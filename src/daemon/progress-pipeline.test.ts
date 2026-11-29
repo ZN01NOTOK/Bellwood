@@ -97,7 +97,8 @@ async function replayVendor(vendor: AgentVendor, fixture: ReplayCase, nextFrames
   writeFileSync(promptFile, "Check the probe.");
   writeFileSync(join(dir, "index.html"), "<title>Progress replay</title>");
   writeFileSync(config, JSON.stringify({ vendor, frames: fixture.frames, nextFrames, launchEnv: Object.keys(spec.checklist.enable?.env ?? {}) }));
-  const executablePath = writeExecutableNodeScript(join(dir, "replay-cli"), readFileSync(new URL("../../test/fixtures/progress/replay-cli.cjs", import.meta.url), "utf8"));
+  const replayUrl = new URL("../../test/fixtures/progress/replay-cli.ts", import.meta.url);
+  const executablePath = writeExecutableNodeScript(join(dir, "replay-cli"), `import(${JSON.stringify(replayUrl.href)});`);
 
   const db = openTestDb();
   const ledger = createLedger(db, { pmHomeRoot: dir, userHome: dir, initialSeq: 1 });

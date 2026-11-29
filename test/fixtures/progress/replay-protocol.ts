@@ -38,18 +38,41 @@ export interface AcpTurnReplayer {
   abort: (reason?: Error) => void;
 }
 
-/**
- * Postcondition: returns true only when frame is a non-null JSON-RPC object with a non-empty string method and a finite numeric or string id.
- */
 export function isAgentJsonRpcRequest(frame: unknown): frame is JsonRpcRequestFrame {
-  void frame;
-  throw new Error("Not implemented");
+  return typeof frame === "object" && frame !== null &&
+    "method" in frame && typeof frame.method === "string" && frame.method.length > 0 &&
+    "id" in frame && (typeof frame.id === "string" || Number.isFinite(frame.id));
 }
 
-/**
- * Postcondition: creates a stateful causal turn replayer enforcing one in-flight agent JSON-RPC request at a time.
- */
-export function createAcpTurnReplayer(deps: AcpTurnReplayerDeps): AcpTurnReplayer {
-  void deps;
-  throw new Error("Not implemented");
+export function createAcpTurnReplayer({ send, onReplyLogged }: AcpTurnReplayerDeps): AcpTurnReplayer {
+  let pending: { id: JsonRpcId; resolve: () => void; reject: (reason: Error) => void } | undefined;
+  let aborted: Error | undefined;
+  return {
+    async replayTurn(frames) {
+      for (const frame of frames) {
+        if (aborted) throw aborted;
+        if (isAgentJsonRpcRequest(frame)) {
+          await new Promise<void>((resolve, reject) => {
+            pending = { id: frame.id, resolve, reject };
+            send(frame);
+          });
+        } else if (typeof frame === "object" && frame !== null && "method" in frame) {
+          send(frame);
+        }
+      }
+      if (aborted) throw aborted;
+    },
+    onClientReply(reply) {
+      onReplyLogged(reply);
+      if (pending && reply.id === pending.id) {
+        pending.resolve();
+        pending = undefined;
+      }
+    },
+    abort(reason = new Error("Replay aborted")) {
+      aborted = reason;
+      pending?.reject(reason);
+      pending = undefined;
+    },
+  };
 }

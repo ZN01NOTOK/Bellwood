@@ -75,6 +75,7 @@ User guides, active engineering standards, and architecture snapshots for Bellwo
 - [Packaged Feishu quick start and commit-bound verification matrix](verification-matrix-and-quickstart-design.md): Audit of desktop installer Feishu onboarding paths, candidate comparison for bundled CLI versus in-app Feishu setup, commit-bound `8 vendors x 3 platforms` verification matrix schema, truthfulness validator, `test/tester/` run ingestion, and release integration.
 - [Verify-smoke diagnostics and WebKit composer stability](verify-smoke-diagnostics-and-stability-design.md): Root-cause analysis of blank `ProtocolError` failures and `finally` error masking in `WKSession`, step-scoped bounded error diagnostics, sequential WebKit and Chromium browser lifetimes, settled `#chat` composer readiness, and acceptance test plan.
 - [Eliminating `pnpm test:related` fan-out and local concurrency overload](test-related-fanout-design.md): Empirical fan-out profile of `pnpm test:related` across real PRs and shared hubs, symbol-aware static impact graph (`oxc-parser`), thin `setupFiles` boundaries, dynamic vendor-loader edges, and bounded local worker concurrency.
+- [Nightly macOS path normalization and Codex 0.171.0 schema drift fix](nightly-macos-and-codex-drift-design.md): Root-cause analysis of macOS symlinked `TMPDIR` mismatches in migration backups and Vitest filters, 103-byte Unix socket startup checks and stderr drain in blind-walkthrough runs, and contract-scoped semantic Codex JSON Schema drift gating.
 
 ## Desktop and distribution
 

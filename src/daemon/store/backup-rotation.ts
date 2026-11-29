@@ -54,6 +54,14 @@ function canonicalFilePath(filePath: string): string {
   return join(canonicalDir(dirname(resolved)), basename(resolved));
 }
 
+/**
+ * Precondition: a and b are filesystem paths pointing to backup files (which may traverse symlinked parent directories such as macOS /var -> /private/var).
+ * Postcondition: returns true when a and b resolve to the same canonical parent directory and filename; otherwise returns false.
+ */
+export function sameBackupPath(a: string, b: string): boolean {
+  return canonicalFilePath(a) === canonicalFilePath(b);
+}
+
 function validateBackupPathInDbDir(dbFile: string, candidate: string): ParsedBackupEntry | null {
   if (candidate === "") return null;
   const dbDir = canonicalDir(dirname(dbFile));
@@ -276,7 +284,7 @@ export function prepareBackupPublication(dbFile: string, version: number, replac
       if (entry.fullPath === replacement) replacement = undefined;
     }
   }
-  if (anchor !== null && anchor.backupFile === replaceAnchored && anchor.fromVersion === version) return anchor.backupFile;
+  if (anchor?.fromVersion === version && replaceAnchored !== undefined && sameBackupPath(anchor.backupFile, replaceAnchored)) return anchor.backupFile;
   return replacement;
 }
 

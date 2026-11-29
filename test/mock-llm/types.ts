@@ -161,11 +161,40 @@ export interface JsonSchemaTreeDiff {
   changed: readonly string[];
 }
 
+export interface CodexProtocolFieldRule {
+  /** Dot-separated path of property names or union discriminators (e.g. "turn.status", "item[commandExecution].command"). */
+  readonly path: string;
+  /** Enum values that Bellwood depends on remaining present at this field path. */
+  readonly requiredEnumValues?: readonly string[];
+}
+
+export interface CodexProtocolContract {
+  readonly clientRequests: readonly string[];
+  readonly serverNotifications: Readonly<Record<string, readonly CodexProtocolFieldRule[]>>;
+  readonly serverRequests: Readonly<Record<string, readonly CodexProtocolFieldRule[]>>;
+  readonly responseFiles: Readonly<Record<string, readonly CodexProtocolFieldRule[]>>;
+}
+
+export interface SchemaDriftIssue {
+  readonly surface: "clientRequest" | "serverNotification" | "serverRequest" | "responseFile" | "schemaFile";
+  readonly target: string;
+  readonly reason: string;
+}
+
+export interface SchemaDriftOptions {
+  readonly baselineDir: string;
+  readonly currentDir: string;
+  readonly contract?: CodexProtocolContract;
+}
+
 export interface SchemaDriftEvaluation {
   breaking: boolean;
   exitCode: 0 | 1;
   summary: string;
   diff: JsonSchemaTreeDiff;
+  breakingIssues?: readonly SchemaDriftIssue[];
+  additiveChanges?: readonly string[];
+  untrackedChanges?: readonly string[];
 }
 
 export interface RealCliDaemonOptions {

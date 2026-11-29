@@ -1,14 +1,13 @@
 #!/usr/bin/env node
 // Command-line entry point for the blind new-user walkthrough runner (`pnpm blind-walkthrough <command>`).
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { AgentVendor } from "../../src/shared/vendors.ts";
 import { assertBlindPromptClean, assertIsolatedWorkspace } from "./context-barrier.ts";
 import { ingestCuaRecording, prepareCuaHandoff } from "./cua-track.ts";
-import { createSampleUserProject } from "./isolated-app.ts";
+import { createSampleUserProject, resolveShortTempRoot } from "./isolated-app.ts";
 import { BLIND_MAX_TOTAL_STEPS_PER_RUN } from "./limits.ts";
 import { BLIND_AGENT_SYSTEM_PROMPT, isBlindMissionId, listMissions, selectMissions } from "./missions.ts";
 import { appendRunHistory, pruneOldRuns } from "./recorder.ts";
@@ -23,11 +22,6 @@ const VIEWPORT_PRESETS: Readonly<Record<string, ViewportSpec>> = {
   desktop: { kind: "desktop", width: 1280, height: 800 },
   narrow: { kind: "narrow", width: 480, height: 844 },
 };
-
-function shortTempParent(): string {
-  const base = tmpdir();
-  return base.length <= 40 || !existsSync("/tmp") ? base : "/tmp";
-}
 
 function parseViewports(raw: string | undefined): readonly ViewportSpec[] {
   const names = (raw ?? "desktop,narrow")
@@ -142,13 +136,13 @@ export async function main(argv: readonly string[]): Promise<number> {
         return 2;
       }
 
-      const outDir = resolve(values.out ?? values["run-dir"] ?? join(shortTempParent(), "blind-walkthrough", runId));
+      const outDir = resolve(values.out ?? values["run-dir"] ?? join(resolveShortTempRoot(), "blind-walkthrough", runId));
       assertIsolatedWorkspace(outDir);
       assertBlindPromptClean(BLIND_AGENT_SYSTEM_PROMPT, { repoRoot: REPO_ROOT });
 
-      const tempRoot = mkdtempSync(join(shortTempParent(), "bw-app-"));
-      const blindCwd = mkdtempSync(join(shortTempParent(), "bw-cwd-"));
-      const blindHomeDir = values["blind-home"] ? resolve(values["blind-home"]) : mkdtempSync(join(shortTempParent(), "bw-home-"));
+      const tempRoot = mkdtempSync(join(resolveShortTempRoot(), "bw-app-"));
+      const blindCwd = mkdtempSync(join(resolveShortTempRoot(), "bw-cwd-"));
+      const blindHomeDir = values["blind-home"] ? resolve(values["blind-home"]) : mkdtempSync(join(resolveShortTempRoot(), "bw-home-"));
       const cleanupBlindHome = !values["blind-home"];
 
       try {
@@ -212,7 +206,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         },
       });
       const runId = values["run-id"] ?? `cua-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-      const outputDir = resolve(values.out ?? join(shortTempParent(), "blind-walkthrough", runId));
+      const outputDir = resolve(values.out ?? join(resolveShortTempRoot(), "blind-walkthrough", runId));
       const port = Number.parseInt(values.port, 10);
       if (!Number.isInteger(port) || port < 1024 || port > 65535) {
         console.error(`Invalid --port: ${values.port}`);

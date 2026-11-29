@@ -7,6 +7,7 @@ import { MOCK_LLM_SNAPSHOT_MAX_BYTES } from "./limits.ts";
 import {
   diffJsonSchemaTrees,
   evaluateJsonSchemaDrift,
+  evaluateCodexProtocolDrift,
   normalizeDriverEvents,
   normalizeModelContext,
   normalizeVolatileText,
@@ -14,6 +15,30 @@ import {
 import type { RecordedLlmRequest } from "./types.ts";
 
 describe("protocol normalization and schema drift detection", () => {
+  it("rejects narrowing, removal and corrupt JSON in a consumed response", () => {
+    const root = mkdtempSync(join(tmpdir(), "response-contract-"));
+    try {
+      const base = join(root, "base");
+      const curr = join(root, "curr");
+      const file = "Reply.json";
+      const baseline = { properties: { value: { type: ["string", "null"] } } };
+      for (const dir of [base, curr]) {
+        mkdirSync(dir);
+        for (const name of ["ClientRequest", "ServerRequest", "ServerNotification"]) writeFileSync(join(dir, name + ".json"), "{}");
+        writeFileSync(join(dir, file), JSON.stringify(baseline));
+      }
+      const check = () => evaluateCodexProtocolDrift(base, curr, {
+        clientRequests: [], serverRequests: {}, serverNotifications: {}, responseFiles: { [file]: [{ path: "value" }] },
+      });
+      expect(check().exitCode).toBe(0);
+      for (const contents of ['{"properties":{"value":{"type":"string"}}}', '{"properties":{}}', "{"]) {
+        writeFileSync(join(curr, file), contents);
+        expect(check().breakingIssues).toEqual([expect.objectContaining({ target: file })]);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("normalizes volatile UUIDs, loopback ports, ISO timestamps, and custom temp paths deterministically", () => {
     const raw =
       "Session 79f5269c-2a98-412d-a54c-eb0a359fd0ef at 2026-11-28T02:33:55.123Z calling http://127.0.0.1:59113/v1 in /tmp/bw-run-abc/work";

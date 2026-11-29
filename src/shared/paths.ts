@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
 import { LRUCache } from "lru-cache";
 import { ENV_HOME, PM_MEMORY_INDEX_FILE, WIN_EXEC_RESOLVE_CACHE_MAX } from "./limits.ts";
 import { DATA_DIR_NAME } from "./names.ts";
@@ -492,5 +492,26 @@ export function assertSocketPathFits(socketPath: string): void {
       `agent 接口的 socket 路径有 ${bytes} 字节，超过 macOS 的上限 ${MAX_UNIX_SOCKET_PATH_BYTES} 字节：${socketPath}。` +
         `请把 AGENT_HUB_HOME 设到一个短一点的目录。`,
     );
+  }
+}
+
+/**
+ * Precondition: paths contains the daemon's hubSock and adminSock paths; platform defaults to process.platform.
+ * Postcondition: returns cleanly on win32 named pipes or when both resolved socket paths fit within MAX_UNIX_SOCKET_PATH_BYTES; otherwise throws an Error naming the offending socket filename, byte length, and AGENT_HUB_HOME guidance.
+ */
+export function assertDaemonSocketPathsFit(
+  paths: Pick<HubPaths, "hubSock" | "adminSock">,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform === "win32") return;
+  for (const socket of [paths.hubSock, paths.adminSock]) {
+    if (process.platform === "win32") {
+      assertSocketPathFits(socket);
+      continue;
+    }
+    const dir = dirname(resolve(socket));
+    let ancestor = dir;
+    while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
+    assertSocketPathFits(join(realpathSync.native(ancestor), relative(ancestor, dir), basename(socket)));
   }
 }

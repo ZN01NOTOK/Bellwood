@@ -34,7 +34,7 @@ const CLEARED_NOTICE = `Conversation cleared. Finished Workers keep their conver
 function WorkerFailureStrip({ outcome, vendor }: { outcome: WorkerOutcome; vendor?: AgentVendor }) {
   const tag = outcome.line.event === "worktree_failed" ? "Couldn't create worktree" : "Turn failed";
   const rawSummary = outcome.line.summary?.trim() ?? "";
-  const failure = rawSummary !== "" ? describeFailure(rawSummary, { unknown: "raw", vendor }) : null;
+  const failure = rawSummary !== "" ? describeFailure(rawSummary, { unknown: "raw", vendor: outcome.line.vendor ?? vendor }) : null;
   const detail = failure?.text ?? "";
   const rawTitle = failure && failure.raw !== failure.text ? failure.raw : undefined;
   return (

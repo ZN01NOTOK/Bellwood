@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ConversationId, Message } from "../../shared/domain.ts";
 import { describeFailure } from "../../shared/errors.ts";
 import type { FeishuCardId, FeishuChatId } from "../../shared/feishu.ts";
-import { isAgentVendor } from "../../shared/vendors.ts";
+import { getSessionVendor } from "../store/index.ts";
 import { api, handleError, postCardEntity, sendMessage, updateCard } from "./api.ts";
 import { attachmentViews, followUpAttachments, prepareAttachments } from "./attachments.ts";
 import { renderReplyCard, unrenderableReplyText, type FeishuAttachmentView } from "./cards.ts";
@@ -26,8 +26,8 @@ export function segmentDone(ctx: FeishuContext, message: Message): FeishuStreamE
 }
 
 export function turnFailed(ctx: FeishuContext, message: Message): FeishuStreamEvent {
-  const vendor = message.sessionId === null ? undefined : ctx.db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", message.sessionId)?.vendor;
-  const reason = describeFailure(message.failureReason ?? "", { unknown: "raw", ...(vendor !== undefined && isAgentVendor(vendor) ? { vendor } : {}) }).text;
+  const vendor = getSessionVendor(ctx.db, message.sessionId);
+  const reason = describeFailure(message.failureReason ?? "", { unknown: "raw", vendor }).text;
   const failure = { key: `${message.id}-${message.updatedAt}`, note: `没回成：${reason}` };
   return { kind: "turn_failed", failure, turnActive: ctx.activeTurns.has(message.conversationId) };
 }

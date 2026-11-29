@@ -10,6 +10,7 @@ import {
   formatAppApprovalCardText,
   type AppApprovalRef,
   askOf,
+  healthEntryKey,
   formatSandboxApprovalCardText,
   clearRateLimitRejection,
   emptyRouterSlice,
@@ -415,7 +416,7 @@ export function applyChange(state: HubState, change: Change): HubState {
     case "session.status":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "health.updated":
-      return { ...next, health: upsertBy(state.health, change.data.health, (a, b) => a.module === b.module) };
+      return { ...next, health: upsertBy(state.health, change.data.health, (a, b) => healthEntryKey(a) === healthEntryKey(b)) };
     case "schedule.updated":
       return { ...next, schedules: upsertBy(state.schedules, change.data.schedule, (a, b) => a.id === b.id) };
     case "schedule.removed":

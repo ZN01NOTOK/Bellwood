@@ -1,5 +1,6 @@
 import type { AnyActionRow } from "../../shared/actions.ts";
-import type { Pending } from "./context.ts";
+import { isAgentVendor } from "../../shared/vendors.ts";
+import type { LedgerContext, Pending } from "./context.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
 import type { createChecklistReminders } from "./checklist-reminders.ts";
 import type { createLedgerHandover } from "./handover.ts";
@@ -11,6 +12,7 @@ import type { LedgerTurns } from "./turns.ts";
 import type { LedgerWorkers } from "./workers.ts";
 
 interface SettlementDeps {
+  reportHealthIn: LedgerContext["reportHealthIn"];
   turns: LedgerTurns;
   messages: LedgerMessages;
   reminders: ReturnType<typeof createChecklistReminders>;
@@ -25,6 +27,7 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
   return (p, receipt, facts, previousRun) => {
     const session = getAgentSession(db, receipt.sessionId);
     if (session === null || session.role === "assistant" || session.conversationId === null) return;
+    if (!previousRun && receipt.event.ok && !receipt.event.interrupted && isAgentVendor(session.vendor)) deps.reportHealthIn(p, "driver", null, session.vendor);
     const settled = turns.settle(p, session, receipt.event, previousRun, facts);
     if (settled === null) {
       if (previousRun) workers.backgroundWaits.recoverSessionIn(p, session.id);

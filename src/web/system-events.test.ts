@@ -47,7 +47,7 @@ describe("system-events", () => {
     expect(failed.tag).toBe("Schedule failed");
     expect(failed.tone).toBe("danger");
     expect(failed.rawTitle).toBe('API Error: 529 {"type":"overloaded_error"}');
-    expect(failed.text).toBe('Scheduled task "巡检" failed: Claude 服务繁忙，稍后重试');
+    expect(failed.text).toBe('Scheduled task "巡检" failed: 服务繁忙，稍后重试');
   });
 
   it("groups consecutive standalone events of the same family and caches by input reference", () => {

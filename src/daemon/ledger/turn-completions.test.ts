@@ -340,7 +340,7 @@ describe("turn completion receipts", () => {
       tokens: { revoke: vi.fn() },
       now: () => now,
     });
-    expect(await handler(sendsFor(id)[0]!)).toEqual({ kind: "done" });
+    expect(await handler(sendsFor(id)[0]!)).toEqual({ kind: "done", skipped: true });
     expect(send).not.toHaveBeenCalled();
 
     ledger.retryMessage(id);

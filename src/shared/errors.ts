@@ -114,7 +114,7 @@ const TEXT: Readonly<Record<FailureKind, (serviceName: string) => string>> = {
   quota: (name) => `${name} 额度用完了`,
   network: () => "网络断了，稍后重试",
   missing: (name) => `找不到 ${name}`,
-  start: (name) => `${name} 没能启动`,
+  start: (name) => name ? `${name} 没能启动` : "服务没能启动",
   auth: (name) => `${name} 未登录或鉴权失败`,
   context: (name) => `${name} 上下文超长`,
 };
@@ -150,7 +150,7 @@ export function describeFailure(raw: string, options: { unknown?: "generic" | "r
   if (isNestedMacOsSandboxError(raw)) return { kind: "start", text: MACOS_NESTED_SANDBOX_MESSAGE, raw };
   const vendor = vendorFailureOf(raw, options.vendor ?? undefined);
   if (NETWORK.test(raw) && vendor?.kind !== "start" && vendor?.kind !== "missing") return { kind: "network", text: TEXT.network(""), raw };
-  if (vendor) return { kind: vendor.kind, text: TEXT[vendor.kind](vendor.serviceName ?? ""), raw };
+  if (vendor) return { kind: vendor.kind, text: TEXT[vendor.kind](vendor.serviceName ?? "").trimStart(), raw };
   const text = options.unknown === "raw" && raw.trim() !== "" && !raw.trimStart().startsWith("{") ? raw : UNKNOWN_TEXT;
   return { kind: "unknown", text, raw };
 }

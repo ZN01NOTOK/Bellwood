@@ -19,7 +19,7 @@ import type { TurnId } from "./turn.ts";
 import type { UserBlocker, UserBlockerId } from "./user-blockers.ts";
 import type { PmFruit } from "./fruits.ts";
 import type { JellyColorId } from "./slimes.ts";
-import type { AgentVendor } from "./vendors.ts";
+import { isAgentVendor, type AgentVendor } from "./vendors.ts";
 import type { WorkerReportStatus } from "./worker.ts";
 
 export type PmId = number;
@@ -779,8 +779,8 @@ export interface HealthEntry {
  * Postcondition: returns the registered AgentVendor only when module is "driver" and vendor is
  * registered in AGENT_VENDORS; otherwise returns null.
  */
-export function normalizeHealthVendor(_module: HealthModule, _vendor?: string | null): AgentVendor | null {
-  throw new Error("Not implemented");
+export function normalizeHealthVendor(module: HealthModule, vendor?: string | null): AgentVendor | null {
+  return module === "driver" && isAgentVendor(vendor) ? vendor : null;
 }
 
 /**
@@ -788,8 +788,9 @@ export function normalizeHealthVendor(_module: HealthModule, _vendor?: string | 
  * Postcondition: returns a deterministic composite key ("driver:<vendor>" when module is "driver"
  * and vendor is registered, otherwise entry.module) used for state merging and UI keys.
  */
-export function healthEntryKey(_entry: Pick<HealthEntry, "module" | "vendor">): string {
-  throw new Error("Not implemented");
+export function healthEntryKey(entry: Pick<HealthEntry, "module" | "vendor">): string {
+  const vendor = normalizeHealthVendor(entry.module, entry.vendor);
+  return vendor === null ? entry.module : `${entry.module}:${vendor}`;
 }
 
 export const TASK_GRAPH_STATUSES = ["active", "completed", "cancelled"] as const;

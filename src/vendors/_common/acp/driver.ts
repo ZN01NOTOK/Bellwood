@@ -68,12 +68,12 @@ function asRecord(v: unknown): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
-function acpStartupFailure(outcome: Extract<StartupOutcome, { kind: "failed" }>): DriverError {
+function acpStartupFailure(vendor: AcpDriverConfig["vendor"], outcome: Extract<StartupOutcome, { kind: "failed" }>): DriverError {
   const detail =
     isNestedMacOsSandboxError(outcome.stderr, outcome.exitCode) ||
     isNestedMacOsSandboxError(outcome.errorMessage ?? "", outcome.exitCode)
       ? formatStartupExitDetail({
-          vendorLabel: "ACP",
+          vendorLabel: vendor,
           phase: "initialization",
           exitCode: outcome.exitCode,
           signal: outcome.signal,
@@ -82,8 +82,8 @@ function acpStartupFailure(outcome: Extract<StartupOutcome, { kind: "failed" }>)
         })
       : outcome.errorMessage ||
         outcome.stderr.trim() ||
-        `ACP process exited before initialization (code=${outcome.exitCode}, signal=${outcome.signal})`;
-  return new DriverError("spawn_failed", detail);
+        `${vendor} process exited before initialization (code=${outcome.exitCode}, signal=${outcome.signal})`;
+  return new DriverError("spawn_failed", detail, vendor);
 }
 
 
@@ -380,25 +380,26 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const outcome = await proc.ready;
     if (outcome.kind === "closed") {
       this.dropBatch(st, batch);
-      if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`);
+      if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       if (outcome.reason === "interrupt") return;
       throw new DriverError(
         "spawn_failed",
         this.shuttingDown ? "driver is shutting down" : `closed before init (${outcome.reason})`,
+        this.vendor,
       );
     }
     if (outcome.kind === "failed") {
       this.dropBatch(st, batch);
       await proc.exited;
       if (outcome.timedOut) {
-        throw new DriverError("start_timeout", `timed out waiting for ACP session initialization (${st.id})`);
+        throw new DriverError("start_timeout", `timed out waiting for ${this.vendor} session initialization (${st.id})`, this.vendor);
       }
-      throw acpStartupFailure(outcome);
+      throw acpStartupFailure(this.vendor, outcome);
     }
 
     if (st.ended || proc.closing || st.proc !== proc) {
       this.dropBatch(st, batch);
-      if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`);
+      if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       return;
     }
     if (this.consumeStoppedBatch(st, batch, proc)) return;
@@ -494,17 +495,18 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const outcome = await proc.ready;
     if (outcome.kind === "ok") return proc;
     if (outcome.kind === "closed") {
-      if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`);
+      if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       throw new DriverError(
         "spawn_failed",
         this.shuttingDown ? "driver is shutting down" : `closed before init (${outcome.reason})`,
+        this.vendor,
       );
     }
     await proc.exited;
     if (outcome.timedOut) {
-      throw new DriverError("start_timeout", `timed out waiting for ACP session initialization (${st.id})`);
+      throw new DriverError("start_timeout", `timed out waiting for ${this.vendor} session initialization (${st.id})`, this.vendor);
     }
-    throw acpStartupFailure(outcome);
+    throw acpStartupFailure(this.vendor, outcome);
   }
 
   async #wrapLaunch(
@@ -531,7 +533,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       input,
     );
     if (!wrapped.osSandboxed) {
-      throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage());
+      throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage(), this.vendor);
     }
     extraEnv.TMPDIR = input.tmpDir;
     if (process.platform === "win32") {

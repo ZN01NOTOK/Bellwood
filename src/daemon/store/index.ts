@@ -4,6 +4,6 @@ export { CODE_TRIGGER_PREFIX, DEFAULT_MIGRATIONS_DIR, loadMigrations, migrate } 
 export { reclaimFreePages } from "./maintenance.ts";
 export { DaemonAlreadyRunningError, acquireLock } from "./lock.ts";
 export type { DirLock } from "./lock.ts";
-export { createSessionStore, getAgentSession, toAgentSessionRow } from "./session-store.ts";
+export { createSessionStore, getAgentSession, getSessionVendor, toAgentSessionRow } from "./session-store.ts";
 export type { AgentSessionDbRow } from "./session-store.ts";
 export { openStore } from "./open.ts";

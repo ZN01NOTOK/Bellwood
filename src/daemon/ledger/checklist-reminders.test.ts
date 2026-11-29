@@ -160,7 +160,7 @@ it("sends the persisted row as a rider, recovers it while queued, and drops it w
     driver: { send, start: async () => {}, end: async () => {} },
     tokens: { revoke: () => {} },
   });
-  await expect(handle(action)).resolves.toEqual({ kind: "done" });
+  await expect(handle(action)).resolves.toEqual({ kind: "done", skipped: true });
   expect(send).toHaveBeenCalledWith(f.pm.sessionId, {
     messageIds: [reminder.id], source: "system", rider: true, text: expect.stringContaining("进度清单"),
   });
@@ -170,7 +170,7 @@ it("sends the persisted row as a rider, recovers it while queued, and drops it w
   store.update(f.pm.sessionId, { status: "ended" });
   f.ledger.refreshSessionState(f.pm.sessionId);
   expect(f.ledger.getMessage(reminder.id)?.status).toBe("stopped");
-  await expect(handle(action)).resolves.toEqual({ kind: "done" });
+  await expect(handle(action)).resolves.toEqual({ kind: "done", skipped: true });
   expect(send).toHaveBeenCalledTimes(1);
 });
 

@@ -5,7 +5,6 @@ import type { HubClient } from "./client.ts";
 import { AppRail } from "./components/AppRail.tsx";
 import { CapabilityProjects } from "./components/CapabilitiesSettings.tsx";
 import { NewPmDialog } from "./components/NewPmDialog.tsx";
-import { Notices } from "./components/Notices.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
@@ -216,12 +215,10 @@ function Workbench({
   content: c,
   mobile,
   quota,
-  notices,
   openLocalProviders,
   openCurrentProviders,
 }: Omit<LayoutProps, "panel" | "rename"> & {
   mobile: boolean;
-  notices: React.ReactNode;
   openLocalProviders: () => void;
   openCurrentProviders: () => void;
 }) {
@@ -303,7 +300,6 @@ function Workbench({
         model={model}
         content={c}
         mobile={mobile}
-        notices={notices}
         onManageLocalProviders={openLocalProviders}
         onManageCurrentProviders={openCurrentProviders}
         chrome={{
@@ -337,21 +333,10 @@ export function App() {
   useAutoHideScrollbars();
   const mobile = useMobileShell();
   const model = useShellModel({ mobile });
-  const { qc, fleet, current, hub, state, content } = model;
-  const hasContent = content !== null;
+  const { qc, current, hub, state, content } = model;
   const openManageProvidersRef = content?.openManageProviders;
   const openCurrentProviders = useCallback(() => openManageProvidersRef?.(current.key), [openManageProvidersRef, current.key]);
   const openLocalProviders = useCallback(() => openManageProvidersRef?.(LOCAL_DEVICE), [openManageProvidersRef]);
-  const health = content?.health;
-  const reconnecting = content?.reconnecting;
-  const offline = content?.offline;
-  const notices = useMemo(
-    () =>
-      !hasContent ? null : (
-        <Notices health={health!} reconnecting={reconnecting!} offline={offline!} listFailed={fleet.listFailed} onManageProviders={openCurrentProviders} />
-      ),
-    [hasContent, health, reconnecting, offline, fleet.listFailed, openCurrentProviders],
-  );
   const gate = gatePage(model, mobile);
   if (gate !== null) {
     return (
@@ -374,7 +359,6 @@ export function App() {
                 model={model}
                 content={content}
                 mobile={mobile}
-                notices={notices}
                 quota={quota}
                 openLocalProviders={openLocalProviders}
                 openCurrentProviders={openCurrentProviders}

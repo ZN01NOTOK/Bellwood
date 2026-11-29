@@ -531,11 +531,11 @@ describe("点开 Worker", () => {
       }),
     );
 
-    await user.click(within(log()).getByRole("button", { name: "修 X, Error, Claude 服务繁忙，稍后重试" }));
+    await user.click(within(log()).getByRole("button", { name: "修 X, Error, 服务繁忙，稍后重试" }));
     const region = screen.getByRole("region", { name: "Worker 修 X" });
     const alert = within(region).getByRole("alert");
     expect(alert).toHaveTextContent("Turn failed");
-    expect(alert).toHaveTextContent("Claude 服务繁忙，稍后重试");
+    expect(alert).toHaveTextContent("服务繁忙，稍后重试");
     expect(alert.querySelector("[title]")).toHaveAttribute("title", raw);
     expect(within(region).getByRole("textbox")).toBeInTheDocument();
 

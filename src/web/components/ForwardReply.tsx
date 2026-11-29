@@ -25,7 +25,7 @@ export const ForwardReply = memo(function ForwardReply({
   const state = useForwardReply(dest, stores, client);
   const lookOf = useFleetLookOf();
   if (state.kind === "silent" || state.kind === "unknown") return null;
-  const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "") : null;
+  const failure = state.kind === "ended" && state.status === "failed" ? describeFailure(state.reason ?? "", { vendor: state.vendor }) : null;
   const identity = { name: dest.name, look: lookOf(dest.deviceKey, dest.pmId) };
   return (
     <div data-forward-reply data-state={state.kind} data-side="left" className="mt-4 flex min-w-0 flex-col">

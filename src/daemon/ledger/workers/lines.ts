@@ -14,6 +14,7 @@ export type WorkerLine = {
   status: WorkerLineStatus | null;
   summary: string | null;
   turnMessageId: MessageId | null;
+  vendor?: WorkerMessageMeta["vendor"];
   deliver: string | null;
   wakePm?: boolean;
   completedStep?: true;
@@ -29,6 +30,7 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     event: line.event,
     status: line.status,
     summary: line.summary,
+    ...(line.vendor ? { vendor: line.vendor } : {}),
     ...(line.completedStep ? { completedStep: true } : {}),
     ...(line.prUrl ? { prUrl: line.prUrl } : {}),
     ...(worker.branch ? { branch: worker.branch } : {}),

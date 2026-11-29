@@ -12,7 +12,8 @@ import { DriverError } from "../../shared/driver.ts";
 import type { ActionId, HealthModule } from "../../shared/domain.ts";
 import type { Ledger } from "../../shared/ledger.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
-import type { Db } from "../store/index.ts";
+import type { AgentVendor } from "../../shared/vendors.ts";
+import { getSessionVendor, type Db } from "../store/index.ts";
 import { setActionStatus, toActionRow } from "./queue.ts";
 import type { ActionDbRow } from "./queue.ts";
 
@@ -85,9 +86,12 @@ export function createActionExecutor(db: Db, deps: ActionExecutorDeps, options: 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timerAt = 0;
 
-  const report = (module: HealthModule, error: string | null) => {
+  const driverVendor = (row: AnyActionRow) => "sessionId" in row.params
+    ? getSessionVendor(db, row.params.sessionId) : undefined;
+
+  const report = (module: HealthModule, error: string | null, vendor?: AgentVendor | null) => {
     try {
-      deps.reportHealth(module, error);
+      deps.reportHealth(module, error, vendor);
     } catch (e) {
       console.error(`${LOG_PREFIX} executor: reportHealth failed:`, e);
     }
@@ -153,7 +157,10 @@ export function createActionExecutor(db: Db, deps: ActionExecutorDeps, options: 
     }
     if (result.kind === "done") {
       setActionStatus(db, row.id, { status: "done", lastError: null }, t);
-      report("driver", null);
+      if (!result.skipped && (row.type === "session.start" || row.type === "session.send")) {
+        const vendor = driverVendor(row);
+        if (vendor !== undefined) report("driver", null, vendor);
+      }
       report("actions", null);
     } else {
       setActionStatus(db, row.id, { status: "pending", nextAttemptAt: t + laterDelay(result.delayMs) }, t);
@@ -177,7 +184,8 @@ export function createActionExecutor(db: Db, deps: ActionExecutorDeps, options: 
     } else {
       setActionStatus(db, row.id, { status: "pending", attempts, lastError: message, nextAttemptAt: t + retryDelayMs(policy, attempts) }, t);
     }
-    report(error instanceof DriverError ? "driver" : "actions", message);
+    if (error instanceof DriverError) report("driver", message, error.vendor ?? driverVendor(row));
+    else report("actions", message);
     if (exhausted) {
       const failed: AnyActionRow = { ...row, status: "failed", attempts, lastError: message, updatedAt: t };
       safely(() => deps.onActionFailed(failed, message));

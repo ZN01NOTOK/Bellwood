@@ -76,7 +76,7 @@ describe("PM notices from superseded Workers", () => {
     sessions.update(f.pm.sessionId, { rateLimit: { status: "rejected", resetsAt: f.now() / 1000 + 300, windows: {} } });
     const { deliver, send } = deliverThrough();
     expect(await deliver(failure.id)).toMatchObject({ kind: "later", reason: "rate_limited" });
-    expect(await deliver(timeout.id)).toEqual({ kind: "done" });
+    expect(await deliver(timeout.id)).toEqual({ kind: "done", skipped: true });
     expect(f.ledger.getMessage(timeout.id)?.status).toBe("stopped");
 
     const replacement = start();
@@ -87,8 +87,8 @@ describe("PM notices from superseded Workers", () => {
       expect(f.ledger.isSystemMessageCurrent?.(id)).toBe(false);
     }
     f.advance(301_000);
-    expect(await deliver(failure.id)).toEqual({ kind: "done" });
-    expect(await deliver(timeout.id)).toEqual({ kind: "done" });
+    expect(await deliver(failure.id)).toEqual({ kind: "done", skipped: true });
+    expect(await deliver(timeout.id)).toEqual({ kind: "done", skipped: true });
     expect(send).not.toHaveBeenCalled();
     const before = notices(old.id);
     f.emit(old.id, { type: "turn.started", at: f.now() });

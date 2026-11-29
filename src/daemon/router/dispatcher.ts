@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_AGENT_VENDOR,
+  DriverError,
   LedgerRequestError,
   MAX_ATTACHMENTS_PER_MESSAGE,
   ROUTER_AGENT_TIMEOUT_MS,
@@ -349,13 +350,10 @@ interface CommandFailure {
   errorRaw?: string;
 }
 
-function describeRaw(raw: string, vendor?: AgentVendor): CommandFailure {
-  return { error: describeFailure(raw, vendor !== undefined ? { vendor } : {}).text, errorRaw: raw };
-}
-
-function failureOf(err: unknown, vendor?: AgentVendor): CommandFailure {
+function failureOf(err: unknown): CommandFailure {
   if (err instanceof LedgerRequestError || err instanceof RouterTargetError) return { error: err.message };
-  return describeRaw(err instanceof Error ? err.message : String(err), vendor);
+  const raw = err instanceof Error ? err.message : String(err);
+  return { error: describeFailure(raw, { vendor: err instanceof DriverError ? err.vendor : undefined }).text, errorRaw: raw };
 }
 
 function errorRawOf(failure: CommandFailure): Pick<RouterAgentPlan, "errorRaw"> {

@@ -1,3 +1,4 @@
+import { isAgentVendor } from "../../shared/vendors.ts";
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
 import { isVisibleSystemInput } from "../../shared/taken-input.ts";
 import { enqueueSystemWakeupIn, type SystemWakeupInput } from "./system-wakeups.ts";
@@ -9,7 +10,7 @@ import type { AnyActionRow } from "../../shared/actions.ts";
 import type { MessagesPage } from "../../shared/api.ts";
 import type { UserMessageMeta } from "../../shared/attachments.ts";
 import { mergeDeliverables, type Deliverable, type HubFileArg } from "../../shared/deliverables.ts";
-import { agentMessageDedupeKey, canTransitionMessage, isChecklistReminder, systemMessageDedupeKey, userMessageDedupeKey } from "../../shared/domain.ts";
+import { agentMessageDedupeKey, canTransitionMessage, isChecklistReminder, normalizeHealthVendor, systemMessageDedupeKey, userMessageDedupeKey } from "../../shared/domain.ts";
 import type { AgentRole, AgentSessionRow, AskMeta, BlockerRef, ConversationId, GateRef, Message, MessageId, MessageStatus, SessionId, SystemMessageMeta } from "../../shared/domain.ts";
 import type { AgentChecklistEvent, DriverEvent, SessionExitedEvent } from "../../shared/driver.ts";
 import type { HubChecklistRequest } from "../../shared/hub-checklist.ts";
@@ -26,7 +27,7 @@ import { WEB_MESSAGE_COLUMNS, toMessage } from "./rows.ts";
 import type { MessageDbRow } from "./rows.ts";
 import { clearStreaming, idle, toolRunning, toolStarted, working } from "./sessions.ts";
 import { isPathInsideOrEqual } from "../platform/index.ts";
-import { getAgentSession, type Db } from "../store/index.ts";
+import { getAgentSession, getSessionVendor, type Db } from "../store/index.ts";
 import type { LedgerSessions, LiveSession } from "./sessions.ts";
 import { replyIdOf, type TurnReplyView } from "../../shared/turn-reply.ts";
 import type { StopSource } from "../../shared/turn.ts";
@@ -133,13 +134,14 @@ function setInputStatus({ db, now }: LedgerContext, p: Pending, id: MessageId, s
 }
 
 function findTurnReply(
-  id: MessageId, getMessage: (id: MessageId) => Message | null, isPmConversation: (id: ConversationId) => boolean,
+  db: Db, id: MessageId, getMessage: (id: MessageId) => Message | null, isPmConversation: (id: ConversationId) => boolean,
 ): TurnReplyView | null {
   const request = getMessage(id);
   if (request?.sender !== "user" || !isPmConversation(request.conversationId)) return null;
   const replyId = replyIdOf(request);
   const reply = replyId === null ? null : getMessage(replyId);
-  return { request, reply: reply?.conversationId === request.conversationId && reply.sender === "agent" && reply.kind === "text" ? reply : null };
+  const vendor = request.status === "failed" ? getSessionVendor(db, request.sessionId) : undefined;
+  return { request, ...(vendor ? { vendor } : {}), reply: reply?.conversationId === request.conversationId && reply.sender === "agent" && reply.kind === "text" ? reply : null };
 }
 
 function userMessageMetaOf(input: PostUserMessageInput, sentWhileBusy: boolean): UserMessageMeta | null {
@@ -351,6 +353,7 @@ export function createLedgerMessages(
     const sessionId = session.id;
     switch (event.type) {
       case "session.started":
+        if (isAgentVendor(session.vendor)) reportHealthIn(p, "driver", null, session.vendor);
         storeBackgroundTasks(db, sessionId, 0);
         updateLive(p, sessionId, (l) => {
           if (l.activity === "stopping") idle(l);
@@ -495,7 +498,7 @@ export function createLedgerMessages(
       }
       case "driver.error":
         for (const id of event.messageIds ?? []) transition(p, id, "failed", event.message, sessionId);
-        reportHealthIn(p, "driver", event.message);
+        reportHealthIn(p, "driver", event.message, normalizeHealthVendor("driver", session.vendor));
         return;
       case "driver.warning":
         if (session.conversationId !== null) {
@@ -708,7 +711,7 @@ export function createLedgerMessages(
     page,
     projectInputStatus,
     requestTurnStop: options.requestTurnStop,
-    turnReplyOf: (id: MessageId) => findTurnReply(id, getMessage, isPmConversation),
+    turnReplyOf: (id: MessageId) => findTurnReply(db, id, getMessage, isPmConversation),
     transition,
     applyEvent,
     checklistFromHub,

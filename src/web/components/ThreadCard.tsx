@@ -39,7 +39,7 @@ export function ThreadCard({ line, look, open, createdAt, vendor, joined = false
   const { tone, label } = workerStatusOf(line);
   const failed = line.event !== "report";
   const summary = line.summary?.trim() ?? "";
-  const body = failed && summary !== "" ? describeFailure(summary, { unknown: "raw", vendor }) : null;
+  const body = failed && summary !== "" ? describeFailure(summary, { unknown: "raw", vendor: line.vendor ?? vendor }) : null;
   const fullText = body ? body.text : summary;
   const firstLine = fullText.split(/\r?\n/, 1)[0] ?? "";
   const cleanTitle = cleanWorkerTitle(line.title);

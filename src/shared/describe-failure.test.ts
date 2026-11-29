@@ -6,13 +6,14 @@ import { AGENT_VENDORS } from "./vendors.ts";
 describe("describeFailure：错误分类", () => {
   it("服务繁忙：529 / overloaded / 5xx", () => {
     for (const raw of ["error_during_execution: API Error: 529 Overloaded", 'API Error: 500 {"type":"api_error"}', "overloaded_error"]) {
-      expect(describeFailure(raw)).toMatchObject({ kind: "busy", text: "Claude 服务繁忙，稍后重试", raw });
+      expect(describeFailure(raw)).toMatchObject({ kind: "busy", text: "服务繁忙，稍后重试", raw });
     }
   });
 
   it("额度用完", () => {
-    for (const raw of ["Claude AI usage limit reached|1762300000", "API Error: 429 rate_limit_error", "Credit balance is too low"]) {
-      expect(describeFailure(raw)).toMatchObject({ kind: "quota", text: "Claude 额度用完了" });
+    expect(describeFailure("Claude AI usage limit reached|1762300000").text).toBe("Claude 额度用完了");
+    for (const raw of ["API Error: 429 rate_limit_error", "Credit balance is too low"]) {
+      expect(describeFailure(raw)).toMatchObject({ kind: "quota", text: "额度用完了" });
     }
   });
 

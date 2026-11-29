@@ -1,6 +1,6 @@
 import { Loader2, TriangleAlert, WifiOff } from "../ui/icons.ts";
 import { memo } from "react";
-import { HEALTH_FAILURE_THRESHOLD, type HealthEntry } from "../../shared/index.ts";
+import { HEALTH_FAILURE_THRESHOLD, healthEntryKey, normalizeHealthVendor, type HealthEntry } from "../../shared/index.ts";
 import { describeFailure } from "../../shared/errors.ts";
 import { offlineNoticeText, type OfflineNotice } from "../devices.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
@@ -38,13 +38,13 @@ export const Notices = memo(function Notices({
   return (
     <div className="chat-column flex shrink-0 flex-col items-start gap-2 pt-3">
       {health.map((entry) => {
-        const failure = describeFailure(entry.lastError ?? "", { unknown: "raw" });
+        const failure = describeFailure(entry.lastError ?? "", { unknown: "raw", vendor: normalizeHealthVendor(entry.module, entry.vendor) });
         const severity = entry.consecutiveFailures >= HEALTH_FAILURE_THRESHOLD ? "error" : "warn";
         const fixable = onManageProviders !== undefined && (failure.kind === "missing" || failure.kind === "start");
         return (
-          <div key={entry.module} className={PILL} role="alert" data-severity={severity}>
+          <div key={healthEntryKey(entry)} className={cn(PILL, "flex-wrap")} role="alert" data-severity={severity}>
             <TriangleAlert className={cn(ICON, severity === "error" ? "text-danger" : "text-warn-foreground")} aria-hidden="true" />
-            <span className="min-w-0 truncate" title={failure.raw}>
+            <span className="min-w-0 break-words" title={failure.raw}>
               {failure.text}
             </span>
             {fixable && (

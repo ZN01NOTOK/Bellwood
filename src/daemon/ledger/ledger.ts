@@ -475,7 +475,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   };
 
   const completions = createTurnCompletionLedger(ctx, {
-    apply: createTurnReceiptSettlement(db, { turns, messages, reminders, workers, handover, schedules, projectCatalog }),
+    apply: createTurnReceiptSettlement(db, { reportHealthIn, turns, messages, reminders, workers, handover, schedules, projectCatalog }),
     onSettled: (receipt) => { driverEvents.onSettled(receipt); if (!closing.signal.aborted) stopSettlement.onSessionDrained(receipt.sessionId); },
     onOverflow: (sessionId) => onTurnCompletionOverflow(ctx, sessionId),
   });

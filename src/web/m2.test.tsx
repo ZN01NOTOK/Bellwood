@@ -1461,7 +1461,7 @@ describe("重试失败的消息", () => {
     push(ws, messageChange(11, "message.updated", failed({ id: 5, status: "queued", failureReason: null })));
     push(ws, messageChange(12, "message.updated", failed({ id: 5, failureReason: "spawn_failed: x" })));
     expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toBeEnabled();
-    expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toHaveAttribute("title", "Not sent: Claude 没能启动. Click to resend\nspawn_failed: x");
+    expect(within(log()).getByRole("button", { name: "Not sent. Click to resend" })).toHaveAttribute("title", "Not sent: 服务没能启动. Click to resend\nspawn_failed: x");
   });
 
   it("网页自己没发出去的消息的“重试”照旧（用同一个 clientId 重发，不走 retry 接口）", async () => {

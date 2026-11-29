@@ -119,7 +119,7 @@ describe("session.start 处理函数", () => {
   it("会话已经结束（session_ended）→ done，不抛给执行器（不计入 driver 的 health）", async () => {
     const { d, start } = deps();
     start.mockRejectedValueOnce(new DriverError("session_ended", "session 3 has been ended"));
-    expect(await createSessionStartHandler(d)(action("session.start", { sessionId: 3, generation: 1 }))).toEqual({ kind: "done" });
+    expect(await createSessionStartHandler(d)(action("session.start", { sessionId: 3, generation: 1 }))).toEqual({ kind: "done", skipped: true });
   });
 
   it("起不来的 DriverError 抛给执行器退避", async () => {
@@ -193,12 +193,12 @@ describe("session.send 处理函数", () => {
 
   it("停止时被取消了（cancelled）→ done", async () => {
     const { d } = deps({ send: { kind: "cancelled" } });
-    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done" });
+    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done", skipped: true });
   });
 
   it("写入前校验没过 → done（驱动层已经出了 driver.error，账本标失败）", async () => {
     const { d } = deps({ send: { kind: "rejected" } });
-    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done" });
+    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done", skipped: true });
   });
 
   it("可重试的 DriverError 直接抛出去", async () => {
@@ -259,14 +259,14 @@ describe("session.send 处理函数", () => {
   it("消息不在了，或者已经有结果（已回复、已停止）→ done，不再发", async () => {
     for (const m of [null, message({ status: "replied" }), message({ status: "stopped" }), message({ status: "cancelled" })]) {
       const { d, send } = deps({ message: m });
-      expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done" });
+      expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done", skipped: true });
       expect(send).not.toHaveBeenCalled();
     }
   });
 
   it("失败过的消息只剩旧动作重试时不再发；用户重试会先把它改回排队中", async () => {
     const { d, send } = deps({ message: message({ status: "failed", failureReason: "crash" }) });
-    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done" });
+    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done", skipped: true });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -282,7 +282,7 @@ describe("session.send 处理函数：撞上 session_ended（会话已经结束�
   it("已经写进去一半（已送达、处理中，重启恢复时会遇到）→ 按这一轮被打断处理，标已停止，不标失败，done", async () => {
     for (const status of ["delivered", "processing"] as const) {
       const { d, onActionFailed, stopMessage } = deps({ send: new DriverError("session_ended", "session 1 has been ended"), message: message({ sessionId: 1, status }) });
-      expect(await createSessionSendHandler(d)(sendAction({ resend: true }))).toEqual({ kind: "done" });
+      expect(await createSessionSendHandler(d)(sendAction({ resend: true }))).toEqual({ kind: "done", skipped: true });
       expect(stopMessage).toHaveBeenCalledWith(7, 1);
       expect(onActionFailed).not.toHaveBeenCalled();
     }
@@ -291,7 +291,7 @@ describe("session.send 处理函数：撞上 session_ended（会话已经结束�
   it("还在排队（queued）：停不了（排队中没有这一轮）→ 标失败，写中文原因", async () => {
     const { d, onActionFailed, stopMessage } = deps({ send: new DriverError("session_ended", "session 1 has been ended"), message: message({ sessionId: 1, status: "queued" }) });
     const row = sendAction();
-    expect(await createSessionSendHandler(d)(row)).toEqual({ kind: "done" });
+    expect(await createSessionSendHandler(d)(row)).toEqual({ kind: "done", skipped: true });
     expect(stopMessage).not.toHaveBeenCalled();
     expect(onActionFailed).toHaveBeenCalledWith(row, "这个会话已经结束，发不出去了");
   });
@@ -299,7 +299,7 @@ describe("session.send 处理函数：撞上 session_ended（会话已经结束�
   it("重读时消息没了 → done", async () => {
     const { d, getMessage, onActionFailed } = deps({ send: new DriverError("session_ended", "x") });
     getMessage.mockReturnValueOnce(message()).mockReturnValueOnce(null);
-    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done" });
+    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done", skipped: true });
     expect(onActionFailed).not.toHaveBeenCalled();
   });
 });

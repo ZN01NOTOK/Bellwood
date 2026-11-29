@@ -34,6 +34,7 @@ export function insertTurnFailed(w: WorkersCtx, p: Pending, worker: WorkerDbRow,
       event: "turn_failed",
       status: null,
       summary: reason,
+      vendor,
       turnMessageId,
       deliver: graphNote ?? `Worker #${worker.id} 起不来：${userBlockedPmNote(blocker)}。`,
     });
@@ -46,7 +47,7 @@ export function insertTurnFailed(w: WorkersCtx, p: Pending, worker: WorkerDbRow,
       detailBody,
       stoppedByUser: reason === TURN_STOPPED,
     }) ?? null;
-  insertLine(w, p, worker, { event: "turn_failed", status: null, summary: reason, turnMessageId, deliver: graphDeliver ?? detailBody });
+  insertLine(w, p, worker, { event: "turn_failed", status: null, summary: reason, ...(isAgentVendor(vendor) ? { vendor } : {}), turnMessageId, deliver: graphDeliver ?? detailBody });
 }
 
 export const onlyManualCompact = (w: WorkersCtx, session: AgentSessionRow, turnStart: number): boolean =>

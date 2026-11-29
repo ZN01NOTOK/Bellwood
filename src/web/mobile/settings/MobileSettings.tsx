@@ -1,5 +1,5 @@
 import { Activity, memo, type ReactNode } from "react";
-import { ArrowLeftRight, Bell, Blocks, Cable, Download, Loader2, Monitor, QrCode, Server, Smartphone, Type } from "../../ui/icons.ts";
+import { ArrowLeftRight, Bell, Blocks, Cable, Download, Loader2, MessageSquare, Monitor, QrCode, Server, Smartphone, Type } from "../../ui/icons.ts";
 import type { SettingsBodies } from "../../components/SettingsDialog.tsx";
 import type { ComputerRenameApi } from "../../settings-drafts.ts";
 import { SettingsGroup } from "../../components/SettingsList.tsx";
@@ -67,6 +67,7 @@ const withDevices = (ctx: SubpageContext, render: (devices: DeviceSettings) => R
   );
 
 const SUBPAGES: Record<SettingsSection, SubpageSpec> = {
+  channels: { title: "Channels", render: (ctx) => ctx.bodies.channels },
   scale: { title: "Interface scale", render: () => <ScalePage /> },
   notifications: { title: "Notifications", render: (ctx) => <NotificationsPage notify={ctx.notify} /> },
   updates: { title: "Updates", render: () => <UpdateSettings titled={false} /> },
@@ -180,6 +181,9 @@ function SettingsHome({
           {...(vendorSynced ? { summary: "Synced" } : {})}
           onClick={() => onOpen("vendor-sync")}
         />
+      </SettingsGroup>
+      <SettingsGroup label="Channels">
+        <SettingsNavRow icon={<MessageSquare aria-hidden="true" />} label="Channels" onClick={() => onOpen("channels")} />
       </SettingsGroup>
       <SettingsGroup label="Capabilities">
         <SettingsNavRow icon={<Cable aria-hidden="true" />} label="Capabilities" onClick={() => onOpen("capabilities")} />

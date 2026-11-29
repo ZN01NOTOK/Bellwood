@@ -10,13 +10,14 @@ const PHONE_PX = 390;
 /** Settings puts its categories on top below this width (`max-[719px]` in SettingsDialog.tsx). */
 const TOP_TABS_BELOW_PX = 720;
 const MATRIX_WIDTHS_PX = [860, 700] as const;
-const SETTINGS_CATEGORIES = ["General", "Providers", "Capabilities", "Resources", "Computers", "Security & Access"] as const;
+const SETTINGS_CATEGORIES = ["General", "Providers", "Channels", "Capabilities", "Resources", "Computers", "Security & Access"] as const;
 const PHONE_PAGES = [
   ["scale", "Interface scale"],
   ["notifications", "Notifications"],
   ["updates", "Updates"],
   ["providers", "Providers"],
   ["vendor-sync", "Vendor sync"],
+  ["channels", "Channels"],
   ["capabilities", "Capabilities"],
   ["resources", "Resources"],
   ["computers", "Computers"],

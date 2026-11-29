@@ -15,6 +15,7 @@ export const SETTINGS_SECTIONS = [
   "updates",
   "providers",
   "vendor-sync",
+  "channels",
   "capabilities",
   "resources",
   "computers",

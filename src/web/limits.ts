@@ -45,3 +45,5 @@ export const WORK_GRAPH_PX = {
 export const TOPBAR_ROUTER_POPOVER_TURNS_MAX = 20;
 export const TOPBAR_ROUTER_INPUT_MAX_REM = 35;
 export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
+
+export const FEISHU_SETUP_POLL_MS = 3_000;

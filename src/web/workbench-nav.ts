@@ -53,6 +53,7 @@ export function navHash({ page, settings }: WorkbenchNav): string {
 const DIALOG_SECTIONS = {
   general: "scale",
   providers: "providers",
+  channels: "channels",
   capabilities: "capabilities",
   resources: "resources",
   computers: "computers",

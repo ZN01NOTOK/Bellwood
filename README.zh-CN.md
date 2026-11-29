@@ -30,8 +30,8 @@
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/architecture-zh-dark.svg">
-  <img src="docs/screenshots/readme/architecture-zh.svg" width="900" alt="Bellwood 整体工作原理：macOS、Windows、Linux 与飞书经总助、项目经理和隔离工作区调度 8 家本机编码 Agent">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/pm-workers-zh-dark.svg">
+  <img src="docs/screenshots/readme/pm-workers-zh.svg" width="900" alt="项目经理管理多厂商 Worker 技术架构：PM 会话经 hub.sock 写入 SQLite WAL 账本与 DAG 调度器，通过统一驱动与异常托底层调度独立 worktree 与原生 OS 沙箱内的并行 Worker">
 </picture>
 </div>
 
@@ -41,6 +41,15 @@
 
 - **多台电脑互联，但不碰你的代码**。设备配对很简单，连上后同一局域网直接互通，跨网自动走端到端加密中转——中转服务器看不到内容，代码、聊天记录和密钥始终留在你自己电脑上，也不用开公网端口或配隧道。
 - **直连飞书，不用自己搭服务器**。Bellwood 从你电脑主动向外建立长连接，不需要域名、公网 IP 或云主机。所有电脑共用同一个机器人：主力笔记本合盖离线，另一台在线电脑会自动接手，断网重连后补齐漏掉的消息。单聊找总助处理全局待办，每个项目自动建专属群；拉进同事后默认只读旁观，需要协作时 `@` 机器人即可开工，并把截图和拍板卡直接发回群里。
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/architecture-zh-dark.svg">
+  <img src="docs/screenshots/readme/architecture-zh.svg" width="900" alt="Bellwood 整机架构：三端桌面与网页入口、mTLS 多设备组网、飞书出站长连接经本机守护进程调度 8 家本机编码 CLI">
+</picture>
+</div>
+
+<br>
 
 <div align="center">
 <img src="docs/screenshots/readme/router-zh.png" width="900" alt="总助 Router 全局工作台：汇总多台电脑的待拍板卡片与跨设备进度答复">

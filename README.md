@@ -30,8 +30,8 @@ You talk to one local **Project Manager (PM)** instead of juggling terminal tabs
 
 <div align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/architecture-dark.svg">
-  <img src="docs/screenshots/readme/architecture.svg" width="900" alt="Bellwood overview: macOS, Windows, Linux, and Feishu connecting through Router, Project Managers, and isolated workspaces to eight local coding agent CLIs">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/pm-workers-dark.svg">
+  <img src="docs/screenshots/readme/pm-workers.svg" width="900" alt="Project Manager to Worker architecture: PM calls hub.sock into SQLite WAL ledger and DAG scheduler, dispatching through unified multi-vendor drivers and fault recovery to parallel Workers inside isolated git worktrees and native OS sandboxes">
 </picture>
 </div>
 
@@ -41,6 +41,15 @@ When your repositories span a laptop, a desktop, and a Linux server, **Router** 
 
 - **Connects your computers without touching your code.** Pairing devices is straightforward. Once connected, computers on the same LAN talk directly; across networks, traffic passes through an end-to-end encrypted relay that cannot read the contents. Your code, chat history, and keys stay on your own machines, with no public port or SSH tunnel required.
 - **Direct Feishu integration with no server to host.** Bellwood connects outward from your computer, so you need no domain, public IP, or cloud box. All of your computers share one bot: when your laptop goes to sleep, another online computer automatically takes over and catches up on missed messages after brief disconnects. Message the bot directly for Router, or work inside each project's dedicated group, where teammates start in read-only observer mode by default and `@`-mentioning the bot launches local work and posts screenshots and decision cards right back to the chat.
+
+<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/architecture-dark.svg">
+  <img src="docs/screenshots/readme/architecture.svg" width="900" alt="Bellwood system architecture: Desktop and Web UI, mTLS multi-device mesh, and outbound Feishu WebSocket connecting through the local daemon to eight local coding agent CLIs">
+</picture>
+</div>
+
+<br>
 
 <div align="center">
 <img src="docs/screenshots/readme/router-en.png" width="900" alt="Router workbench aggregating pending decision cards and cross-device replies across paired computers">

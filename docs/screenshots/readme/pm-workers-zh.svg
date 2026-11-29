@@ -1,0 +1,246 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 592" width="1200" height="592" role="img" aria-label="Bellwood 项目经理管理多厂商 Worker 技术架构图：项目经理连续会话通过 hub Unix Socket 写入 SQLite WAL 账本与 DAG 调度器，经统一异构驱动层与异常回收机制调度运行在独立 git worktree 和原生 OS 沙箱内的多厂商 Worker">
+  <defs>
+    <pattern id="dots-pm-zh-light" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.9" fill="rgba(110,74,0,0.08)"/>
+    </pattern>
+    <linearGradient id="walnut-pm-zh-light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#63370a"/>
+      <stop offset="100%" stop-color="#4a2705"/>
+    </linearGradient>
+    <clipPath id="pm-clip-pm-zh-light">
+      <rect x="38" y="74" width="280" height="266" rx="14"/>
+    </clipPath>
+    <clipPath id="os-clip-pm-zh-light">
+      <rect x="842" y="466" width="320" height="82" rx="12"/>
+    </clipPath>
+  </defs>
+  <g font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif">
+    <rect x="16" y="16" width="1168" height="560" rx="16" fill="#fbf8f3" stroke="rgba(110,74,0,0.14)" stroke-width="1"/>
+    <rect x="16" y="16" width="1168" height="560" rx="16" fill="url(#dots-pm-zh-light)"/>
+
+    <text x="40" y="54" font-size="12" font-weight="600" letter-spacing="0.6" fill="#7a5b3a">控制面 · 项目经理会话</text>
+    <text x="386" y="54" font-size="12" font-weight="600" letter-spacing="0.6" fill="#7a5b3a">编排与托底 · 守护进程</text>
+    <text x="844" y="54" font-size="12" font-weight="600" letter-spacing="0.6" fill="#7a5b3a">执行面 · 沙箱隔离 WORKERS</text>
+
+  <g fill="none" stroke="#b5874a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="318" y1="196" x2="379" y2="196"/>
+    <path d="M374 191.5 L380.5 196 L374 200.5"/>
+    <line x1="384" y1="454" x2="323" y2="454"/>
+    <path d="M328 449.5 L321.5 454 L328 458.5"/>
+
+    <line x1="556" y1="316" x2="556" y2="340"/>
+    <path d="M551.5 335 L556 341.5 L560.5 335"/>
+    <line x1="610" y1="344" x2="610" y2="320"/>
+    <path d="M605.5 325 L610 318.5 L614.5 325"/>
+
+    <line x1="782" y1="392" x2="837" y2="392"/>
+    <path d="M812 392 V144 Q812 132 824 132 H837"/>
+    <line x1="812" y1="262" x2="837" y2="262"/>
+    <path d="M832 128 L838.5 132 L832 136"/>
+    <path d="M832 258 L838.5 262 L832 266"/>
+    <path d="M832 388 L838.5 392 L832 396"/>
+  </g>
+  <g fill="none" stroke="#c8a97e" stroke-width="1.4" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="812" y1="196" x2="787" y2="196"/>
+    <path d="M792 192 L785.5 196 L792 200" stroke-dasharray="none"/>
+  </g>
+  <circle cx="318" cy="196" r="3.2" fill="#f3c356" stroke="#63370a" stroke-width="1.3"/>
+  <circle cx="782" cy="392" r="3.2" fill="#fbf8f3" stroke="#b5874a" stroke-width="1.6"/>
+  <text x="351" y="187" text-anchor="middle" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#7a5b3a">hub.sock</text>
+  <text x="351" y="445" text-anchor="middle" font-size="10" font-weight="500" fill="#7a5b3a">唤醒 / 汇报</text>
+
+    <g>
+      <rect x="38" y="74" width="280" height="266" rx="14" fill="url(#walnut-pm-zh-light)"/>
+      <g clip-path="url(#pm-clip-pm-zh-light)">
+    <path d="M73 74 C78 159 68 266 75 340" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M74.5 74 C79.5 159 69.5 266 76.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M108 74 C103 159 113 266 106 340" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M109.5 74 C104.5 159 114.5 266 107.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M143 74 C148 159 138 266 145 340" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M144.5 74 C149.5 159 139.5 266 146.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M178 74 C173 159 183 266 176 340" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M179.5 74 C174.5 159 184.5 266 177.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M213 74 C218 159 208 266 215 340" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M214.5 74 C219.5 159 209.5 266 216.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M248 74 C243 159 253 266 246 340" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M249.5 74 C244.5 159 254.5 266 247.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M283 74 C288 159 278 266 285 340" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M284.5 74 C289.5 159 279.5 266 286.5 340" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+      </g>
+      <rect x="38" y="74" width="280" height="266" rx="14" fill="none" stroke="rgba(74,39,5,0.42)" stroke-width="1"/>
+      <rect x="39" y="75" width="278" height="264" rx="13" fill="none" stroke="rgba(255,244,228,0.16)" stroke-width="1"/>
+      <rect x="56" y="92" width="28" height="28" rx="7" fill="#ffe6df" stroke="rgba(160,50,30,0.2)"/>
+      <g transform="translate(61 97) scale(2.25)" shape-rendering="crispEdges">
+        <rect x="2" y="1" width="4" height="1" fill="#d94f3d"/>
+        <rect x="1" y="2" width="6" height="5" fill="#e86352"/>
+        <rect x="2" y="7" width="4" height="1" fill="#c94332"/>
+        <rect x="2" y="4" width="1" height="1" fill="#23170d"/>
+        <rect x="5" y="4" width="1" height="1" fill="#23170d"/>
+        <rect x="3" y="0" width="2" height="1" fill="#4f9452"/>
+      </g>
+      <text x="92" y="111" font-size="16" font-weight="600" fill="#fdf6ec">项目经理 PM</text>
+      <text x="300" y="110" text-anchor="end" font-size="10.5" font-weight="500" fill="#f3c356">每项目 1 条会话</text>
+      <line x1="56" y1="132" x2="300" y2="132" stroke="rgba(18,8,2,0.34)" stroke-width="1"/>
+      <line x1="56" y1="133" x2="300" y2="133" stroke="rgba(255,244,228,0.11)" stroke-width="1"/>
+    <text x="56" y="152" font-size="11.5" font-weight="600" fill="#f3c356">持久记忆</text>
+    <text x="56" y="170" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#e6d0b4">pm-memory/ 本地 Markdown，跨厂商保留</text>
+    <line x1="56" y1="180" x2="300" y2="180" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+    <text x="56" y="196" font-size="11.5" font-weight="600" fill="#f3c356">自动交接</text>
+    <text x="56" y="214" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#e6d0b4">后台分叉整理交接，轮间静默换新会话</text>
+    <line x1="56" y1="224" x2="300" y2="224" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+    <text x="56" y="240" font-size="11.5" font-weight="600" fill="#f3c356">无缝切厂</text>
+    <text x="56" y="258" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#e6d0b4">同账本切换模型厂商，保留图与附件</text>
+    <line x1="56" y1="268" x2="300" y2="268" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+    <text x="56" y="284" font-size="11.5" font-weight="600" fill="#f3c356">控制接口</text>
+    <text x="56" y="302" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.8" fill="#e6d0b4">hub CLI → hub.sock (Bearer 令牌)</text>
+    
+    </g>
+
+    <g>
+      <rect x="38" y="362" width="280" height="186" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+      <text x="54" y="388" font-size="13.5" font-weight="600" fill="#23170d">事件回流与人工介入</text>
+      <text x="302" y="387" text-anchor="end" font-size="10.5" font-weight="500" fill="#7a5b3a">按需唤醒</text>
+      <line x1="54" y1="398" x2="302" y2="398" stroke="rgba(110,74,0,0.11)" stroke-width="1"/>
+    <rect x="54" y="402" width="66" height="18" rx="4" fill="#e4f2e8"/>
+    <text x="87" y="415" text-anchor="middle" font-size="10.2" font-weight="600" fill="#26683f">顺利完成</text>
+    <text x="54" y="434" font-size="11.2" fill="#5a4736">自动收工并携带「交棒」推进下游，不打扰 PM</text>
+    <rect x="54" y="446" width="66" height="18" rx="4" fill="#f3eadc"/>
+    <text x="87" y="459" text-anchor="middle" font-size="10.2" font-weight="600" fill="#5e3609">偏离 / 崩溃</text>
+    <text x="54" y="478" font-size="11.2" fill="#5a4736">步骤停在 waiting，唤醒 PM 回答、续时或换厂接手</text>
+    <rect x="54" y="490" width="66" height="18" rx="4" fill="#f3eadc"/>
+    <text x="87" y="503" text-anchor="middle" font-size="10.2" font-weight="600" fill="#5e3609">需要拍板</text>
+    <text x="54" y="522" font-size="11.2" fill="#5a4736">hub ask 挂推荐选项拍板卡至 Web / Router / 飞书</text>
+    </g>
+
+    <g>
+      <rect x="384" y="74" width="398" height="242" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+      <text x="404" y="102" font-size="14.5" font-weight="600" fill="#23170d">SQLite WAL 账本 &amp; DAG 调度器</text>
+      <text x="764" y="101" text-anchor="end" font-size="11" font-weight="500" fill="#7a5b3a">单写事务 · 崩溃恢复</text>
+    <rect x="402" y="122" width="362" height="66" rx="8" fill="#f5efe5" stroke="rgba(110,74,0,0.13)" stroke-width="1"/>
+    <g fill="none" stroke="#b5874a" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="468" y1="155" x2="492" y2="155"/>
+      <path d="M554 155 H568 Q574 155 574 149 V145 Q574 139 580 139 H590"/>
+      <path d="M554 155 H568 Q574 155 574 161 V165 Q574 171 580 171 H590"/>
+      <path d="M662 139 H672 Q678 139 678 145 V149 Q678 155 684 155 H696"/>
+      <path d="M662 171 H672 Q678 171 678 165 V161 Q678 155 684 155 H696"/>
+    </g>
+    <rect x="414" y="143" width="54" height="24" rx="5" fill="#ffffff" stroke="rgba(110,74,0,0.16)"/>
+    <circle cx="425" cy="155" r="3.5" fill="#3a945d"/>
+    <text x="434" y="159" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#23170d">plan</text>
+
+    <rect x="492" y="143" width="62" height="24" rx="5" fill="#ffffff" stroke="rgba(110,74,0,0.16)"/>
+    <circle cx="503" cy="155" r="3.5" fill="#3a945d"/>
+    <text x="512" y="159" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#23170d">impl</text>
+
+    <rect x="590" y="128" width="72" height="22" rx="5" fill="#ffffff" stroke="#b5874a" stroke-width="1.2"/>
+    <circle cx="601" cy="139" r="3.5" fill="#d9872b"/>
+    <text x="610" y="142.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#23170d">review</text>
+
+    <rect x="590" y="160" width="72" height="22" rx="5" fill="#ffffff" stroke="#b5874a" stroke-width="1.2"/>
+    <circle cx="601" cy="171" r="3.5" fill="#d9872b"/>
+    <text x="610" y="174.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="600" fill="#23170d">real</text>
+
+    <rect x="696" y="143" width="58" height="24" rx="5" fill="#ffffff" stroke="rgba(110,74,0,0.16)"/>
+    <circle cx="707" cy="155" r="3.2" fill="none" stroke="#7f6a54" stroke-width="1.4"/>
+    <text x="716" y="159" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#7f6a54">merge</text>
+    <text x="404" y="212" font-size="11.5" font-weight="600" fill="#23170d">落盘优先</text>
+    <text x="468" y="212" font-size="11.5" fill="#5a4736">actions / turns 先写账本再结算，重启续跑不丢回执</text>
+    <line x1="404" y1="226" x2="764" y2="226" stroke="rgba(110,74,0,0.11)" stroke-width="1"/>
+    <text x="404" y="246" font-size="11.5" font-weight="600" fill="#23170d">工作区继承</text>
+    <text x="468" y="246" font-size="11.5" fill="#5a4736">单线复用同一 worktree，分叉/审查自动检出目标提交</text>
+    <line x1="404" y1="260" x2="764" y2="260" stroke="rgba(110,74,0,0.11)" stroke-width="1"/>
+    <text x="404" y="280" font-size="11.5" font-weight="600" fill="#23170d">名额排队</text>
+    <text x="468" y="280" font-size="11.5" fill="#5a4736">slot 锁串行保护独占端口或外部设备，自动出队开工</text>
+    
+    </g>
+
+    <g>
+      <rect x="384" y="344" width="398" height="204" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+      <text x="404" y="372" font-size="14.5" font-weight="600" fill="#23170d">异构驱动收口与异常托底</text>
+      <text x="764" y="371" text-anchor="end" font-size="11" font-weight="500" fill="#7a5b3a">8 家统一接口</text>
+      <line x1="404" y1="384" x2="764" y2="384" stroke="rgba(110,74,0,0.11)" stroke-width="1"/>
+    <text x="404" y="406" font-size="12" font-weight="600" fill="#23170d">协议适配</text>
+    <text x="404" y="424" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11" fill="#5a4736">stream-json · app-server JSON-RPC · ACP · RPC</text>
+    <line x1="404" y1="436" x2="764" y2="436" stroke="rgba(110,74,0,0.11)" stroke-width="1"/>
+    <text x="404" y="454" font-size="12" font-weight="600" fill="#23170d">停止状态机</text>
+    <text x="404" y="472" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5a4736">stopId 幂等 → 中断信号 → 超时升级 SIGKILL / taskkill</text>
+    <line x1="404" y1="484" x2="764" y2="484" stroke="rgba(110,74,0,0.11)" stroke-width="1"/>
+    <text x="404" y="502" font-size="12" font-weight="600" fill="#23170d">异常与限额</text>
+    <text x="404" y="520" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="11.5" fill="#5a4736">429 额度 / 401 鉴权 / 会话恢复回退 / 进程账本关机栅栏</text>
+    
+    </g>
+
+  <g>
+    <rect x="842" y="74" width="320" height="116" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="860" cy="98" r="4" fill="#4d936c"/>
+    <text x="871" y="102.5" font-size="13.5" font-weight="600" fill="#23170d">Worker #1 · 实现步</text>
+    <text x="1146" y="102" text-anchor="end" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#7f6a54">Codex · app-server</text>
+    <rect x="858" y="118" width="98" height="20" rx="5" fill="#f3eadc"/>
+    <text x="907" y="131.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5e3609">独立 git worktree</text>
+    <rect x="964" y="118" width="96" height="20" rx="5" fill="#f5efe5"/>
+    <text x="1012" y="131.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5a4736">可写外层沙箱</text>
+    <text x="858" y="162" font-size="11.2" fill="#7f6a54">仅可写当前 worktree；禁读账本、密钥与 admin.sock</text>
+  </g>
+  <g>
+    <rect x="842" y="204" width="320" height="116" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="860" cy="228" r="4" fill="#4c89b8"/>
+    <text x="871" y="232.5" font-size="13.5" font-weight="600" fill="#23170d">Worker #2 · 独立审查</text>
+    <text x="1146" y="232" text-anchor="end" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#7f6a54">Antigravity · ACP</text>
+    <rect x="858" y="248" width="104" height="20" rx="5" fill="#f3eadc"/>
+    <text x="910" y="261.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5e3609">detached 只读目录</text>
+    <rect x="970" y="248" width="96" height="20" rx="5" fill="#f5efe5"/>
+    <text x="1018" y="261.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5a4736">禁写 + 禁推远端</text>
+    <text x="858" y="292" font-size="11.2" fill="#7f6a54">全盘禁写并拦截 SSH / 云凭据 / .env；核验提交号</text>
+  </g>
+  <g>
+    <rect x="842" y="334" width="320" height="116" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="860" cy="358" r="4" fill="#d97745"/>
+    <text x="871" y="362.5" font-size="13.5" font-weight="600" fill="#23170d">Worker #3 · 隔离实测</text>
+    <text x="1146" y="362" text-anchor="end" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#7f6a54">Claude · stream-json</text>
+    <rect x="858" y="378" width="98" height="20" rx="5" fill="#f3eadc"/>
+    <text x="907" y="391.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5e3609">独立临时数据目录</text>
+    <rect x="964" y="378" width="70" height="20" rx="5" fill="#f5efe5"/>
+    <text x="999" y="391.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5a4736">无头浏览器</text>
+    <text x="858" y="422" font-size="11.2" fill="#7f6a54">实跑服务与 UI 截图/录屏验证，结束自动回收临时目录</text>
+  </g>
+
+    <g>
+      <rect x="842" y="466" width="320" height="82" rx="12" fill="url(#walnut-pm-zh-light)"/>
+      <g clip-path="url(#os-clip-pm-zh-light)">
+    <path d="M878 466 C883 492 873 525 880 548" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M879.5 466 C884.5 492 874.5 525 881.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M913 466 C908 492 918 525 911 548" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M914.5 466 C909.5 492 919.5 525 912.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M949 466 C954 492 944 525 951 548" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M950.5 466 C955.5 492 945.5 525 952.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M984 466 C979 492 989 525 982 548" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M985.5 466 C980.5 492 990.5 525 983.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M1020 466 C1025 492 1015 525 1022 548" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M1021.5 466 C1026.5 492 1016.5 525 1023.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M1055 466 C1050 492 1060 525 1053 548" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M1056.5 466 C1051.5 492 1061.5 525 1054.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M1091 466 C1096 492 1086 525 1093 548" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M1092.5 466 C1097.5 492 1087.5 525 1094.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M1126 466 C1121 492 1131 525 1124 548" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M1127.5 466 C1122.5 492 1132.5 525 1125.5 548" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+      </g>
+      <rect x="842" y="466" width="320" height="82" rx="12" fill="none" stroke="rgba(74,39,5,0.42)" stroke-width="1"/>
+      <rect x="843" y="467" width="318" height="80" rx="11" fill="none" stroke="rgba(255,244,228,0.16)" stroke-width="1"/>
+      <g transform="translate(860 478)"><g fill="none" stroke="#f3c356" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 1.6L12 3.6v3.5c0 3-2.1 4.9-5 5.8-2.9-.9-5-2.8-5-5.8V3.6z"/>
+    <path d="M4.8 7.1l1.5 1.5 3-3"/>
+  </g></g>
+      <text x="880" y="489" font-size="12" font-weight="600" fill="#fdf6ec">三端原生 OS 外层沙箱</text>
+      <line x1="858" y1="496" x2="1146" y2="496" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+    <text x="895.3333333333334" y="514" text-anchor="middle" font-size="11" font-weight="600" fill="#f3c356">macOS</text>
+    <text x="895.3333333333334" y="532" text-anchor="middle" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" fill="#fdf6ec">sandbox-exec</text>
+    <line x1="949" y1="500" x2="949" y2="536" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+    <text x="1002" y="514" text-anchor="middle" font-size="11" font-weight="600" fill="#f3c356">Linux</text>
+    <text x="1002" y="532" text-anchor="middle" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" fill="#fdf6ec">bubblewrap</text>
+    <line x1="1055" y1="500" x2="1055" y2="536" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+    <text x="1108.6666666666665" y="514" text-anchor="middle" font-size="11" font-weight="600" fill="#f3c356">Windows</text>
+    <text x="1108.6666666666665" y="532" text-anchor="middle" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" fill="#fdf6ec">Job + ACL + MXC</text>
+    
+    </g>
+  </g>
+</svg>

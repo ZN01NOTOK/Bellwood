@@ -1,48 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 524" width="1200" height="524" role="img" aria-label="Bellwood architecture: Desktop and Web workbench, paired computers, and direct Feishu connect to the local Bellwood engine, coordinating Router, Project Managers, and sandboxed parallel workspaces across eight local coding agent CLIs">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 524" width="1200" height="524" role="img" aria-label="Bellwood system architecture: Desktop and Web UI, mTLS multi-device mesh, and outbound Feishu WebSocket connecting to the local daemon, routing through Router, Project Managers, and Task Graph drivers to eight local agent CLIs">
   <defs>
-    <pattern id="dots-en-light" width="24" height="24" patternUnits="userSpaceOnUse">
+    <pattern id="dots-arch-en-light" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="12" cy="12" r="0.9" fill="rgba(110,74,0,0.08)"/>
     </pattern>
-    <linearGradient id="walnut-en-light" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="walnut-arch-en-light" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#63370a"/>
       <stop offset="100%" stop-color="#4a2705"/>
     </linearGradient>
-    <clipPath id="core-clip-en-light">
+    <clipPath id="core-clip-arch-en-light">
       <rect x="376" y="78" width="448" height="410" rx="16"/>
     </clipPath>
   </defs>
-
   <g font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif">
     <rect x="16" y="16" width="1168" height="492" rx="16" fill="#fbf8f3" stroke="rgba(110,74,0,0.14)" stroke-width="1"/>
-    <rect x="16" y="16" width="1168" height="492" rx="16" fill="url(#dots-en-light)"/>
-
-    <text x="42" y="56" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#7a5b3a">ENTRY POINTS</text>
-    <text x="378" y="56" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#7a5b3a">BELLWOOD LOCAL ENGINE</text>
-    <text x="894" y="56" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#7a5b3a">8 LOCAL AGENT CLIS</text>
-
-  <g fill="none" stroke="#b98d52" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="16" y="16" width="1168" height="492" rx="16" fill="url(#dots-arch-en-light)"/>
+    <text x="42" y="56" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#7a5b3a">INGRESS</text>
+    <text x="378" y="56" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#7a5b3a">BELLWOOD LOCAL DAEMON</text>
+    <text x="894" y="56" font-size="11.5" font-weight="600" letter-spacing="1.2" fill="#7a5b3a">LOCAL AGENT CLIS (8)</text>
+  <g fill="none" stroke="#b5874a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
     <path d="M308 137 H330 Q342 137 342 149 V417 Q342 429 330 429 H308"/>
     <line x1="308" y1="283" x2="371" y2="283"/>
     <path d="M366 278.5 L372.5 283 L366 287.5"/>
   </g>
-  <g fill="#fbf8f3" stroke="#b98d52" stroke-width="1.6">
+  <g fill="#fbf8f3" stroke="#b5874a" stroke-width="1.6">
     <circle cx="308" cy="137" r="3.2"/>
     <circle cx="308" cy="283" r="3.2"/>
     <circle cx="308" cy="429" r="3.2"/>
   </g>
-  <g fill="none" stroke="#b98d52" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <g fill="none" stroke="#b5874a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
     <line x1="824" y1="283" x2="858" y2="283"/>
-    <path d="M887 115 H870 Q858 115 858 127 V367 Q858 379 870 379 H887"/>
-    <line x1="858" y1="203" x2="887" y2="203"/>
-    <line x1="858" y1="291" x2="887" y2="291"/>
-    <path d="M883 111 L889 115 L883 119"/>
-    <path d="M883 199 L889 203 L883 207"/>
-    <path d="M883 287 L889 291 L883 295"/>
-    <path d="M883 375 L889 379 L883 383"/>
+    <path d="M887 124 H870 Q858 124 858 136 V430 Q858 442 870 442 H887"/>
+    <line x1="858" y1="230" x2="887" y2="230"/>
+    <line x1="858" y1="336" x2="887" y2="336"/>
+    <path d="M883 120 L889 124 L883 128"/>
+    <path d="M883 226 L889 230 L883 234"/>
+    <path d="M883 332 L889 336 L883 340"/>
+    <path d="M883 438 L889 442 L883 446"/>
   </g>
   <circle cx="824" cy="283" r="3.4" fill="#f3c356" stroke="#63370a" stroke-width="1.4"/>
   <g>
-    <rect x="40" y="78" width="268" height="118" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
+    <rect x="40" y="78" width="268" height="118" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
     <rect x="58" y="96" width="32" height="32" rx="8" fill="#f5ecde"/>
     <g transform="translate(64 102)"><g fill="none" stroke="#6a3b08" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
       <rect x="2" y="3" width="16" height="12" rx="2.5"/>
@@ -50,12 +47,12 @@
       <line x1="7" y1="18" x2="13" y2="18"/>
       <line x1="10" y1="15" x2="10" y2="18"/>
     </g></g>
-    <text x="102" y="117" font-size="14.5" font-weight="600" fill="#23170d">Desktop &amp; Web</text>
-    <text x="58" y="152" font-size="12.5" font-weight="500" fill="#655240">macOS, Windows, Linux</text>
-    <text x="58" y="174" font-size="12" fill="#8b745d">Runs locally on your own machine</text>
+    <text x="102" y="117" font-size="14.5" font-weight="600" fill="#23170d">Desktop &amp; Web UI</text>
+    <text x="58" y="152" font-size="12.5" font-weight="500" fill="#5a4736">macOS / Windows / Linux</text>
+    <text x="58" y="174" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#7f6a54">127.0.0.1:4317 · HTTP + WS</text>
   </g>
   <g>
-    <rect x="40" y="224" width="268" height="118" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
+    <rect x="40" y="224" width="268" height="118" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
     <rect x="58" y="242" width="32" height="32" rx="8" fill="#f5ecde"/>
     <g transform="translate(64 248)"><g fill="none" stroke="#6a3b08" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
       <rect x="1.8" y="3" width="7.2" height="5.6" rx="1.4"/>
@@ -63,55 +60,53 @@
       <path d="M9 5.8h3.5a2 2 0 0 1 2 2V11.4"/>
       <path d="M11 14.2H7.5a2 2 0 0 1-2-2V8.6"/>
     </g></g>
-    <text x="102" y="263" font-size="14.5" font-weight="600" fill="#23170d">Paired Computers</text>
-    <text x="58" y="298" font-size="12.5" font-weight="500" fill="#655240">Simple pairing, direct over LAN</text>
-    <text x="58" y="320" font-size="12" fill="#8b745d">Blind E2E relay across networks</text>
+    <text x="102" y="263" font-size="14.5" font-weight="600" fill="#23170d">Multi-Device Mesh</text>
+    <text x="58" y="298" font-size="12.5" font-weight="500" fill="#5a4736">Direct LAN · mTLS 1.3</text>
+    <text x="58" y="320" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="12" fill="#7f6a54">Ed25519 trust · Blind E2E relay</text>
   </g>
   <g>
-    <rect x="40" y="370" width="268" height="118" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
+    <rect x="40" y="370" width="268" height="118" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
     <rect x="58" y="388" width="32" height="32" rx="8" fill="#f5ecde"/>
     <g transform="translate(64 394)"><g fill="none" stroke="#6a3b08" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
     <path d="M3 5.2A2.4 2.4 0 0 1 5.4 2.8h9.2A2.4 2.4 0 0 1 17 5.2v6.2a2.4 2.4 0 0 1-2.4 2.4H8.2L4.4 17v-3.2H5.4A2.4 2.4 0 0 1 3 11.4z"/>
     <line x1="6.8" y1="7.2" x2="13.2" y2="7.2"/>
     <line x1="6.8" y1="10.2" x2="11" y2="10.2"/>
   </g></g>
-    <text x="102" y="409" font-size="14.5" font-weight="600" fill="#23170d">Direct Feishu</text>
-    <text x="58" y="444" font-size="12.5" font-weight="500" fill="#655240">Outbound link, no public server</text>
-    <text x="58" y="466" font-size="12" fill="#8b745d">Auto failover, @bot in team chats</text>
+    <text x="102" y="409" font-size="14.5" font-weight="600" fill="#23170d">Feishu Outbound Link</text>
+    <text x="58" y="444" font-size="12.5" font-weight="500" fill="#5a4736">Outbound WebSocket (no server)</text>
+    <text x="58" y="466" font-family="-apple-system, BlinkMacSystemFont, &quot;SF Pro Text&quot;, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Hiragino Sans GB&quot;, &quot;Microsoft YaHei&quot;, Helvetica, Arial, sans-serif" font-size="12" fill="#7f6a54">Hub-lease failover · Catch-up sync</text>
   </g>
-
     <g>
-      <rect x="376" y="78" width="448" height="410" rx="16" fill="url(#walnut-en-light)"/>
-      <g clip-path="url(#core-clip-en-light)">
-    <path d="M398 78 C403 195 393 365 400 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
-    <path d="M399.5 78 C404.5 195 394.5 365 401.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M428 78 C423 195 433 365 426 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M429.5 78 C424.5 195 434.5 365 427.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M464 78 C469 195 459 365 466 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M465.5 78 C470.5 195 460.5 365 467.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M502 78 C497 195 507 365 500 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
-    <path d="M503.5 78 C498.5 195 508.5 365 501.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M548 78 C553 195 543 365 550 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M549.5 78 C554.5 195 544.5 365 551.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M594 78 C589 195 599 365 592 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M595.5 78 C590.5 195 600.5 365 593.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M636 78 C641 195 631 365 638 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
-    <path d="M637.5 78 C642.5 195 632.5 365 639.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M682 78 C677 195 687 365 680 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M683.5 78 C678.5 195 688.5 365 681.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M728 78 C733 195 723 365 730 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M729.5 78 C734.5 195 724.5 365 731.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M768 78 C763 195 773 365 766 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
-    <path d="M769.5 78 C764.5 195 774.5 365 767.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-    <path d="M804 78 C809 195 799 365 806 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
-    <path d="M805.5 78 C810.5 195 800.5 365 807.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
-        <rect x="376" y="434" width="448" height="54" fill="rgba(18,8,2,0.22)"/>
+      <rect x="376" y="78" width="448" height="410" rx="16" fill="url(#walnut-arch-en-light)"/>
+      <g clip-path="url(#core-clip-arch-en-light)">
+    <path d="M413 78 C418 209 408 373 415 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M414.5 78 C419.5 209 409.5 373 416.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M451 78 C446 209 456 373 449 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M452.5 78 C447.5 209 457.5 373 450.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M488 78 C493 209 483 373 490 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M489.5 78 C494.5 209 484.5 373 491.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M525 78 C520 209 530 373 523 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M526.5 78 C521.5 209 531.5 373 524.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M563 78 C568 209 558 373 565 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M564.5 78 C569.5 209 559.5 373 566.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M600 78 C595 209 605 373 598 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M601.5 78 C596.5 209 606.5 373 599.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M637 78 C642 209 632 373 639 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M638.5 78 C643.5 209 633.5 373 640.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M675 78 C670 209 680 373 673 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M676.5 78 C671.5 209 681.5 373 674.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M712 78 C717 209 707 373 714 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M713.5 78 C718.5 209 708.5 373 715.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M749 78 C744 209 754 373 747 488" stroke="#180a02" stroke-opacity="0.10" stroke-width="1.4" fill="none"/>
+    <path d="M750.5 78 C745.5 209 755.5 373 748.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+    <path d="M787 78 C792 209 782 373 789 488" stroke="#180a02" stroke-opacity="0.065" stroke-width="1.4" fill="none"/>
+    <path d="M788.5 78 C793.5 209 783.5 373 790.5 488" stroke="#f3cfa3" stroke-opacity="0.045" stroke-width="1" fill="none"/>
+        <rect x="376" y="434" width="448" height="54" fill="rgba(18,8,2,0.24)"/>
         <line x1="376" y1="434" x2="824" y2="434" stroke="rgba(18,8,2,0.34)" stroke-width="1"/>
         <line x1="376" y1="435" x2="824" y2="435" stroke="rgba(255,244,228,0.11)" stroke-width="1"/>
       </g>
       <rect x="376" y="78" width="448" height="410" rx="16" fill="none" stroke="rgba(74,39,5,0.42)" stroke-width="1"/>
       <rect x="377" y="79" width="446" height="408" rx="15" fill="none" stroke="rgba(255,244,228,0.16)" stroke-width="1"/>
-
       <rect x="398" y="96" width="30" height="30" rx="7.5" fill="#fff3da" stroke="rgba(122,74,0,0.22)"/>
       <g transform="translate(404 102) scale(3)" shape-rendering="crispEdges">
         <path d="M2 0H4V1H5V3H6V5H0V3H1V4H5V3H4V1H2V3H1V1H2Z" fill="#8a5300"/>
@@ -119,109 +114,114 @@
         <path d="M2 5H4V6H2Z" fill="#ff7a1a"/>
       </g>
       <text x="438" y="117" font-size="19" font-weight="600" letter-spacing="-0.2" fill="#fdf6ec">Bellwood</text>
-
-      <rect x="606" y="99" width="196" height="24" rx="6" fill="rgba(255,244,228,0.12)"/>
-      <text x="704" y="115" text-anchor="middle" font-size="11.5" font-weight="500" fill="#f6e5cc">Local daemon, code stays yours</text>
-
+      <rect x="596" y="99" width="206" height="24" rx="6" fill="rgba(255,244,228,0.12)"/>
+      <text x="699" y="115" text-anchor="middle" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11" font-weight="500" fill="#f6e5cc">127.0.0.1:4317 · SQLite WAL</text>
       <line x1="398" y1="142" x2="802" y2="142" stroke="rgba(18,8,2,0.34)" stroke-width="1"/>
       <line x1="398" y1="143" x2="802" y2="143" stroke="rgba(255,244,228,0.11)" stroke-width="1"/>
-
-      <line x1="406" y1="186" x2="406" y2="354" stroke="rgba(243,195,86,0.45)" stroke-width="1.5"/>
+      <line x1="406" y1="186" x2="406" y2="354" stroke="rgba(243,195,86,0.48)" stroke-width="1.5"/>
       <path d="M403 221 L406 226 L409 221" fill="none" stroke="#f3c356" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="M403 311 L406 316 L409 311" fill="none" stroke="#f3c356" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-
   <circle cx="406" cy="180" r="4.5" fill="#63370a" stroke="#f3c356" stroke-width="1.6"/>
   <text x="428" y="184" font-size="15" font-weight="600" fill="#fdf6ec">Router</text>
-  <text x="800" y="183" text-anchor="end" font-size="11.5" font-weight="500" fill="#f3c356">Global inbox</text>
-  <text x="428" y="206" font-size="12.5" fill="#e3ccb0">Aggregates decisions and replies across</text>
-  <text x="428" y="224" font-size="12.5" fill="#e3ccb0">all paired computers by project name</text>
-  <line x1="428" y1="236" x2="800" y2="236" stroke="rgba(255,244,228,0.12)" stroke-width="1"/>
+  <text x="800" y="183" text-anchor="end" font-size="11.5" font-weight="500" fill="#f3c356">Global dispatch</text>
+  <text x="428" y="206" font-size="12.5" fill="#e6d0b4">Two-tier project digest, stateless turn routing,</text>
+  <text x="428" y="224" font-size="12.5" fill="#e6d0b4">cross-device decision cards and deliveries</text>
+  <line x1="428" y1="236" x2="800" y2="236" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
   <circle cx="406" cy="270" r="5.2" fill="#f3c356" stroke="#fdf6ec" stroke-width="1.5"/>
   <text x="428" y="274" font-size="15" font-weight="600" fill="#fdf6ec">Project Manager</text>
-  <text x="800" y="273" text-anchor="end" font-size="11.5" font-weight="500" fill="#f3c356">One thread per project</text>
-  <text x="428" y="296" font-size="12.5" fill="#e3ccb0">Local Markdown memory, background</text>
-  <text x="428" y="314" font-size="12.5" fill="#e3ccb0">handover, and one-click vendor switch</text>
-  <line x1="428" y1="326" x2="800" y2="326" stroke="rgba(255,244,228,0.12)" stroke-width="1"/>
+  <text x="800" y="273" text-anchor="end" font-size="11.5" font-weight="500" fill="#f3c356">1 thread / project</text>
+  <text x="428" y="296" font-size="12.5" fill="#e6d0b4">Local Markdown memory, background fork handover,</text>
+  <text x="428" y="314" font-size="12.5" fill="#e6d0b4">instant cross-vendor switching on shared ledger</text>
+  <line x1="428" y1="326" x2="800" y2="326" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
   <circle cx="406" cy="360" r="4.5" fill="#63370a" stroke="#f3c356" stroke-width="1.6"/>
-  <text x="428" y="364" font-size="15" font-weight="600" fill="#fdf6ec">Isolated Execution Core</text>
-  <text x="800" y="363" text-anchor="end" font-size="11.5" font-weight="500" fill="#f3c356">Dependable parallel</text>
-  <text x="428" y="386" font-size="12.5" fill="#e3ccb0">Parallel Task Graphs in isolated worktrees,</text>
-  <text x="428" y="404" font-size="12.5" fill="#e3ccb0">absorbing CLI quirks and crashes cleanly</text>
+  <text x="428" y="364" font-size="15" font-weight="600" fill="#fdf6ec">Task Graph &amp; Driver Core</text>
+  <text x="800" y="363" text-anchor="end" font-size="11.5" font-weight="500" fill="#f3c356">Parallel runtime</text>
+  <text x="428" y="386" font-size="12.5" fill="#e6d0b4">DAG auto-handoff, isolated git worktrees,</text>
+  <text x="428" y="404" font-size="12.5" fill="#e6d0b4">unifies stream-json, app-server, ACP, and RPC</text>
 
-  <g transform="translate(399 454)"><g fill="none" stroke="#f3c356" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(392 454)"><g fill="none" stroke="#f3c356" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="7" cy="3.5" rx="5" ry="2"/>
       <path d="M2 3.5v7c0 1.1 2.24 2 5 2s5-.9 5-2v-7"/>
       <path d="M2 7c0 1.1 2.24 2 5 2s5-.9 5-2"/>
     </g></g>
-  <text x="419" y="465" font-size="12" font-weight="500" fill="#fdf6ec">Durable ledger</text>
-  <line x1="525" y1="448" x2="525" y2="474" stroke="rgba(255,244,228,0.12)" stroke-width="1"/>
-  <g transform="translate(546 454)"><g fill="none" stroke="#f3c356" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <text x="412" y="465" font-size="11.5" font-weight="500" fill="#fdf6ec">SQLite WAL ledger</text>
+  <line x1="525" y1="448" x2="525" y2="474" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
+  <g transform="translate(541 454)"><g fill="none" stroke="#f3c356" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="7" cy="7" r="5.3"/>
       <rect x="4.8" y="4.8" width="4.4" height="4.4" rx="0.8" fill="#f3c356" stroke="none"/>
     </g></g>
-  <text x="566" y="465" font-size="12" font-weight="500" fill="#fdf6ec">Clean teardown</text>
-  <line x1="675" y1="448" x2="675" y2="474" stroke="rgba(255,244,228,0.12)" stroke-width="1"/>
+  <text x="561" y="465" font-size="11.5" font-weight="500" fill="#fdf6ec">Process-tree stop</text>
+  <line x1="675" y1="448" x2="675" y2="474" stroke="rgba(255,244,228,0.13)" stroke-width="1"/>
   <g transform="translate(687 454)"><g fill="none" stroke="#f3c356" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
     <path d="M7 1.6L12 3.6v3.5c0 3-2.1 4.9-5 5.8-2.9-.9-5-2.8-5-5.8V3.6z"/>
     <path d="M4.8 7.1l1.5 1.5 3-3"/>
   </g></g>
-  <text x="707" y="465" font-size="12" font-weight="500" fill="#fdf6ec">Native OS sandbox</text>
+  <text x="707" y="465" font-size="11.5" font-weight="500" fill="#fdf6ec">Native OS sandbox</text>
 
     </g>
-
   <g>
-    <rect x="892" y="78" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="909" cy="104" r="3.6" fill="#d97745"/>
-    <text x="920" y="109" font-size="13.5" font-weight="600" fill="#23170d">Claude Code</text>
-    <text x="906" y="132" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">claude</text>
+    <rect x="892" y="78" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="908" cy="104" r="3.6" fill="#d97745"/>
+    <text x="918" y="109" font-size="13.5" font-weight="600" fill="#23170d">Claude Code</text>
+    <text x="906" y="133" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">claude</text>
+    <rect x="906" y="142" width="85.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="913" y="154.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">stream-json</text>
   </g>
   <g>
-    <rect x="1032" y="78" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="1049" cy="104" r="3.6" fill="#4c89b8"/>
-    <text x="1060" y="109" font-size="13.5" font-weight="600" fill="#23170d">Antigravity</text>
-    <text x="1046" y="132" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">agy</text>
+    <rect x="1032" y="78" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="1048" cy="104" r="3.6" fill="#4c89b8"/>
+    <text x="1058" y="109" font-size="13.5" font-weight="600" fill="#23170d">Antigravity</text>
+    <text x="1046" y="133" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">agy</text>
+    <rect x="1046" y="142" width="33.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="1053" y="154.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">ACP</text>
   </g>
   <g>
-    <rect x="892" y="166" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="909" cy="192" r="3.6" fill="#4d936c"/>
-    <text x="920" y="197" font-size="13.5" font-weight="600" fill="#23170d">Codex</text>
-    <text x="906" y="220" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">codex</text>
+    <rect x="892" y="184" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="908" cy="210" r="3.6" fill="#4d936c"/>
+    <text x="918" y="215" font-size="13.5" font-weight="600" fill="#23170d">Codex</text>
+    <text x="906" y="239" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">codex</text>
+    <rect x="906" y="248" width="79" height="18" rx="4" fill="#f3eadc"/>
+    <text x="913" y="260.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">app-server</text>
   </g>
   <g>
-    <rect x="1032" y="166" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="1049" cy="192" r="3.6" fill="#c4963c"/>
-    <text x="1060" y="197" font-size="13.5" font-weight="600" fill="#23170d">Pi</text>
-    <text x="1046" y="220" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">pi</text>
+    <rect x="1032" y="184" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="1048" cy="210" r="3.6" fill="#c4963c"/>
+    <text x="1058" y="215" font-size="13.5" font-weight="600" fill="#23170d">Pi</text>
+    <text x="1046" y="239" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">pi</text>
+    <rect x="1046" y="248" width="33.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="1053" y="260.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">RPC</text>
   </g>
   <g>
-    <rect x="892" y="254" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="909" cy="280" r="3.6" fill="#5c79b5"/>
-    <text x="920" y="285" font-size="13.5" font-weight="600" fill="#23170d">DeepSeek</text>
-    <text x="906" y="308" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">dsh</text>
+    <rect x="892" y="290" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="908" cy="316" r="3.6" fill="#5c79b5"/>
+    <text x="918" y="321" font-size="13.5" font-weight="600" fill="#23170d">DeepSeek</text>
+    <text x="906" y="345" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">dsh</text>
+    <rect x="906" y="354" width="33.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="913" y="366.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">ACP</text>
   </g>
   <g>
-    <rect x="1032" y="254" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="1049" cy="280" r="3.6" fill="#8d7b68"/>
-    <text x="1060" y="285" font-size="13.5" font-weight="600" fill="#23170d">Cursor</text>
-    <text x="1046" y="308" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">cursor-agent</text>
+    <rect x="1032" y="290" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="1048" cy="316" r="3.6" fill="#8d7b68"/>
+    <text x="1058" y="321" font-size="13.5" font-weight="600" fill="#23170d">Cursor</text>
+    <text x="1046" y="345" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">cursor-agent</text>
+    <rect x="1046" y="354" width="33.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="1053" y="366.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">ACP</text>
   </g>
   <g>
-    <rect x="892" y="342" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="909" cy="368" r="3.6" fill="#b86b52"/>
-    <text x="920" y="373" font-size="13.5" font-weight="600" fill="#23170d">OpenCode</text>
-    <text x="906" y="396" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">opencode</text>
+    <rect x="892" y="396" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="908" cy="422" r="3.6" fill="#b86b52"/>
+    <text x="918" y="427" font-size="13.5" font-weight="600" fill="#23170d">OpenCode</text>
+    <text x="906" y="451" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">opencode</text>
+    <rect x="906" y="460" width="33.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="913" y="472.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">ACP</text>
   </g>
   <g>
-    <rect x="1032" y="342" width="128" height="74" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.15)" stroke-width="1"/>
-    <circle cx="1049" cy="368" r="3.6" fill="#3f908c"/>
-    <text x="1060" y="373" font-size="13.5" font-weight="600" fill="#23170d">Kimi Code</text>
-    <text x="1046" y="396" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#8b745d">kimi</text>
+    <rect x="1032" y="396" width="128" height="92" rx="10" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
+    <circle cx="1048" cy="422" r="3.6" fill="#3f908c"/>
+    <text x="1058" y="427" font-size="13.5" font-weight="600" fill="#23170d">Kimi Code</text>
+    <text x="1046" y="451" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="11.5" fill="#5a4736">kimi</text>
+    <rect x="1046" y="460" width="33.5" height="18" rx="4" fill="#f3eadc"/>
+    <text x="1053" y="472.5" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10" font-weight="500" fill="#5e3609">ACP</text>
   </g>
-
-    <g>
-      <rect x="892" y="432" width="268" height="56" rx="10" fill="#f4ede1" stroke="rgba(110,74,0,0.13)" stroke-width="1"/>
-      <text x="1026" y="456" text-anchor="middle" font-size="12.5" font-weight="600" fill="#23170d">Your own account or API key</text>
-      <text x="1026" y="475" text-anchor="middle" font-size="11.5" fill="#655240">No proxy or resale, all run locally</text>
-    </g>
   </g>
 </svg>

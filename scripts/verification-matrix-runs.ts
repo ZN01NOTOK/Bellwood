@@ -52,6 +52,47 @@ const MAX_JOB_PAGES = 5;
 
 type RequiredJob = { name: string; steps: readonly string[] };
 
+export interface RequiredWorkflowJob {
+  readonly name: string;
+  readonly steps: readonly string[];
+}
+
+/**
+ * Precondition: workflowsDir contains workflowFile with a matrix.shard array of contiguous 1/N..N/N entries and a test step referencing matrix.shard.
+ * Postcondition: returns the ordered RequiredWorkflowJob list derived directly from workflowFile YAML.
+ * Throws Error when the workflow, job, shard matrix, or matching test step is missing or non-contiguous.
+ */
+export function readWorkflowShardJobs(workflowsDir: string, workflowFile: string, jobId?: string): RequiredWorkflowJob[] {
+  void workflowsDir;
+  void workflowFile;
+  void jobId;
+  throw new Error("Not implemented");
+}
+
+/**
+ * Postcondition: returns the offline CI job expectations with check.yml and macos.yml shards derived from workflowsDir YAML.
+ */
+export function readRequiredOfflineJobs(workflowsDir?: string): Partial<Record<string, readonly RequiredWorkflowJob[]>> {
+  void workflowsDir;
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: workflowsDir contains workflowFile and any local reusable workflows it calls via uses: ./.github/workflows/...
+ * Postcondition: returns the total number of matrix-expanded jobs targeting platform across workflowFile and its reusable workflow calls.
+ * Throws Error on missing local reusable workflows or cyclic workflow references.
+ */
+export function countWorkflowPlatformJobs(
+  workflowsDir: string,
+  workflowFile: string,
+  platform: VerificationPlatform,
+): number {
+  void workflowsDir;
+  void workflowFile;
+  void platform;
+  throw new Error("Not implemented");
+}
+
 function shardJobs(job: string, count: number): RequiredJob[] {
   return Array.from({ length: count }, (_, index) => {
     const shard = `${index + 1}/${count}`;
@@ -283,7 +324,7 @@ function verifyRunJobs(
 
 export async function verifyRecordedRunsOnline(
   matrix: VerificationMatrix,
-  opts?: { fetcher?: GitHubRunFetcher; expectedRepo?: string },
+  opts?: { fetcher?: GitHubRunFetcher; expectedRepo?: string; workflowsDir?: string },
 ): Promise<MatrixValidationProblem[]> {
   const fetcher = opts?.fetcher ?? defaultGitHubRunFetcher;
   const expectedRepo = opts?.expectedRepo?.trim().toLowerCase();

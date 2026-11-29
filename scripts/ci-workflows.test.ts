@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import { MESH_DEFAULT_RELAY_URL } from "../src/shared/limits.ts";
 import { matchStampPaths, parseStampPaths } from "./review-stamp-gate.ts";
 import { REPO_ROOT, STAGED_RUNTIME_INPUTS } from "./stage-runtime-common.ts";
+import { countWorkflowPlatformJobs } from "./verification-matrix-runs.ts";
 
 interface TriggerFilter {
   branches?: string[];
@@ -23,6 +24,7 @@ interface Step {
 }
 
 interface Job {
+  strategy?: { matrix?: { shard?: string[] } };
   uses?: string;
   "runs-on"?: string;
   needs?: string | string[];
@@ -349,6 +351,8 @@ describe(".github/workflows", () => {
   });
 
   it("run the macOS suite from one reusable macos.yml that nightly.yml and release.yml both call", () => {
+    expect(workflow("macos.yml").jobs.macos?.strategy?.matrix?.shard).toEqual(["1/4", "2/4", "3/4", "4/4"]);
+    expect(countWorkflowPlatformJobs(WORKFLOW_DIR, "release.yml", "macos")).toBeLessThanOrEqual(5);
     expect(workflow("macos.yml").on).toHaveProperty("workflow_call");
     expect(workflow("nightly.yml").jobs.macos?.uses).toBe("./.github/workflows/macos.yml");
     expect(workflow("release.yml").jobs.macos?.uses).toBe("./.github/workflows/macos.yml");

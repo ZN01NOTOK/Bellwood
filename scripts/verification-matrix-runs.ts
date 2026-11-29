@@ -50,70 +50,83 @@ const GITHUB_RUN_URL_CAPTURE_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?$/;
 const MAX_JOB_PAGES = 5;
 
-type RequiredJob = { name: string; steps: readonly string[] };
+const WINDOWS_JOB = "windows (fusa-win-helper & integration)";
 
 export interface RequiredWorkflowJob {
   readonly name: string;
   readonly steps: readonly string[];
 }
 
-/**
- * Precondition: workflowsDir contains workflowFile with a matrix.shard array of contiguous 1/N..N/N entries and a test step referencing matrix.shard.
- * Postcondition: returns the ordered RequiredWorkflowJob list derived directly from workflowFile YAML.
- * Throws Error when the workflow, job, shard matrix, or matching test step is missing or non-contiguous.
- */
-export function readWorkflowShardJobs(workflowsDir: string, workflowFile: string, jobId?: string): RequiredWorkflowJob[] {
-  void workflowsDir;
-  void workflowFile;
-  void jobId;
-  throw new Error("Not implemented");
+function workflowJobs(workflowsDir: string, file: string): Record<string, ParsedWorkflowJob> {
+  if (basename(file) !== file) throw new Error(`Expected workflow filename, got ${file}`);
+  const workflow = parseYaml(readFileSync(join(workflowsDir, file), "utf8")) as ParsedWorkflow;
+  if (!workflow?.jobs) throw new Error(`Missing workflow jobs in ${file}`);
+  return workflow.jobs;
 }
 
-/**
- * Postcondition: returns the offline CI job expectations with check.yml and macos.yml shards derived from workflowsDir YAML.
- */
-export function readRequiredOfflineJobs(workflowsDir?: string): Partial<Record<string, readonly RequiredWorkflowJob[]>> {
-  void workflowsDir;
-  throw new Error("Not implemented");
+const SHARD_TOKEN = /\$\{\{\s*matrix\.shard\s*\}\}/g;
+
+export function readWorkflowShardJobs(workflowsDir: string, workflowFile: string, jobId = basename(workflowFile, ".yml")): RequiredWorkflowJob[] {
+  const job = workflowJobs(workflowsDir, workflowFile)[jobId];
+  const shards = job?.strategy?.matrix?.shard;
+  if (!Array.isArray(shards) || shards.length === 0 || shards.some((value, index) => value !== `${index + 1}/${shards.length}`)) {
+    throw new Error(`Invalid shard matrix in ${workflowFile} job ${jobId}`);
+  }
+  const name = job?.name;
+  const steps = job?.steps?.filter(step => /^pnpm test:ci --shard=\$\{\{\s*matrix\.shard\s*\}\}$/.test(step.run ?? ""));
+  if (!name || name.replace(SHARD_TOKEN, "") === name || steps?.length !== 1) {
+    throw new Error(`Missing shard job name or test step in ${workflowFile} job ${jobId}`);
+  }
+  const step = steps[0]!;
+  return shards.map(shard => ({
+    name: name.replace(SHARD_TOKEN, shard),
+    steps: [(step.name ?? `Run ${step.run}`).replace(SHARD_TOKEN, shard)],
+  }));
 }
 
-/**
- * Precondition: workflowsDir contains workflowFile and any local reusable workflows it calls via uses: ./.github/workflows/...
- * Postcondition: returns the total number of matrix-expanded jobs targeting platform across workflowFile and its reusable workflow calls.
- * Throws Error on missing local reusable workflows or cyclic workflow references.
- */
-export function countWorkflowPlatformJobs(
-  workflowsDir: string,
-  workflowFile: string,
-  platform: VerificationPlatform,
-): number {
-  void workflowsDir;
-  void workflowFile;
-  void platform;
-  throw new Error("Not implemented");
+export function readRequiredOfflineJobs(workflowsDir = join(import.meta.dirname, "../.github/workflows")): Partial<Record<string, readonly RequiredWorkflowJob[]>> {
+  return {
+    "check.yml": [...readWorkflowShardJobs(workflowsDir, "check.yml"), { name: "verify-smoke (ubuntu)", steps: ["Run pnpm verify"] }],
+    "macos.yml": readWorkflowShardJobs(workflowsDir, "macos.yml"),
+    "windows.yml": [{ name: WINDOWS_JOB, steps: ["Run cross-platform core unit tests on Windows"] }],
+    "mac-desktop.yml": [{
+      name: "mac-desktop (arm64 DMG & self-test)",
+      steps: [
+        "Mac packaging, supervisor and write-scope sandbox unit tests",
+        "Self-test from mounted DMG (headless, temp data dir and port, no repo, no host Node)",
+      ],
+    }],
+  };
 }
 
-function shardJobs(job: string, count: number): RequiredJob[] {
-  return Array.from({ length: count }, (_, index) => {
-    const shard = `${index + 1}/${count}`;
-    return { name: `${job}${shard})`, steps: [`Run pnpm test:ci --shard=${shard}`] };
-  });
+export function countWorkflowPlatformJobs(workflowsDir: string, workflowFile: string, platform: VerificationPlatform): number {
+  function count(file: string, ancestors: string[]): number {
+    if (ancestors.includes(file)) throw new Error(`Workflow cycle: ${[...ancestors, file].join(" -> ")}`);
+    let total = 0;
+    for (const job of Object.values(workflowJobs(workflowsDir, file))) {
+      const prefix = "./.github/workflows/";
+      const labels = [job["runs-on"] ?? []].flat();
+      if (labels.some(label => label.includes("${{")) || (job.uses && !job.uses.startsWith(prefix))) {
+        throw new Error(`Cannot determine runner platform in ${file}`);
+      }
+      const jobs = job.uses?.startsWith(prefix)
+        ? count(job.uses.slice(prefix.length), [...ancestors, file])
+        : Number(platformsFromRunsOn(job["runs-on"]).includes(platform));
+      let copies = 1;
+      for (const [axis, values] of Object.entries(job.strategy?.matrix ?? {})) {
+        if (!Array.isArray(values) || axis === "include" || axis === "exclude") {
+          throw new Error(`Unsupported matrix axis ${axis} in ${file}`);
+        }
+        copies *= values.length;
+      }
+      total += copies * jobs;
+    }
+    return total;
+  }
+  return count(workflowFile, []);
 }
 
-const WINDOWS_JOB = "windows (fusa-win-helper & integration)";
-const REQUIRED_OFFLINE_JOBS: Partial<Record<string, readonly RequiredJob[]>> = {
-  "check.yml": [...shardJobs("check (ubuntu ", 4), { name: "verify-smoke (ubuntu)", steps: ["Run pnpm verify"] }],
-  "windows.yml": [{ name: WINDOWS_JOB, steps: ["Run cross-platform core unit tests on Windows"] }],
-  "macos.yml": shardJobs("macos (", 2),
-  "mac-desktop.yml": [{
-    name: "mac-desktop (arm64 DMG & self-test)",
-    steps: [
-      "Mac packaging, supervisor and write-scope sandbox unit tests",
-      "Self-test from mounted DMG (headless, temp data dir and port, no repo, no host Node)",
-    ],
-  }],
-};
-const REQUIRED_MOCK_JOBS: Partial<Record<string, readonly RequiredJob[]>> = {
+const REQUIRED_MOCK_JOBS: Partial<Record<string, readonly RequiredWorkflowJob[]>> = {
   "windows.yml": [{ name: WINDOWS_JOB, steps: ["Run mock-LLM unit and real-CLI tests on Windows"] }],
   "nightly.yml": [{ name: "real-cli-mock-llm (ubuntu protocol drift)", steps: ["Run real-CLI + mock-LLM suite on Ubuntu"] }],
 };
@@ -131,9 +144,12 @@ export function platformsFromRunsOn(runsOn: string | string[] | undefined): Veri
 }
 
 interface ParsedWorkflowJob {
+  uses?: string;
+  name?: string;
+  strategy?: { matrix?: Record<string, unknown> };
   "runs-on"?: string | string[];
   env?: Record<string, unknown>;
-  steps?: Array<{ env?: Record<string, unknown> }>;
+  steps?: Array<{ name?: string; run?: string; env?: Record<string, unknown> }>;
 }
 
 interface ParsedWorkflow {
@@ -272,6 +288,7 @@ function verifyRunJobs(
   run: VerificationRunRecord,
   ref: GitHubRunRef,
   jobs: readonly GitHubWorkflowJobMetadata[],
+  offlineJobs: ReturnType<typeof readRequiredOfflineJobs>,
   path: string,
 ): MatrixValidationProblem[] {
   const problems: MatrixValidationProblem[] = [];
@@ -296,7 +313,7 @@ function verifyRunJobs(
   }
 
   const requirements = run.kind === "real_cli_mock_llm" ? REQUIRED_MOCK_JOBS[run.source]
-    : run.kind === "fake_cli_offline" ? REQUIRED_OFFLINE_JOBS[run.source] : undefined;
+    : run.kind === "fake_cli_offline" ? offlineJobs[run.source] : undefined;
   const required = requirements?.filter((job) => !ref.jobId || job.name === onPlatform[0]!.name) ?? [];
   if (required.length === 0) {
     fail(`Actions run ${ref.runId} has no recognized test job for ${run.kind} in ${run.source}${ref.jobId ? ` at job ${ref.jobId}` : ""}`);
@@ -329,6 +346,7 @@ export async function verifyRecordedRunsOnline(
   const fetcher = opts?.fetcher ?? defaultGitHubRunFetcher;
   const expectedRepo = opts?.expectedRepo?.trim().toLowerCase();
   const problems: MatrixValidationProblem[] = [];
+  const offlineJobs = readRequiredOfflineJobs(opts?.workflowsDir);
   const cache = new Map<string, Promise<GitHubWorkflowRunMetadata>>();
 
   const loadRun = (ref: GitHubRunRef): Promise<GitHubWorkflowRunMetadata> => {
@@ -401,7 +419,7 @@ export async function verifyRecordedRunsOnline(
       });
     }
 
-    problems.push(...verifyRunJobs(run, ref, meta.jobs, path));
+    problems.push(...verifyRunJobs(run, ref, meta.jobs, offlineJobs, path));
   }
 
   return problems;

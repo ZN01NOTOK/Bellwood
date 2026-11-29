@@ -2,6 +2,24 @@
 
 Each `## vX.Y.Z` section becomes the GitHub release notes of that version and of its `vX.Y.Z-rc.N` candidates, followed by `.github/release-downloads.md`. A release tag fails until its version has a section here. See [Release flow](docs/release-flow-design.md#releasing).
 
+## v0.5.0
+
+- 在 **Settings → Channels** 点击 **Show QR code**，用飞书扫码创建机器人，再把 6 位绑定码私聊发给机器人即可绑定主人。也可以手动填写 App ID 和 App Secret，并在同一页调整项目群的触发方式和访客权限。
+- 飞书访客默认只读。多台电脑交接机器人时，同一条入站消息只处理一次，接手的电脑可以重试之前处理失败的私聊。Router 恢复交付回执时也会避免重复发送。
+- 工作台顶栏可以直接给 Router 发消息并查看回复。切换单栏与多栏布局时会保留当前页面和草稿，多步对话会在本轮消息里显示进度清单。
+- 本机执行名额已满时，任务图会让后续步骤排队。并行审查结束后，修复步骤会沿用上游交付的工作树。项目经理可以把外部等待交给守护进程，并在有待办逾期时收到提醒。
+- 命令行帮助现在会按命令列出输入限制。可以用 `hub schedule edit` 原地修改定时任务，也可以用 `hub caps` 查看可用能力。
+- Computer Use 控制应用前会逐个征求用户授权。Windows 缺少所需沙箱支持时，会拒绝启动要求只读权限的会话。
+
+### English
+
+- Open **Settings → Channels**, select **Show QR code**, and scan it with Feishu to create a bot. Send the six-digit code to the bot in a direct message to bind your account as its owner. The same page supports manual App ID and App Secret entry and lets you set triggers and guest permissions for each project group.
+- Feishu guests now start with read-only access. When another computer takes over the bot, it processes each incoming message once and can retry a failed direct message. Router also recovers delivery receipts without sending the same delivery twice.
+- Message Router from the workbench top bar and read its reply there. Switching between single-column and multi-column layouts preserves the current page and draft. Multi-step turns show a progress checklist in the conversation.
+- Task Graph steps queue when all local slots are in use. After parallel reviews, fix steps inherit the upstream worktree. Project Managers can hand external waits to the daemon and receive reminders about overdue items.
+- CLI help now lists input limits for each command. Edit a schedule in place with `hub schedule edit` and inspect available capabilities with `hub caps`.
+- Computer Use asks for permission before controlling each app. On Windows, sessions that require read-only access stop at startup if the required sandbox support is unavailable.
+
 ## v0.4.0
 
 - 设置页新增 **Resources**（资源）面板，桌面端和手机端都可使用，并在有待决定的项目时于设置按钮上显示提示点。面板列出数据库与文件占用、遗留的 Worker 进程、临时目录，以及 `hub/*` 分支和 worktree，可逐项选择保留或清理，也可一键清理。已合并（含 squash 合并）的 `hub/*` 分支会自动清理，未合并的分支保留并提醒。

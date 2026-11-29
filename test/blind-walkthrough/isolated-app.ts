@@ -119,6 +119,18 @@ function closeServer(server: Server | null): Promise<void> {
 }
 
 /**
+ * Precondition: optional platform and envTmpDir override the current OS temp directory for testing.
+ * Postcondition: returns a short temporary parent directory safe for macOS 103-byte Unix domain sockets (falling back to /tmp on POSIX when the resolved temp directory exceeds 40 bytes and /tmp exists; returning the OS temp directory unchanged on win32).
+ */
+export function resolveShortTempRoot(options?: {
+  readonly platform?: NodeJS.Platform;
+  readonly envTmpDir?: string;
+}): string {
+  void options;
+  throw new Error("Not implemented");
+}
+
+/**
  * Postcondition: builds an isolated daemon env forwarding only system basics plus target-vendor credential env vars and isolated config-home paths when appVendorMode is real.
  */
 export function buildIsolatedDaemonEnv(input: {

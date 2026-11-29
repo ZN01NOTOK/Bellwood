@@ -4,11 +4,13 @@ import { join, relative } from "node:path";
 import type { DriverEvent } from "../../src/shared/index.ts";
 import { MOCK_LLM_SNAPSHOT_MAX_BYTES } from "./limits.ts";
 import type {
+  CodexProtocolContract,
   JsonSchemaTreeDiff,
   NormalizedDriverEvent,
   NormalizedModelContext,
   RecordedLlmRequest,
   SchemaDriftEvaluation,
+  SchemaDriftOptions,
 } from "./types.ts";
 
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu;
@@ -284,7 +286,116 @@ export function diffJsonSchemaTrees(baselineDir: string, currentDir: string): Js
   };
 }
 
-export function evaluateJsonSchemaDrift(diff: JsonSchemaTreeDiff): SchemaDriftEvaluation {
+export const CODEX_PINNED_PROTOCOL_VERSION = "0.171.0";
+
+export const BELLWOOD_CODEX_PROTOCOL_CONTRACT: CodexProtocolContract = {
+  clientRequests: [
+    "initialize",
+    "skills/extraRoots/set",
+    "skills/list",
+    "model/list",
+    "account/read",
+    "account/rateLimits/read",
+    "account/login/start",
+    "account/login/cancel",
+    "thread/start",
+    "thread/resume",
+    "thread/fork",
+    "thread/delete",
+    "turn/start",
+    "turn/steer",
+    "turn/interrupt",
+  ],
+  serverNotifications: {
+    "serverRequest/resolved": [{ path: "threadId" }, { path: "requestId" }],
+    "thread/started": [{ path: "thread.id" }],
+    "turn/started": [{ path: "turn.id" }],
+    "turn/plan/updated": [{ path: "threadId" }, { path: "turnId" }, { path: "plan" }],
+    "turn/completed": [
+      { path: "turn.status", requiredEnumValues: ["completed", "interrupted", "failed"] },
+      { path: "turn.error.message" },
+      { path: "turn.error.codexErrorInfo", requiredEnumValues: ["usageLimitExceeded", "rateLimitExceeded"] },
+    ],
+    "item/started": [
+      { path: "threadId" },
+      { path: "turnId" },
+      { path: "item[commandExecution].command" },
+      { path: "item[fileChange].changes" },
+      { path: "item[mcpToolCall].server" },
+      { path: "item[mcpToolCall].tool" },
+      { path: "item[webSearch].query" },
+      { path: "item[agentMessage].id" },
+    ],
+    "item/completed": [
+      { path: "threadId" },
+      { path: "turnId" },
+      { path: "item[agentMessage].text" },
+      { path: "item[commandExecution].aggregatedOutput" },
+    ],
+    "item/reasoning/textDelta": [{ path: "itemId" }],
+    "item/reasoning/summaryTextDelta": [{ path: "itemId" }],
+    "item/agentMessage/delta": [{ path: "itemId" }, { path: "delta" }],
+    "item/fileChange/patchUpdated": [{ path: "itemId" }, { path: "changes" }],
+    "thread/tokenUsage/updated": [
+      { path: "threadId" },
+      { path: "turnId" },
+      { path: "tokenUsage.last.inputTokens" },
+      { path: "tokenUsage.last.cachedInputTokens" },
+      { path: "tokenUsage.last.outputTokens" },
+      { path: "tokenUsage.total.inputTokens" },
+    ],
+    "account/rateLimits/updated": [
+      { path: "rateLimits.limitId" },
+      { path: "rateLimits.primary.usedPercent" },
+      { path: "rateLimits.primary.resetsAt" },
+      { path: "rateLimits.primary.windowDurationMins" },
+    ],
+    "account/login/completed": [{ path: "loginId" }, { path: "success" }, { path: "error" }],
+  },
+  serverRequests: {
+    "item/commandExecution/requestApproval": [{ path: "command" }, { path: "cwd" }],
+    "item/fileChange/requestApproval": [{ path: "itemId" }, { path: "grantRoot" }],
+    "mcpServer/elicitation/request": [
+      { path: "threadId" },
+      { path: "serverName" },
+      { path: "mode", requiredEnumValues: ["form"] },
+      { path: "_meta" },
+    ],
+    "item/tool/requestUserInput": [{ path: "threadId" }],
+  },
+  responseFiles: {
+    "v2/SkillsListResponse.json": [{ path: "data" }],
+    "v2/ModelListResponse.json": [{ path: "data" }],
+    "v2/GetAccountResponse.json": [{ path: "account" }, { path: "requiresOpenaiAuth" }],
+    "v2/GetAccountRateLimitsResponse.json": [{ path: "rateLimits" }],
+    "v2/ThreadStartResponse.json": [{ path: "thread.id" }],
+    "v2/ThreadResumeResponse.json": [{ path: "thread.id" }],
+    "v2/ThreadForkResponse.json": [{ path: "thread.id" }],
+    "v2/TurnStartResponse.json": [{ path: "turn.id" }],
+    "v2/TurnSteerResponse.json": [{ path: "turnId" }],
+    "v2/TurnInterruptResponse.json": [],
+  },
+};
+
+/**
+ * Precondition: baselineDir and currentDir are directories produced by `codex app-server generate-json-schema`.
+ * Postcondition: evaluates semantic protocol compatibility against contract (defaulting to BELLWOOD_CODEX_PROTOCOL_CONTRACT), returning exitCode 0 for additive/description/untracked changes and exitCode 1 with diagnostic breakingIssues when a tracked method, required outbound constraint, consumed inbound field, required enum value, or tracked schema file breaks or fails to parse.
+ */
+export function evaluateCodexProtocolDrift(
+  baselineDir: string,
+  currentDir: string,
+  contract: CodexProtocolContract = BELLWOOD_CODEX_PROTOCOL_CONTRACT,
+): SchemaDriftEvaluation {
+  void baselineDir;
+  void currentDir;
+  void contract;
+  throw new Error("Not implemented");
+}
+
+export function evaluateJsonSchemaDrift(diff: JsonSchemaTreeDiff, options?: SchemaDriftOptions): SchemaDriftEvaluation {
+  if (options !== undefined) {
+    return evaluateCodexProtocolDrift(options.baselineDir, options.currentDir, options.contract);
+  }
   const breaking = diff.removed.length > 0 || diff.changed.length > 0;
   const summary = breaking
     ? `Breaking JSON Schema drift detected: ${diff.removed.length} removed, ${diff.changed.length} changed, ${diff.added.length} added`

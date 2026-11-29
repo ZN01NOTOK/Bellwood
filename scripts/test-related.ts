@@ -184,6 +184,19 @@ function killWindowsProcessTree(pid: number): Promise<void> {
   });
 }
 
+/**
+ * Precondition: args are Vitest CLI arguments and cwd is the working directory where Vitest will run.
+ * Postcondition: canonicalizes cwd via realpathSync.native when it exists and rewrites absolute path arguments inside cwd (or sharing its symlinked prefix) to canonical paths so Vitest's realpath project root matches CLI test filters and config paths on symlinked temp directories.
+ */
+export function canonicalizeVitestInvocation(
+  args: readonly string[],
+  cwd: string,
+): { readonly cwd: string; readonly args: readonly string[] } {
+  void args;
+  void cwd;
+  throw new Error("Not implemented");
+}
+
 export async function runVitest(
   args: readonly string[],
   options?: { readonly scriptPath?: string; readonly cwd?: string; readonly tmpRoot?: string },

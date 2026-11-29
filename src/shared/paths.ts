@@ -494,3 +494,16 @@ export function assertSocketPathFits(socketPath: string): void {
     );
   }
 }
+
+/**
+ * Precondition: paths contains the daemon's hubSock and adminSock paths; platform defaults to process.platform.
+ * Postcondition: returns cleanly on win32 named pipes or when both resolved socket paths fit within MAX_UNIX_SOCKET_PATH_BYTES; otherwise throws an Error naming the offending socket filename, byte length, and AGENT_HUB_HOME guidance.
+ */
+export function assertDaemonSocketPathsFit(
+  paths: Pick<HubPaths, "hubSock" | "adminSock">,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  void paths;
+  void platform;
+  throw new Error("Not implemented");
+}

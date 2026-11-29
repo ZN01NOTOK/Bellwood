@@ -72,18 +72,18 @@ loginctl enable-linger "$USER"
 journalctl --user -u agent-hub -f
 ```
 
-Keep `AGENT_HUB_HOME` (`~/.agent-hub` by default) short enough that `<AGENT_HUB_HOME>/run/hub.sock` stays under the `103`-byte Unix domain socket path limit. If you run more than one Bellwood instance on the same Linux host, give each service its own `AGENT_HUB_HOME` (each daemon acquires an exclusive lock at `<AGENT_HUB_HOME>/state/lock` and exits with `DaemonAlreadyRunningError` if two services share a data directory) along with distinct `AGENT_HUB_PORT` (`4317` by default) and `FUSA_MESH_PORT` (`4320` by default; `0` asks the OS for a free port) values in each unit file. When running under `systemd` (`INVOCATION_ID` set), `hub self-reload [--build]` drains active turns (up to `SELF_RELOAD_DRAIN_MAX_MS`) and exits with code `75` (`apps/desktop/contract.json`) so `Restart=on-failure` launches the updated daemon cleanly.
+Keep `AGENT_HUB_HOME` (`~/.agent-hub` by default) short enough that `<AGENT_HUB_HOME>/run/hub.sock` stays under the `103`-byte Unix domain socket path limit. If you run more than one Bellwood instance on the same Linux host, give each service its own `AGENT_HUB_HOME` (each daemon acquires an exclusive lock at `<AGENT_HUB_HOME>/state/lock` and exits with `DaemonAlreadyRunningError` if two services share a data directory) along with distinct `AGENT_HUB_PORT` (`4317` by default) and `FUSA_MESH_PORT` (`4320` by default; `0` asks the OS for a free port) values in each unit file. Note that multiple instances under the same OS user still share `~/.gemini/antigravity-cli/settings.json` (`modelProvider`) when using Antigravity. When running under `systemd` (`INVOCATION_ID` set), `hub self-reload [--build]` drains active turns (up to `SELF_RELOAD_DRAIN_MAX_MS`) and exits with code `75` (`apps/desktop/contract.json`) so `Restart=on-failure` launches the updated daemon cleanly.
 
 ## 4. Connect from your laptop or phone
 
 - **Account mesh (recommended)**: Run `node src/mesh/main.ts login` on the server, sign in to the same GitHub account on your Mac or Windows desktop, and confirm the six-digit verification code. For a non-default or multi-instance service, pass that instance's `AGENT_HUB_HOME`:
   ```sh
-  AGENT_HUB_HOME=<dir> node src/mesh/main.ts login
+  AGENT_HUB_HOME=/path/to/data-dir node src/mesh/main.ts login
   ```
-- **Feishu**: Run `node src/feishu/main.ts connect` (or `AGENT_HUB_HOME=<dir> node src/feishu/main.ts connect` for a non-default instance) and scan the QR code in Feishu on your phone. Omitting `AGENT_HUB_HOME` makes both `mesh` and `feishu` CLIs access the default `~/.agent-hub/run/admin.sock` and `~/.agent-hub/state/ui-token`.
+- **Feishu**: Run `node src/feishu/main.ts connect` (or `AGENT_HUB_HOME=/path/to/data-dir node src/feishu/main.ts connect` for a non-default instance) and scan the QR code in Feishu on your phone. Omitting `AGENT_HUB_HOME` makes both `mesh` and `feishu` CLIs access the default `~/.agent-hub/run/admin.sock` and `~/.agent-hub/state/ui-token`.
 - **Direct SSH port forward (standalone web access)**:
   ```sh
-  ssh -N -L 4317:127.0.0.1:4317 <user>@<server>
+  ssh -N -L 4317:127.0.0.1:4317 user@server
   ```
   Use the **same local port** as that instance's `AGENT_HUB_PORT` (`4317` by default; for additional instances use `-L <port>:127.0.0.1:<port>`) so `Host` and `Origin` port validation succeeds, then open the login link from that instance's `systemd` unit log (`journalctl --user -u <unit>`, e.g. `agent-hub` for the default service; the token is stored in `<AGENT_HUB_HOME>/state/ui-token`, defaulting to `~/.agent-hub/state/ui-token`).
 
@@ -92,7 +92,7 @@ Keep `AGENT_HUB_HOME` (`~/.agent-hub` by default) short enough that `<AGENT_HUB_
 | Capability | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | Desktop shell | Native Swift (`Bellwood.app`) | Native Rust + Tauri 2 (`fusa-desktop.exe`) | Headless daemon + browser, mesh, or Feishu |
-| Worker OS sandbox | `sandbox-exec` (`seatbelt`) | `fusa-run.exe` Job Object + restricted token + NTFS ACLs + Win11 24H2+ MXC | `bubblewrap` (`bwrap`) + `/etc/apparmor.d/bwrap` |
+| Worker OS sandbox | `sandbox-exec` (`seatbelt`) | `fusa-run.exe` Job Object + restricted token + NTFS ACLs + Win11 24H2+ MXC (read-only fails closed without MXC; `codex` uses its built-in read-only sandbox) | `bubblewrap` (`bwrap`) + `/etc/apparmor.d/bwrap` |
 | Agent IPC | `run/hub.sock` (`<= 103` bytes) | Named pipe (`\\.\pipe\...`) | `run/hub.sock` (`<= 103` bytes) |
 | Folder picker & reveal | `NSOpenPanel` / `osascript` / `open` | `tauri-plugin-dialog` / `explorer.exe` | Hidden in UI; enter absolute path and download files |
 | Sleep inhibition | `/usr/bin/caffeinate -i -w <pid>` | `SetThreadExecutionState` | None (always-on server) |

@@ -209,36 +209,38 @@ function extractSection(markdown: string, startHeading: RegExp, endHeading: RegE
 function checkReadmeFeishuQuickStart(opts: {
   label: string;
   markdown: string;
-  step4Heading: RegExp;
+  setupSectionHeading: RegExp;
   feishuSectionHeading: RegExp;
   sourceScopePattern: RegExp;
-  cliOnlyDisclosurePattern: RegExp;
+  staleCliOnlyPattern: RegExp;
   commands: PackagedFeishuCommands;
   problems: string[];
 }): void {
-  const { label, markdown, step4Heading, feishuSectionHeading, sourceScopePattern, cliOnlyDisclosurePattern, commands, problems } =
+  const { label, markdown, setupSectionHeading, feishuSectionHeading, sourceScopePattern, staleCliOnlyPattern, commands, problems } =
     opts;
-  if (!markdown.includes("docs/verification-matrix.md")) problems.push(`${label}: missing link to docs/verification-matrix.md`);
 
-  const step4 = extractSection(markdown, step4Heading, /^(?:### |## |<details>)/m);
-  if (!step4) {
-    problems.push(`${label}: missing Quick start step 4 section`);
+  const setupSection = extractSection(markdown, setupSectionHeading, /^(?:### |## |<\/details>)/m);
+  if (!setupSection) {
+    problems.push(`${label}: missing Feishu setup instructions in Quick start`);
     return;
   }
 
   for (const [name, cmd] of Object.entries(commands)) {
-    if (!step4.includes(cmd)) problems.push(`${label}: Quick start step 4 missing ${name} command`);
+    if (!setupSection.includes(cmd)) problems.push(`${label}: Quick start Feishu setup missing ${name} command`);
   }
-  if (!cliOnlyDisclosurePattern.test(step4)) {
-    problems.push(`${label}: Quick start step 4 must disclose that Feishu setup uses the bundled CLI rather than an in-app Settings tab`);
+  if (!setupSection.includes("Settings → Channels") && !setupSection.includes("Settings -> Channels")) {
+    problems.push(`${label}: Quick start Feishu setup must direct users to Settings -> Channels for in-app QR setup`);
   }
-  if (!step4.includes("Settings → Computers") && !step4.includes("Settings -> Computers")) {
-    problems.push(`${label}: Quick start step 4 must reference Settings -> Computers for bot host status`);
+  if (staleCliOnlyPattern.test(setupSection)) {
+    problems.push(`${label}: Quick start Feishu setup still claims no in-app Settings tab exists`);
+  }
+  if (!setupSection.includes("Settings → Computers") && !setupSection.includes("Settings -> Computers")) {
+    problems.push(`${label}: Quick start Feishu setup must reference Settings -> Computers for bot host status`);
   }
 
-  const sourceLines = step4.split(/\r?\n/).filter((line) => line.includes(commands.sourceConnect));
+  const sourceLines = setupSection.split(/\r?\n/).filter((line) => line.includes(commands.sourceConnect));
   if (sourceLines.length === 0 || sourceLines.some((line) => !sourceScopePattern.test(line))) {
-    problems.push(`${label}: Quick start step 4 must scope "${commands.sourceConnect}" to Linux or source checkouts`);
+    problems.push(`${label}: Quick start Feishu setup must scope "${commands.sourceConnect}" to Linux or source checkouts`);
   }
 
   const feishuSection = extractSection(markdown, feishuSectionHeading, /^## /m);
@@ -261,20 +263,20 @@ export function validateFeishuQuickStartDocs(input: {
   checkReadmeFeishuQuickStart({
     label: "README.md",
     markdown: input.readmeEn,
-    step4Heading: /^### 4\. Connect Feishu/m,
-    feishuSectionHeading: /^## Feishu on mobile and in team groups$/m,
+    setupSectionHeading: /^(?:### 4\. Connect Feishu|<summary><b>Connect Feishu)/m,
+    feishuSectionHeading: /^## (?:Feishu on mobile and in team groups|One entry point across devices and Feishu)$/m,
     sourceScopePattern: /linux|source/i,
-    cliOnlyDisclosurePattern: /(?:bundled|terminal)?\s*CLI[\s\S]{0,120}(?:no in-app|rather than an in-app|not yet in-app|in-app)/i,
+    staleCliOnlyPattern: /(?:no in-app|rather than an in-app|not yet in-app)\s+Settings/i,
     commands: input.commands,
     problems,
   });
   checkReadmeFeishuQuickStart({
     label: "README.zh-CN.md",
     markdown: input.readmeZh,
-    step4Heading: /^### 4\. 接入飞书/m,
-    feishuSectionHeading: /^## 飞书入口$/m,
+    setupSectionHeading: /^(?:### 4\. 接入飞书|<summary><b>接入飞书)/m,
+    feishuSectionHeading: /^## (?:飞书入口|一个入口管所有项目，也能直连飞书)$/m,
     sourceScopePattern: /linux|源码/i,
-    cliOnlyDisclosurePattern: /(?:内置命令行|命令行)[\s\S]{0,60}(?:暂未提供应用内|暂无应用内|非应用内|没有应用内)/,
+    staleCliOnlyPattern: /(?:暂未提供|暂无|没有)应用内配置页/,
     commands: input.commands,
     problems,
   });

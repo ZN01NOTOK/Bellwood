@@ -20,7 +20,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `jsonc-parser`: Comment-preserving JSON and JSONC parsing and patching (`src/vendors/_common/sync/jsonc.ts`).
 - `@decimalturn/toml-patch`: Comment-preserving TOML parsing and patching (`src/vendors/_common/sync/toml.ts`).
 - `write-file-atomic`: Same-directory temp file, `fsync`, and `rename` for atomic user config writes while preserving symlink targets and permissions (`daemon/vendor-sync/backup.ts`).
-- `@microsoft/mxc-sdk`: Windows 11 24H2+ MXC ProcessContainer probing and read-only container execution, with restricted-token fallback on older Windows builds (`daemon/platform/win32/mxc-readonly.ts`, `daemon/platform/win32/mxc-runner.ts`).
+- `@microsoft/mxc-sdk`: Windows 11 24H2+ MXC ProcessContainer probing and read-only container execution, failing closed when MXC is unavailable (`daemon/platform/win32/mxc-readonly.ts`, `daemon/platform/win32/mxc-runner.ts`).
 - `@larksuiteoapi/node-sdk`: Feishu Open API, persistent WebSocket events, card callbacks, QR `registerApp`, and message `normalize`. Only `daemon/feishu/sdk.ts` imports this package; all other modules depend on `daemon/feishu/transport.ts` (`docs/feishu-design.md`).
 - `sharp`: On-demand temporary image resizing before Feishu uploads (`daemon/feishu/files.ts`) and PNG rendering of slime group avatars (`daemon/feishu/avatars.ts`).
 - `p-limit`: Concurrency cap for Feishu media pre-uploads and reconnect catch-up (`daemon/feishu/context.ts`, `daemon/feishu/inbound-catchup.ts`).
@@ -72,3 +72,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `.agents/skills/verify/` and `.agents/skills/tester/` are Bellwood-specific skills and must be preserved when updating `pstack`.
 - `<repo>/.agents/skills/` is the single canonical directory (`.claude/skills` is a symlink to `../.agents/skills`), loaded directly from the repository without writing to the user's home directory.
 - To update `pstack`: copy the new upstream `skills/` into `.agents/skills/` while keeping `PSTACK-LICENSE`, `verify/`, and `tester/`, update the commit SHA above, and open a PR.
+
+## Third-party license notes
+
+- Third-party dependencies follow their respective licenses in `pnpm-lock.yaml` (`mermaid` pulls in transitive `elkjs` under `EPL-2.0 OR GPL-3.0-or-later`, and `khroma`'s upstream repository is MIT).

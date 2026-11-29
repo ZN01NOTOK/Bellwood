@@ -1,4 +1,4 @@
-import { Blocks, Cable, Monitor, Server, Settings, Shield, X, type Icon } from "../ui/icons.ts";
+import { Blocks, Cable, MessageSquare, Monitor, Server, Settings, Shield, X, type Icon } from "../ui/icons.ts";
 import type { ReactNode } from "react";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ComputerRenameApi } from "../settings-drafts.ts";
@@ -40,11 +40,12 @@ function UiScaleRow() {
   );
 }
 
-export type SettingsBodies = Record<"capabilities" | "resources" | "account" | "providers", ReactNode>;
+export type SettingsBodies = Record<"channels" | "capabilities" | "resources" | "account" | "providers", ReactNode>;
 
 const SECTIONS: readonly { id: SettingsDialogSection; label: string; icon: Icon }[] = [
   { id: "general", label: "General", icon: Settings },
   { id: "providers", label: "Providers", icon: Blocks },
+  { id: "channels", label: "Channels", icon: MessageSquare },
   { id: "capabilities", label: "Capabilities", icon: Cable },
   { id: "resources", label: "Resources", icon: Server },
   { id: "computers", label: "Computers", icon: Monitor },
@@ -95,6 +96,7 @@ export function SettingsDialog({
       </>
     ),
     providers: bodies.providers,
+    channels: bodies.channels,
     capabilities: bodies.capabilities,
     resources: bodies.resources,
     computers: devices && <ComputersSection {...devices} account={bodies.account} rename={rename} />,

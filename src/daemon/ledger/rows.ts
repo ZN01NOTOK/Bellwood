@@ -1,4 +1,5 @@
 import { isJellyColorId, isPmFruit } from "../../shared/slimes.ts";
+import { normalizeHealthVendor } from "../../shared/domain.ts";
 import type {
   Conversation,
   ConversationKind,
@@ -152,6 +153,7 @@ export interface ScheduleDbRow {
 
 export interface HealthDbRow {
   module: string;
+  vendor: string;
   consecutive_failures: number;
   last_error: string | null;
   updated_at: number;
@@ -224,8 +226,11 @@ export function toMessage(row: MessageDbRow): Message {
 }
 
 export function toHealth(row: HealthDbRow): HealthEntry {
+  const module = row.module as HealthModule;
+  const vendor = normalizeHealthVendor(module, row.vendor);
   return {
-    module: row.module as HealthModule,
+    module,
+    ...(vendor === null ? {} : { vendor }),
     consecutiveFailures: row.consecutive_failures,
     lastError: row.last_error,
     updatedAt: row.updated_at,

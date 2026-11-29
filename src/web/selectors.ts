@@ -1,3 +1,4 @@
+import { failingHealth, filterHealth } from "./health-selectors.ts";
 import { placeSystemInputs, systemInputPlacement } from "./turn-boundaries.ts";
 import { takenInputOf } from "../shared/taken-input.ts";
 import type { TurnId, TurnInputSummary, TurnSummary } from "../shared/turn.ts";
@@ -46,7 +47,6 @@ import {
   isWorkerEndLine,
   type AgentVendor,
   type ConversationId,
-  type HealthEntry,
   type Message,
   type MessageId,
   type MessageStatus,
@@ -722,8 +722,24 @@ export function visibleMessages(messages: Message[]): Message[] {
   return filtered.map((m) => (m.sender === "user" && m.status === "queued" ? { ...m, status: "delivered" } : m));
 }
 
-export function failingHealth(state: HubState): HealthEntry[] {
-  return state.health.filter((h) => h.lastError !== null);
+export { messageVendorOf } from "./health-selectors.ts";
+export function failingHealthForConversation(state: HubState, conversationId: ConversationId | null) {
+  const entries = failingHealth(state);
+  if (!entries.length || conversationId === null) return entries;
+  const conversation = state.conversations[conversationId]?.conversation;
+  const relevant = new Set<string>();
+  const current = sessionOf(state, conversationId)?.vendor;
+  if (current) relevant.add(current);
+  if (conversation?.kind === "pm") {
+    for (const session of state.sessions) {
+      if (session.conversationId === null || session.status === "ended" || !session.vendor) continue;
+      const worker = state.conversations[session.conversationId]?.conversation;
+      if (worker?.kind === "worker" && worker.pmId === conversation.pmId && sessionOf(state, worker.id) === session && workerPhaseOf(state, worker.id) !== "ended") {
+        relevant.add(session.vendor);
+      }
+    }
+  }
+  return filterHealth(entries, relevant);
 }
 
 export type RenderItem =

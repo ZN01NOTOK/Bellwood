@@ -75,7 +75,7 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
       return { family: "system", icon: "refresh", tag: "Session", text, tone: "neutral" };
     case "schedule.failed": {
       const reason =
-        event.rawReason === undefined ? null : describeFailure(event.rawReason, { unknown: "raw", vendor }).text;
+        event.rawReason === undefined ? null : describeFailure(event.rawReason, { unknown: "raw", vendor: event.vendor ?? vendor }).text;
       return {
         family: "danger",
         icon: "error",
@@ -85,15 +85,18 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
         rawTitle: event.rawReason ?? text,
       };
     }
-    case "handover.failed":
+    case "handover.failed": {
+      const legacyFailure = event.rawReason !== undefined && event.vendor === undefined
+        ? describeFailure(event.rawReason, { vendor }) : null;
       return {
         family: "danger",
         icon: "error",
         tag: "Session error",
-        text,
+        text: legacyFailure && legacyFailure.kind !== "unknown" ? `Session handover failed: ${legacyFailure.text}` : text,
         tone: "danger",
         ...(event.rawReason !== undefined ? { rawTitle: event.rawReason } : {}),
       };
+    }
     default:
       return { family: "system", icon: "info", tag: "System", text, tone: "neutral" };
   }

@@ -474,11 +474,11 @@ describe("消息状态", () => {
         }),
       ),
     );
-    expect(within(log()).getByText('Scheduled task "日报" failed: Claude 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
+    expect(within(log()).getByText('Scheduled task "日报" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
     );
-    expect(within(log()).getByText("交接没写成，没换会话：Claude 服务繁忙，稍后重试").closest("[data-notice]")).toHaveAttribute(
+    expect(within(log()).getByText("Session handover failed: 服务繁忙，稍后重试").closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
     );
@@ -1042,7 +1042,7 @@ describe("health", () => {
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(2);
     expect(screen.getByText("disk full")).toBeInTheDocument();
-    expect(screen.getByText("Claude 没能启动")).toBeInTheDocument();
+    expect(screen.getByText("服务没能启动")).toBeInTheDocument();
   });
 });
 

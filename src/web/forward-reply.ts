@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { StoreApi } from "zustand";
 import { ROUTER_FORWARD_REPLY_MISS_RETRY_MS } from "../shared/limits.ts";
+import { messageVendorOf } from "./health-selectors.ts";
 import type { DeviceKey } from "./devices.ts";
 import type { Message, MessageId } from "../shared/domain.ts";
 import { replyIdOf, turnReplyStateOf } from "../shared/turn-reply.ts";
@@ -34,12 +35,16 @@ function findById(messages: readonly Message[], id: MessageId): Message | undefi
   return undefined;
 }
 
-export function forwardReplyOf(view: ConversationView | undefined, messageId: MessageId): TurnReplyState | null {
+export function forwardReplyOf(view: ConversationView | undefined, messageId: MessageId, state?: HubState): TurnReplyState | null {
   if (view === undefined) return null;
   const request = findById(view.messages, messageId);
   if (request === undefined || request.sender !== "user") return null;
   const replyId = request.status === "replied" ? replyIdOf(request) : null;
-  if (replyId === null) return turnReplyStateOf(request, null);
+  if (replyId === null) {
+    const vendor = request.status === "failed" && state && request.sessionId !== null
+      ? messageVendorOf(state, request.conversationId, request.sessionId) : undefined;
+    return turnReplyStateOf(request, null, vendor);
+  }
   const reply = findById(view.messages, replyId);
   return reply === undefined ? null : turnReplyStateOf(request, reply);
 }
@@ -56,7 +61,10 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
   const qc = useHubQueryClient();
   const store = stores(deviceKey);
   const subscribe = useCallback((listener: () => void) => (store === null ? noopSubscribe() : store.subscribe(listener)), [store]);
-  const windowed = useSyncExternalStore(subscribe, () => (store === null ? null : forwardReplyOf(store.getState().conversations[conversationId], messageId)));
+  const windowed = useSyncExternalStore(subscribe, () => {
+    const state = store?.getState();
+    return state ? forwardReplyOf(state.conversations[conversationId], messageId, state) : null;
+  });
   const ready = useSyncExternalStore(subscribe, () => store !== null && store.getState().phase === "ready");
   const needFetch = windowed === null && ready;
 
@@ -89,7 +97,7 @@ export function useForwardReply(dest: RouterTurnDestination, stores: DeviceStore
   }, [needFetch, data, store, qc, deviceKey, messageId, conversationId]);
 
   if (windowed !== null) return windowed;
-  if (data?.outcome === "ok") return turnReplyStateOf(data.view.request, data.view.reply);
+  if (data?.outcome === "ok") return turnReplyStateOf(data.view.request, data.view.reply, data.view.vendor);
   if (data?.outcome === "missing") return SILENT;
   return UNKNOWN;
 }

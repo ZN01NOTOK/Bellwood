@@ -392,6 +392,14 @@ const COMMON_QUOTA_PATTERN = /quota[_ ]?exceeded|rate[_ ]?limit|usage[_ ]?limit(
 const COMMON_CONTEXT_PATTERN = /context_length_exceeded|context window|prompt is too long/i;
 const COMMON_BUSY_PATTERN = /\b529\b|overloaded|api_error|\b5\d\d\b|internal server error|service unavailable/i;
 
+const COMMON_FAILURE_SIGNS: VendorFailureSigns["signs"] = [
+  { kind: "start", pattern: /^(spawn_failed|start_timeout)\b/ },
+  { kind: "quota", pattern: COMMON_QUOTA_PATTERN },
+  { kind: "busy", pattern: COMMON_BUSY_PATTERN },
+  { kind: "auth", pattern: COMMON_AUTH_PATTERN },
+  { kind: "context", pattern: COMMON_CONTEXT_PATTERN },
+];
+
 function failureSignsOf(spec: VendorSpec): VendorFailureSigns {
   return {
     serviceName: spec.failure.serviceName,
@@ -400,11 +408,7 @@ function failureSignsOf(spec: VendorSpec): VendorFailureSigns {
     context: COMMON_CONTEXT_PATTERN,
     signs: [
       { kind: "missing", pattern: new RegExp(`^${spec.id}_not_found\\b`) },
-      { kind: "start", pattern: /^(spawn_failed|start_timeout)\b/ },
-      { kind: "quota", pattern: COMMON_QUOTA_PATTERN },
-      { kind: "busy", pattern: COMMON_BUSY_PATTERN },
-      { kind: "auth", pattern: COMMON_AUTH_PATTERN },
-      { kind: "context", pattern: COMMON_CONTEXT_PATTERN },
+      ...COMMON_FAILURE_SIGNS,
     ],
   };
 }
@@ -421,14 +425,23 @@ function inferVendorFromRaw(raw: string): AgentVendor | null {
   return RAW_HINTS.find(({ hint }) => hint.test(raw))?.vendor ?? null;
 }
 
-export function vendorFailureOf(raw: string, vendor?: AgentVendor): { kind: FailureKind; serviceName: string } | null {
-  const preferred = vendor !== undefined && isAgentVendor(vendor) ? vendor : inferVendorFromRaw(raw);
-  const order: readonly AgentVendor[] =
-    preferred !== null ? [preferred, ...AGENT_VENDORS.filter((v) => v !== preferred)] : AGENT_VENDORS;
-  for (const v of order) {
-    const { serviceName, signs } = VENDOR_FAILURE_SIGNS[v];
-    const hit = signs.find((s) => s.pattern.test(raw));
-    if (hit) return { kind: hit.kind, serviceName };
-  }
-  return null;
+export interface VendorFailure {
+  kind: FailureKind;
+  serviceName: string | null;
+}
+
+/**
+ * Precondition: raw is an error or stderr string; vendor is the known AgentVendor when available.
+ * Postcondition: returns the classified failure kind with the real vendor's serviceName when an
+ * explicit <id>_not_found prefix, explicit vendor, or rawHint identifies a vendor; returns
+ * serviceName: null when the failure kind matches generically but no vendor can be attributed,
+ * never defaulting to AGENT_VENDORS[0]. Returns null when raw matches no known failure kind.
+ */
+export function vendorFailureOf(raw: string, vendor?: AgentVendor): VendorFailure | null {
+  const missing = /^(\w+)_not_found\b/.exec(raw)?.[1];
+  if (isAgentVendor(missing)) return { kind: "missing", serviceName: VENDOR_FAILURE_SIGNS[missing].serviceName };
+  const hit = COMMON_FAILURE_SIGNS.find(({ pattern }) => pattern.test(raw));
+  if (!hit) return null;
+  const source = isAgentVendor(vendor) ? vendor : inferVendorFromRaw(raw);
+  return { kind: hit.kind, serviceName: source === null ? null : VENDOR_FAILURE_SIGNS[source].serviceName };
 }

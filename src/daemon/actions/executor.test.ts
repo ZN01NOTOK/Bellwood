@@ -26,7 +26,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "agent-hub-exec-"));
   ledger = createLedger(db, { pmHomeRoot: home });
   deps = {
-    reportHealth: vi.fn((m, e) => ledger.reportHealth(m, e)),
+    reportHealth: vi.fn(ledger.reportHealth),
     onActionFailed: vi.fn((a, e) => ledger.onActionFailed(a, e)),
   };
 });
@@ -87,7 +87,7 @@ describe("执行器", () => {
     const [action] = db.all<{ id: number }>("SELECT id FROM actions");
     const id = action!.id;
     expect(getAction(db, id)).toMatchObject({ status: "pending", attempts: 1, nextAttemptAt: T0 + 5_000, lastError: "claude_not_found: no such file" });
-    expect(deps.reportHealth).toHaveBeenLastCalledWith("driver", "claude_not_found: no such file");
+    expect(deps.reportHealth).toHaveBeenLastCalledWith("driver", "claude_not_found: no such file", "claude");
 
     await vi.advanceTimersByTimeAsync(4_999);
     expect(handler).toHaveBeenCalledTimes(1);
@@ -124,10 +124,10 @@ describe("执行器", () => {
     });
     executor.start();
     await flush();
-    expect(deps.reportHealth).toHaveBeenLastCalledWith("actions", "handler bug");
+    expect(deps.reportHealth).toHaveBeenLastCalledWith("actions", "handler bug", undefined);
     fail = false;
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(deps.reportHealth).toHaveBeenLastCalledWith("actions", null);
+    expect(deps.reportHealth).toHaveBeenLastCalledWith("actions", null, undefined);
     expect(ledger.snapshot().health).toEqual([expect.objectContaining({ module: "actions", consecutiveFailures: 0, lastError: null })]);
     await executor.stop();
   });
@@ -165,7 +165,7 @@ describe("执行器", () => {
     try {
       const secondLedger = createLedger(second.db, { pmHomeRoot: home });
       const executor = createActionExecutor(second.db, {
-        reportHealth: (m, e) => secondLedger.reportHealth(m, e),
+        reportHealth: secondLedger.reportHealth,
         onActionFailed: (a, e) => secondLedger.onActionFailed(a, e),
       });
       const handler = vi.fn((): ActionResult => ({ kind: "done" }));
@@ -218,7 +218,7 @@ describe("执行器", () => {
     executor.start();
     await flush();
     expect(getAction(db, action!.id)).toMatchObject({ status: "abandoned", lastError: "no handler registered for session.send" });
-    expect(deps.reportHealth).toHaveBeenCalledWith("actions", "no handler registered for session.send");
+    expect(deps.reportHealth).toHaveBeenCalledWith("actions", "no handler registered for session.send", undefined);
     expect(deps.onActionFailed).toHaveBeenCalledTimes(1);
     expect(vi.mocked(deps.onActionFailed).mock.calls[0]?.[0]).toMatchObject({ id: action!.id, status: "abandoned" });
     expect(ledger.getMessage(messageId)).toMatchObject({ status: "failed", failureReason: "放弃：no handler registered for session.send" });
@@ -333,7 +333,7 @@ describe("执行器", () => {
     });
     executor.start();
     await vi.advanceTimersByTimeAsync(5);
-    expect(deps.reportHealth).toHaveBeenCalledWith("store", expect.stringContaining("disk full"));
+    expect(deps.reportHealth).toHaveBeenCalledWith("store", expect.stringContaining("disk full"), undefined);
     expect(calls).toBe(2);
     expect(getAction(db, action.id)?.status).toBe("done");
     await executor.stop();
@@ -366,7 +366,7 @@ describe("执行器", () => {
     await executor.stop();
   });
 
-  it("health 清零不靠内存：库里留着 driver（来自 driver.error）和 actions 的错误，任何一个动作成功都清掉", async () => {
+  it("health 清零不靠内存：库里留着 driver（来自 driver.error）和 actions 的错误，同厂商发消息成功后清掉", async () => {
     const { sessionId } = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
     ledger.applyDriverEvent(sessionId, { type: "driver.error", at: 1, code: "bad_output_line", message: "bad_output_line: x" });
     ledger.reportHealth("actions", "old");

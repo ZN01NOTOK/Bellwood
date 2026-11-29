@@ -68,7 +68,7 @@ describe("ThreadCard", () => {
         onOpen={vi.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: "Build, Error, Claude 服务繁忙，稍后重试" })).not.toHaveTextContent("Error");
+    expect(screen.getByRole("button", { name: "Build, Error, 服务繁忙，稍后重试" })).not.toHaveTextContent("Error");
     expect(container.querySelector("[data-dot]")).toHaveClass("bg-danger");
 
     rerender(

@@ -6,10 +6,11 @@ import { ProjectList } from "./components/ProjectList.tsx";
 import { ResourcesSettings } from "./components/ResourcesSettings.tsx";
 import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
 import { RouterTopBar } from "./components/RouterTopBar.tsx";
+import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
 import { isReadOnly } from "./devices.ts";
 import { AccentScope } from "./lib/accent-scope.tsx";
-import { pendingOf, visibleSessionOf } from "./selectors.ts";
+import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
 import { Surface } from "./shell-surfaces.tsx";
@@ -31,7 +32,6 @@ interface WorkbenchSurfacesProps {
   content: ShellContent;
   mobile: boolean;
   chrome: SurfaceChrome;
-  notices: ReactNode;
   onManageLocalProviders: () => void;
   onManageCurrentProviders: () => void;
 }
@@ -145,9 +145,20 @@ function ConversationPane({
   );
 }
 
-export function WorkbenchSurfaces({ model, content: c, mobile, chrome, notices, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
+function useNotices(model: ShellModel, c: ShellContent, id: number | null, onManageProviders: () => void) {
+  const health = failingHealthForConversation(model.state, id);
+  const { reconnecting, offline } = c;
+  const { listFailed } = model.fleet;
+  return useMemo(() => <Notices {...{ health, reconnecting, offline, listFailed, onManageProviders }} />,
+    [health, reconnecting, offline, listFailed, onManageProviders]);
+}
+
+export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
   const { current, fleet, navigation, state } = model;
   const { nav } = navigation;
+  const routerNotices = useNotices(model, c, null, onManageCurrentProviders);
+  const pmNotices = useNotices(model, c, c.activeId, onManageCurrentProviders);
+  const workerNotices = useNotices(model, c, c.openWorker, onManageCurrentProviders);
   const computer = railComputerKeyOrFallback(current.key, fleet.devices);
   const listComputer = useMemo(
     () => ({ key: computer.key, name: computer.info.name, status: computer.status }),
@@ -203,7 +214,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, notices, 
         <Surface id="router">
           <RouterWorkbench
             toolbar={null}
-            notices={notices}
+            notices={routerNotices}
             view={c.routerView}
             devices={fleet.devices}
             selfId={fleet.selfId}
@@ -227,7 +238,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, notices, 
                 mobile={mobile}
                 leading={chrome.leading}
                 toolbar={chrome.toolbar}
-                notices={notices}
+                notices={pmNotices}
                 onManageCurrentProviders={onManageCurrentProviders}
               />
             </main>
@@ -244,7 +255,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, notices, 
       {state.phase === "ready" && set.worker !== null && c.openWorker !== null && (
         <Surface id="worker" key={set.worker}>
           <AccentScope color={color}>
-            <WorkerWorkPanel model={model} content={c} layout={chrome.panelLayout} notices={notices} onBack={chrome.onBack} workerId={c.openWorker} />
+            <WorkerWorkPanel model={model} content={c} layout={chrome.panelLayout} notices={workerNotices} onBack={chrome.onBack} workerId={c.openWorker} />
           </AccentScope>
         </Surface>
       )}

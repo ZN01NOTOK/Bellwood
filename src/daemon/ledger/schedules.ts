@@ -1,3 +1,4 @@
+import { getSessionVendor } from "../store/index.ts";
 import type { AnyActionRow } from "../../shared/actions.ts";
 import { describeFailure } from "../../shared/errors.ts";
 import { systemMessageDedupeKey } from "../../shared/domain.ts";
@@ -243,14 +244,15 @@ export function createLedgerSchedules(ctx: LedgerContext, sessions: LedgerSessio
     const meta = JSON.parse(row.meta) as SystemMessageMeta;
     if (meta.event !== "schedule.run") return;
     const reason = row.failure_reason ?? NO_REASON;
-    const failedMeta: SystemMessageMeta = { event: "schedule.failed", scheduleId: meta.scheduleId, name: meta.name, messageId, rawReason: reason };
+    const vendor = getSessionVendor(db, row.session_id);
+    const failedMeta: SystemMessageMeta = { event: "schedule.failed", scheduleId: meta.scheduleId, name: meta.name, messageId, ...(vendor ? { vendor } : {}), rawReason: reason };
     if (db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", systemMessageDedupeKey(row.conversation_id, failedMeta)) !== undefined) return;
     const schedule = scheduleRow(meta.scheduleId);
     if (schedule !== null && schedule.last_message_id === messageId) {
       db.run("UPDATE schedules SET last_status = 'failed', last_error = ?, updated_at = ? WHERE id = ?", reason, now(), schedule.id);
       pushUpdated(p, schedule.id);
     }
-    insertSystemMessage(p, row.conversation_id, failedMeta, `定时任务没跑成：${meta.name}：${describeFailure(reason, { unknown: "raw" }).text}`);
+    insertSystemMessage(p, row.conversation_id, failedMeta, `定时任务没跑成：${meta.name}：${describeFailure(reason, { unknown: "raw", vendor }).text}`);
   };
 
   const afterDriverEvent = (p: Pending, session: AgentSessionRow, event: DriverEvent) => {

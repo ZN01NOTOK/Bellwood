@@ -62,7 +62,7 @@ export function createSessionStartHandler(deps: Pick<HandlerDeps, "driver">): Ac
     try {
       await deps.driver.start(sessionId);
     } catch (error) {
-      if (isSessionEnded(error)) return { kind: "done" };
+      if (isSessionEnded(error)) return { kind: "done", skipped: true };
       throw error;
     }
     return { kind: "done" };
@@ -108,8 +108,8 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
   return async (action): Promise<ActionResult> => {
     const { sessionId, messageId, source, resend, recovery } = action.params;
     let message = deps.ledger.getMessage(messageId);
-    if (!canSendTo(message, sessionId)) return { kind: "done" };
-    if (stopStaleNotice(deps.ledger, message)) return { kind: "done" };
+    if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
+    if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
     // Hold until the Worker has started and its brief is written, so the session does not start early.
     if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" };
@@ -124,7 +124,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       await deps.ledger.reconcileWorktreeBranches({ graphId: probeTarget.graphId });
       probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
       const refreshed = deps.ledger.getMessage(messageId);
-      if (!canSendTo(refreshed, sessionId)) return { kind: "done" };
+      if (!canSendTo(refreshed, sessionId)) return { kind: "done", skipped: true };
       if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
       if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
       message = refreshed;
@@ -166,12 +166,12 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         prs,
       });
       const refreshed = deps.ledger.getMessage(messageId);
-      if (!canSendTo(refreshed, sessionId)) return { kind: "done" };
+      if (!canSendTo(refreshed, sessionId)) return { kind: "done", skipped: true };
       if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
       if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
       message = refreshed;
     }
-    if (stopStaleNotice(deps.ledger, message)) return { kind: "done" };
+    if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
     const rider = isChecklistReminder(message);
     const { prefixes, text } = deps.ledger.deliveryOf(message);
@@ -188,17 +188,16 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     } catch (error) {
       if (!isSessionEnded(error)) throw error;
       const now = deps.ledger.getMessage(messageId);
-      if (now === null || now.sessionId !== sessionId) return { kind: "done" };
+      if (now === null || now.sessionId !== sessionId) return { kind: "done", skipped: true };
       if (now.status === "queued") deps.ledger.onActionFailed(action, "这个会话已经结束，发不出去了");
       else deps.ledger.stopMessage(messageId, sessionId);
-      return { kind: "done" };
+      return { kind: "done", skipped: true };
     }
-    if (result.kind === "queued") return rider ? { kind: "done" } : { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
+    if (result.kind === "queued") return rider ? { kind: "done", skipped: true } : { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
     // The message was reclaimed while send was in flight, so its result is ignored.
-    if (result.kind === "written") {
-      const after = deps.ledger.getMessage(messageId);
-      if (after?.sessionId === sessionId && after.status === "queued") return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "requeued" };
-    }
+    if (result.kind !== "written") return { kind: "done", skipped: true };
+    const after = deps.ledger.getMessage(messageId);
+    if (after?.sessionId === sessionId && after.status === "queued") return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "requeued" };
     return { kind: "done" };
   };
 }

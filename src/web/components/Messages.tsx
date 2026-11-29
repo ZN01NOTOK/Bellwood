@@ -61,7 +61,7 @@ export interface MessageActions {
   retry: Record<MessageId, RetryPhase | undefined>;
   onRetryMessage: (messageId: MessageId) => void;
   onRevertPersona: (changeId: PersonaChangeId) => Promise<void>;
-  vendorOf?: (conversationId: ConversationId) => AgentVendor | undefined;
+  vendorOf?: (conversationId: ConversationId, sessionId?: import("../../shared/index.ts").SessionId | null) => AgentVendor | undefined;
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 
@@ -537,7 +537,7 @@ function SystemNoticeRow({
   revertedChanges?: ReadonlySet<PersonaChangeId>;
 }) {
   const event = systemEventOf(message);
-  const summary = describeSystemEvent(message, actions.vendorOf?.(message.conversationId));
+  const summary = describeSystemEvent(message, message.sessionId == null ? undefined : actions.vendorOf?.(message.conversationId, message.sessionId));
   const trailing =
     event?.event === "persona.changed" ? (
       <RevertButton changeId={event.personaChangeId} reverted={revertedChanges?.has(event.personaChangeId)} onRevert={actions.onRevertPersona} />
@@ -756,7 +756,7 @@ function UserBubble({ message, actions }: { message: Message; actions: MessageAc
   const rewound = isRewoundMessage(message);
   const failed = message.status === "failed";
   const delivered = message.meta?.deliveryConfirmed === true;
-  const failure = failed && message.failureReason ? describeFailure(message.failureReason, { vendor: actions.vendorOf?.(message.conversationId) }) : null;
+  const failure = failed && message.failureReason ? describeFailure(message.failureReason, { vendor: message.sessionId == null ? undefined : actions.vendorOf?.(message.conversationId, message.sessionId) }) : null;
   const phase = actions.retry[message.id];
   return (
     <article className="mt-6 flex flex-col items-end [[data-list-head]>&]:mt-2" data-side="right" data-status={message.status ?? undefined} title={formatTime(message.createdAt)}>

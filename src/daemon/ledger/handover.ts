@@ -251,7 +251,8 @@ export function createLedgerHandover(
       return;
     }
     const detail = kind === HANDOVER_REASONS.error || kind === HANDOVER_REASONS.failed ? reason.slice(kind.length + 1).trim() : "";
-    const failure = detail === "" ? undefined : describeFailure(detail);
+    const vendor = isAgentVendor(session?.vendor) ? session.vendor : undefined;
+    const failure = detail === "" ? undefined : describeFailure(detail, { vendor });
     const noticeText =
       row.to_vendor !== null
         ? `换到 ${vendorLabel(row.to_vendor)} 没成：${failure === undefined || failure.kind === "unknown" ? HANDOVER_NOT_WRITTEN_TEXT : failure.text}，还在用 ${vendorLabel(session?.vendor ?? "")}`
@@ -261,7 +262,7 @@ export function createLedgerHandover(
     insertSystemMessage(
       p,
       row.conversation_id,
-      { event: "handover.failed", handoverId: row.id, attempt: 1, ...(detail === "" ? {} : { rawReason: detail }) },
+      { event: "handover.failed", handoverId: row.id, attempt: 1, ...(vendor ? { vendor } : {}), ...(detail === "" ? {} : { rawReason: detail }) },
       noticeText,
     );
     if (row.to_vendor !== null && session?.pmId != null) {

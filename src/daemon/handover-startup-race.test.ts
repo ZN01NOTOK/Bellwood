@@ -668,7 +668,7 @@ describe("handover vs driver startup concurrency races", () => {
         sessions: createSessionStore(db),
         tokens: createSessionTokens(),
       });
-      expect(await sendHandler(staleSendAction)).toEqual({ kind: "done" });
+      expect(await sendHandler(staleSendAction)).toEqual({ kind: "done", skipped: true });
       expect(ledger.getMessage(m)).toMatchObject({ sessionId: s2, status: "queued" });
 
       // Now m is delivered/processing on s2; stale s1 message.requeued / stopMessage / session.exited must not touch it!

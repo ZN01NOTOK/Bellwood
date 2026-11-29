@@ -2,7 +2,7 @@
 import { hostname } from "node:os";
 import type { AnyActionRow, NewAction } from "../../shared/actions.ts";
 import type { Change, ChangeType, ComposerCommand } from "../../shared/api.ts";
-import type { AgentSessionRow, HealthModule, SessionId } from "../../shared/domain.ts";
+import { normalizeHealthVendor, type AgentSessionRow, type HealthModule, type SessionId } from "../../shared/domain.ts";
 import { checkHubLimit, checkHubLimitAmount, formatHubLimitViolations, type HubLimitId } from "../../shared/hub-limits.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import type { LedgerErrorCode, ResolveFolder, StopEvent } from "../../shared/ledger.ts";
@@ -77,7 +77,7 @@ export interface LedgerContext {
   /** In-memory changes such as streaming text deltas bypass the transaction and are broadcast immediately. */
   emitChange(input: ChangeInput): void;
   enqueue(p: Pending, action: NewAction): void;
-  reportHealthIn(p: Pending, module: HealthModule, error: string | null): void;
+  reportHealthIn(p: Pending, module: HealthModule, error: string | null, vendor?: AgentVendor | null): void;
   modelCatalog(vendor: AgentVendor): ModelCatalog | null;
   vendorAvailability(vendor: AgentVendor): VendorAvailability;
   modelLabel(vendor: AgentVendor, model: string | null): string;
@@ -183,23 +183,22 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     if (enqueued) p.actions.push(row);
   };
 
-  const reportHealthIn = (p: Pending, module: HealthModule, error: string | null) => {
-    const row = db.get<HealthDbRow>("SELECT * FROM health WHERE module = ?", module);
+  const reportHealthIn = (p: Pending, module: HealthModule, error: string | null, vendor?: AgentVendor | null) => {
+    const scope = normalizeHealthVendor(module, vendor) ?? "";
     const t = now();
-    if (error === null) {
-      if (row === undefined || (row.consecutive_failures === 0 && row.last_error === null)) return;
-      db.run("UPDATE health SET consecutive_failures = 0, last_error = NULL, updated_at = ? WHERE module = ?", t, module);
-    } else {
-      db.run(
-        `INSERT INTO health (module, consecutive_failures, last_error, updated_at) VALUES (?, 1, ?, ?)
-         ON CONFLICT (module) DO UPDATE SET consecutive_failures = consecutive_failures + 1, last_error = excluded.last_error, updated_at = excluded.updated_at`,
-        module,
-        error,
-        t,
-      );
-    }
-    const updated = db.get<HealthDbRow>("SELECT * FROM health WHERE module = ?", module)!;
-    p.changes.push({ type: "health.updated", data: { health: toHealth(updated) } });
+    const updated = error === null
+      ? db.get<HealthDbRow>(
+          `UPDATE health SET consecutive_failures = 0, last_error = NULL, updated_at = ?
+           WHERE module = ? AND vendor = ? AND (consecutive_failures != 0 OR last_error IS NOT NULL) RETURNING *`,
+          t, module, scope,
+        )
+      : db.get<HealthDbRow>(
+          `INSERT INTO health (module, vendor, consecutive_failures, last_error, updated_at) VALUES (?, ?, 1, ?, ?)
+           ON CONFLICT (module, vendor) DO UPDATE SET consecutive_failures = consecutive_failures + 1,
+             last_error = excluded.last_error, updated_at = excluded.updated_at RETURNING *`,
+          module, scope, error, t,
+        );
+    if (updated) p.changes.push({ type: "health.updated", data: { health: toHealth(updated) } });
   };
 
   const modelCatalog = (vendor: AgentVendor) => options.models?.current(vendor) ?? null;

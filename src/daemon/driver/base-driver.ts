@@ -364,7 +364,7 @@ export abstract class BaseSessionDriver<
     try {
       rows = this.opts.store.listWithProcess();
     } catch (error) {
-      throw new DriverError("internal_error", `listWithProcess failed: ${errorMessage(error)}`);
+      throw new DriverError("internal_error", `listWithProcess failed: ${errorMessage(error)}`, this.vendor);
     }
     const filtered = this.filterStaleRow ? rows.filter((row) => this.filterStaleRow!(row)) : rows;
     await Promise.all(filtered.map((row) => this.#cleanupStaleRow(row)));
@@ -814,7 +814,7 @@ export abstract class BaseSessionDriver<
     this.assertRunning();
     if (!st.ended) return;
     if (!proc.closing) this.closeStdin(st, proc, "idle");
-    throw new DriverError("session_ended", `session ${st.id} has been ended`);
+    throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
   }
 
   protected armStartTimer(st: TState, proc: TProc): void {
@@ -838,14 +838,14 @@ export abstract class BaseSessionDriver<
         files = await this.opts.prepareLaunch(row);
       } catch (error) {
         if (error instanceof DriverError && error.code === "session_ended") throw error;
-        throw new DriverError("spawn_failed", `prepareLaunch failed: ${errorMessage(error)}`);
+        throw new DriverError("spawn_failed", `prepareLaunch failed: ${errorMessage(error)}`, this.vendor);
       }
       row = this.store(st);
     }
     this.assertRunning();
     this.assertNotEnded(st);
     if (!existsSync(row.cwd)) {
-      throw new DriverError("spawn_failed", `working directory does not exist: ${row.cwd}`);
+      throw new DriverError("spawn_failed", `working directory does not exist: ${row.cwd}`, this.vendor);
     }
     return { row, files };
   }
@@ -868,7 +868,7 @@ export abstract class BaseSessionDriver<
       });
     } catch (error) {
       onCleanup?.();
-      throw new DriverError("spawn_failed", `${binaryPath}: ${errorMessage(error)}`);
+      throw new DriverError("spawn_failed", `${binaryPath}: ${errorMessage(error)}`, this.vendor);
     }
     const { child, detached } = spawned;
     trackChild(child, `agent:${this.vendor}`, { detached });
@@ -881,9 +881,9 @@ export abstract class BaseSessionDriver<
       onCleanup?.();
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        throw new DriverError(notFoundCode(this.vendor), `${binaryPath}: ${errorMessage(error)}`);
+        throw new DriverError(notFoundCode(this.vendor), `${binaryPath}: ${errorMessage(error)}`, this.vendor);
       }
-      throw new DriverError("spawn_failed", `${binaryPath}: ${errorMessage(error)}`);
+      throw new DriverError("spawn_failed", `${binaryPath}: ${errorMessage(error)}`, this.vendor);
     }
     if (this.shuttingDown) {
       await killChildAndWait(child);
@@ -1069,9 +1069,9 @@ export abstract class BaseSessionDriver<
     try {
       row = this.opts.store.get(st.id);
     } catch (error) {
-      throw new DriverError("internal_error", `reading agent session ${st.id} failed: ${errorMessage(error)}`);
+      throw new DriverError("internal_error", `reading agent session ${st.id} failed: ${errorMessage(error)}`, this.vendor);
     }
-    if (!row) throw new DriverError("internal_error", `no agent session ${st.id}`);
+    if (!row) throw new DriverError("internal_error", `no agent session ${st.id}`, this.vendor);
     return withPmMemoryAddDir(row, this.opts.pmMemoryDir);
   }
 
@@ -1154,12 +1154,12 @@ export abstract class BaseSessionDriver<
   }
 
   protected assertRunning(): void {
-    if (this.shuttingDown) throw new DriverError("spawn_failed", "driver is shutting down");
+    if (this.shuttingDown) throw new DriverError("spawn_failed", "driver is shutting down", this.vendor);
   }
 
   protected assertNotEnded(st: TState): void {
     if (st.ended || this.store(st).status === "ended") {
-      throw new DriverError("session_ended", `session ${st.id} has been ended`);
+      throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
     }
   }
 }

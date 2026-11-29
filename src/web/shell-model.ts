@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  isAgentVendor,
   isTaskNodeAwaitingUserAction,
   type ConversationId,
   type Message,
@@ -17,13 +16,12 @@ import { useHubQueryClient } from "./query-client.ts";
 import { railComputersOf } from "./rail-model.ts";
 import {
   activeGraphsOf,
-  failingHealth,
   fleetRouterView,
   hasFetchedQuotaSession,
   listConversations,
   pendingAsks,
   quotaResetTimes,
-  sessionOf,
+  messageVendorOf,
   workerLineOf,
   workersOf,
   type ConversationEntry,
@@ -334,10 +332,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       onRevertPersona: async (changeId: PersonaChangeId) => {
         await hub.client.postRevertPersonaChange(changeId);
       },
-      vendorOf: (id: ConversationId) => {
-        const vendor = sessionOf(stateRef.current, id)?.vendor;
-        return isAgentVendor(vendor) ? vendor : undefined;
-      },
+      vendorOf: (id: ConversationId, sessionId?: number | null) => messageVendorOf(stateRef.current, id, sessionId),
     }),
     [state.retry, hub, openWorkerConversation],
   );
@@ -371,7 +366,6 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
     (pmId: PmId, page?: InfoPage) => navigate({ view: "profile", pmId, ...(page === undefined ? {} : { page }), ...here }),
     [navigate, here],
   );
-  const health = useMemo(() => failingHealth(state), [state.health]);
   const quotaFetchable = useMemo(() => hasFetchedQuotaSession(state), [state.sessions]);
   const workerLine = useMemo(() => (openWorker === null ? null : workerLineOf(state, openWorker)), [state.conversations, openWorker]);
   const railPm = active?.pm?.id ?? null;
@@ -519,7 +513,6 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       drafts,
       focus,
       handleLoadOlder,
-      health,
       keyOf,
       link,
       listEntries,

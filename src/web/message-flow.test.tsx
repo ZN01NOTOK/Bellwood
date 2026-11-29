@@ -252,10 +252,10 @@ describe("Worker 线程卡（ThreadCard）", () => {
       "修 X, Done, 按钮统一成 36px，开了 PR #128",
       "修 X, Problem, 缺一个 key",
       "修 X, Gave up, 做不了",
-      "修 X, Error, Claude 服务繁忙，稍后重试",
+      "修 X, Error, 服务繁忙，稍后重试",
       "修 X, Error, 被停止了",
     ]);
-    expect(rows[3]).not.toHaveTextContent("Claude 服务繁忙");
+    expect(rows[3]).not.toHaveTextContent("服务繁忙");
   });
 
   it("卡片内部状态方块按 tone 着色（bg-success / bg-caution / bg-danger），无状态时无方块", () => {
@@ -392,11 +392,11 @@ describe("系统行", () => {
       "title",
       "定时任务没跑成：日报：claude_not_found: spawn claude ENOENT",
     );
-    expect(screen.getByText('Scheduled task "巡检" failed: Claude 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
+    expect(screen.getByText('Scheduled task "巡检" failed: 服务繁忙，稍后重试').closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
     );
-    expect(screen.getByText("交接没写成，没换会话：Claude 服务繁忙，稍后重试").closest("[data-notice]")).toHaveAttribute(
+    expect(screen.getByText("Session handover failed: 服务繁忙，稍后重试").closest("[data-notice]")).toHaveAttribute(
       "title",
       'API Error: 529 {"type":"overloaded_error"}',
     );
@@ -440,7 +440,7 @@ describe("消息状态（照微信）：不写字，只有没发出去左边一�
     );
     const [article] = rightArticles(container);
     const mark = within(article!).getByRole("button", { name: UNSENT });
-    expect(mark).toHaveAttribute("title", `Not sent: Claude 服务繁忙，稍后重试. Click to resend\n${raw}`);
+    expect(mark).toHaveAttribute("title", `Not sent: 服务繁忙，稍后重试. Click to resend\n${raw}`);
     expect(article).toHaveTextContent(/^!查一下$/);
     const row = mark.parentElement as HTMLElement;
     expect(row).toHaveClass("flex", "items-center", "justify-end");

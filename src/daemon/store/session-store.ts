@@ -1,3 +1,4 @@
+import { isAgentVendor, type AgentVendor } from "../../shared/vendors.ts";
 import type { AgentSessionPatch, SessionStore } from "../../shared/store.ts";
 import { EMPTY_TOKEN_USAGE } from "../../shared/domain.ts";
 import type { AgentRole, AgentSessionRow, RateLimitInfo, RateLimitWindow, SessionId, SessionStatus, TokenUsage } from "../../shared/domain.ts";
@@ -55,6 +56,12 @@ export function toAgentSessionRow(row: AgentSessionDbRow): AgentSessionRow {
 }
 
 const SELECT_SESSION = `SELECT s.*, p.revision AS persona_revision FROM agent_sessions s LEFT JOIN session_persona_seen p ON p.session_id = s.id`;
+
+export function getSessionVendor(db: Db, id: SessionId | null): AgentVendor | undefined {
+  if (id === null) return undefined;
+  const vendor = db.get<{ vendor: string }>("SELECT vendor FROM agent_sessions WHERE id = ?", id)?.vendor;
+  return isAgentVendor(vendor) ? vendor : undefined;
+}
 
 export function getAgentSession(db: Db, id: SessionId): AgentSessionRow | null {
   const row = db.get<AgentSessionDbRow>(`${SELECT_SESSION} WHERE s.id = ?`, id);

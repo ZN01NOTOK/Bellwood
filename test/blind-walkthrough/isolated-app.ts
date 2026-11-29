@@ -1,7 +1,8 @@
 // Invariant: isolated Bellwood instances never share ~/.agent-hub, developer CLI configs, or default ports, and leave zero live children after stop.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer, request, type Server } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +52,24 @@ interface DaemonInternalState {
   readonly cleanupPaths: readonly string[];
   readonly platform: NodeJS.Platform;
   running: boolean;
+}
+
+const DIAGNOSTIC_TAIL_BYTES = 16_000;
+
+function daemonLogTail(home: string): string {
+  try {
+    const fd = openSync(join(resolveHubPaths({ [ENV_HOME]: home }, home).logsDir, "daemon.log"), "r");
+    try {
+      const size = fstatSync(fd).size;
+      const tail = Buffer.alloc(Math.min(size, DIAGNOSTIC_TAIL_BYTES));
+      const length = readSync(fd, tail, 0, tail.length, size - tail.length);
+      return "\ndaemon.log: " + tail.toString("utf8", 0, length);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
 }
 
 const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -126,8 +145,8 @@ export function resolveShortTempRoot(options?: {
   readonly platform?: NodeJS.Platform;
   readonly envTmpDir?: string;
 }): string {
-  void options;
-  throw new Error("Not implemented");
+  const base = options?.envTmpDir ?? tmpdir();
+  return (options?.platform ?? process.platform) !== "win32" && Buffer.byteLength(base) > 40 && existsSync("/tmp") ? "/tmp" : base;
 }
 
 /**
@@ -323,7 +342,7 @@ export async function launchIsolatedBellwood(options: IsolatedAppOptions): Promi
   let stderr = "";
   let running = true;
   const exited = new Promise<ProcessExit>((resolvePromise) => {
-    child.once("exit", (code, signal) => {
+    child.once("close", (code, signal) => {
       running = false;
       resolvePromise({ code, signal });
     });
@@ -333,7 +352,7 @@ export async function launchIsolatedBellwood(options: IsolatedAppOptions): Promi
     stdout += chunk;
   });
   child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-    stderr = (stderr + chunk).slice(-16_000);
+    stderr = (stderr + chunk).slice(-DIAGNOSTIC_TAIL_BYTES);
   });
 
   let loginMatch: RegExpExecArray;
@@ -346,7 +365,7 @@ export async function launchIsolatedBellwood(options: IsolatedAppOptions): Promi
           if (match) resolvePromise(match);
         };
         child.stdout?.on("data", check);
-        void exited.then(({ code }) => reject(new Error(`Isolated daemon exited early (code ${String(code)}): ${stderr}`)));
+        void exited.then(({ code }) => reject(new Error(`Isolated daemon exited early (code ${String(code)}): ${stderr}${daemonLogTail(homeDir)}`)));
         check();
       }),
       BLIND_DAEMON_START_TIMEOUT_MS,

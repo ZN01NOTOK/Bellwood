@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
 import { LRUCache } from "lru-cache";
 import { ENV_HOME, PM_MEMORY_INDEX_FILE, WIN_EXEC_RESOLVE_CACHE_MAX } from "./limits.ts";
 import { DATA_DIR_NAME } from "./names.ts";
@@ -503,7 +503,15 @@ export function assertDaemonSocketPathsFit(
   paths: Pick<HubPaths, "hubSock" | "adminSock">,
   platform: NodeJS.Platform = process.platform,
 ): void {
-  void paths;
-  void platform;
-  throw new Error("Not implemented");
+  if (platform === "win32") return;
+  for (const socket of [paths.hubSock, paths.adminSock]) {
+    if (process.platform === "win32") {
+      assertSocketPathFits(socket);
+      continue;
+    }
+    const dir = dirname(resolve(socket));
+    let ancestor = dir;
+    while (!existsSync(ancestor) && dirname(ancestor) !== ancestor) ancestor = dirname(ancestor);
+    assertSocketPathFits(join(realpathSync.native(ancestor), relative(ancestor, dir), basename(socket)));
+  }
 }

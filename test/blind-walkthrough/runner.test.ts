@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { resolveShortTempRoot } from "./isolated-app.ts";
 import { BLIND_STUCK_REPEAT_THRESHOLD, BLIND_TRACE_SCHEMA_VERSION } from "./limits.ts";
 import { extractPainPoints } from "./report.ts";
 import { resumeBlindWalkthrough, runBlindWalkthrough } from "./runner.ts";
@@ -10,7 +10,7 @@ import type { BlindAgentAdapter, BlindObservation, WalkthroughTrace } from "./ty
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(resolveShortTempRoot(), prefix));
   tempDirs.push(dir);
   return dir;
 }

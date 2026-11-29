@@ -34,9 +34,9 @@ describe("macOS socket path length limits, short temp root, and complete early-e
   });
 
   it("validates both hub.sock and admin.sock upfront on POSIX and skips named pipes on win32", () => {
-    // 88-byte home produces hub.sock=103 (fits) and admin.sock=105 (exceeds MAX_UNIX_SOCKET_PATH_BYTES=103).
-    const home88 = "/" + "a".repeat(87);
-    const posixPaths = resolveHubPaths({ [ENV_HOME]: home88 }, "/tmp", { platform: "darwin" });
+    // 90-byte home produces hub.sock=103 (fits) and admin.sock=105 (exceeds MAX_UNIX_SOCKET_PATH_BYTES=103).
+    const home90 = "/" + "a".repeat(89);
+    const posixPaths = resolveHubPaths({ [ENV_HOME]: home90 }, "/tmp", { platform: "darwin" });
     expect(Buffer.byteLength(posixPaths.hubSock, "utf8")).toBe(MAX_UNIX_SOCKET_PATH_BYTES);
     expect(Buffer.byteLength(posixPaths.adminSock, "utf8")).toBe(MAX_UNIX_SOCKET_PATH_BYTES + 2);
     expect(() => assertDaemonSocketPathsFit(posixPaths, "darwin")).toThrow(/admin\.sock.*105|105.*admin\.sock/i);

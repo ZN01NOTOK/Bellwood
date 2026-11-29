@@ -59,9 +59,7 @@ function canonicalFilePath(filePath: string): string {
  * Postcondition: returns true when a and b resolve to the same canonical parent directory and filename; otherwise returns false.
  */
 export function sameBackupPath(a: string, b: string): boolean {
-  void a;
-  void b;
-  throw new Error("Not implemented");
+  return canonicalFilePath(a) === canonicalFilePath(b);
 }
 
 function validateBackupPathInDbDir(dbFile: string, candidate: string): ParsedBackupEntry | null {
@@ -286,7 +284,7 @@ export function prepareBackupPublication(dbFile: string, version: number, replac
       if (entry.fullPath === replacement) replacement = undefined;
     }
   }
-  if (anchor !== null && anchor.backupFile === replaceAnchored && anchor.fromVersion === version) return anchor.backupFile;
+  if (anchor?.fromVersion === version && replaceAnchored !== undefined && sameBackupPath(anchor.backupFile, replaceAnchored)) return anchor.backupFile;
   return replacement;
 }
 

@@ -204,12 +204,13 @@ describe("verification-matrix online run verification (--verify-runs)", () => {
       mkdirSync(flowDir, { recursive: true });
       writeFileSync(join(flowDir, "state reply.json"), '{"ok":true}\n');
       const runFile = join(runDir, "run-record.json");
+      const { commit } = parseVerificationMatrix(JSON.parse(readFileSync(join(tmpRoot, matrixPath), "utf8")) as unknown);
       const validRun = {
         runId: "20261128T110000Z-nightly",
         cadence: "nightly",
         startedAt: "2026-11-28T11:00:00Z",
         finishedAt: "2026-11-28T11:05:00Z",
-        commits: { local: "6f6eed4107d8a7cc77a0a615c72fba59b1cc77c7" },
+        commits: { local: commit },
         preflight: {
           available: ["local_instance"],
           problems: [],

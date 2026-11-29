@@ -12,7 +12,6 @@ import {
   type PendingEntry,
   type StartupOutcome,
 } from "../../../daemon/driver/base-driver.ts";
-import { isNestedMacOsSandboxError } from "../../../shared/errors.ts";
 import { signalChild } from "../../../daemon/driver/process.ts";
 import { readonlySandboxUnavailableMessage } from "../../../daemon/driver/kernel-readonly.ts";
 import {
@@ -69,20 +68,14 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 }
 
 function acpStartupFailure(vendor: AcpDriverConfig["vendor"], outcome: Extract<StartupOutcome, { kind: "failed" }>): DriverError {
-  const detail =
-    isNestedMacOsSandboxError(outcome.stderr, outcome.exitCode) ||
-    isNestedMacOsSandboxError(outcome.errorMessage ?? "", outcome.exitCode)
-      ? formatStartupExitDetail({
-          vendorLabel: vendor,
-          phase: "initialization",
-          exitCode: outcome.exitCode,
-          signal: outcome.signal,
-          stderr: outcome.stderr,
-          errorMessage: outcome.errorMessage,
-        })
-      : outcome.errorMessage ||
-        outcome.stderr.trim() ||
-        `${vendor} process exited before initialization (code=${outcome.exitCode}, signal=${outcome.signal})`;
+  const detail = formatStartupExitDetail({
+    vendorLabel: vendor,
+    phase: "initialization",
+    exitCode: outcome.exitCode,
+    signal: outcome.signal,
+    stderr: outcome.stderr,
+    errorMessage: outcome.errorMessage,
+  });
   return new DriverError("spawn_failed", detail, vendor);
 }
 

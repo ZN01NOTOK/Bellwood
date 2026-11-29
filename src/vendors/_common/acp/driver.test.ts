@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readJsonLog, waitForJsonLogEvent } from "../../../../test/append-log.ts";
 import { isAlive, waitForExit } from "../../../daemon/driver/process.ts";
 import { MemorySessionStore, realSleep } from "../../../daemon/driver/test-helpers.ts";
@@ -40,6 +40,7 @@ import {
   type AcpSessionDriver,
 } from "./index.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "./fixtures/fake-acp-agent.ts";
+import * as handshake from "./handshake.ts";
 import { sandboxAllowsNestedSandbox } from "../../../../test/sandbox-probes.ts";
 
 const FAKE_ACP_AGENT = fileURLToPath(new URL("./fixtures/fake-acp-agent.ts", import.meta.url));
@@ -256,6 +257,28 @@ afterEach(async () => {
   activeHarnesses = [];
   for (const h of list) {
     await h.cleanup();
+  }
+});
+
+it.each([
+  { errorMessage: "write EPIPE", stderr: "" },
+  { errorMessage: undefined, stderr: "configuration missing" },
+])("identifies the ACP vendor in startup failures with %o", async ({ errorMessage, stderr }) => {
+  const vendor = "agy";
+  const h = track(makeAcpHarness({ config: { vendor } }));
+  const row = h.addSession({ vendor });
+  const spy = vi.spyOn(handshake, "runAcpHandshake").mockImplementationOnce(async (host, st, proc) => {
+    proc.resolveReady({ kind: "failed", exitCode: 1, signal: null, timedOut: false, errorMessage, stderr });
+    host.forceKillProc(st, proc);
+  });
+  try {
+    await expect(h.driver.start(row.id)).rejects.toMatchObject({
+      code: "spawn_failed",
+      vendor,
+      message: `spawn_failed: ${vendor} exited before initialization (exit code 1): ${errorMessage ?? stderr}`,
+    });
+  } finally {
+    spy.mockRestore();
   }
 });
 

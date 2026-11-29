@@ -546,14 +546,14 @@ describe("new behavior: verification matrix and packaged Feishu quick start (exp
 });
 
 describe("regression: unchanged Feishu runtime, Settings UI, and CI workflow facts (expected to pass before and after implementation)", () => {
-  it("R1: backend exposes /api/feishu/* routes while desktop SettingsDialog keeps its 6 current categories without an unbuilt Feishu tab", () => {
+  it("R1: backend exposes /api/feishu/* routes and desktop SettingsDialog exposes Channels alongside the core categories", () => {
     const routes = readFileSync(join(REPO_ROOT, "src", "daemon", "ui-server", "routes-integrations.ts"), "utf8");
     expect(routes).toContain("API_PATHS.feishuRegistration");
     expect(routes).toContain("API_PATHS.feishuCredentials");
     expect(routes).toContain("API_PATHS.feishuDisconnect");
 
     const settings = readFileSync(join(REPO_ROOT, "src", "web", "components", "SettingsDialog.tsx"), "utf8");
-    for (const section of ['id: "general"', 'id: "providers"', 'id: "capabilities"', 'id: "resources"', 'id: "computers"', 'id: "security"']) {
+    for (const section of ['id: "general"', 'id: "providers"', 'id: "channels"', 'id: "capabilities"', 'id: "resources"', 'id: "computers"', 'id: "security"']) {
       expect(settings).toContain(section);
     }
   });
@@ -619,7 +619,9 @@ describe("regression: unchanged Feishu runtime, Settings UI, and CI workflow fac
     const problems = validateFeishuQuickStartDocs({ readmeEn: oldEn, readmeZh: oldZh, commands: cmds });
     expect(problems.some((p) => p.includes("README.md") && p.includes("macConnect"))).toBe(true);
     expect(problems.some((p) => p.includes("README.md") && p.includes("winConnectPowerShell"))).toBe(true);
+    expect(problems.some((p) => p.includes("README.md") && p.includes("Settings -> Channels"))).toBe(true);
     expect(problems.some((p) => p.includes("README.zh-CN.md") && p.includes("macConnect"))).toBe(true);
+    expect(problems.some((p) => p.includes("README.zh-CN.md") && p.includes("Settings -> Channels"))).toBe(true);
     expect(problems.some((p) => p.includes("README.zh-CN.md") && p.includes("unqualified"))).toBe(true);
 
     const driftRoot = mkdtempSync(join(tmpdir(), "bellwood-matrix-drift-"));

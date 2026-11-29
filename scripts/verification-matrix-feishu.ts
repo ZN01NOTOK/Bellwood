@@ -212,11 +212,11 @@ function checkReadmeFeishuQuickStart(opts: {
   setupSectionHeading: RegExp;
   feishuSectionHeading: RegExp;
   sourceScopePattern: RegExp;
-  cliOnlyDisclosurePattern: RegExp;
+  staleCliOnlyPattern: RegExp;
   commands: PackagedFeishuCommands;
   problems: string[];
 }): void {
-  const { label, markdown, setupSectionHeading, feishuSectionHeading, sourceScopePattern, cliOnlyDisclosurePattern, commands, problems } =
+  const { label, markdown, setupSectionHeading, feishuSectionHeading, sourceScopePattern, staleCliOnlyPattern, commands, problems } =
     opts;
 
   const setupSection = extractSection(markdown, setupSectionHeading, /^(?:### |## |<\/details>)/m);
@@ -228,8 +228,11 @@ function checkReadmeFeishuQuickStart(opts: {
   for (const [name, cmd] of Object.entries(commands)) {
     if (!setupSection.includes(cmd)) problems.push(`${label}: Quick start Feishu setup missing ${name} command`);
   }
-  if (!cliOnlyDisclosurePattern.test(setupSection)) {
-    problems.push(`${label}: Quick start Feishu setup must disclose that Feishu setup uses the bundled CLI rather than an in-app Settings tab`);
+  if (!setupSection.includes("Settings → Channels") && !setupSection.includes("Settings -> Channels")) {
+    problems.push(`${label}: Quick start Feishu setup must direct users to Settings -> Channels for in-app QR setup`);
+  }
+  if (staleCliOnlyPattern.test(setupSection)) {
+    problems.push(`${label}: Quick start Feishu setup still claims no in-app Settings tab exists`);
   }
   if (!setupSection.includes("Settings → Computers") && !setupSection.includes("Settings -> Computers")) {
     problems.push(`${label}: Quick start Feishu setup must reference Settings -> Computers for bot host status`);
@@ -263,7 +266,7 @@ export function validateFeishuQuickStartDocs(input: {
     setupSectionHeading: /^(?:### 4\. Connect Feishu|<summary><b>Connect Feishu)/m,
     feishuSectionHeading: /^## (?:Feishu on mobile and in team groups|One entry point across devices and Feishu)$/m,
     sourceScopePattern: /linux|source/i,
-    cliOnlyDisclosurePattern: /(?:bundled|terminal)?\s*CLI[\s\S]{0,120}(?:no in-app|rather than an in-app|not yet in-app|in-app)/i,
+    staleCliOnlyPattern: /(?:no in-app|rather than an in-app|not yet in-app)\s+Settings/i,
     commands: input.commands,
     problems,
   });
@@ -273,7 +276,7 @@ export function validateFeishuQuickStartDocs(input: {
     setupSectionHeading: /^(?:### 4\. 接入飞书|<summary><b>接入飞书)/m,
     feishuSectionHeading: /^## (?:飞书入口|一个入口管所有项目，也能直连飞书)$/m,
     sourceScopePattern: /linux|源码/i,
-    cliOnlyDisclosurePattern: /(?:内置命令行|命令行)[\s\S]{0,60}(?:暂未提供应用内|暂无应用内|非应用内|没有应用内)/,
+    staleCliOnlyPattern: /(?:暂未提供|暂无|没有)应用内配置页/,
     commands: input.commands,
     problems,
   });

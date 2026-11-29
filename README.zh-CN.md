@@ -40,7 +40,7 @@
 项目分散在笔记本、台式机和服务器上时，**总助（Router）**既是顶部栏里的快捷入口，也是最左栏置顶的全局待办台——直接喊项目名字就能问进展、派任务，不用记它在哪台电脑、哪个目录。
 
 - **多台电脑互联，但不碰你的代码**。设备配对很简单，连上后同一局域网直接互通，跨网自动走端到端加密中转——中转服务器看不到内容，代码、聊天记录和密钥始终留在你自己电脑上，也不用开公网端口或配隧道。
-- **直连飞书，不用自己搭服务器**。Bellwood 从你电脑主动向外建立长连接，不需要域名、公网 IP 或云主机。所有电脑共用同一个机器人：主力笔记本合盖离线，另一台在线电脑会自动接手，断网重连后补齐漏掉的消息。单聊找总助处理全局待办，每个项目自动建专属群；拉进同事后默认只读旁观，需要协作时 `@` 机器人即可开工，并把截图和拍板卡直接发回群里。
+- **直连飞书，不用自己搭服务器**。在 **Settings → Channels** 里点击扫码即可创建并绑定机器人，Bellwood 从你电脑主动向外建立长连接，不需要域名、公网 IP 或云主机。所有电脑共用同一个机器人：主力笔记本合盖离线，另一台在线电脑会自动接手，断网重连后补齐漏掉的消息。单聊找总助处理全局待办，每个项目自动建专属群；拉进同事后默认只读旁观，需要协作时 `@` 机器人即可开工，并把截图和拍板卡直接发回群里。
 
 <div align="center">
 <picture>
@@ -125,7 +125,7 @@ gh attestation verify Bellwood-windows-x64-setup.exe -R maodesikeng-boop/agent-h
 
 <br>
 
-- **飞书机器人与项目群**：飞书机器人配置目前通过内置命令行完成，暂未提供应用内配置页（可在 **Settings → Computers → Hub order** 查看当前承载机器人的已配对电脑）。保持桌面应用或守护进程运行，按安装方式执行对应命令并用飞书扫码（将 `connect` 换为 `status` 可查看绑定状态）：
+- **飞书机器人与项目群**：在桌面或网页端打开 **Settings → Channels**，点击 **Show QR code** 用飞书扫码创建机器人，再将页面显示的 6 位绑定码私聊发给机器人即可绑定主人并自动建好项目群；同页也支持手动填写 App ID / App Secret、调整各项目群的触发方式与访客权限、重新对齐与断开（可在 **Settings → Computers → Hub order** 查看当前承载机器人的已配对电脑）。无桌面终端或脚本化场景也可通过内置命令行配置（将 `connect` 换为 `status` 可查看绑定状态）：
   - **macOS 安装包（`Bellwood.app`）**：
     ```sh
     /Applications/Bellwood.app/Contents/Resources/runtime/node/bin/node /Applications/Bellwood.app/Contents/Resources/runtime/daemon/src/feishu/main.ts connect

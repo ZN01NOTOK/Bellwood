@@ -40,7 +40,7 @@ You talk to one local **Project Manager (PM)** instead of juggling terminal tabs
 When your repositories span a laptop, a desktop, and a Linux server, **Router** gives you one quick input in the top bar and one global inbox for every pending decision and delivery. Mention a project by name to check status or start work without remembering hostnames or folder paths.
 
 - **Connects your computers without touching your code.** Pairing devices is straightforward. Once connected, computers on the same LAN talk directly; across networks, traffic passes through an end-to-end encrypted relay that cannot read the contents. Your code, chat history, and keys stay on your own machines, with no public port or SSH tunnel required.
-- **Direct Feishu integration with no server to host.** Bellwood connects outward from your computer, so you need no domain, public IP, or cloud box. All of your computers share one bot: when your laptop goes to sleep, another online computer automatically takes over and catches up on missed messages after brief disconnects. Message the bot directly for Router, or work inside each project's dedicated group, where teammates start in read-only observer mode by default and `@`-mentioning the bot launches local work and posts screenshots and decision cards right back to the chat.
+- **Direct Feishu integration with no server to host.** Open **Settings → Channels** to scan a QR code and pair your bot. Bellwood connects outward from your computer, so you need no domain, public IP, or cloud box. All of your computers share one bot: when your laptop goes to sleep, another online computer automatically takes over and catches up on missed messages after brief disconnects. Message the bot directly for Router, or work inside each project's dedicated group, where teammates start in read-only observer mode by default and `@`-mentioning the bot launches local work and posts screenshots and decision cards right back to the chat.
 
 <div align="center">
 <picture>
@@ -125,7 +125,7 @@ Click `+` in the project list header to open **New project manager**, enter a **
 
 <br>
 
-- **Feishu bot and project groups.** Feishu bot setup currently runs through the bundled CLI rather than an in-app Settings tab (open **Settings → Computers → Hub order** to see which paired computer hosts the bot). While the desktop app or daemon is running, run the command for your install and scan the QR code in Feishu (use `status` to inspect bindings):
+- **Feishu bot and project groups.** Open **Settings → Channels** in the desktop or web app, click **Show QR code** to scan with Feishu and create your bot, then send the 6-digit binding code to the bot in a direct message to bind the owner and sync project groups. The same page also supports manual App ID / App Secret setup, per-group trigger and guest access policies, resync, and disconnect (open **Settings → Computers → Hub order** to see which paired computer hosts the bot). For terminal or headless setups, the bundled CLI remains available while the app or daemon is running (use `status` to inspect bindings):
   - **macOS (`Bellwood.app`):**
     ```sh
     /Applications/Bellwood.app/Contents/Resources/runtime/node/bin/node /Applications/Bellwood.app/Contents/Resources/runtime/daemon/src/feishu/main.ts connect

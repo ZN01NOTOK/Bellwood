@@ -1,4 +1,7 @@
-// Invariant: fast test contracts derive from apps/desktop/contract.json without relaxing non-timing invariants, and every spawned harness child is terminated before cleanup.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { forceKill } from "../src/daemon/driver/process.ts";
+import { spawnOwnedProcess } from "../src/daemon/platform/index.ts";
 
 export const MACOS_SUPERVISOR_TEST_TIMEOUT_MS = 120_000;
 export const MACOS_SUPERVISOR_FAST_CRASH_BACKOFF_MS = [100, 200, 400, 800, 200, 200] as const;
@@ -62,30 +65,52 @@ export interface SupervisorHarnessRunOptions {
   registerCleanup?: (cleanup: () => Promise<void>) => void;
 }
 
-/**
- * Precondition: dir exists and any provided overrides contain positive finite numbers (and a non-empty crashBackoffMs array).
- * Postcondition: writes test-contract.json in dir merging overrides onto apps/desktop/contract.json and returns its path.
- * Throws RangeError when an override is empty, non-finite, or non-positive.
- */
-export function writeFastSupervisorContract(dir: string, overrides?: SupervisorContractOverrides): string {
-  void dir;
-  void overrides;
-  throw new Error("Not implemented");
+export function writeFastSupervisorContract(dir: string, overrides: SupervisorContractOverrides = {}): string {
+  const contract: DesktopContractShape = JSON.parse(readFileSync(new URL("../apps/desktop/contract.json", import.meta.url), "utf8"));
+  const { crashBackoffMs = MACOS_SUPERVISOR_FAST_CRASH_BACKOFF_MS, pollIntervalMs = contract.pollIntervalMs,
+    startupBudgetMs = contract.startupBudgetMs } = overrides;
+  if (!crashBackoffMs.length || [...crashBackoffMs, pollIntervalMs, startupBudgetMs].some(ms => !Number.isFinite(ms) || ms <= 0)) {
+    throw new RangeError("Supervisor timing overrides must contain positive finite durations");
+  }
+  const file = join(dir, "test-contract.json");
+  writeFileSync(file, JSON.stringify({ ...contract, crashBackoffMs, pollIntervalMs, startupBudgetMs }));
+  return file;
 }
 
-/**
- * Precondition: compiled alongside apps/macos/DaemonSupervisor.swift and apps/macos/StatusBarController.swift.
- * Postcondition: returns Swift source that captures .restarting(attempt: 1) menu-bar titles directly inside supervisor.onStateChange and prints one JSON result line.
- */
 export function buildSupervisorHarnessSwiftSource(): string {
-  throw new Error("Not implemented");
+  return readFileSync(new URL("./macos-supervisor-main.swift", import.meta.url), "utf8");
 }
 
-/**
- * Precondition: options.binPath is an executable compiled from buildSupervisorHarnessSwiftSource() and options.contractPath exists.
- * Postcondition: spawns the harness with AGENT_HUB_DESKTOP_CONTRACT set, terminates its process tree on abort or registered cleanup before resolving, and parses the JSON output line on exit 0.
- */
-export function runTrackedSupervisorHarness(options: SupervisorHarnessRunOptions): Promise<SupervisorHarnessResult> {
-  void options;
-  throw new Error("Not implemented");
+export async function runTrackedSupervisorHarness(options: SupervisorHarnessRunOptions): Promise<SupervisorHarnessResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const { child } = spawnOwnedProcess(options.binPath, options.args, {
+    env: { ...options.env, AGENT_HUB_DESKTOP_CONTRACT: options.contractPath },
+    stdio: ["pipe", "pipe", "pipe"],
+    allowMissingHelperFallback: true,
+  });
+  let output = "";
+  let diagnostic = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => { output += chunk; });
+  child.stderr.setEncoding("utf8").on("data", chunk => { diagnostic += chunk; });
+  const closed = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  const abort = () => { void forceKill(child); };
+  signal?.addEventListener("abort", abort, { once: true });
+  options.registerCleanup?.(async () => {
+    await forceKill(child);
+    await closed.catch(() => {});
+  });
+  try {
+    const code = await closed;
+    signal?.throwIfAborted();
+    if (code !== 0) throw new Error(`Supervisor harness exited ${code}: ${diagnostic}`);
+    const json = output.split("\n").find(line => line.startsWith("{"));
+    if (!json) throw new Error(`Supervisor harness returned no result: ${diagnostic}`);
+    return JSON.parse(json) as SupervisorHarnessResult;
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
 }

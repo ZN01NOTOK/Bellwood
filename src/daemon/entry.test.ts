@@ -6,6 +6,9 @@ import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
+import {
+  buildSupervisorHarnessSwiftSource, MACOS_SUPERVISOR_TEST_TIMEOUT_MS, runTrackedSupervisorHarness, writeFastSupervisorContract,
+} from "../../test/macos-supervisor-harness.ts";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
 import { API_PATHS, DAEMON_LOG_MAX_BYTES, ENV_HOME, ENV_PORT, LOG_PREFIX, VENDOR_LIST } from "../shared/index.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
@@ -18,6 +21,7 @@ import { createStagedWebBuild } from "./self-reload.ts";
 describe("守护进程启动失败：终端上的输出", () => {
   let dir: string;
   let userHome: string;
+  const harnessCleanups: (() => Promise<void>)[] = [];
   const running: RunningDaemon[] = [];
   let errors: string[];
   let logs: string[];
@@ -46,6 +50,7 @@ describe("守护进程启动失败：终端上的输出", () => {
     process.exitCode = undefined;
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+    for (const cleanup of harnessCleanups.splice(0)) await cleanup();
     for (const daemon of running.splice(0)) await daemon.stop();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -341,7 +346,7 @@ describe("守护进程启动失败：终端上的输出", () => {
 
   it.skipIf(process.platform !== "darwin")(
     "macOS DaemonSupervisor：kill -9 自动拉起、用户点重启不计入崩溃、连续崩溃 5 次停止重试并更新菜单栏状态",
-    async () => {
+    async ({ signal }) => {
       const freePort = await new Promise<number>((resolve, reject) => {
         const srv = createServer();
         srv.listen(0, "127.0.0.1", () => {
@@ -364,162 +369,7 @@ describe("守护进程启动失败：终端上的输出", () => {
       const binPath = join(dir, "supervisor-harness");
       const repoRoot = process.cwd();
 
-      writeFileSync(
-        swiftMainPath,
-        `import AppKit
-import Darwin
-import Foundation
-
-let app = NSApplication.shared
-app.setActivationPolicy(.prohibited)
-
-func pumpRunLoop(_ seconds: TimeInterval) {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-    }
-}
-
-func waitUntil(timeout: TimeInterval, condition: () -> Bool) -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-        if condition() { return true }
-    }
-    return condition()
-}
-
-// 0. 已有外部后台在跑时：只复用、不接管，stopIfOwned 不会关掉外部后台
-setenv("AGENT_HUB_PORT", CommandLine.arguments[2], 1)
-let extSupervisor = DaemonSupervisor()
-var extReady = false
-extSupervisor.ensureRunning { result in
-    if case .success = result { extReady = true }
-}
-guard waitUntil(timeout: 5.0, condition: { extReady }), extSupervisor.currentPid == nil else {
-    fputs("FAIL: external daemon reuse check failed\\n", stderr)
-    exit(1)
-}
-extSupervisor.stopIfOwned()
-
-// 切换到本测试专属端口，由 DaemonSupervisor 自己拉起后台
-setenv("AGENT_HUB_PORT", CommandLine.arguments[3], 1)
-let supervisor = DaemonSupervisor()
-let statusBar = StatusBarController(
-    onOpenMainWindow: {},
-    onRestartDaemon: {},
-    onQuitApp: {}
-)
-var crashedPids: [Int32] = []
-// currentState is committed off the main thread before onStateChange reaches the menu bar, so waits key on what the menu bar received.
-var menuBarState: DaemonSupervisorState = .running
-supervisor.onStateChange = { state, lastCrash in
-    statusBar.updateDaemonState(state, lastCrash: lastCrash)
-    menuBarState = state
-    switch state {
-    case .restarting(_, _, _, let crash), .failed(_, _, let crash):
-        if !crashedPids.contains(crash.pid) {
-            crashedPids.append(crash.pid)
-        }
-    case .running:
-        break
-    }
-}
-
-var startedOk = false
-supervisor.ensureRunning { result in
-    if case .success = result { startedOk = true }
-}
-guard waitUntil(timeout: 15.0, condition: { startedOk }), let pid1 = supervisor.currentPid else {
-    fputs("FAIL: initial start failed\\n", stderr)
-    exit(1)
-}
-assert(statusBar.currentSummaryTitle == "Daemon running")
-assert(!statusBar.isLastCrashVisible)
-
-// 1. 手动 kill -9 自己起的后台 -> 自动拉起
-kill(pid1, SIGKILL)
-guard waitUntil(timeout: 3.0, condition: {
-    if case .restarting(let attempt, _, _, _) = menuBarState {
-        return attempt == 1
-    }
-    return false
-}) else {
-    fputs("FAIL: did not enter restarting state after SIGKILL\\n", stderr)
-    supervisor.stopIfOwned()
-    exit(1)
-}
-let restartingSummaryAfterKill9 = statusBar.currentSummaryTitle
-let crashTitleAfterKill9 = statusBar.currentLastCrashTitle
-
-guard waitUntil(timeout: 15.0, condition: {
-    menuBarState == .running && supervisor.currentPid != nil && supervisor.currentPid != pid1
-}), let pid2 = supervisor.currentPid else {
-    fputs("FAIL: did not auto-restart after SIGKILL\\n", stderr)
-    supervisor.stopIfOwned()
-    exit(1)
-}
-let runningSummaryAfterAutoRestart = statusBar.currentSummaryTitle
-let crashVisibleAfterAutoRestart = statusBar.isLastCrashVisible
-
-// 2. 用户点重启 -> 不计入崩溃，且重置连续崩溃计数
-var restartedOk = false
-supervisor.restartDaemon { result in
-    if case .success = result { restartedOk = true }
-}
-guard waitUntil(timeout: 15.0, condition: { restartedOk }), let pid3 = supervisor.currentPid, pid3 != pid2 else {
-    fputs("FAIL: manual restartDaemon failed\\n", stderr)
-    supervisor.stopIfOwned()
-    exit(1)
-}
-let crashCountAfterManualRestart = supervisor.recentCrashCount
-let crashTitleAfterManualRestart = statusBar.currentLastCrashTitle
-
-// 3. 连续崩溃 5 次（1s + 2s + 4s + 8s 退避）-> 停止重试并在菜单栏显示失败状态
-setenv("AGENT_HUB_DAEMON_ENTRY", CommandLine.arguments[1], 1)
-// 先把当前正常跑的 pid3 杀掉触发第 1 次崩溃，后续 4 次自动拉起会跑 crashEntryPath 立即以退出码 1 崩溃
-kill(pid3, SIGKILL)
-
-guard waitUntil(timeout: 30.0, condition: {
-    if case .failed(let count, _, _) = menuBarState {
-        return count == SupervisorConfig.maxCrashCountInWindow
-    }
-    return false
-}) else {
-    fputs("FAIL: did not enter failed state after consecutive crashes, state=\\(supervisor.currentState) menuBar=\\(menuBarState)\\n", stderr)
-    supervisor.stopIfOwned()
-    exit(1)
-}
-// 多等 1.5 秒确认不会再拉起第 6 个进程
-pumpRunLoop(1.5)
-let pidAfterFailed = supervisor.currentPid
-let failedSummaryTitle = statusBar.currentSummaryTitle
-let failedButtonTitle = statusBar.currentButtonTitle
-let failedLastCrashTitle = statusBar.currentLastCrashTitle
-
-supervisor.stopIfOwned()
-pumpRunLoop(0.5)
-
-let output: [String: Any] = [
-    "pid1": pid1,
-    "pid2": pid2,
-    "pid3": pid3,
-    "crashedPids": crashedPids,
-    "restartingSummaryAfterKill9": restartingSummaryAfterKill9,
-    "crashTitleAfterKill9": crashTitleAfterKill9,
-    "runningSummaryAfterAutoRestart": runningSummaryAfterAutoRestart,
-    "crashVisibleAfterAutoRestart": crashVisibleAfterAutoRestart,
-    "crashCountAfterManualRestart": crashCountAfterManualRestart,
-    "crashTitleAfterManualRestart": crashTitleAfterManualRestart,
-    "pidAfterFailed": pidAfterFailed as Any,
-    "failedSummaryTitle": failedSummaryTitle,
-    "failedButtonTitle": failedButtonTitle,
-    "failedLastCrashTitle": failedLastCrashTitle,
-]
-let jsonData = try! JSONSerialization.data(withJSONObject: output, options: [])
-print(String(data: jsonData, encoding: .utf8)!)
-`,
-      );
+      writeFileSync(swiftMainPath, buildSupervisorHarnessSwiftSource());
 
       const targetArch = arch() === "arm64" ? "arm64" : "x86_64";
       execFileSync(
@@ -539,51 +389,22 @@ print(String(data: jsonData, encoding: .utf8)!)
       );
 
       const supHome = home("macos-sup");
-      const stdout = await new Promise<string>((resolve, reject) => {
-        const child = spawn(binPath, [crashEntryPath, String(external.port), String(freePort)], {
-          env: {
-            ...envOf("macos-sup", String(freePort)),
-            AGENT_HUB_REPO_DIR: repoRoot,
-            AGENT_HUB_NODE: process.execPath,
-          },
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        let out = "";
-        let err = "";
-        child.stdout.on("data", (d: Buffer) => (out += d.toString("utf8")));
-        child.stderr.on("data", (d: Buffer) => (err += d.toString("utf8")));
-        child.on("error", reject);
-        child.on("exit", (code) => {
-          if (code === 0) resolve(out);
-          else reject(new Error(`supervisor-harness exited ${code}: ${err}`));
-        });
+      const res = await runTrackedSupervisorHarness({
+        binPath,
+        args: [crashEntryPath, String(external.port), String(freePort)],
+        env: {
+          ...envOf("macos-sup", String(freePort)),
+          AGENT_HUB_REPO_DIR: repoRoot,
+          AGENT_HUB_NODE: process.execPath,
+        },
+        contractPath: writeFastSupervisorContract(dir),
+        signal,
+        registerCleanup: (fn) => harnessCleanups.push(fn),
       });
 
       // 外部守护进程未受 stopIfOwned 影响，仍在正常响应
       const extResp = await fetch(`http://127.0.0.1:${external.port}/api/auth/status`);
       expect(extResp.status).toBeGreaterThan(0);
-
-      const jsonLine = stdout
-        .trim()
-        .split("\n")
-        .find((line) => line.startsWith("{"));
-      expect(jsonLine).toBeDefined();
-      const res = JSON.parse(jsonLine!) as {
-        pid1: number;
-        pid2: number;
-        pid3: number;
-        crashedPids: number[];
-        restartingSummaryAfterKill9: string;
-        crashTitleAfterKill9: string;
-        runningSummaryAfterAutoRestart: string;
-        crashVisibleAfterAutoRestart: boolean;
-        crashCountAfterManualRestart: number;
-        crashTitleAfterManualRestart: string;
-        pidAfterFailed: number | null;
-        failedSummaryTitle: string;
-        failedButtonTitle: string;
-        failedLastCrashTitle: string;
-      };
 
       expect(res.pid1).toBeGreaterThan(0);
       expect(res.pid2).toBeGreaterThan(0);
@@ -621,6 +442,6 @@ print(String(data: jsonData, encoding: .utf8)!)
       }
       console.info("SUPERVISOR_TEST_PIDS:", JSON.stringify({ pid1: res.pid1, pid2: res.pid2, pid3: res.pid3, crashedPids: res.crashedPids }));
     },
-    60_000,
+    MACOS_SUPERVISOR_TEST_TIMEOUT_MS,
   );
 });

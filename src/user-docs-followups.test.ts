@@ -37,7 +37,7 @@ describe("user documentation review follow-up guards", () => {
   it("README.md and README.zh-CN.md Quick start guide users through creating their first project between CLI login and optional setup", () => {
     const enQuickStart = sectionBetween(readRepoFile("README.md"), /^## Quick start$/m, /^## /m);
     const enStep2Idx = enQuickStart.indexOf("### 2.");
-    const enOptionalIdx = enQuickStart.search(/^### \d+\. Connect Feishu/m);
+    const enOptionalIdx = enQuickStart.search(/^(?:### \d+\. Connect Feishu|<summary><b>Connect Feishu)/m);
     expect(enStep2Idx).toBeGreaterThan(-1);
     expect(enOptionalIdx).toBeGreaterThan(enStep2Idx);
     const enBetween = enQuickStart.slice(enStep2Idx, enOptionalIdx);
@@ -49,7 +49,7 @@ describe("user documentation review follow-up guards", () => {
 
     const zhQuickStart = sectionBetween(readRepoFile("README.zh-CN.md"), /^## 快速开始$/m, /^## /m);
     const zhStep2Idx = zhQuickStart.indexOf("### 2.");
-    const zhOptionalIdx = zhQuickStart.search(/^### \d+\. 接入飞书/m);
+    const zhOptionalIdx = zhQuickStart.search(/^(?:### \d+\. 接入飞书|<summary><b>接入飞书)/m);
     expect(zhStep2Idx).toBeGreaterThan(-1);
     expect(zhOptionalIdx).toBeGreaterThan(zhStep2Idx);
     const zhBetween = zhQuickStart.slice(zhStep2Idx, zhOptionalIdx);

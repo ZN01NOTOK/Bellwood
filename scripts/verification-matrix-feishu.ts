@@ -218,7 +218,6 @@ function checkReadmeFeishuQuickStart(opts: {
 }): void {
   const { label, markdown, setupSectionHeading, feishuSectionHeading, sourceScopePattern, cliOnlyDisclosurePattern, commands, problems } =
     opts;
-  if (!markdown.includes("docs/verification-matrix.md")) problems.push(`${label}: missing link to docs/verification-matrix.md`);
 
   const setupSection = extractSection(markdown, setupSectionHeading, /^(?:### |## |<\/details>)/m);
   if (!setupSection) {

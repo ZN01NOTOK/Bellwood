@@ -619,7 +619,6 @@ describe("regression: unchanged Feishu runtime, Settings UI, and CI workflow fac
     const problems = validateFeishuQuickStartDocs({ readmeEn: oldEn, readmeZh: oldZh, commands: cmds });
     expect(problems.some((p) => p.includes("README.md") && p.includes("macConnect"))).toBe(true);
     expect(problems.some((p) => p.includes("README.md") && p.includes("winConnectPowerShell"))).toBe(true);
-    expect(problems.some((p) => p.includes("README.md") && p.includes("docs/verification-matrix.md"))).toBe(true);
     expect(problems.some((p) => p.includes("README.zh-CN.md") && p.includes("macConnect"))).toBe(true);
     expect(problems.some((p) => p.includes("README.zh-CN.md") && p.includes("unqualified"))).toBe(true);
 

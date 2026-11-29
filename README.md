@@ -8,7 +8,7 @@
 
 One continuous conversation per project, orchestrating coding agents from any vendor inside isolated workspaces, with one entry point across your computers and direct Feishu support without a server.
 
-**[Project Manager](#one-conversation-for-the-whole-project)** &nbsp;·&nbsp; **[Router & Feishu](#one-entry-point-across-devices-and-feishu)** &nbsp;·&nbsp; **[Quick start](#quick-start)** &nbsp;·&nbsp; **[Security & Terms](#security-verification-and-terms)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
+**[Project Manager](#one-conversation-for-the-whole-project)** &nbsp;·&nbsp; **[Router & Feishu](#one-entry-point-across-devices-and-feishu)** &nbsp;·&nbsp; **[Quick start](#quick-start)** &nbsp;·&nbsp; **[Security & Terms](#security-and-terms)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
 
 <br>
 
@@ -25,7 +25,7 @@ If one agent in one terminal on one repository already covers your day, you do n
 You talk to one local **Project Manager (PM)** instead of juggling terminal tabs, tracking stalled windows, or re-explaining project rules every time you switch tools.
 
 - **Remembers your project, even across long threads and vendor switches.** Project conventions and lessons live in plain Markdown files you can inspect or edit anytime in the Work panel **Info** tab. When a thread grows long, Bellwood prepares a clean handover in the background and rotates to a fresh session between turns. When a quota runs out, switch to another vendor in one click and keep going with your context and active work intact.
-- **Runs multiple workflows in parallel and only interrupts when you are needed.** Complex requests split into parallel Task Graphs tracked in the Work panel (**Active**, **Completed**, **Info**) alongside a live in-chat progress checklist. Each code-writing task runs in its own isolated git worktree so parallel work never collides. Completed steps hand off automatically; Bellwood only raises a decision card with a recommended choice when work hits a fork, drifts, or fails. Workflows stay neutral: planning steps and cross-vendor read-only reviews are strictly opt-in when you ask or when your project rules specify them.
+- **Runs multiple workflows in parallel and only interrupts when you are needed.** Complex requests split into parallel Task Graphs tracked in the Work panel (**Active**, **Completed**, **Info**) alongside a live in-chat progress checklist. Each code-writing task runs in its own isolated git worktree so parallel work never collides. Completed steps hand off automatically; Bellwood only raises a decision card with a recommended choice when work hits a fork, drifts, or fails.
 - **Tames eight different CLIs under one dependable layer.** Supports **Claude Code** (`claude`), **Antigravity** (`agy`), **Codex** (`codex`), **Pi** (`pi`), **DeepSeek Harness** (`dsh`), **Cursor** (`cursor-agent`), **OpenCode** (`opencode`), and **Kimi Code** (`kimi`), all running locally under your own subscription or API key. Every CLI behaves differently underneath: different protocols, quota errors, stop signals, and recovery quirks. Bellwood absorbs those differences in one local daemon. Each step records its outcome to the local ledger before advancing so restarts and drops recover cleanly; pressing **Stop** cleans up the full process tree with no leftover background tasks; native OS sandboxes keep every task inside its workspace and away from your tokens and private files. Manage project tools and clean up leftover worktrees or processes anytime under **Settings → Capabilities** and **Settings → Resources**.
 
 <div align="center">
@@ -183,7 +183,7 @@ hub caps                                                   # list available capa
 
 </details>
 
-## Security, verification, and terms
+## Security and terms
 
 ### Sandbox boundaries
 
@@ -191,10 +191,6 @@ hub caps                                                   # list available capa
 - **Read-only Workers.** Block writes outside a private temp directory and required runtime paths and block reads of SSH, cloud, vendor CLI, and `.env` credential files ([docs/readonly-worker-design.md](docs/readonly-worker-design.md)). On Windows, read-only Workers that require Bellwood's outer sandbox use `@microsoft/mxc-sdk` ProcessContainer on Windows 11 24H2 or later when available; when MXC is unavailable (including on older Windows versions), Bellwood fails closed and refuses to start those read-only sessions instead of degrading to tool-layer checks. Codex (`codex`) is the exception: its read-only Workers use Codex's own built-in read-only sandbox directly and continue working without MXC.
 - **User-confirmed Computer Use exceptions (macOS only).** A Worker that explicitly mounts a Computer Use capability can request `--no-outer-sandbox` to avoid nested sandbox conflicts, but it pauses until you approve the run in the Web workbench and requires separate per-app confirmation before controlling each desktop app. Both approvals expire automatically when that Worker ends.
 - **Project Managers and local network.** Project Managers run as your OS user without an outer sandbox, and the local web UI listens on `127.0.0.1` only by default. See [SECURITY.md](SECURITY.md) for the full threat model and private vulnerability reporting.
-
-### Public verification record
-
-Every vendor and platform cell (separating live service runs, real-CLI mock-LLM CI, offline tests, and unverified gaps) is published with commit-bound evidence in the [verification matrix](docs/verification-matrix.md).
 
 ### Vendor terms of service
 

@@ -5,6 +5,8 @@ import type { DriverEvent } from "../../src/shared/index.ts";
 import { MOCK_LLM_SNAPSHOT_MAX_BYTES } from "./limits.ts";
 import type {
   CodexProtocolContract,
+  CodexProtocolFieldRule,
+  SchemaDriftIssue,
   JsonSchemaTreeDiff,
   NormalizedDriverEvent,
   NormalizedModelContext,
@@ -286,6 +288,130 @@ export function diffJsonSchemaTrees(baselineDir: string, currentDir: string): Js
   };
 }
 
+type Schema = Record<string, unknown>;
+
+function asSchema(value: unknown): Schema {
+  if (value === true) return {};
+  if (value === false) return { enum: [] };
+  if (!isRecord(value)) throw new Error("invalid schema");
+  return value;
+}
+
+function resolveRef(root: Schema, schema: Schema): Schema {
+  const seen = new Set<Schema>();
+  while (typeof schema.$ref === "string" || Array.isArray(schema.allOf) && schema.allOf.length === 1 && Object.keys(schema).every(key => ["allOf", "description", "title", "default"].includes(key))) {
+    if (seen.has(schema)) throw new Error("cyclic schema reference");
+    if (typeof schema.$ref !== "string") {
+      seen.add(schema);
+      schema = asSchema((schema.allOf as unknown[])[0]);
+      continue;
+    }
+    if (!schema.$ref.startsWith("#/")) throw new Error("invalid reference: " + schema.$ref);
+    seen.add(schema);
+    let result: unknown = root;
+    for (const part of schema.$ref.slice(2).split("/")) {
+      result = isRecord(result) ? result[part.replaceAll("~1", "/").replaceAll("~0", "~")] : undefined;
+    }
+    schema = asSchema(result);
+  }
+  return schema;
+}
+
+function variants(root: Schema, input: Schema, active = new Set<Schema>()): Schema[] {
+  const node = resolveRef(root, input);
+  if (active.has(node)) throw new Error("cyclic schema union");
+  const parts = node.anyOf ?? node.oneOf ?? node.allOf;
+  if (!Array.isArray(parts)) return [node];
+  const next = new Set(active).add(node);
+  return [node, ...parts.flatMap(part => variants(root, asSchema(part), next))];
+}
+
+function properties(schema: Schema): Schema {
+  return isRecord(schema.properties) ? schema.properties : {};
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : value === undefined ? [] : [value];
+}
+
+function typesOf(nodes: Schema[]): unknown[] {
+  return nodes.flatMap(node => list(node.type));
+}
+
+function fields(root: Schema, start: Schema, path: string): Schema[] {
+  let nodes = variants(root, start);
+  for (const segment of path.split(".")) {
+    const [name, tag] = segment.replace(/\]$/, "").split("[");
+    nodes = nodes.flatMap(node => {
+      const field = properties(node)[name!];
+      return field === undefined ? [] : variants(root, asSchema(field));
+    });
+    if (tag !== undefined) nodes = nodes.filter(node => list(asSchema(properties(node).type ?? {}).enum).includes(tag));
+  }
+  return nodes;
+}
+
+function checkFields(base: Schema, curr: Schema, before: Schema, after: Schema, rules: readonly CodexProtocolFieldRule[]): string[] {
+  const errors: string[] = [];
+  for (const rule of rules) {
+    const previous = fields(base, before, rule.path);
+    const next = fields(curr, after, rule.path);
+    if (!previous.length || !next.length) errors.push(rule.path + ": missing field");
+    const oldTypes = typesOf(previous);
+    const newTypes = typesOf(next);
+    if (newTypes.length && (!oldTypes.length || oldTypes.some(type => !newTypes.includes(type)))) errors.push(rule.path + ": narrowed type");
+    for (const value of rule.requiredEnumValues ?? []) {
+      if (!next.some(node => list(node.enum).includes(value))) errors.push(rule.path + ": missing " + value);
+    }
+  }
+  return errors;
+}
+
+function compareOutbound(base: Schema, curr: Schema, oldInput: Schema, newInput: Schema, path: string, active = new Map<Schema, Set<Schema>>()): string | undefined {
+  const before = resolveRef(base, oldInput);
+  const after = resolveRef(curr, newInput);
+  if (active.get(before)?.has(after)) return;
+  const visited = new Map(active).set(before, new Set(active.get(before)).add(after));
+  const compare = (oldNode: unknown, newNode: unknown, key: string) =>
+    compareOutbound(base, curr, asSchema(oldNode), asSchema(newNode), key, visited);
+  const newTypes = list(after.type);
+  const oldTypes = list(before.type);
+  if (newTypes.length && (!oldTypes.length || oldTypes.some(type => !newTypes.includes(type)))) return path + ": narrowed type";
+  if (Array.isArray(after.enum) && (!Array.isArray(before.enum) || before.enum.some(value => !list(after.enum).includes(value)))) return path + ": narrowed enum";
+  for (const key of list(after.required)) {
+    if (!list(before.required).includes(key)) return path + "." + key + ": newly required";
+  }
+  for (const [key, field] of Object.entries(properties(before))) {
+    const target = properties(after)[key];
+    if (target === undefined) return path + "." + key + ": removed";
+    const issue = compare(field, target, path + "." + key);
+    if (issue) return issue;
+  }
+  if (after.additionalProperties !== undefined) {
+    const issue = compare(before.additionalProperties ?? true, after.additionalProperties, path + ".*");
+    if (issue) return issue;
+  }
+  if (after.items !== undefined) {
+    const issue = compare(before.items ?? true, after.items, path + "[]");
+    if (issue) return issue;
+  }
+  const previous = before.anyOf ?? before.oneOf;
+  const next = after.anyOf ?? after.oneOf;
+  if (Array.isArray(previous) || Array.isArray(next)) {
+    for (const branch of Array.isArray(previous) ? previous : [before]) {
+      const options = Array.isArray(next) ? next : [after];
+      const issues = options.map(option => compare(branch, option, path));
+      if (!issues.includes(undefined)) return issues[0] ?? path + ": removed union variant";
+    }
+  }
+}
+
+function methodSchema(root: Schema, method: string): Schema {
+  const found = variants(root, root).find(node => list(asSchema(properties(node).method ?? {}).enum).includes(method));
+  if (!found) throw new Error(method + ": missing method");
+  return found;
+}
+
 export const CODEX_PINNED_PROTOCOL_VERSION = "0.171.0";
 
 export const BELLWOOD_CODEX_PROTOCOL_CONTRACT: CodexProtocolContract = {
@@ -386,15 +512,60 @@ export function evaluateCodexProtocolDrift(
   currentDir: string,
   contract: CodexProtocolContract = BELLWOOD_CODEX_PROTOCOL_CONTRACT,
 ): SchemaDriftEvaluation {
-  void baselineDir;
-  void currentDir;
-  void contract;
-  throw new Error("Not implemented");
+  return evaluateContract(diffJsonSchemaTrees(baselineDir, currentDir), baselineDir, currentDir, contract);
+}
+
+function evaluateContract(diff: JsonSchemaTreeDiff, baselineDir: string, currentDir: string, contract: CodexProtocolContract): SchemaDriftEvaluation {
+  const breakingIssues: SchemaDriftIssue[] = [];
+  const tracked = new Set<string>();
+  const inspect = (file: string, check: (base: Schema, curr: Schema) => void) => {
+    tracked.add(file);
+    try {
+      const load = (dir: string) => asSchema(JSON.parse(readFileSync(join(dir, file), "utf8")));
+      check(load(baselineDir), load(currentDir));
+    } catch (error) {
+      breakingIssues.push({ surface: "schemaFile", target: file, reason: String(error) });
+    }
+  };
+  const methods = (file: string, surface: SchemaDriftIssue["surface"], rules: Readonly<Record<string, readonly CodexProtocolFieldRule[]>>) =>
+    inspect(file, (base, curr) => {
+      for (const [target, fields] of Object.entries(rules)) {
+        try {
+          const before = methodSchema(base, target);
+          const after = methodSchema(curr, target);
+          if (surface === "clientRequest") {
+            const reason = compareOutbound(base, curr, before, after, target);
+            if (reason) breakingIssues.push({ surface, target, reason });
+          } else {
+            for (const reason of checkFields(base, curr, asSchema(properties(before).params), asSchema(properties(after).params), fields)) {
+              breakingIssues.push({ surface, target, reason });
+            }
+          }
+        } catch (error) {
+          breakingIssues.push({ surface, target, reason: String(error) });
+        }
+      }
+    });
+  methods("ClientRequest.json", "clientRequest", Object.fromEntries(contract.clientRequests.map(method => [method, []])));
+  methods("ServerRequest.json", "serverRequest", contract.serverRequests);
+  methods("ServerNotification.json", "serverNotification", contract.serverNotifications);
+  for (const [target, fields] of Object.entries(contract.responseFiles)) {
+    inspect(target, (base, curr) => {
+      for (const reason of checkFields(base, curr, base, curr, fields)) breakingIssues.push({ surface: "responseFile", target, reason });
+    });
+  }
+  const breaking = breakingIssues.length > 0;
+  return {
+    diff, breaking, exitCode: breaking ? 1 : 0, breakingIssues,
+    summary: breaking ? `Codex protocol contract: ${breakingIssues.length} breaking issues` : "Codex protocol contract compatible",
+    additiveChanges: diff.added,
+    untrackedChanges: [...diff.changed, ...diff.removed].filter(file => !tracked.has(file)),
+  };
 }
 
 export function evaluateJsonSchemaDrift(diff: JsonSchemaTreeDiff, options?: SchemaDriftOptions): SchemaDriftEvaluation {
   if (options !== undefined) {
-    return evaluateCodexProtocolDrift(options.baselineDir, options.currentDir, options.contract);
+    return evaluateContract(diff, options.baselineDir, options.currentDir, options.contract ?? BELLWOOD_CODEX_PROTOCOL_CONTRACT);
   }
   const breaking = diff.removed.length > 0 || diff.changed.length > 0;
   const summary = breaking

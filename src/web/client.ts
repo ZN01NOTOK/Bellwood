@@ -107,6 +107,7 @@ import {
   type VendorSyncApplyResponse,
   type VendorSyncPreviewResponse,
 } from "../shared/index.ts";
+import type { FeishuBindCodeResponse, FeishuChatPolicyRequest, FeishuChatView, FeishuCredentialsRequest, FeishuStatusView } from "../shared/feishu.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
 import { GENERIC_ERROR_TEXT, LOCAL_ERRORS, humanize, type ErrorCode, type HumanError } from "../shared/errors.ts";
 import type { TurnReplyView } from "../shared/turn-reply.ts";
@@ -402,6 +403,17 @@ export function postLogoutAll(): Promise<void> {
 export function postLoginLink(): Promise<LoginLinkResponse> {
   return postJson<LoginLinkResponse>(API_PATHS.loginLinks);
 }
+
+export const feishuSetup = {
+  status: (signal: AbortSignal) => request<FeishuStatusView>(API_PATHS.feishu, { signal }),
+  register: () => postJson<FeishuStatusView>(API_PATHS.feishuRegistration),
+  cancel: () => request<FeishuStatusView>(API_PATHS.feishuRegistration, { method: "DELETE" }),
+  connect: (input: FeishuCredentialsRequest) => putJson<FeishuStatusView>(API_PATHS.feishuCredentials, input),
+  bind: () => postJson<FeishuBindCodeResponse>(API_PATHS.feishuBindCode),
+  policy: ({ pmId, ...body }: FeishuChatPolicyRequest) => putJson<FeishuChatView>(API_PATHS.feishuChatPolicy(pmId), body),
+  resync: () => postJson<FeishuStatusView>(API_PATHS.feishuResync),
+  disconnect: (dissolveChats: boolean) => postJson<FeishuStatusView>(API_PATHS.feishuDisconnect, { dissolveChats }),
+};
 
 export const fetchUpdate = () => request<UpdateStatus>(API_PATHS.update);
 export const postUpdateCheck = () => postJson<UpdateStatus>(API_PATHS.updateCheck);

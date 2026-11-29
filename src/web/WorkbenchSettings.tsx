@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
 import { ProvidersSettings } from "./components/ProvidersSettings.tsx";
 import type { SettingsBodies } from "./components/SettingsDialog.tsx";
 import { VendorSyncSettings } from "./components/VendorSyncSettings.tsx";
@@ -12,6 +13,7 @@ import { useProvidersSetting, useVendorSyncSetting } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
 
 export const settingsBodies = {
+  channels: <SurfaceOutlet id="settings:channels" />,
   capabilities: <SurfaceOutlet id="settings:capabilities" />,
   resources: <SurfaceOutlet id="settings:resources" />,
   account: <SurfaceOutlet id="settings:account" />,
@@ -46,6 +48,7 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, ...props }: 
   const vendor = useVendorSyncSetting(providers.targetClient);
   return (
     <>
+      {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
       {showProviders && (
         <Surface id="settings:providers">
           <ProvidersSettings mobile={mobile} model={providers} vendorSync={<VendorSyncSettings vendor={vendor} showScan={!mobile} />} />

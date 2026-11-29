@@ -84,6 +84,7 @@ describe("设置网址（docs/mobile-settings-design.md 第 2.2 节）", () => {
       "updates",
       "providers",
       "vendor-sync",
+      "channels",
       "capabilities",
       "resources",
       "computers",

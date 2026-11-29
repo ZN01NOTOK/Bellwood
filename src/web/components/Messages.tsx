@@ -61,7 +61,7 @@ export interface MessageActions {
   retry: Record<MessageId, RetryPhase | undefined>;
   onRetryMessage: (messageId: MessageId) => void;
   onRevertPersona: (changeId: PersonaChangeId) => Promise<void>;
-  vendorOf?: (conversationId: ConversationId) => AgentVendor | undefined;
+  vendorOf?: (conversationId: ConversationId, sessionId?: import("../../shared/index.ts").SessionId | null) => AgentVendor | undefined;
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 

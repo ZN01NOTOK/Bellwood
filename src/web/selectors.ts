@@ -51,6 +51,7 @@ import {
   type MessageId,
   type MessageStatus,
   type PendingDecision,
+  type SessionId,
   type TokenUsage,
   type Pm,
   type PmId,
@@ -724,6 +725,33 @@ export function visibleMessages(messages: Message[]): Message[] {
 
 export function failingHealth(state: HubState): HealthEntry[] {
   return state.health.filter((h) => h.lastError !== null);
+}
+
+/**
+ * Precondition: state is a HubState snapshot.
+ * Postcondition: returns failing health entries relevant to conversationId: all non-driver
+ * modules, any unattributed driver entries (vendor null or absent), and driver entries whose
+ * vendor matches the conversation's active session or an open Worker owned by that PM; when
+ * conversationId is null (Router or device-wide view), returns all failing health entries.
+ * Returns the same array reference while inputs are unchanged.
+ */
+export function failingHealthForConversation(_state: HubState, _conversationId: ConversationId | null): HealthEntry[] {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: state is a HubState snapshot.
+ * Postcondition: returns the registered vendor of sessionId when that session is present in
+ * state.sessions; when sessionId is null/undefined or matches the conversation's current session,
+ * returns the current session's vendor; when sessionId belongs to an older evicted session,
+ * returns undefined rather than attributing to a newer session's vendor.
+ */
+export function messageVendorOf(
+  _state: HubState,
+  _conversationId: ConversationId,
+  _sessionId?: SessionId | null,
+): AgentVendor | undefined {
+  throw new Error("Not implemented");
 }
 
 export type RenderItem =

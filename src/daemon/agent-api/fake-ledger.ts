@@ -78,7 +78,7 @@ export class FakeHubLedger
     return args.map((a, i) => ({ href: a.path, path: a.path, name: `f${i}`, mime: "application/octet-stream", id: `${i}`.padStart(16, "0"), size: 0, status: "saved", mtime: 0 }));
   }
 
-  reportHealth(module: HealthModule, error: string | null): void {
+  reportHealth(module: HealthModule, error: string | null, _vendor?: import("../../shared/vendors.ts").AgentVendor | null): void {
     this.healthReports.push([module, error]);
     if (this.healthFailWith !== null) throw this.healthFailWith;
   }

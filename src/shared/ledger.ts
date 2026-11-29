@@ -397,7 +397,7 @@ export interface Ledger extends LedgerHandoverWork {
   onActionFailed(action: AnyActionRow, error: string): void;
   onSessionQuiescent?(sessionId: SessionId): void;
   stopMessage(messageId: MessageId, sessionId?: SessionId): void;
-  reportHealth(module: HealthModule, error: string | null): void;
+  reportHealth(module: HealthModule, error: string | null, vendor?: AgentVendor | null): void;
   getRouterDigest(): DeviceRouterDigest;
   listRouterItems(beforeCursor?: string, limit?: number, kind?: import("./api.ts").RouterItemsKind): RouterItemsPage;
   resolveRouterItem(itemId: RouterItemId, input: ResolveRouterItemRequest): ResolveRouterItemResponse;

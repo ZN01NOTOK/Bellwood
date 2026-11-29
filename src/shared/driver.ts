@@ -9,7 +9,7 @@ import type { AppApprovalGate } from "./app-approval.ts";
 import type { SessionStore } from "./store.ts";
 import type { WriteScope } from "./write-scope.ts";
 import { HUB_COMMAND } from "./names.ts";
-import { VENDOR_NOT_FOUND_CODES } from "./vendors.ts";
+import { VENDOR_NOT_FOUND_CODES, type AgentVendor } from "./vendors.ts";
 
 export type { AgentStep } from "./domain.ts";
 
@@ -241,11 +241,13 @@ export const RETRYABLE_DRIVER_ERRORS: readonly DriverErrorCode[] = [
 export class DriverError extends Error {
   readonly code: DriverErrorCode;
   readonly retryable: boolean;
-  constructor(code: DriverErrorCode, detail: string) {
+  readonly vendor?: AgentVendor;
+  constructor(code: DriverErrorCode, detail: string, vendor?: AgentVendor) {
     super(`${code}: ${detail}`);
     this.name = "DriverError";
     this.code = code;
     this.retryable = RETRYABLE_DRIVER_ERRORS.includes(code);
+    if (vendor !== undefined) this.vendor = vendor;
   }
 }
 

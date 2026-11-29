@@ -282,11 +282,11 @@ export type SystemMessageMeta =
   | { event: "persona.changed"; pmId: PmId; personaChangeId: PersonaChangeId; revertOf: PersonaChangeId | null }
   | { event: "handover.requested"; sessionId: SessionId; auto?: boolean }
   | { event: "session.renewed"; sessionId: SessionId; fromSessionId: SessionId; turnStartId?: MessageId; auto?: boolean; handoverId?: number }
-  | { event: "handover.failed"; messageId?: MessageId; handoverId?: number; attempt: number; rawReason?: string }
+  | { event: "handover.failed"; messageId?: MessageId; handoverId?: number; attempt: number; rawReason?: string; vendor?: AgentVendor }
   | { event: "schedule.created"; scheduleId: ScheduleId; name: string }
   | { event: "schedule.removed"; scheduleId: ScheduleId; name: string }
   | { event: "schedule.run"; scheduleId: ScheduleId; name: string; scheduledAt: number; catchUp: boolean }
-  | { event: "schedule.failed"; scheduleId: ScheduleId; name: string; messageId: MessageId; rawReason?: string }
+  | { event: "schedule.failed"; scheduleId: ScheduleId; name: string; messageId: MessageId; rawReason?: string; vendor?: AgentVendor }
   | { event: "context.compacted"; sessionId: SessionId; uuid: string; trigger: string | null }
   | { event: "worker.max_time_exceeded"; workerId: WorkerId; workerConversationId: ConversationId; maxTimeMs: number; deadlineAt?: number }
   | { event: "worker.background_wait"; workerId: WorkerId; workerConversationId: ConversationId; turnId: TurnId; reminder: number }
@@ -551,6 +551,8 @@ export type WorkerMessageMeta = {
   prUrl?: string;
   /** The Worker's git branch when running in a worktree. */
   branch?: string;
+  /** The Worker's vendor at the time the line was recorded. */
+  vendor?: AgentVendor;
 };
 
 export function workerEventOf(message: Pick<Message, "kind" | "meta">): WorkerMessageMeta | null {
@@ -765,9 +767,29 @@ export type HealthModule = (typeof HEALTH_MODULES)[number];
 
 export interface HealthEntry {
   module: HealthModule;
+  /** Present for per-vendor driver health; null or absent for module-wide or unattributed entries. */
+  vendor?: AgentVendor | null;
   consecutiveFailures: number;
   lastError: string | null;
   updatedAt: number;
+}
+
+/**
+ * Precondition: module is a HealthModule and vendor is an optional raw vendor string.
+ * Postcondition: returns the registered AgentVendor only when module is "driver" and vendor is
+ * registered in AGENT_VENDORS; otherwise returns null.
+ */
+export function normalizeHealthVendor(_module: HealthModule, _vendor?: string | null): AgentVendor | null {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: entry carries a HealthModule and optional vendor.
+ * Postcondition: returns a deterministic composite key ("driver:<vendor>" when module is "driver"
+ * and vendor is registered, otherwise entry.module) used for state merging and UI keys.
+ */
+export function healthEntryKey(_entry: Pick<HealthEntry, "module" | "vendor">): string {
+  throw new Error("Not implemented");
 }
 
 export const TASK_GRAPH_STATUSES = ["active", "completed", "cancelled"] as const;

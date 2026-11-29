@@ -152,6 +152,7 @@ export interface ScheduleDbRow {
 
 export interface HealthDbRow {
   module: string;
+  vendor: string;
   consecutive_failures: number;
   last_error: string | null;
   updated_at: number;

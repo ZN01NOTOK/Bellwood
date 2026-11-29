@@ -523,7 +523,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
           .map(toProjectFolder),
         conversations,
         sessions,
-        health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module").map(toHealth),
+        health: db.all<HealthDbRow>("SELECT * FROM health ORDER BY module, vendor").map(toHealth),
         schedules: schedules.all(),
         router: router.snapshotSlice(),
         activeTaskGraphs,
@@ -602,8 +602,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     stopMessage: messages.stopMessage,
     turnsLostOnShutdown: messages.turnsLostOnShutdown,
 
-    reportHealth(module, error) {
-      write((p) => reportHealthIn(p, module, error));
+    reportHealth(module, error, vendor) {
+      write((p) => reportHealthIn(p, module, error, vendor));
     },
 
     getPersona: (pmId) => persona.getPersona(pmId),

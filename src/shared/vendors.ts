@@ -421,7 +421,19 @@ function inferVendorFromRaw(raw: string): AgentVendor | null {
   return RAW_HINTS.find(({ hint }) => hint.test(raw))?.vendor ?? null;
 }
 
-export function vendorFailureOf(raw: string, vendor?: AgentVendor): { kind: FailureKind; serviceName: string } | null {
+export interface VendorFailure {
+  kind: FailureKind;
+  serviceName: string | null;
+}
+
+/**
+ * Precondition: raw is an error or stderr string; vendor is the known AgentVendor when available.
+ * Postcondition: returns the classified failure kind with the real vendor's serviceName when an
+ * explicit <id>_not_found prefix, explicit vendor, or rawHint identifies a vendor; returns
+ * serviceName: null when the failure kind matches generically but no vendor can be attributed,
+ * never defaulting to AGENT_VENDORS[0]. Returns null when raw matches no known failure kind.
+ */
+export function vendorFailureOf(raw: string, vendor?: AgentVendor): VendorFailure | null {
   const preferred = vendor !== undefined && isAgentVendor(vendor) ? vendor : inferVendorFromRaw(raw);
   const order: readonly AgentVendor[] =
     preferred !== null ? [preferred, ...AGENT_VENDORS.filter((v) => v !== preferred)] : AGENT_VENDORS;

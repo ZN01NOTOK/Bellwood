@@ -79,7 +79,7 @@ export function actionDedupeKey(action: NewAction): string {
   }
 }
 
-export type ActionResult = { kind: "done" } | { kind: "later"; delayMs: number; reason?: string };
+export type ActionResult = { kind: "done"; skipped?: true } | { kind: "later"; delayMs: number; reason?: string };
 
 export type ActionHandler<T extends ActionType = ActionType> = (action: ActionRow<T>) => Promise<ActionResult> | ActionResult;
 

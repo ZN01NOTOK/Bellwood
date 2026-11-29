@@ -140,11 +140,17 @@ export function isNestedMacOsSandboxError(raw: string, exitCode?: number | null)
   return hasExit71 && SANDBOX_EXEC_NAME.test(raw);
 }
 
-export function describeFailure(raw: string, options: { unknown?: "generic" | "raw"; vendor?: AgentVendor } = {}): Failure {
+/**
+ * Precondition: raw is an error string; options.vendor is the known AgentVendor when available.
+ * Postcondition: formats macOS nested sandbox-exec exit 71, network errors, and vendor failures;
+ * when vendor attribution is unknown (serviceName is null), produces vendor-neutral Chinese text
+ * without fabricating Claude or any other vendor name.
+ */
+export function describeFailure(raw: string, options: { unknown?: "generic" | "raw"; vendor?: AgentVendor | null } = {}): Failure {
   if (isNestedMacOsSandboxError(raw)) return { kind: "start", text: MACOS_NESTED_SANDBOX_MESSAGE, raw };
-  const vendor = vendorFailureOf(raw, options.vendor);
+  const vendor = vendorFailureOf(raw, options.vendor ?? undefined);
   if (NETWORK.test(raw) && vendor?.kind !== "start" && vendor?.kind !== "missing") return { kind: "network", text: TEXT.network(""), raw };
-  if (vendor) return { kind: vendor.kind, text: TEXT[vendor.kind](vendor.serviceName), raw };
+  if (vendor) return { kind: vendor.kind, text: TEXT[vendor.kind](vendor.serviceName ?? ""), raw };
   const text = options.unknown === "raw" && raw.trim() !== "" && !raw.trimStart().startsWith("{") ? raw : UNKNOWN_TEXT;
   return { kind: "unknown", text, raw };
 }

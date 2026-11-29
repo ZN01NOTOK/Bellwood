@@ -1,15 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ENV_HOME } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
-import { assertCleanTeardown, buildIsolatedDaemonEnv, createSampleUserProject, launchIsolatedBellwood, stopIsolatedBellwood } from "./isolated-app.ts";
+import { assertCleanTeardown, buildIsolatedDaemonEnv, createSampleUserProject, launchIsolatedBellwood, resolveShortTempRoot, stopIsolatedBellwood } from "./isolated-app.ts";
 
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(resolveShortTempRoot(), prefix));
   tempDirs.push(dir);
   return dir;
 }

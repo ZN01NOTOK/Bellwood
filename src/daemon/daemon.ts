@@ -48,7 +48,6 @@ import { startWorktreeCleanup, type WorktreeCleanup } from "./worktree-cleanup.t
 import { createSessionProcessReaper, startDaemonResources, type DaemonResourcesHandle } from "./resources/index.ts";
 import {
   projectWorktreesDir,
-  resolveHubPaths,
   workerSetupLogPath,
   workerWorktreePath,
 } from "../shared/paths.ts";
@@ -112,6 +111,7 @@ import { wireSessionStopHandler } from "./stop-handler.ts";
 import { createSkillFiles } from "./skill-files.ts";
 import { DaemonAlreadyRunningError, acquireLock, createSessionStore, openStore, type Db, type DirLock } from "./store/index.ts";
 import { StartupError } from "./startup-error.ts";
+import { resolveStartupPaths } from "./startup-paths.ts";
 import { loadOrCreateUiToken, loginUrl, rotateUiToken, startUiServer, type RunningUiServer } from "./ui-server/index.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { defaultDeviceName, loadOrCreateDevice, saveDevice } from "./device.ts";
@@ -198,7 +198,7 @@ async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
   const env = options.env ?? process.env;
   const log = options.log ?? ((line) => console.error(line));
-  const paths = resolveHubPaths(env, options.userHome);
+  const paths = resolveStartupPaths(env, options.userHome);
   const port = parsePort(env[ENV_PORT]);
 
   // Setup commands stop first because they never call back into the ledger; the agent API closes after all agents exit because a last turn may still call hub.

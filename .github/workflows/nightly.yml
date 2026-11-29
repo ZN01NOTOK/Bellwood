@@ -73,17 +73,16 @@ jobs:
         run: |
           PINNED_DIR="$RUNNER_TEMP/codex-pinned"
           mkdir -p "$PINNED_DIR" "$RUNNER_TEMP/codex-schema-pinned" "$RUNNER_TEMP/codex-schema-latest"
-          npm install --prefix "$PINNED_DIR" --no-audit --no-fund @openai/codex@0.169.0
+          npm install --prefix "$PINNED_DIR" --no-audit --no-fund @openai/codex@0.171.0
           "$PINNED_DIR/node_modules/.bin/codex" app-server generate-json-schema --out "$RUNNER_TEMP/codex-schema-pinned"
           "$RUNNER_TEMP/mock-cli-tools/node_modules/.bin/codex" app-server generate-json-schema --out "$RUNNER_TEMP/codex-schema-latest"
           node --input-type=module -e '
-            import { diffJsonSchemaTrees, evaluateJsonSchemaDrift } from "./test/mock-llm/protocol-snapshot.ts";
-            const diff = diffJsonSchemaTrees(
-              `${process.env.RUNNER_TEMP}/codex-schema-pinned`,
-              `${process.env.RUNNER_TEMP}/codex-schema-latest`,
-            );
-            const evaluation = evaluateJsonSchemaDrift(diff);
-            console.log("Codex JSON Schema diff (0.169.0 -> latest):", JSON.stringify(evaluation, null, 2));
+            import { BELLWOOD_CODEX_PROTOCOL_CONTRACT, diffJsonSchemaTrees, evaluateJsonSchemaDrift } from "./test/mock-llm/protocol-snapshot.ts";
+            const baselineDir = `${process.env.RUNNER_TEMP}/codex-schema-pinned`;
+            const currentDir = `${process.env.RUNNER_TEMP}/codex-schema-latest`;
+            const diff = diffJsonSchemaTrees(baselineDir, currentDir);
+            const evaluation = evaluateJsonSchemaDrift(diff, { baselineDir, currentDir, contract: BELLWOOD_CODEX_PROTOCOL_CONTRACT });
+            console.log("Codex JSON Schema diff (0.171.0 -> latest):", JSON.stringify(evaluation, null, 2));
             if (evaluation.exitCode !== 0) {
               console.error(evaluation.summary);
               process.exit(evaluation.exitCode);

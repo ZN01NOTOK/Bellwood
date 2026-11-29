@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, cpSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +14,7 @@ let dir: string;
 let db: Db | undefined;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "agent-hub-migrate-"));
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-hub-migrate-")));
 });
 
 afterEach(() => {

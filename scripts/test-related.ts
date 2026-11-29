@@ -1,8 +1,8 @@
 // Runs every test affected by this branch's changes using a symbol-aware static impact graph and bounded local concurrency.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { GIT_MAX_BUFFER_BYTES, KILL_WAIT_MS, TEST_RELATED_LOCAL_MAX_WORKERS } from "../src/shared/limits.ts";
 import { SANDBOX_SKIP_LOG_ENV } from "../test/sandbox-probes.ts";
@@ -40,6 +40,7 @@ export const ALWAYS_RUN_TESTS = [
   "src/wall-clock-guard.test.ts",
   "src/web/query-write-guard.test.ts",
   "src/web/web-guard.test.ts",
+  "test/mock-llm/codex-schema-drift.acceptance.test.ts",
   "test/sandbox-probes.test.ts",
   "test/smoke/ledger-access.test.ts",
 ] as const;
@@ -184,17 +185,36 @@ function killWindowsProcessTree(pid: number): Promise<void> {
   });
 }
 
+/**
+ * Precondition: args are Vitest CLI arguments and cwd is the working directory where Vitest will run.
+ * Postcondition: canonicalizes cwd via realpathSync.native when it exists and rewrites absolute path arguments inside cwd (or sharing its symlinked prefix) to canonical paths so Vitest's realpath project root matches CLI test filters and config paths on symlinked temp directories.
+ */
+export function canonicalizeVitestInvocation(
+  args: readonly string[],
+  cwd: string,
+): { readonly cwd: string; readonly args: readonly string[] } {
+  const root = existsSync(cwd) ? realpathSync.native(cwd) : cwd;
+  return {
+    cwd: root,
+    args: args.map(arg => {
+      if (!isAbsolute(arg)) return arg;
+      const suffix = relative(cwd, arg);
+      return suffix === ".." || suffix.startsWith(".." + sep) || isAbsolute(suffix) ? arg : join(root, suffix);
+    }),
+  };
+}
+
 export async function runVitest(
   args: readonly string[],
   options?: { readonly scriptPath?: string; readonly cwd?: string; readonly tmpRoot?: string },
 ): Promise<number> {
   const vitest = options?.scriptPath ?? join(REPO_ROOT, "node_modules", "vitest", "vitest.mjs");
-  const cwd = options?.cwd ?? REPO_ROOT;
+  const invocation = canonicalizeVitestInvocation(args, options?.cwd ?? REPO_ROOT);
   const dir = mkdtempSync(join(options?.tmpRoot ?? tmpdir(), "test-related-"));
   const log = join(dir, "sandbox-skips.txt");
   const useProcessGroup = process.platform !== "win32";
-  const child = spawn(process.execPath, [vitest, ...args], {
-    cwd,
+  const child = spawn(process.execPath, [vitest, ...invocation.args], {
+    cwd: invocation.cwd,
     stdio: "inherit",
     detached: useProcessGroup,
     env: { ...process.env, [SANDBOX_SKIP_LOG_ENV]: log },

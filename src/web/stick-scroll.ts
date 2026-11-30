@@ -4,7 +4,8 @@ export interface StickScrollInput {
   readonly scrollHeight: number;
   readonly clientHeight: number;
   readonly stickDistancePx: number;
-  readonly userScrolledUp: boolean;
+  readonly userScrolledUp?: boolean;
+  readonly following?: boolean;
 }
 
 export interface StickScrollState {
@@ -19,8 +20,10 @@ export interface CoalescedBottomScroller {
 }
 
 export function shouldDisengageStick(input: StickScrollInput): StickScrollState {
-  const nearBottom = input.scrollHeight - input.clientHeight - input.scrollTop <= input.stickDistancePx;
-  return { nearBottom, stick: nearBottom && !input.userScrolledUp };
+  const gap = input.scrollHeight - input.clientHeight - input.scrollTop;
+  const movedUp = input.userScrolledUp || input.scrollTop < input.prevScrollTop;
+  const reachedBottom = gap <= 0 || (gap < 1 && input.scrollTop > input.prevScrollTop);
+  return { nearBottom: gap <= input.stickDistancePx, stick: reachedBottom || (!movedUp && (input.following ?? true)) };
 }
 
 export function createCoalescedBottomScroller(pin: () => void, request: (cb: () => void) => number = requestAnimationFrame, cancel = cancelAnimationFrame): CoalescedBottomScroller {

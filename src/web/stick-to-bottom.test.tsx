@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "../shared/index.ts";
 import { MessageList } from "./components/MessageList.tsx";
 import type { MessageActions } from "./components/Messages.tsx";
+import { createLiveStreamStore } from "./stream-store.ts";
 import { makeMessage, makeUserMessage } from "./test-utils.ts";
 
 import { defaultLookOf } from "../shared/slimes.ts";
@@ -53,16 +54,17 @@ function fakeLayout(el: HTMLElement, initial: { scrollHeight: number; clientHeig
 
 const messages: Message[] = [makeUserMessage({ id: 1, text: "看图" }), makeMessage({ id: 2, text: "![图](/files/a.png)" })];
 
-function setup(list: Message[] = messages) {
-  const view = render(<MessageList messages={list} pending={[]} agentOf={() => ({ name: "小林", look: defaultLookOf(1) })} hasMore={false} older={undefined} onLoadOlder={() => {}} onRetry={() => {}} actions={actions} />);
+function setup(list: Message[] = messages, streaming = false) {
+  const streamSource = streaming ? { id: 1, store: createLiveStreamStore() } : undefined;
+  const messageList = (rows: Message[]) => (
+    <MessageList messages={rows} status={streaming ? "Working" : undefined} streamSource={streamSource} pending={[]} agentOf={() => ({ name: "小林", look: defaultLookOf(1) })} hasMore={false} older={undefined} onLoadOlder={() => {}} onRetry={() => {}} actions={actions} />
+  );
+  const view = render(messageList(list));
   const log = screen.getByRole("log");
   const box = fakeLayout(log, { scrollHeight: 1000, clientHeight: 400 });
   log.scrollTop = 600;
   fireEvent.scroll(log);
-  const rerender = (next: Message[]) =>
-    view.rerender(
-      <MessageList messages={next} pending={[]} agentOf={() => ({ name: "小林", look: defaultLookOf(1) })} hasMore={false} older={undefined} onLoadOlder={() => {}} onRetry={() => {}} actions={actions} />,
-    );
+  const rerender = (next: Message[]) => view.rerender(messageList(next));
   return { log, box, rerender };
 }
 
@@ -132,18 +134,17 @@ describe("贴底", () => {
   });
 
   it("写交接的来往（不显示）进来不算新消息：不跟着滚；显示出来的消息照常算（审查 #113 第 6 条）", () => {
-    const { log, rerender } = setup();
-    // 跳到某条消息这类不经过滚动事件的位置变化：还贴着底，但人在看上面
-    log.scrollTop = 100;
+    const { log, box, rerender } = setup();
+    box.scrollHeight += 100;
     const hidden = [
       ...messages,
       makeMessage({ id: 3, sender: "system", status: "processing", text: "【系统】请写交接", meta: { event: "handover.requested", sessionId: 1 } }),
       makeMessage({ id: 4, text: "交接全文", meta: { handover: true } }),
     ];
     rerender(hidden);
-    expect(log.scrollTop).toBe(100);
-    rerender([...hidden, makeMessage({ id: 5, text: "新的回复" })]);
     expect(log.scrollTop).toBe(600);
+    rerender([...hidden, makeMessage({ id: 5, text: "新的回复" })]);
+    expect(log.scrollTop).toBe(700);
   });
 });
 
@@ -157,10 +158,10 @@ it("preserves an upward scrollbar or keyboard move while the reply grows", () =>
   expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
 });
 
-it.each([400, 1000])("keeps auto-follow after tiny upward gestures at content height %i", (height) => {
+it("keeps auto-follow after gestures in a conversation without overflow", () => {
   const { log, box } = setup();
-  box.scrollHeight = height;
-  log.scrollTop = height;
+  box.scrollHeight = box.clientHeight;
+  log.scrollTop = 0;
   fireEvent.scroll(log);
   fireEvent.wheel(log, { deltaY: -1 });
   fireEvent.touchStart(log, { touches: [{ clientY: 100 }] });
@@ -170,5 +171,55 @@ it.each([400, 1000])("keeps auto-follow after tiny upward gestures at content he
   expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
   box.scrollHeight += 100;
   resize();
-  expect(log.scrollTop).toBe(height + 100 - box.clientHeight);
+  expect(log.scrollTop).toBe(100);
+});
+
+describe("scrolling through a growing reply", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const frame = () => act(() => { vi.advanceTimersToNextFrame(); });
+  const button = () => screen.queryByRole("button", { name: "Scroll to bottom" });
+
+  it("preserves a message jump when a new message commits before the scroll event", () => {
+    const { log, rerender } = setup(messages, true);
+    const anchor = log.querySelector("[data-stream-anchor]");
+    expect(anchor).toBeInTheDocument();
+    log.scrollTop--;
+    rerender([...messages, makeMessage({ id: 3 })]);
+    expect(log.scrollTop).toBe(599);
+    expect(button()).toBeNull();
+    expect(log.querySelector("[data-stream-anchor]")).toBe(anchor);
+  });
+
+  it.each(["before", "after"] as const)("preserves small upward steps when the scroll event arrives %s the resize frame", (order) => {
+    const { log, box } = setup(messages, true);
+    for (const top of [584, 568, 552, 536]) {
+      log.scrollTop = top;
+      box.scrollHeight += 4;
+      resize();
+      if (order === "before") fireEvent.scroll(log);
+      frame();
+      expect(log.scrollTop).toBe(top);
+      if (order === "after") fireEvent.scroll(log);
+      expect(log.querySelector("[data-stream-follow]")).toBeNull();
+      expect(button()).toBeNull();
+    }
+    box.scrollHeight++;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(536);
+    expect(button()).toBeVisible();
+
+    log.scrollTop = box.scrollHeight - box.clientHeight - 1;
+    fireEvent.scroll(log);
+    expect(button()).toBeNull();
+    expect(log.querySelector("[data-stream-follow]")).toBeNull();
+    log.scrollTop++;
+    fireEvent.scroll(log);
+    expect(log.querySelector("[data-stream-follow]")).toBeInTheDocument();
+    box.scrollHeight += 20;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(box.scrollHeight - box.clientHeight);
+  });
 });

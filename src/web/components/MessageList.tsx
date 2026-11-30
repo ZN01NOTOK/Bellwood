@@ -113,11 +113,12 @@ export const MessageList = memo(function MessageList({
   const items = groupMessageRows(grouped.items);
   const revertedChanges = useMemo(() => revertedChangeIds(messages), [messages]);
   const busy = status != null || Boolean(streamingText);
+  const streaming = busy && streamSource !== undefined;
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
 
-  const { ref, contentRef, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const { ref, contentRef, following, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
-    streaming: busy && streamSource !== undefined,
+    streaming,
     ownCount: pending.length,
     canLoadOlder: hasMore,
     onLoadOlder,
@@ -180,13 +181,12 @@ export const MessageList = memo(function MessageList({
   useMessageEnter(enterRows, count, enterItemAt, typing, empty);
 
   const rowContext: RowContext = { items, pending, agentOf, onRetry, actions, highlightId, revertedChanges, liveTurn, leanReports };
-  const anchorStream = busy && streamSource !== undefined && !away;
   const scrollMargin = virtualizer.options.scrollMargin;
 
   return (
     <div className="relative flex h-full flex-col">
       <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" ref={ref} role="log" aria-label="Messages" onScroll={onScroll}>
-        <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef} data-stream-follow={anchorStream || undefined}>
+        <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef} data-stream-follow={(streaming && following) || undefined}>
           {hasMore && (
             <button
               type="button"
@@ -218,7 +218,7 @@ export const MessageList = memo(function MessageList({
             </div>
           )}
           {footer}
-          {anchorStream && <div data-stream-anchor aria-hidden="true" />}
+          {streaming && <div data-stream-anchor aria-hidden="true" />}
         </div>
       </div>
       {away && (

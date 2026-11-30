@@ -74,11 +74,12 @@ export function useDesktopShellFloor(mode: DesktopShellMode): DesktopShellFloor 
 /** Discrete desktop viewport fit tier preventing horizontal overflow without switching to the touch-phone shell. */
 export type DesktopViewportFit = "all-columns" | "chat-panel" | "compact";
 
-/** Resolved desktop column and drawer presentation for a given viewport fit tier and WorkPanel open state. */
+/** Resolved desktop column and sheet presentation for a given viewport fit tier and WorkPanel open state. */
 export interface DesktopPanePresentation {
   readonly showListColumn: boolean;
   readonly showListToggle: boolean;
-  readonly workPanelLayout: "side" | "drawer";
+  readonly showChatColumn: boolean;
+  readonly workPanelLayout: "side" | "sheet";
 }
 
 /** Native desktop minimum window size in logical pixels for the active interface scale. */
@@ -113,8 +114,9 @@ export function desktopViewportFitOf(_viewportWidthPx: number, _remPx: number): 
 }
 
 /**
- * Postcondition: maps `(fit, panelOpen)` to deterministic column and drawer flags so Conversation and WorkPanel stay
- * side by side (`"side"`) whenever viewport width >= chat+panel floor and only degrade to `"drawer"` in `"compact"`.
+ * Postcondition: maps `(fit, panelOpen)` to deterministic column and sheet flags so Conversation and WorkPanel stay
+ * side by side (`"side"`) whenever viewport width >= chat+panel floor, and only switch `.shell-frame` to full-width
+ * WorkPanel (`"sheet"`, `showChatColumn: false`) in `"compact"` with zero partial-overlay text slicing.
  */
 export function desktopPanePresentationOf(_fit: DesktopViewportFit, _panelOpen: boolean): DesktopPanePresentation {
   throw new Error("Not implemented");

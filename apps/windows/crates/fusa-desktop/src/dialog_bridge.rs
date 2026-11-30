@@ -140,7 +140,12 @@ impl DesktopDialogBridge {
             move |size| {
                 let controller = size_app.try_state::<Arc<DesktopController>>()?;
                 let window = size_app.get_webview_window(crate::MAIN_WINDOW_LABEL)?;
-                sizing.lock().ok()?.request(&window, &controller.contract, size).ok().flatten()
+                sizing
+                    .lock()
+                    .ok()?
+                    .request(&window, &controller.contract, size)
+                    .ok()
+                    .flatten()
             },
         )
     }

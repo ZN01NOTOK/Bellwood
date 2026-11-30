@@ -176,7 +176,7 @@ No parallel table, role, state machine, or cleanup daemon is introduced.
 
 - `SandboxRuntimeMode = "worker_normal" | "worker_readonly" | "mcp_probe"`:
   - `"worker_normal"`: writes `<tmpDir>/cd4a/cd4a.config.json` on `darwin`/`linux` when `outerOsSandboxed` is true, sets `npm_config_logs_dir` into `tmpDir`, sets `npm_config_update_notifier=false`, `npm_config_fund=false`, `npm_config_audit=false`, `npm_config_prefer_offline=true`, and enables the read-only `launchBinDir` `npx` fast-cache shim. Never redirects `npm_config_cache` away from the user's warm cache so packages remain reusable.
-  - `"worker_readonly"`: applies the same runtime env and fast-cache shim, while `resolveReadonlyCacheDirs` computes bounded, protected-root-filtered platform cache directories for `ReadonlySandboxInput.writableDirs`.
+  - `"worker_readonly"`: applies the same runtime env and fast-cache shim, while `writableStandardCaches` supplies only standard platform cache directories to `ReadonlySandboxInput.writableDirs`. Custom npm, XDG, and uv cache paths are lookup hints only. Read-only Workers use their session temp directory for cache writes. Environment overrides never grant write access or cause host directories to be created.
   - `"mcp_probe"`: enforces zero host writes by isolating `npm_config_logs_dir`, `XDG_CACHE_HOME`, `UV_CACHE_DIR`, and (on cache miss) `npm_config_cache` inside `tmpDir`, never writing `cd4a.config.json` (probes only call `initialize` and `tools/list`), and resolving cached `_npx` commands directly via `resolveCachedNpxCommand`.
 - `CachedNpxResolution` is a discriminated union (`{ kind: "resolved", executable, args, packageSpec, cacheDir } | { kind: "fallback", reason }`) so every bypass or refusal path is explicit and testable at the type boundary.
 
@@ -189,7 +189,7 @@ Screened against `.agents/skills/architect/references/design-red-flags.md`:
 - **Temporal decomposition.** Launch-time environment setup (`prepareSandboxRuntime`), probe-time environment setup (`buildMcpProbeEnv`), and runtime cache resolution (`resolveCachedNpxCommand`) live in one module so all three enforce identical path-safety and fallback rules.
 - **Pass-through method.** No wrapper simply forwards unchanged arguments to another module.
 - **Split ownership.** `src/daemon/driver/sandbox-runtime.ts` is the sole owner of read-only cache path calculation and `npx`/Chrome DevTools sandbox runtime defaults.
-- **Two ways to do one task.** All four duplicated read-only cache lists (`acp/transport.ts`, `claude/driver.ts`, `pi/readonly.ts`, `agy/readonly.ts`) are deleted and replaced by `resolveReadonlyCacheDirs`.
+- **Two ways to do one task.** All four duplicated read-only cache lists (`acp/transport.ts`, `claude/driver.ts`, `pi/readonly.ts`, `agy/readonly.ts`) are deleted and replaced by `writableStandardCaches`.
 - **Importable internals.** Hash calculation, `cd4a.config.json` parsing, and symlink boundary helpers remain unexported inside `sandbox-runtime.ts`.
 - **Hand-synced list.** Eliminates the existing four-way hand-synced `READONLY_CACHE_DIRS` list.
 
@@ -222,8 +222,8 @@ Applying the four `AGENTS.md` cache and bound rules:
 
 - **All eight vendors (`src/shared/vendors.ts`: `claude`, `codex`, `agy`, `cursor`, `deepseek`, `kimi`, `opencode`, `pi`).**
   - `src/daemon/launch.ts` invokes `prepareSandboxRuntime` and `writeLaunchNpxShim` once for every OS-sandboxed Worker regardless of vendor, prepending `launchBinDir` ahead of `hubBinDir` and `basePath` in `LaunchFiles.env.PATH` and merging the runtime environment variables into `LaunchFiles.env`.
-  - Every ACP vendor (`agy`, `cursor`, `deepseek`, `kimi`, `opencode`) shares `buildAcpReadonlySandboxInput` (`src/vendors/_common/acp/transport.ts`), which calls `resolveReadonlyCacheDirs`.
-  - Non-ACP read-only OS-sandbox paths (`src/vendors/claude/driver.ts` on Windows MXC and `src/vendors/pi/readonly.ts`) call the same `resolveReadonlyCacheDirs`.
+  - Every ACP vendor (`agy`, `cursor`, `deepseek`, `kimi`, `opencode`) shares `buildAcpReadonlySandboxInput` (`src/vendors/_common/acp/transport.ts`), which selects standard writable directories through `writableStandardCaches`.
+  - Non-ACP read-only OS-sandbox paths (`src/vendors/claude/driver.ts` on Windows MXC and `src/vendors/pi/readonly.ts`) use the same standard-only write grants.
   - `codex` (normal Workers in `spawnInWriteScope`) and `claude` (normal Workers in `spawnInWriteScope`, read-only on macOS/Linux in native sandbox) inherit `LaunchFiles.env` directly, receiving `launchBinDir` on `PATH`, `npm_config_*`, and `PLUGIN_DATA` automatically.
   - `src/daemon/driver/mcp-probe.ts` uses `resolveCachedNpxCommand` and `buildMcpProbeEnv` for every vendor with `probeReadonlyMcp: true`.
 - **macOS, Linux, and Windows (`src/daemon/platform/index.ts`).**
@@ -238,10 +238,10 @@ Applying the four `AGENTS.md` cache and bound rules:
 
 Delete all superseded duplicated paths in the implementation PR so old and new logic never coexist:
 
-1. Delete the hardcoded `defaultCaches` array (`[".cache", "Library/Caches", ".npm"]`) and `.filter((d) => existsSync(d))` in `src/vendors/_common/acp/transport.ts:30-42`; replace with `resolveReadonlyCacheDirs`.
-2. Delete the hardcoded `".cache"` and `".npm"` literals in `src/vendors/claude/driver.ts:374`; replace with `resolveReadonlyCacheDirs`.
-3. Delete `PI_READONLY_CACHE_DIRS` in `src/vendors/pi/readonly.ts:15,52`; replace with `resolveReadonlyCacheDirs`.
-4. Delete `READONLY_CACHE_DIRS` and the `"mcp/*"` / `"mcp/*/*"` glob entries in `src/vendors/agy/readonly.ts:25-26,32,79`; move `"mcp"` into `AGY_RUNTIME_DIRS` and call `resolveReadonlyCacheDirs`.
+1. Delete the hardcoded `defaultCaches` array (`[".cache", "Library/Caches", ".npm"]`) and `.filter((d) => existsSync(d))` in `src/vendors/_common/acp/transport.ts:30-42`; replace with `writableStandardCaches`.
+2. Delete the hardcoded `".cache"` and `".npm"` literals in `src/vendors/claude/driver.ts:374`; replace with `writableStandardCaches`.
+3. Delete `PI_READONLY_CACHE_DIRS` in `src/vendors/pi/readonly.ts:15,52`; replace with `writableStandardCaches`.
+4. Delete `READONLY_CACHE_DIRS` and the `"mcp/*"` / `"mcp/*/*"` glob entries in `src/vendors/agy/readonly.ts:25-26,32,79`; move `"mcp"` into `AGY_RUNTIME_DIRS` and call `writableStandardCaches`.
 5. Delete the narrow hardcoded env filter (`^(PATH|HOME|USERPROFILE|SystemRoot|PATHEXT|COMSPEC|LANG)$`) in `src/daemon/driver/mcp-probe.ts:118-121`; replace with `buildMcpProbeEnv`.
 
 ## 7. Skeleton files
@@ -313,7 +313,7 @@ Every quoted requirement from Section 1, every settled rule, and every applicabl
 Checked against `git show origin/main:REVIEW.md`:
 
 1. **Worker sandboxes keep the data directory out of reach** (`write-scope.ts`, `mcp-probe.ts`, `launch.ts`, `readonly-policy.ts`, `platform/**`): Satisfied by `S2`, `S4`, `S6`, and `src/shared/write-scope.test.ts`; `resolveReadonlyCacheDirs` and `resolveCachedNpxCommand` reject any path inside `dataDir`, `protectedRoots`, or `secretPaths`; `mcp-probe.ts` remains fail-closed on `!wrapped.osSandboxed` and never opens `dataDir` or `admin.sock`; `scripts/ci-workflows.test.ts` is verified so `windows.yml` and `REVIEW.md` stay aligned.
-2. **Vendor launch arguments never widen the permission tier** (`src/vendors/*/driver.ts`, `spec.ts`, `capabilities.ts`): Satisfied; no vendor CLI permission flags are relaxed, and `agy`/`claude`/`pi` keep their exact permission tiers while replacing duplicated cache arrays with `resolveReadonlyCacheDirs`.
+2. **Vendor launch arguments never widen the permission tier** (`src/vendors/*/driver.ts`, `spec.ts`, `capabilities.ts`): Satisfied; no vendor CLI permission flags are relaxed, and `agy`/`claude`/`pi` keep their exact permission tiers while replacing duplicated cache arrays with `writableStandardCaches`.
 3. **Read-only Workers never reach a write-capable MCP tool** (`src/vendors/*/driver.ts`, `_common/acp/**`, `agy/acp-config.ts`): Satisfied; `mcp-probe.ts` still feeds `evaluateReadonlyMcpTool` and `compileReadonlyMcpHookPlan`, and write-capable or destructive tools remain hard-denied.
 4. **Child processes are tracked and gone before cleanup** (`src/daemon/driver/**`): Satisfied; `mcp-probe.ts` continues using `spawnOwnedProcess`, `trackChild`, and `killChildAndWait`, and POSIX `npx` shims use `exec` so no wrapper process remains in the tree.
 5. **Detached child processes and temp dirs stay inside the session boundary** (`src/daemon/launch.ts`, `src/daemon/driver/**`, `src/daemon/session-tmp.ts`): Satisfied by `S3` and `S8`; all runtime dirs live under `SessionTmpStore` `tmpDir`, `ENV_SESSION_OWNER_TAG` stays inherited by Chromium children for reaping, and `launchBinDir` lives under `sessionLaunchDir`.

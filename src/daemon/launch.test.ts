@@ -281,7 +281,7 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(prompt).toBe(buildWorkerPrompt(workerContext({ worktreePath: worktree }), worktree));
     expect(prompt).not.toContain("先问用户的事");
     expect(JSON.parse(readFileSync(files.settingsFile!, "utf8"))).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
-    expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
+    expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
     expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     // 可写范围：数据目录里只有自己的 worktree
     expect(files.writeScope).toMatchObject({ dataDir: dir, protectedRoots: [dir], writableDirs: [worktree] });
@@ -383,7 +383,7 @@ describe("prepareLaunch（M2、M3）", () => {
       const files = await make()({ ...row(9, dir, "worker"), vendor });
       expect(files.settingsFile, vendor).toBeUndefined();
       for (const key of Object.keys(WORKER_ENV)) expect(files.env[key], `${vendor}:${key}`).toBeUndefined();
-      expect(files.env).toMatchObject({ [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
+      expect(files.env).toMatchObject({ [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
     }
   });
 

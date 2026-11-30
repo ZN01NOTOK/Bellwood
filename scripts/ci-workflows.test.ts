@@ -441,6 +441,10 @@ describe(".github/workflows", () => {
     const prPaths = win.on.pull_request?.paths ?? [];
     const pushPaths = win.on.push?.paths ?? [];
     const stampGlobs = parseStampPaths(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"));
+    for (const name of ["sandbox-runtime", "npx-cache", "npx-launch"]) {
+      const file = `src/daemon/driver/${name}.ts`;
+      for (const paths of [prPaths, pushPaths, stampGlobs]) expect(matchStampPaths([file], paths)).toContain(file);
+    }
     expect(findUncoveredSandboxCallers(productionSrcFiles(), prPaths, pushPaths, stampGlobs)).toEqual([]);
   });
 

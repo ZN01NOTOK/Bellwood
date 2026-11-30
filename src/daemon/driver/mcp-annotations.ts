@@ -5,7 +5,7 @@ import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
 import {
   READONLY_MCP_CATALOG_MAX_ENTRIES, READONLY_MCP_CATALOG_RETRY_MS, READONLY_MCP_CATALOG_TTL_MS,
-  READONLY_MCP_MAX_TOOLS_PER_SERVER, READONLY_MCP_PROBE_TIMEOUT_MS, type ReadonlyMcpServerCatalog,
+  READONLY_MCP_MAX_TOOLS_PER_SERVER, READONLY_MCP_PROBE_TIMEOUT_MS, READONLY_MCP_PROBE_NPX_TIMEOUT_MS, type ReadonlyMcpServerCatalog,
 } from "../../shared/index.ts";
 import type {
   AgentVendor,
@@ -91,13 +91,14 @@ export function createReadonlyMcpCatalogService(options: ReadonlyMcpCatalogServi
           results[name] = hit.value;
           continue;
         }
-        const signals = [shutdown.signal, AbortSignal.timeout(READONLY_MCP_PROBE_TIMEOUT_MS)];
+        const timeoutMs = spec.transport === "stdio" && /^npx(?:\.cmd)?$/i.test(spec.command) ? READONLY_MCP_PROBE_NPX_TIMEOUT_MS : READONLY_MCP_PROBE_TIMEOUT_MS;
+        const signals = [shutdown.signal, AbortSignal.timeout(timeoutMs)];
         if (input.signal) signals.push(input.signal);
         const signal = AbortSignal.any(signals);
         let value = failed;
         try {
           const list = options.listTools
-            ? await options.listTools(name, spec, { signal, timeoutMs: READONLY_MCP_PROBE_TIMEOUT_MS })
+            ? await options.listTools(name, spec, { signal, timeoutMs })
             : await probeMcpServer(spec, input, signal);
           signal.throwIfAborted();
           const entries = list.slice(0, READONLY_MCP_MAX_TOOLS_PER_SERVER).map((t) => [t.name, t.annotations] as const);

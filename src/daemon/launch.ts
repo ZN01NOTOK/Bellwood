@@ -41,7 +41,8 @@ import type {
 } from "../shared/index.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
-import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable } from "./driver/kernel-readonly.ts";
+import { prepareSandboxRuntime, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
+import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
@@ -305,6 +306,21 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           launchDir: sessionReadable.launchDir,
         });
     if (outerSandbox === "enforced") await prepareOsSandbox({ dataDir, stateDir, writeScope, readonly: readonlyPolicy });
+    const env = options.env ?? process.env;
+    const platform = options.workerPlatform ?? process.platform;
+    const hasOuterSandbox = vendorInput.osSandboxed && (!readonly || (vendor && vendorNeedsOuterReadonlySandbox(vendor, platform)));
+    const launchBinDir = tmpDir && hasOuterSandbox ? join(dir, "bin") : undefined;
+    let runtimeEnv: Readonly<Record<string, string>> = {};
+    if (launchBinDir && tmpDir) {
+      const bounds = {
+        protectedRoots: [dataDir, ...extraRoots ?? []],
+        secretPaths: (readonlyPolicy ?? buildReadonlyPolicy({ homeDir, stateDir, env })).secretPaths,
+      };
+      writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds,
+        ...(readonly ? { lookupCache: env.npm_config_cache ?? env.NPM_CONFIG_CACHE ?? (platform === "win32" ? join(env.LOCALAPPDATA || join(homeDir, "AppData", "Local"), "npm-cache") : join(homeDir, ".npm")) } : {}) });
+      runtimeEnv = prepareSandboxRuntime({ mode: readonly ? "worker_readonly" : "worker_normal", platform, tmpDir,
+        homeDir, launchBinDir, env, outerOsSandboxed: true, ...bounds }).env;
+    }
     return {
       promptFile,
       ...(settingsFile === undefined ? {} : { settingsFile }),
@@ -314,7 +330,8 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         [ENV_HUB_TOKEN]: tokens.issue(session.id),
         [ENV_HUB_SOCK]: hubSock,
         [ENV_SESSION_OWNER_TAG]: ownerEnv,
-        PATH: basePath === "" ? hubBinDir : `${hubBinDir}${delimiter}${basePath}`,
+        PATH: [launchBinDir, hubBinDir, basePath].filter(Boolean).join(delimiter),
+        ...runtimeEnv,
         ...(tmpDir === undefined ? {} : { TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir }),
         ...vendorFiles?.env,
         ...reviewEnv,

@@ -40,7 +40,7 @@ import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace } f
 import { agyHomePaths } from "./paths.ts";
 import {
   AGY_READABLE_SECRET_HOME_PATHS,
-  AGY_RUNTIME_DIRS,
+  agyRuntimeDirs,
   AGY_RUNTIME_FILES,
   AGY_RUNTIME_FILES_LEGACY,
 } from "./readonly.ts";
@@ -443,9 +443,9 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       fromToolCall: agyChecklistFromStep,
     },
     readonlySandbox: {
-      writableDirs: (resolvedHome) => {
+      writableDirs: (resolvedHome, _cwd, launch) => {
         const { cliDir } = agyHomePaths(effectiveHome(resolvedHome));
-        const dirs = AGY_RUNTIME_DIRS.map((sub) => join(cliDir, sub));
+        const dirs = agyRuntimeDirs(cliDir, effectiveHome(resolvedHome), launch.files.readonly);
         for (const dir of dirs) {
           try {
             mkdirSync(dir, { recursive: true });

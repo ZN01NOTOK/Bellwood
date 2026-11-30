@@ -1,4 +1,12 @@
 // Invariant: sandbox runtime preparation never widens write or read access into dataDir, protectedRoots, or secretPaths; every generated temp file stays inside tmpDir and every launch shim lives read-only inside launchDir.
+import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
+import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
+import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
+import { boundedJson, safeCachePath, standardCaches } from "./npx-cache.ts";
+export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
 export type SandboxRuntimeMode = "worker_normal" | "worker_readonly" | "mcp_probe";
 
@@ -51,6 +59,8 @@ export interface SandboxRuntimeEnvInput {
   readonly launchBinDir?: string;
   readonly platform?: NodeJS.Platform;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly protectedRoots?: readonly string[];
+  readonly secretPaths?: readonly string[];
   readonly outerOsSandboxed: boolean;
 }
 
@@ -70,6 +80,7 @@ export interface McpProbeEnvInput {
 }
 
 export interface WriteLaunchNpxShimInput {
+  readonly lookupCache?: string;
   readonly launchBinDir: string;
   readonly homeDir: string;
   readonly platform?: NodeJS.Platform;
@@ -77,42 +88,100 @@ export interface WriteLaunchNpxShimInput {
   readonly secretPaths?: readonly string[];
 }
 
-/**
- * Precondition: input.homeDir is an absolute user home path; protectedRoots and secretPaths list forbidden prefixes.
- * Postcondition: returns deduplicated platform-native writable cache directories (including valid npm_config_cache, XDG_CACHE_HOME, and UV_CACHE_DIR overrides) strictly outside protectedRoots and secretPaths, creating missing standard cache directories only when ensureExists is true.
- */
-export function resolveReadonlyCacheDirs(_input: ReadonlyCacheDirsInput): string[] {
-  throw new Error("Not implemented");
+export function resolveReadonlyCacheDirs(input: ReadonlyCacheDirsInput): string[] {
+  const standard = standardCaches(input.homeDir, input.platform ?? process.platform);
+  const env = input.env ?? {};
+  const candidates = [...new Set([...standard, env.npm_config_cache ?? env.NPM_CONFIG_CACHE, env.XDG_CACHE_HOME, env.UV_CACHE_DIR])];
+  return candidates.filter((dir): dir is string => {
+    if (!dir || !safeCachePath(dir, input)) return false;
+    if (input.ensureExists && standard.includes(dir)) {
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        return safeCachePath(dir, input) && lstatSync(dir).isDirectory();
+      } catch { return false; }
+    }
+    return true;
+  });
 }
 
-/**
- * Precondition: input.command, input.args, and input.cwd describe a candidate command invocation; homeDir and env identify the npm cache root.
- * Postcondition: returns a verified CachedNpxResolution pointing inside <npmCache>/_npx/<hash>/node_modules/ for simple `npx -y <pkg@ver> [args...]` calls when no local node_modules/.bin shadows it, or a typed fallback reason without throwing.
- */
-export function resolveCachedNpxCommand(_input: ResolveCachedNpxInput): CachedNpxResolution {
-  throw new Error("Not implemented");
+export function writableStandardCaches(homeDir: string, policy: ReadonlyPolicy, platform = process.platform): string[] {
+  return resolveReadonlyCacheDirs({
+    homeDir, platform, ensureExists: true, secretPaths: policy.secretPaths,
+    protectedRoots: [...policy.protectedRoots ?? [], ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [], ...policy.stateDir ? [policy.stateDir] : []],
+  });
 }
 
-/**
- * Precondition: input.tmpDir is an existing session-owned temporary directory.
- * Postcondition: returns session-scoped runtime environment variables (npm_config_logs_dir inside tmpDir, npm noise suppression, prefer-offline, and on outer-sandboxed darwin/linux Workers a merged cd4a.config.json via PLUGIN_DATA containing --no-sandbox Chrome flags without setting isolated: true) and never modifies user files outside tmpDir.
- */
-export function prepareSandboxRuntime(_input: SandboxRuntimeEnvInput): PreparedSandboxRuntime {
-  throw new Error("Not implemented");
+function npmEnv(tmp: string) {
+  return {
+    npm_config_logs_dir: join(tmp, "npm-logs"), npm_config_update_notifier: "false",
+    npm_config_fund: "false", npm_config_audit: "false", npm_config_prefer_offline: "true",
+  };
 }
 
-/**
- * Precondition: input.tmpDir is an existing probe-owned temporary directory.
- * Postcondition: returns a sanitized environment preserving proxy and OS runtime variables, stripping all HUB_* variables, isolating npm logs and XDG/UV caches under tmpDir, and isolating npm_config_cache under tmpDir when useIsolatedNpmCache is true.
- */
-export function buildMcpProbeEnv(_input: McpProbeEnvInput): Record<string, string> {
-  throw new Error("Not implemented");
+function chromeConfig(input: SandboxRuntimeEnvInput) {
+  const env = input.env ?? {};
+  const root = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(input.homeDir, ".config");
+  const paths = [...env.PLUGIN_DATA ? [join(env.PLUGIN_DATA, "cd4a.config.json")] : [], join(root, "cd4a", "config.json")];
+  const path = paths.find(p => safeCachePath(p, input) && existsSync(p));
+  const user = path && boundedJson(path, CD4A_CONFIG_MAX_BYTES) || {};
+  const args = Array.isArray(user.chromeArg) ? user.chromeArg.filter(arg => typeof arg === "string") : [];
+  return JSON.stringify({ ...user, chromeArg: [...new Set([...args, "--no-sandbox", "--disable-setuid-sandbox"])] });
 }
 
-/**
- * Precondition: input.launchBinDir lies inside the session launch directory (read-only to the Worker).
- * Postcondition: atomically writes a cross-platform `npx` (`npx.cmd` on win32) fast-cache wrapper inside launchBinDir that execs verified cached _npx binaries directly and strips launchBinDir from PATH before delegating misses to real npx; returns the written wrapper path.
- */
-export function writeLaunchNpxShim(_input: WriteLaunchNpxShimInput): string {
-  throw new Error("Not implemented");
+export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSandboxRuntime {
+  const { tmpDir, launchBinDir } = input;
+  const platform = input.platform ?? process.platform;
+  const env: Record<string, string> = npmEnv(tmpDir);
+  if (input.mode !== "worker_normal") {
+    Object.assign(env, { npm_config_cache: join(tmpDir, "npm-cache"), XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
+  }
+  if (!input.outerOsSandboxed || input.mode === "mcp_probe" || (platform !== "darwin" && platform !== "linux")) return { env, launchBinDir };
+  const plugin = join(tmpDir, "cd4a");
+  // The daemon updates the trusted launch copy; a Worker can replace entries in its own tmpDir.
+  const dest = launchBinDir ? join(launchBinDir, "cd4a") : plugin;
+  mkdirSync(dest, { recursive: true, mode: 0o700 });
+  if (realpathSync.native(dest) !== dest) throw new Error("Unexpected symlink in Chrome runtime directory");
+  const file = "cd4a.config.json";
+  if (launchBinDir) {
+    mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+    if (realpathSync.native(tmpDir) !== tmpDir) throw new Error("Unexpected symlink in session tmpDir");
+    try { symlinkSync(dest, plugin, "dir"); }
+    catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
+  }
+  writeFileAtomicSyncWithRetry(join(dest, file), chromeConfig(input), { mode: 0o600 });
+  return { env: { ...env, PLUGIN_DATA: plugin }, launchBinDir, cd4aConfigFile: join(plugin, file) };
+}
+
+export function buildMcpProbeEnv(input: McpProbeEnvInput): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, val] of Object.entries(input.hostEnv)) {
+    if (val !== undefined && /^(PATH|HOME|USERPROFILE|SystemRoot|PATHEXT|COMSPEC|LANG|LOCALAPPDATA|APPDATA|(?:HTTP|HTTPS|ALL|NO)_PROXY)$/i.test(key)) env[key] = val;
+  }
+  for (const [key, val] of Object.entries(input.serverEnv ?? {})) {
+    if (!/^HUB_/i.test(key)) env[key] = val;
+  }
+  for (const key of Object.keys(env)) {
+    if (/^(?:npm_config_cache|npm_config_logs_dir|XDG_CACHE_HOME|UV_CACHE_DIR|TMPDIR|TEMP|TMP)$/i.test(key)) delete env[key];
+  }
+  return {
+    ...env, ...npmEnv(input.tmpDir), TMPDIR: input.tmpDir, TEMP: input.tmpDir, TMP: input.tmpDir,
+    XDG_CACHE_HOME: join(input.tmpDir, "xdg-cache"), UV_CACHE_DIR: join(input.tmpDir, "uv-cache"),
+    ...(input.useIsolatedNpmCache ? { npm_config_cache: join(input.tmpDir, "npm-cache") } : {}),
+  };
+}
+
+export function writeLaunchNpxShim(input: WriteLaunchNpxShimInput): string {
+  const { launchBinDir } = input;
+  mkdirSync(launchBinDir, { recursive: true, mode: 0o700 });
+  const config = join(launchBinDir, "npx.json");
+  writeFileAtomicSyncWithRetry(config, JSON.stringify(input), { mode: 0o600 });
+  const cli = fileURLToPath(new URL("./npx-launch.ts", import.meta.url));
+  const win = (input.platform ?? process.platform) === "win32";
+  const shim = join(launchBinDir, win ? "npx.cmd" : "npx");
+  const command = [process.execPath, cli, config];
+  const content = win
+    ? '@echo off\r\nsetlocal DisableDelayedExpansion\r\n' + command.map(s => '"' + s.replaceAll("%", "%%") + '"').join(" ") + ' %*\r\n'
+    : "#!/bin/sh\nexec " + command.map(s => "'" + s.replaceAll("'", "'\\''") + "'").join(" ") + ' "$@"\n';
+  writeExecutableFileAtomicSync(shim, content, { mode: 0o755 });
+  return shim;
 }

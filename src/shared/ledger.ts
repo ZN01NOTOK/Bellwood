@@ -19,6 +19,7 @@ import type {
   SkipTaskNodeResponse,
   UpdateRouterSettingsRequest,
 } from "./api.ts";
+import type { StartSideChatRequest, StartSideChatResponse, DraftSideChatSummaryResponse, ReturnSideChatRequest, ReturnSideChatResponse, RenameSideChatResponse } from "./side-chat.ts";
 import type { Attachment } from "./attachments.ts";
 import type { FeishuMessageOrigin } from "./feishu.ts";
 import type { DeliverySuffix, DriverEvent, SessionPreambleOptions } from "./driver.ts";
@@ -288,6 +289,10 @@ export interface Ledger extends LedgerHandoverWork {
   postUserMessage(input: PostUserMessageInput): PostUserMessageResult;
   composerTarget(conversationId: ConversationId): ComposerTarget;
   requestStop(conversationId: ConversationId): StopId | null | void;
+  startSideChat(input: Omit<StartSideChatRequest, "attachmentIds"> & { pmId: PmId; attachments?: Attachment[] }): StartSideChatResponse;
+  draftSideChatSummary(id: ConversationId): DraftSideChatSummaryResponse;
+  returnSideChatToPm(input: ReturnSideChatRequest & { conversationId: ConversationId }): ReturnSideChatResponse;
+  renameSideChat(id: ConversationId, title: string): RenameSideChatResponse;
   endWorkerConversation(conversationId: ConversationId): void;
   rewindLastUserMessage(conversationId: ConversationId): Message | null;
   snapshot(): LedgerSnapshot;
@@ -328,6 +333,7 @@ export interface Ledger extends LedgerHandoverWork {
   waitsForHandover(messageId: MessageId): boolean;
 
   hubCall<C extends HubCommand>(sessionId: SessionId, command: C, args: HubArgs<C>, context?: HubCallContext): HubResult<C>;
+  sessionWorkerKind?(sessionId: SessionId): import("./domain.ts").WorkerKind;
   sessionRole(sessionId: SessionId): AgentRole | null;
   workerStartFolder(sessionId: SessionId): string | null;
   workerPrTarget(sessionId: SessionId, workerId: WorkerId): { cwd: string; branch: string } | null;

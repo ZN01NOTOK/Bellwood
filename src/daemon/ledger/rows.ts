@@ -191,14 +191,20 @@ export function toConversation(row: ConversationDbRow): Conversation {
 /** Strip tool-call meta.input inside SQLite so large file contents are never read into JS. */
 const messageColumns = (text: "text" | "''") =>
   `id, conversation_id, session_id, worker_id, sender, kind, ${text} AS text,
-   CASE WHEN kind = 'tool' THEN json_remove(meta, '$.input') ELSE meta END AS meta,
+   CASE WHEN kind = 'tool' AND json_valid(meta) THEN json_remove(meta, '$.input') ELSE meta END AS meta,
    collapsed, dedupe_key, status, failure_reason, created_at, updated_at`;
 export const WEB_MESSAGE_COLUMNS = messageColumns("text");
 export const MESSAGE_SHAPE_COLUMNS = messageColumns("''");
 
 export function parseMessageMeta(kind: string, raw: string | null): Record<string, unknown> | null {
   if (raw === null) return null;
-  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  let parsed: Record<string, unknown> | null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   if (kind === "tool" && "input" in parsed) {
     const { input: _input, ...rest } = parsed;
     return rest;

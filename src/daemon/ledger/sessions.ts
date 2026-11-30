@@ -70,7 +70,7 @@ WHERE pa.pm_id IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM turn_completions c, json_each(c.event, '$.messageIds') ids
     WHERE c.session_id = m.session_id AND ids.value = m.id
-      AND NOT (COALESCE(json_extract(c.event, '$.shutdown'), 0) = 1 AND (s.role = 'worker' OR m.sender = 'system'))
+      AND NOT (COALESCE(json_extract(c.event, '$.shutdown'), 0) = 1 AND ((s.role = 'worker' AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = s.worker_id)) OR m.sender = 'system'))
   )
   AND (
     m.status IN ('delivered', 'processing')

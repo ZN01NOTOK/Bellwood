@@ -19,6 +19,7 @@ import {
   makeConvSnapshot,
   makeMessage,
   makePm,
+  makeProject,
   makeSession,
   makeSnapshot,
   makeToolMessage,
@@ -170,6 +171,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
   it("爆炸半径隔离：连续流式更新期间 DraftComposer 与历史 TurnView 零重画，左栏与右栏 DOM 零变更", async () => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ pmId: 1, conversationId: 1 })],
       conversations: [
         makeConvSnapshot(
           [
@@ -178,7 +180,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
             makeWorkerLine({ id: 3, conversationId: 1, line: { workerId: 3, workerConversationId: 30, title: "并行活", event: "started" } }),
             makeUserMessage({ id: 4, conversationId: 1, text: "第二问" }),
           ],
-          { conversation: { id: 1, pmId: 1, title: "小林" } },
+          { conversation: { id: 1, pmId: 1, projectId: 1, title: "小林" } },
         ),
         makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 30, pmId: 1, title: "并行活" }) }),
       ],
@@ -195,6 +197,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     const { ws } = await bootApp(snapshot);
+    expect(screen.getByRole("button", { name: "New side chat" })).toBeInTheDocument();
     composerSpy.mockClear();
     turnSpy.mockClear();
     sidebarSpy.mockClear();

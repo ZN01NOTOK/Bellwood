@@ -1,3 +1,4 @@
+import { resumesAfterShutdown } from "./workers/kind.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import { APP_APPROVAL_SETTLED_LABELS } from "../../shared/app-approval.ts";
 import { isVisibleSystemInput } from "../../shared/taken-input.ts";
@@ -46,11 +47,6 @@ export function exitFailureReason(event: SessionExitedEvent): string {
   return event.reason;
 }
 
-/** Turns interrupted by shutdown stay delivered or processing so recoverAfterRestart can resend them. */
-function resumesAfterShutdown(session: AgentSessionRow, message: Pick<MessageDbRow, "sender">): boolean {
-  return session.role === "worker" || message.sender === "system";
-}
-
 export type LedgerMessages = ReturnType<typeof createLedgerMessages>;
 
 function clearBackgroundTasks(live: LiveSession): void {
@@ -69,7 +65,7 @@ function storeBackgroundTasks(db: Db, sessionId: SessionId, count: number): void
 
 export interface LedgerMessagesOptions {
   assertUserCanPost?: (conversationId: ConversationId) => void;
-  afterUserPost?: (p: Pending, conversationId: ConversationId) => void;
+  afterUserPost?: (p: Pending, conversationId: ConversationId, text: string) => void;
   onIndependentAskCreated?: (p: Pending, session: AgentSessionRow, message: Message, options?: string[]) => void;
   stopTakenInput?: (p: Pending, id: MessageId, source: StopSource | null) => boolean;
   ownsInput?: (id: MessageId) => boolean;
@@ -341,7 +337,7 @@ export function createLedgerMessages(
 
   const keptAfterShutdown = (session: AgentSessionRow, id: MessageId) => {
     const row = db.get<Pick<MessageDbRow, "sender">>("SELECT sender FROM messages WHERE id = ?", id);
-    return row !== undefined && resumesAfterShutdown(session, row);
+    return row !== undefined && resumesAfterShutdown(db, session, row.sender);
   };
 
   const dropCarriedRateLimit = (p: Pending, sessionId: SessionId) => {
@@ -535,40 +531,38 @@ export function createLedgerMessages(
   const postedUserMessageId = (conversationId: ConversationId, clientId: string): MessageId | undefined =>
     db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", userMessageDedupeKey(conversationId, clientId))?.id;
 
-  const postUserMessage = (input: PostUserMessageInput): PostUserMessageResult => {
-    return write((p) => {
-      if (!conversationExists(input.conversationId)) throw new ConversationNotFoundError(input.conversationId);
-      const dedupeKey = userMessageDedupeKey(input.conversationId, input.clientId);
-      const existing = postedUserMessageId(input.conversationId, input.clientId);
-      if (existing !== undefined) return { messageId: existing };
-      if (input.workerPick !== undefined && !isPmConversation(input.conversationId)) throw fail("invalid", WORKER_PICK_ONLY_PM_MESSAGE);
-      assertUserCanPost(input.conversationId);
-      const session = currentSession(input.conversationId);
-      if (session === null) throw new Error(`conversation ${input.conversationId} has no agent session`);
-      // Hidden vendor commands such as /clear and /model are not sent to the agent.
-      const blocked = ctx.commandBlockReason(session, input.text);
-      if (blocked !== null) throw fail("invalid", blocked);
-      const t = now();
-      const sentWhileBusy = session.role === "pm" && liveOf(session.id).activity === "working";
-      const meta = userMessageMetaOf(input, sentWhileBusy);
-      const row = db.get<MessageDbRow>(
-        `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
-         VALUES (?, ?, ?, 'user', 'text', ?, ?, ?, 'queued', ?, ?) RETURNING *`,
-        input.conversationId,
-        session.id,
-        session.workerId,
-        input.text,
-        meta === null ? null : JSON.stringify(meta),
-        dedupeKey,
-        t,
-        t,
-      )!;
-      dropRateLimitRejection(p, session.id);
-      enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "user" } });
-      p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
-      afterUserPost(p, input.conversationId);
-      return { messageId: row.id };
-    });
+  const postUserMessageIn = (p: Pending, input: PostUserMessageInput): PostUserMessageResult => {
+    if (!conversationExists(input.conversationId)) throw new ConversationNotFoundError(input.conversationId);
+    const dedupeKey = userMessageDedupeKey(input.conversationId, input.clientId);
+    const existing = postedUserMessageId(input.conversationId, input.clientId);
+    if (existing !== undefined) return { messageId: existing };
+    if (input.workerPick !== undefined && !isPmConversation(input.conversationId)) throw fail("invalid", WORKER_PICK_ONLY_PM_MESSAGE);
+    assertUserCanPost(input.conversationId);
+    const session = currentSession(input.conversationId);
+    if (session === null) throw new Error(`conversation ${input.conversationId} has no agent session`);
+    // Hidden vendor commands such as /clear and /model are not sent to the agent.
+    const blocked = ctx.commandBlockReason(session, input.text);
+    if (blocked !== null) throw fail("invalid", blocked);
+    const t = now();
+    const sentWhileBusy = session.role === "pm" && liveOf(session.id).activity === "working";
+    const meta = userMessageMetaOf(input, sentWhileBusy);
+    const row = db.get<MessageDbRow>(
+      `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'user', 'text', ?, ?, ?, 'queued', ?, ?) RETURNING *`,
+      input.conversationId,
+      session.id,
+      session.workerId,
+      input.text,
+      meta === null ? null : JSON.stringify(meta),
+      dedupeKey,
+      t,
+      t,
+    )!;
+    dropRateLimitRejection(p, session.id);
+    enqueue(p, { type: "session.send", params: { sessionId: session.id, messageId: row.id, source: "user" } });
+    p.changes.push({ type: "message.created", data: { message: toMessage(row) } });
+    afterUserPost(p, input.conversationId, input.text);
+    return { messageId: row.id };
   };
 
   const composerTarget = (
@@ -599,7 +593,7 @@ export function createLedgerMessages(
         `SELECT sender FROM messages WHERE session_id = ? AND status IN ${ACTIVE_MESSAGE_STATUSES}`,
         sessionId,
       );
-      return inFlight.some((message) => !resumesAfterShutdown(session, message)) ? [{ sessionId, role: session.role }] : [];
+      return inFlight.some((message) => !resumesAfterShutdown(db, session, message.sender)) ? [{ sessionId, role: session.role }] : [];
     });
 
   const stopDeps = { db, sessions, transition, options };
@@ -721,7 +715,7 @@ export function createLedgerMessages(
     insertAskMessage,
     settleAskIn,
     enqueueWakeupIn,
-    postUserMessage,
+    postUserMessageIn, postUserMessage: (input: PostUserMessageInput) => write(p => postUserMessageIn(p, input)),
     postedUserMessageId,
     composerTarget,
     requestStop,

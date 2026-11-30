@@ -24,6 +24,7 @@ import type {
   TaskGraphId,
   TaskNodeKey,
   WorkerId,
+  WorkerKind,
 } from "./domain.ts";
 import type {
   DeviceRouterDigest,
@@ -57,6 +58,10 @@ export const API_PATHS = {
   stop: (conversationId: ConversationId) => `/api/conversations/${conversationId}/stop`,
   endWorker: (conversationId: ConversationId) => `/api/conversations/${conversationId}/end`,
   rewind: (conversationId: ConversationId) => `/api/conversations/${conversationId}/rewind`,
+  pmSideChats: (pmId: PmId) => `/api/pms/${pmId}/side-chats`,
+  sideChatDraftSummary: (conversationId: ConversationId) => `/api/conversations/${conversationId}/side-chat/draft-summary`,
+  returnSideChat: (conversationId: ConversationId) => `/api/conversations/${conversationId}/return-to-pm`,
+  renameConversation: (conversationId: ConversationId) => `/api/conversations/${conversationId}/title`,
   pms: "/api/pms",
   completedWork: (pmId: PmId, cursor: CompletedCursor | null) =>
     `/api/pms/${pmId}/completed${cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`}`,
@@ -181,6 +186,7 @@ export interface ConversationSnapshot {
   turns?: readonly TurnSummary[];
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
+  workerKind?: WorkerKind;
 }
 
 export interface StateSnapshot {
@@ -409,7 +415,7 @@ export interface ChangeDataMap {
   "project.created": { project: Project };
   "project.updated": { project: Project };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
-  "conversation.created": { conversation: Conversation };
+  "conversation.created": { conversation: Conversation; workerKind?: WorkerKind };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
   "schedule.updated": { schedule: ScheduleRecord };
@@ -655,6 +661,7 @@ export type CompletedWorkItem =
       kind: "worker";
       conversationId: ConversationId;
       workerId: WorkerId;
+      workerKind?: WorkerKind;
       title: string;
       outcome: "done" | "cancelled";
       finishedAt: number;

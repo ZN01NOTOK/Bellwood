@@ -5,6 +5,8 @@ export const DECISION_DRAFTS_MAX = 200;
 export const COMPOSER_MAX_HEIGHT_PX = 180;
 export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;
 export const COMPOSER_WRAP_PROBE_CHARS = 512;
+export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;
+export const STAGED_SLOTS_MAX = 64;
 export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
 

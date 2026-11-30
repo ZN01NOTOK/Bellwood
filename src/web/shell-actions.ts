@@ -6,7 +6,7 @@ import { LOCAL_DEVICE, conversationKey, type DeviceKey, type DeviceStatus, type 
 import type { ConversationRef } from "./notify.ts";
 import type { RailComputerInput } from "./rail-model.ts";
 import type { DeviceSettings } from "./settings-model.ts";
-import type { useDraftStore } from "./upload.ts";
+import type { useDraftStore, useStagingStore } from "./upload.ts";
 
 const DRAG_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"], [data-no-drag]';
 
@@ -45,6 +45,7 @@ export function usePruneStaleDrafts(
   pendingCreated: ConversationRef | null,
   drafts: ReturnType<typeof useDraftStore<string>>,
   routerDraftKey: string,
+  staging?: ReturnType<typeof useStagingStore<string>>,
 ): void {
   const prevRef = useRef<RetainDeps | null>(null);
   useEffect(() => {
@@ -73,13 +74,15 @@ export function usePruneStaleDrafts(
       }
     }
     if (pendingCreated !== null) valid.add(conversationKey(pendingCreated.device, pendingCreated.id));
-    drafts.retain((k) => {
+    const keep = (k: string) => {
       if (k === routerDraftKey || valid.has(k)) return true;
       const slash = k.indexOf("/");
       if (slash < 0) return keepLocalAll;
       return !listed || pendingDevicePrefixes.has(k.slice(0, slash + 1));
-    });
-  }, [devices, listed, pendingCreated, drafts, routerDraftKey]);
+    };
+    drafts.retain(keep);
+    staging?.retain(keep);
+  }, [devices, listed, pendingCreated, drafts, routerDraftKey, staging]);
 }
 
 export function useDeviceSettings(

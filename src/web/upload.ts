@@ -16,6 +16,8 @@ import { ErrorNotice, errorText, newClientId, type ErrorLike } from "./format.ts
 export interface StagedFile {
   key: string;
   file: File;
+  /** Local browser object URL for an image thumbnail and pre-send preview, owned by useStagingStore. */
+  previewUrl?: string | null;
 }
 
 const MB = 1024 * 1024;
@@ -172,6 +174,7 @@ export interface StagedFiles {
   removeSent: (sent: File[]) => void;
   dismissNotice: () => void;
   track: (result: void | Promise<void>) => void;
+  ensurePreviews?: () => void;
 }
 
 interface Slot {
@@ -237,7 +240,9 @@ export function useStagingStore<K extends string | number>() {
     [update],
   );
 
-  return useMemo(() => ({ of }), [of]);
+  const retain = useCallback((_keep: (key: K) => boolean) => {}, []);
+
+  return useMemo(() => ({ of, retain }), [of, retain]);
 }
 
 export function useNoticeAutoHide({ notice, dismissNotice }: Pick<StagedFiles, "notice" | "dismissNotice">): void {

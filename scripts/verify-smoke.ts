@@ -271,7 +271,7 @@ async function runChromiumChecks(
     await verifyProjectListHeader(browser, daemon.loginUrl, daemon.origin);
   });
 
-  await tracker.runPhase("Columns and single column at every scale", async () => {
+  await tracker.runPhase("Desktop pane widths at every scale", async () => {
     await verifyShellWidths(browser, daemon.loginUrl, daemon.origin);
   });
 

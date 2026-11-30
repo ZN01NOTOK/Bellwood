@@ -151,7 +151,7 @@ function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: (
 interface WorkPanelShellProps {
   model: ShellModel;
   content: ShellContent;
-  layout: "side" | "stack" | "page";
+  layout: "side" | "page";
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
@@ -201,9 +201,8 @@ export function PmWorkPanel({
   const { openAsk: focusAsk, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
     if (mobile) onCloseMobile();
-    else if (layout === "stack") toggleRail(false);
     focusAsk(id);
-  }, [mobile, onCloseMobile, layout, toggleRail, focusAsk]);
+  }, [mobile, onCloseMobile, focusAsk]);
   const keepPanelOpen = useCallback(() => toggleRail(true), [toggleRail]);
 
   const page = c.profilePage;

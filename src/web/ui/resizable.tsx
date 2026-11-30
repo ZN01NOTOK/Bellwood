@@ -17,8 +17,6 @@ export interface PaneProps {
   id: string;
   /** Preferred width, usually the remembered width. Omitted on flexible panes. */
   defaultRem?: number;
-  /** Use the last rendered width while the pane is beside the stacked work panel. */
-  preserveWidth?: boolean;
   minRem?: number;
   maxRem?: number;
   /** Called once when a user drag or keyboard resize ends, with the new width in rem. */
@@ -40,17 +38,12 @@ export interface PaneHandleProps {
 
 type CommitListener = (layout: Layout, availablePx: number) => void;
 
-type PaneSpec = Pick<PaneProps, "id" | "defaultRem" | "minRem" | "maxRem" | "preserveWidth">;
-
-interface PaneLayoutInput extends PaneSpec {
-  liveRem?: number;
-}
+type PaneSpec = Pick<PaneProps, "id" | "defaultRem" | "minRem" | "maxRem">;
 
 interface PaneGeometry {
   panes: readonly PaneSpec[];
   availablePx: number;
   remPx: number;
-  layout: Layout;
 }
 
 const PaneGroupContext = createContext<{
@@ -70,7 +63,7 @@ function sameGeometry(previous: PaneGeometry, panes: readonly PaneSpec[], availa
     panes.every((pane, i) => {
       const old = previous.panes[i];
       return old?.id === pane.id && old.defaultRem === pane.defaultRem && old.minRem === pane.minRem &&
-        old.maxRem === pane.maxRem && old.preserveWidth === pane.preserveWidth;
+        old.maxRem === pane.maxRem;
     });
 }
 
@@ -84,23 +77,25 @@ function layoutsClose(a: Layout, b: Layout): boolean {
 }
 
 // Reserve every minimum, then give bounded panes their preferred width in display order.
-export function computePaneLayout(panes: readonly PaneLayoutInput[], availablePx: number, remPx: number): Layout | null {
+export function computePaneLayout(panes: readonly PaneSpec[], availablePx: number, remPx: number): Layout | null {
   if (!(availablePx > 0) || !(remPx > 0)) return null;
   let remainingPx = availablePx - panes.reduce((sum, pane) => sum + (pane.minRem ?? 0) * remPx, 0);
   const flexibleCount = panes.filter((pane) => pane.maxRem === undefined).length;
-  if (remainingPx < 0 || flexibleCount === 0) return null;
+  if (remainingPx < -1 || flexibleCount === 0) return null;
+  const layoutPx = availablePx - Math.min(0, remainingPx);
+  remainingPx = Math.max(0, remainingPx);
   const boundedPx = new Map<string, number>();
   for (const pane of panes) {
     if (pane.maxRem === undefined) continue;
     const minRem = pane.minRem ?? 0;
-    const preferredRem = Math.min(pane.maxRem, Math.max(minRem, pane.liveRem ?? pane.defaultRem ?? minRem));
+    const preferredRem = Math.min(pane.maxRem, Math.max(minRem, pane.defaultRem ?? minRem));
     const extraPx = Math.min(remainingPx, (preferredRem - minRem) * remPx);
     boundedPx.set(pane.id, minRem * remPx + extraPx);
     remainingPx -= extraPx;
   }
   return Object.fromEntries(panes.map((pane) => {
     const widthPx = boundedPx.get(pane.id) ?? (pane.minRem ?? 0) * remPx + remainingPx / flexibleCount;
-    return [pane.id, widthPx / availablePx * 100];
+    return [pane.id, widthPx / layoutPx * 100];
   }));
 }
 
@@ -137,22 +132,11 @@ export function PaneGroup({ id, className, children }: PaneGroupProps): React.Re
     if (panes.length === 0 || panes.length !== paneIds.length) return;
     const remPx = readRootRemPx();
     const previous = geometryRef.current;
-    if (previous && sameGeometry(previous, panes, availablePx, remPx)) {
-      previous.layout = layout;
-      return;
-    }
-
-    const target = computePaneLayout(panes.map((pane) => {
-      if (!pane.preserveWidth || !previous) return pane;
-      const old = previous.panes.find((spec) => spec.id === pane.id);
-      const pct = previous.layout[pane.id];
-      if (!old || old.defaultRem !== pane.defaultRem || pct === undefined) return pane;
-      return { ...pane, liveRem: pct / 100 * previous.availablePx / previous.remPx };
-    }), availablePx, remPx);
+    if (previous && sameGeometry(previous, panes, availablePx, remPx)) return;
+    const target = computePaneLayout(panes, availablePx, remPx);
     if (!target) return;
-    const next = { panes, availablePx, remPx, layout };
-    geometryRef.current = next;
-    if (!layoutsClose(layout, target)) next.layout = group.setLayout(target);
+    geometryRef.current = { panes, availablePx, remPx };
+    if (!layoutsClose(layout, target)) group.setLayout(target);
   }, [groupRef]);
 
   const syncGeometry = useCallback(() => {
@@ -203,14 +187,14 @@ export function PaneGroup({ id, className, children }: PaneGroupProps): React.Re
 }
 
 /** Postcondition: renders a resizable pane that never leaves [minRem, maxRem]. */
-export function Pane({ id, defaultRem, minRem, maxRem, preserveWidth, onCommit, className, children }: PaneProps): React.ReactElement {
+export function Pane({ id, defaultRem, minRem, maxRem, onCommit, className, children }: PaneProps): React.ReactElement {
   const ctx = useContext(PaneGroupContext);
   const latestPxRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     if (!ctx) return;
-    return ctx.registerSpec({ id, defaultRem, minRem, maxRem, preserveWidth });
-  }, [ctx, id, defaultRem, minRem, maxRem, preserveWidth]);
+    return ctx.registerSpec({ id, defaultRem, minRem, maxRem });
+  }, [ctx, id, defaultRem, minRem, maxRem]);
 
   useEffect(() => {
     if (!ctx || !onCommit) return;

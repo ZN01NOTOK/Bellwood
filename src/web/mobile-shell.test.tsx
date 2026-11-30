@@ -125,7 +125,7 @@ it("手机断点切换保留当前会话与输入框草稿", async () => {
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("跨断点草稿");
 });
 
-it("a mouse window too narrow for the PM column and a usable conversation uses the single column, and widening restores the columns", async () => {
+it("retains the desktop conversation and draft when a narrow mouse window widens and shrinks", async () => {
   const view = { width: 400, listeners: new Set<() => void>() };
   const mouseWindow = (query: string) => ({
     get matches() {
@@ -135,22 +135,22 @@ it("a mouse window too narrow for the PM column and a usable conversation uses t
     addEventListener: (_: string, cb: () => void) => view.listeners.add(cb),
     removeEventListener: (_: string, cb: () => void) => view.listeners.delete(cb),
   });
+  history.replaceState(null, "", "/#/c/1");
   const { container } = boot(undefined, mouseWindow);
   const resize = (width: number) => act(() => { view.width = width; view.listeners.forEach((cb) => cb()); });
-  fireEvent.click(within(await screen.findByRole("region", { name: "Project managers" })).getByRole("button", { name: /^小林/ }));
   const box = await screen.findByRole("textbox", { name: "Message" });
-  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "mobile");
+  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
   expect(location.hash).toBe("#/c/1");
   fireEvent.change(box, { target: { value: "窄窗口草稿" } });
 
   resize(1280);
   expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
-  expect(screen.getByRole("region", { name: "Project managers" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "This computer" })).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("窄窗口草稿");
   resize(676);
   expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
   resize(675);
-  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "mobile");
+  expect(container.querySelector("[data-shell]")).toHaveAttribute("data-shell", "desktop");
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("窄窗口草稿");
 });
 

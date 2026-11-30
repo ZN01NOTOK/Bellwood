@@ -1580,6 +1580,26 @@ input[type="search"]::-webkit-search-cancel-button {
   }
 }
 
+.desktop-viewport {
+  width: 100%;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.work-panel {
+  container: work-panel / inline-size;
+}
+
+@container work-panel (max-width: 22rem) {
+  .work-panel-header {
+    padding-inline: 1rem 0.625rem;
+  }
+  .work-panel-header [role="tablist"] {
+    gap: 1rem;
+  }
+}
+
 .work-panel[data-layout="page"] {
   padding-top: var(--safe-top);
   padding-bottom: var(--safe-bottom);

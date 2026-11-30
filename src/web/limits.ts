@@ -20,6 +20,8 @@ export const SHELL_CHAT_USABLE_REM = 20;
 // conversation sheet join with no gap. styles.css keeps the same values in --frame-inset and --shell-gap.
 export const SHELL_FRAME_PX = 6;
 export const SHELL_GAP_PX = 4;
+// Native macOS and Windows desktop minimum window bounds fitting four columns at Compact and Default scales.
+export const DESKTOP_WINDOW_MIN_PX = { width: 960, height: 560 } as const;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;

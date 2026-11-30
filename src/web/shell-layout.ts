@@ -197,3 +197,31 @@ export function useShellFit(shell: HTMLElement | null, panelOpen: boolean): Shel
   const chatMinRem = widthPx === null ? SHELL_CHAT_MIN_REM : chatMinRemOf({ shellWidthPx: widthPx, remPx });
   return useMemo(() => ({ tier, chatMinRem }), [tier, chatMinRem]);
 }
+
+/** Active desktop column arrangement used to compute the minimum non-overlapping viewport width. */
+export type DesktopShellMode = "router" | "chat" | "chat-panel";
+
+/** Resolved desktop viewport floor and conversation minimum for the active interface scale and mode. */
+export interface DesktopShellFloor {
+  minWidthPx: number;
+  chatMinRem: number;
+  remPx: number;
+}
+
+/**
+ * Precondition: remPx > 0 (non-positive values fall back to DEFAULT_UI_SCALE root size).
+ * Postcondition: returns the minimum width in whole CSS px required to keep the active desktop columns side by side at
+ * their minimums: rail + frame + chat min for "router", plus PM list min for "chat", plus gap + work panel min for "chat-panel".
+ */
+export function desktopMinWidthPx(_remPx: number, _mode: DesktopShellMode): number {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: called in a component.
+ * Postcondition: returns DesktopShellFloor for the active interface scale and mode, updating on scale or mode changes
+ * and preserving the same object reference while its fields are unchanged.
+ */
+export function useDesktopShellFloor(_mode: DesktopShellMode): DesktopShellFloor {
+  throw new Error("Not implemented");
+}

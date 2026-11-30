@@ -132,7 +132,11 @@ function runIntent(ctx: FeishuContext, intent: FeishuOutboundIntent) {
 
 export function onStreamPreview(ctx: FeishuContext, conversationId: ConversationId, text?: string) {
   if (!text || ctx.link.transport === null || !isReady(ctx) || owner(ctx) === null) return;
-  runPmIntent(ctx, projectStreamPreview(conversationId, text));
+  try {
+    runPmIntent(ctx, projectStreamPreview(conversationId, text));
+  } catch (error) {
+    ctx.log(`飞书：投影流式预览出错：${errorText(error)}`);
+  }
 }
 
 export function onLedgerChange(ctx: FeishuContext, change: Change) {

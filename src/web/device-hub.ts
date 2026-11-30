@@ -287,7 +287,7 @@ export class DeviceHub {
     const pmId = this.completedWorkPmOf(change);
     if (change.type === "message.created") {
       const message = change.data.message;
-      if (message.sender === "agent" && message.kind === "text" && !this.streams.getSnapshot(message.conversationId).streamSeq) {
+      if (message.sender === "agent" && message.kind === "text") {
         this.streams.clearConversation(message.conversationId, message.sessionId);
       }
     }
@@ -313,7 +313,7 @@ export class DeviceHub {
 
   private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor): void {
     const replacing = this.cursor !== null;
-    if (this.cursor?.bootId !== cursor.bootId) this.streams.clearAll();
+    this.streams.clearAll();
     this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
     this.dispatch({ type: "loaded", snapshot });
@@ -373,10 +373,11 @@ export class DeviceHub {
         const cursor = requireCursor(snapshot);
         const plan = planSnapshotRecovery(connection, cursor, recovery.buffered);
         if (plan.kind === "ignore") return;
-        if (plan.kind === "reconnect") this.stopStream();
+        const reconnect = plan.kind === "reconnect" || this.streams.hasActiveDeltaStream();
+        if (reconnect) this.stopStream();
         this.recovery = null;
         this.installSnapshot(snapshot, cursor);
-        if (plan.kind === "reconnect") this.openStream();
+        if (reconnect) this.openStream();
         else {
           for (const change of plan.changes) this.applyChange(change);
           this.dispatch({ type: "connection", status: "open" });
@@ -401,6 +402,8 @@ export class DeviceHub {
         this.onAccountUpdated?.();
       }
     } else if (message.type === "session.stream") {
+      // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
+      if (this.recovery?.connection === connection) this.recovery.buffered = null;
       this.streams.applyStreamEvent(message);
     } else if (message.type === "resync") {
       if (!this.remote) void invalidateAccount(this.qc);
@@ -639,7 +642,7 @@ export class DevicesStore {
     this.clientFor = clientFor;
     this.qc = qc;
     this.autoReload = createAutoReloader({
-      isStreaming: () => [...this.hubs.values()].some((hub) => hub.state.sessions.some((s) => s.streamingText != null)),
+      isStreaming: () => [...this.hubs.values()].some((hub) => hub.streams.hasActiveDeltaStream() || hub.state.sessions.some((s) => s.streamingText != null)),
       ...autoReloadEnv,
     });
     const refreshIfRunning = () => {

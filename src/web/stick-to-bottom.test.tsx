@@ -146,3 +146,29 @@ describe("贴底", () => {
     expect(log.scrollTop).toBe(600);
   });
 });
+
+it("preserves an upward scrollbar or keyboard move while the reply grows", () => {
+  const { log, box } = setup();
+  box.scrollHeight += 200;
+  log.scrollTop -= 120;
+  fireEvent.scroll(log);
+  resize();
+  expect(log.scrollTop).toBe(480);
+  expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
+});
+
+it.each([400, 1000])("keeps auto-follow after tiny upward gestures at content height %i", (height) => {
+  const { log, box } = setup();
+  box.scrollHeight = height;
+  log.scrollTop = height;
+  fireEvent.scroll(log);
+  fireEvent.wheel(log, { deltaY: -1 });
+  fireEvent.touchStart(log, { touches: [{ clientY: 100 }] });
+  fireEvent.touchMove(log, { touches: [{ clientY: 101 }] });
+  log.scrollTop -= 1;
+  fireEvent.scroll(log);
+  expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+  box.scrollHeight += 100;
+  resize();
+  expect(log.scrollTop).toBe(height + 100 - box.clientHeight);
+});

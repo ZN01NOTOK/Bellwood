@@ -19,7 +19,7 @@ export interface CoalescedBottomScroller {
 }
 
 export function shouldDisengageStick(input: StickScrollInput): StickScrollState {
-  const nearBottom = input.scrollHeight - input.clientHeight - input.scrollTop < input.stickDistancePx;
+  const nearBottom = input.scrollHeight - input.clientHeight - input.scrollTop <= input.stickDistancePx;
   return { nearBottom, stick: nearBottom && !input.userScrolledUp };
 }
 

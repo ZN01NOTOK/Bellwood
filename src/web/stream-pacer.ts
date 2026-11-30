@@ -7,6 +7,7 @@ export interface RevealStepInput {
 }
 
 export interface StreamPacerOptions {
+  readonly initialText?: string;
   readonly reducedMotion?: () => boolean;
   readonly isHidden?: () => boolean;
   readonly requestFrame?: (cb: (nowMs: number) => void) => number;
@@ -50,8 +51,8 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
   const reduced = options.reducedMotion ?? (() => media?.matches ?? false);
   const hidden = options.isHidden ?? (() => document.hidden);
   let frame: number | undefined;
-  let target = "";
-  let visible = "";
+  let target = options.initialText ?? "";
+  let visible = target;
   let lastFrame = now();
   let lastArrival = lastFrame;
   let rate = STREAM_PACER_MIN_CHARS_PER_MS;

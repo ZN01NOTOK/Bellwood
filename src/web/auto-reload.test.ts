@@ -291,6 +291,34 @@ describe("入口本机 / 别的设备的守护进程重启", () => {
     store.dispose();
   });
 
+  it("defers a page reload until a remote incremental stream clears", async () => {
+    installFakeWebSocket();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    let boot = TEST_BOOT_ID;
+    const reload = vi.fn();
+    const store = new DevicesStore(
+      (key) => fakeClient(key === LOCAL_DEVICE ? "" : "/peer", () => makeSnapshot({ bootId: key === LOCAL_DEVICE ? boot : PEER_BOOT_ID })),
+      "peer-device", { reload, recheckMs: 10 },
+    );
+    store.start();
+    try {
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+      const peer = FakeWebSocket.instances.find((socket) => socket.url.includes("/peer/"))!;
+      const local = FakeWebSocket.instances.find((socket) => socket !== peer)!;
+      peer.open();
+      local.open();
+      const stream = { type: "session.stream", sessionId: 1, conversationId: 1 } as const;
+      peer.push({ ...stream, mode: "reset", streamSeq: 1, delta: "working" });
+      boot = OTHER_BOOT_ID;
+      await store.hub(LOCAL_DEVICE).reload();
+      expect(reload).not.toHaveBeenCalled();
+      peer.push({ ...stream, mode: "clear", streamSeq: 2 });
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    } finally {
+      store.dispose();
+    }
+  });
+
   it("别的设备（联机）重启：只重连那一台，绝不刷新本机页面", async () => {
     installFakeWebSocket();
     let snapBoot = TEST_BOOT_ID;

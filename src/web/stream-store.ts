@@ -28,6 +28,8 @@ export interface LiveStreamStore {
 
   subscribe(conversationId: ConversationId, listener: () => void): () => void;
 
+  hasActiveDeltaStream(): boolean;
+
   size(): number;
 
   clearAll(): void;
@@ -59,7 +61,11 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
     const id = session.conversationId;
     if (id === null) return;
     const prev = entries.get(id);
-    if (prev?.sessionId != null && (prev.sessionId > session.sessionId || (prev.sessionId === session.sessionId && prev.streamSeq > 0))) return;
+    if (prev?.sessionId != null && prev.sessionId > session.sessionId) return;
+    if (prev?.sessionId === session.sessionId && prev.streamSeq > 0) {
+      if (session.status !== "running" || session.activity === "idle") put(id, session.sessionId, prev.streamSeq, "");
+      return;
+    }
     if (session.streamingText || prev) put(id, session.sessionId, 0, session.streamingText ?? "");
   }
   return {
@@ -84,6 +90,10 @@ export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): Liv
         group.delete(fn);
         if (!group.size) listeners.delete(id);
       };
+    },
+    hasActiveDeltaStream() {
+      for (const entry of entries.values()) if (entry.streamSeq > 0 && entry.active) return true;
+      return false;
     },
     size: () => entries.size,
     clearAll() {

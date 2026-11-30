@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClient, localClient, type HubClient } from "./client.ts";
 import { DeviceHub, DevicesStore } from "./device-hub.ts";
 import { CHANGE_BUFFER_SIZE, CONVERSATION_LOOKUP_MAX_IDS, PRODUCT_NAME, WAITING_SETTLE_MS, WS_BURST_FRAME_LIMIT, WS_FRAME_BUDGET_MS, type DeviceInfo, type StateSnapshot } from "../shared/index.ts";
@@ -196,20 +196,37 @@ describe("DeviceHub change stream recovery", () => {
     hub.dispose();
   });
 
-  it("resumes from the fresh snapshot on a new socket after the recovery buffer fills", async () => {
+  it.each([false, true])("resumes from the fresh snapshot after the recovery buffer fills (live draft: %s)", async (streaming) => {
     installFakeWebSocket();
     const { hub, requests } = await readyHub(REMOTE, makeSnapshot({ seq: 1, bootId: BOOT_A }));
     const socket = socketsFor(REMOTE).at(-1)!;
     socket.open();
+    if (streaming) socket.push({ type: "session.stream", mode: "reset", conversationId: 1, sessionId: 1, streamSeq: 1, delta: "missed commit" });
+    expect(hub.streams.getSnapshot(1).active).toBe(streaming);
     socket.push({ type: "resync" });
     for (let seq = 2; seq <= CHANGE_BUFFER_SIZE + 2; seq++) socket.push(healthChange(seq, makeHealth()));
     await vi.waitFor(() => expect(requests).toHaveLength(2));
     requests[1]!.resolve(makeSnapshot({ seq: 600, bootId: BOOT_A }));
     await vi.waitFor(() => expect(socketsFor(REMOTE)).toHaveLength(2));
+    expect(hub.streams.getSnapshot(1).active).toBe(false);
     expect(socket.closedByClient).toBe(true);
     expect(hub.state.seq).toBe(600);
     expect(socketsFor(REMOTE).at(-1)!.since).toBe(`${BOOT_A}:600`);
     hub.dispose();
+  });
+
+  it.each(["commit", "idle", "ended", "broken", "turn end"] as const)("drops the live draft after %s without a clear frame", async (end) => {
+    installFakeWebSocket();
+    const { hub } = await readyHub(null, makeSnapshot({ seq: 1, conversations: [makeConvSnapshot([])] }));
+    onTestFinished(() => hub.dispose());
+    const socket = FakeWebSocket.last;
+    socket.open();
+    socket.push({ type: "session.stream", mode: "reset", conversationId: 1, sessionId: 1, streamSeq: 4, delta: "reply" });
+    socket.push(sessionChange(2, makeSession({ status: "running", activity: "working" })));
+    expect(hub.streams.getSnapshot(1).text).toBe("reply");
+    if (end === "commit") socket.push(messageChange(3, "message.created", makeMessage({ id: 2, text: "reply" })));
+    else socket.push(sessionChange(3, makeSession({ status: end === "turn end" ? "running" : end, activity: "idle" })));
+    expect(hub.streams.getSnapshot(1)).toMatchObject({ text: "", active: false, streamSeq: 4 });
   });
 
   it("uses the legacy peer resync frame on reconnect and applies only changes proven to follow the snapshot", async () => {

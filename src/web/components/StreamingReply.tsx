@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { LiveStreamStore } from "../stream-store.ts";
 import { createStreamPacer } from "../stream-pacer.ts";
 import { splitMarkdownBlocks, stabilizeStreamingTail } from "../streaming-markdown.ts";
@@ -7,8 +7,8 @@ import { displayText, Markdown } from "./Markdown.tsx";
 export interface StreamSource { id: number; store: LiveStreamStore }
 
 function PacedReply({ text }: { text: string }) {
-  const [visible, setVisible] = useState("");
-  const pacer = useMemo(() => createStreamPacer({ onUpdate: setVisible }), []);
+  const [visible, setVisible] = useState(text);
+  const [pacer] = useState(() => createStreamPacer({ initialText: text, onUpdate: setVisible }));
   useLayoutEffect(() => { pacer.setTarget(text); }, [text, pacer]);
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");

@@ -13,22 +13,13 @@ import { enqueueAction } from "../actions/index.ts";
 import type { Db } from "../store/index.ts";
 import { createChangeLog } from "./change-log.ts";
 import type { ChangeInput, ChangeLog } from "./change-log.ts";
+import { notifyLedgerListeners } from "./notify-listeners.ts";
 import { toHealth } from "./rows.ts";
 import type { HealthDbRow } from "./rows.ts";
 import { composerBaseOf } from "../vendors/index.ts";
 import type { ModelCatalogs } from "../driver/model-catalog.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import { osSandboxAvailable } from "../driver/write-scope.ts";
-
-export function notifyLedgerListeners<T>(listeners: Set<(value: T) => void>, value: T) {
-  for (const listener of [...listeners]) {
-    try {
-      listener(value);
-    } catch (error) {
-      console.error(`${LOG_PREFIX} ledger listener:`, error);
-    }
-  }
-}
 
 export type { StopEvent };
 

@@ -15,6 +15,9 @@ export type CodeHighlightRefreshPlan =
   | { readonly action: "schedule"; readonly delayMs: number }
   | { readonly action: "keep_pending" };
 
+const LIST_OR_INDENTED_CODE = /^(?: {0,3}(?:[-+*]|\d+[.)])\s| {4}|\t)/;
+const POSSIBLE_CONTINUATION = /^(?:\s|$|(?:[-+*]|\d+[.)])(?:\s|$)|\d+$)/;
+
 function fenceOf(line: string): string | undefined {
   return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
 }
@@ -32,7 +35,7 @@ export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
     else if (marker && marker.startsWith(fence) && line.trim() === marker) fence = "";
     if (!fence && line.trim() === "" && cursor > start + line.length) {
       const block = source.slice(start, cursor);
-      if (/^(?: {0,3}(?:[-+*]|\d+[.)])\s| {4}|\t)/.test(block) && /^(?:\s|[-+*]\s|\d+[.)]\s|$)/.test(source.slice(cursor))) continue;
+      if (LIST_OR_INDENTED_CODE.test(block) && POSSIBLE_CONTINUATION.test(source.slice(cursor))) continue;
       frozen.push(block);
       start = cursor;
     }

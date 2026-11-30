@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
 import { DB_BUSY_TIMEOUT_MS, EMPTY_TOKEN_USAGE, PRODUCT_NAME } from "../../shared/index.ts";
 import { Readable, Writable } from "node:stream";
-import { client, methods, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk/unstable";
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, type LoadSessionRequest } from "@agentclientprotocol/sdk/unstable";
 import { buildChildEnv } from "../../daemon/driver/protocol.ts";
-import { applyAcpConfigOptions, applyAcpMode } from "../_common/acp/handshake.ts";
+import { applyAcpConfigOptions, applyAcpMode, decideAcpContinuationFallback, supportsAcpLoadSession } from "../_common/acp/handshake.ts";
 import { mergeAcpPromptUsage } from "../_common/acp/protocol.ts";
 import { agyAcpConfigOptions, agyAdditionalDirs, isAgySessionNotFoundError } from "./acp-config.ts";
 import { agyCliDataDir, agyDataPaths, agyIsolatedHomeEnv } from "./paths.ts";
@@ -120,7 +120,14 @@ export function resolveAgyForkAdditionalDirs(src: ForkSource): string[] {
   return agyAdditionalDirs(src.cwd, rules ? [...src.addDirs, rules] : src.addDirs);
 }
 
-async function promptFork(child: ChildProcessWithoutNullStreams, src: ForkSource, sessionId: string, prompt: string): Promise<ForkWriteResult> {
+function throwForkError(error: unknown, sessionId: string): never {
+  if (error instanceof RequestError && (error.code === -32601 || isAgySessionNotFoundError(error))) {
+    throw new ForkUnsupportedError(`agy 无法打开复制出来的对话 ${sessionId}`);
+  }
+  throw error;
+}
+
+async function promptFork(child: ChildProcessWithoutNullStreams, src: ForkSource, sessionId: string, prompt: string, signal: AbortSignal): Promise<ForkWriteResult> {
   let text = "";
   let prompting = false;
   let contextUsed: number | null = null;
@@ -141,10 +148,37 @@ async function promptFork(child: ChildProcessWithoutNullStreams, src: ForkSource
   if (dirs.length && !init.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
     throw new ForkUnsupportedError("agy 无法为交接会话加载附加目录");
   }
-  const resumed = await conn.agent.request(methods.agent.session.resume, {
-    sessionId, cwd: src.cwd, mcpServers: [], ...(dirs.length ? { additionalDirectories: dirs } : {}),
-  }).catch((error: unknown) => {
-    if (isAgySessionNotFoundError(error)) throw new ForkUnsupportedError(`agy 找不到复制出来的对话 ${sessionId}`);
+  const params: LoadSessionRequest = { sessionId, cwd: src.cwd, mcpServers: [], ...(dirs.length ? { additionalDirectories: dirs } : {}) };
+  const resumed = await conn.agent.request(methods.agent.session.resume, params).catch(async (error: unknown) => {
+    const decision = decideAcpContinuationFallback({
+      stage: "resume",
+      error,
+      supportsLoadSession: supportsAcpLoadSession(init),
+      fallbackToNewOnFailure: false,
+      isSessionNotFound: isAgySessionNotFoundError,
+      lifecycle: {
+        procClosing: child.killed,
+        streamEnded: child.stdout.readableEnded || child.stdout.destroyed,
+        childExited: child.exitCode !== null || child.signalCode !== null,
+        shuttingDown: false,
+        stopRequested: false,
+        sessionEnded: false,
+        aborted: signal.aborted,
+      },
+    });
+    if (decision.kind === "load_session") {
+      try {
+        const loaded = await conn.agent.request(methods.agent.session.load, params);
+        // Drain replay notifications before accepting prompt output.
+        await Promise.resolve();
+        await Promise.resolve();
+        return loaded;
+      } catch (loadError) {
+        signal.throwIfAborted();
+        throwForkError(loadError, sessionId);
+      }
+    }
+    if (decision.reason === "not_recoverable") throwForkError(error, sessionId);
     throw error;
   });
   const proc = { acpConn: conn, configOptions: resumed.configOptions ?? [] };
@@ -231,7 +265,7 @@ export function createAgyCopyForker(options: AgyCopyOptions = {}): SessionForker
       });
       try {
         try {
-          return await Promise.race([promptFork(child, src, fork.forkId, prompt), stopped]);
+          return await Promise.race([promptFork(child, src, fork.forkId, prompt, signal), stopped]);
         } finally {
           signal.removeEventListener("abort", onAbort);
           await killChildAndWait(child);

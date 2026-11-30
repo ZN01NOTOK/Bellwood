@@ -10,6 +10,11 @@ export interface ResourceDecisionRow {
   readonly decidedAt: number;
 }
 
+export interface PruneMissingOptions {
+  /** Returns true when a stored decision must be preserved despite being absent from liveKeys. */
+  readonly preserve?: (row: Pick<ResourceDecisionRow, "kind" | "targetKey">) => boolean;
+}
+
 export interface ResourceDecisionsStore {
   /**
    * Precondition: none.
@@ -30,10 +35,14 @@ export interface ResourceDecisionsStore {
   unkeep(kind: HeldResourceKind, targetKey: string): boolean;
 
   /**
-   * Precondition: liveKeys contains composite "<kind>:<targetKey>" keys of every held resource found by a scan that covered scannedKinds completely.
-   * Postcondition: deletes stored decisions of scannedKinds whose targets are no longer present and returns the number of rows pruned; decisions of other kinds are kept.
+   * Precondition: liveKeys contains composite "<kind>:<targetKey>" keys of every held resource found by a scan that covered scannedKinds.
+   * Postcondition: deletes stored decisions of scannedKinds whose targets are absent from liveKeys unless options.preserve returns true for that row, and returns the number of rows pruned; decisions of other kinds are kept.
    */
-  pruneMissing(liveKeys: ReadonlySet<string>, scannedKinds: ReadonlySet<HeldResourceKind>): number;
+  pruneMissing(
+    liveKeys: ReadonlySet<string>,
+    scannedKinds: ReadonlySet<HeldResourceKind>,
+    options?: PruneMissingOptions,
+  ): number;
 }
 
 type DbRow = {
@@ -101,9 +110,10 @@ export function createResourceDecisionsStore(db: Db, now: () => number = Date.no
       return Number(res.changes) > 0;
     },
 
-    pruneMissing(liveKeys, scannedKinds) {
+    pruneMissing(liveKeys, scannedKinds, options) {
       const stored = db.all<{ kind: HeldResourceKind; target_key: string }>("SELECT kind, target_key FROM resource_decisions");
-      const stale = stored.filter((row) => scannedKinds.has(row.kind) && !liveKeys.has(`${row.kind}:${row.target_key}`));
+      const stale = stored.filter((row) => scannedKinds.has(row.kind) && !liveKeys.has(`${row.kind}:${row.target_key}`) &&
+        !options?.preserve?.({ kind: row.kind, targetKey: row.target_key }));
       if (stale.length === 0) return 0;
       db.transaction(() => {
         for (const row of stale) {

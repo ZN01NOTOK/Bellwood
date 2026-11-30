@@ -2,9 +2,10 @@ import { CURSOR_UPDATE_TODOS_METHOD, cursorChecklistFromUpdateTodos, cursorToolN
 // No --model: ACP sessions ignore it and it rewrites the user's ~/.cursor/cli-config.json.
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
+import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { vendorFailureOf, type Driver, type DriverOptions } from "../../shared/index.ts";
 import {
+  acpErrorDetail,
   createAcpDriver,
   defaultClassifyAcpTurnError,
   defaultExtractAcpToolUse,
@@ -53,51 +54,14 @@ export function fallbackCursorModelValue(option: SessionConfigOption | null): st
   return flattenConfigSelectOptions(option).find((choice) => choice.value === "default[]")?.value ?? null;
 }
 
-export function extractCursorErrorDetail(error: unknown): string {
-  if (error instanceof RequestError) {
-    const dataObj = asRecord(error.data);
-    const nested =
-      typeof error.data === "string"
-        ? error.data.trim()
-        : typeof dataObj?.message === "string"
-          ? dataObj.message.trim()
-          : typeof dataObj?.error === "string"
-            ? dataObj.error.trim()
-            : "";
-    if (nested !== "" && !error.message.includes(nested)) {
-      return `${error.message}: ${nested}`;
-    }
-    return error.message;
-  }
-  const obj = asRecord(error);
-  if (obj) {
-    const msg = typeof obj.message === "string" ? obj.message : "";
-    const dataObj = asRecord(obj.data);
-    const nested = typeof dataObj?.message === "string" ? dataObj.message : "";
-    if (msg && nested && !msg.includes(nested)) return `${msg}: ${nested}`;
-    if (nested) return nested;
-    if (msg) return msg;
-  }
-  return error instanceof Error ? error.message : String(error);
-}
-
-export function isCursorSessionNotFoundError(error: unknown): boolean {
-  if (defaultIsAcpSessionNotFoundError(error)) return true;
-  const detail = extractCursorErrorDetail(error).toLowerCase();
-  return (
-    detail.includes("not found") ||
-    detail.includes("no such session") ||
-    detail.includes("unknown session") ||
-    detail.includes("session does not exist")
-  );
-}
+export { acpErrorDetail as extractCursorErrorDetail, defaultIsAcpSessionNotFoundError as isCursorSessionNotFoundError };
 
 export function classifyCursorTurnError(error: unknown): { subtype: string; message: string } {
-  const detail = extractCursorErrorDetail(error);
+  const detail = acpErrorDetail(error);
   const sign = vendorFailureOf(detail, "cursor");
   if (sign?.kind === "auth") return { subtype: "auth_required", message: detail };
   if (sign?.kind === "quota") return { subtype: "quota_exceeded", message: detail };
-  if (isCursorSessionNotFoundError(error)) return { subtype: "session_not_found", message: detail };
+  if (defaultIsAcpSessionNotFoundError(error)) return { subtype: "session_not_found", message: detail };
   const fallback = defaultClassifyAcpTurnError(error);
   return { subtype: fallback.subtype, message: detail || fallback.message };
 }
@@ -203,7 +167,6 @@ const cursorAcpConfig: AcpDriverConfig = {
     interruptGraceMs: CURSOR_INTERRUPT_GRACE_MS,
   },
   errors: {
-    isSessionNotFoundError: isCursorSessionNotFoundError,
     classifyTurnError: classifyCursorTurnError,
   },
   staleProcess: {

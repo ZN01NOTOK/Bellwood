@@ -555,11 +555,27 @@ export function mergeAcpPromptUsage(
   };
 }
 
+/**
+ * Precondition: error is any value thrown by an ACP RPC call or transport layer.
+ * Postcondition: returns a diagnostic string combining error.message with any non-empty string, data.message, data.details, or data.error on RequestError.data (or error-like objects) without duplicating substrings already in error.message.
+ */
+export function acpErrorDetail(error: unknown): string {
+  const record = asRecord(error);
+  const data = asRecord(record?.data);
+  let detail = typeof record?.message === "string" ? record.message : "";
+  for (const field of [record?.data, data?.message, data?.details, data?.error]) {
+    if (typeof field !== "string") continue;
+    const text = field.trim();
+    if (text && !detail.includes(text)) detail = detail ? `${detail}: ${text}` : text;
+  }
+  return detail || (typeof record?.message === "string" ? record.message : String(error));
+}
+
 export function defaultIsAcpSessionNotFoundError(error: unknown): boolean {
-  if (error instanceof RequestError && error.code === -32002) return true;
-  const code = (error as { code?: unknown } | null)?.code;
+  const code = asRecord(error)?.code;
+  if (code === -32000 || code === -32800) return false;
   if (code === -32002) return true;
-  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  const msg = acpErrorDetail(error).toLowerCase();
   return (
     msg.includes("not found") ||
     msg.includes("no such session") ||

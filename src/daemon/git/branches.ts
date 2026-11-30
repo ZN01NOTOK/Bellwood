@@ -1,15 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, SQUASH_MERGE_CANDIDATES_MAX, SQUASH_MERGE_CONTAINING_REFS_MAX, SQUASH_MERGE_RELAY_DEPTH_MAX } from "../../shared/limits.ts";
+import { GIT_TIMEOUT_MS, SQUASH_MERGE_CANDIDATES_MAX, SQUASH_MERGE_CONTAINING_REFS_MAX, SQUASH_MERGE_RELAY_DEPTH_MAX } from "../../shared/limits.ts";
 import {
-  GIT_READONLY_ARGS,
-  GIT_READONLY_ENV,
+  isPlainNonGitDirectory,
   GitError,
   MAIN_TARGET_REFS,
   failedGit,
   parseWorktreeList,
-  runGit,
+  runGitBackground,
   type GitOptions,
   type LocalBranchInfo,
 } from "./git.ts";
@@ -17,54 +16,29 @@ import { verifyRelayCarriesChanges } from "./relay-carry.ts";
 
 const PROTECTED_BRANCH_NAMES = new Set(["main", "master", "HEAD"]);
 
-const PROBE_ENV: Readonly<Record<string, string>> = { ...GIT_READONLY_ENV, LC_ALL: "C" };
 
-/**
- * Precondition: repoFolder is a git repository.
- * Postcondition: returns the distinct commits that main/master target refs point at, sorted, or an empty array when none exist.
- */
-export async function resolveMainTargetCommits(repoFolder: string, options: GitOptions = {}): Promise<string[]> {
-  const run = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS],
-    options.timeoutMs ?? GIT_TIMEOUT_MS,
-    PROBE_ENV,
-  );
-  if (run.code !== 0) throw failedGit("git for-each-ref", run);
-  return [...new Set(run.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== ""))].sort();
-}
-
-/**
- * Precondition: repoFolder is a git repository and targetCommits came from resolveMainTargetCommits.
- * Postcondition: returns the names of local branches under prefix whose tip is already contained in one of targetCommits, using one git call per target.
- */
 export async function listBranchesMergedInto(
   repoFolder: string,
   targetCommits: readonly string[],
-  prefix: string,
-  options: GitOptions = {},
+  commits: ReadonlyMap<string, string>,
+  options?: GitOptions,
 ): Promise<Set<string>> {
   const merged = new Set<string>();
   for (const target of targetCommits) {
-    const run = await runGit(
-      repoFolder,
-      [...GIT_READONLY_ARGS, "for-each-ref", `--merged=${target}`, "--format=%(refname:short)", `refs/heads/${prefix}`],
-      options.timeoutMs ?? GIT_TIMEOUT_MS,
-      PROBE_ENV,
-    );
+    const run = await runGitBackground(repoFolder, ["for-each-ref", `--merged=${target}`, "--format=%(refname) %(objectname)", "refs/heads"], options);
     if (run.code !== 0) throw failedGit("git for-each-ref --merged", run);
-    for (const line of run.stdout.split("\n")) if (line.trim() !== "") merged.add(line.trim());
+    for (const line of run.stdout.trim().split("\n")) {
+      const [ref, commit] = line.split(" ");
+      if (!ref?.startsWith("refs/heads/")) continue;
+      const name = ref.slice("refs/heads/".length);
+      if (commits.get(name) === commit) merged.add(name);
+    }
   }
   return merged;
 }
 
-async function resolveBranchAndTargets(repoFolder: string, branchRef: string, timeoutMs: number): Promise<{ branchCommit: string | null; targetCommits: string[] }> {
-  const run = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "for-each-ref", "--format=%(refname) %(objectname)", branchRef, ...MAIN_TARGET_REFS],
-    timeoutMs,
-    PROBE_ENV,
-  );
+async function resolveBranchAndTargets(repoFolder: string, branchRef: string, options: GitOptions): Promise<{ branchCommit: string | null; targetCommits: string[] }> {
+  const run = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(refname) %(objectname)", branchRef, ...MAIN_TARGET_REFS], options);
   if (run.code !== 0) throw failedGit("git for-each-ref", run);
   let branchCommit: string | null = null;
   const targets = new Set<string>();
@@ -87,6 +61,7 @@ function patchIdsOf(stdout: string): string[] {
 
 type ContentProbe = {
   repoFolder: string;
+  signal?: AbortSignal;
   timeoutMs: number;
   mergeTree: "unknown" | "usable" | "unusable";
   scratch: { objectDir: string; alternates: string } | null;
@@ -104,12 +79,7 @@ const SAFE_MERGE_ATTRIBUTE_VALUES = new Set(["unspecified", "set", "text", "unse
 
 /** Non-merge commits on target past mergeBase that touch every file the branch changed, newest first; only these can hold the branch's squash. */
 async function commitsTouchingAll(probe: ContentProbe, mergeBase: string, targetCommit: string, files: ReadonlySet<string>): Promise<TouchingCommit[]> {
-  const run = await runGit(
-    probe.repoFolder,
-    [...GIT_READONLY_ARGS, "-c", "core.quotePath=false", "log", "--no-merges", "--no-renames", "--format=%x00%H", "--name-only", `${mergeBase}..${targetCommit}`],
-    probe.timeoutMs,
-    PROBE_ENV,
-  );
+  const run = await runGitBackground(probe.repoFolder, ["-c", "core.quotePath=false", "log", "--no-merges", "--no-renames", "--format=%x00%H", "--name-only", `${mergeBase}..${targetCommit}`], probe);
   if (run.code !== 0) throw failedGit("git log", run);
   const matches: TouchingCommit[] = [];
   for (const chunk of run.stdout.split("\0")) {
@@ -129,7 +99,7 @@ function quoteAlternate(path: string): string {
 
 async function scratchObjectDir(probe: ContentProbe): Promise<{ objectDir: string; alternates: string }> {
   if (probe.scratch !== null) return probe.scratch;
-  const run = await runGit(probe.repoFolder, [...GIT_READONLY_ARGS, "rev-parse", "--git-path", "objects"], probe.timeoutMs, PROBE_ENV);
+  const run = await runGitBackground(probe.repoFolder, ["rev-parse", "--git-path", "objects"], probe);
   if (run.code !== 0) throw failedGit("git rev-parse --git-path objects", run);
   const objects = resolve(probe.repoFolder, run.stdout.trim());
   const objectDir = await mkdtemp(join(tmpdir(), "agent-hub-merge-probe-"));
@@ -139,7 +109,7 @@ async function scratchObjectDir(probe: ContentProbe): Promise<{ objectDir: strin
 
 /** Any merge.<name>.* driver or a non-text merge.default can run a configured command inside merge-tree or resolve a conflict in favor of one side. */
 async function customMergeConfigured(probe: ContentProbe): Promise<boolean> {
-  const run = await runGit(probe.repoFolder, [...GIT_READONLY_ARGS, "config", "--null", "--get-regexp", "^merge\\."], probe.timeoutMs, PROBE_ENV);
+  const run = await runGitBackground(probe.repoFolder, ["config", "--null", "--get-regexp", "^merge\\."], probe);
   if (run.code === 1) return false;
   if (run.code !== 0) throw failedGit("git config --get-regexp", run);
   for (const entry of run.stdout.split("\0")) {
@@ -159,10 +129,10 @@ async function mergeTreeUsable(probe: ContentProbe): Promise<boolean> {
 
 /** Only paths that differ between the two sides can reach a content merge; a union or unknown merge attribute on any of them makes the merge result untrustworthy. */
 async function differingPathsMergeSafely(probe: ContentProbe, onto: string, commit: string): Promise<boolean> {
-  const diff = await runGit(probe.repoFolder, [...GIT_READONLY_ARGS, "diff-tree", "-r", "-z", "--no-renames", "--name-only", onto, commit], probe.timeoutMs, PROBE_ENV);
+  const diff = await runGitBackground(probe.repoFolder, ["diff-tree", "-r", "-z", "--no-renames", "--name-only", onto, commit], probe);
   if (diff.code !== 0) throw failedGit("git diff-tree", diff);
   if (diff.stdout.split("\0").every((path) => path === "")) return true;
-  const attrs = await runGit(probe.repoFolder, [...GIT_READONLY_ARGS, "check-attr", "--stdin", "-z", "merge"], probe.timeoutMs, PROBE_ENV, diff.stdout);
+  const attrs = await runGitBackground(probe.repoFolder, ["check-attr", "--stdin", "-z", "merge"], { ...probe, stdin: diff.stdout });
   if (attrs.code !== 0) throw failedGit("git check-attr", attrs);
   const fields = attrs.stdout.split("\0");
   for (let i = 2; i < fields.length; i += 3) {
@@ -175,12 +145,7 @@ async function differingPathsMergeSafely(probe: ContentProbe, onto: string, comm
 async function mergeLeavesTreeUnchanged(probe: ContentProbe, onto: string, commit: string): Promise<boolean | "unusable"> {
   if (!(await differingPathsMergeSafely(probe, onto, commit))) return "unusable";
   const scratch = await scratchObjectDir(probe);
-  const run = await runGit(
-    probe.repoFolder,
-    [...GIT_READONLY_ARGS, "-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages", onto, commit],
-    probe.timeoutMs,
-    { ...PROBE_ENV, GIT_OBJECT_DIRECTORY: scratch.objectDir, GIT_ALTERNATE_OBJECT_DIRECTORIES: scratch.alternates },
-  );
+  const run = await runGitBackground(probe.repoFolder, ["-c", "merge.renormalize=false", "merge-tree", "--write-tree", "--no-messages", onto, commit], { ...probe, extraEnv: { GIT_OBJECT_DIRECTORY: scratch.objectDir, GIT_ALTERNATE_OBJECT_DIRECTORIES: scratch.alternates } });
   // git before 2.38 has no --write-tree and exits with usage.
   if (run.code === 129) {
     probe.mergeTree = "unusable";
@@ -191,7 +156,7 @@ async function mergeLeavesTreeUnchanged(probe: ContentProbe, onto: string, commi
   if (run.code === 128 && /refusing to merge unrelated histories/.test(run.stderr)) return false;
   if (run.code !== 0) throw failedGit("git merge-tree --write-tree", run);
   const tree = run.stdout.split("\n")[0]?.trim() ?? "";
-  const ontoTree = await runGit(probe.repoFolder, [...GIT_READONLY_ARGS, "rev-parse", "--verify", "--quiet", `${onto}^{tree}`], probe.timeoutMs, PROBE_ENV);
+  const ontoTree = await runGitBackground(probe.repoFolder, ["rev-parse", "--verify", "--quiet", `${onto}^{tree}`], probe);
   if (ontoTree.code !== 0) throw failedGit("git rev-parse", ontoTree);
   return tree !== "" && tree === ontoTree.stdout.trim();
 }
@@ -199,22 +164,16 @@ async function mergeLeavesTreeUnchanged(probe: ContentProbe, onto: string, commi
 async function patchIdFindsContent(probe: ContentProbe, mergeBase: string, commit: string, candidates: readonly TouchingCommit[]): Promise<boolean> {
   const exact = candidates.filter((c) => c.sameFiles).map((c) => c.sha);
   if (exact.length === 0) return false;
-  const { repoFolder, timeoutMs } = probe;
-  const squashPatch = await runGit(repoFolder, [...GIT_READONLY_ARGS, "diff-tree", "-p", "--no-renames", "--full-index", mergeBase, commit], timeoutMs, PROBE_ENV);
+  const { repoFolder } = probe;
+  const squashPatch = await runGitBackground(repoFolder, ["diff-tree", "-p", "--no-renames", "--full-index", mergeBase, commit], probe);
   if (squashPatch.code !== 0) throw failedGit("git diff-tree", squashPatch);
-  const squashId = await runGit(repoFolder, ["patch-id", "--stable"], timeoutMs, PROBE_ENV, squashPatch.stdout);
+  const squashId = await runGitBackground(repoFolder, ["patch-id", "--stable"], { ...probe, stdin: squashPatch.stdout });
   if (squashId.code !== 0) throw failedGit("git patch-id", squashId);
   const wanted = patchIdsOf(squashId.stdout)[0];
   if (wanted === undefined) return false;
-  const candidatePatches = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "diff-tree", "-p", "--no-renames", "--full-index", "--stdin"],
-    timeoutMs,
-    PROBE_ENV,
-    `${exact.join("\n")}\n`,
-  );
+  const candidatePatches = await runGitBackground(repoFolder, ["diff-tree", "-p", "--no-renames", "--full-index", "--stdin"], { ...probe, stdin: `${exact.join("\n")}\n` });
   if (candidatePatches.code !== 0) throw failedGit("git diff-tree --stdin", candidatePatches);
-  const candidateIds = await runGit(repoFolder, ["patch-id", "--stable"], timeoutMs, PROBE_ENV, candidatePatches.stdout);
+  const candidateIds = await runGitBackground(repoFolder, ["patch-id", "--stable"], { ...probe, stdin: candidatePatches.stdout });
   if (candidateIds.code !== 0) throw failedGit("git patch-id", candidateIds);
   return patchIdsOf(candidateIds.stdout).includes(wanted);
 }
@@ -238,19 +197,15 @@ async function squashFound(probe: ContentProbe, mergeBase: string, commit: strin
 /** Whether everything commit changed since its merge-base with targetCommit already sits in targetCommit or in one commit on its history. */
 async function contentInTarget(probe: ContentProbe, commit: string, targetCommit: string): Promise<ContentResult> {
   if (commit === targetCommit) return { verdict: "merged", mergeBase: commit, files: null };
-  const { repoFolder, timeoutMs } = probe;
-  const mbRun = await runGit(repoFolder, [...GIT_READONLY_ARGS, "merge-base", targetCommit, commit], timeoutMs, PROBE_ENV);
+  const { repoFolder } = probe;
+  const mbRun = await runGitBackground(repoFolder, ["merge-base", targetCommit, commit], probe);
+  if (mbRun.code !== 0 && mbRun.code !== 1) throw failedGit("git merge-base", mbRun);
   const mergeBase = mbRun.code === 0 ? mbRun.stdout.trim() : "";
   if (mergeBase === "") return { verdict: "not_merged", mergeBase: null, files: null };
   if (mergeBase === commit) return { verdict: "merged", mergeBase, files: null };
   if (mergeBase === targetCommit) return { verdict: "target_behind", mergeBase, files: null };
 
-  const filesRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "-c", "core.quotePath=false", "diff-tree", "-r", "--no-renames", "--name-only", mergeBase, commit],
-    timeoutMs,
-    PROBE_ENV,
-  );
+  const filesRun = await runGitBackground(repoFolder, ["-c", "core.quotePath=false", "diff-tree", "-r", "--no-renames", "--name-only", mergeBase, commit], probe);
   if (filesRun.code !== 0) throw failedGit("git diff-tree", filesRun);
   const files = new Set(filesRun.stdout.split("\n").filter((l) => l !== ""));
   if (files.size === 0) return { verdict: "merged", mergeBase, files };
@@ -259,12 +214,7 @@ async function contentInTarget(probe: ContentProbe, commit: string, targetCommit
 
 /** Other branches and remote-tracking refs that contain commit, such as the PR head that later relay Workers pushed on top of it. */
 async function refsContaining(probe: ContentProbe, commit: string, ownRef: string): Promise<string[]> {
-  const run = await runGit(
-    probe.repoFolder,
-    [...GIT_READONLY_ARGS, "for-each-ref", "--contains", commit, "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"],
-    probe.timeoutMs,
-    PROBE_ENV,
-  );
+  const run = await runGitBackground(probe.repoFolder, ["for-each-ref", "--contains", commit, "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"], probe);
   if (run.code !== 0) throw failedGit("git for-each-ref --contains", run);
   const skipRefs = new Set<string>([ownRef, ...MAIN_TARGET_REFS]);
   const commits = new Set<string>();
@@ -283,12 +233,7 @@ async function refsContaining(probe: ContentProbe, commit: string, ownRef: strin
 
 /** Whether tip was built on commit by following first parents; a branch merged in from the side, as an integration branch does, may since have been reverted there. */
 async function builtOnFirstParent(probe: ContentProbe, tip: string, commit: string): Promise<boolean> {
-  const run = await runGit(
-    probe.repoFolder,
-    [...GIT_READONLY_ARGS, "rev-list", "--first-parent", "--parents", `--max-count=${SQUASH_MERGE_RELAY_DEPTH_MAX}`, tip, `^${commit}`],
-    probe.timeoutMs,
-    PROBE_ENV,
-  );
+  const run = await runGitBackground(probe.repoFolder, ["rev-list", "--first-parent", "--parents", `--max-count=${SQUASH_MERGE_RELAY_DEPTH_MAX}`, tip, `^${commit}`], probe);
   if (run.code !== 0) throw failedGit("git rev-list --first-parent", run);
   const lines = run.stdout.split("\n").filter((l) => l.trim() !== "");
   if (lines.length === 0 || lines.length >= SQUASH_MERGE_RELAY_DEPTH_MAX) return false;
@@ -307,13 +252,17 @@ export async function isBranchSquashMergedToMain(
 ): Promise<boolean> {
   const trimmed = branch.trim();
   if (trimmed === "" || trimmed.startsWith("-")) return false;
-  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const ownRef = `refs/heads/${trimmed}`;
-  const { branchCommit, targetCommits } = await resolveBranchAndTargets(repoFolder, ownRef, timeoutMs);
+  const { branchCommit, targetCommits } = await resolveBranchAndTargets(repoFolder, ownRef, options);
   if (branchCommit === null || targetCommits.length === 0) return false;
   if (baseCommit !== null && branchCommit === baseCommit) return false;
 
-  const probe: ContentProbe = { repoFolder, timeoutMs, mergeTree: "unknown", scratch: null };
+  return squashMergedCommit(repoFolder, ownRef, branchCommit, targetCommits, options);
+}
+
+export async function squashMergedCommit(repoFolder: string, ownRef: string, branchCommit: string, targetCommits: readonly string[], options: GitOptions): Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
+  const probe: ContentProbe = { repoFolder, timeoutMs, signal: options.signal, mergeTree: "unknown", scratch: null };
   try {
     const own = new Map<string, ContentResult>();
     for (const target of targetCommits) {
@@ -333,6 +282,7 @@ export async function isBranchSquashMergedToMain(
           await verifyRelayCarriesChanges({
             repoFolder,
             timeoutMs,
+            signal: options.signal,
             ownMergeBase: result.mergeBase,
             branchCommit,
             containingMergeBase: containingResult.mergeBase,
@@ -351,31 +301,11 @@ export async function isBranchSquashMergedToMain(
 
 export async function countCommitsAheadOfMain(
   repoFolder: string,
-  branch: string,
+  range: { commit: string; target: string },
   options: GitOptions = {},
 ): Promise<number | null> {
-  const trimmed = branch.trim();
-  if (trimmed === "" || trimmed.startsWith("-")) return null;
-  const timeoutMs = options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS;
-  const refsRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS],
-    timeoutMs,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
-  if (refsRun.code !== 0) return null;
-  const target = refsRun.stdout
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l !== "");
-  if (target === undefined) return null;
-  const countRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "rev-list", "--count", `${target}..refs/heads/${trimmed}`],
-    timeoutMs,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
-  if (countRun.code !== 0) return null;
+  const countRun = await runGitBackground(repoFolder, ["rev-list", "--count", `${range.target}..${range.commit}`], options);
+  if (countRun.code !== 0) throw failedGit("git rev-list", countRun);
   const n = Number.parseInt(countRun.stdout.trim(), 10);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
@@ -389,21 +319,11 @@ export async function listLocalBranches(
   prefix?: string,
   options: GitOptions = {},
 ): Promise<LocalBranchInfo[]> {
-  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
-  const refsRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "for-each-ref", "--format=%(refname:short)%00%(objectname)", "refs/heads"],
-    timeoutMs,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
+  const refsRun = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(refname:short)%00%(objectname)", "refs/heads"], options);
+  if (isPlainNonGitDirectory(repoFolder, refsRun)) throw new GitError("not_a_repo", refsRun.stderr);
   if (refsRun.code !== 0) throw failedGit("git for-each-ref", refsRun);
 
-  const wtRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "-c", "core.quotePath=false", "worktree", "list", "--porcelain"],
-    timeoutMs,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
+  const wtRun = await runGitBackground(repoFolder, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], options);
   if (wtRun.code !== 0) throw failedGit("git worktree list", wtRun);
 
   const checkedOut = new Map<string, string>();
@@ -440,23 +360,12 @@ export async function deleteLocalBranch(
   if (trimmed === "" || trimmed !== branch || trimmed.startsWith("-") || PROTECTED_BRANCH_NAMES.has(trimmed)) {
     throw new GitError("git_failed", `Refusing to delete protected or invalid branch: ${branch}`);
   }
-  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
-  const headRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "symbolic-ref", "--quiet", "--short", "HEAD"],
-    timeoutMs,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
+  const headRun = await runGitBackground(repoFolder, ["symbolic-ref", "--quiet", "--short", "HEAD"], options);
   if (headRun.code === 0 && headRun.stdout.trim() === trimmed) {
     throw new GitError("git_failed", `Refusing to delete checked-out HEAD branch: ${trimmed}`);
   }
 
-  const wtRun = await runGit(
-    repoFolder,
-    [...GIT_READONLY_ARGS, "-c", "core.quotePath=false", "worktree", "list", "--porcelain"],
-    timeoutMs,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
+  const wtRun = await runGitBackground(repoFolder, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], options);
   if (wtRun.code !== 0) throw failedGit("git worktree list", wtRun);
   const fullRef = `refs/heads/${trimmed}`;
   if (parseWorktreeList(wtRun.stdout).some((entry) => entry.branch === fullRef)) {
@@ -466,8 +375,8 @@ export async function deleteLocalBranch(
   if (!/^[0-9a-f]{40,64}$/.test(expectedCommit)) {
     throw new GitError("git_failed", `Refusing to delete ${trimmed} without the verified commit`);
   }
-  const delRun = await runGit(repoFolder, ["update-ref", "-d", fullRef, expectedCommit], timeoutMs, { LC_ALL: "C" });
+  const delRun = await runGitBackground(repoFolder, ["update-ref", "-d", fullRef, expectedCommit], options);
   if (delRun.code !== 0) throw failedGit("git update-ref -d", delRun);
   // The ref is gone either way; a branch with no config section makes this exit non-zero, which is fine.
-  await runGit(repoFolder, ["config", "--remove-section", `branch.${trimmed}`], timeoutMs, { LC_ALL: "C" });
+  await runGitBackground(repoFolder, ["config", "--remove-section", `branch.${trimmed}`], options);
 }

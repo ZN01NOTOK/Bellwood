@@ -78,7 +78,7 @@ import {
   createMultiVendorDriver,
   type ModelCatalogs,
 } from "./driver/index.ts";
-import { addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
+import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createObservedQuotaStore, loadPersistedSessionRateLimits, observeDriverQuota } from "./quota/observed-quota.ts";
 import { createProviderQuota } from "./quota/provider-quota.ts";
@@ -674,9 +674,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const feishuOfflineInbox = createFeishuOfflineInbox(db);
     const feishuPostsStore = createFeishuStore(db);
     parts.stopWorkerRetention = startWorkerRetention({ ledger, db, feishuPosts: feishuPostsStore, feishuOfflineInbox, log });
-    parts.worktreeCleanup = startWorktreeCleanup({ ledger, worktreesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
-    const resources = startDaemonResources({ db, paths, ledger, worktrees: parts.worktreeCleanup, sessionScope, sessionProcesses, runningWatchIds: () => watchRunner.runningIds(), processLedger, feishuPosts: feishuPostsStore, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
-    parts.resources = resources;
+    const gitCleanup = { repoLock: createRepoLock(), mergeVerdicts: createMergeVerdictCache() };
+    parts.worktreeCleanup = startWorktreeCleanup({ ...gitCleanup, ledger, worktreesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
+    parts.resources = startDaemonResources({ ...gitCleanup, db, paths, ledger, worktrees: parts.worktreeCleanup, sessionScope, sessionProcesses, runningWatchIds: () => watchRunner.runningIds(), processLedger, feishuPosts: feishuPostsStore, feishuOfflineInbox, uploadsDir, sentFilesDir, extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), log });
     const runAutoRenew = () => {
       try {
         ledger.runAutoRenew();
@@ -1023,7 +1023,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       },
       routerDispatcher,
       routerLocalPort,
-      resources: resources.inspector,
+      resources: parts.resources.inspector,
       ...(parts.selfReload ? { selfReload: parts.selfReload } : {}),
       ...(options.folderPicker ? { folderPicker: options.folderPicker } : {}),
     });

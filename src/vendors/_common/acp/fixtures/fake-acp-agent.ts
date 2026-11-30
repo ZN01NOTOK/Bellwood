@@ -72,6 +72,10 @@ export interface FakeAcpScript {
   authMethods?: Array<{ id: string; name: string }>;
   loadNotFound?: boolean;
   resumeNotFound?: boolean;
+  resumeError?: { code: number; message: string; data?: unknown };
+  loadError?: { code: number; message: string; data?: unknown };
+  crashOnResumeExitCode?: number;
+  crashOnLoadExitCode?: number;
   knownSessions?: string[];
   modes?: SessionModeState;
   // OpenCode 2.3+ returns no modes field and exposes the mode only as a config option.
@@ -95,6 +99,8 @@ export interface FakeAcpScript {
   hangOnInitialize?: boolean;
   hangOnAuthenticate?: boolean;
   hangOnNew?: boolean;
+  hangOnResume?: boolean;
+  hangOnLoad?: boolean;
   resumeUnsupported?: boolean;
   cancelDelayMs?: number;
   ignoreSigint?: boolean;
@@ -516,6 +522,16 @@ const app = agent({ name: "fake-acp-agent" })
   .onRequest(methods.agent.session.load, async (ctx) => {
     const { sessionId } = ctx.params;
     writeLog({ event: "session/load", sessionId, params: ctx.params });
+    if (script.hangOnLoad) {
+      writeLog({ event: "load_pending", sessionId });
+      await new Promise(() => {});
+    }
+    if (script.crashOnLoadExitCode !== undefined) {
+      process.exit(script.crashOnLoadExitCode);
+    }
+    if (script.loadError) {
+      throw new RequestError(script.loadError.code, script.loadError.message, script.loadError.data);
+    }
     if (script.loadNotFound || !hasSavedSession(sessionId)) {
       throw new RequestError(-32002, `Resource not found: session ${sessionId}`);
     }
@@ -580,6 +596,16 @@ const app = agent({ name: "fake-acp-agent" })
   .onRequest(methods.agent.session.resume, async (ctx) => {
     const { sessionId } = ctx.params;
     writeLog({ event: "session/resume", sessionId, params: ctx.params });
+    if (script.hangOnResume) {
+      writeLog({ event: "resume_pending", sessionId });
+      await new Promise(() => {});
+    }
+    if (script.crashOnResumeExitCode !== undefined) {
+      process.exit(script.crashOnResumeExitCode);
+    }
+    if (script.resumeError) {
+      throw new RequestError(script.resumeError.code, script.resumeError.message, script.resumeError.data);
+    }
     if (script.resumeUnsupported) throw RequestError.methodNotFound("session/resume");
     if (script.resumeNotFound || !hasSavedSession(sessionId)) {
       throw new RequestError(-32002, `Resource not found: session ${sessionId}`);

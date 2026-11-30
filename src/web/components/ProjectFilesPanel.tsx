@@ -31,7 +31,7 @@ function DirectoryRows({ rows, showPath, onSelect }: {
   const scroll = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => 40,
     getItemKey: i => rows[i]!.key, overscan: 5 });
-  return <div ref={scroll} className="min-h-0 flex-1 overflow-auto px-3">
+  return <div ref={scroll} className="right-rail-scroll [contain:layout_style] min-h-0 flex-1 overflow-auto px-3">
     <ul className="relative" style={{ height: virtual.getTotalSize() }}>
       {virtual.getVirtualItems().map(v => {
         const row = rows[v.index]!;
@@ -39,7 +39,7 @@ function DirectoryRows({ rows, showPath, onSelect }: {
         const label = showPath ? row.entry.relPath : row.entry.name;
         return <li key={row.key} ref={virtual.measureElement} data-index={v.index} className="absolute inset-x-0 top-0" style={{ transform: `translateY(${v.start}px)` }}>
           <button type="button" title={label} onClick={() => onSelect(row.entry)}
-            className="touch-target flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2 text-minor hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:h-11">
+            className="touch-target flex h-7.5 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2 text-minor hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11">
             <Icon className="size-4 shrink-0 text-muted-foreground" /><span title={label} className="min-w-0 flex-1 truncate text-left">{label}</span>
             {row.sizeLabel ? <span className="text-xs text-muted-foreground tabular-nums">{row.sizeLabel}</span> : <ChevronRight className="size-3.5 text-muted-foreground" />}
           </button>
@@ -80,19 +80,19 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
   const failed = term ? search.isError : dir.isError;
   return <WorkPanel label="Files" layout={layout} header={<WorkPanelDetailHeader onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel="Back to conversation"
     onClose={layout === "side" ? onClose : undefined} title={<h1 className="text-minor font-semibold">Files</h1>}
-    actions={<Button variant="ghost" size="icon-sm" title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw /></Button>} />}>
+    actions={<Button variant="ghost" size="icon-sm" title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw className="size-4" /></Button>} />}>
     {folder && <>
-      <div className="space-y-2 px-5 py-3">
+      <div className="space-y-2 px-3 py-3">
         {folders.length > 1 && <Select value={String(folder.id)} onValueChange={id => chooseFolder(Number(id))}>
-          <SelectTrigger variant="plain" aria-label="Project folder"><SelectValue /></SelectTrigger><SelectContent>
+          <SelectTrigger variant="plain" className="max-w-full pl-0" aria-label="Project folder"><SelectValue /></SelectTrigger><SelectContent>
             {folders.map(f => <SelectItem key={f.id} value={String(f.id)}>{folderBaseName(f.path)}</SelectItem>)}
           </SelectContent></Select>}
-        <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-          {breadcrumbSegmentsOf(folderBaseName(folder.path), relPath).map((s, i) =>
+        {(folders.length === 1 || relPath !== "") && <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          {breadcrumbSegmentsOf(folders.length > 1 ? "Root" : folderBaseName(folder.path), relPath).map((s, i) =>
             <span key={s.relPath} className="inline-flex min-w-0 items-center gap-1">{i > 0 && <ChevronRight className="size-3" />}
               <button type="button" disabled={s.isCurrent} className="touch-target truncate hover:text-foreground" title={s.label}
                 onClick={() => { navigate(s.relPath); setQuery(""); }}>{s.label}</button></span>)}
-        </nav>
+        </nav>}
         <SearchField label="Search files" value={query} onChange={setQuery} />
       </div>
       {dir.isFetching && dir.data && !term && <span role="status" className="px-5 text-xs text-muted-foreground">Refreshing…</span>}

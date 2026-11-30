@@ -23,10 +23,10 @@ export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: Re
       <WorkPanelDetailHeader title={<h1 title={file.name} className="truncate text-minor font-semibold">{file.name}</h1>}
         onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel={backLabel ?? "Back"} onClose={layout === "side" ? onClose : undefined}
         actions={<><div ref={setToolbar} className="flex shrink-0 items-center gap-1" />
-          <Button size="icon-sm" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 /></Button></>} />
+          {layout === "side" && <Button size="icon-sm" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 className="size-4" /></Button>}</>} />
     }>
       <FileViewerBody file={file} toolbar={toolbar} />
-      {expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}
+      {layout === "side" && expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}
     </WorkPanel>
   );
 }

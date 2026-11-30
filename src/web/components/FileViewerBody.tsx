@@ -161,15 +161,15 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
     controls = (
       <>
         {kind === "markdown" && (
-          <Button variant="outline" onClick={() => setSource((v) => !v)}>
+          <Button size="sm" variant="ghost" onClick={() => setSource((v) => !v)}>
             {source ? "Preview" : "Source"}
           </Button>
         )}
         {showCode && (
           <Button
-            variant="outline"
+            size="sm" variant="ghost"
             onClick={() => {
-              void navigator.clipboard.writeText(text).then(() => setCopied(true));
+              void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
             }}
           >
             {copied ? <Check /> : <Copy />}
@@ -246,7 +246,7 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
     content = (
       <Centered>
         <span className="text-minor text-danger">Can't read this file</span>
-        <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>
+        <Button size="sm" variant="outline" className="ml-3" onClick={retry}>Retry</Button>
       </Centered>
     );
   } else if (kind === "pdf") {
@@ -273,31 +273,25 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
     content = <OtherInfo file={file} />;
   }
 
+  const actionStyle = toolbar === undefined
+    ? { variant: "outline" as const }
+    : { variant: "ghost" as const, size: "sm" as const, className: "justify-start" };
   const actions = (
     <>
-        <Button asChild variant="outline">
-          <a href={file.url} download={file.name}>
-            <Download />
-            Download
-          </a>
-        </Button>
-        {file.target !== null && fileActions && (
-          <>
-            <Button variant="outline" disabled={busy !== null} onClick={() => void run("reveal")}>
-              <FolderSearch />
-              Show in Finder
-            </Button>
-            <Button
-              variant="outline"
-              disabled={busy !== null || !openAllowed}
-              title={openAllowed ? undefined : OPEN_BLOCKED_TITLE}
-              onClick={() => void run("open")}
-            >
-              <ExternalLink />
-              Open
-            </Button>
-          </>
-        )}
+      <Button asChild {...actionStyle}>
+        <a href={file.url} download={file.name}><Download />Download</a>
+      </Button>
+      {file.target !== null && fileActions && (
+        <>
+          <Button {...actionStyle} disabled={busy !== null} onClick={() => void run("reveal")}>
+            <FolderSearch />Show in Finder
+          </Button>
+          <Button {...actionStyle} disabled={busy !== null || !openAllowed}
+            title={openAllowed ? undefined : OPEN_BLOCKED_TITLE} onClick={() => void run("open")}>
+            <ExternalLink />Open
+          </Button>
+        </>
+      )}
     </>
   );
   const status = result !== null ? <span className={result.error ? "text-danger" : undefined} title={errorTitle(result.text)}>{errorLine(result.text)}</span> : note ?? (kind === "image" && file.size !== null ? formatBytes(file.size) : null);
@@ -306,14 +300,14 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
     <>
       {toolbar === undefined ? (
         <div className="flex flex-wrap items-center gap-2">{actions}{controls}<span role="status" className="ml-auto text-minor text-muted-foreground">{status}</span></div>
-      ) : toolbar && createPortal(
-        <>
-          {controls}
+      ) : <>
+        {toolbar && createPortal(
           <Popover>
-            <PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="flex min-w-0 flex-col items-stretch gap-1 p-2">{actions}</PopoverContent>
-          </Popover>
-        </>, toolbar)}
+            <PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal className="size-4" /></Button></PopoverTrigger>
+            <PopoverContent align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
+          </Popover>, toolbar)}
+        {controls && <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-1">{controls}</div>}
+      </>}
       {toolbar !== undefined && status && <div role="status" className="px-4 py-1 text-xs text-muted-foreground">{status}</div>}
       <div className="min-h-0 flex-1 overflow-auto bg-background">{content}</div>
     </>

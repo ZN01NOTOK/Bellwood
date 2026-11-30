@@ -82,7 +82,7 @@ function StagedImage({ item, conversationKey, busy, remove }: {
   return (
     <li className={cn("flex max-w-full gap-1", failed ? "items-center rounded-xs bg-danger-soft py-1 pr-1 pl-3" : "items-start rounded-sm bg-bubble-me p-1")}>
       <button type="button" className={cn("touch-target cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-border-focus",
-        failed ? "flex items-center gap-1.5 px-2 py-1 text-minor text-danger" : "size-14 overflow-hidden rounded-xs")}
+        failed ? "flex min-w-0 items-center gap-1.5 px-2 py-1 text-minor text-danger" : "size-14 overflow-hidden rounded-xs")}
         aria-label={`Preview ${item.file.name}`} title={item.file.name} disabled={!preview}
         onClick={() => preview && openPreview?.({ origin: "staged", file: preview, stagedKey: item.key, conversationKey, returnLabel: null })}>
         {failed ? <><ImageOff className="size-4 shrink-0" /><span title={item.file.name} className="min-w-0 truncate">{item.file.name}</span><span className="shrink-0">Can't preview</span></> :
@@ -118,7 +118,7 @@ function ComposerChips({
   onRemoveFile: (key: string) => void;
 }) {
   return (
-    <ul aria-label="Files to send" className="flex flex-wrap gap-2 px-4 pt-3">
+    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-4 pt-3">
       {leadingChip}
       {workerPick !== null && (
         <WorkerPickChip pick={workerPick} disabled={busy || disabled} onEdit={onEditPick} onRemove={onRemovePick} />
@@ -169,20 +169,22 @@ function WorkerPickChip({ pick, disabled, onEdit, onRemove }: { pick: WorkerPick
   );
 }
 
-function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismiss: () => void }) {
+function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismiss: (() => void) | undefined }) {
+  const line = errorLine(notice.message);
+  const title = errorTitle(notice.message) ?? line;
   const failed = notice.kind === "failed";
   const Icon = failed ? CircleAlert : Info;
   return (
     <div
       role="alert"
-      title={errorTitle(notice.message)}
-      className={cn("col-start-2 row-start-2 flex min-w-0 items-center gap-1.5 px-2 text-xs", failed ? "text-danger" : "text-muted-foreground")}
+      title={title}
+      className={cn("col-start-2 row-start-2 flex min-w-0 items-center gap-1.5 px-2 text-minor", failed ? "text-danger" : "text-muted-foreground")}
     >
       <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate" title={errorTitle(notice.message)}>{errorLine(notice.message)}</span>
-      <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
+      <span className="min-w-0 flex-1 truncate" title={title}>{line}</span>
+      {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
         <X className="size-pixel-sm" aria-hidden="true" />
-      </button>
+      </button>}
     </div>
   );
 }
@@ -244,6 +246,8 @@ export const Composer = memo(function Composer({
   const hasContent = value.trim() !== "" || files.length > 0;
   const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy && !sideChat?.busy;
   const showStop = stop !== undefined && stop.busy && !hasContent;
+  const blockingMessage = tooLong ? "Message too long" : showStop && stop.failed ? "Couldn't stop" : null;
+  const status: ComposerNotice | null = blockingMessage ? { kind: "failed", message: blockingMessage } : notice;
   const [bounce, setBounce] = useState(false);
   const hadContent = useRef(hasContent);
   useEffect(() => {
@@ -476,10 +480,8 @@ export const Composer = memo(function Composer({
           >
             <Plus className="size-4.5" strokeWidth={1.5} aria-hidden="true" />
           </Button>
-          {notice !== null && <ComposerStatus notice={notice} onDismiss={staging.dismissNotice} />}
+          {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <div className={ACTIONS_CLASS}>
-            {tooLong && <span className="text-minor text-danger">Message too long</span>}
-            {stop?.failed && showStop && <span className="text-minor text-danger">Couldn't stop</span>}
             {sideChat && <BusyDraftSideChatButton visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, hasProject: true,
               archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })} disabled={!canSend || picking || sideChat.busy} onMoveDraftToSideChat={sideChat.move} />}
             {showStop ? (

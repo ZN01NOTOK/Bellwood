@@ -435,7 +435,7 @@ function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; on
       ) : (
         <ul>
           {folders.map((f) => (
-            <li key={f.id}><button type="button" disabled={!onBrowseFolder} onClick={() => onBrowseFolder?.(f.id)} title={f.path} className={cn(INFO_ROW, "touch-target h-8 w-full gap-4 text-minor hover:bg-hover")}>
+            <li key={f.id} title={f.path}><button type="button" disabled={!onBrowseFolder} onClick={() => onBrowseFolder?.(f.id)} className={cn(INFO_ROW, "touch-target h-8 w-full gap-4 text-minor hover:bg-hover")}>
               <span className="min-w-0 shrink-0 truncate text-foreground" title={folderBaseName(f.path)}>
                 {folderBaseName(f.path)}
               </span>

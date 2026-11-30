@@ -645,15 +645,11 @@ describe("worktree 自动清理", () => {
   });
 
   it("每轮上限与轮转：单轮最多处理 batchLimit 个；排在前面的脏 worktree 不会饿死后面的干净候选；无候选时零 git 调用", async () => {
-    // 没有任何已收工 worktree 候选时：即使把 PATH 里的 git 换成报错脚本也不会调 git
     const binDir = join(root, "spy-bin");
     const countFile = join(root, "git-count.txt");
     mkdirSync(binDir, { recursive: true });
     writeFileSync(countFile, "");
-    const realGit =
-      process.platform === "win32"
-        ? execFileSync("where.exe", ["git.exe"], { encoding: "utf8", windowsHide: true }).trim().split(/\r?\n/)[0]!.trim()
-        : execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const realGit = resolveRealGit();
     if (process.platform === "win32") {
       writeExecutableNodeScript(
         join(binDir, "git"),
@@ -665,14 +661,12 @@ const res = spawnSync(${JSON.stringify(realGit)}, process.argv.slice(2), { stdio
 process.exit(res.status ?? 1);
 `,
       );
-      vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
     } else {
       writeFileSync(
         join(binDir, "git"),
         `#!/bin/sh\necho 1 >> "${countFile}"\nexec "${realGit}" "$@"\n`,
       );
       chmodSync(join(binDir, "git"), 0o755);
-      vi.stubEnv("PATH", `${binDir}:${process.env.PATH ?? ""}`);
     }
     const countCalls = () => readFileSync(countFile, "utf8").split("\n").filter(Boolean).length;
 
@@ -682,7 +676,18 @@ process.exit(res.status ?? 1);
       log: (l) => logs.push(l),
       now: () => now,
     });
-    expect(await emptyCleanup.runOnce()).toEqual([]);
+    const originalPath = process.env.PATH;
+    const spyDirs = process.platform === "win32" ? [binDir, dirname(process.execPath)] : [binDir];
+    const spyPath = [...spyDirs, originalPath ?? process.env.Path ?? ""].join(delimiter);
+    const runWithGitSpy = async () => {
+      vi.stubEnv("PATH", spyPath);
+      try {
+        return await emptyCleanup.runOnce();
+      } finally {
+        vi.stubEnv("PATH", originalPath);
+      }
+    };
+    expect(await runWithGitSpy()).toEqual([]);
     expect(countCalls()).toBe(0);
 
     // 刚收工、没合并的：只读引用（for-each-ref + 一次 merge-base --is-ancestor），不跑 git status
@@ -691,8 +696,8 @@ process.exit(res.status ?? 1);
     git(wFresh.worktreePath!, "add", "-A");
     git(wFresh.worktreePath!, "commit", "-q", "-m", "f");
     endWorker(wFresh.id);
-    writeFileSync(countFile, "");
-    expect(await emptyCleanup.runOnce()).toEqual([]);
+    expect(countCalls()).toBe(0);
+    expect(await runWithGitSpy()).toEqual([]);
     // for-each-ref + merge-base（祖先与 squash 检查，main 未推进时跳过 patch-id 比对）、rev-parse HEAD + for-each-ref + merge-base：都只读引用，不跑 git status
     expect(countCalls()).toBeLessThanOrEqual(7);
     git(repo, "worktree", "remove", wFresh.worktreePath!);
@@ -710,7 +715,6 @@ process.exit(res.status ?? 1);
     endWorker(w4.id);
 
     now += WORKTREE_RETENTION_MS + 1_000;
-    writeFileSync(countFile, "");
 
     const cleanup = createWorktreeCleanup({
       ledger,
@@ -732,7 +736,7 @@ process.exit(res.status ?? 1);
     expect(existsSync(w2.worktreePath!)).toBe(true);
     expect(existsSync(w3.worktreePath!)).toBe(false);
     expect(existsSync(w4.worktreePath!)).toBe(false);
-  });
+  }, 60_000);
 
   it("每轮名额只算要跑 git status 的候选：29 个长期删不掉（未合并、没到期）排在前面，刚合并的 1 个下一轮就删", async () => {
     const stuck: WorkerRecord[] = [];

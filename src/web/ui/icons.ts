@@ -108,6 +108,12 @@ function customStroke(name: string, renderChildren: () => ReactElement[]): Icon 
   return CustomIcon;
 }
 
+export const FeishuLogo = customStroke("FeishuLogo", () => [
+  createElement("path", { key: "wing", stroke: "none", fill: "#00d6b9", d: "M4.5 2.5h9.4c.5 0 .8.2 1.1.6a14 14 0 0 1 2.5 5.2l-5.3 4.9A30 30 0 0 0 4.4 2.8q-.2-.3.1-.3Z" }),
+  createElement("path", { key: "body", stroke: "none", fill: "#3370ff", d: "M.5 7.8c0-.2.2-.3.4-.1a30 30 0 0 0 13.8 8.2c2.6.8 4.9-.1 6.6-2.2-2.8 5.1-7.2 7.8-12.7 7.8-2.8 0-5.2-.8-7.5-2.3a1.2 1.2 0 0 1-.6-1Z" }),
+  createElement("path", { key: "head", stroke: "none", fill: "#133c9a", d: "M9.1 13.4c2.8-1.4 4.7-4.7 7.8-5.7 2.3-.8 4.6-.7 6.7.4-1.8 2-2.3 4.7-4 6.4-1.5 1.6-3.3 2.1-5.4 1.5a30 30 0 0 1-5.1-2.6Z" }),
+]);
+
 export const Loader2: Icon = Object.assign(
   ({ className, ...props }: IconProps) =>
     createElement(LucideLoader2, {

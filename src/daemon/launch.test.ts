@@ -674,7 +674,8 @@ describe("prepareLaunch（M2、M3）", () => {
       contexts.set(11, { ...workerContext({ readonly: true }), workerCapabilities: { mode: "custom", allow: ["mcp:codegraph"] } });
       const custom = await prepare({ ...row(11, dir, "worker"), vendor: "codex" });
       expect(custom.capabilities?.allow.mcp).toEqual(["codegraph"]);
-      expect(custom.readonly).toEqual(plain.readonly);
+      expect(custom.readonly?.connectors.allowUnannotatedServers).toEqual(["codegraph"]);
+      expect({ ...custom.readonly, connectors: plain.readonly?.connectors }).toEqual(plain.readonly);
       expect(custom.readonly).toBeDefined();
       expect(custom.writeScope).toEqual(plain.writeScope);
     });

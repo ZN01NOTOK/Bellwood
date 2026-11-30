@@ -6,11 +6,13 @@ import { formatCountdown } from "../browser-sessions.ts";
 import { FEISHU_SETUP_POLL_MS, SECOND_TICK_MS } from "../limits.ts";
 import { useClient } from "../device-scope.tsx";
 import { useNow } from "../useNow.ts";
+import { FeishuLogo } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.tsx";
 import { CredentialsForm, ProjectPolicy } from "./FeishuForms.tsx";
 import { QrCode } from "./QrCode.tsx";
 import { InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
+const channelIcon = <FeishuLogo className="size-5 shrink-0" />;
 const QUERY_KEY = ["feishu-setup"] as const;
 const LABELS: Record<FeishuConnectionState, string> = {
   unconfigured: "Not connected",
@@ -74,6 +76,7 @@ function FeishuChannel({ status, refresh, refreshing }: { status: FeishuStatusVi
     <>
       <SettingsGroup
         title="Lark / Feishu"
+        titleIcon={channelIcon}
         action={
           <InfoAction disabled={busy || refreshing} onClick={refresh}>
             Refresh
@@ -199,7 +202,7 @@ export function ChannelsSettings() {
   const client = useClient();
   if (client.device !== null)
     return (
-      <SettingsGroup title="Lark / Feishu">
+      <SettingsGroup title="Lark / Feishu" titleIcon={channelIcon}>
         <p className="py-2 text-minor">Open Channels on the host computer.</p>
       </SettingsGroup>
     );
@@ -221,6 +224,7 @@ function LocalChannelsSettings() {
     return (
       <SettingsGroup
         title="Lark / Feishu"
+        titleIcon={channelIcon}
         action={
           query.error && (
             <InfoAction disabled={query.isFetching} onClick={() => void query.refetch()}>

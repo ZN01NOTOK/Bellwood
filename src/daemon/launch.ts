@@ -12,6 +12,7 @@ import {
   REVIEW_PRE_PUSH_HOOK,
   WORKER_BACKGROUND_HOLD_MAX_MS,
   buildReadonlyPolicy,
+  buildReadonlyConnectorPolicy,
   dataDirReadScope,
   isAgentVendor,
   resolveOuterSandboxLaunchMode,
@@ -41,6 +42,7 @@ import type {
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
+import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
 import { truncatePmMemoryForPrompt } from "./pm-memory.ts";
 import { projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
@@ -63,11 +65,13 @@ export interface LaunchPreparerOptions {
   tokens: Pick<SessionTokens, "issue">;
   hubSock: string;
   hubBinDir: string;
+  env?: NodeJS.ProcessEnv;
   basePath?: string | (() => string);
   vendorAvailability?: () => VendorAvailabilityMap;
   routerPurposeOf?: (sessionId: SessionId) => RouterTurnPurpose;
   capabilityPolicies?: Pick<Ledger, "getPmCapabilityPolicy" | "getRouterCapabilityPolicy">;
   capabilityInventory?: Pick<CapabilityInventoryService, "get">;
+  readonlyMcpCatalog?: Pick<ReadonlyMcpCatalogService, "probeForLaunch">;
   workerPlatform?: NodeJS.Platform;
   prepareOsSandbox?: (input: OsSandboxLaunchPrep) => Promise<void>;
   sessionTmp: Pick<SessionTmpStore, "allocate">;
@@ -208,6 +212,9 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const sessionReadable = { launchDir: realpathOr(dir), extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
+    const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
+    const readCapabilities = agentCapabilityReader(options, vendor, ctx);
+    const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};
     const readonlyPolicy =
       dataDirScope === undefined
         ? undefined
@@ -218,10 +225,23 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
             dataDirScope,
             dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, sessionReadable.launchDir)),
           });
-    // Vendors that enforce readonly through settings (claude's own sandbox) are not wrapped in the outer sandbox, because sandboxes cannot nest.
-    const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
-    const readCapabilities = agentCapabilityReader(options, vendor, ctx);
-    const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};
+    const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
+    const readConnectors = async (caps?: SessionCapabilities, snapshot?: CapabilityInventory) => {
+      if (!readonlyPolicy || !vendor) return undefined;
+      const workerMode = ctx.workerCapabilities?.mode ?? "inherit";
+      const servers = caps?.allow.mcp ?? snapshot?.items
+        .filter((item) => item.kind === "mcp" && item.vendors.includes(vendor)).map((item) => item.name) ?? [];
+      const connectors = buildReadonlyConnectorPolicy({ workerMode, capabilities: caps });
+      if (workerMode !== "none" && servers.length && VENDOR_DAEMONS[vendor].probeReadonlyMcp) {
+        connectors.catalog = await options.readonlyMcpCatalog?.probeForLaunch({
+          vendor, homeDir, tmpDir, cwd: session.cwd, env: { ...(options.env ?? process.env), PATH: basePath },
+          servers, policy: { ...readonlyPolicy, connectors },
+        }) ?? Object.fromEntries(servers.map((name) => [name, { probed: false, tools: {} }]));
+      }
+      return connectors;
+    };
+    const connectors = await readConnectors(capabilities, inventory);
+    if (readonlyPolicy && connectors) readonlyPolicy.connectors = connectors;
     const getOuterMode = (latest: LaunchContext, caps?: SessionCapabilities, scanned?: CapabilityInventory) => {
       const approval = latest.outerSandboxApproval ?? null;
       if (approval === null) return "enforced";
@@ -267,7 +287,6 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       writeExecutableFileAtomicSync(hook, REVIEW_PRE_PUSH_HOOK, { mode: 0o755 });
       reviewEnv = reviewPushGuardEnv(hooksDir, process.env);
     }
-    const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
     const writeScope = nativeReadonly
       ? null
       : workerWriteScope({
@@ -309,11 +328,11 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       ...(capabilities === undefined ? {} : { capabilities }),
       ...(readCapabilities === undefined ? {} : {
         capabilityCheck: {
-          fingerprint: capabilityFingerprint,
+          fingerprint: connectors ? hash([capabilityFingerprint, connectors]) : capabilityFingerprint,
           currentFingerprint: async () => {
             const current = await readCapabilities();
             if (outerSandbox === "vendor_only") getOuterMode(getLaunchContext(session.id), current.capabilities, current.inventory);
-            return current.capabilityFingerprint;
+            return connectors ? hash([current.capabilityFingerprint, await readConnectors(current.capabilities, current.inventory)]) : current.capabilityFingerprint;
           },
         },
       }),

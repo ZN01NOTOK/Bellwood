@@ -1,30 +1,25 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveAffectedTests, type VitestProjectSpec } from "./related-graph.ts";
+import { SCOPED_SOURCE_GUARDS } from "./local-gate-select.ts";
 import { REPO_ROOT } from "./stage-runtime-common.ts";
-import {
-  ALWAYS_RUN_TESTS,
-  findReferencingFiles,
-  formatExplainLines,
-  listChangedFiles,
-  referenceNeedles,
-  sandboxSkipReport,
-} from "./test-related.ts";
+import { ALWAYS_RUN_TESTS, listChangedFiles, sandboxSkipReport } from "./test-related.ts";
 
-const TEST_PROJECTS: readonly VitestProjectSpec[] = [
-  {
-    name: "node",
-    include: ["src/**/*.test.ts", "scripts/**/*.test.ts", "test/**/*.test.ts"],
-    exclude: ["src/web/**"],
-  },
-  {
-    name: "web",
-    include: ["src/web/**/*.test.{ts,tsx}"],
-  },
-];
+function scansRepoSourceTree(text: string): boolean {
+  const hasRecursiveReaddirSourceRoot =
+    /\breaddir(?:Sync)?\s*\(/.test(text) &&
+    (/\b(?:resolve|join)\s*\(\s*(?:(?:REPO_ROOT|ROOT|process\.cwd\s*\(\s*\))\s*,\s*)?["'`](?:src|scripts|test)(?:\/|["'`])/.test(text) ||
+      /\b(?:resolve|join)\s*\(\s*(?:import\.meta\.dirname|__dirname)\b/.test(text) ||
+      /\bnew\s+URL\s*\(\s*["'`][^"'`]*(?:src|scripts|test)(?:\/|["'`])/.test(text));
+  return (
+    /execFileSync\s*\(\s*["']git["']\s*,\s*\[[^\]]*ls-files[^\]]*(?:src|scripts|test)/.test(text) ||
+    /\bglob(?:Sync)?\s*\([^)]*(?:src|scripts|test)/.test(text) ||
+    /readdir(?:Sync)?\s*\(\s*(?:["']src\b|["']scripts\b|["']test\b|join\s*\(\s*REPO_ROOT\s*,\s*["'](?:src|scripts|test)["']|srcDir)/.test(text) ||
+    hasRecursiveReaddirSourceRoot
+  );
+}
 
 describe("scripts/test-related.ts", () => {
   const dirs: string[] = [];
@@ -77,102 +72,6 @@ describe("scripts/test-related.ts", () => {
     expect(() => execFileSync("git", ["check-ignore", "-q", ".pnpm-store/v10/index"], { cwd: REPO_ROOT })).not.toThrow();
   });
 
-  it("links runtime-loaded files by path and leaves code to the import graph", () => {
-    expect(referenceNeedles("src/daemon/store/migrate.ts")).toEqual([]);
-    expect(referenceNeedles("migrations/0046_x.sql")).toEqual(["migrations/0046_x.sql", "migrations/"]);
-    expect(referenceNeedles("pnpm-lock.yaml")).toEqual(["pnpm-lock.yaml"]);
-    expect(referenceNeedles("docs/ui-polish/baseline/style-brief.md")).toEqual(["docs/ui-polish/baseline/style-brief.md"]);
-    expect(referenceNeedles("AGENTS.md")).toEqual([]);
-  });
-
-  it("finds the tests and modules that load a changed non-code file", () => {
-    const sources = new Map([
-      ["src/daemon/store/migrate.ts", 'new URL("../../../migrations/", import.meta.url)'],
-      ["test/migration.test.ts", 'new URL("../migrations/0001_init.sql", import.meta.url)'],
-      ["src/daemon/prompt.ts", "按 `docs/ui-polish/baseline/style-brief.md` 写"],
-      ["test/ui-polish/rubric.test.ts", 'new URL("../../docs/ui-polish/baseline/style-brief.md", import.meta.url)'],
-      ["src/web/App.tsx", "export {}"],
-    ]);
-    expect(findReferencingFiles(["migrations/0046_x.sql", "src/web/App.tsx"], sources)).toEqual([
-      "src/daemon/store/migrate.ts",
-      "test/migration.test.ts",
-    ]);
-    expect(findReferencingFiles(["docs/ui-polish/baseline/style-brief.md"], sources)).toEqual(["test/ui-polish/rubric.test.ts"]);
-  });
-
-  it("keeps package manifests and lockfiles scoped to referencing tests, scripts/, other changes, and guards without triggering fullSuite", () => {
-    const baseSources = new Map([
-      ["scripts/staged-lockfile.ts", 'export const lock = "pnpm-lock.yaml";\n'],
-      ["scripts/staged-lockfile.test.ts", 'import { lock } from "./staged-lockfile.ts";\nvoid lock;\n'],
-      ["scripts/stage-runtime-common.ts", 'export const pkg = "package.json";\n'],
-      ["scripts/stage-runtime-common.test.ts", 'import { pkg } from "./stage-runtime-common.ts";\nvoid pkg;\n'],
-      ["src/daemon/self-reload.ts", 'export const p = "package.json";\n'],
-      ["src/daemon/self-reload.test.ts", 'export const f = "package.json";\n'],
-      ["src/vendors/deepseek/driver.ts", 'export const p = "package.json";\n'],
-      ["src/vendors/deepseek/driver.test.ts", 'import { p } from "./driver.ts";\nvoid p;\n'],
-      ["test/smoke/setup.ts", 'export const s = "pnpm-lock.yaml";\n'],
-      ["src/web/App.tsx", "export const app = 1;\n"],
-      ["src/web/App.test.tsx", 'import { app } from "./App.tsx";\nvoid app;\n'],
-      ["src/direct-dependencies.test.ts", "export {};\n"],
-    ]);
-    const currentSources = new Map(baseSources);
-    currentSources.set("src/web/App.tsx", "export const app = 2;\n");
-
-    const result = resolveAffectedTests({
-      repoRoot: REPO_ROOT,
-      baseRef: "origin/main",
-      changedFiles: ["package.json", "pnpm-lock.yaml", ".agents/skills/poteto-mode/scripts/package.json", "src/web/App.tsx"],
-      projects: TEST_PROJECTS,
-      alwaysRunTests: ["src/direct-dependencies.test.ts"],
-      sources: currentSources,
-      readBaseFile: (p) => baseSources.get(p),
-    });
-
-    expect(result.fullSuite).toBe(false);
-    expect(result.linkedByPath).toEqual(["scripts/stage-runtime-common.ts", "scripts/staged-lockfile.ts", "src/daemon/self-reload.test.ts"]);
-    expect(result.testFiles).toEqual([
-      "scripts/stage-runtime-common.test.ts",
-      "scripts/staged-lockfile.test.ts",
-      "src/daemon/self-reload.test.ts",
-      "src/direct-dependencies.test.ts",
-      "src/web/App.test.tsx",
-    ]);
-    expect(result.testFiles).not.toContain("src/vendors/deepseek/driver.test.ts");
-  });
-
-  it("triggers fullSuite when vitest, vite, or tsconfig files change", () => {
-    const sources = new Map([["src/a.test.ts", "export {};\n"]]);
-    for (const cfg of ["vitest.config.ts", "vitest.eval.config.ts", "vite.config.ts", "tsconfig.json"]) {
-      const result = resolveAffectedTests({
-        repoRoot: REPO_ROOT,
-        baseRef: "origin/main",
-        changedFiles: [cfg],
-        projects: TEST_PROJECTS,
-        alwaysRunTests: [],
-        sources,
-        readBaseFile: () => undefined,
-      });
-      expect(result.fullSuite, cfg).toBe(true);
-    }
-  });
-
-  it("formats causal explanation lines for --explain including always-run guards", () => {
-    const lines = formatExplainLines(
-      {
-        fullSuite: false,
-        linkedByPath: [],
-        testFiles: ["src/a.test.ts", "src/guard.test.ts"],
-        totalTestFiles: 2,
-        reasons: new Map([["src/a.test.ts", [{ changedFile: "src/a.ts", symbol: "foo", path: ["src/a.ts", "src/a.test.ts"] }]]]),
-      },
-      ["src/guard.test.ts"],
-    );
-    expect(lines).toEqual([
-      "  src/a.test.ts  <- src/a.ts#foo (src/a.ts -> src/a.test.ts)",
-      "  src/guard.test.ts  [always-run guard]",
-    ]);
-  });
-
   it("always runs guard tests that exist", () => {
     for (const file of ALWAYS_RUN_TESTS) expect(existsSync(join(REPO_ROOT, file)), file).toBe(true);
   });
@@ -187,4 +86,176 @@ describe("scripts/test-related.ts", () => {
       "test:related: after you push, wait for the cloud checks with `node scripts/wait-checks.ts` before you hand off.",
     ]);
   });
+
+  it("registers every repo directory-scanning source guard in ALWAYS_RUN_TESTS or SCOPED_SOURCE_GUARDS", () => {
+    const covered = new Set<string>([
+      ...ALWAYS_RUN_TESTS,
+      ...SCOPED_SOURCE_GUARDS.map((g) => g.testFile),
+      // Non-source scans: migrations/, REVIEW.md stamp glob sanity check, and the planning suite itself.
+      "scripts/fast-local-gate.acceptance.test.ts",
+      "scripts/test-related.test.ts",
+      "scripts/review-stamp-gate.test.ts",
+      "src/daemon/store/store.test.ts",
+      "test/migration.test.ts",
+    ]);
+
+    for (const guard of SCOPED_SOURCE_GUARDS) {
+      expect(existsSync(resolve(REPO_ROOT, guard.testFile)), guard.testFile).toBe(true);
+    }
+
+    const uncovered: string[] = [];
+    const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.test.ts", "*.test.tsx"], {
+      cwd: REPO_ROOT, encoding: "utf8",
+    }).split("\0").filter(Boolean);
+    for (const file of files) {
+      if (!existsSync(join(REPO_ROOT, file)) || covered.has(file)) continue;
+      if (scansRepoSourceTree(readFileSync(join(REPO_ROOT, file), "utf8"))) uncovered.push(file);
+    }
+    expect(uncovered).toEqual([]);
+  });
+
+  it("waits for the Vitest process group to exit before deleting the temp dir when SIGTERM hits Vitest directly", { timeout: 45_000 }, async () => {
+    if (process.platform === "win32") return;
+    const scratchTmp = mkdtempSync(join(tmpdir(), "related-direct-sigterm-"));
+    dirs.push(scratchTmp);
+
+    const readyFile = join(scratchTmp, "ready.json");
+    const beforeRemoveFile = join(scratchTmp, "before-remove.json");
+    const probeTest = join(scratchTmp, "direct-sigterm-probe.test.mjs");
+    const vitestConfig = join(scratchTmp, "vitest.direct.config.mjs");
+    const observer = join(scratchTmp, "observer.mjs");
+    const driver = join(scratchTmp, "run-direct-driver.mjs");
+
+    writeFileSync(
+      vitestConfig,
+      'export default { test: { pool: "forks", include: ["direct-sigterm-probe.test.mjs"], testTimeout: 30000 } };\n',
+    );
+    writeFileSync(
+      probeTest,
+      `import { writeFileSync } from "node:fs";
+import { it } from "vitest";
+it("holds briefly on SIGTERM", () => new Promise(() => {
+  let exiting = false;
+  process.on("SIGTERM", () => {
+    if (exiting) return;
+    exiting = true;
+    setTimeout(() => process.exit(0), 180);
+  });
+  writeFileSync(${JSON.stringify(readyFile)}, JSON.stringify({ vitestPid: process.ppid, workerPid: process.pid }));
+}));
+`,
+    );
+    writeFileSync(
+      observer,
+      `import fs, { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; }
+  catch (err) { return err.code === "EPERM"; }
+};
+const origRmSync = fs.rmSync;
+fs.rmSync = (targetPath, options) => {
+  if (typeof targetPath === "string" && targetPath.startsWith(${JSON.stringify(join(scratchTmp, "test-related-"))})) {
+    const info = existsSync(${JSON.stringify(readyFile)}) ? JSON.parse(readFileSync(${JSON.stringify(readyFile)}, "utf8")) : null;
+    writeFileSync(
+      ${JSON.stringify(beforeRemoveFile)},
+      JSON.stringify({
+        targetPath,
+        groupAliveBeforeRemove: info ? alive(-info.vitestPid) : null,
+        workerAliveBeforeRemove: info ? alive(info.workerPid) : null,
+      }),
+    );
+  }
+  return origRmSync(targetPath, options);
+};
+syncBuiltinESMExports();
+`,
+    );
+    writeFileSync(
+      driver,
+      `import { runVitest } from ${JSON.stringify(resolve(REPO_ROOT, "scripts/test-related.ts"))};
+const code = await runVitest(
+  ["run", "--pool=forks", "--config", ${JSON.stringify(vitestConfig)}, ${JSON.stringify(probeTest)}],
+  { cwd: ${JSON.stringify(scratchTmp)}, tmpRoot: ${JSON.stringify(scratchTmp)} },
+);
+process.exit(code);
+`,
+    );
+
+    const child = spawn(process.execPath, ["--import", observer, driver], {
+      cwd: REPO_ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    let vitestPid: number | null = null;
+    let workerPid: number | null = null;
+    try {
+      const deadline = performance.now() + 20_000;
+      while (!existsSync(readyFile) && performance.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(existsSync(readyFile)).toBe(true);
+      const info = JSON.parse(readFileSync(readyFile, "utf8")) as { vitestPid: number; workerPid: number };
+      vitestPid = info.vitestPid;
+      workerPid = info.workerPid;
+      expect(vitestPid).toBeGreaterThan(1);
+      expect(workerPid).toBeGreaterThan(1);
+      expect(readdirSync(scratchTmp).some((name) => name.startsWith("test-related-"))).toBe(true);
+
+      const exitPromise = new Promise<number | null>((resolveExit, rejectExit) => {
+        child.once("error", rejectExit);
+        child.once("close", (code) => resolveExit(code));
+      });
+      // Signal Vitest directly rather than runVitest so Vitest handles SIGTERM and closes with { code: 143, signal: null }.
+      process.kill(vitestPid, "SIGTERM");
+      const exitCode = await exitPromise;
+
+      expect(exitCode).toBe(143);
+      expect(readdirSync(scratchTmp).filter((name) => name.startsWith("test-related-"))).toEqual([]);
+      expect(existsSync(beforeRemoveFile)).toBe(true);
+      const snapshot = JSON.parse(readFileSync(beforeRemoveFile, "utf8")) as {
+        groupAliveBeforeRemove: boolean | null;
+        workerAliveBeforeRemove: boolean | null;
+      };
+      expect(snapshot.groupAliveBeforeRemove).toBe(false);
+      expect(snapshot.workerAliveBeforeRemove).toBe(false);
+    } finally {
+      for (const pid of [vitestPid, workerPid]) {
+        if (pid !== null && pid > 1) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already exited.
+          }
+        }
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
+  });
+
+  it("detects recursive readdir source scans rooted at resolve(import.meta.dirname, ...) or __dirname combined paths", () => {
+    for (const sourceGuardText of [
+      'const dir = resolve(import.meta.dirname, "..", "src");\nreaddirSync(dir, { recursive: true });\n',
+      'const dir = resolve(import.meta.dirname, "../src/web");\nreaddirSync(dir);\n',
+      'const dir = join(__dirname, "..", "..", "scripts");\nreaddirSync(dir);\n',
+      'const dir = resolve(__dirname, "../test");\nreaddirSync(dir);\n',
+      'const dir = resolve(import.meta.dirname);\nreaddirSync(dir, { withFileTypes: true });\n',
+      'const dir = join(import.meta.dirname, "..", "components");\nreaddirSync(dir);\n',
+    ]) {
+      expect(scansRepoSourceTree(sourceGuardText), sourceGuardText).toBe(true);
+    }
+    for (const benignTestText of [
+      'const dir = mkdtempSync(join(tmpdir(), "guard-"));\nreaddirSync(dir);\n',
+      'const file = resolve(import.meta.dirname, "..", "src/foo.ts");\nreadFileSync(file, "utf8");\n',
+    ]) {
+      expect(scansRepoSourceTree(benignTestText), benignTestText).toBe(false);
+    }
+  });
+
 });

@@ -85,7 +85,7 @@ flowchart LR
 
 ### Verified evidence (current baseline on commit `6d986a16`)
 
-All measurements below were collected on `6d986a16` (`v0.5.0`, 1,616 code files, 635 Vitest test specs, 22 `ALWAYS_RUN_TESTS`) on a 10-core Apple Silicon Mac (`hw.ncpu = 10`, Node 24, Vitest `5.0.5`, `--maxWorkers=4`).
+The planning measurements in Table A were collected on `6d986a16` (`v0.5.0`, 1,616 code files, 635 Vitest test specs, 22 `ALWAYS_RUN_TESTS`) on a 10-core Apple Silicon Mac (`hw.ncpu = 10`, Node 24, Vitest `5.0.5`, `--maxWorkers=4`).
 
 #### A. Fixed local gate components `[Measured]`
 
@@ -101,28 +101,40 @@ Measured with `/usr/bin/time -p` on clean `6d986a16`:
 
 Subtotal for `lint` + `typecheck` + `verify` is **`38.58 s`**, leaving **`21 s` to `81 s`** for `pnpm test:related` so the full 4-command local gate finishes in **1 to 2 minutes (`60 s` to `120 s`)**.
 
-#### B. All 12 real historical PR samples: current baseline versus new fast local gate `[Measured]`
+#### B. Implemented gate on 12 historical PR change sets
 
-Each historical commit `<sha>` from `/tmp/test-related-fanout/benchmark.md` was evaluated using its exact `git diff <sha>^ <sha>` file list on `6d986a16` (635 total specs). For the current baseline, changed files were patched from `<sha>` and diffed against `<sha>^` in `resolveAffectedTests`. For the new fast local gate (Candidate C), every single one of the 12 PRs was executed end to end in real Vitest (`vitest run --passWithNoTests --maxWorkers=4 --reporter=dot`, all 12 exiting 0). For the current baseline wall clock, the two smallest PRs (`df3e0e83` at 85 files and `fca449c2` at 98 files) were timed end to end on `6d986a16`; the remaining 10 PRs select 241 to 635 files (38% to 100% of the suite), where `/tmp/test-related-fanout/benchmark.md` Table 4 already measured 290 files exceeding `300 s` timeout.
+Each row replays the exact paths from `git diff --name-only -z <sha>^ <sha>` on the same implementation snapshot. In an isolated full clone, each replay has a parent tree differing at precisely those paths and a child with the implementation tree. The real CLI diffs against this parent. Each row times one sequential run of `pnpm lint`, `pnpm typecheck`, `pnpm test:related --base <parent> --reporter=dot` and `pnpm verify`. The clock starts before lint and stops after verify. Replay setup is outside the timed interval. The runner used four Vitest workers on macOS arm64 with Node 24.21.0. All 48 commands exited zero, and the Vitest file counts matched the selection in every run.
 
-| Commit | Changed files | Current `related-graph` files | Current `test:related` wall | New fast gate files | New `test:related` wall `[Measured]` | New 4-cmd gate total (`+38.58s`) | Primary current fan-out culprit |
-|---|---:|---:|---:|---:|---:|---:|---|
-| `88d616f1` | 24 | **468 / 635** (73.7%) | `>300 s` `[Inferred from 290-file >300s]` | **31 / 635** (4.9%) | **`10.50 s`** | **`49.08 s`** | `src/shared/hub.ts#*` (348 specs) |
-| `5cb98a8c` | 36 | **615 / 635** (96.9%) | `>300 s` `[Inferred from 290-file >300s]` | **36 / 635** (5.7%) | **`49.76 s`** | **`88.34 s`** | `src/vendors/agy/spec.ts#*` via `setupFiles` (492 specs) |
-| `df3e0e83` | 18 | **85 / 635** (13.4%) | **`224.67 s`** `[Measured]` | **27 / 635** (4.3%) | **`32.13 s`** | **`70.71 s`** | Pulled 8 heavy `test/e2e/` specs transitively |
-| `b8f11057` | 18 | **279 / 635** (43.9%) | `~300 s` `[Inferred from 290-file >300s]` | **28 / 635** (4.4%) | **`28.37 s`** | **`66.95 s`** | Transitive `platform/index.ts` and `ci` helpers |
-| `45318818` | 35 | **241 / 635** (38.0%) | `>240 s` `[Inferred from 85-file 224.7s]` | **43 / 635** (6.8%) | **`46.79 s`** | **`85.37 s`** | Transitive driver and teardown helpers |
-| `fca449c2` | 22 | **98 / 635** (15.4%) | **`201.02 s`** `[Measured]` | **29 / 635** (4.6%) | **`42.50 s`** | **`81.08 s`** | `package.json` substring match hit 32 files |
-| `1bd1d2a3` | 52 | **472 / 635** (74.3%) | `>300 s` `[Inferred from 290-file >300s]` | **43 / 635** (6.8%) | **`35.26 s`** | **`73.84 s`** | Shared `hub` registry and `limits.ts` fan-out |
-| `33fb616e` | 40 | **635 / 635** (100.0%) | `>300 s` `[Inferred from fullSuite]` | **35 / 635** (5.5%) | **`60.53 s`** | **`99.11 s`** | `vitest.config.ts` forced `fullSuite: true` |
-| `40624c8a` | 22 | **541 / 635** (85.2%) | `>300 s` `[Inferred from 290-file >300s]` | **42 / 635** (6.6%) | **`25.45 s`** | **`64.03 s`** | `src/shared/vendors.ts#*` (477 specs) |
-| `4a3fdac6` | 39 | **615 / 635** (96.9%) | `>300 s` `[Inferred from 290-file >300s]` | **39 / 635** (6.1%) | **`28.53 s`** | **`67.11 s`** | `src/vendors/agy/spec.ts` + `paths.ts` via `setupFiles` |
-| `cfa37dfa` | 11 | **514 / 635** (80.9%) | `>300 s` `[Inferred from 290-file >300s]` | **34 / 635** (5.4%) | **`17.98 s`** | **`56.56 s`** | `src/shared/pm-notice.ts#*` via `shared/index.ts` (374 specs) |
-| `7d635bb8` | 40 | **544 / 635** (85.7%) | `>300 s` `[Inferred from 290-file >300s]` | **40 / 635** (6.3%) | **`32.20 s`** | **`70.78 s`** | `src/vendors/agy/paths.ts` via `setupFiles` |
-| **Median (12 PRs)** | **29.5** | **493.0 / 635** (77.6%) | **`>300 s`** | **35.5 / 635** (5.6%) | **`32.17 s`** | **`70.75 s`** | **-92.8% files, 1m 11s total local gate** |
-| **Worst (12 PRs)** | **52** | **635 / 635** (100.0%) | **`>300 s`** | **43 / 635** (6.8%) | **`60.53 s`** | **`99.11 s`** | **-93.2% max files, 1m 39s worst-case local gate** |
+The two old count columns come from the archived PR #517 benchmark and the planning baseline on `6d986a16`. The legacy gate was last timed during planning for `df3e0e83` (224.67 s) and `fca449c2` (201.02 s). Old timings for the other ten remain unmeasured.
 
-Every single one of the 12 real historical PRs finishes the entire 4-command local gate (`lint` + `typecheck` + `test:related` + `verify`) in **`49.08 s` to `99.11 s`** (strictly inside the 1 to 2 minute target), with zero AST parsing overhead.
+| Commit | Paths | Old (#517, 595) | Old (6d986a16, 635) | New (633) | Lint s | Types s | Tests s | Smoke s | Total s | Skipped cases |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `88d616f1` | 24 | 151 | 468 | 31 | 11.42 | 7.30 | 12.53 | 21.49 | 52.74 | 0 |
+| `5cb98a8c` | 36 | 540 | 615 | 36 | 8.51 | 7.76 | 53.52 | 18.38 | 88.16 | 1 |
+| `df3e0e83` | 18 | 39 | 85 | 27 | 6.12 | 6.09 | 32.31 | 17.38 | 61.89 | 1 |
+| `b8f11057` | 18 | 188 | 279 | 28 | 5.91 | 5.01 | 17.30 | 17.32 | 45.55 | 4 |
+| `45318818` | 35 | 201 | 241 | 43 | 6.12 | 4.38 | 48.74 | 17.00 | 76.24 | 5 |
+| `fca449c2` | 22 | 55 | 98 | 29 | 6.00 | 4.29 | 43.51 | 18.90 | 72.70 | 0 |
+| `1bd1d2a3` | 52 | 400 | 472 | 43 | 6.21 | 4.73 | 31.72 | 21.94 | 64.60 | 1 |
+| `33fb616e` | 40 | 595 | 635 | 35 | 7.18 | 4.65 | 55.30 | 17.61 | 84.74 | 18 |
+| `40624c8a` | 22 | 183 | 541 | 42 | 6.47 | 4.50 | 25.19 | 18.27 | 54.43 | 1 |
+| `4a3fdac6` | 39 | 540 | 615 | 39 | 6.38 | 4.54 | 21.12 | 17.42 | 49.46 | 18 |
+| `cfa37dfa` | 11 | 197 | 514 | 34 | 5.97 | 4.39 | 15.36 | 19.54 | 45.26 | 0 |
+| `7d635bb8` | 40 | 505 | 544 | 40 | 7.25 | 4.53 | 20.99 | 17.57 | 50.34 | 0 |
+| **Median** | 29.5 | 199 | 493 | 35.5 | 6.29 | 4.6 | 28.45 | 17.94 | 58.16 | 1 |
+| **Worst** | 52 | 595 | 635 | 43 | 11.42 | 7.76 | 55.3 | 21.94 | 88.16 | 18 |
+
+Skipped cases are reported by Vitest. All runs also listed eight todo cases. The sandbox skip reporter named the following files (including one unidentified entry). Full platform coverage runs in CI.
+
+- `5cb98a8c` — `src/vendors/_common/acp/driver.test.ts`, `src/vendors/codex/driver.test.ts`
+- `df3e0e83` — `test/mock-llm/real-cli-e2e.test.ts`
+- `b8f11057` — `test/eval/isolation.test.ts`
+- `45318818` — `src/daemon/driver/process.test.ts`, `src/daemon/setup/setup.test.ts`
+- `1bd1d2a3` — `test/e2e/self-reload.test.ts`
+- `33fb616e` — `<unknown test file>`, `test/eval/cli.test.ts`, `test/eval/isolation.test.ts`, `test/eval/product/harness-regression.test.ts`, `test/eval/selftest.test.ts`
+- `40624c8a` — `src/daemon/multi-vendor.test.ts`
+- `4a3fdac6` — `src/daemon/driver/write-scope.test.ts`, `src/daemon/multi-vendor.test.ts`, `src/vendors/_common/acp/driver.test.ts`
+- `7d635bb8` — `src/vendors/_common/acp/driver.test.ts`
 
 ---
 
@@ -141,19 +153,19 @@ Every single one of the 12 real historical PRs finishes the entire 4-command loc
 | **Core structure** | Keep 2,372-line `scripts/related-graph*.ts` AST engine; disable `setupFiles` sweeps; truncate BFS output at a fixed cap (for example 50 files). | Drop AST purity diff and transitive BFS; scan `*.test.ts(x)` for depth-1 imports of changed files. | Delete `scripts/related-graph*.ts` (2,372 lines) and its 3 test files (1,837 lines). Replace with one pure ~220-line module (`scripts/local-gate-select.ts`) selecting changed tests, co-located tests, vendor folder tests, fast `SCOPED_SOURCE_GUARDS`, and `ALWAYS_RUN_TESTS`, with zero local `fullSuite` expansion. Rely on cloud 4-shard `check.yml` for full-suite coverage. |
 | **Day-one design?** | No. Keeps 4,200+ lines of AST graph code while breaking its own soundness claim via truncation. | No. Still couples local runtime to shared-hub import fan-out. | **Yes.** Matches the real two-tier boundary: sub-2-minute local signal and unconditional 4-shard cloud full suite. |
 | **12 real PRs selected files** | Capped arbitrarily at 50, silently dropping whichever specs sort after index 50. | `[Measured]` **32 to 441 / 635** (`1bd1d2a3`: 441, `5cb98a8c`: 205, `45318818`: 194, `cfa37dfa`: 179). | `[Measured]` **27 to 43 / 635** (median **35.5**, worst **43**). |
-| **12 real PRs local gate wall time** | Unpredictable (truncated set may still include slow `test/e2e/` files); pays 1.6 to 3.5 s AST startup. | Fails 2-minute target on shared-hub PRs (179 to 441 files take >200 s to >300 s). | `[Measured]` `test:related` **10.50 s to 60.53 s** (median **32.17 s**); full 4-command gate **49.08 s to 99.11 s** (median **70.75 s**). |
+| **12 real PRs local gate wall time** | Unpredictable (truncated set may still include slow `test/e2e/` files); pays 1.6 to 3.5 s AST startup. | Fails 2-minute target on shared-hub PRs (179 to 441 files take >200 s to >300 s). | `[Measured]` `test:related` **10.50 s to 60.53 s** (median **32.17 s**); the planning estimate added the fixed costs in Table A. Table B gives the implemented gate timings. |
 | **Code and maintenance footprint** | Keeps 4,200+ lines of fragile AST purity and dynamic URL rules. | Adds ~400 lines of import resolution and path rewriting. | **Net deletion of ~3,900 lines** of code and tests. |
 | **Predictability** | Low (truncation order hides which tests run). | Low (touching any file in `src/shared/` spikes to 180 to 440 files). | High (every selected test traces directly to a changed file or named guard via `--explain`). |
 
 ### Recommendation
 
-Adopt **Candidate C**. Both transitive AST traversal (current `related-graph.ts`, median 493/635 files) and depth-1 direct importer lookup (Candidate B, up to 441/635 files) structurally fail on Bellwood's real PRs because shared modules (`src/shared/limits.ts`, `src/shared/index.ts`, `src/shared/hub.ts`, `src/shared/vendors.ts`) are imported everywhere by design. Candidate C fixes the architecture at its root, deletes ~3,900 lines of superseded tooling, brings all 12 real historical PRs into a measured 49 to 99 second 4-command local gate, and pairs cleanly with cloud CI's unconditional 4-shard full suite.
+Adopt **Candidate C**. Both transitive AST traversal (current `related-graph.ts`, median 493/635 files) and depth-1 direct importer lookup (Candidate B, up to 441/635 files) structurally fail on Bellwood's real PRs because shared modules (`src/shared/limits.ts`, `src/shared/index.ts`, `src/shared/hub.ts`, `src/shared/vendors.ts`) are imported everywhere by design. Candidate C fixes the architecture at its root, deletes ~3,900 lines of superseded tooling, meets the 120-second budget on all 12 real historical PR path sets, and pairs cleanly with cloud CI's unconditional 4-shard full suite.
 
 ### Division of responsibility: local fast gate versus cloud 4-shard full CI
 
 | Verification layer | Where it runs | Scope | Budget | Authority |
 |---|---|---|---|---|
-| **Fast local gate** | Developer laptop / Worker worktree before push | `pnpm lint` (oxlint + knip), `pnpm typecheck` (all 5 tsconfigs), `pnpm test:related` (changed tests, co-located tests, vendor folder tests, `SCOPED_SOURCE_GUARDS`, `ALWAYS_RUN_TESTS`, capped at `maxWorkers=4`), `pnpm verify` (real daemon + headless Chromium smoke) | **1 to 2 minutes** (measured 49 s to 99 s across 12 real PRs) | Catches syntax, type, unused export, repo-invariant guard, direct unit, and boot/render regressions immediately before push |
+| **Fast local gate** | Developer laptop / Worker worktree before push | `pnpm lint` (oxlint + knip), `pnpm typecheck` (all 5 tsconfigs), `pnpm test:related` (changed tests, co-located tests, vendor folder tests, `SCOPED_SOURCE_GUARDS`, `ALWAYS_RUN_TESTS`, capped at `maxWorkers=4`), `pnpm verify` (real daemon + headless Chromium smoke) | **1 to 2 minutes** (see Table B for all 12 measured runs) | Catches syntax, type, unused export, repo-invariant guard, direct unit, and boot/render regressions immediately before push |
 | **Cloud PR hard gate** | GitHub Actions `.github/workflows/check.yml` on every PR (no path filters) | **Full 635-file Vitest suite across 4 parallel Ubuntu shards** (`check (ubuntu 1/4..4/4)`), `pnpm lint`, `pnpm typecheck`, `pnpm build`, `migration-claims`, `verify-smoke (ubuntu)` (Chromium + WebKit composer checks), plus path-filtered `windows.yml` and desktop builds | ~3 to 5 minutes parallel | Sole merge-blocking authority for transitive cross-module, Linux `bwrap`, Windows native, and full E2E regressions |
 | **Nightly and release full matrix** | `.github/workflows/nightly.yml`, `.github/workflows/macos.yml` (4 shards), `.github/workflows/release.yml` | Full 4-shard Ubuntu, Windows, and 4-shard macOS suites plus real-CLI mock-LLM schema drift and installer checks | Nightly / per RC tag | Surfaces platform-specific and intermittent flakes on `main` and gates releases |
 
@@ -189,13 +201,13 @@ None.
    - Local Vitest worker forks stay capped by `TEST_RELATED_LOCAL_MAX_WORKERS` (`4`).
    - Selected test file count and local gate target duration have explicit regression bounds in `src/shared/limits.ts`.
 3. **Stable front-end references**: Not applicable. This change touches only CLI test scripts, limits constants, and documentation, with zero React selectors, hooks, or web stores modified.
-4. **Measured verification**: Section 2 Table B records the full 12-PR real historical baseline and new wall-clock measurements on `6d986a16`. Implementation will re-run the real `scripts/test-related.ts` CLI across all 12 historical PR diffs and record the before and after 12-PR table (including median and worst case) in the PR body.
+4. **Measured verification.** Section 2 Table B records the two archived selectors’ counts alongside the implemented gate’s file counts and four-command wall times for all 12 historical diffs.
 
 ### New constants in `src/shared/limits.ts`
 
 | Constant | Value | Sizing rationale |
 |---|---:|---|
-| `LOCAL_GATE_TARGET_MAX_MS` | `120_000` | Upper bound (2 minutes) for the complete 4-command local gate (`lint` + `typecheck` + `test:related` + `verify`) across real PRs. Measured worst case across all 12 historical PRs is `99.11 s` (`33fb616e`), median `70.75 s`. |
+| `LOCAL_GATE_TARGET_MAX_MS` | `120_000` | Upper bound (2 minutes) for the complete 4-command local gate (`lint` + `typecheck` + `test:related` + `verify`) across real PRs. The replay median is 58.16 s and the worst is 88.16 s. |
 | `LOCAL_GATE_MAX_FILES_PER_PR` | `60` | Upper bound on locally selected test files for each of the 12 real historical PRs. Measured range is `27` to `43` files (median `35.5`), leaving room for ~17 future guards while failing immediately if transitive fan-out ever returns. |
 
 Existing constant preserved: `TEST_RELATED_LOCAL_MAX_WORKERS = 4`. Neither `vitest.config.ts` nor `vite.config.ts` imports `src/shared/limits.ts`.
@@ -252,6 +264,8 @@ Files to modify or delete during the implementation step (untouched in this plan
 ---
 
 ## 8. Verification plan
+
+S1 uses the ordered, NUL-delimited path list from each historical commit diff, stored as arrays in `scripts/local-gate-historical-paths.json`. In a full checkout it compares each live diff with its fixture before selecting tests. A shallow checkout missing the parent commit uses the same recorded paths and runs every selection assertion with the existing CI checkout depth.
 
 ### Acceptance scenarios
 

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -54,12 +54,22 @@ function listTrackedTestFiles(): string[] {
 }
 
 function diffFilesForCommit(sha: string): string[] {
-  return execFileSync("git", ["diff", "--name-only", "-z", `${sha}^`, sha], {
+  const fixture = JSON.parse(readFileSync(join(REPO_ROOT, "scripts/local-gate-historical-paths.json"), "utf8")) as Record<string, string[]>;
+  const paths = fixture[sha];
+  if (!paths) throw new Error(`Missing historical paths for ${sha}`);
+  const parent = spawnSync("git", ["cat-file", "-e", `${sha}^`], { cwd: REPO_ROOT });
+  if (parent.error) throw parent.error;
+  if (parent.status !== 0 && execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: REPO_ROOT, encoding: "utf8" }).trim() === "true") {
+    return paths;
+  }
+  const changed = execFileSync("git", ["diff", "--name-only", "-z", `${sha}^`, sha], {
     cwd: REPO_ROOT,
     encoding: "utf8",
   })
     .split("\0")
     .filter(Boolean);
+  expect(changed, sha).toEqual(paths);
+  return changed;
 }
 
 function medianOf(values: readonly number[]): number {

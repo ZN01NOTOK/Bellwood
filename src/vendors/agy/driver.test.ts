@@ -27,6 +27,7 @@ import {
   buildAgyAcpAdditionalDirs,
   buildAgyAcpLaunchArgs,
   buildAgyWorkspaceHooks,
+  writeAgyReadonlyMcpPlan,
   extractAgyAcpMcpTool,
   matchesAgyAcpStaleProcess,
   normalizeAgyAcpModelAndEffort,
@@ -834,6 +835,7 @@ describe("PR #501 round-1 review regression tests", () => {
     const hooks = buildAgyWorkspaceHooks({
       readonly: true,
       readonlyPolicy: roPolicy,
+      readonlyPlanPath: writeAgyReadonlyMcpPlan(tempDir("agy-hook-"), roPolicy),
       platform: process.platform,
     });
     expect(JSON.stringify(hooks)).not.toContain('"decision":"allow"');

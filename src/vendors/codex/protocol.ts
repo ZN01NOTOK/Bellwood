@@ -2,6 +2,7 @@ import { codexItemStartedAt } from "./checklist.ts";
 import { existsSync, readFileSync } from "node:fs";
 import {
   connectorToolAllowed,
+  compileReadonlyMcpHookPlan,
   commandMayWriteOutsideScope,
   exhaustRateLimitInfo,
   scopeAllowsWrite,
@@ -135,20 +136,26 @@ export function codexReadonlyConfig(policy: ReadonlyPolicy): Record<string, unkn
   };
   const disabled = new Map<string, string[]>();
   const disabledServers = new Set<string>();
-  for (const rule of policy.connectors.deny) {
+  const plan = compileReadonlyMcpHookPlan(policy);
+  for (const rule of plan.denyRules) {
     const [server, tool] = split(rule);
     if (server === "*" || tool === "") continue;
     if (tool === "*") disabledServers.add(server);
     else disabled.set(server, [...(disabled.get(server) ?? []), tool]);
   }
+  for (const [server, entry] of Object.entries(policy.connectors.catalog ?? {})) {
+    const allowed = Object.keys(entry.tools).filter((tool) => connectorToolAllowed(policy, server, tool, null));
+    if (!allowed.length) disabledServers.add(server);
+    else config[`mcp_servers.${configKeySegment(server)}.enabled_tools`] = allowed;
+  }
   for (const server of disabledServers) config[`mcp_servers.${configKeySegment(server)}.enabled`] = false;
   for (const [server, tools] of disabled) {
     if (!disabledServers.has(server)) config[`mcp_servers.${configKeySegment(server)}.disabled_tools`] = tools;
   }
-  for (const rule of policy.connectors.extraAllow) {
+  for (const rule of [...plan.allowRules, ...plan.allowTools]) {
     const [server, tool] = split(rule);
     if (server === "*" || tool === "*" || tool === "") continue;
-    if (!connectorToolAllowed({ connectors: { extraAllow: [], deny: policy.connectors.deny } }, server, tool, { readOnlyHint: true })) continue;
+    if (!connectorToolAllowed(policy, server, tool, null)) continue;
     config[`mcp_servers.${configKeySegment(server)}.tools.${configKeySegment(tool)}.approval_mode`] = "approve";
   }
   return config;

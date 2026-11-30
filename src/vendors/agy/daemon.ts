@@ -17,6 +17,7 @@ export default defineVendorDaemon({
   transcriptPath: agyTranscriptPath,
   sessionFiles: agySessionFiles,
   capabilityLaunch: agyCapabilityDenyRules,
+  probeReadonlyMcp: true,
   sync: agySyncAdapter,
   setup: agySetupAdapter,
   quotaScope: agyQuotaScope,

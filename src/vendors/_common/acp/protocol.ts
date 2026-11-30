@@ -32,6 +32,7 @@ import {
 import { parseComposerCommands } from "../composer.ts";
 import type {
   AcpConfigOptionsConfig,
+  AcpModelConfigResolution,
   AcpPermissionDecisionContext,
   AcpPermissionsConfig,
   AcpTrackedToolCall,
@@ -214,31 +215,36 @@ export function findEffortConfigOption(
   );
 }
 
-function matchSelectValue(requested: string, option: SessionConfigOption | null, requireListed: boolean): string | null {
-  if (!option || option.type !== "select") return requireListed ? null : requested;
+function matchSelectValue(requested: string | null, option: SessionConfigOption | null): string | null {
+  if (!requested) return null;
   const choices = flattenConfigSelectOptions(option);
-  const exact = choices.find((c) => c.value === requested);
-  if (exact) return exact.value;
   const lower = requested.toLowerCase();
-  const ci = choices.find((c) => c.value.toLowerCase() === lower);
-  if (ci) return ci.value;
-  return requireListed ? null : requested;
+  return choices.find((c) => c.value === requested)?.value ??
+    choices.find((c) => c.value.toLowerCase() === lower)?.value ?? null;
 }
 
-export function resolveModelConfigUpdate(
+export function resolveModelConfigDecision(
   requestedModel: string | null,
   options: readonly SessionConfigOption[],
   cfg?: AcpConfigOptionsConfig,
-): { configId: string; value: string } | null {
-  if (requestedModel === null || requestedModel === "") return null;
+  requestedEffort?: string | null,
+): AcpModelConfigResolution {
+  const requested = requestedModel?.trim();
+  if (!requested) return { kind: "none" };
   const option = findModelConfigOption(options, cfg);
-  const value = cfg?.resolveModelValue
-    ? cfg.resolveModelValue(requestedModel, option, options)
-    : matchSelectValue(requestedModel, option, false);
-  if (value === null || value === "") return null;
-  const configId = option?.id ?? cfg?.modelOptionIds?.[0] ?? "model";
-  if (option?.type === "select" && option.currentValue === value) return null;
-  return { configId, value };
+  const current = option?.type === "select" ? option.currentValue || null : null;
+  const candidate = cfg?.resolveModelValue
+    ? cfg.resolveModelValue(requested, option, options, requestedEffort)
+    : requested;
+  const value = matchSelectValue(candidate, option);
+  if (value && option) {
+    return value === current ? { kind: "already_active", value } : { kind: "update", configId: option.id, value };
+  }
+  const fallback = matchSelectValue(cfg?.fallbackModelValue?.(option, options) ?? null, option);
+  return {
+    kind: "fallback", requested, fallbackValue: fallback ?? current,
+    update: option && fallback && fallback !== current ? { configId: option.id, value: fallback } : null,
+  };
 }
 
 export function resolveEffortConfigUpdate(
@@ -246,16 +252,13 @@ export function resolveEffortConfigUpdate(
   options: readonly SessionConfigOption[],
   cfg?: AcpConfigOptionsConfig,
 ): { configId: string; value: string } | null {
-  if (requestedEffort === null || requestedEffort === "") return null;
+  const requested = requestedEffort?.trim();
+  if (!requested) return null;
   const option = findEffortConfigOption(options, cfg);
-  if (!option && !cfg?.resolveEffortValue) return null;
-  const value = cfg?.resolveEffortValue
-    ? cfg.resolveEffortValue(requestedEffort, option, options)
-    : matchSelectValue(requestedEffort, option, true);
-  if (value === null || value === "") return null;
-  const configId = option?.id ?? cfg?.effortOptionIds?.[0] ?? "reasoning_effort";
-  if (option?.type === "select" && option.currentValue === value) return null;
-  return { configId, value };
+  if (option?.type !== "select") return null;
+  const candidate = cfg?.resolveEffortValue ? cfg.resolveEffortValue(requested, option, options) : requested;
+  const value = matchSelectValue(candidate, option);
+  return value && option.currentValue !== value ? { configId: option.id, value } : null;
 }
 
 export function activeModelFromConfigOptions(

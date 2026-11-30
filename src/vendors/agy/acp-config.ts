@@ -21,15 +21,16 @@ import {
   defaultClassifyAcpTurnError,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
-  resolveEffortConfigUpdate,
-  resolveModelConfigUpdate,
+  type AcpConfigOptionsConfig,
   type AcpDriverConfig,
   type AcpDriverOptions,
   type AcpLaunchContext,
+  type AcpModelAndEffortInput,
+  type AcpNormalizedModelAndEffort,
   type AcpPermissionDecisionContext,
 } from "../_common/acp/index.ts";
 import { realpathOrSelf } from "../_common/acp/driver-state.ts";
-import { extractDefaultMcpTool } from "../_common/acp/protocol.ts";
+import { extractDefaultMcpTool, findEffortConfigOption, findModelConfigOption } from "../_common/acp/protocol.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
 import { agyComposerBase } from "./composer.ts";
 import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace } from "./launch-workspace.ts";
@@ -183,9 +184,13 @@ export function buildAgyAcpLaunchArgs(context: AcpLaunchContext): string[] {
 }
 
 export function buildAgyAcpAdditionalDirs(context: AcpLaunchContext, launchWorkspace: string): string[] {
-  const seen = new Set<string>([dirComparisonKey(context.row.cwd)]);
+  return agyAdditionalDirs(context.row.cwd, [...context.row.addDirs, launchWorkspace]);
+}
+
+export function agyAdditionalDirs(cwd: string, dirs: readonly string[]): string[] {
+  const seen = new Set<string>([dirComparisonKey(cwd)]);
   const out: string[] = [];
-  for (const raw of [...context.row.addDirs, launchWorkspace]) {
+  for (const raw of dirs) {
     const trimmed = raw.trim();
     if (trimmed === "") continue;
     const key = dirComparisonKey(trimmed);
@@ -322,49 +327,46 @@ export function extractAgyAcpMcpTool(
   return null;
 }
 
-export function resolveAgyAcpModelAndEffort(params: {
-  model: string | null;
-  effort: string | null;
-  options: readonly SessionConfigOption[];
-}): Array<{ configId: string; value: string }> {
-  const rawModel = params.model?.trim() ?? "";
-  let effectiveEffort = params.effort?.trim() ?? "";
-  if (rawModel === "" && effectiveEffort === "") return [];
-
-  const modelCfg = { modelOptionIds: ["model"] };
-  const effortCfg = { effortOptionIds: ["thought_level", "reasoning_effort", "effort"] };
-  const modelOption = params.options.find((o) => o.id === "model" || o.category === "model") ?? null;
-  const effortOption =
-    params.options.find((o) => effortCfg.effortOptionIds.includes(o.id) || o.category === "thought_level") ?? null;
-
-  const modelChoices = flattenConfigSelectOptions(modelOption);
-  const effortChoices = flattenConfigSelectOptions(effortOption);
-  const knownEfforts = new Set<string>([
-    ...KNOWN_EFFORTS.map((e) => e.toLowerCase()),
-    ...effortChoices.map((c) => c.value.toLowerCase()),
-  ]);
-
-  let baseModel = rawModel;
-  if (rawModel !== "") {
-    const exactModel = modelChoices.some((c) => c.value.toLowerCase() === rawModel.toLowerCase());
-    if (!exactModel) {
-      const dash = rawModel.lastIndexOf("-");
-      if (dash > 0 && dash + 1 < rawModel.length) {
-        const suffix = rawModel.slice(dash + 1).toLowerCase();
-        if (knownEfforts.has(suffix)) {
-          baseModel = rawModel.slice(0, dash);
-          if (effectiveEffort === "") effectiveEffort = suffix;
-        }
-      }
-    }
+export function normalizeAgyAcpModelAndEffort(params: AcpModelAndEffortInput): AcpNormalizedModelAndEffort {
+  const model = params.model?.trim() || null;
+  const effort = params.effort?.trim() || null;
+  const choices = flattenConfigSelectOptions(findModelConfigOption(params.options));
+  if (!model || choices.some((c) => c.value.toLowerCase() === model.toLowerCase())) return { model, effort };
+  const dash = model.lastIndexOf("-");
+  const suffix = model.slice(dash + 1).toLowerCase();
+  const effortChoices = flattenConfigSelectOptions(findEffortConfigOption(params.options, agyAcpConfigOptions()));
+  if (dash > 0 && (KNOWN_EFFORTS.includes(suffix) || effortChoices.some((c) => c.value.toLowerCase() === suffix))) {
+    return { model: model.slice(0, dash), effort: effort ?? suffix };
   }
+  return { model, effort };
+}
 
-  const updates: Array<{ configId: string; value: string }> = [];
-  const modelUpdate = resolveModelConfigUpdate(baseModel || null, params.options, modelCfg);
-  if (modelUpdate) updates.push(modelUpdate);
-  const effortUpdate = resolveEffortConfigUpdate(effectiveEffort || null, params.options, effortCfg);
-  if (effortUpdate) updates.push(effortUpdate);
-  return updates;
+export function resolveAgyAcpModelValue(
+  requestedModel: string,
+  option: SessionConfigOption | null,
+  _allOptions: readonly SessionConfigOption[],
+  requestedEffort?: string | null,
+): string | null {
+  const choices = flattenConfigSelectOptions(option);
+  const model = requestedModel.trim().toLowerCase();
+  const exact = choices.find((c) => c.value === requestedModel) ?? choices.find((c) => c.value.toLowerCase() === model);
+  if (exact) return exact.value;
+  const tier = choices.find((c) => requestedEffort && c.value.toLowerCase() === model + "-" + requestedEffort.trim().toLowerCase());
+  if (tier) return tier.value;
+  const variants = choices.filter((c) => {
+    const value = c.value.toLowerCase();
+    return value.startsWith(model + "-") && KNOWN_EFFORTS.includes(value.slice(model.length + 1));
+  });
+  return variants.length === 1 ? variants[0]!.value : null;
+}
+
+export function agyAcpConfigOptions(): AcpConfigOptionsConfig & Record<string, unknown> {
+  return {
+    modelOptionIds: ["model"],
+    effortOptionIds: ["thought_level", "reasoning_effort", "effort"],
+    normalizeModelAndEffort: normalizeAgyAcpModelAndEffort,
+    resolveModelValue: resolveAgyAcpModelValue,
+  };
 }
 
 export function matchesAgyAcpStaleProcess(
@@ -405,7 +407,7 @@ function classifyAgyTurnError(error: unknown): { subtype: string; message: strin
   return base;
 }
 
-function isAgySessionNotFoundError(error: unknown): boolean {
+export function isAgySessionNotFoundError(error: unknown): boolean {
   if (defaultIsAcpSessionNotFoundError(error)) return true;
   return /\bno conversation\b/i.test(errorMessage(error));
 }
@@ -461,11 +463,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       systemPromptInjection: "never",
       extraAdditionalDirectories: (ctx) => buildAgyAcpAdditionalDirs(ctx, workspaceFor(ctx)),
     },
-    configOptions: {
-      modelOptionIds: ["model"],
-      effortOptionIds: ["thought_level", "reasoning_effort", "effort"],
-      combineModelAndEffort: (params) => resolveAgyAcpModelAndEffort(params),
-    },
+    configOptions: agyAcpConfigOptions(),
     permissions: {
       allowOptionKinds: ["allow_once", "allow_always"],
       rejectOptionKinds: ["reject_once", "reject_always"],

@@ -1,11 +1,11 @@
 // Invariant: sandbox runtime preparation never widens write or read access into dataDir, protectedRoots, or secretPaths; every generated temp file stays inside tmpDir and every launch shim lives read-only inside launchDir.
 import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
-import { boundedJson, safeCachePath, standardCaches } from "./npx-cache.ts";
+import { boundedJson, configuredNpmCache, defaultNpmCache, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
 export type SandboxRuntimeMode = "worker_normal" | "worker_readonly" | "mcp_probe";
@@ -42,6 +42,8 @@ export type CachedNpxResolution =
     };
 
 export interface ResolveCachedNpxInput {
+  readonly lookupCache?: string;
+  readonly isolatedCache?: string;
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -81,6 +83,7 @@ export interface McpProbeEnvInput {
 
 export interface WriteLaunchNpxShimInput {
   readonly lookupCache?: string;
+  readonly isolatedCache?: string;
   readonly launchBinDir: string;
   readonly homeDir: string;
   readonly platform?: NodeJS.Platform;
@@ -89,12 +92,21 @@ export interface WriteLaunchNpxShimInput {
 }
 
 export function resolveReadonlyCacheDirs(input: ReadonlyCacheDirsInput): string[] {
-  const standard = standardCaches(input.homeDir, input.platform ?? process.platform);
+  const platform = input.platform ?? process.platform;
   const env = input.env ?? {};
-  const candidates = [...new Set([...standard, env.npm_config_cache ?? env.NPM_CONFIG_CACHE, env.XDG_CACHE_HOME, env.UV_CACHE_DIR])];
-  return candidates.filter((dir): dir is string => {
-    if (!dir || !safeCachePath(dir, input)) return false;
-    if (input.ensureExists && standard.includes(dir)) {
+  const native = platform === "win32" ? [
+    defaultNpmCache(input.homeDir, env, platform),
+    win32.join(env.LOCALAPPDATA || win32.join(input.homeDir, "AppData", "Local"), "uv"),
+  ] : [];
+  const lookup = [...native, configuredNpmCache(env), env.XDG_CACHE_HOME, env.UV_CACHE_DIR]
+    .filter((dir): dir is string => !!dir && safeCachePath(dir, input));
+  return [...new Set([...checkedStandardCaches(input), ...lookup])];
+}
+
+function checkedStandardCaches(input: ReadonlyCacheDirsInput): string[] {
+  return standardCaches(input.homeDir, input.platform ?? process.platform).filter(dir => {
+    if (!safeCachePath(dir, input)) return false;
+    if (input.ensureExists) {
       try {
         mkdirSync(dir, { recursive: true, mode: 0o700 });
         return safeCachePath(dir, input) && lstatSync(dir).isDirectory();
@@ -105,8 +117,8 @@ export function resolveReadonlyCacheDirs(input: ReadonlyCacheDirsInput): string[
 }
 
 export function writableStandardCaches(homeDir: string, policy: ReadonlyPolicy, platform = process.platform): string[] {
-  return resolveReadonlyCacheDirs({
-    homeDir, platform, ensureExists: true, secretPaths: policy.secretPaths,
+  return checkedStandardCaches({
+    homeDir, platform, ensureExists: platform !== "win32", secretPaths: policy.secretPaths,
     protectedRoots: [...policy.protectedRoots ?? [], ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [], ...policy.stateDir ? [policy.stateDir] : []],
   });
 }
@@ -133,7 +145,8 @@ export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSa
   const platform = input.platform ?? process.platform;
   const env: Record<string, string> = npmEnv(tmpDir);
   if (input.mode !== "worker_normal") {
-    Object.assign(env, { npm_config_cache: join(tmpDir, "npm-cache"), XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
+    const cache = join(tmpDir, "npm-cache");
+    Object.assign(env, { NPM_CONFIG_CACHE: cache, npm_config_cache: cache, XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
   }
   if (!input.outerOsSandboxed || input.mode === "mcp_probe" || (platform !== "darwin" && platform !== "linux")) return { env, launchBinDir };
   const plugin = join(tmpDir, "cd4a");

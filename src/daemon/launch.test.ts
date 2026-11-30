@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -206,6 +206,16 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(launchFingerprint({ ...base, skills: "a\nb" })).not.toBe(launchFingerprint({ ...base, skills: "a\nc" }));
     expect(launchFingerprint({ ...base, skills: taskGraphSkillCatalogEntry() })).toBe(launchFingerprint({ ...base, skills: taskGraphSkillCatalogEntry() }));
     expect(taskGraphSkillCatalogEntry()).not.toContain("## 建图");
+  });
+
+  it.skipIf(process.platform === "win32")("prepares a Worker through a trusted data-root alias", async () => {
+    const alias = join(dir, "alias");
+    symlinkSync(dir, alias, "dir");
+    launchDir = join(alias, "state", "launch");
+    const cwd = join(dir, "worktree");
+    contexts.set(9, workerContext({ worktreePath: cwd }));
+    const files = await make()(row(9, cwd, "worker"));
+    expect(readFileSync(join(files.env.PLUGIN_DATA!, "cd4a.config.json"), "utf8")).toContain("chromeArg");
   });
 
   it("Worker：不写、不挂任务图技能（没有 skillsDir，提示词里没有路径）；启动目录里残留的也删掉", async () => {

@@ -3,6 +3,7 @@ import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, ope
 import { basename, dirname, join, posix, win32 } from "node:path";
 import { NPX_CACHE_SCAN_MAX_ENTRIES, NPX_MANIFEST_MAX_BYTES } from "../../shared/limits.ts";
 import { openRegularFileNoFollowSync } from "../platform/win32/fs-safe.ts";
+import { mergePathPrependedEnv } from "../platform/win32/spawn-resolution.ts";
 import { isPathInsideOrEqual, normalizePathForComparison } from "../platform/win32/path-key.ts";
 import type { CachedNpxFallbackReason, CachedNpxResolution, ReadonlyCacheDirsInput, ResolveCachedNpxInput } from "./sandbox-runtime.ts";
 
@@ -12,8 +13,26 @@ export function standardCaches(home: string, platform: NodeJS.Platform): string[
     p.join(home, ".cache"),
     ...(platform === "darwin" ? [p.join(home, "Library", "Caches")] : []),
     p.join(home, ".npm"),
-    ...(platform === "win32" ? ["npm-cache", "uv"].map(d => p.join(home, "AppData", "Local", d)) : []),
   ];
+}
+
+export function configuredNpmCache(env: NodeJS.ProcessEnv, isolatedCache?: string): string | undefined {
+  return [env.npm_config_cache, env.NPM_CONFIG_CACHE].find(value => value && value !== isolatedCache);
+}
+
+export function defaultNpmCache(home: string, env: NodeJS.ProcessEnv, platform = process.platform): string {
+  return platform === "win32"
+    ? win32.join(env.LOCALAPPDATA || win32.join(home, "AppData", "Local"), "npm-cache")
+    : join(home, ".npm");
+}
+
+export function cachedNpxLaunch(cached: Extract<CachedNpxResolution, { kind: "resolved" }>, env: NodeJS.ProcessEnv) {
+  const nodeScript = process.platform === "win32" && !cached.executable.toLowerCase().endsWith(".exe");
+  return {
+    command: nodeScript ? process.execPath : cached.executable,
+    args: nodeScript ? [cached.executable, ...cached.args] : [...cached.args],
+    env: mergePathPrependedEnv(env, join(cached.cacheDir, "node_modules", ".bin"), env.PATH),
+  };
 }
 
 export function safeCachePath(path: string, input: ReadonlyCacheDirsInput): boolean {
@@ -91,7 +110,9 @@ function resolveEntry(dir: string, pkg: string, spec: string, input: ResolveCach
   }
   if (!/^[\w@-][\w.-]*$/.test(key)) return fallback("unsafe_target");
   if (localShadow(input.cwd, key)) return fallback("local_bin_present");
-  const link = join(modules, ".bin", key);
+  const binDir = join(modules, ".bin");
+  if (!safeCachePath(binDir, input)) return fallback("unsafe_target");
+  const link = join(binDir, key);
   const platform = input.platform ?? process.platform;
   try {
     let target: string;
@@ -119,8 +140,7 @@ export function resolveCachedNpxCommand(input: ResolveCachedNpxInput): CachedNpx
   const pkg = match[1]!;
   if (localShadow(input.cwd, basename(pkg))) return fallback("local_bin_present");
   const env = input.env ?? {};
-  const cache = env.npm_config_cache || env.NPM_CONFIG_CACHE || ((input.platform ?? process.platform) === "win32"
-    ? win32.join(env.LOCALAPPDATA || win32.join(input.homeDir, "AppData", "Local"), "npm-cache") : join(input.homeDir, ".npm"));
+  const cache = configuredNpmCache(env, input.isolatedCache) ?? input.lookupCache ?? defaultNpmCache(input.homeDir, env, input.platform);
   if (!safeCachePath(cache, input)) return fallback("unsafe_cache_path");
   const root = join(cache, "_npx");
   const hash = createHash("sha512").update(spec).digest("hex").slice(0, 16);

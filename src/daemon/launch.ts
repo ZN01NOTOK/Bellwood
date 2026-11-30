@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import {
   DriverError,
   ENV_HUB_SOCK,
@@ -41,6 +41,8 @@ import type {
 } from "../shared/index.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
+import { normalizePathForComparison } from "./platform/win32/path-key.ts";
+import { configuredNpmCache } from "./driver/npx-cache.ts";
 import { prepareSandboxRuntime, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
 import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
@@ -206,13 +208,17 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     };
     const role = sessionRole(ctx);
     if (ctx.project !== null) mkdirSync(projectWorktreesDir(worktreesDir, ctx.project.id), { recursive: true });
-    const dir = sessionLaunchDir(launchDir, session.id);
+    const stateRoot = dirname(launchDir);
+    mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
+    const dir = sessionLaunchDir(join(realpathSync.native(stateRoot), basename(launchDir)), session.id);
     const promptOptions = role === "pm" ? { taskGraphSkillFile: taskGraphSkillFile(dir) } : {};
     const prompt = buildLaunchPrompt(ctx, session.cwd, promptOptions);
     const readonly = role === "worker" && ctx.worker !== null && ctx.worker.readonly;
     const extraRoots = options.protectedRoots?.();
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const sessionReadable = { launchDir: realpathOr(dir), extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
+    const realDir = realpathSync.native(dir);
+    if (normalizePathForComparison(realDir) !== normalizePathForComparison(dir)) throw new Error("Unexpected symlink in session launch directory");
+    const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     if (ctx.worker?.kind === "side_chat") {
@@ -317,7 +323,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         secretPaths: (readonlyPolicy ?? buildReadonlyPolicy({ homeDir, stateDir, env })).secretPaths,
       };
       writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds,
-        ...(readonly ? { lookupCache: env.npm_config_cache ?? env.NPM_CONFIG_CACHE ?? (platform === "win32" ? join(env.LOCALAPPDATA || join(homeDir, "AppData", "Local"), "npm-cache") : join(homeDir, ".npm")) } : {}) });
+        ...(readonly ? { lookupCache: configuredNpmCache(env), isolatedCache: join(tmpDir, "npm-cache") } : {}) });
       runtimeEnv = prepareSandboxRuntime({ mode: readonly ? "worker_readonly" : "worker_normal", platform, tmpDir,
         homeDir, launchBinDir, env, outerOsSandboxed: true, ...bounds }).env;
     }

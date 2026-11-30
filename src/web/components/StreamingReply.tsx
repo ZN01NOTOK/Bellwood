@@ -22,15 +22,17 @@ function PacedReply({ text }: { text: string }) {
     };
   }, [pacer]);
   const source = displayText(visible);
+  const initialLength = useRef(source.length).current;
   const completed = useRef({ prefix: "", blocks: [] as readonly string[] });
   const prior = source.startsWith(completed.current.prefix) ? completed.current : { prefix: "", blocks: [] };
   const references = /^ {0,3}\[[^\]\n]+\]:/m.test(source);
   const split = references ? { frozen: [], tail: source } : splitMarkdownBlocks(source.slice(prior.prefix.length));
   const blocks = references ? [] : split.frozen.length ? [...prior.blocks, ...split.frozen] : prior.blocks;
-  useLayoutEffect(() => { completed.current = { prefix: source.slice(0, source.length - split.tail.length), blocks }; });
+  const tailStart = source.length - split.tail.length;
+  useLayoutEffect(() => { completed.current = { prefix: source.slice(0, tailStart), blocks }; });
   const visibleBlocks = split.tail ? [...blocks, stabilizeStreamingTail(split.tail)] : blocks;
   return <article data-side="left" data-streaming="true" className="w-full min-w-0 text-body leading-relaxed">
-    {visibleBlocks.map((block, i) => <Markdown key={i} text={block} reveal={i === blocks.length && !document.hidden} />)}
+    {visibleBlocks.map((block, i) => <Markdown key={i} text={block} reveal={i === blocks.length && tailStart >= initialLength && !document.hidden} />)}
   </article>;
 }
 

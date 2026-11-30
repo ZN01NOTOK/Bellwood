@@ -25,6 +25,7 @@ it("shows the full received prefix on returning and paces only subsequent text",
   expect(screen.queryByText("Existing text")).toBeNull();
   view.rerender(<StreamingReply source={source} />);
   expect(screen.getByText("Existing text")).toBeVisible();
+  expect(screen.getByText("Existing text").closest(".markdown")).not.toHaveClass("stream-tail");
   expect(frame).not.toHaveBeenCalled();
   act(() => source.store.applyStreamEvent({ ...stream, mode: "append", streamSeq: 2, delta: " more" }));
   expect(screen.getByText("Existing text")).toBeVisible();

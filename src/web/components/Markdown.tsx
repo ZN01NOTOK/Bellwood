@@ -181,7 +181,7 @@ export const Markdown = memo(function Markdown({ text, files = NO_FILES, message
   );
   const context = useMemo(() => ({ files, messageId }), [files, messageId]);
   const rendered = useMemo(
-    () => reveal && !/^(?: {4}|\t)/.test(text) && /^[\p{L}\p{N} ,，。！？；：]+$/u.test(text) ? <p>{text}</p> : (
+    () => reveal !== undefined && !/^(?: {4}|\t)/.test(text) && /^[\p{L}\p{N} ,，。！？；：]+$/u.test(text) ? <p>{text}</p> : (
       <ReactMarkdown remarkPlugins={remarkPlugins} components={COMPONENTS}>
         {text}
       </ReactMarkdown>

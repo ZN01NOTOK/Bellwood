@@ -351,13 +351,13 @@ describe("派活：在 worktree 里干（主文件夹是有提交的 git 仓库�
     expect(sessionRow(workerSessionId(start({ vendor: "agy", effort: "low" }).data.worker.id))).toMatchObject({ model: null, effort: "low" });
   });
 
-  it("agy：完整 ID 的档位和 --effort 对不上、思考程度不在清单里：invalid，说清楚怎么改；支持 --effort Extra", () => {
+  it("agy：完整 ID 的档位和 --effort 对不上、思考程度不在清单里：invalid，说清楚怎么改；支持 --effort XHigh", () => {
     repos.add(main);
     expectLedgerError(() => start({ vendor: "agy", model: "gemini-4-argon-low", effort: "high" }), "invalid", /gemini-4-argon-low.*low.*high/);
     expectLedgerError(() => start({ vendor: "agy", model: "gemini-4-argon", effort: "max" }), "invalid", /思考程度只能是 low、medium、high、xhigh/);
-    const extraWorker = start({ vendor: "agy", model: "gemini-4-neon", effort: "Extra" }).data.worker;
-    expect(extraWorker).toMatchObject({ model: "gemini-4-neon", effort: "xhigh" });
-    expect(sessionRow(workerSessionId(extraWorker.id))).toMatchObject({ vendor: "agy", model: "gemini-4-neon", effort: "xhigh" });
+    const worker = start({ vendor: "agy", model: "gemini-4-neon", effort: "XHigh" }).data.worker;
+    expect(worker).toMatchObject({ model: "gemini-4-neon", effort: "xhigh" });
+    expect(sessionRow(workerSessionId(worker.id))).toMatchObject({ vendor: "agy", model: "gemini-4-neon", effort: "xhigh" });
   });
 
   it("主文件夹有没提交的改动：返回的话提醒 Worker 看不到这些改动", () => {

@@ -72,6 +72,7 @@ describe("厂商清单", () => {
       ["claude-opus-5-5", "Claude Opus 5.5"],
       ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
       ["gpt-oss-120b", "GPT-OSS 120B"],
+      ["gemini-4-neon", "Gemini 4 Neon"],
     ]);
     expect(agy.models.customModel).toBe(true);
     expect(agy.models.customModelExample).toBe("如 gemini-4-argon");
@@ -241,7 +242,7 @@ describe("界面上的叫法", () => {
 
   it("effortLabel：按各厂商应用显示名映射，动态名单优先，未知值回退原样", () => {
     expect(effortLabel(null, "agy")).toBe("默认");
-    expect(effortLabel("xhigh", "agy")).toBe("Extra");
+    expect(effortLabel("xhigh", "agy")).toBe("XHigh");
     expect(effortLabel("xhigh", "claude")).toBe("Extra");
     expect(effortLabel("xhigh", "codex")).toBe("Extra high");
     expect(effortLabel("xhigh", "cursor")).toBe("Extra High");
@@ -255,8 +256,8 @@ describe("界面上的叫法", () => {
   });
 
   it("normalizeEffortInput：把各厂商显示名还原成标准键值，不破坏大小写校验和旧数据", () => {
-    expect(normalizeEffortInput("agy", "Extra")).toBe("xhigh");
-    expect(normalizeEffortInput("agy", "extra")).toBe("xhigh");
+    expect(normalizeEffortInput("agy", "XHigh")).toBe("xhigh");
+    expect(normalizeEffortInput("agy", "xhigh")).toBe("xhigh");
     expect(normalizeEffortInput("claude", "Extra")).toBe("xhigh");
     expect(normalizeEffortInput("codex", "Extra high")).toBe("xhigh");
     expect(normalizeEffortInput("codex", "Extra High")).toBe("xhigh");

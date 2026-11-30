@@ -197,6 +197,7 @@ export interface AcpTimeoutsConfig {
 
 export interface AcpErrorConfig {
   classifyTurnError?: (error: unknown) => { subtype: string; message: string };
+  classifyStandaloneReply?: (text: string) => { subtype: string; message: string } | null;
   isSessionNotFoundError?: (error: unknown) => boolean;
 }
 

@@ -197,7 +197,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     const { ws } = await bootApp(snapshot);
-    expect(screen.getByRole("button", { name: "New side chat" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Side chat" })).toBeInTheDocument();
     composerSpy.mockClear();
     turnSpy.mockClear();
     sidebarSpy.mockClear();

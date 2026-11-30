@@ -1,3 +1,5 @@
+import { SideChatDraftPanel } from "./components/SideChatDraftPane.tsx";
+import type { SideChatNavigation } from "./use-side-chat.ts";
 import { useMemo, type ReactNode } from "react";
 import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
 import { AccountSettings } from "./components/AccountSettings.tsx";
@@ -20,6 +22,7 @@ import type { WorkPanelTab } from "./work-panel-model.ts";
 import { Loader2 } from "./ui/icons.ts";
 
 interface SurfaceChrome {
+  hidePanel: () => void;
   leading: ReactNode;
   toolbar: ReactNode;
   panelLayout: "side" | "page";
@@ -33,6 +36,7 @@ interface WorkbenchSurfacesProps {
   content: ShellContent;
   mobile: boolean;
   chrome: SurfaceChrome;
+  sideChat: SideChatNavigation;
   onManageLocalProviders: () => void;
   onManageCurrentProviders: () => void;
 }
@@ -97,16 +101,20 @@ function ConversationPane({
   toolbar,
   notices,
   onManageCurrentProviders,
+  sideChat,
 }: {
   model: ShellModel;
   content: ShellContent;
   mobile: boolean;
+  sideChat: SideChatNavigation;
   leading?: React.ReactNode;
   toolbar?: React.ReactNode;
   notices: React.ReactNode;
   onManageCurrentProviders: () => void;
 }) {
   const { state, hub, current } = model;
+  const actions = useMemo(() => ({ ...c.actions, onOpenWorker: sideChat.openFromConversation }),
+    [c.actions, sideChat.openFromConversation]);
   if (state.phase !== "ready") return <DeviceWaiting connecting={current.status === "connecting"} name={current.info.name} />;
   if (c.active && c.view) {
     return (
@@ -114,6 +122,9 @@ function ConversationPane({
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
+        onSideChatDraft={sideChat.open}
+        sideChatActive={sideChat.draft !== null}
+        onSideChatSend={sideChat.send}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
         entry={c.active}
         view={c.view}
@@ -130,7 +141,7 @@ function ConversationPane({
         onStop={hub.stop}
         onRewind={hub.rewind}
         onLoadOlder={c.handleLoadOlder}
-        actions={c.actions}
+        actions={actions}
         focus={c.focus}
         onFocusDone={c.clearFocus}
         onOpenProfile={c.openProfile}
@@ -155,7 +166,7 @@ function useNotices(model: ShellModel, c: ShellContent, id: number | null, onMan
     [health, reconnecting, offline, listFailed, onManageProviders]);
 }
 
-export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
+export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
   const { current, fleet, navigation, state } = model;
   const { nav } = navigation;
   const routerNotices = useNotices(model, c, null, onManageCurrentProviders);
@@ -238,6 +249,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
                 model={model}
                 content={c}
                 mobile={mobile}
+                sideChat={sideChat}
                 leading={chrome.leading}
                 toolbar={chrome.toolbar}
                 notices={pmNotices}
@@ -250,14 +262,17 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
       {state.phase === "ready" && set.panel !== null && (
         <Surface id="panel" key={set.panel}>
           <AccentScope color={color}>
-            <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />
+            {sideChat.draft && c.active
+              ? <SideChatDraftPanel view={sideChat.draft} pmName={c.active.name} look={c.active.look} mobile={mobile}
+                  onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
+              : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
           </AccentScope>
         </Surface>
       )}
       {state.phase === "ready" && set.worker !== null && c.openWorker !== null && (
         <Surface id="worker" key={set.worker}>
           <AccentScope color={color}>
-            <WorkerWorkPanel model={model} content={c} layout={chrome.panelLayout} notices={workerNotices} onBack={chrome.onBack} workerId={c.openWorker} />
+            <WorkerWorkPanel model={model} content={c} layout={chrome.panelLayout} notices={workerNotices} exitSideChat={sideChat.exit} onBack={chrome.onBack} workerId={c.openWorker} />
           </AccentScope>
         </Surface>
       )}

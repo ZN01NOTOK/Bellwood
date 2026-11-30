@@ -9,6 +9,8 @@ import { ArrowLeft, X } from "../ui/icons.ts";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
 import { useCompletedWork } from "../useCompletedWork.ts";
 import { activeWorkOf, type WorkPanelTab } from "../work-panel-model.ts";
+import { errorText } from "../format.ts";
+import { useClient } from "../device-scope.tsx";
 import { ActiveTab } from "./ActiveTab.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CompletedTab } from "./CompletedTab.tsx";
@@ -74,6 +76,7 @@ export function WorkPanelHeader({
 
 export interface WorkPanelDetailHeaderProps {
   title: React.ReactNode;
+  closeLabel?: string;
   backLabel: string;
   onBack: () => void;
   /** Omitted on full-screen phone pages where Back is the sole exit. */
@@ -88,6 +91,7 @@ export function WorkPanelDetailHeader({
   onBack,
   onClose,
   actions,
+  closeLabel = "Close work panel",
 }: WorkPanelDetailHeaderProps): React.ReactElement {
   return (
     <header data-window-drag className="work-panel-header flex h-11 shrink-0 items-center gap-2 px-3">
@@ -101,8 +105,8 @@ export function WorkPanelDetailHeader({
           variant="ghost"
           size="icon-sm"
           className="work-panel-close shrink-0"
-          aria-label="Close work panel"
-          title="Close work panel"
+          aria-label={closeLabel}
+          title={closeLabel}
           onClick={onClose}
         >
           <X className="size-4" aria-hidden="true" />
@@ -191,6 +195,7 @@ export function WorkPanelTabsSheet({
   onNeedWorkers,
   onExpand,
   subscribeTaskGraphs,
+  readOnly,
   info,
 }: {
   layout: "side" | "page";
@@ -209,8 +214,27 @@ export function WorkPanelTabsSheet({
   onNeedWorkers: (ids: WorkerId[]) => void;
   onExpand?: () => void;
   subscribeTaskGraphs: (listener: (graph: TaskGraph) => void) => () => void;
+  readOnly?: boolean;
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
 }): React.ReactElement {
+  const client = useClient();
+  const [closing, setClosing] = useState<ReadonlySet<number>>(new Set());
+  const [closeError, setCloseError] = useState("");
+  const closeSideChat = useCallback(async (id: number) => {
+    setClosing(ids => new Set(ids).add(id));
+    setCloseError("");
+    try {
+      await client.postEndWorker(id);
+    } catch (cause) {
+      setCloseError(errorText(cause).text);
+    } finally {
+      setClosing(ids => {
+        const next = new Set(ids);
+        next.delete(id);
+        return next;
+      });
+    }
+  }, [client]);
   const activeWork = useMemo(() => activeWorkOf(graphs, workers), [graphs, workers]);
   const completedQuery = useCompletedWork(pmId, info?.detailHeader === undefined);
   const [zoomed, setZoomed] = useState<{ id: TaskGraphId; title: string; terminal: TaskGraph | null; decisionKey?: TaskNodeKey } | null>(null);
@@ -258,7 +282,10 @@ export function WorkPanelTabsSheet({
         tabs={{ value: tab, onSelect: onSelectTab }}
       >
         <TabsContent value="active" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
+          {closeError && <div role="alert" className="px-3 py-2 text-minor text-danger">{closeError}</div>}
           <ActiveTab
+            onCloseSideChat={readOnly ? undefined : closeSideChat}
+            closingSideChatIds={closing}
             work={activeWork}
             workers={workers}
             {...(asks !== undefined ? { asks } : {})}

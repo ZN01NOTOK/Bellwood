@@ -26,6 +26,7 @@ import { quotaMeterOf } from "./rail-model.ts";
 import { useResourcesAttention } from "./resources-model.ts";
 import { quotaUsage } from "./selectors.ts";
 import { useDesktopShellFloor, useMobileShell } from "./shell-layout.ts";
+import { useSideChatNavigation } from "./use-side-chat.ts";
 import { workPanelOf } from "./side-panel.ts";
 import { useShellModel } from "./shell-model.ts";
 import { Button } from "./ui/button.tsx";
@@ -221,13 +222,20 @@ function Workbench({
     if (keepPanelOpen.current) keepPanelOpen.current = false;
     else setDrawerOpen(false);
   }, [route, current.key]);
-  const panelContent = workPanelOf({ route, open: c.railOpen, tab: c.workTab });
+  const showMobileList = useCallback((routeChanges: boolean) => {
+    if (!mobile) return;
+    keepPanelOpen.current = routeChanges;
+    setDrawerOpen(true);
+  }, [mobile]);
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList);
+  const panelContent = workPanelOf({ route, open: c.railOpen, tab: c.workTab, sideChatDraft: sideChat.draft });
   const desktopPanel = !c.routerActive && state.phase === "ready" && panelContent !== null &&
     (panelContent.kind !== "info" || c.profile !== null);
   const mobilePanel = !c.routerActive && state.phase === "ready" && (
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
-  const panel = (mobile ? mobilePanel : desktopPanel) ? c.openWorker === null ? "panel" : "worker" : null;
+  const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
+  const panel = showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
 
   const back = useCallback(() => {
     mobileBack(
@@ -237,7 +245,15 @@ function Workbench({
     );
   }, [route?.view, c.activeId, current.key, replace]);
 
+  const { draft: sideDraft, discard } = sideChat;
   const toggleWorkPanel = useCallback(() => {
+    if (sideDraft) {
+      discard();
+      c.toggleRail(false);
+      setDrawerOpen(false);
+      if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
+      return;
+    }
     if (mobile) {
       setDrawerOpen((open) => !open);
     } else if (c.activeId !== null && desktopPanel && (route?.view === "worker" || route?.view === "profile")) {
@@ -246,7 +262,7 @@ function Workbench({
     } else {
       c.toggleRail();
     }
-  }, [mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [sideDraft, discard, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>
@@ -254,7 +270,7 @@ function Workbench({
     </Button>
   ) : null, [mobile, back]);
   const closeMobilePanel = useCallback(() => setDrawerOpen(false), []);
-  const panelOpen = mobile ? drawerOpen : desktopPanel;
+  const panelOpen = sideDraft !== null || (mobile ? drawerOpen : desktopPanel);
   const toolbar = useMemo(() => c.activeId === null ? null : (
     <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} />
   ), [c.activeId, panelOpen, c.railAttention, c.look, toggleWorkPanel]);
@@ -287,7 +303,9 @@ function Workbench({
         mobile={mobile}
         onManageLocalProviders={openLocalProviders}
         onManageCurrentProviders={openCurrentProviders}
+        sideChat={sideChat}
         chrome={{
+          hidePanel: toggleWorkPanel,
           leading,
           toolbar,
           panelLayout: mobile ? "page" : "side",

@@ -203,7 +203,7 @@ describe("side chat UX redesign daemon acceptance scenarios (pre-implementation 
     expect(hasSideChatInitialInput("", 1)).toBe(true);
     expect(countSideChatRows()).toEqual({ workers: 0, sideChats: 0, workerConvs: 0, workerSessions: 0 });
 
-    const uiCtx = createUiCtx({ db, ledger, token: "ux-test-token", uploadsDir: root, sentFilesDir: root, staticDir: root });
+    const uiCtx = createUiCtx({ db, ledger, token: "side-chat-ux-test-token", uploadsDir: root, sentFilesDir: root, staticDir: root });
     registerSideChatRoutes(uiCtx.app, uiCtx);
     try {
       const res = await uiCtx.app.inject({

@@ -1,4 +1,5 @@
-// Invariant: side-chat triggers carry zero explanatory subtext and preserve composer-row vertical geometry.
+import { useId, useState } from "react";
+import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover.tsx";
 import { Button } from "../ui/button.tsx";
 import { MessageSquare } from "../ui/icons.ts";
 
@@ -18,11 +19,24 @@ export interface BusyDraftSideChatButtonProps {
   onMoveDraftToSideChat: () => void;
 }
 
-export function SideChatHeaderButton({ openCount, disabled, busy, onStartSideChat }: SideChatHeaderButtonProps) {
-  return <Button variant="ghost" size="icon-sm" className="relative shrink-0" aria-label="New side chat" title="New side chat" disabled={disabled || busy} onClick={onStartSideChat}>
-    <MessageSquare className="size-4" />
-    {openCount > 0 && <span aria-hidden="true" className="absolute top-1 right-1 size-2 rounded-full bg-brand-ink ring-2 ring-background" />}
-  </Button>;
+export function SideChatHeaderButton({ openCount, disabled, busy, pmName = "the PM", active, onStartSideChat }: SideChatHeaderButtonProps) {
+  const [showTip, setShowTip] = useState(false);
+  const tipId = useId();
+  return <Popover open={showTip} onOpenChange={setShowTip}>
+    <PopoverAnchor asChild>
+      <Button variant="ghost" size="sm" className="shrink-0 px-2.5" aria-label={openCount > 0 ? `Side chat (${openCount} open)` : "Side chat"} aria-expanded={active} aria-describedby={showTip ? tipId : undefined}
+        disabled={disabled || busy} onMouseEnter={() => setShowTip(true)} onMouseLeave={() => setShowTip(false)}
+        onFocus={event => setShowTip(event.currentTarget.matches(":focus-visible"))} onBlur={() => setShowTip(false)}
+        onClick={() => { setShowTip(false); onStartSideChat(); }}>
+        <MessageSquare className="size-3.5" />Side chat
+        {openCount > 0 && <span className="tabular-nums">{openCount}</span>}
+      </Button>
+    </PopoverAnchor>
+    <PopoverContent role="tooltip" id={tipId} align="end" className="pointer-events-none min-w-0 max-w-[calc(100vw-2rem)] px-2.5 py-1.5 text-minor"
+      onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
+      Chat with a read-only copy of {pmName} without interrupting work
+    </PopoverContent>
+  </Popover>;
 }
 
 export function BusyDraftSideChatButton({ visible, disabled, onMoveDraftToSideChat }: BusyDraftSideChatButtonProps) {

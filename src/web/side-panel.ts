@@ -34,8 +34,9 @@ export interface WorkPanelInput {
   sideChatDraft?: SideChatDraftView | null;
 }
 
-export function workPanelOf({ route, open, tab }: WorkPanelInput): WorkPanelContent | null {
+export function workPanelOf({ route, open, tab, sideChatDraft }: WorkPanelInput): WorkPanelContent | null {
   if (route === null || route.view === "router" || route.view === "settings") return null;
+  if (sideChatDraft) return { kind: "side_chat_draft", draft: sideChatDraft };
   if (route.view === "worker") return { kind: "worker", workerId: route.id };
   if (route.view === "profile") return { kind: "info", pmId: route.pmId, page: route.page ?? null };
   return open ? { kind: "tab", tab } : null;
@@ -67,27 +68,27 @@ export function workPanelExitsOf(
   return { close: conversation, back: null };
 }
 
-/**
- * Precondition: current is the active WorkPanelContent before opening a side chat (or null if closed), and fallbackTab is the remembered list tab.
- * Postcondition: captures a non-closed WorkPanelReturnTarget so exiting side chat restores the prior Worker detail, Info page, or list tab instead of collapsing WorkPanel.
- */
 export function captureSideChatReturnTarget(
-  _current: WorkPanelContent | null,
-  _fallbackTab: Exclude<WorkPanelTab, "info">,
+  current: WorkPanelContent | null,
+  fallbackTab: Exclude<WorkPanelTab, "info">,
 ): WorkPanelReturnTarget {
-  throw new Error("Not implemented");
+  return current?.kind === "side_chat_draft" ? current.draft.returnTarget : current ?? { kind: "tab", tab: fallbackTab };
 }
 
-/**
- * Precondition: returnTarget was captured on entry (or null if opened directly); conversation is the owning PM conversation route.
- * Postcondition: resolves the destination route with keepPanelOpen = true, restoring the prior Worker when still present and not the closing conversation, Info page, or remembered list tab.
- */
-export function resolveSideChatExit(_input: {
+export function resolveSideChatExit({ returnTarget, conversation, fallbackTab, closingWorkerId, hasWorker }: {
   returnTarget: WorkPanelReturnTarget | null;
   conversation: Extract<ScopedRoute, { view: "conversation" }>;
   fallbackTab: Exclude<WorkPanelTab, "info">;
   closingWorkerId?: ConversationId | null;
   hasWorker?: (id: ConversationId) => boolean;
 }): ResolvedSideChatExit {
-  throw new Error("Not implemented");
+  const device = conversation.device === undefined ? {} : { device: conversation.device };
+  if (returnTarget?.kind === "worker" && returnTarget.workerId !== closingWorkerId && hasWorker?.(returnTarget.workerId)) {
+    return { route: { view: "worker", id: returnTarget.workerId, ...device }, keepPanelOpen: true };
+  }
+  if (returnTarget?.kind === "info") {
+    const page = returnTarget.page === null ? {} : { page: returnTarget.page };
+    return { route: { view: "profile", pmId: returnTarget.pmId, ...page, ...device }, keepPanelOpen: true };
+  }
+  return { route: conversation, tab: returnTarget?.kind === "tab" ? returnTarget.tab : fallbackTab, keepPanelOpen: true };
 }

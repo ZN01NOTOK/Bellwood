@@ -1,40 +1,113 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_OPEN_SIDE_CHATS_PER_PM } from "../shared/index.ts";
-import { useClient } from "./device-scope.tsx";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
+import { routeDeviceOf } from "./devices.ts";
 import { errorText, newClientId } from "./format.ts";
-import { uploadFiles, type DraftSlot, type StagedFiles } from "./upload.ts";
+import { routeHash } from "./route.ts";
+import { activeSideChatDraftFor, createReturnTargetStore, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
+import { openSideChatsOfPm } from "./side-chat-selectors.ts";
+import { captureSideChatReturnTarget, resolveSideChatExit, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
+import { uploadFiles } from "./upload.ts";
 
-export function useStartSideChat(pmId: number | null, openCount: number, draft: DraftSlot, staging: StagedFiles, onOpen: (id: number) => void) {
-  const client = useClient();
+export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
+
+export function useSideChatSend(send: SideChatSend) {
   const pending = useRef(false);
-  const retry = useRef<{ pmId: number; text: string; files: File[]; id: string } | null>(null);
+  const retry = useRef<{ text: string; files: File[]; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const limitReached = openCount >= MAX_OPEN_SIDE_CHATS_PER_PM;
-  const limitError = "End an open side chat first";
-  useEffect(() => {
-    if (!limitReached) setError(current => current === limitError ? "" : current);
-  }, [limitReached]);
-  const start = useCallback(async (move: boolean) => {
-    if (pmId === null || pending.current) return;
-    if (limitReached) { setError(limitError); return; }
+  const submit = useCallback(async (text: string, files: File[]) => {
+    if (pending.current) return false;
+    const previous = retry.current;
+    const id = previous?.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
+      ? previous.id : newClientId();
+    retry.current = { text, files, id };
     pending.current = true;
     setBusy(true);
     setError("");
-    const text = move ? draft.get().trim() : "";
-    const files = move ? staging.files.map(item => item.file) : [];
-    const previous = retry.current;
-    const id = previous?.pmId === pmId && previous.text === text && files.length === previous.files.length && files.every((file, i) => file === previous.files[i])
-      ? previous.id : newClientId();
-    retry.current = { pmId, text, files, id };
     try {
-      const attachments = await uploadFiles(files, client);
-      const { conversationId } = await client.startSideChat(pmId, { clientId: id, initialText: text, attachmentIds: attachments.map(file => file.id) });
+      await send(text, files, id);
       retry.current = null;
-      if (move) { draft.clearIfMatch(text); staging.removeSent(files); }
-      onOpen(conversationId);
-    } catch (cause) { setError(errorText(cause).text); }
-    finally { pending.current = false; setBusy(false); }
-  }, [pmId, limitReached, draft, staging, client, onOpen]);
-  return { start, busy, error };
+      return true;
+    } catch (cause) {
+      setError(errorText(cause).text);
+      return false;
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }, [send]);
+  return { submit, busy, error };
 }
+
+export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void) {
+  const { route, current, state, hub, navigate } = model;
+  const pm = c.active?.pm;
+  const pmId = pm?.id;
+  const { activeId, openWorkerConversation, workTab, toggleRail, setWorkTab } = c;
+  const page = route && !model.navigation.nav.settings ? routeHash(route) : "";
+  const scope = useMemo(() => pmId !== undefined && activeId !== null && pm?.archivedAt == null && page
+    ? { deviceKey: current.key, pmId, pmConversationId: activeId } : null, [activeId, pmId, pm?.archivedAt, current.key, page]);
+  const origin = useMemo(() => captureSideChatReturnTarget(workPanelOf({ route, open: panelOpen, tab: workTab }), workTab),
+    [route, panelOpen, workTab]);
+  const [entry, setEntry] = useState<{ page: string; draft: SideChatDraftView } | null>(null);
+  const draft = entry?.page === page ? activeSideChatDraftFor(entry.draft, scope) : null;
+  useEffect(() => {
+    if (entry && !draft) setEntry(null);
+  }, [entry, draft]);
+  const open = useCallback(() => {
+    if (scope && !draft) setEntry({ page, draft: { ...scope, returnTarget: origin } });
+  }, [scope, draft, page, origin]);
+  const discard = useCallback(() => setEntry(null), []);
+  const targetKey = pmId === undefined ? null : sideChatDraftKey(current.key, pmId);
+  const scopedTargets = useRef<{ key: string | null; store: ReturnType<typeof createReturnTargetStore> } | null>(null);
+  if (!scopedTargets.current || scopedTargets.current.key !== targetKey) {
+    scopedTargets.current = { key: targetKey, store: createReturnTargetStore() };
+  }
+  const targets = scopedTargets.current.store;
+  const openFromConversation = useCallback((workerId: number) => {
+    if (origin.kind !== "worker" || origin.workerId !== workerId) {
+      targets.set(workerId, draft?.returnTarget ?? origin);
+    }
+    openWorkerConversation(workerId);
+  }, [targets, draft, origin, openWorkerConversation]);
+  const location = useMemo(() => ({ scope, page, draft }), [scope, page, draft]);
+  const latest = useRef(location);
+  latest.current = location;
+  const previousWorker = useRef<number | null>(null);
+  useEffect(() => {
+    const id = previousWorker.current;
+    if (id !== null && id !== c.openWorker) targets.delete(id);
+    previousWorker.current = c.openWorker;
+  }, [c.openWorker, targets]);
+  const count = pmId === undefined ? 0 : openSideChatsOfPm(state, pmId).length;
+  const send = useCallback<SideChatSend>(async (text, files, clientId) => {
+    if (!scope) throw new Error("Select an active project manager");
+    const result = await submitSideChatDraft({
+      draft: draft ?? { ...scope, returnTarget: origin }, text, files, clientId, openSideChatCount: count,
+      upload: incoming => uploadFiles([...incoming], hub.client), startSideChat: hub.client.startSideChat, returnTargets: targets,
+    });
+    if (latest.current === location) {
+      setEntry(null);
+      openWorkerConversation(result.conversationId);
+    } else targets.delete(result.conversationId);
+  }, [scope, draft, origin, count, hub.client, targets, location, openWorkerConversation]);
+
+  const exit = (workerId?: number) => {
+    if (activeId === null || latest.current !== location) return;
+    const conversation = { view: "conversation", id: activeId, ...routeDeviceOf(current.key) } as const;
+    const next = resolveSideChatExit({
+      conversation, returnTarget: draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId)),
+      fallbackTab: workTab, closingWorkerId: workerId,
+      hasWorker: id => !!state.conversations[id] || c.railWorkers.some(worker => worker.conversationId === id),
+    });
+    setEntry(null);
+    toggleRail(true);
+    if (next.tab) {
+      setWorkTab(next.tab);
+      showMobileList(routeHash(next.route) !== page);
+    }
+    if (routeHash(next.route) !== page) navigate(next.route);
+  };
+  return { draft, open, discard, send, exit, openFromConversation };
+}
+export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

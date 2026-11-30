@@ -1,8 +1,14 @@
-// Invariant: SideChatDraftPane renders client-only PM intro copy and bottom-aligned composer without creating any backend side_chat Worker until first send.
+import { sideChatDraftKey } from "../side-chat-draft.ts";
+import type { SideChatDraftView } from "../side-panel.ts";
+import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
+import { buildSideChatIntroMessage } from "../../shared/index.ts";
+import { AgentHead } from "./Messages.tsx";
+import { FileDropZone } from "./FileDropZone.tsx";
+import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import type * as React from "react";
 import type { SlimeLook } from "../../shared/slimes.ts";
-import type { ComposerLink } from "./Composer.tsx";
-import type { DraftSlot, StagedFiles } from "../upload.ts";
+import { DraftComposer, type ComposerLink } from "./Composer.tsx";
+import { useDraftStore, useStagingStore, type DraftSlot, type StagedFiles } from "../upload.ts";
 
 export interface SideChatIntroMessageProps {
   pmName: string;
@@ -24,18 +30,44 @@ export interface SideChatDraftPaneProps {
   onSend: (text: string, files: File[]) => void | Promise<void>;
 }
 
-/**
- * Precondition: pmName and look describe the owning Project Manager.
- * Postcondition: renders a client-only agent message with the PM's slime avatar and buildSideChatIntroMessage(pmName) copy; never persists to SQLite or alters LLM prompts.
- */
-export function SideChatIntroMessage(_props: SideChatIntroMessageProps): React.ReactElement {
-  throw new Error("Not implemented");
+export function SideChatIntroMessage({ pmName, look }: SideChatIntroMessageProps) {
+  const intro = buildSideChatIntroMessage(pmName);
+  const split = intro.lastIndexOf("\n");
+  return <div className="mb-4">
+    <AgentHead identity={{ name: intro.slice(0, split), look }} />
+    {"\n"}<p className="text-body leading-relaxed">{intro.slice(split + 1)}</p>
+  </div>;
 }
 
-/**
- * Precondition: mounted only while WorkPanelContent.kind === "side_chat_draft".
- * Postcondition: renders WorkPanelDetailHeader (back arrow, Side chat title, optional Hide work panel X), SideChatIntroMessage, inline error if any, and bottom-aligned DraftComposer with zero backend creation until onSend fires.
- */
-export function SideChatDraftPane(_props: SideChatDraftPaneProps): React.ReactElement {
-  throw new Error("Not implemented");
+export function SideChatDraftPane({ pmName, look, draft, staging, mobile, sending, error, link,
+  backLabel, onBack, onClose, onSend }: SideChatDraftPaneProps): React.ReactElement {
+  return <WorkPanel layout={mobile ? "page" : "side"} label="Side chat"
+    header={<WorkPanelDetailHeader title={<h1 className="text-minor font-semibold">Side chat</h1>}
+      backLabel={backLabel} onBack={onBack} onClose={onClose} closeLabel="Hide work panel" />}>
+    <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
+      <div role="log" aria-label="Messages" className="messages min-h-0 flex-1 overflow-y-auto pt-8 pb-12">
+        <SideChatIntroMessage pmName={pmName} look={look} />
+      </div>
+      <div className="chat-column relative z-10 -mt-6.5 w-full shrink-0 composer-dock">
+        {error && <div role="alert" className="mb-2 text-minor text-danger">{error}</div>}
+        <DraftComposer draft={draft} staging={staging} disabled={sending} autoFocus={!mobile} link={link}
+          placeholder="Message the side chat…" onSend={onSend} />
+      </div>
+    </FileDropZone>
+  </WorkPanel>;
+}
+
+export function SideChatDraftPanel({ view, send, ...props }: Omit<SideChatDraftPaneProps, "onSend" | "draft" | "staging" | "backLabel"> & {
+  view: SideChatDraftView;
+  send: SideChatSend;
+}) {
+  const drafts = useDraftStore<string>(false);
+  const staging = useStagingStore<string>();
+  const key = sideChatDraftKey(view.deviceKey, view.pmId);
+  const { busy, error, submit } = useSideChatSend(send);
+  const target = view.returnTarget;
+  const backLabel = target.kind === "worker" ? "Back to Worker" : target.kind === "info" ? "Back to Info" :
+    target.tab === "completed" ? "Back to Completed" : "Back to Active";
+  return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)} staging={staging.of(key)}
+    sending={busy} error={error} onSend={async (text, files) => { await submit(text, files); }} />;
 }

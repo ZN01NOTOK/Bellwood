@@ -268,7 +268,7 @@ export interface DraftSlot {
   restore: (text: string, workerPick: WorkerPick | null) => void;
 }
 
-export function useDraftStore<K extends string | number>() {
+export function useDraftStore<K extends string | number>(persist = true) {
   const slotsRef = useRef(new Map<K, { slot: DraftSlot; gc: () => void }>());
 
   const of = useCallback((key: K): DraftSlot => {
@@ -277,7 +277,7 @@ export function useDraftStore<K extends string | number>() {
     for (const [k, prev] of slotsRef.current) {
       if (k !== key) prev.gc();
     }
-    const restored = takeRestoredDraft(String(key));
+    const restored = persist ? takeRestoredDraft(String(key)) : null;
     const store = createStore<string>(() => restored?.text ?? "");
     const pick = createStore<WorkerPick | null>(() => restored?.pick ?? null);
     const target = createStore<string | null>(() => restored?.target ?? null);
@@ -352,16 +352,16 @@ export function useDraftStore<K extends string | number>() {
     const entry = { slot, gc };
     slotsRef.current.set(key, entry);
     return slot;
-  }, []);
+  }, [persist]);
 
   useEffect(
-    () =>
+    () => persist ?
       registerDraftSource(() =>
         [...slotsRef.current].map(
           ([key, { slot }]) => [String(key), { text: slot.get(), pick: slot.getPick(), target: slot.getTarget() }] as const,
         ),
-      ),
-    [],
+      ) : undefined,
+    [persist],
   );
 
   const retain = useCallback((keep: (key: K) => boolean) => {

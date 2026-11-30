@@ -1461,6 +1461,24 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     expect(rail()).not.toBeInTheDocument();
   });
 
+  it("returns to the current Worker after reading a side chat linked in the PM conversation", async () => {
+    const snapshot = withWorker();
+    const returned = makeWorkerLine({ id: 20, conversationId: 1, status: "replied", line: {
+      event: "side_chat_returned", workerId: 4, workerConversationId: 40, title: "Layout options", readonly: true,
+    } });
+    const pm = snapshot.conversations[0]!;
+    await boot({ ...snapshot, conversations: [
+      { ...pm, messages: [...pm.messages, returned] }, snapshot.conversations[1]!,
+      { ...makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 40, title: "Layout options" }) }), workerKind: "side_chat" },
+    ] });
+    await showWorker();
+    const user = userEvent.setup();
+    await user.click(await within(screen.getByRole("main")).findByRole("button", { name: /Layout options/ }));
+    await user.click(await screen.findByRole("button", { name: "Back to previous panel" }));
+    expect(await screen.findByRole("complementary", { name: "修 X" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/w/30");
+  });
+
   it("keeps the conversation and draft visible while navigating Worker detail in a narrow desktop window", async () => {
     const resizeShell = installShellSize();
     const user = userEvent.setup();

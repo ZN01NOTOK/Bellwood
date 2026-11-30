@@ -1,4 +1,4 @@
-import { SideChatRenameDialog } from "./SideChatRenameDialog.tsx";
+import { SideChatRenameForm } from "./SideChatRenameForm.tsx";
 import { useState } from "react";
 import type * as React from "react";
 import { isAgentVendor, type ModelCatalog, type SessionState } from "../../shared/index.ts";
@@ -27,7 +27,6 @@ export interface WorkerMenuFacts {
 
 export interface WorkerDetailHeaderProps {
   title: string;
-  sideChatAction?: React.ReactNode;
   sideChat?: boolean;
   renameConversationId?: number;
   status: WorkStatus;
@@ -98,7 +97,6 @@ export function workerMenuFactsOf({
  */
 export function WorkerDetailHeader({
   title,
-  sideChatAction,
   sideChat,
   renameConversationId,
   status,
@@ -112,9 +110,9 @@ export function WorkerDetailHeader({
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const hasFacts = facts.model !== null || facts.duration !== null || facts.branch !== null || facts.readonly === true;
-  const hasActions = onStop !== null || onEnd !== null;
+  const hasActions = renameConversationId !== undefined || onStop !== null || onEnd !== null;
 
-  return (
+  const header = (
     <WorkPanelDetailHeader
       title={
         <div className="flex min-w-0 items-center gap-2">
@@ -125,23 +123,25 @@ export function WorkerDetailHeader({
           <span className="sr-only">{WORK_STATUS_LABEL[status]}</span>
         </div>
       }
+      closeLabel={sideChat ? "Hide work panel" : undefined}
       backLabel={backLabel}
       onBack={onBack}
       {...(onClose !== undefined ? { onClose } : {})}
       actions={
-        <>{sideChatAction}<Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button
               variant="ghost"
               size="icon-sm"
               className="work-panel-close shrink-0"
+              {...(sideChat && { "aria-haspopup": false })}
               aria-label="More worker actions"
               title="More worker actions"
             >
               <MoreHorizontal className="size-4" aria-hidden="true" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-60 p-0">
+          <PopoverContent {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
             {hasFacts && (
               <dl className="grid grid-cols-1 gap-1.5 px-3 py-2.5 text-xs">
                 {facts.model !== null && (
@@ -206,7 +206,7 @@ export function WorkerDetailHeader({
                     }}
                     className={cn(menuRow, "text-danger")}
                   >
-                    {sideChat ? "End side chat" : "End"}
+                    End
                   </button>
                 )}
               </div>
@@ -214,11 +214,13 @@ export function WorkerDetailHeader({
             {!hasFacts && !hasActions && <p className="px-3 py-2.5 text-xs text-muted-foreground">No details available</p>}
           </PopoverContent>
         </Popover>
-          {renaming && renameConversationId !== undefined && (
-            <SideChatRenameDialog conversationId={renameConversationId} title={title} onClose={() => setRenaming(false)} />
-          )}
-        </>
       }
     />
   );
+  return <>
+    {header}
+    {renaming && renameConversationId !== undefined && (
+      <SideChatRenameForm conversationId={renameConversationId} title={title} onClose={() => setRenaming(false)} />
+    )}
+  </>;
 }

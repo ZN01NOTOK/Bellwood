@@ -58,28 +58,32 @@ function stubMediaViewport(initial: { width: number; height: number; coarse: boo
 
 function installShellResizeObserver(initialWidth: number) {
   let width = initialWidth;
-  const callbacks = new Set<ResizeObserverCallback>();
+  const observers = new Map<ResizeObserver, { cb: ResizeObserverCallback; targets: Set<Element> }>();
   class MockResizeObserver implements ResizeObserver {
-    private cb: ResizeObserverCallback;
-    constructor(cb: ResizeObserverCallback) {
-      this.cb = cb;
-      callbacks.add(cb);
-    }
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {
-      callbacks.delete(this.cb);
-    }
+    private readonly targets = new Set<Element>();
+    constructor(cb: ResizeObserverCallback) { observers.set(this, { cb, targets: this.targets }); }
+    observe(target: Element) { this.targets.add(target); }
+    unobserve(target: Element) { this.targets.delete(target); }
+    disconnect() { observers.delete(this); }
   }
   vi.stubGlobal("ResizeObserver", MockResizeObserver);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const w = this.dataset.shell === "desktop" || this.dataset.group !== undefined ? width : 320;
-    return { width: w, height: 742, top: 0, left: 0, right: w, bottom: 742, x: 0, y: 0, toJSON: () => ({}) };
+    const separator = this.hasAttribute("data-separator");
+    const w = separator ? 4 : this.dataset.shell === "desktop" || this.dataset.group !== undefined ? width : 320;
+    const left = separator ? width / 2 : 0;
+    return { width: w, height: 742, top: 0, left, right: left + w, bottom: 742, x: left, y: 0, toJSON: () => ({}) };
   });
   return (nextWidth: number) => {
     width = nextWidth;
     act(() => {
-      for (const cb of callbacks) cb([{ contentRect: { width: nextWidth } } as ResizeObserverEntry], {} as ResizeObserver);
+      for (const [observer, { cb, targets }] of [...observers]) {
+        const entries = [...targets].map(target => {
+          const rect = target.getBoundingClientRect();
+          const size = [{ inlineSize: rect.width, blockSize: rect.height }];
+          return { target, contentRect: rect, borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size };
+        });
+        if (entries.length) cb(entries, observer);
+      }
     });
   };
 }
@@ -198,6 +202,7 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
     const { resizeShell } = bootDesktopWorkbench(1084);
+    await screen.findByRole("button", { name: /Show work panel/ });
     const main = await screen.findByRole("main");
     expect(main).toBeVisible();
 

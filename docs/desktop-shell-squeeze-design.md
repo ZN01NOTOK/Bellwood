@@ -138,7 +138,7 @@ At `1440px` (`Default` `17.5px`), opening the work panel with `SHELL_LIST_REM.de
 
 ### 5. Cross-vendor and cross-platform unification
 
-- **Cross-vendor**: Shell geometry, pane squeezing, and viewport floors are completely vendor-neutral. All eight registered vendors in `src/shared/vendors.ts` (`claude`, `codex`, `gemini`, `agy`, `cursor`, `opencode`, `kimi`, `deepseek`) render through the same `Conversation`, `WorkPanel`, and `InfoTab` components. A future vendor implements nothing here.
+- **Cross-vendor**: Shell geometry, pane squeezing, and viewport floors are completely vendor-neutral. All eight registered vendors in `src/shared/vendors.ts` (`claude`, `codex`, `pi`, `agy`, `cursor`, `opencode`, `kimi`, `deepseek`) render through the same `Conversation`, `WorkPanel`, and `InfoTab` components. A future vendor implements nothing here.
 - **Cross-platform**:
   - **macOS** (`apps/macos/MainWindowController.swift:120`): Updates `window.minSize = NSSize(width: 960, height: 560)`.
   - **Windows** (`apps/windows/crates/fusa-desktop/src/lib.rs:265`): Updates `.min_inner_size(960.0, 560.0)`.
@@ -238,6 +238,10 @@ Every quoted user requirement and every required category from `docs/plan-standa
 - **Real vendor CLI**: Not applicable to shell layout geometry; no vendor driver or CLI behavior changes.
 - **Native desktop OS window resize handles (macOS `NSWindow` / Windows Tauri)**: Native Swift/Rust compilation and unit guards run in cloud macOS and Windows CI; interactive OS window-border dragging via Computer Use is recorded as `not verified` if no interactive macOS/Windows desktop GUI runner is attached during review.
 
+#### Acceptance fixture corrections
+
+The desktop acceptance fixture waits for the workbench control before locating the conversation landmark. Its jsdom geometry places the resize separators outside the composer, and its observer reports box sizes for the elements it observes. All 13 scenarios retain their original assertions. The stress fixture puts the first pending decision’s question on its own line and keeps the long rationale in the body so the Router can expand it.
+
 #### Commands and visual checks
 
 - **Planning step (Step 1) baseline commands**:
@@ -249,5 +253,7 @@ Every quoted user requirement and every required category from `docs/plan-standa
   - `pnpm lint`
   - `pnpm typecheck`
   - `pnpm exec vitest run src/web/desktop-squeeze.test.tsx src/web/shell-layout.test.ts src/web/pane-widths.test.ts src/web/ui/resizable.test.tsx src/web/m3.test.tsx src/web/mobile-shell.test.tsx src/web/layout-switch.test.tsx src/web/streaming.test.tsx src/web/ui-scale.test.tsx src/docs-guard.test.ts src/code-hygiene.test.ts`
+  - `pnpm test:related`
+  - `pnpm verify`
   - `pnpm verify --composer-layout`
-  - `node scripts/wait-checks.ts <PR>` (required because implementation modifies `apps/macos/` and `apps/windows/` and relies on 4-shard cloud CI instead of local `pnpm test:related`)
+  - `node scripts/wait-checks.ts <PR>` (required because implementation modifies `apps/macos/` and `apps/windows/`)

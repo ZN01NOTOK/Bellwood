@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isTaskNodeAwaitingUserAction,
   type ConversationId,
+  type DesktopWindowMinSizeRequest,
   type Message,
   type MessageId,
   type PersonaChangeId,
@@ -58,6 +59,7 @@ declare global {
       messageHandlers?: {
         hubStatus?: { postMessage: (payload: { runningWorkers: number; askingCount: number; waitingCount: number }) => void };
         windowDrag?: { postMessage: (payload: { doubleClick: boolean }) => void };
+        windowMinSize?: { postMessage: (payload: DesktopWindowMinSizeRequest) => void };
       };
     };
   }

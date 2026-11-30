@@ -70,3 +70,36 @@ export function useDesktopShellFloor(mode: DesktopShellMode): DesktopShellFloor 
   const remPx = useRootRemPx();
   return useMemo(() => ({ minWidthPx: desktopMinWidthPx(remPx, mode), chatMinRem: SHELL_CHAT_MIN_REM, remPx }), [mode, remPx]);
 }
+
+/** Discrete desktop viewport fit tier preventing horizontal overflow without switching to the touch-phone shell. */
+export type DesktopViewportFit = "columns" | "panel-drawer" | "compact";
+
+/** Native desktop minimum window size in logical pixels for the active interface scale. */
+export interface NativeWindowMinSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Postcondition: returns the DPI-safe four-column native minimum window size aligned to a 4px grid
+ * (`876x560` Compact, `960x560` Default, `1040x560` Large, `1120x560` XL), falling back to Default for non-positive remPx.
+ */
+export function nativeWindowMinSizePx(_remPx: number): NativeWindowMinSize {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Postcondition: classifies the desktop viewport into `"columns"` (>= 4-col floor), `"panel-drawer"` (>= 3-col floor),
+ * or `"compact"` (< 3-col floor). Non-positive or non-finite viewport widths default safely to `"columns"`.
+ */
+export function desktopViewportFitOf(_viewportWidthPx: number, _remPx: number): DesktopViewportFit {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Postcondition: observes `document.documentElement` via ResizeObserver and updates React state only when the discrete
+ * DesktopViewportFit tier changes, causing zero re-renders for same-tier resizes or streaming updates.
+ */
+export function useDesktopViewportFit(_remPx: number): DesktopViewportFit {
+  throw new Error("Not implemented");
+}

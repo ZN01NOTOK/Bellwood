@@ -14,6 +14,7 @@ import type { Mesh } from "../mesh/index.ts";
 import type { RunOpen } from "../open-file.ts";
 import type { PeerRoutesOptions, Peers } from "../peers/index.ts";
 import type { FolderPicker } from "../pick-folder.ts";
+import type { DesktopWindowBridge } from "../desktop-window.ts";
 import type { CapabilityInventoryService } from "../pm-capabilities/inventory.ts";
 import type { ProviderManager } from "../provider-manager/index.ts";
 import type { PresenceBoard } from "../push/presence.ts";
@@ -43,6 +44,7 @@ export interface UiServerOptions {
   capabilityInventory?: CapabilityInventoryService;
   providers?: ProviderManager;
   folderPicker?: FolderPicker;
+  desktopWindow?: DesktopWindowBridge;
   runOpen?: RunOpen;
   serverInfo?: ServerInfo;
   push?: {

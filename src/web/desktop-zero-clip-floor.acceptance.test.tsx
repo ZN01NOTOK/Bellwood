@@ -1,0 +1,441 @@
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DesktopWindowMinSizeRequest, DesktopWindowMinSizeResponse, RateLimitWindow } from "../shared/index.ts";
+import { App } from "./App.tsx";
+import * as ActiveTabMod from "./components/ActiveTab.tsx";
+import * as ComposerMod from "./components/Composer.tsx";
+import * as ConversationMod from "./components/Conversation.tsx";
+import * as ProjectListMod from "./components/ProjectList.tsx";
+import { postDesktopWindowMinSize } from "./client.ts";
+import {
+  detectDesktopShellHost,
+  syncNativeWindowMinSize,
+  useNativeWindowMinSizeSync,
+} from "./desktop-window-bridge.ts";
+import { DESKTOP_WINDOW_DPI_MARGIN_PX, DESKTOP_WINDOW_MIN_PX } from "./limits.ts";
+import { PANE_WIDTHS_KEY, readPaneWidths, usePaneWidths } from "./pane-widths.ts";
+import {
+  desktopMinWidthPx,
+  desktopViewportFitOf,
+  nativeWindowMinSizePx,
+  useDesktopViewportFit,
+  useMobileShell,
+} from "./shell-layout.ts";
+import {
+  FakeApi,
+  FakeWebSocket,
+  installFakeWebSocket,
+  makeConvSnapshot,
+  makePm,
+  makeProject,
+  makeSession,
+  makeSnapshot,
+  makeWorkerConversation,
+  makeWorkerLine,
+} from "./test-utils.ts";
+import { applyUiScale, DEFAULT_UI_SCALE, saveUiScale, UI_SCALE_KEY, UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
+import { MOBILE_SHELL_QUERY } from "./useMediaQuery.ts";
+
+function stubMediaViewport(initial: { width: number; height: number; coarse: boolean }) {
+  const view = { ...initial };
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      if (query === MOBILE_SHELL_QUERY) return view.coarse && Math.min(view.width, view.height) < 600;
+      const max = /^\(max-width: (\d+)px\)$/.exec(query);
+      if (max !== null) return view.width <= Number(max[1]);
+      return false;
+    },
+    addEventListener: (_: string, cb: () => void) => listeners.add(cb),
+    removeEventListener: (_: string, cb: () => void) => listeners.delete(cb),
+  }));
+  const resize = (width: number, height = view.height, coarse = view.coarse) => {
+    view.width = width;
+    view.height = height;
+    view.coarse = coarse;
+    act(() => listeners.forEach((cb) => cb()));
+  };
+  return { resize };
+}
+
+function installViewportResizeObserver(initialWidth: number, initialHeight = 801) {
+  let width = initialWidth;
+  let height = initialHeight;
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+  Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+  const observers = new Map<ResizeObserver, { cb: ResizeObserverCallback; targets: Set<Element> }>();
+  class MockResizeObserver implements ResizeObserver {
+    private readonly targets = new Set<Element>();
+    constructor(cb: ResizeObserverCallback) {
+      observers.set(this, { cb, targets: this.targets });
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      observers.delete(this);
+    }
+  }
+  vi.stubGlobal("ResizeObserver", MockResizeObserver);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const separator = this.hasAttribute("data-separator");
+    const isViewportTarget = this === document.documentElement || this.dataset.shell === "desktop" || this.dataset.group !== undefined;
+    const w = separator ? 4 : isViewportTarget ? width : 320;
+    const left = separator ? width / 2 : 0;
+    return { width: w, height, top: 0, left, right: left + w, bottom: height, x: left, y: 0, toJSON: () => ({}) };
+  });
+  return (nextWidth: number, nextHeight = height) => {
+    width = nextWidth;
+    height = nextHeight;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+    act(() => {
+      for (const [observer, { cb, targets }] of [...observers]) {
+        const entries = [...targets].map((target) => {
+          const rect = target.getBoundingClientRect();
+          const size = [{ inlineSize: rect.width, blockSize: rect.height }];
+          return { target, contentRect: rect, borderBoxSize: size, contentBoxSize: size, devicePixelContentBoxSize: size };
+        });
+        if (entries.length > 0) cb(entries, observer);
+      }
+      window.dispatchEvent(new Event("resize"));
+    });
+  };
+}
+
+function bootWorkbench(widthPx: number, hash = "#/c/1", options?: { quota?: RateLimitWindow }) {
+  history.replaceState(null, "", `/${hash}`);
+  const viewport = stubMediaViewport({ width: widthPx, height: 801, coarse: false });
+  const resizeViewport = installViewportResizeObserver(widthPx, 801);
+  const api = new FakeApi(
+    makeSnapshot({
+      server: { platform: "darwin", folderPicker: true, fileActions: true, ...(options?.quota ? { currentQuota: true } : {}) },
+      pms: [makePm({ id: 1, name: "小林" }), makePm({ id: 2, name: "增长平台manager" })],
+      projects: [
+        makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 }),
+        makeProject({ id: 11, name: "growth", pmId: 2, conversationId: 2 }),
+      ],
+      sessions: [
+        makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }),
+        makeSession({ sessionId: 3, conversationId: 30, status: "running", activity: "working" }),
+      ],
+      conversations: [
+        makeConvSnapshot([makeWorkerLine({ id: 10 })], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } }),
+        makeConvSnapshot([], { conversation: { id: 2, pmId: 2, projectId: 11, title: "增长平台manager" } }),
+        makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 30, title: "修 X" }) }),
+      ],
+    }),
+  );
+  if (options?.quota) {
+    const win = options.quota;
+    api.quota = () => ({ status: 200, body: { groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win } }] } });
+  }
+  api.install();
+  installFakeWebSocket();
+  const rendered = render(<App />);
+  return { api, viewport, resizeViewport, rendered };
+}
+
+afterEach(() => {
+  localStorage.clear();
+  document.documentElement.style.fontSize = "";
+  delete document.documentElement.dataset.uiScale;
+  delete document.documentElement.dataset.desktopShell;
+  delete document.documentElement.dataset.macosApp;
+  delete window.webkit;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("desktop zero-clip floor and dynamic native minSize acceptance (new and changed behavior)", () => {
+  it("S1: computes DPI-safe 4px-aligned nativeWindowMinSizePx across all four interface scales with safe fallback for malformed remPx", () => {
+    const expected = [876, 960, 1040, 1120] as const;
+    UI_SCALES.forEach((scale, index) => {
+      const remPx = UI_SCALE_ROOT_PX[scale];
+      const size = nativeWindowMinSizePx(remPx);
+      expect(size, scale).toEqual({ width: expected[index], height: DESKTOP_WINDOW_MIN_PX.height });
+      expect(size.width % 4, `${scale} 4px DPI grid`).toBe(0);
+      expect(size.width, `${scale} >= 4-col floor + margin`).toBeGreaterThanOrEqual(
+        desktopMinWidthPx(remPx, "chat-panel") + DESKTOP_WINDOW_DPI_MARGIN_PX,
+      );
+    });
+    expect(nativeWindowMinSizePx(0)).toEqual(nativeWindowMinSizePx(UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]));
+    expect(nativeWindowMinSizePx(-16)).toEqual(nativeWindowMinSizePx(UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]));
+    expect(nativeWindowMinSizePx(Number.NaN)).toEqual(nativeWindowMinSizePx(UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]));
+  });
+
+  it("S2: classifies desktopViewportFitOf into columns, panel-drawer, and compact across all four interface scales", () => {
+    const matrix: readonly [keyof typeof UI_SCALE_ROOT_PX, number, number][] = [
+      ["sm", 582, 874],
+      ["md", 636, 955],
+      ["lg", 690, 1036],
+      ["xl", 744, 1117],
+    ];
+    for (const [scale, threeCol, fourCol] of matrix) {
+      const remPx = UI_SCALE_ROOT_PX[scale];
+      expect(desktopViewportFitOf(fourCol, remPx), `${scale} at fourCol`).toBe("columns");
+      expect(desktopViewportFitOf(fourCol - 1, remPx), `${scale} below fourCol`).toBe("panel-drawer");
+      expect(desktopViewportFitOf(threeCol, remPx), `${scale} at threeCol`).toBe("panel-drawer");
+      expect(desktopViewportFitOf(threeCol - 1, remPx), `${scale} below threeCol`).toBe("compact");
+    }
+    expect(desktopViewportFitOf(839, UI_SCALE_ROOT_PX.md)).toBe("panel-drawer");
+    expect(desktopViewportFitOf(700, UI_SCALE_ROOT_PX.xl)).toBe("compact");
+    expect(desktopViewportFitOf(0, UI_SCALE_ROOT_PX.md)).toBe("columns");
+    expect(desktopViewportFitOf(Number.NaN, UI_SCALE_ROOT_PX.md)).toBe("columns");
+  });
+
+  it("S3: eliminates .desktop-viewport and inline minWidth push-out at 839px Default and docks WorkPanel as an in-frame drawer without clipping or phone shell", async () => {
+    applyUiScale("md");
+    localStorage.setItem("agent-hub.rightRail", "closed");
+    const user = userEvent.setup();
+    const { rendered } = bootWorkbench(839);
+
+    const desktopShell = await waitFor(() => {
+      const el = rendered.container.querySelector<HTMLElement>('[data-shell="desktop"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(desktopShell.parentElement).not.toHaveClass("desktop-viewport");
+    expect(desktopShell.style.minWidth).toBe("");
+    expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: /Show work panel/ }));
+    const panel = await screen.findByRole("complementary", { name: "Work panel" });
+    expect(panel).toHaveAttribute("data-layout", "drawer");
+    expect(within(panel).getByRole("tab", { name: /^Active/ })).toBeVisible();
+    expect(within(panel).getByRole("tab", { name: /^Completed/ })).toBeVisible();
+    expect(within(panel).getByRole("tab", { name: "Info" })).toBeVisible();
+    expect(within(panel).getByRole("button", { name: "Close work panel" })).toBeVisible();
+    expect(desktopShell.style.minWidth).toBe("");
+    expect(screen.getByRole("main")).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Close work panel" }));
+    expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
+  });
+
+  it("S4: folds ProjectList behind a header toggle below the 3-column floor (480px Default / 700px XL), preserves drafts, and sends two consecutive turns", async () => {
+    applyUiScale("md");
+    localStorage.setItem("agent-hub.rightRail", "closed");
+    const user = userEvent.setup();
+    const { api, resizeViewport, rendered } = bootWorkbench(1440);
+    const main = await screen.findByRole("main");
+    const composer = within(main).getByRole("textbox", { name: "Message" });
+    await user.type(composer, "Draft kept across resize");
+
+    resizeViewport(839);
+    expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
+    expect(composer).toHaveValue("Draft kept across resize");
+
+    resizeViewport(480);
+    expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
+    expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
+    const toggleList = await screen.findByRole("button", { name: /Show project list/ });
+    await user.click(toggleList);
+    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    expect(composer).toHaveValue("Draft kept across resize");
+    await user.clear(composer);
+    await user.type(composer, "Turn one in compact desktop{Enter}");
+    await waitFor(() => expect(api.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(1));
+    await user.type(composer, "Turn two in compact desktop{Enter}");
+    await waitFor(() => expect(api.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(2));
+
+    resizeViewport(1440);
+    expect(screen.getByRole("region", { name: "Project managers" })).toBeVisible();
+  });
+
+  it("S5: ResizeObserver produces zero React re-renders for same-tier resizes and zero child re-renders during continuous drags", async () => {
+    applyUiScale("md");
+    const resizeViewport = installViewportResizeObserver(1440, 801);
+    let hookRenders = 0;
+    const { result } = renderHook(() => {
+      hookRenders += 1;
+      return useDesktopViewportFit(UI_SCALE_ROOT_PX.md);
+    });
+    expect(result.current).toBe("columns");
+    const baselineHookRenders = hookRenders;
+
+    for (let w = 1420; w >= 960; w -= 24) {
+      resizeViewport(w);
+    }
+    expect(result.current).toBe("columns");
+    expect(hookRenders).toBe(baselineHookRenders);
+
+    resizeViewport(839);
+    expect(result.current).toBe("panel-drawer");
+    expect(hookRenders).toBe(baselineHookRenders + 1);
+
+    for (let w = 830; w >= 640; w -= 20) {
+      resizeViewport(w);
+    }
+    expect(result.current).toBe("panel-drawer");
+    expect(hookRenders).toBe(baselineHookRenders + 1);
+
+    resizeViewport(500);
+    expect(result.current).toBe("compact");
+    expect(hookRenders).toBe(baselineHookRenders + 2);
+
+    type MemoTarget = { type: (...args: unknown[]) => unknown };
+    const composerSpy = vi.spyOn(ComposerMod.DraftComposer as unknown as MemoTarget, "type");
+    const convSpy = vi.spyOn(ConversationMod.Conversation as unknown as MemoTarget, "type");
+    const listSpy = vi.spyOn(ProjectListMod.ProjectList as unknown as MemoTarget, "type");
+    const activeSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
+
+    const { resizeViewport: resizeApp } = bootWorkbench(1440);
+    await screen.findByRole("main");
+    composerSpy.mockClear();
+    convSpy.mockClear();
+    listSpy.mockClear();
+    activeSpy.mockClear();
+
+    for (let w = 1400; w >= 1000; w -= 50) {
+      resizeApp(w);
+    }
+    expect(composerSpy).toHaveBeenCalledTimes(0);
+    expect(convSpy).toHaveBeenCalledTimes(0);
+    expect(listSpy).toHaveBeenCalledTimes(0);
+    expect(activeSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it("S6: detects macOS, Windows, and browser hosts, syncs per-scale minSize on scale changes, and degrades cleanly on older hosts", async () => {
+    expect(detectDesktopShellHost(document)).toBe("browser");
+    document.documentElement.dataset.macosApp = "true";
+    expect(detectDesktopShellHost(document)).toBe("macos");
+    document.documentElement.dataset.desktopShell = "windows";
+    expect(detectDesktopShellHost(document)).toBe("windows");
+
+    const browserMac = vi.fn();
+    const browserWin = vi.fn<(_: DesktopWindowMinSizeRequest) => Promise<DesktopWindowMinSizeResponse>>();
+    const browserRes = await syncNativeWindowMinSize(
+      { width: 960, height: 560 },
+      { host: "browser", transport: { postMacosMessage: browserMac, postWindowsMinSize: browserWin } },
+    );
+    expect(browserRes).toEqual({ host: "browser", sent: false, applied: false });
+    expect(browserMac).not.toHaveBeenCalled();
+    expect(browserWin).not.toHaveBeenCalled();
+
+    // Older macOS host without windowMinSize handler degrades cleanly without throwing.
+    delete window.webkit;
+    const legacyMacRes = await syncNativeWindowMinSize({ width: 1040, height: 560 }, { host: "macos" });
+    expect(legacyMacRes).toEqual({ host: "macos", sent: false, applied: false });
+
+    // Current macOS host posts via webkit.messageHandlers.windowMinSize.
+    const postMacos = vi.fn();
+    window.webkit = { messageHandlers: { windowMinSize: { postMessage: postMacos } } };
+    const macRes = await syncNativeWindowMinSize({ width: 1040, height: 560 }, { host: "macos" });
+    expect(macRes).toEqual({ host: "macos", sent: true, applied: true });
+    expect(postMacos).toHaveBeenCalledWith({ width: 1040, height: 560 });
+
+    // Windows host relays through daemon and tolerates older host returning applied: false or rejection.
+    const winOk = vi.fn(async (req: DesktopWindowMinSizeRequest): Promise<DesktopWindowMinSizeResponse> => ({
+      applied: true,
+      width: req.width,
+      height: req.height,
+    }));
+    expect(await syncNativeWindowMinSize({ width: 1120, height: 560 }, { host: "windows", transport: { postWindowsMinSize: winOk } })).toEqual({
+      host: "windows",
+      sent: true,
+      applied: true,
+    });
+    const winLegacy = vi.fn(async (req: DesktopWindowMinSizeRequest): Promise<DesktopWindowMinSizeResponse> => ({
+      applied: false,
+      width: req.width,
+      height: req.height,
+    }));
+    expect(await syncNativeWindowMinSize({ width: 1120, height: 560 }, { host: "windows", transport: { postWindowsMinSize: winLegacy } })).toEqual({
+      host: "windows",
+      sent: true,
+      applied: false,
+    });
+
+    // Hook deduplicates repeated sizes and updates automatically across scale transitions.
+    saveUiScale("md");
+    const hookPosts: DesktopWindowMinSizeRequest[] = [];
+    const { rerender } = renderHook(
+      ({ width, height }) =>
+        useNativeWindowMinSizeSync(
+          { width, height },
+          { host: "macos", transport: { postMacosMessage: (payload) => hookPosts.push(payload), postWindowsMinSize: postDesktopWindowMinSize } },
+        ),
+      { initialProps: { width: 960, height: 560 } },
+    );
+    await waitFor(() => expect(hookPosts).toEqual([{ width: 960, height: 560 }]));
+    rerender({ width: 960, height: 560 });
+    expect(hookPosts).toHaveLength(1);
+    rerender({ width: 1040, height: 560 });
+    await waitFor(() => expect(hookPosts).toEqual([{ width: 960, height: 560 }, { width: 1040, height: 560 }]));
+    rerender({ width: 1120, height: 560 });
+    await waitFor(() => expect(hookPosts).toHaveLength(3));
+    expect(hookPosts[2]).toEqual({ width: 1120, height: 560 });
+  });
+
+  it("S7: structural guard verifies .desktop-viewport is deleted and macOS, Windows, and contract.json implement dynamic windowMinSize safely", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    const swift = readFileSync("apps/macos/MainWindowController.swift", "utf8");
+    const rustLib = readFileSync("apps/windows/crates/fusa-desktop/src/lib.rs", "utf8");
+    const rustBridge = readFileSync("apps/windows/crates/fusa-desktop/src/dialog_bridge.rs", "utf8");
+    const contract = JSON.parse(readFileSync("apps/desktop/contract.json", "utf8")) as Record<string, unknown>;
+
+    expect(css).not.toMatch(/\.desktop-viewport\s*\{/);
+    expect(swift).toContain('name: "windowMinSize"');
+    expect(swift).toContain('dataset.desktopShell = "macos"');
+    expect(swift).toContain("isMainFrame");
+    expect(swift).toContain("expandedWindowFrame");
+    expect(rustLib).toContain('dataset.desktopShell = "windows"');
+    expect(rustBridge).toContain("POST /window-min-size ");
+    expect(contract.windowMinWidth).toBe(DESKTOP_WINDOW_MIN_PX.width);
+    expect(contract.windowMinHeight).toBe(DESKTOP_WINDOW_MIN_PX.height);
+  });
+});
+
+describe("desktop zero-clip floor regression (unchanged rules)", () => {
+  it("R1: keeps touch phones on MobileWorkbench with bottom TabBar and wide touch tablets on desktop", () => {
+    const { resize } = stubMediaViewport({ width: 390, height: 844, coarse: true });
+    const { result } = renderHook(() => useMobileShell());
+    expect(result.current).toBe(true);
+
+    resize(844, 390, true);
+    expect(result.current).toBe(true);
+
+    resize(1024, 768, true);
+    expect(result.current).toBe(false);
+  });
+
+  it("R2: opens QuotaPopover cleanly from AppRail at desktop minimum width without throwing", async () => {
+    const user = userEvent.setup();
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    bootWorkbench(960, "#/c/1", { quota: { utilization: 0.42, resetsAt, status: "allowed" } });
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
+
+    const rail = await screen.findByRole("navigation", { name: "Workspace" });
+    const usageButton = await within(rail).findByRole("button", { name: /usage/i });
+    await user.click(usageButton);
+    expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "42");
+  });
+
+  it("R3: tolerates corrupt or throwing localStorage for pane widths and ui scale and returns stable store references", () => {
+    expect(() => readPaneWidths({ getItem: () => "{corrupt" })).not.toThrow();
+    expect(() => readPaneWidths({ getItem: () => "[]" })).not.toThrow();
+    expect(() =>
+      readPaneWidths({
+        getItem: () => {
+          throw new DOMException("blocked");
+        },
+      }),
+    ).not.toThrow();
+
+    localStorage.removeItem(PANE_WIDTHS_KEY);
+    localStorage.setItem(UI_SCALE_KEY, "invalid");
+    const { result, rerender } = renderHook(() => usePaneWidths((s) => s.widths));
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+  });
+});

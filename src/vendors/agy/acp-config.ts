@@ -415,7 +415,11 @@ function classifyAgyTurnError(error: unknown): { subtype: string; message: strin
 export function isAgySessionNotFoundError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === -32000 || code === -32800) return false;
-  return defaultIsAcpSessionNotFoundError(error) || /\b(?:no conversation|failed to read session)\b/i.test(acpErrorDetail(error));
+  if (defaultIsAcpSessionNotFoundError(error)) return true;
+  const detail = acpErrorDetail(error);
+  if (/\b(?:no conversation|failed to read session)\b/i.test(detail)) return true;
+  return code === -32603 && /\bfailed to load session \S+: /i.test(detail) &&
+    /: (?:file is not a database|database disk image is malformed|trajectory db is not initialized)$/i.test(detail);
 }
 
 export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {

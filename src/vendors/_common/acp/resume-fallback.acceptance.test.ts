@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RequestError, type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
 import { readJsonLog, waitForJsonLogEvent } from "../../../../test/append-log.ts";
 import { MemorySessionStore } from "../../../daemon/driver/test-helpers.ts";
-import type { ForkSource } from "../../../daemon/handover/forker.ts";
+import { ForkUnsupportedError, type ForkSource } from "../../../daemon/handover/forker.ts";
 import {
   AGENT_VENDORS,
   DriverError,
@@ -1031,5 +1031,73 @@ describe("Unchanged continuation, fail-closed, cross-vendor, and permission boun
       signal: new AbortController().signal,
     });
     expect(outcome).toEqual({ outcome: "selected", optionId: "reject-once" });
+  });
+});
+
+describe("agy 1.5.20 session database load failures", () => {
+  const corruption = ["file is not a database", "database disk image is malformed", "trajectory db is not initialized"];
+
+  function loadFailure(root: string, cause: string) {
+    const message = `Failed to load session ${SAVED_UUID}: failed to ensure trajectory loaded: open backend conversations/${SAVED_UUID}.db: ${cause}`;
+    return makeFakeAcpEnv(root, {
+      resumeCapability: true,
+      loadSessionCapability: true,
+      knownSessions: [SAVED_UUID],
+      resumeError: { code: -32603, message: AGY_READ_SESSION_ERR },
+      loadError: { code: -32603, message },
+    });
+  }
+
+  it.each([
+    ...corruption.map((cause) => ({ cause, recover: true })),
+    { cause: "database is locked", recover: false },
+    { cause: "unable to open database file: permission denied", recover: false },
+  ])("handles $cause during recovery", async ({ cause, recover }) => {
+    const root = tempDir("agy-recovery-");
+    const { logFile, env } = loadFailure(root, cause);
+    const row = makeRow({ cwd: root });
+    const store = makeStore(row);
+    const driver = createAgyAcpDriver({
+      executablePath: wrapFakeAgent(root),
+      homeDir: root,
+      store,
+      prepareLaunch: async () => makeFiles(root, env),
+      log: () => {},
+    });
+    activeDrivers.push(driver);
+    const collector = createEventCollector(driver);
+    const send = driver.send(row.id, { messageIds: [1], source: "user", text: "continue" });
+    if (recover) {
+      await send;
+      expect((await collector.waitForTurnEnd(1)).ok).toBe(true);
+      expect(store.get(row.id)!.vendorSessionId).not.toBe(SAVED_UUID);
+    } else {
+      await expect(send).rejects.toMatchObject({ code: "spawn_failed" });
+      expect(store.get(row.id)!.vendorSessionId).toBe(SAVED_UUID);
+    }
+    const calls = readJsonLog<FakeAcpLogEntry>(logFile).map((entry) => entry.event)
+      .filter((event) => ["session/resume", "session/load", "session/new"].includes(event));
+    expect(calls).toEqual(recover ? ["session/resume", "session/load", "session/new"] : ["session/resume", "session/load"]);
+  });
+
+  it.skipIf(process.platform === "win32").each(corruption)("rejects a copied session with %s as unsupported", async (cause) => {
+    const root = tempDir("agy-copy-recovery-");
+    const { logFile, env } = loadFailure(root, cause);
+    const src: ForkSource = {
+      sessionId: 7 as SessionId,
+      vendor: "agy",
+      vendorSessionId: SAVED_UUID,
+      executablePath: wrapFakeAgent(root),
+      cwd: root,
+      addDirs: [],
+      model: null,
+      effort: null,
+      launch: makeFiles(root, env),
+    };
+    const forker = createAgyCopyForker({ root });
+    await expect(forker.write(src, { forkId: SAVED_UUID }, "summarize", new AbortController().signal))
+      .rejects.toBeInstanceOf(ForkUnsupportedError);
+    expect(readJsonLog<FakeAcpLogEntry>(logFile).filter((entry) => entry.event === "session/load"))
+      .toMatchObject([{ sessionId: SAVED_UUID }]);
   });
 });

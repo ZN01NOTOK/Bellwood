@@ -101,6 +101,7 @@ describe("Composer staged image thumbnails and pre-send preview (acceptance)", (
     const removeBtn = within(list).getByRole("button", { name: "Remove screenshot.png" });
     const thumb = within(previewBtn).getByRole("img", { name: "screenshot.png" });
 
+    expect(previewBtn.closest("li")).toHaveClass("bg-bubble-me");
     expect(thumb).toHaveAttribute("src", created[0]);
     expect(previewBtn).toHaveClass("size-14");
     expect(previewBtn.contains(removeBtn)).toBe(false);
@@ -120,6 +121,7 @@ describe("Composer staged image thumbnails and pre-send preview (acceptance)", (
 
     const dialog = screen.getByRole("dialog", { name: "wireframe.png" });
     const fullImg = within(dialog).getByRole("img", { name: "wireframe.png" });
+    expect(fullImg.parentElement).toHaveClass("bg-bubble-me");
     expect(fullImg).toHaveAttribute("src", created[0]);
     expect(fullImg.getAttribute("src")).not.toContain("?inline=1");
     expect(fullImg.className).toContain("object-contain");

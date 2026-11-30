@@ -1,3 +1,4 @@
+import { useConversationFilePreview } from "../file-preview-host.tsx";
 import { ArrowUp, Check, Copy, FileText, Loader2, PencilLine, Play } from "../ui/icons.ts";
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FILE_EXPIRED_TEXT, groupDeliverables, previewKindOf, sentFilesOfDeliverables, sentFileUrl, type Deliverable, type SentFile } from "../../shared/index.ts";
@@ -8,7 +9,7 @@ import { cn } from "../lib/utils.ts";
 import { Button } from "../ui/button.tsx";
 import { FileCard, useFileExpired } from "./Attachments.tsx";
 import { COPIED_RESET_MS, copyText } from "./CodeBlock.tsx";
-import { FilePreview, type PreviewFile } from "./FilePreview.tsx";
+import type { PreviewFile } from "./FilePreview.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 export const INLINE_LINK_CLASS =
@@ -26,21 +27,21 @@ function usePreview(item: Deliverable): PreviewFile {
 }
 
 function DocumentLink({ item }: { item: Deliverable }) {
-  const [open, setOpen] = useState(false);
+  const { openFile, dialog } = useConversationFilePreview();
   const preview = usePreview(item);
   return (
     <>
-      <button type="button" data-file-link className={INLINE_LINK_CLASS} onClick={() => setOpen(true)}>
+      <button type="button" data-file-link className={INLINE_LINK_CLASS} onClick={() => openFile(preview)}>
         <FileText className="size-pixel-sm shrink-0" aria-hidden="true" />
         <span>{item.label}</span>
       </button>
-      <FilePreview file={preview} open={open} onOpenChange={setOpen} />
+      {dialog}
     </>
   );
 }
 
 function MediaThumb({ item }: { item: Deliverable }) {
-  const [open, setOpen] = useState(false);
+  const { openFile, dialog } = useConversationFilePreview();
   const preview = usePreview(item);
   const [expired, markExpired] = useFileExpired(preview.url, false);
   if (expired) return <FileCard name={item.label} mime={item.mime} detail={FILE_EXPIRED_TEXT} className="h-(--deliverable-media-height) shrink-0" />;
@@ -50,7 +51,7 @@ function MediaThumb({ item }: { item: Deliverable }) {
       <button
         type="button"
         aria-label={item.label}
-        onClick={() => setOpen(true)}
+        onClick={() => openFile(preview)}
         className={cn(
           "relative box-content h-(--deliverable-media-height) shrink-0 overflow-hidden rounded-sm border border-border bg-panel focus-visible:outline-2 focus-visible:outline-border-focus",
           video ? "cursor-pointer" : "cursor-zoom-in",
@@ -68,7 +69,7 @@ function MediaThumb({ item }: { item: Deliverable }) {
           </span>
         )}
       </button>
-      <FilePreview file={preview} open={open} onOpenChange={setOpen} />
+      {dialog}
     </>
   );
 }

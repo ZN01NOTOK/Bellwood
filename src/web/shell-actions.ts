@@ -45,6 +45,7 @@ export function usePruneStaleDrafts(
   pendingCreated: ConversationRef | null,
   drafts: ReturnType<typeof useDraftStore<string>>,
   routerDraftKey: string,
+  staging?: Pick<typeof drafts, "retain">,
 ): void {
   const prevRef = useRef<RetainDeps | null>(null);
   useEffect(() => {
@@ -73,13 +74,15 @@ export function usePruneStaleDrafts(
       }
     }
     if (pendingCreated !== null) valid.add(conversationKey(pendingCreated.device, pendingCreated.id));
-    drafts.retain((k) => {
+    const keep = (k: string) => {
       if (k === routerDraftKey || valid.has(k)) return true;
       const slash = k.indexOf("/");
       if (slash < 0) return keepLocalAll;
       return !listed || pendingDevicePrefixes.has(k.slice(0, slash + 1));
-    });
-  }, [devices, listed, pendingCreated, drafts, routerDraftKey]);
+    };
+    drafts.retain(keep);
+    staging?.retain(keep);
+  }, [devices, listed, pendingCreated, drafts, routerDraftKey, staging]);
 }
 
 export function useDeviceSettings(

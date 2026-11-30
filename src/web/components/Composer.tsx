@@ -1,6 +1,8 @@
 import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
 import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
-import { ArrowUp, CircleAlert, FileText, Info, Plus, Square, Video, X } from "../ui/icons.ts";
+import { useOpenPreview } from "../file-preview-host.tsx";
+import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
+import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
 import { MAX_MESSAGE_BYTES, previewKindOf, sentFileMime, type WorkerPick } from "../../shared/index.ts";
@@ -70,7 +72,32 @@ function StopButton({ stop }: { stop: StopControl }) {
   );
 }
 
+function StagedImage({ item, conversationKey, busy, remove }: {
+  item: StagedFiles["files"][number]; conversationKey: string; busy: boolean; remove: () => void;
+}) {
+  const openPreview = useOpenPreview();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const preview = stagedPreviewFileOf(item);
+  const failed = !preview || failedUrl === preview.url;
+  return (
+    <li className={cn("flex max-w-full gap-1", failed ? "items-center rounded-xs bg-danger-soft py-1 pr-1 pl-3" : "items-start rounded-sm bg-bubble-me p-1")}>
+      <button type="button" className={cn("touch-target cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-border-focus",
+        failed ? "flex min-w-0 items-center gap-1.5 px-2 py-1 text-minor text-danger" : "size-14 overflow-hidden rounded-xs")}
+        aria-label={`Preview ${item.file.name}`} title={item.file.name} disabled={!preview}
+        onClick={() => preview && openPreview?.({ origin: "staged", file: preview, stagedKey: item.key, conversationKey, returnLabel: null })}>
+        {failed ? <><ImageOff className="size-4 shrink-0" /><span title={item.file.name} className="min-w-0 truncate">{item.file.name}</span><span className="shrink-0">Can't preview</span></> :
+          <><span className="sr-only">{item.file.name}</span><img src={preview.url} alt={item.file.name} className="size-full object-cover" onError={() => setFailedUrl(preview.url)} /></>}
+      </button>
+      <button type="button" aria-label={`Remove ${item.file.name}`} disabled={busy} onClick={remove}
+        className={CHIP_CLOSE_CLASS}>
+        <X className="size-3.5" />
+      </button>
+    </li>
+  );
+}
+
 function ComposerChips({
+  conversationKey,
   leadingChip,
   workerPick,
   files,
@@ -80,6 +107,7 @@ function ComposerChips({
   onRemovePick,
   onRemoveFile,
 }: {
+  conversationKey: string;
   leadingChip: React.ReactNode;
   workerPick: WorkerPick | null;
   files: StagedFiles["files"];
@@ -90,17 +118,19 @@ function ComposerChips({
   onRemoveFile: (key: string) => void;
 }) {
   return (
-    <ul aria-label="Files to send" className="flex flex-wrap gap-2 px-4 pt-3">
+    <ul aria-label="Files to send" className="flex flex-wrap items-center gap-2 px-4 pt-3">
       {leadingChip}
       {workerPick !== null && (
         <WorkerPickChip pick={workerPick} disabled={busy || disabled} onEdit={onEditPick} onRemove={onRemovePick} />
       )}
-      {files.map(({ key, file }) => {
+      {files.map(item => {
+        const { key, file } = item;
+        if (isStagedImageFile(file)) return <StagedImage key={key} item={item} conversationKey={conversationKey} busy={busy} remove={() => onRemoveFile(key)} />;
         const FileIcon = previewKindOf(file.name, sentFileMime(file.name)) === "video" ? Video : FileText;
         return (
           <li key={key} className="flex max-w-full items-center gap-2 rounded-xs bg-panel py-1 pr-1 pl-3 text-minor">
             <FileIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="min-w-0 truncate">{file.name}</span>
+            <span className="min-w-0 truncate" title={file.name}>{file.name}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{formatBytes(file.size)}</span>
             <button type="button" aria-label={`Remove ${file.name}`} disabled={busy} className={CHIP_CLOSE_CLASS} onClick={() => onRemoveFile(key)}>
               <X className="size-3.5" aria-hidden="true" />
@@ -139,20 +169,22 @@ function WorkerPickChip({ pick, disabled, onEdit, onRemove }: { pick: WorkerPick
   );
 }
 
-function NoticeBar({ notice, onDismiss }: { notice: ComposerNotice; onDismiss: () => void }) {
+function ComposerStatus({ notice, onDismiss }: { notice: ComposerNotice; onDismiss: (() => void) | undefined }) {
+  const line = errorLine(notice.message);
+  const title = errorTitle(notice.message) ?? line;
   const failed = notice.kind === "failed";
   const Icon = failed ? CircleAlert : Info;
   return (
     <div
       role="alert"
-      title={errorTitle(notice.message)}
-      className={cn("mb-2 flex items-center gap-2 pr-3 pl-5 text-minor leading-snug", failed ? "text-danger" : "text-muted-foreground")}
+      title={title}
+      className={cn("col-start-2 row-start-2 flex min-w-0 items-center gap-1.5 px-2 text-minor", failed ? "text-danger" : "text-muted-foreground")}
     >
       <Icon className="size-pixel-sm shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1">{errorLine(notice.message)}</span>
-      <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
+      <span className="min-w-0 flex-1 truncate" title={title}>{line}</span>
+      {onDismiss && <button type="button" aria-label="Dismiss" className={CHIP_CLOSE_CLASS} onClick={onDismiss}>
         <X className="size-pixel-sm" aria-hidden="true" />
-      </button>
+      </button>}
     </div>
   );
 }
@@ -209,10 +241,13 @@ export const Composer = memo(function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const { files, busy, notice } = staging;
   useNoticeAutoHide(staging);
+  useEffect(() => { staging.ensurePreviews?.(); }, [staging]);
   const tooLong = value.length * 3 > MAX_MESSAGE_BYTES && byteLength(value) > MAX_MESSAGE_BYTES;
   const hasContent = value.trim() !== "" || files.length > 0;
   const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy && !sideChat?.busy;
   const showStop = stop !== undefined && stop.busy && !hasContent;
+  const blockingMessage = tooLong ? "Message too long" : showStop && stop.failed ? "Couldn't stop" : null;
+  const status: ComposerNotice | null = blockingMessage ? { kind: "failed", message: blockingMessage } : notice;
   const [bounce, setBounce] = useState(false);
   const hadContent = useRef(hasContent);
   useEffect(() => {
@@ -352,15 +387,15 @@ export const Composer = memo(function Composer({
     );
   };
 
-  const menu = notice === null ? suggest.menu : null;
+  const menu = suggest.menu;
   const picking = menu !== null && menu.items.length > 0;
   return (
     <>
       {menu && <ComposerMenu id={menuId} menu={menu} onSelect={suggest.select} onHighlight={suggest.highlight} />}
-      {notice !== null && <NoticeBar notice={notice} onDismiss={staging.dismissNotice} />}
       <div data-multiline={multiline} className={FRAME_CLASS}>
         {hasChips && (
           <ComposerChips
+            conversationKey={staging.conversationKey ?? ""}
             leadingChip={leadingChip}
             workerPick={onWorkerPick ? workerPick : null}
             files={files}
@@ -445,9 +480,8 @@ export const Composer = memo(function Composer({
           >
             <Plus className="size-4.5" strokeWidth={1.5} aria-hidden="true" />
           </Button>
+          {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <div className={ACTIONS_CLASS}>
-            {tooLong && <span className="text-minor text-danger">Message too long</span>}
-            {stop?.failed && showStop && <span className="text-minor text-danger">Couldn't stop</span>}
             {sideChat && <BusyDraftSideChatButton visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, hasProject: true,
               archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })} disabled={!canSend || picking || sideChat.busy} onMoveDraftToSideChat={sideChat.move} />}
             {showStop ? (

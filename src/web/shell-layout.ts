@@ -50,7 +50,7 @@ export function useMobileShell(): boolean {
 }
 
 /** Active desktop column arrangement used to compute the minimum non-overlapping viewport width. */
-export type DesktopShellMode = "router" | "chat" | "chat-panel";
+export type DesktopShellMode = "router" | "router-panel" | "chat" | "chat-panel";
 
 /** Resolved desktop viewport floor and conversation minimum for the active interface scale and mode. */
 export interface DesktopShellFloor {
@@ -60,9 +60,9 @@ export interface DesktopShellFloor {
 }
 
 export function desktopMinWidthPx(remPx: number, mode: DesktopShellMode): number {
-  const list = mode === "router" ? 0 : SHELL_LIST_REM.min;
-  const panel = mode === "chat-panel" ? SHELL_PANEL_REM.min : 0;
-  const gap = mode === "chat-panel" ? SHELL_GAP_PX : 0;
+  const list = mode.startsWith("router") ? 0 : SHELL_LIST_REM.min;
+  const panel = mode.endsWith("-panel") ? SHELL_PANEL_REM.min : 0;
+  const gap = mode.endsWith("-panel") ? SHELL_GAP_PX : 0;
   return Math.ceil((SHELL_RAIL_REM + list + SHELL_CHAT_MIN_REM + panel) * safeRemPx(remPx) + SHELL_FRAME_PX + gap);
 }
 

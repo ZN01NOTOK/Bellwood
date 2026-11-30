@@ -69,6 +69,29 @@ export const API_PATHS = {
   projectSetupCommand: (projectId: ProjectId) => `/api/projects/${projectId}/setup-command`,
   pmMemoryFiles: (pmId: PmId) => `/api/pms/${pmId}/memory-files`,
   pmMemoryFile: (pmId: PmId, name: string) => `/api/pms/${pmId}/memory-files/${encodeURIComponent(name)}`,
+  pmFilesList: (pmId: PmId, query: { folderId?: ProjectFolder["id"]; path?: string; cursor?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (query.folderId !== undefined) params.set("folderId", String(query.folderId));
+    if (query.path !== undefined && query.path !== "") params.set("path", query.path);
+    if (query.cursor !== undefined && query.cursor !== "") params.set("cursor", query.cursor);
+    if (query.limit !== undefined) params.set("limit", String(query.limit));
+    const qs = params.toString();
+    return `/api/pms/${pmId}/files/list${qs === "" ? "" : `?${qs}`}`;
+  },
+  pmFilesSearch: (pmId: PmId, query: { folderId?: ProjectFolder["id"]; q: string }) => {
+    const params = new URLSearchParams();
+    if (query.folderId !== undefined) params.set("folderId", String(query.folderId));
+    params.set("q", query.q);
+    return `/api/pms/${pmId}/files/search?${params.toString()}`;
+  },
+  pmFilesContent: (pmId: PmId, query: { folderId: ProjectFolder["id"]; path: string; inline?: boolean }) => {
+    const params = new URLSearchParams();
+    params.set("folderId", String(query.folderId));
+    params.set("path", query.path);
+    if (query.inline === true) params.set("inline", "1");
+    return `/api/pms/${pmId}/files/content?${params.toString()}`;
+  },
+  pmFilesAction: (pmId: PmId) => `/api/pms/${pmId}/files/action`,
   revertPersonaChange: (changeId: PersonaChangeId) => `/api/persona-changes/${changeId}/revert`,
   renewSession: (pmId: PmId) => `/api/pms/${pmId}/renew-session`,
   archivePm: (id: PmId) => `/api/pms/${id}/archive`,

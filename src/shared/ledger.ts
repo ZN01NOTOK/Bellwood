@@ -393,6 +393,11 @@ export interface Ledger extends LedgerHandoverWork {
   getMessage(id: MessageId): Message | null;
   turnReplyOf(messageId: MessageId): TurnReplyView | null;
   sentFileAllows(sessionId: SessionId, realPath: string): boolean;
+  /**
+   * Precondition: pmId is a positive integer PM id.
+   * Postcondition: returns the PM's currently active bound project folders (isMain first, then id ascending), an empty array when the PM has no project or bound folders, or null when the PM does not exist.
+   */
+  pmProjectFolders?(pmId: PmId): import("./domain.ts").ProjectFolder[] | null;
   shareHubFiles(sessionId: SessionId, args: readonly HubFileArg[], signal?: AbortSignal): Promise<SentFile[]>;
   onActionFailed(action: AnyActionRow, error: string): void;
   onSessionQuiescent?(sessionId: SessionId): void;

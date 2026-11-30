@@ -265,18 +265,26 @@ describe("AGENTS.md rule scope guards", () => {
   });
 });
 
-function validatePlanReuseRules(markdown: string): string[] {
+function planSections(markdown: string) {
   const sections = markdown.split(/^(?=\d+\. \*\*|#{1,6} )/mu);
-  const items = (section: string) => sections.find((part) => part.startsWith(section))
+  return (section: string) => sections.find((part) => part.startsWith(section))
     ?.split(/^\s*- (?=\*\*)/mu).map((item) => item.replace(/\s+/gu, " ")) ?? [];
+}
+
+function hasPlanRule(entries: string[], label: string, phrases: string[]) {
+  const entry = entries.find((item) => item.startsWith(`**${label}.**`))?.toLowerCase();
+  return phrases.every((phrase) => entry?.includes(phrase));
+}
+
+function validatePlanReuseRules(markdown: string): string[] {
+  const items = planSections(markdown);
   const review = items("### Plan review and decisions");
   const history = items("2. **Current state and history.");
   const comparison = items("3. **Reference designs and approach comparison.");
   const problems: string[] = [];
 
   function requireRule(entries: string[], label: string, phrases: string[], problem: string) {
-    const entry = entries.find((item) => item.startsWith(`**${label}.**`))?.toLowerCase();
-    if (!phrases.every((phrase) => entry?.includes(phrase))) problems.push(problem);
+    if (!hasPlanRule(entries, label, phrases)) problems.push(problem);
   }
 
   requireRule(history, "Core concepts", ["list existing concepts and containers", "same lifecycle"],
@@ -291,6 +299,30 @@ function validatePlanReuseRules(markdown: string): string[] {
     "Distinguish duplicate operations from variants sharing a lifecycle.");
   requireRule(review, "Project Manager plan review", ["check the source evidence for rejecting extension", "verify the model and type boundaries"],
     "Review the reuse evidence and model boundaries.");
+  return problems;
+}
+
+function validatePlanDesignRules(markdown: string): string[] {
+  const items = planSections(markdown);
+  const problems: string[] = [];
+  function requireRule(section: string, label: string, phrases: string[], problem: string) {
+    if (!hasPlanRule(items(section), label, phrases)) problems.push(problem);
+  }
+
+  requireRule("### Plan review and decisions", "Project Manager plan review", ["reason from first principles", "question the existing structure"],
+    "Review the structure from first principles.");
+  requireRule("### Plan review and decisions", "Project Manager plan review", ["user's intended outcome", "metrics", "checklists"],
+    "Check that metrics and checklists serve the user's intent.");
+  requireRule("2. **Current state and history.", "Original structure and history", ["whether the structure itself causes the problem", "even when the code looks clean"],
+    "Investigate structural causes regardless of code condition.");
+  requireRule("3. **Reference designs and approach comparison.", "Candidate designs", ["challenge the current architecture", "from day one", "why its premises still hold"],
+    "Challenge the architecture against a day-one design.");
+  requireRule("## Code skeleton and acceptance tests", "Acceptance tests", [
+    "use real test databases, contexts, and routers", "forbid dummy empty casts", "{} as never", "invalid lifecycle call orders",
+  ], "Require real fixtures and forbid empty casts and invalid lifecycle calls.");
+  if (/at most one real-environment verification/iu.test(markdown.replace(/\s+/gu, " "))) {
+    problems.push("Keep real-environment scheduling in the review policy.");
+  }
   return problems;
 }
 
@@ -312,5 +344,27 @@ describe("plan standard reuse rules", () => {
   ])("rejects moving '%s' outside its section", (phrase, problem) => {
     const misplaced = standard.replace(new RegExp(phrase, "iu"), "") + "\n## Notes\n" + phrase;
     expect(validatePlanReuseRules(misplaced)).toEqual([problem]);
+  });
+
+  it("requires structural alternatives, user intent, and real fixtures in the plan", () => {
+    expect(validatePlanDesignRules(standard)).toEqual([]);
+  });
+
+  it.each([
+    ["question the existing structure", "Review the structure from first principles."],
+    ["metrics", "Check that metrics and checklists serve the user's intent."],
+    ["even when the code looks clean", "Investigate structural causes regardless of code condition."],
+    ["challenge the current architecture", "Challenge the architecture against a day-one design."],
+    ["use real test databases, contexts, and routers", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
+    ["forbid dummy empty casts", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
+    ["invalid lifecycle call orders", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
+  ])("rejects moving '%s' outside its section", (phrase, problem) => {
+    const misplaced = standard.replace(new RegExp(phrase, "iu"), "") + "\n## Notes\n" + phrase;
+    expect(validatePlanDesignRules(misplaced)).toEqual([problem]);
+  });
+
+  it("rejects reintroducing the obsolete local verification limit", () => {
+    const stale = standard + "\nRun at most one real-environment verification or review session locally.";
+    expect(validatePlanDesignRules(stale)).toEqual(["Keep real-environment scheduling in the review policy."]);
   });
 });

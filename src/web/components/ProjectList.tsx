@@ -5,8 +5,7 @@ import { conversationKey, type DeviceKey, type DeviceStatus } from "../devices.t
 import { NEEDS_YOU, YOUR_TURN } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import type { ConversationRef } from "../notify.ts";
-import { filterProjectList, isPinned, projectListOf } from "../project-list.ts";
-import type { RailComputer } from "../rail-model.ts";
+import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectListHeaderModeOf, projectListOf } from "../project-list.ts";
 import type { ConversationEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus } from "../ui/icons.ts";
@@ -15,34 +14,36 @@ import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 
-/** column: the resizable desktop column; page: the phone's Projects tab. */
-export type ProjectListLayout = "column" | "page";
-
 export interface ProjectListComputer {
   key: DeviceKey;
   name: string;
   status: DeviceStatus;
 }
 
-export interface ProjectListProps {
-  layout: ProjectListLayout;
+interface ProjectListBaseProps {
   computer: ProjectListComputer;
-  /** Two or more computers are linked, so the header opens the computer list. */
-  switchable: boolean;
   entries: readonly ConversationEntry[];
   active: ConversationRef | null;
   waiting: ReadonlySet<string>;
   asking: ReadonlySet<string>;
   /** The computer is offline: avatars dim and pin toggles are disabled. */
   readOnly: boolean;
-  /** Optional list of linked computers to display inline in ComputerSwitcher. */
-  computers?: readonly RailComputer[];
   onSelect: (ref: ConversationRef) => void;
   onNewPm: () => void;
   onTogglePin: (pmId: PmId, pinned: boolean) => void;
-  onOpenComputers: () => void;
-  onSelectComputer?: (key: DeviceKey) => void;
 }
+
+interface ProjectListColumnProps extends ProjectListBaseProps {
+  layout: "column";
+  switcher?: never;
+}
+
+interface ProjectListPageProps extends ProjectListBaseProps {
+  layout: "page";
+  switcher?: ProjectListComputerSwitcher | null;
+}
+
+export type ProjectListProps = ProjectListColumnProps | ProjectListPageProps;
 
 // Headings start on the list's 8px edge, shared with the search field and the selected band.
 const GROUP_HEADING = "flex h-6.5 items-center gap-1.5 pr-2 text-minor font-medium text-list-ink-soft";
@@ -133,18 +134,15 @@ const ProjectRow = memo(function ProjectRow({
 export const ProjectList = memo(function ProjectList({
   layout,
   computer,
-  switchable,
+  switcher,
   entries,
   active,
   waiting,
   asking,
   readOnly,
-  computers,
   onSelect,
   onNewPm,
   onTogglePin,
-  onOpenComputers,
-  onSelectComputer,
 }: ProjectListProps): React.ReactElement {
   const [query, setQuery] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -158,19 +156,8 @@ export const ProjectList = memo(function ProjectList({
   const activeInArchived = filtered.archived.some(isSelected);
   const showArchived = archivedOpen || query.trim() !== "" || activeInArchived;
 
-  const headerTrigger = (
-    <button
-      type="button"
-      aria-label={`Switch computer (${computer.name})`}
-      onClick={computers === undefined ? onOpenComputers : undefined}
-      className="touch-target flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 text-left text-title font-semibold text-list-ink transition-colors hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus"
-    >
-      <span title={computer.name} className="min-w-0 truncate">
-        {computer.name}
-      </span>
-      <ChevronDown className="size-pixel-sm shrink-0 text-list-ink-soft" aria-hidden="true" />
-    </button>
-  );
+  const drawer = projectListHeaderModeOf(layout, switcher?.computers.length ?? 0) === "switcher" ? switcher : null;
+  if (!drawer && switcherOpen) setSwitcherOpen(false);
 
   const hasMatches = filtered.pinned.length + filtered.active.length + filtered.archived.length > 0;
 
@@ -180,22 +167,28 @@ export const ProjectList = memo(function ProjectList({
       className={cn("wood-rings flex min-h-0 min-w-0 flex-col text-list-ink", isPage ? "flex-1 pt-[var(--safe-top)]" : "shell-list h-full")}
     >
       <header data-window-drag className="groove-bottom flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 pr-3 pl-4">
-        <div className={cn("flex min-w-0 flex-1 items-center", switchable && "-ml-1.5")}>
-          {switchable ? (
-            computers !== undefined && onSelectComputer !== undefined ? (
-              <ComputerSwitcher
-                variant={isPage ? "drawer" : "popover"}
-                open={switcherOpen}
-                computers={computers}
-                selected={computer.key}
-                trigger={headerTrigger}
-                onOpenChange={setSwitcherOpen}
-                onSelect={onSelectComputer}
-                onManage={onOpenComputers}
-              />
-            ) : (
-              headerTrigger
-            )
+        <div className={cn("flex min-w-0 flex-1 items-center", drawer && "-ml-1.5")}>
+          {drawer ? (
+            <ComputerSwitcher
+              open={switcherOpen}
+              computers={drawer.computers}
+              selected={computer.key}
+              trigger={
+                <button
+                  type="button"
+                  aria-label={`Switch computer (${computer.name})`}
+                  className="touch-target flex h-7 max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 text-left text-title font-semibold text-list-ink transition-colors hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus"
+                >
+                  <span title={computer.name} className="min-w-0 truncate">
+                    {computer.name}
+                  </span>
+                  <ChevronDown className="size-pixel-sm shrink-0 text-list-ink-soft" aria-hidden="true" />
+                </button>
+              }
+              onOpenChange={setSwitcherOpen}
+              onSelect={drawer.onSelectComputer}
+              onManage={drawer.onManageComputers}
+            />
           ) : (
             <h1 title={computer.name} className="min-w-0 truncate text-title font-semibold text-list-ink">
               {computer.name}

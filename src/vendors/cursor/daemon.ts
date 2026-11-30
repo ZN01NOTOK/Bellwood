@@ -26,6 +26,7 @@ export default defineVendorDaemon({
     source: (options) => createCursorCatalogSource(options),
   },
   sessionFiles: cursorSessionFiles,
+  probeReadonlyMcp: true,
   sync: cursorSyncAdapter,
   setup: cursorSetupAdapter,
 });

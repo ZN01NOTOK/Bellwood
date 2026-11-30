@@ -47,6 +47,7 @@ export interface VendorDaemon {
   launchFiles?(input: VendorLaunchInput): VendorLaunchFiles;
   /** Represents every launch option that changes with the capability policy. */
   capabilityLaunch?(caps: SessionCapabilities): unknown;
+  probeReadonlyMcp?: boolean;
   sync?: VendorSyncAdapter;
   setup?: VendorSetupAdapter;
 }

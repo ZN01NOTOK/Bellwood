@@ -1,0 +1,168 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  READONLY_MCP_HTTP_MAX_BYTES, READONLY_MCP_LIST_MAX_PAGES, READONLY_MCP_MAX_TOOLS_PER_SERVER,
+} from "../../shared/limits.ts";
+import type { CanonicalMcpServer } from "../../vendors/daemon-types.ts";
+import { spawnOwnedProcess } from "../platform/index.ts";
+import { trackChild } from "../process-ledger.ts";
+import type { McpListedTool, ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
+import { parseMcpToolsListResult } from "./mcp-tools-list.ts";
+import { killChildAndWait } from "./process.ts";
+import { scanSecretGlobs, wrapInReadonlyOsSandbox } from "./write-scope.ts";
+
+type Message = { jsonrpc: "2.0"; id?: number; method: string; params?: object };
+type Exchange = (msg: Message) => Promise<unknown>;
+const protocolVersion = "2025-06-18";
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+async function discover(exchange: Exchange): Promise<McpListedTool[]> {
+  let id = 0;
+  async function request(method: string, params: object) {
+    const reply = await exchange({ jsonrpc: "2.0", id: ++id, method, params });
+    if (!record(reply) || reply.id !== id || reply.error || !record(reply.result)) throw new Error("Invalid MCP response");
+    return reply.result;
+  }
+  await request("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "agent-hub", version: "1" } });
+  await exchange({ jsonrpc: "2.0", method: "notifications/initialized" });
+  const tools: McpListedTool[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < READONLY_MCP_LIST_MAX_PAGES; i++) {
+    const result = await request("tools/list", cursor ? { cursor } : {});
+    if (!Array.isArray(result.tools)) throw new Error("Invalid MCP tool list");
+    for (const raw of result.tools) {
+      if (!record(raw) || raw.annotations == null) continue;
+      const hints = raw.annotations;
+      if (!record(hints) || ["readOnlyHint", "destructiveHint"].some((k) => k in hints && typeof hints[k] !== "boolean")) {
+        throw new Error("Invalid MCP tool annotations");
+      }
+    }
+    const page = parseMcpToolsListResult(result);
+    tools.push(...page.tools.slice(0, READONLY_MCP_MAX_TOOLS_PER_SERVER + 1 - tools.length));
+    if (!page.nextCursor || tools.length > READONLY_MCP_MAX_TOOLS_PER_SERVER) return tools;
+    cursor = page.nextCursor;
+  }
+  throw new Error("MCP pagination limit reached");
+}
+
+async function httpReply(res: Response, id: number) {
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("Missing MCP response body");
+  const sse = res.headers.get("content-type")?.includes("text/event-stream");
+  const decoder = new TextDecoder();
+  let received = 0;
+  let buffer = "";
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      received += chunk.value.byteLength;
+      if (received > READONLY_MCP_HTTP_MAX_BYTES) throw new Error("MCP response too large");
+      buffer += decoder.decode(chunk.value, { stream: true });
+      if (!sse) continue;
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        const value: unknown = JSON.parse(line.slice(5));
+        if (record(value) && value.id === id) return value;
+      }
+    }
+    return JSON.parse(buffer + decoder.decode()) as unknown;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function httpProbe(server: Extract<CanonicalMcpServer, { transport: "http" }>, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal) {
+  const headers = new Headers(server.headers);
+  headers.set("content-type", "application/json");
+  headers.set("accept", "application/json, text/event-stream");
+  if (server.bearerTokenEnvVar) {
+    const key = server.bearerTokenEnvVar;
+    if (/^HUB_/i.test(key) || !input.env[key]) throw new Error("Unavailable MCP credential");
+    headers.set("authorization", "Bearer " + input.env[key]);
+  }
+  return discover(async (msg) => {
+    const res = await fetch(server.url, { method: "POST", headers, body: JSON.stringify(msg), signal, redirect: "error" });
+    if (!res.ok || msg.id === undefined) {
+      await res.body?.cancel();
+      if (!res.ok) throw new Error("MCP request failed");
+      return;
+    }
+    const session = res.headers.get("mcp-session-id");
+    if (session) headers.set("mcp-session-id", session);
+    const reply: unknown = await httpReply(res, msg.id);
+    if (msg.method === "initialize" && record(reply) && record(reply.result) && typeof reply.result.protocolVersion === "string") {
+      headers.set("mcp-protocol-version", reply.result.protocolVersion);
+    }
+    return reply;
+  });
+}
+
+async function stdioProbe(server: Extract<CanonicalMcpServer, { transport: "stdio" }>, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal, temp: string) {
+  const { policy } = input;
+  const cwd = input.cwd ?? input.homeDir;
+  const scanned = process.platform === "linux" || process.platform === "win32" ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
+  const wrapped = wrapInReadonlyOsSandbox({ command: server.command, args: [...server.args] }, {
+    tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots, dataDirScope: policy.dataDirScope && { ...policy.dataDirScope, connectable: [] },
+    secretGlobs: policy.secretGlobs, secretPaths: [...new Set([...policy.secretPaths, ...scanned])], writableDirs: [], writableFileRegexes: [],
+  }, process.platform, { env: input.env });
+  if (!wrapped.osSandboxed) throw new Error("Read-only sandbox unavailable");
+  signal.throwIfAborted();
+  const inherited = Object.fromEntries(Object.entries(input.env).filter(([key]) => /^(PATH|HOME|USERPROFILE|SystemRoot|PATHEXT|COMSPEC|LANG)$/i.test(key)));
+  const env = Object.fromEntries(Object.entries({ ...inherited, ...server.env }).filter(([key]) => !/^HUB_/i.test(key)));
+  const { child, detached } = spawnOwnedProcess(wrapped.command, wrapped.args, {
+    cwd, env: { ...env, TMPDIR: temp, TEMP: temp, TMP: temp }, stdio: ["pipe", "pipe", "pipe"],
+  });
+  trackChild(child, "probe:readonly-mcp", { detached });
+  child.stderr.resume();
+  const stop = () => child.stdout.destroy(new Error("MCP probe interrupted"));
+  child.on("error", stop);
+  child.stdin.on("error", stop);
+  signal.addEventListener("abort", stop, { once: true });
+  const output = child.stdout.setEncoding("utf8")[Symbol.asyncIterator]();
+  let buffer = "";
+  try {
+    return await discover(async (msg) => {
+      signal.throwIfAborted();
+      child.stdin.write(JSON.stringify(msg) + "\n");
+      if (msg.id === undefined) return;
+      let bytes = Buffer.byteLength(buffer);
+      for (;;) {
+        const nl = buffer.indexOf("\n");
+        if (nl < 0) {
+          const chunk = await output.next();
+          if (chunk.done) throw new Error("MCP process closed");
+          bytes += Buffer.byteLength(chunk.value);
+          if (bytes > READONLY_MCP_HTTP_MAX_BYTES) throw new Error("MCP response too large");
+          buffer += chunk.value;
+          continue;
+        }
+        const line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        const reply: unknown = JSON.parse(line);
+        if (record(reply) && reply.id === msg.id) return reply;
+      }
+    });
+  } finally {
+    signal.removeEventListener("abort", stop);
+    await killChildAndWait(child);
+  }
+}
+
+export async function probeMcpServer(server: CanonicalMcpServer, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal) {
+  if (server.transport === "http") return httpProbe(server, input, signal);
+  if (server.transport !== "stdio") throw new Error("Unsupported MCP transport");
+  const temp = mkdtempSync(join(realpathSync(input.tmpDir ?? tmpdir()), "bellwood-mcp-"));
+  try {
+    return await stdioProbe(server, input, signal, temp);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}

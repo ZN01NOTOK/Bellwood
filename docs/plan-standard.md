@@ -46,9 +46,11 @@ Write in plain English following `.agents/skills/technical-writing/SKILL.md` and
      10. Cover wide and narrow desktop layouts, touch mobile, Feishu, the `hub` CLI, and multi-computer mesh.
    - **Real-environment acceptance plan.** Name the environment for each scenario and plan a screen recording or a complete start-to-finish screenshot sequence.
      - Run each executable web portion locally with Playwright against an isolated Bellwood instance using a separate temporary data directory.
+     - For every interface or interaction change, give the reviewer a first-time user's goal and starting screen for screenshot-guided exploration alongside the scripted checks. Leave the choice of actions to the reviewer. Plan to capture where the user finds the entry point, how the controls respond, and any difficulty or obstruction.
+     - For changes to the native shell, window sizing, native shortcuts, or OS-level interactions, also schedule a serial Computer Use session on the affected platform. Identify the temporary build, isolated data directory, required human approvals, and screenshots that will show the real window from start to finish.
      - Run the real vendor CLI locally after verifying config isolation protects user files. Use a dedicated testbed if the CLI cannot run safely locally. Hand-written fake events and fake CLIs serve only as automated regression tests in cloud CI. When a fake disagrees with the real CLI, correct the fake and add a test in the same PR.
      - Treat prompt-cache preservation as a hard gate. For changes to session prompts, messages, tools, or MCP definitions, compare before and after real-session `TokenUsage.cacheRead` for each affected vendor using the same model and comparable sessions and warm-ups (parsers: `src/daemon/driver/protocol.ts`, `src/vendors/_common/acp/protocol.ts`, and `src/vendors/*/protocol.ts`).
-     - Run Feishu, multi-computer mesh, and desktop app flows on the testbed or with Computer Use.
+     - Run Feishu, multi-computer mesh, and other desktop app flows on the testbed or with Computer Use.
      - For allowed `not verified` cases, decision cards for unavailable vendors, and parallel review or `slot` scheduling, follow [docs/review-and-merge.md](review-and-merge.md).
    - **Commands and visual checks.** List the exact acceptance test files, `pnpm verify`, the outputs to capture, each planned recording or screenshot sequence, and any anticipated `not verified` items.
 

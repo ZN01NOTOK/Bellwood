@@ -8,11 +8,13 @@ export const INFO_ROW = "info-row min-h-7.5 pointer-coarse:min-h-11";
 
 export function SettingsGroup({
   title,
+  titleIcon,
   label,
   action,
   children,
 }: {
   title?: string;
+  titleIcon?: ReactNode;
   label?: string;
   action?: ReactNode;
   children: ReactNode;
@@ -21,8 +23,13 @@ export function SettingsGroup({
   const body = (
     <>
       {(title || action) && (
-        <div className={cn("info-heading", title ? "justify-between" : "justify-end")}>
-          {title && <h2 className="min-w-0 truncate">{title}</h2>}
+        <div className={cn("info-heading", titleIcon && "min-h-7.5 pointer-coarse:min-h-11", title ? "justify-between" : "justify-end")}>
+          {title && (
+            <h2 className={cn("min-w-0", titleIcon ? "flex items-center gap-2 [overflow-wrap:anywhere]" : "truncate")}>
+              {titleIcon}
+              {title}
+            </h2>
+          )}
           {action}
         </div>
       )}

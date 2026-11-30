@@ -17,6 +17,7 @@ export default defineVendorDaemon({
   },
   capabilityLaunch: (capabilities) => buildOpenCodeConfigOverride({ promptFile: "", env: {}, fingerprint: "", capabilities }),
   launchFiles: () => ({ env: { OPENCODE_DISABLE_AUTOUPDATE: "1" } }),
+  probeReadonlyMcp: true,
   sync: opencodeSyncAdapter,
   setup: opencodeSetupAdapter,
 });

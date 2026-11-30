@@ -315,12 +315,12 @@ describe("Worker 线程卡（ThreadCard）", () => {
 });
 
 describe("系统行", () => {
-  it("建项目、挂文件夹：结构化活动条靠左展示（带标签，纸色底、4px 圆角、没有框），不居中、没有灰气泡", () => {
+  it("建项目、挂文件夹：结构化活动条靠左展示（小号字、透明底），不居中、没有灰气泡", () => {
     const { container } = list([makeSystemMessage({ id: 1, text: "项目已建好", event: { event: "project.created", projectId: 1 } })]);
     const notice = screen.getByText("项目已建好").closest("[data-notice]") as HTMLElement;
     expect(notice).toHaveAttribute("data-side", "left");
     expect(within(notice).getByText("Project")).toBeInTheDocument();
-    expect(notice.parentElement).toHaveClass("rounded-sm", "bg-panel");
+    expect(notice.parentElement).not.toHaveClass("bg-panel");
     expect(notice.parentElement?.className).not.toMatch(/(^|\s)border(-|\s|$)/);
     expect(notice.className).not.toContain("justify-center");
     expect(container.innerHTML).not.toContain("bg-muted");

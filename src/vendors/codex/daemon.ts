@@ -18,6 +18,7 @@ export default defineVendorDaemon({
   // codex always writes a rollout file for a session.
   sessionFiles: (ref, roots) => [codexTranscriptPath(ref, roots)].filter((file) => file !== null),
   capabilityLaunch: codexCapabilityArgs,
+  probeReadonlyMcp: true,
   sync: codexSyncAdapter,
   setup: codexSetupAdapter,
   quotaScope: codexQuotaScope,

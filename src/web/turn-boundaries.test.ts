@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../shared/index.ts";
-import { makeMessage, makeSystemMessage, makeUserMessage } from "./test-utils.ts";
+import { makeMessage, makeSystemMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
 import { placeSystemInputs, systemInputPlacement } from "./turn-boundaries.ts";
 
 function wake(id: number, status: Message["status"], taken?: { afterId: number; midTurn: boolean }) {
@@ -8,6 +8,13 @@ function wake(id: number, status: Message["status"], taken?: { afterId: number; 
 }
 
 describe(systemInputPlacement.name, () => {
+  it("shows a returned side chat while its PM is still working", () => {
+    const returned = makeWorkerLine({ id: 3, status: "queued", line: { event: "side_chat_returned" } });
+    const output = makeMessage({ id: 4 });
+    expect(systemInputPlacement(returned)).toBe("waiting");
+    expect(placeSystemInputs([returned, output])).toEqual([output, returned]);
+  });
+
   it("distinguishes queued, delivered, taken, and historical notices", () => {
     expect(systemInputPlacement(makeUserMessage({ id: 1 }))).toBeNull();
     expect(systemInputPlacement(makeSystemMessage({ id: 2 }))).toBeNull();

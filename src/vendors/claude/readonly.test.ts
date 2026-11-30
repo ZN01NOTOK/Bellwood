@@ -6,7 +6,7 @@ import {
   MCP_STATUS_TIMEOUT_MS,
   ClaudeReadonlyGate,
   READONLY_DENY_MESSAGE,
-  annotationsFromMcpStatus,
+  toolsFromMcpStatus,
   mcpToolNameParts,
   normalizeMcpServerName,
 } from "./readonly.ts";
@@ -79,13 +79,13 @@ describe("名字的处理", () => {
   });
 
   it("mcp_status → 工具名表：键是完整工具名，annotations 换成通用形状（readOnly → readOnlyHint，destructive → destructiveHint）；残缺的跳过", () => {
-    const table = annotationsFromMcpStatus({ mcpServers: [...MCP_SERVERS, { name: "bad" }, null, { name: "x", tools: [null, { name: 3 }] }] });
-    expect(table.get("mcp__claude_ai_Slack__slack_search_public")).toEqual({ readOnlyHint: true, destructiveHint: false });
-    expect(table.get("mcp__rotest__plain_tool")).toBeNull();
-    expect(table.get("mcp__rotest__ro_but_destructive")).toEqual({ readOnlyHint: true, destructiveHint: true });
+    const table = toolsFromMcpStatus({ mcpServers: [...MCP_SERVERS, { name: "bad" }, null, { name: "x", tools: [null, { name: 3 }] }] });
+    expect(table.get("mcp__claude_ai_Slack__slack_search_public")?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false });
+    expect(table.get("mcp__rotest__plain_tool")?.annotations).toBeNull();
+    expect(table.get("mcp__rotest__ro_but_destructive")?.annotations).toEqual({ readOnlyHint: true, destructiveHint: true });
     expect(table.has("mcp__jenkins__anything")).toBe(false);
-    expect(annotationsFromMcpStatus(undefined).size).toBe(0);
-    expect(annotationsFromMcpStatus({ mcpServers: "no" }).size).toBe(0);
+    expect(toolsFromMcpStatus(undefined).size).toBe(0);
+    expect(toolsFromMcpStatus({ mcpServers: "no" }).size).toBe(0);
   });
 });
 
@@ -206,4 +206,25 @@ describe("dispose", () => {
     expect(t.answers()).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
   });
+});
+
+it.each(["docs.index", "plugin:docs"])("uses the configured identity for %s", (server) => {
+  const wire = normalizeMcpServerName(server);
+  const t = setup(policy({
+    mountedServers: [server], allowUnannotatedServers: [server], deny: [server + "/private"],
+    catalog: { [server]: { probed: true, tools: { lookup: null, private: null, write: { destructiveHint: true } } } },
+  }));
+  for (const tool of ["lookup", "private", "write"]) t.canUse(tool, "mcp__" + wire + "__" + tool);
+  expect(t.statusRequests()).toHaveLength(1);
+  t.answerStatus([{ name: server, tools: ["lookup", "private", "write"].map((name) => ({ name })) }]);
+  expect(t.answerOf("lookup")?.behavior).toBe("allow");
+  expect(t.answerOf("private")?.behavior).toBe("deny");
+  expect(t.answerOf("write")?.behavior).toBe("deny");
+});
+
+it("denies a status entry from a different server with the same wire prefix", () => {
+  const t = setup(policy({ mountedServers: ["docs_index"], allowUnannotatedServers: ["docs_index"] }));
+  t.canUse("lookup", "mcp__docs_index__lookup");
+  t.answerStatus([{ name: "docs.index", tools: [{ name: "lookup" }] }]);
+  expect(t.answerOf("lookup")?.behavior).toBe("deny");
 });

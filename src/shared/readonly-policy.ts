@@ -139,7 +139,7 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
   };
 }
 
-function connectorRuleMatches(rule: string, server: string, tool: string): boolean {
+export function connectorRuleMatches(rule: string, server: string, tool: string): boolean {
   const slash = rule.indexOf("/");
   const ruleServer = slash < 0 ? rule : rule.slice(0, slash);
   const ruleTool = slash < 0 ? "*" : rule.slice(slash + 1);

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import { formatMiddleDotViolations, scanRepoForMiddleDots } from "../scripts/middle-dot-guard.ts";
 
 const FILE_MAX_LINES = 1000;
 const TS_FUNCTION_MAX_LINES = 250;
@@ -232,5 +233,10 @@ describe("code hygiene guard", () => {
     expect(checkHygiene([analyzeSource("apps/windows/crates/old/src/lib.rs", `${rustLines}\n`)], baseline)).toEqual([
       expect.stringMatching(/^apps\/windows\/crates\/old\/src\/lib\.rs file length: 1101 exceeds the limit of 1100\./),
     ]);
+  });
+
+  it("forbids middle-dot (U+00B7) separators across production source, architecture SVGs, and living user docs", () => {
+    const violations = scanRepoForMiddleDots({ repoRoot: resolve(".") });
+    expect(formatMiddleDotViolations(violations)).toEqual([]);
   });
 });

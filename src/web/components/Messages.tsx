@@ -271,16 +271,6 @@ export const TurnView = memo(
       <div className="mt-6 flex flex-col [[data-list-head]>&]:mt-2" data-turn data-side="left" data-running={running ? "true" : undefined}>
         <AgentHead identity={identity} working={running} />
         <div className="flex flex-col gap-2.5">
-          {(!running || status != null || (tracked && liveText === "")) && (
-            <TurnProgress
-              progress={progress}
-              status={status ?? null}
-              stepStartedAt={stepStartedAt}
-              workedForMs={running ? null : duration}
-              showDuration={tracked}
-              onOpenWorker={actions.onOpenWorker}
-            />
-          )}
           {turn.parts.map((m) =>
             m.sender === "agent" ? (
               <AgentText key={m.id} message={m} highlighted={m.id === highlightId} onAnswerAsk={actions.onAnswerAsk} leanReports={leanReports} />
@@ -295,12 +285,23 @@ export const TurnView = memo(
               </div>
             </article>
           )}
-          {!running && lastText && (
-            <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-              <CopyButton text={texts.map((m) => m.text).join("\n\n")} />
-              <span>{formatTime(lastText.createdAt)}</span>
-            </div>
-          )}
+          <div className="flex flex-col gap-1 empty:hidden">
+            <TurnProgress
+              progress={progress}
+              running={running}
+              status={status ?? null}
+              stepStartedAt={stepStartedAt}
+              workedForMs={duration}
+              showDuration={tracked}
+              onOpenWorker={actions.onOpenWorker}
+            />
+            {!running && lastText && (
+              <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums pointer-coarse:min-h-11">
+                <CopyButton text={texts.map((m) => m.text).join("\n\n")} />
+                <span>{formatTime(lastText.createdAt)}</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );

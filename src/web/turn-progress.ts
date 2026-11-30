@@ -36,12 +36,16 @@ export type TurnProgressView =
       unassigned: readonly Message[];
     };
 
-/**
- * Precondition: progress comes from turnProgress(work, checklists) for one turn.
- * Postcondition: returns the mutually exclusive render variant so TurnProgress never emits an empty running wrapper or hides active steps during streaming.
- */
-export function resolveTurnProgressView(_input: TurnProgressInput): TurnProgressView {
-  throw new Error("Not implemented");
+export function resolveTurnProgressView({ progress, running, hasStatus, workedForMs, showDuration }: TurnProgressInput): TurnProgressView {
+  const steps = progress.steps?.length ? progress.steps : null;
+  if (running) {
+    if (!steps && !hasStatus) return { kind: "hidden" };
+    const activeProcess = steps ? steps.find((step) => step.item.status === "in_progress")?.process ?? [] : progress.unassigned;
+    return { kind: "running", steps, activeProcess, hasStatus };
+  }
+  if (workedForMs === null) return { kind: "hidden" };
+  if (steps || progress.unassigned.length) return { kind: "ended_expandable", workedForMs, steps, unassigned: progress.unassigned };
+  return showDuration ? { kind: "ended_summary", workedForMs } : { kind: "hidden" };
 }
 
 const empty: TurnProgressModel = { steps: null, unassigned: [] };

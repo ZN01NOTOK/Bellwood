@@ -6,13 +6,11 @@ import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 import { cn } from "../lib/utils.ts";
 import { SECOND_TICK_MS } from "../limits.ts";
 import { formatDuration, workedFor } from "../step-labels.ts";
-import type { ChecklistStepView, TurnProgressModel } from "../turn-progress.ts";
+import { resolveTurnProgressView, type ChecklistStepView, type TurnProgressModel } from "../turn-progress.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { ChevronRight } from "../ui/icons.ts";
 import { useNow } from "../useNow.ts";
 import type { MessageActions } from "./Messages.tsx";
-
-// Invariant: a turn shows exactly one progress block, in the slot above its reply text, and only one elapsed time.
 
 const SECONDARY = "text-minor text-muted-foreground";
 const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
@@ -161,25 +159,18 @@ function Checklist({
   );
 }
 
-/**
- * Running: the checklist rows (when steps exist, with no row chevrons) joined by a rail, then one action line with the
- * live time; the action-line chevron opens the in-progress step's process below the action line (or all work when the
- * turn has no steps).
- * Ended: one `Worked for` line; activating it opens the checklist below the line with each step's last reported status
- * verbatim, and each step row opens its own process. A turn without steps opens the flat process log instead, as before.
- */
-export const TurnProgress = memo(function TurnProgress({ progress, status, stepStartedAt, workedForMs, showDuration, onOpenWorker }: TurnProgressProps): React.ReactNode {
+export const TurnProgress = memo(function TurnProgress({
+  progress, status, stepStartedAt, workedForMs, running = workedForMs === null || status !== null, showDuration = false, onOpenWorker,
+}: TurnProgressProps): React.ReactNode {
   const [actionOpen, setActionOpen] = useState(false);
   const [endedOpen, setEndedOpen] = useState(false);
-  const steps = progress.steps;
-  const hasSteps = steps !== null && steps.length > 0;
-
-  if (workedForMs === null || status !== null) {
-    const runningProcess = hasSteps ? (steps.find((s) => s.item.status === "in_progress")?.process ?? []) : progress.unassigned;
+  const view = resolveTurnProgressView({ progress, running, hasStatus: status !== null, workedForMs, showDuration });
+  if (view.kind === "hidden") return null;
+  if (view.kind === "running") {
     return (
       <div className="flex flex-col" data-turn-progress="running">
-        {hasSteps && <Checklist steps={steps} running onOpenWorker={onOpenWorker} className="mb-1.5" />}
-        {status === null ? null : runningProcess.length > 0 ? (
+        {view.steps && <Checklist steps={view.steps} running onOpenWorker={onOpenWorker} className={view.hasStatus ? "mb-1.5" : undefined} />}
+        {!view.hasStatus ? null : view.activeProcess.length > 0 ? (
           <Collapsible open={actionOpen} onOpenChange={setActionOpen} className={SECONDARY} data-work-line>
             <CollapsibleTrigger className={cn("group inline-flex max-w-full items-center gap-2 text-left", TEXT_BUTTON, SECONDARY)}>
               <span className="min-w-0 [overflow-wrap:anywhere]">{status}</span>
@@ -187,7 +178,7 @@ export const TurnProgress = memo(function TurnProgress({ progress, status, stepS
               <ChevronRight className={CHEVRON_CLS} aria-hidden="true" />
             </CollapsibleTrigger>
             <CollapsibleContent>
-              <ProcessList work={runningProcess} onOpenWorker={onOpenWorker} className="mt-1.5 mb-1 border-l border-border pl-3" />
+              <ProcessList work={view.activeProcess} onOpenWorker={onOpenWorker} className="mt-1.5 mb-1 border-l border-border pl-3" />
             </CollapsibleContent>
           </Collapsible>
         ) : (
@@ -200,22 +191,22 @@ export const TurnProgress = memo(function TurnProgress({ progress, status, stepS
     );
   }
 
-  if (!hasSteps && progress.unassigned.length === 0) {
-    return showDuration ? <div className={cn(SECONDARY, "tabular-nums")} data-turn-progress="ended">{workedFor(workedForMs)}</div> : null;
+  if (view.kind === "ended_summary") {
+    return <div className={cn(SECONDARY, "tabular-nums")} data-turn-progress="ended">{workedFor(view.workedForMs)}</div>;
   }
 
   return (
     <div className="flex flex-col" data-turn-progress="ended">
       <Collapsible open={endedOpen} onOpenChange={setEndedOpen} className={SECONDARY} data-work-line>
-        <CollapsibleTrigger className={cn("group inline-flex max-w-full items-center gap-1.5 text-left tabular-nums", TEXT_BUTTON, SECONDARY)}>
-          <span>{workedFor(workedForMs)}</span>
+        <CollapsibleTrigger className={cn("group inline-flex max-w-full items-center gap-1.5 text-left tabular-nums pointer-coarse:min-h-11", TEXT_BUTTON, SECONDARY)}>
+          <span>{workedFor(view.workedForMs)}</span>
           <ChevronRight className={CHEVRON_CLS} aria-hidden="true" />
         </CollapsibleTrigger>
         <CollapsibleContent>
-          {hasSteps ? (
-            <Checklist steps={steps} running={false} onOpenWorker={onOpenWorker} className="mt-1" />
+          {view.steps ? (
+            <Checklist steps={view.steps} running={false} onOpenWorker={onOpenWorker} className="mt-1" />
           ) : (
-            <ProcessList work={progress.unassigned} onOpenWorker={onOpenWorker} className="mt-1.5 mb-1 border-l border-border pl-3" />
+            <ProcessList work={view.unassigned} onOpenWorker={onOpenWorker} className="mt-1.5 mb-1 border-l border-border pl-3" />
           )}
         </CollapsibleContent>
       </Collapsible>

@@ -191,10 +191,16 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
   it("W4: never matches parent-directory tests outside src/web/, normalizes Windows separators, and ignores test or asset inputs", async () => {
     const allTestFiles = listTrackedTestFiles();
 
-    expect(matchStemTestFiles("src/daemon/project-catalog/prompt.ts", allTestFiles)).toEqual([]);
-    expect(matchStemTestFiles("src/daemon/router/prompt.ts", allTestFiles)).toEqual([]);
+    expect(matchStemTestFiles("src/daemon/project-catalog/prompt.ts", allTestFiles)).toEqual([
+      { testFile: "src/daemon/project-catalog/prompt.test.ts", kind: "colocated-test" },
+    ]);
+    expect(matchStemTestFiles("src/daemon/router/prompt.ts", allTestFiles)).toEqual([
+      { testFile: "src/daemon/router/prompt.test.ts", kind: "colocated-test" },
+    ]);
     expect(matchStemTestFiles("src/daemon/ui-server/entry.ts", allTestFiles)).toEqual([]);
-    expect(matchStemTestFiles("src/daemon/watches/launch.ts", allTestFiles)).toEqual([]);
+    expect(matchStemTestFiles("src/daemon/watches/launch.ts", allTestFiles)).toEqual([
+      { testFile: "src/daemon/watches/launch.test.ts", kind: "colocated-test" },
+    ]);
 
     expect(matchStemTestFiles("src\\web\\components\\RouterTopBar.tsx", allTestFiles)).toContainEqual({
       testFile: "src/web/router-topbar.test.tsx",

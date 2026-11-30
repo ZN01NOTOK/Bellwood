@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import {
   GATE_STATUS_CREATOR,
@@ -55,6 +57,26 @@ describe("parseStampPaths", () => {
 function realEnvironmentPlan(markdown: string): string {
   const verification = markdown.split(/^8\. \*\*Verification plan\.\*\*/mu)[1]?.split(/^#/mu)[0];
   return verification?.match(/\*\*Real-environment acceptance plan\.\*\*([\s\S]*?)\*\*Commands and visual checks\.\*\*/u)?.[1] ?? "";
+}
+
+const markdownParser = unified().use(remarkParse);
+
+function sectionText(markdown: string, heading: string): string {
+  const headings = markdownParser.parse(markdown).children.filter((node) => node.type === "heading");
+  const index = headings.findIndex(({ position }) => markdown.slice(position!.start.offset, position!.end.offset) === heading);
+  const start = headings[index];
+  if (!start) return "";
+  const end = headings.slice(index + 1).find((node) => node.depth <= start.depth);
+  return markdown.slice(start.position!.end.offset, end?.position!.start.offset);
+}
+
+function reviewLinks(section: string, checkOnly = false): string[] {
+  const paragraphs = markdownParser.parse(section).children.filter((node) => node.type === "paragraph");
+  return paragraphs.flatMap(({ children }) => {
+    const first = children[0];
+    if (checkOnly && !(first?.type === "text" && first.value.startsWith("Check: "))) return [];
+    return children.filter((node) => node.type === "link").map((link) => link.url);
+  });
 }
 
 describe("matchStampPaths", () => {
@@ -141,177 +163,110 @@ describe("matchStampPaths", () => {
     expect(matchStampPaths(trackedFiles, globs)).toEqual(trackedFiles);
   });
 
-  it("keeps multi-step implementation baseline rules and new process criteria aligned across docs/plan-standard.md, REVIEW.md, docs/review-and-merge.md, and AGENTS.md", () => {
-    const planStandard = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
-    expect(agentsMd).toContain("docs/review-and-merge.md");
-
-    const implSection = planStandard.slice(planStandard.indexOf("## Implementation"));
-    expect(implSection).toContain("Rerun and record the baseline before editing production code");
-    expect(implSection).toContain("Tests for this step's unimplemented behavior must fail");
-    expect(implSection).toContain("tests for completed steps and unchanged rules must pass");
-    expect(implSection).toContain("Stop and report any mismatch");
-    expect(planStandard).toMatch(/during a session, append only/iu);
-
-    const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
-    expect(planRule).toMatch(/split across multiple implementation steps on the same branch/iu);
-    expect(planRule).toMatch(/do not fail a later step because tests satisfied by an earlier implementation step already pass/iu);
-    expect(planRule).toMatch(/before the first implementation commit/iu);
-    expect(planRule).toMatch(/screen recording \(video\) or a complete start-to-finish sequence of screenshots/iu);
-    expect(planRule).toMatch(/TokenUsage\.cacheRead/u);
-    expect(planRule).toMatch(/prompt caching/iu);
-
-    for (const [label, doc] of [
-      ["docs/plan-standard.md", planStandard],
-      ["REVIEW.md", reviewMd],
-      ["docs/review-and-merge.md", reviewAndMerge],
-      ["AGENTS.md", agentsMd],
-    ] as const) {
-      expect(doc, `${label} must not keep the superseded user checkpoint-card gate`).not.toMatch(/approves the plan(?:'s)? checkpoint card/u);
-    }
+  it("links reviewers to the applicable plan, evidence, rounds, and nightly maintenance policies", () => {
+    const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const links = reviewLinks(sectionText(review, "### Planned acceptance scenarios cover every requirement and pass real tests"), true);
+    expect(links).toContain("docs/plan-standard.md#for-workers-and-reviewers");
+    expect(links).toContain("docs/plan-standard.md#implementation");
+    expect(links).toContain("docs/review-and-merge.md#real-environment-review");
+    expect(reviewLinks(sectionText(review, "## Grade every finding"))).toContain("docs/review-and-merge.md#aggregation-and-rounds");
+    expect(reviewLinks(sectionText(review, "## Add or remove a rule"))).toContain("docs/review-and-merge.md#updating-tests-and-reviewmd");
   });
 
-  it("unifies real-environment evidence and listed not-verified exceptions without a conflicting missing-video FAIL", () => {
-    const planStandard = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
-    const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
-
-    const acceptancePlan = realEnvironmentPlan(planStandard);
-    expect(acceptancePlan).toMatch(/each scenario.*screen recording or a complete start-to-finish screenshot sequence/iu);
-    expect(acceptancePlan).toMatch(/each executable web portion locally with Playwright.*isolated Bellwood instance.*temporary data directory/iu);
-    expect(acceptancePlan).toContain("[docs/review-and-merge.md](review-and-merge.md)");
-    expect(planStandard).not.toMatch(/\bWeb flows run locally\b[^.]*cannot claim `not verified`/iu);
-
-    for (const [label, doc] of [
-      ["REVIEW.md", planRule],
-      ["docs/review-and-merge.md", reviewAndMerge],
-    ] as const) {
-      expect(doc, `${label} must state not verified does not count as verified or passing`).toMatch(/not verified.*(?:does not count|never counts) as verified or passing/iu);
-      expect(doc, `${label} must scope the no-not-verified rule to web-only flows without a missing real dependency`).toMatch(/web-only flows that do not depend on a missing real dependency/iu);
-      expect(doc, `${label} must require local Playwright evidence for the runnable web portion and scope not verified to the missing real dependency`).toMatch(
-        /web portion that can execute in the isolated local instance.*Playwright.*missing real-dependency portion.*`not verified`/iu,
-      );
-      expect(doc, `${label} must not forbid all web flows from claiming not verified when a real dependency is missing`).not.toMatch(/\bWeb flows run locally\b[^.]*cannot claim `not verified`/iu);
-    }
-    expect(agentsMd, "AGENTS.md must not forbid all web flows from claiming not verified when a real dependency is missing").not.toMatch(/\bWeb flows run locally\b[^.]*cannot claim `not verified`/iu);
-    for (const [label, doc] of [
-      ["REVIEW.md", planRule],
-      ["docs/review-and-merge.md", reviewAndMerge],
-    ] as const) {
-      expect(doc, `${label} must fail only when neither evidence nor a listed not-verified record exists`).toMatch(/neither complete.*nor a (?:listed|valid) `not verified` record|scenario with neither fails review/iu);
-    }
-    for (const [label, doc] of [
-      ["REVIEW.md", planRule],
-      ["docs/review-and-merge.md", reviewAndMerge],
-    ] as const) {
-      expect(doc, `${label} must route real-CLI runs to a testbed when local safe isolation is unverified or CLI is unavailable`).toMatch(/run (?:it|the scenario) on a dedicated testbed when available/iu);
-    }
-    expect(planRule).not.toMatch(/lacks a video or start-to-finish screenshot sequence for any acceptance scenario/iu);
+  it("rejects a baseline link shown as inline code", () => {
+    const section = "Check: See `[initial and per-step baselines](docs/plan-standard.md#implementation)`.";
+    expect(reviewLinks(section, true)).not.toContain("docs/plan-standard.md#implementation");
   });
 
-  it("enforces prompt-cache comparison as a hard gate across affected vendors with accurate protocol parser paths", () => {
-    const planStandard = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
-    const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
-
-    const acceptancePlan = realEnvironmentPlan(planStandard);
-    expect(acceptancePlan).toMatch(/prompt-cache preservation as a hard gate/iu);
-    expect(acceptancePlan).toMatch(/before and after real-session `TokenUsage\.cacheRead`.*each affected vendor.*same model.*comparable sessions and warm-ups/iu);
-    expect(planStandard).not.toMatch(/escalates to the user with a decision card and receives a decision\./iu);
-    for (const [label, doc] of [
-      ["REVIEW.md", planRule],
-      ["docs/review-and-merge.md", reviewAndMerge],
-    ] as const) {
-      expect(doc, `${label} must state comparable conditions for prompt-cache checks`).toMatch(/same vendor, (?:the )?same model, (?:and )?(?:a )?comparable session and warm-up/iu);
-      expect(doc, `${label} must route unavailable local prompt-cache checks to the testbed`).toMatch(/on the testbed/iu);
-      expect(doc, `${label} must allow per-vendor user approval only when an affected vendor cannot run locally or on a testbed`).toMatch(
-        /Only when an affected vendor cannot run either locally or on (?:a|the) testbed.*Project Manager (?:must )?escalates? to the user with a decision card for that vendor/iu,
-      );
-      expect(doc, `${label} must require recording the decision card ID and user exact quote in the PR body`).toMatch(
-        /(?:PR body records the decision card ID and the user's exact quote|decision card ID and the user's exact quote\)? in the PR body)/iu,
-      );
-      expect(doc, `${label} must state review does not judge FAIL for an unavailable vendor's missing comparison once per-vendor approval is verified`).toMatch(
-        /(?:review does|do) not judge `FAIL` for that unavailable vendor's missing comparison/iu,
-      );
-      expect(doc, `${label} must still judge FAIL without explicit user approval for an unavailable vendor`).toMatch(
-        /Without explicit user approval for that vendor, (?:review )?judges? `FAIL`/iu,
-      );
-      expect(doc, `${label} must always judge FAIL on a measured cacheRead regression regardless of approval`).toMatch(
-        /measured real-session comparison shows `TokenUsage\.cacheRead` regressed, (?:review )?always judges? `FAIL`.*regardless of any approval/iu,
-      );
-      expect(doc, `${label} must not leave user decision-card outcome unspecified`).not.toMatch(
-        /escalates to the user with a decision card and receives a decision\./iu,
-      );
-    }
-    expect(agentsMd, "AGENTS.md must not leave user decision-card outcome unspecified").not.toMatch(
-      /escalates to the user with a decision card and receives a decision\./iu,
-    );
-    for (const [label, doc] of [
-      ["docs/plan-standard.md (real-environment acceptance plan)", acceptancePlan],
-      ["REVIEW.md", planRule],
-    ] as const) {
-      expect(doc, `${label} must name shared driver protocol parser`).toContain("src/daemon/driver/protocol.ts");
-      expect(doc, `${label} must name shared ACP protocol parser`).toContain("src/vendors/_common/acp/protocol.ts");
-      expect(doc, `${label} must name vendor protocol parsers`).toContain("src/vendors/*/protocol.ts");
-    }
-    expect(reviewAndMerge).toMatch(/receives explicit user approval, and records the decision card ID and the user's exact quote in the PR body/iu);
-    expect(reviewAndMerge).toMatch(/measured `TokenUsage\.cacheRead` regression always fails review and blocks merge regardless of any approval/iu);
-    expect(planRule).not.toMatch(/or states why real-session verification is unavailable locally/iu);
-    expect(planRule).not.toMatch(/without a local-environment reason/iu);
-    expect(planRule, "REVIEW.md must not keep an unconditional missing-cacheRead FAIL that overrides recorded per-vendor approval").not.toMatch(
-      /lacks comparable before and after real-session `(?:TokenUsage\.)?cacheRead` evidence for any affected vendor(?:\s*,|\s+or\b)/iu,
-    );
-    expect(planRule).toMatch(/affected vendor that can run locally or on a testbed lacks comparable before and after real-session `TokenUsage\.cacheRead` evidence/iu);
-    expect(planStandard, "docs/plan-standard.md must not say prompt-cache cannot be waived without qualification").not.toMatch(
-      /prompt-cache preservation remains a hard gate that cannot be waived\)/iu,
-    );
-    expect(planStandard, "docs/plan-standard.md merge rule must not treat a user-approved not-verified vendor as an unresolved gate").not.toMatch(
-      /whose prompt-cache check is `not verified`\)/iu,
-    );
+  it("rejects a renamed baseline heading with the same prefix", () => {
+    expect(sectionText("## Implementation steps\n\nRerun the baseline.", "## Implementation")).toBe("");
   });
 
-  it("requires real-environment real-CLI runs to prove vendor behavior while keeping fake CLIs for regression tests only", () => {
-    const planStandard = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
-    const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
-
-    expect(realEnvironmentPlan(planStandard)).toMatch(/run the real vendor CLI locally.*config isolation.*dedicated testbed/iu);
-    for (const [label, doc] of [
-      ["docs/plan-standard.md", planStandard],
-      ["REVIEW.md", planRule],
-      ["docs/review-and-merge.md", reviewAndMerge],
-    ] as const) {
-      expect(doc, `${label} must state hand-written fake events and fake CLIs cannot prove vendor behavior`).toMatch(/hand-written fake events and fake CLIs serve only as automated regression tests/iu);
-      expect(doc, `${label} must not require recording or replaying CLI samples`).not.toMatch(/record(?:ed|ing)? (?:real[- ]CLI )?samples?|replay recorded/iu);
-    }
-    expect(agentsMd, "AGENTS.md must not require recording or replaying CLI samples").not.toMatch(/record(?:ed|ing)? (?:real[- ]CLI )?samples?|replay recorded/iu);
+  it("keeps the Node relay's default client address in manual review", () => {
+    const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const rule = sectionText(review, "### The Node relay uses the socket peer by default");
+    expect(rule).toMatch(/^Trigger: .*`src\/relay\/node\/\*\*`/mu);
+    expect(rule).toMatch(/^Check: .*rate.limit.*socket peer.*forwarded headers.*explicit/imu);
   });
 
-  it("requires a regression test or structural guard on every Important fix and PM decision-card escalation after 3 rounds", () => {
-    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
-    const claudeMd = readFileSync(join(REPO_ROOT, "CLAUDE.md"), "utf8");
-    expect(claudeMd).toBe(agentsMd);
-    expect(agentsMd).not.toMatch(/human escalation after 3 rounds|hand the decision to a person/iu);
+  it("requires execution evidence for each changed read-only MCP entry point", () => {
+    const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const rule = sectionText(review, "### Read-only Workers never reach a write-capable MCP tool");
+    expect(rule).toMatch(/^Check: .*test or a real CLI run.*write-capable tool.*never executes.*each changed entry point/imu);
+  });
 
-    for (const [label, doc] of [
-      ["REVIEW.md", reviewMd],
-      ["docs/review-and-merge.md", reviewAndMerge],
-    ] as const) {
-      expect(doc, `${label} must require a regression test or structural guard on every Important fix from either track`).toMatch(/fixing any `\[Important\]` finding from either logic review or real-environment review, add a reproducing regression test or structural guard in the same PR/iu);
-      expect(doc, `${label} must separate the nightly review pass from per-PR Important regression fixes`).toMatch(/Nightly review pass \(00:00\)/u);
-      expect(doc, `${label} must separate second-occurrence REVIEW.md rules from per-PR Important regression fixes`).toMatch(/Second occurrence \(`REVIEW\.md` rule\)/u);
-      expect(doc, `${label} must specify PM decision-card escalation after 3 rounds`).toMatch(/After 3 rounds with an open `\[Important\]` finding, stop and have the Project Manager escalate to the user with a decision card\./u);
-      expect(doc, `${label} must not use vague human or person wording for 3-round escalation`).not.toMatch(/human escalation after 3 rounds|hand the decision to a person/iu);
+  it("keeps the initial and per-step baselines in the plan standard", () => {
+    const plan = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
+    expect(sectionText(plan, "### For Workers and reviewers")).toContain("**Verification plan.**");
+    expect(plan).toContain("every test for new or changed behavior fails and every regression test for an unchanged rule passes");
+    const implementation = sectionText(plan, "## Implementation");
+    expect(implementation).toContain("Rerun and record the baseline before editing production code");
+    expect(implementation).toContain("Tests for this step's unimplemented behavior must fail");
+    expect(implementation).toContain("tests for completed steps and unchanged rules must pass");
+    expect(implementation).toContain("Stop and report any mismatch");
+    expect(plan).toMatch(/during a session, append only/iu);
+    const acceptance = realEnvironmentPlan(plan);
+    expect(acceptance).toMatch(/each scenario.*screen recording or a complete start-to-finish screenshot sequence/iu);
+    expect(acceptance).toMatch(/each executable web portion locally with Playwright.*isolated Bellwood instance.*temporary data directory/iu);
+    expect(acceptance).toMatch(/run the real vendor CLI locally.*config isolation.*dedicated testbed/iu);
+    expect(acceptance).toMatch(/hand-written fake events and fake CLIs serve only as automated regression tests/iu);
+    expect(acceptance).toContain("[docs/review-and-merge.md](review-and-merge.md)");
+    expect(acceptance).toMatch(/prompt-cache preservation as a hard gate/iu);
+    expect(acceptance).toMatch(/before and after real-session `TokenUsage\.cacheRead`.*each affected vendor.*same model.*comparable sessions and warm-ups/iu);
+    for (const path of ["src/daemon/driver/protocol.ts", "src/vendors/_common/acp/protocol.ts", "src/vendors/*/protocol.ts"]) expect(acceptance).toContain(path);
+  });
+
+  it("requires real-environment evidence and preserves the per-vendor cache gate in the review policy", () => {
+    const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
+    const evidence = sectionText(policy, "### Real-environment review");
+    expect(evidence).toMatch(/neither fails review/iu);
+    expect(evidence).toMatch(/not verified.*does not count as verified or passing/iu);
+    expect(evidence).toMatch(/web-only flows that do not depend on a missing real dependency/iu);
+    expect(evidence).toMatch(/web portion that can execute in the isolated local instance.*Playwright.*missing real-dependency portion.*`not verified`/iu);
+    expect(evidence).toMatch(/hand-written fake events and fake CLIs serve only as automated regression tests/iu);
+    expect(evidence).toMatch(/run the scenario on a dedicated testbed when available/iu);
+    const gate = evidence.split("**Prompt-cache preservation (hard gate).**")[1]?.split("\n")[0] ?? "";
+    expect(gate).toMatch(/compare before and after `TokenUsage\.cacheRead` from real sessions for every affected vendor/iu);
+    expect(gate).toMatch(/same vendor, same model, comparable session and warm-up.*on the testbed if unavailable locally/iu);
+    expect(gate).toMatch(/only when an affected vendor cannot run either locally or on the testbed.*decision card for that vendor/iu);
+    expect(gate).toMatch(/without explicit user approval for that vendor, review judges `FAIL`/iu);
+    expect(gate).toContain("decision card ID and the user's exact quote in the PR body");
+    expect(gate).toContain("review does not judge `FAIL` for that unavailable vendor's missing comparison");
+    expect(gate).toMatch(/measured real-session comparison shows `TokenUsage\.cacheRead` regressed, review always judges `FAIL`.*regardless of any approval/iu);
+    const merge = sectionText(policy, "## Merging and post-merge");
+    expect(merge).toContain("receives explicit user approval, and records the decision card ID and the user's exact quote in the PR body");
+    expect(merge).toContain("measured `TokenUsage.cacheRead` regression always fails review and blocks merge regardless of any approval");
+  });
+
+  it("distinguishes per-fix, second-occurrence, and nightly maintenance in the review policy", () => {
+    const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
+    const rounds = sectionText(policy, "### Aggregation and rounds");
+    expect(rounds).toContain("After 3 rounds with an open `[Important]` finding, stop and have the Project Manager escalate to the user with a decision card");
+    const maintenance = sectionText(policy, "### Updating tests and `REVIEW.md`");
+    expect(maintenance).toContain("fixing any `[Important]` finding from either logic review or real-environment review, add a reproducing regression test or structural guard in the same PR");
+    expect(maintenance.split("**Second occurrence (`REVIEW.md` rule).**")[1]?.split("\n")[0]).toContain("at least 2 PRs");
+    const nightly = maintenance.split("**Nightly review pass (00:00).**")[1]?.split("\n")[0] ?? "";
+    expect(nightly).toContain("different PRs");
+    expect(nightly).toContain("open PRs");
+    expect(nightly).toContain("On every pass");
+    expect(nightly).toMatch(/remove .*obsolete/iu);
+    expect(nightly).toMatch(/rewrite .*overlapping/iu);
+  });
+
+  it("keeps superseded review instructions out of the reviewer-facing documents", () => {
+    const agents = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
+    expect(readFileSync(join(REPO_ROOT, "CLAUDE.md"), "utf8")).toBe(agents);
+    expect(agents).toContain("docs/review-and-merge.md");
+    for (const path of ["AGENTS.md", "REVIEW.md", "docs/plan-standard.md", "docs/review-and-merge.md"]) {
+      const doc = readFileSync(join(REPO_ROOT, path), "utf8");
+      expect(doc).not.toMatch(/approves the plan(?:'s)? checkpoint card|human escalation after 3 rounds|hand the decision to a person/iu);
+      expect(doc).not.toMatch(/\bWeb flows run locally\b[^.]*cannot claim `not verified`/iu);
+      expect(doc).not.toMatch(/lacks a video or start-to-finish screenshot sequence for any acceptance scenario/iu);
+      expect(doc).not.toMatch(/lacks comparable before and after real-session `(?:TokenUsage\.)?cacheRead` evidence for any affected vendor(?:\s*,|\s+or\b)/iu);
+      expect(doc).not.toMatch(/or states why real-session verification is unavailable locally|without a local-environment reason/iu);
+      expect(doc).not.toMatch(/prompt-cache preservation remains a hard gate that cannot be waived\)|whose prompt-cache check is `not verified`\)/iu);
+      expect(doc).not.toMatch(/escalates to the user with a decision card and receives a decision\./iu);
+      expect(doc).not.toMatch(/record(?:ed|ing)? (?:real[- ]CLI )?samples?|replay recorded/iu);
     }
   });
 });

@@ -352,8 +352,8 @@ function rejectPermission(context: AcpPermissionDecisionContext): RequestPermiss
 
 const AGY_QUOTA_NOTICE = /^⚠️? Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+h)?(?:\d+m)?\d+s\.$/u;
 
-function classifyAgyQuotaReply(standaloneReply: string | null): { subtype: "quota_exceeded"; message: string } | null {
-  if (standaloneReply === null || !AGY_QUOTA_NOTICE.test(standaloneReply.trim())) return null;
+function classifyAgyQuotaReply(standaloneReply: string): { subtype: "quota_exceeded"; message: string } | null {
+  if (!AGY_QUOTA_NOTICE.test(standaloneReply.trim())) return null;
   return { subtype: "quota_exceeded", message: standaloneReply };
 }
 
@@ -474,8 +474,8 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
         return AGY_READABLE_SECRET_HOME_PATHS.map((rel) => join(resolved, rel));
       },
     },
-    watchPromptOutcome: () => async (_response, standaloneReply) => classifyAgyQuotaReply(standaloneReply ?? null),
     errors: {
+      classifyStandaloneReply: classifyAgyQuotaReply,
       classifyTurnError: classifyAgyTurnError,
       isSessionNotFoundError: isAgySessionNotFoundError,
     },

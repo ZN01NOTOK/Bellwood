@@ -237,6 +237,17 @@ describe("审查步骤只查不修", () => {
   it.each([
     ["quota-only reply", { textChunks: [quotaNotice.slice(0, 8), quotaNotice.slice(8)], stopReason: "end_turn" }],
     ["quota RPC error", { throwRpcError: { code: -32001, message: quotaNotice } }],
+    ["quota reply followed by tool completion", {
+      customUpdates: [
+        { sessionUpdate: "tool_call", payload: { toolCallId: "read", title: "Read file", kind: "read", status: "in_progress" } },
+        ...[quotaNotice.slice(0, 8), quotaNotice.slice(8)].map((text) => ({
+          sessionUpdate: "agent_message_chunk", payload: { content: { type: "text", text } },
+        })),
+        { sessionUpdate: "tool_call_update", payload: { toolCallId: "read", status: "completed" } },
+      ],
+      stopReason: "end_turn",
+    }],
+    ["quota reply ending with max_tokens", { textChunks: [quotaNotice], stopReason: "max_tokens" }],
   ] satisfies [string, FakeAcpTurnScript][])("records a %s as failed and lets the same reviewer retry", async (_label, firstTurn) => {
     const { graph, wReview, sha } = await startReview({ vendor: "agy" });
     const session = sessionOf(wReview);
@@ -265,8 +276,19 @@ describe("审查步骤只查不修", () => {
       expect(pmTexts().join("\n")).not.toMatch(/没按格式|审查判 FAIL/);
       ledger.hubCall(lin.sessionId, "worker.send", { workerId: wReview, text: "Resume the review" });
     });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "running", "pending"]);
+    expect(graphNow(graph.id).nodes[1]!.activeWorkerId).toBe(wReview);
     await runVerify();
     expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "running"]);
+    expect(graphNow(graph.id).nodes[1]!.artifact).toMatchObject({ reviewVerdict: "PASS", verifiedCommit: sha });
+  });
+
+  it("keeps ordinary max_tokens output as a successful reply", async () => {
+    const { wReview } = await startReview({ vendor: "agy" });
+    await runAgyReview(wReview, [{ textChunks: ["Review in progress"], stopReason: "max_tokens" }], (_index, event) => {
+      expect(event).toMatchObject({ ok: true, interrupted: false });
+      expect(agendaText()).toContain("等你处理，汇报没按格式");
+    });
   });
 
   it("handles a quota notice quoted in a separate message as an ordinary unformatted reply", async () => {
@@ -286,6 +308,17 @@ describe("审查步骤只查不修", () => {
     const { wReview } = await startReview({ vendor: "agy" });
     await runAgyReview(wReview, [{ textChunks: [quotaNotice, "\nThis was the error in yesterday's log."] }], (_index, event) => {
       expect(event.ok).toBe(true);
+      expect(agendaText()).toContain("等你处理，汇报没按格式");
+    });
+  });
+
+  it("clears a flushed quota notice when a second assistant message explains it", async () => {
+    const { wReview } = await startReview({ vendor: "agy" });
+    await runAgyReview(wReview, [{ textChunks: [
+      { messageId: "quotation", text: quotaNotice },
+      { messageId: "explanation", text: "This was the error in yesterday's log." },
+    ] }], (_index, event) => {
+      expect(event).toMatchObject({ ok: true, interrupted: false });
       expect(agendaText()).toContain("等你处理，汇报没按格式");
     });
   });

@@ -40,6 +40,7 @@ export function shouldProcessTurnSessionUpdate(input: {
 export function resetTurnBuffers(st: AcpSessionState, proc: AcpProc): void {
   proc.turnSeq += 1;
   proc.textSegmentSeq = 0;
+  proc.standaloneReplyError = null;
   proc.thinkingSeq = 0;
   proc.textBuffer = "";
   proc.textBufferBytes = 0;
@@ -68,6 +69,9 @@ export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: 
   proc.textMessageId = null;
   if (text === "") return;
   proc.textSegmentSeq += 1;
+  proc.standaloneReplyError = proc.textSegmentSeq === 1
+    ? host.config.errors?.classifyStandaloneReply?.(text) ?? null
+    : null;
   host.emit(st.id, {
     type: "agent.text",
     uuid: scopedUuid(proc, `m${proc.textSegmentSeq}`),

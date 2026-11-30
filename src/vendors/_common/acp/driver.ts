@@ -600,6 +600,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       latestContextUsed: null,
       turnSeq: 0,
       textSegmentSeq: 0,
+      standaloneReplyError: null,
       thinkingSeq: 0,
       checklistSeq: 0,
       textBuffer: "",

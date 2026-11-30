@@ -33,8 +33,8 @@ export async function runAcpPromptTurn(
     await Promise.resolve();
     await Promise.resolve();
     if (proc.streamEnded || st.proc !== proc) return;
-    const vendorError = checkOutcome && res.stopReason === "end_turn"
-      ? await checkOutcome(res, proc.textSegmentSeq === 0 ? proc.textBuffer : null).catch(() => null)
+    const watchedError = checkOutcome && res.stopReason === "end_turn"
+      ? await checkOutcome(res).catch(() => null)
       : null;
     if (proc.streamEnded || st.proc !== proc) return;
 
@@ -43,6 +43,9 @@ export async function runAcpPromptTurn(
     flushTextBuffer(host, st, proc, at);
     closeOpenTools(host, st, proc, at);
 
+    const vendorError = watchedError ?? (
+      res.stopReason === "end_turn" || res.stopReason === "max_tokens" ? proc.standaloneReplyError : null
+    );
     const interrupted =
       res.stopReason === "cancelled" || st.turnInterrupted || st.stopRequested;
     const ok = !interrupted && res.stopReason !== "refusal" && vendorError === null;

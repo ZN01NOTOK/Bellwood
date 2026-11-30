@@ -98,7 +98,7 @@ export function makeWatchOwnerTag(watchId: number, nonce: string, parentTag?: st
  * Precondition: terminalId is a positive integer sequence and nonce is a non-empty alphanumeric daemon token.
  * Postcondition: returns a tag string carrying term<terminalId>:<nonce>, appending to parentTag up to SESSION_TAG_MAX_DEPTH ancestors when present.
  */
-export function makeTerminalOwnerTag(terminalId: number, nonce: string, parentTag?: string): string {
+export function makeTerminalOwnerTag(_terminalId: number, _nonce: string, _parentTag?: string): string {
   throw new Error("Not implemented");
 }
 

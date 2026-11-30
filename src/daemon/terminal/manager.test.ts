@@ -20,8 +20,10 @@ import {
 } from "../../shared/index.ts";
 import {
   buildTerminalEnv,
+  createDefaultPtyDriver,
   makeTerminalOwnerTag,
   resolveInteractiveShell,
+  type InteractiveShellSpec,
   type PtyDriver,
   type PtyExitEvent,
   type PtyProcess,
@@ -142,7 +144,7 @@ class FakeTerminalSocket implements TerminalSocket {
   }
 }
 
-describe("shared terminal wire protocol and UTF-8 replay (T7)", () => {
+describe("shared terminal wire protocol and UTF-8 replay (T8)", () => {
   it("clamps terminal dimensions into safe bounds and defaults invalid numbers to 80x24", () => {
     expect(clampTerminalDimensions(undefined, undefined)).toEqual({ cols: 80, rows: 24 });
     expect(clampTerminalDimensions(Number.NaN, -5)).toEqual({ cols: 80, rows: TERMINAL_ROWS_MIN });
@@ -170,23 +172,25 @@ describe("shared terminal wire protocol and UTF-8 replay (T7)", () => {
   });
 });
 
-describe("cross-platform interactive shell, environment hygiene, and owner tags (T10)", () => {
+describe("cross-platform interactive shell, environment hygiene, and owner tags (T11)", () => {
   it("resolves interactive shells consistently across macOS, Linux, and Windows", () => {
-    const mac = resolveInteractiveShell({ SHELL: "/bin/zsh" }, "darwin");
+    const mac: InteractiveShellSpec = resolveInteractiveShell({ SHELL: "/bin/zsh" }, "darwin");
     expect(mac.program).toBe("/bin/zsh");
     expect(mac.args).not.toContain("-c");
 
-    const linux = resolveInteractiveShell({ SHELL: "/bin/bash" }, "linux");
+    const linux: InteractiveShellSpec = resolveInteractiveShell({ SHELL: "/bin/bash" }, "linux");
     expect(linux.program).toBe("/bin/bash");
     expect(linux.args).not.toContain("-c");
 
-    const win = resolveInteractiveShell(
+    const win: InteractiveShellSpec = resolveInteractiveShell(
       { ProgramFiles: "C:\\Program Files", ComSpec: "C:\\Windows\\System32\\cmd.exe" },
       "win32",
       (p) => p.endsWith("pwsh.exe"),
     );
     expect(win.program.toLowerCase()).toContain("pwsh.exe");
     expect(win.args).not.toContain("-NonInteractive");
+
+    expect(typeof createDefaultPtyDriver().spawn).toBe("function");
   });
 
   it("strips daemon-internal HUB_* and AGENT_HUB_* variables while setting TERM and owner tag", () => {
@@ -212,7 +216,7 @@ describe("cross-platform interactive shell, environment hygiene, and owner tags 
   });
 });
 
-describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan cleanup (T2, T3, T4, T6, T7)", () => {
+describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan cleanup (T2, T4, T5, T6, T7, T8)", () => {
   let tmpDir: string;
   let projectDirA: string;
   let projectDirB: string;
@@ -250,7 +254,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("reuses one live terminal per PM across hide/reattach and replays bounded UTF-8 scrollback (T2, T5)", async () => {
+  it("reuses one live terminal per PM across hide/reattach and replays bounded UTF-8 scrollback (T2, T6)", async () => {
     const ledger = createProcessLedger({
       file: join(tmpDir, "children.json"),
       startTimeOf: async () => "Mon Nov 30 15:00:00 2026",
@@ -294,7 +298,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     await manager.shutdown();
   });
 
-  it("enforces daemon-wide concurrency cap, scrollback ring cap, and backpressure pause/resume (T6)", async () => {
+  it("enforces daemon-wide concurrency cap, scrollback ring cap, and backpressure pause/resume (T7)", async () => {
     const manager = createTerminalManager({
       folders: resolver,
       ptyDriver,
@@ -333,7 +337,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     await manager.shutdown();
   });
 
-  it("terminates terminals on PM archive, folder detach, idle TTL, and daemon shutdown (T3, T4)", async () => {
+  it("terminates terminals on PM archive, folder detach, idle TTL, and daemon shutdown (T4, T5)", async () => {
     vi.useFakeTimers();
     const manager = createTerminalManager({
       folders: resolver,

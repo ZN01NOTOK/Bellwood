@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import {
   API_PATHS,
   ENTRY_ONLY_API_PREFIXES,
+  uiCookieName,
+  type ListTerminalsResponse,
   type OpenTerminalRequest,
   type OpenTerminalResponse,
   type PmId,
@@ -14,8 +16,6 @@ import { createUiCtx } from "./context.ts";
 import { FakeLedger } from "./fake-ledger.ts";
 import { installEntryHooks } from "./entry.ts";
 import { registerTerminalRoutes } from "./routes-terminals.ts";
-import { createUiServer } from "./server.ts";
-import { loginCookie } from "./test-login.ts";
 import { TerminalManagerError, type TerminalManager } from "../terminal/manager.ts";
 
 const PORT = 4088;
@@ -65,7 +65,7 @@ function makeStubManager() {
   return { manager, open, list, get, attach, end };
 }
 
-describe("terminal ui-server routes, auth, CSRF, and mesh scope (T8, T11)", () => {
+describe("terminal ui-server routes, auth, CSRF, and mesh scope (T7, T8, T9, T12)", () => {
   let app: FastifyInstance;
   let cookie: string;
   let stub: ReturnType<typeof makeStubManager>;
@@ -83,28 +83,19 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T8, T11)", () =
     });
     app = ctx.app;
     installEntryHooks(ctx);
+    const session = ctx.sessions.create({ userAgent: "test", entry: HOST });
+    cookie = `${uiCookieName(HOST)}=${session.token}`;
     app.register(async (routes) => {
       registerTerminalRoutes(routes, ctx);
     });
     await app.ready();
-    cookie = await loginCookie(
-      createUiServer({
-        ledger: new FakeLedger().asLedger(),
-        token: TOKEN,
-        port: PORT,
-        staticDir: ".missing",
-        uploadsDir: ".missing",
-        sentFilesDir: ".missing",
-      }),
-      { token: TOKEN, port: PORT },
-    );
   });
 
   afterEach(async () => {
     await app.close();
   });
 
-  it("registers authenticated GET/POST/DELETE routes and rejects missing cookie or foreign Origin (T8)", async () => {
+  it("registers authenticated GET/POST/DELETE routes and rejects missing cookie or foreign Origin (T9)", async () => {
     const unauth = await app.inject({
       method: "POST",
       url: API_PATHS.pmTerminals(1),
@@ -121,9 +112,19 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T8, T11)", () =
     });
     expect(badOrigin.statusCode).toBe(403);
     expect(stub.open).not.toHaveBeenCalled();
+
+    const listRes = await app.inject({
+      method: "GET",
+      url: API_PATHS.pmTerminals(1),
+      headers: { host: HOST, cookie },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listed = listRes.json() as ListTerminalsResponse;
+    expect(listed.terminals).toHaveLength(1);
+    expect(listed.terminals[0]?.id).toBe("term-1");
   });
 
-  it("rejects raw filesystem cwd fields from clients so CWD stays bound to ledger project folders (T7, T8)", async () => {
+  it("rejects raw filesystem cwd fields from clients so CWD stays bound to ledger project folders (T8, T9)", async () => {
     const res = await app.inject({
       method: "POST",
       url: API_PATHS.pmTerminals(1),
@@ -134,7 +135,7 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T8, T11)", () =
     expect(stub.open).not.toHaveBeenCalled();
   });
 
-  it("maps TerminalManagerError busy (429) and conflict (409) to typed API responses (T6, T8)", async () => {
+  it("maps TerminalManagerError busy (429) and conflict (409) to typed API responses (T7, T9)", async () => {
     stub.open.mockRejectedValueOnce(new TerminalManagerError("busy", 429, "Too many active terminals"));
     const busyRes = await app.inject({
       method: "POST",
@@ -146,7 +147,7 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T8, T11)", () =
     expect(busyRes.json()).toMatchObject({ code: "busy" });
   });
 
-  it("keeps terminal routes device-scoped for trusted mesh peers and unreachable on agent-api (T8, T11)", async () => {
+  it("keeps terminal routes device-scoped for trusted mesh peers and unreachable on agent-api (T9, T12)", async () => {
     expect(ENTRY_ONLY_API_PREFIXES.some((prefix) => API_PATHS.pmTerminals(1).startsWith(prefix))).toBe(false);
     expect(ENTRY_ONLY_API_PREFIXES.some((prefix) => API_PATHS.terminalWs("term-1").startsWith(prefix))).toBe(false);
 

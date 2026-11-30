@@ -1,14 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { TerminalSessionSummary } from "../shared/index.ts";
 import {
-  INITIAL_TERMINAL_DIALOG_STATE,
+  TERMINAL_CHAT_MIN_REM,
+  TERMINAL_PANE_DEFAULT_MAX_RATIO,
+  TERMINAL_PANE_DRAG_MAX_RATIO,
+  TERMINAL_PANE_HEIGHT_REM,
+  TERMINAL_XTERM_SCROLLBACK_LINES,
+} from "./limits.ts";
+import {
+  clampTerminalPaneHeightPx,
+  INITIAL_TERMINAL_PANE_STATE,
   isTerminalEligible,
   isTerminalToggleShortcut,
+  readTerminalPaneHeightRem,
   reduceTerminalState,
   shouldForwardEscapeToTerminal,
+  TERMINAL_HEIGHT_STORAGE_KEY,
   terminalTriggerStateOf,
   terminalWarmTheme,
 } from "./terminal-model.ts";
+import { UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
 
 function relativeLuminance(hex: string): number {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -65,13 +76,15 @@ describe("terminal warm-paper theme contrast (Section 27)", () => {
       "white",
       "brightWhite",
     ] as const;
+    expect(TERMINAL_XTERM_SCROLLBACK_LINES).toBeGreaterThan(0);
+    expect(TERMINAL_XTERM_SCROLLBACK_LINES).toBeLessThanOrEqual(5_000);
     for (const key of colorKeys) {
       expect(contrastRatio(theme[key], theme.background), key).toBeGreaterThanOrEqual(4.5);
     }
   });
 });
 
-describe("terminal eligibility and trigger state (T1, T11)", () => {
+describe("terminal eligibility and trigger state (T1, T12)", () => {
   it("hides the trigger on Router, archived PMs, and folderless PMs", () => {
     expect(isTerminalEligible({ routerActive: true, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false })).toBe(false);
     expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: 1000 }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false })).toBe(false);
@@ -79,27 +92,67 @@ describe("terminal eligibility and trigger state (T1, T11)", () => {
     expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false })).toBe(true);
   });
 
-  it("disables the trigger on offline remote computers and marks running background shells", () => {
-    const offline = terminalTriggerStateOf(
-      { routerActive: false, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: true },
-      false,
-    );
+  it("shows the green running dot only when collapsed with an active shell, and disables when offline", () => {
+    const eligible = { routerActive: false, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false };
+    const offline = terminalTriggerStateOf({ ...eligible, readOnly: true }, { open: false, running: false });
     expect(offline.visible).toBe(true);
     expect(offline.disabled).toBe(true);
+    expect(offline.runningDot).toBe(false);
 
-    const running = terminalTriggerStateOf(
-      { routerActive: false, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false },
-      true,
-    );
-    expect(running.visible).toBe(true);
-    expect(running.disabled).toBe(false);
-    expect(running.running).toBe(true);
+    const collapsedRunning = terminalTriggerStateOf(eligible, { open: false, running: true });
+    expect(collapsedRunning.expanded).toBe(false);
+    expect(collapsedRunning.runningDot).toBe(true);
+
+    const expandedRunning = terminalTriggerStateOf(eligible, { open: true, running: true });
+    expect(expandedRunning.expanded).toBe(true);
+    expect(expandedRunning.runningDot).toBe(false);
   });
 });
 
-describe("terminal state machine and keyboard rules (T2, T5, T8)", () => {
+describe("bottom-pane height clamping across 560px windows and all four UI scales (T3, T8)", () => {
+  it("preserves the upper chat floor and usable terminal height at 960x560 and 1440x900 across Compact, Default, Large, and XL", () => {
+    for (const scale of UI_SCALES) {
+      const remPx = UI_SCALE_ROOT_PX[scale];
+      const body560 = Math.floor(560 - 40 - 12 - 2.75 * remPx);
+      const initial560 = clampTerminalPaneHeightPx({ preferredRem: null, bodyHeightPx: body560, remPx, dragged: false });
+      expect(initial560.heightPx, `${scale} 560px min`).toBeGreaterThanOrEqual(Math.floor(TERMINAL_PANE_HEIGHT_REM.min * remPx));
+      expect(body560 - initial560.heightPx, `${scale} 560px chat floor`).toBeGreaterThanOrEqual(Math.floor(TERMINAL_CHAT_MIN_REM * remPx) - 1);
+
+      const draggedTall560 = clampTerminalPaneHeightPx({ preferredRem: 99, bodyHeightPx: body560, remPx, dragged: true });
+      expect(draggedTall560.heightPx, `${scale} 560px max drag`).toBeLessThanOrEqual(initial560.maxHeightPx);
+      expect(body560 - draggedTall560.heightPx, `${scale} 560px chat floor on max drag`).toBeGreaterThanOrEqual(Math.floor(TERMINAL_CHAT_MIN_REM * remPx) - 1);
+
+      const body900 = Math.floor(900 - 40 - 12 - 2.75 * remPx);
+      const initial900 = clampTerminalPaneHeightPx({ preferredRem: null, bodyHeightPx: body900, remPx, dragged: false });
+      expect(initial900.heightPx, `${scale} 900px default ratio`).toBeLessThanOrEqual(Math.ceil(body900 * TERMINAL_PANE_DEFAULT_MAX_RATIO));
+
+      const draggedTall900 = clampTerminalPaneHeightPx({ preferredRem: TERMINAL_PANE_HEIGHT_REM.max, bodyHeightPx: body900, remPx, dragged: true });
+      expect(draggedTall900.heightPx, `${scale} 900px drag ratio`).toBeLessThanOrEqual(Math.ceil(body900 * TERMINAL_PANE_DRAG_MAX_RATIO));
+    }
+  });
+
+  it("reads persisted rem heights safely and returns null on missing or corrupt storage", () => {
+    const map = new Map<string, string>();
+    const storage: Pick<Storage, "getItem"> = { getItem: (k) => map.get(k) ?? null };
+    expect(readTerminalPaneHeightRem(storage)).toBeNull();
+
+    map.set(TERMINAL_HEIGHT_STORAGE_KEY, "not-a-number");
+    expect(readTerminalPaneHeightRem(storage)).toBeNull();
+
+    map.set(TERMINAL_HEIGHT_STORAGE_KEY, "120");
+    expect(readTerminalPaneHeightRem(storage)).toBe(TERMINAL_PANE_HEIGHT_REM.max);
+
+    map.set(TERMINAL_HEIGHT_STORAGE_KEY, "2");
+    expect(readTerminalPaneHeightRem(storage)).toBe(TERMINAL_PANE_HEIGHT_REM.min);
+
+    map.set(TERMINAL_HEIGHT_STORAGE_KEY, "22.5");
+    expect(readTerminalPaneHeightRem(storage)).toBe(22.5);
+  });
+});
+
+describe("terminal state machine and keyboard rules (T2, T6, T9)", () => {
   it("correlates open, hide, exited, and stale responses strictly by requestSeq and terminalId", () => {
-    const connecting = reduceTerminalState(INITIAL_TERMINAL_DIALOG_STATE, {
+    const connecting = reduceTerminalState(INITIAL_TERMINAL_PANE_STATE, {
       type: "open_requested",
       pmId: 7,
       folderId: 201,
@@ -108,7 +161,6 @@ describe("terminal state machine and keyboard rules (T2, T5, T8)", () => {
     expect(connecting.open).toBe(true);
     expect(connecting.phase).toBe("connecting");
 
-    // Stale response from an older requestSeq must be ignored.
     const ignored = reduceTerminalState(connecting, {
       type: "opened",
       terminal: SAMPLE_TERMINAL,
@@ -124,13 +176,11 @@ describe("terminal state machine and keyboard rules (T2, T5, T8)", () => {
     expect(running.phase).toBe("running");
     expect(running.terminalId).toBe("term-42");
 
-    // Hide keeps terminalId and status so the header green dot stays visible.
     const hidden = reduceTerminalState(running, { type: "hide" });
     expect(hidden.open).toBe(false);
     expect(hidden.terminalId).toBe("term-42");
     expect(hidden.status).toBe("running");
 
-    // Mismatched exited terminalId must not clobber the active session.
     const wrongExit = reduceTerminalState(running, {
       type: "exited",
       terminalId: "term-other",

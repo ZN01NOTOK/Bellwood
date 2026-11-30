@@ -75,7 +75,7 @@ export type TerminalServerFrame =
  * Precondition: cols and rows are optional numbers from client or resize events.
  * Postcondition: returns integer dimensions clamped to [TERMINAL_COLS_MIN..TERMINAL_COLS_MAX] and [TERMINAL_ROWS_MIN..TERMINAL_ROWS_MAX], defaulting non-finite inputs to 80x24.
  */
-export function clampTerminalDimensions(cols?: number, rows?: number): TerminalDimensions {
+export function clampTerminalDimensions(_cols?: number, _rows?: number): TerminalDimensions {
   throw new Error("Not implemented");
 }
 
@@ -83,7 +83,7 @@ export function clampTerminalDimensions(cols?: number, rows?: number): TerminalD
  * Precondition: raw is a UTF-8 WebSocket text message received from a terminal client.
  * Postcondition: returns a validated TerminalClientFrame, or null when JSON is malformed, type is unknown, or input exceeds TERMINAL_WS_INPUT_MAX_BYTES.
  */
-export function parseTerminalClientFrame(raw: string): TerminalClientFrame | null {
+export function parseTerminalClientFrame(_raw: string): TerminalClientFrame | null {
   throw new Error("Not implemented");
 }
 
@@ -91,7 +91,7 @@ export function parseTerminalClientFrame(raw: string): TerminalClientFrame | nul
  * Precondition: frame is a well-formed TerminalServerFrame.
  * Postcondition: returns the compact JSON string sent over the terminal WebSocket.
  */
-export function serializeTerminalServerFrame(frame: TerminalServerFrame): string {
+export function serializeTerminalServerFrame(_frame: TerminalServerFrame): string {
   throw new Error("Not implemented");
 }
 
@@ -99,6 +99,6 @@ export function serializeTerminalServerFrame(frame: TerminalServerFrame): string
  * Precondition: buffer holds the tail bytes of a UTF-8 terminal ring buffer that may start mid-codepoint after truncation.
  * Postcondition: drops leading UTF-8 continuation bytes (0x80..0xBF) when truncated and decodes valid UTF-8 text without introducing leading replacement noise.
  */
-export function trimUtf8ReplayHead(buffer: Uint8Array, truncated: boolean): string {
+export function trimUtf8ReplayHead(_buffer: Uint8Array, _truncated: boolean): string {
   throw new Error("Not implemented");
 }

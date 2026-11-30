@@ -115,6 +115,6 @@ export interface TerminalManager {
 /**
  * Postcondition: constructs a TerminalManager owning all interactive shell lifecycles for one daemon instance.
  */
-export function createTerminalManager(options: TerminalManagerOptions): TerminalManager {
+export function createTerminalManager(_options: TerminalManagerOptions): TerminalManager {
   throw new Error("Not implemented");
 }

@@ -41,9 +41,9 @@ export interface PtyDriver {
  * Postcondition: returns the interactive login shell for macOS, Linux, or Windows without passing non-interactive flags.
  */
 export function resolveInteractiveShell(
-  env: Record<string, string | undefined>,
-  platform?: NodeJS.Platform,
-  exists?: (path: string) => boolean,
+  _env: Record<string, string | undefined>,
+  _platform?: NodeJS.Platform,
+  _exists?: (path: string) => boolean,
 ): InteractiveShellSpec {
   throw new Error("Not implemented");
 }
@@ -53,8 +53,8 @@ export function resolveInteractiveShell(
  * Postcondition: strips daemon-internal HUB_* and AGENT_HUB_* variables, sets TERM=xterm-256color, COLORTERM=truecolor, and ENV_SESSION_OWNER_TAG, and preserves normal user tooling variables.
  */
 export function buildTerminalEnv(
-  base: Record<string, string | undefined>,
-  options: { readonly ownerTag: string; readonly dims?: TerminalDimensions },
+  _base: Record<string, string | undefined>,
+  _options: { readonly ownerTag: string; readonly dims?: TerminalDimensions },
 ): Record<string, string> {
   throw new Error("Not implemented");
 }

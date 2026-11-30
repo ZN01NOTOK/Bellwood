@@ -48,5 +48,8 @@ export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 export const FEISHU_SETUP_POLL_MS = 3_000;
 
 export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
-export const TERMINAL_SHEET_MAX_WIDTH_REM = 57.5;
-export const TERMINAL_SHEET_HEIGHT_REM = 35;
+export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;
+export const TERMINAL_CHAT_MIN_REM = 12.5;
+export const TERMINAL_PANE_DEFAULT_MAX_RATIO = 0.42;
+export const TERMINAL_PANE_DRAG_MAX_RATIO = 0.65;
+export const TERMINAL_PANE_KEY_STEP_PX = 24;

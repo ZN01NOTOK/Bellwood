@@ -1,7 +1,9 @@
+// Invariant: updateSteps mutates step configuration only and never transitions a waiting step to pending or dispatches a Worker.
+
 import { readStepNoOuterSandbox, writeStepNoOuterSandbox } from "../sandbox-approvals.ts";
 import { assertStepSandboxRequest } from "./sandbox.ts";
 import { taskNodeStatusText } from "../../../shared/domain.ts";
-import type { TaskEdge, TaskNodeKey } from "../../../shared/domain.ts";
+import type { TaskEdge, TaskGraph, TaskNodeKey } from "../../../shared/domain.ts";
 import type {
   CreateTaskGraphNodeInput,
   HubArgs,
@@ -352,6 +354,16 @@ function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   for (const node of plan.doneSteps) {
     if (node.status !== "done") markStepDoneIn(g, p, node, { nodeKey: node.node_key });
   }
+}
+
+/**
+ * Precondition: `updatedKeys` contains step keys modified by `updateSteps` in one patch, and `graph` is the post-patch graph snapshot.
+ * Postcondition: returns one Chinese hint line naming updated steps still waiting for the PM and the `hub worker start --node` command for the first one, or an empty string when none remain waiting for the PM.
+ */
+export function formatUpdatedWaitingPmHint(graph: TaskGraph, updatedKeys: ReadonlySet<TaskNodeKey>): string {
+  void graph;
+  void updatedKeys;
+  throw new Error("Not implemented");
 }
 
 export function patchIn(

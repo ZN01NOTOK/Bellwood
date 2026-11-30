@@ -21,6 +21,8 @@ import {
   realpathLoose,
   resolveMainTargetCommits,
   type GitOptions,
+  type MergeVerdictCache,
+  type RepoLock,
 } from "../git/index.ts";
 import { normalizePathForComparison } from "../platform/index.ts";
 
@@ -55,6 +57,8 @@ export interface BranchCleanupOptions {
   readonly batchLimit?: number;
   readonly git?: GitOptions;
   readonly signal?: AbortSignal;
+  readonly repoLock?: RepoLock;
+  readonly mergeVerdicts?: MergeVerdictCache;
 }
 
 export interface BranchCleanupResult {

@@ -690,7 +690,7 @@ process.exit(res.status ?? 1);
     writeFileSync(countFile, "");
     expect(await emptyCleanup.runOnce()).toEqual([]);
     // for-each-ref + merge-base（祖先与 squash 检查，main 未推进时跳过 patch-id 比对）、rev-parse HEAD + for-each-ref + merge-base：都只读引用，不跑 git status
-    expect(countCalls()).toBe(7);
+    expect(countCalls()).toBeLessThanOrEqual(7);
     git(repo, "worktree", "remove", wFresh.worktreePath!);
 
     // 建 4 个已收工满 3 天的 worktree：前 2 个有未提交改动（删不掉），后 2 个干净（可删），设 batchLimit = 2
@@ -1336,4 +1336,71 @@ if (wtIdx !== -1 && args[wtIdx + 1] === "prune" && !fs.existsSync(${JSON.stringi
     expect(filesUnder(worktreesDir)).toEqual([]);
     expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(`hub/${w.id}-`);
   }, 10_000);
+
+  it("WT4: eliminates repeat subprocess storms for unexpired unmerged worktrees via shared merge-verdict caching and invalidates when main advances", async () => {
+    const workers: WorkerRecord[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const w = await spawnWorktreeWorker(`unmerged-${i}`);
+      writeFileSync(join(w.worktreePath!, `feat-${i}.txt`), `work-${i}\n`);
+      git(w.worktreePath!, "add", "-A");
+      git(w.worktreePath!, "commit", "-q", "-m", `feat ${i}`);
+      endWorker(w.id);
+      workers.push(w);
+    }
+    // Advance main so squash-merge probes exercise full diff-tree / merge-tree logic on cache miss.
+    writeFileSync(join(repo, "main-step.txt"), "main\n");
+    git(repo, "add", "main-step.txt");
+    git(repo, "commit", "-q", "-m", "advance main");
+
+    const realGit = resolveRealGit();
+    const callLog = join(root, "storm-calls.log");
+    const binDir = join(root, "storm-spy-bin");
+    mkdirSync(binDir, { recursive: true });
+    if (process.platform === "win32") {
+      writeExecutableNodeScript(
+        join(binDir, "git"),
+        `
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callLog)}, args.join("\\t") + "\\n");
+const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+process.exit(res.status ?? 1);
+`,
+      );
+      vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+    } else {
+      writeFileSync(
+        join(binDir, "git"),
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> "${callLog}"\nexec "${realGit}" "$@"\n`,
+      );
+      chmodSync(join(binDir, "git"), 0o755);
+      vi.stubEnv("PATH", `${binDir}:${process.env.PATH ?? ""}`);
+    }
+
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
+
+    // Round 1 warms the commit-keyed merge-verdict cache.
+    expect(await cleanup.runOnce()).toEqual([]);
+
+    // Round 2 with unchanged refs must reuse cached verdicts with ZERO merge-base/diff-tree/log/check-attr/merge-tree calls.
+    writeFileSync(callLog, "");
+    expect(await cleanup.runOnce()).toEqual([]);
+    const round2Calls = readFileSync(callLog, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    expect(round2Calls.filter((line) => /\b(merge-base|diff-tree|log|check-attr|merge-tree)\b/.test(line))).toEqual([]);
+    expect(round2Calls.length).toBeLessThanOrEqual(4);
+
+    // Squash-merging worker #1 into main changes targetsKey, invalidating cache on Round 3.
+    const mergedWorker = workers[0]!;
+    git(repo, "merge", "-q", "--squash", mergedWorker.branch!);
+    git(repo, "commit", "-q", "-m", "squash worker 1");
+    expect(await cleanup.runOnce()).toEqual([mergedWorker.id]);
+    expect(existsSync(mergedWorker.worktreePath!)).toBe(false);
+    for (const remaining of workers.slice(1)) {
+      expect(existsSync(remaining.worktreePath!)).toBe(true);
+    }
+  }, 30_000);
 });

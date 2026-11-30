@@ -7,6 +7,7 @@ import { runRetentionRound } from "../db-retention.ts";
 import type { FeishuOfflineInbox } from "../feishu/account-bot.ts";
 import type { FeishuStore } from "../feishu/store.ts";
 import { cleanupManagedFiles } from "../file-cleanup.ts";
+import type { MergeVerdictCache, RepoLock } from "../git/index.ts";
 import type { SqliteLedger } from "../ledger/index.ts";
 import type { ProcessLedger } from "../process-ledger.ts";
 import type { DaemonSessionScope } from "../session-tmp.ts";
@@ -36,6 +37,8 @@ export interface DaemonResourcesOptions {
   readonly uploadsDir: string;
   readonly sentFilesDir: string;
   readonly extraWorktreeRoots: () => readonly string[];
+  readonly repoLock?: RepoLock;
+  readonly mergeVerdicts?: MergeVerdictCache;
   readonly log: (line: string) => void;
 }
 

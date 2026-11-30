@@ -4,9 +4,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GIT_TIMEOUT_MS } from "../../shared/limits.ts";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import {
   addWorktree,
+  backgroundGitOptions,
   deleteLocalBranch,
   GIT_READONLY_ARGS,
   GitError,
@@ -910,5 +912,30 @@ process.exit(res.status ?? 1);
 
     const emptyInit = makeRepo("empty-init", { commit: false });
     expect(await listLocalBranches(emptyInit, "hub/")).toEqual([]);
+  });
+
+  it("G5: backgroundGitOptions defaults timeoutMs to GIT_TIMEOUT_MS, preserves explicit overrides, and composes AbortSignals", () => {
+    const defaults = backgroundGitOptions();
+    expect(defaults.timeoutMs).toBe(GIT_TIMEOUT_MS);
+    expect(defaults.signal).toBeUndefined();
+
+    const custom = backgroundGitOptions({ timeoutMs: 1_234 });
+    expect(custom.timeoutMs).toBe(1_234);
+
+    const caller = new AbortController();
+    const shutdown = new AbortController();
+    const combined1 = backgroundGitOptions({ signal: caller.signal }, shutdown.signal);
+    expect(combined1.timeoutMs).toBe(GIT_TIMEOUT_MS);
+    expect(combined1.signal?.aborted).toBe(false);
+    caller.abort();
+    expect(combined1.signal?.aborted).toBe(true);
+
+    const caller2 = new AbortController();
+    const shutdown2 = new AbortController();
+    const combined2 = backgroundGitOptions({ timeoutMs: 777, signal: caller2.signal }, shutdown2.signal);
+    expect(combined2.timeoutMs).toBe(777);
+    expect(combined2.signal?.aborted).toBe(false);
+    shutdown2.abort();
+    expect(combined2.signal?.aborted).toBe(true);
   });
 });

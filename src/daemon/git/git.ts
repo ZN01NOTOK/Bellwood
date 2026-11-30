@@ -133,6 +133,14 @@ export function failedGit(what: string, run: GitRun): GitError {
 }
 
 /**
+ * Precondition: optional caller GitOptions and optional daemon/runner shutdown AbortSignal.
+ * Postcondition: returns GitOptions with timeoutMs defaulting to GIT_TIMEOUT_MS (preserving any explicit caller timeoutMs) and signal combining caller and shutdown signals so either aborts in-flight background git commands.
+ */
+export function backgroundGitOptions(_options?: GitOptions, _shutdownSignal?: AbortSignal): GitOptions {
+  throw new Error("Not implemented");
+}
+
+/**
  * Precondition: folder is a path passed to git -C and args are git subcommand arguments.
  * Postcondition: runs git with background lock-avoidance and auto-maintenance-disabled args (core.fsmonitor=false, gc.auto=0, maintenance.auto=false) and env (GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, LC_ALL=C); when options.signal is already aborted or aborts mid-flight, kills the child process immediately and rejects with an AbortError rather than GitError("timeout").
  */

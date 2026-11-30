@@ -1,5 +1,6 @@
 export {
   addWorktree,
+  backgroundGitOptions,
   GIT_READONLY_ARGS,
   GIT_READONLY_ENV,
   GitError,
@@ -21,6 +22,8 @@ export {
   resolveCommit,
   runGitBackground,
 } from "./git.ts";
+export { createRepoLock, type RepoLock } from "./repo-lock.ts";
+export { createMergeVerdictCache, type MergeVerdictCache } from "./merge-verdict-cache.ts";
 export {
   countCommitsAheadOfMain,
   deleteLocalBranch,

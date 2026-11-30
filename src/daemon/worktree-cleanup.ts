@@ -22,6 +22,8 @@ import {
   realpathLoose,
   resolveCommit,
   type GitOptions,
+  type MergeVerdictCache,
+  type RepoLock,
 } from "./git/index.ts";
 import type { EndedWorktreeCandidate } from "./ledger/index.ts";
 import {
@@ -52,6 +54,8 @@ export interface WorktreeCleanupOptions {
   batchLimit?: number;
   intervalMs?: number;
   git?: GitOptions;
+  repoLock?: RepoLock;
+  mergeVerdicts?: MergeVerdictCache;
 }
 
 export interface WorktreeCleanup {

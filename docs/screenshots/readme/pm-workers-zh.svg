@@ -196,7 +196,7 @@
   <g>
     <rect x="842" y="334" width="320" height="116" rx="12" fill="#ffffff" stroke="rgba(110,74,0,0.16)" stroke-width="1"/>
     <circle cx="860" cy="358" r="4" fill="#d97745"/>
-    <text x="871" y="362.5" font-size="13.5" font-weight="600" fill="#23170d">Worker #3（隔离实测）</text>
+    <text x="871" y="362.5" font-size="13.5" font-weight="600" fill="#23170d">Worker #3 隔离实测</text>
     <text x="1146" y="362" text-anchor="end" font-family="ui-monospace, &quot;SF Mono&quot;, Menlo, Consolas, monospace" font-size="10.5" font-weight="500" fill="#7f6a54">Claude (stream-json)</text>
     <rect x="858" y="378" width="98" height="20" rx="5" fill="#f3eadc"/>
     <text x="907" y="391.5" text-anchor="middle" font-size="10.5" font-weight="500" fill="#5e3609">独立临时数据目录</text>

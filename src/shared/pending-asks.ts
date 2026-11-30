@@ -48,7 +48,7 @@ function askLabel({ source, messageId }: Pick<PendingAsk, "source" | "messageId"
 function askLines(asks: readonly PendingAsk[], now: number, cap: number): string[] {
   const lines = asks.slice(0, cap).map((ask) => {
     const question = truncateChars(ask.question.replace(/\s+/g, " ").trim(), WAITING_ASK_QUESTION_CHARS);
-    return `- ${askLabel(ask)}「${question}」 · 已等 ${askAge(ask.askedAt, now)}`;
+    return `- ${askLabel(ask)}「${question}」，已等 ${askAge(ask.askedAt, now)}`;
   });
   if (asks.length > cap) lines.push(`- 另有 ${asks.length - cap} 张没列出`);
   return lines;
@@ -70,7 +70,7 @@ function statusText(status: AskStatus): string {
 
 export function formatAskDetail(detail: AskDetail, now: number): string {
   return [
-    `${askLabel(detail)} · ${askAge(detail.askedAt, now)}前挂出 · ${statusText(detail.status)}`,
+    `${askLabel(detail)}，${askAge(detail.askedAt, now)}前挂出，${statusText(detail.status)}`,
     "",
     detail.text ?? "原始提问记录已清理。",
     ...(detail.options.length === 0 ? [] : [

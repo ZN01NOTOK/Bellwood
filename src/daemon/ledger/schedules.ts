@@ -118,7 +118,7 @@ export function createLedgerSchedules(ctx: LedgerContext, sessions: LedgerSessio
     const t = now();
     const lines = schedules.map((s) => {
       const next = s.enabled ? `下次 ${scheduledTimeText(s.nextRunAt, t)}` : "已暂停";
-      return `#${s.id} ${s.name} · ${scheduleLabel(s)} · ${next} · ${lastScheduleRunText(s, t)}`;
+      return `#${s.id} ${s.name}，${scheduleLabel(s)}，${next}，${lastScheduleRunText(s, t)}`;
     });
     return {
       text: ["你的定时任务：", ...lines, HUB_HELP_ONLY_COMMANDS["schedule.show"], HUB_HELP_ONLY_COMMANDS["schedule.edit"]].join("\n"),

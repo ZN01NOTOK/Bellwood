@@ -141,7 +141,7 @@ function graphHeading(graph: AgendaGraphBlock): string {
   const label = `图 #${graph.graphId}「${agendaLabel(graph.title)}」`;
   if (graph.readyToFinish) {
     const state = graph.watchId === null ? "全部做完，等你验收交付" : `在盯 #${graph.watchId}`;
-    return `${label}${graph.stepCount} 个步骤 · ${state}${atSince(graph.oldestNeedsPmSince)}`;
+    return `${label}${graph.stepCount} 个步骤，${state}${atSince(graph.oldestNeedsPmSince)}`;
   }
   const tags: string[] = [];
   for (const [kind, label] of [["waiting_pm", "要你处理"], ["running", "在跑"], ["waiting_user", "等用户"], ["queued_slot", "排队"]] as const) {
@@ -150,12 +150,12 @@ function graphHeading(graph: AgendaGraphBlock): string {
   }
   if (graph.doneCount > 0) tags.push(`完了 ${graph.doneCount} 个`);
   if (graph.pendingCount > 0) tags.push(`没轮到 ${graph.pendingCount} 个`);
-  return `${label}${graph.stepCount} 个步骤${tags.length === 0 ? "" : ` · ${tags.join(" · ")}`}`;
+  return `${label}${graph.stepCount} 个步骤${tags.length === 0 ? "" : `，${tags.join("，")}`}`;
 }
 
 function outsideLine(item: AgendaOutsideItem): AgendaLine {
   if (item.kind === "watch") {
-    const link = item.graphId !== null ? ` · 图 #${item.graphId}` : item.workerId !== null ? ` · Worker #${item.workerId}` : "";
+    const link = item.graphId !== null ? `（图 #${item.graphId}）` : item.workerId !== null ? `（Worker #${item.workerId}）` : "";
     return { ref: `watch:${item.watchId}@${item.since}`, needsPm: false, text: `在盯 #${item.watchId}「${agendaLabel(item.body)}」${link}${atSince(item.since)}` };
   }
   const outcome = {
@@ -239,7 +239,7 @@ function countsText(counts: AgendaCounts, compact: boolean): string {
     ...(!compact || counts.queued > 0 ? [`排队 ${counts.queued}`] : []),
     ...(!compact || counts.watching > 0 ? [`在盯 ${counts.watching}`] : []),
     `等用户 ${counts.userCards} 张卡`,
-  ].join(" · ");
+  ].join("，");
 }
 
 function changeLine(change: AgendaChange): string {
@@ -306,13 +306,13 @@ export function nextAgendaFooter(
   const time = timeOf(now);
   const counts = agendaCountsOf(agenda);
   if (cursor !== null && !compactedSinceCursor && diff.length === 0) {
-    return { kind: "unchanged", version: cursor.version, lines, text: `【清单 v${cursor.version} 没变 · ${time}】${countsText(counts, true)}` };
+    return { kind: "unchanged", version: cursor.version, lines, text: `【清单 v${cursor.version} 没变，${time}】${countsText(counts, true)}` };
   }
-  const snapshot = { kind: "snapshot" as const, version, lines, text: `【清单 v${version} · ${time}】\n${formatPmAgenda(agenda, now)}` };
+  const snapshot = { kind: "snapshot" as const, version, lines, text: `【清单 v${version}，${time}】\n${formatPmAgenda(agenda, now)}` };
   if (cursor === null || compactedSinceCursor || cursor.deltasSinceSnapshot >= PM_AGENDA_DELTAS_PER_SNAPSHOT) return snapshot;
   const changes = changesForFooter(diff, agenda);
   const status = `现在：${countsText(counts, false)}；全文 ${HUB_COMMAND} status`;
-  const text = [`【清单 v${version} · ${time} · 比 v${cursor.version} 变了 ${changes.length} 处】`, ...changes.map(changeLine), status].join("\n");
+  const text = [`【清单 v${version}，${time}，比 v${cursor.version} 变了 ${changes.length} 处】`, ...changes.map(changeLine), status].join("\n");
   if (changes.length > PM_AGENDA_DELTA_LINES_MAX || (text.length > snapshot.text.length && new Set(changes.map(changeGroup)).size > 1)) {
     return snapshot;
   }
@@ -373,7 +373,7 @@ export function overdueAgendaNoticeText(agenda: PmAgenda, refs: readonly string[
     .filter((line) => wanted.has(line.ref))
     .map((line) => {
       const since = agendaRefSince(line.ref);
-      const age = since === null ? "" : ` · 已等 ${waitedAgeText(now - since)}`;
+      const age = since === null ? "" : `，已等 ${waitedAgeText(now - since)}`;
       return `- ${line.text}${age}`;
     });
   return [`【这些事等你处理超过 ${waitMinutes} 分钟了】`, ...lines].join("\n");

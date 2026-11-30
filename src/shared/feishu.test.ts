@@ -78,8 +78,8 @@ describe("feishuDeliveryPrefixes", () => {
   });
 
   it("shared 下主人和访客的话各有一行署名，写明显示名和（主人）或（访客）", () => {
-    expect(feishuDeliveryPrefixes(origin({ mode: "shared" }))).toEqual(["【飞书 · 张三（主人）】"]);
-    expect(feishuDeliveryPrefixes(origin({ mode: "shared", role: "guest", name: "李四" }))).toEqual(["【飞书 · 李四（访客）】"]);
+    expect(feishuDeliveryPrefixes(origin({ mode: "shared" }))).toEqual(["【飞书：张三（主人）】"]);
+    expect(feishuDeliveryPrefixes(origin({ mode: "shared", role: "guest", name: "李四" }))).toEqual(["【飞书：李四（访客）】"]);
   });
 
   it("有背景时多一段“群里之前的讨论”，每行“名字（身份）：原话”，按时间先后", () => {

@@ -174,7 +174,7 @@ describe("换人接手同一步：重放 441", () => {
 
     // ② 第一条消息：前任的原因、汇报、最后的文字、最后几步操作、原始记录路径
     const first = firstMessage(w2).text;
-    expect(first.startsWith(`【系统 · 接手】任务图 #${graph.id}「修三家压缩」第 1/2 步「实测与实现」。`)).toBe(true);
+    expect(first.startsWith(`【系统：接手】任务图 #${graph.id}「修三家压缩」第 1/2 步「实测与实现」。`)).toBe(true);
     expect(first).toContain(`## 前任 Worker #${w1.id}（Claude Code）停下的原因`);
     expect(first).toContain("最后一轮没做完：error_during_execution: 网络断了");
     expect(first).toContain("换人时它还开着");

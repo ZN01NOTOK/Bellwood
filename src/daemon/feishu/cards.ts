@@ -221,7 +221,7 @@ export interface FeishuRouterCardOrigin {
   deviceId?: DeviceId;
 }
 
-const titled = (title: string, pmName: string | undefined) => (pmName !== undefined && pmName.trim() !== "" ? `${title} · ${pmName.trim()}` : title);
+const titled = (title: string, pmName: string | undefined) => (pmName !== undefined && pmName.trim() !== "" ? `${title}（${pmName.trim()}）` : title);
 
 function pendingElements(
   ref: FeishuCardRef,
@@ -441,7 +441,7 @@ export function renderChatPolicyCard(input: {
   const trigger: FeishuTriggerMode = input.mentionOnlyForced ? "mention_only" : input.triggerMode;
   const forcedNote = input.mentionOnlyForced ? "\n应用没开收群消息的权限，只能 @机器人。" : "";
   const wake = [
-    markdown(`**唤醒方式** · 要不要 @机器人\n当前：**${TRIGGER_LABELS[trigger]}**，${TRIGGER_DESCRIPTIONS[trigger]}${forcedNote}`),
+    markdown(`**唤醒方式**（要不要 @机器人）\n当前：**${TRIGGER_LABELS[trigger]}**，${TRIGGER_DESCRIPTIONS[trigger]}${forcedNote}`),
     choiceRow(
       FEISHU_TRIGGER_MODES.filter((mode) => !(input.mentionOnlyForced && mode === "auto")).map((mode) => ({
         text: TRIGGER_LABELS[mode],
@@ -455,12 +455,12 @@ export function renderChatPolicyCard(input: {
   const tierLines = tierOrder.map((tier) => {
     const policy = feishuGuestTierPolicy(tier);
     const suffix = tier === "observer" ? "（默认）" : "";
-    return `${tier === input.guestTier ? "✓" : "·"} **${policy.label}**${suffix}：${policy.description}`;
+    return `${tier === input.guestTier ? "✓" : "-"} **${policy.label}**${suffix}：${policy.description}`;
   });
   const hostWarning = feishuGuestTierPolicy("chat_only").hostPrivilegeWarning;
   const members = [
     markdown(
-      `**群成员权限** · 访客能做什么\n当前：**${currentTier.label}**\n${tierLines.join("\n")}${hostWarning === null ? "" : `\n\n安全提示：${hostWarning}`}`,
+      `**群成员权限**（访客能做什么）\n当前：**${currentTier.label}**\n${tierLines.join("\n")}${hostWarning === null ? "" : `\n\n安全提示：${hostWarning}`}`,
     ),
     choiceRow(
       tierOrder.map((tier) => ({

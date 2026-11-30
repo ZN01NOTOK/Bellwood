@@ -82,7 +82,7 @@ function listLine(watch: PmWatchRecord, now: number): string {
     watch.status === "watching" ? `最晚 ${scheduledTimeText(watch.deadlineAt, now)}` : `${scheduledTimeText(watch.settledAt ?? watch.closedAt ?? now, now)} 结束`,
     ...(link === "" ? [] : [link]),
   ];
-  return `- ${parts.join(" · ")}`;
+  return `- ${parts.join("，")}`;
 }
 
 export function pmWatchListText(watches: readonly PmWatchRecord[], now: number): string {

@@ -40,7 +40,10 @@ export function SandboxApprovalCard({
   const status = closed ? "Closed" : chosenOption ?? (sent === "approve" ? "Approved" : sent === "reject" ? "Rejected" : null);
   return (
     <article aria-label="Worker sandbox approval" className={cn("rounded-sm border px-3.5 py-3", settled ? "border-border bg-background" : "border-select-line bg-open", className)}>
-      <h3 className="text-body font-semibold">Run without Bellwood’s outer sandbox{deviceName === undefined ? "" : ` · ${deviceName}`}</h3>
+      <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere text-body font-semibold">
+        <span>Run without Bellwood’s outer sandbox</span>
+        {deviceName && <span className="font-normal text-muted-foreground">{deviceName}</span>}
+      </h3>
       <div className="mt-2 space-y-2 whitespace-pre-wrap wrap-anywhere text-minor leading-relaxed">
         {text.split("\n\n").map((paragraph, index) => <p key={index}>{paragraph}</p>)}
       </div>

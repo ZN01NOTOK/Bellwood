@@ -163,7 +163,7 @@ function parseTableRows(stdout: string): ParsedProviderModel[] | null {
       catalogModel: {
         id: fullId,
         label: buildModelLabel(provider, bareModel, fullId),
-        description: truncateChars(descParts.join(" · "), MAX_CATALOG_DESCRIPTION_CHARS),
+        description: truncateChars(descParts.join("，"), MAX_CATALOG_DESCRIPTION_CHARS),
         efforts,
       },
     });

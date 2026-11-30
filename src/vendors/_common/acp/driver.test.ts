@@ -1732,7 +1732,7 @@ it("ACP writeBatch allows a 70 KiB user message plus 50 KiB handover preamble an
 
 it("ACP writeBatch refits Turn 1 preamble instead of rejecting invalid_input when deliverySuffix exceeds 2 KiB after handshake", async () => {
   const userText = `${"u".repeat(60 * 1024)}TAIL_USER_SURVIVES`;
-  const bigAgendaSuffix = `【清单 v1 · 04:00】\n${Array.from({ length: 20 }, (_, i) => `- 图 #${i + 1}「活跃任务图标题」${"详".repeat(60)}`).join("\n")}`;
+  const bigAgendaSuffix = `【清单 v1，04:00】\n${Array.from({ length: 20 }, (_, i) => `- 图 #${i + 1}「活跃任务图标题」${"详".repeat(60)}`).join("\n")}`;
   expect(Buffer.byteLength(bigAgendaSuffix, "utf8")).toBeGreaterThan(2 * 1024);
 
   const cap = 160 * 1024;

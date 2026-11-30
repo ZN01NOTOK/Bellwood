@@ -1652,8 +1652,8 @@ describe("给已有项目经理换厂商", () => {
       expect(preamble.slice(preamble.indexOf(heading) + heading.length).split(`\n\n${PM_AGENDA_PREAMBLE_HEADING}`)[0]).toBe(
         [
           "账本里现在还在等用户回答的卡有 2 张：",
-          `- #${pstack}「pstack 要不要升级？」 · 已等 不到 1 分钟`,
-          `- #${split}「#330 怎么拆？」 · 已等 不到 1 分钟`,
+          `- #${pstack}「pstack 要不要升级？」，已等 不到 1 分钟`,
+          `- #${split}「#330 怎么拆？」，已等 不到 1 分钟`,
         ].join("\n"),
       );
       expect(preamble.slice(preamble.indexOf(heading))).not.toContain("PR #305 要不要合？");

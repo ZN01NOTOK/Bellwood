@@ -143,7 +143,7 @@ describe("迁移 0025 前在跑的旧图：升级后接着走完", () => {
     expect(g.nodes.find((n) => n.key === "s3")).toMatchObject({ activeWorkerId: w3.id, workerIds: [w3.id] });
     // hub status 按四个状态汇总：迁移时正 ready 的步骤不补发叫醒，项目经理在这里看得到
     const status = ledger.hubCall(lin.sessionId, "status", {}).text;
-    expect(status).toContain(`图 #${graph.id}「编排简化实现」6 个步骤 · 要你处理 1 个 · 在跑 1 个 · 完了 2 个 · 没轮到 2 个`);
+    expect(status).toContain(`图 #${graph.id}「编排简化实现」6 个步骤，要你处理 1 个，在跑 1 个，完了 2 个，没轮到 2 个`);
     expect(status).toContain("docs：等你处理");
     expect(status).toContain("s3：在跑");
 
@@ -188,7 +188,7 @@ describe("迁移 0025 前在跑的旧图：升级后接着走完", () => {
         ORDER BY id DESC LIMIT 1`,
       lin.conversationId, graph.id,
     )!.text;
-    expect(note).toContain("[已跳过] s2 唯一结束出口 · 已跳过：并进第 3 步");
+    expect(note).toContain("[已跳过] s2 唯一结束出口，已跳过：并进第 3 步");
     expect(note).toContain("拍板：「旧图迁移后要不要补发叫醒？」定案 不补发");
 
     const finished = ledger.hubCall(lin.sessionId, "graph.finish", { graphId: graph.id, summary: "编排简化第 1～5 步都合并了" }).data.graph;
@@ -238,7 +238,7 @@ describe("迁移 0025 前在跑的旧图：升级后接着走完", () => {
     ledger = createLedger(db, options());
 
     const status = ledger.hubCall(lin.sessionId, "status", {}).text;
-    expect(status).toContain("8 个步骤 · 在跑 1 个 · 完了 5 个 · 没轮到 2 个");
+    expect(status).toContain("8 个步骤，在跑 1 个，完了 5 个，没轮到 2 个");
     expect(status).toContain("s4-review：在跑");
 
     finishWorkerTurn(wReview.id, "审查通过并补齐回归用例");

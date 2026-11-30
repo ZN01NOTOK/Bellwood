@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
 import { AccountSettings } from "./components/AccountSettings.tsx";
 import { Conversation } from "./components/Conversation.tsx";
@@ -174,7 +174,11 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
   );
   const color = c.active?.look.color ?? null;
   const { openSettingsSection } = c;
-  const openComputers = useCallback(() => openSettingsSection("computers"), [openSettingsSection]);
+  const listSwitcher = useMemo(() => ({
+    computers: c.railComputers,
+    onSelectComputer: c.selectComputer,
+    onManageComputers: () => openSettingsSection("computers"),
+  }), [c.railComputers, c.selectComputer, openSettingsSection]);
   return (
     <>
       <Surface id="topbar">
@@ -194,10 +198,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
       </Surface>
       <Surface id="list">
         <ProjectList
-          layout={mobile ? "page" : "column"}
+          {...(mobile ? { layout: "page", switcher: listSwitcher } : { layout: "column" })}
           computer={listComputer}
-          switchable={fleet.devices.length >= 2}
-          computers={c.allDevices}
           entries={c.listEntries}
           active={c.sidebarActiveRef}
           waiting={c.reminders.waiting}
@@ -206,8 +208,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
           onSelect={c.select}
           onNewPm={c.openNewPm}
           onTogglePin={c.togglePin}
-          onOpenComputers={openComputers}
-          onSelectComputer={c.selectComputer}
         />
       </Surface>
       {set.router && (

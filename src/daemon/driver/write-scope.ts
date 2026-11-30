@@ -273,9 +273,15 @@ export interface ReadonlySandboxInput {
   dataDirScope?: DataDirReadScope;
 }
 
-/** /dev must stay writable or shell redirects and terminals break. */
-const SEATBELT_DEVICE_WRITES =
-  '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))';
+export function readonlySeatbeltDeviceRules(): string[] {
+  const slave = '(regex #"^/dev/ttys[0-9]+$")';
+  return [
+    "(allow pseudo-tty)",
+    '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/fd/"))',
+    `(deny file-read-data ${slave})`,
+    `(allow file-read-data file-write-data (require-all ${slave} (extension "com.apple.sandbox.pty")))`,
+  ];
+}
 
 function writableFileGlobRegex(glob: string): string {
   return `^${glob.split("*").map(escapeRegexChar).join("[^/]*")}$`;
@@ -295,7 +301,7 @@ export function readonlySeatbeltProfile(input: ReadonlySandboxInput): string {
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    SEATBELT_DEVICE_WRITES,
+    ...readonlySeatbeltDeviceRules(),
     ...[input.tmpDir, ...input.writableDirs].map((dir) => `(allow file-write* (subpath ${sbplString(dir)}))`),
     ...fileRegexes.map((re) => `(allow file-write* (regex ${sbplRegex(re)}))`),
     ...(input.dataDirScope === undefined ? [] : seatbeltReadBoundary(input.dataDirScope)),

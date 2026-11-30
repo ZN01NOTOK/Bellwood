@@ -1,6 +1,5 @@
-// Invariant: every exported selector returns a referentially stable object or array for unchanged inputs via WeakMap caches.
-import type { PmId } from "../shared/index.ts";
-import type { WorkerEntry } from "./selectors.ts";
+import { MAX_OPEN_SIDE_CHATS_PER_PM, type PmId } from "../shared/index.ts";
+import { workersOf, type WorkerEntry } from "./selectors.ts";
 import type { HubState } from "./state.ts";
 
 export interface PartitionedActiveWorkers {
@@ -17,31 +16,25 @@ export interface MoveDraftToSideChatEligibility {
   openSideChatCount: number;
 }
 
-/**
- * Precondition: workers is a list of open standalone WorkerEntry items for one PM.
- * Postcondition: partitions side_chat entries from task Worker entries while preserving relative order and reference stability for the same array reference.
- */
+const partitions = new WeakMap<readonly WorkerEntry[], PartitionedActiveWorkers>();
 export function partitionActiveWorkers(workers: readonly WorkerEntry[]): PartitionedActiveWorkers {
-  void workers;
-  throw new Error("Not implemented");
+  const hit = partitions.get(workers);
+  if (hit) return hit;
+  const sideChats: WorkerEntry[] = [];
+  const taskWorkers: WorkerEntry[] = [];
+  for (const worker of workers) {
+    if (worker.ended) continue;
+    (worker.workerKind === "side_chat" ? sideChats : taskWorkers).push(worker);
+  }
+  const result = { sideChats, taskWorkers };
+  partitions.set(workers, result);
+  return result;
 }
 
-/**
- * Precondition: state is the current HubState and pmId identifies a PM.
- * Postcondition: returns the open side-chat WorkerEntry items owned by pmId, memoized by state references.
- */
 export function openSideChatsOfPm(state: HubState, pmId: PmId): readonly WorkerEntry[] {
-  void state;
-  void pmId;
-  throw new Error("Not implemented");
+  return partitionActiveWorkers(workersOf(state, pmId)).sideChats;
 }
 
-/**
- * Precondition: input reflects live main-conversation state.
- * Postcondition: returns true only when the main PM is busy, the user has unsent text or files, the PM has a project,
- * is not archived or read-only, and has fewer than MAX_OPEN_SIDE_CHATS_PER_PM open side chats.
- */
 export function canMoveDraftToSideChat(input: MoveDraftToSideChatEligibility): boolean {
-  void input;
-  throw new Error("Not implemented");
+  return input.pmBusy && input.hasDraft && input.hasProject && !input.archived && !input.readOnly && input.openSideChatCount < MAX_OPEN_SIDE_CHATS_PER_PM;
 }

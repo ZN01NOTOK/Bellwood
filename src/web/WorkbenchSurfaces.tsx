@@ -8,6 +8,7 @@ import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from
 import { RouterTopBar } from "./components/RouterTopBar.tsx";
 import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
+import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { isReadOnly } from "./devices.ts";
 import { AccentScope } from "./lib/accent-scope.tsx";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
@@ -113,6 +114,7 @@ function ConversationPane({
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
+        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
         entry={c.active}
         view={c.view}
         pending={pendingOf(state, c.active.id)}

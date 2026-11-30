@@ -11,6 +11,7 @@ import type { WorkPanelTab } from "../work-panel-model.ts";
 import { workerWorkStatusOf } from "../work-status.ts";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
+import { ReturnToPmAction } from "./ReturnToPmDialog.tsx";
 import { WorkerDetailHeader, workerMenuFactsOf } from "./WorkerDetail.tsx";
 import { WorkPanel, WorkPanelDetailHeader, WorkPanelTabsSheet } from "./WorkPanel.tsx";
 
@@ -36,7 +37,7 @@ export function WorkerPane({
     <WorkerConversation
       mobile={mobile}
       key={c.keyOf(workerId)}
-      title={c.workerLine?.title ?? c.workerView?.conversation.title ?? "Worker"}
+      title={c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker"}
       phase={workerPhaseOf(state, workerId)}
       pm={{ name: c.workerPmEntry?.name ?? "Project manager", look: c.workerPmEntry?.look ?? c.look }}
       outcomes={workerOutcomesOf(state, workerId)}
@@ -69,6 +70,7 @@ export function WorkerHeaderSlot({
   endedAt,
   branch,
   workerReadonly,
+  sideChatPm,
   readOnly,
   backLabel,
   onBack,
@@ -84,6 +86,7 @@ export function WorkerHeaderSlot({
   endedAt: number | null;
   branch: string | null;
   workerReadonly?: boolean;
+  sideChatPm?: string;
   readOnly: boolean;
   backLabel: string;
   onBack: () => void;
@@ -107,6 +110,9 @@ export function WorkerHeaderSlot({
   });
   return (
     <WorkerDetailHeader
+      sideChat={!!sideChatPm}
+      renameConversationId={sideChatPm && !ended && !readOnly ? meta?.conversationId : undefined}
+      sideChatAction={sideChatPm && meta && !ended && !readOnly ? <ReturnToPmAction key={meta.conversationId} conversationId={meta.conversationId} pmName={sideChatPm} /> : undefined}
       title={title}
       status={status}
       facts={facts}
@@ -247,7 +253,7 @@ export function WorkerWorkPanel({
   const mobile = layout === "page";
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
   const session = sessionOf(state, workerId);
-  const title = c.workerLine?.title ?? c.workerView?.conversation.title ?? "Worker";
+  const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
@@ -273,7 +279,8 @@ export function WorkerWorkPanel({
           createdAt={c.workerView?.conversation.createdAt ?? null}
           endedAt={c.workerView?.workerLine?.endedAt ?? null}
           branch={branch}
-          workerReadonly={c.workerLine?.readonly ?? false}
+          sideChatPm={c.workerView?.workerKind === "side_chat" ? c.workerPmEntry?.name ?? "PM" : undefined}
+          workerReadonly={c.workerView?.workerKind === "side_chat" || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
           backLabel={!mobile && c.workerPmEntry ? `Back to ${c.workerPmEntry.name}` : "Back"}
           onBack={mobile ? onBack : () => openConversation(true)}

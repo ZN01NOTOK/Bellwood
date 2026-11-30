@@ -171,7 +171,7 @@ export const WorkerConversation = memo(function WorkerConversation({
   const client = useClient();
   const source = useMemo(() => (id === undefined ? undefined : conversationSource(id, client.url)), [id, client]);
 
-  const identity = useMemo(() => ({ name: title, look: pm.look, neutral: true }), [title, pm.look]);
+  const identity = useMemo(() => ({ name: view?.workerKind === "side_chat" ? pm.name : title, look: pm.look, neutral: view?.workerKind !== "side_chat" }), [title, pm.look, pm.name, view?.workerKind]);
   const pmIdentity = useMemo(() => ({ name: pm.name, look: pm.look }), [pm.name, pm.look]);
   const agentOf = useCallback((message: Message) => (message.sender === "pm" ? pmIdentity : identity), [pmIdentity, identity]);
   const handleLoadOlder = useCallback(() => {

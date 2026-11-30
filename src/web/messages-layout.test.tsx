@@ -83,7 +83,7 @@ describe("agent 消息布局", () => {
     );
     const bubble = container.querySelector("article[data-side='right'] > div") as HTMLElement;
     expect(bubble.className).toContain("bg-bubble-me");
-    expect(bubble.className).not.toMatch(/rounded-/);
+    expect(bubble.className).toContain("rounded-sm");
     expect(bubble.className).toContain("max-w-[80%]");
   });
 });

@@ -1,5 +1,6 @@
 // Invariant: side-chat triggers carry zero explanatory subtext and preserve composer-row vertical geometry.
-import type * as React from "react";
+import { Button } from "../ui/button.tsx";
+import { MessageSquare } from "../ui/icons.ts";
 
 export interface SideChatHeaderButtonProps {
   openCount: number;
@@ -14,20 +15,16 @@ export interface BusyDraftSideChatButtonProps {
   onMoveDraftToSideChat: () => void;
 }
 
-/**
- * Precondition: rendered in the main PM conversation header beside WorkPanelToggle when the PM has an active project.
- * Postcondition: renders a 32px ghost icon button ("New side chat") with an optional status dot when openCount > 0.
- */
-export function SideChatHeaderButton(props: SideChatHeaderButtonProps): React.ReactElement | null {
-  void props;
-  throw new Error("Not implemented");
+export function SideChatHeaderButton({ openCount, disabled, busy, onStartSideChat }: SideChatHeaderButtonProps) {
+  return <Button variant="ghost" size="icon-sm" className="relative shrink-0" aria-label="New side chat" title="New side chat" disabled={disabled || busy} onClick={onStartSideChat}>
+    <MessageSquare className="size-4" />
+    {openCount > 0 && <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-brand-ink" />}
+  </Button>;
 }
 
-/**
- * Precondition: rendered inside the main composer action row beside Send when the PM is busy and the user has a draft or staged files.
- * Postcondition: renders a compact icon button ("Move draft to side chat") matching Send height so composer-dock alignment stays unchanged.
- */
-export function BusyDraftSideChatButton(props: BusyDraftSideChatButtonProps): React.ReactElement | null {
-  void props;
-  throw new Error("Not implemented");
+export function BusyDraftSideChatButton({ visible, disabled, onMoveDraftToSideChat }: BusyDraftSideChatButtonProps) {
+  if (!visible) return null;
+  return <Button variant="ghost" size="icon-sm" aria-label="Move draft to side chat" title="Move draft to side chat" disabled={disabled} onClick={onMoveDraftToSideChat}>
+    <MessageSquare className="size-4" />
+  </Button>;
 }

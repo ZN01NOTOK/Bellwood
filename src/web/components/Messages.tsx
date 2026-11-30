@@ -65,7 +65,7 @@ export interface MessageActions {
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 
-export const BUBBLE = "w-fit max-w-full px-4 py-2.5 text-body leading-relaxed";
+export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 text-body leading-relaxed";
 export const SECONDARY = "text-minor text-muted-foreground";
 export const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
@@ -639,7 +639,7 @@ function WorkerItem({
   actions: MessageActions;
 }) {
   const onOpen = actions.onOpenWorker;
-  if (line.event === "report" || line.event === "turn_failed" || line.event === "worktree_failed") {
+  if (line.event === "side_chat_returned" || line.event === "report" || line.event === "turn_failed" || line.event === "worktree_failed") {
     return (
       <ThreadCard
         line={line}

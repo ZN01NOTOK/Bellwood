@@ -461,7 +461,11 @@ export function applyChange(state: HubState, change: Change): HubState {
     }
     case "conversation.created": {
       const { conversation } = change.data;
-      if (state.conversations[conversation.id]) return next;
+      const prev = state.conversations[conversation.id];
+      if (change.data.workerKind === "side_chat") {
+        return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, workerKind: "side_chat" } } };
+      }
+      if (prev) return next;
       return {
         ...next,
         conversations: { ...state.conversations, [conversation.id]: { conversation, messages: [], hasMore: false } },
@@ -593,6 +597,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
       hasMore: c.hasMore,
       turns: c.turns,
       ...(c.workerLine !== undefined ? { workerLine: c.workerLine } : {}),
+      ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
     };
   }
@@ -656,7 +661,7 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     const turns = keepLoaded ? mergeOlderTurns(prev.turns, c.turns) : snapshotTurns(prev?.turns, c.turns);
     conversations[c.conversation.id] = {
       conversation: c.conversation, messages: keepLoaded ? prev.messages : c.messages,
-      hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerLine, ...workerBranch,
+      hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerLine, ...workerBranch, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
     };
   }
   const all = snapshot.conversations.flatMap((c) => c.messages);

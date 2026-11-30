@@ -440,6 +440,7 @@ export function createLedgerHubCommands(
     }
     const sideChat = session.role === "worker" && sideChatKindOfSession(db, session.id) === "side_chat";
     if (!hubCommandAllowed(session.role, command, sideChat ? "side_chat" : "task")) {
+      if (sideChat) throw fail("forbidden", `侧聊分身只有只读权限，不能用 ${commandLine(command)}`);
       throw fail("forbidden", `Worker 只能用 ${commandLine("status")} 和 ${HUB_CHECKLIST_COMMAND}，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
     }
     if (session.role === "worker" && session.workerId === null) {

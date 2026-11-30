@@ -7,6 +7,9 @@ import {
   MAX_OPEN_SIDE_CHATS_PER_PM,
   SIDE_CHAT_DEFAULT_TITLE,
   SIDE_CHAT_PREAMBLE_MAX_BYTES,
+  SNAPSHOT_MONTH_MAX_BYTES,
+  WORKER_PURGE_BATCH_ROWS,
+  WORKER_RETENTION_MS,
   runningWorkerCount,
   type AgentSessionRow,
   type ConversationId,
@@ -115,6 +118,9 @@ describe("side chat daemon unchanged regression rules", () => {
         clock,
       ).lastInsertRowid,
     );
+    expect(isSideChatWorkerRow(db, workerId)).toBe(false);
+    const legacy = ledger.snapshot().conversations.find(row => row.conversation.id === workerConvId)!;
+    expect(legacy.workerKind ?? "task").toBe("task");
     recordWorkerEnded(db, { id: workerId, pmId: fx.pmId }, clock + 10);
     const page = completedWorkPage(db, fx.pmId, null, 20);
     expect(page.items).toHaveLength(1);
@@ -321,4 +327,135 @@ describe("side chat daemon acceptance scenarios (pre-implementation failing)", (
       await c.app.close();
     }
   });
+});
+
+function startDiscussion() {
+  const fx = createPmWithProject();
+  const chat = ledger.startSideChat({ pmId: fx.pmId, clientId: "open", initialText: "Private discussion" });
+  const sid = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", chat.workerId)!.id;
+  const send = (clientId: string, endAfterSend = false) => ledger.returnSideChatToPm({
+    conversationId: chat.conversationId, summary: "Conclusion", clientId, endAfterSend,
+  });
+  return { ...fx, ...chat, sid, send };
+}
+
+it("stores return content only on its PM message", () => {
+  const columns = (table: string) => db.all<{ name: string }>(`PRAGMA table_info(${table})`).map(row => row.name);
+  expect(columns("worker_side_chats")).not.toContain("returned_at");
+  expect(columns("worker_side_chats")).not.toContain("return_message_id");
+  expect(columns("worker_side_chat_returns")).not.toContain("summary");
+  expect(columns("worker_side_chat_returns")).not.toContain("created_at");
+});
+
+it("rejects PM task writes into side chats", () => {
+  const { pmSessionId, workerId } = startDiscussion();
+  expect(() => ledger.hubCall(pmSessionId, "worker.send", { workerId, text: "Work" })).toThrow(/侧聊/);
+  expect(() => ledger.hubCall(pmSessionId, "worker.max-time", { workerId, maxTimeMs: 60_000 })).toThrow(/侧聊/);
+  expect(ledger.hubCall(pmSessionId, "worker.show", { workerId }).data.worker.id).toBe(workerId);
+});
+
+it("keeps private side chats out of Router discovery and addressing", () => {
+  const { projectId, workerId } = startDiscussion();
+  expect(ledger.getRouterDigest().pms[0]).toMatchObject({ activeWorkerTotal: 0, activeWorkers: [] });
+  expect(ledger.listRouterLocalWorkers(projectId)).toEqual([]);
+  expect(ledger.listRouterLocalWorkers()).toEqual([]);
+  expect(() => ledger.resolveRouterLocalWorker(workerId)).toThrow(expect.objectContaining({ code: "not_found" }));
+});
+
+it("S11 enforces the side chat hub permission boundary in the ledger", () => {
+  const { sid } = startDiscussion();
+  for (const command of ["graph.list", "worker.list", "ask.list", "persona.show", "caps"] as const) {
+    expect(ledger.hubCall(sid, command, {}).data).toBeDefined();
+  }
+  for (const command of ["worker.start", "persona.edit", "ask", "graph.create"] as const) {
+    expect(() => ledger.hubCall(sid, command, { task: "Test", text: "Test", specJson: "{}" }))
+      .toThrow(expect.objectContaining({ code: "forbidden", message: expect.stringContaining("只读") }));
+  }
+});
+
+it("S9 retries a receipt even when its message metadata is damaged", () => {
+  const { send } = startDiscussion();
+  const received = send("return");
+  db.run("UPDATE messages SET meta = ? WHERE id = ?", "{", received.pmMessageId);
+  expect(send("return")).toEqual(received);
+  const messages = ledger.snapshot().conversations.flatMap(row => row.messages);
+  expect(messages.find(row => row.id === received.pmMessageId)).toMatchObject({ meta: null });
+});
+
+it("S6 keeps all side chats ended and readable after restoring the PM", () => {
+  const chat = startDiscussion();
+  ledger.startSideChat({ pmId: chat.pmId, clientId: "second" });
+  const statuses = () => db.all("SELECT status FROM workers WHERE pm_id = ?", chat.pmId);
+  ledger.archivePm(chat.pmId);
+  expect(statuses()).toEqual([{ status: "ended" }, { status: "ended" }]);
+  ledger.unarchivePm(chat.pmId);
+  expect(statuses()).toEqual([{ status: "ended" }, { status: "ended" }]);
+  expect(ledger.getMessage(chat.initialMessageId!)?.text).toBe("Private discussion");
+});
+
+it("S6 queues a side chat conclusion for the new PM generation after a vendor switch", () => {
+  const chat = startDiscussion();
+  const queued = chat.send("before-switch");
+  ledger.editPersona(chat.pmId, { vendor: "codex" }, { kind: "user" });
+  const next = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? AND generation = 2", chat.pmConvId);
+  expect(next).toBeDefined();
+  expect(ledger.getMessage(queued.pmMessageId)).toMatchObject({ status: "queued", sessionId: next!.id });
+  const { pmMessageId } = chat.send("after-switch");
+  expect(ledger.getMessage(pmMessageId)).toMatchObject({ status: "queued", sessionId: next!.id });
+});
+
+it("S9 records an abnormal exit in the side chat without notifying the PM", () => {
+  const chat = startDiscussion();
+  const messageIds = [chat.initialMessageId!];
+  ledger.applyDriverEvent(chat.sid, { type: "message.delivered", messageIds, at: ++clock });
+  ledger.applyDriverEvent(chat.sid, { type: "driver.error", code: "invalid_input", message: "Bad input", messageIds, at: ++clock });
+  expect(ledger.getMessage(messageIds[0]!)?.status).toBe("failed");
+  expect(db.all("SELECT id FROM messages WHERE conversation_id = ? AND worker_id = ?", chat.pmConvId, chat.workerId)).toEqual([]);
+});
+
+it("S5 recovers a queued conclusion once and leaves the interrupted private input stopped", () => {
+  const chat = startDiscussion();
+  const messageIds = [chat.initialMessageId!];
+  ledger.applyDriverEvent(chat.sid, { type: "message.delivered", messageIds, at: ++clock });
+  ledger.applyDriverEvent(chat.sid, { type: "message.processing", messageIds, at: ++clock });
+  const { pmMessageId } = chat.send("queued");
+  ledger.applyDriverEvent(chat.sid, { type: "turn.ended", messageIds, at: ++clock, ok: false, interrupted: true, shutdown: true, durationMs: 1 });
+  expect(ledger.recoverAfterRestart().resentMessageIds).not.toContain(messageIds[0]);
+  ledger.recoverAfterRestart();
+  expect(ledger.getMessage(messageIds[0]!)?.status).toBe("stopped");
+  expect(db.all("SELECT id FROM messages WHERE conversation_id = ? AND worker_id = ?", chat.pmConvId, chat.workerId)).toEqual([{ id: pmMessageId }]);
+  expect(db.all("SELECT id FROM actions WHERE type = 'session.send' AND status = 'pending' AND json_extract(params, '$.messageId') = ?", pmMessageId)).toHaveLength(1);
+  ledger.applyDriverEvent(chat.pmSessionId, { type: "message.delivered", messageIds: [pmMessageId], at: ++clock });
+  ledger.applyDriverEvent(chat.pmSessionId, { type: "message.processing", messageIds: [pmMessageId], at: ++clock });
+  ledger.applyDriverEvent(chat.pmSessionId, { type: "turn.ended", messageIds: [pmMessageId], at: ++clock, ok: true, interrupted: false, durationMs: 1 });
+  expect(ledger.getMessage(pmMessageId)?.status).toBe("replied");
+});
+
+it("S8 purges expired return receipts in bounded batches and preserves every PM card", () => {
+  const chat = startDiscussion();
+  const cards = [chat.send("initial", true).pmMessageId];
+  for (let i = 1; i < 300; i++) {
+    const { conversationId } = ledger.startSideChat({ pmId: chat.pmId, clientId: String(i) });
+    cards.push(ledger.returnSideChatToPm({ conversationId, clientId: "return", summary: "Conclusion", endAfterSend: true }).pmMessageId);
+  }
+  db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 100)
+    INSERT INTO messages(conversation_id,worker_id,sender,kind,text,dedupe_key,created_at,updated_at)
+    SELECT worker_conversation_id,id,'agent','text','Discuss','history:' || id || ':' || i,?,? FROM workers CROSS JOIN n`, clock, clock);
+  db.run(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 167)
+    INSERT INTO session_steps(session_id,kind,at) SELECT id,'text',? FROM agent_sessions CROSS JOIN n WHERE role='worker'`, clock);
+  expect(completedWorkPage(db, chat.pmId, null, 20).total).toBe(300);
+  expect(Buffer.byteLength(JSON.stringify(ledger.snapshot()))).toBeLessThan(SNAPSHOT_MONTH_MAX_BYTES);
+  db.run("UPDATE actions SET status = 'done'");
+  let removed = 0;
+  let more = true;
+  while (more) {
+    const batch = ledger.purgeExpiredWorkerConversations(clock + WORKER_RETENTION_MS, WORKER_PURGE_BATCH_ROWS);
+    expect(batch.rows).toBeLessThanOrEqual(WORKER_PURGE_BATCH_ROWS);
+    if (batch.more) expect(batch.rows + batch.purged.length).toBeGreaterThan(0);
+    removed += batch.rows;
+    more = batch.more;
+  }
+  expect(removed).toBeGreaterThanOrEqual(80_400);
+  expect(db.all("SELECT id FROM worker_side_chat_returns")).toEqual([]);
+  for (const id of cards) expect(ledger.getMessage(id)?.meta?.event).toBe("side_chat_returned");
 });

@@ -97,8 +97,8 @@ export function draftSideChatSummary(w: WorkersCtx, conversationId: Conversation
 
 export function returnSideChatToPmIn(w: WorkersCtx, p: Pending, input: ReturnSideChatLedgerInput): ReturnSideChatResponse {
   const worker = sideWorker(w.db, input.conversationId);
-  const prior = w.db.get<{ returnId: number; pmMessageId: number; ended: number }>(
-    `SELECT r.id AS returnId, r.pm_message_id AS pmMessageId, json_extract(m.meta, '$.endAfterSend') AS ended
+  const prior = w.db.get<{ returnId: number; pmMessageId: number; ended: number | null }>(
+    `SELECT r.id AS returnId, r.pm_message_id AS pmMessageId, CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.endAfterSend') END AS ended
       FROM worker_side_chat_returns r JOIN messages m ON m.id = r.pm_message_id WHERE r.worker_id = ? AND r.client_id = ?`, worker.id, input.clientId);
   if (prior) return { ...prior, ended: Boolean(prior.ended) };
   assertOpen(w, worker);
@@ -117,9 +117,8 @@ export function returnSideChatToPmIn(w: WorkersCtx, p: Pending, input: ReturnSid
     deliver: formatSideChatReturnText({ workerId: worker.id, title: worker.title, summary: checked.text }),
   })!;
   const returnId = pmMessageId;
-  w.db.run(`INSERT INTO worker_side_chat_returns(id,worker_id,client_id,through_message_id,summary,pm_message_id,created_at)
-    VALUES (?,?,?,?,?,?,?)`, returnId, worker.id, input.clientId, throughMessageId, checked.text, pmMessageId, w.now());
-  w.db.run("UPDATE worker_side_chats SET returned_at = ?, return_message_id = ? WHERE worker_id = ?", w.now(), pmMessageId, worker.id);
+  w.db.run(`INSERT INTO worker_side_chat_returns(id,worker_id,client_id,through_message_id,pm_message_id)
+    VALUES (?,?,?,?,?)`, returnId, worker.id, input.clientId, throughMessageId, pmMessageId);
   if (ended) endWorkerIn(w, p, worker, { notifyGraph: false });
   return { returnId, pmMessageId, ended };
 }

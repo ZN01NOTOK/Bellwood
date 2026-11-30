@@ -19,15 +19,15 @@
 - Section 8 covers all 10 required verification categories from `docs/plan-standard.md` and every rule in `git show origin/main:REVIEW.md` matching `scripts/**` and `**/*.test.ts`.
 - All acceptance tests run against real tracked repository files, real `vitest.config.ts` projects, and `scripts/local-gate-historical-paths.json` with zero empty casts or `it.todo` placeholders.
 
-### Decisions needed
+### Path discrepancy and approved decision
 
-One factual path discrepancy requires Project Manager confirmation before implementation (no user decision card is needed because this affects internal developer test-selection tooling only):
+The Project Manager approved Candidate D and Option A below.
 
 1. **Non-existent `src/web/TurnProgress.test.tsx` path in Acceptance Criterion 2.** On commit `709457b8` (and across the entire git history), `src/web/TurnProgress.test.tsx` does not exist. The real test files for `src/web/components/TurnProgress.tsx` are `src/web/components/TurnProgress.test.tsx` (co-located, 12 tests, 300 ms) and `src/web/turn-progress.test.ts` (upper-directory kebab-case, 3 tests, 10 ms), alongside `src/web/message-flow.test.tsx` (52 tests, 1.92 s).
    - **Option A (Recommended):** Keep `src/web/components/TurnProgress.test.tsx` and `src/web/turn-progress.test.ts` in place, make `pnpm test:related --dry-run` hit `src/web/components/TurnProgress.test.tsx`, `src/web/turn-progress.test.ts`, `src/web/message-flow.test.tsx`, and `src/web/turn-duration.test.tsx` when `src/web/components/TurnProgress.tsx` changes, and keep a synthetic `src/web/TurnProgress.test.tsx` fixture in acceptance test W2 to prove exact PascalCase upper-directory tests match automatically whenever present.
    - **Option B:** Move `src/web/components/TurnProgress.test.tsx` up to `src/web/TurnProgress.test.tsx` to match the literal path string. Not recommended because it creates gratuitous file churn and moves a co-located test away from its component.
 
-Routine design choices recorded for Project Manager confirmation:
+Approved selection rules:
 
 1. Scope upper-directory normalized-stem matching strictly to subdirectories under `src/web/` (`src/web/components/`, `src/web/mobile/`, `src/web/ui/`, `src/web/charts/`, `src/web/lib/`) rather than repository-wide, because parent-directory matching under `src/daemon/` produces four verified false positives on generic filenames (`prompt.ts`, `entry.ts`, `launch.ts`).
 2. Add six narrowly scoped entries to `SCOPED_SOURCE_GUARDS` (`src/web/message-flow.test.tsx`, `src/web/m2.test.tsx`, `src/web/schedules.test.tsx`, `src/web/messages-layout.test.tsx`, `src/web/message-list-virtual.test.tsx`, and `src/web/turn-duration.test.tsx`) rather than adding the whole-app `src/web/App.test.tsx` umbrella to every component edit.
@@ -152,9 +152,8 @@ Running all eight web suites (`m2`, `schedules`, `message-flow`, `TurnProgress`,
 
 ### Reference designs
 
-1. **Vitest path-based test conventions** ([Vitest Test Filtering](https://vitest.dev/guide/cli.html#vitest)): Vitest supports deterministic CLI file filtering without graph construction when test filenames follow predictable naming rules derived from source filenames. Bellwood's local selector applies this principle by deriving candidate test filenames purely from normalized source stems in `O(1)` lookup time per file.
-2. **Chromium path-scoped presubmit rules** ([Testing in Chromium](https://chromium.googlesource.com/chromium/src/+/main/docs/testing/testing_in_chromium.md)): Large repositories pair naming-based unit test selection with a small, explicit directory- or file-scoped presubmit list for high-value behavioral tests whose names do not match one component file, while leaving full cross-module regressions to sharded CI.
-3. **Jest naming-convention test pairing** ([Jest Configuration `testMatch`](https://jestjs.io/docs/configuration#testmatch-arraystring)): Standard JavaScript test runners treat co-located tests and top-level feature tests as complementary patterns, normalizing naming conventions rather than requiring a single directory tree rewrite or falling back to a whole-repo reverse-dependency graph.
+1. The [existing local gate](fast-local-gate-design.md) pairs modules with tests by filename and limits the number of files per historical change set.
+2. The [scoped source guards](../scripts/local-gate-select.ts) pair chart components with a behavior suite whose filename differs from theirs. The same table can express the message and turn relationships.
 
 ### Candidate comparison
 
@@ -277,7 +276,7 @@ Every scenario follows the `First`, `Next`, and `User sees` structure and maps d
 - **W4: Non-web subdirectories never collide with unrelated parent-directory tests, and malformed or Windows paths stay safe (maps to Hard Constraint 1 and malformed/cross-platform categories).**
   - *First:* Pass `src/daemon/project-catalog/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/ui-server/entry.ts`, `src/daemon/watches/launch.ts`, Windows backslash path `src\\web\\components\\RouterTopBar.tsx`, a test file path `src/web/components/TurnProgress.test.tsx`, and a non-code asset `src/web/components/logo.png`.
   - *Next:* Run `matchStemTestFiles` and `selectFastLocalTests`.
-  - *User sees:* None of the four daemon files select `src/daemon/prompt.test.ts`, `src/daemon/entry.test.ts`, or `src/daemon/launch.test.ts`; the Windows path matches `src/web/router-topbar.test.tsx`; test files and non-code assets return `[]` from `matchStemTestFiles`.
+  - *User sees:* The two prompt modules and the launch module each select only their own co-located test. The entry module has no match. All four exclude the unrelated suites in `src/daemon/`. The Windows path matches `src/web/router-topbar.test.tsx`. Test files and non-code assets return `[]` from `matchStemTestFiles`.
 - **W5: All 12 historical benchmark PRs plus PR #546 and PR #550 production diffs pass `evaluateGateBudget` (maps to Hard Constraint 1 and Acceptance Criterion 3).**
   - *First:* Replay all 12 historical PR path lists from `scripts/local-gate-historical-paths.json` through `selectFastLocalTests` against the real repository test list and `vitest.config.ts`, and also replay the production-only file sets of PR #546 (`Messages.tsx`, `MessageList.tsx`, `styles.css`) and PR #550 (`Messages.tsx`, `TurnProgress.tsx`, `ForwardReply.tsx`, `turn-progress.ts`).
   - *Next:* Assert per-PR file counts, median, and `evaluateGateBudget` verdict (including negative control with over-budget count).

@@ -17,6 +17,7 @@ import {
   type SessionId,
 } from "../../shared/index.ts";
 import {
+  acpErrorDetail,
   createAcpDriver,
   defaultClassifyAcpTurnError,
   defaultIsAcpSessionNotFoundError,
@@ -412,8 +413,9 @@ function classifyAgyTurnError(error: unknown): { subtype: string; message: strin
  * Postcondition: returns true when error indicates a missing or unreadable saved Antigravity conversation (including default ACP session-not-found errors, "no conversation", and "failed to read session" in message or RequestError.data), and false for authentication, cancellation, or unrelated errors.
  */
 export function isAgySessionNotFoundError(error: unknown): boolean {
-  if (defaultIsAcpSessionNotFoundError(error)) return true;
-  return /\bno conversation\b/i.test(errorMessage(error));
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === -32000 || code === -32800) return false;
+  return defaultIsAcpSessionNotFoundError(error) || /\b(?:no conversation|failed to read session)\b/i.test(acpErrorDetail(error));
 }
 
 export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {

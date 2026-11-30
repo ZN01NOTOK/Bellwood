@@ -350,6 +350,11 @@ function rejectPermission(context: AcpPermissionDecisionContext): RequestPermiss
   return rejected ? { outcome: "selected", optionId: rejected.optionId } : { outcome: "cancelled" };
 }
 
+/** Returns a quota failure for a standalone Antigravity reset notice, preserving the provider's text. */
+function classifyAgyQuotaReply(_standaloneReply: string | null): { subtype: "quota_exceeded"; message: string } | null {
+  throw new Error("Not implemented");
+}
+
 function classifyAgyTurnError(error: unknown): { subtype: string; message: string } {
   const base = defaultClassifyAcpTurnError(error);
   const sign = vendorFailureOf(base.message, "agy");
@@ -467,6 +472,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
         return AGY_READABLE_SECRET_HOME_PATHS.map((rel) => join(resolved, rel));
       },
     },
+    watchPromptOutcome: () => async (_response, standaloneReply) => classifyAgyQuotaReply(standaloneReply ?? null),
     errors: {
       classifyTurnError: classifyAgyTurnError,
       isSessionNotFoundError: isAgySessionNotFoundError,

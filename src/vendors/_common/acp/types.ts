@@ -200,7 +200,10 @@ export interface AcpErrorConfig {
   isSessionNotFoundError?: (error: unknown) => boolean;
 }
 
-export type AcpPromptOutcomeCheck = (response: PromptResponse) => Promise<{ subtype: string; message: string } | null>;
+export type AcpPromptOutcomeCheck = (
+  response: PromptResponse,
+  standaloneReply?: string | null,
+) => Promise<{ subtype: string; message: string } | null>;
 
 export interface AcpStaleProcessConfig {
   matchesCommand?: (psArgs: string, row: AgentSessionRow, executablePath: string) => boolean;

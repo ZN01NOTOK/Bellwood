@@ -7,7 +7,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
+import type { DriverEvent } from "../../shared/driver.ts";
+import { createAgyDriver } from "../../vendors/agy/driver.ts";
+import type { FakeAcpTurnScript } from "../../vendors/_common/acp/fixtures/fake-acp-agent.ts";
 import type { ActionRow, AnyActionRow } from "../../shared/actions.ts";
 import type { ConversationId, PmId, SessionId, TaskNode, WorkerId } from "../../shared/domain.ts";
 import { workerSetupLogPath } from "../../shared/paths.ts";
@@ -21,6 +26,8 @@ import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
+import { pmAgendaOf } from "./pm-agenda.ts";
+import { agendaLinesOf } from "../../shared/pm-agenda.ts";
 
 const gitEnv = {
   ...process.env,
@@ -155,7 +162,7 @@ describe("审查步骤只查不修", () => {
     )!;
 
   /** impl -> review -> docs：impl 提交并推到 origin、汇报做完了，审查目录建好。返回各步的 Worker 和被审提交。 */
-  const startReview = async (reviewStep: { confirm?: boolean } = {}) => {
+  const startReview = async (reviewStep: { confirm?: boolean; vendor?: "agy" } = {}) => {
     const graph = ledger.hubCall(lin.sessionId, "graph.create", {
       specJson: JSON.stringify({
         title: "修翻页",
@@ -180,6 +187,124 @@ describe("审查步骤只查不修", () => {
     enqueued.length = 0;
     return { graph, wImpl, wReview, impl, sha };
   };
+
+  const quotaNotice = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h13m47s.";
+  type TurnEnded = Extract<DriverEvent, { type: "turn.ended" }>;
+  const agendaText = () => agendaLinesOf(pmAgendaOf(db, lin.pmId, now)).map((line) => line.text).join("\n");
+
+  async function runAgyReview(
+    wReview: WorkerId,
+    turns: FakeAcpTurnScript[],
+    inspect?: (index: number, event: TurnEnded) => void,
+  ) {
+    const session = sessionOf(wReview);
+    const scriptFile = join(root, "turns.json");
+    const promptFile = join(root, "prompt.md");
+    writeFileSync(scriptFile, JSON.stringify({ turns }));
+    writeFileSync(promptFile, "Review the change.");
+    const fixture = fileURLToPath(new URL("../../vendors/_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
+    const driver = createAgyDriver({
+      executablePath: wrapScriptAsPlatformCli(fixture, root, "fake-acp"),
+      homeDir: root,
+      store: createSessionStore(db),
+      prepareLaunch: async () => ({ promptFile, fingerprint: "review", env: { FAKE_ACP_SCRIPT: scriptFile, PATH: process.env.PATH ?? "" } }),
+      log: () => {},
+    });
+    driver.onEvent((id, event) => ledger.applyDriverEvent(id, event));
+    try {
+      for (const index of turns.keys()) {
+        const input = db.get<{ id: number; text: string }>(
+          "SELECT id, text FROM messages WHERE session_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1", session.id,
+        )!;
+        const ended = new Promise<TurnEnded>((resolve) => {
+          const off = driver.onEvent((id, event) => {
+            if (id === session.id && event.type === "turn.ended" && event.messageIds.includes(input.id)) {
+              off();
+              resolve(event);
+            }
+          });
+        });
+        await driver.send(session.id, { messageIds: [input.id], text: input.text, source: "user" });
+        const event = await ended;
+        await ledger.settleDriverEvents();
+        inspect?.(index, event);
+      }
+    } finally {
+      await driver.shutdown();
+    }
+  }
+
+  it.each([
+    ["quota-only reply", { textChunks: [quotaNotice.slice(0, 8), quotaNotice.slice(8)], stopReason: "end_turn" }],
+    ["quota RPC error", { throwRpcError: { code: -32001, message: quotaNotice } }],
+  ] satisfies [string, FakeAcpTurnScript][])("records a %s as failed and lets the same reviewer retry", async (_label, firstTurn) => {
+    const { graph, wReview, sha } = await startReview({ vendor: "agy" });
+    const session = sessionOf(wReview);
+    const target = workerRow(wReview).review_json;
+    const validReport = report({ summary: "Reviewed the change", verdict: "PASS", sha });
+    await runAgyReview(wReview, [
+      firstTurn,
+      { textChunks: [validReport] },
+    ], (index, event) => {
+      if (index !== 0) return;
+      expect(db.get("SELECT outcome FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", session.id)).toEqual({ outcome: "failed" });
+      expect(event).toMatchObject({ ok: false, interrupted: false, error: { subtype: "quota_exceeded", message: expect.stringContaining(quotaNotice) } });
+      expect(db.all(
+        "SELECT meta ->> '$.event' AS event FROM messages WHERE worker_id = ? AND kind = 'worker' AND meta ->> '$.event' IN ('report', 'turn_failed')",
+        wReview,
+      )).toEqual([{ event: "turn_failed" }]);
+      const node = graphNow(graph.id).nodes[1]!;
+      expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "waiting:pm", "pending"]);
+      expect(agendaText()).toMatch(/等你处理，.*Individual quota reached/);
+      expect(node.activeWorkerId).toBe(wReview);
+      expect(node.artifact?.reviewVerdict).toBeUndefined();
+      expect(node.artifact?.verifiedCommit).toBeUndefined();
+      expect(workerRow(wReview)).toMatchObject({ review_json: target, status: "open" });
+      expect(enqueued.some((action) => action.type === "review.verify")).toBe(false);
+      expect(pmTexts().join("\n")).toContain(quotaNotice);
+      expect(pmTexts().join("\n")).not.toMatch(/没按格式|审查判 FAIL/);
+      ledger.hubCall(lin.sessionId, "worker.send", { workerId: wReview, text: "Resume the review" });
+    });
+    await runVerify();
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "running"]);
+  });
+
+  it("handles a quota notice quoted in a separate message as an ordinary unformatted reply", async () => {
+    const { graph, wReview } = await startReview({ vendor: "agy" });
+    await runAgyReview(wReview, [{ textChunks: [
+      { messageId: "explanation", text: "The user saw the following error:" },
+      { messageId: "quotation", text: quotaNotice },
+    ] }], (_index, event) => {
+      expect(event).toMatchObject({ ok: true, interrupted: false });
+      expect(agendaText()).toContain("等你处理，汇报没按格式");
+      expect(pmTexts().join("\n")).toContain("没按格式");
+    });
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "waiting:pm", "pending"]);
+  });
+
+  it("preserves prose that starts with a quota notice and then discusses it", async () => {
+    const { wReview } = await startReview({ vendor: "agy" });
+    await runAgyReview(wReview, [{ textChunks: [quotaNotice, "\nThis was the error in yesterday's log."] }], (_index, event) => {
+      expect(event.ok).toBe(true);
+      expect(agendaText()).toContain("等你处理，汇报没按格式");
+    });
+  });
+
+  it("keeps cancellation authoritative even with a quota notice in the output", async () => {
+    const { wReview } = await startReview({ vendor: "agy" });
+    await runAgyReview(wReview, [{ textChunks: [quotaNotice], stopReason: "cancelled" }], (_index, event) => {
+      expect(event).toMatchObject({ ok: false, interrupted: true });
+      expect(event.error).toBeUndefined();
+    });
+  });
+
+  it("verifies a genuine review that quotes the provider notice", async () => {
+    const { graph, wReview, sha } = await startReview({ vendor: "agy" });
+    const validReport = report({ summary: quotaNotice, verdict: "PASS", sha });
+    await runAgyReview(wReview, [{ textChunks: [validReport] }]);
+    await runVerify();
+    expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "running"]);
+  });
 
   it("审查步骤拿到 detached 在实现分支上的独立目录，不挂分支，开审时记下本地和 origin 上的被审提交", async () => {
     const { graph, wImpl, wReview, impl, sha } = await startReview();

@@ -33,7 +33,9 @@ export async function runAcpPromptTurn(
     await Promise.resolve();
     await Promise.resolve();
     if (proc.streamEnded || st.proc !== proc) return;
-    const vendorError = checkOutcome && res.stopReason === "end_turn" ? await checkOutcome(res).catch(() => null) : null;
+    const vendorError = checkOutcome && res.stopReason === "end_turn"
+      ? await checkOutcome(res, proc.textSegmentSeq === 0 ? proc.textBuffer : null).catch(() => null)
+      : null;
     if (proc.streamEnded || st.proc !== proc) return;
 
     const at = Date.now();

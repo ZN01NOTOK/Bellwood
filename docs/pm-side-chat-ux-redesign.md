@@ -214,7 +214,7 @@ In the implementation PR, delete these superseded paths and doc text so old and 
 - `src/web/components/ActiveTab.tsx`: Extends `ActiveTabProps` with optional `onCloseSideChat` and `closingSideChatIds` props.
 - `src/daemon/ledger/workers/side-chat-ux.acceptance.test.ts`: Runnable Node acceptance tests using real SQLite and real Fastify routes for zero-row draft exit, lazy creation, refresh/PM/device isolation, return-target caps, prompt-cache zero pollution, and read-only boundaries.
 - `src/web/side-chat-ux.acceptance.test.tsx`: Runnable jsdom acceptance tests for labeled header entry with hover tooltip, `SideChatDraftPane` and `SideChatIntroMessage`, return-target navigation, `SideChatActionBar` and inline `SideChatReturnPanel` (asserting zero `role="dialog"`), and `ActiveTab` inline quick-close.
-- Run `pnpm test:side-chat-browser` with the test browser installed. The tests tap the switch edges at 390 x 844, check persisted return messages and Worker state, and trace two nested side chats back to the original Worker.
+- Run `pnpm test:side-chat-browser` with the test browser installed. The tests tap the switch edges at 390 x 844, check persisted return messages and Worker state, and trace two nested side chats back to the original Worker. Two image cases check that Back restores the unsent text and staged PNG after previewing it, and restores the original main conversation image after leaving an unsent side chat. Both count side-chat creation requests.
 
 ### 8. Verification plan
 

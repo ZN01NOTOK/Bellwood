@@ -6,7 +6,7 @@ import { routeHash } from "./route.ts";
 import { activeSideChatDraftFor, createReturnTargetStore, sideChatDraftKey, submitSideChatDraft } from "./side-chat-draft.ts";
 import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { captureSideChatReturnTarget, resolveSideChatExit, workPanelOf, type SideChatDraftView } from "./side-panel.ts";
-import { uploadFiles } from "./upload.ts";
+import { uploadFiles, useStagingStore } from "./upload.ts";
 
 export type SideChatSend = (text: string, files: File[], id: string) => Promise<void>;
 
@@ -39,7 +39,7 @@ export function useSideChatSend(send: SideChatSend) {
   return { submit, busy, error };
 }
 
-export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void) {
+export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void, backToPreview: boolean) {
   const { route, current, state, hub, navigate } = model;
   const pm = c.active?.pm;
   const pmId = pm?.id;
@@ -59,6 +59,11 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   }, [scope, draft, page, origin]);
   const discard = useCallback(() => setEntry(null), []);
   const targetKey = pmId === undefined ? null : sideChatDraftKey(current.key, pmId);
+  const draftFiles = useStagingStore<string>();
+  const staging = draft && targetKey ? draftFiles.of(targetKey) : null;
+  useEffect(() => {
+    draftFiles.retain(key => draft !== null && key === targetKey);
+  }, [draftFiles, draft, targetKey]);
   const scopedTargets = useRef<{ key: string | null; store: ReturnType<typeof createReturnTargetStore> } | null>(null);
   if (!scopedTargets.current || scopedTargets.current.key !== targetKey) {
     scopedTargets.current = { key: targetKey, store: createReturnTargetStore() };
@@ -91,6 +96,10 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
 
   const exit = (workerId?: number) => {
     if (activeId === null || latest.current !== location) return;
+    if (draft && backToPreview) {
+      discard();
+      return;
+    }
     const conversation = { view: "conversation", id: activeId, ...routeDeviceOf(current.key) } as const;
     const next = resolveSideChatExit({
       conversation, returnTarget: draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId)),
@@ -105,6 +114,6 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     }
     if (routeHash(next.route) !== page) navigate(next.route);
   };
-  return { draft, open, discard, send, exit, openFromConversation };
+  return { draft, staging, backToPreview, open, discard, send, exit, openFromConversation };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

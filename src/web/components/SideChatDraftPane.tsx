@@ -8,7 +8,7 @@ import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import type * as React from "react";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
-import { useDraftStore, useStagingStore, type DraftSlot, type StagedFiles } from "../upload.ts";
+import { useDraftStore, type DraftSlot, type StagedFiles } from "../upload.ts";
 
 export interface SideChatIntroMessageProps {
   pmName: string;
@@ -57,17 +57,17 @@ export function SideChatDraftPane({ pmName, look, draft, staging, mobile, sendin
   </WorkPanel>;
 }
 
-export function SideChatDraftPanel({ view, send, ...props }: Omit<SideChatDraftPaneProps, "onSend" | "draft" | "staging" | "backLabel"> & {
+export function SideChatDraftPanel({ view, send, backToPreview, ...props }: Omit<SideChatDraftPaneProps, "onSend" | "draft" | "backLabel"> & {
   view: SideChatDraftView;
   send: SideChatSend;
+  backToPreview: boolean;
 }) {
   const drafts = useDraftStore<string>(false);
-  const staging = useStagingStore<string>();
   const key = sideChatDraftKey(view.deviceKey, view.pmId);
   const { busy, error, submit } = useSideChatSend(send);
   const target = view.returnTarget;
-  const backLabel = target.kind === "worker" ? "Back to Worker" : target.kind === "info" ? "Back to Info" :
+  const backLabel = backToPreview ? "Back to preview" : target.kind === "worker" ? "Back to Worker" : target.kind === "info" ? "Back to Info" :
     target.kind === "files" ? "Back to files" : target.tab === "completed" ? "Back to Completed" : "Back to Active";
-  return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)} staging={staging.of(key)}
+  return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)}
     sending={busy} error={error} onSend={async (text, files) => { await submit(text, files); }} />;
 }

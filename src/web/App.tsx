@@ -1,4 +1,4 @@
-import { FilePreviewHostProvider, type WorkPanelPreview } from "./file-preview-host.tsx";
+import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
 import { routeHash } from "./route.ts";
@@ -233,20 +233,15 @@ function Workbench({
     keepPanelOpen.current = routeChanges;
     setDrawerOpen(true);
   }, [mobile]);
-  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList);
-  const location = (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId + (sideChat.draft ? "/draft" : "");
-  const [opened, setOpened] = useState<{ location: string; preview: WorkPanelPreview } | null>(null);
-  const closePreview = useCallback(() => setOpened(null), []);
+  const location = (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
-  const openPreview = useCallback((preview: WorkPanelPreview) => {
-    setOpened({ location, preview: { ...preview, returnLabel } });
-  }, [location, returnLabel]);
-  const candidate = opened?.location === location ? opened.preview : null;
-  const activePreview = candidate?.origin === "staged" && !c.staging.of(candidate.conversationKey).files.some(
-    item => item.key === candidate.stagedKey && item.previewUrl === candidate.file.url) ? null : candidate;
-  useEffect(() => { if (opened && !activePreview) closePreview(); }, [opened, activePreview, closePreview]);
-  const host = useMemo(() => ({ activePreview, openPreview, closePreview }), [activePreview, openPreview, closePreview]);
+  const panelPreview = useWorkPanelPreview(location, returnLabel, c.staging.of);
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, !!panelPreview.activePreview);
+  const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat", key =>
+    sideChat.staging?.conversationKey === key ? sideChat.staging : c.staging.of(key));
+  const host = sideChat.draft ? draftPreview : panelPreview;
+  const { activePreview, closePreview } = host;
   const [initialFolder, setInitialFolder] = useState<number | null>(null);
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
@@ -281,6 +276,7 @@ function Workbench({
   const toggleWorkPanel = useCallback(() => {
     if (activePreview) { closePreview(); return; }
     if (sideDraft) {
+      panelPreview.closePreview();
       discard();
       c.toggleRail(false);
       setDrawerOpen(false);
@@ -296,7 +292,7 @@ function Workbench({
     } else {
       c.toggleRail();
     }
-  }, [sideDraft, discard, activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>

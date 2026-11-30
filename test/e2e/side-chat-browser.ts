@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { API_PATHS, workerEventOf, type ConversationsLookup } from "../../src/shared/index.ts";
 import { seedScenario, startIsolatedDaemon, type IsolatedDaemon } from "../ui-polish/seed.ts";
 
@@ -20,6 +20,32 @@ async function startSideChat(page: Page, message: string): Promise<number> {
   await page.waitForURL(url => url.hash === `#/w/${conversationId}`);
   await page.getByRole("button", { name: "Send to PM", exact: true }).waitFor();
   return conversationId;
+}
+
+async function stageImage(composer: Locator, name: string) {
+  const buffer = readFileSync(new URL("../../src/web/public/icons/icon-192.png", import.meta.url));
+  await composer.locator('input[type="file"]').setInputFiles({ name, mimeType: "image/png", buffer });
+  return composer.getByRole("button", { name: `Preview ${name}` });
+}
+
+async function imageReader(page: Page, name: string) {
+  const reader = page.getByRole("complementary", { name, exact: true });
+  const image = reader.getByRole("img", { name, exact: true });
+  await image.waitFor({ timeout: 5000 });
+  await image.evaluate(node => (node as { decode(): Promise<void> }).decode());
+  return reader;
+}
+
+function countCreations(page: Page) {
+  let count = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/side-chats")) count++;
+  });
+  return () => count;
+}
+
+async function screenshot(page: Page, step: string) {
+  if (process.env.SIDE_CHAT_SCREENSHOTS) await page.screenshot({ path: join(process.env.SIDE_CHAT_SCREENSHOTS, step + ".png") });
 }
 
 await describe("side chat in the workbench", async () => {
@@ -87,6 +113,64 @@ await describe("side chat in the workbench", async () => {
     await editor.getByRole("button", { name: "Send to PM", exact: true }).tap();
     assert.ok((await sent).ok());
     assert.deepEqual({ submitted, ...await persisted() }, { submitted: 1, messages: 1, open: true });
+  });
+
+  await it("previews a draft image and returns to the unsent text and attachment, then the Worker", async t => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    t.after(() => page.close());
+    const creations = countCreations(page);
+    await page.goto(daemon.loginUrl);
+    await page.goto(`${daemon.origin}/#/w/${ids["w.threshold"]}`);
+    const worker = page.getByRole("complementary", { name: "按厂商配置换会话阈值" });
+    await worker.waitFor();
+    await screenshot(page, "01-worker");
+    await page.getByRole("button", { name: /^Side chat(?:$| \()/ }).click();
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    const message = "Review this image before sending";
+    await draft.getByRole("textbox").fill(message);
+    const thumbnail = await stageImage(draft, "draft.png");
+    await screenshot(page, "02-draft-image");
+    await thumbnail.click();
+    const reader = await imageReader(page, "draft.png");
+    await screenshot(page, "03-draft-reader");
+    await reader.getByRole("button", { name: /^Back/ }).click();
+    assert.equal(await draft.getByRole("textbox").inputValue(), message);
+    await thumbnail.waitFor();
+    await screenshot(page, "04-returned-draft");
+    await draft.getByRole("button", { name: "Back to Worker" }).click();
+    await worker.waitFor();
+    await screenshot(page, "05-returned-worker");
+    await page.getByRole("button", { name: /^Side chat(?:$| \()/ }).click();
+    assert.equal(await draft.getByRole("textbox").inputValue(), "");
+    assert.equal(await thumbnail.count(), 0);
+    assert.equal(creations(), 0);
+  });
+
+  await it("restores the main conversation image reader after leaving an unsent side chat", async t => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    t.after(() => page.close());
+    const creations = countCreations(page);
+    await page.goto(daemon.loginUrl);
+    await page.goto(`${daemon.origin}/#/w/${ids["w.threshold"]}`);
+    const main = page.getByRole("main").filter({ has: page.getByRole("button", { name: /^Side chat/ }) });
+    const message = "Main conversation draft";
+    await main.getByRole("textbox", { name: "Message", exact: true }).fill(message);
+    const thumbnail = await stageImage(main, "main.png");
+    await thumbnail.click();
+    const reader = await imageReader(page, "main.png");
+    await screenshot(page, "06-main-reader");
+    await main.getByRole("button", { name: /^Side chat/ }).click();
+    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+    await draft.getByRole("textbox").fill("Leave without sending");
+    await screenshot(page, "07-side-chat");
+    await draft.getByRole("button", { name: /^Back/ }).click();
+    await imageReader(page, "main.png");
+    await screenshot(page, "08-restored-main-reader");
+    await reader.getByRole("button", { name: "Back to Worker" }).click();
+    await page.getByRole("complementary", { name: "按厂商配置换会话阈值" }).waitFor();
+    assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).inputValue(), message);
+    await thumbnail.waitFor();
+    assert.equal(creations(), 0);
   });
 
   await it("returns from two nested side chats to the original Worker one panel at a time", async t => {

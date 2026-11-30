@@ -350,7 +350,7 @@ describe("New project manager", () => {
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ defaultModel: "claude-opus-4-6", effort: "max" });
   });
 
-  it("Antigravity：模型下拉只列不带档位的模型，思考程度按模型列显示名（Gemini 4 Neon 最高档 Extra），GPT-OSS 只有一档所以没有思考程度下拉", async () => {
+  it("Antigravity：模型下拉只列不带档位的模型，思考程度按模型列显示名（Gemini 4 Neon 最高档 XHigh），GPT-OSS 只有一档所以没有思考程度下拉", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(screen.getByRole("button", { name: "New project manager" }));
@@ -359,8 +359,8 @@ describe("New project manager", () => {
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
     await pickOption(user, within(dialog).getByRole("combobox", { name: "Provider" }), "Antigravity");
     const model = within(dialog).getByRole("combobox", { name: "Model" });
-    expect(await readOptions(user, model)).toEqual(["Default", "Gemini 4 Argon", "Gemini 3.8 Flash", "Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B", "Custom"]);
-    expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High", "Extra"]);
+    expect(await readOptions(user, model)).toEqual(["Default", "Gemini 4 Argon", "Gemini 3.8 Flash", "Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B", "Gemini 4 Neon", "Custom"]);
+    expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High", "XHigh"]);
     await pickOption(user, model, "Gemini 4 Argon");
     expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High"]);
     await pickOption(user, within(dialog).getByRole("combobox", { name: "Effort" }), "High");
@@ -609,6 +609,19 @@ describe("资料页", () => {
     return screen.getByRole("complementary", { name: "小林's settings" });
   };
   const oneChange = makePersonaChange({ id: 5, actor: "pm", textBefore: "旧", textAfter: "新", reason: "用户要列表" });
+
+  it("uses the standard header icon size to open and refresh project files", async () => {
+    const user = userEvent.setup();
+    await boot();
+    await user.click(inNav(/小林/));
+    const browse = screen.getByRole("button", { name: "Browse project files" });
+    expect(browse.querySelector("svg")).toHaveClass("size-4");
+    await user.click(browse);
+    const panel = await screen.findByRole("complementary", { name: "Files" });
+    expect(within(panel).getByRole("button", { name: "Refresh" }).querySelector("svg")).toHaveClass("size-4");
+    expect(within(panel).getByRole("combobox", { name: "Project folder" })).toHaveTextContent("foo");
+    expect(within(panel).queryByRole("navigation", { name: "Folder path" })).toBeNull();
+  });
 
   it("点头像打开：头像和名字在上面，下面是项目名；工作方式、性格设定正文、项目和文件夹、修改记录", async () => {
     const user = userEvent.setup();

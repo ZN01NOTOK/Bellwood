@@ -227,7 +227,7 @@ describe("hub cli", () => {
     });
 
     it("worker start --effort accepts vendor display labels and normalizes them to canonical keys", async () => {
-      expect((await hub(["worker", "start", "--title", "修 X", "--vendor", "agy", "--effort", "Extra", "--stdin"], { stdin: stdinOf("任务") })).code).toBe(0);
+      expect((await hub(["worker", "start", "--title", "修 X", "--vendor", "agy", "--effort", "XHigh", "--stdin"], { stdin: stdinOf("任务") })).code).toBe(0);
       expect((await hub(["worker", "start", "--title", "修 Y", "--vendor", "codex", "--effort", "Extra High", "--stdin"], { stdin: stdinOf("任务") })).code).toBe(0);
       expect(ledger.calls.map((c) => c.args)).toEqual([
         { title: "修 X", vendor: "agy", effort: "xhigh", task: "任务" },
@@ -1514,7 +1514,7 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
             "--vendor",
             "agy",
             "--effort",
-            "Extra",
+            "XHigh",
             "--verbatim",
           ],
           { env: routerEnv },

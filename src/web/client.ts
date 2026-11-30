@@ -3,6 +3,7 @@ import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, Sandb
 import {
   API_PATHS, type OpenTerminalResponse, type ListTerminalsResponse, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
   API_REQUEST_TIMEOUT_MS,
+  MAX_PREVIEW_TEXT_BYTES,
   SLOW_API_REQUEST_TIMEOUT_MS,
   UPLOAD_TOO_LARGE_MESSAGE,
   devicePath,
@@ -64,6 +65,10 @@ import {
   type PmMemoryFileResponse,
   type PmMemoryFilesResponse,
   type PostMessageResponse,
+  type ProjectDirPage,
+  type ProjectFileSearchResponse,
+  type ProjectFileActionRequest,
+  type ProjectFolderId,
   type ProjectId,
   type ProviderCancelAuthRequest,
   type ProviderCancelJobRequest,
@@ -257,6 +262,10 @@ export function createClient(device: DeviceId | null) {
     listTerminals: (pmId: PmId) => request<ListTerminalsResponse>(at(API_PATHS.pmTerminals(pmId))),
     openTerminal: (pmId: PmId, folderId: number) => postJson<OpenTerminalResponse>(at(API_PATHS.pmTerminals(pmId)), { folderId }),
     endTerminal: (id: string) => request<void>(at(API_PATHS.terminal(id)), { method: "DELETE" }),
+    projectDir: (pmId: PmId, folderId: ProjectFolderId, path: string, cursor: string | null, signal: AbortSignal) =>
+      request<ProjectDirPage>(at(API_PATHS.pmFilesList(pmId, folderId, path, cursor)), { signal }),
+    searchProjectFiles: (pmId: PmId, folderId: ProjectFolderId | null, query: string, signal: AbortSignal) =>
+      request<ProjectFileSearchResponse>(at(API_PATHS.pmFilesSearch(pmId, folderId, query)), { signal }),
     fetchState: (signal?: AbortSignal) => request<StateSnapshot>(at(API_PATHS.state), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     fetchOlderMessages: (conversationId: ConversationId, before: MessageId) =>
       request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`),
@@ -332,6 +341,9 @@ export function createClient(device: DeviceId | null) {
       postJson<DecideSandboxApprovalResponse>(at(API_PATHS.decideSandboxApproval(id)), body),
     postRecheckUserBlocker: (id: UserBlockerId) => postJson<RecheckUserBlockerResponse>(at(API_PATHS.recheckUserBlocker(id))),
     postFileAction: (target: FileActionTarget, action: FileAction) => {
+      if (target.kind === "project") return postJson<FileActionResponse>(at(API_PATHS.pmFilesAction(target.pmId, action)), {
+        folderId: target.folderId, relPath: target.relPath,
+      });
       const path = target.kind === "sent" ? API_PATHS.sentFileAction(target.messageId, target.index, action) : API_PATHS.attachmentAction(target.id, action);
       return postJson<FileActionResponse>(at(path));
     },
@@ -425,16 +437,51 @@ export const feishuSetup = {
 export const fetchUpdate = () => request<UpdateStatus>(API_PATHS.update);
 export const postUpdateCheck = () => postJson<UpdateStatus>(API_PATHS.updateCheck);
 
-export type FileActionTarget = { kind: "sent"; messageId: MessageId; index: number } | { kind: "upload"; id: string };
+export type FileActionTarget =
+  | { kind: "sent"; messageId: MessageId; index: number }
+  | { kind: "upload"; id: string }
+  | ({ kind: "project"; pmId: PmId } & ProjectFileActionRequest);
 
-export async function fetchFileBytes(url: string, maxBytes: number | null): Promise<ArrayBuffer> {
+export async function fetchFileBytes(url: string, maxBytes: number | null, signal?: AbortSignal) {
   let res: Response;
   try {
-    res = await fetch(url, { credentials: "same-origin", ...(maxBytes === null ? {} : { headers: { range: `bytes=0-${maxBytes - 1}` } }) });
+    res = await fetch(url, { credentials: "same-origin", signal, ...(maxBytes === null ? {} : { headers: { range: `bytes=0-${maxBytes - 1}` } }) });
   } catch (err) {
     throw networkError(err);
   }
+  const contentRange = res.headers.get("content-range");
+  if (maxBytes !== null && res.status === 416 && contentRange === "bytes */0") {
+    return { bytes: new ArrayBuffer(0), truncated: false };
+  }
   if (!res.ok) throw await failure(res);
-  const bytes = await res.arrayBuffer();
-  return maxBytes === null || bytes.byteLength <= maxBytes ? bytes : bytes.slice(0, maxBytes);
+  const limit = maxBytes ?? MAX_PREVIEW_TEXT_BYTES;
+  const reader = res.body?.getReader();
+  if (!reader) return { bytes: new ArrayBuffer(0), truncated: false };
+  const total = res.status === 206 ? contentRange?.split("/")[1] : res.headers.get("content-length");
+  let truncated = Number(total) > limit;
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = value.subarray(0, limit - length);
+      chunks.push(chunk);
+      length += chunk.byteLength;
+      if (chunk.byteLength < value.byteLength || (length === limit && truncated)) {
+        truncated = true;
+        await reader.cancel();
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes: result.buffer, truncated };
 }

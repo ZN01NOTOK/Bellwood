@@ -202,6 +202,12 @@ export function bundledModelCatalog(vendor: AgentVendor): ModelCatalog {
   };
 }
 
+export function completeModelCatalog(catalog: ModelCatalog): ModelCatalog {
+  if (!isAgentVendor(catalog.vendor)) return catalog;
+  const bundled = bundledModelCatalog(catalog.vendor);
+  return { ...bundled, ...catalog, effortLabels: { ...bundled.effortLabels, ...catalog.effortLabels } };
+}
+
 export function effortsFor(catalog: ModelCatalog, model: string | null): readonly string[] {
   const all = catalog.efforts;
   const listed = model === null ? catalog.defaultEfforts : (catalog.models.find((m) => m.id === model)?.efforts ?? null);

@@ -12,6 +12,7 @@ import type {
   PmMode,
   Project,
   ProjectFolder,
+  ProjectFolderId,
   ProjectId,
   RateLimitWindow,
   RouterCommandId,
@@ -98,6 +99,19 @@ export const API_PATHS = {
   pmTerminals: (pmId: PmId) => `/api/pms/${pmId}/terminals`,
   terminal: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}`,
   terminalWs: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/ws`,
+  pmFilesList: (pmId: PmId, folderId: ProjectFolderId, relPath: string, cursor?: string | null) => {
+    const query: Record<string, string> = { folderId: String(folderId), path: relPath };
+    if (cursor) query.cursor = cursor;
+    return `/api/pms/${pmId}/files/list?${new URLSearchParams(query).toString()}`;
+  },
+  pmFilesSearch: (pmId: PmId, folderId: ProjectFolderId | null, q: string) => {
+    const qs = new URLSearchParams({ q });
+    if (folderId !== null) qs.set("folderId", String(folderId));
+    return `/api/pms/${pmId}/files/search?${qs.toString()}`;
+  },
+  pmFilesContent: (pmId: PmId, folderId: ProjectFolderId, relPath: string) =>
+    `/api/pms/${pmId}/files/content?${new URLSearchParams({ folderId: String(folderId), path: relPath }).toString()}`,
+  pmFilesAction: (pmId: PmId, action: FileAction) => `/api/pms/${pmId}/files/action/${action}`,
   ws: "/api/ws",
   selfReload: "/api/self-reload",
   update: "/api/update",

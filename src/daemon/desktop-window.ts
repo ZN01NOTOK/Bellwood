@@ -1,4 +1,5 @@
-// Invariant: relays minimum-window-size updates only over loopback 127.0.0.1 with Bearer auth and strict dimension bounds; older hosts returning 404 degrade cleanly.
+import { DESKTOP_WINDOW_BRIDGE_TIMEOUT_MS, DESKTOP_WINDOW_MIN_HEIGHT_BOUNDS_PX, DESKTOP_WINDOW_MIN_WIDTH_BOUNDS_PX } from "../shared/index.ts";
+import { isAllowedLoopbackBridgeUrl } from "./pick-folder.ts";
 import type { DesktopWindowMinSizeRequest, DesktopWindowMinSizeResponse } from "../shared/index.ts";
 
 export interface DesktopWindowBridge {
@@ -13,37 +14,48 @@ export interface DesktopWindowBridgeOptions {
   readonly fetchImpl?: typeof fetch;
 }
 
-/**
- * Postcondition: derives `http://127.0.0.1:<port>/window-min-size` from a validated loopback dialog bridge URL,
- * or returns null for non-loopback, non-HTTP, portless, or malformed URLs.
- */
-export function deriveWindowMinSizeBridgeUrl(_dialogUrl: string): string | null {
-  throw new Error("Not implemented");
+export function deriveWindowMinSizeBridgeUrl(dialogUrl: string): string | null {
+  return isAllowedLoopbackBridgeUrl(dialogUrl) ? new URL("/window-min-size", new URL(dialogUrl).origin).href : null;
 }
 
-/**
- * Postcondition: returns rounded integer dimensions clamped to DESKTOP_WINDOW_MIN_WIDTH_BOUNDS_PX and
- * DESKTOP_WINDOW_MIN_HEIGHT_BOUNDS_PX, or null when either coordinate is non-finite or non-positive.
- */
-export function clampDesktopWindowMinSize(_input: DesktopWindowMinSizeRequest): DesktopWindowMinSizeRequest | null {
-  throw new Error("Not implemented");
+export function clampDesktopWindowMinSize({ width, height }: DesktopWindowMinSizeRequest): DesktopWindowMinSizeRequest | null {
+  if (![width, height].every((value) => Number.isFinite(value) && value > 0)) return null;
+  const clamp = (value: number, bounds: { min: number; max: number }) => Math.min(bounds.max, Math.max(bounds.min, Math.round(value)));
+  return { width: clamp(width, DESKTOP_WINDOW_MIN_WIDTH_BOUNDS_PX), height: clamp(height, DESKTOP_WINDOW_MIN_HEIGHT_BOUNDS_PX) };
 }
 
-/**
- * Postcondition: creates a loopback HTTP bridge client targeting the Windows desktop host's `/window-min-size` route,
- * rejecting redirects and treating HTTP 404 from older hosts as `{ applied: false }`.
- */
-export function createDesktopWindowBridge(_options: DesktopWindowBridgeOptions): DesktopWindowBridge {
-  throw new Error("Not implemented");
-}
-
-/**
- * Postcondition: returns a bridge placeholder for non-Windows hosts; `setMinSize` resolves `{ applied: false }` once implemented.
- */
-export function createNoopDesktopWindowBridge(): DesktopWindowBridge {
+export function createDesktopWindowBridge(options: DesktopWindowBridgeOptions): DesktopWindowBridge {
+  const url = deriveWindowMinSizeBridgeUrl(options.dialogUrl);
+  if (!url || !options.bridgeToken.trim()) return createNoopDesktopWindowBridge();
   return {
-    async setMinSize(_size: DesktopWindowMinSizeRequest): Promise<DesktopWindowMinSizeResponse> {
-      throw new Error("Not implemented");
+    async setMinSize(input) {
+      const size = clampDesktopWindowMinSize(input);
+      if (!size) return { ...input, applied: false };
+      try {
+        const response = await (options.fetchImpl ?? fetch)(url, {
+          method: "POST",
+          headers: { authorization: `Bearer ${options.bridgeToken}`, "content-type": "application/json" },
+          body: JSON.stringify(size),
+          redirect: "error",
+          signal: AbortSignal.timeout(options.timeoutMs ?? DESKTOP_WINDOW_BRIDGE_TIMEOUT_MS),
+        });
+        if (response.ok) {
+          const result = await response.json();
+          if (result && typeof result === "object" &&
+              "applied" in result && result.applied === true &&
+              "width" in result && result.width === size.width &&
+              "height" in result && result.height === size.height) {
+            return { ...size, applied: true };
+          }
+        } else await response.body?.cancel();
+      } catch {
+        // Older hosts may close the connection without a response.
+      }
+      return { ...size, applied: false };
     },
   };
+}
+
+export function createNoopDesktopWindowBridge(): DesktopWindowBridge {
+  return { async setMinSize(size) { return { ...size, applied: false }; } };
 }

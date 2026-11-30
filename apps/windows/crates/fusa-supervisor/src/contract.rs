@@ -9,7 +9,18 @@ pub const EMBEDDED_DESKTOP_CONTRACT_JSON: &str =
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DimensionBounds {
+    pub min: u32,
+    pub max: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DesktopContract {
+    pub window_min_width: u32,
+    pub window_min_height: u32,
+    pub window_min_width_bounds: DimensionBounds,
+    pub window_min_height_bounds: DimensionBounds,
     pub product: String,
     pub protocol_version: u32,
     pub default_port: u16,
@@ -60,6 +71,10 @@ impl DesktopContract {
             || self.shutdown_transport.trim().is_empty()
             || !self.shutdown_path.starts_with('/')
             || self.daemon_entry_relative_path.trim().is_empty()
+            || !(self.window_min_width_bounds.min..=self.window_min_width_bounds.max)
+                .contains(&self.window_min_width)
+            || !(self.window_min_height_bounds.min..=self.window_min_height_bounds.max)
+                .contains(&self.window_min_height)
             || self.default_port == 0
             || self.probe_timeout_ms == 0
             || self.poll_interval_ms == 0

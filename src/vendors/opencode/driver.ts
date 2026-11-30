@@ -83,7 +83,7 @@ function openCodeLaunchArgs(ctx: AcpLaunchContext): readonly string[] {
 export function resolveOpenCodeModelValue(requested: string, option: SessionConfigOption | null): string | null {
   const trimmed = requested.trim();
   if (trimmed === "") return null;
-  if (option?.type !== "select") return trimmed;
+  if (option?.type !== "select") return null;
   const choices = flattenConfigSelectOptions(option).map((c) => c.value);
   const lower = trimmed.toLowerCase();
   return (

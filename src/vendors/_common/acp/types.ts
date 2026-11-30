@@ -120,12 +120,6 @@ export interface AcpConfigOptionsConfig {
     option: SessionConfigOption | null,
     allOptions: readonly SessionConfigOption[],
   ) => string | null;
-  // For vendors that encode effort in the model value: return the full set_config_option sequence, or null for the two-step default.
-  combineModelAndEffort?: (params: {
-    model: string | null;
-    effort: string | null;
-    options: readonly SessionConfigOption[];
-  }) => Array<{ configId: string; value: string }> | null;
 }
 
 export interface AcpPermissionDecisionContext {

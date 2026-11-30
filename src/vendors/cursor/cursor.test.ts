@@ -540,9 +540,7 @@ child.on("exit", (code, sig) => {
     expect(resolveCursorModelValue("claude-4.6-sonnet-medium-thinking", REAL_CURSOR_ACP_MODEL_OPTION)).toBe(
       "claude-sonnet-4-6[thinking=true,context=200k,effort=medium]",
     );
-    expect(resolveCursorModelValue("brand-new-custom-model-2027", REAL_CURSOR_ACP_MODEL_OPTION)).toBe(
-      "brand-new-custom-model-2027",
-    );
+    expect(resolveCursorModelValue("brand-new-custom-model-2027", REAL_CURSOR_ACP_MODEL_OPTION)).toBeNull();
     expect(resolveCursorModelValue("claude-opus-5-5", null)).toBeNull();
   });
 

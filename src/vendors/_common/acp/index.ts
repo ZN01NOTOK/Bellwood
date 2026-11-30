@@ -8,7 +8,6 @@ export {
   parseAcpAvailableCommands,
   resolveEffortConfigUpdate,
   resolveModelConfigDecision,
-  resolveModelConfigUpdate,
 } from "./protocol.ts";
 export type {
   AcpConfigOptionsConfig,

@@ -17,6 +17,7 @@ import type {
   TaskNodeKey,
   WorkerRecord,
   WorkerId,
+  WorkerKind,
 } from "./domain.ts";
 import type { HubFileArg } from "./deliverables.ts";
 import type { HubCapsArgs, HubCapsData } from "./hub-caps.ts";
@@ -149,7 +150,8 @@ export const HUB_HELP_ONLY_COMMANDS = {
 
 export type HubHelpOnlyCommand = keyof typeof HUB_HELP_ONLY_COMMANDS;
 
-export function hubCommandAllowed(role: AgentRole, command: HubCommand): boolean {
+export function hubCommandAllowed(role: AgentRole, command: HubCommand, workerKind: WorkerKind = "task"): boolean {
+  void workerKind;
   return HUB_COMMAND_ROLES[command].includes(role);
 }
 

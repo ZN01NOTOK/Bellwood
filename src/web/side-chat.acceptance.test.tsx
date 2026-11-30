@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MAX_OPEN_SIDE_CHATS_PER_PM, defaultLookOf, type WorkerMessageMeta } from "../shared/index.ts";
+import { ActiveTab } from "./components/ActiveTab.tsx";
+import { ReturnToPmDialog } from "./components/ReturnToPmDialog.tsx";
+import { BusyDraftSideChatButton, SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
+import { ThreadCard } from "./components/ThreadCard.tsx";
+import { canMoveDraftToSideChat, openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
+import { initialState, type HubState } from "./state.ts";
+import { makeConversation, makePm, makeSession } from "./test-utils.ts";
+import { activeWorkOf } from "./work-panel-model.ts";
+import type { WorkerEntry } from "./selectors.ts";
+
+const LOOK = defaultLookOf(1);
+
+function workerEntry(over: Partial<WorkerEntry> & { conversationId: number; title: string }): WorkerEntry {
+  return {
+    activity: "idle",
+    ended: false,
+    usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, context: 0 },
+    tone: "neutral",
+    ...over,
+  };
+}
+
+describe("side chat web unchanged regression rules", () => {
+  it("renders standard task Worker ThreadCard and empty ActiveTab unchanged", () => {
+    const line: WorkerMessageMeta = {
+      workerId: 7,
+      workerConversationId: 70,
+      title: "Fix lint",
+      readonly: false,
+      event: "report",
+      status: "done",
+      summary: "All checks green",
+    };
+    const onOpen = vi.fn();
+    render(<ThreadCard line={line} look={LOOK} open={false} createdAt={1_700_000_000_000} onOpen={onOpen} />);
+    expect(screen.getByRole("button", { name: /Fix lint/ })).toBeTruthy();
+
+    const emptyWork = activeWorkOf([], []);
+    render(
+      <ActiveTab
+        work={emptyWork}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Nothing running")).toBeTruthy();
+  });
+});
+
+describe("side chat web acceptance scenarios (pre-implementation failing)", () => {
+  it("S8: partitions active side chats from task Workers with stable WeakMap references", () => {
+    const list: WorkerEntry[] = [
+      workerEntry({ conversationId: 101, title: "Side chat 1" }),
+      workerEntry({ conversationId: 102, title: "Task Worker 1" }),
+    ];
+    const first = partitionActiveWorkers(list);
+    expect(partitionActiveWorkers(list)).toBe(first);
+    expect(first.sideChats.length + first.taskWorkers.length).toBe(2);
+
+    const state: HubState = {
+      ...initialState,
+      phase: "ready",
+      seq: 1,
+      pms: [makePm({ id: 1, name: "Lin" })],
+      conversations: {
+        101: {
+          conversation: makeConversation({ id: 101, kind: "worker", pmId: 1, title: "Side chat 1" }),
+          messages: [],
+          hasMore: false,
+          workerKind: "side_chat",
+        },
+      },
+      sessions: [makeSession({ sessionId: 101, conversationId: 101, status: "idle", activity: "idle" })],
+    };
+    const open = openSideChatsOfPm(state, 1);
+    expect(openSideChatsOfPm(state, 1)).toBe(open);
+    expect(open).toHaveLength(1);
+  });
+
+  it("S1/S12: gates busy-composer draft handoff on PM busy state, draft content, project presence, and open cap", () => {
+    expect(
+      canMoveDraftToSideChat({
+        pmBusy: true,
+        hasDraft: true,
+        hasProject: true,
+        archived: false,
+        readOnly: false,
+        openSideChatCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      canMoveDraftToSideChat({
+        pmBusy: false,
+        hasDraft: true,
+        hasProject: true,
+        archived: false,
+        readOnly: false,
+        openSideChatCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      canMoveDraftToSideChat({
+        pmBusy: true,
+        hasDraft: true,
+        hasProject: true,
+        archived: false,
+        readOnly: false,
+        openSideChatCount: MAX_OPEN_SIDE_CHATS_PER_PM,
+      }),
+    ).toBe(false);
+  });
+
+  it("S1/S3/S4/S9: renders header trigger, busy draft trigger, and ReturnToPmDialog without explanatory subtext", () => {
+    const onStart = vi.fn();
+    const onMove = vi.fn();
+    const onSubmit = vi.fn(async () => {});
+
+    render(
+      <>
+        <SideChatHeaderButton openCount={1} disabled={false} onStartSideChat={onStart} />
+        <BusyDraftSideChatButton visible onMoveDraftToSideChat={onMove} />
+        <ReturnToPmDialog
+          open
+          pmName="Lin"
+          conversationId={101}
+          initialSummary="结论：按 WorkerKind 扩展复用。"
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+        />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: /side chat/i })).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});

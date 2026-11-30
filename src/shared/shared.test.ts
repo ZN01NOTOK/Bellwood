@@ -705,7 +705,7 @@ describe("M3：对话和消息", () => {
   });
 
   it("那一行的事件", () => {
-    expect(WORKER_EVENTS).toEqual(["started", "report", "turn_failed", "worktree_failed", "ended", "user_message"]);
+    expect(WORKER_EVENTS).toEqual(["started", "report", "turn_failed", "worktree_failed", "ended", "user_message", "side_chat_returned"]);
   });
 
   it("workerEventOf：只认 kind worker 的消息", () => {
@@ -750,6 +750,7 @@ describe("M3：Worker 的记录", () => {
       | "pmId"
       | "pmConversationId"
       | "workerConversationId"
+      | "kind"
       | "title"
       | "task"
       | "model"

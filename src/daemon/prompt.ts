@@ -390,6 +390,17 @@ export function buildWorkerSystemPrompt(ctx: LaunchContext, cwd: string): string
 
 export const buildWorkerPrompt = buildWorkerSystemPrompt;
 
+/**
+ * Precondition: ctx.role is "worker", ctx.worker has kind === "side_chat", and ctx.project is non-null.
+ * Postcondition: returns the static Chinese system prompt for a read-only PM side chat with PM persona and read-only hub rules,
+ * omitting the 9-field Worker report format and write commands so turns 2+ preserve prompt caching.
+ */
+export function buildSideChatSystemPrompt(ctx: LaunchContext, cwd: string): string {
+  void ctx;
+  void cwd;
+  throw new Error("Not implemented");
+}
+
 export function buildFingerprintPrompt(ctx: LaunchContext, cwd: string, options: PmPromptOptions = {}): string {
   if (ctx.role === "worker") return buildWorkerPrompt(ctx, cwd);
   return buildLaunchPrompt({ ...ctx, pm: { ...ctx.pm, persona: "", mode: PM_MODES[0] } }, cwd, options);

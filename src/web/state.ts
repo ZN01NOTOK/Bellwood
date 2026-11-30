@@ -68,6 +68,7 @@ export interface ConversationView {
   hasMore: boolean;
   workerLine?: ConversationSnapshot["workerLine"];
   workerBranch?: string | null;
+  workerKind?: ConversationSnapshot["workerKind"];
   outsideRev?: number;
   /** Summaries of the turns behind the loaded messages, merged by turn id; absent when the daemon predates the turn ledger. */
   turns?: readonly TurnSummary[];

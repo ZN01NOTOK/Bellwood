@@ -26,6 +26,7 @@ User guides, active engineering standards, and architecture snapshots for Bellwo
 - [Desktop side-by-side squeeze layout and minimum window width](desktop-shell-squeeze-design.md): Always-side-by-side desktop column squeezing without chat overlay, touch-only mobile shell switching, `960x560` native minimum window bounds, and CSS horizontal-scroll floor across all four interface scales.
 - [Concentric inner corners for clipped card and strip rows](card-inner-corners-design.md): Root-cause audit of clipped focus and error rings inside rounded `overflow-hidden` cards, popovers, event strips, and code block headers, concentric CSS recipes (`--card-inner-radius`, `.card-reply-row`, `.event-strip-shell`, `.event-strip-trigger`), and visual verification plan.
 - [Remove middle-dot separators and enforce a repository-wide guard](no-middle-dot-separator-design.md): Full `U+00B7` audit across web UI, architecture SVGs, daemon notifications, Feishu cards, `hub` CLI responses, shared formatters, and living user docs, backward-compatible legacy report-header unwrapping, AST/XML/doc static guard (`scripts/middle-dot-guard.ts`), and verification plan.
+- [Turn progress and live status below reply text](turn-progress-below-text-design.md): First-principles audit of single-turn reading order across PM, Worker, and Router surfaces, `TurnProgressView` discriminated-union state resolution, below-text checklist and status placement, and 2x prototype and acceptance verification plan.
 
 ## Architecture and security
 

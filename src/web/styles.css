@@ -2292,6 +2292,6 @@ input[type="search"]::-webkit-search-cancel-button {
   flex-shrink: 0;
   overflow-anchor: auto;
 }
-.messages :has(> [data-stream-anchor]) > :not([data-stream-anchor]) {
+.messages > [data-stream-follow] > :not([data-stream-anchor]) {
   overflow-anchor: none;
 }

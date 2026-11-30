@@ -350,6 +350,32 @@ describe("WebSocket 转发", () => {
     await expect.poll(() => b.ledger.listenerCount).toBe(0);
   });
 
+  it("relays stream resets, appends and clears without advancing either durable cursor", async () => {
+    const [entry, target] = await paired();
+    const prefix = `/d/${target.id}`;
+    const cursor = await snapshotCursor(entry, prefix);
+    const original = entry.ledger.currentSeq;
+    const input = { sessionId: 10, conversationId: 1 };
+    target.ledger.streams.push({ ...input, delta: "First" });
+    const ws = open(entry, `${prefix}${API_PATHS.ws}${encodeChangeStreamQuery(cursor)}`);
+    try {
+      await ws.opened;
+      await expect.poll(() => ws.messages).toHaveLength(1);
+      target.ledger.streams.push({ ...input, delta: " line" });
+      await expect.poll(() => ws.messages).toHaveLength(2);
+      target.ledger.streams.clear(input.sessionId);
+      await expect.poll(() => ws.messages).toMatchObject([
+        { type: "session.stream", ...input, mode: "reset", delta: "First" },
+        { type: "session.stream", ...input, mode: "append", delta: " line" },
+        { type: "session.stream", ...input, mode: "clear" },
+      ]);
+      expect(target.ledger.currentSeq).toBe(cursor.seq);
+      expect(entry.ledger.currentSeq).toBe(original);
+    } finally {
+      ws.socket.close();
+    }
+  });
+
   it("对方关了：浏览器那条也关", async () => {
     const [a, b] = await paired();
     const ws = open(a, `/d/${b.id}${API_PATHS.ws}`);

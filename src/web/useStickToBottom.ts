@@ -91,7 +91,14 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     if (!el) return;
     const { scrollTop, scrollHeight, clientHeight } = el;
     const movedUp = scrollTop < lastTop.current - 1;
-    const { nearBottom } = shouldDisengageStick({ scrollTop, prevScrollTop: lastTop.current, scrollHeight, clientHeight, stickDistancePx: STICK_DISTANCE_PX, userScrolledUp: movedUp });
+    const { nearBottom } = shouldDisengageStick({
+      scrollTop,
+      prevScrollTop: lastTop.current,
+      scrollHeight,
+      clientHeight,
+      stickDistancePx: STICK_DISTANCE_PX,
+      userScrolledUp: movedUp,
+    });
     if (movedUp && !nearBottom && lastHeight.current === scrollHeight) stick.current = false;
     else if (nearBottom && scrollTop > lastTop.current) stick.current = true;
     else if (stick.current && !nearBottom) el.scrollTop = scrollHeight;

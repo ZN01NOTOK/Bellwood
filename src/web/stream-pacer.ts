@@ -46,7 +46,8 @@ export function createStreamPacer(options: StreamPacerOptions): StreamPacer {
   const now = options.now ?? (() => performance.now());
   const request = options.requestFrame ?? ((cb) => requestAnimationFrame(cb));
   const cancel = options.cancelFrame ?? ((id) => cancelAnimationFrame(id));
-  const reduced = options.reducedMotion ?? (() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const media = typeof window !== "undefined" ? window.matchMedia?.("(prefers-reduced-motion: reduce)") : undefined;
+  const reduced = options.reducedMotion ?? (() => media?.matches ?? false);
   const hidden = options.isHidden ?? (() => document.hidden);
   let frame: number | undefined;
   let target = "";

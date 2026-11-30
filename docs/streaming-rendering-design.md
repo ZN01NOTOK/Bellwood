@@ -129,6 +129,37 @@ All measurements below were captured on commit `20c3f373` on macOS arm64 using N
 
 **Recommendation: Candidate B.** Candidate A makes network amplification and `ChangeLog` eviction 4.3x worse while starving `CodeBlock` highlighting and dropping frames on long replies. Candidate C adds major complexity and breaks Bellwood's custom React Markdown plugins (`SentFileView`, `ChartBlock`, `remark-cjk-friendly`) for zero measurable gain, because Candidate B already reduces 10.6 KB Markdown render time to `0.20 ms` p50 (`0.40 ms` p95).
 
+#### Production implementation measurements
+
+Both ledgers received the same 5,422-character Markdown fixture (10,494 original UTF-8 bytes) in 226 chunks of 24 characters every 15 ms. The SQLite test fixture advanced its timer in 1 ms increments. The table includes the transition to the text step, up to the last preview flush, before message commit. JSON overhead includes string escaping. Frame headers are unmasked, uncompressed server-to-browser WebSocket headers. Counts exclude TCP, TLS and mesh encryption.
+
+| Bytes or events per reply | Previous | Implemented |
+| --- | ---: | ---: |
+| Original UTF-8 body | 10,494 | 10,494 |
+| Text transmitted across frames | 266,482 | 10,494 |
+| JSON overhead | 25,439 | 21,872 |
+| WebSocket frame headers | 200 | 738 |
+| Total WebSocket bytes | 292,121 | 33,104 |
+| Frames | 50 | 213 |
+| Durable status entries | 50 | 1 |
+| Ephemeral deltas recorded in the durable log | N/A | 0 |
+
+The same input used 8.82 times fewer wire bytes. Total wire bytes were 27.84 and 3.15 times the original body. The earlier 2.1 estimate assumed two input chunks in almost every frame. On this trace the 15 ms arrival clock and the 16 ms flush clock usually put one chunk in a frame. The single durable status transition carries the writing step. The text travels exclusively on the ephemeral channel.
+
+Production Vite builds replayed the ledger traces over local WebSockets into the real conversation list in headless Chromium at 1280 by 800 with 200 historical messages. Five alternating runs per side sampled the live article's text once per display frame and checked for the final sentence. Recording and React profiling ran separately.
+
+| Median per run | Previous | Implemented |
+| --- | ---: | ---: |
+| Visible updates per second | 14.14 | 58.57 |
+| p95 interval between visible updates | 83.4 ms | 16.8 ms |
+| Interval standard deviation | 9.24 ms | 5.81 ms |
+| p95 change in visible text length | 120 | 30 |
+| Main-thread task time for the reply | 263.91 ms | 388.20 ms |
+| p95 React render duration (two profiling runs) | 3.05 ms | 0.65 ms |
+| Largest gap below the pinned viewport | 211 px | 0 px |
+
+Effective cadence ranged from 14.07 to 14.14 before and 58.57 to 58.86 after. Neither side recorded a display callback interval above 25 ms. Rendering more frequently increased total main-thread work while shortening individual updates. At 1280, 960 and 390 px widths, scrolling up held the viewport within 0 px as more text arrived. Clicking the bottom button restored a 0 px gap. The reduced-motion run had zero live reply animations.
+
 #### Side-by-side Chromium prototype measurements (Candidate A vs B vs Current)
 
 Measured on the same bursty SSE/ACP arrival traces in headless Chromium (`1280x720` / `1280x800`, production `vite build`):

@@ -81,10 +81,10 @@ export function createStreamChannel(options: StreamChannelOptions = {}): StreamC
         buffers.set(sessionId, buffer);
       }
       if (buffer.chars >= limit) return;
-      for (const char of delta) {
-        buffer.text += char;
-        if (++buffer.chars === limit) break;
-      }
+      const room = limit - buffer.chars;
+      const chars = Array.from(delta.slice(0, room * 2)).slice(0, room);
+      buffer.text += chars.join("");
+      buffer.chars += chars.length;
       const state = buffer;
       const flush = () => {
         state.timer = undefined;

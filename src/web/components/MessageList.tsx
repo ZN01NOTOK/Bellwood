@@ -180,12 +180,13 @@ export const MessageList = memo(function MessageList({
   useMessageEnter(enterRows, count, enterItemAt, typing, empty);
 
   const rowContext: RowContext = { items, pending, agentOf, onRetry, actions, highlightId, revertedChanges, liveTurn, leanReports };
+  const anchorStream = busy && streamSource !== undefined && !away;
   const scrollMargin = virtualizer.options.scrollMargin;
 
   return (
     <div className="relative flex h-full flex-col">
       <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" ref={ref} role="log" aria-label="Messages" onScroll={onScroll}>
-        <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef}>
+        <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef} data-stream-follow={anchorStream || undefined}>
           {hasMore && (
             <button
               type="button"
@@ -217,7 +218,7 @@ export const MessageList = memo(function MessageList({
             </div>
           )}
           {footer}
-          {busy && streamSource && !away && <div data-stream-anchor aria-hidden="true" />}
+          {anchorStream && <div data-stream-anchor aria-hidden="true" />}
         </div>
       </div>
       {away && (

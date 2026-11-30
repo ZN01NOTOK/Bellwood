@@ -23,7 +23,7 @@ function nodeResultLines(node: TaskNode): string[] {
   if (artifact?.prUrl) refs.push(`PR ${clipNote(artifact.prUrl)}`);
   if (artifact?.reviewVerdict) refs.push(`审查 ${artifact.reviewVerdict}`);
   if (artifact?.verifiedCommit) refs.push(`验证提交 ${clipNote(artifact.verifiedCommit)}`);
-  if (refs.length > 0) lines.push(`      ${refs.join(" · ")}`);
+  if (refs.length > 0) lines.push(`      ${refs.join("，")}`);
   if (artifact?.summary) lines.push(`      摘要：${clipNote(artifact.summary)}`);
   if (decision !== null) {
     const note = decision.note ? `（${clipNote(decision.note)}）` : "";
@@ -33,10 +33,10 @@ function nodeResultLines(node: TaskNode): string[] {
 }
 
 function nodeWorkerNote(node: TaskNode): string {
-  if (node.activeWorkerId !== null) return ` · Worker #${node.activeWorkerId}`;
+  if (node.activeWorkerId !== null) return `，Worker #${node.activeWorkerId}`;
   if (node.workerIds.length === 0) return "";
   const recent = node.workerIds.slice(-GRAPH_TEXT_NODE_WORKERS_MAX);
-  return ` · 经手${node.workerIds.length > recent.length ? "（最近的）" : ""} Worker ${recent.map((id) => `#${id}`).join("、")}`;
+  return `，经手${node.workerIds.length > recent.length ? "（最近的）" : ""} Worker ${recent.map((id) => `#${id}`).join("、")}`;
 }
 
 export function formatGraphText(graph: TaskGraph, results = true, agentContext?: StepAgentFormatContext, wait?: { since: number; now: number }): string {
@@ -103,8 +103,8 @@ export function slotHeldText(
 }
 
 function nodeSlotNote(node: TaskNode): string {
-  if (node.slotQueue !== undefined) return ` · 第 ${node.slotQueue.position} 位，前面是${slotHolderText(node.slotQueue.holder)}`;
-  return node.slot != null && node.status === "running" ? ` · 占着名额 ${node.slot}` : "";
+  if (node.slotQueue !== undefined) return `，第 ${node.slotQueue.position} 位，前面是${slotHolderText(node.slotQueue.holder)}`;
+  return node.slot != null && node.status === "running" ? `，占着名额 ${node.slot}` : "";
 }
 
 export const turnedListText = (turned: readonly TurnedStep[]): string =>

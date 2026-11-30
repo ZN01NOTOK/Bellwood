@@ -89,7 +89,7 @@ function lastReportOf(db: Db, conversationId: number, workerId: WorkerId) {
 
 function deliveryNodeLine(db: Db, graph: TaskGraph, n: TaskNode, i: number, extra: DeliveryExtra | undefined): string {
   if (n.skipped) {
-    const skipSummary = n.artifact?.summary ? ` · ${collapseOneLine(n.artifact.summary, 200)}` : "";
+    const skipSummary = n.artifact?.summary ? `，${collapseOneLine(n.artifact.summary, 200)}` : "";
     return `${i + 1}. [已跳过] ${n.key} ${n.title}${skipSummary}`;
   }
   const parts: string[] = [`${i + 1}. [完了] ${n.key} ${n.title}`];
@@ -119,7 +119,7 @@ function deliveryNodeLine(db: Db, graph: TaskGraph, n: TaskNode, i: number, extr
   if (probedPr !== undefined) parts.push(`PR #${probedPr.number}（${prStateLabelZh(probedPr.state)}）`);
   else if (n.artifact?.prUrl?.trim()) parts.push(`PR ${collapseOneLine(n.artifact.prUrl, 120)}`);
   if (report.tests) parts.push(`测试：${collapseOneLine(report.tests, 200)}`);
-  return parts.join(" · ");
+  return parts.join("，");
 }
 
 function decisionLines(graph: TaskGraph): string[] {

@@ -232,7 +232,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
   --clear-effort：不继承思考程度，不能与 --effort 同时用。
   --no-outer-sandbox：仅明确挂载 Computer Use 时可申请，Worker 等用户在工作台确认后才开工。Computer Use 控制每个应用前都要等用户在工作台确认；用户拒绝时，换个办法或汇报。
   ${hub} worker start --node <节点> [--graph <图编号>] [--vendor …] [--model …] [--clear-effort] [--stdin]
-                                                          换人接手：节点上已经有经手过的 Worker 时，--title 和正文都可以不给（正文给了是补充说明）；
+                                                          手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
     allowedFlags: ["title", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
@@ -584,7 +584,9 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "patch",
     cli: "graph patch",
     summary: "从 JSON 增删改步骤或放行步骤",
-    usage: `  ${hub} graph patch [<图编号>] --stdin                       从标准输入 JSON 改图；doneSteps 可在同一次改图里放行等项目经理处理的步骤
+    usage: `  ${hub} graph patch [<图编号>] --stdin                       从标准输入 JSON 改图。updateSteps 只改配置，waiting 步骤不会自动开工，pending 步骤等前置完成后推进。
+                                                          等项目经理处理的步骤用 ${hub} worker start --node <步骤> 启动。
+                                                          addSteps 新增、doneSteps 放行或 skipSteps 跳过上游后解锁的步骤，就绪且有 brief 时自动推进。
                                                           JSON：${TASK_GRAPH_PATCH_JSON_HINT}`,
     allowedFlags: ["stdin"],
     minPositionals: 0,

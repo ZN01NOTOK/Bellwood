@@ -542,7 +542,7 @@ export function reminderPayload(state: ReminderState, reminder: Reminder<Convers
   const tag = notificationTag(conversation.pmId, conversation.id);
   const route = `#/c/${conversation.id}`;
   return {
-    title: `${device.name} · ${name}：${reminder.kind === "ask" ? "等你确定" : "等你"}`,
+    title: `${name}（${device.name}）：${reminder.kind === "ask" ? "等你确定" : "等你"}`,
     url: device.self ? `/${route}` : `/#${DEVICE_PROXY_PREFIX}/${device.id}/${route.slice(2)}`,
     tag: `${device.id}:${reminder.kind === "ask" ? `ask-${tag}` : tag}`,
   };

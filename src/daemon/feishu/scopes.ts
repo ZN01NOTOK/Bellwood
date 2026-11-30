@@ -61,7 +61,7 @@ export const FEISHU_OPTIONAL_SCOPES: readonly string[] = [
 export function feishuAppPreset(deviceName: string): FeishuAppPreset {
   const device = deviceName.trim();
   return {
-    name: device === "" ? PRODUCT_NAME : `${PRODUCT_NAME} · ${device}`,
+    name: device === "" ? PRODUCT_NAME : `${PRODUCT_NAME} (${device})`,
     desc: `${PRODUCT_NAME} 的飞书机器人：和总助单聊，每个项目经理一个项目群。一台设备一个应用。`,
   };
 }

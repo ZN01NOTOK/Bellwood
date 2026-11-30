@@ -70,7 +70,7 @@ describe("账本接线", () => {
   it("deliveryParts 按 meta.origin 调 feishuDeliveryPrefixes，网页消息不变", () => {
     const fromFeishu = ledger.getMessage(post(origin()))!;
     const parts = deliveryParts(fromFeishu);
-    expect(parts.prefixes[0]).toBe("【飞书 · 李四（访客）】");
+    expect(parts.prefixes[0]).toBe("【飞书：李四（访客）】");
     expect(parts.prefixes[1]).toContain("张三（主人）：先看注册页");
     expect(parts.text).toBe("帮我看看");
     const web = ledger.getMessage(post())!;

@@ -400,7 +400,7 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
     expect(deliveryParts(legacyMissingTier)).toEqual({ prefixes: [], text: "list open tasks" });
     expect(deliveryParts(legacyCorruptTier)).toEqual({ prefixes: [], text: "list open tasks" });
     expect(deliveryParts(validShared)).toEqual({
-      prefixes: ["【飞书 · Guest（访客）】", "群里之前的讨论（没 @机器人 的话，按时间先后）：\nOwner（主人）：earlier note"],
+      prefixes: ["【飞书：Guest（访客）】", "群里之前的讨论（没 @机器人 的话，按时间先后）：\nOwner（主人）：earlier note"],
       text: "list open tasks",
     });
 

@@ -12,7 +12,7 @@ import type { LedgerContext } from "./context.ts";
 import type { WorkerDbRow } from "./rows.ts";
 import { formatClock, formatLogSteps, type createWorkerActivity } from "./worker-activity.ts";
 
-export const TAKEOVER_TAG = "【系统 · 接手】";
+export const TAKEOVER_TAG = "【系统：接手】";
 
 const TAKEOVER_ROWS_SCAN = 50;
 

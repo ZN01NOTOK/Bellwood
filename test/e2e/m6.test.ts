@@ -66,7 +66,7 @@ describe("M6 端到端：定时任务", { timeout: 60_000 }, () => {
     const runs = env.bashRuns();
     expect(runs[0]).toMatchObject({ exitCode: 0 });
     expect(runs[0]!.output).toContain("已建定时任务 #1“每日汇报”：每隔 15 分钟");
-    expect(runs[1]!.output).toContain("#1 每日汇报 · 每隔 15 分钟");
+    expect(runs[1]!.output).toContain("#1 每日汇报，每隔 15 分钟");
     expect(env.stdinTexts()).not.toContainEqual(expect.stringContaining("定时任务"));
 
     // 守护进程停着，过了好几个周期

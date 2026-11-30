@@ -282,7 +282,7 @@ describe("已收工 Worker 的对话保留期", () => {
     expect(count("workers", "id = ?", w)).toBe(1);
     expect(count("agent_sessions", "id = ?", sessionOf(w))).toBe(1);
     const list = ledger.hubCall(lin.sessionId, "worker.list", {}, {});
-    expect(list.text).toContain(`#${w} 修登录 · 已收工`);
+    expect(list.text).toContain(`#${w} 修登录，已收工`);
     const hits = ledger.hubCall(lin.sessionId, "worker.search", { keywords: ["修好"] }, {}).data.hits;
     expect(hits.map((h) => h.where).sort()).toEqual(["report", "task"]);
     expect(ledger.hubCall(lin.sessionId, "worker.show", { workerId: w, task: true }, {}).text).toBe("修登录：把它修好");

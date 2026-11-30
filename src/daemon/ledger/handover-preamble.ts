@@ -1,19 +1,16 @@
+import { collectPmContextSnapshot, livePmContext } from "./pm-context-snapshot.ts";
 import { agentTextOf } from "../../shared/attachments.ts";
-import { workerEventOf, type AgentSessionRow, type ConversationId, type Message, type MessageId, type SessionId } from "../../shared/domain.ts";
+import { workerEventOf, type AgentSessionRow, type ConversationId,  type MessageId, type SessionId } from "../../shared/domain.ts";
 import type { SessionPreambleOptions } from "../../shared/driver.ts";
 import type { HandoverId } from "../../shared/handover.ts";
 import {
   HANDOVER_RECENT_CHARS,
   HANDOVER_RECENT_MAX_BYTES,
   VENDOR_SWITCH_CONTEXT_MAX_BYTES,
-  VENDOR_SWITCH_TRANSCRIPTS_MAX,
 } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
-import { pendingAsksSection } from "../../shared/pending-asks.ts";
-import { preambleAgendaSection } from "../../shared/pm-agenda.ts";
 import { workerLineText } from "../../shared/worker.ts";
 import { getAgentSession, type Db } from "../store/index.ts";
-import { PROCESS_MESSAGE_KINDS_SQL } from "./checklist.ts";
 import {
   assembleBudgetedPreamble,
   computePreambleByteBudget,
@@ -22,17 +19,12 @@ import {
 } from "./handover-budget.ts";
 import { pickRecent, recentEntriesNewestFirst, type RecentMessage } from "./handover-recent.ts";
 import { HANDOVER_STALE_HINT, sessionPreambleHeader } from "./handover-text.ts";
-import { pendingAsksOfPm } from "./pending-asks.ts";
-import { pmAgendaOf } from "./pm-agenda.ts";
 import { toMessage, type MessageDbRow } from "./rows.ts";
 import {
   VENDOR_SWITCH_ANCHOR_HINT,
   VENDOR_SWITCH_TRUNCATED_HINT,
-  collectGenerationEntriesNewestFirst,
   describeGenerationTranscripts,
   vendorSwitchPreambleHeader,
-  type GenerationAnchor,
-  type PriorSessionTranscriptRef,
   type TranscriptLookup,
 } from "./vendor-switch-context.ts";
 
@@ -96,102 +88,6 @@ export function* recentRowsOf(
   }
 }
 
-function generationAnchorOfDb(db: Db, conversationId: ConversationId): GenerationAnchor {
-  const row = db.get<{ text: string; cut_message_id: number | null; to_session_id: number | null }>(
-    `SELECT text, cut_message_id, to_session_id
-       FROM handovers
-      WHERE conversation_id = ?
-        AND status = 'switched'
-        AND (method IS NULL OR method NOT IN ('direct', 'vendor_switch'))
-        AND text IS NOT NULL
-        AND trim(text) != ''
-      ORDER BY id DESC
-      LIMIT 1`,
-    conversationId,
-  );
-  if (row !== undefined) {
-    return { summaryText: row.text, cutMessageId: row.cut_message_id ?? 0, startSessionId: row.to_session_id ?? 0 };
-  }
-  const msg = db.get<{ id: number; text: string; session_id: number | null }>(
-    `SELECT m.id, m.text,
-            CASE WHEN json_valid(m.meta) THEN CAST(json_extract(m.meta, '$.sessionId') AS INTEGER) END AS session_id
-       FROM messages m
-      WHERE m.conversation_id = ?
-        AND m.sender = 'system' AND m.kind = 'text'
-        AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') = 'session.renewed' ELSE 0 END
-        AND trim(m.text) != ''
-        AND NOT EXISTS (
-              SELECT 1 FROM handovers h
-               WHERE h.id = CASE WHEN json_valid(m.meta) THEN CAST(json_extract(m.meta, '$.handoverId') AS INTEGER) END
-                 AND h.method IN ('direct', 'vendor_switch')
-            )
-      ORDER BY m.id DESC
-      LIMIT 1`,
-    conversationId,
-  );
-  if (msg !== undefined) {
-    return { summaryText: msg.text, cutMessageId: msg.id, startSessionId: msg.session_id ?? 0 };
-  }
-  return { summaryText: null, cutMessageId: 0, startSessionId: 0 };
-}
-
-function* generationMessagesNewestFirstOf(
-  db: Db,
-  conversationId: ConversationId,
-  cutMessageId: MessageId,
-  targetSessionId: SessionId,
-): Generator<Message> {
-  let before = Number.MAX_SAFE_INTEGER;
-  for (;;) {
-    const page = db.all<MessageDbRow>(
-      `SELECT * FROM messages
-        WHERE conversation_id = ? AND id > ? AND id < ? AND kind NOT IN ${PROCESS_MESSAGE_KINDS_SQL}
-          AND NOT (session_id = ? AND sender IN ('user', 'agent'))
-        ORDER BY id DESC
-        LIMIT ?`,
-      conversationId,
-      cutMessageId,
-      before,
-      targetSessionId,
-      RECENT_PAGE,
-    );
-    for (const row of page) yield toMessage(row);
-    if (page.length < RECENT_PAGE) return;
-    before = page.at(-1)!.id;
-  }
-}
-
-function priorGenerationSessionsOfDb(
-  db: Db,
-  conversationId: ConversationId,
-  startSessionId: SessionId,
-  beforeSessionId: SessionId,
-): PriorSessionTranscriptRef[] {
-  return db
-    .all<{ id: number; vendor: string; vendor_session_id: string; cwd: string }>(
-      `SELECT s.id, s.vendor, s.vendor_session_id, s.cwd
-         FROM agent_sessions s
-        WHERE s.conversation_id = ?
-          AND s.id >= ?
-          AND s.id < ?
-          AND (
-            s.has_completed_turn = 1
-            OR EXISTS (
-              SELECT 1 FROM messages m
-               WHERE m.session_id = s.id
-                 AND (m.sender = 'agent' OR m.status IN ('replied', 'failed', 'stopped'))
-            )
-          )
-        ORDER BY s.id DESC
-        LIMIT ?`,
-      conversationId,
-      startSessionId,
-      beforeSessionId,
-      VENDOR_SWITCH_TRANSCRIPTS_MAX,
-    )
-    .map((r) => ({ id: r.id, vendor: r.vendor, vendorSessionId: r.vendor_session_id, cwd: r.cwd }));
-}
-
 function reportsAfterOf(db: Db, conversationId: ConversationId, cut: MessageId): string[] {
   return db
     .all<MessageDbRow>(
@@ -222,27 +118,16 @@ export function buildBudgetedSessionPreamble(input: {
   const { db, session, hRow, renewedRow, renewedMeta, rowById, findTranscript, at, options } = input;
   if (session.conversationId === null) return null;
 
-  const pendingAsksText = `## 在等用户的提问卡（账本实时状态）\n\n${pendingAsksSection(session.pmId === null ? [] : pendingAsksOfPm(db, session.pmId), at)}`;
-  let agendaText: string | null = null;
-  if (session.pmId !== null) {
-    const agenda = pmAgendaOf(db, session.pmId, at);
-    if (agenda.graphs.length > 0 || agenda.outside.length > 0 || agenda.userCards > 0) {
-      agendaText = preambleAgendaSection(agenda, at);
-    }
-  }
   const budgetOpts: PreambleBudgetOptions = {
     vendor: session.vendor,
     ...(options?.reservedBytes !== undefined ? { reservedBytes: options.reservedBytes } : {}),
   };
 
   if (hRow !== undefined && hRow.method === "vendor_switch") {
-    const anchor = generationAnchorOfDb(db, session.conversationId);
-    const maxHistoryBytes = Math.min(VENDOR_SWITCH_CONTEXT_MAX_BYTES, computePreambleByteBudget(session.vendor, options?.reservedBytes));
-    const collected = collectGenerationEntriesNewestFirst(
-      generationMessagesNewestFirstOf(db, session.conversationId, anchor.cutMessageId, session.id),
-      { targetSessionId: session.id, maxBytes: Math.max(maxHistoryBytes, 0) },
-    );
-    const priorSessions = priorGenerationSessionsOfDb(db, session.conversationId, anchor.startSessionId, session.id);
+    const { anchor, historyEntriesNewestFirst, priorSessions, pendingAsksText, agendaText } = collectPmContextSnapshot(db, {
+      pmId: session.pmId!, pmConversationId: session.conversationId, targetSessionId: session.id, at, findTranscript,
+      maxHistoryBytes: Math.min(VENDOR_SWITCH_CONTEXT_MAX_BYTES, computePreambleByteBudget(session.vendor, options?.reservedBytes)),
+    });
     const fromSession = getAgentSession(db, hRow.from_session_id);
     return assembleBudgetedPreamble(
       {
@@ -256,7 +141,7 @@ export function buildBudgetedSessionPreamble(input: {
         summaryHeading: "## 本代起点摘要（上次会话换代时保存的背景）",
         summaryBody: anchor.summaryText !== null && anchor.summaryText.trim() !== "" ? `${VENDOR_SWITCH_ANCHOR_HINT}\n\n${anchor.summaryText}` : null,
         historyHeading: "## 本代完整对话与 Worker 汇报记录",
-        historyEntriesNewestFirst: collected.entries,
+        historyEntriesNewestFirst,
         historyEmptyText: "（本代尚无历史消息）",
         historyTruncatedHint: VENDOR_SWITCH_TRUNCATED_HINT,
         pendingAsksSection: pendingAsksText,
@@ -267,6 +152,7 @@ export function buildBudgetedSessionPreamble(input: {
   }
 
   if (renewedRow === undefined || renewedRow.status !== null || renewedMeta?.seen === true) return null;
+  const { pendingAsksText, agendaText } = livePmContext(db, session.pmId, at);
   const handoverRow = hRow ?? (renewedMeta?.handoverId !== undefined ? rowById(renewedMeta.handoverId) : undefined);
   if (handoverRow?.preamble != null) {
     const live = agendaText === null ? [pendingAsksText] : [pendingAsksText, agendaText];

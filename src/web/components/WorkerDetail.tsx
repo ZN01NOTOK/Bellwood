@@ -1,3 +1,4 @@
+import { SideChatRenameDialog } from "./SideChatRenameDialog.tsx";
 import { useState } from "react";
 import type * as React from "react";
 import { isAgentVendor, type ModelCatalog, type SessionState } from "../../shared/index.ts";
@@ -13,6 +14,8 @@ import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
+const menuRow = "flex min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2.5 py-1.5 text-left text-minor font-medium transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
+
 export interface WorkerMenuFacts {
   /** `Opus 5.5 Max`, or null when unknown. */
   model: string | null;
@@ -24,6 +27,9 @@ export interface WorkerMenuFacts {
 
 export interface WorkerDetailHeaderProps {
   title: string;
+  sideChatAction?: React.ReactNode;
+  sideChat?: boolean;
+  renameConversationId?: number;
   status: WorkStatus;
   facts: WorkerMenuFacts;
   /** Null hides Stop (nothing running). */
@@ -92,6 +98,9 @@ export function workerMenuFactsOf({
  */
 export function WorkerDetailHeader({
   title,
+  sideChatAction,
+  sideChat,
+  renameConversationId,
   status,
   facts,
   onStop,
@@ -101,6 +110,7 @@ export function WorkerDetailHeader({
   onClose,
 }: WorkerDetailHeaderProps): React.ReactElement {
   const [open, setOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const hasFacts = facts.model !== null || facts.duration !== null || facts.branch !== null || facts.readonly === true;
   const hasActions = onStop !== null || onEnd !== null;
 
@@ -119,7 +129,7 @@ export function WorkerDetailHeader({
       onBack={onBack}
       {...(onClose !== undefined ? { onClose } : {})}
       actions={
-        <Popover open={open} onOpenChange={setOpen}>
+        <>{sideChatAction}<Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button
               variant="ghost"
@@ -170,6 +180,11 @@ export function WorkerDetailHeader({
             )}
             {hasActions && (
               <div className={cn("p-1.5", hasFacts && "border-t border-border")}>
+                {renameConversationId !== undefined && (
+                  <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => { setOpen(false); setRenaming(true); }}>
+                    Rename
+                  </button>
+                )}
                 {onStop !== null && (
                   <button
                     type="button"
@@ -177,7 +192,7 @@ export function WorkerDetailHeader({
                       setOpen(false);
                       onStop();
                     }}
-                    className="flex min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2.5 py-1.5 text-left text-minor font-medium text-foreground transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus"
+                    className={cn(menuRow, "text-foreground")}
                   >
                     Stop
                   </button>
@@ -189,9 +204,9 @@ export function WorkerDetailHeader({
                       setOpen(false);
                       onEnd();
                     }}
-                    className="flex min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2.5 py-1.5 text-left text-minor font-medium text-danger transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus"
+                    className={cn(menuRow, "text-danger")}
                   >
-                    End
+                    {sideChat ? "End side chat" : "End"}
                   </button>
                 )}
               </div>
@@ -199,6 +214,10 @@ export function WorkerDetailHeader({
             {!hasFacts && !hasActions && <p className="px-3 py-2.5 text-xs text-muted-foreground">No details available</p>}
           </PopoverContent>
         </Popover>
+          {renaming && renameConversationId !== undefined && (
+            <SideChatRenameDialog conversationId={renameConversationId} title={title} onClose={() => setRenaming(false)} />
+          )}
+        </>
       }
     />
   );

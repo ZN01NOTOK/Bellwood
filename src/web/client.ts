@@ -1,7 +1,7 @@
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "../shared/app-approval.ts";
 import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, SandboxApprovalId } from "../shared/index.ts";
 import {
-  API_PATHS,
+  API_PATHS, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
   API_REQUEST_TIMEOUT_MS,
   SLOW_API_REQUEST_TIMEOUT_MS,
   UPLOAD_TOO_LARGE_MESSAGE,
@@ -282,6 +282,10 @@ export function createClient(device: DeviceId | null) {
       }
     },
     postStop: (conversationId: ConversationId) => postJson<StopConversationResponse | void>(at(API_PATHS.stop(conversationId))),
+    startSideChat: (pmId: PmId, input: StartSideChatRequest) => postJson<StartSideChatResponse>(at(API_PATHS.pmSideChats(pmId)), input),
+    draftSideChatSummary: (id: ConversationId) => postJson<DraftSideChatSummaryResponse>(at(API_PATHS.sideChatDraftSummary(id))),
+    returnSideChat: (id: ConversationId, input: ReturnSideChatRequest) => postJson<ReturnSideChatResponse>(at(API_PATHS.returnSideChat(id)), input),
+    renameSideChat: (id: ConversationId, title: string) => sendJson<RenameSideChatResponse>("PATCH", at(API_PATHS.renameConversation(id)), { title }),
     postEndWorker: (conversationId: ConversationId) => postJson<void>(at(API_PATHS.endWorker(conversationId))),
     postRewind: (conversationId: ConversationId) => postJson<RewindMessageResponse>(at(API_PATHS.rewind(conversationId))),
     postCreatePm: (body: CreatePmRequest) => postJson<CreatePmResponse>(at(API_PATHS.pms), body),

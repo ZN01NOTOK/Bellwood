@@ -25,6 +25,7 @@ import {
   makeSnapshot,
   makeUserMessage,
   makeWorkerConversation,
+  makeWorkerLine,
   messageChange,
   sessionChange,
   setForeground,
@@ -112,6 +113,29 @@ describe("DeviceHub change stream recovery", () => {
     next.push(healthChange(4, makeHealth()));
     expect(hub.state.seq).toBe(4);
     hub.dispose();
+  });
+
+  it.each(["return", "silent"] as const)("refreshes completed history when a side chat ends by %s", async mode => {
+    installFakeWebSocket();
+    const qc = new QueryClient();
+    const key = completedWorkKey(LOCAL_DEVICE, 1);
+    qc.setQueryData(key, []);
+    const sideChat = { ...makeConvSnapshot([], { conversation: makeWorkerConversation() }), workerKind: "side_chat" as const };
+    const { hub } = await readyHub(null, makeSnapshot({ seq: 10, conversations: [makeConvSnapshot([]), sideChat] }), qc);
+    try {
+      const socket = socketsFor(null).at(-1)!;
+      socket.open();
+      const returned = (id: number, endAfterSend: boolean) => messageChange(id, "message.created", makeWorkerLine({
+        id, conversationId: 1, line: { event: "side_chat_returned", workerKind: "side_chat", endAfterSend },
+      }));
+      socket.push(returned(11, false));
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+      socket.push(mode === "return" ? returned(12, true) : sessionChange(12, makeSession({ conversationId: 30, status: "ended" })));
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    } finally {
+      hub.dispose();
+      qc.clear();
+    }
   });
 
   it("refreshes a pending history read and invalidates cached history only for the resynced device", async () => {

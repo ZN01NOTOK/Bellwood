@@ -51,6 +51,13 @@ const session = (patch: Partial<SessionState> = {}): SessionState => ({
 const project = (c: Change, withRouter = true) => projectFeishuChange(c, ctx(withRouter));
 
 describe("projectFeishuChange", () => {
+  it("S12 keeps side chat replies and returned PM cards out of Feishu", () => {
+    const reply = message({ conversationId: WORKER_CONV, workerId: 4 });
+    const card = message({ conversationId: PM_CONV, sender: "system", kind: "worker", workerId: 4,
+      meta: { workerKind: "side_chat", event: "side_chat_returned", summary: "Conclusion" } });
+    for (const m of [reply, card]) expect(project(change("message.created", { message: m }))).toEqual([]);
+  });
+
   it("项目经理建了、删了 → sync_chats；更新时同时刷新该群设置卡；总助改模型时刷新单聊设置卡", () => {
     const pm = { id: 1, name: "小林" } as never;
     expect(project(change("pm.created", { pm }))).toEqual([{ kind: "sync_chats" }]);

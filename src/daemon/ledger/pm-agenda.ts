@@ -145,7 +145,7 @@ function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): Ag
              OR (m.conversation_id = w.worker_conversation_id AND m.sender IN ('pm', 'user')))
           ORDER BY m.id DESC LIMIT 1
        )
-      WHERE w.pm_id = ? AND w.status = 'open' ${workerId === null ? "" : "AND w.id = ?"}
+      WHERE w.pm_id = ? AND w.status = 'open' AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id) ${workerId === null ? "" : "AND w.id = ?"}
         AND latest.sender = 'system'
         AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id = w.id)
       ORDER BY latest.created_at, w.id LIMIT ?`,

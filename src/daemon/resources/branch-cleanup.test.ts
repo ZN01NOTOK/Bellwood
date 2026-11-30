@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { delimiter, dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import { addWorktree, isBranchSquashMergedToMain } from "../git/index.ts";
 import {
+  branchDecisionProjectId,
   createBranchCleanup,
   type BranchCleanupLedger,
   type ManagedBranchProject,
@@ -57,6 +59,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -256,7 +259,7 @@ describe("createBranchCleanup", () => {
       log: () => {},
       now: () => nowMs,
     });
-    expect(await missing.inspect()).toEqual({ held: [], repos: [], complete: false });
+    expect(await missing.inspect()).toMatchObject({ held: [], repos: [], complete: false });
   });
 
   it("does not delete an earlier relay branch when a later squash-merged branch reverted its file edit and made another edit to that same file", async () => {
@@ -412,5 +415,145 @@ describe("createBranchCleanup", () => {
       deleted: run.deleted.map((entry) => entry.branch),
       exists: branchExists(first),
     }).toEqual({ merged: false, held: [first], deleted: [final], exists: true });
+  });
+
+  it("B1: branchDecisionProjectId parses positive integer project IDs and returns null for malformed keys", () => {
+    expect(branchDecisionProjectId("1:hub/12-wip")).toBe(1);
+    expect(branchDecisionProjectId("42:hub/feature:sub:branch")).toBe(42);
+    expect(branchDecisionProjectId("0:hub/x")).toBeNull();
+    expect(branchDecisionProjectId("-1:hub/x")).toBeNull();
+    expect(branchDecisionProjectId("abc:hub/x")).toBeNull();
+    expect(branchDecisionProjectId("no-colon")).toBeNull();
+    expect(branchDecisionProjectId(":hub/x")).toBeNull();
+    expect(branchDecisionProjectId("1:")).toBeNull();
+    expect(branchDecisionProjectId("1.5:hub/x")).toBeNull();
+    expect(branchDecisionProjectId(" 1:hub/x")).toBeNull();
+  });
+
+  it("B2: treats a plain non-git project directory as complete with zero error logs alongside a healthy git repository", async () => {
+    const base = git(repo, "rev-parse", "HEAD");
+    createCommitOnBranch("hub/60-held", "held.txt", "wip\n");
+    const plainDir = join(root, "plain-project");
+    mkdirSync(plainDir, { recursive: true });
+
+    const workers: ManagedBranchWorkerRef[] = [
+      { workerId: 60, projectId: 1, branch: "hub/60-held", baseCommit: base, status: "ended", inActiveGraph: false, endedAt: T0 - 8 * DAY_MS },
+    ];
+    const projects: ManagedBranchProject[] = [
+      { projectId: 1, projectName: "git-repo", repoFolder: repo },
+      { projectId: 2, projectName: "plain-dir", repoFolder: plainDir },
+    ];
+    const logs: string[] = [];
+    const cleanup = createBranchCleanup({ ledger: makeLedger(workers, projects), log: (line) => logs.push(line), now: () => nowMs });
+
+    const inspected = await cleanup.inspect();
+    expect(inspected.complete).toBe(true);
+    expect(inspected.incompleteProjectIds).toEqual([]);
+    expect(inspected.repos.map((r) => r.projectId)).toEqual([1]);
+    expect(inspected.held.map((h) => h.targetKey)).toEqual(["1:hub/60-held"]);
+    expect(logs).toEqual([]);
+
+    const run = await cleanup.runOnce();
+    expect(run.complete).toBe(true);
+    expect(run.incompleteProjectIds).toEqual([]);
+    expect(logs).toEqual([]);
+  });
+
+  it("B3: transitions a plain non-git project cleanly to scanned after git init between two scans without restart", async () => {
+    const evolvingDir = join(root, "evolving");
+    mkdirSync(evolvingDir, { recursive: true });
+    const logs: string[] = [];
+    const workers: ManagedBranchWorkerRef[] = [];
+    const cleanup = createBranchCleanup({
+      ledger: makeLedger(workers, [{ projectId: 7, projectName: "evolving", repoFolder: evolvingDir }]),
+      log: (line) => logs.push(line),
+      now: () => nowMs,
+    });
+
+    const before = await cleanup.inspect();
+    expect(before).toEqual({ held: [], repos: [], complete: true, incompleteProjectIds: [] });
+    expect(logs).toEqual([]);
+
+    git(evolvingDir, "init", "-q", "-b", "main");
+    writeFileSync(join(evolvingDir, "README.md"), "init\n");
+    git(evolvingDir, "add", "README.md");
+    git(evolvingDir, "commit", "-q", "-m", "init");
+    git(evolvingDir, "checkout", "-q", "-b", "hub/61-new");
+    writeFileSync(join(evolvingDir, "new.txt"), "new\n");
+    git(evolvingDir, "add", "new.txt");
+    git(evolvingDir, "commit", "-q", "-m", "new");
+    git(evolvingDir, "checkout", "-q", "main");
+
+    const after = await cleanup.inspect();
+    expect(after.complete).toBe(true);
+    expect(after.incompleteProjectIds).toEqual([]);
+    expect(after.repos.map((r) => r.projectId)).toEqual([7]);
+    expect(after.held.map((h) => h.branch)).toEqual(["hub/61-new"]);
+    expect(logs).toEqual([]);
+  });
+
+  it("B4: marks missing directories, corrupt .git directories, and broken .git gitfiles incomplete while excluding healthy repos and plain non-git folders", async () => {
+    const missingDir = join(root, "missing-dir");
+    const corruptDotGit = join(root, "corrupt-dot-git");
+    mkdirSync(join(corruptDotGit, ".git"), { recursive: true });
+    const brokenGitfile = join(root, "broken-gitfile");
+    mkdirSync(brokenGitfile, { recursive: true });
+    writeFileSync(join(brokenGitfile, ".git"), "gitdir: /nonexistent/path/to/gitdir\n");
+    const plainDir = join(root, "plain-sibling");
+    mkdirSync(plainDir, { recursive: true });
+
+    const projects: ManagedBranchProject[] = [
+      { projectId: 1, projectName: "healthy", repoFolder: repo },
+      { projectId: 2, projectName: "missing", repoFolder: missingDir },
+      { projectId: 3, projectName: "corrupt", repoFolder: corruptDotGit },
+      { projectId: 4, projectName: "broken-file", repoFolder: brokenGitfile },
+      { projectId: 5, projectName: "plain", repoFolder: plainDir },
+    ];
+    const cleanup = createBranchCleanup({ ledger: makeLedger([], projects), log: () => {}, now: () => nowMs });
+
+    const inspected = await cleanup.inspect();
+    expect(inspected.complete).toBe(false);
+    expect(inspected.incompleteProjectIds).toEqual([2, 3, 4]);
+    expect(inspected.repos.map((r) => r.projectId)).toEqual([1]);
+
+    const run = await cleanup.runOnce();
+    expect(run.complete).toBe(false);
+    expect(run.incompleteProjectIds).toEqual([2, 3, 4]);
+  });
+
+  it("B5: marks a project incomplete when computing a per-branch merge verdict fails", async () => {
+    const base = git(repo, "rev-parse", "HEAD");
+    createCommitOnBranch("hub/62-fail", "fail.txt", "wip\n");
+    writeFileSync(join(repo, "main-advance.txt"), "main\n");
+    git(repo, "add", "main-advance.txt");
+    git(repo, "commit", "-q", "-m", "advance main");
+    const workers: ManagedBranchWorkerRef[] = [
+      { workerId: 62, projectId: 1, branch: "hub/62-fail", baseCommit: base, status: "ended", inActiveGraph: false, endedAt: T0 - 8 * DAY_MS },
+    ];
+
+    const realGit =
+      process.platform === "win32"
+        ? execFileSync("where.exe", ["git.exe"], { encoding: "utf8", windowsHide: true }).trim().split(/\r?\n/)[0]!.trim()
+        : execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+    const fakeBin = join(root, "fake-git-verdict");
+    writeExecutableNodeScript(
+      join(fakeBin, "git"),
+      `
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args.includes("diff-tree")) {
+  process.stderr.write("simulated diff-tree failure\\n");
+  process.exit(2);
+}
+const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+process.exit(res.status ?? 1);
+`,
+    );
+    vi.stubEnv("PATH", `${fakeBin}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+
+    const cleanup = createBranchCleanup({ ledger: makeLedger(workers), log: () => {}, now: () => nowMs });
+    const inspected = await cleanup.inspect();
+    expect(inspected.complete).toBe(false);
+    expect(inspected.incompleteProjectIds).toEqual([1]);
   });
 });

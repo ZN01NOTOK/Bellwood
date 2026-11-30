@@ -1,19 +1,23 @@
 // 真 git、临时目录：判断仓库、没提交的改动、建 worktree（M3 W1，计划的测试表）。
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GIT_TIMEOUT_MS } from "../../shared/limits.ts";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import {
   addWorktree,
+  backgroundGitOptions,
   deleteLocalBranch,
+  GIT_READONLY_ARGS,
   GitError,
   hasUncommittedChanges,
   inspectWorktreeLink,
   isBranchMergedToMain,
   isBranchSquashMergedToMain,
   isCommitMergedToMain,
+  isPlainNonGitDirectory,
   isRepoWithCommit,
   listLocalBranches,
   moveWorktree,
@@ -24,6 +28,7 @@ import {
   probeWorkspace,
   probeWorktreeForRemoval,
   pruneWorktrees,
+  runGitBackground,
 } from "./index.ts";
 
 let emptyGitConfig: string;
@@ -700,5 +705,237 @@ describe("自动清理用的探测：中间状态、detached HEAD 保底、孤�
     await deleteLocalBranch(repo, "hub/10-squash", commitOf("hub/10-squash"));
     expect((await listLocalBranches(repo, "hub/")).map((b) => b.name)).not.toContain("hub/10-squash");
     expect(() => git(repo, "config", "--get", "branch.hub/10-squash.description")).toThrow();
+  });
+});
+
+function resolveRealGit(): string {
+  return process.platform === "win32"
+    ? execFileSync("where.exe", ["git.exe"], { encoding: "utf8", windowsHide: true }).trim().split(/\r?\n/)[0]!.trim()
+    : execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+}
+
+function hasConfigPair(argv: readonly string[], pair: string): boolean {
+  for (let i = 0; i < argv.length - 1; i++) {
+    if (argv[i] === "-c" && argv[i + 1] === pair) return true;
+  }
+  return false;
+}
+
+describe("non-git classification and background git runner acceptance", () => {
+  it("G1: isPlainNonGitDirectory distinguishes plain directories from missing paths, files, corrupt .git dirs, broken gitfiles, and dangling symlinks", () => {
+    expect(hasConfigPair(GIT_READONLY_ARGS, "core.fsmonitor=false")).toBe(true);
+    expect(hasConfigPair(GIT_READONLY_ARGS, "gc.auto=0")).toBe(true);
+    expect(hasConfigPair(GIT_READONLY_ARGS, "maintenance.auto=false")).toBe(true);
+
+    const notRepoRun = { code: 128, stderr: "fatal: not a git repository (or any of the parent directories): .git\n" };
+    const plainDir = join(root, "plain-dir");
+    mkdirSync(plainDir, { recursive: true });
+    expect(isPlainNonGitDirectory(plainDir, notRepoRun)).toBe(true);
+    expect(isPlainNonGitDirectory(plainDir, { code: 1, stderr: notRepoRun.stderr })).toBe(false);
+    expect(isPlainNonGitDirectory(plainDir, { code: 128, stderr: "fatal: permission denied\n" })).toBe(false);
+
+    expect(isPlainNonGitDirectory(join(root, "missing-dir"), notRepoRun)).toBe(false);
+
+    const regularFile = join(root, "plain-file.txt");
+    writeFileSync(regularFile, "x\n");
+    expect(isPlainNonGitDirectory(regularFile, notRepoRun)).toBe(false);
+
+    const corruptDotGit = join(root, "corrupt-dot-git");
+    mkdirSync(join(corruptDotGit, ".git"), { recursive: true });
+    expect(isPlainNonGitDirectory(corruptDotGit, notRepoRun)).toBe(false);
+
+    const brokenGitfile = join(root, "broken-gitfile");
+    mkdirSync(brokenGitfile, { recursive: true });
+    writeFileSync(join(brokenGitfile, ".git"), "gitdir: /nonexistent/path/to/gitdir\n");
+    expect(isPlainNonGitDirectory(brokenGitfile, { code: 128, stderr: "fatal: not a git repository: (null)\n" })).toBe(false);
+
+    if (process.platform !== "win32") {
+      const danglingLinkDir = join(root, "dangling-symlink");
+      mkdirSync(danglingLinkDir, { recursive: true });
+      symlinkSync(join(root, "no-such-target"), join(danglingLinkDir, ".git"));
+      expect(isPlainNonGitDirectory(danglingLinkDir, notRepoRun)).toBe(false);
+    }
+  });
+
+  it("G2: runGitBackground passes lock-avoidance and auto-maintenance-disable flags/env and rejects immediately with AbortError on AbortSignal", async () => {
+    const repo = makeRepo("bg-runner");
+    const realGit = resolveRealGit();
+    const recordFile = join(root, "bg-spy.jsonl");
+    const startedMarker = join(root, "bg-hang.started");
+    const binDir = join(root, "bg-spy-bin");
+    writeExecutableNodeScript(
+      join(binDir, "git"),
+      `
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+  argv: args,
+  env: {
+    GIT_OPTIONAL_LOCKS: process.env.GIT_OPTIONAL_LOCKS ?? null,
+    GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT ?? null,
+    LC_ALL: process.env.LC_ALL ?? null,
+  },
+}) + "\\n");
+if (args.includes("hang-test")) {
+  fs.writeFileSync(${JSON.stringify(startedMarker)}, String(process.pid));
+  setInterval(() => {}, 60000);
+} else {
+  const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+  process.exit(res.status ?? 1);
+}
+`,
+    );
+    vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+
+    const ok = await runGitBackground(repo, ["rev-parse", "HEAD"]);
+    expect(ok.code).toBe(0);
+    const records = readFileSync(recordFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { argv: string[]; env: Record<string, string | null> });
+    expect(records).toHaveLength(1);
+    expect(hasConfigPair(records[0]!.argv, "core.fsmonitor=false")).toBe(true);
+    expect(hasConfigPair(records[0]!.argv, "gc.auto=0")).toBe(true);
+    expect(hasConfigPair(records[0]!.argv, "maintenance.auto=false")).toBe(true);
+    expect(records[0]!.env).toEqual({ GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" });
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preErr = await runGitBackground(repo, ["rev-parse", "HEAD"], { signal: preAborted.signal }).catch((e) => e);
+    expect(preErr).toMatchObject({ name: "AbortError" });
+    expect(readFileSync(recordFile, "utf8").trim().split("\n")).toHaveLength(1);
+
+    const liveController = new AbortController();
+    const hanging = runGitBackground(repo, ["hang-test"], { timeoutMs: 30_000, signal: liveController.signal });
+    await vi.waitFor(() => expect(existsSync(startedMarker)).toBe(true), { timeout: 5_000 });
+    liveController.abort();
+    const abortErr = await hanging.catch((e) => e);
+    expect(abortErr).toMatchObject({ name: "AbortError" });
+    expect(abortErr).not.toBeInstanceOf(GitError);
+  }, 10_000);
+
+  it("G3: background git cleanup helpers pass lock-avoidance and auto-maintenance-disable flags and env on every invocation", async () => {
+    const repo = makeRepo("bg-helpers");
+    const wt = join(root, "wt", "bg");
+    const { baseCommit } = await addWorktree({ repoFolder: repo, worktreePath: wt, branch: "hub/bg-merged" });
+    writeFileSync(join(wt, "feat.txt"), "feat\n");
+    git(wt, "add", "-A");
+    git(wt, "commit", "-q", "-m", "feat");
+    const mergedTip = git(wt, "rev-parse", "HEAD");
+    git(repo, "merge", "--no-ff", "-q", "-m", "merge bg", "hub/bg-merged");
+
+    git(wt, "checkout", "-q", "--detach");
+    writeFileSync(join(wt, "detached.txt"), "d\n");
+    git(wt, "add", "-A");
+    git(wt, "commit", "-q", "-m", "detached");
+    const orphanCommit = git(wt, "rev-parse", "HEAD");
+
+    const intoDir = join(root, "trash", "stage");
+    mkdirSync(intoDir, { recursive: true });
+
+    const realGit = resolveRealGit();
+    const recordFile = join(root, "helpers-spy.jsonl");
+    const binDir = join(root, "helpers-spy-bin");
+    writeExecutableNodeScript(
+      join(binDir, "git"),
+      `
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(recordFile)}, JSON.stringify({
+  argv: args,
+  env: {
+    GIT_OPTIONAL_LOCKS: process.env.GIT_OPTIONAL_LOCKS ?? null,
+    GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT ?? null,
+    LC_ALL: process.env.LC_ALL ?? null,
+  },
+}) + "\\n");
+const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+process.exit(res.status ?? 1);
+`,
+    );
+    vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+
+    expect(await isBranchMergedToMain(repo, "hub/bg-merged", baseCommit)).toBe(true);
+    expect(await isCommitMergedToMain(repo, mergedTip)).toBe(true);
+    expect(await pinDetachedHead(repo, orphanCommit, "99")).toBe(`hub/detached-99-${orphanCommit.slice(0, 8)}`);
+    await moveWorktree(repo, wt, intoDir);
+    rmSync(join(intoDir, "bg"), { recursive: true, force: true });
+    await pruneWorktrees(repo);
+    await deleteLocalBranch(repo, "hub/bg-merged", mergedTip);
+
+    const records = readFileSync(recordFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { argv: string[]; env: Record<string, string | null> });
+    expect(records.length).toBeGreaterThanOrEqual(8);
+    expect(records.some((r) => r.argv.includes("merge-base"))).toBe(true);
+    expect(records.some((r) => r.argv.includes("worktree") && r.argv.includes("prune"))).toBe(true);
+    expect(records.some((r) => r.argv.includes("update-ref"))).toBe(true);
+
+    for (const record of records) {
+      expect(hasConfigPair(record.argv, "core.fsmonitor=false"), `missing fsmonitor=false in ${record.argv.join(" ")}`).toBe(true);
+      expect(hasConfigPair(record.argv, "gc.auto=0"), `missing gc.auto=0 in ${record.argv.join(" ")}`).toBe(true);
+      expect(hasConfigPair(record.argv, "maintenance.auto=false"), `missing maintenance.auto=false in ${record.argv.join(" ")}`).toBe(true);
+      expect(record.env, `wrong env in ${record.argv.join(" ")}`).toEqual({
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_TERMINAL_PROMPT: "0",
+        LC_ALL: "C",
+      });
+    }
+  });
+
+  it("G4: listLocalBranches throws GitError('not_a_repo') for plain non-git folders, 'git_failed' for corrupt/broken/missing paths, and [] for empty git init repos", async () => {
+    const plainDir = join(root, "plain-no-git");
+    mkdirSync(plainDir, { recursive: true });
+    const plainErr = await listLocalBranches(plainDir, "hub/").catch((e) => e);
+    expect(plainErr).toBeInstanceOf(GitError);
+    expect(plainErr.kind).toBe("not_a_repo");
+
+    const corruptDotGit = join(root, "corrupt-dot-git-list");
+    mkdirSync(join(corruptDotGit, ".git"), { recursive: true });
+    const corruptErr = await listLocalBranches(corruptDotGit, "hub/").catch((e) => e);
+    expect(corruptErr).toBeInstanceOf(GitError);
+    expect(corruptErr.kind).toBe("git_failed");
+
+    const brokenGitfile = join(root, "broken-gitfile-list");
+    mkdirSync(brokenGitfile, { recursive: true });
+    writeFileSync(join(brokenGitfile, ".git"), "gitdir: /nonexistent/path/to/gitdir\n");
+    const brokenErr = await listLocalBranches(brokenGitfile, "hub/").catch((e) => e);
+    expect(brokenErr).toBeInstanceOf(GitError);
+    expect(brokenErr.kind).toBe("git_failed");
+
+    const missingErr = await listLocalBranches(join(root, "does-not-exist"), "hub/").catch((e) => e);
+    expect(missingErr).toBeInstanceOf(GitError);
+    expect(missingErr.kind).toBe("git_failed");
+
+    const emptyInit = makeRepo("empty-init", { commit: false });
+    expect(await listLocalBranches(emptyInit, "hub/")).toEqual([]);
+  });
+
+  it("G5: backgroundGitOptions defaults timeoutMs to GIT_TIMEOUT_MS, preserves explicit overrides, and composes AbortSignals", () => {
+    const defaults = backgroundGitOptions();
+    expect(defaults.timeoutMs).toBe(GIT_TIMEOUT_MS);
+    expect(defaults.signal).toBeUndefined();
+
+    const custom = backgroundGitOptions({ timeoutMs: 1_234 });
+    expect(custom.timeoutMs).toBe(1_234);
+
+    const caller = new AbortController();
+    const shutdown = new AbortController();
+    const combined1 = backgroundGitOptions({ signal: caller.signal }, shutdown.signal);
+    expect(combined1.timeoutMs).toBe(GIT_TIMEOUT_MS);
+    expect(combined1.signal?.aborted).toBe(false);
+    caller.abort();
+    expect(combined1.signal?.aborted).toBe(true);
+
+    const caller2 = new AbortController();
+    const shutdown2 = new AbortController();
+    const combined2 = backgroundGitOptions({ timeoutMs: 777, signal: caller2.signal }, shutdown2.signal);
+    expect(combined2.timeoutMs).toBe(777);
+    expect(combined2.signal?.aborted).toBe(false);
+    shutdown2.abort();
+    expect(combined2.signal?.aborted).toBe(true);
   });
 });

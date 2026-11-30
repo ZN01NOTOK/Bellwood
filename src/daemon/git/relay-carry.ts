@@ -1,6 +1,6 @@
 // Invariant: relay merge verification is read-only, never invokes repository diff or merge drivers, and fails closed on any reverted hunk, restored deletion, deleted addition, or diverged binary change.
 import { SQUASH_MERGE_RELAY_DEPTH_MAX } from "../../shared/limits.ts";
-import { GIT_READONLY_ARGS, GIT_READONLY_ENV, failedGit, runGit } from "./git.ts";
+import { type GitOptions, failedGit, runGitBackground } from "./git.ts";
 
 export interface RawTreeChange {
   readonly path: string;
@@ -28,14 +28,14 @@ export interface ParsedFileDiff {
 export interface RelayCarryInput {
   readonly repoFolder: string;
   readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
   readonly ownMergeBase: string;
   readonly branchCommit: string;
   readonly containingMergeBase: string;
   readonly containingCommit: string;
 }
 
-const DIFF_READONLY_ARGS: readonly string[] = [...GIT_READONLY_ARGS, "-c", "core.quotePath=false", "-c", "diff.external="];
-const PROBE_ENV: Readonly<Record<string, string>> = { ...GIT_READONLY_ENV, LC_ALL: "C" };
+const DIFF_READONLY_ARGS: readonly string[] = ["-c", "core.quotePath=false", "-c", "diff.external="];
 const RAW_ENTRY_RE = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([A-Z][0-9]*)$/;
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const PATH_BATCH_SIZE = 100;
@@ -272,20 +272,15 @@ export function hunksCoverOwnDiff(
   });
 }
 
-async function rawDiffTree(repoFolder: string, timeoutMs: number, fromTree: string, toTree: string): Promise<Map<string, RawTreeChange>> {
-  const run = await runGit(
-    repoFolder,
-    [...DIFF_READONLY_ARGS, "diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", "--raw", fromTree, toTree],
-    timeoutMs,
-    PROBE_ENV,
-  );
+async function rawDiffTree(repoFolder: string, options: GitOptions, fromTree: string, toTree: string): Promise<Map<string, RawTreeChange>> {
+  const run = await runGitBackground(repoFolder, [...DIFF_READONLY_ARGS, "diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", "--raw", fromTree, toTree], options);
   if (run.code !== 0) throw failedGit("git diff-tree --raw", run);
   return parseRawTreeDiff(run.stdout);
 }
 
 async function unifiedZeroDiff(
   repoFolder: string,
-  timeoutMs: number,
+  options: GitOptions,
   fromTree: string,
   toTree: string,
   paths: readonly string[],
@@ -293,9 +288,7 @@ async function unifiedZeroDiff(
   const merged = new Map<string, ParsedFileDiff>();
   for (let i = 0; i < paths.length; i += PATH_BATCH_SIZE) {
     const batch = paths.slice(i, i + PATH_BATCH_SIZE);
-    const run = await runGit(
-      repoFolder,
-      [
+    const run = await runGitBackground(repoFolder, [
         ...DIFF_READONLY_ARGS,
         "diff-tree",
         "-p",
@@ -309,10 +302,7 @@ async function unifiedZeroDiff(
         toTree,
         "--",
         ...batch,
-      ],
-      timeoutMs,
-      PROBE_ENV,
-    );
+      ], options);
     if (run.code !== 0) throw failedGit("git diff-tree -p -U0", run);
     for (const [path, diff] of parseUnifiedZeroHunks(run.stdout)) merged.set(path, diff);
   }
@@ -326,9 +316,7 @@ async function hasIntermediateRevertToBase(
 ): Promise<boolean> {
   for (let i = 0; i < paths.length; i += PATH_BATCH_SIZE) {
     const batch = paths.slice(i, i + PATH_BATCH_SIZE);
-    const run = await runGit(
-      input.repoFolder,
-      [
+    const run = await runGitBackground(input.repoFolder, [
         ...DIFF_READONLY_ARGS,
         "log",
         "--first-parent",
@@ -342,10 +330,7 @@ async function hasIntermediateRevertToBase(
         `${input.branchCommit}..${input.containingCommit}`,
         "--",
         ...batch,
-      ],
-      input.timeoutMs,
-      PROBE_ENV,
-    );
+      ], input);
     if (run.code !== 0) throw failedGit("git log --first-parent --raw", run);
     const parts = run.stdout.split("\0");
     for (let idx = 0; idx < parts.length; idx++) {
@@ -368,15 +353,15 @@ async function hasIntermediateRevertToBase(
  * Postcondition: returns true only when containingCommit retains or refines every file change that branchCommit introduced relative to ownMergeBase, with no reverted hunk, restored deletion, deleted addition, intermediate revert to base, main-merge dropped conflict, or diverged binary blob; never writes git objects or runs repository drivers.
  */
 export async function verifyRelayCarriesChanges(input: RelayCarryInput): Promise<boolean> {
-  const { repoFolder, timeoutMs, ownMergeBase, branchCommit, containingMergeBase, containingCommit } = input;
-  const ownRaw = await rawDiffTree(repoFolder, timeoutMs, ownMergeBase, branchCommit);
+  const { repoFolder, ownMergeBase, branchCommit, containingMergeBase, containingCommit } = input;
+  const ownRaw = await rawDiffTree(repoFolder, input, ownMergeBase, branchCommit);
   if (ownRaw.size === 0) return false;
 
-  const containingFromOwnRaw = await rawDiffTree(repoFolder, timeoutMs, ownMergeBase, containingCommit);
+  const containingFromOwnRaw = await rawDiffTree(repoFolder, input, ownMergeBase, containingCommit);
   const containingNetRaw =
     containingMergeBase === ownMergeBase
       ? containingFromOwnRaw
-      : await rawDiffTree(repoFolder, timeoutMs, containingMergeBase, containingCommit);
+      : await rawDiffTree(repoFolder, input, containingMergeBase, containingCommit);
 
   const divergedPaths: string[] = [];
   for (const [path, ownChange] of ownRaw) {
@@ -409,11 +394,11 @@ export async function verifyRelayCarriesChanges(input: RelayCarryInput): Promise
   if (await hasIntermediateRevertToBase(input, ownRaw, divergedPaths)) return false;
 
   const [ownDiff, contDiff, mainDiff] = await Promise.all([
-    unifiedZeroDiff(repoFolder, timeoutMs, ownMergeBase, branchCommit, divergedPaths),
-    unifiedZeroDiff(repoFolder, timeoutMs, ownMergeBase, containingCommit, divergedPaths),
+    unifiedZeroDiff(repoFolder, input, ownMergeBase, branchCommit, divergedPaths),
+    unifiedZeroDiff(repoFolder, input, ownMergeBase, containingCommit, divergedPaths),
     containingMergeBase === ownMergeBase
       ? Promise.resolve(undefined)
-      : unifiedZeroDiff(repoFolder, timeoutMs, ownMergeBase, containingMergeBase, divergedPaths),
+      : unifiedZeroDiff(repoFolder, input, ownMergeBase, containingMergeBase, divergedPaths),
   ]);
 
   for (const path of divergedPaths) {

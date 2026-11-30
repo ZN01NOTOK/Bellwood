@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -9,11 +9,12 @@ import { findExecutable } from "../../shared/paths.ts";
 import { firstEnvKey, normalizePathForComparison, resolveSpawn } from "../platform/index.ts";
 
 /** A repo's core.fsmonitor can point at a script that git runs while reading the index, so untrusted repos are listed with it disabled and without optional locks. */
-export const GIT_READONLY_ARGS: readonly string[] = ["-c", "core.fsmonitor=false", "-c", "gc.auto=0"];
+export const GIT_READONLY_ARGS: readonly string[] = ["-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
 export const GIT_READONLY_ENV: Readonly<Record<string, string>> = { GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
 
 export interface GitOptions {
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface AddWorktreeOptions extends GitOptions {
@@ -33,6 +34,7 @@ export type GitErrorKind =
   | "git_missing"
   | "timeout"
   | "git_failed"
+  | "not_a_repo"
   | "branch_taken"
   | "path_taken";
 
@@ -45,7 +47,7 @@ export class GitError extends Error {
   }
 }
 
-interface GitRun {
+export interface GitRun {
   code: number;
   stdout: string;
   stderr: string;
@@ -89,8 +91,10 @@ export function runGit(
   timeoutMs: number,
   extraEnv: Record<string, string> = {},
   stdin?: string,
+  signal?: AbortSignal,
 ): Promise<GitRun> {
   return new Promise((resolvePromise, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Git operation aborted", "AbortError"));
     const prefixArgs =
       process.platform === "win32"
         ? ["-c", "core.longpaths=true", "-C", folder]
@@ -102,6 +106,7 @@ export function runGit(
       invocation.args,
       {
         timeout: timeoutMs,
+        signal,
         ...(process.platform === "win32"
           ? { windowsHide: true, windowsVerbatimArguments: invocation.windowsVerbatimArguments }
           : { killSignal: "SIGKILL" as const }),
@@ -112,6 +117,7 @@ export function runGit(
       (error, stdout, stderr) => {
         if (!error) return resolvePromise({ code: 0, stdout, stderr });
         const err = error as NodeJS.ErrnoException & { killed?: boolean };
+        if (err.name === "AbortError") return reject(err);
         if (err.killed) return reject(new GitError("timeout", `git 超过 ${Math.round(timeoutMs / 1000)} 秒没有结束，已中止（git ${args.join(" ")}）。`));
         if (err.code === "ENOENT") return reject(new GitError("git_missing", "找不到 git 程序，请先安装 git，并确认它在 PATH 里。"));
         if (typeof err.code === "number") return resolvePromise({ code: err.code, stdout, stderr });
@@ -128,6 +134,40 @@ export function runGit(
 export function failedGit(what: string, run: GitRun): GitError {
   const detail = run.stderr.trim() || run.stdout.trim() || `退出码 ${run.code}`;
   return new GitError("git_failed", `${what} 失败：${detail}`);
+}
+
+/**
+ * Precondition: optional caller GitOptions and optional daemon/runner shutdown AbortSignal.
+ * Postcondition: returns GitOptions with timeoutMs defaulting to GIT_TIMEOUT_MS (preserving any explicit caller timeoutMs) and signal combining caller and shutdown signals so either aborts in-flight background git commands.
+ */
+export function backgroundGitOptions(options?: GitOptions, shutdownSignal?: AbortSignal): GitOptions {
+  const signal = options?.signal && shutdownSignal ? AbortSignal.any([options.signal, shutdownSignal]) : options?.signal ?? shutdownSignal;
+  return { timeoutMs: options?.timeoutMs ?? GIT_TIMEOUT_MS, signal };
+}
+
+/**
+ * Precondition: folder is a path passed to git -C and args are git subcommand arguments.
+ * Postcondition: runs git with background lock-avoidance and auto-maintenance-disabled args (core.fsmonitor=false, gc.auto=0, maintenance.auto=false) and env (GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, LC_ALL=C); when options.signal is already aborted or aborts mid-flight, kills the child process immediately and rejects with an AbortError rather than GitError("timeout").
+ */
+export function runGitBackground(
+  folder: string,
+  args: readonly string[],
+  options: GitOptions & { extraEnv?: Readonly<Record<string, string>>; stdin?: string } = {},
+): Promise<GitRun> {
+  return runGit(folder, [...GIT_READONLY_ARGS, ...args], options.timeoutMs ?? GIT_TIMEOUT_MS, { ...options.extraEnv, ...GIT_READONLY_ENV, LC_ALL: "C" }, options.stdin, options.signal);
+}
+
+/**
+ * Precondition: folder is a filesystem path and run came from a git invocation executed with LC_ALL=C.
+ * Postcondition: returns true only when folder exists as a directory, has no .git entry (file, directory, or symlink), and git exited 128 reporting repository discovery failure; missing folders, corrupt .git directories, and broken .git files return false.
+ */
+export function isPlainNonGitDirectory(folder: string, run: Pick<GitRun, "code" | "stderr">): boolean {
+  if (run.code !== 128 || !/^fatal: not a git repository\b/m.test(run.stderr)) return false;
+  try {
+    return statSync(folder).isDirectory() && lstatSync(join(folder, ".git"), { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
 }
 
 const failed = failedGit;
@@ -262,13 +302,8 @@ export async function isBranchMergedToMain(
   options: GitOptions = {},
 ): Promise<boolean> {
   if (baseCommit === null) return false;
-  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const branchRef = `refs/heads/${branch}`;
-  const refsRun = await runGit(
-    repoFolder,
-    ["for-each-ref", "--format=%(refname) %(objectname)", branchRef, ...MAIN_TARGET_REFS],
-    timeoutMs,
-  );
+  const refsRun = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(refname) %(objectname)", branchRef, ...MAIN_TARGET_REFS], options);
   if (refsRun.code !== 0) throw failed("git for-each-ref", refsRun);
 
   let branchCommit: string | null = null;
@@ -285,13 +320,7 @@ export async function isBranchMergedToMain(
   }
   if (branchCommit === null || branchCommit === baseCommit) return false;
 
-  for (const targetCommit of targetCommits) {
-    if (branchCommit === targetCommit) return true;
-    const ancRun = await runGit(repoFolder, ["merge-base", "--is-ancestor", branchCommit, targetCommit], timeoutMs);
-    if (ancRun.code === 0) return true;
-    if (ancRun.code !== 1) throw failed("git merge-base --is-ancestor", ancRun);
-  }
-  return false;
+  return isCommitMergedIntoTargets(repoFolder, branchCommit, targetCommits, options);
 }
 
 export type WorktreeRemovalProbe =
@@ -307,7 +336,7 @@ export type WorktreeRemovalProbe =
       untrackedCount: number;
       samplePaths: string[];
     }
-  | { kind: "failed"; error: string };
+  | { kind: "failed"; error: string; timedOut?: boolean };
 
 const MISSING_TRACKED_FILE = "1 .D N... ";
 
@@ -348,14 +377,9 @@ function parsePorcelainV2Path(line: string): string | null {
 }
 
 export async function probeWorktreeForRemoval(worktreePath: string, options: GitOptions = {}): Promise<WorktreeRemovalProbe> {
-  const timeoutMs = options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS;
+  options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
   try {
-    const run = await runGit(
-      worktreePath,
-      [...GIT_READONLY_ARGS, "-c", "core.quotePath=false", "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none"],
-      timeoutMs,
-      { ...GIT_READONLY_ENV, LC_ALL: "C" },
-    );
+    const run = await runGitBackground(worktreePath, ["-c", "core.quotePath=false", "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=none"], options);
     if (run.code === 128 && /not a git repository/i.test(run.stderr)) {
       return {
         kind: "ok",
@@ -392,7 +416,7 @@ export async function probeWorktreeForRemoval(worktreePath: string, options: Git
         }
       }
     }
-    const inProgress = await hasOperationInProgress(worktreePath, timeoutMs);
+    const inProgress = await hasOperationInProgress(worktreePath, options);
     return {
       kind: "ok",
       isRepoWithCommit: hasCommit,
@@ -405,14 +429,15 @@ export async function probeWorktreeForRemoval(worktreePath: string, options: Git
       samplePaths,
     };
   } catch (error) {
-    return { kind: "failed", error: error instanceof Error ? error.message : String(error) };
+    options.signal?.throwIfAborted();
+    return { kind: "failed", ...(error instanceof GitError && error.kind === "timeout" ? { timedOut: true } : {}), error: error instanceof Error ? error.message : String(error) };
   }
 }
 
-async function hasOperationInProgress(worktreePath: string, timeoutMs: number): Promise<boolean> {
+async function hasOperationInProgress(worktreePath: string, options: GitOptions): Promise<boolean> {
   const args = ["rev-parse", "--path-format=absolute"];
   for (const name of IN_PROGRESS_GIT_PATHS) args.push("--git-path", name);
-  const run = await runGit(worktreePath, [...GIT_READONLY_ARGS, ...args], timeoutMs, { ...GIT_READONLY_ENV, LC_ALL: "C" });
+  const run = await runGitBackground(worktreePath, args, options);
   if (run.code !== 0) throw failed("git rev-parse --git-path", run);
   return run.stdout
     .split("\n")
@@ -422,12 +447,7 @@ async function hasOperationInProgress(worktreePath: string, timeoutMs: number): 
 
 export async function resolveCommit(folder: string, ref: string, options: GitOptions = {}): Promise<string | null> {
   if (ref.trim() === "" || ref.startsWith("-")) return null;
-  const run = await runGit(
-    folder,
-    [...GIT_READONLY_ARGS, "rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
-    options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS,
-    { ...GIT_READONLY_ENV, LC_ALL: "C" },
-  );
+  const run = await runGitBackground(folder, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`], { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS });
   if (run.code === 0) {
     const sha = run.stdout.trim();
     return sha === "" ? null : sha;
@@ -438,12 +458,16 @@ export async function resolveCommit(folder: string, ref: string, options: GitOpt
 }
 
 export async function isCommitMergedToMain(repoFolder: string, commit: string, options: GitOptions = {}): Promise<boolean> {
-  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
-  const refsRun = await runGit(repoFolder, ["for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS], timeoutMs);
+  const refsRun = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS], options);
   if (refsRun.code !== 0) throw failed("git for-each-ref", refsRun);
-  for (const target of new Set(refsRun.stdout.split("\n").map((l) => l.trim()).filter((l) => l !== ""))) {
+  const targets = new Set(refsRun.stdout.split("\n").map((line) => line.trim()).filter(Boolean));
+  return isCommitMergedIntoTargets(repoFolder, commit, targets, options);
+}
+
+export async function isCommitMergedIntoTargets(repoFolder: string, commit: string, targets: Iterable<string>, options?: GitOptions): Promise<boolean> {
+  for (const target of targets) {
     if (target === commit) return true;
-    const ancRun = await runGit(repoFolder, ["merge-base", "--is-ancestor", commit, target], timeoutMs);
+    const ancRun = await runGitBackground(repoFolder, ["merge-base", "--is-ancestor", commit, target], options);
     if (ancRun.code === 0) return true;
     if (ancRun.code !== 1) throw failed("git merge-base --is-ancestor", ancRun);
   }
@@ -452,16 +476,11 @@ export async function isCommitMergedToMain(repoFolder: string, commit: string, o
 
 /** Commits on a detached HEAD would vanish with the worktree, so unreachable ones get a branch first. */
 export async function pinDetachedHead(repoFolder: string, head: string, label: string, options: GitOptions = {}): Promise<string | null> {
-  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
-  const containing = await runGit(
-    repoFolder,
-    ["for-each-ref", "--contains", head, "--count=1", "--format=%(refname)", "refs/heads", ...MAIN_TARGET_REFS],
-    timeoutMs,
-  );
+  const containing = await runGitBackground(repoFolder, ["for-each-ref", "--contains", head, "--count=1", "--format=%(refname)", "refs/heads", ...MAIN_TARGET_REFS], options);
   if (containing.code !== 0) throw failed("git for-each-ref --contains", containing);
   if (containing.stdout.trim() !== "") return null;
   const name = `hub/detached-${label}-${head.slice(0, 8)}`;
-  const created = await runGit(repoFolder, ["branch", "--", name, head], timeoutMs, { LC_ALL: "C" });
+  const created = await runGitBackground(repoFolder, ["branch", "--", name, head], options);
   if (created.code !== 0) {
     // A previous run created the branch and then failed later; the branch already on this commit counts as success.
     if ((await resolveCommit(repoFolder, `refs/heads/${name}`, options)) !== head) throw failed("git branch", created);
@@ -493,7 +512,7 @@ export function inspectWorktreeLink(worktreePath: string): WorktreeLink {
   return existsSync(join(target, "HEAD")) ? "linked" : "orphan";
 }
 
-export type OrphanContentProbe = { kind: "ok"; hasContent: boolean; samplePaths?: string[]; dirtyCount?: number } | { kind: "failed"; error: string };
+export type OrphanContentProbe = { kind: "ok"; hasContent: boolean; samplePaths?: string[]; dirtyCount?: number } | { kind: "failed"; error: string; timedOut?: boolean };
 
 export interface ProbeOrphanOptions extends GitOptions {
   /** After the branch is deleted and main moves on, untouched files in an orphan dir still match the base commit, so it is included to avoid false positives. */
@@ -513,12 +532,9 @@ function lstatExists(path: string): boolean {
   }
 }
 
-async function hasCheckoutRemnant(repoFolder: string, dir: string, commits: readonly string[], timeoutMs: number): Promise<boolean> {
+async function hasCheckoutRemnant(repoFolder: string, dir: string, commits: readonly string[], options: GitOptions): Promise<boolean> {
   for (const commit of commits) {
-    const run = await runGit(repoFolder, [...GIT_READONLY_ARGS, "ls-tree", "-z", "--name-only", commit], timeoutMs, {
-      ...GIT_READONLY_ENV,
-      LC_ALL: "C",
-    });
+    const run = await runGitBackground(repoFolder, ["ls-tree", "-z", "--name-only", commit], options);
     if (run.code !== 0) throw failed("git ls-tree", run);
     if (run.stdout.split("\0").some((name) => name !== "" && lstatExists(join(dir, name)))) return true;
   }
@@ -541,15 +557,10 @@ export async function probeOrphanContent(
   ref: string | null,
   options: ProbeOrphanOptions = {},
 ): Promise<OrphanContentProbe> {
-  const timeoutMs = options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS;
+  options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
   let tmp: string | null = null;
   try {
-    const common = await runGit(
-      repoFolder,
-      [...GIT_READONLY_ARGS, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-      timeoutMs,
-      { ...GIT_READONLY_ENV, LC_ALL: "C" },
-    );
+    const common = await runGitBackground(repoFolder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], options);
     if (common.code !== 0) throw failed("git rev-parse --git-common-dir", common);
     const gitDir = common.stdout.trim();
 
@@ -563,59 +574,43 @@ export async function probeOrphanContent(
     };
 
     if (ref !== null) {
-      const resolvedRef = await resolveCommit(repoFolder, ref, { timeoutMs });
+      const resolvedRef = await resolveCommit(repoFolder, ref, options);
       if (resolvedRef === null) throw new GitError("git_failed", `git read-tree 失败：找不到基准引用 ${ref}`);
       addCommit(resolvedRef);
     }
 
-    const mainRefsRun = await runGit(
-      repoFolder,
-      [...GIT_READONLY_ARGS, "for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS],
-      timeoutMs,
-      { ...GIT_READONLY_ENV, LC_ALL: "C" },
-    );
+    const mainRefsRun = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(objectname)", ...MAIN_TARGET_REFS], options);
     if (mainRefsRun.code !== 0) throw failed("git for-each-ref", mainRefsRun);
     const mainCommits: string[] = [];
     for (const line of mainRefsRun.stdout.split("\n")) {
       const sha = line.trim();
       if (sha !== "" && !mainCommits.includes(sha)) mainCommits.push(sha);
     }
-    const repoHead = await resolveCommit(repoFolder, "HEAD", { timeoutMs });
+    const repoHead = await resolveCommit(repoFolder, "HEAD", options);
     if (repoHead !== null && !mainCommits.includes(repoHead)) mainCommits.push(repoHead);
     for (const sha of mainCommits) addCommit(sha);
 
-    const resolvedBase = options.baseCommit ? await resolveCommit(repoFolder, options.baseCommit, { timeoutMs }) : null;
+    const resolvedBase = options.baseCommit ? await resolveCommit(repoFolder, options.baseCommit, options) : null;
     addCommit(resolvedBase);
 
-    if (commits.length > 0 && !(await hasCheckoutRemnant(repoFolder, orphanPath, commits, timeoutMs))) {
+    if (commits.length > 0 && !(await hasCheckoutRemnant(repoFolder, orphanPath, commits, options))) {
       return { kind: "ok", hasContent: false };
     }
 
     tmp = await mkdtemp(join(tmpdir(), "agent-hub-orphan-"));
-    const env = { ...GIT_READONLY_ENV, LC_ALL: "C", GIT_DIR: gitDir, GIT_WORK_TREE: orphanPath, GIT_INDEX_FILE: join(tmp, "index") };
+    const env = { GIT_DIR: gitDir, GIT_WORK_TREE: orphanPath, GIT_INDEX_FILE: join(tmp, "index") };
 
     const checkAgainst = async (commit: string | null, filterPaths: string[] | null): Promise<{ unknownFormat: boolean; paths: string[] }> => {
       if (commit !== null) {
-        const read = await runGit(orphanPath, [...GIT_READONLY_ARGS, "read-tree", commit], timeoutMs, env);
+        const read = await runGitBackground(orphanPath, ["read-tree", commit], { ...options, extraEnv: env });
         if (read.code !== 0) throw failed("git read-tree", read);
-        const lsIgnores = await runGit(
-          orphanPath,
-          [...GIT_READONLY_ARGS, "ls-files", "-z", "--", ".gitignore", ":(glob)**/.gitignore"],
-          timeoutMs,
-          env,
-        );
+        const lsIgnores = await runGitBackground(orphanPath, ["ls-files", "-z", "--", ".gitignore", ":(glob)**/.gitignore"], { ...options, extraEnv: env });
         if (lsIgnores.code !== 0) throw failed("git ls-files", lsIgnores);
         const missingIgnores = lsIgnores.stdout
           .split("\0")
           .filter((relPath) => relPath !== "" && !lstatExists(join(orphanPath, relPath)));
         if (missingIgnores.length > 0) {
-          const skip = await runGit(
-            orphanPath,
-            [...GIT_READONLY_ARGS, "update-index", "--skip-worktree", "-z", "--stdin"],
-            timeoutMs,
-            env,
-            `${missingIgnores.join("\0")}\0`,
-          );
+          const skip = await runGitBackground(orphanPath, ["update-index", "--skip-worktree", "-z", "--stdin"], { ...options, extraEnv: env, stdin: `${missingIgnores.join("\0")}\0` });
           if (skip.code !== 0) throw failed("git update-index", skip);
         }
       }
@@ -632,10 +627,7 @@ export async function probeOrphanContent(
       const remaining: string[] = [];
       const seenPaths = new Set<string>();
       for (const chunk of chunks) {
-        const status = await runGit(
-          orphanPath,
-          [
-            ...GIT_READONLY_ARGS,
+        const status = await runGitBackground(orphanPath, [
             ...(chunk === null ? [] : ["--literal-pathspecs"]),
             "status",
             "--porcelain=v2",
@@ -644,10 +636,7 @@ export async function probeOrphanContent(
             "--untracked-files=normal",
             "--ignore-submodules=none",
             ...(chunk === null ? [] : ["--", ...chunk]),
-          ],
-          timeoutMs,
-          env,
-        );
+          ], { ...options, extraEnv: env });
         if (status.code !== 0) throw failed("git status", status);
         for (const record of status.stdout.split("\0")) {
           if (record === "" || record === "? .git") continue;
@@ -701,10 +690,7 @@ export async function probeOrphanContent(
       mainCommits.length > 0 &&
       suspectPaths.length <= ORPHAN_PATHSPEC_CHUNK
     ) {
-      const revRun = await runGit(
-        repoFolder,
-        [
-          ...GIT_READONLY_ARGS,
+      const revRun = await runGitBackground(repoFolder, [
           "--literal-pathspecs",
           "rev-list",
           `--max-count=${ORPHAN_HISTORY_COMMIT_LIMIT}`,
@@ -712,10 +698,7 @@ export async function probeOrphanContent(
           ...mainCommits,
           "--",
           ...suspectPaths,
-        ],
-        timeoutMs,
-        { ...GIT_READONLY_ENV, LC_ALL: "C" },
-      );
+        ], options);
       if (revRun.code === 0) {
         for (const rawSha of revRun.stdout.split("\n")) {
           const sha = rawSha.trim();
@@ -731,20 +714,21 @@ export async function probeOrphanContent(
 
     return ok(true, suspectPaths ?? []);
   } catch (error) {
-    return { kind: "failed", error: error instanceof Error ? error.message : String(error) };
+    options.signal?.throwIfAborted();
+    return { kind: "failed", ...(error instanceof GitError && error.kind === "timeout" ? { timedOut: true } : {}), error: error instanceof Error ? error.message : String(error) };
   } finally {
     if (tmp !== null) await rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 export async function moveWorktree(repoFolder: string, worktreePath: string, intoDir: string, options: GitOptions = {}): Promise<void> {
-  const run = await runGit(repoFolder, ["worktree", "move", worktreePath, intoDir], options.timeoutMs ?? GIT_TIMEOUT_MS, { LC_ALL: "C" });
+  const run = await runGitBackground(repoFolder, ["worktree", "move", worktreePath, intoDir], options);
   if (run.code !== 0) throw failed("git worktree move", run);
 }
 
 export async function pruneWorktrees(repoFolder: string, options: GitOptions = {}): Promise<void> {
-  const run = await runGit(repoFolder, ["worktree", "prune"], options.timeoutMs ?? GIT_TIMEOUT_MS, { LC_ALL: "C" });
-  if (run.code !== 0) throw failed("git worktree prune", run);
+  const run = await runGitBackground(repoFolder, ["worktree", "prune"], options);
+  if (run.code !== 0 && !isPlainNonGitDirectory(repoFolder, run)) throw failed("git worktree prune", run);
 }
 
 export interface DiffFileStat {
@@ -784,19 +768,14 @@ export async function probeDiffNumstat(
 ): Promise<DiffFileStat[] | null> {
   const trimmed = branch.trim();
   if (trimmed === "" || trimmed.startsWith("-")) return null;
-  const timeoutMs = options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS;
+  options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
   const ranges = [`HEAD...${trimmed}`];
   if (options.baseCommit && /^[0-9a-f]{7,64}$/i.test(options.baseCommit)) {
     ranges.push(`${options.baseCommit}...${trimmed}`);
   }
   for (const range of ranges) {
     try {
-      const run = await runGit(
-        repoFolder,
-        [...GIT_READONLY_ARGS, "-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", "-z", range, "--"],
-        timeoutMs,
-        { ...GIT_READONLY_ENV, LC_ALL: "C" },
-      );
+      const run = await runGitBackground(repoFolder, ["-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", "-z", range, "--"], options);
       if (run.code === 0) return parseDiffNumstatZ(run.stdout);
     } catch {
       return null;

@@ -73,11 +73,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   const location = useMemo(() => ({ scope, page, draft }), [scope, page, draft]);
   const latest = useRef(location);
   latest.current = location;
-  const previousWorker = useRef<number | null>(null);
   useEffect(() => {
-    const id = previousWorker.current;
-    if (id !== null && id !== c.openWorker) targets.delete(id);
-    previousWorker.current = c.openWorker;
+    targets.retainThrough(c.openWorker);
   }, [c.openWorker, targets]);
   const count = pmId === undefined ? 0 : openSideChatsOfPm(state, pmId).length;
   const send = useCallback<SideChatSend>(async (text, files, clientId) => {
@@ -89,7 +86,7 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     if (latest.current === location) {
       setEntry(null);
       openWorkerConversation(result.conversationId);
-    } else targets.delete(result.conversationId);
+    } else targets.take(result.conversationId);
   }, [scope, draft, origin, count, hub.client, targets, location, openWorkerConversation]);
 
   const exit = (workerId?: number) => {

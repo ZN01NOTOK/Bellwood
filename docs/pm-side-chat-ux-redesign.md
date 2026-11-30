@@ -13,7 +13,7 @@
 - [src/shared/side-chat.ts](../src/shared/side-chat.ts) and [src/shared/index.ts](../src/shared/index.ts): Adds `buildSideChatIntroMessage` and `hasSideChatInitialInput` pure contracts for the client-rendered PM intro message and non-empty first-message gating.
 - [src/web/limits.ts](../src/web/limits.ts): Adds `MAX_SIDE_CHAT_RETURN_TARGETS` to bound in-memory return-target history.
 - [src/web/side-panel.ts](../src/web/side-panel.ts): Extends `WorkPanelContent` with the `side_chat_draft` variant, adds `WorkPanelReturnTarget`, and declares `captureSideChatReturnTarget` and `resolveSideChatExit`.
-- [src/web/side-chat-draft.ts](../src/web/side-chat-draft.ts): Declares the scoped client-only side-chat draft store, refresh and PM-switch isolation helpers, bounded return-target map, and lazy first-message submission skeleton.
+- [src/web/side-chat-draft.ts](../src/web/side-chat-draft.ts): Declares the scoped client-only side-chat draft store, refresh and PM-switch isolation helpers, bounded return history, and lazy first-message submission skeleton.
 - [src/web/components/SideChatDraftPane.tsx](../src/web/components/SideChatDraftPane.tsx): Declares the uncreated draft pane and reusable client-rendered `SideChatIntroMessage` component.
 - [src/web/components/SideChatActionBar.tsx](../src/web/components/SideChatActionBar.tsx): Declares the unified `Send to PM` and `Close without sending` action bar plus the inline embedded `SideChatReturnPanel` summary editor (zero modal dialog, zero scrim).
 - [src/web/components/SideChatTriggers.tsx](../src/web/components/SideChatTriggers.tsx): Updates `SideChatHeaderButtonProps` to carry `pmName`, `pmBusy`, and `active` for the labeled header button and hover tooltip.
@@ -86,7 +86,7 @@ That backend architecture holds up cleanly, including read-only isolation, `hub`
 | --- | --- | --- | --- |
 | Uncreated side-chat draft view | Client-only React state scoped by `(deviceKey, pmId, pmConversationId)` in `src/web/side-chat-draft.ts` | `useSideChatDraft` | Previously missing; clicking entry jumped straight to persisted SQLite `workers` rows. |
 | Side-chat draft composer text and staged files | `DraftSlot` and `StagedFiles` under dedicated key `side-chat-draft:<deviceKey>:<pmId>` | `useDraftStore`, `useStagingStore` | Previously absent; no draft existed before creation. |
-| Side-chat return target | Client-only `WorkPanelReturnTarget` captured on entry (`draft.returnTarget` and bounded `Map<ConversationId, WorkPanelReturnTarget>`) | `src/web/side-chat-draft.ts`, `src/web/side-panel.ts` | Previously missing; `workPanelExitsOf` always collapsed back to `#/c/<id>`. |
+| Side-chat return target | Client-only `WorkPanelReturnTarget` captured on entry (`draft.returnTarget` and bounded history of panel visits) | `src/web/side-chat-draft.ts`, `src/web/side-panel.ts` | Previously missing; `workPanelExitsOf` always collapsed back to `#/c/<id>`. |
 | Client-rendered PM intro message | Pure string from `buildSideChatIntroMessage(pmName)` rendered by `SideChatIntroMessage` | `src/shared/side-chat.ts`, `src/web/components/SideChatDraftPane.tsx` | Previously missing; blank `EmptyConversation` gave zero orientation. |
 | Persisted side-chat session | SQLite `conversations(worker)`, `workers`, `worker_side_chats`, `agent_sessions` | `src/daemon/ledger/workers/side-chat.ts` | Unchanged; created lazily only when the user submits message 1 (or moves a non-empty busy draft). |
 
@@ -158,7 +158,7 @@ Screening against `.agents/skills/architect/references/design-red-flags.md`:
 - **Pass-through method.** Avoided by reusing existing `client.startSideChat`, `client.postEndWorker`, `client.draftSideChatSummary`, and `client.returnSideChat` directly.
 - **Split ownership.** Avoided because `useSideChatDraft` is the sole owner of client-only draft state and `returnTargets`; `Conversation`, `WorkPanelShell`, and `App` read and invoke its explicit transitions.
 - **Two ways to do one task.** Avoided by deleting the old eager `start(false)` header path, deleting the buried `End side chat` menu item inside `⋯`, and replacing header-only `ReturnToPmAction` with the single unified `SideChatActionBar`.
-- **Importable internals.** Avoided by keeping return-target map storage and draft key formatting encapsulated behind exported functions.
+- **Importable internals.** Avoided by keeping return history and draft key formatting encapsulated behind exported functions.
 - **Hand-synced list.** Avoided by deriving intro copy from one pure function `buildSideChatIntroMessage` in `src/shared/side-chat.ts` and reusing `SideChatIntroMessage` in both draft and created side-chat views.
 
 #### Patch rationale
@@ -169,12 +169,12 @@ Candidate A is not a patch. It fixes the missing domain states (`side_chat_draft
 
 Every cache, snapshot, and growing collection follows the four rules in `AGENTS.md`:
 
-1. **Invalidation.** `SideChatDraftView` clears immediately on Back, `Hide work panel`, PM switch, device switch, or navigation to another Worker or Info page. Return targets are deleted from the in-memory map on exit and invalidated if the target Worker no longer exists in state. Failed lazy creation preserves the user's draft text and staged files so retrying reuses the same `clientId` without caching failure state.
+1. **Invalidation.** `SideChatDraftView` clears immediately on Back, `Hide work panel`, PM switch, device switch, or navigation to another Worker or Info page. Back consumes one visit at a time. Leaving the chain discards the abandoned visits. Return targets are checked on exit and fall back to the remembered tab if the Worker no longer exists. Failed lazy creation preserves the user's draft text and staged files so retrying reuses the same `clientId` without caching failure state.
 2. **Upper bounds (`src/web/limits.ts`).**
 
 | Constant | Value | One-month sizing rationale |
 | --- | --- | --- |
-| `MAX_SIDE_CHAT_RETURN_TARGETS` | `64` | Bounds the client-only `Map<ConversationId, WorkPanelReturnTarget>` across a month of browser sessions (at most 5 open side chats per PM; oldest entry evicted on insert beyond 64). |
+| `MAX_SIDE_CHAT_RETURN_TARGETS` | `64` | Bounds the client-only return history across a month of browser sessions (at most 5 open side chats per PM; oldest entry evicted on insert beyond 64). |
 
 Backend limits in `src/shared/limits.ts` (`MAX_OPEN_SIDE_CHATS_PER_PM = 5`, `SIDE_CHAT_RETURN_MAX_CHARS = 8_000`, `SIDE_CHAT_RETURN_MAX_BYTES = 32_768`, `SIDE_CHAT_MAX_RETURNS_PER_SESSION = 50`) remain unchanged.
 
@@ -214,6 +214,7 @@ In the implementation PR, delete these superseded paths and doc text so old and 
 - `src/web/components/ActiveTab.tsx`: Extends `ActiveTabProps` with optional `onCloseSideChat` and `closingSideChatIds` props.
 - `src/daemon/ledger/workers/side-chat-ux.acceptance.test.ts`: Runnable Node acceptance tests using real SQLite and real Fastify routes for zero-row draft exit, lazy creation, refresh/PM/device isolation, return-target caps, prompt-cache zero pollution, and read-only boundaries.
 - `src/web/side-chat-ux.acceptance.test.tsx`: Runnable jsdom acceptance tests for labeled header entry with hover tooltip, `SideChatDraftPane` and `SideChatIntroMessage`, return-target navigation, `SideChatActionBar` and inline `SideChatReturnPanel` (asserting zero `role="dialog"`), and `ActiveTab` inline quick-close.
+- Run `pnpm test:side-chat-browser` with the test browser installed. The tests tap the switch edges at 390 x 844, check persisted return messages and Worker state, and trace two nested side chats back to the original Worker.
 
 ### 8. Verification plan
 
@@ -268,7 +269,7 @@ Every scenario states what happens first, what happens next, and what the user s
 
 Every rule in `origin/main:REVIEW.md` whose `Trigger:` matches a path this plan touches:
 
-1. **Growing data has a cap in limits.ts** (`src/web/limits.ts`, `src/web/side-chat-draft.ts`): `MAX_SIDE_CHAT_RETURN_TARGETS = 64` lives in `src/web/limits.ts` (web-only UI cap) and bounds the in-memory return-target map.
+1. **Growing data has a cap in limits.ts** (`src/web/limits.ts`, `src/web/side-chat-draft.ts`): `MAX_SIDE_CHAT_RETURN_TARGETS = 64` lives in `src/web/limits.ts` (web-only UI cap) and bounds the in-memory return history.
 2. **Front-end selectors return stable references** (`src/web/App.tsx`, `src/web/shell-model.ts`, `src/web/side-chat-selectors.ts`, `src/web/side-chat-draft.ts`): Existing `WeakMap` selectors remain intact; new callbacks and memoized slots preserve child `memo` boundaries (`src/web/streaming.test.tsx` asserts 0 rerenders on background pulses).
 3. **Stale in-flight queries never overwrite fresh mutations** (`src/web/**`): Quick-closing a side chat from `Active` invalidates `Completed` through the existing `guardedQueryFn` / `queryGenerationOf` pipeline.
 4. **Interface changes come with a real-browser render** (`src/web/components/**`, `src/web/styles.css`): Planning delivers 7 headless Chromium 2x prototypes under `/tmp/side-chat-ux/proto/` covering wide desktop, hover, draft, active actions, back-to-worker, list quick-close, and `390x844` mobile; implementation verifies live Playwright flows and `pnpm ui:polish`.

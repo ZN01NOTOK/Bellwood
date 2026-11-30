@@ -57,11 +57,11 @@ export function SideChatReturnPanel({ pmName, initialSummary, drafting, draftErr
     <Textarea aria-label="Summary" aria-invalid={invalid} placeholder={drafting ? "Preparing summary…" : "Summary"}
       className="min-h-16 shrink-0" value={summary} disabled={pending}
       onChange={event => { setEdit(event.target.value); setError(""); setInvalid(false); }} />
-    <label htmlFor={switchId} className="flex items-center justify-between gap-2 text-minor">
+    <label htmlFor={switchId} className="flex items-center justify-between gap-2 text-minor pointer-coarse:min-h-11">
       Close side chat after sending<Switch id={switchId} checked={endAfterSend} onCheckedChange={setEnd} disabled={pending} />
     </label>
     {(error || (!edit && draftError)) && <div role="alert" className="text-minor text-danger">{error || draftError}</div>}
-    <div className="flex flex-wrap justify-end gap-2">
+    <div className="flex flex-wrap justify-end gap-2 pointer-coarse:[&>button]:min-h-11">
       <Button variant="ghost" size="sm" disabled={pending} onClick={onCancel}>Cancel</Button>
       <Button size="sm" disabled={drafting || pending || !summary.trim()} onClick={() => void submit()}>
         {endAfterSend ? "Send to PM & close" : "Send to PM"}

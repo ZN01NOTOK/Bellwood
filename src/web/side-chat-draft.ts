@@ -1,4 +1,3 @@
-import { LRUCache } from "lru-cache";
 import { hasSideChatInitialInput, MAX_OPEN_SIDE_CHATS_PER_PM } from "../shared/index.ts";
 import { MAX_SIDE_CHAT_RETURN_TARGETS } from "./limits.ts";
 import type { ConversationId, PmId, StartSideChatRequest, StartSideChatResponse } from "../shared/index.ts";
@@ -14,7 +13,7 @@ export interface ReturnTargetStore {
   set(conversationId: ConversationId, target: WorkPanelReturnTarget): void;
   get(conversationId: ConversationId): WorkPanelReturnTarget | null;
   take(conversationId: ConversationId): WorkPanelReturnTarget | null;
-  delete(conversationId: ConversationId): void;
+  retainThrough(conversationId: ConversationId | null): void;
   readonly size: number;
 }
 
@@ -39,17 +38,20 @@ export function activeSideChatDraftFor(draft: SideChatDraftView | null, scope: S
 }
 
 export function createReturnTargetStore(maxEntries = MAX_SIDE_CHAT_RETURN_TARGETS): ReturnTargetStore {
-  const targets = new LRUCache<ConversationId, WorkPanelReturnTarget>({ max: maxEntries });
+  const visits: { conversationId: ConversationId; target: WorkPanelReturnTarget }[] = [];
+  const lastVisit = (id: ConversationId | null) => visits.findLastIndex(visit => visit.conversationId === id);
   return {
-    set: (id, target) => { targets.set(id, target); },
-    get: id => targets.peek(id) ?? null,
-    take(id) {
-      const target = targets.peek(id) ?? null;
-      targets.delete(id);
-      return target;
+    set(conversationId, target) {
+      visits.push({ conversationId, target });
+      if (visits.length > maxEntries) visits.shift();
     },
-    delete: id => { targets.delete(id); },
-    get size() { return targets.size; },
+    get: id => visits[lastVisit(id)]?.target ?? null,
+    take(id) {
+      const index = lastVisit(id);
+      return index < 0 ? null : visits.splice(index, 1)[0]!.target;
+    },
+    retainThrough(id) { visits.splice(lastVisit(id) + 1); },
+    get size() { return visits.length; },
   };
 }
 

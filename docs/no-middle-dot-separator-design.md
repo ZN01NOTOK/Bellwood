@@ -115,7 +115,7 @@ None for new `src/shared/limits.ts` constants. This change adds zero runtime cac
 1. **Invalidation.** Existing `WeakMap` caches in `src/web/work-status.ts` (`deliveryByGraph`, `slotQueueByGraph`) and `src/web/selectors.ts` (`pmWorkerIndexCache`) remain keyed on immutable input objects and invalidate automatically when inputs change.
 2. **Upper bounds.** Replacement strings are equal to or shorter than the replaced `·`-joined strings, so message, CLI receipt, and handover byte sizes stay within existing `src/shared/limits.ts` caps (300 finished Workers, 30,000 messages, 50,000 step logs). `scripts/middle-dot-guard.ts` runs synchronously in Vitest over repository files and holds no persistent cache.
 3. **Stable front-end references.** `graphDeliveryOf`, `graphSlotQueueOf`, and `pmWorkerIndexOf` keep their exact `WeakMap` reference-stability contract (verified by `src/web/selectors-cache.test.ts` and `src/web/no-middle-dot-ui.acceptance.test.tsx`).
-4. **Measured verification.** `scripts/middle-dot-guard.ts` scans the whole repo in a single synchronous pass alongside `src/code-hygiene.test.ts`; test execution time is verified under `pnpm test:related`.
+4. **Measured verification.** `scripts/middle-dot-guard.ts` scans the whole repo in a single synchronous pass alongside `src/code-hygiene.test.ts`; test execution time is verified locally via `pnpm exec vitest run src/code-hygiene.test.ts` and in cloud 4-shard CI.
 
 ### 5. Cross-vendor and cross-platform unification
 
@@ -266,11 +266,13 @@ Every user requirement and settled rule maps to runnable tests in `src/no-middle
 - Targeted acceptance and hygiene suites (planning baseline and post-implementation):
   - `pnpm typecheck`
   - `pnpm exec vitest run src/code-hygiene.test.ts src/no-middle-dot-separator.acceptance.test.ts src/web/no-middle-dot-ui.acceptance.test.tsx src/docs-guard.test.ts src/user-docs-consistency.test.ts`
-- Full local gate after implementation edits are final:
+- Full local gate after implementation edits are final (never run `pnpm test:related` locally; full regression runs on cloud 4-shard CI after pushing the branch):
   - `pnpm lint`
   - `pnpm typecheck`
-  - `pnpm test:related`
+  - `pnpm exec vitest run <directly added or modified target test files>`
   - `pnpm verify`
+- Cloud regression after push:
+  - Push the branch and wait for cloud 4-shard CI checks (`node scripts/wait-checks.ts <PR>`).
 - Visual checks during implementation and real-environment review:
   - Playwright start-to-finish screenshot sequence or MP4 on isolated Bellwood instance (desktop `1440x900` and mobile `390x844`, resting/hover/empty/error/popover/card/dialog states, before vs after).
   - Headless Chromium SVG XML parse, bounding-box overlap check, and PNG renders of all 12 `docs/screenshots/readme/*.svg` diagrams.

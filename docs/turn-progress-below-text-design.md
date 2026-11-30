@@ -81,7 +81,7 @@ Putting `TurnProgress` above `turn.parts` causes the layout defect even though t
 3. `[Measured]` `src/web/components/Messages.tsx:274` gates `<TurnProgress>` with `{(!running || status != null || (tracked && liveText === ""))}`. When a tracked running turn has checklist steps, non-empty `liveText`, and a momentary `status === null` (for example after reconnect before `session.status` arrives), `Messages.tsx` hides the checklist. Conversely, when `running && status === null && tracked && liveText === ""` and `progress.steps` is empty, `TurnProgress.tsx:177-198` renders an empty `<div className="flex flex-col" data-turn-progress="running" />`, adding a phantom `10px` flex gap. Confirmed by inspecting `Messages.tsx:263-283` and `TurnProgress.tsx:175-199`.
 4. `[Measured]` `src/web/components/RouterTurnRow.tsx:130-185` already renders `AgentHead`, `destinations`, `showReply` Markdown, `isRunning` `StatusShimmer`, `isFailed` error and `Retry`, and finally `[Copy] HH:MM` in that exact order. Confirmed via `read_file`.
 5. `[Measured]` `src/web/components/ForwardReply.tsx:32` renders `<AgentHead identity={identity} onClick={...} />` without `working={state.kind === "waiting"}`, unlike `TurnView` (`Messages.tsx:272`) and `RouterTurnRow` (`RouterTurnRow.tsx:130`). Confirmed via `read_file`.
-6. `[Measured]` `git grep` across `src/web/` and `test/` found only two existing test files asserting the old above-text DOM order: `src/web/components/TurnProgress.test.tsx:157,160-177` and `src/web/agent-status.test.tsx:96,115-122`. All other tests assert single-block presence, timer behavior, or expansion below `Worked for`.
+6. `[Measured]` Three test files asserted the old above-text order at the baseline commit: `src/web/components/TurnProgress.test.tsx`, `src/web/agent-status.test.tsx`, and `src/web/message-flow.test.tsx`. The message-flow tests checked both the live status and the completed `Worked for` row.
 7. `[Measured]` `src/web/components/AgentStatus.tsx:13-17,33-59` renders `Usage limit reached, resets HH:MM` (without shimmer or `ActionElapsed`) when `isWaitingForQuota(session)` is true, and `<RetryNotice>` when `session.apiRetry` is present. Both flow into `TurnProgress` via `status`, so moving `TurnProgress` below reply text moves API retry and rate-limit indicators below reply text automatically.
 
 ### 3. Reference designs and approach comparison
@@ -171,7 +171,7 @@ Deleted or replaced in the implementation PR so old and new paths never coexist:
 - The above-text `<TurnProgress>` mount and outer visibility condition `{(!running || status != null || (tracked && liveText === ""))}` in `src/web/components/Messages.tsx:274-283`.
 - The duplicate running/ended and empty-state branching in `src/web/components/TurnProgress.tsx:175-204`, replaced by `resolveTurnProgressView`.
 - The stale above-text invariant comment in `src/web/components/TurnProgress.tsx:15`.
-- The two superseded above-text DOM-order assertions in `src/web/components/TurnProgress.test.tsx:157,160-177` and `src/web/agent-status.test.tsx:96,115-122` (updated to below-text assertions matching `src/web/turn-progress-placement.test.tsx`).
+- The above-text assertions in `src/web/components/TurnProgress.test.tsx`, `src/web/agent-status.test.tsx`, and `src/web/message-flow.test.tsx`. These tests now check below-text order alongside `src/web/turn-progress-placement.test.tsx`.
 - The top-slot placement sentences in `docs/progress-checklist-design.md:3,38,80` (updated with a pointer note to this design doc).
 
 ### 7. Skeleton files

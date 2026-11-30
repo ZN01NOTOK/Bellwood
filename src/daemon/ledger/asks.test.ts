@@ -129,8 +129,8 @@ describe("项目经理收到用户消息时带着账本里当前还在等的卡"
       prefixes: [
         [
           "【系统：账本里现在还在等用户回答的卡有 2 张。这条消息不一定在回答它们；用户在对话里回答了哪张，用 `" + HUB_COMMAND + " ask close <编号>`（步骤卡用 `" + HUB_COMMAND + " ask close --message <消息编号>`）关掉那张，没回答的留着：",
-          `- #${itemOf(a).id}「要不要发版？」 · 已等 不到 1 分钟`,
-          `- #${itemOf(b).id}「用 A 还是 B？」 · 已等 不到 1 分钟`,
+          `- #${itemOf(a).id}「要不要发版？」，已等 不到 1 分钟`,
+          `- #${itemOf(b).id}「用 A 还是 B？」，已等 不到 1 分钟`,
           `看全部在等用户的卡：${HUB_COMMAND} ask list`,
           `看全文：${HUB_COMMAND} ask show <编号>`,
           "】",

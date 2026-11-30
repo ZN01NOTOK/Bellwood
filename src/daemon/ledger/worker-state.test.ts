@@ -33,7 +33,7 @@ describe("Worker lifecycle labels", () => {
   it("formats command and elapsed duration, keeps unnamed tasks visible, and caps overflow", () => {
     const tasks = Array.from({ length: WORKER_SHOW_BACKGROUND_TASKS_MAX + 2 }, (_, i) => ({ id: String(i), label: i === 0 ? "build app" : "", startedAt: 20_000 }));
     const lines = formatBackgroundTasksSummary(tasks, 90_000);
-    expect(lines.slice(0, 2)).toEqual(["- build app · 已运行 1m 10s", "- （没有描述） · 已运行 1m 10s"]);
+    expect(lines.slice(0, 2)).toEqual(["- build app，已运行 1m 10s", "- （没有描述），已运行 1m 10s"]);
     expect(lines).toHaveLength(WORKER_SHOW_BACKGROUND_TASKS_MAX + 1);
     expect(lines.at(-1)).toBe("…另有 2 个");
   });
@@ -77,13 +77,13 @@ describe("Worker inventory from the ledger", () => {
     f.db.run("UPDATE agent_sessions SET last_event_at = ? WHERE id = ?", f.now(), f.sessionOf(idle));
     f.advance(75_000);
     const text = f.hub("worker.list", {}).text;
-    expect(text).toContain(`#${working} Working · 在干活`);
-    expect(text).toContain(`#${idle} Idle · 空闲，等验收（1m 15s 前有动静）`);
-    expect(text).toContain(`#${failed} Failed · 空闲，上一轮出错了`);
-    expect(text).toContain(`#${interrupted} Interrupted · 空闲，上一轮被打断了`);
-    expect(text).toContain(`#${waiting} Waiting · 在等后台命令`);
-    expect(text).toContain(`#${ended} Ended · 已收工`);
-    expect(text).toContain(`#${preparing} Preparing · 准备中`);
+    expect(text).toContain(`#${working} Working，在干活`);
+    expect(text).toContain(`#${idle} Idle，空闲，等验收（1m 15s 前有动静）`);
+    expect(text).toContain(`#${failed} Failed，空闲，上一轮出错了`);
+    expect(text).toContain(`#${interrupted} Interrupted，空闲，上一轮被打断了`);
+    expect(text).toContain(`#${waiting} Waiting，在等后台命令`);
+    expect(text).toContain(`#${ended} Ended，已收工`);
+    expect(text).toContain(`#${preparing} Preparing，准备中`);
     const api = f.api();
     const filtered = await api("worker.list", { vendor: "codex" });
     expect(filtered.json()).toMatchObject({ ok: true, text: expect.stringMatching(/厂商 .*Codex.*模型 .*思考程度/), data: { workers: [expect.objectContaining({ id: working })] } });
@@ -101,8 +101,8 @@ describe("Worker inventory from the ledger", () => {
     f.advance(70_000);
     const show = () => f.hub("worker.show", { workerId: id }).text;
     expect(show()).toContain("在等后台命令");
-    expect(show()).toContain("test suite · 已运行 1m 10s");
-    expect(show()).toContain("build tools · 已运行 1m 15s");
+    expect(show()).toContain("test suite，已运行 1m 10s");
+    expect(show()).toContain("build tools，已运行 1m 15s");
     f.emit(id, { type: "background.changed", count: 1, tasks: [{ id: "build", label: "build tools", startedAt: f.now() - 75_000 }], at: f.now() });
     expect(show()).not.toContain("test suite");
     expect(show()).toContain("build tools");

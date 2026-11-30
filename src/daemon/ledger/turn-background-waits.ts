@@ -106,8 +106,8 @@ function backgroundDisposition(vendor: string, background: BackgroundAtReply): B
 
 function reminderText(wait: BackgroundWaitRecord, worker: { id: number; title: string }, now: number): string {
   const elapsed = formatDurationShort(now - wait.waitingSince);
-  const tasks = wait.tasks.map((task) => `- ${task.label} · 已跑 ${formatDurationShort(now - task.startedAt)}`);
-  return `【Worker #${worker.id} · ${worker.title} 已回复，但还有 ${wait.activeCount} 个后台命令在跑（已等 ${elapsed}）】\n` +
+  const tasks = wait.tasks.map((task) => `- ${task.label}（已跑 ${formatDurationShort(now - task.startedAt)}）`);
+  return `【Worker #${worker.id}（${worker.title}）已回复，但还有 ${wait.activeCount} 个后台命令在跑（已等 ${elapsed}）】\n` +
     `模型 ${clock.format(wait.waitingSince)} 已写完回复，汇报等后台命令结束后再交。` +
     (tasks.length === 0 ? "\n" : `\n${tasks.join("\n")}\n`) +
     `用 ${HUB_COMMAND} worker show ${worker.id} 看现场，需要时用 ${HUB_COMMAND} worker send ${worker.id} 或 ${HUB_COMMAND} worker end ${worker.id} 处理。`;

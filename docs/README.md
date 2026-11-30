@@ -24,6 +24,7 @@ User guides, active engineering standards, and architecture snapshots for Bellwo
 - [Workbench shell design](workbench-shell-design.md): Rail, Project Manager column with pins, resizable columns, work panel integration, narrow-window tiers, phone tab bar, and a visual language that keeps pixel art for characters while controls use smooth lines.
 - [Layout switch without a rebuild](layout-switch-design.md): Surfaces rendered once above the layout and moved between outlets, one navigation state for the page, settings, and the page behind settings, and the acceptance scenarios for crossing the one-column width.
 - [Concentric inner corners for clipped card and strip rows](card-inner-corners-design.md): Root-cause audit of clipped focus and error rings inside rounded `overflow-hidden` cards, popovers, event strips, and code block headers, concentric CSS recipes (`--card-inner-radius`, `.card-reply-row`, `.event-strip-shell`, `.event-strip-trigger`), and visual verification plan.
+- [Remove middle-dot separators and enforce a repository-wide guard](no-middle-dot-separator-design.md): Full `U+00B7` audit across web UI, architecture SVGs, daemon notifications, Feishu cards, `hub` CLI responses, shared formatters, and living user docs, backward-compatible legacy report-header unwrapping, AST/XML/doc static guard (`scripts/middle-dot-guard.ts`), and verification plan.
 
 ## Architecture and security
 
@@ -35,6 +36,7 @@ User guides, active engineering standards, and architecture snapshots for Bellwo
 - [Read-only Worker design](readonly-worker-design.md): Vendor-neutral `ReadonlyPolicy`, OS-level read-only sandboxes, MCP `readOnlyHint` filtering, and credential deny lists.
 - [Linux sandbox design](linux-sandbox-design.md): Outer `bubblewrap` (`bwrap`) isolation, PID and mount namespaces, secret-glob scanning, signal routing, and Ubuntu 24.04+ AppArmor setup.
 - [Task Graph orchestration](task-graph-design.md): Directed acyclic Task Graphs, four-state step progression, `fusa-task-graph` skill delivery, user blockers, deliverables, and verify-only independent reviews.
+- [Separate `hub graph patch` step edits from automatic Worker dispatch](graph-patch-no-implicit-start-design.md): Removing implicit `waiting` to `pending` resets from `updateSteps`, explicit `hub worker start --node` dispatch with stored `brief`, slot queue consistency, receipt hints, and aligned Task Graph manual and CLI help.
 - [Task Graph multi-review fan-in workspace inheritance](task-graph-fanin-workspace-design.md): Pure DAG meet-semilattice workspace lineage across parallel review diamonds, contention detection over code continuers, DAG ancestor worker ownership, unified review validation, and active-graph worktree cleanup holds.
 - [Router architecture](router-design.md): Stateless single-turn cross-device dispatch, zero-copy `--verbatim` forwarding, two-tier background project catalog, decision tray, and timeline.
 - [Account mesh and E2EE relay](account-mesh-design.md): GitHub Device Flow login, six-digit SAS device verification, mutual TLS 1.3 over LAN and Cloudflare or Node relays, and hub lease failover.

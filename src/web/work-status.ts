@@ -57,8 +57,8 @@ export function graphProgressOf(graph: Pick<TaskGraph, "nodes">): GraphProgress 
 export type GraphDeliveryWait = { kind: "pm" } | { kind: "watch"; watchId: number; body: string };
 
 export interface GraphDelivery {
-  /** Step-count header for the panel and dialog, for example `2/2 steps · awaiting delivery`. */
-  header: string;
+  progress: string;
+  status: string | null;
   /** The last row under the steps while the graph waits for delivery; null otherwise. The leaf renders its age from `since`. */
   row: { wait: GraphDeliveryWait; since: number } | null;
 }
@@ -72,9 +72,9 @@ export function graphDeliveryOf(graph: DeliveryGraph, watch: DeliveryWatch | nul
   if (cached !== undefined && cached.watch?.watchId === watch?.watchId && cached.watch?.body === watch?.body) return cached.delivery;
   const { done, total } = graphProgressOf(graph);
   const ready = graph.status === "active" && total > 0 && done === total;
-  const header = `${done}/${total} steps${ready ? " · awaiting delivery" : ""}`;
   const delivery: GraphDelivery = {
-    header,
+    progress: `${done}/${total} steps`,
+    status: ready ? "Awaiting delivery" : null,
     row: ready && graph.readySince !== null ? {
       wait: watch === null ? { kind: "pm" } : { kind: "watch", watchId: watch.watchId, body: watch.body },
       since: graph.readySince,
@@ -87,7 +87,6 @@ export function graphDeliveryOf(graph: DeliveryGraph, watch: DeliveryWatch | nul
 export interface SlotQueueRow {
   key: TaskNode["key"];
   title: string;
-  /** For example `Queued for real-env · behind #86 review-real`. */
   text: string;
 }
 
@@ -99,7 +98,7 @@ export function slotQueueTextOf(node: Pick<TaskNode, "slot" | "slotQueue">): str
   if (node.slotQueue === undefined || node.slot == null) return null;
   const { position, holder } = node.slotQueue;
   const more = position > 1 ? ` and ${position - 1} more` : "";
-  return `Queued for ${node.slot} · behind #${holder.graphId} ${holder.nodeKey}${more}`;
+  return `Queued for ${node.slot}, behind #${holder.graphId} ${holder.nodeKey}${more}`;
 }
 
 /** Steps of an active graph that wait for a slot held elsewhere, in step order. */

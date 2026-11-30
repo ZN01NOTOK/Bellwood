@@ -151,6 +151,6 @@ describe("step slots: every exit path frees the slot and the oldest waiter start
     });
     expect(blockOf(second.id).pendingCount).toBe(0);
     const text = f.ledger.hubCall(f.lin.sessionId, "graph.show", { graphId: second.id }).text;
-    expect(text).toContain(`[排队等名额 real-env] review-real：真实环境审查 · 第 1 位，前面是图 #${first.id} 的 review-real（Worker #${holder}）`);
+    expect(text).toContain(`[排队等名额 real-env] review-real：真实环境审查，第 1 位，前面是图 #${first.id} 的 review-real（Worker #${holder}）`);
   });
 });

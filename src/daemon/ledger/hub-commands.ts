@@ -125,11 +125,11 @@ function formatVendorModelsBlock(entry: HubVendorModels, now: number): string {
   const status = formatVendorQuotaStatus(entry.availability, entry.quota, now);
   const defaultModel = formatDefaultModelText(entry);
   const defaultEffort = entry.defaultEffort === null ? "默认" : formatVendorEffort(entry.vendor, entry.defaultEffort, entry.effortLabels);
-  const header = `${entry.vendor}（${entry.label}）· 状态: ${status} · 默认模型: ${defaultModel} · 默认思考程度: ${defaultEffort}`;
+  const header = `${entry.vendor}（${entry.label}），状态: ${status}，默认模型: ${defaultModel}，默认思考程度: ${defaultEffort}`;
   const modelLines = entry.models.map((m) => {
     const name = m.label && m.label !== m.id ? `${m.id}（${m.label}）` : m.id;
     const effortText = m.efforts.length > 0 ? m.efforts.map((e) => formatVendorEffort(entry.vendor, e, entry.effortLabels)).join(", ") : "不可调";
-    return `  - ${name} · 思考程度: ${effortText}`;
+    return `  - ${name}，思考程度: ${effortText}`;
   });
   return [header, ...modelLines].join("\n");
 }

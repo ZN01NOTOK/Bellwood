@@ -254,7 +254,7 @@ function cancelGraphInternalIn(
     const stoppedNote = stoppedWorkerIds.length > 0 ? `已自动停掉在跑的 Worker ${workerIdList(stoppedWorkerIds)}。` : "";
     messageId = wakeGraphPmIn(g, p, graphRow, {
       kind: "graph.cancelled", graphId: graph.id, cancelledAt: t,
-    }, `【任务图 #${graph.id} · ${graph.title}】用户取消了整张任务图${trimmedReason ? `（说明：${trimmedReason}）` : ""}。${stoppedNote}`.trim());
+    }, `【任务图 #${graph.id}「${graph.title}」】用户取消了整张任务图${trimmedReason ? `（说明：${trimmedReason}）` : ""}。${stoppedNote}`.trim());
   }
   return { graph, messageId, stoppedWorkerIds };
 }

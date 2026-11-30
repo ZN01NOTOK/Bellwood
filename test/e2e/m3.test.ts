@@ -225,7 +225,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     expect(workerLines(s2, pm.conversationId)[0]!.text).toBe("Worker「加 hello」已派出");
     // 项目经理收到了两份汇报原文
     const delivered = await waitUntil("pm got both reports", () => {
-      const texts = env.stdinTexts().filter((t) => t.includes("【Worker #1 · 加 hello 的汇报】"));
+      const texts = env.stdinTexts().filter((t) => t.includes("【Worker #1（加 hello）的汇报】"));
       return texts.length === 2 ? texts : undefined;
     });
     expect(delivered[0]).toContain(report("加好了"));
@@ -347,7 +347,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     expect(line!.text).toContain("建 worktree 失败");
     expect(line!.summary).toContain("已经存在");
     // 原因交给了项目经理
-    await waitUntil("pm got the failure", () => (env.stdinTexts().some((t) => t.includes("【Worker #1 · 修 X 的汇报】") && t.includes("建 worktree 失败")) ? true : undefined));
+    await waitUntil("pm got the failure", () => (env.stdinTexts().some((t) => t.includes("【Worker #1（修 X）的汇报】") && t.includes("建 worktree 失败")) ? true : undefined));
     expect(workerRows()[0]!.status).toBe("ended");
     expect(query<{ attempts: number; status: string }>("SELECT attempts, status FROM actions WHERE type = 'worktree.create'")).toEqual([{ attempts: 3, status: "failed" }]);
     const s = await client.state();
@@ -470,9 +470,9 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     expect(argValue(last.argv, "--resume")).toBe(argValue(procs[0]!.argv, "--session-id"));
     // 汇报原文前面是恢复说明和重发说明，同一行；续上的会话已收过清单 v1，末尾只带“没变”尾注
     const [{ text: reportText, created_at: reportAt }] = query<{ text: string; created_at: number }>("SELECT text, created_at FROM messages WHERE id = ?", reportId) as [{ text: string; created_at: number }];
-    expect(reportText.startsWith("【Worker #1 · 快活 的汇报】")).toBe(true);
+    expect(reportText.startsWith("【Worker #1（快活）的汇报】")).toBe(true);
     const resent = (at: string) =>
-      `${RESTART_RECOVERY_NOTE}\n\n${RESEND_NOTE}\n\n${reportText}\n\n【清单 v1 没变 · ${at}】要你处理 1（最早 ${clockOf(reportAt)} 起） · 在跑 0 · 等用户 0 张卡`;
+      `${RESTART_RECOVERY_NOTE}\n\n${RESEND_NOTE}\n\n${reportText}\n\n【清单 v1 没变，${at}】要你处理 1（最早 ${clockOf(reportAt)} 起），在跑 0，等用户 0 张卡`;
     expect([...new Set([clockOf(restartedAt), clockOf(repliedAt)])].map((at) => [resent(at)])).toContainEqual(env.stdinTextsOf(last.pid));
     const s = await client.state();
     expect(messagesOf(s, pm.conversationId).filter((m) => m.sender === "agent" && m.kind === "text").map((m) => m.text)).toContain("汇报收到，验收通过");
@@ -519,7 +519,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     expect(await client.stop(worker.worker_conversation_id)).toBe(202);
     const [line] = await waitLines(client, pm.conversationId, "turn_failed", 1);
     expect(line!.summary).toBe("被停止了");
-    await waitUntil("pm got the stop", () => (env.stdinTexts().some((t) => t.includes("【Worker #1 · 长活 的汇报】") && t.includes("用户亲手停了这一轮")) ? true : undefined));
+    await waitUntil("pm got the stop", () => (env.stdinTexts().some((t) => t.includes("【Worker #1（长活）的汇报】") && t.includes("用户亲手停了这一轮")) ? true : undefined));
     expect(query<{ status: string }>("SELECT status FROM messages WHERE conversation_id = ? AND sender = 'pm'", worker.worker_conversation_id)).toEqual([
       { status: "stopped" },
     ]);
@@ -600,8 +600,8 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
       ["done", "CI 过了"],
     ]);
     // 两份都交给了项目经理（送到它的标准输入），先后顺序对
-    await waitUntil("pm got both reports", () => (env.stdinTexts().filter((t) => t.includes("【Worker #1 · 盯 CI 的汇报】")).length >= 2 ? true : undefined));
-    const toPm = env.stdinTexts().filter((t) => t.includes("【Worker #1 · 盯 CI 的汇报】"));
+    await waitUntil("pm got both reports", () => (env.stdinTexts().filter((t) => t.includes("【Worker #1（盯 CI）的汇报】")).length >= 2 ? true : undefined));
+    const toPm = env.stdinTexts().filter((t) => t.includes("【Worker #1（盯 CI）的汇报】"));
     expect(toPm[0]).toContain("已推送，在等 CI。");
     expect(toPm[1]).toContain("CI 过了");
     // 项目经理自己开的一轮：回复在对话里

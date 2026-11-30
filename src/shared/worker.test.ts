@@ -288,7 +288,7 @@ describe("审查步骤的两栏", () => {
 
 describe("回到项目经理那一行", () => {
   it("交给项目经理的开头", () => {
-    expect(workerReportHeader(3, "修 X")).toBe("【Worker #3 · 修 X 的汇报】");
+    expect(workerReportHeader(3, "修 X")).toBe("【Worker #3（修 X）的汇报】");
   });
 
   it("那一行的文字：Worker「标题」状态：摘要", () => {

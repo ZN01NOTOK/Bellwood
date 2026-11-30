@@ -750,7 +750,7 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     expect(graphSlotQueueOf(queued)).toBe(queueRows);
     expect(graphSlotQueueOf(ready)).toBe(graphSlotQueueOf(patched));
     const moved = { ...queued, nodes: [{ ...queued.nodes[0]!, slotQueue: { position: 1, holder: { ...holder, graphId: 90 } } }] };
-    expect(graphSlotQueueOf(moved)[0]!.text).toBe("Queued for real-env · behind #90 review-real");
+    expect(graphSlotQueueOf(moved)[0]!.text).toBe("Queued for real-env, behind #90 review-real");
     expect(graphSlotQueueOf(queued)).toBe(queueRows);
 
     const g2 = makeGraph({

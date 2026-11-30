@@ -631,13 +631,12 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       });
       expect(ledger.isWorkerCleanable(wImpl)).toBe(true);
 
-      // Dispatching fix1 via graph.patch brief creates a fresh worktree off main rather than inheriting impl.
       enqueued.length = 0;
       ledger.hubCall(lin.sessionId, "graph.patch", {
         graphId: graph.id,
         specJson: JSON.stringify({ updateSteps: [{ key: "fix1", brief: "Start fresh off main" }] }),
       });
-      const wFix1 = graphNow(graph.id).nodes.find((n) => n.key === "fix1")!.activeWorkerId!;
+      const wFix1 = ledger.hubCall(lin.sessionId, "worker.start", { graphId: graph.id, node: "fix1" }).data.worker.id;
       expect(enqueued.some((a) => a.type === "worktree.create" && a.params.workerId === wFix1)).toBe(true);
       expect(enqueued.some((a) => a.type === "worktree.sync" && a.params.workerId === wFix1)).toBe(false);
       await prepareWorkspace(wFix1);

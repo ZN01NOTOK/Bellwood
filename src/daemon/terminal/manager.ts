@@ -1,4 +1,9 @@
-// Invariant: TerminalManager is the single authority for interactive project shells, enforcing per-PM and daemon-wide caps, bounded UTF-8 scrollback, backpressure, idle TTL, and zero-orphan teardown.
+import { statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { clampTerminalDimensions, TERMINAL_MAX_PER_PM, TERMINAL_MAX_CONCURRENT, TERMINAL_MAX_EXITED_RETAINED, TERMINAL_EXIT_RETAIN_MS } from "../../shared/index.ts";
+import { makeTerminalOwnerTag } from "../platform/process-tag.ts";
+import { buildTerminalEnv, resolveInteractiveShell } from "../platform/pty.ts";
+import { TerminalSession } from "./session.ts";
 import type { ApiErrorCode } from "../../shared/errors.ts";
 import type {
   OpenTerminalRequest,
@@ -8,7 +13,7 @@ import type {
   TerminalId,
   TerminalSessionSummary,
 } from "../../shared/index.ts";
-import type { PtyDriver } from "../platform/pty.ts";
+import type { PtyDriver, PtyProcess } from "../platform/pty.ts";
 import type { ProcessLedger } from "../process-ledger.ts";
 
 export interface ResolvedTerminalFolder {
@@ -26,7 +31,7 @@ export interface TerminalFolderResolver {
 export interface TerminalSocket {
   readonly bufferedAmount: number;
   readonly readyState: number;
-  send(data: string): void;
+  send(data: string, flushed?: () => void): void;
   close(code?: number, reason?: string): void;
   onMessage(listener: (raw: string) => void): () => void;
   onClose(listener: () => void): () => void;
@@ -112,9 +117,91 @@ export interface TerminalManager {
   shutdown(): Promise<void>;
 }
 
-/**
- * Postcondition: constructs a TerminalManager owning all interactive shell lifecycles for one daemon instance.
- */
-export function createTerminalManager(_options: TerminalManagerOptions): TerminalManager {
-  throw new Error("Not implemented");
+export function createTerminalManager(options: TerminalManagerOptions): TerminalManager {
+  const active = new Map<TerminalId, TerminalSession>();
+  const retained = new Map<TerminalId, { session: TerminalSession; timer: NodeJS.Timeout }>();
+  let closing = false;
+  let sequence = 0;
+  const forget = (id: TerminalId) => {
+    clearTimeout(retained.get(id)?.timer);
+    retained.delete(id);
+  };
+  const retire = (session: TerminalSession) => {
+    const id = session.summary.id;
+    active.delete(id);
+    if (closing) return;
+    const timer = setTimeout(() => forget(id), options.exitRetainMs ?? TERMINAL_EXIT_RETAIN_MS).unref();
+    retained.set(id, { session, timer });
+    while (retained.size > TERMINAL_MAX_EXITED_RETAINED) forget(retained.keys().next().value!);
+  };
+  const lookup = (id: TerminalId) => active.get(id) ?? retained.get(id)?.session;
+  const forPm = (pmId: PmId) => [...active.values()].filter((s) => s.summary.pmId === pmId);
+  return {
+    async open(pmId, input = {}) {
+      if (closing) throw new TerminalManagerError("shutting_down", 503, "Terminal service is stopping");
+      const sessions = forPm(pmId);
+      const folder = options.folders.resolve(pmId, input.folderId ?? sessions[0]?.summary.folderId);
+      if (!folder || !statSync(folder.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new TerminalManagerError("not_found", 404, "Project folder is unavailable");
+      if (folder.archived) throw new TerminalManagerError("conflict", 409, "Project is archived");
+      const reuse = sessions.find((s) => s.summary.folderId === folder.folderId);
+      if (reuse && !reuse.stopping && reuse.summary.status === "running") return { terminal: reuse.summary, reused: true };
+      if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM)) throw new TerminalManagerError("conflict", 409, "End the current terminal first");
+      if (active.size >= (options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT)) throw new TerminalManagerError("busy", 429, "Too many active terminals");
+      const id = randomUUID();
+      const tagId = ++sequence;
+      const tag = makeTerminalOwnerTag(tagId, options.tagNonce);
+      const base = options.baseEnv ?? process.env;
+      const shell = resolveInteractiveShell(base);
+      const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag) });
+      const dims = clampTerminalDimensions(input.cols, input.rows);
+      const now = (options.now ?? Date.now)();
+      const summary: TerminalSessionSummary = {
+        id, pmId, folderId: folder.folderId, folderName: folder.folderName, cwd: folder.cwd, status: "running", ...dims,
+        exitCode: null, signal: null, closeReason: null, createdAt: now, updatedAt: now, exitedAt: null,
+      };
+      let proc: PtyProcess;
+      try {
+        proc = options.ptyDriver.spawn({ ...shell, cwd: folder.cwd, env, ...dims });
+      } catch (error) {
+        options.log?.(`Could not start project terminal: ${String(error)}`);
+        throw new TerminalManagerError("unavailable", 501, "Could not start the interactive shell");
+      }
+      try {
+        active.set(id, new TerminalSession(summary, proc, options, tagId, tag, retire));
+      } catch (error) {
+        proc.kill("SIGKILL");
+        throw error;
+      }
+      return { terminal: summary, reused: false };
+    },
+    list(pmId) {
+      return [...active.values(), ...Array.from(retained.values(), (item) => item.session)].map((s) => s.summary).filter((s) => pmId === undefined || s.pmId === pmId);
+    },
+    get: (id) => lookup(id)?.summary ?? null,
+    attach(id, socket) {
+      const session = lookup(id);
+      if (!session || closing) return false;
+      session.attach(socket);
+      return true;
+    },
+    async end(id, reason = "user_ended") {
+      const session = lookup(id);
+      if (!session) return false;
+      await session.end(reason);
+      forget(id);
+      return true;
+    },
+    async onPmArchived(pmId) {
+      await Promise.all(forPm(pmId).map((s) => s.end("pm_archived")));
+    },
+    async onFolderDetached(pmId, folderId) {
+      await Promise.all(forPm(pmId).filter((s) => s.summary.folderId === folderId).map((s) => s.end("folder_detached")));
+    },
+    activeTagIds: () => new Set(Array.from(active.values(), (s) => s.tagId)),
+    async shutdown() {
+      closing = true;
+      for (const id of retained.keys()) forget(id);
+      await Promise.all(Array.from(active.values(), (s) => s.end("daemon_shutdown")));
+    },
+  };
 }

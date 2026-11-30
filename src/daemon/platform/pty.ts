@@ -1,4 +1,9 @@
-// Invariant: all OS-specific interactive shell selection and PTY allocation stay isolated behind this platform module.
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { basename, win32 } from "node:path";
+import { constants } from "node:os";
+import { ENV_SESSION_OWNER_TAG } from "../../shared/limits.ts";
+import { requireWinHelperBinary } from "./win32/helper-bins.ts";
 import type { TerminalDimensions } from "../../shared/terminal.ts";
 
 export interface InteractiveShellSpec {
@@ -36,32 +41,57 @@ export interface PtyDriver {
   spawn(options: PtySpawnOptions): PtyProcess;
 }
 
-/**
- * Precondition: env contains the host environment; platform defaults to process.platform.
- * Postcondition: returns the interactive login shell for macOS, Linux, or Windows without passing non-interactive flags.
- */
 export function resolveInteractiveShell(
-  _env: Record<string, string | undefined>,
-  _platform?: NodeJS.Platform,
-  _exists?: (path: string) => boolean,
+  env: Record<string, string | undefined>,
+  platform = process.platform,
+  exists: (path: string) => boolean = existsSync,
 ): InteractiveShellSpec {
-  throw new Error("Not implemented");
+  if (platform === "win32") {
+    const system = win32.join(env.SystemRoot ?? "C:\\Windows", "System32");
+    const programs = [
+      win32.join(env.ProgramFiles ?? "C:\\Program Files", "PowerShell", "7", "pwsh.exe"),
+      win32.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
+    ];
+    const program = programs.find(exists) ?? env.ComSpec ?? win32.join(system, "cmd.exe");
+    return { program, args: [], label: win32.basename(program) };
+  }
+  const fallback = platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+  const program = env.SHELL || (exists(fallback) ? fallback : "/bin/sh");
+  return { program, args: platform === "darwin" ? ["-l"] : [], label: basename(program) };
 }
 
-/**
- * Precondition: base holds host environment variables and ownerTag is a validated term<id>:<nonce> owner tag.
- * Postcondition: strips daemon-internal HUB_* and AGENT_HUB_* variables, sets TERM=xterm-256color, COLORTERM=truecolor, and ENV_SESSION_OWNER_TAG, and preserves normal user tooling variables.
- */
-export function buildTerminalEnv(
-  _base: Record<string, string | undefined>,
-  _options: { readonly ownerTag: string; readonly dims?: TerminalDimensions },
-): Record<string, string> {
-  throw new Error("Not implemented");
+export function buildTerminalEnv(base: Record<string, string | undefined>, options: { ownerTag: string; dims?: TerminalDimensions }): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value !== undefined && !/^(?:AGENT_)?HUB_/i.test(key)) env[key] = value;
+  }
+  return { ...env, TERM: "xterm-256color", COLORTERM: "truecolor", [ENV_SESSION_OWNER_TAG]: options.ownerTag };
 }
 
-/**
- * Postcondition: returns the default platform PtyDriver backed by the prebuilt native PTY runtime, throwing a descriptive error if the runtime is unavailable.
- */
+const esmRequire = createRequire(import.meta.url);
 export function createDefaultPtyDriver(): PtyDriver {
-  throw new Error("Not implemented");
+  return {
+    spawn({ program, args, cwd, env, cols, rows }) {
+      const runtime = esmRequire("@lydell/node-pty") as typeof import("@lydell/node-pty");
+      const windows = process.platform === "win32";
+      const shell = runtime.spawn(windows ? requireWinHelperBinary("fusa-run.exe") : program,
+        windows ? ["--terminal", "--", program, ...args] : [...args], { cwd, env: { ...env }, cols, rows, name: env.TERM });
+      return {
+        pid: shell.pid,
+        write: (data) => shell.write(data),
+        resize: (c, r) => shell.resize(c, r),
+        pause: () => shell.pause(),
+        resume: () => shell.resume(),
+        kill: (signal) => windows ? shell.kill() : shell.kill(signal),
+        onData(listener) {
+          const sub = shell.onData(listener);
+          return () => sub.dispose();
+        },
+        onExit(listener) {
+          const sub = shell.onExit(({ exitCode, signal }) => listener({ exitCode, signal: Object.entries(constants.signals).find(([, n]) => n === signal)?.[0] ?? null }));
+          return () => sub.dispose();
+        },
+      };
+    },
+  };
 }

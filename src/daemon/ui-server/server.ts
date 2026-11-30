@@ -20,6 +20,7 @@ import { registerAppApprovalRoutes } from "./routes-app-approvals.ts";
 import { registerSandboxApprovalRoutes } from "./routes-sandbox-approvals.ts";
 import { registerSessionRoutes } from "./routes-session.ts";
 import { registerUpdateRoutes } from "./routes-update.ts";
+import { registerTerminalRoutes } from "./routes-terminals.ts";
 import { registerWsRoute } from "./routes-ws.ts";
 import { registerStoredFileRoutes } from "./stored-files.ts";
 import type { UiServerOptions } from "./types.ts";
@@ -67,6 +68,7 @@ export function createUiServer(opts: UiServerOptions): FastifyInstance {
     registerResourceRoutes(routes, c);
     registerUpdateRoutes(routes, c);
     registerWsRoute(routes, c);
+    registerTerminalRoutes(routes, c);
   });
 
   return app;

@@ -1,4 +1,5 @@
 // Invariant: terminal wire frames and dimensions are validated at this shared boundary before reaching any PTY or UI canvas.
+import { TERMINAL_COLS_MAX, TERMINAL_COLS_MIN, TERMINAL_ROWS_MAX, TERMINAL_ROWS_MIN, TERMINAL_WS_FRAME_MAX_BYTES, TERMINAL_WS_INPUT_MAX_BYTES } from "./limits.ts";
 import type { PmId } from "./domain.ts";
 
 export type TerminalId = string;
@@ -71,34 +72,35 @@ export type TerminalServerFrame =
   | { readonly type: "error"; readonly code: string; readonly message: string }
   | { readonly type: "pong" };
 
-/**
- * Precondition: cols and rows are optional numbers from client or resize events.
- * Postcondition: returns integer dimensions clamped to [TERMINAL_COLS_MIN..TERMINAL_COLS_MAX] and [TERMINAL_ROWS_MIN..TERMINAL_ROWS_MAX], defaulting non-finite inputs to 80x24.
- */
-export function clampTerminalDimensions(_cols?: number, _rows?: number): TerminalDimensions {
-  throw new Error("Not implemented");
+export function clampTerminalDimensions(cols?: number, rows?: number): TerminalDimensions {
+  const clamp = (n: number | undefined, fallback: number, min: number, max: number) =>
+    typeof n === "number" && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.trunc(n))) : fallback;
+  return { cols: clamp(cols, 80, TERMINAL_COLS_MIN, TERMINAL_COLS_MAX), rows: clamp(rows, 24, TERMINAL_ROWS_MIN, TERMINAL_ROWS_MAX) };
 }
 
-/**
- * Precondition: raw is a UTF-8 WebSocket text message received from a terminal client.
- * Postcondition: returns a validated TerminalClientFrame, or null when JSON is malformed, type is unknown, or input exceeds TERMINAL_WS_INPUT_MAX_BYTES.
- */
-export function parseTerminalClientFrame(_raw: string): TerminalClientFrame | null {
-  throw new Error("Not implemented");
+export function parseTerminalClientFrame(raw: string): TerminalClientFrame | null {
+  if (raw.length > TERMINAL_WS_FRAME_MAX_BYTES) return null;
+  try {
+    const frame = JSON.parse(raw);
+    if (frame?.type === "ping") return { type: "ping" };
+    if (frame?.type === "resize" && typeof frame.cols === "number" && typeof frame.rows === "number") {
+      return { type: "resize", ...clampTerminalDimensions(frame.cols, frame.rows) };
+    }
+    if (frame?.type === "input" && typeof frame.data === "string" && new TextEncoder().encode(frame.data).length <= TERMINAL_WS_INPUT_MAX_BYTES) {
+      return { type: "input", data: frame.data };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
-/**
- * Precondition: frame is a well-formed TerminalServerFrame.
- * Postcondition: returns the compact JSON string sent over the terminal WebSocket.
- */
-export function serializeTerminalServerFrame(_frame: TerminalServerFrame): string {
-  throw new Error("Not implemented");
+export function serializeTerminalServerFrame(frame: TerminalServerFrame): string {
+  return JSON.stringify(frame);
 }
 
-/**
- * Precondition: buffer holds the tail bytes of a UTF-8 terminal ring buffer that may start mid-codepoint after truncation.
- * Postcondition: drops leading UTF-8 continuation bytes (0x80..0xBF) when truncated and decodes valid UTF-8 text without introducing leading replacement noise.
- */
-export function trimUtf8ReplayHead(_buffer: Uint8Array, _truncated: boolean): string {
-  throw new Error("Not implemented");
+export function trimUtf8ReplayHead(buffer: Uint8Array, truncated: boolean): string {
+  let start = 0;
+  while (truncated && start < buffer.length && (buffer[start]! & 0xc0) === 0x80) start++;
+  return new TextDecoder().decode(buffer.subarray(start));
 }

@@ -41,7 +41,7 @@ export interface ProcessLedgerShutdownOptions {
 }
 
 export interface ProcessLedger {
-  track(child: Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "once">, purpose: string, options?: TrackOptions): void;
+  track(child: TrackedChild, purpose: string, options?: TrackOptions): void;
   reapStale(): Promise<ReapedEntry[]>;
   readonly size: number;
   settled(): Promise<void>;
@@ -91,7 +91,9 @@ async function defaultKill(pid: number, ownsGroup: boolean): Promise<void> {
   await waitForExit(pid, KILL_WAIT_MS);
 }
 
-type TrackedChild = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "once">;
+interface TrackedChild extends Pick<ChildProcess, "pid" | "exitCode" | "signalCode"> {
+  once(event: "exit", listener: () => void): unknown;
+}
 
 interface LiveTracked {
   child: TrackedChild;

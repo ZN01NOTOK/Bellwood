@@ -7,6 +7,7 @@ import {
   DEVICE_OFFLINE_REASON,
   DEVICE_OFFLINE_WS_CLOSE_CODE,
   PEER_CLIENT_SCOPE_HEADER,
+  TERMINAL_WS_BACKPRESSURE_MAX_BYTES,
   PEER_PROXY_HEADERS_TIMEOUT_MS,
   PEER_WS_CONNECT_TIMEOUT_MS,
   PEER_WS_PING_MS,
@@ -180,7 +181,8 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
 }
 
 export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest: string, ctx: ProxyContext): void {
-  keepAlive(downstream, ctx.heartbeatMs);
+  const terminal = rest.startsWith("/api/terminals/");
+  keepAlive(downstream, ctx.heartbeatMs, !terminal);
   const closeDownstream = (code: number, reason: string) => {
     if (downstream.readyState === WebSocket.OPEN || downstream.readyState === WebSocket.CONNECTING) downstream.close(code, reason);
   };
@@ -191,6 +193,7 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
     followRedirects: false,
   });
   const pending: Array<{ data: Buffer; binary: boolean }> = [];
+  let pendingBytes = 0;
   let heartbeat: NodeJS.Timeout | undefined;
   let alive = true;
 
@@ -200,8 +203,16 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
   };
 
   downstream.on("message", (data: Buffer, isBinary: boolean) => {
-    if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
-    else pending.push({ data, binary: isBinary });
+    if (upstream.readyState === WebSocket.OPEN) {
+      upstream.send(data, { binary: isBinary }, () => {
+        if (terminal && downstream.isPaused && upstream.bufferedAmount < TERMINAL_WS_BACKPRESSURE_MAX_BYTES) downstream.resume();
+      });
+      if (terminal && upstream.bufferedAmount >= TERMINAL_WS_BACKPRESSURE_MAX_BYTES) downstream.pause();
+    } else if (upstream.readyState === WebSocket.CONNECTING) {
+      pendingBytes += Math.max(64, data.length);
+      if (pendingBytes > TERMINAL_WS_BACKPRESSURE_MAX_BYTES) downstream.close(1009);
+      else pending.push({ data, binary: isBinary });
+    }
   });
   downstream.once("close", (code: number, reason: Buffer) => {
     stop();
@@ -230,7 +241,11 @@ export function proxyWebSocket(downstream: WebSocket, target: ProxyTarget, rest:
     alive = true;
   });
   upstream.on("message", (data: Buffer, isBinary: boolean) => {
-    if (downstream.readyState === WebSocket.OPEN && !isHeartbeat(data, isBinary)) downstream.send(data, { binary: isBinary });
+    if (downstream.readyState !== WebSocket.OPEN || isHeartbeat(data, isBinary)) return;
+    downstream.send(data, { binary: isBinary }, () => {
+      if (terminal && upstream.isPaused && downstream.bufferedAmount < TERMINAL_WS_BACKPRESSURE_MAX_BYTES) upstream.resume();
+    });
+    if (terminal && downstream.bufferedAmount >= TERMINAL_WS_BACKPRESSURE_MAX_BYTES) upstream.pause();
   });
   let rejected = false;
   upstream.once("unexpected-response", (request) => {

@@ -839,6 +839,8 @@ export const TERMINAL_IDLE_TTL_MS = 15 * 60_000;
 export const TERMINAL_EXIT_RETAIN_MS = 5 * 60_000;
 export const TERMINAL_KILL_GRACE_MS = 2_000;
 export const TERMINAL_WS_INPUT_MAX_BYTES = 64 * 1024;
+// A JSON string may use six ASCII bytes per input byte through Unicode escapes.
+export const TERMINAL_WS_FRAME_MAX_BYTES = 6 * TERMINAL_WS_INPUT_MAX_BYTES + 64;
 export const TERMINAL_WS_BACKPRESSURE_MAX_BYTES = 2 * 1024 * 1024;
 export const TERMINAL_COLS_MIN = 20;
 export const TERMINAL_COLS_MAX = 400;

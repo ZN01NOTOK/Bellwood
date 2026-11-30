@@ -1,11 +1,53 @@
-// Invariant: all terminal HTTP and WebSocket endpoints run behind ui-server authentication, Origin validation, session socket tracking, and ledger-backed folder resolution.
 import type { FastifyInstance } from "fastify";
-import type { UiCtx } from "./context.ts";
+import { z } from "zod";
+import { TERMINAL_WS_FRAME_MAX_BYTES } from "../../shared/limits.ts";
+import { TerminalManagerError } from "../terminal/manager.ts";
+import { keepAlive } from "../ws-keepalive.ts";
+import { trackSocket, type UiCtx } from "./context.ts";
+import { fail, idParam, MAX_CLIENT_ID_LENGTH, parseWithSchema } from "./http.ts";
 
-/**
- * Precondition: Fastify websocket plugin and entry auth hooks are already registered on the server.
- * Postcondition: registers GET/POST /api/pms/:id/terminals, DELETE /api/terminals/:id, and WebSocket /api/terminals/:id/ws with strict Zod validation, trackSocket session revocation binding, and TerminalManagerError mapping.
- */
-export function registerTerminalRoutes(_routes: FastifyInstance, _c: UiCtx): void {
-  throw new Error("Not implemented");
+const openRequest = z.strictObject({
+  folderId: z.number().int().positive().optional(),
+  cols: z.number().optional(),
+  rows: z.number().optional(),
+  clientId: z.string().max(MAX_CLIENT_ID_LENGTH).optional(),
+});
+
+export function registerTerminalRoutes(routes: FastifyInstance, c: UiCtx): void {
+  const manager = c.opts.terminals;
+  if (!manager) return;
+  routes.get("/api/pms/:id/terminals", async (req) => ({ terminals: manager.list(idParam(req.params, "PM")) }));
+  routes.post("/api/pms/:id/terminals", async (req, reply) => {
+    const input = parseWithSchema(openRequest, req.body === undefined ? {} : req.body);
+    try {
+      return await manager.open(idParam(req.params, "PM"), input);
+    } catch (err) {
+      if (err instanceof TerminalManagerError) return fail(reply, err.code);
+      throw err;
+    }
+  });
+  routes.delete<{ Params: { id: string } }>("/api/terminals/:id", async (req, reply) =>
+    await manager.end(req.params.id) ? reply.code(204).send() : fail(reply, "not_found"));
+  routes.get<{ Params: { id: string } }>("/api/terminals/:id/ws", { websocket: true }, (ws, req) => {
+    trackSocket(c, req, ws);
+    keepAlive(ws, c.opts.wsHeartbeatMs, false);
+    if (!manager.attach(req.params.id, {
+      get bufferedAmount() { return ws.bufferedAmount; },
+      get readyState() { return ws.readyState; },
+      send: (data, flushed) => ws.send(data, flushed),
+      close: (code, reason) => ws.close(code, reason),
+      onMessage(fn) {
+        const receive = (raw: Buffer, binary: boolean) => {
+          if (binary || raw.length > TERMINAL_WS_FRAME_MAX_BYTES) ws.close(1009);
+          else fn(raw.toString("utf8"));
+        };
+        ws.on("message", receive);
+        return () => { ws.off("message", receive); };
+      },
+      onClose(fn) {
+        ws.once("close", fn);
+        return () => { ws.off("close", fn); };
+      },
+    })) ws.close(1008, "Unknown terminal");
+  });
 }

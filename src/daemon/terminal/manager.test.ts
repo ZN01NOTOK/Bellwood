@@ -1,3 +1,4 @@
+import { openTestDb } from "../store/test-helpers.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -217,6 +218,7 @@ describe("cross-platform interactive shell, environment hygiene, and owner tags 
 });
 
 describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan cleanup (T2, T4, T5, T6, T7, T8)", () => {
+  let db: ReturnType<typeof openTestDb>;
   let tmpDir: string;
   let projectDirA: string;
   let projectDirB: string;
@@ -226,6 +228,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
   let resolver: TerminalFolderResolver;
 
   beforeEach(() => {
+    db = openTestDb();
     tmpDir = mkdtempSync(join(tmpdir(), "bellwood-terminal-test-"));
     projectDirA = mkdtempSync(join(tmpDir, "proj-a-"));
     projectDirB = mkdtempSync(join(tmpDir, "proj-b-"));
@@ -251,6 +254,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
 
   afterEach(() => {
     vi.useRealTimers();
+    db.close();
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -261,6 +265,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
       kill: async () => {},
     });
     const manager = createTerminalManager({
+      db,
       folders: resolver,
       ptyDriver,
       tagNonce: "boot99",
@@ -300,6 +305,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
 
   it("enforces daemon-wide concurrency cap, scrollback ring cap, and backpressure pause/resume (T7)", async () => {
     const manager = createTerminalManager({
+      db,
       folders: resolver,
       ptyDriver,
       tagNonce: "boot99",
@@ -340,6 +346,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
   it("terminates terminals on PM archive, folder detach, idle TTL, and daemon shutdown (T4, T5)", async () => {
     vi.useFakeTimers();
     const manager = createTerminalManager({
+      db,
       folders: resolver,
       ptyDriver,
       tagNonce: "boot99",

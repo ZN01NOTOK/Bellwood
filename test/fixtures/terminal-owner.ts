@@ -1,3 +1,4 @@
+import { openTestDb } from "../../src/daemon/store/test-helpers.ts";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ if (role === "owner") {
   const native = createDefaultPtyDriver();
   const ledger = createProcessLedger({ file: join(root, "children.json") });
   const manager = createTerminalManager({
+    db: openTestDb(),
     folders: { resolve: () => ({ pmId: 1, folderId: Number(folder), folderName: "project", cwd: inside, archived: false }) },
     tagNonce: nonce, processLedger: ledger,
     ptyDriver: { spawn: (opts) => native.spawn({ ...opts, program: process.execPath, args: [script, "pty", root, nonce, folder] }) },

@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createLedger } from "../ledger/index.ts";
 import { createProcessLedger } from "../process-ledger.ts";
-import { ENV_SESSION_OWNER_TAG, TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
+import { ENV_SESSION_OWNER_TAG, TERMINAL_EXIT_RETAIN_MS, TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
 import { reapTaggedProcesses as platformReap } from "../platform/process-tag.ts";
 import * as platform from "../platform/index.ts";
-import { openTestDb } from "../store/test-helpers.ts";
+import { migrate, openDatabase } from "../store/index.ts";
 import { startProjectTerminals } from "./service.ts";
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -17,19 +17,28 @@ async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "terminal-lifecycle-"));
   const extra = join(root, "extra");
   mkdirSync(extra);
-  const db = openTestDb();
-  const ledger = createLedger(db, { dataHome: join(root, "state"), pmHomeRoot: root, personasDir: root });
-  const pm = ledger.createPm({ name: "Test", mode: "manage_only", persona: "Testing" });
-  ledger.hubCall(pm.sessionId, "project.create", { folder: root });
   const children = createProcessLedger({ file: join(root, "children.json") });
   const nonce = randomUUID();
   const log = vi.fn();
-  const start = () => startProjectTerminals(db, ledger, children, nonce, log);
-  const terminals = await start();
-  return { root, extra, db, pm, ledger, terminals, log, async close() {
-    try { await terminals.shutdown(); } finally {
+  const boot = async () => {
+    const db = openDatabase(join(root, "ledger.sqlite"));
+    migrate(db);
+    const ledger = createLedger(db, { dataHome: join(root, "state"), pmHomeRoot: root, personasDir: root });
+    const terminals = await startProjectTerminals(db, ledger, children, nonce, log);
+    return { db, ledger, terminals };
+  };
+  let live = await boot();
+  const pm = live.ledger.createPm({ name: "Test", mode: "manage_only", persona: "Testing" });
+  live.ledger.hubCall(pm.sessionId, "project.create", { folder: root });
+  return { ...live, root, extra, pm, log, async restart() {
+    await live.terminals.shutdown();
+    live.db.close();
+    live = await boot();
+    return live.terminals;
+  }, async close() {
+    try { await live.terminals.shutdown(); } finally {
       await children.shutdown();
-      db.close();
+      live.db.close();
       rmSync(root, { recursive: true, force: true });
     }
   } };
@@ -48,6 +57,28 @@ it("keeps both original and reattach request IDs retired after End", async () =>
     }
     expect(f.terminals.list(pm)).toHaveLength(0);
     expect((await f.terminals.open(pm, { clientId: "fresh" })).terminal.id).not.toBe(terminal.id);
+  } finally { await f.close(); }
+});
+
+it("rejects both ended request IDs after restart until their original deadline", async () => {
+  vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [] });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const f = await fixture();
+  let service = f.terminals;
+  try {
+    const pm = f.pm.pm.id;
+    const { terminal } = await service.open(pm, { clientId: "first" });
+    await service.open(pm, { clientId: "view" });
+    await service.end(terminal.id);
+    const deadline = Date.now() + TERMINAL_EXIT_RETAIN_MS;
+    vi.setSystemTime(deadline - 1);
+    service = await f.restart();
+    for (const clientId of ["first", "view"]) {
+      await expect(service.open(pm, { clientId })).rejects.toMatchObject({ statusCode: 409 });
+    }
+    expect(service.list(pm)).toEqual([]);
+    vi.setSystemTime(deadline);
+    expect((await service.open(pm, { clientId: "first" })).terminal.id).not.toBe(terminal.id);
   } finally { await f.close(); }
 });
 

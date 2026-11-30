@@ -176,7 +176,7 @@ export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiE
 }
 
 export function shouldForwardEscapeToTerminal(input: { phase: TerminalViewPhase; focusInsideSurface: boolean }): boolean {
-  return input.phase === "running" && input.focusInsideSurface;
+  return input.focusInsideSurface && (input.phase === "connecting" || input.phase === "running");
 }
 
 export function isTerminalToggleShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & { code?: string; isComposing?: boolean }): boolean {

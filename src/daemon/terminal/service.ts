@@ -53,6 +53,7 @@ export async function startProjectTerminals(db: Db, ledger: Ledger, processLedge
     if (incomplete) throw new Error("Terminal recovery could not verify all process environments");
   }
   const manager = createTerminalManager({
+    db,
     folders: {
       resolve(pmId, folderId) {
         const row = db.get<{ folderId: number; cwd: string; archived: number | null; removed: number | null }>(

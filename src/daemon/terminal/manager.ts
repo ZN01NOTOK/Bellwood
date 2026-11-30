@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { LRUCache } from "lru-cache";
+import type { Db } from "../store/index.ts";
 import { randomInt, randomUUID } from "node:crypto";
 import { clampTerminalDimensions, TERMINAL_OPEN_REQUESTS_MAX, TERMINAL_MAX_PER_PM, TERMINAL_MAX_CONCURRENT, TERMINAL_MAX_EXITED_RETAINED, TERMINAL_EXIT_RETAIN_MS } from "../../shared/index.ts";
 import { makeTerminalOwnerTag } from "../platform/process-tag.ts";
@@ -51,6 +51,7 @@ export class TerminalManagerError extends Error {
 }
 
 export interface TerminalManagerOptions {
+  readonly db: Db;
   readonly folders: TerminalFolderResolver;
   readonly ptyDriver: PtyDriver;
   readonly tagNonce: string;
@@ -122,10 +123,11 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
   const active = new Map<TerminalId, TerminalSession>();
   const retained = new Map<TerminalId, { session: TerminalSession; timer: NodeJS.Timeout }>();
   let closing = false;
-  const requests = new LRUCache<string, TerminalId>({ max: TERMINAL_OPEN_REQUESTS_MAX });
-  const remember = (key: string | null, terminal: TerminalSessionSummary, reused: boolean) => {
-    if (key !== null) requests.set(key, terminal.id);
-    return { terminal, reused };
+  const { db, now = Date.now } = options;
+  // Live receipts from a previous daemon belong to shells that can no longer be attached.
+  db.run("UPDATE terminal_open_requests SET expires_at = ? WHERE expires_at IS NULL", now() + TERMINAL_EXIT_RETAIN_MS);
+  const record = (pmId: PmId, clientId: string | undefined, id: TerminalId) => {
+    if (clientId !== undefined) db.run("INSERT INTO terminal_open_requests (pm_id, client_id, terminal_id) VALUES (?, ?, ?)", pmId, clientId, id);
   };
   const forget = (id: TerminalId) => {
     clearTimeout(retained.get(id)?.timer);
@@ -134,8 +136,11 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
   const retire = (session: TerminalSession) => {
     const id = session.summary.id;
     active.delete(id);
-    for (const [key, terminalId] of [...requests.entries()]) {
-      if (terminalId === id) requests.set(key, id, { ttl: TERMINAL_EXIT_RETAIN_MS });
+    try {
+      db.run("UPDATE terminal_open_requests SET expires_at = ? WHERE terminal_id = ? AND expires_at IS NULL", now() + TERMINAL_EXIT_RETAIN_MS, id);
+    } catch (err) {
+      // A live receipt still rejects retries for this exited shell if storage is unavailable.
+      options.log?.(`Could not expire terminal requests: ${String(err)}`);
     }
     if (closing) return;
     const timer = setTimeout(() => forget(id), options.exitRetainMs ?? TERMINAL_EXIT_RETAIN_MS).unref();
@@ -151,17 +156,23 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       const folder = options.folders.resolve(pmId, input.folderId ?? sessions[0]?.summary.folderId);
       if (!folder || !statSync(folder.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new TerminalManagerError("not_found", 404, "Project folder is unavailable");
       if (folder.archived) throw new TerminalManagerError("conflict", 409, "Project is archived");
-      const key = input.clientId === undefined ? null : `${pmId}:${input.clientId}`;
-      const requestedId = key === null ? undefined : requests.get(key);
-      if (key !== null && requestedId === undefined && requests.size >= TERMINAL_OPEN_REQUESTS_MAX) {
-        requests.purgeStale();
-        if (requests.size >= TERMINAL_OPEN_REQUESTS_MAX) throw new TerminalManagerError("busy", 429, "Too many recent terminal requests");
+      const { clientId } = input;
+      const reuse = sessions.find((s) => s.summary.folderId === folder.folderId && !s.stopping && s.summary.status === "running");
+      if (clientId !== undefined) {
+        db.run("DELETE FROM terminal_open_requests WHERE expires_at <= ?", now());
+        const receipt = db.get<{ terminal_id: string }>("SELECT terminal_id FROM terminal_open_requests WHERE pm_id = ? AND client_id = ?", pmId, clientId);
+        if (receipt) {
+          if (receipt.terminal_id === reuse?.summary.id) return { terminal: reuse.summary, reused: true };
+          throw new TerminalManagerError("conflict", 409, "This open request has ended");
+        }
+        if (db.get<{ count: number }>("SELECT count(*) AS count FROM terminal_open_requests")!.count >= TERMINAL_OPEN_REQUESTS_MAX) {
+          throw new TerminalManagerError("busy", 429, "Too many recent terminal requests");
+        }
       }
-      const reuse = sessions.find((s) => s.summary.folderId === folder.folderId);
-      if (requestedId !== undefined && (requestedId !== reuse?.summary.id || reuse.stopping || reuse.summary.status !== "running")) {
-        throw new TerminalManagerError("conflict", 409, "This open request has ended");
+      if (reuse) {
+        record(pmId, clientId, reuse.summary.id);
+        return { terminal: reuse.summary, reused: true };
       }
-      if (reuse && !reuse.stopping && reuse.summary.status === "running") return remember(key, reuse.summary, true);
       if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM)) throw new TerminalManagerError("conflict", 409, "End the current terminal first");
       if (active.size >= (options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT)) throw new TerminalManagerError("busy", 429, "Too many active terminals");
       const id = randomUUID();
@@ -171,15 +182,17 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       const shell = resolveInteractiveShell(base);
       const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag, folder.folderId) });
       const dims = clampTerminalDimensions(input.cols, input.rows);
-      const now = (options.now ?? Date.now)();
+      const createdAt = now();
       const summary: TerminalSessionSummary = {
         id, pmId, folderId: folder.folderId, folderName: folder.folderName, cwd: folder.cwd, status: "running", ...dims,
-        exitCode: null, signal: null, closeReason: null, createdAt: now, updatedAt: now, exitedAt: null,
+        exitCode: null, signal: null, closeReason: null, createdAt, updatedAt: createdAt, exitedAt: null,
       };
+      record(pmId, clientId, id);
       let proc: PtyProcess;
       try {
         proc = options.ptyDriver.spawn({ ...shell, cwd: folder.cwd, env, ...dims });
       } catch (error) {
+        db.run("DELETE FROM terminal_open_requests WHERE terminal_id = ?", id);
         options.log?.(`Could not start project terminal: ${String(error)}`);
         throw new TerminalManagerError("unavailable", 501, "Could not start the interactive shell");
       }
@@ -187,9 +200,10 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         active.set(id, new TerminalSession(summary, proc, options, tagId, tag, retire));
       } catch (error) {
         proc.kill("SIGKILL");
+        db.run("DELETE FROM terminal_open_requests WHERE terminal_id = ?", id);
         throw error;
       }
-      return remember(key, summary, false);
+      return { terminal: summary, reused: false };
     },
     list(pmId) {
       return [...active.values(), ...Array.from(retained.values(), (item) => item.session)].map((s) => s.summary).filter((s) => pmId === undefined || s.pmId === pmId);

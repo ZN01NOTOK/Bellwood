@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { useQuery } from "@tanstack/react-query";
 import type { Pm, ProjectFolder } from "../../shared/index.ts";
@@ -12,9 +12,11 @@ import {
 } from "../terminal-model.ts";
 import { ProjectTerminalPane, ProjectTerminalTrigger } from "./ProjectTerminalPane.tsx";
 import { TERMINAL_STATUS_REFRESH_MS } from "../limits.ts";
+import { ConnectingTerminalInput } from "./ConnectingTerminalInput.tsx";
+import { TerminalInputBuffer } from "../terminal-input.ts";
+import type TerminalSurface from "./TerminalSurface.tsx";
 import type { TerminalInput } from "./TerminalSurface.tsx";
 
-const Surface = lazy(() => import("./TerminalSurface.tsx"));
 type Context = { trigger: ReactNode; pane: ReactNode };
 const Placement = createContext<Context>({ trigger: null, pane: null });
 
@@ -37,6 +39,9 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const dispatch = useCallback((event: TerminalUiEvent) => store.setState(reduceTerminalState(store.getState(), event), true), [store]);
   const seq = useRef(0);
   const input = useRef<TerminalInput | null>(null);
+  const buffer = useRef<TerminalInputBuffer | null>(null);
+  const [Surface, setSurface] = useState<typeof TerminalSurface | null>(null);
+  const [composing, setComposing] = useState(false);
   const onInputReady = useCallback((handle: TerminalInput | null) => { input.current = handle; }, []);
   const scope = useRef<HTMLDivElement>(null);
   const [bodyHeight, setBodyHeight] = useState(0);
@@ -53,6 +58,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const running = list.data?.terminals.find((t) => t.status === "running");
   const trigger = terminalTriggerStateOf({ routerActive: false, pm, folders, readOnly }, { open: state.open, running: !!running });
   const hide = () => {
+    buffer.current?.close();
     setPendingFolder(null);
     dispatch({ type: "hide" });
     void qc.invalidateQueries({ queryKey });
@@ -61,6 +67,15 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const open = async (folderId: number, previousId?: string, restart = false) => {
     setPendingFolder(null);
     const requestSeq = ++seq.current;
+    buffer.current?.close();
+    buffer.current = new TerminalInputBuffer(() => {
+      dispatch({ type: "open_failed", requestSeq, message: "Input exceeded the connection buffer. Reconnect and enter the command again." });
+    });
+    if (!Surface) void import("./TerminalSurface.tsx").then(
+      (module) => setSurface(() => module.default),
+      () => dispatch({ type: "open_failed", requestSeq, message: "Could not load terminal" }),
+    );
+    setComposing(false);
     dispatch({ type: "open_requested", pmId: pm.id, folderId, requestSeq });
     try {
       if (restart && previousId) await client.endTerminal(previousId).catch((err) => { if (err?.status !== 404) throw err; });
@@ -68,7 +83,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
       const previous = !restart && previousId ? (await client.listTerminals(pm.id)).terminals.find((t) => t.id === previousId) : null;
       if (seq.current !== requestSeq) return;
       const terminal = previous ?? (await client.openTerminal(pm.id, folderId, newClientId())).terminal;
-      dispatch({ type: "attaching", terminal, requestSeq });
+      if (store.getState().phase !== "error") dispatch({ type: "attaching", terminal, requestSeq });
       void qc.invalidateQueries({ queryKey });
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? err.code : null;
@@ -145,6 +160,10 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
       dispatch({ type: "disconnected", terminalId: id, message: "Could not end terminal" });
     }
   };
+  const sendInput = (data: string) => {
+    buffer.current?.send(data);
+    input.current?.focus();
+  };
   const pane = state.open && <div ref={scope} className="contents">
     <ProjectTerminalPane state={state} folders={folders} mobile={mobile} {...height}
       onResizeHeightPx={(px) => changeHeight(px, false)} onCommitHeightPx={(px) => changeHeight(px, true)}
@@ -154,13 +173,15 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
         else void open(id);
       }}
       onEnd={() => void end()} onRestart={() => void open(state.folderId ?? folders[0]!.id, state.terminalId ?? undefined, true)}
-      onInput={(data) => input.current?.send(data)} onClear={() => input.current?.clear()}>
+      onInput={sendInput} onClear={() => input.current?.clear()}>
       {pendingFolder !== null && <div role="alert" className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-background px-3 py-2 text-minor">
         <span className="mr-auto">End this shell to switch folders?</span>
         <button className="info-action" onClick={() => setPendingFolder(null)}>Cancel</button>
         <button className="info-action info-action-danger" onClick={() => void open(pendingFolder, state.terminalId ?? undefined, true)}>End and switch</button>
       </div>}
-      {state.terminalId && <Suspense fallback={null}><Surface key={state.terminalId} id={state.terminalId} requestSeq={state.requestSeq} onInputReady={onInputReady} dispatch={dispatch} /></Suspense>}
+      {Surface && buffer.current && !composing && state.phase !== "error"
+        ? <Surface key={state.requestSeq} id={state.terminalId} buffer={buffer.current} requestSeq={state.requestSeq} onInputReady={onInputReady} dispatch={dispatch} />
+        : state.phase === "connecting" && <ConnectingTerminalInput key={state.requestSeq} send={sendInput} onComposing={setComposing} />}
     </ProjectTerminalPane>
   </div>;
   return <Placement.Provider value={{ trigger: <ProjectTerminalTrigger state={trigger} onToggle={toggle} />, pane }}>{children}</Placement.Provider>;

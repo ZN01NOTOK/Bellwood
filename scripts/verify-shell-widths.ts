@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
@@ -35,7 +35,7 @@ interface BrowserGlobal {
     querySelector(selector: string): { getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
     elementFromPoint(x: number, y: number): unknown;
   };
-  getComputedStyle(el: unknown): { fontSize: string; outlineStyle: string; outlineWidth: string };
+  getComputedStyle(el: unknown): { fontSize: string; outlineStyle: string; outlineWidth: string; borderRadius: string; overflow: string };
   localStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   requestAnimationFrame(cb: () => void): void;
 }
@@ -81,6 +81,14 @@ function assertColumns(m: ShellWidths, label: string): void {
   const chatUsablePx = SHELL_CHAT_MIN_REM * m.rootPx;
   assert.ok(m.listPx !== null && m.listPx >= listMinPx - 0.5, `${label}: PM column ${m.listPx}px is under its ${listMinPx}px minimum`);
   assert.ok(m.chatPx !== null && m.chatPx >= chatUsablePx - 1, `${label}: conversation ${m.chatPx}px is under its usable ${chatUsablePx}px`);
+}
+
+async function assertPanelCorners(panel: Locator): Promise<void> {
+  const actual = await panel.evaluate((el) => {
+    const { borderRadius, overflow } = (globalThis as unknown as BrowserGlobal).getComputedStyle(el);
+    return { borderRadius, overflow };
+  });
+  assert.deepEqual(actual, { borderRadius: "12px", overflow: "hidden" }, "The panel must clip its contents at the shell radius");
 }
 
 async function typeNarrowDraft(page: Page, label: string): Promise<void> {
@@ -133,6 +141,7 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
       assert.ok(widths.chatPx !== null && widths.chatPx >= SHELL_CHAT_MIN_REM * widths.rootPx - 1);
       assert.ok(widths.panelPx !== null && widths.panelPx >= SHELL_PANEL_REM.min * widths.rootPx - 1);
     }
+    if (widths.layout === "sheet") await assertPanelCorners(page.locator(".shell-frame > .shell-sheet"));
     const panel = page.locator("aside.work-panel");
     const bounds = await panel.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 0.5);
@@ -153,7 +162,7 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
     }
     if (scale === "md" && width === 839) {
       await page.getByRole("button", { name: "Show project list" }).click();
-      await page.getByRole("dialog", { name: "Project list" }).waitFor();
+      await assertPanelCorners(page.getByRole("dialog", { name: "Project list" }));
       await page.screenshot({ animations: "disabled", path: join(outDir, "desktop-md-839-list.png") });
       await page.keyboard.press("Escape");
     }

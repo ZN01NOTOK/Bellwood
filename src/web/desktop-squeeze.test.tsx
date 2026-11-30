@@ -236,7 +236,7 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     bootDesktopWorkbench(839);
     await user.click(await screen.findByRole("button", { name: "Show project list" }));
     const drawer = await screen.findByRole("dialog", { name: "Project list" });
-    expect(drawer).toHaveClass("rounded-panel", "overflow-hidden");
+    expect(drawer).toHaveClass("shell-group");
   });
 
   it("dims the workspace behind the raised drawer and restores list-button focus after dismissal", async () => {

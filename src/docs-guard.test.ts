@@ -264,3 +264,53 @@ describe("AGENTS.md rule scope guards", () => {
     ]);
   });
 });
+
+function validatePlanReuseRules(markdown: string): string[] {
+  const sections = markdown.split(/^(?=\d+\. \*\*|#{1,6} )/mu);
+  const items = (section: string) => sections.find((part) => part.startsWith(section))
+    ?.split(/^\s*- (?=\*\*)/mu).map((item) => item.replace(/\s+/gu, " ")) ?? [];
+  const review = items("### Plan review and decisions");
+  const history = items("2. **Current state and history.");
+  const comparison = items("3. **Reference designs and approach comparison.");
+  const problems: string[] = [];
+
+  function requireRule(entries: string[], label: string, phrases: string[], problem: string) {
+    const entry = entries.find((item) => item.startsWith(`**${label}.**`))?.toLowerCase();
+    if (!phrases.every((phrase) => entry?.includes(phrase))) problems.push(problem);
+  }
+
+  requireRule(history, "Core concepts", ["list existing concepts and containers", "same lifecycle"],
+    "Inventory the existing concepts and containers with the same lifecycle.");
+  requireRule(comparison, "Extend existing concepts", ["before proposing a parallel table, role, state machine, or ui container", "evaluate extending the existing core concept"],
+    "Evaluate extension before proposing a parallel structure.");
+  requireRule(comparison, "Extend existing concepts", ["reject extension only", "cite the source", "invariant it would break"],
+    "Require source evidence that rules out extension.");
+  requireRule(comparison, "Model boundaries", ["name each variant in the data model", "at the type boundary", "share the lifecycle implementation", "avoid prompt overrides and scattered conditionals"],
+    "Name and enforce semantic variants where the model shares infrastructure.");
+  requireRule(comparison, "Design red flags", ["two ways to do one task", "competing paths for the same operation", "distinct typed variants can share one lifecycle"],
+    "Distinguish duplicate operations from variants sharing a lifecycle.");
+  requireRule(review, "Project Manager plan review", ["check the source evidence for rejecting extension", "verify the model and type boundaries"],
+    "Review the reuse evidence and model boundaries.");
+  return problems;
+}
+
+describe("plan standard reuse rules", () => {
+  const standard = readFileSync(join(DOCS_DIR, "plan-standard.md"), "utf8");
+
+  it("requires reuse evidence and explicit model boundaries in planning and review", () => {
+    expect(validatePlanReuseRules(standard)).toEqual([]);
+  });
+
+  it.each([
+    ["list existing concepts and containers", "Inventory the existing concepts and containers with the same lifecycle."],
+    ["evaluate extending the existing core concept", "Evaluate extension before proposing a parallel structure."],
+    ["cite the source", "Require source evidence that rules out extension."],
+    ["at the type boundary", "Name and enforce semantic variants where the model shares infrastructure."],
+    ["avoid prompt overrides and scattered conditionals", "Name and enforce semantic variants where the model shares infrastructure."],
+    ["distinct typed variants can share one lifecycle", "Distinguish duplicate operations from variants sharing a lifecycle."],
+    ["check the source evidence for rejecting extension", "Review the reuse evidence and model boundaries."],
+  ])("rejects moving '%s' outside its section", (phrase, problem) => {
+    const misplaced = standard.replace(new RegExp(phrase, "iu"), "") + "\n## Notes\n" + phrase;
+    expect(validatePlanReuseRules(misplaced)).toEqual([problem]);
+  });
+});

@@ -1,4 +1,5 @@
 // Startup and shutdown order lives only in this file; shutdown unwinds exactly as far as startup got.
+import { createReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -46,11 +47,7 @@ import { createDaemonSessionScope } from "./session-tmp.ts";
 import { createHandoverRunner, type HandoverRunner } from "./handover/runner.ts";
 import { startWorktreeCleanup, type WorktreeCleanup } from "./worktree-cleanup.ts";
 import { createSessionProcessReaper, startDaemonResources, type DaemonResourcesHandle } from "./resources/index.ts";
-import {
-  projectWorktreesDir,
-  workerSetupLogPath,
-  workerWorktreePath,
-} from "../shared/paths.ts";
+import { projectWorktreesDir, workerSetupLogPath, workerWorktreePath } from "../shared/paths.ts";
 import { createActionExecutor } from "./actions/index.ts";
 import { createProcessLedger, installProcessLedger, type ProcessLedger } from "./process-ledger.ts";
 import { createCommandCatalogs, type CommandCatalogs } from "./commands-catalog.ts";
@@ -200,6 +197,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const log = options.log ?? ((line) => console.error(line));
   const paths = resolveStartupPaths(env, options.userHome);
   const port = parsePort(env[ENV_PORT]);
+  const readonlyMcpCatalog = createReadonlyMcpCatalogService();
 
   // Setup commands stop first because they never call back into the ledger; the agent API closes after all agents exit because a last turn may still call hub.
   const parts: {
@@ -253,6 +251,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const { scheduler, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
     const closingReload = parts.selfReload ? step("热重启", () => within(parts.selfReload!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     const closingQuota = parts.quota ? step("额度探测", () => within(parts.quota!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
+    await step("只读 MCP 探测", () => readonlyMcpCatalog.close());
     if (scheduler) clearInterval(scheduler);
     parts.agendaReminders?.stop();
     if (autoRenew) clearInterval(autoRenew);
@@ -447,8 +446,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       }),
     );
     const tokens = createSessionTokens();
-    const sandboxGuard = createRouterSandboxGuard();
-    parts.sandboxGuard = sandboxGuard;
+    const sandboxGuard = parts.sandboxGuard = createRouterSandboxGuard();
     const routerTurnPurposes = createRouterTurnPurposes();
     const capabilityInventory = createCapabilityInventory({ ctx: { userHome: options.userHome ?? homedir(), env } });
     const agentApi = await startAgentApi({
@@ -476,6 +474,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.agentApi = agentApi;
     installHubShim({ binDir: paths.hubBinDir });
     const prepareLaunch = createLaunchPreparer({
+      readonlyMcpCatalog, env, homeDir: options.userHome,
       launchDir: paths.launchDir,
       dataDir,
       stateDir,
@@ -483,7 +482,6 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir),
       getLaunchContext: (sessionId) => ledger.getLaunchContext(sessionId),
       tokens: endedOnRevokedTokens(tokens),
-      // Real path written into HUB_SOCK and the settings allowUnixSockets.
       hubSock: agentApi.socketPath,
       hubBinDir: paths.hubBinDir,
       basePath: () => vendorRuntime.effectivePath(),

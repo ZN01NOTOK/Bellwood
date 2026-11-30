@@ -31,7 +31,9 @@ import {
   type AcpPermissionDecisionContext,
 } from "../_common/acp/index.ts";
 import { realpathOrSelf } from "../_common/acp/driver-state.ts";
-import { extractDefaultMcpTool, findEffortConfigOption, findModelConfigOption } from "../_common/acp/protocol.ts";
+import { extractDefaultMcpTool, readPermissionAnnotations, findEffortConfigOption, findModelConfigOption } from "../_common/acp/protocol.ts";
+import { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
+export { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
 import { agyComposerBase } from "./composer.ts";
 import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace } from "./launch-workspace.ts";
@@ -53,6 +55,7 @@ export interface AgyAcpDriverOptions extends Omit<AcpDriverOptions, "executableP
 export interface AgyWorkspaceHooksOptions {
   readonly: boolean;
   readonlyPolicy?: ReadonlyPolicy;
+  readonlyPlanPath?: string;
   capabilities?: SessionCapabilities;
   platform?: NodeJS.Platform;
 }
@@ -100,26 +103,6 @@ function dirComparisonKey(dir: string): string {
   return isWin ? noTrail.replace(/\//g, "\\").toLowerCase() : noTrail;
 }
 
-function parseAnnotations(raw: unknown): ConnectorToolAnnotations | null {
-  const obj = asRecord(raw);
-  if (!obj) return null;
-  const out: ConnectorToolAnnotations = {};
-  if (typeof obj.readOnlyHint === "boolean") out.readOnlyHint = obj.readOnlyHint;
-  if (typeof obj.destructiveHint === "boolean") out.destructiveHint = obj.destructiveHint;
-  return out;
-}
-
-function readPermissionAnnotations(request: RequestPermissionRequest): ConnectorToolAnnotations | null {
-  const callMeta = asRecord(request.toolCall._meta);
-  const reqMeta = asRecord(request._meta);
-  const mcpMeta = asRecord(callMeta?.mcp) ?? asRecord(reqMeta?.mcp);
-  return (
-    parseAnnotations(mcpMeta?.annotations) ??
-    parseAnnotations(callMeta?.annotations) ??
-    parseAnnotations(reqMeta?.annotations)
-  );
-}
-
 function nodeEvalHookCommand(script: string, platform: NodeJS.Platform = process.platform): string {
   const execPath = process.execPath;
   if (platform === "win32") return `"${execPath}" -e "${script}"`;
@@ -143,38 +126,12 @@ function mcpCallGuardCommand(servers: readonly string[], platform: NodeJS.Platfo
   return nodeEvalHookCommand(script, platform);
 }
 
-// Overrides user/project settings.json MCP allow rules for read-only workers; fails closed without ever emitting allow.
-function readonlyMcpGuardCommand(
-  options: { extraAllow: readonly string[]; deny: readonly string[] },
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const cfgB64 = Buffer.from(
-    JSON.stringify({
-      extraAllow: options.extraAllow,
-      deny: options.deny,
-      reply: { decision: "deny", reason: "Read-only workers can only invoke allowlisted MCP tools." },
-    }),
-    "utf8",
-  ).toString("base64");
+function readonlyMcpGuardCommand(path: string | undefined, platform: NodeJS.Platform): string {
+  const encoded = Buffer.from(path ?? "").toString("base64");
   const script =
-    `const c=JSON.parse(Buffer.from('${cfgB64}','base64').toString('utf8'));` +
-    `let d=null;try{d=JSON.parse(require('fs').readFileSync(0,'utf8')||'')}catch{}` +
-    `const tc=(d&&typeof d==='object'&&d.toolCall&&typeof d.toolCall==='object')?d.toolCall:{};` +
-    `const n=String(tc.name||(d&&(d.tool_name||d.toolName))||'').trim();` +
-    `const a=tc.args||(d&&(d.tool_input||d.input||d.parameters))||{};` +
-    `let s='',t='';` +
-    `if(n==='call_mcp_tool'||(!n&&(a.ServerName||a.serverName||a.server))){` +
-    `s=String(a.ServerName||a.serverName||a.server||'').trim();` +
-    `t=String(a.ToolName||a.toolName||a.tool||'').trim();` +
-    `}else if(n.startsWith('mcp__')){` +
-    `const r=n.slice(5),k=r.indexOf('__');if(k>0&&k+2<r.length){s=r.slice(0,k);t=r.slice(k+2);}` +
-    `}else if(/^mcp[:/][^/\\s]+\\/[^\\s]+$/i.test(n)){` +
-    `const m=/^mcp[:/]([^/\\s]+)\\/([^\\s]+)$/i.exec(n);s=m[1];t=m[2];` +
-    `}else if(n.startsWith('mcp_')){` +
-    `const r=n.slice(4),k=r.indexOf('_');if(k>0&&k+1<r.length){s=r.slice(0,k);t=r.slice(k+1);}` +
-    `}` +
-    `const hit=(r)=>{const k=r.indexOf('/');const rs=k<0?r:r.slice(0,k),rt=k<0?'*':r.slice(k+1);return (rs==='*'||rs===s)&&(rt==='*'||rt===t);};` +
-    `if(!d||!s||!t||c.deny.some(hit)||!c.extraAllow.some(hit))console.log(JSON.stringify(c.reply));`;
+    `const p=Buffer.from('${encoded}','base64').toString('utf8'),fs=require('fs');` +
+    `let ok=false;try{ok=require(p+'.cjs')(JSON.parse(fs.readFileSync(p,'utf8')),JSON.parse(fs.readFileSync(0,'utf8')))}catch{}` +
+    `if(!ok)console.log(JSON.stringify({decision:'deny',reason:'Read-only MCP policy denied this call.'}));`;
   return nodeEvalHookCommand(script, platform);
 }
 
@@ -210,10 +167,6 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
 
   if (options.readonly) {
     const blockedTools = [...AGY_ACP_WRITE_TOOL_NAMES, ...AGY_ACP_SUBAGENT_TOOL_NAMES];
-    const readonlyDeny = [
-      ...(options.readonlyPolicy?.connectors.deny ?? []),
-      ...deniedServers.map((s) => `${s}/*`),
-    ];
     hooks["bellwood-readonly"] = {
       PreToolUse: [
         {
@@ -230,10 +183,7 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
           hooks: [
             {
               type: "command",
-              command: readonlyMcpGuardCommand(
-                { extraAllow: options.readonlyPolicy?.connectors.extraAllow ?? [], deny: readonlyDeny },
-                platform,
-              ),
+              command: readonlyMcpGuardCommand(options.readonlyPlanPath, platform),
             },
           ],
         },
@@ -322,7 +272,7 @@ export function extractAgyAcpMcpTool(
     if (sep > 0 && sep + 1 < rest.length) {
       return { server: rest.slice(0, sep), tool: rest.slice(sep + 1), annotations };
     }
-    return { server: rest, tool: rest, annotations };
+    return { server: "?", tool: "?", annotations };
   }
 
   return null;
@@ -435,12 +385,15 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
   const effectiveHome = (fallback: string): string => (homeDir !== undefined ? realpathOrSelf(homeDir) : fallback);
 
   const prepareWorkspace = (ctx: AcpLaunchContext): string => {
+    const target = join(dirname(ctx.files.promptFile), AGY_RULES_WORKSPACE_DIR);
     const hooks = buildAgyWorkspaceHooks({
+      readonlyPlanPath: ctx.files.readonly ? join(target, ".agents", "bellwood-readonly-mcp.json") : undefined,
       readonly: ctx.files.readonly !== undefined,
       readonlyPolicy: ctx.files.readonly,
       capabilities: ctx.files.capabilities,
     });
     const workspace = prepareAgyLaunchWorkspace(ctx.files.promptFile, ctx.files.skillsDir, hooks);
+    if (ctx.files.readonly) writeAgyReadonlyMcpPlan(workspace, ctx.files.readonly, ctx.files.capabilities);
     workspaceByFiles.set(ctx.files, workspace);
 
     let warning: string | null;

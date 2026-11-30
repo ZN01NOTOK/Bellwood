@@ -151,6 +151,9 @@ jobs:
           pnpm exec vitest run --project=node
           src/shared/paths.test.ts
           src/shared/write-scope.test.ts
+          src/shared/readonly-mcp-gating.acceptance.test.ts
+          src/daemon/driver/mcp-annotations.acceptance.test.ts
+          src/vendors/readonly-mcp-gating.acceptance.test.ts
           src/shared/readonly-policy.test.ts
           src/shared/vendor-guard.test.ts
           src/daemon/platform/win32.test.ts

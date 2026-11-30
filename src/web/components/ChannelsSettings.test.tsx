@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { createClient } from "../client.ts";
-import { DeviceScope } from "../device-scope.tsx";
+import { defaultLookOf, lookKey, slimeLookOf } from "../../shared/slimes.ts";
+import { DeviceScope, FleetLooks, type FleetLookOf } from "../device-scope.tsx";
 import { serverInfoFor } from "../../shared/server-info.ts";
 import { FEISHU_SETUP_POLL_MS } from "../limits.ts";
 import { ChannelsSettings } from "./ChannelsSettings.tsx";
@@ -23,7 +24,11 @@ const empty: FeishuStatusView = {
 };
 const app = { ...empty, appId: "cli_test", botName: "Office bot", state: "awaiting_owner" };
 
-function setup(get: () => Response, write?: (path: string, method: string, body: unknown) => Response) {
+function setup(
+  get: () => Response,
+  write?: (path: string, method: string, body: unknown) => Response,
+  lookOf?: FleetLookOf,
+) {
   const fetch = vi.fn(async (path: string, options: RequestInit) => {
     if (!options.method) return get();
     if (!write) throw new Error("Unexpected write");
@@ -32,11 +37,33 @@ function setup(get: () => Response, write?: (path: string, method: string, body:
   vi.stubGlobal("fetch", fetch);
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ChannelsSettings />
+      {lookOf ? <FleetLooks lookOf={lookOf}><ChannelsSettings /></FleetLooks> : <ChannelsSettings />}
     </QueryClientProvider>,
   );
   return fetch;
 }
+
+it("shows the channel mark and resolves each group avatar by its local PM ID", async () => {
+  const chats = [5, 9].map((pmId) => ({
+    name: `Group ${pmId}`,
+    target: { kind: "pm", pmId },
+    chatId: `oc_${pmId}`,
+    archived: false,
+    guestTier: "observer",
+    triggerMode: "auto",
+  }));
+  const custom = slimeLookOf("kiwi", "sky");
+  setup(
+    () => Response.json({ ...app, state: "connected", chats }),
+    undefined,
+    (device, id) => device === "" && id === 5 ? custom : defaultLookOf(id),
+  );
+  const heading = (name: string) => screen.getByRole("heading", { name });
+  await screen.findByText("Connected");
+  expect(heading("Lark / Feishu").querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(heading("Group 5").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(custom));
+  expect(heading("Group 9").querySelector("[data-look]")).toHaveAttribute("data-look", lookKey(defaultLookOf(9)));
+});
 
 it("shows the registration URL as a QR code, refreshes its expiry and cancels registration", async () => {
   let state = empty;

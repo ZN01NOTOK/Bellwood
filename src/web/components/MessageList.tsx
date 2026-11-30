@@ -1,6 +1,6 @@
 import type { StreamSource } from "./StreamingReply.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage, userMessageDedupeKey, type Message, type MessageId, type PersonaChangeId } from "../../shared/index.ts";
 import type { TurnId, TurnSummary } from "../../shared/turn.ts";
 import { groupMessages, liveTurnKeyOf } from "../selectors.ts";
@@ -116,9 +116,12 @@ export const MessageList = memo(function MessageList({
   const streaming = busy && streamSource !== undefined;
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
 
+  const [seeking, setSeeking] = useState<MessageId | null>(null);
+  const cancelSeek = useCallback(() => setSeeking(null), []);
   const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     streaming,
+    onNavigate: cancelSeek,
     ownCount: pending.length,
     canLoadOlder: hasMore,
     onLoadOlder,
@@ -135,19 +138,18 @@ export const MessageList = memo(function MessageList({
     },
     [items, pending],
   );
-  const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, following, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
-  const indexOf = useCallback(
-    (id: MessageId) =>
-      items.findLastIndex((item) =>
-        item.kind === "turn"
-          ? [...item.work, ...item.checklists, ...item.parts].some((m) => m.id === id)
-          : item.kind === "event_group"
-            ? item.messages.some((m) => m.id === id)
-            : item.message.id === id,
-      ),
-    [items],
+  const seekIndex = useMemo(
+    () => seeking === null ? -1 : items.findLastIndex((item) =>
+      item.kind === "turn"
+        ? [...item.work, ...item.checklists, ...item.parts].some((m) => m.id === seeking)
+        : item.kind === "event_group"
+          ? item.messages.some((m) => m.id === seeking)
+          : item.message.id === seeking,
+    ),
+    [items, seeking],
   );
-  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, disengage, onFocusDone, indexOf, hasMore, older, loadOlder });
+  const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
+  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
 
   useEffect(() => {
     if (messages.length === 0 && hasMore && older === undefined) {

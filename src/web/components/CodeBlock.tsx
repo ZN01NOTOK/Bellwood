@@ -114,7 +114,13 @@ const HighlightedCode = memo(function HighlightedCode({ html }: { html: string }
 
 export function CodeBody({ code, language }: { code: string; language: string }) {
   const done = useHighlightedHtml(code, language);
-  return <pre className="md-code-body"><code>{done && <HighlightedCode html={done.html} />}{code.slice(done?.code.length ?? 0)}</code></pre>;
+  // WebKit clamps the chat offset while highlighted nodes and their plain-text suffix are being replaced.
+  const lines = code.split("\n").length - Number(code.endsWith("\n"));
+  return (
+    <pre className="md-code-body"><code className="block" style={{ minHeight: `${lines}lh` }}>
+      {done && <HighlightedCode html={done.html} />}{code.slice(done?.code.length ?? 0)}
+    </code></pre>
+  );
 }
 
 export function CodeView({ code, language }: { code: string; language: string }) {

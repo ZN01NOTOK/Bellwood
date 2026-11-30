@@ -116,6 +116,23 @@ describe("MessageList virtual rows", () => {
     expect(start - screen.getByRole("log").scrollTop).toBe(viewportPx / 2);
   });
 
+  it("keeps the bottom button's destination when a page requested by a card jump arrives", () => {
+    const history = conversation(75);
+    history[34] = makeMessage({ id: 35, text: "Review?", meta: { needsUser: true } });
+    const newest = history.slice(34);
+    const load = vi.fn();
+    const view = render(list(newest, null, { hasMore: true, onLoadOlder: load }));
+    view.rerender(list(newest, { id: 35, n: 1 }, { hasMore: true, onLoadOlder: load }));
+    expect(load).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Scroll to bottom" }));
+    const log = screen.getByRole("log");
+    fireEvent.scroll(log);
+    view.rerender(list(history));
+    fireEvent.scroll(log);
+    expect(log.scrollTop + log.clientHeight).toBe(log.scrollHeight);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+  });
+
   it("a viewport without layout renders a bounded tail instead of a single row", () => {
     viewportPx = 0;
     render(list(conversation(250)));

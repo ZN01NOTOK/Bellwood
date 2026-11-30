@@ -10,9 +10,10 @@ export interface UseStickToBottomOptions {
   headKey?: string | number;
   canLoadOlder: boolean;
   onLoadOlder: () => void;
+  onNavigate?: () => void;
 }
 
-export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder }: UseStickToBottomOptions) {
+export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onNavigate }: UseStickToBottomOptions) {
   const ref = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -26,6 +27,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
 
   const scrollToBottom = useCallback(() => {
     const el = ref.current;
+    onNavigate?.();
     navigating.current = false;
     intent.current = null;
     if (el) {
@@ -35,7 +37,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     }
     stick.current = true;
     setPosition("following");
-  }, []);
+  }, [onNavigate]);
 
   const disengage = useCallback(() => {
     navigating.current = true;
@@ -79,11 +81,12 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     const el = ref.current;
     if (!el) return;
     return observeScrollIntent(el, (direction) => {
+      if (direction) onNavigate?.();
       intent.current = direction;
       if (direction === "up" && el.scrollTop > 0 && el.scrollHeight > el.clientHeight) disengage();
       else if (direction === "down" || direction === "drag") navigating.current = false;
     });
-  }, [disengage]);
+  }, [disengage, onNavigate]);
 
   useEffect(() => {
     const el = ref.current;

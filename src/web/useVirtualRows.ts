@@ -14,6 +14,7 @@ type RowVirtualizer = Virtualizer<HTMLDivElement, Element>;
 export interface VirtualRowsOptions {
   scrollRef: RefObject<HTMLDivElement | null>;
   following: boolean;
+  seekIndex: number;
   listRef: RefObject<HTMLDivElement | null>;
   count: number;
   getItemKey: (index: number) => string;
@@ -38,7 +39,7 @@ const isAtBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clie
 
 const rowOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-index]") : null);
 
-export function useVirtualRows({ scrollRef, listRef, count, getItemKey, following, headLayoutKey }: VirtualRowsOptions): VirtualRows {
+export function useVirtualRows({ scrollRef, listRef, count, getItemKey, following, seekIndex, headLayoutKey }: VirtualRowsOptions): VirtualRows {
   const [scrollMargin, setScrollMargin] = useState(0);
   // A scroller without layout (jsdom, display: none) reports a zero viewport; render a bounded tail instead of a single row.
   const [unsized, setUnsized] = useState(false);
@@ -50,8 +51,11 @@ export function useVirtualRows({ scrollRef, listRef, count, getItemKey, followin
     return -1;
   }, [focusedKey, count, getItemKey]);
   const rangeExtractor = useCallback(
-    (range: Range) => withPinned(unsized ? tailRange(range.count) : defaultRangeExtractor(range), pinned),
-    [unsized, pinned],
+    (range: Range) => {
+      const visible = unsized ? tailRange(range.count) : defaultRangeExtractor(range);
+      return withPinned(withPinned(visible, pinned), seekIndex);
+    },
+    [unsized, pinned, seekIndex],
   );
   const observeRect = useCallback<typeof observeElementRect>(
     (instance, cb) =>
@@ -115,13 +119,14 @@ export interface FocusOptions {
   focus: { id: MessageId; n: number } | null | undefined;
   disengage: () => void;
   onFocusDone: (() => void) | undefined;
-  indexOf: (id: MessageId) => number;
+  seeking: MessageId | null;
+  setSeeking: (id: MessageId | null) => void;
+  seekIndex: number;
 }
 
 /** Centers and highlights the focused message, scrolling an unmounted row into the window first. */
-export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFocusDone, indexOf, hasMore, older, loadOlder }: FocusOptions): MessageId | null {
+export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder }: FocusOptions): MessageId | null {
   const [highlightId, setHighlightId] = useState<MessageId | null>(null);
-  const [seeking, setSeeking] = useState<MessageId | null>(null);
   const find = useCallback((id: MessageId) => scrollRef.current?.querySelector(`[data-message-id="${id}"]`) ?? null, [scrollRef]);
 
   const jump = useEffectEvent((id: MessageId) => {
@@ -130,7 +135,7 @@ export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFo
     const log = scrollRef.current;
     const box = el?.getBoundingClientRect();
     const nearHead = log && box && log.scrollTop + box.top - log.getBoundingClientRect().top + (box.height - log.clientHeight) / 2 < LOAD_OLDER_DISTANCE_PX;
-    if (el && !(hasMore && nearHead)) {
+    if (el && older !== "loading" && !(hasMore && nearHead)) {
       setSeeking(null);
       el.scrollIntoView({ block: "center", behavior: centerBehavior() });
       setHighlightId(id);
@@ -143,28 +148,32 @@ export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFo
     if (focus) jump(focus.id);
   }, [focus]);
 
-  const index = useMemo(() => seeking === null ? -1 : indexOf(seeking), [seeking, indexOf]);
-  useEffect(() => {
-    if (seeking !== null && index >= 0 && !find(seeking)) virtualizer.scrollToIndex(index, { align: "center" });
-  }, [seeking, index, virtualizer, find]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (seeking === null) return;
+    const log = scrollRef.current;
+    if (!log) return;
     const el = find(seeking);
     const row = rowOf(el);
-    const start = virtualizer.getVirtualItems().find((item) => item.index === index)?.start;
-    if (index >= 0 && (!el || !row || start === undefined)) return;
+    const start = virtualizer.getVirtualItems().find((item) => item.index === seekIndex)?.start;
+    if (seekIndex >= 0 && (!el || !row || start === undefined)) return;
     const box = el?.getBoundingClientRect();
-    const center = box && row && start !== undefined ? start + box.top - row.getBoundingClientRect().top + box.height / 2 : undefined;
-    if (hasMore && (center === undefined || center - (scrollRef.current?.clientHeight ?? 0) / 2 < LOAD_OLDER_DISTANCE_PX)) {
-      if (older === undefined) loadOlder();
-      if (older !== "error") return;
+    const offset = box && row && start !== undefined
+      ? start + box.top - row.getBoundingClientRect().top + (box.height - log.clientHeight) / 2
+      : undefined;
+    const target = offset === undefined ? undefined : Math.max(0, Math.min(offset, log.scrollHeight - log.clientHeight));
+    if (target !== undefined && Math.abs(log.scrollTop - target) > 1) log.scrollTo({ top: target, behavior: "instant" });
+    if (older === "loading") return;
+    if (hasMore && older !== "error" && (offset === undefined || offset < LOAD_OLDER_DISTANCE_PX)) {
+      loadOlder();
+      return;
     }
-    if (center !== undefined) {
-      virtualizer.scrollToOffset(center, { align: "center" });
-      setHighlightId(seeking);
+    if (target === undefined) {
+      setSeeking(null);
+      return;
     }
-    setSeeking(null);
+    setHighlightId(seeking);
+    // Wait for the virtualizer to observe the destination and measure its neighbors before releasing the row.
+    if (!virtualizer.isScrolling && Math.abs((virtualizer.scrollOffset ?? 0) - target) <= 1) setSeeking(null);
   });
 
   useEffect(() => {

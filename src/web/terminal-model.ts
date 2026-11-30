@@ -1,4 +1,3 @@
-// Invariant: terminal UI state correlates every event by server-issued terminalId, clamps desktop bottom-pane height across all four UI scales down to 560px windows, and keeps ANSI colors >= 4.5:1 against --panel (#f7f4ed).
 import type {
   Pm,
   PmId,
@@ -8,6 +7,8 @@ import type {
   TerminalSessionStatus,
   TerminalSessionSummary,
 } from "../shared/index.ts";
+
+import { TERMINAL_CHAT_MIN_REM, TERMINAL_PANE_HEIGHT_REM, TERMINAL_PANE_DEFAULT_MAX_RATIO, TERMINAL_PANE_DRAG_MAX_RATIO } from "./limits.ts";
 
 export const TERMINAL_HEIGHT_STORAGE_KEY = "agent-hub.terminalHeight";
 
@@ -38,7 +39,13 @@ export interface TerminalThemePalette {
  * Postcondition: returns the warm-paper terminal ANSI palette where foreground, cursor, and all 16 ANSI colors meet WCAG AA (>= 4.5:1) contrast against --panel (#f7f4ed).
  */
 export function terminalWarmTheme(): TerminalThemePalette {
-  throw new Error("Not implemented");
+  return {
+    background: "#f7f4ed", foreground: "#1c1917", cursor: "#4a2e00", selectionBackground: "#d9cbb4",
+    black: "#1c1917", brightBlack: "#6b635b", red: "#b91c1c", brightRed: "#c4281c",
+    green: "#15733a", brightGreen: "#15803d", yellow: "#8a5200", brightYellow: "#945700",
+    blue: "#1d5bbf", brightBlue: "#2563eb", magenta: "#7e22ce", brightMagenta: "#8b2fc9",
+    cyan: "#0e7474", brightCyan: "#0f766e", white: "#5c544d", brightWhite: "#4a423b",
+  };
 }
 
 export interface TerminalEligibilityInput {
@@ -114,67 +121,62 @@ export interface TerminalPaneHeightBounds {
   readonly maxHeightPx: number;
 }
 
-/**
- * Postcondition: returns true only when viewing an unarchived PM outside Router that has at least one attached project folder.
- */
-export function isTerminalEligible(_input: TerminalEligibilityInput): boolean {
-  throw new Error("Not implemented");
+export function isTerminalEligible(input: TerminalEligibilityInput): boolean {
+  return !input.routerActive && input.pm !== null && input.pm.archivedAt == null && input.folders.length > 0;
 }
 
-/**
- * Postcondition: computes trigger visibility, disabled state for offline remote computers, expanded state, collapsed background running-dot indicator, and accessible label.
- */
-export function terminalTriggerStateOf(
-  _input: TerminalEligibilityInput,
-  _options: { readonly open: boolean; readonly running: boolean },
-): TerminalTriggerState {
-  throw new Error("Not implemented");
+export function terminalTriggerStateOf(input: TerminalEligibilityInput, { open, running }: { open: boolean; running: boolean }): TerminalTriggerState {
+  return {
+    visible: isTerminalEligible(input), disabled: input.readOnly, expanded: open, runningDot: running && !open,
+    label: open ? "Hide terminal" : running ? "Open terminal (running)" : "Open terminal",
+  };
 }
 
-/**
- * Precondition: bodyHeightPx and remPx are positive finite viewport measurements.
- * Postcondition: clamps the desktop bottom terminal pane height and drag bounds to TERMINAL_PANE_HEIGHT_REM, TERMINAL_CHAT_MIN_REM, TERMINAL_PANE_DEFAULT_MAX_RATIO (initial open), and TERMINAL_PANE_DRAG_MAX_RATIO (user drag) so upper chat and terminal stay readable across all four UI scales down to 560px windows.
- */
-export function clampTerminalPaneHeightPx(_input: TerminalPaneHeightInput): TerminalPaneHeightBounds {
-  throw new Error("Not implemented");
+export function clampTerminalPaneHeightPx({ preferredRem, bodyHeightPx, remPx, dragged }: TerminalPaneHeightInput): TerminalPaneHeightBounds {
+  const maxHeightPx = Math.max(0, Math.min(bodyHeightPx - TERMINAL_CHAT_MIN_REM * remPx, TERMINAL_PANE_HEIGHT_REM.max * remPx, bodyHeightPx * TERMINAL_PANE_DRAG_MAX_RATIO));
+  const minHeightPx = Math.min(maxHeightPx, TERMINAL_PANE_HEIGHT_REM.min * remPx);
+  const preferred = (preferredRem ?? TERMINAL_PANE_HEIGHT_REM.default) * remPx;
+  const cap = dragged ? maxHeightPx : bodyHeightPx * TERMINAL_PANE_DEFAULT_MAX_RATIO;
+  return { heightPx: Math.min(maxHeightPx, Math.max(minHeightPx, Math.min(preferred, cap))), minHeightPx, maxHeightPx };
 }
 
-/**
- * Postcondition: parses a persisted rem height from storage clamped to TERMINAL_PANE_HEIGHT_REM, returning null when missing, corrupt, non-finite, or storage throws.
- */
-export function readTerminalPaneHeightRem(_storage: Pick<Storage, "getItem"> | undefined): number | null {
-  throw new Error("Not implemented");
+export function readTerminalPaneHeightRem(storage: Pick<Storage, "getItem"> | undefined): number | null {
+  try {
+    const value = storage?.getItem(TERMINAL_HEIGHT_STORAGE_KEY)?.trim();
+    if (!value || !Number.isFinite(Number(value))) return null;
+    return Math.min(TERMINAL_PANE_HEIGHT_REM.max, Math.max(TERMINAL_PANE_HEIGHT_REM.min, Number(value)));
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Precondition: state is the current TerminalPaneState and event is a typed UI or server event.
- * Postcondition: returns the next TerminalPaneState, ignoring stale responses whose requestSeq or terminalId does not match the active session.
- */
-export function reduceTerminalState(_state: TerminalPaneState, _event: TerminalUiEvent): TerminalPaneState {
-  throw new Error("Not implemented");
+export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiEvent): TerminalPaneState {
+  switch (event.type) {
+    case "open_requested":
+      return { ...INITIAL_TERMINAL_PANE_STATE, open: true, phase: "connecting", pmId: event.pmId, folderId: event.folderId, requestSeq: event.requestSeq };
+    case "opened": {
+      const t = event.terminal;
+      if (event.requestSeq !== state.requestSeq || t.pmId !== state.pmId) return state;
+      return { ...state, terminalId: t.id, folderId: t.folderId, phase: t.status === "starting" ? "connecting" : t.status,
+        status: t.status, exitCode: t.exitCode, signal: t.signal, closeReason: t.closeReason, errorMessage: null };
+    }
+    case "open_failed":
+      return event.requestSeq === state.requestSeq ? { ...state, phase: "error", errorMessage: event.message } : state;
+    case "hide":
+      return { ...state, open: false };
+    case "exited":
+      return event.terminalId === state.terminalId ? { ...state, phase: "exited", status: "exited", exitCode: event.exitCode, signal: event.signal, closeReason: event.reason } : state;
+    case "ended":
+      return event.terminalId === state.terminalId ? INITIAL_TERMINAL_PANE_STATE : state;
+    case "disconnected":
+      return event.terminalId === state.terminalId ? { ...state, phase: "disconnected", errorMessage: event.message } : state;
+  }
 }
 
-/**
- * Postcondition: returns true when Escape should be forwarded to the running shell PTY instead of triggering chat stop/rewind or dismissing a sheet.
- */
-export function shouldForwardEscapeToTerminal(_input: {
-  readonly phase: TerminalViewPhase;
-  readonly focusInsideSurface: boolean;
-}): boolean {
-  throw new Error("Not implemented");
+export function shouldForwardEscapeToTerminal(input: { phase: TerminalViewPhase; focusInsideSurface: boolean }): boolean {
+  return input.phase === "running" && input.focusInsideSurface;
 }
 
-/**
- * Postcondition: returns true only for the Ctrl+` shortcut without Alt/Shift/Meta modifiers and outside IME composition.
- */
-export function isTerminalToggleShortcut(_event: {
-  readonly key: string;
-  readonly code?: string;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-  readonly altKey: boolean;
-  readonly shiftKey: boolean;
-  readonly isComposing?: boolean;
-}): boolean {
-  throw new Error("Not implemented");
+export function isTerminalToggleShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & { code?: string; isComposing?: boolean }): boolean {
+  return !event.isComposing && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (event.key === "`" || event.code === "Backquote");
 }

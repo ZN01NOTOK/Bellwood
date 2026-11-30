@@ -1,7 +1,7 @@
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "../shared/app-approval.ts";
 import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, SandboxApprovalId } from "../shared/index.ts";
 import {
-  API_PATHS, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
+  API_PATHS, type OpenTerminalResponse, type ListTerminalsResponse, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
   API_REQUEST_TIMEOUT_MS,
   SLOW_API_REQUEST_TIMEOUT_MS,
   UPLOAD_TOO_LARGE_MESSAGE,
@@ -254,6 +254,9 @@ export function createClient(device: DeviceId | null) {
   return {
     device,
     url: at,
+    listTerminals: (pmId: PmId) => request<ListTerminalsResponse>(at(API_PATHS.pmTerminals(pmId))),
+    openTerminal: (pmId: PmId, folderId: number) => postJson<OpenTerminalResponse>(at(API_PATHS.pmTerminals(pmId)), { folderId }),
+    endTerminal: (id: string) => request<void>(at(API_PATHS.terminal(id)), { method: "DELETE" }),
     fetchState: (signal?: AbortSignal) => request<StateSnapshot>(at(API_PATHS.state), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
     fetchOlderMessages: (conversationId: ConversationId, before: MessageId) =>
       request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`),

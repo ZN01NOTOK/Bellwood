@@ -237,7 +237,7 @@ Every quoted user sentence, card #616 decision, and all ten verification categor
 - **T3 (Minimum `960x560` window height and all four interface scales; maps to card #616 height-clamping requirement).**
   - First: Open the terminal bottom pane at `960x560` across `Compact` (`16px`), `Default` (`17.5px`), `Large` (`19px`), and `XL` (`20.5px`), and try dragging the divider to extreme top and bottom positions.
   - Next: Inspect chat height, terminal height, and page horizontal scroll width.
-  - User sees: Initial open clamps to `<= 42%` of conversation body height; dragging respects `TERMINAL_PANE_HEIGHT_REM` (`9.5rem..36rem`), `TERMINAL_PANE_DRAG_MAX_RATIO` (`65%`), and `TERMINAL_CHAT_MIN_REM` (`12.5rem`) so chat messages, composer, and at least 5 terminal rows remain simultaneously readable with zero clipping and zero horizontal overflow.
+  - User sees: Initial open caps at 42% after reserving the 12.5rem chat floor and 9.5rem terminal minimum (43.18% at 960x560 XL); dragging respects `TERMINAL_PANE_HEIGHT_REM` (`9.5rem..36rem`), `TERMINAL_PANE_DRAG_MAX_RATIO` (`65%`), and `TERMINAL_CHAT_MIN_REM` (`12.5rem`) so chat messages, composer, and at least 5 terminal rows remain simultaneously readable with zero clipping and zero horizontal overflow.
 - **T4 (Daemon restart mid-session and zero-orphan cleanup; category: restart the daemon mid-operation).**
   - First: Open a terminal and launch a long-running child process and detached grandchild inside the project folder.
   - Next: Shut down or crash-restart the daemon and start a fresh daemon against the same `AGENT_HUB_HOME`.

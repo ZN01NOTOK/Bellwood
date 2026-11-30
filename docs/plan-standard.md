@@ -12,12 +12,18 @@ Write in plain English following `.agents/skills/technical-writing/SKILL.md` and
 - **Project Manager plan review.** Return the plan for revision before implementation if any check fails.
   1. Can the author reason from first principles, question the existing structure, and show which change addresses the root cause?
   2. Does the design deliver the user's intended outcome? Reject proposals that sacrifice that outcome to satisfy metrics, checklists, or a preferred abstraction.
+     Walk through every user story against the prototype screenshots. Check that the user can tell what to do and what happened at each step. Confirm that Section 8 names both a runnable acceptance test and a screenshot-guided real-environment walkthrough for each story.
   3. Match every quoted sentence in Section 1 to a scenario. Confirm that Section 3 compares structurally distinct candidates. Check the source evidence for rejecting extension when a plan proposes a parallel structure. For variants sharing a lifecycle, verify the model and type boundaries. Check that Section 8 covers each applicable category and explains each omission in one sentence. Inspect the tests for real fixtures and reject dummy empty casts.
 - **Decisions needed.** The Project Manager records routine design choices in the report. Escalate only user-visible behavior or interface changes, root-cause fixes that require a foundation rebuild and multiply the work several times over, or irreversible or external-facing operations. Attach a concrete example or a rendered screenshot for each rule on a user decision card. Write `None` if no card is needed.
 
 ### For Workers and reviewers
 
 1. **User goal.** Quote the user's original request verbatim, then state the intended outcome in one or two sentences.
+   - **User stories.** For a purely internal change with no user-visible effect, write `None` and explain why in one sentence. For any change to a user-visible interface or interaction, describe concrete journeys in the user's own terms. Include prototype screenshots of the states the user encounters. Cover the following moments across the stories.
+     - On first seeing the entry point, what tells the user what it does before they click?
+     - Follow a user who opens it out of curiosity and leaves without taking action. Opening and leaving must have no side effects. The current workspace stays open and no unwanted data remains.
+     - Trace the user's core task from start to finish alongside their ongoing work. Describe what they see and do as they move between the two.
+     - Show how the user knows what to close when finished, what stays open, and where they land when they exit or return.
 2. **Current state and history.** Follow `.agents/skills/how/SKILL.md` yourself without spawning subagents. Trace the target code's concepts, runtime flow, ownership, and failure points. Read earlier designs, including deleted documents in git history, and the commits that changed this area.
    - **Original structure and history.** State the original premises, which changes invalidated them, and where patches accumulated, if any. Ask whether the structure itself causes the problem, even when the code looks clean.
    - **Core concepts.** Identify states, who can write each one, duplicated facts, and missing concepts. List existing concepts and containers with the same lifecycle and identify their shared transitions and ownership rules.
@@ -33,6 +39,7 @@ Write in plain English following `.agents/skills/technical-writing/SKILL.md` and
 6. **Deletions.** List the superseded code paths, docs, and prompt text to delete in this PR so old and new logic never coexist.
 7. **Skeleton files.** Give each created or modified file, including tests, one sentence describing its responsibility. Keep signatures in the skeleton.
 8. **Verification plan.**
+   - **User story coverage.** For each story, identify the runnable acceptance test and the outcome it asserts. Pair it with the real-environment walkthrough in which the reviewer pursues the same goal and chooses each action from the current screenshot.
    - **Acceptance scenarios.** Map every quoted sentence and settled rule to a plain-language scenario using `First`, `Next`, and `User sees`. Tie security and cross-platform boundaries to their actual source contracts. Cover each applicable category below. Give a one-sentence reason for each omission.
      1. Run two consecutive turns in the same conversation.
      2. Restart the daemon mid-operation.

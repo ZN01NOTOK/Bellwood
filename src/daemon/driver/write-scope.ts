@@ -277,6 +277,14 @@ export interface ReadonlySandboxInput {
 const SEATBELT_DEVICE_WRITES =
   '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))';
 
+/**
+ * Precondition: none.
+ * Postcondition: returns macOS Seatbelt device and PTY rules applied after `(deny file-write*)` in a read-only profile, permitting standard device data writes (`/dev/null`, `/dev/zero`, `/dev/dtracehelper`, `/dev/tty`, `/dev/ptmx`, `/dev/fd/*`), `(allow pseudo-tty)`, and `com.apple.sandbox.pty`-scoped slave `/dev/ttys[0-9]+` access while denying reads and writes to other sessions' slave PTYs.
+ */
+export function readonlySeatbeltDeviceRules(): string[] {
+  throw new Error("Not implemented");
+}
+
 function writableFileGlobRegex(glob: string): string {
   return `^${glob.split("*").map(escapeRegexChar).join("[^/]*")}$`;
 }

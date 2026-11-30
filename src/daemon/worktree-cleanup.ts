@@ -62,6 +62,7 @@ export interface WorktreeCleanupOptions {
 }
 
 export interface WorktreeCleanup {
+  /** Concurrent callers share the round's result, including its rejection. */
   runOnce(): Promise<WorkerId[]>;
   /**
    * Precondition: none.
@@ -466,13 +467,15 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
   };
 }
 
+/** Scheduled failures are reported through log so later intervals can run. */
 export function startWorktreeCleanup(options: WorktreeCleanupOptions): WorktreeCleanup {
   const intervalMs = options.intervalMs ?? WORKTREE_CLEANUP_INTERVAL_MS;
   const cleanup = createWorktreeCleanup(options);
-  void cleanup.runOnce();
-  const timer = setInterval(() => {
+  const runScheduled = (): void => {
     void cleanup.runOnce();
-  }, intervalMs);
+  };
+  runScheduled();
+  const timer = setInterval(runScheduled, intervalMs);
   timer.unref?.();
   return {
     runOnce: () => cleanup.runOnce(),

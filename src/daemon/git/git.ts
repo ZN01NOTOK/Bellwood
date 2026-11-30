@@ -728,7 +728,7 @@ export async function moveWorktree(repoFolder: string, worktreePath: string, int
 
 export async function pruneWorktrees(repoFolder: string, options: GitOptions = {}): Promise<void> {
   const run = await runGitBackground(repoFolder, ["worktree", "prune"], options);
-  if (run.code !== 0) throw failed("git worktree prune", run);
+  if (run.code !== 0 && !isPlainNonGitDirectory(repoFolder, run)) throw failed("git worktree prune", run);
 }
 
 export interface DiffFileStat {

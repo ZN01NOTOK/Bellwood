@@ -1,10 +1,12 @@
 // Invariant: worktree inspection never mutates git state, and explicit discard re-verifies ownership under managed roots before deleting.
+import { statSync } from "node:fs";
 import { LedgerRequestError } from "../../shared/index.ts";
 import type { WorkerId } from "../../shared/domain.ts";
 import type { HeldWorktreeReason, HeldWorktreeResource } from "../../shared/resources.ts";
 import { RESOURCES_DIR_SCAN_MAX_ENTRIES, RESOURCES_DIR_SCAN_TIMEOUT_MS } from "../../shared/limits.ts";
 import {
   deleteLocalBranch,
+  GitError,
   inspectWorktreeLink,
   type MergeVerdictCache,
   type RepoLock,
@@ -42,6 +44,7 @@ async function classifyHeldCandidate(
     try {
       tip = await resolveCommit(candidate.repoFolder, `refs/heads/${candidate.branch}`, deps.git);
     } catch {
+      deps.git.signal?.throwIfAborted();
       return { reason: "probe_failed", dirtyCount: 0, samplePaths: [] };
     }
     const content = await probeOrphanContent(candidate.repoFolder, candidate.worktreePath, tip, {
@@ -82,6 +85,7 @@ async function classifyHeldCandidate(
         (probe.head !== null && await deps.mergeVerdicts.isCommitMerged(snapshot, probe.head, deps.git));
       if (!merged) return { reason: "unmerged_branch", dirtyCount: 0, samplePaths: [] };
     } catch {
+      deps.git.signal?.throwIfAborted();
       return { reason: "probe_failed", dirtyCount: 0, samplePaths: [] };
     }
   }
@@ -149,10 +153,19 @@ export async function discardWorktreeFor(
     await deps.moveToTrash(candidate, inspectWorktreeLink(candidate.worktreePath) !== "orphan");
   }, deps.git.signal);
   await deps.emptyTrash();
+  deps.git.signal?.throwIfAborted();
   if (options?.deleteBranch && !candidate.review && candidate.branch.startsWith("hub/")) {
     await deps.repoLock.run(candidate.repoFolder, async () => {
       if (!deps.isWorkerCleanable(workerId)) return;
-      const existing = await listLocalBranches(candidate.repoFolder, candidate.branch, deps.git);
+      let existing;
+      try {
+        existing = await listLocalBranches(candidate.repoFolder, candidate.branch, deps.git);
+      } catch (error) {
+        deps.git.signal?.throwIfAborted();
+        if (error instanceof GitError && error.kind === "not_a_repo") return;
+        if (statSync(candidate.repoFolder, { throwIfNoEntry: false }) === undefined) return;
+        throw error;
+      }
       const branch = existing.find((b) => b.name === candidate.branch && b.checkedOutPath === null);
       if (branch !== undefined) await deleteLocalBranch(candidate.repoFolder, branch.name, branch.commit, deps.git);
     }, deps.git.signal);

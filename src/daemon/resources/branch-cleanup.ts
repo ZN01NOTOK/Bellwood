@@ -161,6 +161,10 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
     let snapshot;
     try {
       branches = await listLocalBranches(project.repoFolder, MANAGED_BRANCH_PREFIX, git);
+      signal?.throwIfAborted();
+      if (branches.length === 0) {
+        return { kind: "scanned", complete: true, activeCount: 0, mergedEligible: [], mergedTotalCount: 0, held: [] };
+      }
       snapshot = await mergeVerdicts.snapshotRepo(project.repoFolder, git);
     } catch (error) {
       signal?.throwIfAborted();

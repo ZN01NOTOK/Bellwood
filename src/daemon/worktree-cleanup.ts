@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { WorkerId } from "../shared/domain.ts";
@@ -174,7 +174,9 @@ async function emptyWorktreeTrash(
             emptied.push(stage);
           } catch (error) { report(stage, error); }
         }
-        if (emptied.length && folder) await pruneWorktrees(folder, git);
+        if (emptied.length && folder && statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+          await pruneWorktrees(folder, git);
+        }
         for (const stage of emptied) await removeTreeWithRetry(stage, { signal });
       }, signal);
     } catch (error) {
@@ -199,12 +201,17 @@ async function linkedHead(path: string, snapshot: RepoMergeSnapshot, git: GitOpt
   return resolveCommit(path, "HEAD", git);
 }
 
+function rethrowAbortOrTimeout(error: unknown, signal?: AbortSignal): void {
+  signal?.throwIfAborted();
+  if (error instanceof GitError && error.kind === "timeout") throw error;
+}
+
 async function cleanReview(candidate: Extract<EndedWorktreeCandidate, { review: true }>, roots: readonly string[], git: GitOptions, log: (line: string) => void): Promise<boolean> {
   const tag = `worker #${candidate.workerId}，${candidate.worktreePath}`;
   try {
     await moveCandidateToTrash(candidate, inspectWorktreeLink(candidate.worktreePath) !== "orphan", roots, git);
   } catch (error) {
-    if (error instanceof GitError && error.kind === "timeout") throw error;
+    rethrowAbortOrTimeout(error, git.signal);
     log(`${LOG_PREFIX} 清理审查目录失败（${tag}）：${errorText(error)}${win32LockSuffix(candidate.worktreePath)}`);
     return false;
   }
@@ -258,7 +265,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
         if (!merged) return false;
       }
     } catch (error) {
-      if (error instanceof GitError && error.kind === "timeout") throw error;
+      rethrowAbortOrTimeout(error, git.signal);
       log(`${LOG_PREFIX} 清理孤儿 worktree 目录：检查分支合并状态失败（${tag}）：${errorText(error)}`);
       return false;
     }
@@ -280,7 +287,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     try {
       await moveToTrash(candidate, false);
     } catch (error) {
-      if (error instanceof GitError && error.kind === "timeout") throw error;
+      rethrowAbortOrTimeout(error, git.signal);
       log(`${LOG_PREFIX} 清理孤儿 worktree 目录失败（${tag}）：${errorText(error)}`);
       return false;
     }
@@ -325,7 +332,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
           merged = head !== null && await mergeVerdicts.isCommitMerged(snapshot, head, git);
         }
       } catch (error) {
-        if (error instanceof GitError && error.kind === "timeout") throw error;
+        rethrowAbortOrTimeout(error, git.signal);
         log(`${LOG_PREFIX} 清理 worktree：检查分支合并状态失败（worker #${candidate.workerId}）：${errorText(error)}`);
         return null;
       }
@@ -357,7 +364,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
           }
         }
       } catch (error) {
-        if (error instanceof GitError && error.kind === "timeout") throw error;
+        rethrowAbortOrTimeout(error, git.signal);
         log(`${LOG_PREFIX} 清理 worktree：保全 detached HEAD 失败（worker #${candidate.workerId}）：${errorText(error)}`);
         return null;
       }
@@ -368,7 +375,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     try {
       await moveToTrash(candidate, true);
     } catch (error) {
-      if (error instanceof GitError && error.kind === "timeout") throw error;
+      rethrowAbortOrTimeout(error, git.signal);
       log(`${LOG_PREFIX} 清理 worktree 失败（worker #${candidate.workerId}，${candidate.worktreePath}）：${errorText(error)}${win32LockSuffix(candidate.worktreePath)}`);
       return null;
     }

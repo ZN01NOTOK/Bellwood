@@ -10,12 +10,16 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
 import { PM_ARCHIVE_RETENTION_MS, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTION_MS } from "../shared/limits.ts";
-import { projectWorktreesDir, workerWorktreePath } from "../shared/paths.ts";
+import { projectWorktreesDir, resolveHubPaths, workerWorktreePath } from "../shared/paths.ts";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
 import { addWorktree } from "./git/index.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
 import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, registerManagedWorktreeRoot } from "./platform/index.ts";
+import { createBranchCleanup } from "./resources/branch-cleanup.ts";
+import { createResourceDecisionsStore } from "./resources/decisions.ts";
+import { createResourceInspector } from "./resources/inspector.ts";
+import { createSessionTmpStore } from "./session-tmp.ts";
 import { openTestDb } from "./store/test-helpers.ts";
 import type { Db } from "./store/index.ts";
 import { createWorktreeCleanup } from "./worktree-cleanup.ts";
@@ -1137,6 +1141,55 @@ function resolveRealGit(): string {
 }
 
 describe("worktree cleanup deduplication, timeout containment, and abort acceptance", () => {
+  it.each(["deleted", "plain directory"])("empties a staged worktree after its original repo becomes %s", async (state) => {
+    const stage = join(worktreesDir, ".trash", "7-stage");
+    mkdirSync(stage, { recursive: true });
+    writeFileSync(join(stage, ".repo"), repo);
+    writeFileSync(join(stage, "payload"), "staged");
+    rmSync(repo, { recursive: true });
+    if (state === "plain directory") mkdirSync(repo);
+
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line) });
+    await cleanup.runOnce();
+    expect(existsSync(stage)).toBe(false);
+    expect(logs).toEqual([]);
+  });
+
+  it.each(["deleted", "plain directory"])("discards a kept worktree after its original repo becomes %s", async (state) => {
+    const worker = await spawnWorktreeWorker();
+    writeFileSync(join(worker.worktreePath!, "draft"), "unsaved");
+    endWorker(worker.id);
+    const decisions = createResourceDecisionsStore(db);
+    const log = (line: string) => logs.push(line);
+    const inspector = createResourceInspector({
+      db,
+      paths: resolveHubPaths({ AGENT_HUB_HOME: dataHome }, root),
+      decisions,
+      worktrees: createWorktreeCleanup({ ledger, worktreesDir, log }),
+      branches: createBranchCleanup({ ledger: { listActiveProjectRepos: () => [], listManagedBranchWorkers: () => [] }, log }),
+      sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "session-tmp.json"), tmpRoot: join(root, "tmp") }),
+      processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => [], reapTaggedProcess: async () => false },
+      runDbRetention: async () => ({ rows: 0, pages: 0 }),
+      runFileCleanup: async () => ({ removedFiles: 0 }),
+      activeSessionIds: () => new Set(),
+    });
+    const target = { kind: "worktree" as const, targetKey: String(worker.id) };
+    try {
+      await inspector.decide({ ...target, action: "keep" });
+      expect(decisions.list()).toHaveLength(1);
+      rmSync(repo, { recursive: true });
+      if (state === "plain directory") mkdirSync(repo);
+      const result = await inspector.decide({ ...target, action: "discard", deleteBranch: true });
+      expect(result.removedBytes).toBeGreaterThan(0);
+      expect(decisions.list()).toEqual([]);
+      expect((await inspector.inspect()).held).toEqual([]);
+      expect(existsSync(worker.worktreePath!)).toBe(false);
+      expect(readdirSync(join(worktreesDir, ".trash"))).toEqual([]);
+    } finally {
+      inspector.close();
+    }
+  });
+
   it("WT1: deduplicates git worktree prune to once per unique repository per batch and preserves .repo stages when prune fails", async () => {
     const w1 = await spawnWorktreeWorker("dedupe-1");
     const w2 = await spawnWorktreeWorker("dedupe-2");

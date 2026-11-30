@@ -11,6 +11,7 @@ import type {
   PatchTaskGraphNodeInput,
   PatchTaskGraphSpecInput,
 } from "../../../shared/hub.ts";
+import { HUB_COMMAND } from "../../../shared/names.ts";
 import type { HubCallContext } from "../../../shared/ledger.ts";
 import { checkHubLimit, formatHubLimitViolations, type HubLimitViolation } from "../../../shared/hub-limits.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
@@ -20,7 +21,7 @@ import { fail, type Pending } from "../context.ts";
 import { syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
 import { markStepDoneIn } from "./lifecycle.ts";
 import { recomputeGraphProgressIn } from "./progress.ts";
-import { hasText, toTaskNode, workerIdsOf } from "./rows.ts";
+import { toTaskNode } from "./rows.ts";
 import {
   assertReviewStepsHaveTarget,
   edgeSig,
@@ -239,15 +240,10 @@ function prepareUpdate(
 
 function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
   const { cur } = u;
-  const reevaluate = cur.status === "waiting" && cur.waiting_for === "pm" && cur.active_worker_id === null &&
-    workerIdsOf(cur).length === 0 && cur.gate_ask_message_id === null && !hasText(cur.gate_question) && hasText(u.nextBrief);
   g.db.run(
     `UPDATE task_graph_steps
         SET title = ?, brief = ?, vendor = ?, model = ?, effort = ?, readonly = ?, max_time_ms = ?,
-            confirm = ?, review = ?, base = ?,
-            status = CASE WHEN ? THEN 'pending' ELSE status END,
-            waiting_for = CASE WHEN ? THEN NULL ELSE waiting_for END,
-            updated_at = ?
+            confirm = ?, review = ?, base = ?, updated_at = ?
       WHERE id = ?`,
     u.nextTitle,
     u.nextBrief,
@@ -259,8 +255,6 @@ function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
     u.nextConfirm,
     u.nextReview,
     u.nextBase,
-    Number(reevaluate),
-    Number(reevaluate),
     t,
     cur.id,
   );
@@ -356,14 +350,13 @@ function applyPatchIn(g: TaskGraphCtx, p: Pending, plan: PatchPlan): void {
   }
 }
 
-/**
- * Precondition: `updatedKeys` contains step keys modified by `updateSteps` in one patch, and `graph` is the post-patch graph snapshot.
- * Postcondition: returns one Chinese hint line naming updated steps still waiting for the PM and the `hub worker start --node` command for the first one, or an empty string when none remain waiting for the PM.
- */
 export function formatUpdatedWaitingPmHint(graph: TaskGraph, updatedKeys: ReadonlySet<TaskNodeKey>): string {
-  void graph;
-  void updatedKeys;
-  throw new Error("Not implemented");
+  const waiting = graph.nodes.filter((node) => updatedKeys.has(node.key) && node.status === "waiting" && node.waitingFor === "pm");
+  const first = waiting[0];
+  if (!first) return "";
+  const keys = waiting.map((node) => node.key).join("、");
+  const stdin = first.brief?.trim() || first.workerIds.length > 0 ? "" : " --stdin";
+  return `updateSteps 已更新「${keys}」，仍等你处理。要启动「${first.key}」，用 ${HUB_COMMAND} worker start --node ${first.key} --graph ${graph.id}${stdin}`;
 }
 
 export function patchIn(
@@ -384,8 +377,9 @@ export function patchIn(
   const graph = publishGraphIn(g, p, graphRow.id);
   const progressNote = unlockedNoteOf(progress, graph).replace(/^；/u, "");
   const doneNotes = plan.doneSteps.map((node) => `\n步骤「${node.node_key}」${node.status === "done" ? "已经完成" : "已放行"}。`).join("");
+  const hint = formatUpdatedWaitingPmHint(graph, new Set(plan.updates.map((u) => u.cur.node_key)));
   return {
-    text: `已更新${formatGraphText(graph, true, { ...g, pmVendor: caller.vendor })}${doneNotes}${progressNote !== "" ? `\n${progressNote}` : ""}`,
+    text: [`已更新${formatGraphText(graph, true, { ...g, pmVendor: caller.vendor })}${doneNotes}`, progressNote, hint].filter(Boolean).join("\n"),
     data: { graph },
   };
 }

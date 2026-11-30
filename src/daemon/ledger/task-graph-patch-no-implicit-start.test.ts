@@ -357,10 +357,15 @@ describe("new behavior: separate graph.patch updateSteps from Worker dispatch (e
     const dirtyGraph = f.ledger.hubCall(f.lin.sessionId, "graph.create", {
       specJson: JSON.stringify({ title: "脏数据行", steps: [{ key: "dirty", title: "脏步骤" }] }),
     }).data.graph;
-    f.db.run(
-      "UPDATE task_graph_steps SET worker_ids_json = 'not-json', waiting_for = NULL WHERE graph_id = ? AND node_key = 'dirty'",
-      dirtyGraph.id,
-    );
+    f.db.exec("PRAGMA ignore_check_constraints = ON");
+    try {
+      f.db.run(
+        "UPDATE task_graph_steps SET worker_ids_json = 'not-json', waiting_for = NULL WHERE graph_id = ? AND node_key = 'dirty'",
+        dirtyGraph.id,
+      );
+    } finally {
+      f.db.exec("PRAGMA ignore_check_constraints = OFF");
+    }
     const patchedDirty = f.ledger.hubCall(f.lin.sessionId, "graph.patch", {
       graphId: dirtyGraph.id,
       specJson: JSON.stringify({ updateSteps: [{ key: "dirty", brief: "修补后的说明" }] }),

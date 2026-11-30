@@ -3420,56 +3420,72 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     expect(cardIdsCreated().filter((c) => c.data.includes("群设置"))).toHaveLength(before);
   });
 
-  it("多群重连按 FEISHU_INBOUND_CATCHUP_CONCURRENCY 并发补拉，避免串行长队阻塞末尾群实时消息", async () => {
-    const extraCount = 35;
-    const pms: { pmId: PmId; conversationId: ConversationId }[] = [];
-    for (let i = 0; i < extraCount; i++) {
-      const p = ledger.createPm({ name: `并发${i}`, mode: "manage_only", persona: "" });
-      pms.push({ pmId: p.pm.id, conversationId: p.conversation.id });
-    }
-    await svc.close();
-    fake = createFakeFeishu();
-    fake.granted = [...FEISHU_REQUIRED_SCOPES, FEISHU_GROUP_MSG_SCOPE];
-    svc = makeService();
+  it("多群重连按 FEISHU_INBOUND_CATCHUP_CONCURRENCY 并发补拉，避免串行长队阻塞末尾群实时消息", async ({ signal }) => {
+    const pms = Array.from({ length: FEISHU_INBOUND_CATCHUP_CONCURRENCY }, (_, i) =>
+      ledger.createPm({ name: `并发${i}`, mode: "manage_only", persona: "" }),
+    );
     await connect();
+    const slowChat = chatOf(lin.pmId);
     const lastPm = pms.at(-1)!;
-    const lastChat = chatOf(lastPm.pmId);
+    const lastChat = chatOf(lastPm.pm.id);
+    const text = "末尾群实时消息";
 
-    let inFlight = 0;
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
+    signal.addEventListener("abort", releaseSlow, { once: true });
+    const pending = new Set<string>();
     let peakConcurrent = 0;
-    fake.handlers!.onDisconnected("drop");
-    fake.beforeListMessages = async () => {
-      inFlight++;
-      peakConcurrent = Math.max(peakConcurrent, inFlight);
-      await new Promise((r) => setTimeout(r, 25));
-      inFlight--;
+    let lastChatFetched = false;
+    const listMessages = fake.listMessages.bind(fake);
+    fake.listMessages = async (input) => {
+      pending.add(input.chatId);
+      peakConcurrent = Math.max(peakConcurrent, pending.size);
+      try {
+        if (input.chatId === slowChat) await slowGate;
+        const page = await listMessages(input);
+        if (input.chatId === lastChat) lastChatFetched = true;
+        return page;
+      } finally {
+        pending.delete(input.chatId);
+      }
     };
-    const t0 = Date.now();
+    const delivered = new Promise<void>((resolve) => {
+      const off = ledger.onChange((change) => {
+        if (change.type !== "message.created") return;
+        const { message } = change.data;
+        if (message.conversationId === lastPm.conversation.id && message.text === text) {
+          off();
+          resolve();
+        }
+      });
+    });
+
+    fake.handlers!.onDisconnected("drop");
     fake.handlers!.onConnected();
-    fake.event({
+    fake.handlers!.onEvent({
       type: "im.message.receive_v1",
       messageId: "om_live_last_concurrent",
       chatId: lastChat,
       chatType: "group",
       senderOpenId: OWNER,
       senderType: "user",
-      content: "末尾群实时消息",
+      content: text,
       mentionedBot: false,
       threadId: null,
       resources: [],
-      createTime: Date.now(),
+      createTime: lastPm.pm.createdAt,
     });
-    await vi.waitFor(() => expect(userMessages(lastPm.conversationId).map((m) => m.text)).toEqual(["末尾群实时消息"]), {
-      timeout: 10_000,
-      interval: 10,
-    });
-    const waited = Date.now() - t0;
-    fake.beforeListMessages = null;
+    try {
+      await delivered;
+      expect(lastChatFetched).toBe(true);
+      expect(pending.has(slowChat)).toBe(true);
+    } finally {
+      releaseSlow();
+    }
     await settle();
-
+    expect(userMessages(lastPm.conversation.id).map((m) => m.text)).toEqual([text]);
     expect(peakConcurrent).toBeGreaterThan(1);
     expect(peakConcurrent).toBeLessThanOrEqual(FEISHU_INBOUND_CATCHUP_CONCURRENCY);
-    expect(waited).toBeLessThan(650);
   });
 
   it("N1 第一轮补拉还在跑时又闪断并重连：第一轮整轮收尾不得放开第二次重连加的闸门，避免实时消息抢跑跳过两段断线消息", async () => {

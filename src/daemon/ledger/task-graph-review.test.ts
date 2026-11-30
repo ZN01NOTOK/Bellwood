@@ -234,19 +234,37 @@ describe("审查步骤只查不修", () => {
     }
   }
 
+  const toolStart = { sessionUpdate: "tool_call", payload: { toolCallId: "read", title: "Read file", kind: "read", status: "in_progress" } };
+  const toolDone = { sessionUpdate: "tool_call_update", payload: { toolCallId: "read", status: "completed" } };
+  const textChunk = (text: string, messageId?: string) => ({
+    sessionUpdate: "agent_message_chunk", payload: { messageId, content: { type: "text", text } },
+  });
+  const sentenceEnd = quotaNotice.indexOf(".") + 1;
+  const countdown = quotaNotice.indexOf("54m");
+  const splitQuotaTurn = (split: number, stopReason: "end_turn" | "max_tokens", placement: "between" | "after"): FakeAcpTurnScript => {
+    const first = textChunk(quotaNotice.slice(0, split), "reply-1");
+    const second = textChunk(quotaNotice.slice(split), "reply-1");
+    return { customUpdates: [toolStart, first, ...(placement === "between" ? [toolDone, second] : [second, toolDone])], stopReason };
+  };
+
   it.each([
     ["quota-only reply", { textChunks: [quotaNotice.slice(0, 8), quotaNotice.slice(8)], stopReason: "end_turn" }],
     ["quota RPC error", { throwRpcError: { code: -32001, message: quotaNotice } }],
     ["quota reply followed by tool completion", {
       customUpdates: [
-        { sessionUpdate: "tool_call", payload: { toolCallId: "read", title: "Read file", kind: "read", status: "in_progress" } },
-        ...[quotaNotice.slice(0, 8), quotaNotice.slice(8)].map((text) => ({
-          sessionUpdate: "agent_message_chunk", payload: { content: { type: "text", text } },
-        })),
-        { sessionUpdate: "tool_call_update", payload: { toolCallId: "read", status: "completed" } },
+        toolStart,
+        textChunk(quotaNotice.slice(0, 8)),
+        textChunk(quotaNotice.slice(8)),
+        toolDone,
       ],
       stopReason: "end_turn",
     }],
+    ...(["end_turn", "max_tokens"] as const).flatMap((reason) => [sentenceEnd, countdown].flatMap((split) =>
+      (["between", "after"] as const).map((placement): [string, FakeAcpTurnScript] => [
+        `quota reply split at ${split} with tool completion ${placement} chunks and ${reason}`,
+        splitQuotaTurn(split, reason, placement),
+      ]),
+    )),
     ["quota reply ending with max_tokens", { textChunks: [quotaNotice], stopReason: "max_tokens" }],
   ] satisfies [string, FakeAcpTurnScript][])("records a %s as failed and lets the same reviewer retry", async (_label, firstTurn) => {
     const { graph, wReview, sha } = await startReview({ vendor: "agy" });
@@ -281,6 +299,18 @@ describe("审查步骤只查不修", () => {
     await runVerify();
     expect(graphNow(graph.id).nodes.map(stateOf)).toEqual(["done", "done", "running"]);
     expect(graphNow(graph.id).nodes[1]!.artifact).toMatchObject({ reviewVerdict: "PASS", verifiedCommit: sha });
+  });
+
+  it.each([
+    ["different IDs", textChunk(quotaNotice.slice(0, sentenceEnd), "reply-1"), textChunk(quotaNotice.slice(sentenceEnd), "reply-2")],
+    ["missing IDs", textChunk(quotaNotice.slice(0, sentenceEnd)), textChunk(quotaNotice.slice(sentenceEnd))],
+    ["a quote with a later explanation", textChunk(quotaNotice, "reply-1"), textChunk(" This was yesterday's error.", "reply-1")],
+  ] as const)("keeps text with %s across a tool completion as ordinary output", async (_label, first, second) => {
+    const { wReview } = await startReview({ vendor: "agy" });
+    await runAgyReview(wReview, [{ customUpdates: [toolStart, first, toolDone, second] }], (_index, event) => {
+      expect(event).toMatchObject({ ok: true, interrupted: false });
+      expect(agendaText()).toContain("等你处理，汇报没按格式");
+    });
   });
 
   it("keeps ordinary max_tokens output as a successful reply", async () => {

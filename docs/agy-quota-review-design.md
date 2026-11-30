@@ -46,11 +46,11 @@ A published Antigravity CLI run includes the subscription message and a compact 
 | Read structured provider trajectory errors for each prompt | A turn-scoped machine error would distinguish even a verbatim quote. This would be the preferred input if the provider exposed a stable error tied to the current ACP request. | The two log entries identify the session. A per-request ACP identifier would be needed to select a single turn within it. Reading an older error can corrupt a later turn. Correlation, a supported store format and access within the Worker boundary would all need evidence. |
 | Recognize quota while parsing Worker reports or formatting the agenda | Could replace the warning in a single view. | Leaves the driver receipt and durable turn successful. Other readers still disagree and the parser must learn a vendor-specific message. |
 
-The adapter owns the provider phrase. The shared ACP driver merges text chunks, applies the adapter's classifier when it emits the first text segment, and drops the result if it emits another segment. A tool completion can flush the sole reply before the prompt ends. At `end_turn` or `max_tokens`, the driver can use the classified failure for its completion receipt. Cancellation takes precedence. Kimi checks its wire log with the existing `watchPromptOutcome` hook at `end_turn`. [Dependencies](dependencies.md)
+The adapter owns the provider phrase. The shared ACP driver collects the text of a single assistant message. Chunks with the same ACP message ID belong to that message even when a tool update flushes text to the UI. Without an ID, only chunks within one uninterrupted text segment can be joined. At `end_turn` or `max_tokens`, the driver classifies the complete reply for its completion receipt. Cancellation takes precedence. Kimi checks its wire log with the existing `watchPromptOutcome` hook at `end_turn`. [Dependencies](dependencies.md)
 
 ## 4. Performance and bounds
 
-The classifier checks at most one text segment per Antigravity turn. The ACP buffer caps each segment at `MAX_MESSAGE_BYTES`. Only a matching error survives a flush, and the driver clears it on a second segment or a new turn.
+During an Antigravity prompt the driver retains at most one message ID and `MAX_MESSAGE_BYTES` of reply text for classification. A different message, non-text assistant content or an oversized reply disqualifies the candidate for the rest of the turn. Settlement releases the buffer. ACP vendors without a standalone reply classifier do not collect this text.
 
 ## 5. Cross-vendor and cross-platform unification
 
@@ -63,7 +63,7 @@ None. The Antigravity adapter already uses the shared turn lifecycle. Do not add
 ## 7. Skeleton files
 
 - The [ACP error configuration](../src/vendors/_common/acp/types.ts) accepts an optional standalone reply classifier.
-- The [ACP stream](../src/vendors/_common/acp/turn-stream.ts) tracks the first segment's classification. The [turn driver](../src/vendors/_common/acp/turn.ts) applies it at completion.
+- The [ACP stream](../src/vendors/_common/acp/turn-stream.ts) tracks the sole assistant message across tool updates. The [turn driver](../src/vendors/_common/acp/turn.ts) applies it at completion.
 - The [Antigravity configuration](../src/vendors/agy/acp-config.ts) recognizes the complete notice and preserves its countdown.
 - The [review integration tests](../src/daemon/ledger/task-graph-review.test.ts) drive the real adapter, database, task graph and git verifier with a scripted ACP process.
 - The [ACP regression test](../src/vendors/_common/acp/driver.test.ts) sends the same phrase to a DeepSeek-configured driver.
@@ -88,6 +88,8 @@ pnpm exec vitest run src/daemon/ledger/task-graph-review.test.ts
 ```
 
 **Review regressions.** Two further replays against `f25ee4b9` recorded `ok`. In the first, a tool starts, the notice arrives in two chunks, the same tool completes, and the prompt ends with `end_turn`. In the second, the entire notice arrives in one chunk before `max_tokens`. Both cases now exercise the S1 ledger, countdown, retry and commit-verification assertions. A separate ordinary `max_tokens` reply succeeds. The incident's original completion frame and live account recovery remain unverified.
+
+**Interleaved tool replay.** At `e93f21c4`, the same incident text was split after the first sentence or inside the countdown, using `messageId=reply-1`. At each split, both completion reasons produced a failed ledger turn when the tool completed after both chunks, and an incorrect successful turn when it completed between them. All eight permutations now use the S1 assertions, including the full countdown in the PM notice and Git verification on retry. Separate-message halves, anonymous halves separated by a tool, and a quote followed by an explanation remain ordinary replies.
 
 **Coverage boundaries.** S1–S2 cover two consecutive turns on one session and a fresh explicit retry. For restart before or after a terminal receipt use the existing recovery cases in `src/daemon/ledger/turn-completions.test.ts`. The plan adds no on-disk fields, so older records use the existing reader and require no repair. S5 covers a stop during the turn. Already-queued work uses the existing receipt and deduplicated notification paths covered by `src/daemon/ledger/workers/stale-notices.test.ts`. S3–S5 cover abnormal output. S6 guards the shared vendor boundary, and `src/vendors/kimi/kimi.test.ts` exercises the other installed outcome hook. Reopening a view and large histories have no additional reader, query, cached state or response to stress here. All three OSes run the same parser and use the existing cross-platform fake CLI shim. There is no layout, Feishu, CLI formatting, mesh, window or native shortcut change. All clients consume the same settled state.
 

@@ -50,7 +50,7 @@ export interface AcpProc extends BaseProc<StartupOutcome> {
   latestContextUsed: number | null;
   turnSeq: number;
   textSegmentSeq: number;
-  standaloneReplyError: { subtype: string; message: string } | null;
+  standaloneReply: { messageKey: string | number | null; text: string; bytes: number } | null;
   thinkingSeq: number;
   checklistSeq: number;
   textBuffer: string;

@@ -24,6 +24,8 @@ export async function runAcpPromptTurn(
   startedAt: number,
 ): Promise<void> {
   try {
+    const classifyReply = host.config.errors?.classifyStandaloneReply;
+    proc.standaloneReply = classifyReply ? { messageKey: null, text: "", bytes: 0 } : null;
     const checkOutcome = host.config.watchPromptOutcome?.({ sessionId: acpSessionId }) ?? null;
     const res = await proc.acpConn.agent.request(methods.agent.session.prompt, {
       sessionId: acpSessionId,
@@ -44,7 +46,9 @@ export async function runAcpPromptTurn(
     closeOpenTools(host, st, proc, at);
 
     const vendorError = watchedError ?? (
-      res.stopReason === "end_turn" || res.stopReason === "max_tokens" ? proc.standaloneReplyError : null
+      proc.standaloneReply && (res.stopReason === "end_turn" || res.stopReason === "max_tokens")
+        ? classifyReply?.(proc.standaloneReply.text) ?? null
+        : null
     );
     const interrupted =
       res.stopReason === "cancelled" || st.turnInterrupted || st.stopRequested;
@@ -109,6 +113,7 @@ function finishAcpTurn(
   batch: AcpBatch,
   outcome: AcpTurnOutcome,
 ): void {
+  proc.standaloneReply = null;
   const settled = st.inFlight.length > 0 ? [...st.inFlight] : [batch];
   st.inFlight = [];
   st.selfTurn = false;

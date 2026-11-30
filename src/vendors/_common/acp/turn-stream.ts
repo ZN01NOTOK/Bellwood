@@ -40,7 +40,6 @@ export function shouldProcessTurnSessionUpdate(input: {
 export function resetTurnBuffers(st: AcpSessionState, proc: AcpProc): void {
   proc.turnSeq += 1;
   proc.textSegmentSeq = 0;
-  proc.standaloneReplyError = null;
   proc.thinkingSeq = 0;
   proc.textBuffer = "";
   proc.textBufferBytes = 0;
@@ -69,9 +68,6 @@ export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: 
   proc.textMessageId = null;
   if (text === "") return;
   proc.textSegmentSeq += 1;
-  proc.standaloneReplyError = proc.textSegmentSeq === 1
-    ? host.config.errors?.classifyStandaloneReply?.(text) ?? null
-    : null;
   host.emit(st.id, {
     type: "agent.text",
     uuid: scopedUuid(proc, `m${proc.textSegmentSeq}`),
@@ -99,6 +95,22 @@ function appendTextDelta(
     flushTextBuffer(host, st, proc, at);
   }
   const bytes = Buffer.from(delta, "utf8");
+  const reply = proc.standaloneReply;
+  if (reply) {
+    // Without a wire ID, only contiguous text chunks identify one reply.
+    const key = messageId ?? proc.textSegmentSeq;
+    if (
+      (reply.messageKey !== null && reply.messageKey !== key) ||
+      (messageId?.length ?? 0) > MAX_MESSAGE_BYTES ||
+      reply.bytes + bytes.length > MAX_MESSAGE_BYTES
+    ) {
+      proc.standaloneReply = null;
+    } else {
+      reply.messageKey = key;
+      reply.text += delta;
+      reply.bytes += bytes.length;
+    }
+  }
   let offset = 0;
   while (offset < bytes.length) {
     let end = Math.min(bytes.length, offset + MAX_MESSAGE_BYTES - proc.textBufferBytes);
@@ -311,6 +323,8 @@ export function handleSessionUpdate(
     case "agent_message_chunk": {
       if (update.content.type === "text") {
         appendTextDelta(host, st, proc, update.content.text, update.messageId ?? null, at);
+      } else {
+        proc.standaloneReply = null;
       }
       return;
     }

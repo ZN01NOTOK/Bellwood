@@ -655,6 +655,16 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
     expect(await h.waitFor("turn.ended")).toMatchObject({ ok: true, interrupted: false });
   });
 
+  it("discards the standalone reply when chunks exceed the message byte cap", async () => {
+    const classifyStandaloneReply = vi.fn(() => null);
+    const textChunks = ["界".repeat(Math.floor(MAX_MESSAGE_BYTES / 3)), "界"].map((text) => ({ text, messageId: "one" }));
+    const h = track(makeAcpHarness({ script: { turns: [{ textChunks }] }, config: { errors: { classifyStandaloneReply } } }));
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [20], source: "user", text: "Send a long reply" });
+    expect(await h.waitFor("turn.ended")).toMatchObject({ ok: true });
+    expect(classifyStandaloneReply).not.toHaveBeenCalled();
+  });
+
   it("watchPromptOutcome：end_turn 的轮次按厂商自己的记录判失败，检查返回 null 的照常成功", async () => {
     const watched: string[] = [];
     const outcomes = [{ subtype: "quota_exceeded", message: "upstream rate limit (provider.rate_limit)" }, null];

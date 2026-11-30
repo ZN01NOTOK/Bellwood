@@ -149,18 +149,18 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
         `${scale} at ${width}px clips or covers a work panel control: ${JSON.stringify(control)}`);
     }
     if (width === MIN_WIDTH[scale] || (scale === "md" && [839, 640, 480].includes(width))) {
-      await page.screenshot({ path: join(outDir, `desktop-${scale}-${width}.png`) });
+      await page.screenshot({ animations: "disabled", path: join(outDir, `desktop-${scale}-${width}.png`) });
     }
     if (scale === "md" && width === 839) {
       await page.getByRole("button", { name: "Show project list" }).click();
       await page.getByRole("dialog", { name: "Project list" }).waitFor();
-      await page.screenshot({ path: join(outDir, "desktop-md-839-list.png") });
+      await page.screenshot({ animations: "disabled", path: join(outDir, "desktop-md-839-list.png") });
       await page.keyboard.press("Escape");
     }
     if (scale === "md" && (width === 839 || width === 960)) {
       await page.getByRole("button", { name: /usage/i }).click();
       await page.getByRole("dialog", { name: "Usage" }).waitFor();
-      await page.screenshot({ path: join(outDir, `desktop-usage-${width}.png`) });
+      await page.screenshot({ animations: "disabled", path: join(outDir, `desktop-usage-${width}.png`) });
       await page.keyboard.press("Escape");
     }
   }

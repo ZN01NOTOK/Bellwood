@@ -171,6 +171,18 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
   });
 
+  it("reveals the conversation decision card when selected from a full-width work panel", async () => {
+    vi.stubGlobal("innerWidth", 640);
+    const user = userEvent.setup();
+    await bootSingle(graphSnapshot());
+    const panel = sidePanel();
+    expect(panel).toHaveAttribute("data-layout", "sheet");
+    await user.click(await within(panel).findByRole("button", { name: /确认上线/ }));
+    const chat = await screen.findByRole("main");
+    await waitFor(() => expect(chat.querySelector('[data-message-id="99"]')).toHaveAttribute("data-highlighted", "true"));
+    expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
+  });
+
   it("keeps keyboard focus across the Info route and exposes a panel for every tab", async () => {
     const user = userEvent.setup();
     await bootSingle(graphSnapshot());

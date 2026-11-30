@@ -111,7 +111,7 @@ function DesktopWorkbench({
               <SurfaceOutlet id="router" />
             </main>
           ) : !panes.showChatColumn && panel !== null ? (
-            <div className="shell-sheet flex min-w-0 flex-1 flex-col">
+            <div className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <SurfaceOutlet id={panel} />
             </div>
           ) : (
@@ -245,6 +245,7 @@ function Workbench({
   const listButton = useRef<HTMLButtonElement>(null);
   const canOpenList = !mobile && !c.routerActive && panes.showListToggle && panes.showChatColumn;
   useEffect(() => { setListOpen(false); }, [canOpenList, current.key, route, settings]);
+  const closeList = useCallback(() => setListOpen(false), []);
   const selectFromList = useCallback<ShellContent["select"]>((ref) => {
     setListOpen(false);
     c.select(ref);
@@ -290,11 +291,11 @@ function Workbench({
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}
       {canOpenList && <Dialog open={listOpen} onOpenChange={setListOpen}>
-        <DialogContent page title="Project list" className="right-auto w-[min(20rem,calc(100%-4.5rem))]" onCloseAutoFocus={(event) => {
+        <DialogContent workspace="drawer" title="Project list" onCloseAutoFocus={(event) => {
           event.preventDefault();
           listButton.current?.focus();
         }}>
-          <SurfaceOutlet id="list" className="shell-sheet flex min-h-0 flex-1 flex-col" />
+          <SurfaceOutlet id="list" />
         </DialogContent>
       </Dialog>}
       {(mobile || settings !== null) && (
@@ -325,6 +326,7 @@ function Workbench({
           toolbar,
           panelLayout: mobile ? "page" : panes.workPanelLayout,
           onSelectProject: selectFromList,
+          onCloseList: listOpen && canOpenList ? closeList : undefined,
           onBack: back,
           onCloseMobile: closeMobilePanel,
           onSwitchMobileTab: (tab) => {

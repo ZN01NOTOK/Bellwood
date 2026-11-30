@@ -1,5 +1,5 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { userEvent } from "@testing-library/user-event";
+import { PointerEventsCheckLevel, userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.tsx";
@@ -89,6 +89,7 @@ function installShellResizeObserver(initialWidth: number) {
 }
 
 function bootDesktopWorkbench(widthPx: number, hash = "#/c/1") {
+  vi.stubGlobal("innerWidth", widthPx);
   history.replaceState(null, "", `/${hash}`);
   const viewport = stubMediaViewport({ width: widthPx, height: 742, coarse: false });
   const resizeShell = installShellResizeObserver(widthPx);
@@ -221,6 +222,54 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/conversations\/1\/messages$/)).toHaveLength(2));
     expect(screen.getByRole("complementary", { name: "Work panel" })).toHaveAttribute("data-layout", "side");
     expect(screen.getByRole("main")).toBeVisible();
+  });
+
+  it("clips the full-width work panel at its rounded shell and allows it to shrink vertically", async () => {
+    bootDesktopWorkbench(640);
+    const panel = await screen.findByRole("complementary", { name: "Work panel" });
+    expect(panel).toHaveAttribute("data-layout", "sheet");
+    expect(panel.closest(".shell-sheet")).toHaveClass("min-h-0", "overflow-hidden");
+  });
+
+  it("clips project list contents to the rounded drawer boundary", async () => {
+    const user = userEvent.setup();
+    bootDesktopWorkbench(839);
+    await user.click(await screen.findByRole("button", { name: "Show project list" }));
+    const drawer = await screen.findByRole("dialog", { name: "Project list" });
+    expect(drawer).toHaveClass("rounded-panel", "overflow-hidden");
+  });
+
+  it("dims the workspace behind the raised drawer and restores list-button focus after dismissal", async () => {
+    const user = userEvent.setup();
+    bootDesktopWorkbench(839);
+    const toggle = await screen.findByRole("button", { name: "Show project list" });
+    await user.click(toggle);
+    const drawer = await screen.findByRole("dialog", { name: "Project list" });
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+    expect(overlay).toHaveClass("top-[var(--topbar-height)]", "bg-[rgb(28_25_23_/_0.3)]");
+    expect(drawer).toHaveClass("shadow-[var(--shadow-dialog)]");
+    const search = within(drawer).getByRole("searchbox", { name: "Search conversations" });
+    await user.type(search, "growth");
+    expect(drawer).toBeVisible();
+    expect(search).toHaveValue("growth");
+    await user.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(toggle).toHaveFocus());
+    await user.click(toggle);
+    await user.click(document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!);
+    await waitFor(() => expect(toggle).toHaveFocus());
+  });
+
+  it("lets a press on the top-bar Router input dismiss the project drawer and receive typing", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+    bootDesktopWorkbench(839);
+    const input = await screen.findByRole("textbox", { name: "Message Router" });
+    await user.click(await screen.findByRole("button", { name: "Show project list" }));
+    expect(await screen.findByRole("dialog", { name: "Project list" })).toBeVisible();
+    await user.click(input);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Project list" })).toBeNull());
+    await waitFor(() => expect(input).toHaveFocus());
+    await user.keyboard("status");
+    expect(input).toHaveValue("status");
   });
 
   it("tolerates subpixel rounding shortfalls in computePaneLayout instead of aborting layout", () => {

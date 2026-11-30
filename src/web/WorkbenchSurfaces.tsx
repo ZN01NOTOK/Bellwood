@@ -23,6 +23,7 @@ interface SurfaceChrome {
   leading: ReactNode;
   toolbar: ReactNode;
   onSelectProject: ShellContent["select"];
+  onCloseList: (() => void) | undefined;
   panelLayout: "side" | "sheet" | "page";
   onBack: () => void;
   onCloseMobile: () => void;
@@ -209,6 +210,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
           waiting={c.reminders.waiting}
           asking={c.reminders.asking}
           readOnly={isReadOnly(current.status)}
+          onClose={chrome.onCloseList}
           onSelect={chrome.onSelectProject}
           onNewPm={c.openNewPm}
           onTogglePin={c.togglePin}

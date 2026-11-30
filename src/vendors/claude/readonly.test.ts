@@ -155,12 +155,15 @@ describe("连接器工具：按 mcp_status 的 annotations", () => {
     expect(t.answerOf("r3")?.behavior).toBe("deny");
   });
 
-  it("手动补充、手动排除不用等 annotations，直接答（不发 mcp_status）：补充的放行没标记的，排除的压过标了只读的", () => {
+  it("checks live annotations before granting an explicit allow rule", () => {
     const t = setup(policy({ extraAllow: ["rotest/plain_tool", "jenkins/*"], deny: ["claude_ai_Slack/slack_search_public"] }));
     t.canUse("r1", "mcp__rotest__plain_tool");
     t.canUse("r2", "mcp__claude_ai_Slack__slack_search_public");
     t.canUse("r3", "mcp__jenkins__get_build");
-    expect(t.statusRequests()).toHaveLength(0);
+    t.canUse("r4", "mcp__jenkins__mutate");
+    expect(t.statusRequests()).toHaveLength(1);
+    t.answerStatus([...MCP_SERVERS, { name: "jenkins", status: "connected", tools: [{ name: "get_build" }, { name: "mutate", annotations: { destructive: true } }] }]);
+    expect(t.answerOf("r4")?.behavior).toBe("deny");
     expect(t.answerOf("r1")?.behavior).toBe("allow");
     expect(t.answerOf("r2")?.behavior).toBe("deny");
     expect(t.answerOf("r3")?.behavior).toBe("allow");

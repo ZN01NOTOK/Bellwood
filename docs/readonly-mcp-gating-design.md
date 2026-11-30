@@ -27,6 +27,8 @@ Before implementation starts, verify these three criteria:
 
 ### Decisions needed
 
+Decision card #214538 records user approval of Decision 1 Option A. The Project Manager confirmed Decision 2.
+
 **Decision 1 (Escalation: user-visible security policy trade-off under `docs/plan-standard.md`).** When a Project Manager dispatches a read-only Worker with explicit `--readonly --caps custom --allow mcp:<server>` (for example `mcp:codegraph`), and a tool on that server omits `annotations.readOnlyHint` in both MCP `tools/list` and vendor wire metadata, should Bellwood allow that unannotated tool on the named server or keep it denied until explicitly listed at tool granularity?
 
 Concrete examples of what the user and agent see under each option:

@@ -1,4 +1,4 @@
-import { connectorToolAllowed, type ConnectorToolAnnotations, type ReadonlyPolicy } from "../../shared/index.ts";
+import { evaluateReadonlyMcpTool, READONLY_MCP_MAX_TOOLS_PER_SERVER, type ConnectorToolAnnotations, type ReadonlyPolicy } from "../../shared/index.ts";
 
 export const MCP_STATUS_TIMEOUT_MS = 5000;
 export const READONLY_DENY_MESSAGE = "这次是只读 Worker：只能读、搜、查，这个工具可能会改东西，被系统拒绝了。换别的办法，或者把结论写进汇报。";
@@ -30,7 +30,7 @@ export function annotationsFromMcpStatus(body: unknown): Map<string, ConnectorTo
   for (const server of servers) {
     if (!isRecord(server) || typeof server.name !== "string" || !Array.isArray(server.tools)) continue;
     const serverName = normalizeMcpServerName(server.name);
-    for (const tool of server.tools) {
+    for (const tool of server.tools.slice(0, READONLY_MCP_MAX_TOOLS_PER_SERVER)) {
       if (!isRecord(tool) || typeof tool.name !== "string") continue;
       const ann = tool.annotations;
       let value: ConnectorToolAnnotations | null = null;
@@ -80,9 +80,9 @@ export class ClaudeReadonlyGate {
       this.#reply(requestId, input, false);
       return true;
     }
-    if (connectorToolAllowed(this.#policy, parts.server, parts.tool, null)) this.#reply(requestId, input, true);
-    else if (!connectorToolAllowed(this.#policy, parts.server, parts.tool, { readOnlyHint: true })) this.#reply(requestId, input, false);
-    else if (this.#catalog.has(toolName)) this.#reply(requestId, input, connectorToolAllowed(this.#policy, parts.server, parts.tool, this.#catalog.get(toolName)));
+    const initial = evaluateReadonlyMcpTool(this.#policy, parts.server, parts.tool);
+    if (this.#catalog.has(toolName)) this.#reply(requestId, input, this.#allowed(parts.server, parts.tool, toolName));
+    else if (initial.reason === "policy_denied") this.#reply(requestId, input, false);
     else {
       this.#waiting.push({ requestId, toolName, input, ...parts });
       this.#askStatus();
@@ -93,7 +93,7 @@ export class ClaudeReadonlyGate {
   onControlResponse(obj: Record<string, unknown>): boolean {
     const response = obj.response;
     if (!isRecord(response) || this.#statusRequestId === null || response.request_id !== this.#statusRequestId) return false;
-    if (response.subtype === "success") for (const [name, ann] of annotationsFromMcpStatus(response.response)) this.#catalog.set(name, ann);
+    if (response.subtype === "success") this.#catalog = annotationsFromMcpStatus(response.response);
     this.#finishStatus();
     return true;
   }
@@ -121,7 +121,13 @@ export class ClaudeReadonlyGate {
     this.#clearTimer();
     const waiting = this.#waiting;
     this.#waiting = [];
-    for (const w of waiting) this.#reply(w.requestId, w.input, connectorToolAllowed(this.#policy, w.server, w.tool, this.#catalog.get(w.toolName) ?? null));
+    for (const w of waiting) this.#reply(w.requestId, w.input, this.#allowed(w.server, w.tool, w.toolName));
+  }
+
+  #allowed(server: string, tool: string, name: string): boolean {
+    return evaluateReadonlyMcpTool(this.#policy, server, tool, {
+      wireAnnotations: this.#catalog.get(name), inspected: this.#catalog.has(name),
+    }).allowed;
   }
 
   #clearTimer(): void {

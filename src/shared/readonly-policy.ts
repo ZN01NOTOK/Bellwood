@@ -21,6 +21,7 @@ export type ReadonlyMcpCatalog = Readonly<Record<string, ReadonlyMcpServerCatalo
 export interface ReadonlyConnectorPolicy {
   extraAllow: string[];
   deny: string[];
+  mountedServers?: string[];
   allowUnannotatedServers?: string[];
   catalog?: ReadonlyMcpCatalog;
 }
@@ -124,6 +125,7 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
     secretGlobs: [...READONLY_SECRET_GLOBS],
     stateDir: input.stateDir,
     connectors: {
+      ...input.connectors,
       extraAllow: [...(input.connectors?.extraAllow ?? READONLY_CONNECTORS.extraAllow)],
       deny: [...(input.connectors?.deny ?? READONLY_CONNECTORS.deny)],
     },
@@ -150,48 +152,79 @@ export function connectorToolAllowed(
   tool: string,
   annotations: ConnectorToolAnnotations | null | undefined,
 ): boolean {
-  const { extraAllow, deny } = policy.connectors;
-  if (deny.some((rule) => connectorRuleMatches(rule, server, tool))) return false;
-  if (extraAllow.some((rule) => connectorRuleMatches(rule, server, tool))) return true;
-  return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
+  return evaluateReadonlyMcpTool(policy, server, tool, { wireAnnotations: annotations }).allowed;
 }
 
-/**
- * Precondition: wire and catalog are optional MCP tool annotations from vendor wire metadata and probed tools/list.
- * Postcondition: returns null when both inputs are absent; otherwise merges conservatively so destructiveHint true or readOnlyHint false from either source always wins over readOnlyHint true.
- */
 export function mergeConnectorAnnotations(
-  _wire: ConnectorToolAnnotations | null | undefined,
-  _catalog: ConnectorToolAnnotations | null | undefined,
+  wire: ConnectorToolAnnotations | null | undefined,
+  catalog: ConnectorToolAnnotations | null | undefined,
 ): ConnectorToolAnnotations | null {
-  throw new Error("Not implemented");
+  if (!wire && !catalog) return null;
+  const read = [wire?.readOnlyHint, catalog?.readOnlyHint];
+  const destructive = [wire?.destructiveHint, catalog?.destructiveHint];
+  return {
+    ...(read.includes(false) ? { readOnlyHint: false } : read.includes(true) ? { readOnlyHint: true } : {}),
+    ...(destructive.includes(true) ? { destructiveHint: true } : destructive.includes(false) ? { destructiveHint: false } : {}),
+  };
 }
 
-/**
- * Precondition: policy holds connector allow/deny rules and optional probed catalog; server and tool identify the MCP call.
- * Postcondition: denies unresolved identities, deny matches, destructiveHint true, and readOnlyHint false; allows extraAllow (when not denied or destructive), verified readOnlyHint true, and unannotated tools on allowUnannotatedServers only when inspected/probed; fails closed otherwise.
- */
 export function evaluateReadonlyMcpTool(
-  _policy: Pick<ReadonlyPolicy, "connectors">,
-  _server: string,
-  _tool: string,
-  _context?: ReadonlyMcpEvaluationContext,
+  { connectors }: Pick<ReadonlyPolicy, "connectors">,
+  server: string,
+  tool: string,
+  context: ReadonlyMcpEvaluationContext = {},
 ): ReadonlyMcpDecision {
-  throw new Error("Not implemented");
+  if ([server, tool].some((part) => !part.trim() || part.trim() !== part || part === "?" || /[/*]/u.test(part))) {
+    return { allowed: false, reason: "unresolved_identity" };
+  }
+  const matches = (rule: string) => connectorRuleMatches(rule, server, tool);
+  if (connectors.deny.some(matches) || (connectors.mountedServers && !connectors.mountedServers.includes(server))) {
+    return { allowed: false, reason: "policy_denied" };
+  }
+  const entry = connectors.catalog && Object.hasOwn(connectors.catalog, server) ? connectors.catalog[server] : undefined;
+  const listed = entry?.probed && Object.hasOwn(entry.tools, tool);
+  const hints = mergeConnectorAnnotations(context.wireAnnotations, listed ? entry.tools[tool] : null);
+  if (hints?.destructiveHint === true) return { allowed: false, reason: "destructive_hint" };
+  if (hints?.readOnlyHint === false) return { allowed: false, reason: "non_readonly_hint" };
+  if ((entry && !listed) || context.inspected === false) return { allowed: false, reason: "unprobed_server" };
+  if (connectors.extraAllow.some(matches)) return { allowed: true, reason: "extra_allow" };
+  const custom = connectors.allowUnannotatedServers?.includes(server);
+  if (custom && !listed && !context.inspected) return { allowed: false, reason: "unprobed_server" };
+  if (hints?.readOnlyHint === true) return { allowed: true, reason: "readonly_hint" };
+  if (custom) return { allowed: true, reason: "custom_server_unannotated" };
+  return { allowed: false, reason: "missing_readonly_hint" };
 }
 
-/**
- * Precondition: input contains the resolved Worker capability mode, optional SessionCapabilities, and optional probed MCP catalog.
- * Postcondition: populates deny with sorted `<server>/*` entries from capabilities.deny.mcp plus explicit deny rules, sets allowUnannotatedServers only when workerMode is "custom" from capabilities.allow.mcp (never for "inherit" or "none"), and attaches sorted extraAllow and catalog copies.
- */
-export function buildReadonlyConnectorPolicy(_input: ReadonlyConnectorCapabilitiesInput): ReadonlyConnectorPolicy {
-  throw new Error("Not implemented");
+function sorted(values: readonly string[]): string[] {
+  return [...new Set(values)].sort();
 }
 
-/**
- * Precondition: policy holds connector rules and optional probed ReadonlyMcpCatalog.
- * Postcondition: returns deterministic sorted allowTools, allowRules, denyRules, and allowUnannotatedServers compiled via evaluateReadonlyMcpTool so pre-tool hooks and runtime permission gates enforce the exact same decisions.
- */
-export function compileReadonlyMcpHookPlan(_policy: Pick<ReadonlyPolicy, "connectors">): ReadonlyMcpHookPlan {
-  throw new Error("Not implemented");
+export function buildReadonlyConnectorPolicy(input: ReadonlyConnectorCapabilitiesInput): ReadonlyConnectorPolicy {
+  const allowed = sorted(input.capabilities?.allow.mcp ?? []);
+  return {
+    extraAllow: sorted(input.extraAllow ?? []),
+    deny: sorted([...(input.deny ?? []), ...(input.capabilities?.deny.mcp ?? []).map((server) => server + "/*")]),
+    ...(input.workerMode === "inherit" ? {} : { mountedServers: input.workerMode === "custom" ? allowed : [] }),
+    allowUnannotatedServers: input.workerMode === "custom" ? allowed : [],
+    ...(input.catalog && { catalog: input.catalog }),
+  };
+}
+
+export function compileReadonlyMcpHookPlan(policy: Pick<ReadonlyPolicy, "connectors">): ReadonlyMcpHookPlan {
+  const { connectors } = policy;
+  const allowTools: string[] = [];
+  const denyRules = [...connectors.deny];
+  for (const [server, entry] of Object.entries(connectors.catalog ?? {})) {
+    if (!entry.probed) denyRules.push(server + "/*");
+    for (const tool of Object.keys(entry.tools)) {
+      const rules = evaluateReadonlyMcpTool(policy, server, tool).allowed ? allowTools : denyRules;
+      rules.push(server + "/" + tool);
+    }
+  }
+  return {
+    allowTools: sorted(allowTools),
+    allowRules: sorted(connectors.extraAllow),
+    denyRules: sorted(denyRules),
+    allowUnannotatedServers: sorted(connectors.allowUnannotatedServers ?? []),
+  };
 }

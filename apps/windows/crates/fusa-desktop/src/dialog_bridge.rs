@@ -2,12 +2,12 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::bootstrap::DesktopController;
-use crate::window_size::{apply_window_minimum, WindowMinimum};
+use crate::window_size::{WindowMinimum, WindowSizing};
 use fusa_supervisor::compute_file_sha256_hex;
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
@@ -116,8 +116,9 @@ fn drain_request_remainder(stream: &mut TcpStream) {
 }
 
 impl DesktopDialogBridge {
-    pub fn start<R: tauri::Runtime>(
+    pub(crate) fn start<R: tauri::Runtime>(
         app_handle: AppHandle<R>,
+        sizing: Arc<Mutex<WindowSizing>>,
         on_focus_window: impl Fn(&AppHandle<R>) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let size_app = app_handle.clone();
@@ -139,7 +140,7 @@ impl DesktopDialogBridge {
             move |size| {
                 let controller = size_app.try_state::<Arc<DesktopController>>()?;
                 let window = size_app.get_webview_window(crate::MAIN_WINDOW_LABEL)?;
-                apply_window_minimum(&window, &controller.contract, size).ok()
+                sizing.lock().ok()?.request(&window, &controller.contract, size).ok().flatten()
             },
         )
     }

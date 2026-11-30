@@ -7,7 +7,7 @@ pub mod tray;
 mod window_size;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use fusa_supervisor::refresh_current_process_path;
@@ -217,7 +217,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             let app_handle = app.handle().clone();
-            let bridge = Arc::new(DesktopDialogBridge::start(app_handle.clone(), |h| {
+            let sizing = Arc::new(Mutex::new(window_size::WindowSizing::default()));
+            let bridge = Arc::new(DesktopDialogBridge::start(app_handle.clone(), sizing.clone(), |h| {
                 show_and_focus_main_window(h)
             })?);
             app.manage(Arc::clone(&bridge));
@@ -279,6 +280,7 @@ pub fn run() {
             })
             .build()?;
 
+            window_size::watch_window_screen(main_window.clone(), sizing);
             let bootstrap_origin_url = main_window.url().ok();
 
             let win_for_close = main_window.clone();

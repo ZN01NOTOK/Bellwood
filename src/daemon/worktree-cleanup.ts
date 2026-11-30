@@ -471,8 +471,15 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
 export function startWorktreeCleanup(options: WorktreeCleanupOptions): WorktreeCleanup {
   const intervalMs = options.intervalMs ?? WORKTREE_CLEANUP_INTERVAL_MS;
   const cleanup = createWorktreeCleanup(options);
+  let scheduledRoundPending = false;
   const runScheduled = (): void => {
-    void cleanup.runOnce();
+    if (scheduledRoundPending) return;
+    scheduledRoundPending = true;
+    void cleanup.runOnce().finally(() => {
+      scheduledRoundPending = false;
+    }).catch((error: unknown) => {
+      options.log(`${LOG_PREFIX} 后台清理 worktree 失败：${errorText(error)}`);
+    });
   };
   runScheduled();
   const timer = setInterval(runScheduled, intervalMs);

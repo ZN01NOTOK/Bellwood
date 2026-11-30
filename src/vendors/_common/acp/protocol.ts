@@ -21,7 +21,8 @@ import { runPs } from "../../../daemon/driver/process.ts";
 import { extractStreamingToolStepInput } from "../../../daemon/driver/protocol.ts";
 import {
   MAX_MESSAGE_BYTES,
-  connectorToolAllowed,
+  evaluateReadonlyMcpTool,
+  mergeConnectorAnnotations,
   vendorSpec,
   type AgentSessionRow,
   type AgentVendor,
@@ -296,6 +297,14 @@ function parseAnnotations(raw: unknown): ConnectorToolAnnotations | null {
   return out;
 }
 
+export function readPermissionAnnotations(request: RequestPermissionRequest): ConnectorToolAnnotations | null {
+  const call = asRecord(request.toolCall._meta);
+  const meta = asRecord(request._meta);
+  const sources = [call, meta, asRecord(call?.mcp), asRecord(meta?.mcp)];
+  return sources.reduce<ConnectorToolAnnotations | null>((hints, source) =>
+    mergeConnectorAnnotations(hints, parseAnnotations(source?.annotations)), null);
+}
+
 export function extractDefaultMcpTool(request: RequestPermissionRequest): {
   server: string;
   tool: string;
@@ -304,10 +313,7 @@ export function extractDefaultMcpTool(request: RequestPermissionRequest): {
   const callMeta = asRecord(request.toolCall._meta);
   const reqMeta = asRecord(request._meta);
   const mcpMeta = asRecord(callMeta?.mcp) ?? asRecord(reqMeta?.mcp) ?? callMeta ?? reqMeta;
-  const annotations =
-    parseAnnotations(mcpMeta?.annotations) ??
-    parseAnnotations(callMeta?.annotations) ??
-    parseAnnotations(reqMeta?.annotations);
+  const annotations = readPermissionAnnotations(request);
 
   const fallbackTool =
     typeof request.toolCall.name === "string" && request.toolCall.name.trim() !== ""
@@ -411,21 +417,8 @@ export async function decideAcpPermission(
     const defaultMcp = extractDefaultMcpTool(context.request);
     const mcp = cfg?.extractMcpTool?.(context.request) ?? defaultMcp;
     if (mcp !== null) {
-      const unresolved =
-        mcp.server.trim() === "" ||
-        mcp.tool.trim() === "" ||
-        mcp.server === "?" ||
-        mcp.tool === "?";
-      const defaultBlocksReadonly =
-        defaultMcp?.annotations !== null &&
-        defaultMcp?.annotations !== undefined &&
-        (defaultMcp.annotations.readOnlyHint === false || defaultMcp.annotations.destructiveHint === true);
-      const annotations = defaultBlocksReadonly
-        ? defaultMcp!.annotations
-        : (mcp.annotations ?? defaultMcp?.annotations ?? null);
-      allow =
-        !unresolved &&
-        connectorToolAllowed(context.readonlyPolicy, mcp.server, mcp.tool, annotations);
+      const wireAnnotations = mergeConnectorAnnotations(mcp.annotations, defaultMcp?.annotations);
+      allow = evaluateReadonlyMcpTool(context.readonlyPolicy, mcp.server, mcp.tool, { wireAnnotations }).allowed;
     } else if (hasUnresolvedMcpIdentity(context.request)) {
       allow = false;
     } else {

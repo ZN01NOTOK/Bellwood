@@ -77,13 +77,41 @@ export interface AcpSessionSetupConfig {
   sessionMeta?: (context: AcpLaunchContext) => Record<string, unknown> | undefined;
 }
 
+export interface AcpModelAndEffortInput {
+  model: string | null;
+  effort: string | null;
+  options: readonly SessionConfigOption[];
+}
+
+export interface AcpNormalizedModelAndEffort {
+  model: string | null;
+  effort: string | null;
+}
+
+export type AcpModelConfigResolution =
+  | { kind: "none" }
+  | { kind: "already_active"; value: string }
+  | { kind: "update"; configId: string; value: string }
+  | {
+      kind: "fallback";
+      requested: string;
+      fallbackValue: string | null;
+      update: { configId: string; value: string } | null;
+    };
+
 export interface AcpConfigOptionsConfig {
   modelOptionIds?: readonly string[];
   modelCategory?: string;
   effortOptionIds?: readonly string[];
   effortCategory?: string;
+  normalizeModelAndEffort?: (params: AcpModelAndEffortInput) => AcpNormalizedModelAndEffort;
   resolveModelValue?: (
     requestedModel: string,
+    option: SessionConfigOption | null,
+    allOptions: readonly SessionConfigOption[],
+    requestedEffort?: string | null,
+  ) => string | null;
+  fallbackModelValue?: (
     option: SessionConfigOption | null,
     allOptions: readonly SessionConfigOption[],
   ) => string | null;
@@ -92,12 +120,6 @@ export interface AcpConfigOptionsConfig {
     option: SessionConfigOption | null,
     allOptions: readonly SessionConfigOption[],
   ) => string | null;
-  // For vendors that encode effort in the model value: return the full set_config_option sequence, or null for the two-step default.
-  combineModelAndEffort?: (params: {
-    model: string | null;
-    effort: string | null;
-    options: readonly SessionConfigOption[];
-  }) => Array<{ configId: string; value: string }> | null;
 }
 
 export interface AcpPermissionDecisionContext {

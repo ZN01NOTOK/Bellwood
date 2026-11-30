@@ -4,18 +4,14 @@ import { chmodSync, cpSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
-import { DB_BUSY_TIMEOUT_MS, agentLaunchArgs } from "../../shared/index.ts";
-import type { TokenUsage } from "../../shared/index.ts";
+import { DB_BUSY_TIMEOUT_MS, EMPTY_TOKEN_USAGE, PRODUCT_NAME } from "../../shared/index.ts";
+import { Readable, Writable } from "node:stream";
+import { client, methods, ndJsonStream, PROTOCOL_VERSION } from "@agentclientprotocol/sdk/unstable";
+import { buildChildEnv } from "../../daemon/driver/protocol.ts";
+import { applyAcpConfigOptions, applyAcpMode } from "../_common/acp/handshake.ts";
+import { mergeAcpPromptUsage } from "../_common/acp/protocol.ts";
+import { agyAcpConfigOptions, agyAdditionalDirs, isAgySessionNotFoundError } from "./acp-config.ts";
 import { agyCliDataDir, agyDataPaths, agyIsolatedHomeEnv } from "./paths.ts";
-import {
-  AGY_PLAN_PERMISSION_ARGS,
-  AGY_PRINT_ARGS,
-  AGY_STREAM_ARGS,
-  buildAgyUserLine,
-  buildChildEnv,
-  detectAgyArgsConflict,
-  parseAgyUsage,
-} from "./protocol.ts";
 import { spawnOwnedProcess } from "../../daemon/platform/index.ts";
 import { killChildAndWait, termGroupAfterExit } from "../../daemon/driver/process.ts";
 import { trackChild } from "../../daemon/process-ledger.ts";
@@ -115,40 +111,49 @@ function removeSummaryRows(root: string, id: string): void {
   }
 }
 
-function readOutput(stdout: string): { result: Record<string, unknown> | null; lastStepUsage: unknown } {
-  let result: Record<string, unknown> | null = null;
-  let lastStepUsage: unknown = null;
-  for (const line of stdout.split("\n")) {
-    if (line.trim() === "") continue;
-    let event: Record<string, unknown>;
-    try {
-      event = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    if (event.event === "result") {
-      result = typeof event.result === "object" && event.result !== null ? (event.result as Record<string, unknown>) : event;
-    } else if (event.event === "step_update") {
-      const usage = (event.step_update as { usage?: unknown } | undefined)?.usage;
-      if (usage !== undefined && usage !== null) lastStepUsage = usage;
-    }
+export function buildAgyForkAcpArgs(): readonly string[] {
+  return ["acp", "--sandbox=false"];
+}
+
+export function resolveAgyForkAdditionalDirs(src: ForkSource): string[] {
+  const rules = src.launch.promptFile.trim() && existingAgyPromptRules(src.launch.promptFile);
+  return agyAdditionalDirs(src.cwd, rules ? [...src.addDirs, rules] : src.addDirs);
+}
+
+async function promptFork(child: ChildProcessWithoutNullStreams, src: ForkSource, sessionId: string, prompt: string): Promise<ForkWriteResult> {
+  let text = "";
+  let prompting = false;
+  let contextUsed: number | null = null;
+  const stream = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>);
+  const conn = client({ name: PRODUCT_NAME })
+    .onRequest(methods.client.session.requestPermission, () => ({ outcome: { outcome: "cancelled" } }))
+    .onNotification(methods.client.session.update, ({ params }) => {
+      const { update } = params;
+      if (!prompting || params.sessionId !== sessionId) return;
+      if (update.sessionUpdate === "usage_update" && update.used > 0) contextUsed = update.used;
+      if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+        text += update.content.text;
+      }
+    })
+    .connect(stream);
+  const init = await conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+  const dirs = resolveAgyForkAdditionalDirs(src);
+  if (dirs.length && !init.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
+    throw new ForkUnsupportedError("agy 无法为交接会话加载附加目录");
   }
-  return { result, lastStepUsage };
-}
-
-function usageOf(raw: unknown): TokenUsage {
-  const u = parseAgyUsage(raw);
-  return { ...u, context: u.input + u.cacheRead + u.cacheWrite };
-}
-
-// Reuse the main session's rules dir: the product prompt lives there, not in the copied history.
-function buildForkArgs(src: ForkSource, forkId: string): string[] {
-  const args = [...AGY_STREAM_ARGS, "--conversation", forkId, ...AGY_PLAN_PERMISSION_ARGS, ...agentLaunchArgs({ vendor: "agy", model: src.model, effort: src.effort })];
-  for (const dir of src.addDirs) args.push("--add-dir", dir);
-  const promptRulesDir = src.launch.promptFile.trim() === "" ? null : existingAgyPromptRules(src.launch.promptFile);
-  if (promptRulesDir) args.push("--add-dir", promptRulesDir);
-  args.push(...AGY_PRINT_ARGS);
-  return args;
+  const resumed = await conn.agent.request(methods.agent.session.resume, {
+    sessionId, cwd: src.cwd, mcpServers: [], ...(dirs.length ? { additionalDirectories: dirs } : {}),
+  }).catch((error: unknown) => {
+    if (isAgySessionNotFoundError(error)) throw new ForkUnsupportedError(`agy 找不到复制出来的对话 ${sessionId}`);
+    throw error;
+  });
+  const proc = { acpConn: conn, configOptions: resumed.configOptions ?? [] };
+  if (!await applyAcpMode(proc, sessionId, resumed.modes ?? null, "plan")) throw new ForkUnsupportedError("agy 未提供交接所需的 plan 模式");
+  await applyAcpConfigOptions(proc, sessionId, src, agyAcpConfigOptions(), (message) => console.warn(message));
+  prompting = true;
+  const result = await conn.agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text: prompt }] });
+  if (result.stopReason !== "end_turn") throw new Error(`agy 交接提前结束（${result.stopReason}）`);
+  return { text, usage: mergeAcpPromptUsage(EMPTY_TOKEN_USAGE, EMPTY_TOKEN_USAGE, result.usage, contextUsed) ?? { ...EMPTY_TOKEN_USAGE } };
 }
 
 export function createAgyCopyForker(options: AgyCopyOptions = {}): SessionForker {
@@ -211,47 +216,33 @@ export function createAgyCopyForker(options: AgyCopyOptions = {}): SessionForker
           exists: existsSync,
         }),
       };
-      const spawned = spawnOwnedProcess(src.executablePath, buildForkArgs(src, fork.forkId), { cwd: src.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+      const spawned = spawnOwnedProcess(src.executablePath, [...buildAgyForkAcpArgs()], { cwd: src.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
       const child: ChildProcessWithoutNullStreams = spawned.child;
       trackChild(child, "handover:agy", { detached: spawned.detached });
       child.once("exit", () => termGroupAfterExit(child));
-      let stdout = "";
       let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr = (stderr + chunk).slice(-STDERR_TAIL_CHARS)));
-      child.stdin.on("error", () => {});
-      const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-        let settled = false;
-        const finish = (fn: () => void) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          fn();
-        };
-        const onAbort = () => {
-          finish(() => {
-            void killChildAndWait(child).finally(() => reject(signal.reason ?? new Error("aborted")));
-          });
-        };
+      let onAbort!: () => void;
+      const stopped = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
         signal.addEventListener("abort", onAbort, { once: true });
-        child.once("error", (err) => finish(() => {
-          void killChildAndWait(child).finally(() => reject(err));
-        }));
-        child.once("close", (code, sig) => finish(() => resolve({ code, signal: sig })));
-        child.stdin.end(buildAgyUserLine(prompt) + "\n");
+        child.once("error", reject);
+        child.once("close", (code, sig) => reject(new Error(`agy 退出 ${code ?? sig}`)));
       });
-      signal.throwIfAborted();
-      const { result, lastStepUsage } = readOutput(stdout);
-      if (exit.code !== 0) {
-        const detail = (stderr.trim() || (typeof result?.error === "string" ? result.error : "")).trim();
-        if (detectAgyArgsConflict(detail) === "no_conversation") throw new ForkUnsupportedError(`agy 找不到复制出来的对话 ${fork.forkId}：${detail}`);
-        throw new Error(`agy 退出 ${exit.code ?? exit.signal}${detail === "" ? "" : `：${detail}`}`);
+      try {
+        try {
+          return await Promise.race([promptFork(child, src, fork.forkId, prompt), stopped]);
+        } finally {
+          signal.removeEventListener("abort", onAbort);
+          await killChildAndWait(child);
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (stderr.trim() && error instanceof Error && !(error instanceof ForkUnsupportedError)) {
+          throw new Error(`${error.message}：${stderr.trim()}`, { cause: error });
+        }
+        throw error;
       }
-      if (result === null) throw new Error("agy 没给出 result 事件");
-      const status = typeof result.status === "string" ? result.status : "SUCCESS";
-      const response = typeof result.response === "string" ? result.response : "";
-      if (status !== "SUCCESS") throw new Error(`agy 这一轮没成功（${status}）：${typeof result.error === "string" && result.error !== "" ? result.error : response}`);
-      return { text: response, usage: usageOf(result.usage ?? lastStepUsage) };
     },
 
     async remove(fork: ForkHandle): Promise<void> {

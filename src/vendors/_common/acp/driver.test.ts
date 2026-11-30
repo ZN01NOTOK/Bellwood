@@ -34,7 +34,7 @@ import {
   decideAcpPermission,
   parseAcpAvailableCommands,
   resolveEffortConfigUpdate,
-  resolveModelConfigUpdate,
+  resolveModelConfigDecision,
   type AcpDriverConfig,
   type AcpDriverOptions,
   type AcpSessionDriver,
@@ -1570,7 +1570,8 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
       },
     ];
 
-    expect(resolveModelConfigUpdate("pro-model-x", groupedOptions)).toEqual({
+    expect(resolveModelConfigDecision("pro-model-x", groupedOptions)).toEqual({
+      kind: "update",
       configId: "model",
       value: "Pro-Model-X",
     });

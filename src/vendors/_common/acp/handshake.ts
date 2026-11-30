@@ -18,10 +18,10 @@ import {
   flattenConfigSelectOptions,
   readAcpSystemPrompt,
   resolveEffortConfigUpdate,
-  resolveModelConfigUpdate,
+  resolveModelConfigDecision,
 } from "./protocol.ts";
 import { closeOpenTools, flushTextBuffer } from "./turn-stream.ts";
-import type { AcpLaunchContext } from "./types.ts";
+import type { AcpConfigOptionsConfig, AcpLaunchContext } from "./types.ts";
 
 interface AcpSessionParams {
   mcpServers: McpServer[];
@@ -70,8 +70,8 @@ export async function runAcpHandshake(
 
     await applyDefaultMode(host, proc, init, launchCtx, opened);
     // Switching the model can return a new list of effort options.
-    await applyAcpConfigOptions(host, proc, opened.sessionId, row.model, row.effort);
-    markHandshakeReady(host, st, proc, row, params.injection, opened);
+    await applyAcpConfigOptions(proc, opened.sessionId, row, host.config.configOptions, (message) => host.logSession(st.id, message));
+    markHandshakeReady(host, st, proc, params.injection, opened);
   } catch (error) {
     failHandshake(host, st, proc, error);
   }
@@ -299,25 +299,31 @@ async function applyDefaultMode(
           configOptions: proc.configOptions,
         })
       : (modeCfg ?? null);
-  if (!targetModeId) return;
+  if (targetModeId) await applyAcpMode(proc, sessionId, modes, targetModeId);
+}
+
+type AcpConfigSession = Pick<AcpProc, "acpConn" | "configOptions">;
+
+export async function applyAcpMode(proc: AcpConfigSession, sessionId: string, modes: SessionModeState | null, targetModeId: string): Promise<boolean> {
   if (modes && modes.availableModes.some((m) => m.id === targetModeId)) {
     if (modes.currentModeId !== targetModeId) {
       await proc.acpConn.agent.request(methods.agent.session.setMode, { sessionId, modeId: targetModeId });
     }
-    return;
+    return true;
   }
   // Agents that dropped the legacy modes field expose the mode as a config option instead.
   const modeOption = proc.configOptions.find((o) => o.type === "select" && (o.category === "mode" || o.id === "mode"));
   if (
     modeOption?.type === "select" &&
-    modeOption.currentValue !== targetModeId &&
     flattenConfigSelectOptions(modeOption).some((c) => c.value === targetModeId)
   ) {
-    await setConfigOption(proc, sessionId, modeOption.id, targetModeId);
+    if (modeOption.currentValue !== targetModeId) await setConfigOption(proc, sessionId, modeOption.id, targetModeId);
+    return true;
   }
+  return false;
 }
 
-async function setConfigOption(proc: AcpProc, sessionId: string, configId: string, value: string): Promise<void> {
+async function setConfigOption(proc: AcpConfigSession, sessionId: string, configId: string, value: string): Promise<void> {
   const res = await proc.acpConn.agent.request(methods.agent.session.setConfigOption, {
     sessionId,
     configId,
@@ -328,40 +334,36 @@ async function setConfigOption(proc: AcpProc, sessionId: string, configId: strin
   }
 }
 
-async function applyAcpConfigOptions(
-  host: AcpDriverHost,
-  proc: AcpProc,
+export async function applyAcpConfigOptions(
+  proc: AcpConfigSession,
   sessionId: string,
-  requestedModel: string | null,
-  requestedEffort: string | null,
+  preferences: Pick<AgentSessionRow, "model" | "effort">,
+  cfg: AcpConfigOptionsConfig | undefined,
+  log: (message: string) => void,
 ): Promise<void> {
-  const cfg = host.config.configOptions;
-  if (cfg?.combineModelAndEffort) {
-    const combined = cfg.combineModelAndEffort({
-      model: requestedModel,
-      effort: requestedEffort,
-      options: proc.configOptions,
-    });
-    if (combined !== null) {
-      for (const item of combined) {
-        await setConfigOption(proc, sessionId, item.configId, item.value);
-      }
-      return;
-    }
+  const { model, effort } = cfg?.normalizeModelAndEffort?.({ ...preferences, options: proc.configOptions }) ?? preferences;
+  const decision = resolveModelConfigDecision(model, proc.configOptions, cfg, effort);
+  if (decision.kind === "fallback") {
+    log(`ACP 模型 ${decision.requested} 不在候选列表中，回退到 ${decision.fallbackValue ?? "会话默认模型"}`);
   }
-
-  const modelUpdate = resolveModelConfigUpdate(requestedModel, proc.configOptions, cfg);
-  if (modelUpdate) await setConfigOption(proc, sessionId, modelUpdate.configId, modelUpdate.value);
-
-  const effortUpdate = resolveEffortConfigUpdate(requestedEffort, proc.configOptions, cfg);
-  if (effortUpdate) await setConfigOption(proc, sessionId, effortUpdate.configId, effortUpdate.value);
+  const apply = async (update: { configId: string; value: string } | null) => {
+    if (!update) return;
+    try {
+      await setConfigOption(proc, sessionId, update.configId, update.value);
+    } catch (error) {
+      if (!(error instanceof RequestError && error.code === -32602)) throw error;
+      log(`ACP 拒绝了 ${update.configId}=${update.value}，沿用会话当前设置`);
+    }
+  };
+  if (decision.kind === "update") await apply(decision);
+  if (decision.kind === "fallback") await apply(decision.update);
+  await apply(resolveEffortConfigUpdate(effort, proc.configOptions, cfg));
 }
 
 function markHandshakeReady(
   host: AcpDriverHost,
   st: AcpSessionState,
   proc: AcpProc,
-  row: AgentSessionRow,
   injection: AcpSystemPromptInjection,
   opened: OpenedAcpSession,
 ): void {
@@ -390,9 +392,7 @@ function markHandshakeReady(
 
   const at = Date.now();
   host.update(st, { vendorSessionId: opened.sessionId, status: "running", lastEventAt: at });
-  const activeModel =
-    activeModelFromConfigOptions(proc.configOptions, host.config.configOptions) ??
-    (row.model && row.model !== "" ? row.model : null);
+  const activeModel = activeModelFromConfigOptions(proc.configOptions, host.config.configOptions);
   host.emit(st.id, {
     type: "session.started",
     resumed: opened.resumed,

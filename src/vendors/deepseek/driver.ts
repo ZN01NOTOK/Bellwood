@@ -185,7 +185,7 @@ export function resolveDeepSeekModelOptionValue(
   }
 
   const lower = choices.find((c) => c.value.toLowerCase() === trimmed.toLowerCase());
-  return lower ? lower.value : trimmed;
+  return lower?.value ?? null;
 }
 
 export function resolveDeepSeekEffortOptionValue(

@@ -292,7 +292,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     expect(src).not.toContain("shadow-[var(--shadow-tile)]");
   });
 
-  it("applies .event-strip-trigger without rounded-none on CollapsibleEvent triggers (ScheduleRun, WakeupNotice, SessionRenewed)", async () => {
+  it("keeps collapsible summaries compact and transparent with a single prefix icon", async () => {
     await bootApp(
       makeChatSnapshot([
         makeSystemMessage({
@@ -313,12 +313,22 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     );
     const scheduleTrigger = screen.getByRole("button", { name: "Nightly check" });
     expect(scheduleTrigger).toHaveClass("event-strip-trigger");
+    expect(scheduleTrigger).toHaveClass("text-xs", "focus-visible:outline-2", "pointer-coarse:min-h-11");
     expect(scheduleTrigger).not.toHaveClass("rounded-none");
+    expect(scheduleTrigger.parentElement).not.toHaveClass("bg-panel");
+    expect(scheduleTrigger.querySelectorAll("svg")).toHaveLength(1);
+    expect(scheduleTrigger.querySelector("span")).toHaveClass("truncate");
     expect(scheduleTrigger).toHaveAttribute("data-state", "closed");
 
-    fireEvent.click(scheduleTrigger);
+    scheduleTrigger.focus();
+    await userEvent.keyboard("{Enter}");
     expect(scheduleTrigger).toHaveAttribute("data-state", "open");
-    expect(scheduleTrigger).toHaveClass("event-strip-trigger");
+    expect(scheduleTrigger).toHaveClass("items-start");
+    expect(screen.getByText("Run smoke verification").parentElement).toHaveClass("text-xs");
+    expect(scheduleTrigger.querySelector("span")).not.toHaveClass("truncate");
+    await userEvent.keyboard(" ");
+    expect(scheduleTrigger).toHaveAttribute("aria-expanded", "false");
+    expect(scheduleTrigger).toHaveFocus();
   });
 
   it("applies .event-strip-shell and .event-strip-trigger without rounded-none on EventStripShell and WorkerNoticeRow", async () => {
@@ -354,9 +364,12 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     const last = screen.getByRole("button", { name: /Worker Two/ });
     const shell = first.closest<HTMLElement>("[data-event-group]")!;
     expect(shell).toHaveClass("event-strip-shell", "overflow-hidden", "rounded-sm");
+    expect(shell).not.toHaveClass("bg-panel");
     for (const trigger of [first, last]) {
       expect(trigger).toHaveClass("event-strip-trigger");
       expect(trigger).not.toHaveClass("rounded-none");
+      expect(trigger).toHaveClass("text-xs");
+      expect(trigger.querySelectorAll("svg")).toHaveLength(1);
     }
   });
 

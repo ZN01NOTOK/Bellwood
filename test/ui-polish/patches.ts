@@ -355,19 +355,22 @@ const PATCHES: Record<PatchName, (page: Page) => Promise<unknown>> = {
     ),
   "progress-running": (page) =>
     editState(page, (state) => {
-      const pmConvId = firstPmConversation(state);
+      const conversation = state.conversations.find((c) => c.conversation.kind === "pm")!;
+      const pmConvId = conversation.conversation.id;
+      const baseId = (conversation.messages.at(-1)?.id ?? 100) + 10;
+      const turnId = Math.max(0, ...(conversation.turns ?? []).map((turn) => turn.id)) + 1;
       const target = latestSessions(state, (s) => s.conversationId === pmConvId);
       const sessionId = [...target][0] ?? 1;
       const next = working(state, target, () => ({
         step: { type: "tool_use", name: "Bash", input: {} },
         currentTool: "Bash",
+        activeTurnId: turnId,
         stepStartedAt: NOW - 16_000,
       }));
       return {
         ...next,
         conversations: next.conversations.map((conv) => {
           if (conv.conversation.id !== pmConvId) return conv;
-          const baseId = (conv.messages.at(-1)?.id ?? 100) + 10;
           const mk = (offset: number, over: Partial<StateSnapshot["conversations"][number]["messages"][number]>) => ({
             id: baseId + offset,
             conversationId: pmConvId,
@@ -387,6 +390,12 @@ const PATCHES: Record<PatchName, (page: Page) => Promise<unknown>> = {
           });
           return {
             ...conv,
+            turns: [...(conv.turns ?? []), {
+              id: turnId, sessionId, conversationId: pmConvId, cause: "input", status: "running", outcome: null,
+              stopSource: null, parentTurnId: null, startedAt: NOW - 28_000, endedAt: null, durationMs: null,
+              firstOutputId: baseId + 2, lastOutputId: baseId + 6, background: null,
+              inputs: [{ messageId: baseId + 1, role: "opening", afterMessageId: conversation.messages.at(-1)?.id ?? null }],
+            }],
             messages: [
               ...conv.messages,
               mk(1, { sender: "user", text: "汇总上次发布以来的提交、PR 和 CI 状态", status: "processing" }),
@@ -415,7 +424,8 @@ const PATCHES: Record<PatchName, (page: Page) => Promise<unknown>> = {
                   ],
                 },
               }),
-              mk(5, { kind: "tool", collapsed: true, text: "Bash: git log --oneline 4b1fb2e2..HEAD" }),
+              mk(5, { text: "已读完规格，正在核对提交与发布记录。" }),
+              mk(6, { kind: "tool", collapsed: true, text: "Bash: git log --oneline 4b1fb2e2..HEAD" }),
             ],
           };
         }),

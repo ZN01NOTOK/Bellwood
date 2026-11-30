@@ -15,7 +15,7 @@ const policy = (connectors: Partial<ReadonlyPolicy["connectors"]> = {}): Readonl
 describe("agyReadonlySandboxInput", () => {
   it("keeps writable scope to tmpDir, agy runtime dirs/files, and caches while leaving Keychains readable", () => {
     home = realpathSync(mkdtempSync(join(tmpdir(), "agy-home-")));
-    const real = (p: string) => p.replace(/^\/tmp\//, "/private/tmp/");
+    const real = (p: string) => p === "/tmp/ro-1" ? "/private/tmp/ro-1" : p;
     const input = agyReadonlySandboxInput({ homeDir: home, tmpDir: "/tmp/ro-1", policy: policy(), realpath: real });
     expect(input.tmpDir).toBe("/private/tmp/ro-1");
     expect(input.writableDirs).toEqual(expect.arrayContaining([

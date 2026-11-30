@@ -93,6 +93,7 @@ export type NewWorkerRows = {
   project: ProjectDbRow;
   title: string;
   task: string;
+  workerKind?: "side_chat";
   model: string | null;
   effort: string | null;
   readonly: boolean;
@@ -115,7 +116,7 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
       t,
     )!,
   );
-  p.changes.push({ type: "conversation.created", data: { conversation } });
+  p.changes.push({ type: "conversation.created", data: { conversation, ...(n.workerKind ? { workerKind: n.workerKind } : {}) } });
   const id = w.db.run(
     `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, model, effort, readonly, workspace,
                           branch, worktree_path, base_commit, review_json, created_at, updated_at)

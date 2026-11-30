@@ -414,7 +414,7 @@ export interface ChangeDataMap {
   "project.created": { project: Project };
   "project.updated": { project: Project };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
-  "conversation.created": { conversation: Conversation };
+  "conversation.created": { conversation: Conversation; workerKind?: WorkerKind };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
   "schedule.updated": { schedule: ScheduleRecord };

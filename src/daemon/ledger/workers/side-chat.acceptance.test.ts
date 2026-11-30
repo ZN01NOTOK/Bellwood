@@ -22,19 +22,9 @@ import type { Db } from "../../store/index.ts";
 import { completedWorkPage, recordWorkerEnded } from "../completed-work.ts";
 import { createLedger, type SqliteLedger } from "../index.ts";
 import { buildSideChatPreamble, collectPmContextSnapshot, runningTurnSummaryOf } from "../pm-context-snapshot.ts";
-import {
-  draftSideChatSummary,
-  isSideChatWorkerRow,
-  maybeAutoTitleSideChatIn,
-  renameSideChatIn,
-  returnSideChatToPmIn,
-  sideChatHubStatus,
-  sideChatKindOfSession,
-  startSideChatIn,
-} from "./side-chat.ts";
+import { isSideChatWorkerRow, sideChatKindOfSession } from "./kind.ts";
 import { registerSideChatRoutes } from "../../ui-server/routes-side-chats.ts";
-import type { WorkersCtx } from "./types.ts";
-import type { Pending } from "../context.ts";
+import { createUiCtx } from "../../ui-server/context.ts";
 
 let root: string;
 let db: Db;
@@ -45,7 +35,7 @@ beforeEach(() => {
   clock = 100_000;
   root = mkdtempSync(join(tmpdir(), "agent-hub-side-chat-"));
   db = openTestDb();
-  ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), dataHome: root, now: () => clock });
+  ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), dataHome: root, osSandboxed: () => true, readonlyKernelSandboxed: () => true, now: () => clock });
 });
 
 afterEach(() => {
@@ -84,10 +74,6 @@ function createPmWithProject(name = "Lin"): PmFixture {
     clock,
   );
   return { pmId: pm.id, projectId, pmConvId: conversation.id, pmSessionId: sessionId };
-}
-
-function emptyPending(): Pending {
-  return { changes: [], actions: [], stops: [], after: [], pushed: new Map() };
 }
 
 describe("side chat daemon unchanged regression rules", () => {
@@ -167,20 +153,45 @@ describe("side chat daemon unchanged regression rules", () => {
 describe("side chat daemon acceptance scenarios (pre-implementation failing)", () => {
   it("S1/S11: creates a read-only main-workspace side chat while main PM is busy, deduplicates by clientId, and caps open count", () => {
     const fx = createPmWithProject();
-    const w = {} as WorkersCtx;
-    const first = startSideChatIn(w, emptyPending(), {
+    const running = db.run("INSERT INTO turns(session_id,conversation_id,cause,status,started_at,updated_at) VALUES (?,?,'input','running',?,?)",
+      fx.pmSessionId, fx.pmConvId, clock, clock).lastInsertRowid;
+    const first = ledger.startSideChat({
       pmId: fx.pmId,
       clientId: "start-1",
       initialText: "先聊聊缓存方案",
     });
-    const duplicate = startSideChatIn(w, emptyPending(), {
+    const duplicate = ledger.startSideChat({
       pmId: fx.pmId,
       clientId: "start-1",
       initialText: "先聊聊缓存方案",
     });
     expect(duplicate).toEqual(first);
     expect(isSideChatWorkerRow(db, first.workerId)).toBe(true);
+    expect(db.get("SELECT status FROM turns WHERE id = ?", running)).toEqual({ status: "running" });
+    expect(db.get("SELECT readonly, workspace FROM workers WHERE id = ?", first.workerId)).toEqual({ readonly: 1, workspace: "main" });
+    for (let i = 1; i < MAX_OPEN_SIDE_CHATS_PER_PM; i++) ledger.startSideChat({ pmId: fx.pmId, clientId: `other-${i}` });
+    expect(() => ledger.startSideChat({ pmId: fx.pmId, clientId: "excess" })).toThrow();
     expect(MAX_OPEN_SIDE_CHATS_PER_PM).toBe(5);
+  });
+
+  it.each(["darwin", "linux", "win32"] as const)("S11: requires host sandbox support and enforces the vendor kernel requirement on %s", platform => {
+    ledger.close();
+    let osSandboxed = false;
+    let kernel = false;
+    ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), dataHome: root, workerPlatform: platform,
+      osSandboxed: () => osSandboxed, readonlyKernelSandboxed: () => kernel });
+    for (const vendor of AGENT_VENDORS) {
+      const fx = createPmWithProject(vendor);
+      db.run("UPDATE agent_sessions SET vendor = ? WHERE id = ?", vendor, fx.pmSessionId);
+      const start = () => ledger.startSideChat({ pmId: fx.pmId, clientId: "sandbox" });
+      osSandboxed = false;
+      kernel = true;
+      expect(start).toThrow();
+      osSandboxed = true;
+      kernel = false;
+      if (vendor === "codex" || (vendor === "claude" && platform !== "win32")) expect(start).not.toThrow();
+      else expect(start).toThrow();
+    }
   });
 
   it("S2/S10: collects shared budgeted PM context with running-turn summary across all 8 vendors and builds a report-free side-chat system prompt", () => {
@@ -268,26 +279,46 @@ describe("side chat daemon acceptance scenarios (pre-implementation failing)", (
     expect(prompt).not.toContain("=== 汇报 ===");
   });
 
-  it("S3/S4/S5/S6/S9: drafts summary, returns idempotently to main PM without interrupting, supports rename/auto-title, and registers HTTP routes", () => {
-    const w = {} as WorkersCtx;
-    const draft = draftSideChatSummary(w, 500);
+  it("S3/S4/S5/S6/S9: drafts summary, returns idempotently to main PM without interrupting, supports rename/auto-title, and registers HTTP routes", async () => {
+    const fx = createPmWithProject();
+    const { conversationId, workerId } = ledger.startSideChat({ pmId: fx.pmId, clientId: "new" });
+    const title = () => db.get<{ title: string }>("SELECT title FROM workers WHERE id = ?", workerId)?.title;
+    expect(title()).toBe(SIDE_CHAT_DEFAULT_TITLE);
+    ledger.postUserMessage({ conversationId, clientId: "first", text: "帮我看下路由分层" });
+    expect(title()).toBe("帮我看下路由分层");
+    const renamed = ledger.renameSideChat(conversationId, "架构方案讨论");
+    expect(renamed.title).toBe("架构方案讨论");
+    const draft = ledger.draftSideChatSummary(conversationId);
     expect(draft.summary).toBeTypeOf("string");
-
-    const returned = returnSideChatToPmIn(w, emptyPending(), {
-      conversationId: 500,
-      clientId: "ret-1",
-      summary: "已确认方案：扩展 WorkerKind 并复用 WorkPanel。",
-      endAfterSend: true,
-    });
+    expect(draft.throughMessageId).toBeGreaterThan(0);
+    ledger.postUserMessage({ conversationId, clientId: "later", text: "Discuss the remaining rollout" });
+    const staged = { conversationId, clientId: "staged", summary: draft.summary, throughMessageId: draft.throughMessageId, endAfterSend: false };
+    const receipt = ledger.returnSideChatToPm(staged);
+    expect(receipt.ended).toBe(false);
+    expect(ledger.returnSideChatToPm(staged)).toEqual(receipt);
+    expect(ledger.draftSideChatSummary(conversationId).summary).toBe("Discuss the remaining rollout");
+    const input = { conversationId, clientId: "ret-1", summary: "已确认方案：扩展 WorkerKind 并复用 WorkPanel。", endAfterSend: true };
+    const returned = ledger.returnSideChatToPm(input);
     expect(returned.ended).toBe(true);
     expect(returned.pmMessageId).toBeGreaterThan(0);
-
-    const renamed = renameSideChatIn(w, emptyPending(), 500, "架构方案讨论");
-    expect(renamed.title).toBe("架构方案讨论");
-
-    expect(() => maybeAutoTitleSideChatIn(w, emptyPending(), 500, "帮我看下路由分层")).not.toThrow();
-    expect(sideChatKindOfSession(db, 99)).toBe("task");
-    expect(sideChatHubStatus(w, {} as AgentSessionRow).data.role).toBe("worker");
-    expect(() => registerSideChatRoutes({} as never, {} as never)).not.toThrow();
+    expect(ledger.getMessage(returned.pmMessageId)?.status).toBe("queued");
+    expect(ledger.isSystemMessageCurrent?.(returned.pmMessageId)).toBe(true);
+    expect(ledger.returnSideChatToPm(input)).toEqual(returned);
+    expect(() => ledger.returnSideChatToPm({ ...input, conversationId: 500 })).toThrow();
+    expect(() => ledger.returnSideChatToPm({ ...input, clientId: "again" })).toThrow();
+    expect(() => ledger.renameSideChat(conversationId, "Closed")).toThrow();
+    const session = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", workerId)!;
+    expect(sideChatKindOfSession(db, session.id)).toBe("side_chat");
+    expect(sideChatKindOfSession(db, fx.pmSessionId)).toBe("task");
+    expect(ledger.hubCall(session.id, "status", {}).data.role).toBe("worker");
+    const c = createUiCtx({ db, ledger, token: "test-side-chat-routes", uploadsDir: root, sentFilesDir: root, staticDir: root });
+    try {
+      registerSideChatRoutes(c.app, c);
+      const response = await c.app.inject({ method: "POST", url: `/api/pms/${fx.pmId}/side-chats`, payload: { clientId: "via-http" } });
+      expect(response.statusCode).toBe(200);
+      expect(isSideChatWorkerRow(db, response.json().workerId)).toBe(true);
+    } finally {
+      await c.app.close();
+    }
   });
 });

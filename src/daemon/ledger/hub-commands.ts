@@ -5,6 +5,7 @@ import { z } from "zod";
 import { PM_MODE_LABELS, validateAskOptions } from "../../shared/domain.ts";
 import type { AgentSessionRow, PmId, PmMode, SessionId } from "../../shared/domain.ts";
 import { feishuGuestTurnBlockReason, feishuOriginOf } from "../../shared/feishu.ts";
+import { sideChatKindOfSession } from "./workers/kind.ts";
 import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, hubCommandAllowed } from "../../shared/hub.ts";
 import { HUB_CHECKLIST_COMMAND, HUB_CHECKLIST_USAGE, hubChecklistRequestSchema } from "../../shared/hub-checklist.ts";
 import type { HubArgs, HubCommand, HubResult, HubVendorModels, ProjectCard, WorkerStartQueuedResult } from "../../shared/hub.ts";
@@ -437,7 +438,8 @@ export function createLedgerHubCommands(
     if (session === null || (session.role !== "pm" && session.role !== "worker")) {
       throw fail("forbidden", "这个会话不是项目经理或 Worker 的会话，不能用 hub");
     }
-    if (!hubCommandAllowed(session.role, command)) {
+    const sideChat = session.role === "worker" && sideChatKindOfSession(db, session.id) === "side_chat";
+    if (!hubCommandAllowed(session.role, command, sideChat ? "side_chat" : "task")) {
       throw fail("forbidden", `Worker 只能用 ${commandLine("status")} 和 ${HUB_CHECKLIST_COMMAND}，不能用 ${commandLine(command)}：要做的事写进汇报，交给项目经理`);
     }
     if (session.role === "worker" && session.workerId === null) {
@@ -450,7 +452,11 @@ export function createLedgerHubCommands(
       return { text: "已更新进度清单", data: null };
     }
     if (session.role === "worker") {
-      return workers.status(session);
+      if (!sideChat) return workers.status(session);
+      if (command === "status") return workers.sideChats.status(session);
+      const owner = db.get<{ pmId: number }>("SELECT pm_id AS pmId FROM workers WHERE id = ?", session.workerId!);
+      if (!owner) throw fail("forbidden", "Unknown side chat owner");
+      return runHub(p, { ...session, pmId: owner.pmId }, command, args, context);
     }
     const caller = pmSession(session.id);
     if (caller === null) throw fail("forbidden", "这个会话不是项目经理的会话，不能用 hub");

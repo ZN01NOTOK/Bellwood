@@ -211,7 +211,7 @@ const FEED_CTE = `
       FROM task_graphs g
      WHERE g.project_id = ? AND g.status != 'active'
     UNION ALL
-    SELECT we.ended_at, 'worker', w.id, w.worker_conversation_id, w.title, w.status
+    SELECT we.ended_at, 'worker', w.id, w.worker_conversation_id, w.title, CASE WHEN EXISTS (SELECT 1 FROM worker_side_chats s WHERE s.worker_id = w.id) THEN 'side_chat' ELSE w.status END
       FROM worker_endings we
       JOIN workers w ON w.id = we.worker_id
      WHERE we.pm_id = ?
@@ -291,8 +291,9 @@ export function completedWorkPage(db: Db, pmId: PmId, cursor: CompletedCursor | 
       kind: "worker",
       conversationId: row.conversation_id,
       workerId: row.id,
+      ...(row.raw_status === "side_chat" ? { workerKind: "side_chat" as const } : {}),
       title: row.title,
-      outcome: detail.outcome,
+      outcome: row.raw_status === "side_chat" ? "done" : detail.outcome,
       finishedAt: row.finished_at,
       prUrl: detail.prUrl,
     };

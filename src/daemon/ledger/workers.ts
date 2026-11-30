@@ -1,3 +1,4 @@
+import { createSideChatOperations } from "./workers/side-chat.ts";
 import type { LedgerContext } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
 import type { LedgerPersona } from "./persona.ts";
@@ -57,6 +58,7 @@ export function createLedgerWorkers(
     (...args: A): R =>
       fn(w, ...args);
   return {
+    sideChats: createSideChatOperations(w),
     ...w.sandboxApprovals,
     appApprovals: w.appApprovals.broker,
     decideAppApproval: w.appApprovals.store.decide,

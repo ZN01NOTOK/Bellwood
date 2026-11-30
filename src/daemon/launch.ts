@@ -40,6 +40,7 @@ import type {
 } from "../shared/index.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
+import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable } from "./driver/kernel-readonly.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
 import { truncatePmMemoryForPrompt } from "./pm-memory.ts";
@@ -196,7 +197,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const rawCtx = getLaunchContext(session.id);
     const ctx: LaunchContext = {
       ...rawCtx,
-      ...(rawCtx.role === "pm" ? { pm: { ...rawCtx.pm, persona: truncatePmMemoryForPrompt(rawCtx.pm.persona).text } } : {}),
+      ...(rawCtx.role === "pm" || rawCtx.worker?.kind === "side_chat" ? { pm: { ...rawCtx.pm, persona: truncatePmMemoryForPrompt(rawCtx.pm.persona).text } } : {}),
     };
     const role = sessionRole(ctx);
     if (ctx.project !== null) mkdirSync(projectWorktreesDir(worktreesDir, ctx.project.id), { recursive: true });
@@ -220,6 +221,12 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           });
     // Vendors that enforce readonly through settings (claude's own sandbox) are not wrapped in the outer sandbox, because sandboxes cannot nest.
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
+    if (ctx.worker?.kind === "side_chat") {
+      if (!vendor || !readonly || ctx.worker.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
+      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
+        readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
+      if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
+    }
     const readCapabilities = agentCapabilityReader(options, vendor, ctx);
     const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};
     const getOuterMode = (latest: LaunchContext, caps?: SessionCapabilities, scanned?: CapabilityInventory) => {

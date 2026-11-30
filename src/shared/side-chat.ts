@@ -2,6 +2,8 @@
 import type { ConversationId, MessageId, WorkerId, WorkerMessageMeta, WorkerRecord } from "./domain.ts";
 import type { HubCommand } from "./hub.ts";
 
+import { MAX_WORKER_TITLE_CHARS, SIDE_CHAT_RETURN_MAX_BYTES, SIDE_CHAT_RETURN_MAX_CHARS } from "./limits.ts";
+
 export const WORKER_KINDS = ["task", "side_chat"] as const;
 export type WorkerKind = (typeof WORKER_KINDS)[number];
 
@@ -47,8 +49,15 @@ export interface DraftSideChatSummaryResponse {
 export interface ReturnSideChatRequest {
   clientId: string;
   summary: string;
+  throughMessageId?: MessageId;
   endAfterSend?: boolean;
 }
+
+export type SideChatMessageMeta = {
+  workerKind?: WorkerKind;
+  returnId?: number;
+  endAfterSend?: boolean;
+};
 
 export interface ReturnSideChatResponse {
   returnId: number;
@@ -92,8 +101,10 @@ export function isSideChatReturnEvent(line: Pick<WorkerMessageMeta, "event"> | n
  * and returns the normalized text when valid.
  */
 export function validateSideChatReturnSummary(summary: string): SideChatSummaryValidation {
-  void summary;
-  throw new Error("Not implemented");
+  const text = summary.trim();
+  if (!text) return { ok: false, error: "Enter a summary" };
+  if ([...text].length > SIDE_CHAT_RETURN_MAX_CHARS || new TextEncoder().encode(text).length > SIDE_CHAT_RETURN_MAX_BYTES) return { ok: false, error: "Summary is too long" };
+  return { ok: true, text };
 }
 
 /**
@@ -101,8 +112,7 @@ export function validateSideChatReturnSummary(summary: string): SideChatSummaryV
  * Postcondition: extracts a clean single-line title capped at MAX_WORKER_TITLE_CHARS, or SIDE_CHAT_DEFAULT_TITLE when blank.
  */
 export function deriveSideChatTitleFromMessage(text: string): string {
-  void text;
-  throw new Error("Not implemented");
+  return [...(text.trim().split(/\r?\n/u)[0]?.trim() || SIDE_CHAT_DEFAULT_TITLE)].slice(0, MAX_WORKER_TITLE_CHARS).join("");
 }
 
 /**
@@ -110,6 +120,5 @@ export function deriveSideChatTitleFromMessage(text: string): string {
  * Postcondition: formats the project-agnostic Chinese return message delivered to the main PM session without altering the PM system prompt.
  */
 export function formatSideChatReturnText(input: { workerId: WorkerId; title: string; summary: string }): string {
-  void input;
-  throw new Error("Not implemented");
+  return `分身侧聊 #${input.workerId}「${input.title}」的讨论结论：\n\n${input.summary}`;
 }

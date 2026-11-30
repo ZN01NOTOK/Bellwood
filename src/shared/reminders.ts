@@ -30,7 +30,7 @@ export interface ReminderState {
   seq: number;
   pms: Pm[];
   projects?: Project[];
-  conversations: Record<ConversationId, { conversation: Conversation; messages: Message[] }>;
+  conversations: Record<ConversationId, { conversation: Conversation; messages: Message[]; workerKind?: "task" | "side_chat" }>;
   sessions: SessionState[];
   router?: RouterSlice;
   activeTaskGraphs?: TaskGraph[];
@@ -82,8 +82,8 @@ function runningWorkersByPm(state: Pick<ReminderState, "sessions" | "conversatio
   const hit = bySessions.get(state.sessions);
   if (hit !== undefined) return hit;
   const counts = new Map<PmId | null, number>();
-  for (const { conversation } of Object.values(state.conversations)) {
-    if (conversation.kind !== "worker") continue;
+  for (const { conversation, workerKind } of Object.values(state.conversations)) {
+    if (conversation.kind !== "worker" || workerKind === "side_chat") continue;
     if ((sessionOf(state, conversation.id)?.activity ?? "idle") === "idle") continue;
     counts.set(conversation.pmId, (counts.get(conversation.pmId) ?? 0) + 1);
   }
@@ -389,9 +389,9 @@ export function reminderStateFrom(
     pms: snapshot.pms,
     projects: snapshot.projects ?? [],
     conversations: Object.fromEntries(
-      snapshot.conversations.map(({ conversation, messages }) => [
+      snapshot.conversations.map(({ conversation, messages, workerKind }) => [
         conversation.id,
-        { conversation, messages: conversation.kind === "worker" ? [] : messages },
+        { conversation, ...(workerKind ? { workerKind } : {}), messages: conversation.kind === "worker" ? [] : messages },
       ]),
     ),
     sessions: snapshot.sessions.map(({ streamingText: _, ...s }) => s),
@@ -475,6 +475,10 @@ export function applyReminderChange(state: ReminderState, change: Change): Remin
       return { ...next, projects: upsertBy(curProjects, change.data.project, (a, b) => a.id === b.id) };
     case "conversation.created": {
       const { conversation } = change.data;
+      if (change.data.workerKind) {
+        const prev = state.conversations[conversation.id];
+        return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], ...prev, conversation, workerKind: change.data.workerKind } } };
+      }
       if (state.conversations[conversation.id]) return next;
       return { ...next, conversations: { ...state.conversations, [conversation.id]: { conversation, messages: [] } } };
     }

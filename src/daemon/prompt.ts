@@ -396,13 +396,12 @@ export const buildWorkerPrompt = buildWorkerSystemPrompt;
  * omitting the 9-field Worker report format and write commands so turns 2+ preserve prompt caching.
  */
 export function buildSideChatSystemPrompt(ctx: LaunchContext, cwd: string): string {
-  void ctx;
-  void cwd;
-  throw new Error("Not implemented");
+  return [`你是项目经理“${ctx.pm.name}”的侧聊分身。和用户讨论当前项目，工作目录是 ${cwd}。只读查看资料，等用户确认后由界面把结论送回主对话。`, projectSection(ctx.project), personaSection(ctx.pm.persona),
+    "可用 hub status 查看所在项目，用 hub graph list、hub worker list 和 hub ask list 查阅主对话的工作进展。"].filter(Boolean).join("\n\n") + "\n";
 }
 
 export function buildFingerprintPrompt(ctx: LaunchContext, cwd: string, options: PmPromptOptions = {}): string {
-  if (ctx.role === "worker") return buildWorkerPrompt(ctx, cwd);
+  if (ctx.role === "worker") return ctx.worker?.kind === "side_chat" ? buildSideChatSystemPrompt(ctx, cwd) : buildWorkerPrompt(ctx, cwd);
   return buildLaunchPrompt({ ...ctx, pm: { ...ctx.pm, persona: "", mode: PM_MODES[0] } }, cwd, options);
 }
 
@@ -411,7 +410,7 @@ export interface PmPromptOptions {
 }
 
 export function buildLaunchPrompt(ctx: LaunchContext, cwd: string, options: PmPromptOptions = {}): string {
-  if (ctx.role === "worker") return buildWorkerPrompt(ctx, cwd);
+  if (ctx.role === "worker") return ctx.worker?.kind === "side_chat" ? buildSideChatSystemPrompt(ctx, cwd) : buildWorkerPrompt(ctx, cwd);
   const vendor = ctx.pm.vendor ?? DEFAULT_AGENT_VENDOR;
   const parts = [
     roleSection(ctx),

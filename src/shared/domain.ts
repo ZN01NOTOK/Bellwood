@@ -21,7 +21,7 @@ import type { PmFruit } from "./fruits.ts";
 import type { JellyColorId } from "./slimes.ts";
 import { isAgentVendor, type AgentVendor } from "./vendors.ts";
 import type { WorkerReportStatus } from "./worker.ts";
-import type { WorkerKind } from "./side-chat.ts";
+import type { SideChatMessageMeta, WorkerKind } from "./side-chat.ts";
 
 export type { WorkerKind };
 
@@ -541,12 +541,10 @@ export type WorkerEvent = (typeof WORKER_EVENTS)[number];
 
 export type WorkerLineStatus = WorkerReportStatus | "unformatted";
 
-export type WorkerMessageMeta = {
+export type WorkerMessageMeta = SideChatMessageMeta & {
   completedStep?: true;
   workerId: WorkerId;
   workerConversationId: ConversationId;
-  workerKind?: WorkerKind;
-  returnId?: number;
   title: string;
   readonly: boolean;
   event: WorkerEvent;

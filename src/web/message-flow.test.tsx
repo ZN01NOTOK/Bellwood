@@ -80,9 +80,11 @@ describe("一轮回复只出一次头像", () => {
     expect(container).not.toHaveTextContent("已派出");
     expect(container).not.toHaveTextContent("已建定时任务");
     expect(container).not.toHaveTextContent("执行了");
-    // Worked for 在名字下面、文字上面
-    expect(heads(container)[0]!.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(lines[0]!.compareDocumentPosition(screen.getByText("先派了一个。")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const firstText = screen.getByText("先派了一个。");
+    const lastText = screen.getByText("派好了");
+    expect(heads(container)[0]!.compareDocumentPosition(firstText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(firstText.compareDocumentPosition(lastText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(lastText.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("点开 Worked for 看明细：工具原样、派出的 Worker 可点开它的对话、建的定时任务", async () => {
@@ -162,16 +164,16 @@ describe("正在跑和跑完", () => {
     expect(screen.getByRole("button", { name: "Read files, In progress" })).toBeInTheDocument();
   });
 
-  it("正在跑：这一轮正文上方一行英文状态，可点开看明细；没有 Worked for、没有复制", async () => {
+  it("正在跑：这一轮正文下方一行英文状态，可点开看明细；没有 Worked for、没有复制", async () => {
     const { container } = list(turn(), { status: running() });
     const lines = workLines(container);
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toHaveTextContent("Worked for");
     const status = within(lines[0]!).getByRole("status", { name: "Status" });
     expect(status).toHaveTextContent("Running command...");
-    // 在名字下面、正文上面（与 Worked for 共用同一个位置）
-    expect(heads(container)[0]!.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(lines[0]!.compareDocumentPosition(screen.getByText("派好了")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const lastText = screen.getByText("派好了");
+    expect(heads(container)[0]!.compareDocumentPosition(lastText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(lastText.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
     await userEvent.click(within(lines[0]!).getByRole("button"));
     expect(container).toHaveTextContent("Bash: hub worker start");
@@ -203,7 +205,7 @@ describe("正在跑和跑完", () => {
     expect(workLines(container).at(-1)).toHaveTextContent("Writing...");
   });
 
-  it("跑完：没有状态，Worked for 回到名字下面", () => {
+  it("跑完：没有状态，正文下方显示 Worked for", () => {
     const { container } = list(turn());
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(workLines(container)[0]).toHaveTextContent("Worked for");

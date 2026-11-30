@@ -80,7 +80,7 @@ export function createReadonlyMcpCatalogService(options: ReadonlyMcpCatalogServi
     try {
       const scan = adapter.scanMcp({ userHome: input.homeDir, env: input.env });
       const stat = configIdentity(scan.configPath);
-      const scope = createHash("sha256").update(JSON.stringify([input.vendor, scan.configPath, stat, input.cwd, input.env, input.policy.dataDirScope])).digest("hex");
+      const scope = createHash("sha256").update(JSON.stringify([input.vendor, scan.configPath, stat, input.cwd ?? input.homeDir, input.env])).digest("hex");
       for (const name of names) {
         if (!Object.hasOwn(scan.servers, name) || shutdown.signal.aborted || input.signal?.aborted) continue;
         if (input.policy.connectors.deny.some((rule) => ["*", "*/*", name, name + "/*"].includes(rule))) continue;

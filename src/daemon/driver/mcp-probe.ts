@@ -10,7 +10,7 @@ import { trackChild } from "../process-ledger.ts";
 import type { McpListedTool, ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
 import { parseMcpToolsListResult } from "./mcp-tools-list.ts";
 import { killChildAndWait } from "./process.ts";
-import { wrapInReadonlyOsSandbox } from "./write-scope.ts";
+import { scanSecretGlobs, wrapInReadonlyOsSandbox } from "./write-scope.ts";
 
 type Message = { jsonrpc: "2.0"; id?: number; method: string; params?: object };
 type Exchange = (msg: Message) => Promise<unknown>;
@@ -35,7 +35,7 @@ async function discover(exchange: Exchange): Promise<McpListedTool[]> {
     const result = await request("tools/list", cursor ? { cursor } : {});
     if (!Array.isArray(result.tools)) throw new Error("Invalid MCP tool list");
     for (const raw of result.tools) {
-      if (!record(raw) || !("annotations" in raw)) continue;
+      if (!record(raw) || raw.annotations == null) continue;
       const hints = raw.annotations;
       if (!record(hints) || ["readOnlyHint", "destructiveHint"].some((k) => k in hints && typeof hints[k] !== "boolean")) {
         throw new Error("Invalid MCP tool annotations");
@@ -107,16 +107,18 @@ async function httpProbe(server: Extract<CanonicalMcpServer, { transport: "http"
 
 async function stdioProbe(server: Extract<CanonicalMcpServer, { transport: "stdio" }>, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal, temp: string) {
   const { policy } = input;
+  const cwd = input.cwd ?? input.homeDir;
+  const scanned = process.platform === "linux" || process.platform === "win32" ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
   const wrapped = wrapInReadonlyOsSandbox({ command: server.command, args: [...server.args] }, {
     tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots, dataDirScope: policy.dataDirScope && { ...policy.dataDirScope, connectable: [] },
-    secretGlobs: policy.secretGlobs, secretPaths: policy.secretPaths, writableDirs: [], writableFileRegexes: [],
-  });
+    secretGlobs: policy.secretGlobs, secretPaths: [...new Set([...policy.secretPaths, ...scanned])], writableDirs: [], writableFileRegexes: [],
+  }, process.platform, { env: input.env });
   if (!wrapped.osSandboxed) throw new Error("Read-only sandbox unavailable");
   signal.throwIfAborted();
   const inherited = Object.fromEntries(Object.entries(input.env).filter(([key]) => /^(PATH|HOME|USERPROFILE|SystemRoot|PATHEXT|COMSPEC|LANG)$/i.test(key)));
   const env = Object.fromEntries(Object.entries({ ...inherited, ...server.env }).filter(([key]) => !/^HUB_/i.test(key)));
   const { child, detached } = spawnOwnedProcess(wrapped.command, wrapped.args, {
-    cwd: input.cwd ?? input.homeDir, env: { ...env, TMPDIR: temp, TEMP: temp, TMP: temp }, stdio: ["pipe", "pipe", "pipe"],
+    cwd, env: { ...env, TMPDIR: temp, TEMP: temp, TMP: temp }, stdio: ["pipe", "pipe", "pipe"],
   });
   trackChild(child, "probe:readonly-mcp", { detached });
   child.stderr.resume();

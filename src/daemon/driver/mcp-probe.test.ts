@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ it("discovers paginated HTTP and SSE results within one session and rejects over
   const methods: string[] = [];
   const sessions: (string | string[] | undefined)[] = [];
   let overflow = false;
+  let annotations: unknown = null;
   async function respond(req: IncomingMessage, res: ServerResponse) {
     const body = [];
     for await (const chunk of req) body.push(chunk);
@@ -36,7 +38,7 @@ it("discovers paginated HTTP and SSE results within one session and rejects over
     } else {
       const result = msg.params.cursor
         ? { tools: [{ name: "list", annotations: { readOnlyHint: true } }] }
-        : { tools: [{ name: "lookup" }], nextCursor: "next" };
+        : { tools: [{ name: "lookup", annotations }], nextCursor: "next" };
       res.setHeader("content-type", "text/event-stream");
       res.end("data: " + JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n\n");
     }
@@ -51,6 +53,8 @@ it("discovers paginated HTTP and SSE results within one session and rejects over
     ]);
     expect(methods).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/list"]);
     expect(sessions).toEqual([undefined, "current", "current", "current"]);
+    annotations = { destructiveHint: "no" };
+    await expect(probeMcpServer(spec, input, AbortSignal.timeout(5000))).rejects.toThrow("Invalid MCP tool annotations");
     overflow = true;
     await expect(probeMcpServer(spec, input, AbortSignal.timeout(5000))).rejects.toThrow("too large");
   } finally {
@@ -73,8 +77,13 @@ it.runIf(canProbeStdio)("lists a stdio tool inside the read-only sandbox", async
       console.log(JSON.stringify({jsonrpc: '2.0', id, result}));
     });
   `;
-  const tools = await probeMcpServer({ transport: "stdio", command: process.execPath, args: ["-e", service], env: {} },
-    { ...input, policy: buildReadonlyPolicy({ homeDir: tmpdir(), stateDir: join(tmpdir(), "state"), env: {} }) },
-    AbortSignal.timeout(5000));
-  expect(tools).toEqual([{ name: "lookup", annotations: { readOnlyHint: true } }]);
+  const cwd = mkdtempSync(join(tmpdir(), "mcp-workspace-"));
+  try {
+    const tools = await probeMcpServer({ transport: "stdio", command: process.execPath, args: ["-e", service], env: {} },
+      { ...input, cwd, policy: buildReadonlyPolicy({ homeDir: tmpdir(), stateDir: join(tmpdir(), "state"), env: {} }) },
+      AbortSignal.timeout(5000));
+    expect(tools).toEqual([{ name: "lookup", annotations: { readOnlyHint: true } }]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

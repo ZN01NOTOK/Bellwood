@@ -21,6 +21,7 @@ export interface ListTaggedProcessesOptions {
   readonly procRoot?: string;
   readonly ownPid?: number;
   readonly ownUid?: number;
+  readonly onUnreadableEnvironment?: (pid: number, cwd: string | null) => void;
   readonly runPs?: (args: string[]) => Promise<string | null>;
   readonly cwdOf?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string>>;
 }
@@ -223,7 +224,10 @@ function parseLinuxStat(raw: string): { ppid: number; pgid: number } | null {
   return { ppid, pgid };
 }
 
-function listLinuxTagged(tag: string, procRoot: string, ownPid: number, ownUid: number | undefined): TaggedProcessInfo[] | null {
+function listLinuxTagged(
+  tag: string, procRoot: string, ownPid: number, ownUid: number | undefined,
+  onUnreadableEnvironment?: ListTaggedProcessesOptions["onUnreadableEnvironment"],
+): TaggedProcessInfo[] | null {
   let entries: string[];
   try {
     entries = readdirSync(procRoot);
@@ -249,7 +253,7 @@ function listLinuxTagged(tag: string, procRoot: string, ownPid: number, ownUid: 
       envRaw = readFileSync(join(procDir, "environ"), "utf8");
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "EACCES" || code === "EPERM") return null;
+      if (code !== "ENOENT" && code !== "ESRCH") onUnreadableEnvironment?.(pid, readLinuxCwd(procDir));
       continue;
     }
     const envEntry = envRaw.split("\0").find((entry) => entry.startsWith(envPrefix));
@@ -302,7 +306,7 @@ export async function scanTaggedProcesses(
   const ownUid = options?.ownUid ?? process.getuid?.();
   if (platform === "darwin") return listDarwinTagged(tag, ownPid, ownUid, options?.runPs ?? runPsWide, options?.cwdOf ?? runLsofCwd);
   if (platform === "linux") {
-    const found = listLinuxTagged(tag, options?.procRoot ?? "/proc", ownPid, ownUid);
+    const found = listLinuxTagged(tag, options?.procRoot ?? "/proc", ownPid, ownUid, options?.onUnreadableEnvironment);
     if (found === null || options?.cwdOf === undefined) return found;
     const cwds = await options.cwdOf(found.map((proc) => proc.pid));
     return found.map((proc) => ({ ...proc, cwd: cwds.get(proc.pid) ?? null }));

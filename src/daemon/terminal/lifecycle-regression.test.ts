@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createLedger } from "../ledger/index.ts";
 import { createProcessLedger } from "../process-ledger.ts";
-import { TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
+import { ENV_SESSION_OWNER_TAG, TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
 import { reapTaggedProcesses as platformReap } from "../platform/process-tag.ts";
 import * as platform from "../platform/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
@@ -103,4 +103,33 @@ it("retries an unreadable startup scan and cancels recovery when the service sto
   } finally { await f.close(); }
   await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
   expect(scan).toHaveBeenCalledTimes(3);
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("keeps readable Linux matches when another environment cannot be read", async () => {
+  const procRoot = mkdtempSync(join(tmpdir(), "terminal-proc-"));
+  try {
+    const tag = "term3:2:fixture";
+    for (const pid of [901, 902]) {
+      const dir = join(procRoot, String(pid));
+      mkdirSync(dir);
+      writeFileSync(join(dir, "environ"), ENV_SESSION_OWNER_TAG + "=" + tag);
+    }
+    chmodSync(join(procRoot, "901", "environ"), 0);
+    const unreadable = vi.fn();
+    const matches = await platform.scanTaggedProcesses(tag, { platform: "linux", procRoot, ownPid: 900, onUnreadableEnvironment: unreadable });
+    expect(matches?.map((p) => p.pid)).toEqual([902]);
+    expect(unreadable).toHaveBeenCalledWith(901, null);
+  } finally { rmSync(procRoot, { recursive: true, force: true }); }
+});
+
+it("reports incomplete cleanup if a process in the project has an unreadable environment", async () => {
+  const f = await fixture();
+  try {
+    const { terminal } = await f.terminals.open(f.pm.pm.id);
+    vi.spyOn(platform, "reapTaggedProcesses").mockImplementation(async (_tag, opts) => {
+      opts?.onUnreadableEnvironment?.(17, terminal.cwd);
+      return { reapedPids: [19], survivingPids: [] };
+    });
+    await expect(f.terminals.end(terminal.id)).rejects.toThrow(/environment/i);
+  } finally { await f.close(); }
 });

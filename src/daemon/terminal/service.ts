@@ -18,19 +18,30 @@ export async function startProjectTerminals(db: Db, ledger: Ledger, processLedge
     }, TERMINAL_REAP_RETRY_MS).unref();
   };
   function onFailure(error: unknown) {
-    log(String(error));
+    log(error instanceof Error ? error.message : String(error));
     scheduleRetry();
   }
   const reapTagged = async (tag: string, roots: readonly string[]) => {
-    const result = await reapTaggedProcesses(tag, { individualPids: true, select: (proc) => runsInsideRoots(proc, roots) });
-    if (!result.scanFailed && !result.uncheckedCwd && !result.survivingPids.length) return;
+    let incomplete = false;
+    const result = await reapTaggedProcesses(tag, {
+      individualPids: true,
+      select: (proc) => runsInsideRoots(proc, roots),
+      onUnreadableEnvironment(_pid, cwd) {
+        if (cwd === null || runsInsideRoots({ cwd }, roots)) incomplete = true;
+      },
+    });
+    if (!incomplete && !result.scanFailed && !result.uncheckedCwd && !result.survivingPids.length) return;
     scheduleRetry();
     if (result.scanFailed) throw new Error("Terminal cleanup could not read the process table");
+    if (incomplete) throw new Error("Terminal cleanup could not verify all process environments");
     if (result.uncheckedCwd) throw new Error("Terminal cleanup could not verify a process working directory");
     throw new Error(`Terminal cleanup left processes: ${result.survivingPids.join(", ")}`);
   };
   async function recover() {
-    const stale = await scanTaggedProcesses(`:${tagNonce}`);
+    let incomplete = false;
+    const stale = await scanTaggedProcesses(`:${tagNonce}`, {
+      onUnreadableEnvironment() { incomplete = true; },
+    });
     if (!stale) throw new Error("Terminal recovery could not read the process table");
     const active = manager.activeTagIds();
     for (const tag of new Set(stale.map((proc) => proc.tag))) {
@@ -39,6 +50,7 @@ export async function startProjectTerminals(db: Db, ledger: Ledger, processLedge
       const row = db.get<{ path: string }>("SELECT path FROM project_folders WHERE id = ?", Number(match[2]));
       if (row) await reapTagged(tag, [row.path]).catch(onFailure);
     }
+    if (incomplete) throw new Error("Terminal recovery could not verify all process environments");
   }
   const manager = createTerminalManager({
     folders: {

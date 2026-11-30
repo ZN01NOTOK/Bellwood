@@ -54,7 +54,9 @@ it.skipIf(process.platform === "win32")("recovers the PTY's detached child after
     const log = vi.fn();
     const service = await startProjectTerminals(db, ledger, children, nonce, log);
     try {
-      expect(log).not.toHaveBeenCalled();
+      for (const [message] of log.mock.calls) {
+        expect(message).toMatch(/^Terminal (cleanup|recovery) could not verify all process environments$/);
+      }
       expect(rows.map((p) => isAlive(p.pid))).toEqual([false, false, true]);
     } finally { await service.shutdown(); }
   } finally {

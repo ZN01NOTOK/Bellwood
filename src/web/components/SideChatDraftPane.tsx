@@ -67,7 +67,7 @@ export function SideChatDraftPanel({ view, send, ...props }: Omit<SideChatDraftP
   const { busy, error, submit } = useSideChatSend(send);
   const target = view.returnTarget;
   const backLabel = target.kind === "worker" ? "Back to Worker" : target.kind === "info" ? "Back to Info" :
-    target.tab === "completed" ? "Back to Completed" : "Back to Active";
+    target.kind === "files" ? "Back to files" : target.tab === "completed" ? "Back to Completed" : "Back to Active";
   return <SideChatDraftPane {...props} backLabel={backLabel} draft={drafts.of(key)} staging={staging.of(key)}
     sending={busy} error={error} onSend={async (text, files) => { await submit(text, files); }} />;
 }

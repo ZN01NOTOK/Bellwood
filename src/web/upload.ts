@@ -11,11 +11,14 @@ import {
 } from "../shared/index.ts";
 import { registerDraftSource, takeRestoredDraft, trackUpload } from "./auto-reload.ts";
 import { localClient, type HubClient } from "./client.ts";
+import { createStagedPreviewPool, isStagedImageFile } from "./staged-preview.ts";
+import { STAGED_SLOTS_MAX } from "./limits.ts";
 import { ErrorNotice, errorText, newClientId, type ErrorLike } from "./format.ts";
 
 export interface StagedFile {
   key: string;
   file: File;
+  previewUrl?: string | null;
 }
 
 const MB = 1024 * 1024;
@@ -172,9 +175,12 @@ export interface StagedFiles {
   removeSent: (sent: File[]) => void;
   dismissNotice: () => void;
   track: (result: void | Promise<void>) => void;
+  conversationKey?: string;
+  ensurePreviews?: () => void;
 }
 
 interface Slot {
+  upload?: Promise<void>;
   files: StagedFile[];
   busy: boolean;
   notice: ComposerNotice | null;
@@ -182,62 +188,106 @@ interface Slot {
 const EMPTY_SLOT: Slot = { files: [], busy: false, notice: null };
 
 export function useStagingStore<K extends string | number>() {
-  const [slots, setSlots] = useState<Partial<Record<K, Slot>>>({});
-  const slotsRef = useRef(slots);
-  slotsRef.current = slots;
-  const cacheRef = useRef(new Map<K, { slot: Slot; staged: StagedFiles }>());
+  const [, setRevision] = useState(0);
+  const slots = useRef(new Map<K, Slot>()).current;
+  const cache = useRef(new Map<K, { slot: Slot; staged: StagedFiles }>()).current;
+  const [pool] = useState(() => createStagedPreviewPool({ onEvict(fileKey) {
+    for (const [key, slot] of slots) {
+      if (slot.files.some(item => item.key === fileKey)) {
+        slots.set(key, { ...slot, files: slot.files.map(item => item.key === fileKey ? { ...item, previewUrl: null } : item) });
+        break;
+      }
+    }
+  } }));
+  useEffect(() => () => { pool.clear(); }, [pool]);
+
+  const forget = useCallback((key: K) => {
+    for (const item of slots.get(key)?.files ?? []) pool.release(item.key);
+    slots.delete(key);
+    cache.delete(key);
+  }, [slots, cache, pool]);
 
   const update = useCallback((key: K, change: (slot: Slot) => Slot) => {
-    setSlots((all) => ({ ...all, [key]: change(all[key] ?? EMPTY_SLOT) }));
-  }, []);
+    const prev = slots.get(key) ?? EMPTY_SLOT;
+    const next = change(prev);
+    if (next === prev) return;
+    for (const item of prev.files) if (!next.files.some(f => f.key === item.key)) pool.release(item.key);
+    slots.delete(key);
+    slots.set(key, next);
+    if (slots.size > STAGED_SLOTS_MAX) {
+      const idle = [...slots].filter(([, s]) => !s.busy);
+      for (const [expired] of idle.slice(0, Math.max(0, idle.length - STAGED_SLOTS_MAX))) forget(expired);
+    }
+    setRevision(n => n + 1);
+  }, [slots, pool, forget]);
 
   const of = useCallback(
     (key: K): StagedFiles => {
-      const slot = slotsRef.current[key] ?? EMPTY_SLOT;
-      const cached = cacheRef.current.get(key);
+      const slot = slots.get(key) ?? EMPTY_SLOT;
+      const cached = cache.get(key);
       if (cached && cached.slot === slot) return cached.staged;
       const staged: StagedFiles = {
+        conversationKey: String(key),
         files: slot.files,
+        ensurePreviews: () => update(key, current => {
+          let changed = false;
+          const files = current.files.map(item => {
+            if (!isStagedImageFile(item.file) || pool.has(item.key)) return item;
+            const previewUrl = pool.acquire(item.key, item.file);
+            if (!previewUrl && !item.previewUrl) return item;
+            changed = true;
+            return { ...item, previewUrl };
+          });
+          return changed ? { ...current, files } : current;
+        }),
         busy: slot.busy,
         notice: slot.notice,
         add: (incoming, skipped = []) => {
-          const current = slotsRef.current[key] ?? EMPTY_SLOT;
+          const current = slots.get(key) ?? EMPTY_SLOT;
           if (current.busy || (incoming.length === 0 && skipped.length === 0)) return;
           update(key, (s) => {
             const next = stageFiles(s.files, incoming, skipped);
-            return { ...s, files: next.files, notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
+            return { ...s, files: next.files.map(item => item.previewUrl !== undefined ? item : { ...item, previewUrl: pool.acquire(item.key, item.file) }), notice: next.notice === null ? null : { message: next.notice, kind: "skipped" } };
           });
         },
         remove: (fileKey) => {
-          const current = slotsRef.current[key] ?? EMPTY_SLOT;
+          const current = slots.get(key) ?? EMPTY_SLOT;
           if (current.busy) return;
           update(key, (s) => ({ ...s, files: s.files.filter((f) => f.key !== fileKey), notice: null }));
         },
-        removeSent: (sent) => update(key, (s) => ({ ...s, files: s.files.filter((f) => !sent.includes(f.file)) })),
+        removeSent: sent => update(key, s => s.files.some(f => sent.includes(f.file))
+          ? { ...s, files: s.files.filter(f => !sent.includes(f.file)) } : s),
         dismissNotice: () => {
-          if ((slotsRef.current[key] ?? EMPTY_SLOT).notice === null) return;
+          if ((slots.get(key) ?? EMPTY_SLOT).notice === null) return;
           update(key, (s) => ({ ...s, notice: null }));
         },
         track: (result) => {
           update(key, (s) => (s.notice === null ? s : { ...s, notice: null }));
           if (result === undefined) return;
           trackUpload(result);
-          update(key, (s) => ({ ...s, busy: true }));
-          result
-            .catch((err: unknown) => {
+          update(key, s => ({ ...s, busy: true, upload: result }));
+          void result.then(
+            () => update(key, s => s.upload === result ? { ...s, busy: false, upload: undefined } : s),
+            (err: unknown) => {
               const message = err instanceof ErrorNotice ? err.info : err instanceof Error ? err.message : "Upload failed";
-              update(key, (s) => ({ ...s, notice: { message, kind: "failed" } }));
-            })
-            .finally(() => update(key, (s) => ({ ...s, busy: false })));
+              update(key, s => s.upload === result ? { ...s, busy: false, upload: undefined, notice: { message, kind: "failed" } } : s);
+            },
+          );
         },
       };
-      cacheRef.current.set(key, { slot, staged });
+      cache.set(key, { slot, staged });
+      if (cache.size > STAGED_SLOTS_MAX) cache.delete(cache.keys().next().value!);
       return staged;
     },
-    [update],
+    [slots, cache, update, pool],
   );
 
-  return useMemo(() => ({ of }), [of]);
+  const retain = useCallback((keep: (key: K) => boolean) => {
+    for (const key of slots.keys()) if (!keep(key)) forget(key);
+    for (const key of cache.keys()) if (!keep(key)) cache.delete(key);
+  }, [slots, cache, forget]);
+
+  return useMemo(() => ({ of, retain }), [of, retain]);
 }
 
 export function useNoticeAutoHide({ notice, dismissNotice }: Pick<StagedFiles, "notice" | "dismissNotice">): void {

@@ -2,10 +2,11 @@
 // 1. 首轮空轮次与多步轮次实时渲染 Markdown 流式文本；
 // 2. message.created 先于 session.status 到达时原子清掉 streamingText，绝不重影、不重播 .message-enter；
 // 3. 流式更新期间左栏、右栏、输入框、历史消息渲染次数严格为 0。
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, act, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { StateSnapshot, WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import * as ComposerMod from "./components/Composer.tsx";
 import * as ConversationMod from "./components/Conversation.tsx";
 import * as MessagesMod from "./components/Messages.tsx";
@@ -236,7 +237,7 @@ describe("网页流式文字渲染与无重影衔接", () => {
     rightRailSpy.mockRestore();
   });
 
-  it("后台 Worker 连续 session.status 脉冲期间 DraftComposer 与左栏零重渲染、零 DOM 变更", async () => {
+  it.each(["active", "preview"])("preserves the composer, sidebar and %s panel during background Worker status updates", async (panel) => {
     const snapshot = makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
       conversations: [
@@ -258,6 +259,13 @@ describe("网页流式文字渲染与无重影衔接", () => {
     const rightRailSpy = vi.spyOn(ActiveTabMod.ActiveTab as unknown as MemoTarget, "type");
 
     const { ws } = await bootApp(snapshot);
+    if (panel === "preview") {
+      const picker = screen.getByLabelText("Choose files", { selector: "input" });
+      fireEvent.change(picker, { target: { files: [new File(["image"], "diagram.png", { type: "image/png" })] } });
+      fireEvent.click(screen.getByRole("button", { name: "Preview diagram.png" }));
+      await screen.findByRole("complementary", { name: "diagram.png" });
+    }
+    const viewerSpy = vi.spyOn(WorkPanelFilePreview as unknown as MemoTarget, "type");
     composerSpy.mockClear();
     convSpy.mockClear();
     sidebarSpy.mockClear();
@@ -289,6 +297,8 @@ describe("网页流式文字渲染与无重影衔接", () => {
 
     expect(composerSpy).toHaveBeenCalledTimes(0);
     expect(convSpy).toHaveBeenCalledTimes(0);
+    expect(viewerSpy).toHaveBeenCalledTimes(0);
+    viewerSpy.mockRestore();
     expect(sidebarSpy).toHaveBeenCalledTimes(0);
     expect(rightRailSpy).toHaveBeenCalledTimes(0);
     expect(sidebarMutations).toHaveBeenCalledTimes(0);

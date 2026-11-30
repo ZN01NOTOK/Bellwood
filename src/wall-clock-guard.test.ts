@@ -14,7 +14,7 @@ const BASELINE: Readonly<Record<string, number>> = {
   "src/daemon/driver/model-catalog.test.ts": 3,
   "src/daemon/driver/process.test.ts": 1,
   "src/daemon/driver/write-scope.test.ts": 2,
-  "src/daemon/feishu/service.test.ts": 2,
+  "src/daemon/feishu/service.test.ts": 1,
   "src/daemon/git/git.test.ts": 1,
   "src/daemon/ledger/handover.test.ts": 3,
   "src/daemon/ledger/snapshot-size.test.ts": 1,

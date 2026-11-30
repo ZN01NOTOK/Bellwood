@@ -4,7 +4,7 @@ import {
   AGENT_VENDORS,
   AVAILABILITY_LABELS,
   bundledModelCatalog,
-  isAgentVendor,
+  completeModelCatalog,
   isSelectable,
   pickableVendorCatalogs,
   REFRESH_UNUSABLE,
@@ -24,12 +24,8 @@ const catalogKey = (client: HubClient) => client.device ?? "";
 export const modelsQueryKey = (key: string) => ["models", key] as const;
 const refreshUnusableQueryKey = (key: string) => ["models", key, REFRESH_UNUSABLE] as const;
 
-function complete(catalog: ModelCatalog): ModelCatalog {
-  return isAgentVendor(catalog.vendor) ? { ...bundledModelCatalog(catalog.vendor), ...catalog } : catalog;
-}
-
 function parseCatalogs(res: ModelsResponse): ModelCatalog[] {
-  return Array.isArray(res?.catalogs) ? res.catalogs.map(complete) : [];
+  return Array.isArray(res?.catalogs) ? res.catalogs.map(completeModelCatalog) : [];
 }
 
 async function fetchCatalogs(client: HubClient): Promise<ModelCatalog[]> {

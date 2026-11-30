@@ -1,3 +1,4 @@
+// Invariant: Antigravity model catalog parsing keeps canonical effort keys separate from upstream parenthetical display labels.
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   ALL_EFFORTS,
@@ -8,6 +9,7 @@ import {
   bundledModelCatalog,
   checkModel,
   mergeCatalogEfforts,
+  normalizeEffortInput,
   splitEffortSuffix,
   truncateChars,
   type CatalogModel,
@@ -44,9 +46,25 @@ function extractAgyModels(raw: unknown): unknown[] | null {
   return null;
 }
 
-function splitLabelTier(label: string): { base: string; tier: string } | null {
-  const m = /^(.*\S)\s*\(([^()]+)\)$/.exec(label);
-  return m === null ? null : { base: m[1]!, tier: m[2]!.trim().toLowerCase() };
+export interface AgyLabelTier {
+  readonly base: string;
+  readonly key: string;
+  readonly displayLabel: string;
+}
+
+function compactTier(label: string): string {
+  return label.toLowerCase().replace(/[\s_-]+/g, "");
+}
+
+export function splitAgyLabelTier(label: string): AgyLabelTier | null {
+  const match = /^(.*\S)\s*\(([^()]+)\)$/.exec(label.trim());
+  if (match === null) return null;
+  const displayLabel = match[2]!.trim();
+  return displayLabel ? { base: match[1]!, key: compactTier(displayLabel), displayLabel } : null;
+}
+
+export function matchesAgyEffortTier(idEffort: string, tierLabel: string): boolean {
+  return compactTier(tierLabel) === idEffort || normalizeEffortInput(null, tierLabel) === idEffort;
 }
 
 // agy encodes effort in the model ID (gemini-4-argon-high); split it the way the Antigravity app does.
@@ -56,6 +74,8 @@ export function parseAgyModels(raw: unknown): ModelCatalog | null {
   const tiers = [...spec.models.efforts, ...ALL_EFFORTS.filter((e) => !spec.models.efforts.includes(e))];
   const found = new Map<string, { label: string; description: string | null; efforts: Set<string> }>();
   const seen = new Set<string>();
+  const bundled = bundledModelCatalog("agy");
+  const effortLabels = { ...bundled.effortLabels };
   let defaultModel: string | null = null;
   let defaultBaseId: string | null = null;
   for (const item of list) {
@@ -66,8 +86,8 @@ export function parseAgyModels(raw: unknown): ModelCatalog | null {
     seen.add(id);
     const fullLabel = nonEmptyString(entry.label) ?? nonEmptyString(entry.displayName) ?? id;
     const idSplit = splitEffortSuffix(id, tiers);
-    const labelSplit = splitLabelTier(fullLabel);
-    const tiered = idSplit !== null && labelSplit !== null && labelSplit.tier === idSplit.effort;
+    const labelSplit = splitAgyLabelTier(fullLabel);
+    const tiered = idSplit !== null && labelSplit !== null && matchesAgyEffortTier(idSplit.effort, labelSplit.displayLabel);
     const baseId = tiered ? idSplit.base : id;
     const label = truncateChars(tiered ? labelSplit.base : fullLabel, MAX_CATALOG_LABEL_CHARS);
     if ((entry.currently_selected === true || entry.isDefault === true) && defaultModel === null) {
@@ -84,7 +104,10 @@ export function parseAgyModels(raw: unknown): ModelCatalog | null {
     } else if (model.description === null && description !== null) {
       model.description = description;
     }
-    if (tiered) model.efforts.add(idSplit.effort);
+    if (tiered) {
+      model.efforts.add(idSplit.effort);
+      effortLabels[idSplit.effort] = truncateChars(labelSplit.displayLabel, MAX_CATALOG_LABEL_CHARS);
+    }
   }
   if (found.size === 0) return null;
   const models: CatalogModel[] = [...found].map(([id, m]) => ({
@@ -95,7 +118,7 @@ export function parseAgyModels(raw: unknown): ModelCatalog | null {
   }));
   const defaultEfforts = defaultBaseId === null ? null : (models.find((m) => m.id === defaultBaseId)?.efforts ?? null);
   const efforts = mergeCatalogEfforts(spec.models.efforts, models, defaultEfforts);
-  return { ...bundledModelCatalog("agy"), source: "vendor", efforts, models, defaultEfforts, defaultModel };
+  return { ...bundled, source: "vendor", efforts, effortLabels, models, defaultEfforts, defaultModel };
 }
 
 export interface AgyModelQueryOptions {

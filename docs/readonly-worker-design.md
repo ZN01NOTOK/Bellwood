@@ -49,7 +49,8 @@ Vendors with `writeGuard: "outer"` run inside a process-wide read-only OS wrappe
 
 ### macOS (`readonlySeatbeltProfile`)
 
-- Starts from `(allow default)` and `(deny file-write*)`, then allows writes only to `/dev/null`, `/dev/zero`, `/dev/dtracehelper`, `/dev/tty*`, `/dev/fd/*`, the session's private `TMPDIR` (deleted when the session closes), shared caches (`~/.cache` and `~/Library/Caches`) required by local MCP servers, and each vendor's non-config runtime state paths (never `settings.json`, `CLAUDE.md`, or `mcp_config.json`).
+- Starts from `(allow default)` and `(deny file-write*)`. File writes are allowed in the session's private `TMPDIR` (deleted when the session closes), shared caches (`~/.cache` and `~/Library/Caches`) required by local MCP servers, and each vendor's non-config runtime state paths.
+- Allows `pseudo-tty` allocation and grants `file-write-data` on `/dev/ptmx`, `/dev/tty`, `/dev/null`, `/dev/zero`, `/dev/dtracehelper`, and `/dev/fd/*`. The sandbox can read or write a numbered `/dev/ttys` slave only when it holds the matching `com.apple.sandbox.pty` extension.
 - Enforces `DataDirReadScope` over `dataDir`, denies `file-read*` on `secretPaths`, and matches `secretGlobs` dynamically with seatbelt regular expressions.
 
 ### Linux (`readonlyBwrapArgs`)

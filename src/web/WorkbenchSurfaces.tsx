@@ -23,6 +23,7 @@ import { Loader2 } from "./ui/icons.ts";
 
 interface SurfaceChrome {
   hidePanel: () => void;
+  openFiles: (id?: number) => void;
   leading: ReactNode;
   toolbar: ReactNode;
   panelLayout: "side" | "page";

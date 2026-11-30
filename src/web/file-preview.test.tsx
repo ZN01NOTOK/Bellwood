@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API_PATHS, MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, sentFileMime, serverInfoFor, type FileActionResponse } from "../shared/index.ts";
+import { WorkPanelReader } from "./components/WorkPanelFilePreview.tsx";
 import { AttachmentList } from "./components/Attachments.tsx";
 import { FilePreview, type PreviewFile } from "./components/FilePreview.tsx";
 import { ServerInfoProvider } from "./server-info.tsx";
@@ -51,6 +52,38 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const user = userEvent.setup();
+
+describe("Work panel reader", () => {
+  it.each(["side", "page"] as const)("keeps source controls outside the filename header in %s layout", async layout => {
+    render(<WorkPanelReader layout={layout} file={file("README.md")} onClose={vi.fn()} onBack={vi.fn()} />);
+    await user.click(await screen.findByRole("button", { name: "Source" }));
+    const header = screen.getByRole("heading", { name: "README.md" }).closest("header")!;
+    for (const name of ["Preview", "Copy"]) {
+      expect(screen.getByRole("button", { name })).toBeVisible();
+      expect(within(header).queryByRole("button", { name })).toBeNull();
+    }
+    if (layout === "side") {
+      expect(within(header).getByRole("button", { name: "Expand" }).querySelector("svg")).toHaveClass("size-4");
+      expect(within(header).getByRole("button", { name: "Close work panel" })).toBeVisible();
+    } else {
+      expect(within(header).queryByRole("button", { name: "Expand" })).toBeNull();
+      expect(within(header).getByRole("button", { name: "Back" })).toBeVisible();
+    }
+  });
+
+  it("presents downloads and local file actions as compact left-aligned menu items", async () => {
+    render(<WorkPanelReader layout="side" file={file("shot.png")} onClose={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "File actions" }));
+    for (const action of [
+      screen.getByRole("link", { name: "Download" }),
+      screen.getByRole("button", { name: "Show in Finder" }),
+      screen.getByRole("button", { name: "Open" }),
+    ]) {
+      expect(action).toHaveClass("justify-start", "h-8");
+      expect(action).not.toHaveClass("btn-raised");
+    }
+  });
+});
 
 describe("按类型选渲染方式", () => {
   it("Markdown：渲染成排版，限制行宽（72 字），可以切到源码再切回来", async () => {
@@ -114,6 +147,21 @@ describe("按类型选渲染方式", () => {
     await waitFor(() => expect(document.querySelector("[data-preview-code]")).toHaveTextContent("hi"));
     expect(calls[0]!.headers.range).toBeUndefined();
     expect(screen.queryByText(/只显示前/)).toBeNull();
+  });
+
+  it("uses the current range response when a project file grows after listing", async () => {
+    const limit = MAX_PREVIEW_TEXT_BYTES;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("a".repeat(limit), {
+      status: 206, headers: { "content-range": `bytes 0-${limit - 1}/${limit + 1}` },
+    })));
+    show(file("run.log", { size: 8, target: { kind: "project", pmId: 1, folderId: 2, relPath: "run.log" } }));
+    expect(await screen.findByText(/showing the first 1 MB/)).toBeInTheDocument();
+  });
+
+  it("renders an empty project file if it was truncated after listing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 416, headers: { "content-range": "bytes */0" } })));
+    show(file("run.log", { size: 8, target: { kind: "project", pmId: 1, folderId: 2, relPath: "run.log" } }));
+    await waitFor(() => expect(document.querySelector("[data-preview-code]")).toHaveTextContent(/^$/));
   });
 
   it("CSV：表格，表头固定，只显示前 1000 行并写明总行数", async () => {

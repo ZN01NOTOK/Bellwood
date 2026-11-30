@@ -78,7 +78,7 @@ export interface WorkPanelDetailHeaderProps {
   title: React.ReactNode;
   closeLabel?: string;
   backLabel: string;
-  onBack: () => void;
+  onBack?: () => void;
   /** Omitted on full-screen phone pages where Back is the sole exit. */
   onClose?: () => void;
   /** Extra controls before Close, such as the Worker `⋯` menu. */
@@ -95,9 +95,9 @@ export function WorkPanelDetailHeader({
 }: WorkPanelDetailHeaderProps): React.ReactElement {
   return (
     <header data-window-drag className="work-panel-header flex h-11 shrink-0 items-center gap-2 px-3">
-      <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
+      {onBack && <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
         <ArrowLeft aria-hidden="true" />
-      </Button>
+      </Button>}
       <div className="min-w-0 flex-1">{title}</div>
       {actions}
       {onClose !== undefined && (

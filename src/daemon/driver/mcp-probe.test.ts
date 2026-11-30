@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import type { AddressInfo } from "node:net";
 import { expect, it } from "vitest";
 import { buildReadonlyPolicy, READONLY_MCP_HTTP_MAX_BYTES } from "../../shared/index.ts";
+import { osSandboxAvailable } from "./write-scope.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
 import type { ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
 
@@ -58,7 +59,9 @@ it("discovers paginated HTTP and SSE results within one session and rejects over
   }
 });
 
-it.skipIf(process.platform !== "darwin" || !sandboxAllowsNestedSandbox())("lists a stdio tool inside the read-only sandbox", async () => {
+const canProbeStdio = process.platform === "darwin" ? sandboxAllowsNestedSandbox() : process.platform === "linux" && osSandboxAvailable("linux");
+
+it.runIf(canProbeStdio)("lists a stdio tool inside the read-only sandbox", async () => {
   const service = `
     const lines = require('node:readline').createInterface({input: process.stdin});
     lines.on('line', line => {

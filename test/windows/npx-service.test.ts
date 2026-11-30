@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writableStandardCaches, writeLaunchNpxShim } from "../../src/daemon/driver/sandbox-runtime.ts";
-import { prepareOsSandboxForLaunch, spawnInWriteScope } from "../../src/daemon/driver/write-scope.ts";
+import { prepareOsSandboxForLaunch, wrapInOsSandbox } from "../../src/daemon/driver/write-scope.ts";
 import {
   allowWin32WorkerWorktreeAcl, buildWin32MxcFilesystemPolicy, ensureWin32ProtectedRootAcl,
   hardenWin32PrivateDirAcl, probeWin32MxcSupport, removeTreeWithRetry,
@@ -74,7 +74,7 @@ const child = spawnSync(cmd.file, cmd.args, {...cmd.options, stdio: "inherit"});
 process.exitCode = child.status ?? 1;`);
     const env = { ...process.env, npm_config_cache: cache, PATH: [bin, realBin, process.env.PATH].join(delimiter) };
     function invoke(args: string[], path = env.PATH) {
-      const cmd = spawnInWriteScope("agy", { command: process.execPath, args: [driver, shim, ...args] }, scope, undefined, "worker 72", "win32", { stateDir });
+      const cmd = wrapInOsSandbox({ command: process.execPath, args: [driver, shim, ...args] }, scope, "win32", { stateDir });
       expect(cmd.osSandboxed).toBe(true);
       const child = spawnSync(cmd.command, cmd.args, { cwd: own, env: { ...env, PATH: path }, encoding: "utf8", timeout: 10_000 });
       expect(child.status, child.error?.message ?? child.stderr).toBe(0);

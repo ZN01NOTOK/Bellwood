@@ -1,3 +1,4 @@
+// Invariant: step attribution is a pure function of message order and resolveTurnProgressView is the sole owner of TurnProgress visibility and mode selection.
 import { activeChecklistItemId, checklistOf, type ChecklistItem, type Message } from "../shared/index.ts";
 
 export interface ChecklistStepView {
@@ -9,6 +10,42 @@ export interface TurnProgressModel {
   /** The newest checklist snapshot, or null when the turn has no checklist. */
   steps: readonly ChecklistStepView[] | null;
   unassigned: readonly Message[];
+}
+
+export interface TurnProgressInput {
+  progress: TurnProgressModel;
+  running: boolean;
+  hasStatus: boolean;
+  workedForMs: number | null;
+  showDuration: boolean;
+}
+
+export type TurnProgressView =
+  | { kind: "hidden" }
+  | {
+      kind: "running";
+      steps: readonly ChecklistStepView[] | null;
+      activeProcess: readonly Message[];
+      hasStatus: boolean;
+    }
+  | { kind: "ended_summary"; workedForMs: number }
+  | {
+      kind: "ended_expandable";
+      workedForMs: number;
+      steps: readonly ChecklistStepView[] | null;
+      unassigned: readonly Message[];
+    };
+
+export function resolveTurnProgressView({ progress, running, hasStatus, workedForMs, showDuration }: TurnProgressInput): TurnProgressView {
+  const steps = progress.steps?.length ? progress.steps : null;
+  if (running) {
+    if (!steps && !hasStatus) return { kind: "hidden" };
+    const activeProcess = steps ? steps.find((step) => step.item.status === "in_progress")?.process ?? [] : progress.unassigned;
+    return { kind: "running", steps, activeProcess, hasStatus };
+  }
+  if (workedForMs === null) return { kind: "hidden" };
+  if (steps || progress.unassigned.length) return { kind: "ended_expandable", workedForMs, steps, unassigned: progress.unassigned };
+  return showDuration ? { kind: "ended_summary", workedForMs } : { kind: "hidden" };
 }
 
 const empty: TurnProgressModel = { steps: null, unassigned: [] };

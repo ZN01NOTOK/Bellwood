@@ -29,7 +29,7 @@ export const ForwardReply = memo(function ForwardReply({
   const identity = { name: dest.name, look: lookOf(dest.deviceKey, dest.pmId) };
   return (
     <div data-forward-reply data-state={state.kind} data-side="left" className="mt-4 flex min-w-0 flex-col">
-      <AgentHead identity={identity} onClick={() => onOpenConversation(dest.deviceKey, dest.conversationId)} />
+      <AgentHead identity={identity} working={state.kind === "waiting"} onClick={() => onOpenConversation(dest.deviceKey, dest.conversationId)} />
       {state.kind === "waiting" && (
         <div className={SECONDARY}>
           <StatusShimmer text="Working…" />

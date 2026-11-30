@@ -154,10 +154,10 @@ describe("TurnProgress", () => {
     expect(container.querySelector("[data-action-elapsed]")).toBeNull();
     expect(container.querySelector("[data-checklist]")).toBeNull();
     const worked = screen.getByRole("button", { name: /Worked for 2m 41s/ });
-    expect(worked.compareDocumentPosition(screen.getByText("已整理好结论。")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("已整理好结论。").compareDocumentPosition(worked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("opening Worked for shows the checklist below the line and moves the reply down", async () => {
+  it("opening Worked for shows the checklist below the disclosure and the reply", async () => {
     const user = userEvent.setup();
     const { work, checklists } = sampleTurn();
     const turn = {
@@ -173,7 +173,7 @@ describe("TurnProgress", () => {
     const list = container.querySelector("[data-checklist]") as HTMLElement;
     const reply = screen.getByText("下面是最终答复。");
     expect(worked.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(list.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(reply.compareDocumentPosition(worked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("ended checklist keeps unfinished steps at their last reported status, including in_progress", async () => {

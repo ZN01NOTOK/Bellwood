@@ -110,7 +110,7 @@ The chosen layout, at the `Default` scale:
 
 - **Rail.** `4.5rem` wide, `--rail` background, outside the sheet. Router cell on top with the bell sprite, a `Router` label, and a dark count badge for pending decisions. A 2px divider. One cell per computer when two or more are linked, with a pixel computer icon from `PlatformIcon`, a short name, a square status dot (green online, amber reconnecting, gray offline), and a badge for unanswered asks on that computer. At the bottom, the Update cell when an update is waiting, the usage meter, the Settings gear with the amber resources dot, and the account cell. The selected cell is filled with `--list` and outlined in `--rail-outline`, so it reads as attached to the cream column beside it.
 - **Sheet.** Inset `6px` from the window's top, right, and bottom edges, with a 2px `--rail-shade` plain border and square right-angle corners.
-- **PM column.** `--list` background. A `3.5rem` header with the computer's name, a chevron that opens `ComputerSwitcher`, and the New PM slot. A cream search field. Groups `Pinned`, `Project managers`, and a collapsed `Archived`. Rows are `3.25rem` tall with a `2.25rem` avatar, a `text-body` semibold name, and a `text-minor` preview, with a time or a square status dot on the right.
+- **PM column.** `--list` background. The header shows the current computer's name beside the New PM slot. The rail switches computers. A cream search field. Groups `Pinned`, `Project managers`, and a collapsed `Archived`. Rows are `3.25rem` tall with a `2.25rem` avatar, a `text-body` semibold name, and a `text-minor` preview, with a time or a square status dot on the right.
 - **Conversation.** White. The header holds the PM's avatar, name, and a chevron as one button that opens PM settings, and a `Pieces` slot with the live count on the right.
 - **Side panel.** `--panel` background, a `3.5rem` header, and three contents: Pieces, a Worker, or PM settings.
 
@@ -372,7 +372,7 @@ Web components:
 - `src/web/ui/resizable.tsx` wraps the resize library as `PaneGroup`, `Pane`, and `PaneHandle`.
 - `src/web/components/AppRail.tsx` is the honey rail.
 - `src/web/components/ProjectList.tsx` is the PM column in its column and page layouts.
-- `src/web/components/ComputerSwitcher.tsx` is the computer list behind the PM column header.
+- `src/web/components/ComputerSwitcher.tsx` opens the computer drawer from the Projects header on phones.
 - `src/web/components/SidePanel.tsx` is the warm-gray panel and its header.
 - `src/web/components/ProfilePanel.tsx` is the PM settings summary with its drill-down pages.
 - `src/web/components/ThreadCard.tsx` is the Worker report card in the conversation.

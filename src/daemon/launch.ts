@@ -41,6 +41,7 @@ import type {
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
+import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
 import { truncatePmMemoryForPrompt } from "./pm-memory.ts";
 import { projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
@@ -68,6 +69,7 @@ export interface LaunchPreparerOptions {
   routerPurposeOf?: (sessionId: SessionId) => RouterTurnPurpose;
   capabilityPolicies?: Pick<Ledger, "getPmCapabilityPolicy" | "getRouterCapabilityPolicy">;
   capabilityInventory?: Pick<CapabilityInventoryService, "get">;
+  readonlyMcpCatalog?: Pick<ReadonlyMcpCatalogService, "probeForLaunch">;
   workerPlatform?: NodeJS.Platform;
   prepareOsSandbox?: (input: OsSandboxLaunchPrep) => Promise<void>;
   sessionTmp: Pick<SessionTmpStore, "allocate">;

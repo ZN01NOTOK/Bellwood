@@ -1,6 +1,7 @@
 // Paths must already be realpath'd: macOS /var is /private/var and sandboxes match real paths.
 
 import { CREDENTIAL_HOME_PATHS } from "./secret-paths.ts";
+import type { SessionCapabilities, WorkerCapabilityMode } from "./pm-capabilities.ts";
 import type { DataDirReadScope } from "./write-scope.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 
@@ -9,10 +10,61 @@ export interface ConnectorToolAnnotations {
   destructiveHint?: boolean;
 }
 
+export interface ReadonlyMcpServerCatalog {
+  readonly tools: Readonly<Record<string, ConnectorToolAnnotations | null>>;
+  readonly probed: boolean;
+  readonly truncated?: boolean;
+}
+
+export type ReadonlyMcpCatalog = Readonly<Record<string, ReadonlyMcpServerCatalog>>;
+
+export interface ReadonlyConnectorPolicy {
+  extraAllow: string[];
+  deny: string[];
+  allowUnannotatedServers?: string[];
+  catalog?: ReadonlyMcpCatalog;
+}
+
+export type ReadonlyMcpDecisionReason =
+  | "unresolved_identity"
+  | "policy_denied"
+  | "destructive_hint"
+  | "non_readonly_hint"
+  | "extra_allow"
+  | "readonly_hint"
+  | "custom_server_unannotated"
+  | "missing_readonly_hint"
+  | "unprobed_server";
+
+export interface ReadonlyMcpDecision {
+  readonly allowed: boolean;
+  readonly reason: ReadonlyMcpDecisionReason;
+}
+
+export interface ReadonlyMcpEvaluationContext {
+  readonly wireAnnotations?: ConnectorToolAnnotations | null;
+  readonly inspected?: boolean;
+}
+
+export interface ReadonlyMcpHookPlan {
+  readonly allowTools: readonly string[];
+  readonly allowRules: readonly string[];
+  readonly denyRules: readonly string[];
+  readonly allowUnannotatedServers: readonly string[];
+}
+
+export interface ReadonlyConnectorCapabilitiesInput {
+  readonly workerMode: WorkerCapabilityMode;
+  readonly capabilities?: SessionCapabilities;
+  readonly catalog?: ReadonlyMcpCatalog;
+  readonly extraAllow?: readonly string[];
+  readonly deny?: readonly string[];
+}
+
 export interface ReadonlyPolicy {
   secretPaths: string[];
   secretGlobs: string[];
-  connectors: { extraAllow: string[]; deny: string[] };
+  connectors: ReadonlyConnectorPolicy;
   stateDir?: string;
   protectedRoots?: string[];
   dataDirScope?: DataDirReadScope;
@@ -102,4 +154,44 @@ export function connectorToolAllowed(
   if (deny.some((rule) => connectorRuleMatches(rule, server, tool))) return false;
   if (extraAllow.some((rule) => connectorRuleMatches(rule, server, tool))) return true;
   return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
+}
+
+/**
+ * Precondition: wire and catalog are optional MCP tool annotations from vendor wire metadata and probed tools/list.
+ * Postcondition: returns null when both inputs are absent; otherwise merges conservatively so destructiveHint true or readOnlyHint false from either source always wins over readOnlyHint true.
+ */
+export function mergeConnectorAnnotations(
+  _wire: ConnectorToolAnnotations | null | undefined,
+  _catalog: ConnectorToolAnnotations | null | undefined,
+): ConnectorToolAnnotations | null {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: policy holds connector allow/deny rules and optional probed catalog; server and tool identify the MCP call.
+ * Postcondition: denies unresolved identities, deny matches, destructiveHint true, and readOnlyHint false; allows extraAllow (when not denied or destructive), verified readOnlyHint true, and unannotated tools on allowUnannotatedServers only when inspected/probed; fails closed otherwise.
+ */
+export function evaluateReadonlyMcpTool(
+  _policy: Pick<ReadonlyPolicy, "connectors">,
+  _server: string,
+  _tool: string,
+  _context?: ReadonlyMcpEvaluationContext,
+): ReadonlyMcpDecision {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: input contains the resolved Worker capability mode, optional SessionCapabilities, and optional probed MCP catalog.
+ * Postcondition: populates deny with sorted `<server>/*` entries from capabilities.deny.mcp plus explicit deny rules, sets allowUnannotatedServers only when workerMode is "custom" from capabilities.allow.mcp (never for "inherit" or "none"), and attaches sorted extraAllow and catalog copies.
+ */
+export function buildReadonlyConnectorPolicy(_input: ReadonlyConnectorCapabilitiesInput): ReadonlyConnectorPolicy {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: policy holds connector rules and optional probed ReadonlyMcpCatalog.
+ * Postcondition: returns deterministic sorted allowTools, allowRules, denyRules, and allowUnannotatedServers compiled via evaluateReadonlyMcpTool so pre-tool hooks and runtime permission gates enforce the exact same decisions.
+ */
+export function compileReadonlyMcpHookPlan(_policy: Pick<ReadonlyPolicy, "connectors">): ReadonlyMcpHookPlan {
+  throw new Error("Not implemented");
 }

@@ -53,6 +53,7 @@ export interface AgyAcpDriverOptions extends Omit<AcpDriverOptions, "executableP
 export interface AgyWorkspaceHooksOptions {
   readonly: boolean;
   readonlyPolicy?: ReadonlyPolicy;
+  readonlyPlanPath?: string;
   capabilities?: SessionCapabilities;
   platform?: NodeJS.Platform;
 }
@@ -200,6 +201,18 @@ export function agyAdditionalDirs(cwd: string, dirs: readonly string[]): string[
     out.push(trimmed);
   }
   return out;
+}
+
+/**
+ * Precondition: workspace is the session launch workspace directory and policy holds the resolved readonly connector rules.
+ * Postcondition: compiles the read-only MCP hook plan via compileReadonlyMcpHookPlan, writes `<workspace>/.agents/bellwood-readonly-mcp.json` atomically with mode 0o600, and returns the absolute plan file path.
+ */
+export function writeAgyReadonlyMcpPlan(
+  _workspace: string,
+  _policy: Pick<ReadonlyPolicy, "connectors">,
+  _capabilities?: SessionCapabilities,
+): string {
+  throw new Error("Not implemented");
 }
 
 export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Record<string, unknown> {

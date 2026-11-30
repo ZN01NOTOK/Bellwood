@@ -1,3 +1,4 @@
+// Invariant: Antigravity model catalog parsing keeps canonical effort keys separate from upstream parenthetical display labels.
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   ALL_EFFORTS,
@@ -42,6 +43,33 @@ function extractAgyModels(raw: unknown): unknown[] | null {
   if (Array.isArray(r.data?.models)) return r.data.models;
   if (Array.isArray(r.models)) return r.models;
   return null;
+}
+
+export interface AgyLabelTier {
+  readonly base: string;
+  readonly key: string;
+  readonly displayLabel: string;
+}
+
+/**
+ * Precondition: label is a raw model display name from `agy --output-format json models`.
+ * Postcondition: returns the base model label, lowercased compact comparison key, and exact
+ * trimmed upstream tier display label when label ends with a non-empty parenthetical tier;
+ * returns null otherwise.
+ */
+export function splitAgyLabelTier(_label: string): AgyLabelTier | null {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: idEffort is the effort suffix parsed from an Antigravity model ID and tierLabel is
+ * the trimmed parenthetical tier text from its display label.
+ * Postcondition: returns true when tierLabel corresponds to idEffort by normalized token (case,
+ * spaces, hyphens, underscores) or known effort-label normalization, and false for mismatched
+ * tiers such as id suffix "high" with label tier "Low".
+ */
+export function matchesAgyEffortTier(_idEffort: string, _tierLabel: string): boolean {
+  throw new Error("Not implemented");
 }
 
 function splitLabelTier(label: string): { base: string; tier: string } | null {

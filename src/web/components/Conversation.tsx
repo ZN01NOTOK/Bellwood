@@ -11,6 +11,8 @@ import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
+import { useStartSideChat } from "../use-side-chat.ts";
+import { SideChatHeaderButton } from "./SideChatTriggers.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { MessageList } from "./MessageList.tsx";
@@ -75,6 +77,7 @@ export const Conversation = memo(function Conversation({
   onLoadOlder,
   actions,
   link = null,
+  openSideChats = 0,
   focus,
   onFocusDone,
   onOpenProfile,
@@ -99,6 +102,7 @@ export const Conversation = memo(function Conversation({
   onLoadOlder: (conversationId: ConversationId) => void;
   actions: MessageActions;
   link?: ComposerLink | null;
+  openSideChats?: number;
   focus: { id: MessageId; n: number } | null;
   onFocusDone: () => void;
   onOpenProfile: (pmId: PmId) => void;
@@ -124,6 +128,11 @@ export const Conversation = memo(function Conversation({
   const source = useMemo(() => conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined), [id, client, isPm]);
   const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
   const archived = entry.pm?.archivedAt != null;
+  const sideChatPm = isPm && entry.project && !archived ? entry.pm?.id ?? null : null;
+  const { start, busy, error } = useStartSideChat(sideChatPm, openSideChats, draft, staging, actions.onOpenWorker);
+  const move = useCallback(() => void start(true), [start]);
+  const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move },
+    [sideChatPm, stop.busy, openSideChats, busy, move]);
   const messageActions = useMemo<MessageActions>(
     () => (archived ? actions : { ...actions, onAnswerAsk: async (messageId, body) => void (await client.postAnswerAsk(messageId, body)) }),
     [actions, archived, client],
@@ -172,10 +181,14 @@ export const Conversation = memo(function Conversation({
             </div>
           )}
         </div>
-        {toolbar}
+        <div className="flex shrink-0 items-center gap-2">
+          {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={() => void start(false)} />}
+          {toolbar}
+        </div>
       </header>
       {top}
       {notices}
+      {error && <div role="alert" className="px-5 py-2 text-minor text-danger">{error}</div>}
       <div className="relative min-h-0 flex-1">
         <MessageList
           messages={messages}
@@ -201,6 +214,7 @@ export const Conversation = memo(function Conversation({
           <ArchivedBanner key={entry.pm.id} pmId={entry.pm.id} archivedAt={entry.pm.archivedAt} />
         ) : (
           <DraftComposer
+            sideChat={composerSideChat}
             autoFocus={!mobile}
             draft={draft}
             placeholder={mobile ? "Message…" : `Message ${entry.name}…`}

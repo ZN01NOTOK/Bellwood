@@ -1,3 +1,4 @@
+import { isSideChatWorkerRow } from "./kind.ts";
 import { randomUUID } from "node:crypto";
 import { systemMessageDedupeKey } from "../../../shared/domain.ts";
 import type { ConversationId, SystemMessageMeta, WorkerId } from "../../../shared/domain.ts";
@@ -124,6 +125,7 @@ function armTimer(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number, deadlin
 }
 
 export function startMaxTime(w: WorkersCtx, worker: TimedWorker, maxTimeMs: number = DEFAULT_WORKER_MAX_TIME_MS): void {
+  if (isSideChatWorkerRow(w.db, worker.id)) return;
   const deadline = w.now() + maxTimeMs;
   w.db.run(
     `INSERT INTO worker_turn_timeouts (worker_id, max_time_ms, deadline_at, notified) VALUES (?, ?, ?, 0)

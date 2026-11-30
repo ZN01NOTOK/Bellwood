@@ -264,10 +264,12 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(api.callsTo("GET", /\/completed$/)).toHaveLength(2);
   });
 
-  it("does not let an in-flight first page overwrite a Worker finish", async () => {
+  it.each(["task", "side_chat"] as const)("does not let an in-flight first page overwrite a %s finish", async kind => {
     const user = userEvent.setup();
     const firstRead = deferred();
-    const { ws, api } = await bootSingle(graphSnapshot(), (api) => {
+    const snapshot = graphSnapshot();
+    snapshot.conversations.find(row => row.conversation.id === 31)!.workerKind = kind;
+    const { ws, api } = await bootSingle(snapshot, (api) => {
       api.completedWork = vi
         .fn<FakeApi["completedWork"]>(() => ({
           status: 200,
@@ -284,13 +286,18 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     });
     await user.click(await within(sidePanel()).findByRole("tab", { name: "Completed" }));
     await waitFor(() => expect(api.callsTo("GET", /\/completed$/)).toHaveLength(1));
-    act(() => ws.push(messageChange(11, "message.created", makeWorkerLine({
+    await user.click(within(sidePanel()).getByRole("tab", { name: /^Active/ }));
+    await user.click(within(sidePanel()).getByRole("tab", { name: /^Completed/ }));
+    act(() => ws.push(kind === "side_chat" ? sessionChange(11, makeSession({ conversationId: 31, sessionId: 31, status: "ended" })) : messageChange(11, "message.created", makeWorkerLine({
       id: 101, line: { workerId: 4, workerConversationId: 31, title: "零散的活", event: "ended" },
     }))));
     expect(await within(sidePanel()).findByRole("tab", { name: "Completed 1" })).toBeInTheDocument();
     await act(async () => firstRead.resolve());
     expect(within(sidePanel()).getByRole("tab", { name: "Completed 1" })).toBeInTheDocument();
-    expect(within(sidePanel()).getByRole("button", { name: /零散的活/ })).toBeInTheDocument();
+    const row = within(sidePanel()).getByRole("button", { name: /零散的活/ });
+    expect(row).toBeInTheDocument();
+    await user.click(row);
+    expect(location.hash).toBe("#/w/31");
   });
 
   it("点右栏里等你拍板的步骤：对话滚到那张拍板卡并高亮，不发请求；点放大按钮打开弹窗才 POST /decide", async () => {

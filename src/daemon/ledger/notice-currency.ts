@@ -81,7 +81,7 @@ function isWorkerNoticeCurrent(db: Db, messageId: MessageId): boolean {
        FROM messages m JOIN workers w ON w.id = m.worker_id AND w.pm_conversation_id = m.conversation_id
       WHERE m.id = ? AND m.sender = 'system'`, messageId,
   );
-  if (notice === undefined) return true;
+  if (notice === undefined || notice.event === "side_chat_returned") return true;
   const didNotStart = notice.event === "worktree_failed" ||
     (notice.event === "ended" && db.get(
       "SELECT 1 FROM worker_sandbox_approvals WHERE worker_id = ? AND status = 'rejected'", notice.worker_id,

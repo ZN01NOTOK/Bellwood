@@ -517,6 +517,7 @@ export function workerPhaseOf(state: HubState, workerConversationId: Conversatio
 }
 
 export interface WorkerEntry {
+  workerKind?: "task" | "side_chat";
   conversationId: ConversationId;
   workerId?: WorkerId;
   title: string;
@@ -529,7 +530,6 @@ export interface WorkerEntry {
   usage: TokenUsage;
   tone: WorkerTone;
 }
-
 interface CachedPmWorkers {
   conversations: HubState["conversations"];
   sessionsByWorker: (SessionState | null)[];
@@ -567,7 +567,7 @@ function sameWorkerSessionFields(a: SessionState | null, b: SessionState | null)
 function sameWorkerEntry(a: WorkerEntry, b: WorkerEntry): boolean {
   return (
     a.conversationId === b.conversationId &&
-    a.workerId === b.workerId &&
+    a.workerKind === b.workerKind && a.workerId === b.workerId &&
     a.title === b.title &&
     a.activity === b.activity &&
     a.ended === b.ended &&
@@ -639,17 +639,17 @@ function workerConvsForPm(conversations: HubState["conversations"], pmId: PmId):
   }
   return byPm.get(pmId) ?? [];
 }
-
 function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
   const { latest, endedAt: endedLines } = workerLinesOf(state, pmId);
   return workerConvsForPm(state.conversations, pmId)
-    .map(({ conversation, messages, workerBranch }) => {
+    .map(({ conversation, messages, workerBranch, workerKind }) => {
       const session = sessionOf(state, conversation.id);
       const latestEntry = latest.get(conversation.id);
       const workerId = latestEntry?.line.workerId ?? messages[0]?.workerId ?? undefined;
       const branch = workerBranch ?? latestEntry?.line.branch ?? null;
       return {
         conversationId: conversation.id,
+        ...(workerKind ? { workerKind } : {}),
         ...(workerId !== undefined ? { workerId } : {}),
         title: conversation.title,
         activity: session?.activity ?? "idle",

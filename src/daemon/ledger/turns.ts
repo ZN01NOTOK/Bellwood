@@ -1,3 +1,4 @@
+import { resumesAfterShutdown } from "./workers/kind.ts";
 import { randomUUID } from "node:crypto";
 import { turnFailureReason } from "../../shared/driver.ts";
 import { TURN_HISTORY_MAX_PER_CONV, TURN_RECOVERY_MAX_ATTEMPTS, TURN_SUMMARIES_PER_PAGE_MAX } from "../../shared/limits.ts";
@@ -323,7 +324,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
     for (const row of rows) {
       const after = row.afterMessageId ?? 0;
       const resend = end.outcome === "interrupted" && end.stopRequested !== true && isRecoveryStop(stopSource) &&
-        (stopSource === "crash" || session.role === "worker" || row.sender === "system");
+        (stopSource === "crash" || resumesAfterShutdown(db, session, row.sender));
       const hasReply = end.outcome === "failed" && row.takenAt !== null && row.sender === "user" &&
         ((end.finishedWithText ?? 0) > after || legacy?.finishedWithText?.includes(row.messageId) === true);
       const outcome: InputOutcome = end.outcome === "interrupted" ? (resend ? "interrupted" : "stopped") :

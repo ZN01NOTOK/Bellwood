@@ -1012,7 +1012,7 @@ describe("时间流：指令回合", () => {
     // 用户说的话：靠右的气泡，和项目经理对话里的用户气泡同一套
     const bubble = turn.querySelector("[data-bubble]")!;
     expect(bubble.className).toContain("bg-bubble-me");
-    expect(bubble.className).not.toMatch(/rounded-/);
+    expect(bubble).toHaveClass("rounded-sm");
     expect(bubble.closest("[data-side='right']")).not.toBeNull();
     // 总助的结果：嫩芽铃头像 + Router，Markdown 全文
     expect(within(turn).getByText("Router")).toBeInTheDocument();

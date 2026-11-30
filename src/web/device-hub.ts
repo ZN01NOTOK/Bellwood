@@ -294,6 +294,12 @@ export class DeviceHub {
 
   private completedWorkPmOf(change: Change): PmId | null {
     if (change.type === "task_graph.updated" && change.data.graph.status !== "active") return change.data.graph.pmId;
+    if (change.type === "session.status") {
+      const session = change.data.session;
+      if (session.status !== "ended" || session.conversationId === null) return null;
+      const view = this.state.conversations[session.conversationId];
+      return view?.workerKind === "side_chat" && view.workerLine?.endedAt == null ? view.conversation.pmId : null;
+    }
     if (change.type !== "message.created") return null;
     const { message } = change.data;
     const line = workerEventOf(message);

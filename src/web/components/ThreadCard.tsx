@@ -37,7 +37,7 @@ const TONE_SQUARE: Record<Exclude<WorkerTone, "neutral">, string> = {
  */
 export function ThreadCard({ line, look, open, createdAt, vendor, joined = false, onOpen }: ThreadCardProps): React.ReactElement {
   const { tone, label } = workerStatusOf(line);
-  const failed = line.event !== "report";
+  const failed = line.event === "turn_failed" || line.event === "worktree_failed";
   const summary = line.summary?.trim() ?? "";
   const body = failed && summary !== "" ? describeFailure(summary, { unknown: "raw", vendor: line.vendor ?? vendor }) : null;
   const fullText = body ? body.text : summary;
@@ -65,7 +65,7 @@ export function ThreadCard({ line, look, open, createdAt, vendor, joined = false
         onClick={() => onOpen(line.workerConversationId)}
       >
         <span className="relative flex shrink-0">
-          <Avatar look={look} neutral size={21} />
+          <Avatar look={look} neutral={line.event !== "side_chat_returned"} size={21} />
           {tone !== "neutral" && (
             <span
               data-dot={tone}

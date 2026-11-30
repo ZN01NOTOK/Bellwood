@@ -26,6 +26,7 @@ export * from "./app-approval.ts";
 export * from "./schedule.ts";
 export * from "./secret-paths.ts";
 export * from "./server-info.ts";
+export * from "./side-chat.ts";
 export * from "./preview.ts";
 export * from "./readonly-policy.ts";
 export * from "./reminders.ts";

@@ -1,3 +1,5 @@
+import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
+import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
 import { ArrowUp, CircleAlert, FileText, Info, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useStore } from "zustand";
@@ -175,6 +177,7 @@ export const Composer = memo(function Composer({
   source,
   onChange,
   onSend,
+  sideChat,
   disabled: disabledProp = false,
   link = null,
   autoFocus = false,
@@ -194,6 +197,7 @@ export const Composer = memo(function Composer({
   link?: ComposerLink | null;
   source?: ComposerSource;
   onChange: (value: string) => void;
+  sideChat?: { pmBusy: boolean; openCount: number; busy: boolean; move: () => void };
   onSend: (text: string, files: File[]) => void | Promise<void>;
   autoFocus?: boolean;
 }) {
@@ -207,7 +211,7 @@ export const Composer = memo(function Composer({
   useNoticeAutoHide(staging);
   const tooLong = value.length * 3 > MAX_MESSAGE_BYTES && byteLength(value) > MAX_MESSAGE_BYTES;
   const hasContent = value.trim() !== "" || files.length > 0;
-  const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy;
+  const canSend = !disabled && !link?.waiting && hasContent && !tooLong && !busy && !sideChat?.busy;
   const showStop = stop !== undefined && stop.busy && !hasContent;
   const [bounce, setBounce] = useState(false);
   const hadContent = useRef(hasContent);
@@ -444,6 +448,8 @@ export const Composer = memo(function Composer({
           <div className={ACTIONS_CLASS}>
             {tooLong && <span className="text-minor text-danger">Message too long</span>}
             {stop?.failed && showStop && <span className="text-minor text-danger">Couldn't stop</span>}
+            {sideChat && <BusyDraftSideChatButton visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, hasProject: true,
+              archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })} disabled={!canSend || picking || sideChat.busy} onMoveDraftToSideChat={sideChat.move} />}
             {showStop ? (
               <StopButton stop={stop} />
             ) : (

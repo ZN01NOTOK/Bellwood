@@ -11,6 +11,7 @@ import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { idle } from "../sessions.ts";
 import type { StepWorkspacePlan, TaskGraphWorkersBridge } from "../task-graphs.ts";
+import { isSideChatWorkerRow } from "./kind.ts";
 import { ownWorker, workerRow, workerSession } from "./ctx.ts";
 import { directChatSummary } from "./direct-chat.ts";
 import { insertLine, insertPmMessage, isWorkerInFlight, stopQueued } from "./lines.ts";
@@ -112,6 +113,7 @@ export function sendIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArg
   w.persona.assertPmNotArchived(caller.pmId);
   const maxTimeMs = validMaxTimeMs(args.maxTimeMs);
   const worker = ownWorker(w, caller.pmId, args.workerId);
+  if (isSideChatWorkerRow(w.db, worker.id)) throw fail("forbidden", "这是用户的侧聊，不能使用任务 Worker 指令");
   const dedupeKey = routerDeliveryId === undefined ? sendDedupeKey(worker.id) : routerSendDedupeKey(worker.id, routerDeliveryId);
   if (routerDeliveryId !== undefined) {
     const existing = w.db.get<{ id: number }>("SELECT id FROM messages WHERE dedupe_key = ?", dedupeKey);
@@ -147,6 +149,7 @@ export function maxTimeIn(w: WorkersCtx, _p: Pending, caller: PmCaller, args: Hu
   w.persona.assertPmNotArchived(caller.pmId);
   const maxTimeMs = validMaxTimeMs(args.maxTimeMs);
   const worker = ownWorker(w, caller.pmId, args.workerId);
+  if (isSideChatWorkerRow(w.db, worker.id)) throw fail("forbidden", "这是用户的侧聊，不能使用任务 Worker 指令");
   if (worker.status === "ended") throw fail("conflict", `Worker #${worker.id} 已经收工了，不能再改最大时间`);
   if (w.sandboxApprovals.isPendingForWorker(worker.id)) throw fail("conflict", "Worker 还在等用户确认沙箱，尚未开始计时");
   if (!notStarted(worker) && !isWorkerInFlight(w, worker)) {

@@ -95,7 +95,7 @@ describe("task graph cancellation", { timeout: 60_000 }, () => {
     console.info(`Before cancellation:\n${before}\nAfter cancellation:\n${after}\nWorker after cancellation:\n${worker}`);
     expect(worker).toContain("已收工");
     expect((await client.snapshot()).activeTaskGraphs).toEqual([]);
-    expect.soft(after).toContain(`[已取消] plan：Plan · 经手 Worker #${workerId}`);
+    expect.soft(after).toContain(`[已取消] plan：Plan，经手 Worker #${workerId}`);
     expectStoredCancellation(graph.id);
 
     expect(await daemon.terminate()).toEqual({ code: 0, signal: null });
@@ -143,7 +143,7 @@ describe("task graph cancellation", { timeout: 60_000 }, () => {
     expect(result.messageId).toBeNull();
     expectClosedGraph(result.graph, workerId);
     console.info(`Historical graph after upgrade:\n${shown}`);
-    expect.soft(shown).toContain(`[已取消] plan：Plan · 经手 Worker #${workerId}`);
+    expect.soft(shown).toContain(`[已取消] plan：Plan，经手 Worker #${workerId}`);
     expectStoredCancellation(graph.id);
     expect(await upgraded.terminate()).toEqual({ code: 0, signal: null });
   });

@@ -103,7 +103,7 @@ describe("规则（从 web/selectors.ts 搬来，行为不变）", () => {
       sender: "system",
       kind: "text",
       status: "replied",
-      text: "【系统】【Worker #1 · 修 X 已超过最大时间（20m）】...",
+      text: "【系统】【Worker #1（修 X）已超过最大时间（20m）】...",
       meta: { event: "worker.max_time_exceeded", workerId: 1, workerConversationId: 30, maxTimeMs: 1_200_000 },
       createdAt: T0 - 2_000,
     });
@@ -127,7 +127,7 @@ describe("applyReminderChange：守护进程按变化流维护一份状态", () 
     state = applyReminderChange(state, change({ type: "session.status", data: { session: makeSession({ sessionId: 2, conversationId: 2, pmId: 2, activity: "working" }) } }));
     expect(waitingConversations(state, {})).toEqual([1]);
     state = applyReminderChange(state, change({ type: "pm.updated", data: { pm: makePm({ id: 1, name: "小林二号" }) } }));
-    expect(reminderPayload(state, { kind: "waiting", conversationId: 1 }, { id: DEVICE, name: "东京", self: true })?.title).toBe("东京 · 小林二号：等你");
+    expect(reminderPayload(state, { kind: "waiting", conversationId: 1 }, { id: DEVICE, name: "东京", self: true })?.title).toBe("小林二号（东京）：等你");
     state = applyReminderChange(state, change({ type: "conversation.created", data: { conversation: { id: 3, kind: "pm", pmId: 3, projectId: null, title: "新的", createdAt: T0 } } }));
     expect(state.conversations[3]?.messages).toEqual([]);
     const stale = applyReminderChange(state, { seq: 1, type: "session.status", data: { session: makeSession({ sessionId: 1, conversationId: 1, pmId: 1, activity: "working" }) } });
@@ -194,10 +194,10 @@ describe("ReminderTracker：停稳 3 秒、提问一来就提醒、刚开始时�
 describe("reminderPayload：推送只带标题，不带正文", () => {
   const state = reminderStateFrom(snapshot());
 
-  it("标题“设备 · 项目经理：等你 / 等你确定”，点开回到那个对话，同一个项目经理同一个 tag", () => {
+  it("标题“项目经理（设备）：等你 / 等你确定”，点开回到那个对话，同一个项目经理同一个 tag", () => {
     const self = { id: DEVICE, name: "东京", self: true };
-    expect(reminderPayload(state, { kind: "waiting", conversationId: 1 }, self)).toEqual({ title: "东京 · 小林：等你", url: "/#/c/1", tag: `${DEVICE}:pm-1` });
-    expect(reminderPayload(state, { kind: "ask", conversationId: 1 }, self)).toEqual({ title: "东京 · 小林：等你确定", url: "/#/c/1", tag: `${DEVICE}:ask-pm-1` });
+    expect(reminderPayload(state, { kind: "waiting", conversationId: 1 }, self)).toEqual({ title: "小林（东京）：等你", url: "/#/c/1", tag: `${DEVICE}:pm-1` });
+    expect(reminderPayload(state, { kind: "ask", conversationId: 1 }, self)).toEqual({ title: "小林（东京）：等你确定", url: "/#/c/1", tag: `${DEVICE}:ask-pm-1` });
   });
 
   it("别的设备的对话：网址带 #/d/<设备>/", () => {

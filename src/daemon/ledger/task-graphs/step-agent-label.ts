@@ -28,5 +28,5 @@ export function formatStepAgentConfig(
   }
   if (node.noOuterSandbox === true) parts.push("申请取消外层沙箱");
   if (node.maxTimeMs != null) parts.push(`时间预算 ${formatDurationShort(node.maxTimeMs)}`);
-  return parts.join(" · ");
+  return parts.join("，");
 }

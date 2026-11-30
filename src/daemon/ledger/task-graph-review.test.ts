@@ -286,7 +286,7 @@ describe("审查步骤只查不修", () => {
       reviewVerdict: "PASS+NOTES",
       verifiedCommit: sha.slice(0, 8),
     });
-    expect(shown.text).toContain(`审查 PASS+NOTES · 验证提交 ${sha.slice(0, 8)}`);
+    expect(shown.text).toContain(`审查 PASS+NOTES，验证提交 ${sha.slice(0, 8)}`);
     expect(shown.text).not.toContain("提交状态");
   });
 
@@ -403,7 +403,7 @@ describe("审查步骤只查不修", () => {
     const node = graphNow(graph.id).nodes[1]!;
     expect(stateOf(node)).toBe("done");
     expect(node.artifact).toMatchObject({ reviewVerdict: "PASS", verifiedCommit: sha.slice(0, 8) });
-    expect(ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).text).toContain(`审查 PASS · 验证提交 ${sha.slice(0, 8)}`);
+    expect(ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).text).toContain(`审查 PASS，验证提交 ${sha.slice(0, 8)}`);
   });
 
   it("审查结论文件写进“文件”栏：核对通过后挂到步骤上，标了 confirm 的审查步骤的检查点卡和总助拍板卡都带它", async () => {

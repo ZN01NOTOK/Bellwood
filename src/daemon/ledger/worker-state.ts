@@ -58,7 +58,7 @@ export function formatBackgroundTasksSummary(
   maxShown = WORKER_SHOW_BACKGROUND_TASKS_MAX,
 ): string[] {
   const lines = tasks.slice(0, maxShown).map(({ label, startedAt }) =>
-    `- ${label || "（没有描述）"} · 已运行 ${formatDuration(Math.max(0, now - startedAt))}`);
+    `- ${label || "（没有描述）"}，已运行 ${formatDuration(Math.max(0, now - startedAt))}`);
   if (tasks.length > maxShown) lines.push(`…另有 ${tasks.length - maxShown} 个`);
   return lines;
 }

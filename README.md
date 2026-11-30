@@ -8,7 +8,7 @@
 
 One continuous conversation per project, orchestrating coding agents from any vendor inside isolated workspaces, with one entry point across your computers and direct Feishu support without a server.
 
-**[Project Manager](#one-conversation-for-the-whole-project)** &nbsp;·&nbsp; **[Router & Feishu](#one-entry-point-across-devices-and-feishu)** &nbsp;·&nbsp; **[Quick start](#quick-start)** &nbsp;·&nbsp; **[Security & Terms](#security-and-terms)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
+**[Project Manager](#one-conversation-for-the-whole-project)** &nbsp;&nbsp;&nbsp; **[Router & Feishu](#one-entry-point-across-devices-and-feishu)** &nbsp;&nbsp;&nbsp; **[Quick start](#quick-start)** &nbsp;&nbsp;&nbsp; **[Security & Terms](#security-and-terms)** &nbsp;&nbsp;&nbsp; **English**, [简体中文](README.zh-CN.md)
 
 <br>
 
@@ -206,7 +206,7 @@ hub caps                                                   # list available capa
 Bellwood does not proxy or resell model APIs. It runs official CLIs locally under **your own account or API key**. Review each provider's terms before use; this project cannot grant permission on a vendor's behalf:
 
 - **Google Antigravity (`agy`).** Section 6 of the [Google Antigravity Additional Terms](https://antigravity.google/terms/) prohibits accessing the service through third-party software, tools, or services and warns of account suspension or termination. Google has not clarified whether driving the official `agy` CLI locally in headless mode falls under this clause; treat it as a real risk and decide for yourself.
-- **Other providers:** [Claude Code](https://code.claude.com/docs/en/legal-and-compliance) · [Codex](https://openai.com/policies/row-terms-of-use/) · [Pi (MIT)](https://pi.dev) · [DeepSeek Harness (MIT)](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) · [Cursor](https://cursor.com/terms-of-service) · [OpenCode (MIT)](https://opencode.ai) · [Kimi Code](https://www.kimi.com/code/docs/en/).
+- **Other providers:** [Claude Code](https://code.claude.com/docs/en/legal-and-compliance), [Codex](https://openai.com/policies/row-terms-of-use/), [Pi (MIT)](https://pi.dev), [DeepSeek Harness (MIT)](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html), [Cursor](https://cursor.com/terms-of-service), [OpenCode (MIT)](https://opencode.ai), [Kimi Code](https://www.kimi.com/code/docs/en/).
 
 ### Contributing and license
 

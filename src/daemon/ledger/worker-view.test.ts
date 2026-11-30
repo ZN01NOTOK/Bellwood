@@ -400,7 +400,7 @@ describe("模型名、思考程度：和网页右栏、资料页一样的写法"
     const list = ledger.hubCall(lin.sessionId, "worker.list", {}, {}).text.split("\n");
     for (const id of ids) {
       const shown = show(id).text.match(/，模型 (.+)，思考程度 (.+)$/m)!;
-      expect(list.find((l) => l.startsWith(`#${id} `))).toContain(`模型 ${shown[1]} · 思考程度 ${shown[2]}`);
+      expect(list.find((l) => l.startsWith(`#${id} `))).toContain(`模型 ${shown[1]}，思考程度 ${shown[2]}`);
     }
   });
 
@@ -778,8 +778,8 @@ describe("hub worker search", () => {
     expect(hits.map((h) => h.where)).toEqual(["task", "title"]);
     const text = search(["按钮"]).text;
     expect(text).toContain("搜到 2 处包含 “按钮”");
-    expect(text).toContain(`#${w}“修登录” · 进行中 · 汇报 #1：`);
-    expect(text).toContain(`#${w}“修登录” · 进行中 · 任务：登录页的 Bug：点按钮没反应`);
+    expect(text).toContain(`#${w}“修登录”，进行中，汇报 #1：`);
+    expect(text).toContain(`#${w}“修登录”，进行中，任务：登录页的 Bug：点按钮没反应`);
     expect(search(["handler"]).data.hits).toMatchObject([{ workerId: w, where: "report", report: 1 }]);
   });
 
@@ -804,7 +804,7 @@ describe("hub worker search", () => {
     expect(search(["alpha"], undefined, zhou.sessionId).data.hits.map((h) => h.workerId)).toEqual([theirs]);
     ledger.hubCall(lin.sessionId, "worker.end", { workerId: mine }, {});
     const text = search(["alpha"]).text;
-    expect(text).toContain(`#${mine}“我的” · 已收工 · 任务：`);
+    expect(text).toContain(`#${mine}“我的”，已收工，任务：`);
   });
 
   it("最新的在前：按汇报或派活的时间倒序", () => {

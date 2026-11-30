@@ -549,7 +549,7 @@ describe("createFeishuService：唤醒规则", () => {
     await settle();
     const [m] = userMessages(lin.conversationId);
     const prefixes = ledger.deliveryOf(m!).prefixes.join("\n");
-    expect(prefixes).toMatch(/^【飞书 · .+（主人）】/);
+    expect(prefixes).toMatch(/^【飞书：.+（主人）】/);
     expect(prefixes).toContain("群里之前的讨论");
     expect(prefixes).toContain("李四（访客）：先看注册页");
     say(chat, "再看下首页", { mention: true });
@@ -1425,7 +1425,7 @@ describe("createFeishuService：总助单聊", () => {
     expect(inRouter.chatId).toBe(routerChat());
     const routerCard = routerCards.filter((c) => c.data.includes("发版吗")).find((c) => c.data.includes("打开项目群"))!;
     expect(buttonValues(routerCard.data)).toContainEqual({ kind: "choose", card: { kind: "ask", askMessageId: askId }, optionIndex: 0, d: DEVICE.id });
-    expect(JSON.parse(routerCards.find((c) => c.data.includes("登录页做完了"))!.data).header.title.content).toBe("简报 · 小林");
+    expect(JSON.parse(routerCards.find((c) => c.data.includes("登录页做完了"))!.data).header.title.content).toBe("简报（小林）");
   });
 
   it("在单聊里点选项后账本记下回答，项目群里那张卡同时改成已定案；反过来在群里点，单聊那条也改", async () => {

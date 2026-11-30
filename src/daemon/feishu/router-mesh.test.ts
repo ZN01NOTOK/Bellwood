@@ -281,10 +281,10 @@ describe("双机组网下的总助单聊", () => {
       expect(post?.chatId).toBe(routerChatId);
       expect(fake.sent.some((s) => s.messageId === post!.messageId && s.chatId === routerChatId)).toBe(true);
     }
-    expect(titleOf(cardJson(fake, posts.report!.cardId))).toBe("简报 · agent-hub");
-    expect(titleOf(cardJson(fake, posts.decision!.cardId))).toBe("等你确定 · agent-hub");
-    expect(titleOf(cardJson(fake, posts.gate!.cardId))).toBe("检查点 · agent-hub");
-    expect(titleOf(cardJson(fake, posts.blocker!.cardId))).toBe("要你动手 · 官网");
+    expect(titleOf(cardJson(fake, posts.report!.cardId))).toBe("简报（agent-hub）");
+    expect(titleOf(cardJson(fake, posts.decision!.cardId))).toBe("等你确定（agent-hub）");
+    expect(titleOf(cardJson(fake, posts.gate!.cardId))).toBe("检查点（agent-hub）");
+    expect(titleOf(cardJson(fake, posts.blocker!.cardId))).toBe("要你动手（官网）");
     for (const post of [posts.decision, posts.gate, posts.blocker]) {
       const values = buttonValues(cardJson(fake, post!.cardId)).map(decodeFeishuActionValue);
       expect(values.length).toBeGreaterThan(0);

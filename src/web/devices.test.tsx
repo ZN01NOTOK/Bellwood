@@ -360,14 +360,14 @@ describe("跨设备的等你确定", () => {
     expect(within(nav()).queryByRole("region", { name: "Needs You" })).toBeNull();
   });
 
-  it("别的设备新来的提问也弹通知，标题前面是设备名", async () => {
+  it("别的设备新来的提问也弹通知，标题在项目经理名字后标出设备名", async () => {
     const { FakeNotification } = await import("./test-utils.ts");
     installFakeNotification("granted");
     const fleet = new Fleet(onePm("小林"), onePm("阿青"));
     await boot(fleet);
     await within(rail()).findByRole("button", { name: /^东京/ });
     act(() => lastSocket("tokyo").push({ seq: 11, type: "message.created", data: { message: ask(6, "东京要确定") } }));
-    await waitFor(() => expect(FakeNotification.instances.map((n) => n.title)).toEqual(["东京 · 阿青: Needs You"]));
+    await waitFor(() => expect(FakeNotification.instances.map((n) => n.title)).toEqual(["阿青 (东京): Needs You"]));
   });
 });
 

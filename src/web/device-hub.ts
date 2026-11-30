@@ -388,6 +388,8 @@ export class DeviceHub {
         void invalidateAccount(this.qc);
         this.onAccountUpdated?.();
       }
+    } else if (message.type === "session.stream") {
+      return;
     } else if (message.type === "resync") {
       if (!this.remote) void invalidateAccount(this.qc);
       void this.resync(connection);

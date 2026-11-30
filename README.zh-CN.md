@@ -8,7 +8,7 @@
 
 每个项目一条连续对话，把不同厂商的编码 Agent 放进隔离工作区并行推进；一个入口统筹所有电脑，免服务器直连飞书。
 
-**[项目经理](#一个会话管住整个项目)** &nbsp;·&nbsp; **[跨设备与飞书](#一个入口管所有项目也能直连飞书)** &nbsp;·&nbsp; **[快速开始](#快速开始)** &nbsp;·&nbsp; **[安全与声明](#安全边界与声明)** &nbsp;·&nbsp; [English](README.md) · **简体中文**
+**[项目经理](#一个会话管住整个项目)** &nbsp;&nbsp;&nbsp; **[跨设备与飞书](#一个入口管所有项目也能直连飞书)** &nbsp;&nbsp;&nbsp; **[快速开始](#快速开始)** &nbsp;&nbsp;&nbsp; **[安全与声明](#安全边界与声明)** &nbsp;&nbsp;&nbsp; [English](README.md)、**简体中文**
 
 <br>
 
@@ -206,7 +206,7 @@ hub caps                                                   # 查看当前项目�
 Bellwood 不代理也不转售模型 API，仅在你本机用**你自己的账号或 API Key** 调用各家官方 CLI。使用前请自行确认所用订阅条款，本项目无法替任何厂商背书：
 
 - **Google Antigravity (`agy`)**：[Google Antigravity 附加条款](https://antigravity.google/terms/)第 6 条禁止使用第三方软件、工具或服务访问该服务，违规可能导致账号被暂停或终止。Google 尚未明确本机无头调用官方 `agy` CLI 是否适用此条，请将其视为真实风险自行决定。
-- **其他厂商**：[Claude Code](https://code.claude.com/docs/en/legal-and-compliance) · [Codex](https://openai.com/policies/row-terms-of-use/) · [Pi (MIT)](https://pi.dev) · [DeepSeek Harness (MIT)](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html) · [Cursor](https://cursor.com/terms-of-service) · [OpenCode (MIT)](https://opencode.ai) · [Kimi Code](https://www.kimi.com/code/docs/)。
+- **其他厂商**：[Claude Code](https://code.claude.com/docs/en/legal-and-compliance)、[Codex](https://openai.com/policies/row-terms-of-use/)、[Pi (MIT)](https://pi.dev)、[DeepSeek Harness (MIT)](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html)、[Cursor](https://cursor.com/terms-of-service)、[OpenCode (MIT)](https://opencode.ai)、[Kimi Code](https://www.kimi.com/code/docs/)。
 
 ### 参与贡献与许可证
 

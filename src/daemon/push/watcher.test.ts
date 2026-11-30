@@ -43,10 +43,10 @@ afterEach(() => {
 });
 
 describe("createReminderWatcher", () => {
-  it("hub ask：一来就推一次，标题“设备 · 项目经理：等你确定”，不带正文", async () => {
+  it("hub ask：一来就推一次，标题“项目经理（设备）：等你确定”，不带正文", async () => {
     watcher.apply(ask(2));
     await vi.advanceTimersByTimeAsync(REMINDER_EVALUATE_DELAY_MS);
-    expect(pushed).toEqual([{ title: "东京 · 小林：等你确定", url: "/#/c/1", tag: `${DEVICE.id}:ask-pm-1` }]);
+    expect(pushed).toEqual([{ title: "小林（东京）：等你确定", url: "/#/c/1", tag: `${DEVICE.id}:ask-pm-1` }]);
     watcher.apply(change({ type: "message.updated", data: { message: makeMessage({ id: 2, meta: { needsUser: true } }) } }));
     await vi.advanceTimersByTimeAsync(WAITING_SETTLE_MS * 2);
     expect(pushed).toHaveLength(1);
@@ -59,7 +59,7 @@ describe("createReminderWatcher", () => {
     await vi.advanceTimersByTimeAsync(REMINDER_EVALUATE_DELAY_MS + WAITING_SETTLE_MS - 1);
     expect(pushed).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(pushed).toEqual([{ title: "东京 · 小林：等你", url: "/#/c/1", tag: `${DEVICE.id}:pm-1` }]);
+    expect(pushed).toEqual([{ title: "小林（东京）：等你", url: "/#/c/1", tag: `${DEVICE.id}:pm-1` }]);
 
     watcher.apply(change({ type: "message.created", data: { message: makeUserMessage({ id: 3, createdAt: Date.now() }) } }));
     watcher.apply(change({ type: "session.status", data: { session: makeSession({ sessionId: 1, conversationId: 1, pmId: 1, activity: "working" }) } }));

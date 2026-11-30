@@ -14,6 +14,7 @@ import {
   isQuietMessage,
   serverInfoFor,
   vendorLabel,
+  workerReportHeader,
 } from "../shared/index.ts";
 import type {
   AddScheduleRequest,
@@ -197,7 +198,7 @@ export function makeWorkerLine(
     sessionId: null,
     kind: "worker",
     workerId: meta.workerId,
-    text: `【Worker #${meta.workerId} · ${meta.title} 的汇报】`,
+    text: workerReportHeader(meta.workerId, meta.title),
     meta,
     dedupeKey: `worker:${meta.workerId}:${meta.event}:${rest.id}`,
     ...rest,

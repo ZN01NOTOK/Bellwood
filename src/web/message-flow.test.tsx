@@ -644,7 +644,7 @@ describe("system inputs and progress across turns", () => {
 
   it("S6: an overdue agenda reminder renders collapsed with a Reminder tag and expands its items", async () => {
     const notice = makeSystemMessage({
-      id: 1, status: "replied", text: "【这些事等你处理超过 15 分钟了】\n- 图 #141「取消残留」1 个步骤 · 全部做完，等你验收交付",
+      id: 1, status: "replied", text: "【这些事等你处理超过 15 分钟了】\n- 图 #141「取消残留」1 个步骤，全部做完，等你验收交付",
       meta: {
         event: "pm.wakeup", source: "task_graph", ref: "agenda:overdue:1:1-0000000000000000",
         subject: { kind: "pm.agenda", trigger: "overdue", refs: ["graph:141:ready@1000"], round: 1 },

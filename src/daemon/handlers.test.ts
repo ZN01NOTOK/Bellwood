@@ -578,7 +578,7 @@ describe("session.send 处理函数：任务图交付单发送前异步补齐 di
   it("命中 graphDeliveryProbeTarget 时并行探 diff 与 PR、写回正文后再送入 driver.send；探测抛错也不阻断投递", async () => {
     let stored = message({
       sender: "system",
-      text: "【任务图 #3 · 改造 待交付】\n原始正文",
+      text: "【任务图 #3，改造 待交付】\n原始正文",
       meta: { event: "task_graph.ready_to_finish", graphId: 3, seq: 1, diffProbed: false },
     });
     const { d, send } = deps();
@@ -617,7 +617,7 @@ describe("session.send 处理函数：任务图交付单发送前异步补齐 di
     expect(send).toHaveBeenCalledWith(1, {
       messageIds: [7],
       source: "system",
-      text: "【任务图 #3 · 改造 待交付】\n原始正文\n文件数=1 PR=42",
+      text: "【任务图 #3，改造 待交付】\n原始正文\n文件数=1 PR=42",
     });
   });
 });

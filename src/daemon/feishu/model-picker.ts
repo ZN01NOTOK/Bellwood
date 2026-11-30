@@ -138,10 +138,10 @@ export function buildPmModelSection(agent: FeishuPmModelView, catalogs: readonly
   }
 
   const modelText = split.model === null ? defaultModelOption(catalog) : modelLabel(agent.vendor, split.model, catalog);
-  const effortPart = efforts.length > 1 ? ` · **${effortLabel(split.effort, agent.vendor, catalog)}**` : "";
+  const effortPart = efforts.length > 1 ? `，**${effortLabel(split.effort, agent.vendor, catalog)}**` : "";
   const switchNote = agent.switchingToVendor ? `\n正在切到 **${vendorLabel(agent.switchingToVendor)}**，当前这一轮跑完生效。` : "";
   return {
-    summary: `当前：**${vendorLabel(agent.vendor)}** · **${modelText}**${effortPart}${switchNote}`,
+    summary: `当前：**${vendorLabel(agent.vendor)}**，**${modelText}**${effortPart}${switchNote}`,
     selects,
     fixedEffortNote,
   };
@@ -198,7 +198,7 @@ export function buildRouterModelSection(settings: RouterSettings, catalogs: read
   if (settings.vendor === null) {
     const previewCatalog = preview.ok ? catalogForVendor(catalogs, preview.vendor) : undefined;
     const summary = preview.ok
-      ? `当前：**Auto（自动）** · 实际选用 **${vendorLabel(preview.vendor)} · ${modelShortLabel(preview.vendor, preview.model, previewCatalog)} · ${effortLabel(preview.effort, preview.vendor, previewCatalog)}**`
+      ? `当前：**Auto（自动）**，实际选用 **${vendorLabel(preview.vendor)}，${modelShortLabel(preview.vendor, preview.model, previewCatalog)}，${effortLabel(preview.effort, preview.vendor, previewCatalog)}**`
       : `当前：**Auto（自动）**\n${preview.message}`;
     return { summary, selects: [vendorSelect], fixedEffortNote: null };
   }
@@ -229,7 +229,7 @@ export function buildRouterModelSection(settings: RouterSettings, catalogs: read
     fixedEffortNote = null;
   }
   const effortPart =
-    supportedEfforts.length > 1 && choice.effort !== null ? ` · **${effortLabel(choice.effort, settings.vendor, selectedCatalog)}**` : "";
+    supportedEfforts.length > 1 && choice.effort !== null ? `，**${effortLabel(choice.effort, settings.vendor, selectedCatalog)}**` : "";
   const fallbackNote =
     preview.ok && preview.fallbackFromPreferred !== undefined
       ? `\n${vendorOptionLabel(selectedCatalog)} 暂不可用，当前自动回退到 **${vendorLabel(preview.vendor)}**。`
@@ -237,7 +237,7 @@ export function buildRouterModelSection(settings: RouterSettings, catalogs: read
         ? `\n${preview.message}`
         : "";
   return {
-    summary: `当前：**${vendorLabel(settings.vendor)}** · **${modelLabel(settings.vendor, choice.model, selectedCatalog)}**${effortPart}${fallbackNote}`,
+    summary: `当前：**${vendorLabel(settings.vendor)}**，**${modelLabel(settings.vendor, choice.model, selectedCatalog)}**${effortPart}${fallbackNote}`,
     selects,
     fixedEffortNote,
   };

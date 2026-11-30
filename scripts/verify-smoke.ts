@@ -25,6 +25,7 @@ import {
   type VerifyStepTracker,
 } from "./verify-diagnostics.ts";
 import { verifyProjectListHeader } from "./verify-list-header.ts";
+import { verifyReadmeDiagrams } from "./verify-readme-diagrams.ts";
 import { verifySettingsKeyboard } from "./verify-settings-keyboard.ts";
 import { verifyShellWidths } from "./verify-shell-widths.ts";
 import { digestOf, lostAfterRestart, sendAndAwaitReply, type RoundTrip } from "./verify-steps.ts";
@@ -240,6 +241,7 @@ async function runChromiumChecks(
   checkComposer: boolean,
   conversationId: number | undefined,
 ): Promise<RoundTrip> {
+  await tracker.runPhase("README diagram spacing", () => verifyReadmeDiagrams(browser, join(REPO_ROOT, "docs/screenshots/readme")));
   const pageErrors: string[] = [];
   const page = await tracker.runPhase("浏览器渲染工作台", async () => {
     const p = await browser.newPage({ viewport: { width: 1280, height: 800 } });

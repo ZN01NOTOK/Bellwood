@@ -43,7 +43,7 @@ import {
   unwrapWorkerReportText,
   workerEventOf,
   workerLineText,
-  workerReportHeader,
+  isWorkerReportHeader,
   isWorkerEndLine,
   type AgentVendor,
   type ConversationId,
@@ -399,7 +399,7 @@ const OUTCOME_WORKER_EVENTS: ReadonlySet<WorkerMessageMeta["event"]> = new Set([
 function extractWorkerReportBody(line: WorkerMessageMeta, text: string): string | null {
   if (line.event !== "report") return null;
   const trimmed = text.trim();
-  if (trimmed === "" || trimmed === workerReportHeader(line.workerId, line.title) || trimmed === workerLineText(line)) return null;
+  if (trimmed === "" || isWorkerReportHeader(line.workerId, line.title, trimmed) || trimmed === workerLineText(line)) return null;
   const unwrapped = unwrapWorkerReportText({ id: line.workerId, title: line.title }, text).trim();
   return unwrapped === "" ? null : unwrapped;
 }

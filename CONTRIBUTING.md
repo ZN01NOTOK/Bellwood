@@ -24,11 +24,11 @@ Run these four commands. All four must pass.
 ```sh
 pnpm lint
 pnpm typecheck
-pnpm test:related   # every test affected by your branch, not only the tests next to the files you changed
+pnpm test:related   # changed tests, co-located tests, vendor tests and lightweight guards
 pnpm verify         # real daemon plus headless Chromium smoke check
 ```
 
-`pnpm test:related` compares your branch with `origin/main`, so run `git fetch origin main` first. Do not run the whole suite locally unless `pnpm test:related` decides to. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
+`pnpm test:related` compares your branch with `origin/main`, so run `git fetch origin main` first. Every PR runs the full suite across four Ubuntu shards in CI. Linux `bwrap` sandbox and Windows tests only run in the cloud, so their PR checks are their tests.
 
 ## Pull requests
 

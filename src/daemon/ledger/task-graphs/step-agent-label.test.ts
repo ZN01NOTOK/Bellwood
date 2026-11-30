@@ -8,7 +8,7 @@ const context = { pmVendor: "claude", modelCatalog: bundledModelCatalog, modelSh
 describe("graph step agent placeholders", () => {
   it("includes configured labels, marks PM inheritance, and omits slim snapshot rows", () => {
     expect(formatStepAgentConfig({ vendor: "codex", model: "gpt-5.4", effort: "high" }, context)).toMatch(/厂商 Codex.*模型 .*5\.4.*思考程度 High/);
-    expect(formatStepAgentConfig({ vendor: null, model: null, effort: null }, context)).toMatch(/Claude Code（跟项目经理） · 模型 .+ · 思考程度 默认/);
+    expect(formatStepAgentConfig({ vendor: null, model: null, effort: null }, context)).toMatch(/Claude Code（跟项目经理），模型 .+，思考程度 默认/);
     expect(formatStepAgentConfig({}, context)).toBeNull();
   });
 });
@@ -34,7 +34,7 @@ describe("hub graph inventory", () => {
     ] }) });
     for (const text of [patched.text, show(), f.hub("graph.list", {}).text]) {
       expect(text).not.toMatch(codex);
-      expect(text).toMatch(/厂商 Claude Code · 模型 Haiku 5\.5 · 思考程度 Low/);
+      expect(text).toMatch(/厂商 Claude Code，模型 Haiku 5\.5，思考程度 Low/);
     }
   });
 });

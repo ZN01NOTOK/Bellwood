@@ -73,7 +73,7 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
 
       const preamble = f.ledger.sessionPreamble(next)!;
       expect(preamble).toContain(PM_AGENDA_PREAMBLE_HEADING);
-      expect(preamble.split(PM_AGENDA_PREAMBLE_HEADING)[1]).toContain(`图 #${graphId}「取消残留」1 个步骤 · 全部做完，等你验收交付`);
+      expect(preamble.split(PM_AGENDA_PREAMBLE_HEADING)[1]).toContain(`图 #${graphId}「取消残留」1 个步骤，全部做完，等你验收交付`);
       expect(preamble).not.toContain("## 未完结的任务图（账本实时状态）");
 
       const queued = f.pmMessages().filter((m) => m.sessionId === next && m.status === "queued");
@@ -103,7 +103,7 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
       f.ledger.editPersona(f.lin.pmId, { vendor: "codex", model: "gpt-6-luna" }, { kind: "user" });
       const next = pmSessions()[1]!;
       const notice = f.pmMessages().find((m) => m.sessionId === next && m.status === "queued")!;
-      expect(f.ledger.deliverySuffix!(next, [notice.id]).text).toMatch(/^【清单 v1 · /u);
+      expect(f.ledger.deliverySuffix!(next, [notice.id]).text).toMatch(/^【清单 v1，/u);
     });
 
     it("a handover deletes the old session's list cursor, and a late write to that session does not bring it back", async () => {

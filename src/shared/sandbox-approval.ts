@@ -204,13 +204,13 @@ export function resolveOuterSandboxLaunchMode(input: OuterSandboxLaunchCheckInpu
 
 export function formatSandboxApprovalCardText(approval: SandboxApprovalCardInput, locale: "en" | "zh" = "en"): string {
   if (locale === "zh") return [
-    `Worker #${approval.workerId} · ${approval.workerTitle}`,
+    `Worker #${approval.workerId}（${approval.workerTitle}）`,
     `任务：${approval.taskSummary}`,
     "取消 Bellwood 外层沙箱后，厂商的内置沙箱仍可读取磁盘上的文件，包括 Bellwood 的 state/ 目录和凭据。",
     "批准只对这一个 Worker 有效，收工即作废。",
   ].join("\n\n");
   return [
-    `Worker #${approval.workerId} · ${approval.workerTitle}`,
+    `Worker #${approval.workerId} (${approval.workerTitle})`,
     `Task: ${approval.taskSummary}`,
     "Without Bellwood’s outer sandbox, the provider’s sandbox can read files across your disk, including Bellwood’s state/ directory and credentials.",
     "Approval applies to this Worker until it ends.",

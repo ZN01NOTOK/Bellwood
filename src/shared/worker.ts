@@ -200,15 +200,23 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
 }
 
 export function workerReportHeader(workerId: WorkerId, title: string): string {
-  return `【Worker #${workerId} · ${title} 的汇报】`;
+  return `【Worker #${workerId}（${title}）的汇报】`;
+}
+
+function reportHeaders(workerId: WorkerId, title: string): string[] {
+  return [workerReportHeader(workerId, title), `【Worker #${workerId} ${String.fromCharCode(0xb7)} ${title} 的汇报】`];
+}
+
+export function isWorkerReportHeader(workerId: WorkerId, title: string, header: string): boolean {
+  return reportHeaders(workerId, title).includes(header);
 }
 
 const GRAPH_WAIT_ENVELOPE_HEAD = /^【任务图 #\d+[^\n]*等你处理】[^\n]*\n\n/u;
 const GRAPH_WAIT_ENVELOPE_TAIL = /\n\n(?:回答或打回|换人)：[^\n]+。$/u;
 
 export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, text: string): string {
-  const head = `${workerReportHeader(worker.id, worker.title)}\n\n`;
-  let body = text.startsWith(head) ? text.slice(head.length) : text;
+  const header = reportHeaders(worker.id, worker.title).find((prefix) => text.startsWith(`${prefix}\n\n`));
+  let body = header === undefined ? text : text.slice(header.length + 2);
   if (GRAPH_WAIT_ENVELOPE_HEAD.test(body)) {
     body = body.replace(GRAPH_WAIT_ENVELOPE_HEAD, "").replace(GRAPH_WAIT_ENVELOPE_TAIL, "");
   }

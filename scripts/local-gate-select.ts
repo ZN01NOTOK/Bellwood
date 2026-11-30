@@ -1,0 +1,350 @@
+import { posix, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { LOCAL_GATE_MAX_FILES_PER_PR, LOCAL_GATE_TARGET_MAX_MS } from "../src/shared/limits.ts";
+
+export const ENV_TEST_MAX_WORKERS = "BELLWOOD_TEST_MAX_WORKERS";
+
+export const BENCHMARK_HISTORICAL_PRS = [
+  "88d616f1",
+  "5cb98a8c",
+  "df3e0e83",
+  "b8f11057",
+  "45318818",
+  "fca449c2",
+  "1bd1d2a3",
+  "33fb616e",
+  "40624c8a",
+  "4a3fdac6",
+  "cfa37dfa",
+  "7d635bb8",
+] as const;
+
+export interface VitestProjectSpec {
+  readonly name: string;
+  readonly include: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly setupFiles?: readonly string[];
+}
+
+export interface ScopedSourceGuard {
+  readonly testFile: string;
+  readonly include: readonly string[];
+  readonly exclude?: readonly string[];
+}
+
+export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
+  {
+    testFile: "src/daemon/platform/win32.test.ts",
+    include: ["src/**/*.ts", "src/**/*.tsx"],
+    exclude: ["**/*.test.ts", "**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/card-corners.test.tsx",
+    include: ["src/web/**/*.ts", "src/web/**/*.tsx"],
+    exclude: ["**/*.test.ts", "**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/info-style.test.tsx",
+    include: ["src/web/**/*.tsx"],
+    exclude: ["**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/lib/palette.test.ts",
+    include: ["src/web/**/*.tsx"],
+    exclude: ["**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/ui/icons.test.ts",
+    include: ["src/web/**/*.ts", "src/web/**/*.tsx"],
+    exclude: ["**/*.test.ts", "**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/ui-scale.test.tsx",
+    include: ["src/web/components/**/*.tsx", "src/web/ui/**/*.tsx"],
+    exclude: ["**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/ui/ui-standard.test.tsx",
+    include: ["src/web/components/**/*.tsx", "src/web/ui/**/*.tsx", "src/web/main.tsx"],
+    exclude: ["**/*.test.tsx"],
+  },
+  {
+    testFile: "src/web/motion.test.tsx",
+    include: ["src/web/components/Conversation.tsx", "src/web/components/WorkerConversation.tsx"],
+  },
+  {
+    testFile: "src/web/charts.test.tsx",
+    include: [
+      "src/web/components/Markdown.tsx",
+      "src/web/components/CodeBlock.tsx",
+      "src/web/components/ChartBlock.tsx",
+      "src/web/charts/registry.ts",
+      "src/web/charts/cache.ts",
+      "src/web/charts/remark-chart-blocks.ts",
+      "src/web/charts/theme.ts",
+    ],
+  },
+  {
+    testFile: "src/daemon/store/migrate.test.ts",
+    include: ["migrations/**"],
+  },
+  {
+    testFile: "scripts/staged-lockfile.test.ts",
+    include: ["pnpm-lock.yaml"],
+  },
+];
+
+export type SelectionReasonKind = "changed-test" | "colocated-test" | "vendor-test" | "scoped-guard" | "always-run-guard";
+
+export interface SelectionReason {
+  readonly kind: SelectionReasonKind;
+  readonly triggerFile?: string;
+}
+
+export interface SelectFastLocalTestsInput {
+  readonly changedFiles: readonly string[];
+  readonly allTestFiles: readonly string[];
+  readonly projects: readonly VitestProjectSpec[];
+  readonly alwaysRunTests: readonly string[];
+  readonly scopedGuards?: readonly ScopedSourceGuard[];
+  readonly platform?: NodeJS.Platform;
+}
+
+export interface FastLocalTestPlan {
+  readonly testFiles: readonly string[];
+  readonly totalTestFiles: number;
+  readonly reasons: ReadonlyMap<string, readonly SelectionReason[]>;
+  readonly cloudFallbackNotes: readonly string[];
+}
+
+export interface LocalConcurrencyInput {
+  readonly vitestArgs: readonly string[];
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cpuCount: number;
+  readonly testFileCount: number;
+  readonly maxWorkersCap: number;
+}
+
+export interface LocalConcurrencyPlan {
+  readonly maxWorkers: number | undefined;
+  readonly source: "cli" | "env" | "ci" | "local-default";
+  readonly extraArgs: readonly string[];
+}
+
+export interface ParsedTestRelatedArgs {
+  readonly base: string;
+  readonly dryRun: boolean;
+  readonly explain: boolean;
+  readonly vitestArgs: readonly string[];
+}
+
+export interface GateSampleMeasurement {
+  readonly sha: string;
+  readonly selectedFiles: number;
+  readonly wallMs: number;
+}
+
+export interface GateBudgetOptions {
+  readonly requiredShas?: readonly string[];
+  readonly maxFilesPerSample?: number;
+  readonly maxMedianFiles?: number;
+  readonly maxWallMsPerSample?: number;
+}
+
+export interface GateBudgetVerdict {
+  readonly ok: boolean;
+  readonly medianFiles: number;
+  readonly maxFiles: number;
+  readonly medianWallMs: number;
+  readonly maxWallMs: number;
+  readonly violations: readonly string[];
+}
+
+const DEFAULT_BASE = "origin/main";
+const CONFIG_TRIGGER = /(?:^|\/)(?:vitest(?:\.[^/]+)?\.config\.[cm]?[jt]s|vite(?:\.[^/]+)?\.config\.[cm]?[jt]s|tsconfig(?:\.[^/]+)?\.json)$/;
+const CLI_WORKER_FLAG = /^--(maxWorkers|max-workers)(?:=|$)|^--no-file-parallelism$|^--(fileParallelism|file-parallelism)=false$|^--single-thread$/;
+const POSITIVE_INT = /^[1-9]\d*$/;
+
+export function toRepoPosixPath(filePath: string): string {
+  return posix.normalize(filePath.replaceAll("\\", "/"));
+}
+
+export async function loadVitestProjectSpecs(repoRoot: string, platform?: NodeJS.Platform): Promise<VitestProjectSpec[]> {
+  const baseUrl = pathToFileURL(resolve(repoRoot, "vitest.config.ts")).href;
+  let loaded: { default?: unknown };
+  if (platform !== undefined && platform !== process.platform) {
+    // Load vitest/config under the host platform first so native rolldown bindings resolve before swapping process.platform.
+    await import("vitest/config");
+    const desc = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { ...desc, value: platform });
+    try {
+      loaded = (await import(`${baseUrl}?platform=${platform}`)) as { default?: unknown };
+    } finally {
+      if (desc) Object.defineProperty(process, "platform", desc);
+    }
+  } else {
+    loaded = (await import(baseUrl)) as { default?: unknown };
+  }
+  const rawConfig =
+    typeof loaded.default === "function"
+      ? await (loaded.default as (env: { command: string; mode: string }) => unknown)({ command: "serve", mode: "test" })
+      : loaded.default;
+  const testConfig = (rawConfig as { test?: { projects?: unknown[]; include?: string[]; exclude?: string[]; setupFiles?: string | string[] } } | undefined)?.test;
+  if (!testConfig) throw new Error("vitest.config.ts did not export a test configuration");
+
+  const normalizeList = (value: unknown): string[] | undefined => {
+    if (typeof value === "string") return [toRepoPosixPath(value)];
+    if (Array.isArray(value)) return value.filter((v): v is string => typeof v === "string").map(toRepoPosixPath);
+    return undefined;
+  };
+
+  if (Array.isArray(testConfig.projects) && testConfig.projects.length > 0) {
+    return testConfig.projects.map((entry, idx) => {
+      const cfg = ((entry as { test?: Record<string, unknown> }).test ?? entry) as Record<string, unknown>;
+      return {
+        name: typeof cfg.name === "string" ? cfg.name : `project-${idx}`,
+        include: normalizeList(cfg.include) ?? [],
+        exclude: normalizeList(cfg.exclude),
+        setupFiles: normalizeList(cfg.setupFiles),
+      };
+    });
+  }
+
+  return [
+    {
+      name: "default",
+      include: normalizeList(testConfig.include) ?? ["**/*.test.{ts,tsx}"],
+      exclude: normalizeList(testConfig.exclude),
+      setupFiles: normalizeList(testConfig.setupFiles),
+    },
+  ];
+}
+
+function matches(file: string, scope: Pick<VitestProjectSpec, "include" | "exclude">): boolean {
+  return scope.include.some((pattern) => posix.matchesGlob(file, pattern)) &&
+    !scope.exclude?.some((pattern) => posix.matchesGlob(file, pattern));
+}
+
+export function selectFastLocalTests(input: SelectFastLocalTestsInput): FastLocalTestPlan {
+  const available = new Set(input.allTestFiles.map(toRepoPosixPath).filter((file) => input.projects.some((p) => matches(file, p))));
+  const setup = new Set(input.projects.flatMap((project) => project.setupFiles ?? []));
+  const reasons = new Map<string, SelectionReason[]>();
+  const cloudFallbackNotes: string[] = [];
+
+  function add(file: string, kind: SelectionReasonKind, triggerFile?: string): void {
+    if (!available.has(file)) return;
+    const entries = reasons.get(file) ?? [];
+    entries.push({ kind, triggerFile });
+    reasons.set(file, entries);
+  }
+
+  for (const file of new Set(input.changedFiles.map(toRepoPosixPath))) {
+    add(file, "changed-test", file);
+    if (/\.[cm]?[jt]sx?$/.test(file) && !/\.test\.tsx?$/.test(file)) {
+      const stem = file.slice(0, file.lastIndexOf("."));
+      add(stem + ".test.ts", "colocated-test", file);
+      add(stem + ".test.tsx", "colocated-test", file);
+    }
+    const vendor = /^src\/vendors\/([^_/][^/]*)\//.exec(file)?.[1];
+    if (vendor) add(`src/vendors/${vendor}/${vendor}.test.ts`, "vendor-test", file);
+    for (const guard of input.scopedGuards ?? SCOPED_SOURCE_GUARDS) {
+      if (matches(file, guard)) add(guard.testFile, "scoped-guard", file);
+    }
+    if (CONFIG_TRIGGER.test(file) || /(?:^|\/)(?:package\.json|pnpm-lock\.yaml)$/.test(file) || setup.has(file)) {
+      cloudFallbackNotes.push(`${file}: cloud CI runs the full suite across four shards.`);
+    }
+  }
+  for (const file of input.alwaysRunTests) add(file, "always-run-guard");
+  return { testFiles: [...reasons.keys()].sort(), totalTestFiles: available.size, reasons, cloudFallbackNotes };
+}
+
+export function formatFastExplainLines(plan: FastLocalTestPlan): string[] {
+  return plan.testFiles.map((file) => {
+    const details = plan.reasons.get(file)?.map(({ kind, triggerFile }) => triggerFile ? `${kind} (${triggerFile})` : kind);
+    return `  ${file}  [${details?.join(", ")}]`;
+  });
+}
+
+export function resolveLocalConcurrency(input: LocalConcurrencyInput): LocalConcurrencyPlan {
+  if (input.vitestArgs.some((arg) => CLI_WORKER_FLAG.test(arg))) {
+    return { maxWorkers: undefined, source: "cli", extraArgs: [] };
+  }
+
+  const rawEnv = input.env[ENV_TEST_MAX_WORKERS];
+  if (rawEnv !== undefined && rawEnv.trim() !== "") {
+    const trimmed = rawEnv.trim();
+    const parsed = POSITIVE_INT.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN;
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+      throw new RangeError(
+        `Invalid ${ENV_TEST_MAX_WORKERS}="${rawEnv}": expected a positive integer (for example ${ENV_TEST_MAX_WORKERS}=2)`,
+      );
+    }
+    return { maxWorkers: parsed, source: "env", extraArgs: ["--maxWorkers", String(parsed)] };
+  }
+
+  const ci = input.env.CI?.trim().toLowerCase();
+  if (ci !== undefined && ci !== "" && ci !== "0" && ci !== "false") {
+    return { maxWorkers: undefined, source: "ci", extraArgs: [] };
+  }
+
+  const halfCpus = Math.floor(Math.max(1, input.cpuCount) / 2);
+  const upper = Math.min(Math.max(1, input.maxWorkersCap), Math.max(1, input.testFileCount));
+  const workers = Math.max(1, Math.min(halfCpus, upper));
+  return { maxWorkers: workers, source: "local-default", extraArgs: ["--maxWorkers", String(workers)] };
+}
+
+export function parseTestRelatedArgs(argv: readonly string[], defaultBase: string = DEFAULT_BASE): ParsedTestRelatedArgs {
+  let base = defaultBase;
+  let dryRun = false;
+  let explain = false;
+  const vitestArgs: string[] = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === "--base") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) throw new Error("--base needs a git ref");
+      base = next;
+      i += 1;
+    } else if (arg.startsWith("--base=")) {
+      const val = arg.slice("--base=".length);
+      if (!val) throw new Error("--base needs a git ref");
+      base = val;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--explain") {
+      explain = true;
+    } else {
+      vitestArgs.push(arg);
+    }
+  }
+
+  return { base, dryRun, explain, vitestArgs };
+}
+
+function median(values: number[]): number {
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return values.length ? (values[mid]! + values[Math.floor((values.length - 1) / 2)]!) / 2 : 0;
+}
+
+export function evaluateGateBudget(samples: readonly GateSampleMeasurement[], options: GateBudgetOptions = {}): GateBudgetVerdict {
+  const required = new Set<string>(options.requiredShas ?? BENCHMARK_HISTORICAL_PRS);
+  const missing = new Set(required);
+  const violations: string[] = [];
+  for (const { sha, selectedFiles, wallMs } of samples) {
+    if (!missing.delete(sha)) violations.push(`Unexpected or duplicate sample ${sha}`);
+    if (!Number.isInteger(selectedFiles) || selectedFiles <= 0 || selectedFiles > (options.maxFilesPerSample ?? LOCAL_GATE_MAX_FILES_PER_PR)) {
+      violations.push(`${sha}: ${selectedFiles} files outside budget`);
+    }
+    if (!Number.isFinite(wallMs) || wallMs <= 0 || wallMs > (options.maxWallMsPerSample ?? LOCAL_GATE_TARGET_MAX_MS)) {
+      violations.push(`${sha}: ${wallMs} ms outside budget`);
+    }
+  }
+  for (const sha of missing) violations.push(`Missing sample ${sha}`);
+  const counts = samples.map((sample) => sample.selectedFiles);
+  const times = samples.map((sample) => sample.wallMs);
+  const medianFiles = median(counts);
+  if (medianFiles > (options.maxMedianFiles ?? 45)) violations.push(`Median ${medianFiles} files exceeds budget`);
+  return { ok: !violations.length, medianFiles, medianWallMs: median(times), maxFiles: Math.max(0, ...counts), maxWallMs: Math.max(0, ...times), violations };
+}

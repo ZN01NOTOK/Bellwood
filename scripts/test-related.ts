@@ -1,5 +1,4 @@
-// Runs every test affected by this branch's changes using a symbol-aware static impact graph and bounded local concurrency.
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -7,19 +6,14 @@ import { pathToFileURL } from "node:url";
 import { GIT_MAX_BUFFER_BYTES, KILL_WAIT_MS, TEST_RELATED_LOCAL_MAX_WORKERS } from "../src/shared/limits.ts";
 import { SANDBOX_SKIP_LOG_ENV } from "../test/sandbox-probes.ts";
 import {
-  findReferencingFiles,
+  formatFastExplainLines,
   loadVitestProjectSpecs,
   parseTestRelatedArgs,
-  referenceNeedles,
-  resolveAffectedTests,
   resolveLocalConcurrency,
-  type AffectedTestsResult,
-} from "./related-graph.ts";
+  selectFastLocalTests,
+} from "./local-gate-select.ts";
 import { REPO_ROOT } from "./stage-runtime-common.ts";
 
-export { findReferencingFiles, referenceNeedles };
-
-/** Guards that scan the whole tree instead of importing what they check, so no import graph reaches them. */
 export const ALWAYS_RUN_TESTS = [
   "scripts/ci-friction.test.ts",
   "scripts/ci-workflows.test.ts",
@@ -31,6 +25,7 @@ export const ALWAYS_RUN_TESTS = [
   "src/docs-guard.test.ts",
   "src/hub-limits-guard.test.ts",
   "src/hub/registry.test.ts",
+  "src/no-middle-dot-separator.acceptance.test.ts",
   "src/prompt-portability.test.ts",
   "src/shared/errors-guard.test.ts",
   "src/shared/vendor-guard.test.ts",
@@ -45,9 +40,6 @@ export const ALWAYS_RUN_TESTS = [
   "test/smoke/ledger-access.test.ts",
 ] as const;
 
-const MODULE_FILE = /\.[cm]?[jt]sx?$/;
-const SEARCH_ROOTS = ["src", "scripts", "test"];
-
 function gitLines(cwd: string, args: string[]): string[] {
   return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES }).split("\0").filter(Boolean);
 }
@@ -55,66 +47,11 @@ function gitLines(cwd: string, args: string[]): string[] {
 /** Files changed since the merge base with `base`, plus staged, unstaged, and untracked files, as repo-relative POSIX paths. */
 export function listChangedFiles(cwd: string, base: string): string[] {
   const files = [
-    ...gitLines(cwd, ["diff", "--name-only", "-z", `${base}...HEAD`]),
-    ...gitLines(cwd, ["diff", "--name-only", "-z", "HEAD"]),
+    ...gitLines(cwd, ["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`]),
+    ...gitLines(cwd, ["diff", "--name-only", "--no-renames", "-z", "HEAD"]),
     ...gitLines(cwd, ["ls-files", "-z", "--others", "--exclude-standard"]),
   ];
   return [...new Set(files)].sort();
-}
-
-function resolveMergeBase(cwd: string, base: string): string {
-  try {
-    return execFileSync("git", ["merge-base", base, "HEAD"], { cwd, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES }).trim() || base;
-  } catch {
-    return base;
-  }
-}
-
-function createBaseFileReader(cwd: string, baseRef: string): (repoRelativePath: string) => string | undefined {
-  const cache = new Map<string, string | undefined>();
-  return (repoRelativePath: string): string | undefined => {
-    if (cache.has(repoRelativePath)) return cache.get(repoRelativePath);
-    const out = spawnSync("git", ["show", `${baseRef}:${repoRelativePath}`], {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: GIT_MAX_BUFFER_BYTES,
-    });
-    const content = out.status === 0 && !out.error ? out.stdout : undefined;
-    cache.set(repoRelativePath, content);
-    return content;
-  };
-}
-
-function readCodeSources(cwd: string): Map<string, string> {
-  const paths = [
-    ...gitLines(cwd, ["ls-files", "-z", "--", ...SEARCH_ROOTS]),
-    ...gitLines(cwd, ["ls-files", "-z", "--others", "--exclude-standard", "--", ...SEARCH_ROOTS]),
-  ];
-  const sources = new Map<string, string>();
-  for (const path of paths) {
-    if (MODULE_FILE.test(path) && existsSync(join(cwd, path))) sources.set(path, readFileSync(join(cwd, path), "utf8"));
-  }
-  return sources;
-}
-
-/** Formats per-test causal paths for `--explain`. */
-export function formatExplainLines(result: AffectedTestsResult, alwaysRun: readonly string[] = ALWAYS_RUN_TESTS): string[] {
-  const guardSet = new Set(alwaysRun);
-  const lines: string[] = [];
-  for (const testFile of result.testFiles) {
-    const reasons = result.reasons.get(testFile);
-    if (!reasons || reasons.length === 0) {
-      lines.push(`  ${testFile}  [${guardSet.has(testFile) ? "always-run guard" : "selected"}]`);
-      continue;
-    }
-    const formatted = reasons
-      .slice(0, 3)
-      .map((r) => `${r.changedFile}#${r.symbol} (${r.path.join(" -> ")})`)
-      .join("; ");
-    const suffix = reasons.length > 3 ? ` (+${reasons.length - 3} more)` : "";
-    lines.push(`  ${testFile}  <- ${formatted}${suffix}`);
-  }
-  return lines;
 }
 
 /** The closing note when the sandbox made tests skip: CI still runs them, so this run cannot vouch for them. */
@@ -300,17 +237,9 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const projects = await loadVitestProjectSpecs(REPO_ROOT);
-  const sources = readCodeSources(REPO_ROOT);
-  const mergeBase = resolveMergeBase(REPO_ROOT, base);
-  const result = resolveAffectedTests({
-    repoRoot: REPO_ROOT,
-    baseRef: base,
-    changedFiles: changed,
-    projects,
-    alwaysRunTests: ALWAYS_RUN_TESTS,
-    sources,
-    readBaseFile: createBaseFileReader(REPO_ROOT, mergeBase),
-  });
+  const allTestFiles = gitLines(REPO_ROOT, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.test.ts", "*.test.tsx"])
+    .filter((file) => existsSync(join(REPO_ROOT, file)));
+  const result = selectFastLocalTests({ changedFiles: changed, allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
 
   const concurrency = resolveLocalConcurrency({
     vitestArgs,
@@ -325,18 +254,11 @@ async function main(argv: string[]): Promise<number> {
       ? `maxWorkers=${concurrency.maxWorkers} (${concurrency.source})`
       : `workers=${concurrency.source}`;
 
-  if (result.fullSuite) {
-    console.log(
-      `test:related: ${changed.length} changed since ${base}, full suite (${result.fullSuiteReason}), ${result.testFiles.length}/${result.totalTestFiles} test files, ${workerNote}`,
-    );
-  } else {
-    console.log(
-      `test:related: ${changed.length} changed since ${base}, ${result.linkedByPath.length} linked by path, ${ALWAYS_RUN_TESTS.length} guards -> ${result.testFiles.length}/${result.totalTestFiles} test files, ${workerNote}`,
-    );
-  }
+  console.log(`test:related: ${changed.length} changed since ${base}, ${result.testFiles.length}/${result.totalTestFiles} test files, ${workerNote}`);
+  for (const note of result.cloudFallbackNotes) console.log(note);
 
   if (explain) {
-    for (const line of formatExplainLines(result)) console.log(line);
+    for (const line of formatFastExplainLines(result)) console.log(line);
   } else if (dryRun) {
     for (const file of result.testFiles) console.log(`  ${file}`);
   }
@@ -344,8 +266,7 @@ async function main(argv: string[]): Promise<number> {
   if (dryRun) return 0;
   if (result.testFiles.length === 0) return 0;
 
-  const targetArgs = result.fullSuite ? [] : result.testFiles;
-  return await runVitest(["run", "--passWithNoTests", ...concurrency.extraArgs, ...vitestArgs, ...targetArgs]);
+  return await runVitest(["run", "--passWithNoTests", ...concurrency.extraArgs, ...vitestArgs, ...result.testFiles]);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

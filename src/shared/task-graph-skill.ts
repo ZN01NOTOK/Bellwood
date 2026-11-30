@@ -51,14 +51,14 @@ export function taskGraphSkillBody(): string {
 - \`${HUB} graph create [--title <标题>] --stdin\`：建图并自动拉起就绪步骤，正文 JSON 形如 \`${TASK_GRAPH_CREATE_JSON_HINT}\`（\`steps\` 不写 \`deps\` 默认串成一条线，并行写 \`deps: []\` 或前置 key；需要审结果后再推进的步骤加 \`"confirm": true\`）
 - ${formatGraphLimitsHelp()}。
 - \`${HUB} graph show [<图编号>]\` / \`${HUB} graph list [--all | --status active|completed|cancelled]\`：看一张图的进度和每步的结果（分支、提交、PR、摘要、定案）/ 列出任务图
-- \`${HUB} graph patch [<图编号>] --stdin\`：改图，正文 JSON 按需取 \`${TASK_GRAPH_PATCH_JSON_HINT}\`；\`doneSteps\` 可在同一次改图里放行等你处理的步骤；在干或已完成的步骤不能改，已结束的图不能改
+- \`${HUB} graph patch [<图编号>] --stdin\`：正文 JSON \`${TASK_GRAPH_PATCH_JSON_HINT}\`。\`updateSteps\` 只改配置，waiting 步骤不会自动开工，pending 步骤等前置完成后推进。\`addSteps\` 新增、\`doneSteps\` 或 \`skipSteps\` 解锁的步骤就绪且有 brief 时自动推进。\`doneSteps\` 放行等你处理的步骤。图结束后不能改
 - \`${HUB} graph done <步骤> [--pr <URL>] [--commit <SHA>] [--branch <分支>] [--summary <摘要>] [--stdin]\`：放行在等你的步骤（正文是你补给下一步的话），或补记 PR 等结果；有 Worker 在干的步骤会被拒绝，先 \`${HUB} worker end\` 停掉它
 - \`${HUB} graph skip <步骤> [--reason <原因>]\` / \`${HUB} graph cancel [<图编号>] [--reason <原因>]\`：跳过一步（不连带跳过下游，下游追溯最近未跳过上游的交棒与目录）/ 取消整张图（自动停掉图里所有在跑的 Worker）
 - \`${HUB} graph finish [<图编号>] --stdin\`：所有步骤完成后结束这张图，正文是交付摘要（自动同步给总助）；若有未合并的 PR，回执会顺带注明（旧参数 \`--unmerged-ok\` 仍兼容保留）
 - \`${HUB} ask --node <步骤> [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：在任意未完步骤上挂拍板卡（${ASK_CARD_WHERE}），正文是问题与背景摘要，要用户看的文件用 \`--file\` 挂在卡片下面并记进该步的交付物；普通步骤的定案直接交给挂着的 Worker；没有活跃 Worker 时标完并推进下游。检查点按上面的通过和打回规则处理
 - \`${HUB} graph decide <步骤> --choice <选项> [--note <说明>]\`：记下用户在聊天里的口头答复。已有用户拍板卡的检查点按通过或打回处理；还在等你审的检查点用 \`${HUB} graph done\` 放行或 \`${HUB} worker send\` 打回。普通步骤有未收工 Worker 时，定案直接发给它
 - 步骤拍板卡会一直等用户答复，给 Worker 续发消息、收汇报或改步骤状态都不会关掉它。要撤回过时的卡，用 \`${HUB} ask close --message <消息编号>\`，编号见 \`${HUB} graph show\`；再次在同一步挂卡会替换旧卡。
-- \`${HUB} worker start --node <步骤> …\`：给等你处理的步骤换人或手动派人（\`--title\` 和正文都可省略，正文作为补充说明）；名额被占时只排队不开工
+- \`${HUB} worker start --node <步骤> …\`：给等你处理的步骤换人或手动派人，已有 brief 可省略 --title 和 --stdin，正文可补充说明；名额被占时排队
 - \`${HUB} worker end <编号>\`：只停掉这个 Worker，不会把步骤标完成；未完成的步骤会停在 \`waiting\` 等你处理（顺利完成的步骤由后台自动收工）
 `;
 }

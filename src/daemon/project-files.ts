@@ -122,8 +122,8 @@ export function createProjectFilesService(options: ProjectFilesServiceOptions): 
   async function resolve(loc: Location, root = bound(loc), sensitive = sensitivePathsOf(userHome)) {
     check(loc.signal);
     if (normalizeProjectRelPath(loc.relPath) === null) throw invalid();
-    const path = await realpath(join(root, loc.relPath));
-    const rel = relative(root, path).split(sep).join("/");
+    const [realRoot, path] = await Promise.all([realpath(root), realpath(join(root, loc.relPath))]);
+    const rel = relative(realRoot, path).split(sep).join("/");
     if (normalizeProjectRelPath(rel) === null || !isShareable(path, { roots: [root], dataHome, dataExceptions: [], userHome }, sensitive)) throw forbidden();
     check(loc.signal);
     return path;
@@ -175,6 +175,18 @@ export function createProjectFilesService(options: ProjectFilesServiceOptions): 
       return { name, relPath, kind: "file", size: info.size, mtimeMs: info.mtimeMs, mime, previewKind: previewKindOf(name, mime) };
     } catch { check(loc.signal); return null; }
   }
+  async function* searchEntries(loc: Location, root: string, sensitive: string[], seen: Set<string>) {
+    try {
+      const path = await resolve(loc, root, sensitive);
+      if (seen.has(path)) return;
+      seen.add(path);
+      yield* await opendir(path);
+    } catch (error) {
+      check(loc.signal);
+      const code = (error as NodeJS.ErrnoException).code;
+      if (!loc.relPath || !["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(code ?? "")) throw error;
+    }
+  }
   async function openFile(loc: Location): Promise<OpenedProjectFile> {
     const path = await resolve(loc);
     const handle = await openRegularFileNoFollow(path, { nonBlock: true });
@@ -225,11 +237,10 @@ export function createProjectFilesService(options: ProjectFilesServiceOptions): 
       let remaining = options.searchMaxScan ?? PROJECT_FILES_SEARCH_MAX_SCAN;
       let truncated = false;
       outer: for (const loc of queue) {
+        check(signal);
+        if (Date.now() > deadline) { truncated = true; break; }
         const root = bound(loc);
-        const path = await resolve(loc, root, sensitive);
-        if (seen.has(path)) continue;
-        seen.add(path);
-        for await (const item of await opendir(path)) {
+        for await (const item of searchEntries(loc, root, sensitive, seen)) {
           check(signal);
           if (--remaining < 0 || Date.now() > deadline) { truncated = true; break outer; }
           if (isDisallowedProjectSegment(item.name) || !(item.isDirectory() || item.name.toLowerCase().includes(needle))) continue;

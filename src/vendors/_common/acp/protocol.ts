@@ -32,6 +32,7 @@ import {
 import { parseComposerCommands } from "../composer.ts";
 import type {
   AcpConfigOptionsConfig,
+  AcpModelConfigResolution,
   AcpPermissionDecisionContext,
   AcpPermissionsConfig,
   AcpTrackedToolCall,
@@ -223,6 +224,23 @@ function matchSelectValue(requested: string, option: SessionConfigOption | null,
   const ci = choices.find((c) => c.value.toLowerCase() === lower);
   if (ci) return ci.value;
   return requireListed ? null : requested;
+}
+
+/**
+ * Precondition: options is the current SessionConfigOption list advertised by the ACP agent.
+ * Postcondition: never returns an update whose value is absent from the advertised select choices.
+ * Returns kind "none" for empty requestedModel, "already_active" when the matched listed choice already
+ * equals option.currentValue, "update" when switching to a matched listed choice, or "fallback" when
+ * the model option is missing or requestedModel matches no listed choice (optionally selecting a listed
+ * vendor fallback via cfg.fallbackModelValue when it differs from option.currentValue).
+ */
+export function resolveModelConfigDecision(
+  _requestedModel: string | null,
+  _options: readonly SessionConfigOption[],
+  _cfg?: AcpConfigOptionsConfig,
+  _requestedEffort?: string | null,
+): AcpModelConfigResolution {
+  throw new Error("Not implemented");
 }
 
 export function resolveModelConfigUpdate(

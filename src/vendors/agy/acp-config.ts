@@ -23,9 +23,12 @@ import {
   flattenConfigSelectOptions,
   resolveEffortConfigUpdate,
   resolveModelConfigUpdate,
+  type AcpConfigOptionsConfig,
   type AcpDriverConfig,
   type AcpDriverOptions,
   type AcpLaunchContext,
+  type AcpModelAndEffortInput,
+  type AcpNormalizedModelAndEffort,
   type AcpPermissionDecisionContext,
 } from "../_common/acp/index.ts";
 import { realpathOrSelf } from "../_common/acp/driver-state.ts";
@@ -320,6 +323,40 @@ export function extractAgyAcpMcpTool(
   }
 
   return null;
+}
+
+/**
+ * Precondition: params.options is the current SessionConfigOption list from agy acp.
+ * Postcondition: trims model and effort, preserves any model that matches a listed choice verbatim
+ * (such as "gpt-oss-120b-medium"), otherwise splits a trailing "-<knownEffort>" suffix into a bare
+ * model plus fallback effort while letting an explicit non-empty effort override the suffix.
+ */
+export function normalizeAgyAcpModelAndEffort(_params: AcpModelAndEffortInput): AcpNormalizedModelAndEffort {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: option is the advertised ACP model select option or null.
+ * Postcondition: returns a listed value from option matching exact or case-insensitive ID, then
+ * "<requestedModel>-<requestedEffort>" when requestedEffort is non-empty, then a unique
+ * "<requestedModel>-<knownEffort>" choice (mapping bare "gpt-oss-120b" to "gpt-oss-120b-medium").
+ * Returns null when option is not a select or no listed choice matches.
+ */
+export function resolveAgyAcpModelValue(
+  _requestedModel: string,
+  _option: SessionConfigOption | null,
+  _allOptions: readonly SessionConfigOption[],
+  _requestedEffort?: string | null,
+): string | null {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Postcondition: returns the shared Antigravity ACP configOptions policy used by both live
+ * Antigravity ACP sessions and Antigravity copy-fork handover sessions.
+ */
+export function agyAcpConfigOptions(): AcpConfigOptionsConfig {
+  throw new Error("Not implemented");
 }
 
 export function resolveAgyAcpModelAndEffort(params: {

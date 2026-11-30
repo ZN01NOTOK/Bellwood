@@ -50,6 +50,15 @@ export function resolveCursorModelValue(requestedModel: string, option: SessionC
   return choices.find((c) => cursorModelFamily(c.name) === family)?.value ?? trimmed;
 }
 
+/**
+ * Precondition: option is the advertised Cursor ACP model config option or null.
+ * Postcondition: returns "default[]" (Auto) when option is a select containing "default[]",
+ * or null when option is missing, non-select, or does not advertise "default[]".
+ */
+export function fallbackCursorModelValue(_option: SessionConfigOption | null): string | null {
+  throw new Error("Not implemented");
+}
+
 export function extractCursorErrorDetail(error: unknown): string {
   if (error instanceof RequestError) {
     const dataObj = asRecord(error.data);

@@ -79,6 +79,10 @@ export interface FakeAcpScript {
   initialConfigOptions?: SessionConfigOption[];
   // OpenCode answers an unlisted select value with -32602.
   rejectUnlistedConfigValues?: boolean;
+  /** Replaces configOptions after switching model to a matching key (calibrated to real agy 1.5.20). */
+  configOptionsByModel?: Record<string, SessionConfigOption[]>;
+  /** Forces -32602 rejection on specific (configId, value) pairs even when listed. */
+  rejectConfigOptions?: Array<{ configId: string; value: string; message?: string }>;
   dynamicEffortForModel?: string;
   commandsOnSessionStart?: Array<{ name: string; description: string; hint?: string }>;
   replayOnLoad?: {
@@ -598,13 +602,25 @@ const app = agent({ name: "fake-acp-agent" })
     const { configId, value } = ctx.params;
     writeLog({ event: "session/set_config_option", sessionId: ctx.params.sessionId, configId, value });
     const target = currentConfigOptions.find((opt) => opt.id === configId);
+    const forcedReject = script.rejectConfigOptions?.find(
+      (entry) => entry.configId === configId && entry.value === String(value),
+    );
+    if (forcedReject) {
+      throw RequestError.invalidParams({ configId, value }, forcedReject.message ?? `Unknown model ID: ${String(value)}`);
+    }
     if (script.rejectUnlistedConfigValues && target?.type === "select" && !flattenSelectValues(target).includes(String(value))) {
-      throw RequestError.invalidParams({ configId, value }, `model not found: ${String(value)}`);
+      throw RequestError.invalidParams({ configId, value }, `Unknown model ID: ${String(value)}`);
     }
     if (typeof value === "string") {
-      currentConfigOptions = currentConfigOptions.map((opt) =>
-        opt.id === configId && opt.type === "select" ? { ...opt, currentValue: value } : opt,
-      );
+      if (configId === "model" && script.configOptionsByModel && Object.hasOwn(script.configOptionsByModel, value)) {
+        currentConfigOptions = script.configOptionsByModel[value]!.map((opt) =>
+          opt.id === "model" && opt.type === "select" ? { ...opt, currentValue: value } : { ...opt },
+        );
+      } else {
+        currentConfigOptions = currentConfigOptions.map((opt) =>
+          opt.id === configId && opt.type === "select" ? { ...opt, currentValue: value } : opt,
+        );
+      }
       const triggerModel = script.dynamicEffortForModel ?? "reasoner-pro";
       if (configId === "model" && value === triggerModel) {
         const hasEffort = currentConfigOptions.some((o) => o.id === "reasoning_effort");

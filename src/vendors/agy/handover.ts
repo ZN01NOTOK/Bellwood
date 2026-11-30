@@ -141,6 +141,25 @@ function usageOf(raw: unknown): TokenUsage {
   return { ...u, context: u.input + u.cacheRead + u.cacheWrite };
 }
 
+/**
+ * Postcondition: returns the read-only agy acp launch arguments for copy-fork handover
+ * ("acp" and "--sandbox=false"), never including "--dangerously-skip-permissions",
+ * "--model", "--effort", or "--input-format".
+ */
+export function buildAgyForkAcpArgs(): readonly string[] {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: src is the ForkSource of an Antigravity session.
+ * Postcondition: returns deduplicated auxiliary directories from src.addDirs plus the existing
+ * agy-rules directory derived from src.launch.promptFile (without creating or rewriting it),
+ * excluding src.cwd using platform-appropriate path comparison.
+ */
+export function resolveAgyForkAdditionalDirs(_src: ForkSource): string[] {
+  throw new Error("Not implemented");
+}
+
 // Reuse the main session's rules dir: the product prompt lives there, not in the copied history.
 function buildForkArgs(src: ForkSource, forkId: string): string[] {
   const args = [...AGY_STREAM_ARGS, "--conversation", forkId, ...AGY_PLAN_PERMISSION_ARGS, ...agentLaunchArgs({ vendor: "agy", model: src.model, effort: src.effort })];

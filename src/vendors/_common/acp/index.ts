@@ -7,13 +7,18 @@ export {
   flattenConfigSelectOptions,
   parseAcpAvailableCommands,
   resolveEffortConfigUpdate,
+  resolveModelConfigDecision,
   resolveModelConfigUpdate,
 } from "./protocol.ts";
 export type {
+  AcpConfigOptionsConfig,
   AcpDriverConfig,
   AcpDriverOptions,
   AcpExtensionRequestContext,
   AcpLaunchContext,
+  AcpModelAndEffortInput,
+  AcpModelConfigResolution,
+  AcpNormalizedModelAndEffort,
   AcpPermissionDecisionContext,
   AcpPromptOutcomeCheck,
   AcpTrackedToolCall,

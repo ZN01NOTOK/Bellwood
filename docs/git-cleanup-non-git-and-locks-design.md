@@ -218,8 +218,9 @@ Every quoted user requirement and settled rule maps to at least one runnable acc
   ```sh
   pnpm exec vitest run src/daemon/git/git.test.ts src/daemon/resources/decisions.test.ts src/daemon/resources/branch-cleanup.test.ts src/daemon/resources/inspector.test.ts src/daemon/resources/daemon-wiring.test.ts src/daemon/worktree-cleanup.test.ts
   ```
-- Guard and quality gates before final push (implementation step):
+- Local quality gates before final push (implementation step; never run `pnpm test:related` locally—leave full regression to the 4-shard cloud CI after push):
   ```sh
-  pnpm lint && pnpm typecheck && pnpm test:related && pnpm verify
+  pnpm lint && pnpm typecheck && pnpm exec vitest run src/daemon/git/git.test.ts src/daemon/resources/decisions.test.ts src/daemon/resources/branch-cleanup.test.ts src/daemon/resources/inspector.test.ts src/daemon/resources/daemon-wiring.test.ts src/daemon/worktree-cleanup.test.ts src/docs-guard.test.ts src/code-hygiene.test.ts src/wall-clock-guard.test.ts && pnpm verify
   ```
+- Cloud full regression gate after push: 4-shard cloud CI workflow checks on the PR (`node scripts/wait-checks.ts <PR>`).
 - Real-environment review evidence: isolated daemon `daemon.log` excerpt showing zero `fatal: not a git repository` lines + Playwright start-to-finish screenshot sequence or MP4 video of **Settings -> Resources** at desktop (`1280x800`) and narrow (`390x844`) widths.

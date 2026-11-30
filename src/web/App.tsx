@@ -237,7 +237,7 @@ function Workbench({
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
   const panelPreview = useWorkPanelPreview(location, returnLabel, c.staging.of);
-  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, !!panelPreview.activePreview);
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, panelPreview.restorePreview);
   const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat", key =>
     sideChat.staging?.conversationKey === key ? sideChat.staging : c.staging.of(key));
   const host = sideChat.draft ? draftPreview : panelPreview;

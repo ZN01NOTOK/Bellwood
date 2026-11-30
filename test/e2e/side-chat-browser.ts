@@ -11,6 +11,10 @@ async function startSideChat(page: Page, message: string): Promise<number> {
   await page.getByRole("button", { name: /^Side chat(?:$| \()/ }).click();
   const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
   await draft.getByRole("textbox").fill(message);
+  return sendFirstMessage(page, draft);
+}
+
+async function sendFirstMessage(page: Page, draft: Locator): Promise<number> {
   const created = page.waitForResponse(response =>
     response.request().method() === "POST" && response.url().endsWith("/side-chats"));
   await draft.getByRole("button", { name: "Send", exact: true }).click();
@@ -75,7 +79,7 @@ await describe("side chat in the workbench", async () => {
     await page.goto(`${daemon.origin}/#/c/${ids["c.lin"]}`);
     const id = await startSideChat(page, "Check touch targets");
     await page.getByRole("button", { name: "Send to PM", exact: true }).tap();
-    const editor = page.getByRole("region", { name: /^Send summary to / });
+    const editor = page.getByRole("region", { name: /^Send summary to / }).and(page.locator('[aria-busy="false"]'));
     const summary = "Keep this chat open";
     await editor.getByRole("textbox").fill(summary);
     await editor.getByRole("button", { name: "Send to PM & close" }).and(page.locator(":enabled")).waitFor();
@@ -146,32 +150,60 @@ await describe("side chat in the workbench", async () => {
     assert.equal(creations(), 0);
   });
 
-  await it("restores the main conversation image reader after leaving an unsent side chat", async t => {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    t.after(() => page.close());
-    const creations = countCreations(page);
-    await page.goto(daemon.loginUrl);
-    await page.goto(`${daemon.origin}/#/w/${ids["w.threshold"]}`);
-    const main = page.getByRole("main").filter({ has: page.getByRole("button", { name: /^Side chat/ }) });
-    const message = "Main conversation draft";
-    await main.getByRole("textbox", { name: "Message", exact: true }).fill(message);
-    const thumbnail = await stageImage(main, "main.png");
-    await thumbnail.click();
-    const reader = await imageReader(page, "main.png");
-    await screenshot(page, "06-main-reader");
-    await main.getByRole("button", { name: /^Side chat/ }).click();
-    const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
-    await draft.getByRole("textbox").fill("Leave without sending");
-    await screenshot(page, "07-side-chat");
-    await draft.getByRole("button", { name: /^Back/ }).click();
-    await imageReader(page, "main.png");
-    await screenshot(page, "08-restored-main-reader");
-    await reader.getByRole("button", { name: "Back to Worker" }).click();
-    await page.getByRole("complementary", { name: "按厂商配置换会话阈值" }).waitFor();
-    assert.equal(await main.getByRole("textbox", { name: "Message", exact: true }).inputValue(), message);
-    await thumbnail.waitFor();
-    assert.equal(creations(), 0);
-  });
+  for (const send of [false, true]) {
+    const scenario = send ? "first-send" : "unsent";
+    await it(`returns from the ${scenario} side chat to the main conversation image, then the original Worker`, async t => {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      t.after(() => page.close());
+      const creations = countCreations(page);
+      const origin = `#/w/${ids["w.threshold"]}`;
+      await page.goto(daemon.loginUrl);
+      await page.goto(daemon.origin + "/" + origin);
+      const worker = page.getByRole("complementary", { name: "按厂商配置换会话阈值" });
+      await worker.waitFor();
+      const main = page.getByRole("main").filter({ has: page.getByRole("button", { name: /^Side chat/ }) });
+      const message = "Main conversation draft";
+      const composer = main.getByRole("textbox", { name: "Message", exact: true });
+      await composer.fill(message);
+      const thumbnail = await stageImage(main, "main.png");
+      await screenshot(page, scenario + "-01-worker");
+      await thumbnail.click();
+      const reader = await imageReader(page, "main.png");
+      const image = reader.getByRole("img", { name: "main.png", exact: true });
+      const source = await image.getAttribute("src");
+      assert.ok(source);
+      await screenshot(page, scenario + "-02-reader");
+      await main.getByRole("button", { name: /^Side chat/ }).click();
+      const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+      await draft.getByRole("textbox").fill("Discuss this picture");
+      await screenshot(page, scenario + "-03-draft");
+      assert.equal(creations(), 0);
+      if (send) {
+        await sendFirstMessage(page, draft);
+        const back = page.getByRole("button", { name: "Back to previous panel" });
+        await back.waitFor();
+        await screenshot(page, scenario + "-04-created");
+        await back.click();
+      } else {
+        await draft.getByRole("button", { name: "Back to preview" }).click();
+      }
+      await page.waitForURL(url => url.hash === origin);
+      await reader.or(worker).waitFor();
+      await screenshot(page, scenario + "-05-first-back");
+      t.diagnostic(`First Back at ${origin}: ${await reader.or(worker).getAttribute("aria-label")}, side-chat creation requests: ${creations()}`);
+      assert.equal(creations(), send ? 1 : 0);
+      await imageReader(page, "main.png");
+      assert.equal(await image.getAttribute("src"), source);
+      await reader.getByRole("button", { name: "Back to Worker" }).click();
+      await worker.waitFor();
+      await screenshot(page, scenario + "-06-second-back");
+      t.diagnostic(`Second Back at ${new URL(page.url()).hash}: ${await worker.getAttribute("aria-label")}, side-chat creation requests: ${creations()}`);
+      assert.equal(new URL(page.url()).hash, origin);
+      assert.equal(await composer.inputValue(), message);
+      await thumbnail.waitFor();
+      assert.equal(creations(), send ? 1 : 0);
+    });
+  }
 
   await it("returns from two nested side chats to the original Worker one panel at a time", async t => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

@@ -39,7 +39,7 @@ export function useSideChatSend(send: SideChatSend) {
   return { submit, busy, error };
 }
 
-export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void, backToPreview: boolean) {
+export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelOpen: boolean, showMobileList: (routeChanges: boolean) => void, restorePreview: (() => void) | null) {
   const { route, current, state, hub, navigate } = model;
   const pm = c.active?.pm;
   const pmId = pm?.id;
@@ -47,8 +47,10 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
   const page = route && !model.navigation.nav.settings ? routeHash(route) : "";
   const scope = useMemo(() => pmId !== undefined && activeId !== null && pm?.archivedAt == null && page
     ? { deviceKey: current.key, pmId, pmConversationId: activeId } : null, [activeId, pmId, pm?.archivedAt, current.key, page]);
-  const origin = useMemo(() => captureSideChatReturnTarget(workPanelOf({ route, open: panelOpen, tab: workTab }), workTab),
-    [route, panelOpen, workTab]);
+  const origin = useMemo(() => {
+    const target = captureSideChatReturnTarget(workPanelOf({ route, open: panelOpen, tab: workTab }), workTab);
+    return restorePreview ? { ...target, restorePreview } : target;
+  }, [route, panelOpen, workTab, restorePreview]);
   const [entry, setEntry] = useState<{ page: string; draft: SideChatDraftView } | null>(null);
   const draft = entry?.page === page ? activeSideChatDraftFor(entry.draft, scope) : null;
   useEffect(() => {
@@ -96,13 +98,14 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
 
   const exit = (workerId?: number) => {
     if (activeId === null || latest.current !== location) return;
-    if (draft && backToPreview) {
+    if (draft && restorePreview) {
       discard();
       return;
     }
     const conversation = { view: "conversation", id: activeId, ...routeDeviceOf(current.key) } as const;
+    const returnTarget = draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId));
     const next = resolveSideChatExit({
-      conversation, returnTarget: draft?.returnTarget ?? (workerId === undefined ? null : targets.take(workerId)),
+      conversation, returnTarget,
       fallbackTab: workTab, closingWorkerId: workerId,
       hasWorker: id => !!state.conversations[id] || c.railWorkers.some(worker => worker.conversationId === id),
     });
@@ -113,7 +116,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
       showMobileList(routeHash(next.route) !== page);
     }
     if (routeHash(next.route) !== page) navigate(next.route);
+    returnTarget?.restorePreview?.();
   };
-  return { draft, staging, backToPreview, open, discard, send, exit, openFromConversation };
+  return { draft, staging, backToPreview: !!restorePreview, open, discard, send, exit, openFromConversation };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

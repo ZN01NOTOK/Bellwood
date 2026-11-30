@@ -4,11 +4,12 @@ import type { InfoPage } from "./info-rows.ts";
 import type { Route, ScopedRoute } from "./route.ts";
 import type { WorkPanelTab } from "./work-panel-model.ts";
 
-export type WorkPanelReturnTarget =
+export type WorkPanelReturnTarget = (
   | { kind: "files"; pmId: PmId }
   | { kind: "worker"; workerId: ConversationId }
   | { kind: "tab"; tab: Exclude<WorkPanelTab, "info"> }
-  | { kind: "info"; pmId: PmId; page: InfoPage | null };
+  | { kind: "info"; pmId: PmId; page: InfoPage | null }
+) & { restorePreview?: () => void };
 
 export interface SideChatDraftView {
   readonly deviceKey: string;

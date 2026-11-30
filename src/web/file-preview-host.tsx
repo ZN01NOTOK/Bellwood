@@ -36,7 +36,10 @@ export function useWorkPanelPreview<Scope>(scope: Scope | null, returnLabel: str
   const activePreview = candidate?.origin === "staged" && !stagedFiles(candidate.conversationKey).files.some(
     item => item.key === candidate.stagedKey && item.previewUrl === candidate.file.url) ? null : candidate;
   useEffect(() => { if (opened && !activePreview) closePreview(); }, [opened, activePreview, closePreview]);
-  return useMemo(() => ({ activePreview, openPreview, closePreview }), [activePreview, openPreview, closePreview]);
+  return useMemo(() => ({
+    activePreview, openPreview, closePreview,
+    restorePreview: activePreview ? () => setOpened(opened) : null,
+  }), [activePreview, openPreview, closePreview, opened]);
 }
 
 const OpenPreview = createContext<FilePreviewHostApi["openPreview"] | null>(null);

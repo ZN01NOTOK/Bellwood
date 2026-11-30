@@ -35,8 +35,8 @@ const PREFIX: Record<ScopedRoute["view"], string> = { conversation: "c", worker:
 export function routeHash(route: Route): string {
   if (route.view === "router") return "#/router";
   if (route.view === "settings") return route.section === undefined ? "#/settings" : `#/settings/${route.section}`;
-  if (route.view === "files") throw new Error("Not implemented");
   const device = route.device === undefined ? "" : `/d/${route.device}`;
+  if (route.view === "files") return `#${device}/pm/${route.pmId}/files`;
   const id = route.view === "profile" ? `${route.pmId}${route.page === undefined ? "" : `/${route.page}`}` : route.id;
   return `#${device}/${PREFIX[route.view]}/${id}`;
 }
@@ -57,6 +57,7 @@ export function parseRoute(hash: string): Route | null {
   const on = device === undefined ? {} : { device };
   const rawPage = match[4];
   if (match[2] === "pm") {
+    if (rawPage === "files") return { view: "files", pmId: n, ...on };
     if (rawPage === undefined) return { view: "profile", pmId: n, ...on };
     if (!isInfoPage(rawPage)) return null;
     return { view: "profile", pmId: n, page: rawPage, ...on };

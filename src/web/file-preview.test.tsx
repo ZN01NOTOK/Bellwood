@@ -116,6 +116,21 @@ describe("按类型选渲染方式", () => {
     expect(screen.queryByText(/只显示前/)).toBeNull();
   });
 
+  it("uses the current range response when a project file grows after listing", async () => {
+    const limit = MAX_PREVIEW_TEXT_BYTES;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("a".repeat(limit), {
+      status: 206, headers: { "content-range": `bytes 0-${limit - 1}/${limit + 1}` },
+    })));
+    show(file("run.log", { size: 8, target: { kind: "project", pmId: 1, folderId: 2, relPath: "run.log" } }));
+    expect(await screen.findByText(/showing the first 1 MB/)).toBeInTheDocument();
+  });
+
+  it("renders an empty project file if it was truncated after listing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 416, headers: { "content-range": "bytes */0" } })));
+    show(file("run.log", { size: 8, target: { kind: "project", pmId: 1, folderId: 2, relPath: "run.log" } }));
+    await waitFor(() => expect(document.querySelector("[data-preview-code]")).toHaveTextContent(/^$/));
+  });
+
   it("CSV：表格，表头固定，只显示前 1000 行并写明总行数", async () => {
     textBody = ["名字,数", ...Array.from({ length: 2500 }, (_, i) => `n${i},${i}`)].join("\n");
     show(file("数据.csv", { size: textBody.length }));

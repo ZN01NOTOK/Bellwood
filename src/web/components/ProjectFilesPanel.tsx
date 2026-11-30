@@ -1,9 +1,21 @@
-// Invariant: ProjectFilesPanel is an on-demand, strictly read-only directory browser and pure-white side-by-side file reader hosted inside WorkPanel.
-import type * as React from "react";
-import type { PmId, ProjectFolder, ProjectFolderId } from "../../shared/index.ts";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { memo, useMemo, useRef, useState } from "react";
+import type { PmId, ProjectFileEntry, ProjectFolder, ProjectFolderId } from "../../shared/index.ts";
+import { useClient } from "../device-scope.tsx";
 import type { DeviceKey } from "../devices.ts";
+import { folderBaseName } from "../info-rows.ts";
+import { breadcrumbSegmentsOf, projectFilePreviewOf, projectFileRowsOf, type ProjectFileRow } from "../project-files-model.ts";
+import { useHubQueryClient } from "../query-client.ts";
+import { Button } from "../ui/button.tsx";
+import { ChevronRight, FileText, Folder, RefreshCw } from "../ui/icons.ts";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
+import { invalidateProjectFiles, useProjectDir, useProjectFileSearch } from "../useProjectFiles.ts";
+import { formatBytes } from "../upload.ts";
+import { SearchField } from "./SearchField.tsx";
+import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
+import { WorkPanelReader } from "./WorkPanelFilePreview.tsx";
 
-export interface ProjectFilesPanelProps {
+interface ProjectFilesPanelProps {
   layout: "side" | "page";
   deviceKey: DeviceKey;
   pmId: PmId;
@@ -13,10 +25,83 @@ export interface ProjectFilesPanelProps {
   onBack?: () => void;
 }
 
-/**
- * Precondition: rendered inside QueryClientProvider and DeviceScope for a PM with zero or more bound folders.
- * Postcondition: renders the read-only folder browser (folder picker, breadcrumbs, SearchField, virtualized list) and pure-white side-by-side FileViewerBody reader with Expand and zero write controls.
- */
-export function ProjectFilesPanel(_props: ProjectFilesPanelProps): React.ReactElement {
-  throw new Error("Not implemented");
+function DirectoryRows({ rows, showPath, onSelect }: {
+  rows: readonly ProjectFileRow[]; showPath: boolean; onSelect: (entry: ProjectFileEntry) => void;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroll.current, estimateSize: () => 40,
+    getItemKey: i => rows[i]!.key, overscan: 5 });
+  return <div ref={scroll} className="min-h-0 flex-1 overflow-auto px-3">
+    <ul className="relative" style={{ height: virtual.getTotalSize() }}>
+      {virtual.getVirtualItems().map(v => {
+        const row = rows[v.index]!;
+        const Icon = row.entry.kind === "dir" ? Folder : FileText;
+        const label = showPath ? row.entry.relPath : row.entry.name;
+        return <li key={row.key} ref={virtual.measureElement} data-index={v.index} className="absolute inset-x-0 top-0" style={{ transform: `translateY(${v.start}px)` }}>
+          <button type="button" title={label} onClick={() => onSelect(row.entry)}
+            className="touch-target flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2 text-minor hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:h-11">
+            <Icon className="size-4 shrink-0 text-muted-foreground" /><span title={label} className="min-w-0 flex-1 truncate text-left">{label}</span>
+            {row.sizeLabel ? <span className="text-xs text-muted-foreground tabular-nums">{row.sizeLabel}</span> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+          </button>
+        </li>;
+      })}
+    </ul>
+  </div>;
+}
+
+export const ProjectFilesPanel = memo(function ProjectFilesPanel(props: ProjectFilesPanelProps) {
+  const { folders, initialFolderId } = props;
+  const [chosen, setChosen] = useState(initialFolderId);
+  const folder = folders.find(f => f.id === chosen) ?? folders.find(f => f.isMain) ?? folders[0];
+  return <FolderContents key={folder?.id ?? "empty"} {...props} folder={folder} chooseFolder={setChosen} />;
+});
+
+function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder, onClose, onBack }: ProjectFilesPanelProps & {
+  folder: ProjectFolder | undefined; chooseFolder: (id: ProjectFolderId) => void;
+}) {
+  const [relPath, navigate] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, select] = useState<ProjectFileEntry | null>(null);
+  const qc = useHubQueryClient();
+  const client = useClient();
+  const refresh = () => { void invalidateProjectFiles(qc, deviceKey, pmId); };
+  const location = { deviceKey, pmId, folderId: folder?.id ?? null, enabled: !!folder };
+  const dir = useProjectDir({ ...location, relPath });
+  const term = query.trim();
+  const search = useProjectFileSearch({ ...location, query: term });
+  const rows = useMemo(() => {
+    if (!term) return dir.data ? projectFileRowsOf(dir.data) : [];
+    if (search.data?.query !== term) return [];
+    return search.data.hits.map(hit => ({ key: hit.relPath, entry: { ...hit, kind: "file" as const }, sizeLabel: formatBytes(hit.size) }));
+  }, [dir.data, term, search.data]);
+  if (folder && selected) return <WorkPanelReader layout={layout} file={projectFilePreviewOf(pmId, folder.id, selected, client.url)}
+    onBack={() => select(null)} backLabel="Back to files" onClose={onClose} />;
+  const pending = term ? search.isPending || search.data?.query !== term : dir.isPending;
+  const failed = term ? search.isError : dir.isError;
+  return <WorkPanel label="Files" layout={layout} header={<WorkPanelDetailHeader onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel="Back to conversation"
+    onClose={layout === "side" ? onClose : undefined} title={<h1 className="text-minor font-semibold">Files</h1>}
+    actions={<Button variant="ghost" size="icon-sm" title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw /></Button>} />}>
+    {folder && <>
+      <div className="space-y-2 px-5 py-3">
+        {folders.length > 1 && <Select value={String(folder.id)} onValueChange={id => chooseFolder(Number(id))}>
+          <SelectTrigger variant="plain" aria-label="Project folder"><SelectValue /></SelectTrigger><SelectContent>
+            {folders.map(f => <SelectItem key={f.id} value={String(f.id)}>{folderBaseName(f.path)}</SelectItem>)}
+          </SelectContent></Select>}
+        <nav aria-label="Folder path" className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          {breadcrumbSegmentsOf(folderBaseName(folder.path), relPath).map((s, i) =>
+            <span key={s.relPath} className="inline-flex min-w-0 items-center gap-1">{i > 0 && <ChevronRight className="size-3" />}
+              <button type="button" disabled={s.isCurrent} className="touch-target truncate hover:text-foreground" title={s.label}
+                onClick={() => { navigate(s.relPath); setQuery(""); }}>{s.label}</button></span>)}
+        </nav>
+        <SearchField label="Search files" value={query} onChange={setQuery} />
+      </div>
+      {dir.isFetching && dir.data && !term && <span role="status" className="px-5 text-xs text-muted-foreground">Refreshing…</span>}
+    </>}
+    {failed ? <div role="alert" className="px-5 text-minor text-danger">Can't read this folder <Button variant="ghost" size="sm" onClick={refresh}>Retry</Button></div> :
+      !folder || pending || !rows.length ? <p role="status" className="px-5 py-4 text-minor text-muted-foreground">{!folder ? "No folders" : pending ? "Loading…" : term ? "No matching files" : "Empty folder"}</p> :
+      <DirectoryRows key={relPath + "/" + term} rows={rows} showPath={!!term} onSelect={entry => {
+        if (entry.kind === "dir") navigate(entry.relPath); else select(entry);
+      }} />}
+    {(term ? search.data?.truncated : dir.data?.truncated) && <p className="px-5 py-2 text-xs text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}
+  </WorkPanel>;
 }

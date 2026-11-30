@@ -1,15 +1,16 @@
-import { useMemo, useState } from "react";
+import { useConversationFilePreview } from "../file-preview-host.tsx";
+import { useMemo } from "react";
 import type * as React from "react";
 import { deliverableOriginOfFile, sentFilesOf, sentFileUrl, type Message, type SentFile } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { FileText } from "../ui/icons.ts";
 import type { LeanReport } from "../worker-report-view.ts";
-import { FilePreview, type PreviewFile } from "./FilePreview.tsx";
+import type { PreviewFile } from "./FilePreview.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 function ReportFileChip({ file, index, messageId }: { file: SentFile; index: number; messageId: number }) {
   const client = useClient();
-  const [open, setOpen] = useState(false);
+  const { openFile, dialog } = useConversationFilePreview();
 
   if (file.status !== "saved" || file.id === null) {
     return (
@@ -36,13 +37,13 @@ function ReportFileChip({ file, index, messageId }: { file: SentFile; index: num
         type="button"
         data-file-chip
         title={file.name}
-        onClick={() => setOpen(true)}
+        onClick={() => openFile(preview)}
         className="work-report-file-chip work-report-file-chip-btn touch-target text-xs"
       >
         <FileText className="size-3 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">{file.name}</span>
       </button>
-      <FilePreview file={preview} open={open} onOpenChange={setOpen} />
+      {dialog}
     </>
   );
 }

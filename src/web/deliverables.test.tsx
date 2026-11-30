@@ -348,6 +348,8 @@ describe("各处入口", () => {
     async function expectPlanOpens(card: HTMLElement) {
       const files = card.querySelector<HTMLElement>("[data-deliverables]")!;
       await user.click(within(files).getByRole("button", { name: "方案" }));
+      const panel = await screen.findByRole("complementary", { name: plan.name });
+      await user.click(within(panel).getByRole("button", { name: "Expand" }));
       expect(await screen.findByRole("dialog")).toBeInTheDocument();
     }
 

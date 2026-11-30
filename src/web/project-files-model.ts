@@ -1,9 +1,10 @@
-// Invariant: derived project-file view models memoize in WeakMaps keyed on input objects so child memo boundaries stay intact.
-import type { PmId, ProjectDirPage, ProjectFileEntry, ProjectFolderId } from "../shared/index.ts";
+import { LRUCache } from "lru-cache";
+import { API_PATHS, PROJECT_FILES_CACHE_MAX_DIRS, type PmId, type ProjectDirPage, type ProjectFileEntry, type ProjectFolderId } from "../shared/index.ts";
 import type { PreviewFile } from "./components/FilePreview.tsx";
 import type { DeviceKey } from "./devices.ts";
+import { formatBytes } from "./upload.ts";
 
-export interface BreadcrumbSegment {
+interface BreadcrumbSegment {
   label: string;
   relPath: string;
   isCurrent: boolean;
@@ -15,38 +16,35 @@ export interface ProjectFileRow {
   sizeLabel: string | null;
 }
 
-/**
- * Precondition: folderName is the bound folder display name and relPath is a canonical POSIX relative path ("" for root).
- * Postcondition: returns ordered clickable breadcrumb segments from folder root to relPath, memoized for stable references.
- */
-export function breadcrumbSegmentsOf(_folderName: string, _relPath: string): readonly BreadcrumbSegment[] {
-  throw new Error("Not implemented");
+const breadcrumbs = new LRUCache<string, readonly BreadcrumbSegment[]>({ max: PROJECT_FILES_CACHE_MAX_DIRS });
+const rows = new WeakMap<ProjectDirPage, readonly ProjectFileRow[]>();
+const previews = new WeakMap<ProjectFileEntry, { pmId: PmId; folderId: ProjectFolderId; urlOf: (p: string) => string; file: PreviewFile }>();
+
+export function breadcrumbSegmentsOf(folderName: string, relPath: string): readonly BreadcrumbSegment[] {
+  const key = folderName + "\0" + relPath;
+  const cached = breadcrumbs.get(key);
+  if (cached) return cached;
+  const parts = relPath ? relPath.split("/") : [];
+  const result = [folderName, ...parts].map((label, i) => ({ label, relPath: parts.slice(0, i).join("/"), isCurrent: i === parts.length }));
+  breadcrumbs.set(key, result);
+  return result;
 }
 
-/**
- * Precondition: page is a ProjectDirPage returned by the daemon.
- * Postcondition: returns folders-first rows with formatted sizes; repeated calls with the same page reference return the identical array reference.
- */
-export function projectFileRowsOf(_page: ProjectDirPage): readonly ProjectFileRow[] {
-  throw new Error("Not implemented");
+export function projectFileRowsOf(page: ProjectDirPage): readonly ProjectFileRow[] {
+  const cached = rows.get(page);
+  if (cached) return cached;
+  const result = page.entries.map(entry => ({ key: entry.relPath, entry, sizeLabel: entry.size === null ? null : formatBytes(entry.size) }));
+  rows.set(page, result);
+  return result;
 }
 
-/**
- * Precondition: entry is a regular file entry under folderId for pmId, and urlOf resolves a device-scoped API URL.
- * Postcondition: returns a PreviewFile pointing at API_PATHS.pmFilesContent with a project FileActionTarget, stable per entry reference.
- */
-export function projectFilePreviewOf(
-  _pmId: PmId,
-  _folderId: ProjectFolderId,
-  _entry: ProjectFileEntry,
-  _urlOf: (path: string) => string,
-): PreviewFile {
-  throw new Error("Not implemented");
+export function projectFilePreviewOf(pmId: PmId, folderId: ProjectFolderId, entry: ProjectFileEntry, urlOf: (path: string) => string): PreviewFile {
+  const cached = previews.get(entry);
+  if (cached && cached.pmId === pmId && cached.folderId === folderId && cached.urlOf === urlOf) return cached.file;
+  const file: PreviewFile = { name: entry.name, size: entry.size, mime: entry.mime ?? "application/octet-stream",
+    url: urlOf(API_PATHS.pmFilesContent(pmId, folderId, entry.relPath)), target: { kind: "project", pmId, folderId, relPath: entry.relPath } };
+  previews.set(entry, { pmId, folderId, urlOf, file });
+  return file;
 }
 
-/**
- * Postcondition: returns the monotonic queryGenerationOf key scoping project-file cache invalidations for one (deviceKey, pmId).
- */
-export function projectFilesGenId(_deviceKey: DeviceKey, _pmId: PmId): string {
-  throw new Error("Not implemented");
-}
+export const projectFilesGenId = (deviceKey: DeviceKey, pmId: PmId) => `project-files/${deviceKey}/${pmId}`;

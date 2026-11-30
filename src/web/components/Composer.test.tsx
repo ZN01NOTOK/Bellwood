@@ -276,7 +276,7 @@ describe("Composer 布局", () => {
 });
 
 describe("Composer 提示条", () => {
-  it("加文件被拒（skipped）：输入框上方一行灰字（框外、没有底色），点 × 或打字立刻关闭，4 秒后自动消失", () => {
+  it("加文件被拒（skipped）：输入框底部一行灰字，点 × 或打字立刻关闭，4 秒后自动消失", () => {
     vi.useFakeTimers();
     try {
       const dismissNotice = vi.fn();
@@ -284,7 +284,7 @@ describe("Composer 提示条", () => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveClass("text-muted-foreground");
       expect(alert.className).not.toMatch(/bg-|rounded/);
-      expect(alert.closest(".composer-frame")).toBeNull();
+      expect(alert.closest(".composer-frame")).not.toBeNull();
       expect(alert).toHaveTextContent("「空.txt」是空文件，没有加入");
 
       screen.getByRole("button", { name: "Dismiss" }).click();

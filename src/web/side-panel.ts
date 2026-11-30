@@ -23,7 +23,9 @@ export interface WorkPanelInput {
   preview?: WorkPanelPreview | null;
 }
 
-export function workPanelOf({ route, open, tab }: WorkPanelInput): WorkPanelContent | null {
+export function workPanelOf({ route, open, tab, preview }: WorkPanelInput): WorkPanelContent | null {
+  if (preview && route?.view !== "settings") return { kind: "preview", preview };
+  if (route?.view === "files") return { kind: "files", pmId: route.pmId };
   if (route === null || route.view === "router" || route.view === "settings") return null;
   if (route.view === "worker") return { kind: "worker", workerId: route.id };
   if (route.view === "profile") return { kind: "info", pmId: route.pmId, page: route.page ?? null };

@@ -281,6 +281,8 @@ describe("New and changed behavior: Web Antigravity effort display labels", () =
     ]);
 
     const change = makePersonaChange({
+      textBefore: "",
+      textAfter: "",
       vendorBefore: "agy",
       vendorAfter: "agy",
       modelBefore: "gemini-4-neon",

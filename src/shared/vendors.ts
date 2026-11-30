@@ -202,14 +202,10 @@ export function bundledModelCatalog(vendor: AgentVendor): ModelCatalog {
   };
 }
 
-/**
- * Precondition: catalog is a ModelCatalog received from a vendor probe, HTTP API, or remote device.
- * Postcondition: returns catalog hydrated with bundled defaults for known vendors and merges
- * bundled effortLabels under catalog.effortLabels so dynamic upstream labels win without dropping
- * fallback labels for omitted keys; returns catalog unchanged when catalog.vendor is unknown.
- */
-export function completeModelCatalog(_catalog: ModelCatalog): ModelCatalog {
-  throw new Error("Not implemented");
+export function completeModelCatalog(catalog: ModelCatalog): ModelCatalog {
+  if (!isAgentVendor(catalog.vendor)) return catalog;
+  const bundled = bundledModelCatalog(catalog.vendor);
+  return { ...bundled, ...catalog, effortLabels: { ...bundled.effortLabels, ...catalog.effortLabels } };
 }
 
 export function effortsFor(catalog: ModelCatalog, model: string | null): readonly string[] {

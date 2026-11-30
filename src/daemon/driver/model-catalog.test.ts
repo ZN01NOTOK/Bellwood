@@ -190,8 +190,11 @@ describe("parseAgyModels：agy 报的模型名单（按 Antigravity 软件的做
     expect(parseAgyModels(REAL_AGY_MODELS)).toEqual(catalog);
   });
 
-  it("打包的名单就是真名单拆完的样子（拿不到名单时兜底，和真的一致）", () => {
-    expect(bundledModelCatalog("agy").models).toEqual(parseAgyModels(REAL_AGY_MODELS)!.models);
+  it("keeps the agy 1.5.1 fallback order and appends the Neon tiers from 1.5.20", () => {
+    expect(bundledModelCatalog("agy").models).toEqual([
+      ...parseAgyModels(REAL_AGY_MODELS)!.models,
+      entry("gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]),
+    ]);
   });
 
   it("没见过的新模型照样拆：按“ID 末尾 -档位、名字末尾 (档位)”认，不看模型名", () => {

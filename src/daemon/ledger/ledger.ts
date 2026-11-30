@@ -334,7 +334,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       persona.assertConversationNotArchived(id);
       assertWorkerOpenForUser(db, id);
     },
-    afterUserPost: (p, id) => handover.userPostedIn(p, id),
+    afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
     requestTurnStop: (p, id, source) => turns.requestStopIn(p, id, source),
@@ -497,9 +497,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       workers.clearMaxTime(conversationId);
       return messages.requestStop(conversationId);
     },
-    endWorkerConversation(conversationId) {
-      write((p) => workers.endWorkerConversationIn(p, conversationId));
-    },
+    ...workers.sideChats.api,
+    endWorkerConversation: id => write(p => workers.endWorkerConversationIn(p, id)),
     rewindLastUserMessage(conversationId) {
       const rewound = messages.rewindLastUserMessage(conversationId);
       if (rewound !== null) workers.clearMaxTime(conversationId);

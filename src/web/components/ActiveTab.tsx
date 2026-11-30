@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey } from "../../shared/index.ts";
+import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
@@ -101,6 +102,7 @@ export const ActiveTab = memo(function ActiveTab({
   onOpenAsk,
   onExpandGraph,
 }: ActiveTabProps): React.ReactElement {
+  const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
   if (work.graphs.length === 0 && work.workers.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center px-5 py-8 text-minor work-panel-muted">
@@ -122,14 +124,14 @@ export const ActiveTab = memo(function ActiveTab({
           onExpandGraph={onExpandGraph}
         />
       ))}
-      {work.workers.length > 0 && (
-        <section aria-label="Workers" className="work-panel-section work-panel-section-workers">
+      {([["Side chats", sideChats], ["Workers", taskWorkers]] as const).map(([label, entries]) => entries.length > 0 && (
+        <section key={label} aria-label={label} className="work-panel-section work-panel-section-workers">
           <div className="work-section-heading mb-2 flex items-center justify-between text-xs font-medium">
-            <span>Workers</span>
-            <span className="tabular-nums">{work.workers.length}</span>
+            <span>{label}</span>
+            <span className="tabular-nums">{entries.length}</span>
           </div>
           <ul>
-            {work.workers.map((worker) => {
+            {entries.map((worker) => {
               const title = cleanWorkerTitle(worker.title);
               const status = workerWorkStatusOf(worker);
               return (
@@ -152,7 +154,7 @@ export const ActiveTab = memo(function ActiveTab({
             })}
           </ul>
         </section>
-      )}
+      ))}
     </div>
   );
 });

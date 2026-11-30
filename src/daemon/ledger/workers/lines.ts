@@ -1,3 +1,4 @@
+import { isSideChatWorkerRow } from "./kind.ts";
 import { workerMessageDedupeKey } from "../../../shared/domain.ts";
 import type { AgentSessionRow, MessageId, WorkerEvent, WorkerLineStatus, WorkerMessageMeta } from "../../../shared/domain.ts";
 import { workerLineText, workerReportHeader } from "../../../shared/worker.ts";
@@ -17,12 +18,15 @@ export type WorkerLine = {
   vendor?: WorkerMessageMeta["vendor"];
   deliver: string | null;
   wakePm?: boolean;
+  endAfterSend?: boolean;
   completedStep?: true;
   prUrl?: string | null;
 };
 
 export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line: WorkerLine): MessageId | undefined {
+  if (isSideChatWorkerRow(w.db, worker.id) && line.event !== "side_chat_returned") return;
   const meta: WorkerMessageMeta = {
+    ...(line.event === "side_chat_returned" ? { workerKind: "side_chat" } : {}),
     workerId: worker.id,
     workerConversationId: worker.worker_conversation_id,
     title: worker.title,
@@ -38,7 +42,7 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
   const shouldWakePm = line.wakePm ?? (line.deliver !== null);
   const pmSession = shouldWakePm ? w.sessions.currentSession(worker.pm_conversation_id) : null;
   if (shouldWakePm && pmSession === null) throw new Error(`conversation ${worker.pm_conversation_id} has no agent session`);
-  const text = line.deliver === null ? workerLineText(meta) : `${workerReportHeader(worker.id, worker.title)}\n\n${line.deliver}`;
+  const text = line.event === "side_chat_returned" && line.deliver !== null ? line.deliver : line.deliver === null ? workerLineText(meta) : `${workerReportHeader(worker.id, worker.title)}\n\n${line.deliver}`;
   const t = w.now();
   const row = w.db.get<MessageDbRow>(
     `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
@@ -55,6 +59,12 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     t,
   );
   if (row === undefined) return;
+  if (line.event === "side_chat_returned") {
+    meta.returnId = row.id;
+    meta.endAfterSend = line.endAfterSend;
+    row.meta = JSON.stringify(meta);
+    w.db.run("UPDATE messages SET meta = ? WHERE id = ?", row.meta, row.id);
+  }
   if (line.event === "report") {
     const summary = directChatSummary(w, worker, { markSeen: shouldWakePm });
     if (summary !== undefined) {

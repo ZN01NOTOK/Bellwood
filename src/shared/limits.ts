@@ -816,6 +816,13 @@ export const PM_AGENDA_QUIET_END_HOUR = 8;
 // Covers a full month of 15-minute reminder slots (31d * 24h * 4 = 2,976) so capped items stay silent.
 export const PM_AGENDA_REMINDER_HISTORY_MAX_ROWS = 3_000;
 
+export const MAX_OPEN_SIDE_CHATS_PER_PM = 5;
+export const SIDE_CHAT_RETURN_MAX_CHARS = 8_000;
+export const SIDE_CHAT_RETURN_MAX_BYTES = 4 * SIDE_CHAT_RETURN_MAX_CHARS;
+export const SIDE_CHAT_MAX_RETURNS_PER_SESSION = 50;
+export const SIDE_CHAT_PREAMBLE_MAX_BYTES = VENDOR_SWITCH_CONTEXT_MAX_BYTES;
+export const SIDE_CHAT_RUNNING_TURN_PREVIEW_CHARS = 400;
+
 export const READONLY_MCP_PROBE_TIMEOUT_MS = 5_000;
 export const READONLY_MCP_LIST_MAX_PAGES = 20;
 export const READONLY_MCP_MAX_TOOLS_PER_SERVER = 512;

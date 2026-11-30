@@ -12,7 +12,7 @@ export function isVisibleSystemInput(message: Pick<Message, "sender" | "kind" | 
   if (event === "pm.wakeup" || event === "schedule.run") return true;
   if (message.status === null) return false;
   const worker = workerEventOf(message)?.event;
-  return worker === "report" || worker === "turn_failed" || worker === "worktree_failed";
+  return worker === "side_chat_returned" || worker === "report" || worker === "turn_failed" || worker === "worktree_failed";
 }
 
 export function takenInputOf(message: Pick<Message, "sender" | "meta">): TakenInput | null {

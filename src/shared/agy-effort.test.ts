@@ -86,13 +86,14 @@ describe("agy 的取值校验", () => {
 describe("打包的名单：照 agy models 的实际内容，模型不带档位", () => {
   const catalog = bundledModelCatalog("agy");
 
-  it("五个模型，档位各自列出", () => {
+  it("六个模型，档位各自列出", () => {
     expect(catalog.models.map((m) => [m.id, m.label, m.efforts])).toEqual([
       ["gemini-4-argon", "Gemini 4 Argon", ["low", "medium", "high"]],
       ["gemini-3.8-flash", "Gemini 3.8 Flash", ["low", "medium", "high"]],
       ["claude-opus-5-5", "Claude Opus 5.5", ["low", "medium", "high"]],
       ["claude-sonnet-5-5", "Claude Sonnet 5.5", ["low", "medium", "high"]],
       ["gpt-oss-120b", "GPT-OSS 120B", ["medium"]],
+      ["gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]],
     ]);
   });
 
@@ -124,7 +125,7 @@ describe("老数据和右栏的显示：模型 + 档位", () => {
     expect(modelShortLabel("agy", "gemini-4-argon-high", catalog)).toBe("Gemini 4 Argon");
     expect(agentEffortOf("agy", "gemini-4-argon-high", null)).toBe("high");
     expect(agentEffortOf("agy", "gemini-4-neon-xhigh", null)).toBe("xhigh");
-    expect(effortLabel("xhigh", "agy", catalog)).toBe("Extra");
+    expect(effortLabel("xhigh", "agy", catalog)).toBe("XHigh");
     expect(agentEffortOf("agy", "gemini-4-argon", "low")).toBe("low");
     expect(agentEffortOf("agy", null, null)).toBeNull();
     expect(agentEffortOf("claude", "opus", "max")).toBe("max");

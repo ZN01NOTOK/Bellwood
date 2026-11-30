@@ -350,7 +350,7 @@ describe("New project manager", () => {
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toMatchObject({ defaultModel: "claude-opus-4-6", effort: "max" });
   });
 
-  it("Antigravity：模型下拉只列不带档位的模型，思考程度按模型列显示名（Gemini 4 Neon 最高档 Extra），GPT-OSS 只有一档所以没有思考程度下拉", async () => {
+  it("Antigravity：模型下拉只列不带档位的模型，思考程度按模型列显示名（Gemini 4 Neon 最高档 XHigh），GPT-OSS 只有一档所以没有思考程度下拉", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(screen.getByRole("button", { name: "New project manager" }));
@@ -359,8 +359,8 @@ describe("New project manager", () => {
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
     await pickOption(user, within(dialog).getByRole("combobox", { name: "Provider" }), "Antigravity");
     const model = within(dialog).getByRole("combobox", { name: "Model" });
-    expect(await readOptions(user, model)).toEqual(["Default", "Gemini 4 Argon", "Gemini 3.8 Flash", "Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B", "Custom"]);
-    expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High", "Extra"]);
+    expect(await readOptions(user, model)).toEqual(["Default", "Gemini 4 Argon", "Gemini 3.8 Flash", "Claude Opus 5.5", "Claude Sonnet 5.5", "GPT-OSS 120B", "Gemini 4 Neon", "Custom"]);
+    expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High", "XHigh"]);
     await pickOption(user, model, "Gemini 4 Argon");
     expect(await readOptions(user, within(dialog).getByRole("combobox", { name: "Effort" }))).toEqual(["Default", "Low", "Medium", "High"]);
     await pickOption(user, within(dialog).getByRole("combobox", { name: "Effort" }), "High");

@@ -6,15 +6,15 @@ import { RESOURCES_DIR_SCAN_MAX_ENTRIES, RESOURCES_DIR_SCAN_TIMEOUT_MS } from ".
 import {
   deleteLocalBranch,
   inspectWorktreeLink,
-  isBranchMergedToMain,
-  isBranchSquashMergedToMain,
-  isCommitMergedToMain,
+  type MergeVerdictCache,
+  type RepoLock,
   listLocalBranches,
   probeOrphanContent,
   probeWorktreeForRemoval,
   resolveCommit,
   type GitOptions,
 } from "../git/index.ts";
+import { roundSnapshots } from "../git/merge-verdict-cache.ts";
 import type { EndedWorktreeCandidate } from "../ledger/index.ts";
 import { measureDirectoryUsage } from "./inspector.ts";
 
@@ -26,12 +26,15 @@ export interface WorktreeHoldDeps {
   readonly emptyTrash: () => Promise<void>;
   readonly now: () => number;
   readonly retentionMs: number;
-  readonly git?: GitOptions;
+  readonly git: GitOptions;
+  readonly repoLock: RepoLock;
+  readonly mergeVerdicts: MergeVerdictCache;
 }
 
 async function classifyHeldCandidate(
   candidate: Extract<EndedWorktreeCandidate, { review: false }>,
-  deps: Pick<WorktreeHoldDeps, "now" | "retentionMs" | "git">,
+  deps: WorktreeHoldDeps,
+  snapshotFor: ReturnType<typeof roundSnapshots>,
 ): Promise<{ reason: HeldWorktreeReason; dirtyCount: number; samplePaths: string[] } | null> {
   const expired = deps.now() - candidate.endedAt >= deps.retentionMs;
   if (inspectWorktreeLink(candidate.worktreePath) === "orphan") {
@@ -74,10 +77,9 @@ async function classifyHeldCandidate(
   }
   if (expired) {
     try {
-      const merged =
-        (await isBranchMergedToMain(candidate.repoFolder, candidate.branch, candidate.baseCommit, deps.git)) ||
-        (await isBranchSquashMergedToMain(candidate.repoFolder, candidate.branch, candidate.baseCommit, deps.git)) ||
-        (probe.head !== null && (await isCommitMergedToMain(candidate.repoFolder, probe.head, deps.git)));
+      const snapshot = await snapshotFor(candidate.repoFolder);
+      const merged = (await deps.mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, deps.git)).merged ||
+        (probe.head !== null && await deps.mergeVerdicts.isCommitMerged(snapshot, probe.head, deps.git));
       if (!merged) return { reason: "unmerged_branch", dirtyCount: 0, samplePaths: [] };
     } catch {
       return { reason: "probe_failed", dirtyCount: 0, samplePaths: [] };
@@ -87,12 +89,14 @@ async function classifyHeldCandidate(
 }
 
 export async function inspectHeldWorktreesFor(deps: WorktreeHoldDeps): Promise<HeldWorktreeResource[]> {
+  deps.git.signal?.throwIfAborted();
+  const snapshotFor = roundSnapshots(deps.mergeVerdicts, deps.git);
   const candidates = deps
     .listEndedWorktreeWorkers()
     .filter((c): c is Extract<EndedWorktreeCandidate, { review: false }> => !c.review && deps.isManagedPath(c.worktreePath) && deps.isWorkerCleanable(c.workerId));
   const held: HeldWorktreeResource[] = [];
   for (const candidate of candidates) {
-    const detail = await classifyHeldCandidate(candidate, deps);
+    const detail = await deps.repoLock.run(candidate.repoFolder, () => classifyHeldCandidate(candidate, deps, snapshotFor), deps.git.signal);
     if (detail === null) continue;
     const disk = await measureDirectoryUsage(candidate.worktreePath, {
       maxEntries: RESOURCES_DIR_SCAN_MAX_ENTRIES,
@@ -123,6 +127,7 @@ export async function discardWorktreeFor(
   deps: WorktreeHoldDeps,
   options?: { deleteBranch?: boolean },
 ): Promise<{ removedBytes: number }> {
+  deps.git.signal?.throwIfAborted();
   if (!deps.isWorkerCleanable(workerId)) {
     throw new LedgerRequestError("conflict", `Worker #${workerId} worktree is active or not eligible for removal`);
   }
@@ -137,13 +142,20 @@ export async function discardWorktreeFor(
     maxEntries: RESOURCES_DIR_SCAN_MAX_ENTRIES,
     timeoutMs: RESOURCES_DIR_SCAN_TIMEOUT_MS,
   });
-  const linked = inspectWorktreeLink(candidate.worktreePath) !== "orphan";
-  await deps.moveToTrash(candidate, linked);
+  await deps.repoLock.run(candidate.repoFolder, async () => {
+    if (!deps.isWorkerCleanable(workerId) || !deps.isManagedPath(candidate.worktreePath)) {
+      throw new LedgerRequestError("conflict", `Worktree for Worker #${workerId} changed during discard`);
+    }
+    await deps.moveToTrash(candidate, inspectWorktreeLink(candidate.worktreePath) !== "orphan");
+  }, deps.git.signal);
   await deps.emptyTrash();
   if (options?.deleteBranch && !candidate.review && candidate.branch.startsWith("hub/")) {
-    const existing = await listLocalBranches(candidate.repoFolder, candidate.branch, deps.git).catch(() => []);
-    const branch = existing.find((b) => b.name === candidate.branch && b.checkedOutPath === null);
-    if (branch !== undefined) await deleteLocalBranch(candidate.repoFolder, candidate.branch, branch.commit, deps.git);
+    await deps.repoLock.run(candidate.repoFolder, async () => {
+      if (!deps.isWorkerCleanable(workerId)) return;
+      const existing = await listLocalBranches(candidate.repoFolder, candidate.branch, deps.git);
+      const branch = existing.find((b) => b.name === candidate.branch && b.checkedOutPath === null);
+      if (branch !== undefined) await deleteLocalBranch(candidate.repoFolder, branch.name, branch.commit, deps.git);
+    }, deps.git.signal);
   }
   return { removedBytes: disk.bytes };
 }

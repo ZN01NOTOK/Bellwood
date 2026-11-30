@@ -116,7 +116,7 @@ export function startDaemonResources(options: DaemonResourcesOptions): DaemonRes
     );
 
   const decisions = createResourceDecisionsStore(db);
-  const branches = createBranchCleanup({ ledger: createBranchLedgerAdapter(db), log, signal: stopController.signal });
+  const branches = createBranchCleanup({ repoLock: options.repoLock, mergeVerdicts: options.mergeVerdicts, ledger: createBranchLedgerAdapter(db), log, signal: stopController.signal });
 
   const processes: ProcessResourcePort = {
     get trackedCount() {

@@ -25,12 +25,9 @@ export {
 export { createRepoLock, type RepoLock } from "./repo-lock.ts";
 export { createMergeVerdictCache, type MergeVerdictCache } from "./merge-verdict-cache.ts";
 export {
-  countCommitsAheadOfMain,
   deleteLocalBranch,
   isBranchSquashMergedToMain,
-  listBranchesMergedInto,
   listLocalBranches,
-  resolveMainTargetCommits,
 } from "./branches.ts";
 export { probePr, probePrByUrl } from "./pr.ts";
 export { remoteBranchHead, resolveBranchTip, syncWorktreeBranch } from "./branch-tip.ts";

@@ -110,9 +110,10 @@ export function createResourceDecisionsStore(db: Db, now: () => number = Date.no
       return Number(res.changes) > 0;
     },
 
-    pruneMissing(liveKeys, scannedKinds, _options) {
+    pruneMissing(liveKeys, scannedKinds, options) {
       const stored = db.all<{ kind: HeldResourceKind; target_key: string }>("SELECT kind, target_key FROM resource_decisions");
-      const stale = stored.filter((row) => scannedKinds.has(row.kind) && !liveKeys.has(`${row.kind}:${row.target_key}`));
+      const stale = stored.filter((row) => scannedKinds.has(row.kind) && !liveKeys.has(`${row.kind}:${row.target_key}`) &&
+        !options?.preserve?.({ kind: row.kind, targetKey: row.target_key }));
       if (stale.length === 0) return 0;
       db.transaction(() => {
         for (const row of stale) {

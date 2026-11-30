@@ -1,5 +1,9 @@
 // Invariant: merge verdicts are keyed by immutable (normalizedRepo, commitSha, targetsKey) tuples inside a bounded LRUCache, and failed git probes are never cached.
-import type { GitOptions } from "./git.ts";
+import { LRUCache } from "lru-cache";
+import { BRANCH_VERDICT_CACHE_MAX } from "../../shared/limits.ts";
+import { normalizedRepo } from "./repo-lock.ts";
+import { countCommitsAheadOfMain, listBranchesMergedInto, squashMergedCommit } from "./branches.ts";
+import { failedGit, GitError, isCommitMergedIntoTargets, isPlainNonGitDirectory, MAIN_TARGET_REFS, runGitBackground, type GitOptions } from "./git.ts";
 
 export interface RepoMergeSnapshot {
   readonly repoFolder: string;
@@ -56,6 +60,76 @@ export interface MergeVerdictCache {
  * Precondition: options.max, when provided, is a positive integer (defaulting to BRANCH_VERDICT_CACHE_MAX).
  * Postcondition: returns a bounded, commit-keyed MergeVerdictCache shared by worktree and branch cleanup.
  */
-export function createMergeVerdictCache(_options?: MergeVerdictCacheOptions): MergeVerdictCache {
-  throw new Error("Not implemented");
+export function createMergeVerdictCache(options?: MergeVerdictCacheOptions): MergeVerdictCache {
+  interface Entry {
+    ancestry?: boolean;
+    squash?: boolean;
+    ahead?: number;
+  }
+  const entries = new LRUCache<string, Entry>({ max: options?.max ?? BRANCH_VERDICT_CACHE_MAX });
+  const keyFor = (snapshot: RepoMergeSnapshot, commit: string) => `${snapshot.normalizedRepo}\0${commit}\0${snapshot.targetsKey}`;
+  return {
+    get size() { return entries.size; },
+    async snapshotRepo(repoFolder, git) {
+      const run = await runGitBackground(repoFolder, ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", ...MAIN_TARGET_REFS], git);
+      if (isPlainNonGitDirectory(repoFolder, run)) throw new GitError("not_a_repo", run.stderr);
+      if (run.code !== 0) throw failedGit("git for-each-ref", run);
+      const branchCommits = new Map<string, string>();
+      const targets = new Set<string>();
+      for (const line of run.stdout.trim().split("\n")) {
+        const [ref, commit] = line.split(" ");
+        if (!ref || !commit) continue;
+        if (ref.startsWith("refs/heads/")) branchCommits.set(ref.slice("refs/heads/".length), commit);
+        if (MAIN_TARGET_REFS.some((target) => target === ref)) targets.add(commit);
+      }
+      const targetCommits = [...targets];
+      const mergedBranches = await listBranchesMergedInto(repoFolder, targetCommits, branchCommits, git);
+      return { repoFolder, normalizedRepo: normalizedRepo(repoFolder), targetCommits, targetsKey: targetCommits.join(","), branchCommits, mergedBranches };
+    },
+    async resolveBranchVerdict(snapshot, branch, baseCommit, git = {}) {
+      const commit = snapshot.branchCommits.get(branch);
+      if (!commit || commit === baseCommit) return { merged: false, squashMerged: false };
+      if (snapshot.mergedBranches.has(branch)) return { merged: true, squashMerged: false };
+      const key = keyFor(snapshot, commit);
+      let squash = entries.get(key)?.squash;
+      if (squash === undefined) {
+        squash = await squashMergedCommit(snapshot.repoFolder, `refs/heads/${branch}`, commit, snapshot.targetCommits, git);
+        entries.set(key, { ...entries.get(key), squash });
+      }
+      return { merged: squash, squashMerged: squash };
+    },
+    async isCommitMerged(snapshot, commit, git) {
+      if (snapshot.targetCommits.includes(commit)) return true;
+      const key = keyFor(snapshot, commit);
+      const cached = entries.get(key)?.ancestry;
+      if (cached !== undefined) return cached;
+      const ancestry = await isCommitMergedIntoTargets(snapshot.repoFolder, commit, snapshot.targetCommits, git);
+      entries.set(key, { ...entries.get(key), ancestry });
+      return ancestry;
+    },
+    async countCommitsAhead(snapshot, branch, git) {
+      const commit = snapshot.branchCommits.get(branch);
+      const target = snapshot.targetCommits[0];
+      if (!commit || !target) return null;
+      const key = keyFor(snapshot, commit);
+      const cached = entries.get(key)?.ahead;
+      if (cached !== undefined) return cached;
+      const ahead = await countCommitsAheadOfMain(snapshot.repoFolder, { commit, target }, git);
+      if (ahead !== null) entries.set(key, { ...entries.get(key), ahead });
+      return ahead;
+    },
+  };
+}
+
+export function roundSnapshots(cache: MergeVerdictCache, git: GitOptions) {
+  const snapshots = new Map<string, RepoMergeSnapshot>();
+  return async (folder: string) => {
+    const key = normalizedRepo(folder);
+    let snapshot = snapshots.get(key);
+    if (!snapshot) {
+      snapshot = await cache.snapshotRepo(folder, git);
+      snapshots.set(key, snapshot);
+    }
+    return snapshot;
+  };
 }

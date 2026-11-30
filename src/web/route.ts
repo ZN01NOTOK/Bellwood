@@ -7,6 +7,7 @@ export type ScopedRoute = (
   | { view: "conversation"; id: ConversationId }
   | { view: "worker"; id: ConversationId }
   | { view: "profile"; pmId: PmId; page?: InfoPage }
+  | { view: "files"; pmId: PmId }
 ) & { device?: DeviceId };
 
 export const SETTINGS_SECTIONS = [
@@ -29,11 +30,12 @@ const isSettingsSection = (value: string): value is SettingsSection => (SETTINGS
 
 export type Route = { view: "router"; device?: undefined } | SettingsRoute | ScopedRoute;
 
-const PREFIX: Record<ScopedRoute["view"], string> = { conversation: "c", worker: "w", profile: "pm" };
+const PREFIX: Record<ScopedRoute["view"], string> = { conversation: "c", worker: "w", profile: "pm", files: "pm" };
 
 export function routeHash(route: Route): string {
   if (route.view === "router") return "#/router";
   if (route.view === "settings") return route.section === undefined ? "#/settings" : `#/settings/${route.section}`;
+  if (route.view === "files") throw new Error("Not implemented");
   const device = route.device === undefined ? "" : `/d/${route.device}`;
   const id = route.view === "profile" ? `${route.pmId}${route.page === undefined ? "" : `/${route.page}`}` : route.id;
   return `#${device}/${PREFIX[route.view]}/${id}`;

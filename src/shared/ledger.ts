@@ -37,6 +37,7 @@ import type {
   PmMemoryFilesList,
   PmMode,
   Project,
+  ProjectFolder,
   ProjectId,
   RouterItemId,
   SessionId,
@@ -316,6 +317,7 @@ export interface Ledger extends LedgerHandoverWork {
    */
   setPmPinned(pmId: PmId, pinned: boolean): Pm;
   pmProjectMainFolder(pmId: PmId): string | null;
+  pmProjectFolders?(pmId: PmId): ProjectFolder[] | null;
   editPersona(pmId: PmId, input: EditPersonaInput, actor: LedgerActor): EditPersonaResult;
   revertPersonaChange(changeId: PersonaChangeId): EditPersonaResult;
   retryMessage(messageId: MessageId): { messageId: MessageId };

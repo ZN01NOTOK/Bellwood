@@ -26,10 +26,12 @@ import {
   Download as LucideDownload,
   ExternalLink as LucideExternalLink,
   FileText as LucideFileText,
+  Folder as LucideFolder,
   FolderMinus as LucideFolderMinus,
   FolderPlus as LucideFolderPlus,
   FolderSearch as LucideFolderSearch,
   Globe as LucideGlobe,
+  ImageOff as LucideImageOff,
   Info as LucideInfo,
   Laptop as LucideLaptop,
   Loader2 as LucideLoader2,
@@ -233,10 +235,12 @@ export const Copy = smooth(LucideCopy, "Copy");
 export const Download = smooth(LucideDownload, "Download");
 export const ExternalLink = smooth(LucideExternalLink, "ExternalLink");
 export const FileText = smooth(LucideFileText, "FileText");
+export const Folder = smooth(LucideFolder, "Folder");
 export const FolderMinus = smooth(LucideFolderMinus, "FolderMinus");
 export const FolderPlus = smooth(LucideFolderPlus, "FolderPlus");
 export const FolderSearch = smooth(LucideFolderSearch, "FolderSearch");
 export const Globe = smooth(LucideGlobe, "Globe");
+export const ImageOff = smooth(LucideImageOff, "ImageOff");
 export const Info = smooth(LucideInfo, "Info");
 export const Laptop = smooth(LucideLaptop, "Laptop");
 export const Maximize2 = smooth(LucideMaximize2, "Maximize2");

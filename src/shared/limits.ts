@@ -815,3 +815,13 @@ export const PM_AGENDA_QUIET_START_HOUR = 23;
 export const PM_AGENDA_QUIET_END_HOUR = 8;
 // Covers a full month of 15-minute reminder slots (31d * 24h * 4 = 2,976) so capped items stay silent.
 export const PM_AGENDA_REMINDER_HISTORY_MAX_ROWS = 3_000;
+
+export const PROJECT_FILES_LIST_PAGE_SIZE = 200;
+export const PROJECT_FILES_MAX_DIR_ENTRIES = 500;
+export const PROJECT_FILES_SEARCH_MAX_SCAN = 20_000;
+export const PROJECT_FILES_SEARCH_MAX_RESULTS = 50;
+export const PROJECT_FILES_SEARCH_TIMEOUT_MS = 5_000;
+export const PROJECT_FILES_MAX_STREAM_BYTES = 100 * 1024 * 1024;
+export const PROJECT_FILES_BINARY_SNIFF_BYTES = 8_192;
+export const PROJECT_FILES_MAX_INFLIGHT = 16;
+export const PROJECT_FILES_CACHE_MAX_DIRS = 64;

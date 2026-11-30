@@ -64,6 +64,7 @@ import {
   type PmMemoryFileResponse,
   type PmMemoryFilesResponse,
   type PostMessageResponse,
+  type ProjectFolderId,
   type ProjectId,
   type ProviderCancelAuthRequest,
   type ProviderCancelJobRequest,
@@ -325,6 +326,7 @@ export function createClient(device: DeviceId | null) {
       postJson<DecideSandboxApprovalResponse>(at(API_PATHS.decideSandboxApproval(id)), body),
     postRecheckUserBlocker: (id: UserBlockerId) => postJson<RecheckUserBlockerResponse>(at(API_PATHS.recheckUserBlocker(id))),
     postFileAction: (target: FileActionTarget, action: FileAction) => {
+      if (target.kind === "project") throw new Error("Not implemented");
       const path = target.kind === "sent" ? API_PATHS.sentFileAction(target.messageId, target.index, action) : API_PATHS.attachmentAction(target.id, action);
       return postJson<FileActionResponse>(at(path));
     },
@@ -418,7 +420,10 @@ export const feishuSetup = {
 export const fetchUpdate = () => request<UpdateStatus>(API_PATHS.update);
 export const postUpdateCheck = () => postJson<UpdateStatus>(API_PATHS.updateCheck);
 
-export type FileActionTarget = { kind: "sent"; messageId: MessageId; index: number } | { kind: "upload"; id: string };
+export type FileActionTarget =
+  | { kind: "sent"; messageId: MessageId; index: number }
+  | { kind: "upload"; id: string }
+  | { kind: "project"; pmId: PmId; folderId: ProjectFolderId; relPath: string };
 
 export async function fetchFileBytes(url: string, maxBytes: number | null): Promise<ArrayBuffer> {
   let res: Response;

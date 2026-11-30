@@ -1,14 +1,17 @@
 import type { ConversationId, PmId } from "../shared/index.ts";
+import type { WorkPanelPreview } from "./file-preview-host.tsx";
 import type { InfoPage } from "./info-rows.ts";
 import type { Route, ScopedRoute } from "./route.ts";
 import type { WorkPanelTab } from "./work-panel-model.ts";
 
-// Invariant: on desktop, Worker and Info live in the route while Active/Completed live in panel open state + remembered tab.
+// Invariant: on desktop, Worker, Info, and Files live in the route while Active/Completed and ephemeral previews live in shell state.
 
 export type WorkPanelContent =
   | { kind: "tab"; tab: Exclude<WorkPanelTab, "info"> }
   | { kind: "info"; pmId: PmId; page: InfoPage | null }
-  | { kind: "worker"; workerId: ConversationId };
+  | { kind: "worker"; workerId: ConversationId }
+  | { kind: "files"; pmId: PmId }
+  | { kind: "preview"; preview: WorkPanelPreview };
 
 export interface WorkPanelInput {
   route: Route | null;
@@ -16,6 +19,8 @@ export interface WorkPanelInput {
   open: boolean;
   /** Last Active or Completed tab the user picked, persisted per browser. */
   tab: Exclude<WorkPanelTab, "info">;
+  /** Ephemeral right-hand pure-white preview for a clicked staged image or chat attachment. */
+  preview?: WorkPanelPreview | null;
 }
 
 export function workPanelOf({ route, open, tab }: WorkPanelInput): WorkPanelContent | null {

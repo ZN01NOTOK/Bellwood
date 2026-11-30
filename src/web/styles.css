@@ -2243,6 +2243,12 @@ input[type="search"]::-webkit-search-cancel-button {
   .event-strip-trigger {
     border-radius: 0;
   }
+  @media (hover: hover) {
+    .event-strip-trigger:enabled:hover > span {
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+  }
   .event-strip-trigger[data-state="closed"] {
     border-radius: var(--radius-sm);
   }

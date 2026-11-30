@@ -647,7 +647,7 @@ describe("ACP 驱动底座端到端协议与生命周期", () => {
 
   it("keeps an Antigravity quota notice as text for other ACP agents", async () => {
     const h = track(makeAcpHarness({
-      script: { turns: [{ textChunks: ["Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h13m47s."] }] },
+      script: { turns: [{ textChunks: ["⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 64h54m38s."] }] },
       config: { vendor: "deepseek" },
     }));
     const row = h.addSession({ vendor: "deepseek" });

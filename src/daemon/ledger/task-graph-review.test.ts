@@ -188,7 +188,7 @@ describe("审查步骤只查不修", () => {
     return { graph, wImpl, wReview, impl, sha };
   };
 
-  const quotaNotice = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h13m47s.";
+  const quotaNotice = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 64h54m38s.";
   type TurnEnded = Extract<DriverEvent, { type: "turn.ended" }>;
   const agendaText = () => agendaLinesOf(pmAgendaOf(db, lin.pmId, now)).map((line) => line.text).join("\n");
 

@@ -6,8 +6,6 @@
 
 Review the incident evidence in section 2 and the runnable cases in section 8 before filling in the classifier. Section 7 links the files. The proposed change uses the existing turn failure and explicit Worker retry. No product decision is needed for that recovery path.
 
-The task graph supplies an incident excerpt. The PM can compare the unabridged #2122 reply with the fixture before approving its spelling, punctuation and reset suffix. The countdown in the fixture is illustrative.
-
 ## 1. User goal
 
 > 系统通知原文「等你处理，汇报没按格式」。2026-11-30 22:07:18 的 Worker #2122 原始回复为 Individual quota reached，含重置倒计时；当轮被记录为成功。确认产生错误状态的边界，保留可恢复的审查步骤，避免将限额当作审查结论。
@@ -20,27 +18,32 @@ This text prototype uses the existing RPC quota failure and a successful retry i
 
 ## 2. Current state and history
 
+The PM verified this complete reply in the ledger for Worker #2122 on November 30, 2026.
+
+> ⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 64h54m38s.
+
 | Evidence | Finding |
 | --- | --- |
-| Incident excerpt, task graph #253, Worker #2122 at 22:07:18 Asia/Shanghai | The reported reply contains the quota marker and reset countdown. Bellwood recorded success and showed the quoted agenda reason. The excerpt does not include an ACP packet capture or the entire original reply. |
+| Incident ledger, #2122 at 22:07:18 Asia/Shanghai (PM-verified) | Bellwood stored the reply above, marked the turn successful and showed “等你处理，汇报没按格式”. |
+| Vendor log for the matching session ID (PM-verified) | `acp-server-20261130_220705-24369.log` records `RESOURCE_EXHAUSTED` at 22:07:18.128797 and 22:07:18.130403. This confirms a provider quota failure. The available log does not establish the terminal ACP `stopReason`. |
 | [Measured] `src/vendors/_common/acp/turn.ts:27`, `src/vendors/agy/acp-config.ts:358` | On the snapshot, a thrown quota RPC error goes through Antigravity's error classifier. A resolved prompt with `end_turn` reaches the shared success branch unless the vendor's outcome hook reports a failure. Antigravity did not register that hook. Sending the same notice both ways isolates this difference. |
 | [Measured] `src/daemon/ledger/turns.ts:359`, `src/daemon/ledger/workers/text.ts:46` | The receipt's request IDs identify the turn. A successful receipt settles the turn as `ok` and takes the report path. A failed receipt settles it as `failed` and carries the provider reason. |
 | [Measured] `src/daemon/ledger/pm-agenda.ts:73`, `src/shared/pm-agenda.ts:132` | The agenda formats the latest unformatted report as “等你处理，汇报没按格式”. A `turn_failed` line supplies its own summary. Both cases can leave the graph waiting for the PM, so checking just the step state misses the defect. |
 | [Measured] `src/daemon/ledger/workers/reports.ts:42`, `src/daemon/ledger/task-graphs/worker-hooks.ts:185` | The RPC failure leaves the Worker open, its review target intact and its dependent step pending. Sending a new PM message to that Worker and verifying the supplied commit advances the graph. |
-| [Inferred] #2122 transport | The text-plus-success path reproduces all supplied symptoms. The wire stop reason and message boundaries of that individual invocation remain unconfirmed. |
+| Fixture transport | S1 sends the verbatim ledger reply in two text chunks and resolves the request with `end_turn`. These controlled inputs reproduce the successful ledger outcome. The incident’s original chunk boundaries and completion frame remain unknown. |
 
-Commit `4a3fdac6` moved Antigravity from stream-json results to ACP. The shared ACP driver's optional outcome check already accommodates Kimi, which reads the result for the current prompt from its wire log. Later Antigravity changes in `88e5bf7e` and `ff0e50f3` addressed model selection and session continuation. They concern setup, before the result studied here. The earlier verify-only review design (in `3437df1f^:docs/review-verify-only-design.md`) gave the graph ownership of the review target and commit verification. Both rules still apply. [Antigravity ACP migration](agy-cwd-design.md) · [Task Graph design](task-graph-design.md)
+Commit `4a3fdac6` moved Antigravity from stream-json results to ACP. The shared ACP driver's optional outcome check already accommodates Kimi, which reads the result for the current prompt from its wire log. Later Antigravity changes in `88e5bf7e` and `ff0e50f3` addressed model selection and session continuation. They concern setup, before the result studied here. The earlier verify-only review design (in `3437df1f^:docs/review-verify-only-design.md`) gave the graph ownership of the review target and commit verification. Both rules still apply. [Antigravity ACP migration](agy-cwd-design.md) and [Task Graph design](task-graph-design.md)
 
 ## 3. Reference designs and approach comparison
 
-ACP sends assistant text as updates and finishes the request with a stop reason. Claude Code's SDK also delivers partial stream events and a separate result message. A client can assemble text during the turn and decide completion once. [ACP prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn) · [Claude Code streaming output](https://code.claude.com/docs/en/agent-sdk/streaming-output)
+ACP sends assistant text as updates and finishes the request with a stop reason. Claude Code's SDK also delivers partial stream events and a separate result message. A client can assemble text during the turn and decide completion once. [ACP prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn) and [Claude Code streaming output](https://code.claude.com/docs/en/agent-sdk/streaming-output)
 
-A published Antigravity CLI run includes the subscription message and a compact hours/minutes/seconds countdown. Another report documents an old quota error surfacing after a successful resumed turn. These observations motivate using current-turn evidence. They do not establish the packet shape from #2122. [CLI quota result](https://github.com/google-antigravity/antigravity-cli/issues/1018) · [Stale error after resume](https://github.com/google-antigravity/antigravity-cli/issues/1048)
+A published Antigravity CLI run includes the subscription message and a compact hours/minutes/seconds countdown. Another report documents an old quota error surfacing after a successful resumed turn. These observations motivate using current-turn evidence. They do not establish the packet shape from #2122. [CLI quota result](https://github.com/google-antigravity/antigravity-cli/issues/1018) and [Stale error after resume](https://github.com/google-antigravity/antigravity-cli/issues/1048)
 
 | Candidate | Result for the incident | Cost or failure mode |
 | --- | --- | --- |
 | Extend the vendor outcome hook (recommended) | At prompt completion, the ACP driver supplies the current standalone assistant reply. Antigravity recognizes a complete provider quota/reset notice and returns the existing `quota_exceeded` error with its original text. | Depends on the provider's wording. An assistant repeating only the identical notice is indistinguishable on this channel. A quote inside prose, a separate explanatory message, or a review report remains ordinary output. |
-| Read structured provider trajectory errors for each prompt | A turn-scoped machine error would distinguish even a verbatim quote. This would be the preferred input if the provider exposed a stable error tied to the current ACP request. | The available incident record has no such identifier. Reading an older error can corrupt a later turn. Correlation, a supported store format and access within the Worker boundary would all need evidence. |
+| Read structured provider trajectory errors for each prompt | A turn-scoped machine error would distinguish even a verbatim quote. This would be the preferred input if the provider exposed a stable error tied to the current ACP request. | The two log entries identify the session. A per-request ACP identifier would be needed to select a single turn within it. Reading an older error can corrupt a later turn. Correlation, a supported store format and access within the Worker boundary would all need evidence. |
 | Recognize quota while parsing Worker reports or formatting the agenda | Could replace the warning in a single view. | Leaves the driver receipt and durable turn successful. Other readers still disagree and the parser must learn a vendor-specific message. |
 
 Use the existing ACP SDK and `watchPromptOutcome`. The adapter owns the provider phrase. The shared driver owns cancellation, stop reasons, input IDs and emitting the single completion receipt. Its existing buffer merges chunks of one message and identifies earlier flushed segments. Only a whole, current reply is eligible. Keep the positive match anchored to the provider notice and its countdown. An earlier message or appended explanation disqualifies the match. RPC errors retain their existing classifier. [Dependencies](dependencies.md)
@@ -51,7 +54,7 @@ New limits: None. The check reads the current buffer before its final flush. Eac
 
 ## 5. Cross-vendor and cross-platform unification
 
-The same receipt reaches the ledger on macOS, Windows and Linux. Antigravity owns its opt-in in `src/vendors/agy/acp-config.ts`. Kimi continues to use its wire outcome. DeepSeek, Cursor and OpenCode continue to use their ACP configuration. Claude Code, Codex and Pi produce receipts through their respective protocols. A future ACP vendor with a similar result shape implements its own existing driver configuration file. None of the classifiers needs platform-specific branches, new launch permissions or prompt changes. [Registered vendors](../src/vendors/registry.ts) · [Platform boundary](../src/daemon/platform/index.ts)
+The same receipt reaches the ledger on macOS, Windows and Linux. Antigravity owns its opt-in in `src/vendors/agy/acp-config.ts`. Kimi continues to use its wire outcome. DeepSeek, Cursor and OpenCode continue to use their ACP configuration. Claude Code, Codex and Pi produce receipts through their respective protocols. A future ACP vendor with a similar result shape implements its own existing driver configuration file. None of the classifiers needs platform-specific branches, new launch permissions or prompt changes. [Registered vendors](../src/vendors/registry.ts) and [Platform boundary](../src/daemon/platform/index.ts)
 
 ## 6. Deletions
 
@@ -70,14 +73,14 @@ None. The Antigravity adapter already uses the shared turn lifecycle. Do not add
 
 | Scenario | First | Next | User sees | Runnable test |
 | --- | --- | --- | --- | --- |
-| S1. Incident and recovery | Start a review pinned to a real commit in a detached worktree. | Return only the notice in split ACP chunks with `end_turn`. Inspect the agenda without sending a command, then explicitly resume the same Worker and return a valid PASS for that SHA. | A failed turn, a failure notice with countdown, an open reviewer, no verdict, no verification action and no downstream dispatch until the actual review passes verification. | `records a quota-only reply as failed and lets the same reviewer retry` |
+| S1. Incident and recovery | Start a review pinned to a real commit in a detached worktree. | Have the fixture return the ledger reply in split ACP chunks with `end_turn`. Inspect the agenda without sending a command, then explicitly resume the same Worker and return a valid PASS for that SHA. | A failed turn, a failure notice with countdown, an open reviewer, no verdict, no verification action and no downstream dispatch until the actual review passes verification. | `records a quota-only reply as failed and lets the same reviewer retry` |
 | S2. Existing provider error | Start the same review. | Throw a quota RPC error, then take the same retry path. | The same recoverable failure, followed by the next step running. | `records a quota RPC error as failed and lets the same reviewer retry` |
 | S3. Quotation or malformed report | Start an Antigravity review. | Quote the notice after a separate explanation, or begin with the notice and append ordinary prose. | The actual unformatted-report reason remains available for a successful unformatted turn. | `handles a quota notice quoted in a separate message`, `preserves prose that starts with a quota notice` |
 | S4. Valid citation | Start an independent review. | Submit a valid report quoting the notice in its summary. | PASS proceeds through verification. | `verifies a genuine review that quotes the provider notice` |
 | S5. Stop | Start a review, stream a notice. | End the prompt with `cancelled`. | The driver's existing interrupted result takes precedence. | `keeps cancellation authoritative` |
 | S6. Other provider | Start a DeepSeek-configured ACP turn. | Ask it to quote the complete Antigravity notice. | Ordinary successful reply. | `keeps an Antigravity quota notice as text for other ACP agents` |
 
-**Baseline.** With production files from `f63ad5ad`, the command below selected seven cases. S1 failed on the database assertion with expected `failed`, received `ok`. All six controls passed. The full review file with the skeleton had one failure and 23 passes.
+**Baseline.** With production files from `f63ad5ad`, the command below selected seven cases. All seven used the exact incident text, including the warning symbol and reset duration. S1 failed on the database assertion with expected `failed`, received `ok`. All six controls passed. The full review file with the skeleton had one failure and 23 passes.
 
 ```sh
 pnpm exec vitest run src/daemon/ledger/task-graph-review.test.ts src/vendors/_common/acp/driver.test.ts -t 'quota|quota notice|genuine review'

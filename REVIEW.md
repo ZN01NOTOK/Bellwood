@@ -74,7 +74,7 @@ Seen in: #108, #369
 
 Trigger: `src/vendors/*/driver.ts`, `src/vendors/*/spec.ts`, `src/vendors/_common/acp/**`, `src/shared/readonly-policy.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/protocol.ts`, `src/daemon/driver/mcp-*.ts`
 
-Check: Trace each changed MCP entry point to the decision for the original server and tool in `evaluateReadonlyMcpTool`, its compiled hook plan, or a launch configuration that disables MCP. Check that user and project overrides, plugin sources, OAuth credentials and subagent delegation cannot bypass the Worker policy.
+Check: Trace each changed MCP entry point to the decision for the original server and tool in `evaluateReadonlyMcpTool`, its compiled hook plan, or a launch configuration that disables MCP. Check that user and project overrides, plugin sources, OAuth credentials and subagent delegation cannot bypass the Worker policy. Require a test or a real CLI run showing that a write-capable tool never executes through each changed entry point.
 
 Seen in: `bdb85632`, `c067de52`/`2a421897`, `717eeb06`, #501, #539
 
@@ -149,6 +149,14 @@ Trigger: `src/web/**`
 Check: When a PR replaces, moves, or rebuilds a component, hook, or layout path, every guarantee of the old version survives or the PR body names it as intentionally dropped: fallbacks for unknown values (such as an unknown vendor), read-only and archived states, actions (such as a diff view), and the performance limits its guards enforced. Trace affected assertions in sibling suites when a contract changes. Replace deleted tests and guards with equivalent coverage for every retained guarantee. Bringing back a technique that a guard banned comes with before and after numbers showing that the regression the guard blocked does not return.
 
 Seen in: `9dd20f40`, #436, #546, #550, #552
+
+### The Node relay uses the socket peer by default
+
+Trigger: `src/relay/node/**`
+
+Check: Trace the address used for rate limits and connection counts to the socket peer under both the CLI and server defaults. Forwarded headers may supply the address only when the operator explicitly enables proxy trust.
+
+Seen in: #369
 
 ### Feishu code goes through transport.ts
 

@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import {
   GATE_STATUS_CREATOR,
@@ -55,6 +57,26 @@ describe("parseStampPaths", () => {
 function realEnvironmentPlan(markdown: string): string {
   const verification = markdown.split(/^8\. \*\*Verification plan\.\*\*/mu)[1]?.split(/^#/mu)[0];
   return verification?.match(/\*\*Real-environment acceptance plan\.\*\*([\s\S]*?)\*\*Commands and visual checks\.\*\*/u)?.[1] ?? "";
+}
+
+const markdownParser = unified().use(remarkParse);
+
+function sectionText(markdown: string, heading: string): string {
+  const headings = markdownParser.parse(markdown).children.filter((node) => node.type === "heading");
+  const index = headings.findIndex(({ position }) => markdown.slice(position!.start.offset, position!.end.offset) === heading);
+  const start = headings[index];
+  if (!start) return "";
+  const end = headings.slice(index + 1).find((node) => node.depth <= start.depth);
+  return markdown.slice(start.position!.end.offset, end?.position!.start.offset);
+}
+
+function reviewLinks(section: string, checkOnly = false): string[] {
+  const paragraphs = markdownParser.parse(section).children.filter((node) => node.type === "paragraph");
+  return paragraphs.flatMap(({ children }) => {
+    const first = children[0];
+    if (checkOnly && !(first?.type === "text" && first.value.startsWith("Check: "))) return [];
+    return children.filter((node) => node.type === "link").map((link) => link.url);
+  });
 }
 
 describe("matchStampPaths", () => {
@@ -143,20 +165,41 @@ describe("matchStampPaths", () => {
 
   it("links reviewers to the applicable plan, evidence, rounds, and nightly maintenance policies", () => {
     const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const section = (heading: string) => review.split(heading + "\n")[1]?.split(/^#{2,3} /mu)[0] ?? "";
-    const check = section("### Planned acceptance scenarios cover every requirement and pass real tests").match(/^Check: .+$/mu)?.[0] ?? "";
-    expect(check).toContain("](docs/plan-standard.md#for-workers-and-reviewers)");
-    expect(check).toContain("](docs/plan-standard.md#implementation)");
-    expect(check).toContain("](docs/review-and-merge.md#real-environment-review)");
-    expect(section("## Grade every finding")).toContain("](docs/review-and-merge.md#aggregation-and-rounds)");
-    expect(section("## Add or remove a rule")).toContain("](docs/review-and-merge.md#updating-tests-and-reviewmd)");
+    const links = reviewLinks(sectionText(review, "### Planned acceptance scenarios cover every requirement and pass real tests"), true);
+    expect(links).toContain("docs/plan-standard.md#for-workers-and-reviewers");
+    expect(links).toContain("docs/plan-standard.md#implementation");
+    expect(links).toContain("docs/review-and-merge.md#real-environment-review");
+    expect(reviewLinks(sectionText(review, "## Grade every finding"))).toContain("docs/review-and-merge.md#aggregation-and-rounds");
+    expect(reviewLinks(sectionText(review, "## Add or remove a rule"))).toContain("docs/review-and-merge.md#updating-tests-and-reviewmd");
+  });
+
+  it("rejects a baseline link shown as inline code", () => {
+    const section = "Check: See `[initial and per-step baselines](docs/plan-standard.md#implementation)`.";
+    expect(reviewLinks(section, true)).not.toContain("docs/plan-standard.md#implementation");
+  });
+
+  it("rejects a renamed baseline heading with the same prefix", () => {
+    expect(sectionText("## Implementation steps\n\nRerun the baseline.", "## Implementation")).toBe("");
+  });
+
+  it("keeps the Node relay's default client address in manual review", () => {
+    const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const rule = sectionText(review, "### The Node relay uses the socket peer by default");
+    expect(rule).toMatch(/^Trigger: .*`src\/relay\/node\/\*\*`/mu);
+    expect(rule).toMatch(/^Check: .*rate.limit.*socket peer.*forwarded headers.*explicit/imu);
+  });
+
+  it("requires execution evidence for each changed read-only MCP entry point", () => {
+    const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const rule = sectionText(review, "### Read-only Workers never reach a write-capable MCP tool");
+    expect(rule).toMatch(/^Check: .*test or a real CLI run.*write-capable tool.*never executes.*each changed entry point/imu);
   });
 
   it("keeps the initial and per-step baselines in the plan standard", () => {
     const plan = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    expect(plan).toMatch(/^### For Workers and reviewers$/mu);
+    expect(sectionText(plan, "### For Workers and reviewers")).toContain("**Verification plan.**");
     expect(plan).toContain("every test for new or changed behavior fails and every regression test for an unchanged rule passes");
-    const implementation = plan.split("## Implementation")[1];
+    const implementation = sectionText(plan, "## Implementation");
     expect(implementation).toContain("Rerun and record the baseline before editing production code");
     expect(implementation).toContain("Tests for this step's unimplemented behavior must fail");
     expect(implementation).toContain("tests for completed steps and unchanged rules must pass");
@@ -175,7 +218,7 @@ describe("matchStampPaths", () => {
 
   it("requires real-environment evidence and preserves the per-vendor cache gate in the review policy", () => {
     const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const evidence = policy.split("### Real-environment review\n")[1]?.split(/^#/mu)[0] ?? "";
+    const evidence = sectionText(policy, "### Real-environment review");
     expect(evidence).toMatch(/neither fails review/iu);
     expect(evidence).toMatch(/not verified.*does not count as verified or passing/iu);
     expect(evidence).toMatch(/web-only flows that do not depend on a missing real dependency/iu);
@@ -190,16 +233,16 @@ describe("matchStampPaths", () => {
     expect(gate).toContain("decision card ID and the user's exact quote in the PR body");
     expect(gate).toContain("review does not judge `FAIL` for that unavailable vendor's missing comparison");
     expect(gate).toMatch(/measured real-session comparison shows `TokenUsage\.cacheRead` regressed, review always judges `FAIL`.*regardless of any approval/iu);
-    const merge = policy.split("## Merging and post-merge\n")[1]?.split(/^#/mu)[0] ?? "";
+    const merge = sectionText(policy, "## Merging and post-merge");
     expect(merge).toContain("receives explicit user approval, and records the decision card ID and the user's exact quote in the PR body");
     expect(merge).toContain("measured `TokenUsage.cacheRead` regression always fails review and blocks merge regardless of any approval");
   });
 
   it("distinguishes per-fix, second-occurrence, and nightly maintenance in the review policy", () => {
     const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const rounds = policy.split("### Aggregation and rounds\n")[1]?.split(/^#/mu)[0] ?? "";
+    const rounds = sectionText(policy, "### Aggregation and rounds");
     expect(rounds).toContain("After 3 rounds with an open `[Important]` finding, stop and have the Project Manager escalate to the user with a decision card");
-    const maintenance = policy.split("### Updating tests and `REVIEW.md`\n")[1]?.split(/^#/mu)[0] ?? "";
+    const maintenance = sectionText(policy, "### Updating tests and `REVIEW.md`");
     expect(maintenance).toContain("fixing any `[Important]` finding from either logic review or real-environment review, add a reproducing regression test or structural guard in the same PR");
     expect(maintenance.split("**Second occurrence (`REVIEW.md` rule).**")[1]?.split("\n")[0]).toContain("at least 2 PRs");
     const nightly = maintenance.split("**Nightly review pass (00:00).**")[1]?.split("\n")[0] ?? "";

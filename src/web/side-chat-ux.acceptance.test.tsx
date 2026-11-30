@@ -9,8 +9,7 @@ import {
   type StartSideChatResponse,
 } from "../shared/index.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
-import { ReturnToPmDialog } from "./components/ReturnToPmDialog.tsx";
-import { SideChatActionBar } from "./components/SideChatActionBar.tsx";
+import { SideChatActionBar, SideChatReturnPanel } from "./components/SideChatActionBar.tsx";
 import { SideChatDraftPane, SideChatIntroMessage } from "./components/SideChatDraftPane.tsx";
 import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
 import { MAX_SIDE_CHAT_RETURN_TARGETS } from "./limits.ts";
@@ -270,7 +269,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     });
   });
 
-  it("U7: collocates Send to PM and Close without sending in SideChatActionBar, clarifies ReturnToPmDialog labels, and adds inline quick-close in ActiveTab", () => {
+  it("U7: collocates Send to PM and Close without sending in SideChatActionBar, expands SideChatReturnPanel inline with zero role=dialog modal, and adds inline quick-close in ActiveTab", () => {
     const onCloseWithoutSending = vi.fn();
     render(
       <SideChatActionBar
@@ -284,21 +283,34 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     fireEvent.click(screen.getByRole("button", { name: /Close without sending/i }));
     expect(onCloseWithoutSending).toHaveBeenCalledTimes(1);
 
+    const onCancel = vi.fn();
     render(
-      <ReturnToPmDialog
-        open
+      <SideChatReturnPanel
         pmName="Lin"
         conversationId={101}
-        initialSummary="结论：惰性创建侧聊。"
-        onOpenChange={vi.fn()}
+        initialSummary="结论：惰性创建侧聊并在右栏内联发送摘要。"
+        onCancel={onCancel}
         onSubmit={vi.fn(async () => {})}
       />,
     );
+    // Inline return editor must never render a centered modal dialog or scrim.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-content"]')).toBeNull();
+
+    const field = screen.getByRole("textbox", { name: /Summary/i });
     expect(screen.getByText(/Close side chat after sending/i)).toBeTruthy();
     const primarySubmit = screen.getByRole("button", { name: /Send to PM & close|Send side chat summary/i });
     expect(primarySubmit.textContent).toContain("Send to PM & close");
     fireEvent.click(screen.getByRole("switch"));
     expect(primarySubmit.textContent).toBe("Send to PM");
+
+    fireEvent.change(field, { target: { value: "A".repeat(8001) } });
+    fireEvent.click(primarySubmit);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Summary is too long/i);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
 
     const openWorker = vi.fn();
     const closeSideChat = vi.fn();

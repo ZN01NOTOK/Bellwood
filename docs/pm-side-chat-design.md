@@ -231,7 +231,7 @@ Every scenario below states what happens first, what happens next, and what the 
   - User sees: Turn 1 answers with full awareness of the PM's project, persona, and live tasks without outputting a 9-field report block. Turn 2 continues naturally without re-injecting the preamble, keeping the system prompt and prior turns untouched so `TokenUsage.cacheRead` hits on turn 2.
 - **S3. Explicit `Send to PM` confirmation and single-line `ThreadCard` return (User quote 1, 2; Card #595).**
   - First: After two turns in a side chat, the user clicks **Send to PM** in the side-chat action bar.
-  - Next: The **Send to <PM name>** dialog opens, drafts a concise summary (editable at any time), leaves **Close side chat after sending** enabled, and the user submits.
+  - Next: The inline return panel expands inside the right side-chat pane (zero modal dialog or scrim), drafts a concise summary (editable at any time), leaves **Close side chat after sending** enabled, and the user submits.
   - User sees: The side chat ends and moves to **Completed** with `done` status. Zero intermediate side-chat turns appear in the main conversation; exactly one compact `ThreadCard` row with the PM slime avatar appears in the main stream, clicking it reopens the archived side chat in the right panel, and the main PM queues and processes the returned summary after its active turn finishes.
 - **S4. Staged return keeping side chat open and silent close (Settled rule).**
   - First: The user clicks **Send to PM**, toggles **Close side chat after sending** off, and submits; later the user clicks **Close without sending** (or the inline close button in `Active -> Side chats`).

@@ -1,0 +1,106 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { createLedger } from "../ledger/index.ts";
+import { createProcessLedger } from "../process-ledger.ts";
+import { TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
+import { reapTaggedProcesses as platformReap } from "../platform/process-tag.ts";
+import * as platform from "../platform/index.ts";
+import { openTestDb } from "../store/test-helpers.ts";
+import { startProjectTerminals } from "./service.ts";
+
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+async function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "terminal-lifecycle-"));
+  const extra = join(root, "extra");
+  mkdirSync(extra);
+  const db = openTestDb();
+  const ledger = createLedger(db, { dataHome: join(root, "state"), pmHomeRoot: root, personasDir: root });
+  const pm = ledger.createPm({ name: "Test", mode: "manage_only", persona: "Testing" });
+  ledger.hubCall(pm.sessionId, "project.create", { folder: root });
+  const children = createProcessLedger({ file: join(root, "children.json") });
+  const nonce = randomUUID();
+  const log = vi.fn();
+  const start = () => startProjectTerminals(db, ledger, children, nonce, log);
+  const terminals = await start();
+  return { root, extra, db, pm, ledger, terminals, log, async close() {
+    try { await terminals.shutdown(); } finally {
+      await children.shutdown();
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  } };
+}
+
+it("keeps both original and reattach request IDs retired after End", async () => {
+  vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [] });
+  const f = await fixture();
+  try {
+    const pm = f.pm.pm.id;
+    const { terminal } = await f.terminals.open(pm, { clientId: "first" });
+    expect((await f.terminals.open(pm, { clientId: "view" })).terminal.id).toBe(terminal.id);
+    await f.terminals.end(terminal.id);
+    for (const clientId of ["first", "view"]) {
+      await expect(f.terminals.open(pm, { clientId })).rejects.toMatchObject({ statusCode: 409 });
+    }
+    expect(f.terminals.list(pm)).toHaveLength(0);
+    expect((await f.terminals.open(pm, { clientId: "fresh" })).terminal.id).not.toBe(terminal.id);
+  } finally { await f.close(); }
+});
+
+it("returns conflict for the PM's detached folder and not found for an unknown folder", async () => {
+  const f = await fixture();
+  try {
+    f.ledger.hubCall(f.pm.sessionId, "project.attach", { folder: f.extra });
+    const { id } = f.db.get<{ id: number }>("SELECT id FROM project_folders WHERE is_main = 0")!;
+    f.ledger.hubCall(f.pm.sessionId, "project.detach", { folder: f.extra });
+    await expect(f.terminals.open(f.pm.pm.id, { folderId: id })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(f.terminals.open(f.pm.pm.id, { folderId: id + 1000 })).rejects.toMatchObject({ statusCode: 404 });
+  } finally { await f.close(); }
+});
+
+it("reports a failed process scan on End and verifies cleanup on retry", async () => {
+  const reap = vi.spyOn(platform, "reapTaggedProcesses");
+  reap.mockImplementation((tag) => platformReap(tag, { platform: "darwin", runPs: async () => null }));
+  const f = await fixture();
+  try {
+    const { terminal } = await f.terminals.open(f.pm.pm.id);
+    await expect(f.terminals.end(terminal.id)).rejects.toThrow(/process table/i);
+    reap.mockResolvedValue({ reapedPids: [], survivingPids: [] });
+    await expect(f.terminals.end(terminal.id)).resolves.toBe(true);
+    expect(reap).toHaveBeenCalledTimes(2);
+  } finally { await f.close(); }
+});
+
+it("passes only the terminal's project directory to the production exit selector", async () => {
+  const reap = vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [] });
+  const f = await fixture();
+  try {
+    const { terminal } = await f.terminals.open(f.pm.pm.id);
+    await f.terminals.end(terminal.id);
+    const select = reap.mock.calls.at(-1)?.[1]?.select;
+    const proc = { tag: "", pid: 2, ppid: 1, pgid: 2, command: "fixture" };
+    expect(select?.({ ...proc, cwd: join(terminal.cwd, "child") })).toBe(true);
+    expect(select?.({ ...proc, cwd: terminal.cwd + "-outside" })).toBe(false);
+    expect(select?.({ ...proc, cwd: null })).toBe(false);
+  } finally { await f.close(); }
+});
+
+it("retries an unreadable startup scan and cancels recovery when the service stops", async () => {
+  vi.useFakeTimers();
+  const scan = vi.spyOn(platform, "scanTaggedProcesses").mockResolvedValue(null);
+  const f = await fixture();
+  try {
+    expect(f.log).toHaveBeenCalledWith(expect.stringMatching(/recovery.*process table/i));
+    await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+    expect(scan).toHaveBeenCalledTimes(2);
+    scan.mockResolvedValue([]);
+    await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS * 2);
+    expect(scan).toHaveBeenCalledTimes(3);
+  } finally { await f.close(); }
+  await vi.advanceTimersByTimeAsync(TERMINAL_REAP_RETRY_MS);
+  expect(scan).toHaveBeenCalledTimes(3);
+});

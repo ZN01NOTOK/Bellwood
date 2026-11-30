@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { clampTerminalDimensions, TERMINAL_MAX_PER_PM, TERMINAL_MAX_CONCURRENT, TERMINAL_MAX_EXITED_RETAINED, TERMINAL_EXIT_RETAIN_MS } from "../../shared/index.ts";
+import { LRUCache } from "lru-cache";
+import { randomInt, randomUUID } from "node:crypto";
+import { clampTerminalDimensions, TERMINAL_OPEN_REQUESTS_MAX, TERMINAL_MAX_PER_PM, TERMINAL_MAX_CONCURRENT, TERMINAL_MAX_EXITED_RETAINED, TERMINAL_EXIT_RETAIN_MS } from "../../shared/index.ts";
 import { makeTerminalOwnerTag } from "../platform/process-tag.ts";
 import { buildTerminalEnv, resolveInteractiveShell } from "../platform/pty.ts";
 import { TerminalSession } from "./session.ts";
@@ -121,7 +122,11 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
   const active = new Map<TerminalId, TerminalSession>();
   const retained = new Map<TerminalId, { session: TerminalSession; timer: NodeJS.Timeout }>();
   let closing = false;
-  let sequence = 0;
+  const requests = new LRUCache<string, TerminalId>({ max: TERMINAL_OPEN_REQUESTS_MAX });
+  const remember = (key: string | null, terminal: TerminalSessionSummary, reused: boolean) => {
+    if (key !== null) requests.set(key, terminal.id);
+    return { terminal, reused };
+  };
   const forget = (id: TerminalId) => {
     clearTimeout(retained.get(id)?.timer);
     retained.delete(id);
@@ -129,6 +134,9 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
   const retire = (session: TerminalSession) => {
     const id = session.summary.id;
     active.delete(id);
+    for (const [key, terminalId] of [...requests.entries()]) {
+      if (terminalId === id) requests.set(key, id, { ttl: TERMINAL_EXIT_RETAIN_MS });
+    }
     if (closing) return;
     const timer = setTimeout(() => forget(id), options.exitRetainMs ?? TERMINAL_EXIT_RETAIN_MS).unref();
     retained.set(id, { session, timer });
@@ -143,16 +151,25 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       const folder = options.folders.resolve(pmId, input.folderId ?? sessions[0]?.summary.folderId);
       if (!folder || !statSync(folder.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new TerminalManagerError("not_found", 404, "Project folder is unavailable");
       if (folder.archived) throw new TerminalManagerError("conflict", 409, "Project is archived");
+      const key = input.clientId === undefined ? null : `${pmId}:${input.clientId}`;
+      const requestedId = key === null ? undefined : requests.get(key);
+      if (key !== null && requestedId === undefined && requests.size >= TERMINAL_OPEN_REQUESTS_MAX) {
+        requests.purgeStale();
+        if (requests.size >= TERMINAL_OPEN_REQUESTS_MAX) throw new TerminalManagerError("busy", 429, "Too many recent terminal requests");
+      }
       const reuse = sessions.find((s) => s.summary.folderId === folder.folderId);
-      if (reuse && !reuse.stopping && reuse.summary.status === "running") return { terminal: reuse.summary, reused: true };
+      if (requestedId !== undefined && (requestedId !== reuse?.summary.id || reuse.stopping || reuse.summary.status !== "running")) {
+        throw new TerminalManagerError("conflict", 409, "This open request has ended");
+      }
+      if (reuse && !reuse.stopping && reuse.summary.status === "running") return remember(key, reuse.summary, true);
       if (sessions.length >= (options.maxPerPm ?? TERMINAL_MAX_PER_PM)) throw new TerminalManagerError("conflict", 409, "End the current terminal first");
       if (active.size >= (options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT)) throw new TerminalManagerError("busy", 429, "Too many active terminals");
       const id = randomUUID();
-      const tagId = ++sequence;
-      const tag = makeTerminalOwnerTag(tagId, options.tagNonce);
+      const tagId = randomInt(1, 2 ** 47);
+      const tag = makeTerminalOwnerTag(tagId, options.tagNonce, undefined, folder.folderId);
       const base = options.baseEnv ?? process.env;
       const shell = resolveInteractiveShell(base);
-      const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag) });
+      const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag, folder.folderId) });
       const dims = clampTerminalDimensions(input.cols, input.rows);
       const now = (options.now ?? Date.now)();
       const summary: TerminalSessionSummary = {
@@ -172,7 +189,7 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         proc.kill("SIGKILL");
         throw error;
       }
-      return { terminal: summary, reused: false };
+      return remember(key, summary, false);
     },
     list(pmId) {
       return [...active.values(), ...Array.from(retained.values(), (item) => item.session)].map((s) => s.summary).filter((s) => pmId === undefined || s.pmId === pmId);

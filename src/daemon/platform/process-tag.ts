@@ -26,12 +26,15 @@ export interface ListTaggedProcessesOptions {
 }
 
 export interface ReapTaggedProcessesOptions extends ListTaggedProcessesOptions {
+  readonly individualPids?: boolean;
   readonly killWaitMs?: number;
   /** Only matching processes (and their process groups) are stopped; the rest are left running. */
   readonly select?: (proc: TaggedProcessInfo) => boolean;
 }
 
 export interface ReapTaggedProcessesResult {
+  readonly scanFailed?: true;
+  readonly uncheckedCwd?: true;
   readonly reapedPids: readonly number[];
   readonly survivingPids: readonly number[];
 }
@@ -53,7 +56,8 @@ function findMatchingTagToken(envValue: string, tag: string): string | null {
   if (envValue === "" || tag === "") return null;
   const isPrefix = tag.endsWith(":");
   const isSuffix = !isPrefix && tag.startsWith(":");
-  for (const token of splitTagTokens(envValue)) {
+  const tokens = splitTagTokens(envValue);
+  for (const token of isSuffix ? tokens.reverse() : tokens) {
     if (isPrefix ? token.startsWith(tag) : isSuffix ? token.endsWith(tag) : token === tag) return token;
   }
   return null;
@@ -95,12 +99,13 @@ export function makeWatchOwnerTag(watchId: number, nonce: string, parentTag?: st
 }
 
 /**
- * Precondition: terminalId is a positive integer sequence and nonce is a non-empty alphanumeric daemon token.
- * Postcondition: returns a tag string carrying term<terminalId>:<nonce>, appending to parentTag up to SESSION_TAG_MAX_DEPTH ancestors when present.
+ * Terminal tags include the ledger folder ID so restart recovery can resolve the original root.
  */
-export function makeTerminalOwnerTag(terminalId: number, nonce: string, parentTag?: string): string {
+export function makeTerminalOwnerTag(terminalId: number, nonce: string, parentTag?: string, folderId?: number): string {
   if (!Number.isSafeInteger(terminalId) || terminalId <= 0 || !VALID_NONCE.test(nonce)) throw new Error("Invalid terminal owner tag");
-  return appendOwnerTag(`term${terminalId}:${nonce}`, parentTag);
+  if (folderId === undefined) return appendOwnerTag(`term${terminalId}:${nonce}`, parentTag);
+  if (!Number.isSafeInteger(folderId) || folderId <= 0) throw new Error("Invalid terminal folder ID");
+  return appendOwnerTag(`term${terminalId}:${folderId}:${nonce}`, parentTag);
 }
 
 /**
@@ -242,7 +247,9 @@ function listLinuxTagged(tag: string, procRoot: string, ownPid: number, ownUid: 
     let envRaw: string;
     try {
       envRaw = readFileSync(join(procDir, "environ"), "utf8");
-    } catch {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EACCES" || code === "EPERM") return null;
       continue;
     }
     const envEntry = envRaw.split("\0").find((entry) => entry.startsWith(envPrefix));
@@ -336,13 +343,18 @@ export async function reapTaggedProcesses(
   if (tag === "" || platform === "win32") return { reapedPids: [], survivingPids: [] };
   const ownPid = options?.ownPid ?? process.pid;
   const procRoot = options?.procRoot ?? "/proc";
-  const ownPgid = await resolveOwnPgid(platform, ownPid, procRoot, options?.runPs ?? runPsWide);
+  const ownPgid = options?.individualPids ? null : await resolveOwnPgid(platform, ownPid, procRoot, options?.runPs ?? runPsWide);
   const targets = new Set<number>();
   const targetedPids = new Set<number>();
+  let scanFailed = false;
 
   try {
     for (let round = 0; round < MAX_REAP_SCAN_ROUNDS; round++) {
-      const found = await listTaggedProcesses(tag, options);
+      const found = await scanTaggedProcesses(tag, options);
+      if (found === null) {
+        scanFailed = true;
+        break;
+      }
       let added = false;
       for (const proc of found) {
         if (options?.select !== undefined && !options.select(proc)) continue;
@@ -381,5 +393,15 @@ export async function reapTaggedProcesses(
     if (exited) reapedPids.push(pid);
     else survivingPids.push(pid);
   }
-  return { reapedPids, survivingPids };
+  if (options?.individualPids && !scanFailed) {
+    const remaining = await scanTaggedProcesses(tag, options);
+    if (!remaining) scanFailed = true;
+    else {
+      for (const proc of remaining) {
+        if (options.select?.(proc) && !survivingPids.includes(proc.pid)) survivingPids.push(proc.pid);
+      }
+      if (remaining.some((proc) => proc.cwd === null)) return { reapedPids, survivingPids, uncheckedCwd: true };
+    }
+  }
+  return { reapedPids, survivingPids, ...(scanFailed ? { scanFailed: true } : {}) };
 }

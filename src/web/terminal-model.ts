@@ -81,6 +81,7 @@ export interface TerminalPaneState {
 
 export type TerminalUiEvent =
   | { readonly type: "open_requested"; readonly pmId: PmId; readonly folderId: number; readonly requestSeq: number }
+  | { readonly type: "attaching"; readonly terminal: TerminalSessionSummary; readonly requestSeq: number }
   | { readonly type: "opened"; readonly terminal: TerminalSessionSummary; readonly requestSeq: number }
   | { readonly type: "open_failed"; readonly message: string; readonly requestSeq: number }
   | { readonly type: "hide" }
@@ -154,10 +155,11 @@ export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiE
   switch (event.type) {
     case "open_requested":
       return { ...INITIAL_TERMINAL_PANE_STATE, open: true, phase: "connecting", pmId: event.pmId, folderId: event.folderId, requestSeq: event.requestSeq };
+    case "attaching":
     case "opened": {
       const t = event.terminal;
       if (event.requestSeq !== state.requestSeq || t.pmId !== state.pmId) return state;
-      return { ...state, terminalId: t.id, folderId: t.folderId, phase: t.status === "starting" ? "connecting" : t.status,
+      return { ...state, terminalId: t.id, folderId: t.folderId, phase: event.type === "attaching" || t.status === "starting" ? "connecting" : t.status,
         status: t.status, exitCode: t.exitCode, signal: t.signal, closeReason: t.closeReason, errorMessage: null };
     }
     case "open_failed":

@@ -17,6 +17,7 @@ export interface LedgerEntry {
   startTime: string;
   purpose: string;
   ownsGroup: boolean;
+  leaderOnly?: boolean;
 }
 
 export type ReapReason = "same_process" | "group_survivors";
@@ -34,6 +35,7 @@ export interface ProcessLedgerOptions {
 
 export interface TrackOptions {
   detached?: boolean;
+  leaderOnly?: boolean;
 }
 
 export interface ProcessLedgerShutdownOptions {
@@ -65,7 +67,9 @@ export function readLedgerFile(file: string): LedgerEntry[] {
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as { entries?: unknown };
     if (!Array.isArray(parsed.entries)) return [];
-    return parsed.entries.filter(isEntry).slice(-PROCESS_LEDGER_MAX_ENTRIES);
+    return parsed.entries.filter(isEntry).slice(-PROCESS_LEDGER_MAX_ENTRIES).map((entry) =>
+      entry.leaderOnly === undefined && /^terminal term[1-9]\d*:/.test(entry.purpose)
+        ? { ...entry, ownsGroup: false, leaderOnly: true } : entry);
   } catch {
     return [];
   }
@@ -99,6 +103,7 @@ interface LiveTracked {
   child: TrackedChild;
   purpose: string;
   ownsGroup: boolean;
+  leaderOnly?: boolean;
 }
 
 export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedger {
@@ -108,6 +113,12 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
   const pending = new Set<Promise<void>>();
   let closing = false;
   let shutdownPromise: Promise<ReapedEntry[]> | null = null;
+
+  const terminate = async (pid: number, owner: Pick<LedgerEntry, "ownsGroup" | "leaderOnly">) => {
+    if (!owner.leaderOnly) return kill(pid, owner.ownsGroup);
+    signalPid(pid, "SIGKILL");
+    if (!(await waitForExit(pid, KILL_WAIT_MS))) throw new Error(`Process ${pid} did not exit`);
+  };
 
   const persist = () => {
     const tmp = `${file}.${process.pid}.tmp`;
@@ -137,7 +148,7 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
       live.child.once("exit", resolve);
     });
     const killAndAwait = async () => {
-      await kill(pid, live.ownsGroup).catch(() => {});
+      await terminate(pid, live).catch(() => {});
       if (!exited(live.child) && canSignal(pid)) {
         await exitEvent;
       }
@@ -171,13 +182,14 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
       const pid = child.pid;
       if (pid === undefined || pid <= 1 || exited(child)) return;
       const ownsGroup = trackOptions.detached === true;
+      const scope = { ownsGroup, ...(trackOptions.leaderOnly ? { leaderOnly: true } : {}) };
       const boundedPurpose = purpose.slice(0, PROCESS_LEDGER_PURPOSE_MAX_CHARS);
       if (closing) {
         log(`${LOG_PREFIX} 关机期间拒绝新子进程 ${pid}（${boundedPurpose}），立即终止`);
-        void kill(pid, ownsGroup).catch(() => {});
+        void terminate(pid, scope).catch(() => {});
         return;
       }
-      liveChildren.set(pid, { child, purpose: boundedPurpose, ownsGroup });
+      liveChildren.set(pid, { child, purpose: boundedPurpose, ...scope });
       child.once("exit", () => {
         if (liveChildren.get(pid)?.child === child) liveChildren.delete(pid);
         if (entries.get(pid)?.child === child) {
@@ -191,7 +203,7 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
           entries.delete(pid);
           entries.set(pid, {
             child,
-            entry: { pid, startTime, purpose: boundedPurpose, ownsGroup },
+            entry: { pid, startTime, purpose: boundedPurpose, ...scope },
           });
           while (entries.size > PROCESS_LEDGER_MAX_ENTRIES) entries.delete(entries.keys().next().value as number);
           persist();
@@ -206,7 +218,7 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
         if (entry.pid === process.pid || entries.has(entry.pid) || liveChildren.has(entry.pid)) continue;
         const reason = await judge(entry);
         if (reason === null) continue;
-        if (reason === "same_process") await kill(entry.pid, entry.ownsGroup);
+        if (reason === "same_process") await terminate(entry.pid, entry);
         else signalPid(-entry.pid, "SIGKILL");
         reaped.push({ ...entry, reason });
         log(`${LOG_PREFIX} 回收上次残留的子进程 ${entry.pid}（${entry.purpose}）`);

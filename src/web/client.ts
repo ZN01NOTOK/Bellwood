@@ -260,7 +260,7 @@ export function createClient(device: DeviceId | null) {
     device,
     url: at,
     listTerminals: (pmId: PmId) => request<ListTerminalsResponse>(at(API_PATHS.pmTerminals(pmId))),
-    openTerminal: (pmId: PmId, folderId: number) => postJson<OpenTerminalResponse>(at(API_PATHS.pmTerminals(pmId)), { folderId }),
+    openTerminal: (pmId: PmId, folderId: number, clientId: string) => postJson<OpenTerminalResponse>(at(API_PATHS.pmTerminals(pmId)), { folderId, clientId }),
     endTerminal: (id: string) => request<void>(at(API_PATHS.terminal(id)), { method: "DELETE" }),
     projectDir: (pmId: PmId, folderId: ProjectFolderId, path: string, cursor: string | null, signal: AbortSignal) =>
       request<ProjectDirPage>(at(API_PATHS.pmFilesList(pmId, folderId, path, cursor)), { signal }),

@@ -97,7 +97,7 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
         if (terminalId !== null && options.activeTerminalTags?.().has(terminalId)) return [];
         const watchId = parseWatchIdFromTag(proc.tag);
         if (watchId !== null && runningWatchIds.has(watchId)) return [];
-        const sessionPrivate = isSessionPrivate(proc, sessionId === null ? [] : rootsOf(sessionId));
+        const sessionPrivate = terminalId === null && isSessionPrivate(proc, sessionId === null ? [] : rootsOf(sessionId));
         return [{ pid: proc.pid, sessionId, tag: proc.tag, command: proc.command, cwd: proc.cwd, sessionPrivate }];
       });
     },

@@ -2,9 +2,10 @@ import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { API_PATHS, type TerminalClientFrame, type TerminalServerFrame } from "../../shared/index.ts";
+import { API_PATHS, TERMINAL_WS_INPUT_MAX_BYTES, type TerminalClientFrame, type TerminalServerFrame } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { TERMINAL_XTERM_SCROLLBACK_LINES } from "../limits.ts";
+import { byteLength } from "../format.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { isTerminalToggleShortcut, terminalWarmTheme, type TerminalUiEvent } from "../terminal-model.ts";
 
@@ -13,8 +14,8 @@ export interface TerminalInput {
   clear(): void;
 }
 
-export default function TerminalSurface({ id, onInputReady, dispatch }: {
-  id: string; onInputReady: (handle: TerminalInput | null) => void; dispatch: (event: TerminalUiEvent) => void;
+export default function TerminalSurface({ id, requestSeq, onInputReady, dispatch }: {
+  id: string; requestSeq: number; onInputReady: (handle: TerminalInput | null) => void; dispatch: (event: TerminalUiEvent) => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const client = useClient();
@@ -40,7 +41,22 @@ export default function TerminalSurface({ id, onInputReady, dispatch }: {
     const send = (frame: TerminalClientFrame) => {
       if (ws.readyState === WebSocket.OPEN && ready && !exited) ws.send(JSON.stringify(frame));
     };
-    const sendInput = (data: string) => send({ type: "input", data });
+    let pending = "";
+    let pendingBytes = 0;
+    const sendInput = (data: string) => {
+      if (exited || disposed) return;
+      if (ready) return send({ type: "input", data });
+      pendingBytes += byteLength(data);
+      if (pendingBytes <= TERMINAL_WS_INPUT_MAX_BYTES) {
+        pending += data;
+      } else {
+        exited = true;
+        pending = "";
+        terminal.options.disableStdin = true;
+        dispatch({ type: "disconnected", terminalId: id, message: "Input exceeded the connection buffer. Reconnect and enter the command again." });
+        ws.close();
+      }
+    };
     onInputReady({ send: (data) => { sendInput(data); terminal.focus(); }, clear: () => { terminal.clear(); terminal.focus(); } });
     terminal.onData(sendInput);
     terminal.onResize(({ rows, cols }) => send({ type: "resize", rows, cols }));
@@ -53,9 +69,15 @@ export default function TerminalSurface({ id, onInputReady, dispatch }: {
     ws.onmessage = (event: MessageEvent<string>) => {
       const frame = JSON.parse(event.data) as TerminalServerFrame;
       if (frame.type === "ready") {
+        if (ready || exited || disposed || frame.terminal.id !== id) return;
         ready = true;
         exited = frame.terminal.status === "exited";
         terminal.write(frame.replay);
+        if (!exited) {
+          dispatch({ type: "opened", terminal: frame.terminal, requestSeq });
+          if (pending) send({ type: "input", data: pending });
+        }
+        pending = "";
         measure();
         send({ type: "resize", rows: terminal.rows, cols: terminal.cols });
         if (exited) dispatch({ type: "exited", terminalId: id, exitCode: frame.terminal.exitCode, signal: frame.terminal.signal, reason: frame.terminal.closeReason ?? "process_exited" });
@@ -80,6 +102,6 @@ export default function TerminalSurface({ id, onInputReady, dispatch }: {
       ws.close();
       terminal.dispose();
     };
-  }, [client, dispatch, id, onInputReady]);
+  }, [client, dispatch, id, onInputReady, requestSeq]);
   return <div ref={element} className="h-full min-w-0" />;
 }

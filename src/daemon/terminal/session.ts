@@ -1,4 +1,3 @@
-import { forceKillTree } from "../driver/process.ts";
 import { within } from "../driver/driver-helpers.ts";
 import { KILL_WAIT_MS } from "../../shared/limits.ts";
 import { EventEmitter } from "node:events";
@@ -44,6 +43,7 @@ export class TerminalSession {
   private settle!: () => void;
   private readonly exited = new Promise<void>((resolve) => { this.settle = resolve; });
   private cleanupError?: Error;
+  private retry?: Promise<void>;
   private readonly replay: ReplayBuffer;
   private socket: TerminalSocket | null = null;
   private idle?: NodeJS.Timeout;
@@ -61,7 +61,7 @@ export class TerminalSession {
     this.retained = retained;
     this.replay = new ReplayBuffer(options.scrollbackMaxBytes ?? TERMINAL_SCROLLBACK_MAX_BYTES);
     const tracked = Object.assign(new EventEmitter(), { pid: proc.pid, exitCode: null as number | null, signalCode: null });
-    options.processLedger?.track(tracked, `terminal ${tag}`, { detached: true });
+    options.processLedger?.track(tracked, `terminal ${tag}`, { leaderOnly: true });
     const stopOutput = proc.onData((data) => {
       this.replay.write(data);
       this.send({ type: "output", data });
@@ -134,6 +134,11 @@ export class TerminalSession {
   }
 
   end(reason: TerminalCloseReason): Promise<void> {
+    if (this.cleanupError) {
+      return this.retry ??= Promise.resolve().then(() => this.options.reapTagged?.(this.tag, [this.summary.cwd])).then(() => {
+        this.cleanupError = undefined;
+      }).finally(() => { this.retry = undefined; });
+    }
     if (this.reason || this.summary.status === "exited") return this.waitForExit();
     this.reason = reason;
     clearTimeout(this.idle);
@@ -142,7 +147,7 @@ export class TerminalSession {
       this.proc.resume();
     }
     this.escalation = setTimeout(() => {
-      void forceKillTree(this.proc.pid, true).catch((err) => this.options.log?.(String(err)));
+      try { this.proc.kill("SIGKILL"); } catch (err) { this.options.log?.(String(err)); }
     }, this.options.killGraceMs ?? TERMINAL_KILL_GRACE_MS).unref();
     this.proc.kill("SIGHUP");
     return this.waitForExit();

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Pm, ProjectFolder } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { useHubQueryClient } from "../query-client.ts";
+import { newClientId } from "../format.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import {
   clampTerminalPaneHeightPx, INITIAL_TERMINAL_PANE_STATE, isTerminalEligible, isTerminalToggleShortcut, readTerminalPaneHeightRem,
@@ -66,8 +67,8 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
       if (seq.current !== requestSeq) return;
       const previous = !restart && previousId ? (await client.listTerminals(pm.id)).terminals.find((t) => t.id === previousId) : null;
       if (seq.current !== requestSeq) return;
-      const terminal = previous ?? (await client.openTerminal(pm.id, folderId)).terminal;
-      dispatch({ type: "opened", terminal, requestSeq });
+      const terminal = previous ?? (await client.openTerminal(pm.id, folderId, newClientId())).terminal;
+      dispatch({ type: "attaching", terminal, requestSeq });
       void qc.invalidateQueries({ queryKey });
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? err.code : null;
@@ -159,7 +160,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
         <button className="info-action" onClick={() => setPendingFolder(null)}>Cancel</button>
         <button className="info-action info-action-danger" onClick={() => void open(pendingFolder, state.terminalId ?? undefined, true)}>End and switch</button>
       </div>}
-      {state.terminalId && <Suspense fallback={null}><Surface key={state.terminalId} id={state.terminalId} onInputReady={onInputReady} dispatch={dispatch} /></Suspense>}
+      {state.terminalId && <Suspense fallback={null}><Surface key={state.terminalId} id={state.terminalId} requestSeq={state.requestSeq} onInputReady={onInputReady} dispatch={dispatch} /></Suspense>}
     </ProjectTerminalPane>
   </div>;
   return <Placement.Provider value={{ trigger: <ProjectTerminalTrigger state={trigger} onToggle={toggle} />, pane }}>{children}</Placement.Provider>;

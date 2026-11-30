@@ -52,6 +52,11 @@ describe("parseStampPaths", () => {
   });
 });
 
+function realEnvironmentPlan(markdown: string): string {
+  const verification = markdown.split(/^8\. \*\*Verification plan\.\*\*/mu)[1]?.split(/^#/mu)[0];
+  return verification?.match(/\*\*Real-environment acceptance plan\.\*\*([\s\S]*?)\*\*Commands and visual checks\.\*\*/u)?.[1] ?? "";
+}
+
 describe("matchStampPaths", () => {
   it("* 只匹配一段路径，** 跨目录，跟 REVIEW.md 的 Trigger 同一套语义", () => {
     const globs = ["src/vendors/*/driver.ts", "migrations/**", ".github/**", "scripts/stage-*.ts"];
@@ -144,11 +149,11 @@ describe("matchStampPaths", () => {
     expect(agentsMd).toContain("docs/review-and-merge.md");
 
     const implSection = planStandard.slice(planStandard.indexOf("## Implementation"));
-    expect(implSection).toMatch(/Later step of a multi-step implementation plan/iu);
-    expect(implSection).toMatch(/tests satisfied by earlier implementation steps on this branch are expected to pass already/iu);
-    expect(implSection).toMatch(/every test for the unimplemented behavior assigned to this step still fails/iu);
-    expect(planStandard).toMatch(/TokenUsage\.cacheRead/u);
-    expect(planStandard).toMatch(/append to the end only/iu);
+    expect(implSection).toContain("Rerun and record the baseline before editing production code");
+    expect(implSection).toContain("Tests for this step's unimplemented behavior must fail");
+    expect(implSection).toContain("tests for completed steps and unchanged rules must pass");
+    expect(implSection).toContain("Stop and report any mismatch");
+    expect(planStandard).toMatch(/during a session, append only/iu);
 
     const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
     expect(planRule).toMatch(/split across multiple implementation steps on the same branch/iu);
@@ -170,19 +175,18 @@ describe("matchStampPaths", () => {
 
   it("unifies real-environment evidence and listed not-verified exceptions without a conflicting missing-video FAIL", () => {
     const planStandard = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    const planVerificationSection = planStandard.slice(
-      planStandard.indexOf("**Real-environment and real-CLI verification.**"),
-      planStandard.indexOf("## Code skeleton and acceptance tests"),
-    );
-    const planEvidenceSection = planStandard.slice(planStandard.indexOf("## Verification and acceptance evidence"));
     const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
     const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
     const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
     const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
 
+    const acceptancePlan = realEnvironmentPlan(planStandard);
+    expect(acceptancePlan).toMatch(/each scenario.*screen recording or a complete start-to-finish screenshot sequence/iu);
+    expect(acceptancePlan).toMatch(/each executable web portion locally with Playwright.*isolated Bellwood instance.*temporary data directory/iu);
+    expect(acceptancePlan).toContain("[docs/review-and-merge.md](review-and-merge.md)");
+    expect(planStandard).not.toMatch(/\bWeb flows run locally\b[^.]*cannot claim `not verified`/iu);
+
     for (const [label, doc] of [
-      ["docs/plan-standard.md (Section 8)", planVerificationSection],
-      ["docs/plan-standard.md (Evidence)", planEvidenceSection],
       ["REVIEW.md", planRule],
       ["docs/review-and-merge.md", reviewAndMerge],
     ] as const) {
@@ -195,14 +199,12 @@ describe("matchStampPaths", () => {
     }
     expect(agentsMd, "AGENTS.md must not forbid all web flows from claiming not verified when a real dependency is missing").not.toMatch(/\bWeb flows run locally\b[^.]*cannot claim `not verified`/iu);
     for (const [label, doc] of [
-      ["docs/plan-standard.md (Evidence)", planEvidenceSection],
       ["REVIEW.md", planRule],
       ["docs/review-and-merge.md", reviewAndMerge],
     ] as const) {
       expect(doc, `${label} must fail only when neither evidence nor a listed not-verified record exists`).toMatch(/neither complete.*nor a (?:listed|valid) `not verified` record|scenario with neither fails review/iu);
     }
     for (const [label, doc] of [
-      ["docs/plan-standard.md (Section 8)", planVerificationSection],
       ["REVIEW.md", planRule],
       ["docs/review-and-merge.md", reviewAndMerge],
     ] as const) {
@@ -213,19 +215,16 @@ describe("matchStampPaths", () => {
 
   it("enforces prompt-cache comparison as a hard gate across affected vendors with accurate protocol parser paths", () => {
     const planStandard = readFileSync(join(REPO_ROOT, "docs/plan-standard.md"), "utf8");
-    const planVerificationSection = planStandard.slice(
-      planStandard.indexOf("**Real-environment and real-CLI verification.**"),
-      planStandard.indexOf("## Code skeleton and acceptance tests"),
-    );
-    const planEvidenceSection = planStandard.slice(planStandard.indexOf("## Verification and acceptance evidence"));
     const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
     const reviewAndMerge = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
     const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
     const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
 
+    const acceptancePlan = realEnvironmentPlan(planStandard);
+    expect(acceptancePlan).toMatch(/prompt-cache preservation as a hard gate/iu);
+    expect(acceptancePlan).toMatch(/before and after real-session `TokenUsage\.cacheRead`.*each affected vendor.*same model.*comparable sessions and warm-ups/iu);
+    expect(planStandard).not.toMatch(/escalates to the user with a decision card and receives a decision\./iu);
     for (const [label, doc] of [
-      ["docs/plan-standard.md (Section 8)", planVerificationSection],
-      ["docs/plan-standard.md (Evidence)", planEvidenceSection],
       ["REVIEW.md", planRule],
       ["docs/review-and-merge.md", reviewAndMerge],
     ] as const) {
@@ -254,7 +253,7 @@ describe("matchStampPaths", () => {
       /escalates to the user with a decision card and receives a decision\./iu,
     );
     for (const [label, doc] of [
-      ["docs/plan-standard.md", planStandard],
+      ["docs/plan-standard.md (real-environment acceptance plan)", acceptancePlan],
       ["REVIEW.md", planRule],
     ] as const) {
       expect(doc, `${label} must name shared driver protocol parser`).toContain("src/daemon/driver/protocol.ts");
@@ -284,6 +283,7 @@ describe("matchStampPaths", () => {
     const agentsMd = readFileSync(join(REPO_ROOT, "AGENTS.md"), "utf8");
     const planRule = reviewMd.slice(reviewMd.indexOf("### Planned acceptance scenarios cover every requirement and pass real tests"));
 
+    expect(realEnvironmentPlan(planStandard)).toMatch(/run the real vendor CLI locally.*config isolation.*dedicated testbed/iu);
     for (const [label, doc] of [
       ["docs/plan-standard.md", planStandard],
       ["REVIEW.md", planRule],

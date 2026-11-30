@@ -251,7 +251,7 @@ describe("对话里的到点消息", () => {
     await user.click(trigger);
     const body = within(block).getByText(/整理昨天的进展/);
     expect(body.textContent).toBe("整理昨天的进展\n再看看报错");
-    expect(body.className).toContain("text-muted-foreground");
+    expect(body.parentElement).toHaveClass("text-xs", "text-muted-foreground");
     expect(block.textContent).not.toContain("【");
   });
 });

@@ -271,6 +271,6 @@ During the real-environment review track (one local run at a time, isolated temp
 ### Commands and visual checks
 
 - Targeted acceptance suite: `pnpm exec vitest run src/vendors/_common/acp/model-fallback.acceptance.test.ts`
-- Related unit and guard suites: `pnpm exec vitest run src/vendors/_common/acp/driver.test.ts src/vendors/agy/driver.test.ts src/vendors/agy/handover.test.ts src/vendors/cursor/cursor.test.ts src/vendors/deepseek/deepseek.test.ts src/vendors/kimi/kimi.test.ts src/vendors/opencode/opencode.test.ts src/shared/vendor-guard.test.ts src/vendors/contract.test.ts src/docs-guard.test.ts`
-- Full local gate before final implementation push: `pnpm lint`, `pnpm typecheck`, `pnpm test:related`, `pnpm verify`
+- Targeted unit and guard suites for directly added or modified files: `pnpm exec vitest run src/vendors/_common/acp/driver.test.ts src/vendors/agy/driver.test.ts src/vendors/agy/handover.test.ts src/vendors/cursor/cursor.test.ts src/vendors/deepseek/deepseek.test.ts src/vendors/kimi/kimi.test.ts src/vendors/opencode/opencode.test.ts src/shared/vendor-guard.test.ts src/vendors/contract.test.ts src/docs-guard.test.ts`
+- Local gate before final implementation push (never run `pnpm test:related` locally): `pnpm lint`, `pnpm typecheck`, targeted `pnpm exec vitest run <modified-test-files>`, and `pnpm verify`; rely on cloud 4-shard CI after push for full regression.
 - Visual / real-environment evidence during review: Playwright video or start-to-finish screenshot sequence on an isolated Bellwood instance plus real `agy 1.5.20` handshake, handover, and `TokenUsage.cacheRead` logs (and explicit `not verified` records for `opencode`, `kimi`, and isolated-auth `cursor-agent` if no testbed run covers them).

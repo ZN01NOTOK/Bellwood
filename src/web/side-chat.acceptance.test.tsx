@@ -3,12 +3,13 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_OPEN_SIDE_CHATS_PER_PM, defaultLookOf, type WorkerMessageMeta } from "../shared/index.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
+import { BUBBLE, MessageBubble, PendingBubble } from "./components/Messages.tsx";
 import { ReturnToPmDialog } from "./components/ReturnToPmDialog.tsx";
 import { BusyDraftSideChatButton, SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
 import { ThreadCard } from "./components/ThreadCard.tsx";
 import { canMoveDraftToSideChat, openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
 import { initialState, type HubState } from "./state.ts";
-import { makeConversation, makePm, makeSession } from "./test-utils.ts";
+import { makeConversation, makePm, makeSession, makeUserMessage } from "./test-utils.ts";
 import { activeWorkOf } from "./work-panel-model.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
@@ -137,5 +138,40 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
     );
     expect(screen.getByRole("button", { name: /side chat/i })).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("S12: renders user message bubbles with rounded-sm (8px) corners matching the approved prototypes", () => {
+    expect(BUBBLE).toContain("rounded-sm");
+    const { container } = render(
+      <>
+        <MessageBubble
+          message={makeUserMessage({ id: 2, text: "顺手把聊天框改成圆角" })}
+          identity={{ name: "Lin", look: LOOK }}
+          head
+          actions={{
+            onOpenWorker: vi.fn(),
+            retry: {},
+            onRetryMessage: vi.fn(),
+            onRevertPersona: vi.fn(async () => {}),
+          }}
+        />
+        <PendingBubble
+          pending={{
+            clientId: "c-1",
+            conversationId: 1,
+            text: "发送中气泡",
+            attachments: [],
+            phase: "sending",
+            createdAt: 1_700_000_000_000,
+          }}
+          onRetry={vi.fn()}
+        />
+      </>,
+    );
+    const bubbles = Array.from(container.querySelectorAll<HTMLElement>("[data-bubble]"));
+    expect(bubbles).toHaveLength(2);
+    for (const bubble of bubbles) {
+      expect(bubble.className).toContain("rounded-sm");
+    }
   });
 });

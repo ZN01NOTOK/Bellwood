@@ -7,6 +7,7 @@
 ### Files to review
 
 - [docs/pm-side-chat-design.md](pm-side-chat-design.md): Architecture design, reuse evidence, typed model boundaries, performance bounds, cross-vendor unification, and ten-category verification plan for Project Manager side chats.
+- [docs/ui-standard.md](ui-standard.md): Updates Section 2.1 and Section 4 so user message bubbles (`BUBBLE` / `bg-bubble-me`) use `rounded-sm` (`8px`, `--radius-sm`) corners matching the approved 2x prototypes.
 - [docs/README.md](README.md): Adds the index entry for `docs/pm-side-chat-design.md`.
 - [migrations/0063_worker_side_chats.sql](../migrations/0063_worker_side_chats.sql) and [migrations/manifest.sha256](../migrations/manifest.sha256): Idempotent SQLite tables `worker_side_chats` and `worker_side_chat_returns` with checksum registration.
 - [src/shared/side-chat.ts](../src/shared/side-chat.ts), [src/shared/domain.ts](../src/shared/domain.ts), [src/shared/api.ts](../src/shared/api.ts), [src/shared/hub.ts](../src/shared/hub.ts), [src/shared/limits.ts](../src/shared/limits.ts), and [src/shared/resource-registry.ts](../src/shared/resource-registry.ts): Shared `WorkerKind` discriminated domain types, API paths, read-only `hub` allowlist, limits, and resource-registry entries.
@@ -53,7 +54,11 @@ Decision Card #595:
 
 > "按 D 组扩展 WorkerKind 复用 Worker 全链路，先出原型截图与方案"
 
-Intended outcome: allow a user to open an instant, read-only side chat forked from a Project Manager at any time (including while the main PM is mid-turn on background work), discuss plans side by side in the right work panel without cluttering the main conversation stream, and explicitly send a confirmed summary back to the main PM queue as a single compact card.
+Prototype checkpoint feedback:
+
+> "可以，顺手也把聊天框改成你这个图里面那种圆角"
+
+Intended outcome: allow a user to open an instant, read-only side chat forked from a Project Manager at any time (including while the main PM is mid-turn on background work), discuss plans side by side in the right work panel without cluttering the main conversation stream, explicitly send a confirmed summary back to the main PM queue as a single compact card, and unify user message bubbles (`BUBBLE` in `src/web/components/Messages.tsx`, shared by PM, Worker, side chat, and Router streams) on `rounded-sm` (`8px`, `--radius-sm`) corners matching the approved 2x prototypes (`.composer-frame` already uses `var(--radius-sm)` `8px` and `.shell-sheet` already uses `var(--radius-panel)` `12px`).
 
 ### 2. Current state and history
 
@@ -184,7 +189,7 @@ Retention: `worker_side_chats` is 1:1 metadata (`retained_metadata`) deleted on 
 
 ### 6. Deletions
 
-In the implementation PR, delete the private duplicate context-collection helpers (`generationAnchorOfDb`, `generationMessagesNewestFirstOf`, `priorGenerationSessionsOfDb`) from `src/daemon/ledger/handover-preamble.ts` once extracted into `src/daemon/ledger/pm-context-snapshot.ts`, so `vendor_switch` and `side_chat` execute one shared snapshot collector with zero coexistence.
+In the implementation PR, delete the private duplicate context-collection helpers (`generationAnchorOfDb`, `generationMessagesNewestFirstOf`, `priorGenerationSessionsOfDb`) from `src/daemon/ledger/handover-preamble.ts` once extracted into `src/daemon/ledger/pm-context-snapshot.ts`, so `vendor_switch` and `side_chat` execute one shared snapshot collector with zero coexistence. Also remove the obsolete square-corner user-bubble expectation in `src/web/messages-layout.test.tsx` when adding `rounded-sm` to `BUBBLE` in `src/web/components/Messages.tsx`.
 
 ### 7. Skeleton files
 
@@ -264,10 +269,10 @@ Every scenario below states what happens first, what happens next, and what the 
   - First: Prepare a side-chat launch on macOS, Linux (`bwrap`), and Windows (NTFS ACL / MXC), including a simulated missing outer read-only sandbox (`osSandboxed: false` or `readonlyKernelSandboxed: false`).
   - Next: Attempt to create or start a side chat and attempt a write tool or write `hub` command (`hub worker start`, `hub graph patch`, `hub persona edit`).
   - User sees: When outer read-only isolation is unavailable, creation fails closed with an actionable error instead of running writable. When active, project files, `state/`, and `run/admin.sock` are protected and every write `hub` command returns `forbidden`.
-- **S12. Cross-entry-point, quota isolation, and responsive layout (Category 10: Cross-entry-point and layout).**
+- **S12. Cross-entry-point, quota isolation, and responsive layout (Category 10: Cross-entry-point and layout; Prototype checkpoint feedback).**
   - First: Test wide desktop (`1440x900` side-by-side), narrow desktop (`stack`), touch mobile (`390x844`), Feishu group binding, `hub` CLI commands, quota popover, and remote mesh computer proxy.
-  - Next: Verify composer alignment, active counts, Feishu outbound filter, `hub` CLI responses, and mobile navigation.
-  - User sees: Wide desktop keeps main and side-chat composers aligned within `0.5px` (`machine:composer-row`), quota popover remains unchanged, `390x844` has zero horizontal overflow and `>= 44px` tap targets, Feishu receives zero side-chat turns (only main PM replies after return), and remote mesh devices proxy side-chat APIs transparently.
+  - Next: Verify composer alignment, user message bubble corner radius (`rounded-sm` / `8px` on shared `BUBBLE` across PM, Worker, side chat, and Router), active counts, Feishu outbound filter, `hub` CLI responses, and mobile navigation.
+  - User sees: Wide desktop keeps main and side-chat composers aligned within `0.5px` (`machine:composer-row`), user message bubbles render with `8px` (`rounded-sm`) corners matching the approved prototypes and `docs/ui-standard.md`, quota popover remains unchanged, `390x844` has zero horizontal overflow and `>= 44px` tap targets, Feishu receives zero side-chat turns (only main PM replies after return), and remote mesh devices proxy side-chat APIs transparently.
 
 ##### Matching `REVIEW.md` rules from `origin/main:REVIEW.md` (Category 4: Existing rules and boundaries)
 

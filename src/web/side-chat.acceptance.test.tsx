@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_OPEN_SIDE_CHATS_PER_PM, defaultLookOf, type WorkerMessageMeta } from "../shared/index.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
@@ -57,11 +57,13 @@ describe("side chat web unchanged regression rules", () => {
 describe("side chat web acceptance scenarios (pre-implementation failing)", () => {
   it("S8: partitions active side chats from task Workers with stable WeakMap references", () => {
     const list: WorkerEntry[] = [
-      workerEntry({ conversationId: 101, title: "Side chat 1" }),
-      workerEntry({ conversationId: 102, title: "Task Worker 1" }),
+      workerEntry({ workerKind: "side_chat", conversationId: 101, title: "Side chat 1" }),
+      workerEntry({ workerKind: "task", conversationId: 102, title: "Task Worker 1" }),
     ];
     const first = partitionActiveWorkers(list);
     expect(partitionActiveWorkers(list)).toBe(first);
+    expect(first.sideChats).toEqual([list[0]]);
+    expect(first.taskWorkers).toEqual([list[1]]);
     expect(first.sideChats.length + first.taskWorkers.length).toBe(2);
 
     const state: HubState = {
@@ -174,4 +176,17 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
       expect(bubble.className).toContain("rounded-sm");
     }
   });
+});
+
+it("marks an invalid summary and clears the error when editing", () => {
+  render(<ReturnToPmDialog open conversationId={1} pmName="Lin" onOpenChange={vi.fn()} onSubmit={vi.fn()} />);
+  const field = screen.getByRole("textbox", { name: "Summary" });
+  fireEvent.change(field, { target: { value: "A".repeat(8001) } });
+  fireEvent.click(screen.getByRole("button", { name: "Send side chat summary to Lin" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Summary is too long");
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  fireEvent.change(field, { target: { value: "Ready" } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field).toHaveClass("focus:field-focus");
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("h-8");
 });

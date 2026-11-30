@@ -129,7 +129,10 @@ export const Conversation = memo(function Conversation({
   const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
   const archived = entry.pm?.archivedAt != null;
   const sideChatPm = isPm && entry.project && !archived ? entry.pm?.id ?? null : null;
-  const sideChat = useStartSideChat(sideChatPm, openSideChats, draft, staging, actions.onOpenWorker);
+  const { start, busy, error } = useStartSideChat(sideChatPm, openSideChats, draft, staging, actions.onOpenWorker);
+  const move = useCallback(() => void start(true), [start]);
+  const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move },
+    [sideChatPm, stop.busy, openSideChats, busy, move]);
   const messageActions = useMemo<MessageActions>(
     () => (archived ? actions : { ...actions, onAnswerAsk: async (messageId, body) => void (await client.postAnswerAsk(messageId, body)) }),
     [actions, archived, client],
@@ -179,13 +182,13 @@ export const Conversation = memo(function Conversation({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} disabled={!!link?.readOnly || !!link?.waiting} busy={sideChat.busy} onStartSideChat={() => void sideChat.start(false)} />}
+          {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={() => void start(false)} />}
           {toolbar}
         </div>
       </header>
       {top}
       {notices}
-      {sideChat.error && <div role="alert" className="px-5 text-minor text-danger">{sideChat.error}</div>}
+      {error && <div role="alert" className="px-5 py-2 text-minor text-danger">{error}</div>}
       <div className="relative min-h-0 flex-1">
         <MessageList
           messages={messages}
@@ -211,7 +214,7 @@ export const Conversation = memo(function Conversation({
           <ArchivedBanner key={entry.pm.id} pmId={entry.pm.id} archivedAt={entry.pm.archivedAt} />
         ) : (
           <DraftComposer
-            sideChat={sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy: sideChat.busy, move: () => void sideChat.start(true) }}
+            sideChat={composerSideChat}
             autoFocus={!mobile}
             draft={draft}
             placeholder={mobile ? "Message…" : `Message ${entry.name}…`}

@@ -1,3 +1,4 @@
+// Invariant: selection stays bounded to direct, normalized-stem, vendor, and curated guard tests with zero transitive import traversal.
 import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LOCAL_GATE_MAX_FILES_PER_PR, LOCAL_GATE_TARGET_MAX_MS } from "../src/shared/limits.ts";
@@ -94,7 +95,18 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
 ];
 
-export type SelectionReasonKind = "changed-test" | "colocated-test" | "vendor-test" | "scoped-guard" | "always-run-guard";
+export type SelectionReasonKind =
+  | "changed-test"
+  | "colocated-test"
+  | "web-upper-test"
+  | "vendor-test"
+  | "scoped-guard"
+  | "always-run-guard";
+
+export interface StemTestMatch {
+  readonly testFile: string;
+  readonly kind: "colocated-test" | "web-upper-test";
+}
 
 export interface SelectionReason {
   readonly kind: SelectionReasonKind;
@@ -167,6 +179,25 @@ const POSITIVE_INT = /^[1-9]\d*$/;
 
 export function toRepoPosixPath(filePath: string): string {
   return posix.normalize(filePath.replaceAll("\\", "/"));
+}
+
+/**
+ * Precondition: stem is a filename stem without its final extension.
+ * Postcondition: returns a lowercase key with hyphens and underscores removed so PascalCase, camelCase, snake_case, and kebab-case stems compare equal.
+ */
+export function normalizeTestStem(_stem: string): string {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: changedFile and availableTestFiles are repo-relative paths (POSIX or Windows separators).
+ * Postcondition: for a non-test JS/TS source file, returns sorted unique matches for same-directory normalized-stem tests ("colocated-test") and, when changedFile lives inside a subdirectory under src/web/, top-level src/web/ normalized-stem tests ("web-upper-test"); returns [] for test files or non-JS/TS files and never matches parent directories outside src/web/.
+ */
+export function matchStemTestFiles(
+  _changedFile: string,
+  _availableTestFiles: readonly string[],
+): readonly StemTestMatch[] {
+  throw new Error("Not implemented");
 }
 
 export async function loadVitestProjectSpecs(repoRoot: string, platform?: NodeJS.Platform): Promise<VitestProjectSpec[]> {

@@ -23,6 +23,57 @@ import {
 import { closeOpenTools, flushTextBuffer } from "./turn-stream.ts";
 import type { AcpConfigOptionsConfig, AcpLaunchContext } from "./types.ts";
 
+export type AcpContinuationStage = "resume" | "load";
+
+export interface AcpContinuationLifecycle {
+  readonly procClosing: boolean;
+  readonly streamEnded: boolean;
+  readonly childExited: boolean;
+  readonly shuttingDown: boolean;
+  readonly stopRequested: boolean;
+  readonly sessionEnded: boolean;
+  readonly aborted?: boolean;
+}
+
+export interface AcpContinuationFallbackInput {
+  readonly stage: AcpContinuationStage;
+  readonly error: unknown;
+  readonly lifecycle: AcpContinuationLifecycle;
+  readonly supportsLoadSession: boolean;
+  readonly fallbackToNewOnFailure: boolean;
+  readonly isSessionNotFound: (error: unknown) => boolean;
+}
+
+export type AcpContinuationFailReason =
+  | "lifecycle_ended"
+  | "cancelled"
+  | "auth_required"
+  | "non_rpc_error"
+  | "not_recoverable";
+
+export type AcpContinuationDecision =
+  | { readonly kind: "load_session"; readonly reason: string }
+  | { readonly kind: "new_session"; readonly reason: string }
+  | { readonly kind: "fail"; readonly reason: AcpContinuationFailReason };
+
+/**
+ * Precondition: init is the InitializeResponse returned by the ACP agent.
+ * Postcondition: returns true when the agent advertises session/load via either agentCapabilities.loadSession or agentCapabilities.sessionCapabilities.load, and false otherwise.
+ */
+export function supportsAcpLoadSession(init: InitializeResponse): boolean {
+  void init;
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: input describes a failed session/resume or session/load attempt along with the current process and session lifecycle flags.
+ * Postcondition: returns fail(lifecycle_ended) when the process is closing/exited or the session is stopping/ended/shutting down/aborted; fail(cancelled) on JSON-RPC -32800 or AbortError; fail(auth_required) on JSON-RPC -32000; fail(non_rpc_error) when error is not a RequestError; load_session when stage is "resume" and supportsLoadSession is true; new_session when fallbackToNewOnFailure is true and the error is -32601 or matches isSessionNotFound; and fail(not_recoverable) otherwise.
+ */
+export function decideAcpContinuationFallback(input: AcpContinuationFallbackInput): AcpContinuationDecision {
+  void input;
+  throw new Error("Not implemented");
+}
+
 interface AcpSessionParams {
   mcpServers: McpServer[];
   additionalDirectories: string[] | undefined;

@@ -555,6 +555,15 @@ export function mergeAcpPromptUsage(
   };
 }
 
+/**
+ * Precondition: error is any value thrown by an ACP RPC call or transport layer.
+ * Postcondition: returns a diagnostic string combining error.message with any non-empty string, data.message, data.details, or data.error on RequestError.data (or error-like objects) without duplicating substrings already in error.message.
+ */
+export function acpErrorDetail(error: unknown): string {
+  void error;
+  throw new Error("Not implemented");
+}
+
 export function defaultIsAcpSessionNotFoundError(error: unknown): boolean {
   if (error instanceof RequestError && error.code === -32002) return true;
   const code = (error as { code?: unknown } | null)?.code;

@@ -238,6 +238,9 @@ describe("发出之后", () => {
     expect(within(mine).queryByRole("img", { name: "报告.pdf" })).toBeNull();
     // 点文件卡片打开预览窗：下载链接指向上传接口，在 Finder 中显示走附件接口
     await user.click(within(mine).getByRole("button", { name: /报告\.pdf/ }));
+    const preview = screen.getByRole("complementary", { name: "报告.pdf" });
+    expect(preview.querySelector('iframe[title="报告.pdf"]')).toBeInTheDocument();
+    await user.click(within(preview).getByRole("button", { name: "Expand" }));
     expect(within(screen.getByRole("dialog", { name: "报告.pdf" })).getByRole("link", { name: /Download/ })).toHaveAttribute(
       "href",
       "/api/uploads/0000000000000002/%E6%8A%A5%E5%91%8A.pdf",

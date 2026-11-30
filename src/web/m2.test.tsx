@@ -610,6 +610,19 @@ describe("资料页", () => {
   };
   const oneChange = makePersonaChange({ id: 5, actor: "pm", textBefore: "旧", textAfter: "新", reason: "用户要列表" });
 
+  it("uses the standard header icon size to open and refresh project files", async () => {
+    const user = userEvent.setup();
+    await boot();
+    await user.click(inNav(/小林/));
+    const browse = screen.getByRole("button", { name: "Browse project files" });
+    expect(browse.querySelector("svg")).toHaveClass("size-4");
+    await user.click(browse);
+    const panel = await screen.findByRole("complementary", { name: "Files" });
+    expect(within(panel).getByRole("button", { name: "Refresh" }).querySelector("svg")).toHaveClass("size-4");
+    expect(within(panel).getByRole("combobox", { name: "Project folder" })).toHaveTextContent("foo");
+    expect(within(panel).queryByRole("navigation", { name: "Folder path" })).toBeNull();
+  });
+
   it("点头像打开：头像和名字在上面，下面是项目名；工作方式、性格设定正文、项目和文件夹、修改记录", async () => {
     const user = userEvent.setup();
     await boot();

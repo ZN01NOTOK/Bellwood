@@ -1,4 +1,5 @@
 // 贴底：在底部时内容变高（图片加载完、展开、流式长出来）继续贴底；用户往上翻了不被拉回去。
+import { userEvent } from "@testing-library/user-event";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message, MessageId } from "../shared/index.ts";
@@ -148,6 +149,16 @@ describe("贴底", () => {
   });
 });
 
+it("receives ArrowUp after the reader clicks message text while the reply grows", async () => {
+  const { log, box } = setup(messages, true);
+  const user = userEvent.setup();
+  await user.click(screen.getByText("看图"));
+  await user.keyboard("{ArrowUp}");
+  box.scrollHeight += 24;
+  resize();
+  expect(log.querySelector("[data-stream-follow]")).toBeNull();
+});
+
 it("preserves an upward scrollbar or keyboard move while the reply grows", () => {
   const { log, box } = setup();
   box.scrollHeight += 200;
@@ -252,6 +263,27 @@ describe("scrolling through a growing reply", () => {
     frame();
     expect(log.scrollTop).toBe(589);
     expect(log.querySelector("[data-stream-follow]")).toBeNull();
+  });
+
+  it.each(["ArrowUp", "wheel"])("keeps reading after a single %s ends and a measured row shifts the near-bottom offset", (input) => {
+    const { log, box } = setup(messages, true);
+    if (input === "wheel") fireEvent.wheel(log, { deltaY: -4 });
+    else fireEvent.keyDown(log, { key: "ArrowUp" });
+    log.scrollTop -= 4;
+    fireEvent.scroll(log);
+    fireEvent(log, new Event("scrollend"));
+    box.scrollHeight += 24;
+    log.scrollTop += 28;
+    fireEvent.scroll(log);
+    box.scrollHeight += 24;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(624);
+    expect(log.querySelector("[data-stream-follow]")).toBeNull();
+    fireEvent.wheel(log, { deltaY: 4 });
+    log.scrollTop += 4;
+    fireEvent.scroll(log);
+    expect(log.querySelector("[data-stream-follow]")).toBeInTheDocument();
   });
 
   it("ignores a downward wheel at the bottom when the browser subsequently clamps the offset", () => {

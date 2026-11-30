@@ -1,8 +1,6 @@
 import { createCoalescedBottomScroller, observeScrollIntent, shouldDisengageStick, type ScrollIntent } from "./stick-scroll.ts";
-import { NEAR_BOTTOM_DISTANCE_PX } from "./limits.ts";
+import { LOAD_OLDER_DISTANCE_PX, NEAR_BOTTOM_DISTANCE_PX } from "./limits.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-
-const LOAD_OLDER_DISTANCE_PX = 40;
 
 export interface UseStickToBottomOptions {
   lastKey: string | number;
@@ -83,7 +81,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
     return observeScrollIntent(el, (direction) => {
       intent.current = direction;
       if (direction === "up" && el.scrollTop > 0 && el.scrollHeight > el.clientHeight) disengage();
-      else navigating.current = false;
+      else if (direction === "down" || direction === "drag") navigating.current = false;
     });
   }, [disengage]);
 

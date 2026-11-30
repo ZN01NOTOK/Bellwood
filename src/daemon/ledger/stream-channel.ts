@@ -1,7 +1,5 @@
-// Ephemeral streaming text channel owned by the ledger.
-// Invariants: never writes to SQLite, never appends to ChangeLog, enforces MAX_STREAMING_TEXT_CHARS,
-// STREAMING_DELTA_MAX_CHARS_PER_FRAME, and MAX_ACTIVE_STREAM_BUFFERS, emits strictly monotonic streamSeq
-// per session, and cancels every pending timer synchronously on clear or close.
+import { notifyLedgerListeners } from "./context.ts";
+import { MAX_ACTIVE_STREAM_BUFFERS, MAX_STREAMING_TEXT_CHARS, STREAMING_DELTA_COALESCE_MS, STREAMING_DELTA_MAX_CHARS_PER_FRAME } from "../../shared/limits.ts";
 import type { SessionStreamDeltaMessage } from "../../shared/api.ts";
 import type { ConversationId, SessionId, Unsubscribe } from "../../shared/domain.ts";
 
@@ -21,50 +19,98 @@ export interface StreamChannelOptions {
 }
 
 export interface StreamChannel {
-  /**
-   * Precondition: input identifies a live session and conversation; ignored when closed.
-   * Postcondition: appends or resets the session preview up to maxTextChars, flushes the first chunk
-   * immediately (0ms delay), coalesces subsequent deltas within coalesceMs, and chunks any frame
-   * above maxFrameChars into ordered SessionStreamDeltaMessage emissions.
-   */
   push(input: StreamDeltaInput): void;
 
-  /**
-   * Precondition: sessionId identifies a session whose preview is ending or committed.
-   * Postcondition: cancels any pending coalescing timer, removes the session preview buffer, and emits
-   * one mode "clear" message with an incremented streamSeq when a preview was active.
-   */
   clear(sessionId: SessionId, conversationId?: ConversationId): void;
 
-  /**
-   * Precondition: sessionId is any SessionId.
-   * Postcondition: returns the current accumulated preview string for snapshot hydration, or undefined when inactive.
-   */
   previewOf(sessionId: SessionId): string | undefined;
 
-  /**
-   * Precondition: none.
-   * Postcondition: returns the current number of active buffered sessions, never exceeding maxBuffers.
-   */
   activeCount(): number;
 
-  /**
-   * Precondition: listener is a synchronous callback.
-   * Postcondition: subscribes to ephemeral SessionStreamDeltaMessage emissions and returns an unsubscribe handle.
-   */
-  subscribe(listener: (event: SessionStreamDeltaMessage) => void): Unsubscribe;
+  subscribe(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;
 
-  /**
-   * Precondition: none.
-   * Postcondition: cancels all timers, clears all buffers, marks the channel closed, and prevents any later emissions.
-   */
   close(): void;
 }
 
-/**
- * Precondition: options values, when provided, are positive finite numbers.
- * Postcondition: returns an empty open StreamChannel bounded by shared limits.
- */
-export function createStreamChannel(_options?: StreamChannelOptions): StreamChannel {
-  throw new Error("Not implemented");
+interface BufferState {
+  conversationId: ConversationId;
+  text: string;
+  chars: number;
+  sent: number;
+  at: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export function createStreamChannel(options: StreamChannelOptions = {}): StreamChannel {
+  const now = options.now ?? Date.now;
+  const windowMs = options.coalesceMs ?? STREAMING_DELTA_COALESCE_MS;
+  const limit = options.maxTextChars ?? MAX_STREAMING_TEXT_CHARS;
+  const frameSize = options.maxFrameChars ?? STREAMING_DELTA_MAX_CHARS_PER_FRAME;
+  const buffers = new Map<SessionId, BufferState>();
+  const listeners = new Set<(event: SessionStreamDeltaMessage) => void>();
+  let seq = 0;
+  let closed = false;
+  function emit(event: SessionStreamDeltaMessage) {
+    notifyLedgerListeners(listeners, event);
+  }
+  function chunks(sessionId: SessionId, conversationId: ConversationId, text: string, reset: boolean, send: typeof emit) {
+    const chars = Array.from(text);
+    for (let i = 0; i < chars.length; i += frameSize) {
+      send({ type: "session.stream", sessionId, conversationId, streamSeq: ++seq, mode: reset && i === 0 ? "reset" : "append", delta: chars.slice(i, i + frameSize).join("") });
+    }
+  }
+  function clear(sessionId: SessionId) {
+    const buffer = buffers.get(sessionId);
+    if (!buffer) return;
+    clearTimeout(buffer.timer);
+    buffers.delete(sessionId);
+    emit({ type: "session.stream", sessionId, conversationId: buffer.conversationId, streamSeq: ++seq, mode: "clear" });
+  }
+  return {
+    push({ sessionId, conversationId, delta, reset }) {
+      if (closed) return;
+      if (!delta) {
+        if (reset) clear(sessionId);
+        return;
+      }
+      let buffer = buffers.get(sessionId);
+      if (!buffer || reset) {
+        if (buffer) clearTimeout(buffer.timer);
+        else if (buffers.size >= (options.maxBuffers ?? MAX_ACTIVE_STREAM_BUFFERS)) clear(buffers.keys().next().value!);
+        buffer = { conversationId, text: "", sent: 0, chars: 0, at: -Infinity };
+        buffers.set(sessionId, buffer);
+      }
+      if (buffer.chars >= limit) return;
+      for (const char of delta) {
+        buffer.text += char;
+        if (++buffer.chars === limit) break;
+      }
+      const state = buffer;
+      const flush = () => {
+        state.timer = undefined;
+        state.at = now();
+        const start = state.sent;
+        state.sent = state.text.length;
+        chunks(sessionId, conversationId, state.text.slice(start), start === 0, emit);
+      };
+      if (state.timer !== undefined) return;
+      const delay = state.at + windowMs - now();
+      if (delay <= 0) flush();
+      else state.timer = setTimeout(flush, delay);
+    },
+    clear,
+    previewOf: (id) => buffers.get(id)?.text,
+    activeCount: () => buffers.size,
+    subscribe(listener, replay) {
+      listeners.add(listener);
+      if (replay) for (const [id, buffer] of buffers) chunks(id, buffer.conversationId, buffer.text.slice(0, buffer.sent), true, listener);
+      return () => listeners.delete(listener);
+    },
+    close() {
+      closed = true;
+      for (const buffer of buffers.values()) clearTimeout(buffer.timer);
+      buffers.clear();
+      listeners.clear();
+    },
+  };
 }

@@ -1,3 +1,4 @@
+import type { LiveStreamStore } from "../stream-store.ts";
 import { memo, useCallback, useMemo } from "react";
 import {
   isAgentVendor,
@@ -115,6 +116,7 @@ export const WorkerConversation = memo(function WorkerConversation({
   loading = false,
   pending,
   session,
+  streams,
   older,
   draft,
   staging,
@@ -137,6 +139,7 @@ export const WorkerConversation = memo(function WorkerConversation({
   loading?: boolean;
   pending: PendingMessage[];
   session: SessionState | null;
+  streams?: LiveStreamStore;
   older: OlderState | undefined;
   draft: DraftSlot;
   staging: StagedFiles;
@@ -152,6 +155,7 @@ export const WorkerConversation = memo(function WorkerConversation({
   link?: ComposerLink | null;
 }) {
   const id = view?.conversation.id;
+  const streamSource = useMemo(() => streams && id !== undefined ? { id, store: streams } : undefined, [streams, id]);
   const vendor = isAgentVendor(session?.vendor) ? session.vendor : undefined;
   const hasQueuedUser = useMemo(
     () => pending.some((p) => p.phase === "sending") || (view?.messages.some((m) => m.sender === "user" && m.status === "queued") ?? false),
@@ -229,6 +233,7 @@ export const WorkerConversation = memo(function WorkerConversation({
                 status={statusNode}
                 stepStartedAt={actionStartedAt(session)}
                 statusAgent={identity}
+                streamSource={streamSource}
                 streamingText={session?.streamingText ?? null}
                 footer={failureFooter}
                 leanReports

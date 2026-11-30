@@ -64,6 +64,12 @@ export function parseServerMessage(data: unknown): WsServerMessage | null {
   const { type, seq } = value as { type?: unknown; seq?: unknown };
   if (type === "resync") return { type: "resync" };
   if (type === "account.updated") return { type: "account.updated" };
+  if (type === "session.stream") {
+    const frame = value as Partial<Extract<WsServerMessage, { type: "session.stream" }>>;
+    if (!isChangeSequence(frame.sessionId) || !isChangeSequence(frame.conversationId) || !isChangeSequence(frame.streamSeq)) return null;
+    if (frame.mode !== "clear" && !((frame.mode === "reset" || frame.mode === "append") && typeof frame.delta === "string")) return null;
+    return frame as Extract<WsServerMessage, { type: "session.stream" }>;
+  }
   if (!isChangeSequence(seq) || !(CHANGE_TYPES as readonly unknown[]).includes(type)) return null;
   return value as WsServerMessage;
 }

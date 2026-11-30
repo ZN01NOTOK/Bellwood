@@ -5,6 +5,8 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough/parseOnly";
 import remarkGfm from "remark-gfm";
 import {
+  REPORT_END,
+  REPORT_START,
   deliverableOriginOfFile,
   isSentImage,
   linkNodesOf,
@@ -171,7 +173,7 @@ const COMPONENTS = { a: Link, img: Image, pre: Pre, table: Table };
 const NO_FILES: SentFile[] = [];
 
 // remark-cjk-friendly must run after remarkGfm so emphasis next to CJK punctuation closes correctly.
-export const Markdown = memo(function Markdown({ text, files = NO_FILES, messageId }: { text: string; files?: SentFile[]; messageId?: number }) {
+export const Markdown = memo(function Markdown({ text, files = NO_FILES, messageId, reveal }: { text: string; files?: SentFile[]; messageId?: number; reveal?: boolean }) {
   const client = useClient();
   const remarkPlugins = useMemo(
     () => [remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkBreaks, remarkChartBlocks, remarkSentFiles(files, client.url)],
@@ -179,16 +181,29 @@ export const Markdown = memo(function Markdown({ text, files = NO_FILES, message
   );
   const context = useMemo(() => ({ files, messageId }), [files, messageId]);
   const rendered = useMemo(
-    () => (
+    () => reveal && /^[\p{L}\p{N} ,，。！？；：]+$/u.test(text) ? <p>{text}</p> : (
       <ReactMarkdown remarkPlugins={remarkPlugins} components={COMPONENTS}>
         {text}
       </ReactMarkdown>
     ),
-    [text, remarkPlugins],
+    [text, remarkPlugins, reveal],
   );
   return (
     <SentFilesContext value={context}>
-      <div className="markdown">{rendered}</div>
+      <div className={reveal === undefined ? "markdown" : reveal ? "markdown stream-block stream-tail" : "markdown stream-block"}>{rendered}</div>
     </SentFilesContext>
   );
 });
+
+export function displayText(text: string): string {
+  const end = text.lastIndexOf(REPORT_END);
+  const start = end === -1 ? -1 : text.lastIndexOf(REPORT_START, end);
+  if (start === -1) return text;
+  const items = text
+    .slice(start + REPORT_START.length, end)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map((line) => `- ${line}`);
+  return `${text.slice(0, start).trimEnd()}\n\n---\n\n${items.join("\n")}\n\n${text.slice(end + REPORT_END.length).trim()}`.trim();
+}

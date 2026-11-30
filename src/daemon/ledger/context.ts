@@ -20,6 +20,16 @@ import type { ModelCatalogs } from "../driver/model-catalog.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import { osSandboxAvailable } from "../driver/write-scope.ts";
 
+export function notifyLedgerListeners<T>(listeners: Set<(value: T) => void>, value: T) {
+  for (const listener of [...listeners]) {
+    try {
+      listener(value);
+    } catch (error) {
+      console.error(`${LOG_PREFIX} ledger listener:`, error);
+    }
+  }
+}
+
 export type { StopEvent };
 
 /** Side effects collected inside a transaction; dropped entirely on rollback. */
@@ -74,7 +84,7 @@ export interface LedgerContext {
   write<T>(fn: (p: Pending) => T): T;
   /** The transaction currently inside `write`, so reads can see state staged for commit. */
   activePending(): Pending | null;
-  /** In-memory changes such as streaming text deltas bypass the transaction and are broadcast immediately. */
+  /** In-memory session transitions bypass the transaction and are broadcast immediately. */
   emitChange(input: ChangeInput): void;
   enqueue(p: Pending, action: NewAction): void;
   reportHealthIn(p: Pending, module: HealthModule, error: string | null, vendor?: AgentVendor | null): void;
@@ -129,16 +139,6 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
   let generation = 0;
   let active: Pending | null = null;
 
-  const notify = <T>(listeners: Set<(value: T) => void>, value: T) => {
-    for (const listener of [...listeners]) {
-      try {
-        listener(value);
-      } catch (error) {
-        console.error(`${LOG_PREFIX} ledger listener:`, error);
-      }
-    }
-  };
-
   const subscribe = <T>(listeners: Set<T>, listener: T) => {
     listeners.add(listener);
     return () => {
@@ -167,15 +167,15 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     }
     for (const [id, key] of pending.pushed) pushed.set(id, key);
     pending.changes.sort((a, b) => CHANGE_RANK[a.type] - CHANGE_RANK[b.type]);
-    for (const input of pending.changes) notify(changeListeners, log.append(input));
-    for (const action of pending.actions) notify(actionListeners, action);
-    for (const stop of pending.stops) notify(stopListeners, stop);
-    notify(commitListeners, undefined);
+    for (const input of pending.changes) notifyLedgerListeners(changeListeners, log.append(input));
+    for (const action of pending.actions) notifyLedgerListeners(actionListeners, action);
+    for (const stop of pending.stops) notifyLedgerListeners(stopListeners, stop);
+    notifyLedgerListeners(commitListeners, undefined);
     return result;
   };
 
   const emitChange = (input: ChangeInput) => {
-    notify(changeListeners, log.append(input));
+    notifyLedgerListeners(changeListeners, log.append(input));
   };
 
   const enqueue = (p: Pending, action: NewAction) => {

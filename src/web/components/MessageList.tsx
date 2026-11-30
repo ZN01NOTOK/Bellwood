@@ -1,3 +1,4 @@
+import type { StreamSource } from "./StreamingReply.tsx";
 import { ChevronDown } from "../ui/icons.ts";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage, userMessageDedupeKey, type Message, type MessageId, type PersonaChangeId } from "../../shared/index.ts";
@@ -21,7 +22,7 @@ interface RowContext {
   actions: MessageActions;
   highlightId: MessageId | null;
   revertedChanges: ReadonlySet<PersonaChangeId>;
-  liveTurn: { key: string; status: React.ReactNode; stepStartedAt: number | null; streamingText: string | null | undefined } | null;
+  liveTurn: { streamSource?: StreamSource; key: string; status: React.ReactNode; stepStartedAt: number | null; streamingText: string | null | undefined } | null;
   leanReports: boolean;
 }
 
@@ -40,6 +41,7 @@ function rowContent(index: number, { items, pending, agentOf, onRetry, actions, 
         identity={agentOf(first)}
         status={live?.status}
         stepStartedAt={live?.stepStartedAt ?? null}
+        streamSource={live?.streamSource}
         streamingText={live?.streamingText}
         actions={actions}
         highlightId={highlightId}
@@ -83,6 +85,7 @@ export const MessageList = memo(function MessageList({
   stepStartedAt = null,
   statusAgent,
   streamingText,
+  streamSource,
   footer,
   leanReports = false,
 }: {
@@ -102,6 +105,7 @@ export const MessageList = memo(function MessageList({
   stepStartedAt?: number | null;
   statusAgent?: AgentIdentity;
   streamingText?: string | null;
+  streamSource?: StreamSource;
   footer?: React.ReactNode;
   leanReports?: boolean;
 }) {
@@ -113,6 +117,7 @@ export const MessageList = memo(function MessageList({
 
   const { ref, contentRef, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
+    streaming: busy && streamSource !== undefined,
     ownCount: pending.length,
     canLoadOlder: hasMore,
     onLoadOlder,
@@ -154,7 +159,7 @@ export const MessageList = memo(function MessageList({
     : liveTurnKeyOf(grouped, activeTurnId);
   const liveTurn = liveKey === null
     ? null
-    : { key: liveKey, status, stepStartedAt, streamingText };
+    : { streamSource, key: liveKey, status, stepStartedAt, streamingText };
   const typing = busy && liveTurn === null && statusAgent !== undefined;
   const empty = items.length === 0 && pending.length === 0 && !busy && !hasMore && footer == null;
 
@@ -208,10 +213,11 @@ export const MessageList = memo(function MessageList({
           </div>
           {typing && statusAgent && (
             <div ref={typingRef} className="flex flex-col" data-list-head={count === 0 && !hasMore ? "" : undefined}>
-              <TurnView turn={EMPTY_TURN} identity={statusAgent} status={status} stepStartedAt={stepStartedAt} streamingText={streamingText} actions={actions} />
+              <TurnView turn={EMPTY_TURN} identity={statusAgent} status={status} stepStartedAt={stepStartedAt} streamSource={streamSource} streamingText={streamingText} actions={actions} />
             </div>
           )}
           {footer}
+          {busy && streamSource && !away && <div data-stream-anchor aria-hidden="true" />}
         </div>
       </div>
       {away && (

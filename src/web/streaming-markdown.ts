@@ -1,6 +1,3 @@
-// Incremental top-level Markdown block splitting, streaming tail stabilization, and starvation-proof code highlight scheduling.
-// Invariants: frozen blocks are immutable once finalized, fenced code blocks never split mid-fence,
-// tail stabilization never alters code inside an unclosed fence, and code highlighting never starves under 60 FPS updates.
 export interface MarkdownBlockSplit {
   readonly frozen: readonly string[];
   readonly tail: string;
@@ -18,30 +15,45 @@ export type CodeHighlightRefreshPlan =
   | { readonly action: "schedule"; readonly delayMs: number }
   | { readonly action: "keep_pending" };
 
-/**
- * Precondition: source is any Markdown string (including malformed or partially streamed input).
- * Postcondition: concatenating all frozen blocks followed by tail equals source verbatim;
- * unclosed fenced code blocks (backticks or tildes), active tables, and incomplete lists stay in tail.
- */
-export function splitMarkdownBlocks(_source: string): MarkdownBlockSplit {
-  throw new Error("Not implemented");
+function fenceOf(line: string): string | undefined {
+  return /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
 }
 
-/**
- * Precondition: tail is the active mutable Markdown block currently being streamed.
- * Postcondition: closes dangling inline bold (**), strikethrough (~~), and inline code (`) outside open code fences,
- * stabilizes dangling link syntax without throwing, and leaves completed syntax and open code fences untouched.
- */
-export function stabilizeStreamingTail(_tail: string): string {
-  throw new Error("Not implemented");
+export function splitMarkdownBlocks(source: string): MarkdownBlockSplit {
+  const frozen: string[] = [];
+  let start = 0;
+  let cursor = 0;
+  let fence = "";
+  for (const match of source.matchAll(/[^\n]*\n/g)) {
+    const line = match[0];
+    cursor += line.length;
+    const marker = fenceOf(line);
+    if (marker && !fence) fence = marker;
+    else if (marker && marker.startsWith(fence) && line.trim() === marker) fence = "";
+    if (!fence && line.trim() === "" && cursor > start + line.length) {
+      const block = source.slice(start, cursor);
+      if (/^(?: {0,3}(?:[-+*]|\d+[.)])\s| {4}|\t)/.test(block) && /^(?:\s|[-+*]\s|\d+[.)]\s|$)/.test(source.slice(cursor))) continue;
+      frozen.push(block);
+      start = cursor;
+    }
+  }
+  return { frozen, tail: source.slice(start) };
 }
 
-/**
- * Precondition: nowMs >= 0, lastRunAtMs >= 0, throttleMs > 0.
- * Postcondition: returns "run_now" on the first highlight or once throttleMs has elapsed,
- * "schedule" with remaining delay when no timer is pending, and "keep_pending" when a timer is already armed
- * so continuous 60 FPS updates never reset or starve syntax highlighting.
- */
-export function planCodeHighlightRefresh(_input: CodeHighlightRefreshInput): CodeHighlightRefreshPlan {
-  throw new Error("Not implemented");
+export function stabilizeStreamingTail(tail: string): string {
+  if (/^ {0,3}(`{3,}|~{3,})/m.test(tail)) return tail;
+  const stack: string[] = [];
+  for (const match of tail.matchAll(/\\.|`+|\*\*|~~|__/g)) {
+    const token = match[0];
+    if (token === stack.at(-1)) stack.pop();
+    else if (!token.startsWith("\\") && !stack.at(-1)?.startsWith("`")) stack.push(token);
+  }
+  if (!stack.at(-1)?.startsWith("`")) tail = tail.replace(/!?\[([^\]\n]*)\]\([^()\n]*$/, "$1");
+  return tail + stack.reverse().join("");
+}
+
+export function planCodeHighlightRefresh(input: CodeHighlightRefreshInput): CodeHighlightRefreshPlan {
+  if (input.pendingTimer) return { action: "keep_pending" };
+  const delayMs = input.lastRunAtMs + input.throttleMs - input.nowMs;
+  return delayMs <= 0 ? { action: "run_now" } : { action: "schedule", delayMs };
 }

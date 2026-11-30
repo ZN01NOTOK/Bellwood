@@ -1,3 +1,4 @@
+import { StreamingReply, type StreamSource } from "./StreamingReply.tsx";
 import { Bell, CalendarClock, Check, ChevronRight, CircleX, Clock, Copy, FolderMinus, FolderPlus, Info, MessageSquare, RefreshCw, UserPen, type Icon } from "../ui/icons.ts";
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -5,8 +6,6 @@ import {
   attachmentsOf,
   extractAskCard,
   isRewoundMessage,
-  REPORT_END,
-  REPORT_START,
   sentFilesOf,
   sentFilesOfDeliverables,
   systemEventOf,
@@ -42,7 +41,7 @@ import { ThreadCard } from "./ThreadCard.tsx";
 import { TurnProgress } from "./TurnProgress.tsx";
 import { WorkerPickTag } from "./WorkerPickTag.tsx";
 import { COPIED_RESET_MS } from "./CodeBlock.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { displayText, Markdown } from "./Markdown.tsx";
 import { AppApprovalCard } from "./AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
@@ -102,18 +101,6 @@ export function AgentHead({
   );
 }
 
-export function displayText(text: string): string {
-  const end = text.lastIndexOf(REPORT_END);
-  const start = end === -1 ? -1 : text.lastIndexOf(REPORT_START, end);
-  if (start === -1) return text;
-  const items = text
-    .slice(start + REPORT_START.length, end)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .map((line) => `- ${line}`);
-  return `${text.slice(0, start).trimEnd()}\n\n---\n\n${items.join("\n")}\n\n${text.slice(end + REPORT_END.length).trim()}`.trim();
-}
 
 const NO_DELIVERABLES: readonly Deliverable[] = [];
 
@@ -244,6 +231,7 @@ export const TurnView = memo(
     status,
     stepStartedAt = null,
     streamingText,
+    streamSource,
     actions,
     highlightId,
     revertedChanges,
@@ -254,6 +242,7 @@ export const TurnView = memo(
     status?: React.ReactNode;
     stepStartedAt?: number | null;
     streamingText?: string | null;
+    streamSource?: StreamSource;
     actions: MessageActions;
     highlightId?: MessageId | null;
     revertedChanges?: ReadonlySet<PersonaChangeId>;
@@ -288,7 +277,7 @@ export const TurnView = memo(
               <TurnNotice key={m.id} message={m} identity={identity} actions={actions} revertedChanges={reverted} />
             ),
           )}
-          {liveText !== "" && (
+          {streamSource ? <StreamingReply source={streamSource} legacy={streamingText} /> : liveText !== "" && (
             <article className="flex w-full min-w-0 flex-col items-start gap-1.5" data-side="left" data-streaming="true">
               <div className="w-full min-w-0 text-body leading-relaxed">
                 <Markdown text={liveText} />
@@ -316,6 +305,7 @@ export const TurnView = memo(
     sameIdentity(prev.identity, next.identity) &&
     prev.status === next.status &&
     prev.stepStartedAt === next.stepStartedAt &&
+    prev.streamSource === next.streamSource &&
     prev.streamingText === next.streamingText &&
     prev.actions === next.actions &&
     prev.highlightId === next.highlightId &&
@@ -896,3 +886,5 @@ export function EmptyConversation({ identity }: { identity?: AgentIdentity }) {
     </div>
   );
 }
+
+export { displayText } from "./Markdown.tsx";

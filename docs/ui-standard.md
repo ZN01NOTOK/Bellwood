@@ -273,6 +273,8 @@ The work panel (`src/web/components/WorkPanel.tsx`) is the white sheet beside th
 
 ## 14. Interaction states and motion
 
+Visible live replies may reveal graphemes with one pending animation frame per mounted stream and a one-shot 110 ms opacity fade on its active tail. Stop scheduling when the target is visible. Hidden tabs and reduced-motion preferences snap to the target immediately with zero animation.
+
 - **Full-page states (`FullPage` in `App.tsx`)**: Centered `22rem` column (`20px` `Loader2` + `13.5px` muted label while loading, or `16px` `600` title + `13.5px` description + at most one primary button).
 - **Motion budget (`--motion-*` in `src/web/styles.css`)**: Motion only answers something the user did or something that changed, runs once in CSS (no timers, no per-frame JavaScript, no React state), and stays `<= 700ms`: `120ms` button press (`--motion-press`, also the top-bar Router field turning solid), `150ms` rail collapse and send bounce, `160ms` dialog, popover, and select entry (`--motion-surface`, `surface-in` and `overlay-in`), `200ms` chevron turn, `120ms` `.message-enter` on newly appended tail messages, `240ms` `.badge-pop` when a count changes (keyed remount), `480ms` usage bar fill when `QuotaPopover` opens, and the hourglass's `700ms` pour (`--motion-pour`) and `520ms` hover tilt (section 11). Conversation switches are instant. Only two loops run, and only while work is active: `.status-shimmer` (`2.2s` `currentColor` sweep on `Working...` / `Thinking...`) and the working hop of `.slime-pet` and `.bell-swing` (`520ms` every `1.8s`). `prefers-reduced-motion: reduce` disables every animation and shows final states.
 

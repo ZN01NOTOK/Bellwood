@@ -1,6 +1,5 @@
-// Isolated per-conversation live streaming text store outside HubState.
-// Invariants: bounded by STREAM_STORE_MAX_CONVERSATIONS, preserves === snapshot reference stability
-// for unaffected conversations, rejects stale streamSeq frames, and clears atomically on commit or rewind.
+import { MAX_STREAMING_TEXT_CHARS } from "../shared/limits.ts";
+import { STREAM_STORE_MAX_CONVERSATIONS } from "./limits.ts";
 import type { SessionStreamDeltaMessage } from "../shared/api.ts";
 import type { ConversationId, SessionId, SessionState } from "../shared/domain.ts";
 
@@ -17,60 +16,80 @@ export interface LiveStreamStoreOptions {
 }
 
 export interface LiveStreamStore {
-  /**
-   * Precondition: event is a validated SessionStreamDeltaMessage.
-   * Postcondition: ignores frames with streamSeq <= current seq for the same sessionId, applies reset/append/clear
-   * up to maxTextChars, evicts the oldest entry when exceeding maxConversations, and notifies only listeners for event.conversationId.
-   */
   applyStreamEvent(event: SessionStreamDeltaMessage): void;
 
-  /**
-   * Precondition: sessions comes from a fresh StateSnapshot or legacy session.status compatibility frame.
-   * Postcondition: hydrates active streamingText previews without regressing a newer streamSeq for the same session.
-   */
   hydrateFromSnapshot(sessions: readonly SessionState[]): void;
 
-  /**
-   * Precondition: session comes from a legacy remote daemon emitting streamingText on session.status.
-   * Postcondition: updates the conversation stream only when no native session.stream frame owns the active turn.
-   */
   applyLegacySessionStatus(session: SessionState): void;
 
-  /**
-   * Precondition: conversationId identifies the target conversation.
-   * Postcondition: clears the conversation preview atomically when sessionId matches (or is omitted) and notifies its listeners.
-   */
   clearConversation(conversationId: ConversationId, sessionId?: SessionId | null): void;
 
-  /**
-   * Precondition: conversationId is any ConversationId.
-   * Postcondition: returns the same LiveStreamEntry reference while that conversation's stream is unchanged.
-   */
   getSnapshot(conversationId: ConversationId): LiveStreamEntry;
 
-  /**
-   * Precondition: listener is a callback compatible with useSyncExternalStore.
-   * Postcondition: registers a per-conversation listener and returns an unsubscribe cleanup function.
-   */
   subscribe(conversationId: ConversationId, listener: () => void): () => void;
 
-  /**
-   * Precondition: none.
-   * Postcondition: returns the number of currently tracked conversation buffers, never exceeding maxConversations.
-   */
   size(): number;
 
-  /**
-   * Precondition: none.
-   * Postcondition: clears all buffered previews and listeners.
-   */
   clearAll(): void;
 }
 
-/**
- * Precondition: options caps, when provided, are positive integers.
- * Postcondition: returns a bounded empty LiveStreamStore.
- */
-export function createLiveStreamStore(_options?: LiveStreamStoreOptions): LiveStreamStore {
-  throw new Error("Not implemented");
+const empty: LiveStreamEntry = { sessionId: null, streamSeq: 0, text: "", active: false };
+
+export function createLiveStreamStore(options: LiveStreamStoreOptions = {}): LiveStreamStore {
+  const entries = new Map<ConversationId, LiveStreamEntry>();
+  const listeners = new Map<ConversationId, Set<() => void>>();
+  const maxChars = options.maxTextChars ?? MAX_STREAMING_TEXT_CHARS;
+  function notify(id: ConversationId) {
+    listeners.get(id)?.forEach((fn) => fn());
+  }
+  function put(id: ConversationId, sessionId: SessionId, streamSeq: number, text: string) {
+    const previous = entries.get(id);
+    if (previous?.sessionId === sessionId && previous.streamSeq === streamSeq && previous.text === text) return;
+    if (!previous && entries.size >= (options.maxConversations ?? STREAM_STORE_MAX_CONVERSATIONS)) {
+      const oldest = [...entries].find(([, entry]) => !entry.active)?.[0] ?? entries.keys().next().value!;
+      entries.delete(oldest);
+      notify(oldest);
+    }
+    if (text.length > maxChars) text = Array.from(text).slice(0, maxChars).join("");
+    entries.delete(id);
+    entries.set(id, { sessionId, streamSeq, text, active: text !== "" });
+    notify(id);
+  }
+  function legacy(session: SessionState) {
+    const id = session.conversationId;
+    if (id === null) return;
+    const prev = entries.get(id);
+    if (prev?.sessionId != null && (prev.sessionId > session.sessionId || (prev.sessionId === session.sessionId && prev.streamSeq > 0))) return;
+    if (session.streamingText || prev) put(id, session.sessionId, 0, session.streamingText ?? "");
+  }
+  return {
+    applyStreamEvent({ conversationId: id, sessionId, streamSeq, delta, mode }) {
+      const prev = entries.get(id);
+      if (prev?.sessionId != null && (prev.sessionId > sessionId || (prev.sessionId === sessionId && streamSeq <= prev.streamSeq))) return;
+      if (mode === "append" && (!prev?.active || prev.sessionId !== sessionId)) return;
+      put(id, sessionId, streamSeq, mode === "clear" ? "" : (mode === "append" ? prev!.text : "") + (delta ?? ""));
+    },
+    hydrateFromSnapshot: (sessions) => sessions.forEach(legacy),
+    applyLegacySessionStatus: legacy,
+    clearConversation(id, sessionId) {
+      const entry = entries.get(id);
+      if (entry?.active && entry.sessionId !== null && (sessionId == null || entry.sessionId === sessionId)) put(id, entry.sessionId, entry.streamSeq, "");
+    },
+    getSnapshot: (id) => entries.get(id) ?? empty,
+    subscribe(id, fn) {
+      const group = listeners.get(id) ?? new Set();
+      listeners.set(id, group);
+      group.add(fn);
+      return () => {
+        group.delete(fn);
+        if (!group.size) listeners.delete(id);
+      };
+    },
+    size: () => entries.size,
+    clearAll() {
+      const ids = [...entries.keys()];
+      entries.clear();
+      ids.forEach(notify);
+    },
+  };
 }

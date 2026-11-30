@@ -1,3 +1,4 @@
+import { createLiveStreamStore } from "./stream-store.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
@@ -80,6 +81,7 @@ function isDocumentHidden(): boolean {
 
 export class DeviceHub {
   readonly store: StoreApi<HubState> = createStore<HubState>(() => initialState);
+  readonly streams = createLiveStreamStore();
   readonly link: LinkHistory = { lastOnlineAt: null, disconnectedAt: null };
   private cursor: ChangeCursor | null = null;
   private connection: ChangeStreamConnection | null = null;
@@ -261,6 +263,7 @@ export class DeviceHub {
 
   dispose(): void {
     this.alive = false;
+    this.streams.clearAll();
     this.loading?.abort();
     this.loading = null;
     this.inFlightPosts.clear();
@@ -282,6 +285,13 @@ export class DeviceHub {
     if (!this.cursor || change.seq <= this.cursor.seq) return;
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
     const pmId = this.completedWorkPmOf(change);
+    if (change.type === "message.created") {
+      const message = change.data.message;
+      if (message.sender === "agent" && message.kind === "text" && !this.streams.getSnapshot(message.conversationId).streamSeq) {
+        this.streams.clearConversation(message.conversationId, message.sessionId);
+      }
+    }
+    if (change.type === "session.status") this.streams.applyLegacySessionStatus(change.data.session);
     this.dispatch({ type: "change", change });
     if (change.type === "task_graph.updated") for (const listener of this.taskGraphListeners) listener(change.data.graph);
     if (pmId !== null) {
@@ -303,6 +313,8 @@ export class DeviceHub {
 
   private installSnapshot(snapshot: StateSnapshot, cursor: ChangeCursor): void {
     const replacing = this.cursor !== null;
+    if (this.cursor?.bootId !== cursor.bootId) this.streams.clearAll();
+    this.streams.hydrateFromSnapshot(snapshot.sessions);
     this.cursor = cursor;
     this.dispatch({ type: "loaded", snapshot });
     if (replacing) {
@@ -389,7 +401,7 @@ export class DeviceHub {
         this.onAccountUpdated?.();
       }
     } else if (message.type === "session.stream") {
-      return;
+      this.streams.applyStreamEvent(message);
     } else if (message.type === "resync") {
       if (!this.remote) void invalidateAccount(this.qc);
       void this.resync(connection);
@@ -412,6 +424,7 @@ export class DeviceHub {
       getCursor: () => this.cursor!,
       onStatus: (status, connection) => {
         const reconnected = !this.remote && status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
+        if (status === "reconnecting") this.streams.clearAll();
         this.connection = connection;
         this.recovery = null;
         this.dispatch({ type: "connection", status });
@@ -537,6 +550,7 @@ export class DeviceHub {
       this.rewindBarriers.delete(conversationId);
       this.rewindBarriers.set(conversationId, lastId);
       if (this.rewindBarriers.size > MAX_REWOUND_PENDING_KEYS) this.rewindBarriers.delete(this.rewindBarriers.keys().next().value!);
+      this.streams.clearConversation(conversationId);
       this.dispatch({ type: "pendingRewind", clientId: pending.clientId });
       if (!flight) persist();
       return { text: pending.text, workerPick: pending.workerPick ?? null };
@@ -548,6 +562,7 @@ export class DeviceHub {
     const barrier = this.rewindBarriers.get(conversationId);
     if (barrier !== undefined && target.id <= barrier) return null;
     this.rewindBarriers.delete(conversationId);
+    this.streams.clearConversation(conversationId);
     this.dispatch({ type: "messageRewind", conversationId, messageId: target.id });
     persist();
     return { text: target.text, workerPick: workerPickOf(target) };

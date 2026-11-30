@@ -118,7 +118,7 @@ All measurements below were captured on commit `20c3f373` on macOS arm64 using N
 | Dimension | Candidate A: Lower throttle in place (Patch) | Candidate B: Decoupled delta stream + rAF pacer + block Markdown (Recommended) | Candidate C: Web Worker / custom incremental Markdown AST engine (Foundation rebuild) |
 | --- | --- | --- | --- |
 | Wire protocol & daemon | Keep `streamingText` in `session.status`; drop `STREAMING_TEXT_THROTTLE_MS` from 70ms to 16ms | New ephemeral `session.stream` delta frame (`WsServerMessage`); 16ms coalesce; zero `ChangeLog` writes; Feishu subscribes directly | Same delta protocol as B, plus Worker message serialization |
-| Wire bandwidth (10KB reply) | ~1.1 MB (110x amplification) | ~11 KB (~1.05x) | ~11 KB (~1.05x) |
+| Wire bandwidth (10KB reply) | ~1.1 MB (110x amplification) | Linear in text bytes and frame count | Linear in text bytes and frame count |
 | ChangeLog eviction risk | High (4.3x worse: 250+ entries per reply) | Zero (`session.stream` bypasses `ChangeLog`) | Zero |
 | Burst smoothing ("staircase") | None; raw network bursts dump 40-390 chars at once (`jumpCharsMax = 1066` in naive 16ms stress test) | Adaptive rAF grapheme pacer (`p50 = 4 chars`, `stddev = 0.1ms` on 60Hz stress, `48-60 FPS`) | Same as B |
 | Long-reply parse cost (10.6KB) | 9.0ms p50 / 11.8ms max per frame (exceeds 16.6ms with layout+paint) | 0.20ms p50 / 0.40ms p95 (`O(1)` tail-only re-parse) | ~0.5ms main thread + Worker IPC latency |
@@ -283,7 +283,7 @@ During implementation, delete every superseded streaming path in the same PR so 
 8. **One-month data volume stress (Category 6):**
    - **First:** Seed 300 finished Workers, 30,000 messages, and 50,000 step logs (200 live messages in the active conversation window) and stream a 16,000-char Markdown+code reply across 64+ sessions over time.
    - **Next:** Measure `StreamChannel` map size, `LiveStreamStore` map size, `ChangeLog` entries consumed, and per-frame Markdown parse time.
-   - **User sees:** Buffer maps stay at or under `64` entries, `ChangeLog` consumes `0` streaming entries, wire amplification stays `<= 1.2x`, and per-frame Markdown commit stays `< 2ms` p95 with zero scroll lag.
+   - **User sees:** Buffer maps stay at or under `64` entries, `ChangeLog` consumes `0` streaming entries, wire measurements report body UTF-8 bytes, JSON overhead, framed bytes, and the ratio to the same input on the old path, and per-frame Markdown commit stays `< 2ms` p95 with zero scroll lag.
 9. **Corrupt formats, half-written records, older-version data, and abnormal vendor CLI events (Category 7):**
    - **First:** Feed empty deltas, multi-codepoint emoji ZWJ sequences (`👨‍👩‍👧‍👦`), lone UTF-16 surrogates, a single 25,000-char burst exceeding `MAX_STREAMING_TEXT_CHARS`, unclosed nested fences and inline Markdown (`**bold`, `` `code ``, `[link](http`), and legacy remote daemon `session.status.streamingText` frames without `session.stream`.
    - **Next:** Process through `StreamChannel`, `LiveStreamStore`, `StreamPacer`, `splitMarkdownBlocks`, and `stabilizeStreamingTail`.
@@ -298,7 +298,7 @@ During implementation, delete every superseded streaming path in the same PR so 
 12. **Cross-entry-point and layout coverage (Category 10):**
     - **First:** Stream in desktop wide (`1280x800`), desktop narrow (`960x560`), mobile touch (`390x844`), a Worker detail panel (`WorkerConversation`), Feishu outbound cards, and a remote computer over the multi-computer mesh proxy.
     - **Next:** Scroll upward with wheel or touch mid-stream, then click the scroll-to-bottom button.
-    - **User sees:** Upward scroll immediately disengages auto-follow with zero fighting; clicking scroll-to-bottom re-pins cleanly; Feishu receives streaming updates via the daemon's `onStream` hook within its 300ms CardKit throttle; mesh proxies `session.stream` frames with `> 20x` lower relay bandwidth.
+    - **User sees:** Upward scroll immediately disengages auto-follow with zero fighting; clicking scroll-to-bottom re-pins cleanly; Feishu receives streaming updates via the daemon's `onStream` hook within its 300ms CardKit throttle; mesh forwards the same incremental frames, with savings measured against the same input on the old path.
     - **`hub` CLI omission reason:** The `hub` CLI is a synchronous non-streaming command-line tool called by agents and has no streaming text UI surface.
 
 #### Real-environment acceptance plan

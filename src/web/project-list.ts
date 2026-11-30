@@ -1,6 +1,30 @@
+import type { DeviceKey } from "./devices.ts";
+import type { RailComputer } from "./rail-model.ts";
 import type { ConversationEntry } from "./selectors.ts";
 
 // Invariant: every entry of one computer lands in exactly one section, and sections keep the incoming order except pinned.
+
+/** column: resizable desktop column beside AppRail; page: touch-phone Projects tab without AppRail. */
+export type ProjectListLayout = "column" | "page";
+
+/** heading: static computer title; switcher: button that opens the touch-phone computer drawer. */
+export type ProjectListHeaderMode = "heading" | "switcher";
+
+/** Touch-phone computer switcher payload accepted only by ProjectList in page layout. */
+export interface ProjectListComputerSwitcher {
+  computers: readonly RailComputer[];
+  onSelectComputer: (key: DeviceKey) => void;
+  onManageComputers: () => void;
+}
+
+/**
+ * Precondition: computerCount is the number of linked computers.
+ * Postcondition: returns "switcher" only when layout is "page" and computerCount is at least 2;
+ * returns "heading" for every desktop "column" layout and for single-computer layouts.
+ */
+export function projectListHeaderModeOf(_layout: ProjectListLayout, _computerCount: number): ProjectListHeaderMode {
+  throw new Error("Not implemented");
+}
 
 export interface ProjectListSections {
   /** Unarchived PMs with a pinnedAt, oldest pin first, ties broken by PM id. */

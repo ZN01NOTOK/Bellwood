@@ -1,3 +1,4 @@
+// Invariant: step attribution is a pure function of message order and resolveTurnProgressView is the sole owner of TurnProgress visibility and mode selection.
 import { activeChecklistItemId, checklistOf, type ChecklistItem, type Message } from "../shared/index.ts";
 
 export interface ChecklistStepView {
@@ -9,6 +10,38 @@ export interface TurnProgressModel {
   /** The newest checklist snapshot, or null when the turn has no checklist. */
   steps: readonly ChecklistStepView[] | null;
   unassigned: readonly Message[];
+}
+
+export interface TurnProgressInput {
+  progress: TurnProgressModel;
+  running: boolean;
+  hasStatus: boolean;
+  workedForMs: number | null;
+  showDuration: boolean;
+}
+
+export type TurnProgressView =
+  | { kind: "hidden" }
+  | {
+      kind: "running";
+      steps: readonly ChecklistStepView[] | null;
+      activeProcess: readonly Message[];
+      hasStatus: boolean;
+    }
+  | { kind: "ended_summary"; workedForMs: number }
+  | {
+      kind: "ended_expandable";
+      workedForMs: number;
+      steps: readonly ChecklistStepView[] | null;
+      unassigned: readonly Message[];
+    };
+
+/**
+ * Precondition: progress comes from turnProgress(work, checklists) for one turn.
+ * Postcondition: returns the mutually exclusive render variant so TurnProgress never emits an empty running wrapper or hides active steps during streaming.
+ */
+export function resolveTurnProgressView(_input: TurnProgressInput): TurnProgressView {
+  throw new Error("Not implemented");
 }
 
 const empty: TurnProgressModel = { steps: null, unassigned: [] };

@@ -26,6 +26,8 @@ const STATUS_LABEL: Readonly<Record<ChecklistStatus, string>> = {
 
 export interface TurnProgressProps {
   progress: TurnProgressModel;
+  /** True while the owning turn has not ended; defaults to workedForMs === null || status !== null for legacy callers. */
+  running?: boolean;
   /** Live action text from AgentStatus while the turn runs; null once the turn ended. */
   status: React.ReactNode | null;
   /** Start of the shown action in epoch ms; null hides the live time. */

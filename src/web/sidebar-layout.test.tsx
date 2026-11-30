@@ -1,7 +1,8 @@
 // ProjectList 的两种布局：column（桌面可调列，任何宽度都保留头像和名字）、page（手机整屏：铺满、不标选中）。
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ProjectList, type ProjectListLayout } from "./components/ProjectList.tsx";
+import { ProjectList } from "./components/ProjectList.tsx";
+import type { ProjectListLayout } from "./project-list.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import type { ConversationEntry } from "./selectors.ts";
 import { makeMessage } from "./test-utils.ts";
@@ -12,7 +13,6 @@ afterEach(cleanup);
 const entry: ConversationEntry = { id: 1, name: "小林", look: defaultLookOf(1), lastMessage: makeMessage({ id: 9, text: "好的" }), lastAt: 1, pm: null, project: null, folders: [] };
 const baseProps = {
   computer: { key: LOCAL_DEVICE, name: "本机", status: "online" as const },
-  switchable: false,
   entries: [entry],
   active: { device: LOCAL_DEVICE, id: 1 },
   waiting: new Set<string>(),
@@ -23,7 +23,6 @@ const baseProps = {
   onSelect: () => {},
   onNewPm: () => {},
   onTogglePin: () => {},
-  onOpenComputers: () => {},
 };
 
 const listRegion = (layout: ProjectListLayout) => {

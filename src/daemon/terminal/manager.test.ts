@@ -1,0 +1,375 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  clampTerminalDimensions,
+  ENV_SESSION_OWNER_TAG,
+  parseTerminalClientFrame,
+  serializeTerminalServerFrame,
+  TERMINAL_COLS_MAX,
+  TERMINAL_COLS_MIN,
+  TERMINAL_IDLE_TTL_MS,
+  TERMINAL_MAX_CONCURRENT,
+  TERMINAL_ROWS_MAX,
+  TERMINAL_ROWS_MIN,
+  TERMINAL_SCROLLBACK_MAX_BYTES,
+  TERMINAL_WS_INPUT_MAX_BYTES,
+  trimUtf8ReplayHead,
+  type TerminalServerFrame,
+} from "../../shared/index.ts";
+import {
+  buildTerminalEnv,
+  makeTerminalOwnerTag,
+  resolveInteractiveShell,
+  type PtyDriver,
+  type PtyExitEvent,
+  type PtyProcess,
+  type PtySpawnOptions,
+} from "../platform/index.ts";
+import { createProcessLedger } from "../process-ledger.ts";
+import {
+  createTerminalManager,
+  TerminalManagerError,
+  type ResolvedTerminalFolder,
+  type TerminalFolderResolver,
+  type TerminalSocket,
+} from "./manager.ts";
+
+class FakePtyProcess implements PtyProcess {
+  readonly pid: number;
+  readonly spawnOptions: PtySpawnOptions;
+  readonly writes: string[] = [];
+  readonly resizes: Array<{ cols: number; rows: number }> = [];
+  readonly kills: Array<NodeJS.Signals | undefined> = [];
+  paused = false;
+  exited = false;
+  private readonly dataListeners = new Set<(chunk: string) => void>();
+  private readonly exitListeners = new Set<(event: PtyExitEvent) => void>();
+
+  constructor(pid: number, options: PtySpawnOptions) {
+    this.pid = pid;
+    this.spawnOptions = options;
+  }
+
+  write(data: string): void {
+    this.writes.push(data);
+  }
+
+  resize(cols: number, rows: number): void {
+    this.resizes.push({ cols, rows });
+  }
+
+  pause(): void {
+    this.paused = true;
+  }
+
+  resume(): void {
+    this.paused = false;
+  }
+
+  kill(signal?: NodeJS.Signals): void {
+    this.kills.push(signal);
+    if (!this.exited) this.emitExit(null, signal ?? "SIGTERM");
+  }
+
+  onData(listener: (chunk: string) => void): () => void {
+    this.dataListeners.add(listener);
+    return () => this.dataListeners.delete(listener);
+  }
+
+  onExit(listener: (event: PtyExitEvent) => void): () => void {
+    this.exitListeners.add(listener);
+    return () => this.exitListeners.delete(listener);
+  }
+
+  emitData(chunk: string): void {
+    for (const listener of this.dataListeners) listener(chunk);
+  }
+
+  emitExit(exitCode: number | null, signal: string | null): void {
+    if (this.exited) return;
+    this.exited = true;
+    for (const listener of this.exitListeners) listener({ exitCode, signal });
+  }
+}
+
+class FakePtyDriver implements PtyDriver {
+  private nextPid = 41000;
+  readonly spawned: FakePtyProcess[] = [];
+
+  spawn(options: PtySpawnOptions): PtyProcess {
+    const proc = new FakePtyProcess(this.nextPid++, options);
+    this.spawned.push(proc);
+    return proc;
+  }
+}
+
+class FakeTerminalSocket implements TerminalSocket {
+  bufferedAmount = 0;
+  readyState = 1;
+  readonly sent: string[] = [];
+  readonly closedWith: Array<{ code?: number; reason?: string }> = [];
+  private readonly messageListeners = new Set<(raw: string) => void>();
+  private readonly closeListeners = new Set<() => void>();
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(code?: number, reason?: string): void {
+    this.readyState = 3;
+    this.closedWith.push({ ...(code === undefined ? {} : { code }), ...(reason === undefined ? {} : { reason }) });
+    for (const listener of this.closeListeners) listener();
+  }
+
+  onMessage(listener: (raw: string) => void): () => void {
+    this.messageListeners.add(listener);
+    return () => this.messageListeners.delete(listener);
+  }
+
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
+  receive(raw: string): void {
+    for (const listener of this.messageListeners) listener(raw);
+  }
+
+  parsedFrames(): TerminalServerFrame[] {
+    return this.sent.map((raw) => JSON.parse(raw) as TerminalServerFrame);
+  }
+}
+
+describe("shared terminal wire protocol and UTF-8 replay (T7)", () => {
+  it("clamps terminal dimensions into safe bounds and defaults invalid numbers to 80x24", () => {
+    expect(clampTerminalDimensions(undefined, undefined)).toEqual({ cols: 80, rows: 24 });
+    expect(clampTerminalDimensions(Number.NaN, -5)).toEqual({ cols: 80, rows: TERMINAL_ROWS_MIN });
+    expect(clampTerminalDimensions(5, 9999)).toEqual({ cols: TERMINAL_COLS_MIN, rows: TERMINAL_ROWS_MAX });
+    expect(clampTerminalDimensions(999, 1)).toEqual({ cols: TERMINAL_COLS_MAX, rows: TERMINAL_ROWS_MIN });
+  });
+
+  it("parses valid client frames and rejects malformed JSON, unknown types, and oversized input", () => {
+    expect(parseTerminalClientFrame(JSON.stringify({ type: "input", data: "pwd\r" }))).toEqual({ type: "input", data: "pwd\r" });
+    expect(parseTerminalClientFrame(JSON.stringify({ type: "resize", cols: 120, rows: 32 }))).toEqual({ type: "resize", cols: 120, rows: 32 });
+    expect(parseTerminalClientFrame(JSON.stringify({ type: "ping" }))).toEqual({ type: "ping" });
+    expect(parseTerminalClientFrame("{broken")).toBeNull();
+    expect(parseTerminalClientFrame(JSON.stringify({ type: "exec", cmd: "rm -rf /" }))).toBeNull();
+    expect(parseTerminalClientFrame(JSON.stringify({ type: "input", data: "a".repeat(TERMINAL_WS_INPUT_MAX_BYTES + 1) }))).toBeNull();
+  });
+
+  it("serializes server frames and trims split multibyte UTF-8 continuation bytes after ring-buffer wrap", () => {
+    const encoded = serializeTerminalServerFrame({ type: "pong" });
+    expect(JSON.parse(encoded)).toEqual({ type: "pong" });
+
+    const utf8 = Buffer.from("你好世界", "utf8");
+    const slicedMidChar = utf8.subarray(1);
+    expect(trimUtf8ReplayHead(slicedMidChar, true)).toBe("好世界");
+    expect(trimUtf8ReplayHead(utf8, false)).toBe("你好世界");
+  });
+});
+
+describe("cross-platform interactive shell, environment hygiene, and owner tags (T10)", () => {
+  it("resolves interactive shells consistently across macOS, Linux, and Windows", () => {
+    const mac = resolveInteractiveShell({ SHELL: "/bin/zsh" }, "darwin");
+    expect(mac.program).toBe("/bin/zsh");
+    expect(mac.args).not.toContain("-c");
+
+    const linux = resolveInteractiveShell({ SHELL: "/bin/bash" }, "linux");
+    expect(linux.program).toBe("/bin/bash");
+    expect(linux.args).not.toContain("-c");
+
+    const win = resolveInteractiveShell(
+      { ProgramFiles: "C:\\Program Files", ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      "win32",
+      (p) => p.endsWith("pwsh.exe"),
+    );
+    expect(win.program.toLowerCase()).toContain("pwsh.exe");
+    expect(win.args).not.toContain("-NonInteractive");
+  });
+
+  it("strips daemon-internal HUB_* and AGENT_HUB_* variables while setting TERM and owner tag", () => {
+    const tag = makeTerminalOwnerTag(7, "nonce123");
+    expect(tag).toBe("term7:nonce123");
+    const env = buildTerminalEnv(
+      {
+        PATH: "/usr/bin",
+        HOME: "/Users/test",
+        HUB_TOKEN: "secret-agent-token",
+        AGENT_HUB_HOME: "/Users/test/.agent-hub",
+        GIT_AUTHOR_NAME: "Alex",
+      },
+      { ownerTag: tag },
+    );
+    expect(env.HUB_TOKEN).toBeUndefined();
+    expect(env.AGENT_HUB_HOME).toBeUndefined();
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.GIT_AUTHOR_NAME).toBe("Alex");
+    expect(env.TERM).toBe("xterm-256color");
+    expect(env.COLORTERM).toBe("truecolor");
+    expect(env[ENV_SESSION_OWNER_TAG]).toBe("term7:nonce123");
+  });
+});
+
+describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan cleanup (T2, T3, T4, T6, T7)", () => {
+  let tmpDir: string;
+  let projectDirA: string;
+  let projectDirB: string;
+  let ptyDriver: FakePtyDriver;
+  let reapedTags: Array<{ tag: string; roots: readonly string[] }>;
+  let folderMap: Map<number, ResolvedTerminalFolder>;
+  let resolver: TerminalFolderResolver;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "bellwood-terminal-test-"));
+    projectDirA = mkdtempSync(join(tmpDir, "proj-a-"));
+    projectDirB = mkdtempSync(join(tmpDir, "proj-b-"));
+    ptyDriver = new FakePtyDriver();
+    reapedTags = [];
+    folderMap = new Map<number, ResolvedTerminalFolder>([
+      [1, { pmId: 1, folderId: 101, folderName: "harborpay", cwd: projectDirA, archived: false }],
+      [2, { pmId: 2, folderId: 102, folderName: "blog", cwd: projectDirB, archived: false }],
+      [3, { pmId: 3, folderId: 103, folderName: "paper", cwd: projectDirA, archived: false }],
+      [4, { pmId: 4, folderId: 104, folderName: "media", cwd: projectDirA, archived: false }],
+      [5, { pmId: 5, folderId: 105, folderName: "extra", cwd: projectDirA, archived: false }],
+      [6, { pmId: 6, folderId: 106, folderName: "archived-proj", cwd: projectDirA, archived: true }],
+    ]);
+    resolver = {
+      resolve: (pmId, folderId) => {
+        const entry = folderMap.get(pmId) ?? null;
+        if (entry === null) return null;
+        if (folderId !== undefined && entry.folderId !== folderId) return null;
+        return entry;
+      },
+    };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("reuses one live terminal per PM across hide/reattach and replays bounded UTF-8 scrollback (T2, T5)", async () => {
+    const ledger = createProcessLedger({
+      file: join(tmpDir, "children.json"),
+      startTimeOf: async () => "Mon Nov 30 15:00:00 2026",
+      kill: async () => {},
+    });
+    const manager = createTerminalManager({
+      folders: resolver,
+      ptyDriver,
+      tagNonce: "boot99",
+      processLedger: ledger,
+      reapTagged: async (tag, roots) => {
+        reapedTags.push({ tag, roots });
+      },
+    });
+
+    const first = await manager.open(1, { cols: 100, rows: 30 });
+    expect(first.reused).toBe(false);
+    expect(first.terminal.status).toBe("running");
+    expect(ptyDriver.spawned).toHaveLength(1);
+
+    const sock1 = new FakeTerminalSocket();
+    expect(manager.attach(first.terminal.id, sock1)).toBe(true);
+    sock1.receive(JSON.stringify({ type: "input", data: "cd subdir\r" }));
+    expect(ptyDriver.spawned[0]!.writes).toContain("cd subdir\r");
+    ptyDriver.spawned[0]!.emitData("subdir-ready\r\n");
+
+    // Hide disconnects socket without killing the PTY.
+    sock1.close(1000, "hidden");
+    expect(ptyDriver.spawned[0]!.exited).toBe(false);
+
+    // Reopen reuses the same session and replays buffered output.
+    const second = await manager.open(1);
+    expect(second.reused).toBe(true);
+    expect(second.terminal.id).toBe(first.terminal.id);
+
+    const sock2 = new FakeTerminalSocket();
+    expect(manager.attach(second.terminal.id, sock2)).toBe(true);
+    const ready = sock2.parsedFrames()[0];
+    expect(ready).toMatchObject({ type: "ready", replay: expect.stringContaining("subdir-ready") });
+
+    await manager.shutdown();
+  });
+
+  it("enforces daemon-wide concurrency cap, scrollback ring cap, and backpressure pause/resume (T6)", async () => {
+    const manager = createTerminalManager({
+      folders: resolver,
+      ptyDriver,
+      tagNonce: "boot99",
+      maxConcurrent: TERMINAL_MAX_CONCURRENT,
+      scrollbackMaxBytes: 1024,
+      backpressureMaxBytes: 512,
+    });
+
+    for (let pmId = 1; pmId <= TERMINAL_MAX_CONCURRENT; pmId++) {
+      await manager.open(pmId);
+    }
+    await expect(manager.open(5)).rejects.toMatchObject({
+      name: "TerminalManagerError",
+      code: "busy",
+      statusCode: 429,
+    } satisfies Partial<TerminalManagerError>);
+
+    const firstId = manager.list(1)[0]!.id;
+    const sock = new FakeTerminalSocket();
+    manager.attach(firstId, sock);
+    sock.bufferedAmount = 1024;
+    ptyDriver.spawned[0]!.emitData("x".repeat(2048));
+    expect(ptyDriver.spawned[0]!.paused).toBe(true);
+
+    // Replay stays capped to scrollbackMaxBytes (never unbounded).
+    const replaySock = new FakeTerminalSocket();
+    manager.attach(firstId, replaySock);
+    const ready = replaySock.parsedFrames()[0];
+    expect(ready?.type).toBe("ready");
+    if (ready?.type === "ready") {
+      expect(Buffer.byteLength(ready.replay, "utf8")).toBeLessThanOrEqual(TERMINAL_SCROLLBACK_MAX_BYTES);
+      expect(Buffer.byteLength(ready.replay, "utf8")).toBeLessThanOrEqual(1024);
+    }
+
+    await manager.shutdown();
+  });
+
+  it("terminates terminals on PM archive, folder detach, idle TTL, and daemon shutdown (T3, T4)", async () => {
+    vi.useFakeTimers();
+    const manager = createTerminalManager({
+      folders: resolver,
+      ptyDriver,
+      tagNonce: "boot99",
+      idleTtlMs: TERMINAL_IDLE_TTL_MS,
+      reapTagged: async (tag, roots) => {
+        reapedTags.push({ tag, roots });
+      },
+    });
+
+    await expect(manager.open(6)).rejects.toMatchObject({ code: "conflict", statusCode: 409 });
+
+    const openedA = await manager.open(1);
+    const sockA = new FakeTerminalSocket();
+    manager.attach(openedA.terminal.id, sockA);
+    await manager.onPmArchived(1);
+    expect(ptyDriver.spawned[0]!.kills.length).toBeGreaterThan(0);
+    expect(sockA.parsedFrames().some((f) => f.type === "exited" && f.reason === "pm_archived")).toBe(true);
+
+    const openedB = await manager.open(2);
+    await manager.onFolderDetached(2, 102);
+    expect(ptyDriver.spawned[1]!.kills.length).toBeGreaterThan(0);
+    expect(manager.get(openedB.terminal.id)?.closeReason).toBe("folder_detached");
+
+    const openedC = await manager.open(3);
+    await vi.advanceTimersByTimeAsync(TERMINAL_IDLE_TTL_MS + 10);
+    expect(ptyDriver.spawned[2]!.kills.length).toBeGreaterThan(0);
+    expect(manager.get(openedC.terminal.id)?.closeReason).toBe("idle_timeout");
+
+    const openedD = await manager.open(4);
+    await manager.shutdown();
+    expect(ptyDriver.spawned[3]!.kills.length).toBeGreaterThan(0);
+    expect(reapedTags.length).toBeGreaterThan(0);
+    expect(manager.activeTagIds().size).toBe(0);
+    expect(openedD.terminal.id).toBeTruthy();
+    await expect(manager.open(4)).rejects.toMatchObject({ code: "shutting_down", statusCode: 503 });
+  });
+});

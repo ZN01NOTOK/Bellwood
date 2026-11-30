@@ -815,3 +815,17 @@ export const PM_AGENDA_QUIET_START_HOUR = 23;
 export const PM_AGENDA_QUIET_END_HOUR = 8;
 // Covers a full month of 15-minute reminder slots (31d * 24h * 4 = 2,976) so capped items stay silent.
 export const PM_AGENDA_REMINDER_HISTORY_MAX_ROWS = 3_000;
+
+export const TERMINAL_MAX_PER_PM = 1;
+export const TERMINAL_MAX_CONCURRENT = 4;
+export const TERMINAL_MAX_EXITED_RETAINED = 8;
+export const TERMINAL_SCROLLBACK_MAX_BYTES = 128 * 1024;
+export const TERMINAL_IDLE_TTL_MS = 15 * 60_000;
+export const TERMINAL_EXIT_RETAIN_MS = 5 * 60_000;
+export const TERMINAL_KILL_GRACE_MS = 2_000;
+export const TERMINAL_WS_INPUT_MAX_BYTES = 64 * 1024;
+export const TERMINAL_WS_BACKPRESSURE_MAX_BYTES = 2 * 1024 * 1024;
+export const TERMINAL_COLS_MIN = 20;
+export const TERMINAL_COLS_MAX = 400;
+export const TERMINAL_ROWS_MIN = 5;
+export const TERMINAL_ROWS_MAX = 150;

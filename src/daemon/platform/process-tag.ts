@@ -95,6 +95,14 @@ export function makeWatchOwnerTag(watchId: number, nonce: string, parentTag?: st
 }
 
 /**
+ * Precondition: terminalId is a positive integer sequence and nonce is a non-empty alphanumeric daemon token.
+ * Postcondition: returns a tag string carrying term<terminalId>:<nonce>, appending to parentTag up to SESSION_TAG_MAX_DEPTH ancestors when present.
+ */
+export function makeTerminalOwnerTag(terminalId: number, nonce: string, parentTag?: string): string {
+  throw new Error("Not implemented");
+}
+
+/**
  * Precondition: envValue is the raw value of ENV_SESSION_OWNER_TAG and tag is a single session token.
  * Postcondition: returns true if and only if tag matches an exact comma-delimited token inside envValue.
  */

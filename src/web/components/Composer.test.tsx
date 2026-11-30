@@ -91,6 +91,17 @@ describe("Composer 布局", () => {
     expect(icons[2]).not.toBe(icons[0]);
   });
 
+  it("keeps a file chip at its own height beside a staged image", () => {
+    setup({ files: [
+      { key: "image", file: new File(["image"], "shot.png"), previewUrl: "blob:shot" },
+      { key: "text", file: new File(["notes"], "notes.md") },
+    ] });
+    const list = screen.getByRole("list", { name: "Files to send" });
+    expect(within(list).getByRole("img", { name: "shot.png" })).toBeVisible();
+    expect(within(list).getByText("notes.md")).toBeVisible();
+    expect(list).toHaveClass("items-center");
+  });
+
   it("starts the pending files on the draft's text edge (files 16px, text 10px inside a 6px row inset)", () => {
     setup({ files: [{ key: "a", file: new File(["x"], "a.txt") }] });
     expect(screen.getByRole("list", { name: "Files to send" })).toHaveClass("px-4");
@@ -276,7 +287,7 @@ describe("Composer 布局", () => {
 });
 
 describe("Composer 提示条", () => {
-  it("加文件被拒（skipped）：输入框上方一行灰字（框外、没有底色），点 × 或打字立刻关闭，4 秒后自动消失", () => {
+  it("加文件被拒（skipped）：输入框底部一行灰字，点 × 或打字立刻关闭，4 秒后自动消失", () => {
     vi.useFakeTimers();
     try {
       const dismissNotice = vi.fn();
@@ -284,8 +295,8 @@ describe("Composer 提示条", () => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveClass("text-muted-foreground");
       expect(alert.className).not.toMatch(/bg-|rounded/);
-      expect(alert.closest(".composer-frame")).toBeNull();
-      expect(alert).toHaveTextContent("「空.txt」是空文件，没有加入");
+      expect(alert.closest(".composer-frame")).not.toBeNull();
+      expect(within(alert).getByText("「空.txt」是空文件，没有加入")).toHaveAttribute("title", "「空.txt」是空文件，没有加入");
 
       screen.getByRole("button", { name: "Dismiss" }).click();
       expect(dismissNotice).toHaveBeenCalledTimes(1);
@@ -300,6 +311,16 @@ describe("Composer 提示条", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("uses a single status slot for a persistent draft limit and a skipped upload", () => {
+    const message = "Empty upload";
+    const props = { placeholder: "Message", staging: staging({ notice: { message, kind: "skipped" } }), onChange: vi.fn(), onSend: vi.fn() };
+    const { rerender } = render(<Composer {...props} value={"a".repeat(shared.MAX_MESSAGE_BYTES + 1)} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Message too long");
+    expect(screen.queryByText(message)).toBeNull();
+    rerender(<Composer {...props} value="short" />);
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
   });
 
   it("发送失败（failed）：整行 text-danger，4 秒后不自动消失", () => {

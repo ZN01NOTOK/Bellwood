@@ -244,5 +244,15 @@ export function createLedgerProjects(
     return toProject(writeSetupCommandIn(ctx, p, project.id, validSetupCommand(command)));
   };
 
-  return { activeProjectOf, projectCard, syncSessionFolders, createProjectIn, attachIn, detachIn, setupIn, setSetupCommandIn };
+  function pmProjectFolders(pmId: PmId) {
+    if (persona.isPmArchived(pmId)) return null;
+    const project = activeProjectOf(pmId);
+    return project === null ? null : foldersOf(project.id);
+  }
+  function pmProjectMainFolder(pmId: PmId) {
+    persona.requirePm(pmId);
+    const project = activeProjectOf(pmId);
+    return project === null ? null : foldersOf(project.id).find(f => f.isMain)?.path || null;
+  }
+  return { activeProjectOf, pmProjectFolders, pmProjectMainFolder, projectCard, syncSessionFolders, createProjectIn, attachIn, detachIn, setupIn, setSetupCommandIn };
 }

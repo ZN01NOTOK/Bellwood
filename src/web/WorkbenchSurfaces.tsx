@@ -20,6 +20,7 @@ import type { WorkPanelTab } from "./work-panel-model.ts";
 import { Loader2 } from "./ui/icons.ts";
 
 interface SurfaceChrome {
+  openFiles: (id?: number) => void;
   leading: ReactNode;
   toolbar: ReactNode;
   panelLayout: "side" | "page";

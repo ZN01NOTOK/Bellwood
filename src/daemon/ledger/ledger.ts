@@ -616,13 +616,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
     setPmLook: persona.setPmLook,
     ...createLedgerPmPins(ctx, persona),
-    pmProjectMainFolder(pmId) {
-      persona.requirePm(pmId);
-      const proj = projects.activeProjectOf(pmId);
-      if (proj === null) return null;
-      const main = projects.projectCard(proj).mainFolder;
-      return main === "" ? null : main;
-    },
+    pmProjectMainFolder: projects.pmProjectMainFolder,
+    pmProjectFolders: projects.pmProjectFolders,
 
     editPersona: persona.editPersona,
 

@@ -1,4 +1,5 @@
-import { createContext, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { useConversationFilePreview } from "../file-preview-host.tsx";
+import { createContext, memo, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -21,7 +22,7 @@ import { CHART_CLOSED_ATTR, remarkChartBlocks } from "../charts/remark-chart-blo
 import { FileCard, useFileExpired } from "./Attachments.tsx";
 import { ChartBlock } from "./ChartBlock.tsx";
 import { codeElementOf, codeSource, CodeBlock, languageOf } from "./CodeBlock.tsx";
-import { FilePreview, type PreviewFile } from "./FilePreview.tsx";
+import type { PreviewFile } from "./FilePreview.tsx";
 import { useClient } from "../device-scope.tsx";
 
 const SENT_FILE_ATTR = "data-sent-file";
@@ -90,27 +91,27 @@ function previewOf(file: SentFile, url: string, index: number, messageId: number
 }
 
 function InlineSentImage({ alt, file, preview }: { alt: string; file: SentFile; preview: PreviewFile }) {
-  const [open, setOpen] = useState(false);
+  const { openFile, dialog } = useConversationFilePreview();
   const [expired, markExpired] = useFileExpired(preview.url, false);
   if (expired) return <FileCard name={file.name} mime={file.mime} detail={FILE_EXPIRED_TEXT} className="my-1.5 w-fit max-w-full" />;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} data-sent-image className="my-2 block w-fit max-w-full cursor-zoom-in">
+      <button type="button" onClick={() => openFile(preview)} data-sent-image className="my-2 block w-fit max-w-full cursor-zoom-in">
         <img src={preview.url} alt={alt} loading="lazy" onError={markExpired} className="block h-60 w-auto max-w-xs rounded-sm border border-border object-contain object-left" />
       </button>
-      <FilePreview file={preview} open={open} onOpenChange={setOpen} />
+      {dialog}
     </>
   );
 }
 
 function SentFileLink({ preview, children }: { preview: PreviewFile; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+  const { openFile, dialog } = useConversationFilePreview();
   return (
     <>
-      <button type="button" data-file-link onClick={() => setOpen(true)}>
+      <button type="button" data-file-link onClick={() => openFile(preview)}>
         {children}
       </button>
-      <FilePreview file={preview} open={open} onOpenChange={setOpen} />
+      {dialog}
     </>
   );
 }

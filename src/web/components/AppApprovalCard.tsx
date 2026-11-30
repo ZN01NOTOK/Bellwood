@@ -38,14 +38,20 @@ export function AppApprovalCardView({
   const pending = status === "pending";
   return (
     <article aria-label="Computer Use app approval" className={cn("rounded-sm border px-3.5 py-3", pending ? "border-select-line bg-open" : "border-border bg-background", className)}>
-      <h3 className="wrap-anywhere text-body font-semibold">Let Computer Use control {appName}{deviceName === undefined ? "" : ` · ${deviceName}`}</h3>
+      <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere text-body font-semibold">
+        <span>Let Computer Use control {appName}</span>
+        {deviceName && <span className="font-normal text-muted-foreground">{deviceName}</span>}
+      </h3>
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-minor">
         <span className="wrap-anywhere">{appId}</span>
         {riskLevel !== null && (
           <span className={cn("rounded-xs bg-panel px-1.5 text-xs font-medium", riskLevel === "high" && "text-danger")}>{RISK_LABEL[riskLevel]}</span>
         )}
       </div>
-      <p className="mt-2 wrap-anywhere text-minor">Worker #{workerId}{workerTitle === "" ? "" : ` · ${workerTitle}`}</p>
+      <p className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere text-minor">
+        <span>Worker #{workerId}</span>
+        {workerTitle && <span>{workerTitle}</span>}
+      </p>
       {warning !== null && <p className="mt-1 wrap-anywhere text-minor">{warning}</p>}
       {pending ? (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

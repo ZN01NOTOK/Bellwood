@@ -391,7 +391,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     ]);
 
     const w = ledger.hubCall(lin.sessionId, "worker.start", { title: "实现", task: "做 impl", noWorktree: true, node: "impl" }).data.worker;
-    expect(ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).text).toContain(`  - [在干] impl：实现 · Worker #${w.id}`);
+    expect(ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).text).toContain(`  - [在干] impl：实现，Worker #${w.id}`);
     finishWorkerTurn(w.id, "做完了", `导出接口已实现 ${"很长的说明".repeat(60)}`);
     ledger.hubCall(lin.sessionId, "worker.end", { workerId: w.id });
     ledger.hubCall(lin.sessionId, "graph.done", {
@@ -406,8 +406,8 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
 
     const text = ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).text;
     const lines = text.split("\n").filter((line) => !line.startsWith("      厂商 "));
-    expect(lines[1]).toBe(`  - [完了] impl：实现 · 经手 Worker #${w.id}`);
-    expect(lines[2]).toBe("      分支 hub/7-导出 · 提交 abc1234 · PR https://example.test/pr/7");
+    expect(lines[1]).toBe(`  - [完了] impl：实现，经手 Worker #${w.id}`);
+    expect(lines[2]).toBe("      分支 hub/7-导出，提交 abc1234，PR https://example.test/pr/7");
     expect(lines[3]!.startsWith("      摘要：导出接口已实现 很长的说明")).toBe(true);
     expect([...lines[3]!.replace("      摘要：", "")]).toHaveLength(GRAPH_TEXT_NODE_NOTE_CHARS);
     expect(lines[3]!.endsWith("…")).toBe(true);
@@ -417,7 +417,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     expect(lines).toHaveLength(7);
 
     const preamble = liveAgendaSection();
-    expect(preamble).toContain(`图 #${graph.id}「导出」3 个步骤 · 要你处理 1 个 · 完了 2 个`);
+    expect(preamble).toContain(`图 #${graph.id}「导出」3 个步骤，要你处理 1 个，完了 2 个`);
     expect(preamble).toContain("ship：等你处理");
     expect(preamble).not.toContain("abc1234");
     expect(preamble).not.toContain("方案 A（先不做分页）");
@@ -1025,7 +1025,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
 
     const statusRes = ledger.hubCall(lin.sessionId, "status", {});
     expect(statusRes.text).toContain("跨代长任务");
-    expect(statusRes.text).toContain(`图 #${graph.id}「跨代长任务」2 个步骤 · 要你处理 1 个 · 完了 1 个`);
+    expect(statusRes.text).toContain(`图 #${graph.id}「跨代长任务」2 个步骤，要你处理 1 个，完了 1 个`);
     expect(statusRes.text).toContain("api-impl：等你处理");
     expect(statusRes.data.role === "pm" && statusRes.data.activeTaskGraphs?.[0]).toMatchObject({
       totalNodes: 2,
@@ -1050,7 +1050,7 @@ describe("任务图（Task DAG）生命周期、同源门禁与 Worker 绑定", 
     const preamble = ledger.sessionPreamble(gen2.id)!;
     expect(preamble).toContain(PM_AGENDA_PREAMBLE_HEADING);
     const agenda = preamble.split(PM_AGENDA_PREAMBLE_HEADING)[1];
-    expect(agenda).toContain(`图 #${graph.id}「跨代长任务」2 个步骤 · 要你处理 1 个 · 完了 1 个`);
+    expect(agenda).toContain(`图 #${graph.id}「跨代长任务」2 个步骤，要你处理 1 个，完了 1 个`);
     expect(agenda).toContain("api-impl：等你处理");
   });
 

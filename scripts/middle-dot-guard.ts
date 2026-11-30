@@ -1,4 +1,7 @@
-// Invariant: production code, architecture SVGs, and living user docs never use U+00B7 (or its escapes/HTML entities) as a separator; external vendor error fixtures in tests and historical design snapshots are outside scope.
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { extname, join } from "node:path";
+import { parseSync, Visitor } from "oxc-parser";
 
 export type MiddleDotSurface = "source" | "svg" | "doc";
 
@@ -23,50 +26,111 @@ export interface SvgStructureIssue {
   readonly reason: string;
 }
 
-/**
- * Precondition: `filePath` is a repo-relative path and `source` is UTF-8 file text.
- * Postcondition: parses `.ts`/`.tsx` via `oxc-parser` (throwing on syntax errors) and inspects string literals, template quasis, JSXText, and comments for literal U+00B7, Unicode escapes (`\u00b7`, `\u{b7}`), and HTML entities (`&middot;`, `&#183;`, `&#xb7;`); scans non-TS UI/native source files line by line.
- */
-export function findMiddleDotsInSource(_filePath: string, _source: string): MiddleDotViolation[] {
-  throw new Error("Not implemented");
+const tokens = /\u00b7|\\(?:xB7|u00B7|u\{0*B7\})|&(?:middot|#0*183|#x0*b7);/gi;
+const fix = "separate items with spacing or plain punctuation instead of U+00B7";
+
+function scanText(filePath: string, text: string, surface: MiddleDotSurface, firstLine = 1): MiddleDotViolation[] {
+  const file = filePath.replaceAll("\\", "/");
+  return text.split("\n").flatMap((line, index) =>
+    Array.from(line.matchAll(tokens), ([token]) => ({
+      file, line: firstLine + index, surface, token, reason: "middle-dot separator", fix,
+    })),
+  );
 }
 
-/**
- * Precondition: `filePath` is a repo-relative `.svg` path and `svgText` is UTF-8 SVG markup.
- * Postcondition: returns every line in SVG text nodes, attributes, or markup that contains literal U+00B7, XML/HTML middle-dot entities, or Unicode escapes.
- */
-export function findMiddleDotsInSvg(_filePath: string, _svgText: string): MiddleDotViolation[] {
-  throw new Error("Not implemented");
+export function findMiddleDotsInSource(filePath: string, source: string): MiddleDotViolation[] {
+  if (!/\.[cm]?tsx?$/i.test(filePath)) {
+    // Rust keeps unit tests in an inline module alongside production code.
+    const production = filePath.endsWith(".rs")
+      ? source.replace(/^#\[cfg\(test\)\]\s*\nmod tests \{[\s\S]*?^\}/gm, (block) => block.replace(/[^\n]/g, " "))
+      : source;
+    return scanText(filePath, production, "source");
+  }
+  const parsed = parseSync(filePath, source);
+  if (parsed.errors.length) throw new Error(`${filePath}: ${parsed.errors[0]!.message}`);
+  if (!source.match(tokens)) return [];
+  const violations: MiddleDotViolation[] = [];
+  function inspect(node: { start: number; end: number }): void {
+    const raw = source.slice(node.start, node.end);
+    if (raw.match(tokens)) violations.push(...scanText(filePath, raw, "source", source.slice(0, node.start).split("\n").length));
+  }
+  new Visitor({
+    Literal(node) { if (typeof node.value === "string") inspect(node); },
+    JSXText: inspect,
+    TemplateElement: inspect,
+  }).visit(parsed.program);
+  parsed.comments.forEach(inspect);
+  return violations.sort((a, b) => a.line - b.line);
 }
 
-/**
- * Precondition: `filePath` is a repo-relative `.svg` path and `svgText` is UTF-8 SVG markup.
- * Postcondition: validates single balanced `<svg>...</svg>` root, matching open/close tags, absence of bare unescaped `&` entities outside comments/CDATA, and valid numeric `viewBox` dimensions; returns an empty array when valid.
- */
-export function validateSvgWellFormedness(_filePath: string, _svgText: string): SvgStructureIssue[] {
-  throw new Error("Not implemented");
+export function findMiddleDotsInSvg(filePath: string, svg: string): MiddleDotViolation[] {
+  return scanText(filePath, svg, "svg");
 }
 
-/**
- * Precondition: `filePath` is a repo-relative living user documentation path and `markdown` is UTF-8 Markdown text.
- * Postcondition: returns every line containing literal U+00B7 or HTML middle-dot entities (`&middot;`, `&#183;`, `&#xb7;`).
- */
-export function findMiddleDotsInMarkdown(_filePath: string, _markdown: string): MiddleDotViolation[] {
-  throw new Error("Not implemented");
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (xml: string, options: { contentType: string }) => {
+    window: { close(): void; document: { documentElement: { tagName: string; getAttribute(name: string): string | null } } };
+  };
+};
+
+function isSvgNumber(value: string): boolean {
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value));
 }
 
-/**
- * Precondition: `options.repoRoot` points to the repository root directory.
- * Postcondition: scans production source files under `src/` and `apps/` (excluding tests, snapshots, fixtures), SVGs under `docs/screenshots/`, and living user docs (`README.md`, `README.zh-CN.md`), returning violations sorted by `(file, line)` with POSIX paths.
- */
-export function scanRepoForMiddleDots(_options: RepoMiddleDotScanOptions): MiddleDotViolation[] {
-  throw new Error("Not implemented");
+export function validateSvgWellFormedness(file: string, svg: string): SvgStructureIssue[] {
+  try {
+    const { window } = new JSDOM(svg, { contentType: "image/svg+xml" });
+    try {
+      const root = window.document.documentElement;
+      if (root.tagName !== "svg") return [{ file, reason: "expected an svg root" }];
+      const values = root.getAttribute("viewBox")?.trim().split(/\s*,\s*|\s+/);
+      if (values?.length !== 4 || !values.every(isSvgNumber) || Number(values[2]) <= 0 || Number(values[3]) <= 0) {
+        return [{ file, reason: "expected a numeric viewBox with positive width and height" }];
+      }
+      return [];
+    } finally {
+      window.close();
+    }
+  } catch (error) {
+    return [{ file, reason: String(error) }];
+  }
 }
 
-/**
- * Precondition: `violations` is a list of `MiddleDotViolation` records.
- * Postcondition: formats each violation as `<file>:<line>: [<surface>] <reason> (<token>); <fix>`.
- */
-export function formatMiddleDotViolations(_violations: readonly MiddleDotViolation[]): string[] {
-  throw new Error("Not implemented");
+export function findMiddleDotsInMarkdown(filePath: string, markdown: string): MiddleDotViolation[] {
+  return scanText(filePath, markdown, "doc");
+}
+
+const ignored = new Set(["__tests__", "tests", "fixtures", "__fixtures__", "__snapshots__", "target", ".build", "node_modules", "dist"]);
+
+function* files(root: string, dir: string): Generator<string> {
+  for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+    const file = `${dir}/${entry.name}`;
+    if (entry.isDirectory() && !ignored.has(entry.name.toLowerCase())) yield* files(root, file);
+    if (entry.isFile() && !/\.(test|spec)\./.test(entry.name)) yield file;
+  }
+}
+
+export function scanRepoForMiddleDots(options: RepoMiddleDotScanOptions): MiddleDotViolation[] {
+  const read = (file: string) => readFileSync(join(options.repoRoot, file), "utf8");
+  const hits: MiddleDotViolation[] = [];
+  for (const dir of options.sourceRoots ?? ["src", "apps"]) {
+    for (const file of files(options.repoRoot, dir)) {
+      if (/^\.(?:[cm]?[jt]sx?|css|html|swift|rs|json)$/.test(extname(file))) hits.push(...findMiddleDotsInSource(file, read(file)));
+    }
+  }
+  for (const dir of options.svgDirs ?? ["docs/screenshots"]) {
+    for (const file of files(options.repoRoot, dir)) {
+      if (!file.endsWith(".svg")) continue;
+      const content = read(file);
+      const issues = validateSvgWellFormedness(file, content);
+      if (issues.length) throw new Error(`${file}: ${issues[0]!.reason}`);
+      hits.push(...findMiddleDotsInSvg(file, content));
+    }
+  }
+  for (const file of options.docFiles ?? ["README.md", "README.zh-CN.md"]) hits.push(...findMiddleDotsInMarkdown(file, read(file)));
+  return hits.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+}
+
+export function formatMiddleDotViolations(violations: readonly MiddleDotViolation[]): string[] {
+  return violations.map(({ file, line, surface, reason, token, fix }) => `${file}:${line}: [${surface}] ${reason} (${token}); ${fix}`);
 }

@@ -247,7 +247,7 @@ describe("new behavior: Web UI renders zero U+00B7 separators (expected to fail 
           conversationId: 1 as ConversationId,
           sender: "agent",
           text: "要发版吗？",
-          meta: { ask: { options: ["是", "否"], answered: false } },
+          meta: { needsUser: true, options: ["是", "否"], answered: false },
           status: "delivered",
           createdAt: 100,
           updatedAt: 100,

@@ -86,9 +86,9 @@ const RUN_STATE_TEXT: Record<ScheduleRunState, string> = {
 };
 
 function scheduleRunText(run: ScheduleRunSummary, now: number): string {
-  const message = run.messageId === null ? "" : ` · 消息 #${run.messageId}`;
+  const message = run.messageId === null ? "" : `，消息 #${run.messageId}`;
   const preview = run.replyPreview === null ? "" : `\n  回复：${run.replyPreview}`;
-  return `- ${scheduledTimeText(run.scheduledAt, now)} · ${RUN_STATE_TEXT[run.state]}${message}${preview}`;
+  return `- ${scheduledTimeText(run.scheduledAt, now)}，${RUN_STATE_TEXT[run.state]}${message}${preview}`;
 }
 
 export function scheduleShowIn(
@@ -106,7 +106,7 @@ export function scheduleShowIn(
   const runs = withCleanedLastRun(schedule, conversation === undefined ? [] : recentScheduleRuns(db, conversation.id, scheduleId, SCHEDULE_SHOW_RUNS_MAX));
   const next = schedule.enabled ? `下次 ${scheduledTimeText(schedule.nextRunAt, now)}` : "已暂停";
   const text = [
-    `定时任务 #${schedule.id}「${schedule.name}」 · ${scheduleLabel(schedule)} · ${next}`,
+    `定时任务 #${schedule.id}「${schedule.name}」，${scheduleLabel(schedule)}，${next}`,
     lastScheduleRunText(schedule, now),
     "",
     "任务说明：",

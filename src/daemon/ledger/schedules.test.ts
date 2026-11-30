@@ -499,8 +499,8 @@ describe("hub schedule add / list / pause / resume / remove", () => {
     hub(lin.sessionId, "schedule.pause", { scheduleId: b.id });
     const listed = hub(lin.sessionId, "schedule.list", {});
     expect(listed.data.schedules.map((s) => s.id)).toEqual([a.id, b.id]);
-    expect(listed.text).toContain("#1 日报 · 每天 09:00 · 下次 09:00 · 还没跑过");
-    expect(listed.text).toContain("#2 巡检 · 每隔 90 分钟 · 已暂停");
+    expect(listed.text).toContain("#1 日报，每天 09:00，下次 09:00，还没跑过");
+    expect(listed.text).toContain("#2 巡检，每隔 90 分钟，已暂停");
   });
 
   it("remove：删掉那一行、对话里留“已删除定时任务”、推 schedule.removed；到点不再跑；发出去的消息还在", () => {

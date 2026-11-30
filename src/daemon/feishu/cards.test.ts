@@ -149,7 +149,7 @@ describe("renderAskCard", () => {
 
   it("shows a sandbox approval as an informational card with no approval controls", () => {
     const ask: AskMeta = { needsUser: true, sandboxApprovalRef: { approvalId: 4, workerId: 9 } };
-    const msg = message(13, "Worker #9 · Check Calculator", ask);
+    const msg = message(13, "Worker #9 (Check Calculator)", ask);
     for (const card of [renderAskCard(msg, ask, { kind: "pending" }), renderRouterAskCard(msg, ask, { kind: "pending" }, null)]) {
       expect(allText(card)).toContain("请在 Bellwood 工作台确认或拒绝");
       expect(callbackButtons(card)).toHaveLength(0);

@@ -73,7 +73,8 @@ const GraphSection = memo(function GraphSection({
           {graph.title}
         </h2>
         <div className="work-graph-meta flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
-          <span>{delivery.header}</span>
+          <span>{delivery.progress}</span>
+          {delivery.status && <span>{delivery.status}</span>}
           <button
             type="button"
             aria-label={`Expand ${graph.title}`}

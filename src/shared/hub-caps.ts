@@ -69,7 +69,7 @@ export function formatHubCapabilities(
   const truncated = totalMatched > HUB_CAPS_LIST_MAX;
   const items = truncated ? matched.slice(0, HUB_CAPS_LIST_MAX) : matched;
 
-  const baseSummary = CAPABILITY_KINDS.map((kind) => `${kind} ${policy.base[kind] === "all" ? "全开" : "全关"}`).join(" · ");
+  const baseSummary = CAPABILITY_KINDS.map((kind) => `${kind} ${policy.base[kind] === "all" ? "全开" : "全关"}`).join("，");
   const filters: string[] = [];
   if (args.kind !== undefined) filters.push(`类别=${args.kind}`);
   if (args.vendor !== undefined) filters.push(`厂商=${args.vendor}`);
@@ -82,7 +82,7 @@ export function formatHubCapabilities(
     for (const item of items) {
       const state = item.enabled ? "开启" : "关闭";
       const cuNote = item.computerUseEligible ? " [支持 --no-outer-sandbox]" : "";
-      lines.push(`  - ${item.key} [${state}] · 厂商 ${item.vendors.join("/")}${cuNote}`);
+      lines.push(`  - ${item.key} [${state}]，厂商 ${item.vendors.join("/")}${cuNote}`);
     }
   }
   if (truncated) {

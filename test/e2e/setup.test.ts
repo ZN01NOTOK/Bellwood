@@ -210,7 +210,7 @@ describe("worktree 准备命令端到端", { timeout: 60_000 }, () => {
     const [worker] = workerRows();
     await waitUntil("preparing", async () => ((await workerSessionOf(client, worker!)).activity === "preparing" ? true : undefined));
     await waitForStatus(client, await client.post(pm.conversationId, "不要了，收工"), "replied");
-    expect(env.bashRuns()[2]!.output).toContain("#1 修 X · 准备中");
+    expect(env.bashRuns()[2]!.output).toContain("#1 修 X，准备中");
     await waitUntil("setup killed", () => (env.isAlive(pid) ? undefined : true));
     await waitUntil("idle", async () => ((await workerSessionOf(client, worker!)).activity === "idle" ? true : undefined));
     expect(env.procsOf((await workerSessionOf(client, worker!)).sessionId)).toEqual([]);

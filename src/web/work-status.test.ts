@@ -88,7 +88,7 @@ describe("graphDeliveryOf (D-A2 option 1)", () => {
 
   it("S1.1: a finished active graph reads awaiting delivery and ends with a row waiting for the PM", () => {
     const delivery = graphDeliveryOf(graphOf("active", [node("impl", "done", 100), node("review", "done", 250)], 250));
-    expect(delivery).toEqual({ header: "2/2 steps · awaiting delivery", row: { wait: { kind: "pm" }, since: 250 } });
+    expect(delivery).toEqual({ progress: "2/2 steps", status: "Awaiting delivery", row: { wait: { kind: "pm" }, since: 250 } });
   });
 
   it("S1.1: a linked watch replaces the PM in the delivery row", () => {
@@ -102,8 +102,8 @@ describe("graphDeliveryOf (D-A2 option 1)", () => {
   });
 
   it("S1.2: a graph with unfinished steps, or one already finished, has no delivery row", () => {
-    expect(graphDeliveryOf(graphOf("active", [node("impl", "done", 100), node("review-real", "running", 200)]))).toEqual({ header: "1/2 steps", row: null });
-    expect(graphDeliveryOf(graphOf("completed", [node("impl", "done", 100)], 100))).toEqual({ header: "1/1 steps", row: null });
+    expect(graphDeliveryOf(graphOf("active", [node("impl", "done", 100), node("review-real", "running", 200)]))).toEqual({ progress: "1/2 steps", status: null, row: null });
+    expect(graphDeliveryOf(graphOf("completed", [node("impl", "done", 100)], 100))).toEqual({ progress: "1/1 steps", status: null, row: null });
   });
 });
 
@@ -119,8 +119,8 @@ describe("graphSlotQueueOf (S7.2)", () => {
       { key: "bench", title: "Bench", status: "pending", slot: "real-env", slotQueue: { position: 3, holder } },
     ]));
     expect(rows).toEqual([
-      { key: "review-real", title: "Real run", text: "Queued for real-env · behind #86 review-real" },
-      { key: "bench", title: "Bench", text: "Queued for real-env · behind #86 review-real and 2 more" },
+      { key: "review-real", title: "Real run", text: "Queued for real-env, behind #86 review-real" },
+      { key: "bench", title: "Bench", text: "Queued for real-env, behind #86 review-real and 2 more" },
     ]);
   });
 

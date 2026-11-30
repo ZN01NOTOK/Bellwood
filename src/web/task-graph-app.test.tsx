@@ -698,10 +698,10 @@ describe("Slot queue text", () => {
     const queued = { ...graph(), nodes: [makeNode({ key: "bench", title: "Real-environment review", slot: "real-env", slotQueue: { position: 3, holder } })] };
     render(<TaskGraphDialog open graph={queued} workers={[]} onOpenChange={() => {}} onOpenWorker={() => {}} />);
     const dialog = await screen.findByRole("dialog", { name: queued.title });
-    const text = within(dialog).getByText("Queued for real-env · behind #1 review-real and 2 more");
+    const text = within(dialog).getByText("Queued for real-env, behind #1 review-real and 2 more");
     expect(text.className).not.toMatch(/\btruncate\b/u);
     render(<GraphSlotQueueRows rows={graphSlotQueueOf(queued)} onOpenStep={() => {}} />);
-    const row = screen.getAllByText("Queued for real-env · behind #1 review-real and 2 more").find((el) => !dialog.contains(el))!;
+    const row = screen.getAllByText("Queued for real-env, behind #1 review-real and 2 more").find((el) => !dialog.contains(el))!;
     expect(row.className).not.toMatch(/\btruncate\b/u);
   });
 });
@@ -851,11 +851,13 @@ describe("Task Graph delivery row", () => {
       }),
     );
 
-    expect(await within(rail).findByText("2/2 steps · awaiting delivery")).toBeInTheDocument();
+    expect(await within(rail).findByText("2/2 steps")).toBeInTheDocument();
+    expect(within(rail).getByText("Awaiting delivery")).toBeInTheDocument();
 
     await user.click(within(rail).getByRole("button", { name: "Expand 发布流水线" }));
     const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    expect(within(zoom).getByText("2/2 steps · awaiting delivery")).toBeInTheDocument();
+    expect(within(zoom).getByText("2/2 steps")).toBeInTheDocument();
+    expect(within(zoom).getByText("Awaiting delivery")).toBeInTheDocument();
     expect(within(rail).getByText("Waiting for the PM")).toBeInTheDocument();
     expect(within(zoom).getByText("Waiting for the PM")).toBeInTheDocument();
     act(() => ws.push({

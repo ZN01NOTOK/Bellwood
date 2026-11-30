@@ -262,7 +262,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
     const list = () => ledger.hubCall(lin.sessionId, "graph.list", {}).text;
     for (const text of [shown.text, list()]) {
       expect(text).toContain(`[拍板卡] #${messageId}`);
-      expect(text).toContain("厂商 Claude Code · 模型 Haiku 5.5 · 思考程度 Low");
+      expect(text).toContain("厂商 Claude Code，模型 Haiku 5.5，思考程度 Low");
     }
     expect(shown.data.graph.nodes[0]!.gateAskMessageId).toBe(messageId);
     expect(pendingDecisionsOf(ledger.snapshot()).map((d) => d.askMessageId)).toEqual([messageId]);

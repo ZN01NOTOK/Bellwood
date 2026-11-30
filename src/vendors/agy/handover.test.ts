@@ -322,7 +322,7 @@ describe.skipIf(process.platform === "win32")("write over ACP", () => {
   });
 
   it("reports an unavailable copied session as unsupported", async () => {
-    feed({}, { resumeNotFound: true });
+    feed({}, { resumeNotFound: true, loadNotFound: true });
     await expect(forker().write(source(), fakeHandle, "写", signal())).rejects.toBeInstanceOf(ForkUnsupportedError);
   });
 

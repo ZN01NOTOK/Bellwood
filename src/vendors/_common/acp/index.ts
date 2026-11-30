@@ -1,5 +1,15 @@
 export { AcpSessionDriver, createAcpDriver } from "./driver.ts";
 export {
+  decideAcpContinuationFallback,
+  supportsAcpLoadSession,
+  type AcpContinuationDecision,
+  type AcpContinuationFailReason,
+  type AcpContinuationFallbackInput,
+  type AcpContinuationLifecycle,
+  type AcpContinuationStage,
+} from "./handshake.ts";
+export {
+  acpErrorDetail,
   decideAcpPermission,
   defaultClassifyAcpTurnError,
   defaultExtractAcpToolUse,

@@ -63,24 +63,43 @@ describe("createMergeVerdictCache", () => {
     mkdirSync(plainDir, { recursive: true });
 
     const realGit = resolveRealGit();
-    const callLog = join(root, "calls.jsonl");
-    const failMergeBaseFlag = join(root, "fail-mb.flag");
+    const callLog = join(root, "calls.log");
+    const failDiffTreeFlag = join(root, "fail-diff-tree.flag");
     const binDir = join(root, "spy-bin");
-    writeExecutableNodeScript(
-      join(binDir, "git"),
-      `
+    if (process.platform === "win32") {
+      writeExecutableNodeScript(
+        join(binDir, "git"),
+        `
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(callLog)}, JSON.stringify(args) + "\\n");
-if (fs.existsSync(${JSON.stringify(failMergeBaseFlag)}) && args.includes("diff-tree")) {
+fs.appendFileSync(${JSON.stringify(callLog)}, args.join("\\0") + "\\0\\0");
+if (fs.existsSync(${JSON.stringify(failDiffTreeFlag)}) && args.includes("diff-tree")) {
   process.stderr.write("transient failure\\n");
   process.exit(2);
 }
 const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
 process.exit(res.status ?? 1);
 `,
-    );
+      );
+    } else {
+      mkdirSync(binDir);
+      vi.stubEnv("MV1_CALL_LOG", callLog);
+      vi.stubEnv("MV1_FAIL_DIFF_TREE", failDiffTreeFlag);
+      vi.stubEnv("MV1_REAL_GIT", realGit);
+      writeFileSync(join(binDir, "git"), `#!/bin/sh
+printf '%s\\0' "$@" '' >> "$MV1_CALL_LOG"
+if [ -f "$MV1_FAIL_DIFF_TREE" ]; then
+  for arg do
+    if [ "$arg" = diff-tree ]; then
+      echo 'transient failure' >&2
+      exit 2
+    fi
+  done
+fi
+exec "$MV1_REAL_GIT" "$@"
+`, { mode: 0o755 });
+    }
     vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
 
     const cache = createMergeVerdictCache({ max: 2 });
@@ -91,10 +110,10 @@ process.exit(res.status ?? 1);
     expect(nonGitErr.kind).toBe("not_a_repo");
 
     // Failed verdict must never be cached.
-    writeFileSync(failMergeBaseFlag, "1");
+    writeFileSync(failDiffTreeFlag, "1");
     const snapFail = await cache.snapshotRepo(repo);
     await expect(cache.resolveBranchVerdict(snapFail, "hub/1-feat", base)).rejects.toThrow(GitError);
-    rmSync(failMergeBaseFlag);
+    rmSync(failDiffTreeFlag);
 
     // Round 1 populates cache for hub/1-feat and hub/2-feat.
     const snap1 = await cache.snapshotRepo(repo);
@@ -110,10 +129,9 @@ process.exit(res.status ?? 1);
     expect(await cache.resolveBranchVerdict(snap2, "hub/2-feat", base)).toEqual({ merged: false, squashMerged: false });
     expect(await cache.isCommitMerged(snap2, snap2.targetCommits[0]!)).toBe(true);
     const round2Calls = readFileSync(callLog, "utf8")
-      .trim()
-      .split("\n")
+      .split("\0\0")
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as string[]);
+      .map((call) => call.split("\0"));
     const heavySubcommands = new Set(["merge-base", "diff-tree", "log", "check-attr", "merge-tree"]);
     expect(round2Calls.filter((argv) => argv.some((arg) => heavySubcommands.has(arg)))).toEqual([]);
     expect(round2Calls.length).toBeLessThanOrEqual(2);

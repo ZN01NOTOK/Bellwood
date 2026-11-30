@@ -105,22 +105,26 @@ export interface FocusOptions {
   scrollRef: RefObject<HTMLDivElement | null>;
   virtualizer: RowVirtualizer;
   focus: { id: MessageId; n: number } | null | undefined;
+  disengage: () => void;
   onFocusDone: (() => void) | undefined;
   indexOf: (id: MessageId) => number;
 }
 
 /** Centers and highlights the focused message, scrolling an unmounted row into the window first. */
-export function useFocusMessage({ scrollRef, virtualizer, focus, onFocusDone, indexOf }: FocusOptions): MessageId | null {
+export function useFocusMessage({ scrollRef, virtualizer, focus, disengage, onFocusDone, indexOf }: FocusOptions): MessageId | null {
   const [highlightId, setHighlightId] = useState<MessageId | null>(null);
   const [seeking, setSeeking] = useState<MessageId | null>(null);
   const find = useCallback((id: MessageId) => scrollRef.current?.querySelector(`[data-message-id="${id}"]`) ?? null, [scrollRef]);
 
   const jump = useEffectEvent((id: MessageId) => {
     const el = find(id);
-    if (el) el.scrollIntoView({ block: "center", behavior: centerBehavior() });
-    else {
+    if (el) {
+      disengage();
+      el.scrollIntoView({ block: "center", behavior: centerBehavior() });
+    } else {
       const index = indexOf(id);
       if (index >= 0) {
+        disengage();
         virtualizer.scrollToIndex(index, { align: "center" });
         setSeeking(id);
       }

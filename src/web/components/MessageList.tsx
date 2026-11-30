@@ -116,7 +116,7 @@ export const MessageList = memo(function MessageList({
   const streaming = busy && streamSource !== undefined;
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
 
-  const { ref, contentRef, following, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     streaming,
     ownCount: pending.length,
@@ -147,7 +147,7 @@ export const MessageList = memo(function MessageList({
       ),
     [items],
   );
-  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, onFocusDone, indexOf });
+  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, disengage, onFocusDone, indexOf });
 
   useEffect(() => {
     if (messages.length === 0 && hasMore && older === undefined) {

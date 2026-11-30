@@ -1,7 +1,7 @@
 // 贴底：在底部时内容变高（图片加载完、展开、流式长出来）继续贴底；用户往上翻了不被拉回去。
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Message } from "../shared/index.ts";
+import type { Message, MessageId } from "../shared/index.ts";
 import { MessageList } from "./components/MessageList.tsx";
 import type { MessageActions } from "./components/Messages.tsx";
 import { createLiveStreamStore } from "./stream-store.ts";
@@ -56,15 +56,15 @@ const messages: Message[] = [makeUserMessage({ id: 1, text: "看图" }), makeMes
 
 function setup(list: Message[] = messages, streaming = false) {
   const streamSource = streaming ? { id: 1, store: createLiveStreamStore() } : undefined;
-  const messageList = (rows: Message[]) => (
-    <MessageList messages={rows} status={streaming ? "Working" : undefined} streamSource={streamSource} pending={[]} agentOf={() => ({ name: "小林", look: defaultLookOf(1) })} hasMore={false} older={undefined} onLoadOlder={() => {}} onRetry={() => {}} actions={actions} />
+  const messageList = (rows: Message[], focus?: { id: MessageId; n: number }) => (
+    <MessageList focus={focus} messages={rows} status={streaming ? "Working" : undefined} streamSource={streamSource} pending={[]} agentOf={() => ({ name: "小林", look: defaultLookOf(1) })} hasMore={false} older={undefined} onLoadOlder={() => {}} onRetry={() => {}} actions={actions} />
   );
   const view = render(messageList(list));
   const log = screen.getByRole("log");
   const box = fakeLayout(log, { scrollHeight: 1000, clientHeight: 400 });
   log.scrollTop = 600;
   fireEvent.scroll(log);
-  const rerender = (next: Message[]) => view.rerender(messageList(next));
+  const rerender = (next: Message[], focus?: { id: MessageId; n: number }) => view.rerender(messageList(next, focus));
   return { log, box, rerender };
 }
 
@@ -180,6 +180,115 @@ describe("scrolling through a growing reply", () => {
   const frame = () => act(() => { vi.advanceTimersToNextFrame(); });
   const button = () => screen.queryByRole("button", { name: "Scroll to bottom" });
 
+  it("preserves a near-bottom reading position when a row above the viewport grows", () => {
+    const { log, box } = setup(messages, true);
+    log.scrollTop -= 35;
+    fireEvent.scroll(log);
+    box.scrollHeight += 20;
+    log.scrollTop += 20;
+    fireEvent.scroll(log);
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(585);
+    expect(log.querySelector("[data-stream-follow]")).toBeNull();
+  });
+
+  it.each([1, 20, 80])("resumes on a downward scroll to a %ipx gap and follows subsequent growth", (gap) => {
+    const { log, box } = setup(messages, true);
+    log.scrollTop -= 150;
+    fireEvent.scroll(log);
+    expect(button()).toBeVisible();
+    log.scrollTop = 600 - gap;
+    fireEvent.scroll(log);
+    box.scrollHeight += 150;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(750);
+    expect(button()).toBeNull();
+  });
+
+  it("keeps a queued resize from interrupting a smooth message jump before its first scroll event", () => {
+    const { log, box, rerender } = setup(messages, true);
+    const target = log.querySelector('[data-message-id="2"]')!;
+    const scroll = vi.spyOn(target, "scrollIntoView");
+    resize();
+    rerender(messages, { id: 2, n: 1 });
+    expect(scroll).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+    fireEvent.scroll(log);
+    box.scrollHeight += 35;
+    frame();
+    expect(log.scrollTop).toBe(600);
+    log.scrollTop = 200;
+    fireEvent.scroll(log);
+    box.scrollHeight += 150;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(200);
+    expect(button()).toBeVisible();
+  });
+
+  it("releases a pinned viewport before the browser applies an upward wheel step", () => {
+    const { log, box } = setup(messages, true);
+    fireEvent.wheel(log, { deltaY: -35 });
+    box.scrollHeight += 35;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(600);
+    expect(log.querySelector("[data-stream-follow]")).toBeNull();
+  });
+
+  it.each(["wheel", "touch", "keyboard", "scrollbar"])("honors a single upward %s step while a row shrinks", (input) => {
+    const { log, box } = setup(messages, true);
+    if (input === "wheel") fireEvent.wheel(log, { deltaY: -1 });
+    if (input === "touch") {
+      fireEvent.touchStart(log, { touches: [{ clientY: 100 }] });
+      fireEvent.touchMove(log, { touches: [{ clientY: 101 }] });
+    }
+    if (input === "keyboard") fireEvent.keyDown(log, { key: "ArrowUp" });
+    if (input === "scrollbar") fireEvent.pointerDown(log, { clientX: log.clientWidth });
+    box.scrollHeight -= 10;
+    log.scrollTop = 589;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(589);
+    expect(log.querySelector("[data-stream-follow]")).toBeNull();
+  });
+
+  it("ignores a downward wheel at the bottom when the browser subsequently clamps the offset", () => {
+    const { log, box } = setup(messages, true);
+    fireEvent.wheel(log, { deltaY: 20 });
+    box.scrollHeight -= 10;
+    log.scrollTop = 590;
+    box.scrollHeight += 5;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(595);
+    expect(log.querySelector("[data-stream-follow]")).toBeInTheDocument();
+  });
+
+  it.each(["resize", "scroll"])("follows a measured row that shrinks before the first stream block (%s first)", (first) => {
+    const { log, box } = setup(messages, true);
+    box.clientHeight = 615;
+    box.scrollHeight = 2465;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(1850);
+    box.scrollHeight -= 88;
+    log.scrollTop = 1850;
+    expect(log.scrollTop).toBe(1762);
+    box.scrollHeight += 34;
+    if (first === "scroll") fireEvent.scroll(log);
+    resize();
+    frame();
+    fireEvent.scroll(log);
+    expect(log.scrollTop).toBe(1796);
+    box.scrollHeight += 120;
+    resize();
+    frame();
+    expect(log.scrollTop).toBe(1916);
+    expect(button()).toBeNull();
+  });
+
   it("preserves a message jump when a new message commits before the scroll event", () => {
     const { log, rerender } = setup(messages, true);
     const anchor = log.querySelector("[data-stream-anchor]");
@@ -210,10 +319,6 @@ describe("scrolling through a growing reply", () => {
     expect(log.scrollTop).toBe(536);
     expect(button()).toBeVisible();
 
-    log.scrollTop = box.scrollHeight - box.clientHeight - 1;
-    fireEvent.scroll(log);
-    expect(button()).toBeNull();
-    expect(log.querySelector("[data-stream-follow]")).toBeNull();
     log.scrollTop++;
     fireEvent.scroll(log);
     expect(log.querySelector("[data-stream-follow]")).toBeInTheDocument();

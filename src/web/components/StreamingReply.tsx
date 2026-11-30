@@ -28,9 +28,9 @@ function PacedReply({ text }: { text: string }) {
   const split = references ? { frozen: [], tail: source } : splitMarkdownBlocks(source.slice(prior.prefix.length));
   const blocks = references ? [] : split.frozen.length ? [...prior.blocks, ...split.frozen] : prior.blocks;
   useLayoutEffect(() => { completed.current = { prefix: source.slice(0, source.length - split.tail.length), blocks }; });
-  const pieces = split.tail ? [...blocks, stabilizeStreamingTail(split.tail)] : blocks;
+  const visibleBlocks = split.tail ? [...blocks, stabilizeStreamingTail(split.tail)] : blocks;
   return <article data-side="left" data-streaming="true" className="w-full min-w-0 text-body leading-relaxed">
-    {pieces.map((block, i) => <Markdown key={i} text={block} reveal={i === blocks.length && !document.hidden} />)}
+    {visibleBlocks.map((block, i) => <Markdown key={i} text={block} reveal={i === blocks.length && !document.hidden} />)}
   </article>;
 }
 

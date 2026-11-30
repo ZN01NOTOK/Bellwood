@@ -115,7 +115,8 @@ export function scanRepoForMiddleDots(options: RepoMiddleDotScanOptions): Middle
   const hits: MiddleDotViolation[] = [];
   for (const dir of options.sourceRoots ?? ["src", "apps"]) {
     for (const file of files(options.repoRoot, dir)) {
-      if (/^\.(?:[cm]?[jt]sx?|css|html|swift|rs|json)$/.test(extname(file))) hits.push(...findMiddleDotsInSource(file, read(file)));
+      if (extname(file) === ".svg") hits.push(...findMiddleDotsInSvg(file, read(file)));
+      else if (/^\.(?:[cm]?[jt]sx?|css|html|swift|rs|json)$/.test(extname(file))) hits.push(...findMiddleDotsInSource(file, read(file)));
     }
   }
   for (const dir of options.svgDirs ?? ["docs/screenshots"]) {
@@ -127,7 +128,7 @@ export function scanRepoForMiddleDots(options: RepoMiddleDotScanOptions): Middle
       hits.push(...findMiddleDotsInSvg(file, content));
     }
   }
-  for (const file of options.docFiles ?? ["README.md", "README.zh-CN.md"]) hits.push(...findMiddleDotsInMarkdown(file, read(file)));
+  for (const file of options.docFiles ?? ["README.md", "README.zh-CN.md", "docs/ui-standard.md"]) hits.push(...findMiddleDotsInMarkdown(file, read(file)));
   return hits.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 

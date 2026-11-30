@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -257,6 +258,22 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
     expect(uiStd).toMatch(/code-hygiene\.test\.ts/);
     expect(uiStd).toMatch(/middle-dot-guard\.ts/);
     expect(uiStd).toMatch(/SVG|diagram/i);
+  });
+
+  it("includes source SVGs and the UI standard in the default middle-dot scan", () => {
+    const root = mkdtempSync(join(tmpdir(), "middle-dot-guard-"));
+    try {
+      for (const dir of ["src", "apps", "docs/screenshots"]) mkdirSync(join(root, dir), { recursive: true });
+      for (const doc of ["README.md", "README.zh-CN.md"]) writeFileSync(join(root, doc), "");
+      writeFileSync(join(root, "src/label.svg"), `<svg><text>A ${MIDDLE_DOT} B</text></svg>`);
+      writeFileSync(join(root, "docs/ui-standard.md"), `A ${MIDDLE_DOT} B`);
+      expect(scanRepoForMiddleDots({ repoRoot: root }).map(({ file, surface }) => [file, surface])).toEqual([
+        ["docs/ui-standard.md", "doc"],
+        ["src/label.svg", "svg"],
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("A5: all 12 README architecture/workflow SVGs are well-formed XML with zero U+00B7 and living READMEs have zero U+00B7", () => {

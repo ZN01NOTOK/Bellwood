@@ -284,7 +284,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     )!;
     expect(w1Row.task).toContain("## 目标（整张图共用，每一步看到的都一样）");
     expect(w1Row.task).toContain("## 你这一步：实现并提 PR（第 1/2 步）");
-    expect(firstWorkerMessageOf(w1Id).text).toContain("【系统 · 开工】");
+    expect(firstWorkerMessageOf(w1Id).text).toContain("【系统：开工】");
     expect(firstWorkerMessageOf(w1Id).text).toContain(`Worker #${w1Id}（实现并提 PR）`);
     expect(firstWorkerMessageOf(w1Id).text).toContain(w1Row.worktree_path);
     expect(firstWorkerMessageOf(w1Id).text).toContain(w1Row.branch);
@@ -370,7 +370,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(w2Row.task).not.toContain(REVIEW_CHECKLIST);
     const w2SysPrompt = buildLaunchPrompt(ledger.getLaunchContext(w2Sess.id), w2Row.worktree_path);
     expect(w2SysPrompt).not.toContain("重点核查游标边界与空页退化。");
-    expect(w2FirstMsg.text).toContain("【系统 · 交棒】");
+    expect(w2FirstMsg.text).toContain("【系统：交棒】");
     expect(w2FirstMsg.text).toContain(`Worker #${w2Id}（补边界用例）`);
     expect(w2FirstMsg.text).toContain(`这是上一步（Worker #${w1Id}）用过的工作目录和分支`);
     expect(w2FirstMsg.text).toContain("重点核查游标边界与空页退化。");
@@ -496,7 +496,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     const sumSess = workerSessionOf(sumWid);
     const sumMsg = firstWorkerMessageOf(sumWid).text;
 
-    expect(sumMsg).toContain("【系统 · 交棒】");
+    expect(sumMsg).toContain("【系统：交棒】");
     expect(sumMsg).toContain("「探索 BTree」（a");
     expect(sumMsg).toContain("「探索 LSM」（b");
     expect(sumMsg).toContain("「探索 Hash」（c");

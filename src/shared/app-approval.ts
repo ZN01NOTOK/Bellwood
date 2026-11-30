@@ -138,11 +138,11 @@ export function appIdAlwaysDenied(appId: string): boolean {
 export function formatAppApprovalCardText(input: AppApprovalCardInput, locale: "en" | "zh" = "en"): string {
   const { workerId, workerTitle, appId, appName, warning } = input;
   const lines = locale === "zh" ? [
-    `Worker #${workerId} · ${workerTitle}`,
+    `Worker #${workerId}（${workerTitle}）`,
     `允许 Computer Use 控制 ${appName}（${appId}）仅在本次运行内有效。`,
   ] : [
     `Let Computer Use control ${appName} (${appId}) for this Worker run.`,
-    `Worker #${workerId} · ${workerTitle}`,
+    `Worker #${workerId} (${workerTitle})`,
   ];
   if (warning !== null) lines.push(warning);
   return lines.join("\n");

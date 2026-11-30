@@ -47,8 +47,8 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
       lastTurnOutcome: turns.get(session.id)?.outcome ?? null, runningTurn: turns.get(session.id)?.status === "running", lastEventAt: session.lastEventAt, now,
     }, { includeIdleDuration: true });
     const shown = agentSettingOf(w.ctx, session);
-    const setting = `厂商 ${vendorLabel(session.vendor)} · 模型 ${shown.model} · 思考程度 ${shown.effort}`;
-    return `#${x.id} ${x.title} · ${state} · ${where} · ${setting}${x.readonly === 1 ? " · 只读" : ""}`;
+    const setting = `厂商 ${vendorLabel(session.vendor)}，模型 ${shown.model}，思考程度 ${shown.effort}`;
+    return `#${x.id} ${x.title}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
     lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} worker search <关键词>\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);
@@ -65,7 +65,7 @@ function upstreamLines(upstream: NonNullable<WorkerHubStatus["taskGraph"]>["upst
       if (u.branch) parts.push(`分支：${u.branch}`);
       if (u.prUrl) parts.push(`PR：${u.prUrl}`);
       if (u.reportFile) parts.push(`完整汇报：${u.reportFile}`);
-      return parts.join(" · ");
+      return parts.join("，");
     })
     .join("\n");
 }
@@ -91,7 +91,7 @@ export function status(w: WorkersCtx, caller: AgentSessionRow): HubResult<"statu
   }
   const sections = [
     head,
-    `所属任务图：#${graphInfo.id}「${graphInfo.title}」· 第 ${graphInfo.stepIndex}/${graphInfo.totalSteps} 步「${graphInfo.stepTitle}」（${graphInfo.stepKey}）`,
+    `所属任务图：#${graphInfo.id}「${graphInfo.title}」，第 ${graphInfo.stepIndex}/${graphInfo.totalSteps} 步「${graphInfo.stepTitle}」（${graphInfo.stepKey}）`,
   ];
   if (graphInfo.goal) sections.push(`图目标：\n${graphInfo.goal}`);
   sections.push(`本步职责：\n${graphInfo.brief ?? worker.task}`);

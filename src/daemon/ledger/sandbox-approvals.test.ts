@@ -151,16 +151,16 @@ describe("Worker sandbox approval", () => {
     const normal = f.dispatch({ noWorktree: false, noOuterSandbox: false });
     const list = () => f.ledger.hubCall(f.pm.sessionId, "worker.list", { vendor: "codex" }).text;
     const show = () => f.ledger.hubCall(f.pm.sessionId, "worker.show", { workerId: worker.id }).text;
-    expect(list()).toContain(`#${worker.id} ${worker.title} · 等待沙箱确认`);
-    expect(list()).toContain(`#${normal.id} ${normal.title} · 准备中`);
+    expect(list()).toContain(`#${worker.id} ${worker.title}，等待沙箱确认`);
+    expect(list()).toContain(`#${normal.id} ${normal.title}，准备中`);
     expect(show()).toContain("等待沙箱确认");
     expect(show()).not.toContain("现在：worktree 还没建好");
 
     f.ledger.decideSandboxApproval!(approvalOf(worker.id)!.id, APPROVE);
-    expect(list()).toContain(`#${worker.id} ${worker.title} · 准备中`);
+    expect(list()).toContain(`#${worker.id} ${worker.title}，准备中`);
     expect(show()).toContain("现在：worktree 还没建好");
     f.ledger.hubCall(f.pm.sessionId, "worker.end", { workerId: worker.id });
-    expect(list()).toContain(`#${worker.id} ${worker.title} · 已收工`);
+    expect(list()).toContain(`#${worker.id} ${worker.title}，已收工`);
   });
 
   it("keeps the rejection notice deliverable until the PM replaces the Worker", () => {
@@ -298,7 +298,7 @@ describe("Worker sandbox approval", () => {
     const list = f.ledger.hubCall(f.pm.sessionId, "graph.list", {});
     for (const view of [show, list]) {
       expect(view.text).toContain("[等用户确认 Worker 沙箱] run：Read window");
-      expect(view.text).toMatch(/厂商 .*Codex.* · 模型 .* · 思考程度 /);
+      expect(view.text).toMatch(/厂商 .*Codex.*，模型 .*，思考程度 /);
     }
     const pending = { vendor: "codex", model: graph.nodes[0]!.model, effort: graph.nodes[0]!.effort, sandboxApproval: { id: approval.id } };
     expect(show.data.graph.nodes[0]).toMatchObject(pending);

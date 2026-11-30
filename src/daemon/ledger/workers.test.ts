@@ -616,7 +616,7 @@ describe("建 worktree（worktree.create 处理函数用）", () => {
     const line = workerLines().at(-1)!;
     expect(workerEventOf(line)).toMatchObject({ event: "worktree_failed", summary: "git worktree add 失败：磁盘满了", status: null });
     expect(line).toMatchObject({ status: "queued", sessionId: lin.sessionId });
-    expect(line.text.startsWith("【Worker #1 · 修 X 的汇报】")).toBe(true);
+    expect(line.text.startsWith("【Worker #1（修 X）的汇报】")).toBe(true);
     expect(line.text).toContain("磁盘满了");
     expect(enqueued.map((a) => [a.type, a.params])).toEqual([
       ["session.end", { sessionId: workerSessionId(worker.id), generation: 1 }],
@@ -652,7 +652,7 @@ describe("汇报回到项目经理", () => {
       summary: "X 修好了",
     });
     expect(line).toMatchObject({ sender: "system", status: "queued", sessionId: lin.sessionId, workerId: worker.id });
-    expect(line.text).toBe(`【Worker #1 · 修 X 的汇报】\n\n${text}`);
+    expect(line.text).toBe(`【Worker #1（修 X）的汇报】\n\n${text}`);
     expect(enqueued.map((a) => [a.type, a.params])).toEqual([["session.send", { sessionId: lin.sessionId, messageId: line.id, source: "system" }]]);
     expect(taskMessage(worker).status).toBe("replied");
     // 重放
@@ -741,7 +741,7 @@ describe("出错、停止", () => {
   it("被停止（turn.ended 打断）：一行“被停止了”，交给项目经理", () => {
     runTurn(worker, [taskMessage(worker).id], null, { ok: false, interrupted: true });
     expect(workerEventOf(lastLine())).toMatchObject({ event: "turn_failed", summary: "被停止了" });
-    expect(lastLine().text.startsWith("【Worker #1 · 修 X 的汇报】")).toBe(true);
+    expect(lastLine().text.startsWith("【Worker #1（修 X）的汇报】")).toBe(true);
     expect(lastLine().text).toContain("用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 hub worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 hub worker end。");
     expect(lastLine().text).not.toContain("要它接着做用");
     expect(enqueued.map((a) => a.params)).toEqual([{ sessionId: lin.sessionId, messageId: lastLine().id, source: "system" }]);
@@ -756,13 +756,13 @@ describe("出错、停止", () => {
   it("用户停止 → 新文字；报错 → 旧文字", () => {
     runTurn(worker, [taskMessage(worker).id], null, { ok: false, interrupted: true });
     expect(lastLine().text).toBe(
-      "【Worker #1 · 修 X 的汇报】\n\n用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 hub worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 hub worker end。",
+      "【Worker #1（修 X）的汇报】\n\n用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 hub worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 hub worker end。",
     );
 
     const worker2 = start().data.worker;
     runTurn(worker2, [taskMessage(worker2).id], null, { ok: false, error: { subtype: "error_during_execution", message: "Boom" } });
     expect(lastLine().text).toBe(
-      `【Worker #${worker2.id} · 修 X 的汇报】\n\n这一轮没做完：error_during_execution: Boom。要它接着做用 hub worker send ${worker2.id} --stdin，不要了用 hub worker end ${worker2.id}。`,
+      `【Worker #${worker2.id}（修 X）的汇报】\n\n这一轮没做完：error_during_execution: Boom。要它接着做用 hub worker send ${worker2.id} --stdin，不要了用 hub worker end ${worker2.id}。`,
     );
   });
 
@@ -1170,7 +1170,7 @@ describe("收工", () => {
     const result = hub(lin.sessionId, "worker.list", {});
     const recent = ended.slice(-WORKER_LIST_RECENT_ENDED);
     expect(result.data.workers.map((w) => w.id)).toEqual([open.id, ...recent.map((w) => w.id)]);
-    expect(result.text).toContain(`#${open.id} 还在干 · 空闲，还没开始第一轮`);
+    expect(result.text).toContain(`#${open.id} 还在干，空闲，还没开始第一轮`);
     expect(result.text).not.toContain(`#${ended[0]!.id} 旧活0`);
     expect(result.text).toContain(`另有 3 个更早收工的 Worker 没列出`);
     expect(result.text).toContain("worker search");
@@ -1189,7 +1189,7 @@ describe("收工", () => {
     const result = hub(lin.sessionId, "worker.list", {});
     // 最早收工的 #2 被藏起来；刚收工的 #1 在，返回仍按编号升序
     expect(result.data.workers.map((w) => w.id)).toEqual([longTask!.id, ...rest.slice(1).map((w) => w.id)]);
-    expect(result.text).toContain(`#${longTask!.id} 活0 · 已收工`);
+    expect(result.text).toContain(`#${longTask!.id} 活0，已收工`);
     expect(result.text).not.toContain(`#${rest[0]!.id} 活1 `);
     expect(result.text).toContain(`另有 1 个更早收工的 Worker 没列出`);
   });
@@ -1224,10 +1224,10 @@ describe("派活：思考程度（--effort）", () => {
     const a = start({ title: "甲", model: "haiku", effort: "low" }).data.worker;
     const b = start({ title: "乙" }).data.worker;
     const text = hub(lin.sessionId, "worker.list", {}).text;
-    expect(text).toContain(`#${a.id} 甲 · 空闲，还没开始第一轮 · `);
-    expect(text).toContain("模型 Haiku · 思考程度 Low");
+    expect(text).toContain(`#${a.id} 甲，空闲，还没开始第一轮，`);
+    expect(text).toContain("模型 Haiku，思考程度 Low");
     expect(text).toContain(`#${b.id} 乙`);
-    expect(text).toContain("模型 Sonnet 5.5 · 思考程度 默认");
+    expect(text).toContain("模型 Sonnet 5.5，思考程度 默认");
   });
 });
 
@@ -1554,10 +1554,10 @@ describe("worktree 准备命令（hub project setup）", () => {
     ledger.onSetupStarted(worker.id);
     expect(changes).toEqual([{ type: "session.status", seq: expect.any(Number), data: { session: expect.objectContaining({ sessionId: workerSessionId(worker.id), activity: "preparing" }) } }]);
     expect(activityOf(worker.id)).toBe("preparing");
-    expect(hub(lin.sessionId, "worker.list", {}).text).toContain(`#${worker.id} 修 X · 准备中`);
+    expect(hub(lin.sessionId, "worker.list", {}).text).toContain(`#${worker.id} 修 X，准备中`);
     ledger.onWorktreeCreated(worker.id, "c0ffee", outcome());
     expect(activityOf(worker.id)).toBe("idle");
-    expect(hub(lin.sessionId, "worker.list", {}).text).toContain(`#${worker.id} 修 X · 空闲，还没开始第一轮`);
+    expect(hub(lin.sessionId, "worker.list", {}).text).toContain(`#${worker.id} 修 X，空闲，还没开始第一轮`);
   });
 
   it("19b onSetupStarted：已收工、已经开工的什么也不做", () => {
@@ -2093,7 +2093,7 @@ describe("claude 自己开的一轮（后台任务完成）", () => {
       ["unformatted", "已推送，在等 CI。"],
       ["done", "CI 过了"],
     ]);
-    expect(reports()[1]!.text.startsWith("【Worker #1 · 修 X 的汇报】")).toBe(true);
+    expect(reports()[1]!.text.startsWith("【Worker #1（修 X）的汇报】")).toBe(true);
     expect(enqueued.map((a) => (a.params as { messageId: number }).messageId)).toEqual(reports().map((m) => m.id));
   });
 
@@ -2546,12 +2546,12 @@ describe("查看各厂商可用的模型（hub models）", () => {
       { id: "opus[1m]", label: "Opus 5.6 (1M context)", efforts: ["low", "medium", "high", "xhigh", "max"] },
       { id: "haiku", label: "haiku", efforts: [] },
     ]);
-    expect(all.text).toContain("claude（Claude Code）· 状态: 可用 · 默认模型: opus[1m]（Opus 5.6 (1M context)） · 默认思考程度: xhigh（Extra）");
-    expect(all.text).toContain("  - opus[1m]（Opus 5.6 (1M context)） · 思考程度: low（Low）, medium（Medium）, high（High）, xhigh（Extra）, max（Max）");
-    expect(all.text).toContain("  - haiku · 思考程度: 不可调");
-    expect(all.text).toContain("agy（Antigravity）· 状态: 未登录 · 默认模型: gemini-4-argon · 默认思考程度: 默认");
-    expect(all.text).toContain("codex（Codex）· 状态: 未安装 · 默认模型: gpt-5.4 · 默认思考程度: 默认");
-    expect(all.text).toContain("  - deepseek/deepseek-v4-pro（DeepSeek V4 Pro） · 思考程度: off, high, max");
+    expect(all.text).toContain("claude（Claude Code），状态: 可用，默认模型: opus[1m]（Opus 5.6 (1M context)），默认思考程度: xhigh（Extra）");
+    expect(all.text).toContain("  - opus[1m]（Opus 5.6 (1M context)），思考程度: low（Low）, medium（Medium）, high（High）, xhigh（Extra）, max（Max）");
+    expect(all.text).toContain("  - haiku，思考程度: 不可调");
+    expect(all.text).toContain("agy（Antigravity），状态: 未登录，默认模型: gemini-4-argon，默认思考程度: 默认");
+    expect(all.text).toContain("codex（Codex），状态: 未安装，默认模型: gpt-5.4，默认思考程度: 默认");
+    expect(all.text).toContain("  - deepseek/deepseek-v4-pro（DeepSeek V4 Pro），思考程度: off, high, max");
     expect(all.data.vendors[0]?.effortLabels).toEqual({ low: "Low", medium: "Medium", high: "High", xhigh: "Extra", max: "Max" });
 
     const single = ledger.hubCall(lin.sessionId, "models", { vendor: "claude" }, { modelCatalogs: customCatalogs });
@@ -2612,7 +2612,7 @@ describe("Worker 最大时间（--max-time）超时静默唤醒项目经理", ()
       maxTimeMs: 20 * 60_000,
       deadlineAt: now,
     });
-    expect(wake.text).toContain(`【Worker #${worker.id} · 修 X 已超过最大时间（20m）】`);
+    expect(wake.text).toContain(`【Worker #${worker.id}（修 X）已超过最大时间（20m）】`);
     expect(wake.text).toContain(`hub worker show ${worker.id}`);
     expect(wake.text).toContain(`hub worker log ${worker.id} --last 15`);
     expect(enqueued).toEqual([

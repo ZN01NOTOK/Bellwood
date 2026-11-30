@@ -216,10 +216,10 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
     const device = devices.find((d) => d.key === ref.device);
     const entry = device && listConversations(device.state).find((e) => e.id === ref.id);
     if (!device || !entry) return;
-    const prefix = devices.length > 1 ? `${device.name} · ` : "";
+    const location = devices.length > 1 ? ` (${device.name})` : "";
     const tag = `${ref.device === LOCAL_DEVICE ? "" : `${ref.device}:`}${notificationTag(entry.pm?.id ?? null, ref.id)}`;
     try {
-      const notification = new Notification(`${prefix}${entry.name}: ${ask === undefined ? YOUR_TURN : NEEDS_YOU}`, {
+      const notification = new Notification(`${entry.name}${location}: ${ask === undefined ? YOUR_TURN : NEEDS_YOU}`, {
         body: ask === undefined ? previewText(entry) : stripMarkdown(ask),
         tag: ask === undefined ? tag : `ask-${tag}`,
       });

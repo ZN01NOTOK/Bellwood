@@ -78,10 +78,10 @@ describe("S1 and S2: the per-graph list and the delivery row", () => {
     f.workerTurn(solo.id, reportBlock({ status: "做完了", summary: "修好了" }));
 
     const text = f.ledger.hubCall(f.lin.sessionId, "status", {}).text;
-    expect(text).toContain(`图 #${ready}「取消残留」1 个步骤 · 全部做完，等你验收交付`);
-    expect(text).toContain(`图 #${braked}「补测试」1 个步骤 · 要你处理 1 个`);
+    expect(text).toContain(`图 #${ready}「取消残留」1 个步骤，全部做完，等你验收交付`);
+    expect(text).toContain(`图 #${braked}「补测试」1 个步骤，要你处理 1 个`);
     expect(text).toMatch(/fix：等你处理/u);
-    expect(text).toContain(`图 #${running.id}「并行审查」2 个步骤 · 在跑 2 个`);
+    expect(text).toContain(`图 #${running.id}「并行审查」2 个步骤，在跑 2 个`);
     expect(text).toContain("图外：");
     expect(text).toContain(`Worker #${solo.id}「修复焦点圈」汇报做完了，等你验收`);
     expect(text.indexOf(`图 #${ready}「`)).toBeLessThan(text.indexOf(`图 #${running.id}「`));
@@ -240,7 +240,7 @@ const agendaWith = (lines: { ref: string; text: string; needsPm: boolean }[], at
 });
 
 describe("S3 and S13: the footer protocol is cheap and never stale", () => {
-  const a: AgendaLine = { ref: "graph:1:ready@1", needsPm: true, text: "图 #1「甲」1 个步骤 · 全部做完，等你验收交付（14:05 起）" };
+  const a: AgendaLine = { ref: "graph:1:ready@1", needsPm: true, text: "图 #1「甲」1 个步骤，全部做完，等你验收交付（14:05 起）" };
   const b: AgendaLine = { ref: "graph:2:step:fix:waiting_pm@2", needsPm: true, text: "图 #2「乙」fix：等你处理（14:58 起）" };
   const b2: AgendaLine = { ...b, text: "图 #2「乙」fix：在跑（Worker #9）" };
 

@@ -270,7 +270,7 @@ function formatUpstreamSections(input: {
     for (const entry of directUpstreams) {
       if (entry.kind === "active") {
         emittedTraced.add(entry.source.key);
-        const workerTag = entry.source.workerId !== null ? ` · Worker #${entry.source.workerId}` : "";
+        const workerTag = entry.source.workerId !== null ? `，Worker #${entry.source.workerId}` : "";
         handoffSections.push(
           `## 「${entry.source.title}」（${entry.source.key}${workerTag}）交给你的话\n${formattedByKey.get(entry.source.key)!}`,
         );
@@ -282,7 +282,7 @@ function formatUpstreamSections(input: {
             lines.push(`（其上游「${traced.title}」的交棒见上文）`);
           } else {
             emittedTraced.add(traced.key);
-            const workerTag = traced.workerId !== null ? ` · Worker #${traced.workerId}` : "";
+            const workerTag = traced.workerId !== null ? `，Worker #${traced.workerId}` : "";
             lines.push(`\n### 追溯最近未跳过上游「${traced.title}」（${traced.key}${workerTag}）交给你的话\n${formattedByKey.get(traced.key)!}`);
           }
         }
@@ -351,17 +351,17 @@ export function buildStepFirstMessage(input: {
   const singleActiveOnly = directUpstreams.length === 1 && directUpstreams[0]!.kind === "active";
   if (directUpstreams.length === 0) {
     sections.push(
-      `【系统 · 开工】任务图 #${graph.id}「${graph.title}」第 ${step.index}/${step.total} 步「${step.title}」${who}。`,
+      `【系统：开工】任务图 #${graph.id}「${graph.title}」第 ${step.index}/${step.total} 步「${step.title}」${who}。`,
     );
   } else if (singleActiveOnly) {
     const src = (directUpstreams[0] as Extract<DirectUpstreamEntry, { kind: "active" }>).source;
     const workerTag = src.workerId !== null ? `（Worker #${src.workerId}）` : "";
     sections.push(
-      `【系统 · 交棒】任务图 #${graph.id}「${graph.title}」第 ${step.index}/${step.total} 步，接「${src.title}」${workerTag}${who}。`,
+      `【系统：交棒】任务图 #${graph.id}「${graph.title}」第 ${step.index}/${step.total} 步，接「${src.title}」${workerTag}${who}。`,
     );
   } else {
     sections.push(
-      `【系统 · 交棒】任务图 #${graph.id}「${graph.title}」第 ${step.index}/${step.total} 步「${step.title}」${who}。`,
+      `【系统：交棒】任务图 #${graph.id}「${graph.title}」第 ${step.index}/${step.total} 步「${step.title}」${who}。`,
     );
   }
 

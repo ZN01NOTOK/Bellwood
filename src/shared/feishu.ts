@@ -199,7 +199,7 @@ export function feishuDeliveryOriginOf(message: { meta: Record<string, unknown> 
 
 export function feishuDeliveryPrefixes(origin: FeishuMessageOrigin): string[] {
     const prefixes: string[] = [];
-  if (origin.mode === "shared") prefixes.push(`【飞书 · ${feishuDisplayName(origin.name)}（${FEISHU_ROLE_LABELS[origin.role]}）】`);
+  if (origin.mode === "shared") prefixes.push(`【飞书：${feishuDisplayName(origin.name)}（${FEISHU_ROLE_LABELS[origin.role]}）】`);
   if (origin.context.length > 0) {
     const lines = origin.context.map((line) => `${feishuDisplayName(line.name)}（${FEISHU_ROLE_LABELS[line.role]}）：${line.text}`);
     prefixes.push([FEISHU_CONTEXT_HEADING, ...lines].join("\n"));

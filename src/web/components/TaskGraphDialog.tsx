@@ -174,7 +174,7 @@ export const TaskGraphDialog = memo(function TaskGraphDialog({
   }
 
   const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
-  const graphStateLabel = graph.status === "completed" ? "Completed" : graph.status === "cancelled" ? "Cancelled" : null;
+  const graphStateLabel = graph.status === "completed" ? "Completed" : graph.status === "cancelled" ? "Cancelled" : delivery.status;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -188,7 +188,7 @@ export const TaskGraphDialog = memo(function TaskGraphDialog({
       >
         <div className="flex min-h-8 shrink-0 items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-minor text-muted-foreground">
-            <span className="tabular-nums">{delivery.header}</span>
+            <span className="tabular-nums">{delivery.progress}</span>
             {graphStateLabel !== null && <span>{graphStateLabel}</span>}
           </div>
           {graph.status === "active" && (

@@ -103,7 +103,7 @@ export function createLedgerWorkerSearch(ctx: LedgerContext) {
     if (hits.length === 0) return { text: `没有搜到同时包含 ${label} 的 Worker 标题、任务说明或汇报。`, data: { hits } };
     const lines = hits.map((h) => {
       const where = h.where === "title" ? "标题" : h.where === "task" ? "任务" : `汇报 #${h.report}`;
-      return `#${h.workerId}“${h.title}” · ${h.status} · ${where}：${h.snippet}`;
+      return `#${h.workerId}“${h.title}”，${h.status}，${where}：${h.snippet}`;
     });
     const more = found.length > hits.length ? `（还有 ${found.length - hits.length} 处没列，用 --limit 调大，上限 ${hubLimitMaximum("worker.searchLimit")}）` : "";
     return { text: `搜到 ${found.length} 处包含 ${label}，最新的在前${more}：\n${lines.join("\n")}`, data: { hits } };

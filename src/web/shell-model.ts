@@ -477,10 +477,6 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   );
   const railInputs = useStableRailInputs(fleet.devices);
   const railComputers = useMemo(() => railComputersOf(railInputs, reminders.asking), [railInputs, reminders.asking]);
-  const allDevices = useMemo(
-    () => railInputs.map((c) => ({ ...c, badge: railComputers.find((rc) => rc.key === c.key)?.badge ?? 0 })),
-    [railInputs, railComputers],
-  );
   const togglePin = useCallback((pmId: PmId, pinned: boolean) => togglePmPin(hub.client, pmId, pinned), [hub.client]);
   const accountTarget = accountSettingsTarget(fleet.devices, fleet.managed);
 
@@ -501,7 +497,6 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
       active,
       activeId,
       actions,
-      allDevices,
       look,
       clearFocus,
       clientForDevice,

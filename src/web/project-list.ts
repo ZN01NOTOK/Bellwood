@@ -22,8 +22,8 @@ export interface ProjectListComputerSwitcher {
  * Postcondition: returns "switcher" only when layout is "page" and computerCount is at least 2;
  * returns "heading" for every desktop "column" layout and for single-computer layouts.
  */
-export function projectListHeaderModeOf(_layout: ProjectListLayout, _computerCount: number): ProjectListHeaderMode {
-  throw new Error("Not implemented");
+export function projectListHeaderModeOf(layout: ProjectListLayout, computerCount: number): ProjectListHeaderMode {
+  return layout === "page" && computerCount >= 2 ? "switcher" : "heading";
 }
 
 export interface ProjectListSections {

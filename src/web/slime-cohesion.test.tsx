@@ -10,7 +10,8 @@ import { MessageList } from "./components/MessageList.tsx";
 import { RouterAvatar } from "./components/RouterAvatar.tsx";
 import { SlimePicker } from "./components/SlimePicker.tsx";
 import { AppRail } from "./components/AppRail.tsx";
-import { ProjectList, type ProjectListLayout } from "./components/ProjectList.tsx";
+import { ProjectList } from "./components/ProjectList.tsx";
+import type { ProjectListLayout } from "./project-list.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { avatarTileFillOf } from "./lib/palette.ts";
 import { DeviceScope } from "./device-scope.tsx";
@@ -77,7 +78,6 @@ describe("史莱姆与总助", () => {
           <ProjectList
             layout={layout}
             computer={{ key: LOCAL_DEVICE, name: "This computer", status: "online" }}
-            switchable={false}
             entries={entries}
             active={null}
             waiting={new Set()}
@@ -88,7 +88,6 @@ describe("史莱姆与总助", () => {
             onSelect={vi.fn()}
             onNewPm={vi.fn()}
             onTogglePin={vi.fn()}
-            onOpenComputers={vi.fn()}
           />
         </div>
       </DeviceScope>,

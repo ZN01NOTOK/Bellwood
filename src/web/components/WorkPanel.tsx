@@ -113,8 +113,7 @@ export function WorkPanelDetailHeader({
 }
 
 export interface WorkPanelProps {
-  /** side: beside the conversation; stack: covering it in the narrowest desktop tier; page: a full phone page. */
-  layout: "side" | "stack" | "page";
+  layout: "side" | "page";
   label: string;
   header: React.ReactNode;
   children: React.ReactNode;
@@ -194,7 +193,7 @@ export function WorkPanelTabsSheet({
   subscribeTaskGraphs,
   info,
 }: {
-  layout: "side" | "stack" | "page";
+  layout: "side" | "page";
   tab: WorkPanelTab;
   pmId: PmId | null;
   graphs: readonly TaskGraph[];

@@ -517,7 +517,12 @@ function stress(s: Story): void {
   }
   for (let i = 0; i < 3; i++) s.ledger.hubCall(qing.sessionId, "router.report", { summary: `第 ${i + 1} 批抓取完成，失败率 ${(0.5 + i * 0.2).toFixed(1)}%，详见报告。` });
   for (let i = 0; i < 4; i++) {
-    s.ledger.hubCall(qing.sessionId, "ask", { text: `第 ${i + 1} 个待拍板：这个站点的抓取频率要不要从每小时一次降到每天一次？对方最近明显在限流，依据见上面的失败率曲线和日志摘要。`.repeat(i === 0 ? 3 : 1), options: ["降到每天", "保持每小时"] });
+    const question = `第 ${i + 1} 个待拍板：这个站点的抓取频率要不要从每小时一次降到每天一次？`;
+    const context = "对方最近明显在限流，依据见上面的失败率曲线和日志摘要。";
+    const text = i === 0
+      ? `${question}\n\n${context}连续三天的日志显示，整点集中抓取后，站点会先返回 429，再延长下一次请求的等待时间。我们已暂停失败请求的自动重试，仍有一批站点直到次日才恢复。改为每天抓取后可以减少重复请求，代价是当天新增的内容最晚要到次日入库。请结合报告中的失败率和内容时效决定。`
+      : question + context;
+    s.ledger.hubCall(qing.sessionId, "ask", { text, options: ["降到每天", "保持每小时"] });
   }
   s.routerCommand("把所有抓取任务的失败率汇总一下，按站点排序，超过 5% 的标红", "answered", { intent: "answer", reply: "汇总如下：\n\n| 站点 | 失败率 |\n| --- | --- |\n| a.example | 6.1% |\n| b.example | 0.4% |", actions: [] });
 }

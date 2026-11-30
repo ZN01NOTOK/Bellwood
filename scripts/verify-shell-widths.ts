@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
 import type { Browser, Page } from "playwright";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
-import { SHELL_CHAT_USABLE_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
+import { DESKTOP_WINDOW_MIN_PX, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
 // Copies of UI_SCALES and UI_SCALE_KEY: src/web/ui-scale.ts needs the DOM lib, which scripts/ compile without.
 const SCALES = ["sm", "md", "lg", "xl"] as const;
 const SCALE_KEY = "agent-hub.uiScale";
-// The desktop window minimum keeps the columns side by side at every scale.
-const DESKTOP_MIN_PX = 860;
-// A narrower browser window: side by side or one column, depending on the scale.
-const BROWSER_PX = 700;
-// Phone-width windows with a mouse: too narrow for the PM column beside a usable conversation at any scale.
-const ONE_COLUMN_PX = [400, 375] as const;
 const WIDE_PX = 1280;
 const HEIGHT_PX = 800;
 const DRAFT = "narrow window";
@@ -24,6 +18,8 @@ interface ShellWidths {
   chatPx: number | null;
   panelPx: number | null;
   scrollPx: number;
+  shellPx: number | null;
+  floorPx: number;
 }
 
 interface BrowserGlobal {
@@ -33,7 +29,7 @@ interface BrowserGlobal {
       getAttribute(name: string): string | null;
     } | null;
     documentElement: { scrollWidth: number };
-    querySelector(selector: string): { getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
+    querySelector(selector: string): { style: { minWidth: string }; getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
     elementFromPoint(x: number, y: number): unknown;
   };
   getComputedStyle(el: unknown): { fontSize: string; outlineStyle: string; outlineWidth: string };
@@ -60,6 +56,8 @@ async function settledWidths(page: Page): Promise<ShellWidths> {
         listPx: width('[data-panel][id="list"]'),
         chatPx: width('[data-panel][id="chat"]'),
         panelPx: width('[data-panel][id="panel"]'),
+        shellPx: width('[data-shell="desktop"]'),
+        floorPx: Number.parseFloat(g.document.querySelector('[data-shell="desktop"]')?.style.minWidth ?? ""),
         scrollPx: g.document.documentElement.scrollWidth,
       };
       return JSON.stringify(m);
@@ -77,17 +75,15 @@ async function settledWidths(page: Page): Promise<ShellWidths> {
 function assertColumns(m: ShellWidths, label: string): void {
   assert.equal(m.shell, "desktop", `${label}: expected the PM column beside the conversation, got the ${m.shell} shell`);
   const listMinPx = SHELL_LIST_REM.min * m.rootPx;
-  const chatUsablePx = SHELL_CHAT_USABLE_REM * m.rootPx;
+  const chatUsablePx = SHELL_CHAT_MIN_REM * m.rootPx;
   assert.ok(m.listPx !== null && m.listPx >= listMinPx - 0.5, `${label}: PM column ${m.listPx}px is under its ${listMinPx}px minimum`);
   assert.ok(m.chatPx !== null && m.chatPx >= chatUsablePx - 1, `${label}: conversation ${m.chatPx}px is under its usable ${chatUsablePx}px`);
 }
 
-/** Postcondition: from a conversation in the single-column shell, goes back to the project list, opens a project, and types. */
-async function openProjectAndType(page: Page, label: string): Promise<void> {
-  await page.getByRole("button", { name: "Back", exact: true }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-  await page.locator('section[aria-label="Project managers"] .project-row > button').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+async function typeNarrowDraft(page: Page, label: string): Promise<void> {
   const draft = page.locator("main.chat-main .composer-frame textarea");
   await draft.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+  await draft.scrollIntoViewIfNeeded();
   const onTop = await draft.evaluate((el) => {
     const r = (el as unknown as Box).getBoundingClientRect();
     const g = globalThis as unknown as BrowserGlobal;
@@ -119,17 +115,13 @@ async function verifyWorkPanelRoundTrip(page: Page): Promise<void> {
   assert.ok(initial.panelPx !== null && initial.panelPx > SHELL_PANEL_REM.default * initial.rootPx, "Keyboard resize did not widen the work panel");
   assert.ok(saved !== null, "Keyboard resize did not save a width");
 
-  const narrow = await atWidth(1249);
-  const stacked = await atWidth(1248);
-  const unstacked = await atWidth(1249);
-  const restored = await atWidth(1800);
-  assert.ok(narrow.chatPx !== null && stacked.chatPx === null && unstacked.chatPx !== null, "Expected three columns before and after the stack tier");
-  for (const widths of [narrow, unstacked]) {
-    assert.ok(
-      widths.listPx !== null && stacked.listPx !== null && Math.abs(widths.listPx - stacked.listPx) <= 0.1,
-      `PM column jumped between 1249px (${widths.listPx}px) and 1248px (${stacked.listPx}px)`,
-    );
+  for (const width of [1084, DESKTOP_WINDOW_MIN_PX.width, 700]) {
+    const widths = await atWidth(width);
+    assertColumns(widths, `Work panel at ${width}px`);
+    assert.ok(widths.panelPx !== null && widths.panelPx >= SHELL_PANEL_REM.min * widths.rootPx - 0.5);
+    assert.equal(widths.shellPx, Math.max(width, widths.floorPx));
   }
+  const restored = await atWidth(1800);
   assert.ok(
     restored.listPx !== null && initial.listPx !== null && Math.abs(restored.listPx - initial.listPx) <= 0.25 &&
       restored.panelPx !== null && Math.abs(restored.panelPx - initial.panelPx) <= 0.25,
@@ -138,12 +130,6 @@ async function verifyWorkPanelRoundTrip(page: Page): Promise<void> {
   assert.equal(await readSaved(), saved, "Resizing the window changed the saved pane widths");
 }
 
-/**
- * Postcondition: with the work panel closed, at every interface scale: the desktop window minimum keeps the PM column at
- * its minimum beside a usable conversation; a narrower browser window does the same or switches to the single-column
- * shell; phone-width mouse windows use the single-column shell, where a project opens and its composer takes typing; a
- * wide window brings the columns back with the draft; and the page never scrolls sideways.
- */
 export async function verifyShellWidths(browser: Browser, loginUrl: string, origin: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: WIDE_PX, height: HEIGHT_PX } });
   try {
@@ -164,23 +150,20 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       await page.locator('[data-panel][id="list"]').waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
-      for (const width of [DESKTOP_MIN_PX, BROWSER_PX, ...ONE_COLUMN_PX]) {
+      for (const width of [DESKTOP_WINDOW_MIN_PX.width, 700, 480, 375]) {
         const label = `${scale} at ${width}px`;
         await page.setViewportSize({ width, height: HEIGHT_PX });
         const m = await settledWidths(page);
         assert.ok(m.scrollPx <= width, `${label}: page scrolls sideways (${m.scrollPx}px)`);
-        if (width === DESKTOP_MIN_PX || (width === BROWSER_PX && m.shell === "desktop")) {
-          assertColumns(m, label);
-          continue;
-        }
-        assert.equal(m.shell, "mobile", `${label}: expected the single-column shell, got the ${m.shell} shell with a ${m.chatPx}px conversation`);
-        if (width !== BROWSER_PX) await openProjectAndType(page, label);
+        assertColumns(m, label);
+        assert.equal(m.shellPx, Math.max(width, m.floorPx));
+        if (width === 375) await typeNarrowDraft(page, label);
       }
 
       await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });
       assertColumns(await settledWidths(page), `${scale} back at ${WIDE_PX}px`);
       const draft = page.locator("#chat .composer-frame textarea");
-      assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in one column is gone`);
+      assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in the narrow window is gone`);
       await draft.fill("");
 
       if (scale === "md") {

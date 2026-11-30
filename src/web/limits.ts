@@ -10,16 +10,15 @@ export const MINUTE_TICK_MS = 60_000;
 
 // Workbench column widths are rem so they follow the interface scale.
 export const SHELL_RAIL_REM = 4.5;
-export const SHELL_LIST_REM = { min: 13.75, default: 16.5, max: 25 } as const;
-export const SHELL_PANEL_REM = { min: 22.5, default: 40, max: 50 } as const;
-export const SHELL_CHAT_MIN_REM = 30;
-// The narrowest conversation that stays usable beside the PM column: about 42 characters per composer line, Worker report
-// titles and ask-card rows on one line. Narrower windows switch to the single-column shell.
-export const SHELL_CHAT_USABLE_REM = 20;
+export const SHELL_LIST_REM = { min: 11.5, default: 16.5, max: 25 } as const;
+export const SHELL_PANEL_REM = { min: 18, default: 28, max: 50 } as const;
+export const SHELL_CHAT_MIN_REM = 20;
 // The frame's 6px inset around the panels and the 4px gap before the side panel, in px like every line; the list and the
 // conversation sheet join with no gap. styles.css keeps the same values in --frame-inset and --shell-gap.
 export const SHELL_FRAME_PX = 6;
 export const SHELL_GAP_PX = 4;
+// Native macOS and Windows desktop minimum window bounds fitting four columns at Compact and Default scales.
+export const DESKTOP_WINDOW_MIN_PX = { width: 960, height: 560 } as const;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;

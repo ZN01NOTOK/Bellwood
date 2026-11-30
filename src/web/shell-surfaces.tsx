@@ -65,10 +65,10 @@ function useSurface(id: SurfaceId) {
   return surfaceOf(id);
 }
 
-export function Surface({ id, children, visible = true }: { id: SurfaceId; children: ReactNode; visible?: boolean }) {
+export function Surface({ id, children }: { id: SurfaceId; children: ReactNode }) {
   const surface = useSurface(id);
   const shown = useSyncExternalStore(surface.subscribe, surface.shown);
-  return createPortal(<Activity mode={shown && visible ? "visible" : "hidden"}>{children}</Activity>, surface.element);
+  return createPortal(<Activity mode={shown ? "visible" : "hidden"}>{children}</Activity>, surface.element);
 }
 
 export function SurfaceOutlet({ id, className = "contents" }: { id: SurfaceId; className?: string }) {

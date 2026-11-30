@@ -1419,19 +1419,19 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     });
   });
 
-  it("窄窗：项目列表在原头像条宽度区间和窗口下限都保留搜索框、头像和名字，右栏盖住对话", async () => {
+  it("keeps the project search, avatars and names beside chat at narrow desktop widths", async () => {
     const resizeShell = installShellSize();
     await boot(crowd());
-    for (const width of [1141, 1100, 994, 860]) {
+    for (const width of [1084, 960, 700]) {
       resizeShell(width);
       const listRegion = screen.getByRole("region", { name: "This computer" });
       expect(listRegion).not.toHaveClass("w-18");
       expect(within(listRegion).getByRole("searchbox", { name: "Search conversations" })).toBeInTheDocument();
       expect(within(listRegion).getByTitle("老马").closest(".project-row")?.querySelector(".avatar-tile")).not.toBeNull();
-      expect(rail()).toHaveAttribute("data-layout", "stack");
+      expect(rail()).toHaveAttribute("data-layout", "side");
     }
-    resizeShell(1249);
-    expect(rail()).not.toHaveAttribute("data-layout", "stack");
+    resizeShell(1440);
+    expect(rail()).toHaveAttribute("data-layout", "side");
     expect(screen.getByRole("region", { name: "This computer" })).not.toHaveClass("w-18");
   });
 
@@ -1461,15 +1461,15 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     expect(rail()).not.toBeInTheDocument();
   });
 
-  it("窄窗 stack 档：侧栏叠盖主对话且不销毁聊天状态，点 Worker 切换详情、返回工作面板再关掉恢复对话", async () => {
+  it("keeps the conversation and draft visible while navigating Worker detail in a narrow desktop window", async () => {
     const resizeShell = installShellSize();
     const user = userEvent.setup();
     await boot(crowd());
     const mainBefore = screen.getByRole("main");
-    await user.type(within(mainBefore).getByRole("textbox", { name: "Message" }), "kept in stack");
-    resizeShell(720);
-    expect(rail()).toHaveAttribute("data-layout", "stack");
-    expect(screen.queryByRole("main")).toBeNull();
+    await user.type(within(mainBefore).getByRole("textbox", { name: "Message" }), "narrow draft");
+    resizeShell(960);
+    expect(rail()).toHaveAttribute("data-layout", "side");
+    expect(screen.getByRole("main")).toBe(mainBefore);
     await user.click(within(workerGroup()).getByRole("button", { name: /修 X/ }));
     expect(screen.getByRole("complementary", { name: "修 X" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to 小林" }));
@@ -1478,7 +1478,7 @@ describe("右栏工作面板（Active、Completed、Info 与 Worker 详情，推
     await user.click(screen.getByRole("button", { name: "Close work panel" }));
     expect(screen.getByRole("main")).toBe(mainBefore);
     expect(screen.getByRole("main")).toBeVisible();
-    expect(within(mainBefore).getByRole("textbox", { name: "Message" })).toHaveValue("kept in stack");
+    expect(within(mainBefore).getByRole("textbox", { name: "Message" })).toHaveValue("narrow draft");
   });
 });
 

@@ -431,7 +431,7 @@ function EventRow({
         <EventLabel label={tag} danger={danger} />
         {children}
       </p>
-      {trailing && <div className="flex items-center gap-1">{trailing}</div>}
+      {trailing && <div className="flex shrink-0 items-center gap-1">{trailing}</div>}
     </div>
   );
 }
@@ -456,14 +456,14 @@ function CollapsibleEvent({
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 overflow-hidden rounded-sm", className)} data-side="left" data-notice={notice || undefined} data-event={event}>
-      <CollapsibleTrigger aria-label={text} className={cn(EVENT_ROW, EVENT_TRIGGER)} disabled={children === null}>
+      <CollapsibleTrigger aria-label={text} className={cn(EVENT_ROW, EVENT_TRIGGER, open && "items-start")} disabled={children === null}>
         <EventIcon icon={icon} />
         <span className={open ? "min-w-0 text-muted-foreground [overflow-wrap:anywhere]" : EVENT_TEXT} title={open ? undefined : text}>
           <EventLabel label={tag} />
           {text}
         </span>
       </CollapsibleTrigger>
-      {children !== null && <CollapsibleContent className="pt-1 pr-1 pb-1 pl-5.5">{children}</CollapsibleContent>}
+      {children !== null && <CollapsibleContent className="pt-1 pr-1 pb-1 pl-5.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{children}</CollapsibleContent>}
     </Collapsible>
   );
 }
@@ -474,7 +474,7 @@ function ScheduleRun({ text }: { text: string }) {
   const body = (match?.[2] ?? text).trim();
   return (
     <CollapsibleEvent icon={Clock} tag="Scheduled" text={title} event="schedule.run" className="mt-2">
-      {body === "" ? null : <p className={cn("leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", SECONDARY)}>{body}</p>}
+      {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );
 }
@@ -492,7 +492,7 @@ function WakeupNotice({ text, tag, inTurn }: { text: string; tag: string; inTurn
   const body = (match?.[2] ?? "").trim();
   return (
     <CollapsibleEvent icon={Bell} tag={tag} text={title} event="pm.wakeup" className={inTurn ? "" : "mt-2"}>
-      {body === "" ? null : <p className={cn("leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", SECONDARY)}>{body}</p>}
+      {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );
 }
@@ -502,7 +502,7 @@ function SessionRenewed({ text, handover }: { text: string; handover: string }) 
   return (
     <CollapsibleEvent icon={RefreshCw} tag="Session" text={text} event="session.renewed" className="mt-2" notice>
       {body === "" ? null : (
-        <div className={cn("leading-relaxed [overflow-wrap:anywhere]", SECONDARY)} data-handover>
+        <div data-handover>
           <Markdown text={body} />
         </div>
       )}

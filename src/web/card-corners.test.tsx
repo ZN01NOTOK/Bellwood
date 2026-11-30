@@ -323,6 +323,8 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
     scheduleTrigger.focus();
     await userEvent.keyboard("{Enter}");
     expect(scheduleTrigger).toHaveAttribute("data-state", "open");
+    expect(scheduleTrigger).toHaveClass("items-start");
+    expect(screen.getByText("Run smoke verification").parentElement).toHaveClass("text-xs");
     expect(scheduleTrigger.querySelector("span")).not.toHaveClass("truncate");
     await userEvent.keyboard(" ");
     expect(scheduleTrigger).toHaveAttribute("aria-expanded", "false");

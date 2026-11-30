@@ -54,7 +54,7 @@ function ReturnForm({ onOpenChange, onSubmit, initialSummary, draftError, drafti
   </Dialog>;
 }
 
-export function ReturnToPmAction({ conversationId, pmName }: { conversationId: number; pmName: string }) {
+export function ReturnToPmAction({ conversationId, pmName, onExited }: { conversationId: number; pmName: string; onExited?: () => void }) {
   const client = useClient();
   const [draft, setDraft] = useState<{ summary: string; throughMessageId: number; error?: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,6 +70,9 @@ export function ReturnToPmAction({ conversationId, pmName }: { conversationId: n
   return <>
     <Button variant="ghost" size="sm" disabled={busy} onClick={() => void open()}>Send to PM</Button>
     {draft && <ReturnToPmDialog open pmName={pmName} conversationId={conversationId} initialSummary={draft.summary} draftError={draft.error} onOpenChange={() => setDraft(null)}
-      onSubmit={async input => { await client.returnSideChat(conversationId, { ...input, throughMessageId: draft.throughMessageId }); }} />}
+      onSubmit={async input => {
+        const res = await client.returnSideChat(conversationId, { ...input, throughMessageId: draft.throughMessageId });
+        if (res.ended) onExited?.();
+      }} />}
   </>;
 }

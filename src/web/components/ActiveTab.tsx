@@ -23,6 +23,10 @@ export interface ActiveTabProps {
   onOpenAsk: (id: MessageId) => void;
   /** The expand icon on a graph section. */
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
+  /** Inline quick-close action for open side chats in the Active list. */
+  onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
+  /** Side-chat conversation IDs whose close request is currently in flight. */
+  closingSideChatIds?: ReadonlySet<ConversationId>;
 }
 
 const GraphSection = memo(function GraphSection({

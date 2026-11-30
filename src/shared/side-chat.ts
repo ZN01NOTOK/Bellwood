@@ -122,3 +122,19 @@ export function deriveSideChatTitleFromMessage(text: string): string {
 export function formatSideChatReturnText(input: { workerId: WorkerId; title: string; summary: string }): string {
   return `分身侧聊 #${input.workerId}「${input.title}」的讨论结论：\n\n${input.summary}`;
 }
+
+/**
+ * Precondition: pmName is the owning Project Manager's display name (may be blank for fallback handling).
+ * Postcondition: returns the client-rendered Chinese intro message shown on entering a side chat; never persisted to SQLite or injected into LLM prompts.
+ */
+export function buildSideChatIntroMessage(_pmName: string): string {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: text is raw composer text and attachmentCount is the number of staged files.
+ * Postcondition: returns true only when at least one non-whitespace character or staged file exists so empty side chats are never lazily created.
+ */
+export function hasSideChatInitialInput(_text: string, _attachmentCount: number): boolean {
+  throw new Error("Not implemented");
+}

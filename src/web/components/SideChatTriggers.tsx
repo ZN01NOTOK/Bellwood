@@ -6,6 +6,9 @@ export interface SideChatHeaderButtonProps {
   openCount: number;
   disabled: boolean;
   busy?: boolean;
+  pmName?: string;
+  pmBusy?: boolean;
+  active?: boolean;
   onStartSideChat: () => void;
 }
 

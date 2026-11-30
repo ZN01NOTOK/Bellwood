@@ -24,17 +24,13 @@
 
 ### Decisions needed
 
-Decision Card #595 already settled the core architecture: extend `WorkerKind` to reuse the `Worker` pipeline and produce prototypes before implementation. Confirm the following user-visible interface and boundary details with the rendered `2x` prototypes in `/tmp/pm-side-chat-context/prototypes/` before implementation starts:
+> Note: The web interaction flow (labeled header entry, client-only lazy draft creation with PM intro message, return-target navigation back to Worker/list views, unified `Send to PM` and `Close without sending` action bar, and inline `Active` list quick-close) is superseded by [Project Manager side chat UX redesign](pm-side-chat-ux-redesign.md). The backend `WorkerKind`, SQLite tables, read-only sandbox, and prompt-cache boundaries below remain active.
 
-1. **Entry points and busy draft handoff.**
-   - **Option A (Recommended):** Keep a permanent `32px` ghost icon button (`New side chat`) beside the work panel toggle in the main conversation header, plus a contextual icon button inside the main composer action row that appears only when the main PM is busy and the user has typed text or staged files, moving the draft and attachments into a new side chat in one click. See `01-idle-header.png`, `02-idle-header-hover.png`, `03-busy-composer.png`, and `04-busy-composer-hover.png`.
-   - **Option B:** Keep only the header icon button and require manual copy-paste when the user discovers the PM is busy mid-sentence.
-2. **Return-to-PM confirmation and main-stream card.**
-   - **Option A (Recommended):** Keep the main conversation stream free of side-chat turns. Show a `Send to PM` text action in the side-chat detail header that opens a `max-w-110` Info-style dialog with a prefilled editable summary and an `End side chat` switch (default on). Submitting queues one `side_chat_returned` turn to the main PM (never interrupting an active turn) and renders a single-line `ThreadCard` with the PM slime avatar in the main stream. See `05-desktop-side-by-side.png`, `07-return-dialog.png`, and `08-returned-thread-card.png`.
-   - **Option B:** Automatically summarize and post back to the main PM whenever the user closes a side chat.
-3. **Project requirement in v1 (`workers.project_id NOT NULL`).**
-   - **Option A (Recommended):** Keep `workers.project_id NOT NULL` unchanged so `migrations/0063_worker_side_chats.sql` stays purely additive and avoids rebuilding the `workers` table. Hide side-chat triggers on PMs without a project (those PMs cannot run Workers or Task Graphs) and return HTTP 400 if requested directly.
-   - **Option B:** Rebuild `workers` in migration `0063` to make `project_id` nullable and allow side chats on project-less PMs.
+Decision Card #595 settled the core backend architecture: extend `WorkerKind` to reuse the `Worker` pipeline.
+
+1. **Busy draft handoff.** Keep the contextual busy-composer button that appears when the main PM is busy and the user has typed text or staged files, moving the non-empty draft and attachments into a new side chat in one click. Header entry behavior is defined in [Project Manager side chat UX redesign](pm-side-chat-ux-redesign.md).
+2. **Return-to-PM main-stream card.** Keep the main conversation stream free of side-chat turns. Submitting a confirmed summary queues one `side_chat_returned` turn to the main PM (never interrupting an active turn) and renders a single-line `ThreadCard` with the PM slime avatar in the main stream. Action-bar placement and close controls are defined in [Project Manager side chat UX redesign](pm-side-chat-ux-redesign.md).
+3. **Project requirement in v1 (`workers.project_id NOT NULL`).** Keep `workers.project_id NOT NULL` unchanged so `migrations/0063_worker_side_chats.sql` stays purely additive and avoids rebuilding the `workers` table. Hide side-chat triggers on PMs without a project and return HTTP 400 if requested directly.
 
 ---
 
@@ -227,19 +223,19 @@ Every scenario below states what happens first, what happens next, and what the 
 
 - **S1. Fork while main PM is busy without interrupting work (User quote 1, 2, 3; Card #595).**
   - First: The main PM has an active project and is mid-turn running a long tool call or background Task Graph step.
-  - Next: The user clicks **New side chat** in the conversation header (or types a draft with an attachment in the main composer and clicks the busy-composer **Move to side chat** button).
-  - User sees: A new side chat opens immediately in the right `WorkPanel` (`#/w/<id>`) without waiting for or interrupting the main PM. The draft and staged files move into the side chat and send on turn 1 while the main PM continues its active turn undisturbed.
+  - Next: The user sends the first message from the side-chat draft pane (see [Project Manager side chat UX redesign](pm-side-chat-ux-redesign.md)) or types a draft with an attachment in the main composer and clicks the busy-composer **Move to side chat** button.
+  - User sees: A new side chat is created and opens in the right `WorkPanel` (`#/w/<id>`) without waiting for or interrupting the main PM. The draft and staged files move into the side chat and send on turn 1 while the main PM continues its active turn undisturbed.
 - **S2. Two consecutive turns in the same side chat with stable context and cache (Category 1: Two consecutive turns).**
   - First: The user sends a first question in a new side chat. Turn 1 injects the budgeted SQLite snapshot preamble (generation anchor, pre-cut messages, live `pmAgendaOf`, `pendingAsksOfPm`, and main PM running-turn preview) and records `session_preamble_seen`.
   - Next: After turn 1 replies, the user sends a second follow-up message in the same side chat.
   - User sees: Turn 1 answers with full awareness of the PM's project, persona, and live tasks without outputting a 9-field report block. Turn 2 continues naturally without re-injecting the preamble, keeping the system prompt and prior turns untouched so `TokenUsage.cacheRead` hits on turn 2.
 - **S3. Explicit `Send to PM` confirmation and single-line `ThreadCard` return (User quote 1, 2; Card #595).**
-  - First: After two turns in a side chat, the user clicks **Send to PM** in the side-chat detail header.
-  - Next: The **Send to <PM name>** dialog opens, drafts a concise summary (editable at any time), leaves **End side chat** enabled, and the user clicks **Send**.
+  - First: After two turns in a side chat, the user clicks **Send to PM** in the side-chat action bar.
+  - Next: The **Send to <PM name>** dialog opens, drafts a concise summary (editable at any time), leaves **Close side chat after sending** enabled, and the user submits.
   - User sees: The side chat ends and moves to **Completed** with `done` status. Zero intermediate side-chat turns appear in the main conversation; exactly one compact `ThreadCard` row with the PM slime avatar appears in the main stream, clicking it reopens the archived side chat in the right panel, and the main PM queues and processes the returned summary after its active turn finishes.
-- **S4. Staged return keeping side chat open and silent discard (Settled rule).**
-  - First: The user clicks **Send to PM**, toggles **End side chat** off, and clicks **Send**; later the user opens the `...` menu and clicks **End**.
-  - Next: The first return posts one `ThreadCard` with `clientId` deduplication and leaves the side chat open for more turns; clicking **End** closes the side chat without sending another message to the main PM.
+- **S4. Staged return keeping side chat open and silent close (Settled rule).**
+  - First: The user clicks **Send to PM**, toggles **Close side chat after sending** off, and submits; later the user clicks **Close without sending** (or the inline close button in `Active -> Side chats`).
+  - Next: The first return posts one `ThreadCard` with `clientId` deduplication and leaves the side chat open for more turns; closing ends the side chat without sending another message to the main PM.
   - User sees: Both staged return and silent close behave predictably; retrying the same `Send` `clientId` never inserts a duplicate `ThreadCard`.
 - **S5. Daemon restart mid-operation (Category 2: Restart mid-operation).**
   - First: A side chat has an in-flight turn or a queued `side_chat_returned` message waiting behind a busy main PM turn when the daemon shuts down and restarts.

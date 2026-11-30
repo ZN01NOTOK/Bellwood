@@ -10,7 +10,7 @@ export interface WorkerLineSummary {
 }
 
 export function isWorkerEndLine(line: WorkerMessageMeta): boolean {
-  return line.event === "ended" || line.event === "worktree_failed";
+  return line.event === "ended" || line.event === "worktree_failed" || (line.event === "side_chat_returned" && line.endAfterSend === true);
 }
 
 export function workerLineSummaries(

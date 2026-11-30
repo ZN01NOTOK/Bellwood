@@ -77,7 +77,7 @@ describe("agent 消息布局", () => {
     expect(css).toMatch(/\.markdown \.md-code-body,[^{]*\{[^}]*overflow-x:\s*auto/);
   });
 
-  it("用户消息气泡用直角与 bg-bubble-me", () => {
+  it("用户消息气泡用 rounded-sm 与 bg-bubble-me", () => {
     const { container } = render(
       <MessageBubble message={makeUserMessage({ id: 2, text: "你好" })} identity={identity} head actions={actions} />,
     );

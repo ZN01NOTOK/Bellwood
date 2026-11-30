@@ -80,4 +80,30 @@ describe("createResourceDecisionsStore", () => {
     expect(store.pruneMissing(new Set(), new Set(["worktree"]))).toBe(1);
     expect(store.list().map((r) => `${r.kind}:${r.targetKey}`).sort()).toEqual(["git_branch:1:hub/a", "process:99:s1:abc"]);
   });
+
+  it("D1: preserves only decisions matched by options.preserve while pruning stale decisions in scanned kinds", () => {
+    const store = createResourceDecisionsStore(db);
+    store.keep("git_branch", "1:hub/stale", "unmerged_ended_branch", 1_000);
+    store.keep("git_branch", "1:hub/live", "unmerged_ended_branch", 2_000);
+    store.keep("git_branch", "2:hub/unmounted", "unmerged_ended_branch", 3_000);
+    store.keep("git_branch", "3:hub/legacy-non-git", "unmerged_ended_branch", 4_000);
+    store.keep("git_branch", "bad-key", "unmerged_ended_branch", 5_000);
+    store.keep("worktree", "99", "uncommitted_changes", 6_000);
+
+    const pruned = store.pruneMissing(
+      new Set(["git_branch:1:hub/live"]),
+      new Set(["worktree", "git_branch"]),
+      {
+        preserve: (row) =>
+          row.kind === "git_branch" && (row.targetKey.startsWith("2:") || !/^\d+:/.test(row.targetKey)),
+      },
+    );
+
+    expect(pruned).toBe(3);
+    expect(store.list().map((r) => `${r.kind}:${r.targetKey}`).sort()).toEqual([
+      "git_branch:1:hub/live",
+      "git_branch:2:hub/unmounted",
+      "git_branch:bad-key",
+    ]);
+  });
 });

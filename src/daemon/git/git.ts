@@ -14,6 +14,7 @@ export const GIT_READONLY_ENV: Readonly<Record<string, string>> = { GIT_OPTIONAL
 
 export interface GitOptions {
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface AddWorktreeOptions extends GitOptions {
@@ -33,6 +34,7 @@ export type GitErrorKind =
   | "git_missing"
   | "timeout"
   | "git_failed"
+  | "not_a_repo"
   | "branch_taken"
   | "path_taken";
 
@@ -45,7 +47,7 @@ export class GitError extends Error {
   }
 }
 
-interface GitRun {
+export interface GitRun {
   code: number;
   stdout: string;
   stderr: string;
@@ -128,6 +130,26 @@ export function runGit(
 export function failedGit(what: string, run: GitRun): GitError {
   const detail = run.stderr.trim() || run.stdout.trim() || `退出码 ${run.code}`;
   return new GitError("git_failed", `${what} 失败：${detail}`);
+}
+
+/**
+ * Precondition: folder is a path passed to git -C and args are git subcommand arguments.
+ * Postcondition: runs git with background lock-avoidance and auto-maintenance-disabled args (core.fsmonitor=false, gc.auto=0, maintenance.auto=false) and env (GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, LC_ALL=C); when options.signal is already aborted or aborts mid-flight, kills the child process immediately and rejects with an AbortError rather than GitError("timeout").
+ */
+export function runGitBackground(
+  _folder: string,
+  _args: readonly string[],
+  _options: GitOptions & { extraEnv?: Readonly<Record<string, string>>; stdin?: string } = {},
+): Promise<GitRun> {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Precondition: folder is a filesystem path and run came from a git invocation executed with LC_ALL=C.
+ * Postcondition: returns true only when folder exists as a directory, has no .git entry (file, directory, or symlink), and git exited 128 reporting repository discovery failure; missing folders, corrupt .git directories, and broken .git files return false.
+ */
+export function isPlainNonGitDirectory(_folder: string, _run: Pick<GitRun, "code" | "stderr">): boolean {
+  throw new Error("Not implemented");
 }
 
 const failed = failedGit;
@@ -307,7 +329,7 @@ export type WorktreeRemovalProbe =
       untrackedCount: number;
       samplePaths: string[];
     }
-  | { kind: "failed"; error: string };
+  | { kind: "failed"; error: string; timedOut?: boolean };
 
 const MISSING_TRACKED_FILE = "1 .D N... ";
 
@@ -493,7 +515,7 @@ export function inspectWorktreeLink(worktreePath: string): WorktreeLink {
   return existsSync(join(target, "HEAD")) ? "linked" : "orphan";
 }
 
-export type OrphanContentProbe = { kind: "ok"; hasContent: boolean; samplePaths?: string[]; dirtyCount?: number } | { kind: "failed"; error: string };
+export type OrphanContentProbe = { kind: "ok"; hasContent: boolean; samplePaths?: string[]; dirtyCount?: number } | { kind: "failed"; error: string; timedOut?: boolean };
 
 export interface ProbeOrphanOptions extends GitOptions {
   /** After the branch is deleted and main moves on, untouched files in an orphan dir still match the base commit, so it is included to avoid false positives. */

@@ -7,6 +7,7 @@ export {
   inspectWorktreeLink,
   isBranchMergedToMain,
   isCommitMergedToMain,
+  isPlainNonGitDirectory,
   isRepoWithCommit,
   moveWorktree,
   parseDiffNumstatZ,
@@ -18,6 +19,7 @@ export {
   pruneWorktrees,
   realpathLoose,
   resolveCommit,
+  runGitBackground,
 } from "./git.ts";
 export {
   countCommitsAheadOfMain,

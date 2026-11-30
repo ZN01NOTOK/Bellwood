@@ -61,28 +61,38 @@ export interface BranchCleanupResult {
   readonly deleted: readonly { repoFolder: string; branch: string }[];
   readonly held: readonly HeldBranchResource[];
   readonly repos: readonly BranchRepoUsage[];
-  /** False when a repository could not be scanned, so its held branches are unknown rather than gone. */
+  /** False when any active repository scan failed or had a partial branch-verdict error, so its held branches are unknown rather than gone. */
   readonly complete: boolean;
+  /** Sorted, deduplicated active project IDs whose repository could not be scanned completely; plain non-git directories are excluded. */
+  readonly incompleteProjectIds: readonly ProjectId[];
 }
 
 export interface BranchCleanup {
   /**
    * Precondition: none.
-   * Postcondition: deletes up to batchLimit eligible merged managed branches not checked out in any worktree and returns summary counts and held unmerged branches.
+   * Postcondition: deletes up to batchLimit eligible merged managed branches not checked out in any worktree and returns summary counts, held unmerged branches, and per-project completeness.
    */
   runOnce(): Promise<BranchCleanupResult>;
 
   /**
    * Precondition: none.
-   * Postcondition: inspects active project repos without mutating git state and returns per-repo counts and held unmerged branches.
+   * Postcondition: inspects active project repos without mutating git state and returns per-repo counts, held unmerged branches, and per-project completeness.
    */
-  inspect(): Promise<Pick<BranchCleanupResult, "held" | "repos" | "complete">>;
+  inspect(): Promise<Pick<BranchCleanupResult, "held" | "repos" | "complete" | "incompleteProjectIds">>;
 
   /**
    * Precondition: repoFolder belongs to a known project and branch is a managed hub/* branch not checked out or active.
    * Postcondition: force-deletes the local branch after re-verifying it is not active or checked out; throws if protected or active.
    */
   discardBranch(repoFolder: string, branch: string): Promise<void>;
+}
+
+/**
+ * Precondition: targetKey is the targetKey value of a resource_decisions row with kind "git_branch".
+ * Postcondition: returns the positive integer projectId encoded before the first ":" separator, or null if targetKey is malformed.
+ */
+export function branchDecisionProjectId(_targetKey: string): ProjectId | null {
+  throw new Error("Not implemented");
 }
 
 const MANAGED_BRANCH_PREFIX = "hub/";
@@ -282,7 +292,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
           unmergedHeldCount: scan.held.length,
         });
       }
-      return { held, repos, complete };
+      return { held, repos, complete, incompleteProjectIds: [] };
     },
 
     async runOnce() {
@@ -328,7 +338,7 @@ export function createBranchCleanup(options: BranchCleanupOptions): BranchCleanu
       if (deleted.length > 0) {
         log(`${LOG_PREFIX} 已自动清理 ${deleted.length} 个已合并受管分支`);
       }
-      return { deleted, held, repos, complete };
+      return { deleted, held, repos, complete, incompleteProjectIds: [] };
     },
 
     async discardBranch(repoFolder, branch) {

@@ -1129,3 +1129,211 @@ describe("删到一半之后下一轮能接着删完", () => {
     expect(await cleanup.inspectHeldWorktrees()).toEqual([]);
   });
 });
+
+function resolveRealGit(): string {
+  return process.platform === "win32"
+    ? execFileSync("where.exe", ["git.exe"], { encoding: "utf8", windowsHide: true }).trim().split(/\r?\n/)[0]!.trim()
+    : execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+}
+
+describe("worktree cleanup deduplication, timeout containment, and abort acceptance", () => {
+  it("WT1: deduplicates git worktree prune to once per unique repository per batch and preserves .repo stages when prune fails", async () => {
+    const w1 = await spawnWorktreeWorker("dedupe-1");
+    const w2 = await spawnWorktreeWorker("dedupe-2");
+    const w3 = await spawnWorktreeWorker("dedupe-3");
+    for (const w of [w1, w2, w3]) endWorker(w.id);
+
+    const realGit = resolveRealGit();
+    const pruneLog = join(root, "prune-calls.log");
+    const failPruneFlag = join(root, "fail-prune.flag");
+    const binDir = join(root, "spy-prune-bin");
+    writeExecutableNodeScript(
+      join(binDir, "git"),
+      `
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const wtIdx = args.indexOf("worktree");
+if (wtIdx !== -1 && args[wtIdx + 1] === "prune") {
+  fs.appendFileSync(${JSON.stringify(pruneLog)}, "prune\\n");
+  if (fs.existsSync(${JSON.stringify(failPruneFlag)})) {
+    process.stderr.write("simulated prune failure\\n");
+    process.exit(1);
+  }
+}
+const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+process.exit(res.status ?? 1);
+`,
+    );
+    vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+
+    now += WORKTREE_RETENTION_MS + 1_000;
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (l) => logs.push(l), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([w1.id, w2.id, w3.id]);
+    expect(filesUnder(worktreesDir)).toEqual([]);
+    const pruneCalls = readFileSync(pruneLog, "utf8").trim().split("\n").filter(Boolean);
+    expect(pruneCalls).toHaveLength(1);
+
+    const w4 = await spawnWorktreeWorker("retry-prune-1");
+    const w5 = await spawnWorktreeWorker("retry-prune-2");
+    for (const w of [w4, w5]) endWorker(w.id);
+    now += WORKTREE_RETENTION_MS + 1_000;
+    writeFileSync(pruneLog, "");
+    writeFileSync(failPruneFlag, "1");
+
+    expect(await cleanup.runOnce()).toEqual([w4.id, w5.id]);
+    expect(readFileSync(pruneLog, "utf8").trim().split("\n").filter(Boolean)).toHaveLength(1);
+    const remainingFiles = filesUnder(join(worktreesDir, ".trash"));
+    expect(remainingFiles.length).toBe(2);
+    expect(remainingFiles.every((f) => f.endsWith(".repo"))).toBe(true);
+
+    rmSync(failPruneFlag);
+    writeFileSync(pruneLog, "");
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(readFileSync(pruneLog, "utf8").trim().split("\n").filter(Boolean)).toHaveLength(1);
+    expect(filesUnder(worktreesDir)).toEqual([]);
+  });
+
+  it("WT2: contains per-round timeout to one attempt on busy Repo A while still cleaning sibling Repo B, then recovers Repo A on the next round", async () => {
+    const repoB = join(root, "work", "repo-b");
+    mkdirSync(repoB, { recursive: true });
+    git(repoB, "init", "-q", "-b", "main");
+    git(repoB, "config", "core.autocrlf", "false");
+    writeFileSync(join(repoB, "README.md"), "b\n");
+    git(repoB, "add", "-A");
+    git(repoB, "commit", "-q", "-m", "init b");
+
+    const pmB = ledger.createPm({ name: "RepoBPM", mode: "manage_only", persona: "", folder: repoB });
+
+    const wA1 = await spawnWorktreeWorker("busy-a1");
+    const wA2 = await spawnWorktreeWorker("busy-a2");
+    for (const w of [wA1, wA2]) {
+      writeFileSync(join(w.worktreePath!, "a.txt"), `${w.id}\n`);
+      git(w.worktreePath!, "add", "-A");
+      git(w.worktreePath!, "commit", "-q", "-m", `work ${w.id}`);
+      endWorker(w.id);
+    }
+
+    const startedB = ledger.hubCall(
+      pmB.sessionId,
+      "worker.start",
+      { title: "clean-b1", task: "task b", vendor: "claude" },
+      { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+    ).data.worker;
+    const wtB = await addWorktree({ repoFolder: repoB, worktreePath: startedB.worktreePath!, branch: startedB.branch! });
+    ledger.onWorktreeCreated(startedB.id, wtB.baseCommit);
+    const wB1 = ledger.hubCall(pmB.sessionId, "worker.show", { workerId: startedB.id }).data.worker;
+    writeFileSync(join(wB1.worktreePath!, "b.txt"), "done\n");
+    git(wB1.worktreePath!, "add", "-A");
+    git(wB1.worktreePath!, "commit", "-q", "-m", "feat b");
+    git(repoB, "merge", "--no-ff", "-q", "-m", "merge b", wB1.branch!);
+    ledger.hubCall(pmB.sessionId, "worker.end", { workerId: wB1.id });
+
+    const realGit = resolveRealGit();
+    const repoATimeoutLog = join(root, "repo-a-timeouts.log");
+    const blockFlag = join(root, "block-repo-a.flag");
+    writeFileSync(blockFlag, "1");
+    const binDir = join(root, "timeout-contain-bin");
+    const normRepoA = realpathSync.native(repo);
+    writeExecutableNodeScript(
+      join(binDir, "git"),
+      `
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const cIdx = args.indexOf("-C");
+const targetDir = cIdx !== -1 ? args[cIdx + 1] : "";
+let resolvedTarget = targetDir;
+try { resolvedTarget = fs.realpathSync.native(targetDir); } catch {}
+if (fs.existsSync(${JSON.stringify(blockFlag)}) && resolvedTarget === ${JSON.stringify(normRepoA)}) {
+  fs.appendFileSync(${JSON.stringify(repoATimeoutLog)}, args.join(" ") + "\\n");
+  setInterval(() => {}, 60000);
+} else {
+  const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+  process.exit(res.status ?? 1);
+}
+`,
+    );
+    vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+
+    const cleanup = createWorktreeCleanup({
+      ledger,
+      worktreesDir,
+      log: (l) => logs.push(l),
+      now: () => now,
+      git: { timeoutMs: 1_500 },
+    });
+
+    const round1 = await cleanup.runOnce();
+    expect(round1).toEqual([wB1.id]);
+    expect(existsSync(wB1.worktreePath!)).toBe(false);
+    expect(existsSync(wA1.worktreePath!)).toBe(true);
+    expect(existsSync(wA2.worktreePath!)).toBe(true);
+    const repoACalls = readFileSync(repoATimeoutLog, "utf8").trim().split("\n").filter(Boolean);
+    expect(repoACalls).toHaveLength(1);
+
+    rmSync(blockFlag);
+    now += WORKTREE_RETENTION_MS + 1_000;
+    const round2 = await cleanup.runOnce();
+    expect(round2.sort((a, b) => a - b)).toEqual([wA1.id, wA2.id].sort((a, b) => a - b));
+    expect(existsSync(wA1.worktreePath!)).toBe(false);
+    expect(existsSync(wA2.worktreePath!)).toBe(false);
+  }, 15_000);
+
+  it("WT3: stop() aborts an in-flight hanging git command immediately and preserves .trash/<stage>/.repo for recovery on the next run", async () => {
+    const w = await spawnWorktreeWorker("abort-prune");
+    endWorker(w.id);
+
+    const realGit = resolveRealGit();
+    const startedMarker = join(root, "prune-hang.started");
+    const allowPruneFlag = join(root, "allow-prune.flag");
+    const binDir = join(root, "abort-prune-bin");
+    writeExecutableNodeScript(
+      join(binDir, "git"),
+      `
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+const wtIdx = args.indexOf("worktree");
+if (wtIdx !== -1 && args[wtIdx + 1] === "prune" && !fs.existsSync(${JSON.stringify(allowPruneFlag)})) {
+  fs.writeFileSync(${JSON.stringify(startedMarker)}, String(process.pid));
+  setInterval(() => {}, 60000);
+} else {
+  const res = spawnSync(${JSON.stringify(realGit)}, args, { stdio: "inherit", windowsHide: true });
+  process.exit(res.status ?? 1);
+}
+`,
+    );
+    vi.stubEnv("PATH", `${binDir}${delimiter}${dirname(process.execPath)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`);
+
+    now += WORKTREE_RETENTION_MS + 1_000;
+    const cleanup = createWorktreeCleanup({
+      ledger,
+      worktreesDir,
+      log: (l) => logs.push(l),
+      now: () => now,
+      git: { timeoutMs: 30_000 },
+    });
+
+    const runPromise = cleanup.runOnce();
+    await vi.waitFor(() => expect(existsSync(startedMarker)).toBe(true), { timeout: 5_000 });
+    await cleanup.stop();
+    await runPromise;
+
+    const trashFiles = filesUnder(join(worktreesDir, ".trash"));
+    expect(trashFiles.length).toBe(1);
+    expect(trashFiles[0]!.endsWith(".repo")).toBe(true);
+
+    writeFileSync(allowPruneFlag, "1");
+    const restarted = createWorktreeCleanup({
+      ledger,
+      worktreesDir,
+      log: (l) => logs.push(l),
+      now: () => now,
+      git: { timeoutMs: 30_000 },
+    });
+    expect(await restarted.runOnce()).toEqual([]);
+    expect(filesUnder(worktreesDir)).toEqual([]);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(`hub/${w.id}-`);
+  }, 10_000);
+});

@@ -46,11 +46,10 @@ function SearchableList(props: ListProps) {
   return <ProjectList {...props} />;
 }
 
-function renderList(overrides: Partial<ListProps> = {}) {
+function renderList(overrides: Partial<Omit<ListProps, "layout" | "switcher">> = {}) {
   const props: ListProps = {
     layout: "column",
     computer: { key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" },
-    switchable: false,
     entries: [],
     active: null,
     waiting: new Set(),
@@ -59,7 +58,6 @@ function renderList(overrides: Partial<ListProps> = {}) {
     onSelect: vi.fn(),
     onNewPm: vi.fn(),
     onTogglePin: vi.fn(),
-    onOpenComputers: vi.fn(),
     ...overrides,
   };
   return { ...render(<SearchableList {...props} />), props };
@@ -75,7 +73,6 @@ describe("ProjectList", () => {
       <SearchableList
         layout="column"
         computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" }}
-        switchable={false}
         entries={[entry(1, { name: "Alpha" }), entry(2, { name: "Beta", pinnedAt: 100 })]}
         active={null}
         waiting={new Set()}
@@ -84,7 +81,6 @@ describe("ProjectList", () => {
         onSelect={vi.fn()}
         onNewPm={vi.fn()}
         onTogglePin={vi.fn()}
-        onOpenComputers={vi.fn()}
       />,
     );
     const regions = screen.getAllByRole("region");
@@ -132,7 +128,6 @@ describe("ProjectList", () => {
       <SearchableList
         layout="column"
         computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" }}
-        switchable={false}
         entries={[entry(1, { name: "Live" }), entry(2, { name: "Old Work", archived: true })]}
         active={{ device: LOCAL_DEVICE, id: 2 }}
         waiting={new Set()}
@@ -141,7 +136,6 @@ describe("ProjectList", () => {
         onSelect={vi.fn()}
         onNewPm={vi.fn()}
         onTogglePin={vi.fn()}
-        onOpenComputers={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: /^Old Work(?:\s+Deletes|\s*$)/ })).toBeInTheDocument();
@@ -178,7 +172,6 @@ describe("ProjectList", () => {
       <SearchableList
         layout="column"
         computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "offline" }}
-        switchable={false}
         entries={[entry(5, { name: "Docs", pinnedAt: 100 })]}
         active={null}
         waiting={new Set()}
@@ -187,7 +180,6 @@ describe("ProjectList", () => {
         onSelect={vi.fn()}
         onNewPm={vi.fn()}
         onTogglePin={onTogglePin}
-        onOpenComputers={vi.fn()}
       />,
     );
     expect(screen.getByRole("button", { name: "Unpin Docs" })).toBeDisabled();
@@ -211,78 +203,38 @@ describe("ProjectList", () => {
     expect(css).toMatch(/@media\s*\(hover:\s*hover\)/);
   });
 
-  it("shows the header chevron only when the computer list can switch", async () => {
-    const user = userEvent.setup();
-    const onOpenComputers = vi.fn();
-    const { rerender } = renderList({ switchable: false, onOpenComputers });
-    expect(screen.queryByRole("button", { name: /Switch computer/ })).toBeNull();
-    expect(screen.getByRole("heading", { name: "MacBook Pro" })).toBeInTheDocument();
-
-    rerender(
-      <SearchableList
-        layout="column"
-        computer={{ key: LOCAL_DEVICE, name: "MacBook Pro", status: "online" }}
-        switchable={true}
-        entries={[]}
-        active={null}
-        waiting={new Set()}
-        asking={new Set()}
-        readOnly={false}
-        onSelect={vi.fn()}
-        onNewPm={vi.fn()}
-        onTogglePin={vi.fn()}
-        onOpenComputers={onOpenComputers}
-      />,
-    );
-    await user.click(screen.getByRole("button", { name: "Switch computer (MacBook Pro)" }));
-    expect(onOpenComputers).toHaveBeenCalledTimes(1);
-  });
-
-  it("constrains a long computer name in the header so it truncates before the shrink-0 New PM button in both switchable and single-device modes", () => {
+  it("constrains a long computer name in the header so it truncates before the New PM button in desktop and phone layouts", () => {
     const longName = "Yuxin Zhang's MacBook Pro";
     const computers = [
       { key: LOCAL_DEVICE, name: longName, platform: "darwin", status: "online" as const, badge: 0, self: true },
       { key: "peer-1", name: "Tokyo Mini", platform: "darwin", status: "online" as const, badge: 0, self: false },
     ];
-    for (const layout of ["column", "page"] as const) {
-      const { unmount } = renderList({
-        layout,
-        computer: { key: LOCAL_DEVICE, name: longName, status: "online" },
-        switchable: true,
-        computers,
-        onSelectComputer: vi.fn(),
-      });
-      const trigger = screen.getByRole("button", { name: `Switch computer (${longName})` });
-      const header = trigger.closest("header")!;
-      const wrapper = trigger.parentElement!;
-      const label = within(trigger).getByText(longName);
-      const chevron = trigger.querySelector("svg")!;
-      const newPm = within(header).getByRole("button", { name: "New project manager" });
+    const { props, rerender } = renderList({ computer: { key: LOCAL_DEVICE, name: longName, status: "online" } });
 
-      expect(header).toHaveClass("flex", "min-w-0", "items-center", "justify-between");
-      expect(wrapper).toHaveClass("flex", "min-w-0", "flex-1", "items-center", "-ml-1.5");
-      expect(trigger).toHaveClass("flex", "max-w-full", "min-w-0", "touch-target");
-      expect(trigger).not.toHaveClass("-mx-1.5");
-      expect(label).toHaveClass("min-w-0", "truncate");
-      expect(label).toHaveAttribute("title", longName);
-      expect(chevron).toHaveClass("shrink-0");
-      expect(newPm).toHaveClass("shrink-0");
-      unmount();
-    }
-
-    const { unmount } = renderList({
-      layout: "column",
-      computer: { key: LOCAL_DEVICE, name: longName, status: "online" },
-      switchable: false,
-    });
     const heading = screen.getByRole("heading", { name: longName });
-    const header = heading.closest("header")!;
+    const desktopHeader = heading.closest("header")!;
     expect(heading.parentElement).toHaveClass("flex", "min-w-0", "flex-1", "items-center");
     expect(heading.parentElement).not.toHaveClass("-ml-1.5");
     expect(heading).toHaveClass("min-w-0", "truncate");
     expect(heading).toHaveAttribute("title", longName);
-    expect(within(header).getByRole("button", { name: "New project manager" })).toHaveClass("shrink-0");
-    unmount();
+    expect(within(desktopHeader).getByRole("button", { name: "New project manager" })).toHaveClass("shrink-0");
+
+    rerender(<ProjectList {...props} layout="page" switcher={{ computers, onSelectComputer: vi.fn(), onManageComputers: vi.fn() }} />);
+    const trigger = screen.getByRole("button", { name: `Switch computer (${longName})` });
+    const header = trigger.closest("header")!;
+    const wrapper = trigger.parentElement!;
+    const label = within(trigger).getByText(longName);
+    const chevron = trigger.querySelector("svg")!;
+    const newPm = within(header).getByRole("button", { name: "New project manager" });
+
+    expect(header).toHaveClass("flex", "min-w-0", "items-center", "justify-between");
+    expect(wrapper).toHaveClass("flex", "min-w-0", "flex-1", "items-center", "-ml-1.5");
+    expect(trigger).toHaveClass("flex", "max-w-full", "min-w-0", "touch-target");
+    expect(trigger).not.toHaveClass("-mx-1.5");
+    expect(label).toHaveClass("min-w-0", "truncate");
+    expect(label).toHaveAttribute("title", longName);
+    expect(chevron).toHaveClass("shrink-0");
+    expect(newPm).toHaveClass("shrink-0");
   });
 
   it("filters by PM or project name and shows No matching conversations when nothing matches", async () => {

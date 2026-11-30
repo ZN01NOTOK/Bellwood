@@ -113,20 +113,41 @@ describe("Unified right-hand pure-white preview, project files, and composer thu
     const stagedPreview = stagedPreviewFileOf({ key: "k1", file: png, previewUrl: "blob:http://127.0.0.1/shot-1" });
     expect(stagedPreview).toMatchObject({ name: "capture.png", mime: "image/png", url: "blob:http://127.0.0.1/shot-1", target: null });
 
+    const openPreview = vi.fn();
+    const closePreview = vi.fn();
     const { unmount } = withProviders(
-      <Composer
-        value="retry batch"
-        placeholder="Message Lin..."
-        staging={makeRealStaging({
-          files: [{ key: "k1", file: png, previewUrl: "blob:http://127.0.0.1/shot-1" }],
-          notice: { message: '"oversized-raw.png" is over 100 MB, skipped', kind: "skipped" },
-        })}
-        onChange={() => {}}
-        onSend={() => {}}
-      />,
+      <FilePreviewHostProvider value={{ activePreview: null, openPreview, closePreview }}>
+        <Composer
+          value="retry batch"
+          placeholder="Message Lin..."
+          staging={makeRealStaging({
+            files: [{ key: "k1", file: png, previewUrl: "blob:http://127.0.0.1/shot-1" }],
+            notice: { message: '"oversized-raw.png" is over 100 MB, skipped', kind: "skipped" },
+          })}
+          onChange={() => {}}
+          onSend={() => {}}
+        />
+      </FilePreviewHostProvider>,
     );
     const alert = screen.getByRole("alert");
     expect(alert.closest(".composer-frame")).not.toBeNull();
+    const thumbImg = screen.getByRole("img", { name: "capture.png" });
+    expect(thumbImg.closest(".bg-bubble-me")).not.toBeNull();
+    const thumbButton = thumbImg.closest("button");
+    expect(thumbButton).not.toBeNull();
+    fireEvent.click(thumbButton!);
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        origin: "staged",
+        stagedKey: "k1",
+        file: expect.objectContaining({
+          name: "capture.png",
+          mime: "image/png",
+          url: "blob:http://127.0.0.1/shot-1",
+          target: null,
+        }),
+      }),
+    );
     unmount();
 
     const preview: WorkPanelPreview = {

@@ -202,14 +202,15 @@ describe("Project files HTTP routes and Mesh proxy acceptance (real SQLite + rea
   });
 
   it("S6, S8, S11 & S12: enforces detached folder denial, 413 stream cap, executable open block, and headless Linux action gating", async () => {
+    expect(PROJECT_FILES_MAX_STREAM_BYTES).toBeGreaterThan(MAX_PREVIEW_TEXT_BYTES);
     const runOpen = vi.fn(async () => {});
     const service = createProjectFilesService({
       ledger,
       dataHome,
       userHome,
-      maxStreamBytes: PROJECT_FILES_MAX_STREAM_BYTES,
+      maxStreamBytes: MAX_PREVIEW_TEXT_BYTES,
     });
-    const ctx = createUiCtx({
+    const linuxCtx = createUiCtx({
       ledger,
       token: TOKEN,
       db,
@@ -220,8 +221,15 @@ describe("Project files HTTP routes and Mesh proxy acceptance (real SQLite + rea
       runOpen,
       serverInfo: serverInfoFor("linux"),
     });
-    app = ctx.app;
-    registerProjectFileRoutes(app, ctx, service);
+    app = linuxCtx.app;
+    registerProjectFileRoutes(app, linuxCtx, service);
+
+    const oversized = await app.inject({
+      method: "GET",
+      url: API_PATHS.pmFilesContent(pmId, mainFolderId, "big.log"),
+      headers: { host: HOST, cookie },
+    });
+    expect(oversized.statusCode).toBe(413);
 
     const linuxAction = await app.inject({
       method: "POST",
@@ -230,6 +238,30 @@ describe("Project files HTTP routes and Mesh proxy acceptance (real SQLite + rea
       payload: { folderId: mainFolderId, relPath: "README.md" },
     });
     expect(linuxAction.statusCode).toBe(403);
+    expect(runOpen).not.toHaveBeenCalled();
+
+    await app.close();
+    const darwinCtx = createUiCtx({
+      ledger,
+      token: TOKEN,
+      db,
+      port: PORT,
+      uploadsDir,
+      sentFilesDir,
+      staticDir,
+      runOpen,
+      serverInfo: serverInfoFor("darwin"),
+    });
+    app = darwinCtx.app;
+    registerProjectFileRoutes(app, darwinCtx, service);
+
+    const execOpen = await app.inject({
+      method: "POST",
+      url: API_PATHS.pmFilesAction(pmId, "open"),
+      headers: { host: HOST, origin: ORIGIN, cookie, "content-type": "application/json" },
+      payload: { folderId: mainFolderId, relPath: "run.sh" },
+    });
+    expect(execOpen.statusCode).toBe(403);
     expect(runOpen).not.toHaveBeenCalled();
 
     ledger.hubCall(pmSessionId, "project.detach", { folder: extraDir });

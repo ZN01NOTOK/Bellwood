@@ -72,7 +72,14 @@ export function useDesktopShellFloor(mode: DesktopShellMode): DesktopShellFloor 
 }
 
 /** Discrete desktop viewport fit tier preventing horizontal overflow without switching to the touch-phone shell. */
-export type DesktopViewportFit = "columns" | "panel-drawer" | "compact";
+export type DesktopViewportFit = "all-columns" | "chat-panel" | "compact";
+
+/** Resolved desktop column and drawer presentation for a given viewport fit tier and WorkPanel open state. */
+export interface DesktopPanePresentation {
+  readonly showListColumn: boolean;
+  readonly showListToggle: boolean;
+  readonly workPanelLayout: "side" | "drawer";
+}
 
 /** Native desktop minimum window size in logical pixels for the active interface scale. */
 export interface NativeWindowMinSize {
@@ -89,10 +96,27 @@ export function nativeWindowMinSizePx(_remPx: number): NativeWindowMinSize {
 }
 
 /**
- * Postcondition: classifies the desktop viewport into `"columns"` (>= 4-col floor), `"panel-drawer"` (>= 3-col floor),
- * or `"compact"` (< 3-col floor). Non-positive or non-finite viewport widths default safely to `"columns"`.
+ * Postcondition: returns the minimum viewport width for AppRail + Conversation.min + WorkPanel.min side by side
+ * (`690px` Compact, `754px` Default, `818px` Large, `882px` XL), falling back to Default for non-positive remPx.
+ */
+export function desktopChatPanelMinWidthPx(_remPx: number): number {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Postcondition: classifies the desktop viewport into `"all-columns"` (>= 4-col floor), `"chat-panel"`
+ * (>= chat+panel floor, auto-collapsing ProjectList when WorkPanel is open), or `"compact"` (< chat+panel floor).
+ * Non-positive or non-finite viewport widths default safely to `"all-columns"`.
  */
 export function desktopViewportFitOf(_viewportWidthPx: number, _remPx: number): DesktopViewportFit {
+  throw new Error("Not implemented");
+}
+
+/**
+ * Postcondition: maps `(fit, panelOpen)` to deterministic column and drawer flags so Conversation and WorkPanel stay
+ * side by side (`"side"`) whenever viewport width >= chat+panel floor and only degrade to `"drawer"` in `"compact"`.
+ */
+export function desktopPanePresentationOf(_fit: DesktopViewportFit, _panelOpen: boolean): DesktopPanePresentation {
   throw new Error("Not implemented");
 }
 

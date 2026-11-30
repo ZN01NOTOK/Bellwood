@@ -17,7 +17,9 @@ import {
 import { DESKTOP_WINDOW_DPI_MARGIN_PX, DESKTOP_WINDOW_MIN_PX } from "./limits.ts";
 import { PANE_WIDTHS_KEY, readPaneWidths, usePaneWidths } from "./pane-widths.ts";
 import {
+  desktopChatPanelMinWidthPx,
   desktopMinWidthPx,
+  desktopPanePresentationOf,
   desktopViewportFitOf,
   nativeWindowMinSizePx,
   useDesktopViewportFit,
@@ -169,27 +171,39 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(nativeWindowMinSizePx(Number.NaN)).toEqual(nativeWindowMinSizePx(UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]));
   });
 
-  it("S2: classifies desktopViewportFitOf into columns, panel-drawer, and compact across all four interface scales", () => {
+  it("S2: computes desktopChatPanelMinWidthPx and classifies desktopViewportFitOf and desktopPanePresentationOf across all four scales", () => {
     const matrix: readonly [keyof typeof UI_SCALE_ROOT_PX, number, number][] = [
-      ["sm", 582, 874],
-      ["md", 636, 955],
-      ["lg", 690, 1036],
-      ["xl", 744, 1117],
+      ["sm", 690, 874],
+      ["md", 754, 955],
+      ["lg", 818, 1036],
+      ["xl", 882, 1117],
     ];
-    for (const [scale, threeCol, fourCol] of matrix) {
+    for (const [scale, chatPanel, fourCol] of matrix) {
       const remPx = UI_SCALE_ROOT_PX[scale];
-      expect(desktopViewportFitOf(fourCol, remPx), `${scale} at fourCol`).toBe("columns");
-      expect(desktopViewportFitOf(fourCol - 1, remPx), `${scale} below fourCol`).toBe("panel-drawer");
-      expect(desktopViewportFitOf(threeCol, remPx), `${scale} at threeCol`).toBe("panel-drawer");
-      expect(desktopViewportFitOf(threeCol - 1, remPx), `${scale} below threeCol`).toBe("compact");
+      expect(desktopChatPanelMinWidthPx(remPx), `${scale} chat+panel floor`).toBe(chatPanel);
+      expect(desktopViewportFitOf(fourCol, remPx), `${scale} at fourCol`).toBe("all-columns");
+      expect(desktopViewportFitOf(fourCol - 1, remPx), `${scale} below fourCol`).toBe("chat-panel");
+      expect(desktopViewportFitOf(chatPanel, remPx), `${scale} at chatPanel`).toBe("chat-panel");
+      expect(desktopViewportFitOf(chatPanel - 1, remPx), `${scale} below chatPanel`).toBe("compact");
     }
-    expect(desktopViewportFitOf(839, UI_SCALE_ROOT_PX.md)).toBe("panel-drawer");
-    expect(desktopViewportFitOf(700, UI_SCALE_ROOT_PX.xl)).toBe("compact");
-    expect(desktopViewportFitOf(0, UI_SCALE_ROOT_PX.md)).toBe("columns");
-    expect(desktopViewportFitOf(Number.NaN, UI_SCALE_ROOT_PX.md)).toBe("columns");
+    expect(desktopChatPanelMinWidthPx(0)).toBe(754);
+    expect(desktopViewportFitOf(839, UI_SCALE_ROOT_PX.md)).toBe("chat-panel");
+    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.lg)).toBe("chat-panel");
+    expect(desktopViewportFitOf(960, UI_SCALE_ROOT_PX.xl)).toBe("chat-panel");
+    expect(desktopViewportFitOf(640, UI_SCALE_ROOT_PX.md)).toBe("compact");
+    expect(desktopViewportFitOf(480, UI_SCALE_ROOT_PX.md)).toBe("compact");
+    expect(desktopViewportFitOf(0, UI_SCALE_ROOT_PX.md)).toBe("all-columns");
+    expect(desktopViewportFitOf(Number.NaN, UI_SCALE_ROOT_PX.md)).toBe("all-columns");
+
+    expect(desktopPanePresentationOf("all-columns", false)).toEqual({ showListColumn: true, showListToggle: false, workPanelLayout: "side" });
+    expect(desktopPanePresentationOf("all-columns", true)).toEqual({ showListColumn: true, showListToggle: false, workPanelLayout: "side" });
+    expect(desktopPanePresentationOf("chat-panel", false)).toEqual({ showListColumn: true, showListToggle: false, workPanelLayout: "side" });
+    expect(desktopPanePresentationOf("chat-panel", true)).toEqual({ showListColumn: false, showListToggle: true, workPanelLayout: "side" });
+    expect(desktopPanePresentationOf("compact", false)).toEqual({ showListColumn: false, showListToggle: true, workPanelLayout: "drawer" });
+    expect(desktopPanePresentationOf("compact", true)).toEqual({ showListColumn: false, showListToggle: true, workPanelLayout: "drawer" });
   });
 
-  it("S3: eliminates .desktop-viewport and inline minWidth push-out at 839px Default and docks WorkPanel as an in-frame drawer without clipping or phone shell", async () => {
+  it("S3: at 839px Default shows ProjectList when panel is closed, auto-collapses ProjectList on opening WorkPanel to keep Chat and WorkPanel side by side with zero occlusion", async () => {
     applyUiScale("md");
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
@@ -204,21 +218,37 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     expect(desktopShell.style.minWidth).toBe("");
     expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
 
+    // Panel closed at 839px: ProjectList + Conversation fit without collapsing anything.
+    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Show project list/ })).toBeNull();
+
+    // Opening WorkPanel at 839px auto-collapses ProjectList so Conversation and WorkPanel stay side by side.
     await user.click(await screen.findByRole("button", { name: /Show work panel/ }));
     const panel = await screen.findByRole("complementary", { name: "Work panel" });
-    expect(panel).toHaveAttribute("data-layout", "drawer");
+    expect(panel).toHaveAttribute("data-layout", "side");
+    expect(screen.getByRole("main")).toBeVisible();
+    expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
+    const listToggle = await screen.findByRole("button", { name: /Show project list/ });
+    expect(listToggle).toBeVisible();
     expect(within(panel).getByRole("tab", { name: /^Active/ })).toBeVisible();
     expect(within(panel).getByRole("tab", { name: /^Completed/ })).toBeVisible();
     expect(within(panel).getByRole("tab", { name: "Info" })).toBeVisible();
     expect(within(panel).getByRole("button", { name: "Close work panel" })).toBeVisible();
     expect(desktopShell.style.minWidth).toBe("");
-    expect(screen.getByRole("main")).toBeInTheDocument();
 
+    // Clicking Show project list opens the left drawer on demand and Escape dismisses it.
+    await user.click(listToggle);
+    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    // Closing WorkPanel restores ProjectList side by side automatically.
     await user.click(within(panel).getByRole("button", { name: "Close work panel" }));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Project managers" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Show project list/ })).toBeNull();
   });
 
-  it("S4: folds ProjectList behind a header toggle below the 3-column floor (480px Default / 700px XL), preserves drafts, and sends two consecutive turns", async () => {
+  it("S4: below 754px Default (640px and 480px) folds ProjectList, degrades WorkPanel to an in-frame drawer without overflow, preserves drafts, and sends two consecutive turns", async () => {
     applyUiScale("md");
     localStorage.setItem("agent-hub.rightRail", "closed");
     const user = userEvent.setup();
@@ -230,6 +260,17 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
     resizeViewport(839);
     expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
     expect(composer).toHaveValue("Draft kept across resize");
+
+    resizeViewport(640);
+    expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
+    expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
+    expect(rendered.container.querySelector('[data-panel][id="list"]')).toBeNull();
+    await user.click(await screen.findByRole("button", { name: /Show work panel/ }));
+    const drawerPanel = await screen.findByRole("complementary", { name: "Work panel" });
+    expect(drawerPanel).toHaveAttribute("data-layout", "drawer");
+    expect(within(drawerPanel).getByRole("tab", { name: "Info" })).toBeVisible();
+    expect(within(drawerPanel).getByRole("button", { name: "Close work panel" })).toBeVisible();
+    await user.click(within(drawerPanel).getByRole("button", { name: "Close work panel" }));
 
     resizeViewport(480);
     expect(rendered.container.querySelector('[data-shell="desktop"]')).not.toBeNull();
@@ -258,26 +299,32 @@ describe("desktop zero-clip floor and dynamic native minSize acceptance (new and
       hookRenders += 1;
       return useDesktopViewportFit(UI_SCALE_ROOT_PX.md);
     });
-    expect(result.current).toBe("columns");
+    expect(result.current).toBe("all-columns");
     const baselineHookRenders = hookRenders;
 
     for (let w = 1420; w >= 960; w -= 24) {
       resizeViewport(w);
     }
-    expect(result.current).toBe("columns");
+    expect(result.current).toBe("all-columns");
     expect(hookRenders).toBe(baselineHookRenders);
 
     resizeViewport(839);
-    expect(result.current).toBe("panel-drawer");
+    expect(result.current).toBe("chat-panel");
     expect(hookRenders).toBe(baselineHookRenders + 1);
 
-    for (let w = 830; w >= 640; w -= 20) {
+    for (let w = 940; w >= 760; w -= 20) {
       resizeViewport(w);
     }
-    expect(result.current).toBe("panel-drawer");
+    expect(result.current).toBe("chat-panel");
     expect(hookRenders).toBe(baselineHookRenders + 1);
 
-    resizeViewport(500);
+    resizeViewport(640);
+    expect(result.current).toBe("compact");
+    expect(hookRenders).toBe(baselineHookRenders + 2);
+
+    for (let w = 620; w >= 480; w -= 20) {
+      resizeViewport(w);
+    }
     expect(result.current).toBe("compact");
     expect(hookRenders).toBe(baselineHookRenders + 2);
 

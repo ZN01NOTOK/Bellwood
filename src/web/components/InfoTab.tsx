@@ -49,6 +49,7 @@ import { SlimePicker } from "./SlimePicker.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 
 export interface InfoTabProps {
+  onBrowseFolder?: (id: number) => void;
   pm: Pm;
   project: Project | null;
   folders: ProjectFolder[];
@@ -426,7 +427,7 @@ function PersonaEditor({ persona, readOnly }: { persona: ReturnType<typeof usePe
   );
 }
 
-function FoldersPage({ folders }: { folders: ProjectFolder[] }) {
+function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; onBrowseFolder?: (id: number) => void }) {
   return (
     <SettingsGroup label="Folders">
       {folders.length === 0 ? (
@@ -434,7 +435,7 @@ function FoldersPage({ folders }: { folders: ProjectFolder[] }) {
       ) : (
         <ul>
           {folders.map((f) => (
-            <li key={f.id} title={f.path} className={cn(INFO_ROW, "h-7.5 gap-4 text-minor")}>
+            <li key={f.id} title={f.path}><button type="button" disabled={!onBrowseFolder} onClick={() => onBrowseFolder?.(f.id)} className={cn(INFO_ROW, "touch-target h-8 w-full gap-4 text-minor hover:bg-hover")}>
               <span className="min-w-0 shrink-0 truncate text-foreground" title={folderBaseName(f.path)}>
                 {folderBaseName(f.path)}
               </span>
@@ -444,7 +445,7 @@ function FoldersPage({ folders }: { folders: ProjectFolder[] }) {
                 </span>
                 {f.isMain && <span className="shrink-0">Main folder</span>}
               </span>
-            </li>
+            </button></li>
           ))}
         </ul>
       )}
@@ -453,6 +454,7 @@ function FoldersPage({ folders }: { folders: ProjectFolder[] }) {
 }
 
 function InfoDetailPage({
+  onBrowseFolder,
   page,
   pm,
   project,
@@ -464,6 +466,7 @@ function InfoDetailPage({
   onManageProviders,
   onEditDefaults,
 }: {
+  onBrowseFolder?: (id: number) => void;
   page: InfoPage;
   pm: Pm;
   project: Project | null;
@@ -518,7 +521,7 @@ function InfoDetailPage({
       </SettingsGroup>
     );
   }
-  if (page === "folders") return <FoldersPage folders={folders} />;
+  if (page === "folders") return <FoldersPage onBrowseFolder={pm.archivedAt === null ? onBrowseFolder : undefined} folders={folders} />;
   if (page === "schedules") return <ScheduleGroup pmId={pm.id} schedules={schedules} disabled={locked} />;
   if (page === "capabilities") {
     return (
@@ -565,6 +568,7 @@ function InfoDetailPage({
  * PmMemoryFilesGroup, WorktreeSetupGroup, history list).
  */
 export function InfoTab({
+  onBrowseFolder,
   pm,
   project,
   folders,
@@ -605,6 +609,7 @@ export function InfoTab({
           )}
           {load.phase === "ready" && (
             <InfoDetailPage
+              onBrowseFolder={onBrowseFolder}
               page={activePage}
               pm={pm}
               project={project}

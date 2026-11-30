@@ -47,6 +47,10 @@ export interface QueryGeneration {
 
 const generations = new WeakMap<QueryClient, Map<string, QueryGeneration>>();
 
+export function releaseQueryGeneration(qc: QueryClient, id: string): void {
+  generations.get(qc)?.delete(id);
+}
+
 // Ordering uses a local counter shared per (QueryClient, id) rather than server stamps or per-component refs, so every mounted editor of one entity agrees on what is newer.
 export function queryGenerationOf(qc: QueryClient, id: string): QueryGeneration {
   let byId = generations.get(qc);

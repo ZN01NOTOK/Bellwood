@@ -1,10 +1,11 @@
+import { useConversationFilePreview } from "../file-preview-host.tsx";
 import { FileText, Play } from "../ui/icons.ts";
 import { useEffect, useState, type ReactNode } from "react";
 import { FILE_EXPIRED_TEXT, isImageMime, previewKindOf, sentFileMime, uploadUrl, type Attachment } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { cn } from "../lib/utils.ts";
 import { formatBytes } from "../upload.ts";
-import { FilePreview, inlineUrl, type PreviewFile } from "./FilePreview.tsx";
+import { inlineUrl, type PreviewFile } from "./FilePreview.tsx";
 
 const CARD = "flex items-center gap-2.5 rounded-sm border border-border bg-panel py-1.5 pr-3.5 pl-1.5";
 
@@ -37,7 +38,7 @@ export function FileCard({
   preview?: PreviewFile;
   className?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const { openFile, dialog } = useConversationFilePreview();
   const [expired, markExpired] = useFileExpired(preview?.url, preview !== undefined && !isImageMime(mime));
   if (expired) preview = undefined;
   const imageUrl = preview !== undefined && isImageMime(mime) ? preview.url : undefined;
@@ -76,12 +77,12 @@ export function FileCard({
       <button
         type="button"
         data-file-card
-        onClick={() => setOpen(true)}
+        onClick={() => openFile(preview)}
         className={cn(CARD, "cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus", className)}
       >
         {body}
       </button>
-      <FilePreview file={preview} open={open} onOpenChange={setOpen} />
+      {dialog}
     </>
   );
 }

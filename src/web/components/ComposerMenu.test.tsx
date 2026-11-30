@@ -332,7 +332,7 @@ describe("输入框 @ 文件列表", () => {
 });
 
 describe("发送被拦", () => {
-  it("原因显示在输入框上方，用户原文还留在输入框里", async () => {
+  it("原因显示在输入框底行，用户原文还留在输入框里", async () => {
     const onSend = vi.fn(() => Promise.reject(new Error("/clear 会打乱对话，请用「开新会话」按钮")));
     render(<Harness src={source()} onSend={onSend} initial="/clear" />);
     await user.type(box(), " ");
@@ -340,6 +340,7 @@ describe("发送被拦", () => {
     const reason = await screen.findByRole("alert");
     expect(reason).toHaveTextContent("/clear 会打乱对话，请用「开新会话」按钮");
     expect(box().value).toBe("/clear ");
-    expect(reason.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box().closest(".composer-frame")).toContainElement(reason);
+    expect(reason).toHaveClass("row-start-2");
   });
 });

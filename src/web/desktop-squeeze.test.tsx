@@ -132,13 +132,14 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     expect(SHELL_PANEL_REM).toEqual({ min: 18, default: 28, max: 50 });
   });
 
-  it("computes exact desktopMinWidthPx across all four interface scales and three shell modes, with safe fallback for non-positive remPx", () => {
+  it("computes exact desktopMinWidthPx across all four interface scales and four shell modes, with safe fallback for non-positive remPx", () => {
     const expected: Record<DesktopShellMode, readonly [number, number, number, number]> = {
       router: [398, 435, 472, 509],
+      "router-panel": [690, 754, 818, 882],
       chat: [582, 636, 690, 744],
       "chat-panel": [874, 955, 1036, 1117],
     };
-    for (const mode of ["router", "chat", "chat-panel"] as const) {
+    for (const mode of ["router", "router-panel", "chat", "chat-panel"] as const) {
       UI_SCALES.forEach((scale, index) => {
         expect(desktopMinWidthPx(UI_SCALE_ROOT_PX[scale], mode), `${mode}/${scale}`).toBe(expected[mode][index]);
       });

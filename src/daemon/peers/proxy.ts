@@ -14,14 +14,11 @@ import {
   type ApiErrorBody,
 } from "../../shared/index.ts";
 import { MESH_HTTP_HOST, agentFetch } from "../mesh/agent-fetch.ts";
+import { contentSecurityPolicyFor } from "../ui-server/file-stream.ts";
 import { keepAlive } from "../ws-keepalive.ts";
 
 const FORWARD_REQUEST_HEADERS = ["accept", "content-type", "range", "if-range", "if-none-match", "if-modified-since"];
 const FORWARD_RESPONSE_HEADERS = ["content-type", "content-length", "content-disposition", "content-range", "accept-ranges", "cache-control", "etag", "last-modified"];
-
-const CSP_DEFAULT = "sandbox; default-src 'none'";
-const CSP_HTML = "sandbox allow-scripts";
-const CSP_SVG = `${CSP_DEFAULT}; style-src 'unsafe-inline'`;
 
 const sendableCode = (code: number, fallback: number) => (code === 1000 || (code >= 1001 && code <= 1014 && ![1004, 1005, 1006].includes(code)) || (code >= 3000 && code <= 4999) ? code : fallback);
 const HEARTBEAT_FRAME = Buffer.from(WS_HEARTBEAT_TEXT);
@@ -149,7 +146,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   }
   const type = (res.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
   reply
-    .header("content-security-policy", type === "text/html" ? CSP_HTML : type === "image/svg+xml" ? CSP_SVG : CSP_DEFAULT)
+    .header("content-security-policy", contentSecurityPolicyFor(type, new URL(rest, "http://peer").searchParams.get("inline") === "1"))
     .header("x-content-type-options", "nosniff");
   if (res.body === null) return reply.send();
   if (

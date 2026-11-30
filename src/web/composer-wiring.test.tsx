@@ -1,5 +1,3 @@
-// 输入框接上真接口：弹出列表走 API_PATHS，手打被拦的命令（发消息 400 + code invalid）原因显示在输入框上方、原文留着。
-// 接口和 WebSocket 都是假的（和 m2.test.tsx 一样）。
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,7 +43,7 @@ afterEach(() => {
 });
 
 describe("手打被拦的命令", () => {
-  it("原因显示在输入框上方，原文还在输入框里，没有留下待发的消息", async () => {
+  it("原因显示在输入框底行，原文还在输入框里，没有留下待发的消息", async () => {
     const user = userEvent.setup();
     await boot();
     api.postMessage = () => ({ status: 400, body: { error: BLOCKED, code: "invalid" } });
@@ -53,7 +51,8 @@ describe("手打被拦的命令", () => {
     const reason = await screen.findByRole("alert");
     expect(reason).toHaveTextContent(BLOCKED);
     expect(box().value).toBe("/clear");
-    expect(reason.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box().closest(".composer-frame")).toContainElement(reason);
+    expect(reason).toHaveClass("row-start-2");
     expect(screen.queryByText("/clear", { selector: "div,p,span" })).toBeNull();
     expect(box()).not.toHaveAttribute("readonly"); // 能接着改
   });

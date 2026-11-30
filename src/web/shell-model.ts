@@ -299,7 +299,7 @@ export function useShellModel({ mobile }: { mobile: boolean }) {
   useEffect(() => {
     if (!awaitingCreated) setPendingCreated(null);
   }, [awaitingCreated]);
-  usePruneStaleDrafts(fleet.devices, fleet.listed, pendingCreated, drafts, ROUTER_DRAFT_KEY);
+  usePruneStaleDrafts(fleet.devices, fleet.listed, pendingCreated, drafts, ROUTER_DRAFT_KEY, staging);
   const missingWorker = route?.view === "worker" && state.phase === "ready" && workerView === undefined && state.conversations[route.id] === undefined ? route.id : null;
   const workerLookup = missingWorker === null ? undefined : state.lookups[missingWorker];
   useEffect(() => {

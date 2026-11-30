@@ -1,3 +1,4 @@
+import { invalidateProjectFiles } from "./useProjectFiles.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
@@ -283,6 +284,13 @@ export class DeviceHub {
     this.cursor = { bootId: this.cursor.bootId, seq: change.seq };
     const pmId = this.completedWorkPmOf(change);
     this.dispatch({ type: "change", change });
+    if (change.type === "folders.updated") {
+      const projectId = change.data.projectId;
+      const project = this.state.projects.find(p => p.id === projectId);
+      if (project && this.qc.getQueryCache().find({ queryKey: ["project-files", this.key, project.pmId], exact: false })) {
+        void invalidateProjectFiles(this.qc, this.key, project.pmId);
+      }
+    }
     if (change.type === "task_graph.updated") for (const listener of this.taskGraphListeners) listener(change.data.graph);
     if (pmId !== null) {
       const queryKey = completedWorkKey(this.key, pmId);

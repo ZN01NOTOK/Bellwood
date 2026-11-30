@@ -125,7 +125,7 @@ export function WorkerHeaderSlot({
   );
 }
 
-function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: () => void) {
+function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: () => void, openFiles: (id?: number) => void) {
   const { state, current } = model;
   const entry = c.profileEntry;
   return (
@@ -140,6 +140,7 @@ function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: (
       page={c.profilePage}
       readOnly={isReadOnly(current.status)}
       onNavigate={(page) => c.openProfile(pm.id, page ?? undefined)}
+      onBrowseFolder={openFiles}
       onArchived={onArchived}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
       onManageProviders={() => c.openManageProviders(current.key)}
@@ -149,6 +150,7 @@ function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: (
 }
 
 interface WorkPanelShellProps {
+  openFiles: (id?: number) => void;
   model: ShellModel;
   content: ShellContent;
   layout: "side" | "sheet" | "page";
@@ -164,6 +166,7 @@ export function PmWorkPanel({
   onBack,
   onCloseMobile,
   onSwitchMobileTab,
+  openFiles,
 }: WorkPanelShellProps) {
   const { navigate, current, route, hub } = model;
   const mobile = layout === "page";
@@ -209,7 +212,7 @@ export function PmWorkPanel({
   const page = c.profilePage;
   const info = pm === null ? undefined : {
     label: `${pm.name}'s settings`,
-    body: renderInfoTab(model, c, pm, closePanel),
+    body: renderInfoTab(model, c, pm, closePanel, openFiles),
     detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
         title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}

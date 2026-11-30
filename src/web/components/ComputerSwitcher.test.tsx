@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_DEVICE } from "../devices.ts";
 import type { RailComputer } from "../rail-model.ts";
 import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
@@ -13,12 +13,10 @@ const COMPUTERS: RailComputer[] = [
 ];
 
 function Harness({
-  variant,
   initialSelected = LOCAL_DEVICE,
   onSelect = vi.fn(),
   onManage = vi.fn(),
 }: {
-  variant: "popover" | "drawer";
   initialSelected?: string;
   onSelect?: (key: string) => void;
   onManage?: () => void;
@@ -26,7 +24,6 @@ function Harness({
   const [open, setOpen] = useState(false);
   return (
     <ComputerSwitcher
-      variant={variant}
       open={open}
       computers={COMPUTERS}
       selected={initialSelected}
@@ -39,13 +36,26 @@ function Harness({
 }
 
 describe("ComputerSwitcher", () => {
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "",
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("lists every computer with its status, connection, and ask badge, and marks the selected one", async () => {
     const user = userEvent.setup();
-    render(<Harness variant="popover" initialSelected={LOCAL_DEVICE} />);
+    render(<Harness initialSelected={LOCAL_DEVICE} />);
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Computers" });
@@ -56,9 +66,8 @@ describe("ComputerSwitcher", () => {
   });
 
   it("writes each computer's status in visible words in the phone drawer", async () => {
-    vi.stubGlobal("matchMedia", () => ({ matches: false, media: "", onchange: null, addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn() }));
     const user = userEvent.setup();
-    render(<Harness variant="drawer" initialSelected={LOCAL_DEVICE} />);
+    render(<Harness initialSelected={LOCAL_DEVICE} />);
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
     for (const [name, status] of [["MacBook Pro", "Online"], ["Office Mini", "Offline"], ["Build Box", "Reconnecting"]] as const) {
       const word = within(await screen.findByRole("button", { name: new RegExp(name) })).getByText(status);
@@ -70,7 +79,7 @@ describe("ComputerSwitcher", () => {
   it("selects a computer and closes", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
-    render(<Harness variant="popover" onSelect={onSelect} />);
+    render(<Harness onSelect={onSelect} />);
 
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
     await user.click(await screen.findByRole("button", { name: /Build Box/ }));
@@ -81,7 +90,7 @@ describe("ComputerSwitcher", () => {
   it("keeps offline computers selectable", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
-    render(<Harness variant="popover" onSelect={onSelect} />);
+    render(<Harness onSelect={onSelect} />);
 
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
     const offlineBtn = await screen.findByRole("button", { name: /Office Mini/ });
@@ -93,7 +102,7 @@ describe("ComputerSwitcher", () => {
   it("opens Settings on Computers from Manage computers...", async () => {
     const user = userEvent.setup();
     const onManage = vi.fn();
-    render(<Harness variant="popover" onManage={onManage} />);
+    render(<Harness onManage={onManage} />);
 
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
     await user.click(await screen.findByRole("button", { name: "Manage computers..." }));
@@ -101,25 +110,9 @@ describe("ComputerSwitcher", () => {
     expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
   });
 
-  it("renders as a popover on the desktop and a bottom drawer on the phone", async () => {
-    vi.stubGlobal("matchMedia", () => ({
-      matches: false,
-      media: "",
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
+  it("renders the computer list in a bottom drawer", async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<Harness variant="popover" />);
-    await user.click(screen.getByRole("button", { name: "Switch computer" }));
-    expect(document.querySelector("[data-slot='popover-content']")).not.toBeNull();
-    expect(document.querySelector("[data-slot='drawer-content']")).toBeNull();
-    unmount();
-
-    render(<Harness variant="drawer" />);
+    render(<Harness />);
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
     expect(document.querySelector("[data-slot='drawer-content']")).not.toBeNull();
   });

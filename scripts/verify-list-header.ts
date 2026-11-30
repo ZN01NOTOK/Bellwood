@@ -3,8 +3,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { API_PATHS, type DevicesResponse } from "../src/shared/index.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 
-const DESKTOP_LONG_NAME = "Yuxin Zhang's MacBook Pro";
-const MOBILE_LONG_NAME = "Yuxin Zhang's MacBook Pro (16-inch, Engineering Studio)";
+const LONG_COMPUTER_NAME = "Yuxin Zhang's MacBook Pro (16-inch, Engineering Studio)";
 const MOCK_PEER_ID = "0b8e7c2a-6a51-4c1e-9d3f-5a7e00000099";
 const MIN_HEADER_GAP_PX = 8;
 
@@ -106,14 +105,14 @@ function assertHeaderGeometry(label: string, m: HeaderMeasurement, switchable: b
 async function installMockDevices(
   page: Page,
   origin: string,
-  config: { name: string; switchable: boolean },
+  config: { name: string; hasPeer: boolean },
 ): Promise<void> {
   const devicesPattern = new RegExp(`^https?://[^/]+${API_PATHS.devices.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\?.*)?$`);
   await page.route(devicesPattern, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as DevicesResponse;
     const self = body.devices.find((d) => d.self) ?? body.devices[0]!;
-    const devices = config.switchable
+    const devices = config.hasPeer
       ? [
           { ...self, name: config.name },
           {
@@ -156,42 +155,37 @@ async function closeMockedContext(context: BrowserContext): Promise<void> {
   }
 }
 
-/**
- * Postcondition: a long computer name truncates with ellipsis and keeps ChevronDown fully inside the header trigger with
- * positive clearance before the shrink-0 New PM button at default desktop width, narrow minimum desktop width (both
- * resting and hovered), single-device mode, and mobile page layout.
- */
 export async function verifyProjectListHeader(browser: Browser, loginUrl: string, origin: string): Promise<void> {
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const page = await desktop.newPage();
     const errors = trackPageErrors(page);
-    const config = { name: DESKTOP_LONG_NAME, switchable: true };
+    const config = { name: LONG_COMPUTER_NAME, hasPeer: true };
     await installMockDevices(page, origin, config);
     await page.goto(loginUrl);
     await page.waitForURL(`${origin}/`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.locator("#root textarea").first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    const switchBtn = page.getByRole("button", { name: `Switch computer (${DESKTOP_LONG_NAME})` });
-    await switchBtn.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    const heading = page.getByRole("heading", { name: LONG_COMPUTER_NAME, exact: true });
+    await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
-    assertHeaderGeometry("desktop switchable default (rest)", await measureListHeader(page, DESKTOP_LONG_NAME, true), true);
-    await switchBtn.hover();
-    assertHeaderGeometry("desktop switchable default (hover)", await measureListHeader(page, DESKTOP_LONG_NAME, true), true);
+    assertHeaderGeometry("desktop multi-device default (rest)", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
+    await heading.hover();
+    assertHeaderGeometry("desktop multi-device default (hover)", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
 
     await page.evaluate(() => {
       (globalThis as unknown as BrowserGlobal).localStorage.setItem("agent-hub.paneWidths", JSON.stringify({ list: 13.75 }));
     });
     await page.reload();
-    await switchBtn.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    assertHeaderGeometry("desktop switchable narrow (rest)", await measureListHeader(page, DESKTOP_LONG_NAME, true), true);
-    await switchBtn.hover();
-    assertHeaderGeometry("desktop switchable narrow (hover)", await measureListHeader(page, DESKTOP_LONG_NAME, true), true);
+    await heading.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    assertHeaderGeometry("desktop multi-device narrow (rest)", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
+    await heading.hover();
+    assertHeaderGeometry("desktop multi-device narrow (hover)", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
 
-    config.switchable = false;
+    config.hasPeer = false;
     await page.reload();
-    await page.getByRole("heading", { name: DESKTOP_LONG_NAME }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    assertHeaderGeometry("desktop single-device narrow", await measureListHeader(page, DESKTOP_LONG_NAME, false), false);
+    await page.getByRole("heading", { name: LONG_COMPUTER_NAME }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    assertHeaderGeometry("desktop single-device narrow", await measureListHeader(page, LONG_COMPUTER_NAME, false), false);
     assert.deepEqual(errors, [], `Desktop header check hit page errors: ${errors.join("; ")}`);
   } finally {
     await closeMockedContext(desktop);
@@ -201,11 +195,11 @@ export async function verifyProjectListHeader(browser: Browser, loginUrl: string
   try {
     const page = await mobile.newPage();
     const errors = trackPageErrors(page);
-    await installMockDevices(page, origin, { name: MOBILE_LONG_NAME, switchable: true });
+    await installMockDevices(page, origin, { name: LONG_COMPUTER_NAME, hasPeer: true });
     await page.goto(loginUrl);
     await page.waitForURL(`${origin}/`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await page.getByRole("button", { name: `Switch computer (${MOBILE_LONG_NAME})` }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    assertHeaderGeometry("mobile switchable", await measureListHeader(page, MOBILE_LONG_NAME, true), true);
+    await page.getByRole("button", { name: `Switch computer (${LONG_COMPUTER_NAME})` }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    assertHeaderGeometry("mobile switchable", await measureListHeader(page, LONG_COMPUTER_NAME, true), true);
     assert.deepEqual(errors, [], `Mobile header check hit page errors: ${errors.join("; ")}`);
   } finally {
     await closeMockedContext(mobile);

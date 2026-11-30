@@ -182,14 +182,13 @@ describe("两台", () => {
     await waitFor(() => expect(title()).toBe("小林"));
   });
 
-  it("点列表顶部的设备切换器也能在设备之间切换", async () => {
+  it("switches computers from the rail beside the static project list heading", async () => {
     const fleet = new Fleet(onePm("小林"), onePm("阿青"));
     await boot(fleet);
     await within(rail()).findByRole("button", { name: /^东京/ });
     await userEvent.click(railDevice("Mac"));
-    await userEvent.click(screen.getByRole("button", { name: "Switch computer (Mac)" }));
-    const list = await screen.findByRole("list", { name: "Linked computers" });
-    await userEvent.click(within(list).getByRole("button", { name: /东京/ }));
+    expect(screen.getByRole("heading", { name: "Mac" })).toBeInTheDocument();
+    await userEvent.click(railDevice("东京"));
     await waitFor(() => expect(title()).toBe("阿青"));
     expect(within(nav()).queryByRole("button", { name: /小林/ })).toBeNull();
   });

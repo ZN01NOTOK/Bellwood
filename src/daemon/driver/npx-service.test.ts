@@ -3,33 +3,64 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { fixtureSpec, installNpxFixture, runHelper } from "../../../test/npx-cache-fixture.ts";
+import { cacheFixtureMetadata, fixtureSpec, installNpxFixture, runHelper } from "../../../test/npx-cache-fixture.ts";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { buildReadonlyPolicy } from "../../shared/index.ts";
 import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
+import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
-import { writeLaunchNpxShim } from "./sandbox-runtime.ts";
+import { serviceNpmCache } from "./npx-cache.ts";
+import { buildChildEnv } from "./protocol.ts";
+import { prepareSandboxRuntime, resolveCachedNpxCommand, writeLaunchNpxShim } from "./sandbox-runtime.ts";
 import { osSandboxAvailable } from "./write-scope.ts";
 
 let root: string;
 beforeEach(() => { root = realpathSync.native(mkdtempSync(join(tmpdir(), "npx-service-"))); });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function workerService(host: string, env: NodeJS.ProcessEnv) {
-  const isolatedCache = join(root, "session", "npm-cache");
+function workerService(host: string, env: NodeJS.ProcessEnv, readonly = true) {
+  const isolatedCache = readonly ? join(root, "session", "npm-cache") : undefined;
   const shim = writeLaunchNpxShim({ homeDir: root, lookupCache: host, isolatedCache, launchBinDir: join(root, "launch") });
   const cmd = resolveSpawn({ program: shim, args: ["-y", fixtureSpec], env });
   return execFileSync(cmd.file, cmd.args, { ...cmd.options, cwd: root, encoding: "utf8" }).trim();
 }
 
-it.each(["npm_config_cache", "NPM_CONFIG_CACHE"])("uses the server's %s before the host lookup cache", key => {
-  const host = installNpxFixture(root, "host", 'console.log("host")');
-  const server = installNpxFixture(root, "server", 'console.log("server")');
-  const isolated = join(root, "session", "npm-cache");
-  const env = process.platform === "win32" ? { ...process.env, [key]: server }
-    : { ...process.env, npm_config_cache: isolated, NPM_CONFIG_CACHE: isolated, [key]: server };
-  expect(workerService(host, env)).toBe("server");
-});
+const cacheKeys = ["npm_config_cache", "NPM_CONFIG_CACHE", "Npm_Config_Cache"];
+
+it.each(["worker_normal", "worker_readonly"] as const)("matches npm's cache and installed file for %s", async mode => {
+  const npm = resolveNpmCliJsPath()!;
+  const tmp = join(root, "session");
+  mkdirSync(tmp);
+  const script = `const { execFileSync } = require("node:child_process");
+const cache = execFileSync(process.execPath, [process.env.FIXTURE_NPM, "config", "get", "cache"], { encoding: "utf8" }).trim();
+console.log(JSON.stringify({ file: __filename, cache }));`;
+  const host = installNpxFixture(root, "host", script);
+  const server = installNpxFixture(root, "server", script);
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_/i.test(k)));
+  const registry = await cacheFixtureMetadata(npm, root, { ...base, npm_config_cache: server, FIXTURE_NPM: npm });
+  const hostEnv = { ...base, npM_cOnfIg_CacHe: host, npm_config_offline: "true", npm_config_registry: registry, FIXTURE_NPM: npm };
+  const runtime = prepareSandboxRuntime({ mode, tmpDir: tmp, homeDir: root, env: hostEnv, outerOsSandboxed: true });
+  const workerEnv = buildChildEnv(hostEnv, runtime.env);
+  const readonly = mode === "worker_readonly";
+  for (const key of cacheKeys) {
+    const serviceEnv = { [key]: server };
+    const env = { ...workerEnv, ...serviceEnv };
+    const nativeEnv = buildChildEnv(hostEnv, serviceEnv);
+    const cache = execFileSync(process.execPath, [npm, "config", "get", "cache"], {
+      cwd: root, env: nativeEnv, encoding: "utf8",
+    }).trim();
+    expect(cache).toBe(server);
+    const installed = JSON.parse(execFileSync(process.execPath, [npm, "exec", "--offline", "--", fixtureSpec], {
+      cwd: root, env: nativeEnv, encoding: "utf8",
+    }));
+    const probe = resolveCachedNpxCommand({ command: "npx", args: ["-y", fixtureSpec], cwd: root, homeDir: root,
+      lookupCache: serviceNpmCache(serviceEnv, host, readonly ? join(tmp, "npm-cache") : undefined) });
+    expect(probe, key).toMatchObject({ kind: "resolved", executable: installed.file });
+    expect(JSON.parse(workerService(host, env, readonly)), key).toEqual({
+      file: installed.file, cache: readonly ? join(tmp, "npm-cache") : cache,
+    });
+  }
+}, 45_000);
 
 it("reads the host package while keeping the service write cache inside the session", () => {
   const cache = installNpxFixture(root, "host", 'console.log(process.env.npm_config_cache)');
@@ -55,7 +86,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const server = installNpxFixture(root, "server", script);
   const cwd = join(root, "workspace");
   mkdirSync(cwd);
-  const tools = await probeMcpServer({ transport: "stdio", command: "npx", args: ["-y", fixtureSpec], env: { NPM_CONFIG_CACHE: server } }, {
+  const tools = await probeMcpServer({ transport: "stdio", command: "npx", args: ["-y", fixtureSpec], env: { Npm_Config_Cache: server } }, {
     vendor: "agy", homeDir: root, cwd, tmpDir: root, servers: ["fixture"], env: { PATH: process.env.PATH, npm_config_cache: host },
     policy: buildReadonlyPolicy({ homeDir: root, stateDir: join(root, "state"), env: {} }),
   }, AbortSignal.timeout(10_000));

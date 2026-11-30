@@ -16,8 +16,27 @@ export function standardCaches(home: string, platform: NodeJS.Platform): string[
   ];
 }
 
-export function configuredNpmCache(env: NodeJS.ProcessEnv, isolatedCache?: string): string | undefined {
-  return [env.npm_config_cache, env.NPM_CONFIG_CACHE].find(value => value && value !== isolatedCache);
+const npmCacheKey = "npm_config_cache";
+
+export function configuredNpmCache(env: NodeJS.ProcessEnv, inherited?: string): string | undefined {
+  let cache: string | undefined;
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toLowerCase() === npmCacheKey && value && value !== inherited) cache = value;
+  }
+  return cache;
+}
+
+export function serviceNpmCache(env: NodeJS.ProcessEnv, hostCache?: string, isolatedCache?: string): string | undefined {
+  // Shells can reorder aliases, so exclude the value injected before the vendor applies the service configuration.
+  return configuredNpmCache(env, isolatedCache ?? hostCache) ?? hostCache;
+}
+
+export function npmCacheOverrides(env: NodeJS.ProcessEnv, cache: string): Record<string, string> {
+  const overrides: Record<string, string> = {};
+  for (const key of Object.keys(env)) {
+    if (key !== npmCacheKey && key.toLowerCase() === npmCacheKey) overrides[key] = cache;
+  }
+  return { ...overrides, [npmCacheKey]: cache };
 }
 
 export function defaultNpmCache(home: string, env: NodeJS.ProcessEnv, platform = process.platform): string {
@@ -140,7 +159,7 @@ export function resolveCachedNpxCommand(input: ResolveCachedNpxInput): CachedNpx
   const pkg = match[1]!;
   if (localShadow(input.cwd, basename(pkg))) return fallback("local_bin_present");
   const env = input.env ?? {};
-  const cache = configuredNpmCache(env, input.isolatedCache) ?? input.lookupCache ?? defaultNpmCache(input.homeDir, env, input.platform);
+  const cache = configuredNpmCache(env) ?? input.lookupCache ?? defaultNpmCache(input.homeDir, env, input.platform);
   if (!safeCachePath(cache, input)) return fallback("unsafe_cache_path");
   const root = join(cache, "_npx");
   const hash = createHash("sha512").update(spec).digest("hex").slice(0, 16);

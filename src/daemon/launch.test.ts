@@ -58,8 +58,8 @@ describe("prepareLaunch（M2、M3）", () => {
       return tmp;
     },
   };
-  const make = (basePath = "/usr/bin:/bin", osSandboxed = true) =>
-    createLaunchPreparer({ sessionTmp,
+  const make = (basePath = "/usr/bin:/bin", osSandboxed = true, env?: NodeJS.ProcessEnv) =>
+    createLaunchPreparer({ sessionTmp, env,
       launchDir,
       // 数据目录：临时目录本身（Worker 的 worktree 建在它下面）
       dataDir: dir,
@@ -206,6 +206,16 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(launchFingerprint({ ...base, skills: "a\nb" })).not.toBe(launchFingerprint({ ...base, skills: "a\nc" }));
     expect(launchFingerprint({ ...base, skills: taskGraphSkillCatalogEntry() })).toBe(launchFingerprint({ ...base, skills: taskGraphSkillCatalogEntry() }));
     expect(taskGraphSkillCatalogEntry()).not.toContain("## 建图");
+  });
+
+  it("records the inherited npm cache for normal Worker launches", async () => {
+    contexts.set(9, workerContext());
+    const cache = join(dir, "host-cache");
+    const prepare = make(undefined, true, { Npm_Config_Cache: cache });
+    const files = await prepare(row(9, dir, "worker"));
+    const config = JSON.parse(readFileSync(join(launchDir, "9", "bin", "npx.json"), "utf8"));
+    expect(config.lookupCache).toBe(cache);
+    expect(files.env.npm_config_cache).toBe(cache);
   });
 
   it.skipIf(process.platform === "win32")("prepares a Worker through a trusted data-root alias", async () => {

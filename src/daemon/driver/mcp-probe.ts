@@ -8,7 +8,7 @@ import type { CanonicalMcpServer } from "../../vendors/daemon-types.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import type { McpListedTool, ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
-import { cachedNpxLaunch, configuredNpmCache } from "./npx-cache.ts";
+import { cachedNpxLaunch, configuredNpmCache, serviceNpmCache } from "./npx-cache.ts";
 import { buildMcpProbeEnv, resolveCachedNpxCommand } from "./sandbox-runtime.ts";
 import { parseMcpToolsListResult } from "./mcp-tools-list.ts";
 import { killChildAndWait } from "./process.ts";
@@ -112,8 +112,8 @@ async function stdioProbe(server: Extract<CanonicalMcpServer, { transport: "stdi
   const cwd = input.cwd ?? input.homeDir;
   const scanned = process.platform === "linux" || process.platform === "win32" ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
   const cached = resolveCachedNpxCommand({ command: server.command, args: server.args, cwd, homeDir: input.homeDir,
-    env: { LOCALAPPDATA: input.env.LOCALAPPDATA, ...server.env },
-    lookupCache: configuredNpmCache(input.env), isolatedCache: input.tmpDir && join(input.tmpDir, "npm-cache"),
+    env: { LOCALAPPDATA: server.env.LOCALAPPDATA ?? input.env.LOCALAPPDATA },
+    lookupCache: serviceNpmCache(server.env, configuredNpmCache(input.env), input.tmpDir && join(input.tmpDir, "npm-cache")),
     secretPaths: [...policy.secretPaths, ...scanned],
     protectedRoots: [...policy.protectedRoots ?? [], ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [], ...policy.stateDir ? [policy.stateDir] : []],
   });

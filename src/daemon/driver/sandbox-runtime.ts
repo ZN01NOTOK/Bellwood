@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
-import { boundedJson, configuredNpmCache, defaultNpmCache, safeCachePath, standardCaches } from "./npx-cache.ts";
+import { boundedJson, configuredNpmCache, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
 export type SandboxRuntimeMode = "worker_normal" | "worker_readonly" | "mcp_probe";
@@ -43,7 +43,6 @@ export type CachedNpxResolution =
 
 export interface ResolveCachedNpxInput {
   readonly lookupCache?: string;
-  readonly isolatedCache?: string;
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -144,9 +143,11 @@ export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSa
   const { tmpDir, launchBinDir } = input;
   const platform = input.platform ?? process.platform;
   const env: Record<string, string> = npmEnv(tmpDir);
+  const inherited = input.env ?? {};
+  const cache = input.mode === "worker_normal" ? configuredNpmCache(inherited) : join(tmpDir, "npm-cache");
+  if (cache) Object.assign(env, npmCacheOverrides(inherited, cache));
   if (input.mode !== "worker_normal") {
-    const cache = join(tmpDir, "npm-cache");
-    Object.assign(env, { NPM_CONFIG_CACHE: cache, npm_config_cache: cache, XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
+    Object.assign(env, { XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
   }
   if (!input.outerOsSandboxed || input.mode === "mcp_probe" || (platform !== "darwin" && platform !== "linux")) return { env, launchBinDir };
   const plugin = join(tmpDir, "cd4a");

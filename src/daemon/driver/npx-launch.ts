@@ -3,7 +3,7 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from "nod
 import { delimiter, dirname, resolve } from "node:path";
 import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
 import { normalizePathForComparison } from "../platform/win32/path-key.ts";
-import { cachedNpxLaunch, resolveCachedNpxCommand } from "./npx-cache.ts";
+import { cachedNpxLaunch, npmCacheOverrides, resolveCachedNpxCommand, serviceNpmCache } from "./npx-cache.ts";
 import type { WriteLaunchNpxShimInput } from "./sandbox-runtime.ts";
 
 function pathKey(dir: string) {
@@ -14,13 +14,12 @@ function pathKey(dir: string) {
 function run(configFile: string, args: string[]): number {
   const config = JSON.parse(readFileSync(configFile, "utf8")) as WriteLaunchNpxShimInput;
   let env = process.env;
+  const lookupCache = serviceNpmCache(env, config.lookupCache, config.isolatedCache);
+  const writeCache = config.isolatedCache ?? lookupCache;
   const result = resolveCachedNpxCommand({
-    ...config, command: "npx", args, cwd: process.cwd(), env,
+    ...config, lookupCache, command: "npx", args, cwd: process.cwd(), env: { LOCALAPPDATA: env.LOCALAPPDATA },
   });
-  if (config.isolatedCache) {
-    env.npm_config_cache = config.isolatedCache;
-    env.NPM_CONFIG_CACHE = config.isolatedCache;
-  }
+  if (writeCache) env = { ...env, ...npmCacheOverrides(env, writeCache) };
   const win = process.platform === "win32";
   let program: string | undefined;
   if (result.kind === "resolved") {

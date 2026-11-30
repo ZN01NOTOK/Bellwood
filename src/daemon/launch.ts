@@ -323,7 +323,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         secretPaths: (readonlyPolicy ?? buildReadonlyPolicy({ homeDir, stateDir, env })).secretPaths,
       };
       writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds,
-        ...(readonly ? { lookupCache: configuredNpmCache(env), isolatedCache: join(tmpDir, "npm-cache") } : {}) });
+        lookupCache: configuredNpmCache(env), ...(readonly ? { isolatedCache: join(tmpDir, "npm-cache") } : {}) });
       runtimeEnv = prepareSandboxRuntime({ mode: readonly ? "worker_readonly" : "worker_normal", platform, tmpDir,
         homeDir, launchBinDir, env, outerOsSandboxed: true, ...bounds }).env;
     }

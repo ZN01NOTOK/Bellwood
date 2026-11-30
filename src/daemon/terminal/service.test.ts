@@ -20,8 +20,15 @@ it("opens the attached ledger folder in a native PTY and ends it when its PM is 
     ledger.hubCall(pm.sessionId, "project.create", { folder: root });
     const { terminal } = await terminals.open(pm.pm.id);
     expect(terminal.folderName).toBe(root.split(/[\\/]/).at(-1));
+    const closed = new Promise<void>((resolve) => {
+      expect(terminals.attach(terminal.id, {
+        bufferedAmount: 0, readyState: 1, send() {}, close() { resolve(); },
+        onMessage: () => () => {}, onClose: () => () => {},
+      })).toBe(true);
+    });
     ledger.archivePm(pm.pm.id);
-    await expect.poll(() => terminals.get(terminal.id)?.closeReason).toBe("pm_archived");
+    await closed;
+    expect(terminals.get(terminal.id)?.closeReason).toBe("pm_archived");
     await expect(terminals.open(pm.pm.id)).rejects.toMatchObject({ statusCode: 409 });
   } finally {
     await terminals.shutdown();

@@ -6,7 +6,7 @@ import {
   SessionTokenRevokedError,
   WORKER_FIRST_TURN_RECHECK_MS,
   diffReviewSnapshot,
-  isChecklistReminder,
+  isChecklistReminder, workerEventOf,
   isQuotaExhausted,
   type ActionHandler,
   type ActionResult,
@@ -30,7 +30,7 @@ import type { SetupRunner } from "./setup/index.ts";
 
 
 export interface HandlerDeps {
-  driver: Pick<Driver, "start" | "send" | "end">;
+  driver: Pick<Driver, "start" | "send" | "end" | "isBusy">;
   ledger: Pick<
     Ledger,
     | "getMessage"
@@ -173,6 +173,9 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     }
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
+    if (workerEventOf(message)?.event === "side_chat_returned" && deps.driver.isBusy?.(sessionId)) {
+      return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
+    }
     const rider = isChecklistReminder(message);
     const { prefixes, text } = deps.ledger.deliveryOf(message);
     try {

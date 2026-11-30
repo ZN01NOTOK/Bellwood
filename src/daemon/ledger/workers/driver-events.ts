@@ -1,3 +1,4 @@
+import { isSideChatWorkerRow } from "./kind.ts";
 import type { AgentSessionRow, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { DriverEvent } from "../../../shared/driver.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
@@ -42,7 +43,7 @@ function withoutChecklistInputs<E extends DriverEvent>(w: WorkersCtx, event: E):
 }
 
 export function turnFactsOf(w: WorkersCtx, session: AgentSessionRow, input: TurnEndedEvent): TurnCompletionFacts["worker"] {
-  if (session.role !== "worker") return null;
+  if (session.role !== "worker" || (session.workerId !== null && isSideChatWorkerRow(w.db, session.workerId))) return null;
   const event = withoutChecklistInputs(w, input);
   const turnStart = w.turnStarts.get(session.id);
   if (turnStart === undefined && event.messageIds.length === 0) return null;
@@ -141,7 +142,7 @@ function reportEmptyRecovery(w: WorkersCtx, p: Pending, session: AgentSessionRow
 export function settleTurn(
   w: WorkersCtx, p: Pending, session: AgentSessionRow, input: TurnEndedEvent, facts: TurnCompletionFacts["worker"], previousRun: boolean, settled: SettledTurn,
 ): void {
-  if (session.role !== "worker" || session.workerId === null || session.conversationId === null) return;
+  if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   if (settled.turn.outcome === "empty_recovery") return reportEmptyRecovery(w, p, session, session.workerId, settled);
   const event = withoutChecklistInputs(w, input);
   const outcome = turnOutcome(event);
@@ -150,7 +151,7 @@ export function settleTurn(
 }
 
 export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessionRow, input: Exclude<DriverEvent, TurnEndedEvent>): void {
-  if (session.role !== "worker" || session.workerId === null || session.conversationId === null) return;
+  if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   const workerId = session.workerId;
   const conversationId = session.conversationId;
   const event = withoutChecklistInputs(w, input);

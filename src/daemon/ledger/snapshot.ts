@@ -35,6 +35,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
   const entriesOf = (rows: readonly ConversationDbRow[]): ConversationSnapshot[] => {
     if (rows.length === 0) return [];
     const workerConvIds = rows.filter((r) => r.kind === "worker").map((r) => r.id);
+    const sideChats = new Set(db.all<{ id: number }>(`SELECT w.worker_conversation_id AS id FROM workers w JOIN worker_side_chats s ON s.worker_id = w.id WHERE w.worker_conversation_id ${IN_IDS}`, idList(workerConvIds)).map(r => r.id));
     const ended = new Set(
       workerConvIds.length === 0
         ? []
@@ -76,6 +77,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       const workerLine = row.kind === "worker" ? workerLines.get(row.id) : undefined;
       const workerBranch = row.kind === "worker" ? workerBranches.get(row.id) : undefined;
       const summary = {
+        ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(workerLine !== undefined ? { workerLine } : {}),
         ...(workerBranch !== undefined ? { workerBranch } : {}),
       };

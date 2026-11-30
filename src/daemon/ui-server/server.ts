@@ -10,6 +10,7 @@ import { createUiCtx } from "./context.ts";
 import { installEntryHooks, listenerOf, meshPeerOf } from "./entry.ts";
 import { registerCapabilityRoutes } from "./routes-capabilities.ts";
 import { registerCatalogRoutes } from "./routes-catalog.ts";
+import { registerSideChatRoutes } from "./routes-side-chats.ts";
 import { registerConversationRoutes } from "./routes-conversations.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerPmRoutes } from "./routes-pms.ts";
@@ -56,6 +57,7 @@ export function createUiServer(opts: UiServerOptions): FastifyInstance {
     registerSessionRoutes(routes, c);
     registerCatalogRoutes(routes, c);
     registerConversationRoutes(routes, c);
+    registerSideChatRoutes(routes, c);
     registerPmRoutes(routes, c);
     registerCapabilityRoutes(routes, c);
     registerRouterRoutes(routes, c);

@@ -637,6 +637,10 @@ export class FakeLedger {
     return {
       postUserMessage: (i) => this.postUserMessage(i),
       requestStop: (c) => this.requestStop(c),
+      startSideChat: unused("startSideChat"),
+      draftSideChatSummary: unused("draftSideChatSummary"),
+      returnSideChatToPm: unused("returnSideChatToPm"),
+      renameSideChat: unused("renameSideChat"),
       endWorkerConversation: (c) => this.endWorkerConversation(c),
       rewindLastUserMessage: (c) => this.rewindLastUserMessage(c),
       composerTarget: unused("composerTarget"),

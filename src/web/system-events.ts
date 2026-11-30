@@ -34,7 +34,7 @@ export type DisplayRow =
   | RenderItem
   | { readonly kind: "event_group"; readonly key: string; readonly family: EventFamily; readonly messages: readonly Message[] };
 
-const WORKER_CARD_EVENTS = new Set(["report", "turn_failed", "worktree_failed"]);
+const WORKER_CARD_EVENTS = new Set(["side_chat_returned", "report", "turn_failed", "worktree_failed"]);
 
 /** A Worker report or failure, which renders as its own report row rather than inside an event strip. */
 export function isWorkerCard(message: Message): boolean {

@@ -1,3 +1,4 @@
+// Invariant: selection stays bounded to direct, normalized-stem, vendor, and curated guard tests with zero transitive import traversal.
 import { posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LOCAL_GATE_MAX_FILES_PER_PR, LOCAL_GATE_TARGET_MAX_MS } from "../src/shared/limits.ts";
@@ -73,6 +74,35 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/web/components/Conversation.tsx", "src/web/components/WorkerConversation.tsx"],
   },
   {
+    testFile: "src/web/message-flow.test.tsx",
+    include: [
+      "src/web/components/Messages.tsx",
+      "src/web/components/MessageList.tsx",
+      "src/web/components/TurnProgress.tsx",
+      "src/web/components/AgentStatus.tsx",
+    ],
+  },
+  {
+    testFile: "src/web/m2.test.tsx",
+    include: ["src/web/components/Messages.tsx"],
+  },
+  {
+    testFile: "src/web/schedules.test.tsx",
+    include: ["src/web/components/Messages.tsx", "src/web/components/ScheduleGroup.tsx"],
+  },
+  {
+    testFile: "src/web/messages-layout.test.tsx",
+    include: ["src/web/components/Messages.tsx", "src/web/components/MessageList.tsx"],
+  },
+  {
+    testFile: "src/web/message-list-virtual.test.tsx",
+    include: ["src/web/components/Messages.tsx", "src/web/components/MessageList.tsx"],
+  },
+  {
+    testFile: "src/web/turn-duration.test.tsx",
+    include: ["src/web/components/Messages.tsx", "src/web/components/TurnProgress.tsx"],
+  },
+  {
     testFile: "src/web/charts.test.tsx",
     include: [
       "src/web/components/Markdown.tsx",
@@ -94,7 +124,18 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
 ];
 
-export type SelectionReasonKind = "changed-test" | "colocated-test" | "vendor-test" | "scoped-guard" | "always-run-guard";
+export type SelectionReasonKind =
+  | "changed-test"
+  | "colocated-test"
+  | "web-upper-test"
+  | "vendor-test"
+  | "scoped-guard"
+  | "always-run-guard";
+
+export interface StemTestMatch {
+  readonly testFile: string;
+  readonly kind: "colocated-test" | "web-upper-test";
+}
 
 export interface SelectionReason {
   readonly kind: SelectionReasonKind;
@@ -169,6 +210,49 @@ export function toRepoPosixPath(filePath: string): string {
   return posix.normalize(filePath.replaceAll("\\", "/"));
 }
 
+export function normalizeTestStem(stem: string): string {
+  return stem.toLowerCase().replace(/[-_]/g, "");
+}
+
+function indexStemTests(availableTestFiles: Iterable<string>): Map<string, Set<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const path of availableTestFiles) {
+    const file = toRepoPosixPath(path);
+    const test = /^(.*)\.test\.tsx?$/.exec(posix.basename(file));
+    if (!test) continue;
+    const key = posix.dirname(file) + "/" + normalizeTestStem(test[1]!);
+    const files = index.get(key);
+    if (files) files.add(file);
+    else index.set(key, new Set([file]));
+  }
+  return index;
+}
+
+export function matchStemTestFiles(
+  changedFile: string,
+  availableTestFiles: readonly string[],
+): readonly StemTestMatch[] {
+  return matchIndexedStemTests(changedFile, indexStemTests(availableTestFiles));
+}
+
+function matchIndexedStemTests(
+  changedFile: string,
+  index: ReadonlyMap<string, ReadonlySet<string>>,
+): readonly StemTestMatch[] {
+  const file = toRepoPosixPath(changedFile);
+  const source = /^(.*)\.[cm]?[jt]sx?$/.exec(posix.basename(file));
+  if (!source || source[1]!.endsWith(".test")) return [];
+
+  const dir = posix.dirname(file);
+  const stem = normalizeTestStem(source[1]!);
+  const files = [...(index.get(dir + "/" + stem) ?? [])];
+  if (dir.startsWith("src/web/")) files.push(...(index.get("src/web/" + stem) ?? []));
+  return files.sort().map((testFile) => ({
+    testFile,
+    kind: posix.dirname(testFile) === dir ? "colocated-test" : "web-upper-test",
+  }));
+}
+
 export async function loadVitestProjectSpecs(repoRoot: string, platform?: NodeJS.Platform): Promise<VitestProjectSpec[]> {
   const baseUrl = pathToFileURL(resolve(repoRoot, "vitest.config.ts")).href;
   let loaded: { default?: unknown };
@@ -227,6 +311,7 @@ function matches(file: string, scope: Pick<VitestProjectSpec, "include" | "exclu
 
 export function selectFastLocalTests(input: SelectFastLocalTestsInput): FastLocalTestPlan {
   const available = new Set(input.allTestFiles.map(toRepoPosixPath).filter((file) => input.projects.some((p) => matches(file, p))));
+  const stemTests = indexStemTests(available);
   const setup = new Set(input.projects.flatMap((project) => project.setupFiles ?? []));
   const reasons = new Map<string, SelectionReason[]>();
   const cloudFallbackNotes: string[] = [];
@@ -240,10 +325,8 @@ export function selectFastLocalTests(input: SelectFastLocalTestsInput): FastLoca
 
   for (const file of new Set(input.changedFiles.map(toRepoPosixPath))) {
     add(file, "changed-test", file);
-    if (/\.[cm]?[jt]sx?$/.test(file) && !/\.test\.tsx?$/.test(file)) {
-      const stem = file.slice(0, file.lastIndexOf("."));
-      add(stem + ".test.ts", "colocated-test", file);
-      add(stem + ".test.tsx", "colocated-test", file);
+    for (const { testFile, kind } of matchIndexedStemTests(file, stemTests)) {
+      add(testFile, kind, file);
     }
     const vendor = /^src\/vendors\/([^_/][^/]*)\//.exec(file)?.[1];
     if (vendor) add(`src/vendors/${vendor}/${vendor}.test.ts`, "vendor-test", file);

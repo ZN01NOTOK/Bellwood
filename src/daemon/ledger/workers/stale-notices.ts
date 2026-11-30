@@ -14,7 +14,7 @@ export function cancelQueuedWorkerPmNoticesIn(
   options?: CancelWorkerPmNoticesOptions,
 ): MessageId[] {
   const rows = w.db.all<{ id: MessageId }>(
-    "SELECT id FROM messages WHERE conversation_id = ? AND worker_id = ? AND sender = 'system' AND status = 'queued'",
+    "SELECT id FROM messages WHERE conversation_id = ? AND worker_id = ? AND sender = 'system' AND status = 'queued' AND coalesce(json_extract(CASE WHEN json_valid(meta) THEN meta END, '$.event'), '') != 'side_chat_returned'",
     worker.pm_conversation_id, worker.id,
   );
   return rows.flatMap(({ id }) => {

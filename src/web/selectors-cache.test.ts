@@ -1,3 +1,4 @@
+import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "./work-status.ts";
 // 网页 selector 的缓存守卫：按“跑了一个月”的规模（300 个 Worker、3 万条消息）算，重算要快，输入没变要返回同一个引用，
 // 相关数据变了要跟着变。规矩见 AGENTS.md“缓存和状态快照”那一条。
@@ -1339,4 +1340,20 @@ describe("top-bar Router quick chat", () => {
     expect(mineQuick.at(-1)!.status).toBe("planning");
     expect(mineQuick[0]).toBe(quick[0]);
   });
+});
+
+it("partitions a month of Workers and reuses open side chat references", () => {
+  const state = monthState();
+  const id = workerConversationOf(0);
+  const view = state.conversations[id]!;
+  state.conversations[id] = { ...view, workerKind: "side_chat" };
+  state.sessions[0] = makeSession({ conversationId: id, status: "running", activity: "working" });
+  const rows = workersOf(state, 1);
+  const partition = partitionActiveWorkers(rows);
+  expect(partition.sideChats.map(row => row.conversationId)).toEqual([id]);
+  expect(partitionActiveWorkers(rows)).toBe(partition);
+  expect(openSideChatsOfPm(state, 1)).toBe(partition.sideChats);
+  expect(runningWorkerCount(state, 1)).toBe(0);
+  expect(medianMs(21, () => partitionActiveWorkers([...rows]))).toBeLessThan(5);
+  expect(medianMs(21, () => openSideChatsOfPm({ ...state, sessions: [...state.sessions] }, 1))).toBeLessThan(8);
 });

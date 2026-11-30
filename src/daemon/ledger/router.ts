@@ -754,6 +754,7 @@ export function createLedgerRouter(
       };
     });
 
+  const taskWorker = "NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id)";
   const digestEntryOf = (pm: PmDbRow, pendingDecisionCount: number): PmDigestEntry => {
     const projRow = activeProjectOf(pm.id);
     const card = projRow === null ? null : projectCard(projRow);
@@ -766,7 +767,7 @@ export function createLedgerRouter(
       title: string;
       readonly: number;
       worker_conversation_id: number;
-    }>("SELECT id, title, readonly, worker_conversation_id FROM workers WHERE pm_id = ? AND status = 'open' ORDER BY id DESC", pm.id);
+    }>(`SELECT id, title, readonly, worker_conversation_id FROM workers w WHERE pm_id = ? AND status = 'open' AND ${taskWorker} ORDER BY id DESC`, pm.id);
     const activeWorkers = digestActiveWorkers(conv === null ? null : conv.id, openWorkers);
 
     const latestReport = db.get<{ summary: string; created_at: number }>(
@@ -1153,7 +1154,7 @@ export function createLedgerRouter(
       status: string;
       readonly: number;
     }>(
-      "SELECT id, pm_id, project_id, worker_conversation_id, title, status, readonly FROM workers WHERE id = ?",
+      `SELECT id, pm_id, project_id, worker_conversation_id, title, status, readonly FROM workers w WHERE id = ? AND ${taskWorker}`,
       workerId,
     );
     if (w === undefined) throw fail("not_found", `没有编号 ${workerId} 的 Piece（Worker）`);
@@ -1174,37 +1175,22 @@ export function createLedgerRouter(
   };
 
   const listLocalWorkers = (projectId?: ProjectId) => {
-    const rows =
-      projectId !== undefined
-        ? db.all<{
-            id: number;
-            project_id: number;
-            title: string;
-            status: string;
-            readonly: number;
-            worker_conversation_id: number;
-          }>(
-            `SELECT id, project_id, title, status, readonly, worker_conversation_id
-               FROM workers WHERE project_id = ?
-               ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, id DESC LIMIT ?`,
-            projectId,
-            ROUTER_WORKER_LIST_MAX,
-          )
-        : db.all<{
-            id: number;
-            project_id: number;
-            title: string;
-            status: string;
-            readonly: number;
-            worker_conversation_id: number;
-          }>(
-            `SELECT w.id, w.project_id, w.title, w.status, w.readonly, w.worker_conversation_id
-               FROM workers w
-               LEFT JOIN pm_archives a ON a.pm_id = w.pm_id
-              WHERE a.pm_id IS NULL
-              ORDER BY CASE WHEN w.status = 'open' THEN 0 ELSE 1 END, w.id DESC LIMIT ?`,
-            ROUTER_WORKER_LIST_MAX,
-          );
+    const scope = projectId === undefined
+      ? "NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = w.pm_id)"
+      : "w.project_id = ?";
+    const rows = db.all<{
+      id: number;
+      project_id: number;
+      title: string;
+      status: string;
+      readonly: number;
+      worker_conversation_id: number;
+    }>(
+      `SELECT id, project_id, title, status, readonly, worker_conversation_id FROM workers w
+        WHERE ${scope} AND ${taskWorker}
+        ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, id DESC LIMIT ?`,
+      ...(projectId === undefined ? [] : [projectId]), ROUTER_WORKER_LIST_MAX,
+    );
     return rows.map((w) => {
       const ws = sessions.currentSession(w.worker_conversation_id);
       return {

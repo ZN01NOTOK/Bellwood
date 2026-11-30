@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import {
   type ResourceInspectorDeps,
   type WorktreeResourcePort,
 } from "./inspector.ts";
-import type { BranchCleanup } from "./branch-cleanup.ts";
+import { createBranchCleanup, type BranchCleanup } from "./branch-cleanup.ts";
 
 let root: string;
 let dbFile: string;
@@ -112,7 +113,7 @@ describe("createResourceInspector", () => {
       paths: makePaths(),
       decisions: createResourceDecisionsStore(db, () => nowMs),
       worktrees: { inspectHeldWorktrees, discardWorktree: vi.fn(async () => ({ removedBytes: 0 })), runOnce: vi.fn(async () => []) },
-      branches: { inspect: vi.fn(async () => ({ held: [], repos: [], complete: true })), runOnce: vi.fn(async () => ({ deleted: [], held: [], repos: [], complete: true })), discardBranch: vi.fn(async () => {}) },
+      branches: { inspect: vi.fn(async () => ({ held: [], repos: [], complete: true, incompleteProjectIds: [] })), runOnce: vi.fn(async () => ({ deleted: [], held: [], repos: [], complete: true, incompleteProjectIds: [] })), discardBranch: vi.fn(async () => {}) },
       sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
       processes: { trackedCount: 1, listLeakedTaggedProcesses: vi.fn(async () => []), reapTaggedProcess: vi.fn(async () => false) },
       runDbRetention: vi.fn(async () => ({ rows: 0, pages: 0 })),
@@ -195,7 +196,7 @@ describe("createResourceInspector", () => {
       paths: makePaths(),
       decisions,
       worktrees: { inspectHeldWorktrees: async () => [heldWt], discardWorktree: async () => ({ removedBytes: 0 }), runOnce: async () => [] },
-      branches: { inspect: async () => ({ held: [heldBranch], repos: [], complete: true }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true }), discardBranch: async () => {} },
+      branches: { inspect: async () => ({ held: [heldBranch], repos: [], complete: true, incompleteProjectIds: [] }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true, incompleteProjectIds: [] }), discardBranch: async () => {} },
       sessionTmp,
       processes: {
         trackedCount: 2,
@@ -250,7 +251,7 @@ describe("createResourceInspector", () => {
       paths: makePaths(),
       decisions: createResourceDecisionsStore(db),
       worktrees: { inspectHeldWorktrees: async () => (wtPresent ? [heldWt] : []), discardWorktree, runOnce: async () => [] },
-      branches: { inspect: async () => ({ held: [], repos: [], complete: true }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true }), discardBranch: async () => {} },
+      branches: { inspect: async () => ({ held: [], repos: [], complete: true, incompleteProjectIds: [] }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true, incompleteProjectIds: [] }), discardBranch: async () => {} },
       sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
       processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => [], reapTaggedProcess: async () => false },
       runDbRetention: async () => ({ rows: 0, pages: 0 }),
@@ -285,8 +286,8 @@ describe("createResourceInspector", () => {
       runOnce: vi.fn(async () => [1, 2]),
     };
     const branches: BranchCleanup = {
-      inspect: async () => ({ held: [], repos: [], complete: true }),
-      runOnce: vi.fn(async () => ({ deleted: [{ repoFolder: "/r", branch: "hub/1-a" }], held: [], repos: [], complete: true })),
+      inspect: async () => ({ held: [], repos: [], complete: true, incompleteProjectIds: [] }),
+      runOnce: vi.fn(async () => ({ deleted: [{ repoFolder: "/r", branch: "hub/1-a" }], held: [], repos: [], complete: true, incompleteProjectIds: [] })),
       discardBranch: vi.fn(async () => {}),
     };
     const processes: ProcessResourcePort = {
@@ -328,7 +329,7 @@ describe("createResourceInspector", () => {
       paths: makePaths(),
       decisions: createResourceDecisionsStore(db),
       worktrees: { inspectHeldWorktrees: async () => [], discardWorktree: async () => ({ removedBytes: 0 }), runOnce: async () => [] },
-      branches: { inspect: async () => ({ held: [], repos: [], complete: true }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true }), discardBranch: async () => {} },
+      branches: { inspect: async () => ({ held: [], repos: [], complete: true, incompleteProjectIds: [] }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true, incompleteProjectIds: [] }), discardBranch: async () => {} },
       sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
       processes: {
         trackedCount: 0,
@@ -360,7 +361,7 @@ describe("createResourceInspector", () => {
       paths: makePaths(),
       decisions,
       worktrees: { inspectHeldWorktrees: async () => [], discardWorktree: async () => ({ removedBytes: 0 }), runOnce: async () => [] },
-      branches: { inspect: async () => ({ held: [], repos: [], complete: false }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: false }), discardBranch: async () => {} },
+      branches: { inspect: async () => ({ held: [], repos: [], complete: false, incompleteProjectIds: [] }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: false, incompleteProjectIds: [] }), discardBranch: async () => {} },
       sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
       processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => null, reapTaggedProcess: async () => false },
       runDbRetention: async () => ({ rows: 0, pages: 0 }),
@@ -387,7 +388,7 @@ describe("createResourceInspector", () => {
         discardWorktree: async () => ({ removedBytes: 0 }),
         runOnce: async () => [],
       },
-      branches: { inspect: async () => ({ held: [], repos: [], complete: true }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true }), discardBranch: async () => {} },
+      branches: { inspect: async () => ({ held: [], repos: [], complete: true, incompleteProjectIds: [] }), runOnce: async () => ({ deleted: [], held: [], repos: [], complete: true, incompleteProjectIds: [] }), discardBranch: async () => {} },
       sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
       processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => [], reapTaggedProcess: async () => false },
       runDbRetention: async () => ({ rows: 0, pages: 0 }),
@@ -401,5 +402,119 @@ describe("createResourceInspector", () => {
     releaseScan();
     await expect(pending).rejects.toThrow();
     expect(pruneSpy).not.toHaveBeenCalled();
+  });
+
+  it("I1: prunes stale git_branch Keep decisions when a plain non-git project coexists with a healthy git repo", async () => {
+    const emptyGitConfig = join(root, ".empty-gitconfig");
+    writeFileSync(emptyGitConfig, "");
+    const runGitCmd = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args],
+        { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: emptyGitConfig, GIT_CONFIG_SYSTEM: emptyGitConfig } },
+      ).trim();
+
+    const gitRepo = join(root, "git-repo");
+    const nonGitDir = join(root, "plain-notes");
+    mkdirSync(nonGitDir, { recursive: true });
+    runGitCmd(root, "init", "-q", "-b", "main", gitRepo);
+    writeFileSync(join(gitRepo, "README.md"), "init\n");
+    runGitCmd(gitRepo, "add", "README.md");
+    runGitCmd(gitRepo, "commit", "-q", "-m", "init");
+    const base = runGitCmd(gitRepo, "rev-parse", "HEAD");
+
+    runGitCmd(gitRepo, "checkout", "-q", "-b", "hub/70-live");
+    writeFileSync(join(gitRepo, "wip.txt"), "wip\n");
+    runGitCmd(gitRepo, "add", "wip.txt");
+    runGitCmd(gitRepo, "commit", "-q", "-m", "wip");
+    runGitCmd(gitRepo, "checkout", "-q", "main");
+
+    const nowMs = 1_760_000_000_000;
+    const dayMs = 24 * 60 * 60 * 1000;
+    const logs: string[] = [];
+    const branches = createBranchCleanup({
+      ledger: {
+        listActiveProjectRepos: () => [
+          { projectId: 1, projectName: "git-app", repoFolder: gitRepo },
+          { projectId: 2, projectName: "plain-notes", repoFolder: nonGitDir },
+        ],
+        listManagedBranchWorkers: (projectId) =>
+          projectId === 1
+            ? [{ workerId: 70, projectId: 1, branch: "hub/70-live", baseCommit: base, status: "ended", inActiveGraph: false, endedAt: nowMs - 8 * dayMs }]
+            : [],
+      },
+      log: (line) => logs.push(line),
+      now: () => nowMs,
+    });
+
+    const decisions = createResourceDecisionsStore(db, () => nowMs);
+    decisions.keep("git_branch", "1:hub/70-live", "unmerged_ended_branch", nowMs - 1_000);
+    decisions.keep("git_branch", "1:hub/70-deleted", "unmerged_ended_branch", nowMs - 2_000);
+    decisions.keep("git_branch", "2:hub/legacy-non-git", "unmerged_ended_branch", nowMs - 3_000);
+
+    const inspector = createResourceInspector({
+      db,
+      paths: makePaths(),
+      decisions,
+      worktrees: { inspectHeldWorktrees: async () => [], discardWorktree: async () => ({ removedBytes: 0 }), runOnce: async () => [] },
+      branches,
+      sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
+      processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => [], reapTaggedProcess: async () => false },
+      runDbRetention: async () => ({ rows: 0, pages: 0 }),
+      runFileCleanup: async () => ({ removedFiles: 0 }),
+      activeSessionIds: () => new Set(),
+      now: () => nowMs,
+    });
+
+    const first = await inspector.inspect({ refresh: true });
+    const second = await inspector.inspect({ refresh: true });
+
+    expect(logs).toEqual([]);
+    expect(decisions.list().map((row) => `${row.kind}:${row.targetKey}`)).toEqual(["git_branch:1:hub/70-live"]);
+    expect(first.held.find((item) => item.targetKey === "1:hub/70-live")?.keptAt).toBe(nowMs - 1_000);
+    expect(second.held.find((item) => item.targetKey === "1:hub/70-live")?.keptAt).toBe(nowMs - 1_000);
+    expect(second.branches.map((repo) => repo.projectId)).toEqual([1]);
+  });
+
+  it("I2: preserves only incomplete project and malformed git_branch Keep decisions while pruning healthy, non-git, and deleted projects, and fails closed when incompleteProjectIds is empty", async () => {
+    const decisions = createResourceDecisionsStore(db);
+    decisions.keep("git_branch", "1:hub/stale", "unmerged_ended_branch", 1_000);
+    decisions.keep("git_branch", "2:hub/unmounted", "unmerged_ended_branch", 2_000);
+    decisions.keep("git_branch", "3:hub/non-git-stale", "unmerged_ended_branch", 3_000);
+    decisions.keep("git_branch", "99:hub/deleted-project", "unmerged_ended_branch", 4_000);
+    decisions.keep("git_branch", "malformed-no-prefix", "unmerged_ended_branch", 5_000);
+
+    let incompleteIds: number[] = [2];
+    const inspector = createResourceInspector({
+      db,
+      paths: makePaths(),
+      decisions,
+      worktrees: { inspectHeldWorktrees: async () => [], discardWorktree: async () => ({ removedBytes: 0 }), runOnce: async () => [] },
+      branches: {
+        inspect: async () => ({ held: [], repos: [], complete: false, incompleteProjectIds: incompleteIds }),
+        runOnce: async () => ({ deleted: [], held: [], repos: [], complete: false, incompleteProjectIds: incompleteIds }),
+        discardBranch: async () => {},
+      },
+      sessionTmp: createSessionTmpStore({ ledgerFile: join(root, "state", "session-tmp.json"), tmpRoot: join(root, "tmp") }),
+      processes: { trackedCount: 0, listLeakedTaggedProcesses: async () => [], reapTaggedProcess: async () => false },
+      runDbRetention: async () => ({ rows: 0, pages: 0 }),
+      runFileCleanup: async () => ({ removedFiles: 0 }),
+      activeSessionIds: () => new Set(),
+    });
+
+    await inspector.inspect({ refresh: true });
+    expect(decisions.list().map((row) => `${row.kind}:${row.targetKey}`).sort()).toEqual([
+      "git_branch:2:hub/unmounted",
+      "git_branch:malformed-no-prefix",
+    ]);
+
+    decisions.keep("git_branch", "1:hub/must-fail-closed", "unmerged_ended_branch", 6_000);
+    incompleteIds = [];
+    await inspector.inspect({ refresh: true });
+    expect(decisions.list().map((row) => `${row.kind}:${row.targetKey}`).sort()).toEqual([
+      "git_branch:1:hub/must-fail-closed",
+      "git_branch:2:hub/unmounted",
+      "git_branch:malformed-no-prefix",
+    ]);
   });
 });

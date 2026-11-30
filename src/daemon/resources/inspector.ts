@@ -44,7 +44,7 @@ import type {
 import { normalizePathForComparison } from "../platform/index.ts";
 import type { SessionTmpStore } from "../session-tmp.ts";
 import type { Db } from "../store/index.ts";
-import type { BranchCleanup } from "./branch-cleanup.ts";
+import { branchDecisionProjectId, type BranchCleanup } from "./branch-cleanup.ts";
 import type { ResourceDecisionsStore } from "./decisions.ts";
 import type { SessionProcess } from "./session-processes.ts";
 
@@ -465,11 +465,17 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
 
     const rawHeld: HeldResourceItem[] = [...heldWorktrees, ...branchInfo.held, ...orphanTempDirs, ...heldProcesses];
     const liveKeys = new Set(rawHeld.map((item) => `${item.kind}:${item.targetKey}`));
-    // A failed scan is not proof that a kept item is gone, so only fully scanned kinds drop their missing Keep decisions.
     const scannedKinds = new Set<HeldResourceKind>(["worktree", "temp_dir"]);
-    if (branchInfo.complete) scannedKinds.add("git_branch");
+    const incomplete = new Set(branchInfo.incompleteProjectIds);
+    if (branchInfo.complete || incomplete.size > 0) scannedKinds.add("git_branch");
     if (leakedProcs !== null) scannedKinds.add("process");
-    deps.decisions.pruneMissing(liveKeys, scannedKinds);
+    deps.decisions.pruneMissing(liveKeys, scannedKinds, {
+      preserve: ({ kind, targetKey }) => {
+        if (kind !== "git_branch" || branchInfo.complete) return false;
+        const projectId = branchDecisionProjectId(targetKey);
+        return projectId === null || incomplete.has(projectId);
+      },
+    });
     const keptByKey = new Map(deps.decisions.list().map((row) => [`${row.kind}:${row.targetKey}`, row.decidedAt]));
 
     const mergedHeld = rawHeld

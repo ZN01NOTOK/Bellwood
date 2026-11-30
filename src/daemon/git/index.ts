@@ -1,5 +1,6 @@
 export {
   addWorktree,
+  backgroundGitOptions,
   GIT_READONLY_ARGS,
   GIT_READONLY_ENV,
   GitError,
@@ -7,6 +8,7 @@ export {
   inspectWorktreeLink,
   isBranchMergedToMain,
   isCommitMergedToMain,
+  isPlainNonGitDirectory,
   isRepoWithCommit,
   moveWorktree,
   parseDiffNumstatZ,
@@ -18,14 +20,14 @@ export {
   pruneWorktrees,
   realpathLoose,
   resolveCommit,
+  runGitBackground,
 } from "./git.ts";
+export { createRepoLock, type RepoLock } from "./repo-lock.ts";
+export { createMergeVerdictCache, type MergeVerdictCache } from "./merge-verdict-cache.ts";
 export {
-  countCommitsAheadOfMain,
   deleteLocalBranch,
   isBranchSquashMergedToMain,
-  listBranchesMergedInto,
   listLocalBranches,
-  resolveMainTargetCommits,
 } from "./branches.ts";
 export { probePr, probePrByUrl } from "./pr.ts";
 export { remoteBranchHead, resolveBranchTip, syncWorktreeBranch } from "./branch-tip.ts";

@@ -29,10 +29,9 @@ import {
   buildAgyWorkspaceHooks,
   extractAgyAcpMcpTool,
   matchesAgyAcpStaleProcess,
-  resolveAgyAcpModelAndEffort,
+  normalizeAgyAcpModelAndEffort,
 } from "./acp-config.ts";
 import { createAgyDriver } from "./driver.ts";
-import { buildAgyUserLine, checkAgyUserLine, detectAgyArgsConflict, parseAgyUsage } from "./protocol.ts";
 
 const FAKE_ACP_AGENT = fileURLToPath(new URL("../_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
 const cleanupDirs: string[] = [];
@@ -272,7 +271,7 @@ describe("agy ACP pure helpers", () => {
     expect(extractAgyAcpMcpTool(builtinReq)).toBeNull();
   });
 
-  it("resolveAgyAcpModelAndEffort handles combined IDs, explicit effort override, and already-current options", () => {
+  it("normalizeAgyAcpModelAndEffort handles combined IDs, explicit effort override, and already-current options", () => {
     const options: SessionConfigOption[] = [
       {
         id: "model",
@@ -298,12 +297,9 @@ describe("agy ACP pure helpers", () => {
         ],
       },
     ];
-    expect(resolveAgyAcpModelAndEffort({ model: "gemini-3.8-flash-low", effort: "medium", options })).toEqual([
-      { configId: "model", value: "gemini-3.8-flash" },
-      { configId: "thought_level", value: "medium" },
-    ]);
-    expect(resolveAgyAcpModelAndEffort({ model: "gemini-4-neon", effort: "high", options })).toEqual([]);
-    expect(resolveAgyAcpModelAndEffort({ model: "  ", effort: " ", options })).toEqual([]);
+    expect(normalizeAgyAcpModelAndEffort({ model: "gemini-3.8-flash-low", effort: "medium", options })).toEqual({ model: "gemini-3.8-flash", effort: "medium" });
+    expect(normalizeAgyAcpModelAndEffort({ model: "gemini-4-neon", effort: "high", options })).toEqual({ model: "gemini-4-neon", effort: "high" });
+    expect(normalizeAgyAcpModelAndEffort({ model: "  ", effort: " ", options })).toEqual({ model: null, effort: null });
   });
 
   it("matchesAgyAcpStaleProcess matches only Bellwood agy acp --sandbox=false processes", () => {
@@ -316,20 +312,7 @@ describe("agy ACP pure helpers", () => {
     expect(matchesAgyAcpStaleProcess("/usr/local/bin/agy acp --sandbox=false", makeRow({ vendor: "claude" }), "/usr/local/bin/agy")).toBe(false);
   });
 
-  it("handover protocol helpers validate user lines, conflict text, and usage parsing", () => {
-    const line = buildAgyUserLine("交接\u2028正文");
-    expect(checkAgyUserLine(line)).toBeNull();
-    expect(checkAgyUserLine("not json")).not.toBeNull();
-    expect(checkAgyUserLine(`${line}\n`)).not.toBeNull();
-    expect(detectAgyArgsConflict("Error: conversation not found")).toBe("no_conversation");
-    expect(detectAgyArgsConflict("other error")).toBeNull();
-    expect(parseAgyUsage({ input_tokens: 10, cache_read_tokens: 50, cache_write_tokens: 5, output_tokens: 20 })).toEqual({
-      input: 10,
-      cacheRead: 50,
-      cacheWrite: 5,
-      output: 20,
-    });
-  });
+
 });
 
 describe("createAgyDriver ACP integration", () => {

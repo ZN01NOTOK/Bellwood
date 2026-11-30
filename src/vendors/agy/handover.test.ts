@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EMPTY_TOKEN_USAGE } from "../../shared/index.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
-import { checkAgyUserLine } from "./protocol.ts";
+import { fileURLToPath } from "node:url";
+import type { FakeAcpLogEntry, FakeAcpScript, FakeAcpTurnScript } from "../_common/acp/fixtures/fake-acp-agent.ts";
+import { readJsonLog } from "../../../test/append-log.ts";
 import { AGY_FORCE_FILE_TOKEN_STORAGE_ENV, AGY_MACOS_LOGIN_KEYCHAIN_REL } from "./paths.ts";
 import { writeAgyPromptRules } from "./rules.ts";
 import { ForkUnsupportedError } from "../../daemon/handover/forker.ts";
@@ -37,12 +39,11 @@ beforeEach(() => {
       'printf "%s\\n" "$@" > "$REC/args"',
       'env > "$REC/env"',
       'pwd > "$REC/cwd"',
-      'cat > "$REC/stdin"',
       '[ -f "$REC/bg" ] && { sleep 30 & echo $! > "$REC/bg_pid"; }',
       '[ -f "$REC/hang" ] && sleep 30',
-      '[ -f "$REC/err" ] && cat "$REC/err" >&2',
-      'cat "$REC/out"',
-      'exit "$(cat "$REC/code" 2>/dev/null || echo 0)"',
+      '[ -f "$REC/err" ] && { cat "$REC/err" >&2; exit 3; }',
+      'export FAKE_ACP_SCRIPT="$REC/script" FAKE_ACP_LOG="$REC/log"',
+      `exec "${process.execPath}" "${fileURLToPath(new URL("../_common/acp/fixtures/fake-acp-agent.ts", import.meta.url))}" "$@"`,
     ].join("\n"),
   );
   chmodSync(bin, 0o755);
@@ -218,24 +219,22 @@ describe("fork：格式对不上抛 ForkUnsupportedError（账本退回本会话
   });
 });
 
-describe.skipIf(process.platform === "win32")("write：--conversation <新编号> 续跑一轮", () => {
-  const result = (over: Record<string, unknown> = {}) =>
-    [
-      JSON.stringify({ event: "init", init: { conversation_id: "x", tools: [] } }),
-      JSON.stringify({ event: "step_update", step_update: { step_index: 3, usage: { input_tokens: 90, output_tokens: 9 } } }),
-      JSON.stringify({
-        event: "result",
-        result: { status: "SUCCESS", response: "交接正文", usage: { input_tokens: 120, cache_read_tokens: 30, output_tokens: 20 }, ...over },
-      }),
-    ].join("\n");
-  const feed = (out: string, code = 0) => {
-    writeFileSync(join(rec, "out"), out + "\n");
-    writeFileSync(join(rec, "code"), String(code));
+describe.skipIf(process.platform === "win32")("write over ACP", () => {
+  const fakeHandle = { forkId: "99999999-8888-4777-8666-555555555555" };
+  const feed = (turn: FakeAcpTurnScript = {}, overrides: Partial<FakeAcpScript> = {}) => {
+    writeFileSync(join(rec, "script"), JSON.stringify({
+      knownSessions: [fakeHandle.forkId],
+      resumeCapability: true,
+      additionalDirectoriesCapability: true,
+      modes: { currentModeId: "default", availableModes: [{ id: "plan", name: "Plan" }] },
+      turns: [{ textChunks: ["交接正文"], usage: { inputTokens: 120, cachedReadTokens: 30, outputTokens: 20, totalTokens: 170 }, ...turn }],
+      ...overrides,
+    }));
   };
-  const fakeHandle = { forkId: "99999999-8888-4777-8666-555555555555", extra: { root } };
+  const log = () => readJsonLog<FakeAcpLogEntry>(join(rec, "log"));
 
-  it("原会话起进程时写好了产品提示词规则目录：复制那份照样 --add-dir 它（不重写，跟原会话的系统提示词一样）", async () => {
-    feed(result());
+  it("原会话起进程时写好了产品提示词规则目录：复制那份照样加载它（不重写，跟原会话的系统提示词一样）", async () => {
+    feed();
     const launchDir = mkdtempSync(join(tmpdir(), "agy-fork-launch-"));
     try {
       const promptFile = join(launchDir, "prompt.md");
@@ -244,16 +243,15 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
       writeFileSync(promptFile, "改过的提示词");
       const src = source({ launch: { promptFile, env: { REC: rec, PATH: process.env.PATH ?? "" }, fingerprint: "fp" } });
       await forker().write(src, fakeHandle, "请写交接", signal());
-      const args = readFileSync(join(rec, "args"), "utf8").slice(0, -1).split("\n");
-      expect(args[args.lastIndexOf("--add-dir") + 1]).toBe(workspace);
+      expect(log().find((entry) => entry.event === "session/resume")?.params).toMatchObject({ additionalDirectories: [workspace] });
       expect(readFileSync(join(workspace, ".agents", "rules", "fusa-01.md"), "utf8")).toContain("原会话的提示词");
     } finally {
       rmSync(launchDir, { recursive: true, force: true });
     }
   });
 
-  it("参数：--conversation 新编号、stream-json、只读模式、模型思考程度、附加目录、末尾 --print \"\"；一行合格的用户消息；不带 HUB_*；工作目录照原会话", async () => {
-    feed(result());
+  it("resumes the fork in plan mode with the source workspace and sanitized environment", async () => {
+    feed();
     const src = source({
       model: "gemini-3.8-flash",
       effort: "low",
@@ -264,21 +262,10 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
     expect(out.text).toBe("交接正文");
 
     const args = readFileSync(join(rec, "args"), "utf8").slice(0, -1).split("\n"); // 每个参数一行，空参数就是空行
-    expect(args.slice(0, 4)).toEqual(["--input-format", "stream-json", "--output-format", "stream-json"]);
-    expect(args[args.indexOf("--conversation") + 1]).toBe(fakeHandle.forkId);
-    expect(args.join(" ")).toContain("--mode plan");
-    expect(args).not.toContain("--dangerously-skip-permissions");
-    expect(args.join(" ")).toContain("--model gemini-3.8-flash-low");
-    expect(args.join(" ")).toContain("--add-dir /code/bar");
-    expect(args.slice(-2)).toEqual(["--print", ""]);
-    expect(args).not.toContain(SRC_ID);
-    // 原会话还没写过规则目录（/p.md 不在）：不加
-    expect(args.filter((a) => a.endsWith("agy-rules"))).toEqual([]);
-
-    const line = readFileSync(join(rec, "stdin"), "utf8");
-    expect(line.endsWith("\n")).toBe(true);
-    expect(checkAgyUserLine(line.trimEnd())).toBeNull();
-    expect(JSON.parse(line).message.content[0].text).toBe("请写交接\n第二行");
+    expect(args).toEqual(["acp", "--sandbox=false"]);
+    expect(log()).toContainEqual(expect.objectContaining({ event: "session/resume", sessionId: fakeHandle.forkId, params: expect.objectContaining({ additionalDirectories: ["/code/bar"] }) }));
+    expect(log()).toContainEqual(expect.objectContaining({ event: "session/set_mode", modeId: "plan" }));
+    expect(log()).toContainEqual(expect.objectContaining({ event: "session/prompt", blocks: ["请写交接\n第二行"] }));
 
     const env = readFileSync(join(rec, "env"), "utf8");
     expect(env).toContain("KEEP=1");
@@ -288,7 +275,7 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
   });
 
   it("守护进程自己的环境里有 HUB_* 也不往下传", async () => {
-    feed(result());
+    feed();
     process.env[ENV_HUB_TOKEN] = "leak";
     process.env[ENV_HUB_SOCK] = "/leak.sock";
     try {
@@ -302,24 +289,24 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
   });
 
   it("用量：取 result.usage（输入、缓存读、输出），context 是这一轮读进去的总量", async () => {
-    feed(result());
+    feed();
     const out = await forker().write(source(), fakeHandle, "写", signal());
     expect(out.usage).toEqual({ ...EMPTY_TOKEN_USAGE, input: 120, cacheRead: 30, cacheWrite: 0, output: 20, context: 150 });
   });
 
-  it("result 没带 usage 就取最后一个 step_update 的", async () => {
-    feed(result({ usage: undefined }));
+  it("uses the streamed context measurement when the prompt response omits usage", async () => {
+    feed({ usage: undefined, usageUpdate: { used: 90, size: 1000 } });
     const out = await forker().write(source(), fakeHandle, "写", signal());
-    expect(out.usage).toEqual({ ...EMPTY_TOKEN_USAGE, input: 90, output: 9, context: 90 });
+    expect(out.usage).toEqual({ ...EMPTY_TOKEN_USAGE, context: 90 });
   });
 
   it("文字是空的也照常返回（空不空由账本判断）", async () => {
-    feed(result({ response: "" }));
+    feed({ textChunks: [] });
     expect((await forker().write(source(), fakeHandle, "写", signal())).text).toBe("");
   });
 
   it("退出码非 0 抛错（带标准错误）", async () => {
-    feed("", 3);
+    feed();
     writeFileSync(join(rec, "err"), "boom happened\n");
     const err = await forker().write(source(), fakeHandle, "写", signal()).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
@@ -327,16 +314,15 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
     expect((err as Error).message).toContain("boom happened");
   });
 
-  it("result 的 status 不是 SUCCESS 抛错；没有 result 事件抛错", async () => {
-    feed(result({ status: "ERROR", response: "额度用完" }));
+  it("propagates prompt errors and rejects incomplete turns", async () => {
+    feed({ throwRpcError: { code: -32001, message: "额度用完" } });
     await expect(forker().write(source(), fakeHandle, "写", signal())).rejects.toThrow("额度用完");
-    feed(JSON.stringify({ event: "init", init: {} }));
-    await expect(forker().write(source(), fakeHandle, "写", signal())).rejects.toThrow(/result/);
+    feed({ stopReason: "refusal" });
+    await expect(forker().write(source(), fakeHandle, "写", signal())).rejects.toThrow("refusal");
   });
 
-  it("agy 说找不到这个对话（认不得拷出来的库）→ ForkUnsupportedError", async () => {
-    feed("", 1);
-    writeFileSync(join(rec, "err"), "Error: conversation not found\n");
+  it("reports an unavailable copied session as unsupported", async () => {
+    feed({}, { resumeNotFound: true });
     await expect(forker().write(source(), fakeHandle, "写", signal())).rejects.toBeInstanceOf(ForkUnsupportedError);
   });
 
@@ -366,7 +352,7 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
   });
 
   it("进程退出时即使同组后台子进程还占着 stdout/stderr，也在 exit 时立即补杀进程组、不卡死 close", async () => {
-    feed(result());
+    feed();
     writeFileSync(join(rec, "bg"), "");
     const out = await forker().write(source(), fakeHandle, "写", signal());
     expect(out.text).toBe("交接正文");
@@ -377,7 +363,7 @@ describe.skipIf(process.platform === "win32")("write：--conversation <新编号
   });
 
   it("acceptance S3: macOS isolated HOME without login.keychain-db injects AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 for copy-fork write", async () => {
-    feed(result());
+    feed();
     const isolatedHome = mkdtempSync(join(tmpdir(), "agy-fork-home-"));
     try {
       const srcIsolated = source({

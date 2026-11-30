@@ -138,7 +138,7 @@ describe("opencode model and error mapping", () => {
   it("keeps the session default instead of sending a model OpenCode does not list (-32602 would fail the handshake)", () => {
     expect(resolveOpenCodeModelValue("custom/brand-new", MODEL_OPTION)).toBeNull();
     expect(resolveOpenCodeModelValue("brand-new", MODEL_OPTION)).toBeNull();
-    expect(resolveOpenCodeModelValue("custom/brand-new", null)).toBe("custom/brand-new");
+    expect(resolveOpenCodeModelValue("custom/brand-new", null)).toBeNull();
     expect(opencodeSpec.models.routerDefault.model).toBe("opencode/big-pickle");
   });
 

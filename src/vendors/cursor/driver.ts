@@ -10,7 +10,6 @@ import {
   defaultExtractAcpToolUse,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
-  resolveModelConfigUpdate,
   type AcpDriverConfig,
   type AcpDriverOptions,
   type AcpExtensionRequestContext,
@@ -44,10 +43,14 @@ export function resolveCursorModelValue(requestedModel: string, option: SessionC
   const byValue = choices.find((c) => c.value === trimmed) ?? choices.find((c) => c.value.toLowerCase() === lower);
   if (byValue) return byValue.value;
   if (lower === CURSOR_AUTO_MODEL || lower === "default") {
-    return choices.find((c) => c.value === "default[]")?.value ?? trimmed;
+    return choices.find((c) => c.value === "default[]")?.value ?? null;
   }
   const family = cursorModelFamily(trimmed);
-  return choices.find((c) => cursorModelFamily(c.name) === family)?.value ?? trimmed;
+  return choices.find((c) => cursorModelFamily(c.name) === family)?.value ?? null;
+}
+
+export function fallbackCursorModelValue(option: SessionConfigOption | null): string | null {
+  return flattenConfigSelectOptions(option).find((choice) => choice.value === "default[]")?.value ?? null;
 }
 
 export function extractCursorErrorDetail(error: unknown): string {
@@ -174,12 +177,9 @@ const cursorAcpConfig: AcpDriverConfig = {
   },
   configOptions: {
     // New ACP sessions start from the model last set in the global acp-config.json, so always set one.
-    combineModelAndEffort: ({ model, options }) => {
-      const update = resolveModelConfigUpdate(model?.trim() || CURSOR_AUTO_MODEL, options, {
-        resolveModelValue: resolveCursorModelValue,
-      });
-      return update ? [update] : [];
-    },
+    normalizeModelAndEffort: ({ model }) => ({ model: model?.trim() || CURSOR_AUTO_MODEL, effort: null }),
+    resolveModelValue: resolveCursorModelValue,
+    fallbackModelValue: fallbackCursorModelValue,
   },
   extensions: {
     onBlockingRequest: handleCursorBlockingRequest,

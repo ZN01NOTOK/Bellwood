@@ -32,7 +32,7 @@ import {
   createAgyAcpDriver,
   extractAgyAcpMcpTool,
   matchesAgyAcpStaleProcess,
-  resolveAgyAcpModelAndEffort,
+  normalizeAgyAcpModelAndEffort,
 } from "./acp-config.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
 import { createAgyCopyForker } from "./handover.ts";
@@ -338,7 +338,7 @@ describe("Antigravity ACP cwd acceptance tests (fail before implementation)", ()
     expect(decisionRead).toEqual({ outcome: "selected", optionId: "allow" });
   });
 
-  it("S6 & S7: resolveAgyAcpModelAndEffort splits legacy combined model-effort IDs and ignores empty inputs", () => {
+  it("S6 & S7: normalizeAgyAcpModelAndEffort splits legacy combined model-effort IDs and ignores empty inputs", () => {
     const options: SessionConfigOption[] = [
       {
         id: "model",
@@ -364,11 +364,8 @@ describe("Antigravity ACP cwd acceptance tests (fail before implementation)", ()
         ],
       },
     ];
-    expect(resolveAgyAcpModelAndEffort({ model: "gemini-3.8-flash-low", effort: null, options })).toEqual([
-      { configId: "model", value: "gemini-3.8-flash" },
-      { configId: "thought_level", value: "low" },
-    ]);
-    expect(resolveAgyAcpModelAndEffort({ model: null, effort: null, options })).toEqual([]);
+    expect(normalizeAgyAcpModelAndEffort({ model: "gemini-3.8-flash-low", effort: null, options })).toEqual({ model: "gemini-3.8-flash", effort: "low" });
+    expect(normalizeAgyAcpModelAndEffort({ model: null, effort: null, options })).toEqual({ model: null, effort: null });
   });
 
   it("S9: cross-platform Windows cross-drive cwd and stale-process matching work identically across platforms", () => {

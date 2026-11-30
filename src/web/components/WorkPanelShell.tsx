@@ -151,7 +151,7 @@ function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: (
 interface WorkPanelShellProps {
   model: ShellModel;
   content: ShellContent;
-  layout: "side" | "page";
+  layout: "side" | "sheet" | "page";
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;

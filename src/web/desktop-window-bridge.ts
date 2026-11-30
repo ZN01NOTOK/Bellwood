@@ -1,4 +1,5 @@
-// Invariant: ordinary browsers never issue native window-resize calls; older macOS and Windows hosts degrade without throwing.
+import { useEffect, useEffectEvent, useRef } from "react";
+import { postDesktopWindowMinSize } from "./client.ts";
 import type { DesktopWindowMinSizeRequest, DesktopWindowMinSizeResponse } from "../shared/index.ts";
 import type { NativeWindowMinSize } from "./shell-layout.ts";
 
@@ -18,33 +19,48 @@ export interface DesktopWindowMinSizeTransport {
   readonly postWindowsMinSize?: (payload: DesktopWindowMinSizeRequest) => Promise<DesktopWindowMinSizeResponse>;
 }
 
-/**
- * Postcondition: identifies `"macos"` or `"windows"` from `documentElement.dataset.desktopShell` (with legacy
- * `data-macos-app="true"` fallback), or `"browser"` when running in an external web browser.
- */
-export function detectDesktopShellHost(_doc?: Pick<Document, "documentElement">): DesktopShellHost {
-  throw new Error("Not implemented");
+export function detectDesktopShellHost(doc = document as Pick<Document, "documentElement">): DesktopShellHost {
+  const { desktopShell, macosApp } = doc.documentElement.dataset;
+  if (desktopShell === "windows" || desktopShell === "macos") return desktopShell;
+  return macosApp === "true" ? "macos" : "browser";
 }
 
-/**
- * Precondition: size contains positive finite logical dimensions.
- * Postcondition: sends the minimum size to macOS WKWebView or local Windows daemon bridge, returns `{ sent: false, applied: false }`
- * in browsers or on older hosts lacking support, and never throws on bridge failure.
- */
 export async function syncNativeWindowMinSize(
-  _size: NativeWindowMinSize,
-  _options?: { host?: DesktopShellHost; transport?: DesktopWindowMinSizeTransport },
+  size: NativeWindowMinSize,
+  { host = detectDesktopShellHost(), transport }: { host?: DesktopShellHost; transport?: DesktopWindowMinSizeTransport } = {},
 ): Promise<DesktopWindowMinSizeBridgeResult> {
-  throw new Error("Not implemented");
+  try {
+    if (host === "windows") {
+      const result = await (transport?.postWindowsMinSize ?? postDesktopWindowMinSize)(size);
+      return { host, sent: true, applied: result.applied };
+    }
+    if (host === "macos") {
+      const handler = window.webkit?.messageHandlers?.windowMinSize;
+      if (transport?.postMacosMessage) transport.postMacosMessage(size);
+      else if (handler) handler.postMessage(size);
+      else return { host, sent: false, applied: false };
+      return { host, sent: true, applied: true };
+    }
+  } catch {
+    return { host, sent: true, applied: false };
+  }
+  return { host, sent: false, applied: false };
 }
 
-/**
- * Postcondition: synchronizes native window minSize whenever width or height changes, deduplicating repeated sizes
- * and ignoring stale async responses from superseded scale transitions.
- */
 export function useNativeWindowMinSizeSync(
-  _size: NativeWindowMinSize,
-  _options?: { enabled?: boolean; host?: DesktopShellHost; transport?: DesktopWindowMinSizeTransport },
+  { width, height }: NativeWindowMinSize,
+  { enabled = true, host = detectDesktopShellHost(), transport }: { enabled?: boolean; host?: DesktopShellHost; transport?: DesktopWindowMinSizeTransport } = {},
 ): void {
-  throw new Error("Not implemented");
+  const pending = useRef<Promise<unknown> | null>(null);
+  const send = useEffectEvent(() => syncNativeWindowMinSize({ width, height }, { host, transport }));
+  useEffect(() => {
+    if (!enabled || host === "browser") return;
+    let current = true;
+    // Serialize host mutations so a slower request cannot overwrite a newer floor.
+    const previous = pending.current;
+    const request = previous ? previous.then(() => current ? send() : undefined) : send();
+    pending.current = request;
+    void request.finally(() => { if (pending.current === request) pending.current = null; });
+    return () => { current = false; };
+  }, [width, height, enabled, host]);
 }

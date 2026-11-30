@@ -170,20 +170,9 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     expect(result.current).toEqual({ minWidthPx: 874, chatMinRem: 20, remPx: 16 });
   });
 
-  it("aligns macOS and Windows native minimum window bounds to DESKTOP_WINDOW_MIN_PX (960x560) fitting Compact and Default 4-column floors", () => {
-    const swift = readFileSync("apps/macos/MainWindowController.swift", "utf8");
-    const rust = readFileSync("apps/windows/crates/fusa-desktop/src/lib.rs", "utf8");
-    const macMatch = /window\.minSize = NSSize\(width: (\d+), height: (\d+)\)/.exec(swift);
-    const winMatch = /\.min_inner_size\((\d+)\.0, (\d+)\.0\)/.exec(rust);
-    expect(macMatch).not.toBeNull();
-    expect(winMatch).not.toBeNull();
-    const macSize = { width: Number(macMatch![1]), height: Number(macMatch![2]) };
-    const winSize = { width: Number(winMatch![1]), height: Number(winMatch![2]) };
-
-    expect(macSize).toEqual(DESKTOP_WINDOW_MIN_PX);
-    expect(winSize).toEqual(DESKTOP_WINDOW_MIN_PX);
-    expect(DESKTOP_WINDOW_MIN_PX.width).toBeGreaterThanOrEqual(desktopMinWidthPx(UI_SCALE_ROOT_PX.sm, "chat-panel"));
-    expect(DESKTOP_WINDOW_MIN_PX.width).toBeGreaterThanOrEqual(desktopMinWidthPx(UI_SCALE_ROOT_PX.md, "chat-panel"));
+  it("uses the shared contract for both native default window sizes", () => {
+    const contract = JSON.parse(readFileSync("apps/desktop/contract.json", "utf8"));
+    expect({ width: contract.windowMinWidth, height: contract.windowMinHeight }).toEqual(DESKTOP_WINDOW_MIN_PX);
   });
 
   it("keeps desktop pointer windows in desktop shell at every narrow width and interface scale without switching to phone layout", () => {
@@ -215,28 +204,6 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     resizeShell(960);
     expect(screen.getByRole("complementary", { name: "Work panel" })).toHaveAttribute("data-layout", "side");
     expect(screen.getByRole("main")).toBeVisible();
-  });
-
-  it("wraps DesktopWorkbench in a horizontally scrollable viewport floor whose minWidth follows scale and panel state", async () => {
-    applyUiScale("md");
-    localStorage.setItem("agent-hub.rightRail", "closed");
-    const user = userEvent.setup();
-    const { rendered } = bootDesktopWorkbench(700);
-    const desktopShell = await waitFor(() => {
-      const el = rendered.container.querySelector<HTMLElement>('[data-shell="desktop"]');
-      expect(el).not.toBeNull();
-      return el!;
-    });
-    expect(desktopShell.parentElement).toHaveClass("desktop-viewport");
-    expect(desktopShell.style.minWidth).toBe("636px");
-
-    await user.click(screen.getByRole("button", { name: /Show work panel/ }));
-    await screen.findByRole("complementary", { name: "Work panel" });
-    expect(desktopShell.style.minWidth).toBe("955px");
-
-    act(() => saveUiScale("xl"));
-    expect(desktopShell.style.minWidth).toBe("1117px");
-    expect(rendered.container.querySelector('[data-shell="mobile"]')).toBeNull();
   });
 
   it("supports two consecutive turns in the visible conversation while WorkPanel stays open side by side at 960px", async () => {
@@ -275,7 +242,6 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\.work-panel\s*\{[^}]*container(?:-type)?:/);
     expect(css).toMatch(/@container\s+work-panel\s*\(max-width:/);
-    expect(css).toMatch(/\.desktop-viewport\s*\{/);
   });
 });
 

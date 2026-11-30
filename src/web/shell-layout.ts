@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  DESKTOP_WINDOW_DPI_MARGIN_PX,
+  DESKTOP_WINDOW_MIN_PX,
   SHELL_CHAT_MIN_REM,
   SHELL_FRAME_PX,
   SHELL_GAP_PX,
@@ -13,7 +15,7 @@ import { MOBILE_SHELL_QUERY, useMediaQuery } from "./useMediaQuery.ts";
 // jsdom does not apply styles.css, so its computed root size stays at the browser default whatever the scale.
 const BROWSER_DEFAULT_PX = 16;
 
-const safeRemPx = (remPx: number) => (remPx > 0 ? remPx : UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]);
+const safeRemPx = (remPx: number) => (Number.isFinite(remPx) && remPx > 0 ? remPx : UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]);
 
 export function readRootRemPx(): number {
   const fallback = UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE];
@@ -88,44 +90,41 @@ export interface NativeWindowMinSize {
   readonly height: number;
 }
 
-/**
- * Postcondition: returns the DPI-safe four-column native minimum window size aligned to a 4px grid
- * (`876x560` Compact, `960x560` Default, `1040x560` Large, `1120x560` XL), falling back to Default for non-positive remPx.
- */
-export function nativeWindowMinSizePx(_remPx: number): NativeWindowMinSize {
-  throw new Error("Not implemented");
+export function nativeWindowMinSizePx(remPx: number): NativeWindowMinSize {
+  const floor = desktopMinWidthPx(remPx, "chat-panel") + DESKTOP_WINDOW_DPI_MARGIN_PX;
+  return { width: Math.ceil(floor / 4) * 4, height: DESKTOP_WINDOW_MIN_PX.height };
 }
 
-/**
- * Postcondition: returns the minimum viewport width for AppRail + Conversation.min + WorkPanel.min side by side
- * (`690px` Compact, `754px` Default, `818px` Large, `882px` XL), falling back to Default for non-positive remPx.
- */
-export function desktopChatPanelMinWidthPx(_remPx: number): number {
-  throw new Error("Not implemented");
+export function desktopChatPanelMinWidthPx(remPx: number): number {
+  return Math.ceil((SHELL_RAIL_REM + SHELL_CHAT_MIN_REM + SHELL_PANEL_REM.min) * safeRemPx(remPx) + SHELL_FRAME_PX + SHELL_GAP_PX);
 }
 
-/**
- * Postcondition: classifies the desktop viewport into `"all-columns"` (>= 4-col floor), `"chat-panel"`
- * (>= chat+panel floor, auto-collapsing ProjectList when WorkPanel is open), or `"compact"` (< chat+panel floor).
- * Non-positive or non-finite viewport widths default safely to `"all-columns"`.
- */
-export function desktopViewportFitOf(_viewportWidthPx: number, _remPx: number): DesktopViewportFit {
-  throw new Error("Not implemented");
+export function desktopViewportFitOf(width: number, remPx: number): DesktopViewportFit {
+  if (!Number.isFinite(width) || width <= 0 || width >= desktopMinWidthPx(remPx, "chat-panel")) return "all-columns";
+  return width >= desktopChatPanelMinWidthPx(remPx) ? "chat-panel" : "compact";
 }
 
-/**
- * Postcondition: maps `(fit, panelOpen)` to deterministic column and sheet flags so Conversation and WorkPanel stay
- * side by side (`"side"`) whenever viewport width >= chat+panel floor, and only switch `.shell-frame` to full-width
- * WorkPanel (`"sheet"`, `showChatColumn: false`) in `"compact"` with zero partial-overlay text slicing.
- */
-export function desktopPanePresentationOf(_fit: DesktopViewportFit, _panelOpen: boolean): DesktopPanePresentation {
-  throw new Error("Not implemented");
+export function desktopPanePresentationOf(fit: DesktopViewportFit, panelOpen: boolean): DesktopPanePresentation {
+  const showListColumn = fit === "all-columns" || (fit === "chat-panel" && !panelOpen);
+  return {
+    showListColumn,
+    showListToggle: !showListColumn,
+    showChatColumn: fit !== "compact" || !panelOpen,
+    workPanelLayout: fit === "compact" ? "sheet" : "side",
+  };
 }
 
-/**
- * Postcondition: observes `document.documentElement` via ResizeObserver and updates React state only when the discrete
- * DesktopViewportFit tier changes, causing zero re-renders for same-tier resizes or streaming updates.
- */
-export function useDesktopViewportFit(_remPx: number): DesktopViewportFit {
-  throw new Error("Not implemented");
+function observeViewport(listener: () => void) {
+  if (typeof ResizeObserver === "undefined") {
+    window.addEventListener("resize", listener);
+    return () => window.removeEventListener("resize", listener);
+  }
+  const observer = new ResizeObserver(listener);
+  observer.observe(document.documentElement);
+  return () => observer.disconnect();
+}
+
+export function useDesktopViewportFit(remPx: number): DesktopViewportFit {
+  const snapshot = useCallback(() => desktopViewportFitOf(document.documentElement.clientWidth || window.innerWidth, remPx), [remPx]);
+  return useSyncExternalStore(observeViewport, snapshot);
 }

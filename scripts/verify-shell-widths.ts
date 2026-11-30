@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import type { Browser, Page } from "playwright";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
-import { DESKTOP_WINDOW_MIN_PX, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
+import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
 // Copies of UI_SCALES and UI_SCALE_KEY: src/web/ui-scale.ts needs the DOM lib, which scripts/ compile without.
 const SCALES = ["sm", "md", "lg", "xl"] as const;
+const MIN_WIDTH = { sm: 876, md: 960, lg: 1040, xl: 1120 };
+const SIDE_WIDTH = { sm: 690, md: 754, lg: 818, xl: 882 };
 const SCALE_KEY = "agent-hub.uiScale";
 const WIDE_PX = 1280;
 const HEIGHT_PX = 800;
@@ -19,7 +22,7 @@ interface ShellWidths {
   panelPx: number | null;
   scrollPx: number;
   shellPx: number | null;
-  floorPx: number;
+  layout: string | null;
 }
 
 interface BrowserGlobal {
@@ -29,7 +32,7 @@ interface BrowserGlobal {
       getAttribute(name: string): string | null;
     } | null;
     documentElement: { scrollWidth: number };
-    querySelector(selector: string): { style: { minWidth: string }; getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
+    querySelector(selector: string): { getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
     elementFromPoint(x: number, y: number): unknown;
   };
   getComputedStyle(el: unknown): { fontSize: string; outlineStyle: string; outlineWidth: string };
@@ -55,9 +58,9 @@ async function settledWidths(page: Page): Promise<ShellWidths> {
         rootPx: Number.parseFloat(g.getComputedStyle(g.document.documentElement).fontSize),
         listPx: width('[data-panel][id="list"]'),
         chatPx: width('[data-panel][id="chat"]'),
-        panelPx: width('[data-panel][id="panel"]'),
+        panelPx: width('aside.work-panel'),
         shellPx: width('[data-shell="desktop"]'),
-        floorPx: Number.parseFloat(g.document.querySelector('[data-shell="desktop"]')?.style.minWidth ?? ""),
+        layout: g.document.querySelector("aside.work-panel")?.getAttribute("data-layout") ?? null,
         scrollPx: g.document.documentElement.scrollWidth,
       };
       return JSON.stringify(m);
@@ -96,7 +99,7 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
   assert.equal(await draft.inputValue(), DRAFT, `${label}: typing did not reach the composer`);
 }
 
-async function verifyWorkPanelRoundTrip(page: Page): Promise<void> {
+async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number], outDir: string): Promise<void> {
   const atWidth = async (width: number) => {
     await page.setViewportSize({ width, height: HEIGHT_PX });
     const widths = await settledWidths(page);
@@ -115,11 +118,51 @@ async function verifyWorkPanelRoundTrip(page: Page): Promise<void> {
   assert.ok(initial.panelPx !== null && initial.panelPx > SHELL_PANEL_REM.default * initial.rootPx, "Keyboard resize did not widen the work panel");
   assert.ok(saved !== null, "Keyboard resize did not save a width");
 
-  for (const width of [1084, DESKTOP_WINDOW_MIN_PX.width, 700]) {
+  for (const width of [MIN_WIDTH[scale], 839, 640, 480, 375]) {
     const widths = await atWidth(width);
-    assertColumns(widths, `Work panel at ${width}px`);
-    assert.ok(widths.panelPx !== null && widths.panelPx >= SHELL_PANEL_REM.min * widths.rootPx - 0.5);
-    assert.equal(widths.shellPx, Math.max(width, widths.floorPx));
+    assert.equal(widths.shell, "desktop");
+    assert.equal(widths.shellPx, width);
+    assert.equal(widths.layout, width >= SIDE_WIDTH[scale] ? "side" : "sheet");
+    assert.equal(widths.chatPx !== null, widths.layout === "side");
+    assert.equal(widths.listPx !== null, width === MIN_WIDTH[scale]);
+    if (width === MIN_WIDTH[scale]) assertColumns(widths, scale);
+    if (widths.layout === "side") {
+      const chat = await page.locator("#chat").boundingBox();
+      const work = await page.locator("aside.work-panel").boundingBox();
+      assert.ok(chat && work && chat.x + chat.width <= work.x + 0.5, "Chat overlaps the work panel");
+      assert.ok(widths.chatPx !== null && widths.chatPx >= SHELL_CHAT_MIN_REM * widths.rootPx - 1);
+      assert.ok(widths.panelPx !== null && widths.panelPx >= SHELL_PANEL_REM.min * widths.rootPx - 1);
+    }
+    const panel = page.locator("aside.work-panel");
+    const bounds = await panel.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 0.5);
+    const controls = panel.locator('.work-panel-header [role="tab"], .work-panel-close');
+    const usable = await controls.evaluateAll((items) => items.map((item) => {
+      const el = item as unknown as Box & { contains(node: unknown): boolean };
+      const r = el.getBoundingClientRect();
+      const doc = (globalThis as unknown as BrowserGlobal).document;
+      return { left: r.left, right: r.left + r.width, onTop: el.contains(doc.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+    }));
+    assert.equal(usable.length, 4, "Expected three work panel tabs and Close");
+    for (const control of usable) {
+      assert.ok(control.onTop && control.left >= bounds.x && control.right <= bounds.x + bounds.width + 0.5,
+        `${scale} at ${width}px clips or covers a work panel control: ${JSON.stringify(control)}`);
+    }
+    if (width === MIN_WIDTH[scale] || (scale === "md" && [839, 640, 480].includes(width))) {
+      await page.screenshot({ path: join(outDir, `desktop-${scale}-${width}.png`) });
+    }
+    if (scale === "md" && width === 839) {
+      await page.getByRole("button", { name: "Show project list" }).click();
+      await page.getByRole("dialog", { name: "Project list" }).waitFor();
+      await page.screenshot({ path: join(outDir, "desktop-md-839-list.png") });
+      await page.keyboard.press("Escape");
+    }
+    if (scale === "md" && (width === 839 || width === 960)) {
+      await page.getByRole("button", { name: /usage/i }).click();
+      await page.getByRole("dialog", { name: "Usage" }).waitFor();
+      await page.screenshot({ path: join(outDir, `desktop-usage-${width}.png`) });
+      await page.keyboard.press("Escape");
+    }
   }
   const restored = await atWidth(1800);
   assert.ok(
@@ -130,8 +173,8 @@ async function verifyWorkPanelRoundTrip(page: Page): Promise<void> {
   assert.equal(await readSaved(), saved, "Resizing the window changed the saved pane widths");
 }
 
-export async function verifyShellWidths(browser: Browser, loginUrl: string, origin: string): Promise<void> {
-  const context = await browser.newContext({ viewport: { width: WIDE_PX, height: HEIGHT_PX } });
+export async function verifyShellWidths(browser: Browser, loginUrl: string, origin: string, outDir: string): Promise<void> {
+  const context = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: WIDE_PX, height: HEIGHT_PX } });
   try {
     const page = await context.newPage();
     const errors: string[] = [];
@@ -142,6 +185,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });
       await page.evaluate(({ key, value }) => {
         const g = globalThis as unknown as BrowserGlobal;
+        g.localStorage.removeItem("agent-hub.paneWidths");
         g.localStorage.setItem(key, value);
         g.localStorage.setItem("agent-hub.rightRail", "closed");
       }, { key: SCALE_KEY, value: scale });
@@ -150,13 +194,18 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       await page.locator('nav[aria-label="Workspace"] button:has([data-testid^="rail-device-dot-"])').first().click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       await page.locator('[data-panel][id="list"]').waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
 
-      for (const width of [DESKTOP_WINDOW_MIN_PX.width, 700, 480, 375]) {
+      for (const width of [MIN_WIDTH[scale], 839, 700, 480, 375]) {
         const label = `${scale} at ${width}px`;
         await page.setViewportSize({ width, height: HEIGHT_PX });
         const m = await settledWidths(page);
         assert.ok(m.scrollPx <= width, `${label}: page scrolls sideways (${m.scrollPx}px)`);
-        assertColumns(m, label);
-        assert.equal(m.shellPx, Math.max(width, m.floorPx));
+        assert.equal(m.shellPx, width);
+        assert.equal(m.shell, "desktop");
+        if (width >= SIDE_WIDTH[scale]) assertColumns(m, label);
+        else {
+          assert.equal(m.listPx, null);
+          assert.ok(m.chatPx !== null && m.chatPx > 0);
+        }
         if (width === 375) await typeNarrowDraft(page, label);
       }
 
@@ -166,8 +215,8 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in the narrow window is gone`);
       await draft.fill("");
 
+      await verifyWorkPanelRoundTrip(page, scale, outDir);
       if (scale === "md") {
-        await verifyWorkPanelRoundTrip(page);
 
         // Keyboard Tab focus onto a standard Button renders a visible 2px solid focus outline.
         await page.setViewportSize({ width: WIDE_PX, height: HEIGHT_PX });

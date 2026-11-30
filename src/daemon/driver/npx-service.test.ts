@@ -9,7 +9,6 @@ import { buildReadonlyPolicy } from "../../shared/index.ts";
 import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
 import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
-import { serviceNpmCache } from "./npx-cache.ts";
 import { buildChildEnv } from "./protocol.ts";
 import { prepareSandboxRuntime, resolveCachedNpxCommand, writeLaunchNpxShim } from "./sandbox-runtime.ts";
 import { osSandboxAvailable } from "./write-scope.ts";
@@ -54,7 +53,7 @@ console.log(JSON.stringify({ file: __filename, cache }));`;
       cwd: root, env: nativeEnv, encoding: "utf8",
     }));
     const probe = resolveCachedNpxCommand({ command: "npx", args: ["-y", fixtureSpec], cwd: root, homeDir: root,
-      lookupCache: serviceNpmCache(serviceEnv, host, readonly ? join(tmp, "npm-cache") : undefined) });
+      env: serviceEnv, lookupCache: host, isolatedCache: readonly ? join(tmp, "npm-cache") : undefined });
     expect(probe, key).toMatchObject({ kind: "resolved", executable: installed.file });
     expect(JSON.parse(workerService(host, env, readonly)), key).toEqual({
       file: installed.file, cache: readonly ? join(tmp, "npm-cache") : cache,
@@ -65,12 +64,23 @@ console.log(JSON.stringify({ file: __filename, cache }));`;
 it("reads the host package while keeping the service write cache inside the session", () => {
   const cache = installNpxFixture(root, "host", 'console.log(process.env.npm_config_cache)');
   const isolated = join(root, "session", "npm-cache");
-  expect(workerService(cache, { ...process.env, npm_config_cache: isolated, NPM_CONFIG_CACHE: isolated })).toBe(isolated);
+  const env = { ...process.env, npm_config_cache: isolated, NPM_CONFIG_CACHE: isolated };
+  expect(resolveCachedNpxCommand({ command: "npx", args: ["-y", fixtureSpec], cwd: root, homeDir: root,
+    env, lookupCache: cache, isolatedCache: isolated })).toMatchObject({ kind: "resolved" });
+  expect(workerService(cache, env)).toBe(isolated);
 });
 
 it("makes an npm-installed sibling command available to the cached service", () => {
   const cache = installNpxFixture(root, "service", runHelper + "\nconsole.log(label)");
   expect(workerService(cache, { ...process.env, npm_config_cache: cache })).toBe("service");
+});
+
+it("withholds read-only discovery when a server declares two different cache directories", async () => {
+  const server = { transport: "stdio" as const, command: "npx", args: ["-y", fixtureSpec],
+    env: { npm_config_cache: join(root, "one"), Npm_Config_Cache: join(root, "two"), npm_config_offline: "true" } };
+  const input = { vendor: "agy" as const, homeDir: root, tmpDir: root, servers: ["fixture"], env: { PATH: "" },
+    policy: buildReadonlyPolicy({ homeDir: root, stateDir: join(root, "state"), env: {} }) };
+  await expect(probeMcpServer(server, input, AbortSignal.timeout(5000))).rejects.toThrow("Conflicting npm cache settings");
 });
 
 const sandbox = process.platform === "darwin" ? sandboxAllowsNestedSandbox() : process.platform === "linux" && osSandboxAvailable();

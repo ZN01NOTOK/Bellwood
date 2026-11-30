@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { LRUCache } from "lru-cache";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
+import { isNpxCommand } from "./npx-cache.ts";
 import {
   READONLY_MCP_CATALOG_MAX_ENTRIES, READONLY_MCP_CATALOG_RETRY_MS, READONLY_MCP_CATALOG_TTL_MS,
   READONLY_MCP_MAX_TOOLS_PER_SERVER, READONLY_MCP_PROBE_TIMEOUT_MS, READONLY_MCP_PROBE_NPX_TIMEOUT_MS, type ReadonlyMcpServerCatalog,
@@ -91,7 +92,7 @@ export function createReadonlyMcpCatalogService(options: ReadonlyMcpCatalogServi
           results[name] = hit.value;
           continue;
         }
-        const timeoutMs = spec.transport === "stdio" && /^npx(?:\.cmd)?$/i.test(spec.command) ? READONLY_MCP_PROBE_NPX_TIMEOUT_MS : READONLY_MCP_PROBE_TIMEOUT_MS;
+        const timeoutMs = spec.transport === "stdio" && isNpxCommand(spec.command) ? READONLY_MCP_PROBE_NPX_TIMEOUT_MS : READONLY_MCP_PROBE_TIMEOUT_MS;
         const signals = [shutdown.signal, AbortSignal.timeout(timeoutMs)];
         if (input.signal) signals.push(input.signal);
         const signal = AbortSignal.any(signals);

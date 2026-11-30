@@ -16,14 +16,22 @@ export function standardCaches(home: string, platform: NodeJS.Platform): string[
   ];
 }
 
+export function isNpxCommand(command: string): boolean {
+  return /^npx(?:\.cmd)?$/i.test(command);
+}
+
 const npmCacheKey = "npm_config_cache";
 
+function npmCacheEntries(env: NodeJS.ProcessEnv) {
+  return Object.entries(env).filter(([key]) => key.toLowerCase() === npmCacheKey);
+}
+
+export function conflictingNpmCacheSettings(env: NodeJS.ProcessEnv): boolean {
+  return new Set(npmCacheEntries(env).map(([, value]) => value)).size > 1;
+}
+
 export function configuredNpmCache(env: NodeJS.ProcessEnv, inherited?: string): string | undefined {
-  let cache: string | undefined;
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toLowerCase() === npmCacheKey && value && value !== inherited) cache = value;
-  }
-  return cache;
+  return npmCacheEntries(env).findLast(([, value]) => value && value !== inherited)?.[1];
 }
 
 export function serviceNpmCache(env: NodeJS.ProcessEnv, hostCache?: string, isolatedCache?: string): string | undefined {
@@ -33,8 +41,8 @@ export function serviceNpmCache(env: NodeJS.ProcessEnv, hostCache?: string, isol
 
 export function npmCacheOverrides(env: NodeJS.ProcessEnv, cache: string): Record<string, string> {
   const overrides: Record<string, string> = {};
-  for (const key of Object.keys(env)) {
-    if (key !== npmCacheKey && key.toLowerCase() === npmCacheKey) overrides[key] = cache;
+  for (const [key] of npmCacheEntries(env)) {
+    if (key !== npmCacheKey) overrides[key] = cache;
   }
   return { ...overrides, [npmCacheKey]: cache };
 }
@@ -152,14 +160,14 @@ function resolveEntry(dir: string, pkg: string, spec: string, input: ResolveCach
 }
 
 export function resolveCachedNpxCommand(input: ResolveCachedNpxInput): CachedNpxResolution {
-  if (!/^npx(?:\.cmd)?$/i.test(input.command)) return fallback("not_npx");
+  if (!isNpxCommand(input.command)) return fallback("not_npx");
   const [yes, spec] = input.args;
   const match = spec?.match(/^((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)(?:@[a-zA-Z0-9][\w.+-]*)?$/);
   if ((yes !== "-y" && yes !== "--yes") || !match || !spec) return fallback("unsupported_args");
   const pkg = match[1]!;
   if (localShadow(input.cwd, basename(pkg))) return fallback("local_bin_present");
   const env = input.env ?? {};
-  const cache = configuredNpmCache(env) ?? input.lookupCache ?? defaultNpmCache(input.homeDir, env, input.platform);
+  const cache = serviceNpmCache(env, input.lookupCache, input.isolatedCache) ?? defaultNpmCache(input.homeDir, env, input.platform);
   if (!safeCachePath(cache, input)) return fallback("unsafe_cache_path");
   const root = join(cache, "_npx");
   const hash = createHash("sha512").update(spec).digest("hex").slice(0, 16);

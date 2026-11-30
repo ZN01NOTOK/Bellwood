@@ -14,11 +14,10 @@ function pathKey(dir: string) {
 function run(configFile: string, args: string[]): number {
   const config = JSON.parse(readFileSync(configFile, "utf8")) as WriteLaunchNpxShimInput;
   let env = process.env;
-  const lookupCache = serviceNpmCache(env, config.lookupCache, config.isolatedCache);
-  const writeCache = config.isolatedCache ?? lookupCache;
   const result = resolveCachedNpxCommand({
-    ...config, lookupCache, command: "npx", args, cwd: process.cwd(), env: { LOCALAPPDATA: env.LOCALAPPDATA },
+    ...config, command: "npx", args, cwd: process.cwd(), env,
   });
+  const writeCache = config.isolatedCache ?? serviceNpmCache(env, config.lookupCache);
   if (writeCache) env = { ...env, ...npmCacheOverrides(env, writeCache) };
   const win = process.platform === "win32";
   let program: string | undefined;

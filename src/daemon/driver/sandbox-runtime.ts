@@ -43,6 +43,7 @@ export type CachedNpxResolution =
 
 export interface ResolveCachedNpxInput {
   readonly lookupCache?: string;
+  readonly isolatedCache?: string;
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;

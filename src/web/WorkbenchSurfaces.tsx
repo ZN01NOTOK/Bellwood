@@ -21,7 +21,7 @@ import { Loader2 } from "./ui/icons.ts";
 interface SurfaceChrome {
   leading: ReactNode;
   toolbar: ReactNode;
-  panelLayout: "side" | "stack" | "page";
+  panelLayout: "side" | "page";
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
@@ -229,7 +229,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
         </Surface>
       )}
       {!c.routerActive && set.conversation !== null && (
-        <Surface id="conversation" key={set.conversation} visible={chrome.panelLayout !== "stack"}>
+        <Surface id="conversation" key={set.conversation}>
           <AccentScope color={color}>
             <main className={`chat-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${mobile ? "bg-background" : ""}`}>
               <ConversationPane

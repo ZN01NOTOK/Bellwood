@@ -62,9 +62,6 @@ function mockHorizontalLayout(groupWidth = 1400, sepWidth = 2, rootPx = 16) {
   });
   return {
     setPanelWidth: (el: HTMLElement, px: number) => widths.set(el, px),
-    setGroupWidth: (px: number) => {
-      currentGroupWidth = px;
-    },
     resizeGroup: (group: HTMLElement, px: number) => {
       currentGroupWidth = px;
       act(() => {
@@ -267,54 +264,28 @@ describe("Pane", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("keeps the PM column continuous at the stack threshold and restores both preferred widths in a wide window", async () => {
+  it("restores saved widths after squeezing all three panes at the desktop minimum", () => {
     const rootPx = 17.5;
     const layout = mockHorizontalLayout(1715.25, 4, rootPx);
     const onCommitList = vi.fn();
     const onCommitPanel = vi.fn();
-    const renderShell = (stack: boolean) => (
-      <PaneGroup id="test-stack-continuity">
-        <Pane id="list" defaultRem={16.5} minRem={13.75} maxRem={25} preserveWidth={stack} onCommit={onCommitList}>
-          <div>list</div>
-        </Pane>
+    const { container } = render(
+      <PaneGroup id="test-squeeze">
+        <Pane id="list" defaultRem={16.5} minRem={11.5} maxRem={25} onCommit={onCommitList}>list</Pane>
         <PaneHandle seam="joint" label="Resize project list" onReset={vi.fn()} />
-        {!stack && (
-          <Pane id="chat" minRem={30}>
-            <div>chat</div>
-          </Pane>
-        )}
-        {!stack && <PaneHandle seam="gap" label="Resize side panel" onReset={vi.fn()} />}
-        <Pane
-          id="panel"
-          {...(stack ? {} : { defaultRem: 49.99, minRem: 22.5, maxRem: 50, onCommit: onCommitPanel })}
-        >
-          <div>panel</div>
-        </Pane>
-      </PaneGroup>
+        <Pane id="chat" minRem={20}>chat</Pane>
+        <PaneHandle seam="gap" label="Resize side panel" onReset={vi.fn()} />
+        <Pane id="panel" defaultRem={49.99} minRem={18} maxRem={50} onCommit={onCommitPanel}>panel</Pane>
+      </PaneGroup>,
     );
-
-    const { container, rerender } = render(renderShell(false));
     const group = container.querySelector<HTMLElement>("[data-group]")!;
     const widthOf = (id: string) => group.querySelector<HTMLElement>(`[data-panel][id="${id}"]`)!.offsetWidth;
     expect(widthOf("list")).toBeCloseTo(16.5 * rootPx, 0);
     expect(widthOf("panel")).toBeCloseTo(49.99 * rootPx, 0);
 
-    layout.resizeGroup(group, 1164.25);
-    const beforeStackPx = widthOf("list");
-    expect(Math.abs(beforeStackPx - 13.75 * rootPx)).toBeLessThanOrEqual(2);
-
-    layout.setGroupWidth(1163.25);
-    await act(async () => { rerender(renderShell(true)); });
-    const inStackPx = widthOf("list");
-    expect(Math.abs(inStackPx - beforeStackPx)).toBeLessThanOrEqual(0.1);
-    expect(inStackPx).toBeLessThan(20 * rootPx);
-    expect(onCommitList).not.toHaveBeenCalled();
-
-    layout.setGroupWidth(1164.25);
-    await act(async () => { rerender(renderShell(false)); });
-    const backWidePx = widthOf("list");
-    expect(Math.abs(backWidePx - inStackPx)).toBeLessThanOrEqual(0.1);
-
+    layout.resizeGroup(group, 875.25);
+    expect(widthOf("chat")).toBeCloseTo(20 * rootPx, 0);
+    expect(widthOf("panel")).toBeCloseTo(18 * rootPx, 0);
     layout.resizeGroup(group, 1715.25);
     expect([widthOf("list"), widthOf("panel")]).toEqual([
       expect.closeTo(16.5 * rootPx, 0),
@@ -361,64 +332,9 @@ describe("Pane", () => {
     expect(Math.abs(afterClose - afterOpen)).toBeLessThanOrEqual(2);
   });
 
-  it("keeps a user-dragged PM column width from stack mode when widening back to three panes", () => {
-    const rootPx = 17.5;
-    const layout = mockHorizontalLayout(1164.25, 4, rootPx);
-    const onCommitList = vi.fn();
-    const renderShell = (stack: boolean, listDefault: number) => (
-      <PaneGroup id="test-drag-stack-return">
-        <Pane id="list" defaultRem={listDefault} minRem={13.75} maxRem={25} preserveWidth={stack} onCommit={onCommitList}>
-          <div>list</div>
-        </Pane>
-        <PaneHandle seam="joint" label="Resize project list" onReset={vi.fn()} />
-        {!stack && (
-          <Pane id="chat" minRem={30}>
-            <div>chat</div>
-          </Pane>
-        )}
-        {!stack && <PaneHandle seam="gap" label="Resize side panel" onReset={vi.fn()} />}
-        <Pane
-          id="panel"
-          {...(stack ? {} : { defaultRem: 40, minRem: 22.5, maxRem: 50 })}
-        >
-          <div>panel</div>
-        </Pane>
-      </PaneGroup>
-    );
-
-    const { container, rerender } = render(renderShell(false, 16.5));
-    layout.setGroupWidth(1163.25);
-    rerender(renderShell(true, 16.5));
-
-    const sep = screen.getByRole("separator", { name: "Resize project list" });
-    fireEvent.focus(sep);
-    fireEvent.keyDown(sep, { key: "ArrowRight" });
-    const draggedPx = container.querySelector<HTMLElement>('[data-panel][id="list"]')!.offsetWidth;
-    expect(onCommitList).toHaveBeenCalledTimes(1);
-    const committedRem = onCommitList.mock.calls[0]![0] as number;
-
-    layout.setGroupWidth(1515.25);
-    rerender(renderShell(false, committedRem));
-    const widePx = container.querySelector<HTMLElement>('[data-panel][id="list"]')!.offsetWidth;
-    expect(Math.abs(widePx - draggedPx)).toBeLessThanOrEqual(2);
-  });
 });
 
 describe("computePaneLayout", () => {
-  it("keeps continuing fixed panes unchanged and allocates freed space to flexible panes", () => {
-    const layout = computePaneLayout(
-      [
-        { id: "list", defaultRem: 22, minRem: 13.75, maxRem: 25, liveRem: 13.75 },
-        { id: "panel" },
-      ],
-      1163.25,
-      17.5,
-    );
-    expect(layout).not.toBeNull();
-    expect((layout!.list! / 100) * 1163.25).toBeCloseTo(240.625, 2);
-    expect((layout!.panel! / 100) * 1163.25).toBeCloseTo(922.625, 2);
-  });
-
   it("reserves all minimums before allocating extra width from left to right", () => {
     const layout = computePaneLayout(
       [

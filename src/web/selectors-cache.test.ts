@@ -1,4 +1,6 @@
 import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
+import { projectFileRowsOf, projectFilePreviewOf, breadcrumbSegmentsOf } from "./project-files-model.ts";
+import type { ProjectDirPage } from "../shared/index.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "./work-status.ts";
 // 网页 selector 的缓存守卫：按“跑了一个月”的规模（300 个 Worker、3 万条消息）算，重算要快，输入没变要返回同一个引用，
 // 相关数据变了要跟着变。规矩见 AGENTS.md“缓存和状态快照”那一条。
@@ -1356,4 +1358,18 @@ it("partitions a month of Workers and reuses open side chat references", () => {
   expect(runningWorkerCount(state, 1)).toBe(0);
   expect(medianMs(21, () => partitionActiveWorkers([...rows]))).toBeLessThan(5);
   expect(medianMs(21, () => openSideChatsOfPm({ ...state, sessions: [...state.sessions] }, 1))).toBeLessThan(8);
+});
+
+it("keeps directory rows and previews stable until listing or device identity changes", () => {
+  const entry = { name: "notes.md", relPath: "docs/notes.md", kind: "file", size: 34, mtimeMs: 12, mime: "text/markdown", previewKind: "markdown" } as const;
+  const page: ProjectDirPage = { pmId: 1, folderId: 2, relPath: "docs", entries: [entry], truncated: false, nextCursor: null };
+  const rows = projectFileRowsOf(page);
+  expect(projectFileRowsOf(page)).toBe(rows);
+  expect(projectFileRowsOf({ ...page, entries: [] })).toEqual([]);
+  expect(breadcrumbSegmentsOf("demo", "docs")).toBe(breadcrumbSegmentsOf("demo", "docs"));
+  const url = (path: string) => path;
+  const preview = projectFilePreviewOf(1, 2, entry, url);
+  expect(projectFilePreviewOf(1, 2, entry, url)).toBe(preview);
+  expect(projectFilePreviewOf(1, 3, entry, url).url).not.toBe(preview.url);
+  expect(projectFilePreviewOf(1, 2, entry, path => "/d/remote" + path).url).toBe("/d/remote" + preview.url);
 });

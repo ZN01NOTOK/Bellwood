@@ -54,6 +54,7 @@ export interface AgentApiOptions {
     | "hubCall"
     | "reconcileHubBranches"
     | "sessionRole"
+    | "sessionWorkerKind"
     | "reportHealth"
     | "workerStartFolder"
     | "workerPrTarget"
@@ -564,7 +565,7 @@ function createPreparation(opts: AgentApiOptions) {
 
   return async (sessionId: SessionId, command: HubCommand, body: Record<string, unknown>, signal: AbortSignal): Promise<HubCallContext> => {
     const role = ledger.sessionRole(sessionId);
-    if (role === null || !hubCommandAllowed(role, command)) return {};
+    if (role === null || !hubCommandAllowed(role, command, role === "worker" ? ledger.sessionWorkerKind?.(sessionId) : undefined)) return {};
     const reconcile = ledger.reconcileHubBranches?.(sessionId, command, body, signal);
     if (reconcile != null) await reconcile;
     if (signal.aborted) return {};

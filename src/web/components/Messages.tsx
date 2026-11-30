@@ -1,4 +1,4 @@
-import { Bell, CalendarClock, Check, ChevronRight, CircleX, Clock, Copy, FolderMinus, FolderPlus, Info, MessageSquare, RefreshCw, UserPen, type Icon } from "../ui/icons.ts";
+import { Bell, CalendarClock, Check, CircleX, Clock, Copy, FolderMinus, FolderPlus, Info, MessageSquare, RefreshCw, UserPen, type Icon } from "../ui/icons.ts";
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   askOf,
@@ -29,7 +29,7 @@ import { errorLine, errorTitle, formatTime, workerLineParts } from "../format.ts
 import { cn } from "../lib/utils.ts";
 import { workedForMsOf, type TurnItem } from "../selectors.ts";
 import type { PendingMessage, RetryPhase } from "../state.ts";
-import { describeSystemEvent, type EventFamily, type EventIconName } from "../system-events.ts";
+import { describeSystemEvent, type EventIconName } from "../system-events.ts";
 import { turnProgress } from "../turn-progress.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
@@ -65,7 +65,7 @@ export interface MessageActions {
   onAnswerAsk?: (messageId: MessageId, body: { clientId: string; choice: string | null; note?: string }) => Promise<void>;
 }
 
-export const BUBBLE = "w-fit max-w-full px-4 py-2.5 text-body leading-relaxed";
+export const BUBBLE = "rounded-sm w-fit max-w-full px-4 py-2.5 text-body leading-relaxed";
 export const SECONDARY = "text-minor text-muted-foreground";
 export const TEXT_BUTTON = "touch-target cursor-pointer transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus";
 
@@ -271,16 +271,6 @@ export const TurnView = memo(
       <div className="mt-6 flex flex-col [[data-list-head]>&]:mt-2" data-turn data-side="left" data-running={running ? "true" : undefined}>
         <AgentHead identity={identity} working={running} />
         <div className="flex flex-col gap-2.5">
-          {(!running || status != null || (tracked && liveText === "")) && (
-            <TurnProgress
-              progress={progress}
-              status={status ?? null}
-              stepStartedAt={stepStartedAt}
-              workedForMs={running ? null : duration}
-              showDuration={tracked}
-              onOpenWorker={actions.onOpenWorker}
-            />
-          )}
           {turn.parts.map((m) =>
             m.sender === "agent" ? (
               <AgentText key={m.id} message={m} highlighted={m.id === highlightId} onAnswerAsk={actions.onAnswerAsk} leanReports={leanReports} />
@@ -295,12 +285,23 @@ export const TurnView = memo(
               </div>
             </article>
           )}
-          {!running && lastText && (
-            <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-              <CopyButton text={texts.map((m) => m.text).join("\n\n")} />
-              <span>{formatTime(lastText.createdAt)}</span>
-            </div>
-          )}
+          <div className="flex flex-col gap-1 empty:hidden">
+            <TurnProgress
+              progress={progress}
+              running={running}
+              status={status ?? null}
+              stepStartedAt={stepStartedAt}
+              workedForMs={duration}
+              showDuration={tracked}
+              onOpenWorker={actions.onOpenWorker}
+            />
+            {!running && lastText && (
+              <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums pointer-coarse:min-h-11">
+                <CopyButton text={texts.map((m) => m.text).join("\n\n")} />
+                <span>{formatTime(lastText.createdAt)}</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -325,14 +326,12 @@ export const TurnView = memo(
 
 type RevertPhase = "idle" | "busy" | "done" | "conflict" | "error";
 
-// Event rows share one grid: a bare 16px icon centered on the first 20px line, an inline label, muted detail that wraps
-// under the label rather than under a box, and a compact text action centered on the first line.
-const EVENT_ROW = "flex w-full items-start gap-3 px-3.5 py-2.5 text-left text-minor leading-5";
-const EVENT_TEXT = "min-w-0 flex-1 text-muted-foreground [overflow-wrap:anywhere]";
+const EVENT_ROW = "flex w-full items-center gap-1.5 px-1 py-0.5 text-left text-xs leading-4";
+const EVENT_TEXT = "min-w-0 truncate text-muted-foreground";
 const EVENT_TRIGGER =
-  "event-strip-trigger cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default disabled:hover:bg-transparent pointer-coarse:min-h-11";
+  "event-strip-trigger cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default pointer-coarse:min-h-11";
 const EVENT_ACTION =
-  "touch-target inline-flex h-7 shrink-0 cursor-pointer items-center rounded-sm px-2 text-minor font-medium text-brand-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60";
+  "touch-target inline-flex shrink-0 cursor-pointer items-center rounded-sm px-1 text-xs font-medium text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60 pointer-coarse:min-h-11";
 
 function RevertButton({
   changeId,
@@ -345,7 +344,7 @@ function RevertButton({
 }) {
   const [phase, setPhase] = useState<RevertPhase>("idle");
   if (reverted || phase === "done") {
-    return <span className="px-2 text-minor text-muted-foreground">Undone</span>;
+    return <span className="px-2 text-xs text-muted-foreground">Undone</span>;
   }
   const revert = () => {
     setPhase("busy");
@@ -356,8 +355,8 @@ function RevertButton({
   };
   return (
     <>
-      {phase === "conflict" && <span className="text-minor text-danger">Only the latest change can be undone</span>}
-      {phase === "error" && <span className="text-minor text-danger">Couldn't undo</span>}
+      {phase === "conflict" && <span className="text-xs text-danger">Only the latest change can be undone</span>}
+      {phase === "error" && <span className="text-xs text-danger">Couldn't undo</span>}
       <button type="button" className={EVENT_ACTION} disabled={phase === "busy"} onClick={revert}>
         {phase === "busy" ? "Undoing…" : "Undo"}
       </button>
@@ -382,29 +381,18 @@ const WORKER_NOTICE_ICONS: Partial<Record<WorkerMessageMeta["event"], Icon>> = {
 };
 
 function EventIcon({ icon: Icon, danger = false }: { icon: Icon; danger?: boolean }) {
-  return <Icon className={cn("mt-0.5 size-4 shrink-0", danger ? "text-danger" : "text-muted-foreground")} aria-hidden="true" />;
+  return <Icon className={cn("size-pixel-sm shrink-0", danger ? "text-danger" : "text-muted-foreground")} aria-hidden="true" />;
 }
 
 function EventLabel({ label, danger = false }: { label: string; danger?: boolean }) {
-  return <span className={cn("mr-2 font-medium", danger ? "text-danger" : "text-foreground")}>{label}</span>;
-}
-
-function EventChevron() {
-  return (
-    <ChevronRight
-      className="mt-0.5 size-pixel-sm shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none"
-      aria-hidden="true"
-    />
-  );
+  return <span className={cn("mr-1 font-medium", danger ? "text-danger" : "text-foreground")}>{label}</span>;
 }
 
 function EventStripShell({
-  danger = false,
   inTurn = false,
   grouped = false,
   children,
 }: {
-  danger?: boolean;
   inTurn?: boolean;
   grouped?: boolean;
   children: React.ReactNode;
@@ -414,8 +402,7 @@ function EventStripShell({
       data-event-group={grouped ? "true" : undefined}
       className={cn(
         "event-strip-shell w-full min-w-0 overflow-hidden rounded-sm",
-        inTurn ? "mt-1" : "mt-4",
-        danger ? "divide-y divide-danger/15 bg-danger-soft" : "divide-y divide-border bg-panel",
+        inTurn ? "mt-1" : "mt-2",
       )}
     >
       {children}
@@ -445,7 +432,7 @@ function EventRow({
         <EventLabel label={tag} danger={danger} />
         {children}
       </p>
-      {trailing && <div className="-my-1 ml-auto flex shrink-0 items-center gap-2">{trailing}</div>}
+      {trailing && <div className="flex shrink-0 items-center gap-1">{trailing}</div>}
     </div>
   );
 }
@@ -457,7 +444,6 @@ function CollapsibleEvent({
   event,
   className,
   notice = false,
-  singleLine = false,
   children,
 }: {
   icon: Icon;
@@ -466,21 +452,19 @@ function CollapsibleEvent({
   event: string;
   className: string;
   notice?: boolean;
-  singleLine?: boolean;
   children: React.ReactNode | null;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={cn("overflow-hidden rounded-sm bg-panel", className)} data-side="left" data-notice={notice || undefined} data-event={event}>
-      <CollapsibleTrigger aria-label={text} className={cn(EVENT_ROW, "group", EVENT_TRIGGER)} disabled={children === null}>
+    <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 overflow-hidden rounded-sm", className)} data-side="left" data-notice={notice || undefined} data-event={event}>
+      <CollapsibleTrigger aria-label={text} className={cn(EVENT_ROW, EVENT_TRIGGER, open && "items-start")} disabled={children === null}>
         <EventIcon icon={icon} />
-        <span className={cn(EVENT_TEXT, singleLine && !open && "truncate")} title={singleLine && !open ? text : undefined}>
+        <span className={open ? "min-w-0 text-muted-foreground [overflow-wrap:anywhere]" : EVENT_TEXT} title={open ? undefined : text}>
           <EventLabel label={tag} />
           {text}
         </span>
-        {children !== null && <EventChevron />}
       </CollapsibleTrigger>
-      {children !== null && <CollapsibleContent className="border-t border-border pt-2.5 pr-3.5 pb-3 pl-10.5">{children}</CollapsibleContent>}
+      {children !== null && <CollapsibleContent className="pt-1 pr-1 pb-1 pl-5.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{children}</CollapsibleContent>}
     </Collapsible>
   );
 }
@@ -490,8 +474,8 @@ function ScheduleRun({ text }: { text: string }) {
   const title = match?.[1] ?? "Scheduled task";
   const body = (match?.[2] ?? text).trim();
   return (
-    <CollapsibleEvent icon={Clock} tag="Scheduled" text={title} event="schedule.run" className="mt-6">
-      {body === "" ? null : <p className={cn("leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", SECONDARY)}>{body}</p>}
+    <CollapsibleEvent icon={Clock} tag="Scheduled" text={title} event="schedule.run" className="mt-2">
+      {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );
 }
@@ -508,8 +492,8 @@ function WakeupNotice({ text, tag, inTurn }: { text: string; tag: string; inTurn
   const title = match?.[1] ?? text;
   const body = (match?.[2] ?? "").trim();
   return (
-    <CollapsibleEvent icon={Bell} tag={tag} text={title} event="pm.wakeup" singleLine className={inTurn ? "" : "mt-6"}>
-      {body === "" ? null : <p className={cn("leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]", SECONDARY)}>{body}</p>}
+    <CollapsibleEvent icon={Bell} tag={tag} text={title} event="pm.wakeup" className={inTurn ? "" : "mt-2"}>
+      {body === "" ? null : <p className="whitespace-pre-wrap">{body}</p>}
     </CollapsibleEvent>
   );
 }
@@ -517,9 +501,9 @@ function WakeupNotice({ text, tag, inTurn }: { text: string; tag: string; inTurn
 function SessionRenewed({ text, handover }: { text: string; handover: string }) {
   const body = handover.trim();
   return (
-    <CollapsibleEvent icon={RefreshCw} tag="Session" text={text} event="session.renewed" className="mt-4" notice>
+    <CollapsibleEvent icon={RefreshCw} tag="Session" text={text} event="session.renewed" className="mt-2" notice>
       {body === "" ? null : (
-        <div className={cn("leading-relaxed [overflow-wrap:anywhere]", SECONDARY)} data-handover>
+        <div data-handover>
           <Markdown text={body} />
         </div>
       )}
@@ -543,7 +527,7 @@ function SystemNoticeRow({
       <RevertButton changeId={event.personaChangeId} reverted={revertedChanges?.has(event.personaChangeId)} onRevert={actions.onRevertPersona} />
     ) : undefined;
   return (
-    <EventRow icon={EVENT_ICONS[summary.icon]} tag={summary.tag} danger={summary.tone === "danger"} title={summary.rawTitle} trailing={trailing}>
+    <EventRow icon={EVENT_ICONS[summary.icon]} tag={summary.tag} danger={summary.tone === "danger"} title={summary.rawTitle ?? summary.text} trailing={trailing}>
       {summary.text}
     </EventRow>
   );
@@ -566,7 +550,6 @@ function WorkerNoticeRow({ line, onOpen }: { line: WorkerMessageMeta; onOpen: Me
           {state}
           {detail !== "" && <span className="ml-2">{detail}</span>}
         </span>
-        <ChevronRight className="mt-0.5 size-pixel-sm shrink-0 text-muted-foreground" aria-hidden="true" />
       </button>
     </div>
   );
@@ -588,9 +571,8 @@ function SystemNotice({
   if (event?.event === "schedule.run") return <ScheduleRun text={text} />;
   if (event?.event === "pm.wakeup") return <WakeupNotice text={text} tag={wakeupTag(event.source, event.subject)} inTurn={inTurn} />;
   if (event?.event === "session.renewed") return <SessionRenewed text={text} handover={message.text} />;
-  const danger = event?.event === "schedule.failed" || event?.event === "handover.failed";
   return (
-    <EventStripShell danger={danger} inTurn={inTurn}>
+    <EventStripShell inTurn={inTurn}>
       <SystemNoticeRow message={message} actions={actions} revertedChanges={revertedChanges} />
     </EventStripShell>
   );
@@ -598,18 +580,16 @@ function SystemNotice({
 
 export const EventGroupView = memo(
   function EventGroupView({
-    family,
     messages,
     actions,
     revertedChanges,
   }: {
-    family: EventFamily;
     messages: readonly Message[];
     actions: MessageActions;
     revertedChanges?: ReadonlySet<PersonaChangeId>;
   }) {
     return (
-      <EventStripShell danger={family === "danger"} grouped>
+      <EventStripShell grouped>
         {messages.map((message) => {
           const workerLine = workerEventOf(message);
           if (workerLine !== null) return <WorkerNoticeRow key={message.id} line={workerLine} onOpen={actions.onOpenWorker} />;
@@ -619,7 +599,6 @@ export const EventGroupView = memo(
     );
   },
   (prev, next) =>
-    prev.family === next.family &&
     sameList(prev.messages, next.messages) &&
     prev.actions === next.actions &&
     prev.revertedChanges === next.revertedChanges,
@@ -639,7 +618,7 @@ function WorkerItem({
   actions: MessageActions;
 }) {
   const onOpen = actions.onOpenWorker;
-  if (line.event === "report" || line.event === "turn_failed" || line.event === "worktree_failed") {
+  if (line.event === "side_chat_returned" || line.event === "report" || line.event === "turn_failed" || line.event === "worktree_failed") {
     return (
       <ThreadCard
         line={line}

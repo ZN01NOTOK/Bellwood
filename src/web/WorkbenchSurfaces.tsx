@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
 import { AccountSettings } from "./components/AccountSettings.tsx";
 import { Conversation } from "./components/Conversation.tsx";
@@ -8,6 +8,7 @@ import { PmWorkPanel, WorkerWorkPanel, type ShellContent, type ShellModel } from
 import { RouterTopBar } from "./components/RouterTopBar.tsx";
 import { Notices } from "./components/Notices.tsx";
 import { RouterWorkbench } from "./components/RouterWorkbench.tsx";
+import { openSideChatsOfPm } from "./side-chat-selectors.ts";
 import { isReadOnly } from "./devices.ts";
 import { AccentScope } from "./lib/accent-scope.tsx";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
@@ -113,6 +114,7 @@ function ConversationPane({
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
+        openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
         entry={c.active}
         view={c.view}
         pending={pendingOf(state, c.active.id)}
@@ -174,7 +176,11 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
   );
   const color = c.active?.look.color ?? null;
   const { openSettingsSection } = c;
-  const openComputers = useCallback(() => openSettingsSection("computers"), [openSettingsSection]);
+  const listSwitcher = useMemo(() => ({
+    computers: c.railComputers,
+    onSelectComputer: c.selectComputer,
+    onManageComputers: () => openSettingsSection("computers"),
+  }), [c.railComputers, c.selectComputer, openSettingsSection]);
   return (
     <>
       <Surface id="topbar">
@@ -194,10 +200,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
       </Surface>
       <Surface id="list">
         <ProjectList
-          layout={mobile ? "page" : "column"}
+          {...(mobile ? { layout: "page", switcher: listSwitcher } : { layout: "column" })}
           computer={listComputer}
-          switchable={fleet.devices.length >= 2}
-          computers={c.allDevices}
           entries={c.listEntries}
           active={c.sidebarActiveRef}
           waiting={c.reminders.waiting}
@@ -206,8 +210,6 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, onManageL
           onSelect={c.select}
           onNewPm={c.openNewPm}
           onTogglePin={c.togglePin}
-          onOpenComputers={openComputers}
-          onSelectComputer={c.selectComputer}
         />
       </Surface>
       {set.router && (

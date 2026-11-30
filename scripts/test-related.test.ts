@@ -91,8 +91,9 @@ describe("scripts/test-related.ts", () => {
     const covered = new Set<string>([
       ...ALWAYS_RUN_TESTS,
       ...SCOPED_SOURCE_GUARDS.map((g) => g.testFile),
-      // Non-source scans: migrations/, REVIEW.md stamp glob sanity check, and the planning suite itself.
+      // Non-source scans: migrations/, REVIEW.md stamp glob sanity check, and the planning suites themselves.
       "scripts/fast-local-gate.acceptance.test.ts",
+      "scripts/local-gate-web-component-tests.acceptance.test.ts",
       "scripts/test-related.test.ts",
       "scripts/review-stamp-gate.test.ts",
       "src/daemon/store/store.test.ts",

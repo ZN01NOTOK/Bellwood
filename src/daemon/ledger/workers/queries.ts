@@ -1,3 +1,4 @@
+import { isSideChatWorkerRow } from "./kind.ts";
 import type { AgentSessionRow, PmMode, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult, WorkerHubStatus } from "../../../shared/hub.ts";
 import type { LaunchContext } from "../../../shared/ledger.ts";
@@ -99,10 +100,17 @@ export function status(w: WorkersCtx, caller: AgentSessionRow): HubResult<"statu
   return { text: sections.join("\n\n"), data };
 }
 
+function inspectionOwner(w: WorkersCtx, session: AgentSessionRow | null): number | null {
+  if (session?.role === "pm") return session.pmId;
+  if (session?.role !== "worker" || session.workerId === null) return null;
+  return w.db.get<{ pm_id: number }>("SELECT pm_id FROM worker_side_chats WHERE worker_id = ?", session.workerId)?.pm_id ?? null;
+}
+
 export function workerPrTarget(w: WorkersCtx, session: AgentSessionRow | null, workerId: WorkerId): { cwd: string; branch: string } | null {
-  if (session === null || session.role !== "pm" || session.pmId === null) return null;
+  const pmId = inspectionOwner(w, session);
+  if (pmId === null) return null;
   const worker = workerRow(w, workerId);
-  if (worker === null || worker.pm_id !== session.pmId || worker.workspace !== "worktree") return null;
+  if (worker === null || worker.pm_id !== pmId || worker.workspace !== "worktree") return null;
   if (worker.worktree_path === null || worker.branch === null || worker.base_commit === null) return null;
   const cwd = isWorktreeCleaned(w, worker) ? mainFolderOf(w, worker.project_id) : worker.worktree_path;
   return cwd === "" ? null : { cwd, branch: worker.branch };
@@ -113,16 +121,18 @@ export function workerTranscriptTarget(
   session: AgentSessionRow | null,
   workerId: WorkerId,
 ): { vendor: string; vendorSessionId: string; cwd: string } | null {
-  if (session === null || session.role !== "pm" || session.pmId === null) return null;
+  const pmId = inspectionOwner(w, session);
+  if (pmId === null) return null;
   const worker = workerRow(w, workerId);
-  if (worker === null || worker.pm_id !== session.pmId) return null;
+  if (worker === null || worker.pm_id !== pmId) return null;
   const target = workerSession(w, workerId);
   return { vendor: target.vendor, vendorSessionId: target.vendorSessionId, cwd: target.cwd };
 }
 
 export function workerStartFolder(w: WorkersCtx, session: AgentSessionRow | null): string | null {
-  if (session === null || session.role !== "pm" || session.pmId === null) return null;
-  const project = w.projects.activeProjectOf(session.pmId);
+  const pmId = inspectionOwner(w, session);
+  if (pmId === null) return null;
+  const project = w.projects.activeProjectOf(pmId);
   return project === null ? null : w.projects.projectCard(project).mainFolder;
 }
 
@@ -150,7 +160,7 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
     conversationId: worker.worker_conversation_id,
     pm: { id: pm.id, name: pm.name, mode: pm.mode as PmMode, persona: pm.persona ?? "" },
     project: w.projects.projectCard(projectRow(w, worker.project_id)),
-    worker: withTakeoverOf(w, worker),
+    worker: isSideChatWorkerRow(w.db, worker.id) ? { ...toWorkerRecord(worker), kind: "side_chat" } : withTakeoverOf(w, worker),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),
     ...workerCapabilitiesOfRow(w, worker.id),
     ...(isAgentVendor(session.vendor) ? { vendor: session.vendor } : {}),

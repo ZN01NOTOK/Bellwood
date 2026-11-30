@@ -29,7 +29,7 @@ function rowContent(index: number, { items, pending, agentOf, onRetry, actions, 
   const item = items[index];
   if (item === undefined) return <PendingBubble pending={pending[index - items.length]!} onRetry={onRetry} />;
   if (item.kind === "event_group") {
-    return <EventGroupView family={item.family} messages={item.messages} actions={actions} revertedChanges={revertedChanges} />;
+    return <EventGroupView messages={item.messages} actions={actions} revertedChanges={revertedChanges} />;
   }
   if (item.kind === "turn") {
     const first = item.work[0] ?? item.checklists[0] ?? item.parts[0]!;

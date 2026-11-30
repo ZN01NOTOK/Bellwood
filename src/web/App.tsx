@@ -13,7 +13,7 @@ import { SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
 import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
-import { DeviceScope } from "./device-scope.tsx";
+import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { errorTitle } from "./format.ts";
 import { SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
@@ -265,19 +265,21 @@ function Workbench({
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <div className="desktop-viewport"><DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} /></div>}
       {(mobile || settings !== null) && (
-        <WorkbenchSettings
-          mobile={mobile}
-          open={settings !== null}
-          section={settings?.section}
-          notify={c.reminders.notify}
-          devices={c.deviceSettings}
-          quota={quota}
-          quotaReady={state.phase === "ready"}
-          defaultProviderDevice={c.defaultProviderDevice}
-          onOpen={c.openSettingsSection}
-          onBack={model.navigation.settingsBack}
-          rename={rename}
-        />
+        <FleetLooks lookOf={c.routerView.lookOf}>
+          <WorkbenchSettings
+            mobile={mobile}
+            open={settings !== null}
+            section={settings?.section}
+            notify={c.reminders.notify}
+            devices={c.deviceSettings}
+            quota={quota}
+            quotaReady={state.phase === "ready"}
+            defaultProviderDevice={c.defaultProviderDevice}
+            onOpen={c.openSettingsSection}
+            onBack={model.navigation.settingsBack}
+            rename={rename}
+          />
+        </FleetLooks>
       )}
       <WorkbenchSurfaces
         model={model}

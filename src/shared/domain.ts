@@ -21,6 +21,9 @@ import type { PmFruit } from "./fruits.ts";
 import type { JellyColorId } from "./slimes.ts";
 import { isAgentVendor, type AgentVendor } from "./vendors.ts";
 import type { WorkerReportStatus } from "./worker.ts";
+import type { SideChatMessageMeta, WorkerKind } from "./side-chat.ts";
+
+export type { WorkerKind };
 
 export type PmId = number;
 export type ConversationId = number;
@@ -147,6 +150,7 @@ export interface WorkerRecord {
   pmId: PmId;
   pmConversationId: ConversationId;
   workerConversationId: ConversationId;
+  kind?: WorkerKind;
   title: string;
   task: string;
   model: string | null;
@@ -532,12 +536,12 @@ export function stripSystemPrefix(text: string): string {
   return text.startsWith(SYSTEM_MESSAGE_PREFIX) ? text.slice(SYSTEM_MESSAGE_PREFIX.length) : text;
 }
 
-export const WORKER_EVENTS = ["started", "report", "turn_failed", "worktree_failed", "ended", "user_message"] as const;
+export const WORKER_EVENTS = ["started", "report", "turn_failed", "worktree_failed", "ended", "user_message", "side_chat_returned"] as const;
 export type WorkerEvent = (typeof WORKER_EVENTS)[number];
 
 export type WorkerLineStatus = WorkerReportStatus | "unformatted";
 
-export type WorkerMessageMeta = {
+export type WorkerMessageMeta = SideChatMessageMeta & {
   completedStep?: true;
   workerId: WorkerId;
   workerConversationId: ConversationId;
@@ -561,7 +565,7 @@ export function workerEventOf(message: Pick<Message, "kind" | "meta">): WorkerMe
 }
 
 export function workerMessageDedupeKey(workerId: WorkerId, event: Exclude<WorkerEvent, "user_message">, turnMessageId: MessageId | null): string {
-  if (event === "report" || event === "turn_failed") {
+  if (event === "report" || event === "turn_failed" || event === "side_chat_returned") {
     if (turnMessageId === null) throw new Error(`workerMessageDedupeKey: ${event} needs the turn's message id`);
     return `worker:${workerId}:${event}:${turnMessageId}`;
   }

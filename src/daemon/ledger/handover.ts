@@ -22,6 +22,8 @@ import { deletePendingSessionSend, hasRunningSessionAction } from "../actions/in
 import { getAgentSession } from "../store/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { clearConsumedHandoverBlobsIn } from "./db-table-retention.ts";
+import { sideChatKindOfSession } from "./workers/kind.ts";
+import { sideChatSessionPreamble } from "./pm-context-snapshot.ts";
 import { buildBudgetedSessionPreamble, recentRowsOf } from "./handover-preamble.ts";
 import { pickRecent } from "./handover-recent.ts";
 import {
@@ -699,14 +701,12 @@ export function createLedgerHandover(
     db.run("UPDATE handovers SET status = 'ready', text = ?, ready_at = ?, updated_at = ? WHERE id = ?", handover, t, t, row.id);
     switchIn(p, { ...row, status: "ready", text: handover }, session, handover, metaOf(request).turnStartId);
   };
-
   const markPreambleSeenIn = (session: AgentSessionRow) => {
     db.run("INSERT OR IGNORE INTO session_preamble_seen (session_id, seen_at) VALUES (?, ?)", session.id, now());
     clearConsumedHandoverBlobsIn(db, session.id);
     const renewed = renewedOf(session);
     if (renewed !== undefined && metaOf(renewed).seen !== true) setMeta(renewed.id, { ...metaOf(renewed), seen: true });
   };
-
   const hasNonCommandTurnMessage = (session: AgentSessionRow, messageIds: readonly MessageId[]): boolean => {
     if (messageIds.length === 0) return false;
     const rows = db.all<{ sender: string; text: string }>(
@@ -717,8 +717,10 @@ export function createLedgerHandover(
     const prefix = isAgentVendor(session.vendor) ? vendorSpec(session.vendor).composer.commandPrefix : "/";
     return rows.some((r) => r.sender !== "user" || commandNameOf(r.text, prefix) === null);
   };
-
   const afterDriverEvent = (p: Pending, session: AgentSessionRow, event: DriverEvent) => {
+    if (event.type === "message.processing" && event.preamble && session.role === "worker" && sideChatKindOfSession(db, session.id) === "side_chat") {
+      db.run("INSERT OR IGNORE INTO session_preamble_seen (session_id, seen_at) VALUES (?, ?)", session.id, now());
+    }
     if (session.role !== "pm" || session.conversationId === null) return;
     const conversationId = session.conversationId;
     if (event.type === "message.processing") {
@@ -783,15 +785,14 @@ export function createLedgerHandover(
     }
     if (row?.status === "queued" && row.method !== "in_session") p.after.push(onClaimable);
   };
-
   const actionFailedIn = (p: Pending, action: AnyActionRow) => {
     if (action.type !== "session.send") return;
     const message = getMessage(action.params.messageId);
     if (message !== null && message.sessionId === action.params.sessionId) settleInSession(p, message.conversationId);
   };
-
   const sessionPreamble = (sessionId: SessionId, options?: SessionPreambleOptions): string | null => {
     const session = getAgentSession(db, sessionId);
+    if (session?.role === "worker") return sideChatSessionPreamble(db, session, findTranscript, options);
     if (session === null || session.role !== "pm" || session.conversationId === null || session.generation <= 1) return null;
     if (db.get("SELECT 1 AS x FROM session_preamble_seen WHERE session_id = ?", sessionId) !== undefined) return null;
 
@@ -812,7 +813,6 @@ export function createLedgerHandover(
       options,
     });
   };
-
   const waitsForHandover = (messageId: MessageId): boolean => {
     const message = db.get<MessageDbRow>("SELECT * FROM messages WHERE id = ?", messageId);
     if (message === undefined) return false;

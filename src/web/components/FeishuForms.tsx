@@ -10,6 +10,9 @@ import {
   type FeishuCredentialsRequest,
   type FeishuGuestTier,
 } from "../../shared/feishu.ts";
+import { useFleetLookOf } from "../device-scope.tsx";
+import { LOCAL_DEVICE } from "../devices.ts";
+import { Avatar } from "./Avatar.tsx";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
@@ -124,11 +127,12 @@ export function ProjectPolicy({
   busy: boolean;
   save: (policy: FeishuChatPolicyRequest) => void;
 }) {
+  const lookOf = useFleetLookOf();
   const [pending, setPending] = useState<FeishuGuestTier | null>(null);
   if (chat.target.kind !== "pm" || chat.archived) return null;
   const { pmId } = chat.target;
   return (
-    <SettingsGroup title={chat.name}>
+    <SettingsGroup title={chat.name} titleIcon={<Avatar look={lookOf(LOCAL_DEVICE, pmId)} size={22} />}>
       <ChoiceRow
         label="Respond to"
         value={chat.triggerMode}

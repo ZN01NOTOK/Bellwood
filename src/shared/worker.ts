@@ -266,6 +266,7 @@ const EVENT_LABELS: Readonly<Record<Exclude<WorkerEvent, "report">, string>> = {
   worktree_failed: "建 worktree 失败",
   ended: "已收工",
   user_message: "你对它说",
+  side_chat_returned: "回传结论",
 };
 
 export function workerLineText(line: {

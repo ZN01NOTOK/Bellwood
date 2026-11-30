@@ -23,12 +23,12 @@ describe("connectorToolAllowed：连接器按 readOnlyHint 自动放行，补充
     expect(connectorToolAllowed(policy(), "x", "weird", { readOnlyHint: true, destructiveHint: true })).toBe(false);
   });
 
-  it("extraAllow 放行没标记的；也放行标成非只读的（用户明确补充的）", () => {
+  it("allows explicit rules for unannotated tools and rejects negative read-only hints", () => {
     const p = policy({ extraAllow: ["jenkins/get_build"] });
     expect(connectorToolAllowed(p, "jenkins", "get_build", undefined)).toBe(true);
     expect(connectorToolAllowed(p, "jenkins", "build_item", undefined)).toBe(false);
     expect(connectorToolAllowed(p, "other", "get_build", undefined)).toBe(false);
-    expect(connectorToolAllowed(policy({ extraAllow: ["x/y"] }), "x", "y", { readOnlyHint: false })).toBe(true);
+    expect(connectorToolAllowed(policy({ extraAllow: ["x/y"] }), "x", "y", { readOnlyHint: false })).toBe(false);
   });
 
   it("deny 压过 extraAllow 和 readOnlyHint", () => {

@@ -4,13 +4,10 @@ import { cn } from "../lib/utils.ts";
 import type { RailComputer } from "../rail-model.ts";
 import { Drawer, DrawerContent, DrawerTitle, DrawerTrigger } from "../ui/drawer.tsx";
 import { Check } from "../ui/icons.ts";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { PlatformIcon, StatusDot } from "./DeviceBadges.tsx";
 import { INFO_ROW, InfoAction } from "./SettingsList.tsx";
 
 export interface ComputerSwitcherProps {
-  /** popover on the desktop PM column header, drawer on the phone. */
-  variant: "popover" | "drawer";
   open: boolean;
   computers: readonly RailComputer[];
   selected: DeviceKey;
@@ -31,14 +28,12 @@ const CONNECTION_TEXT: Readonly<Record<DeviceStatus, string>> = {
 };
 
 function SwitcherList({
-  variant,
   computers,
   selected,
   onSelect,
   onManage,
   onClose,
 }: {
-  variant: "popover" | "drawer";
   computers: readonly RailComputer[];
   selected: DeviceKey;
   onSelect: (key: DeviceKey) => void;
@@ -63,8 +58,7 @@ function SwitcherList({
               title={`${c.name}, ${CONNECTION_TEXT[c.status]}`}
               className={cn(
                 INFO_ROW,
-                "h-7.5 text-minor",
-                variant === "drawer" && "min-h-11",
+                "min-h-11 text-minor",
                 current && "tile-open",
               )}
             >
@@ -85,7 +79,7 @@ function SwitcherList({
       </div>
       <div className="flex items-center pt-1.5">
         <InfoAction
-          className={cn("h-7.5", variant === "drawer" && "min-h-11")}
+          className="min-h-11"
           onClick={() => {
             onClose();
             onManage();
@@ -103,7 +97,6 @@ function SwitcherList({
  * closes after a pick, and ends with Manage computers...; offline computers stay selectable for reading.
  */
 export function ComputerSwitcher({
-  variant,
   open,
   computers,
   selected,
@@ -114,40 +107,21 @@ export function ComputerSwitcher({
 }: ComputerSwitcherProps): React.ReactElement {
   const close = () => onOpenChange(false);
 
-  if (variant === "drawer") {
-    return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerTrigger asChild>{trigger}</DrawerTrigger>
-        <DrawerContent aria-label="Computers">
-          <DrawerTitle className="px-4 py-2 text-title font-semibold">Computers</DrawerTitle>
-          <div className="overflow-y-auto px-4 pb-4">
-            <SwitcherList
-              variant="drawer"
-              computers={computers}
-              selected={selected}
-              onSelect={onSelect}
-              onManage={onManage}
-              onClose={close}
-            />
-          </div>
-        </DrawerContent>
-      </Drawer>
-    );
-  }
-
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent side="bottom" align="start" aria-label="Computers" className="w-72 px-3 py-1.5">
-        <SwitcherList
-          variant="popover"
-          computers={computers}
-          selected={selected}
-          onSelect={onSelect}
-          onManage={onManage}
-          onClose={close}
-        />
-      </PopoverContent>
-    </Popover>
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerTrigger asChild>{trigger}</DrawerTrigger>
+      <DrawerContent aria-label="Computers">
+        <DrawerTitle className="px-4 py-2 text-title font-semibold">Computers</DrawerTitle>
+        <div className="overflow-y-auto px-4 pb-4">
+          <SwitcherList
+            computers={computers}
+            selected={selected}
+            onSelect={onSelect}
+            onManage={onManage}
+            onClose={close}
+          />
+        </div>
+      </DrawerContent>
+    </Drawer>
   );
 }

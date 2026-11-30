@@ -14,16 +14,16 @@ afterEach(() => {
 });
 
 const DESKTOP_PX = 900;
-const ONE_COLUMN_PX = 675;
+const ONE_COLUMN_PX = 390;
 const ROUND_TRIPS = [ONE_COLUMN_PX, DESKTOP_PX, ONE_COLUMN_PX, DESKTOP_PX];
 const LOCAL: DeviceInfo = { id: "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d", name: "Office Mac", platform: "darwin", self: true, online: true, link: "local", fingerprint: null };
 const REMOTE: DeviceInfo = { ...LOCAL, id: "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f", name: "Tokyo", self: false, link: "relay" };
 
-/** A mouse window whose width tests can change: only `max-width` queries match, as in a desktop browser. */
-function mouseWindow(width: number) {
+function touchWindow(width: number) {
   const view = { width, listeners: new Set<() => void>() };
   vi.stubGlobal("matchMedia", (query: string) => ({
     get matches() {
+      if (query.includes("(pointer: coarse)")) return view.width === ONE_COLUMN_PX;
       const max = /^\(max-width: (\d+)px\)$/.exec(query);
       return max !== null && view.width <= Number(max[1]);
     },
@@ -57,7 +57,7 @@ function decision(id: number, question: string): RouterDecisionItem {
 
 function boot(hash: string, over: Partial<StateSnapshot> = {}, setup?: (api: FakeApi) => void) {
   history.replaceState(null, "", `/${hash}`);
-  const resize = mouseWindow(DESKTOP_PX);
+  const resize = touchWindow(DESKTOP_PX);
   const api = new FakeApi(
     makeSnapshot({
       pms: [makePm({ id: 1, name: "小林" })],
@@ -91,8 +91,12 @@ it.each(["desktop", "mobile"])("keeps the Router target through two round trips 
     expect(current).toHaveValue("Review draft with a target");
     expect(screen.getByRole("button", { name: "Remove target agent-hub" })).toBeInTheDocument();
   }
-  if (sendIn === "mobile") resize(ONE_COLUMN_PX);
-  await user.type(screen.getByPlaceholderText(/^Tell Router/), "{Enter}");
+  if (sendIn === "mobile") {
+    resize(ONE_COLUMN_PX);
+    await user.click(screen.getByRole("button", { name: /^Send$/ }));
+  } else {
+    await user.type(screen.getByPlaceholderText(/^Tell Router/), "{Enter}");
+  }
 
   const sent = () => api.callsTo("POST", /^\/api\/router\/commands$/);
   await waitFor(() => expect(sent()).toHaveLength(1));

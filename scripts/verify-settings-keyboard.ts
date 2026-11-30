@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import type { Browser, Page } from "playwright";
+import { DESKTOP_WINDOW_MIN_PX } from "../src/web/limits.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 
 // Copy of UI_SCALE_KEY: src/web/ui-scale.ts needs the DOM lib, which scripts/ compile without.
@@ -9,7 +10,7 @@ const WIDE_PX = 1280;
 const PHONE_PX = 390;
 /** Settings puts its categories on top below this width (`max-[719px]` in SettingsDialog.tsx). */
 const TOP_TABS_BELOW_PX = 720;
-const MATRIX_WIDTHS_PX = [860, 700] as const;
+const MATRIX_WIDTHS_PX = [DESKTOP_WINDOW_MIN_PX.width, 700] as const;
 const SETTINGS_CATEGORIES = ["General", "Providers", "Channels", "Capabilities", "Resources", "Computers", "Security & Access"] as const;
 const PHONE_PAGES = [
   ["scale", "Interface scale"],
@@ -205,8 +206,8 @@ async function settingsLayout(page: Page): Promise<SettingsLayout> {
 }
 
 /**
- * Postcondition: at the Compact and XL scales, at 860px and 700px, Settings takes the layout its width and scale call for
- * (categories beside the sheet, on top, or the phone page) and no category or phone page scrolls sideways.
+ * Postcondition: at the Compact and XL scales, at 960px and 700px, Settings takes the layout its width and scale call for
+ * (categories beside the sheet or on top) and every category fits horizontally.
  */
 async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
   for (const scale of ["sm", "xl"] as const) {
@@ -217,18 +218,7 @@ async function verifySettingsWidths(page: Page, origin: string): Promise<void> {
       await page.goto(`${origin}/`);
       await openSettings(page);
       const layout = await settingsLayout(page);
-      // XL's larger root size narrows the shell past the phone breakpoint at 700px; Compact keeps the dialog there.
-      const expected: SettingsLayout = width >= TOP_TABS_BELOW_PX ? "side" : scale === "xl" ? "phone" : "top";
-      assert.equal(layout, expected, `${label}: Settings shows the ${layout} layout`);
-      if (layout === "phone") {
-        await noSidewaysScroll(page, `${label} phone Settings`);
-        for (const [section, title] of PHONE_PAGES) {
-          await page.evaluate((hash) => ((globalThis as unknown as { location: { hash: string } }).location.hash = hash), `#/settings/${section}`);
-          await page.getByRole("heading", { name: title, level: 1 }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-          await noSidewaysScroll(page, `${label} phone ${title}`);
-        }
-        continue;
-      }
+      assert.equal(layout, width >= TOP_TABS_BELOW_PX ? "side" : "top", label);
       for (const category of SETTINGS_CATEGORIES) {
         await page.getByRole("tab", { name: category }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
         await page.getByRole("tabpanel", { name: category }).getByRole("heading", { name: category, level: 2, exact: true }).first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
@@ -244,7 +234,7 @@ async function openSettings(page: Page): Promise<void> {
 
 /**
  * Postcondition: General settings, New PM, and their phone and scale variants keep every control keyboard-visible and in bounds,
- * and every Settings category holds its layout at Compact and XL at 860px and 700px.
+ * and every Settings category holds its layout at Compact and XL at 960px and 700px.
  */
 export async function verifySettingsKeyboard(browser: Browser, loginUrl: string, origin: string, folderPicker: boolean, shotDir?: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: WIDE_PX, height: HEIGHT_PX } });
@@ -254,15 +244,24 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
     page.on("pageerror", (e) => errors.push(e.message));
     await page.goto(loginUrl);
     await page.waitForURL(`${origin}/`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    for (const scale of ["sm", "xl"] as const) {
-      await page.evaluate(({ key, value }) => (globalThis as unknown as BrowserGlobal).localStorage.setItem(key, value), { key: SCALE_KEY, value: scale });
-      for (const width of [WIDE_PX, PHONE_PX]) {
-        await page.setViewportSize({ width, height: HEIGHT_PX });
-        await page.goto(`${origin}/`);
-        await openSettings(page);
-        await page.getByRole("combobox", { name: "Interface scale" }).or(page.getByRole("button", { name: /^Interface scale/ })).first().waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-        await noSidewaysScroll(page, `${scale} at ${width}px`);
+    const phone = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: PHONE_PX, height: HEIGHT_PX }, storageState: await context.storageState() });
+    try {
+      const phonePage = await phone.newPage();
+      for (const scale of ["sm", "xl"]) {
+        await phonePage.goto(origin);
+        await phonePage.evaluate(({ key, value }) => (globalThis as unknown as BrowserGlobal).localStorage.setItem(key, value), { key: SCALE_KEY, value: scale });
+        await phonePage.goto(`${origin}/#/settings`);
+        await phonePage.reload();
+        assert.equal(await settingsLayout(phonePage), "phone");
+        await noSidewaysScroll(phonePage, `${scale} phone Settings`);
+        for (const [section, title] of PHONE_PAGES) {
+          await phonePage.goto(`${origin}/#/settings/${section}`);
+          await phonePage.getByRole("heading", { name: title, level: 1 }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+          await noSidewaysScroll(phonePage, `${scale} phone ${title}`);
+        }
       }
+    } finally {
+      await phone.close();
     }
     await verifySettingsWidths(page, origin);
     await page.evaluate((key) => (globalThis as unknown as BrowserGlobal).localStorage.setItem(key, "md"), SCALE_KEY);

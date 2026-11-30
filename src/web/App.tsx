@@ -25,7 +25,7 @@ import { usePaneWidths } from "./pane-widths.ts";
 import { quotaMeterOf } from "./rail-model.ts";
 import { useResourcesAttention } from "./resources-model.ts";
 import { quotaUsage } from "./selectors.ts";
-import { useMobileShell, useShellFit } from "./shell-layout.ts";
+import { useDesktopShellFloor, useMobileShell } from "./shell-layout.ts";
 import { workPanelOf } from "./side-panel.ts";
 import { useShellModel } from "./shell-model.ts";
 import { Button } from "./ui/button.tsx";
@@ -79,16 +79,14 @@ function DesktopWorkbench({
   quota,
   panel,
   rename,
-  setShellElement,
-  chatMinRem,
-  stackPanel,
-}: LayoutProps & { setShellElement: (element: HTMLElement | null) => void; chatMinRem: number; stackPanel: boolean }) {
+}: LayoutProps) {
+  const { minWidthPx, chatMinRem } = useDesktopShellFloor(c.routerActive ? "router" : panel === null ? "chat" : "chat-panel");
   const { widths, commit, reset } = usePaneWidths((s) => s);
   const meter = useMemo(() => quotaMeterOf(quota), [quota]);
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
   return (
-    <div ref={setShellElement} data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
+    <div style={{ minWidth: minWidthPx }} data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
       <SurfaceOutlet id="topbar" />
       <div className="flex min-h-0 min-w-0 flex-1">
         <AppRail
@@ -119,36 +117,24 @@ function DesktopWorkbench({
                   defaultRem={widths.list}
                   minRem={SHELL_LIST_REM.min}
                   maxRem={SHELL_LIST_REM.max}
-                  preserveWidth={stackPanel}
                   onCommit={(rem) => commit("list", rem)}
                 >
                   <SurfaceOutlet id="list" />
                 </Pane>
                 <PaneHandle seam="joint" label="Resize project list" onReset={() => reset("list")} />
-                {!stackPanel && (
-                  <Pane
-                    key="chat"
-                    id="chat"
-                    minRem={chatMinRem}
-                    className="shell-sheet shell-sheet-joined"
-                  >
-                    <SurfaceOutlet id="conversation" />
-                  </Pane>
-                )}
-                {panel !== null && !stackPanel && <PaneHandle seam="gap" label="Resize side panel" onReset={() => reset("panel")} />}
+                <Pane key="chat" id="chat" minRem={chatMinRem} className="shell-sheet shell-sheet-joined">
+                  <SurfaceOutlet id="conversation" />
+                </Pane>
+                {panel !== null && <PaneHandle seam="gap" label="Resize side panel" onReset={() => reset("panel")} />}
                 {panel !== null && (
                   <Pane
                     key="panel"
                     id="panel"
-                    {...(stackPanel
-                      ? { className: "shell-sheet shell-sheet-joined" }
-                      : {
-                          className: "shell-sheet",
-                          defaultRem: widths.panel,
-                          minRem: SHELL_PANEL_REM.min,
-                          maxRem: SHELL_PANEL_REM.max,
-                          onCommit: (rem: number) => commit("panel", rem),
-                        })}
+                    className="shell-sheet"
+                    defaultRem={widths.panel}
+                    minRem={SHELL_PANEL_REM.min}
+                    maxRem={SHELL_PANEL_REM.max}
+                    onCommit={(rem) => commit("panel", rem)}
                   >
                     <SurfaceOutlet id={panel} />
                   </Pane>
@@ -229,7 +215,6 @@ function Workbench({
   useEffect(() => {
     if (!computersOpen || (rename.rename !== null && !c.deviceSettings?.devices.some((device) => device.key === rename.rename?.deviceKey))) rename.finish();
   }, [computersOpen, rename, c.deviceSettings]);
-  const [shellElement, setShellElement] = useState<HTMLElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const keepPanelOpen = useRef(false);
   useEffect(() => {
@@ -243,8 +228,6 @@ function Workbench({
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
   const panel = (mobile ? mobilePanel : desktopPanel) ? c.openWorker === null ? "panel" : "worker" : null;
-  const { tier, chatMinRem } = useShellFit(shellElement, desktopPanel);
-  const stackPanel = tier === "stack" && desktopPanel;
 
   const back = useCallback(() => {
     mobileBack(
@@ -280,7 +263,7 @@ function Workbench({
     <SurfaceScope>
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
-        : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} setShellElement={setShellElement} chatMinRem={chatMinRem} stackPanel={stackPanel} />}
+        : <div className="desktop-viewport"><DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} /></div>}
       {(mobile || settings !== null) && (
         <WorkbenchSettings
           mobile={mobile}
@@ -305,7 +288,7 @@ function Workbench({
         chrome={{
           leading,
           toolbar,
-          panelLayout: mobile ? "page" : stackPanel ? "stack" : "side",
+          panelLayout: mobile ? "page" : "side",
           onBack: back,
           onCloseMobile: closeMobilePanel,
           onSwitchMobileTab: (tab) => {

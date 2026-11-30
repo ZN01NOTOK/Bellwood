@@ -117,7 +117,7 @@ const M = ["mobile"] as const;
 const DM = ["desktop", "mobile"] as const;
 const DNM = ["desktop", "narrow", "mobile"] as const;
 
-/** Settings categories checked at the Compact and XL scales at 860px and 700px (docs/info-style-rollout-design.md scenario 7). */
+/** Settings categories checked at the Compact and XL scales at 960px and 700px (docs/info-style-rollout-design.md scenario 7). */
 const WIDTH_CATEGORIES = [
   { id: "general", tab: "General" },
   { id: "providers", tab: "Providers" },
@@ -126,24 +126,11 @@ const WIDTH_CATEGORIES = [
   { id: "computers", tab: "Computers" },
   { id: "security", tab: "Security & Access" },
 ] as const;
-/** At XL a 700px window takes the phone shell, so Settings there is the phone page and its sub-pages. */
-const WIDTH_PHONE_PAGES = [
-  { id: "home", row: undefined },
-  { id: "scale", row: "Interface scale" },
-  { id: "notifications", row: "Notifications" },
-  { id: "updates", row: "Updates" },
-  { id: "providers", row: "Providers" },
-  { id: "vendor-sync", row: "Vendor sync" },
-  { id: "capabilities", row: "Capabilities" },
-  { id: "resources", row: "Resources" },
-  { id: "computers", row: "Computers" },
-  { id: "sign-in", row: "Sign in on another device" },
-  { id: "browsers", row: "Signed-in browsers" },
-] as const;
 const WIDTH_DIALOG_CASES = [
-  { key: "w860-sm", scale: "sm", viewport: "narrow", layout: "side", label: "Compact at 860px, categories beside" },
-  { key: "w860-xl", scale: "xl", viewport: "narrow", layout: "side", label: "XL at 860px, categories beside" },
+  { key: "w960-sm", scale: "sm", viewport: "narrow", layout: "side", label: "Compact at 960px, categories beside" },
+  { key: "w960-xl", scale: "xl", viewport: "narrow", layout: "side", label: "XL at 960px, categories beside" },
   { key: "w700-sm", scale: "sm", viewport: "slim", layout: "top", label: "Compact at 700px, categories on top" },
+  { key: "w700-xl", scale: "xl", viewport: "slim", layout: "top", label: "XL at 700px, categories on top" },
 ] as const;
 /** Every stop of the expanded New PM form with two computers and a valid name, in Tab order; Look is one step back from Name. */
 const NEW_PM_KEYBOARD_STOPS = [
@@ -166,9 +153,6 @@ const WIDTH_SHOTS: readonly ScreenSpec[] = [
   ...WIDTH_DIALOG_CASES.flatMap((c) =>
     WIDTH_CATEGORIES.map((cat) => s(`settings.${c.key}-${cat.id}`, `Settings: ${cat.tab}, ${c.label}`, [c.viewport], "normal", "standard", `localStorage presets ${c.scale}, open ${cat.tab}`, "弹窗")),
   ),
-  ...WIDTH_PHONE_PAGES.map((page) =>
-    s(`m-settings.w700-xl-${page.id}`, `Phone settings at XL in a 700px window: ${page.row ?? "home"}`, ["slim"], "normal", page.id === "computers" ? "two-devices" : "standard", `localStorage presets xl, Settings, ${page.row ?? "home"}`),
-  ),
   ...NEW_PM_KEYBOARD_STOPS.map((stop, i) =>
     s(`new-pm.kb-${String(i + 1).padStart(2, "0")}-${stop.id}`, `New PM keyboard: ${stop.name} focused`, D, "normal", "two-devices", `Click +, type a name, expand More settings, Shift+Tab from Name to Change look, then Tab to ${stop.name}`, "弹窗"),
   ),
@@ -178,7 +162,6 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("shell.loading", "整页加载中", DM, "loading", "standard", "打开首页，补丁 state-pending 让 /api/state 不回"),
   s("shell.signed-out", "没登录", DM, "error", "standard", "不带登录 cookie 打开首页"),
   s("shell.load-error", "连不上守护进程", D, "error", "standard", "补丁 state-500，出现 Retry"),
-  s("shell.stack", "窄窗：右侧面板覆盖对话的堆叠档，点返回到工作面板", ["slim"], "normal", "standard", "#/c/1，slim 视口打开 Worker，进入 stack 档"),
   s("shell.work-closed", "右栏关闭：对话顶栏保留工作面板开关按钮", D, "normal", "standard", "#/c/1，localStorage 预置右侧面板关闭"),
   s("shell.resize-min", "拖宽下限：左栏与右侧面板宽度低于下限被夹紧", D, "normal", "standard", "#/c/1，localStorage 预置低于下限的宽度"),
   s("shell.resize-max", "拖宽上限：左栏宽度超出上限被夹紧到 25rem", D, "normal", "standard", "#/c/1，localStorage 预置超过上限的宽度（右侧关）"),
@@ -364,10 +347,8 @@ const ensureList: ScreenStep[] = [
   { waitFor: LIST },
 ];
 const pmRow = (name: string) => `section[aria-label="Studio Mac"] :is(button:has([title="${name}"]), button[title="${name}"])`;
-/** 打开后看得见的那一块：对话，或窗口窄于三栏时盖住对话的右侧面板（stack 档）。 */
-const OPENED = '[role="log"][aria-label="Messages"]:visible, [data-layout="stack"]:visible';
 /** 从左栏点进一个项目经理的对话（桌面先点最左栏本机进入列表，手机直接从列表点）。 */
-const openPm = (name: string): ScreenStep[] => [...ensureList, { click: pmRow(name) }, { waitFor: OPENED }];
+const openPm = (name: string): ScreenStep[] => [...ensureList, { click: pmRow(name) }, { waitFor: LOG }];
 const waitCharts: ScreenStep[] = [{ waitFor: ".vega-embed canvas, .vega-embed svg" }, { waitFor: 'svg[id^="chart-mermaid-"]' }];
 const stickBottom: ScreenStep = { scroll: { target: LOG, to: "bottom" } };
 const openRouter: ScreenStep[] = [{ waitFor: 'role=button[name=/^Router/]' }, { click: 'role=button[name=/^Router/]' }, { waitFor: ROUTER_LOG }];
@@ -398,7 +379,6 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "shell.loading": [{ patch: "state-pending" }, { waitFor: "text=Loading…" }],
   "shell.signed-out": [{ signOut: true }],
   "shell.load-error": [{ patch: "state-500" }, { waitFor: btn("Retry") }],
-  "shell.stack": [...ensureList, { waitFor: RAIL }, { click: btn("Close work panel", RAIL) }, { click: `${LOG} >> button:has-text("排查只读 Worker 超时")` }, { waitFor: 'role=button[name="Back to 小林"]' }],
   "shell.work-closed": [storage({ "agent-hub.rightRail": "closed" }), ...openPm("小林")],
   "shell.resize-min": [storage({ "agent-hub.paneWidths": '{"list":5,"panel":5}' }), ...openPm("小林")],
   "shell.resize-max": [storage({ "agent-hub.rightRail": "closed", "agent-hub.paneWidths": '{"list":99,"panel":99}' }), ...openPm("小林")],
@@ -682,18 +662,7 @@ function widthSteps(): Record<string, ScreenStep[]> {
       ],
     ]),
   );
-  const phone = WIDTH_PHONE_PAGES.map((page): [string, ScreenStep[]] => [
-    `m-settings.w700-xl-${page.id}`,
-    [
-      storage({ "agent-hub.uiScale": "xl" }),
-      ...(patches[page.id] ?? []),
-      ...openMobileSettings(page.row),
-      { hidden: 'role=tablist[name="Settings categories"]' },
-      ...(page.id === "capabilities" ? [{ waitFor: 'role=searchbox[name="Search capabilities"]' }] : []),
-      ...(page.id === "resources" ? [{ waitFor: "text=#42 Fix auth flow" }] : []),
-    ],
-  ]);
-  return Object.fromEntries([...dialog, ...phone]);
+  return Object.fromEntries(dialog);
 }
 
 function newPmKeyboardSteps(): Record<string, ScreenStep[]> {

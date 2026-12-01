@@ -5,7 +5,7 @@ import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CircleAlert, Terminal, X } from "../ui/icons.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { cn } from "../lib/utils.ts";
-import { HEADER_ICON, TERMINAL_PANE_KEY_STEP_PX } from "../limits.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS, TERMINAL_PANE_KEY_STEP_PX } from "../limits.ts";
 import type { ProjectFolder, TerminalDimensions } from "../../shared/index.ts";
 import { shouldForwardEscapeToTerminal, type TerminalPaneState, type TerminalTriggerState } from "../terminal-model.ts";
 
@@ -39,7 +39,7 @@ export function ProjectTerminalTrigger({ state, onToggle }: ProjectTerminalTrigg
   if (!state.visible) return null;
   return <Button variant="ghost" size="icon-sm" data-terminal-trigger aria-label={state.label} title={state.label}
     aria-expanded={state.expanded} disabled={state.disabled} onClick={onToggle}
-    className={cn("relative size-7 shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:size-8", state.expanded && "bg-hover text-foreground")}>
+    className={cn(HEADER_TOOL_CLASS, "relative w-7 pointer-coarse:w-8", state.expanded && "bg-hover text-foreground")}>
     <Terminal {...HEADER_ICON} />
     {state.runningDot && <span data-testid="terminal-running-dot" className="absolute top-1 right-1 size-1.5 rounded-full bg-status-active ring-2 ring-background" />}
   </Button>;

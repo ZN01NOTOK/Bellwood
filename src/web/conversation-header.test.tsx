@@ -5,7 +5,7 @@ import { App } from "./App.tsx";
 import { ProjectTerminalTrigger } from "./components/ProjectTerminalPane.tsx";
 import { WorkPanelDetailHeader } from "./components/WorkPanel.tsx";
 import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
-import { HEADER_ICON } from "./limits.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS } from "./limits.ts";
 import { FakeApi, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
 afterEach(() => {
@@ -63,8 +63,21 @@ describe("header line icons", () => {
       expect(icon(button)).toHaveClass(HEADER_ICON.className);
       expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
     }
-    expect(screen.getByRole("button", { name: "Open terminal" })).toHaveClass("size-7");
     expect(screen.getByTestId("terminal-running-dot")).toHaveClass("size-1.5");
+  });
+
+  it("gives the three header tools one color, height, and hover recipe", async () => {
+    boot(false);
+    const state = { visible: true, label: "Open terminal", expanded: false, disabled: false, runningDot: false } as const;
+    const { unmount } = render(<ProjectTerminalTrigger state={state} onToggle={() => {}} />);
+    const terminal = screen.getByRole("button", { name: "Open terminal" });
+    unmount();
+    const side = await screen.findByRole("button", { name: "Side chat" });
+    const files = await screen.findByRole("button", { name: "Browse project files" });
+    for (const button of [side, terminal, files]) for (const name of HEADER_TOOL_CLASS.split(" ")) expect(button).toHaveClass(name);
+    expect(side).toHaveClass("@max-[32rem]/chat:w-7");
+    expect(terminal).toHaveClass("w-7");
+    expect(files).toHaveClass("w-7");
   });
 
   it("draws the work panel Close at the same level", () => {

@@ -126,14 +126,19 @@ async function expectPinned(page: Page, log: Locator, label: string, streaming: 
   if (streaming) assert.equal(await log.locator("[data-stream-follow]").count(), 1, `Following after ${label}`);
 }
 
+type Root = { ownerDocument: { documentElement: { style: { fontSize: string } } } };
+const textSize = (log: Locator, size: string) => log.evaluate((node, value) => {
+  (node as unknown as Root).ownerDocument.documentElement.style.fontSize = value;
+}, size);
+
 async function changeLayout(page: Page, log: Locator, streaming: boolean) {
   const panel = page.getByRole("button", { name: /(Show|Hide) work panel/ }).first();
   const changes: [string, () => Promise<unknown>][] = [
-    ["shrinking the window", () => page.setViewportSize({ width: 960, height: 560 })],
     ["toggling the work panel", () => panel.click()],
-    ["enlarging the text", () => page.evaluate(() => { document.documentElement.style.fontSize = "18px"; })],
-    ["restoring the text size", () => page.evaluate(() => { document.documentElement.style.fontSize = ""; })],
     ["toggling the work panel back", () => panel.click()],
+    ["enlarging the text", () => textSize(log, "18px")],
+    ["shrinking the window", () => page.setViewportSize({ width: 960, height: 560 })],
+    ["restoring the text size", () => textSize(log, "")],
     ["enlarging the window", () => page.setViewportSize({ width: 1440, height: 900 })],
   ];
   for (const [label, change] of changes) {

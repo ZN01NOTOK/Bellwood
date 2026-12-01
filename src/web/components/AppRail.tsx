@@ -143,14 +143,14 @@ function UsageTrigger({ meter, ...rest }: { meter: QuotaMeter | null } & React.C
 function RailUsage({ meter, quota, quotaFetchable, quotaReady }: Pick<AppRailProps, "meter" | "quota" | "quotaFetchable" | "quotaReady">) {
   const [open, setOpen] = useState(false);
   const current = useServerInfo().currentQuota === true;
-  const { rows, loading } = useFetchedQuota(useHubQueryClient(), useClient(), {
+  const { rows, statuses, loading } = useFetchedQuota(useHubQueryClient(), useClient(), {
     enabled: open && quotaFetchable && quotaReady === true,
     preload: current && quotaReady === true,
     current,
   });
   const triggerMeter = useMemo(() => current ? quotaMeterOf(rows) : meter, [current, rows, meter]);
   const blocks = useMemo(() => current ? rows : rows.length ? [...quota, ...rows] : quota, [current, quota, rows]);
-  return <QuotaPopover quota={blocks} loading={loading} open={open} onOpenChange={setOpen} side="right" align="end" trigger={<UsageTrigger meter={triggerMeter} />} />;
+  return <QuotaPopover quota={blocks} statuses={current ? statuses : undefined} loading={loading} open={open} onOpenChange={setOpen} side="right" align="end" trigger={<UsageTrigger meter={triggerMeter} />} />;
 }
 
 /**

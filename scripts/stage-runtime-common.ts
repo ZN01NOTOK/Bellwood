@@ -274,6 +274,13 @@ export function pruneStagedNodeModules(nodeModulesDir: string, targetOs: StageTa
       }
     }
   }
+  const ptyDir = join(nodeModulesDir, "@lydell");
+  if (existsSync(ptyDir)) {
+    const target = targetOs === "host" ? `${process.platform}-${process.arch}` : targetOs === "win32" ? "win32-x64" : targetOs;
+    for (const name of readdirSync(ptyDir)) {
+      if (name.startsWith("node-pty-") && name !== `node-pty-${target}`) rmSync(join(ptyDir, name), { recursive: true, force: true });
+    }
+  }
   const koromixDir = join(nodeModulesDir, "@koromix");
   if (targetOs !== "host" && existsSync(koromixDir)) {
     const keep = KOFFI_KEEP_PACKAGE[targetOs];
@@ -299,6 +306,7 @@ export function pruneStagedNodeModules(nodeModulesDir: string, targetOs: StageTa
       }
       const lower = ent.name.toLowerCase();
       if (
+        (lower.endsWith(".pdb") && dir.startsWith(ptyDir)) ||
         lower.endsWith(".d.ts") ||
         lower.endsWith(".d.mts") ||
         lower.endsWith(".d.cts") ||

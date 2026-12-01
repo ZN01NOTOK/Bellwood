@@ -157,6 +157,8 @@ jobs:
           src/vendors/readonly-mcp-gating.acceptance.test.ts
           src/shared/readonly-policy.test.ts
           src/shared/vendor-guard.test.ts
+          src/daemon/terminal/service.test.ts
+          src/daemon/terminal/lifecycle-regression.test.ts
           src/daemon/platform/win32.test.ts
           src/daemon/driver/write-scope.test.ts
           src/daemon/desktop-preflight.test.ts

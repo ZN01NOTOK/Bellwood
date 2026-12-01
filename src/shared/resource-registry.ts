@@ -68,6 +68,8 @@ import {
   SETUP_LOG_MAX_BYTES,
   SIDE_CHAT_MAX_RETURNS_PER_SESSION,
   SKILL_CARRYOVER_RECORDS_MAX,
+  TERMINAL_EXIT_RETAIN_MS,
+  TERMINAL_OPEN_REQUESTS_MAX,
   TURN_COMPLETION_UNPERSISTED_MAX,
   TURN_HISTORY_MAX_PER_CONV,
   TURN_HISTORY_RETENTION_DAYS,
@@ -222,6 +224,10 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("SESSION_STEPS_KEEP", SESSION_STEPS_KEEP, "rows"),
     limit("ENDED_WORKER_STEPS_KEEP", ENDED_WORKER_STEPS_KEEP, "rows"),
     ...WORKER_RETENTION_LIMITS,
+  ]),
+  table("terminal_open_requests", "growing", "src/daemon/terminal/manager.ts", "src/daemon/terminal/manager.ts", "automatic", [
+    limit("TERMINAL_EXIT_RETAIN_MS", TERMINAL_EXIT_RETAIN_MS, "ms"),
+    limit("TERMINAL_OPEN_REQUESTS_MAX", TERMINAL_OPEN_REQUESTS_MAX, "rows"),
   ]),
   table("actions", "growing", "src/daemon/actions/store.ts", "src/daemon/ledger/worker-retention.ts, src/daemon/ledger/db-table-retention.ts", "automatic", [
     limit("ACTIONS_TERMINAL_RETENTION_DAYS", ACTIONS_TERMINAL_RETENTION_DAYS, "days"),

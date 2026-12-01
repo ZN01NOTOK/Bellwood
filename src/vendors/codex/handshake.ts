@@ -3,16 +3,20 @@ import type { AgentSessionPatch } from "../../shared/index.ts";
 import { asObject, type CodexDriverHost, type Proc, type SessionState } from "./driver-state.ts";
 import {
   ZERO_CODEX_USAGE_COUNTS,
+  applyConfigRead,
+  buildConfigReadRequest,
   buildInitializedNotification,
   buildSkillsExtraRootsRequest,
   buildThreadResumeRequest,
   buildThreadStartRequest,
 } from "./protocol.ts";
 
-export type HandshakePhase = "initialize" | "skills_extra_roots" | "thread_resume" | "thread_start";
+const HANDSHAKE_PHASES = ["initialize", "skills_extra_roots", "config_read", "thread_resume", "thread_start"] as const;
+
+export type HandshakePhase = (typeof HANDSHAKE_PHASES)[number];
 
 export function isHandshakePhase(phase: string): phase is HandshakePhase {
-  return phase === "initialize" || phase === "skills_extra_roots" || phase === "thread_resume" || phase === "thread_start";
+  return (HANDSHAKE_PHASES as readonly string[]).includes(phase);
 }
 
 function failStartup(host: CodexDriverHost, st: SessionState, proc: Proc, errorObj: Record<string, unknown>, fallback: string): void {
@@ -29,6 +33,12 @@ function failStartup(host: CodexDriverHost, st: SessionState, proc: Proc, errorO
 
 function openThread(host: CodexDriverHost, st: SessionState, proc: Proc): void {
   const row = host.row(st);
+  if (proc.launchConfig.pluginMcp !== null && proc.launchConfig.configuredMcp === null) {
+    const readId = host.nextRequestSeq();
+    proc.pendingRpcs.set(readId, "config_read");
+    proc.child.stdin.write(buildConfigReadRequest(readId, row?.cwd ?? proc.launched.cwd) + "\n");
+    return;
+  }
   const sessionInfo = {
     vendorSessionId: row?.vendorSessionId ?? proc.threadId ?? "",
     cwd: row?.cwd ?? proc.launched.cwd,
@@ -93,6 +103,18 @@ export function onHandshakeResponse(
         const message = typeof errorObj.message === "string" ? errorObj.message : JSON.stringify(errorObj);
         host.log(`[codex] session ${st.id} skills/extraRoots/set 失败，任务图手册只能按路径读：${message}`);
       }
+      openThread(host, st, proc);
+      return;
+    }
+
+    case "config_read": {
+      // The reply holds the merged user configuration, so it is never logged.
+      const launchConfig = errorObj ? null : applyConfigRead(proc.launchConfig, resultObj);
+      if (launchConfig === null) {
+        failStartup(host, st, proc, errorObj ?? {}, "config/read returned no MCP server table");
+        return;
+      }
+      proc.launchConfig = launchConfig;
       openThread(host, st, proc);
       return;
     }

@@ -24,6 +24,8 @@ export interface ReadonlyConnectorPolicy {
   mountedServers?: string[];
   allowUnannotatedServers?: string[];
   catalog?: ReadonlyMcpCatalog;
+  /** MCP server name to the id of the vendor plugin that provides it. */
+  pluginOf?: Readonly<Record<string, string>>;
 }
 
 export type ReadonlyMcpDecisionReason =

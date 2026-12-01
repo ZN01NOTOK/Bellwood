@@ -25,6 +25,7 @@ interface SurfaceChrome {
   hidePanel: () => void;
   openFiles: (id?: number) => void;
   leading: ReactNode;
+  panelToggle: ReactNode;
   toolbar: ReactNode;
   onSelectProject: ShellContent["select"];
   onCloseList: (() => void) | undefined;
@@ -101,6 +102,7 @@ function ConversationPane({
   content: c,
   mobile,
   leading,
+  panelToggle,
   toolbar,
   notices,
   onManageCurrentProviders,
@@ -111,6 +113,7 @@ function ConversationPane({
   mobile: boolean;
   sideChat: SideChatNavigation;
   leading?: React.ReactNode;
+  panelToggle?: React.ReactNode;
   toolbar?: React.ReactNode;
   notices: React.ReactNode;
   onManageCurrentProviders: () => void;
@@ -137,6 +140,7 @@ function ConversationPane({
         older={state.older[c.active.id]}
         draft={c.drafts.of(c.keyOf(c.active.id))}
         staging={c.staging.of(c.keyOf(c.active.id))}
+        panelToggle={panelToggle}
         toolbar={toolbar}
         top={null}
         notices={notices}
@@ -257,6 +261,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
                 mobile={mobile}
                 sideChat={sideChat}
                 leading={chrome.leading}
+                panelToggle={chrome.panelToggle}
                 toolbar={chrome.toolbar}
                 notices={pmNotices}
                 onManageCurrentProviders={onManageCurrentProviders}

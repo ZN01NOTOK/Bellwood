@@ -1,6 +1,7 @@
 import { memo, useState } from "react";
 import { DeviceScope } from "../device-scope.tsx";
 import type { WorkPanelPreview } from "../file-preview-host.tsx";
+import { HEADER_ICON } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
 import { Maximize2 } from "../ui/icons.ts";
 import { FilePreview, type PreviewFile } from "./FilePreview.tsx";
@@ -23,7 +24,7 @@ export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: Re
       <WorkPanelDetailHeader title={<h1 title={file.name} className="truncate text-minor font-semibold">{file.name}</h1>}
         onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel={backLabel ?? "Back"} onClose={layout !== "page" ? onClose : undefined}
         actions={<><div ref={setToolbar} className="flex shrink-0 items-center gap-1" />
-          {layout !== "page" && <Button size="icon-sm" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 className="size-4" /></Button>}</>} />
+          {layout !== "page" && <Button size="icon-sm" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 {...HEADER_ICON} /></Button>}</>} />
     }>
       <FileViewerBody file={file} toolbar={toolbar} />
       {layout !== "page" && expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}

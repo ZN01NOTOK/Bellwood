@@ -11,7 +11,7 @@ import type { WorkPanelTab } from "../work-panel-model.ts";
 import { workerWorkStatusOf } from "../work-status.ts";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
-import { ReturnToPmAction } from "./ReturnToPmDialog.tsx";
+import { SideChatActionBar } from "./SideChatActionBar.tsx";
 import { WorkerDetailHeader, workerMenuFactsOf } from "./WorkerDetail.tsx";
 import { WorkPanel, WorkPanelDetailHeader, WorkPanelTabsSheet } from "./WorkPanel.tsx";
 
@@ -112,12 +112,11 @@ export function WorkerHeaderSlot({
     <WorkerDetailHeader
       sideChat={!!sideChatPm}
       renameConversationId={sideChatPm && !ended && !readOnly ? meta?.conversationId : undefined}
-      sideChatAction={sideChatPm && meta && !ended && !readOnly ? <ReturnToPmAction key={meta.conversationId} conversationId={meta.conversationId} pmName={sideChatPm} /> : undefined}
       title={title}
       status={status}
       facts={facts}
       onStop={running ? onStop : null}
-      onEnd={!ended && !readOnly ? onEnd : null}
+      onEnd={!sideChatPm && !ended && !readOnly ? onEnd : null}
       backLabel={backLabel}
       onBack={onBack}
       {...(onClose !== undefined ? { onClose } : {})}
@@ -226,6 +225,7 @@ export function PmWorkPanel({
   return (
     <WorkPanelTabsSheet
       layout={layout}
+      readOnly={isReadOnly(current.status)}
       tab={pm === null ? c.workTab : "info"}
       pmId={pmId}
       graphs={c.railGraphs}
@@ -251,13 +251,16 @@ export function WorkerWorkPanel({
   notices,
   onBack,
   workerId,
-}: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & { notices: React.ReactNode; workerId: number }) {
+  exitSideChat,
+}: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & { notices: React.ReactNode; workerId: number; exitSideChat: (id: number) => void }) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
   const session = sessionOf(state, workerId);
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
+  const sideChat = (c.workerView?.workerKind ?? meta?.workerKind) === "side_chat";
+  const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
     c.toggleRail(keepPanel);
@@ -282,17 +285,21 @@ export function WorkerWorkPanel({
           createdAt={c.workerView?.conversation.createdAt ?? null}
           endedAt={c.workerView?.workerLine?.endedAt ?? null}
           branch={branch}
-          sideChatPm={c.workerView?.workerKind === "side_chat" ? c.workerPmEntry?.name ?? "PM" : undefined}
+          sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={c.workerView?.workerKind === "side_chat" || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
-          backLabel={!mobile && c.workerPmEntry ? `Back to ${c.workerPmEntry.name}` : "Back"}
-          onBack={mobile ? onBack : () => openConversation(true)}
+          backLabel={sideChat ? "Back to previous panel" : !mobile && c.workerPmEntry ? `Back to ${c.workerPmEntry.name}` : "Back"}
+          onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
           {...(mobile ? {} : { onClose: () => openConversation(false) })}
           onStop={() => void hub.stop(workerId)}
           onEnd={() => void hub.client.postEndWorker(workerId).catch(() => {})}
         />
       }
     >
+      {sideChat && !ended && !isReadOnly(current.status) && (
+        <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
+          onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
+      )}
       <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
     </WorkPanel>
   );

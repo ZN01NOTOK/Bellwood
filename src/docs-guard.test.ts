@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DOCS_DIR = join(REPO_ROOT, "docs");
 
-const LIVING_NON_DESIGN_DOCS = new Set(["README.md", "dependencies.md", "review-and-merge.md", "plan-standard.md", "ui-standard.md", "linux.md"]);
+const LIVING_NON_DESIGN_DOCS = new Set(["README.md", "dependencies.md", "review-and-merge.md", "ui-standard.md", "linux.md"]);
 const SNAPSHOT_LINE = /^> Snapshot: (\d{4}-\d{2}-\d{2}) \(commit `([0-9a-f]{7,40})`\)$/;
 
 function listMarkdownFiles(dir: string, root: string = dir): string[] {
@@ -171,6 +171,27 @@ export function validateAgentsRuleScopes(input: {
     problems.push("docs/review-and-merge.md must not narrow PR description sync to Worker branches.");
   }
 
+  const fixCoversVariants = /reproduction is one instance[^\n]*?every variant with the same root cause[^\n]*?at the root cause[^\n]*?regression test or structural guard for each variant/iu;
+  const reproOnlyFix = /\badds? a reproducing regression test or structural guard/iu;
+  if (!fixCoversVariants.test(agentsMd) || reproOnlyFix.test(agentsMd)) {
+    problems.push("AGENTS.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
+  }
+  if (reviewAndMergeMd !== undefined && (!fixCoversVariants.test(reviewAndMergeMd) || reproOnlyFix.test(reviewAndMergeMd))) {
+    problems.push("docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
+  }
+
+  const promptCacheScope = /only when a change touches session prompts, vendor launch arguments, or tool and MCP definitions[^\n]*?TokenUsage\.cacheRead/iu;
+  if (!promptCacheScope.test(agentsMd)) {
+    problems.push("AGENTS.md must scope the prompt-cache check to changes that touch session prompts, vendor launch arguments, or tool and MCP definitions.");
+  }
+
+  if (!/\.agents\/skills\/poteto-mode\/SKILL\.md/u.test(agentsMd) || !/Wherever poteto-mode spawns a subagent, the Project Manager dispatches a Worker or adds a Task Graph step instead/u.test(agentsMd)) {
+    problems.push("AGENTS.md must route every task through poteto-mode and replace its subagents with Project Manager Workers or Task Graph steps.");
+  }
+  if (/docs\/plan-standard\.md|Plan first\./u.test(agentsMd)) {
+    problems.push("AGENTS.md must not bring back the retired plan-first workflow.");
+  }
+
   return problems;
 }
 
@@ -236,10 +257,13 @@ describe("AGENTS.md rule scope guards", () => {
       "Push and hand off right away so parallel review and cloud CI run together. Exception: wait for CI when touching Linux `bwrap`, Windows native, or desktop packaging, or when no review step follows immediately.",
       "Only design docs (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
       "Update a PR description from a Worker branch by pushing an annotated `pr-body/<PR>` tag.",
+      "Every `[Important]` fix adds a reproducing regression test or structural guard in the same PR.",
+      "Plan first. Deliver docs/<topic>-design.md per `docs/plan-standard.md`.",
     ].join("\n");
     const regressedReviewAndMerge = [
       "Exception: wait when touching Linux `bwrap`.",
       "To update a PR description from a Worker branch, write the Markdown body to `<file>`.",
+      "When fixing any `[Important]` finding, add a reproducing regression test or structural guard in the same PR.",
     ].join("\n");
     const regressedVerifySkill = "After you push, wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>`.";
 
@@ -261,110 +285,11 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must allow reference products in docs/*-design.md and forbid them in PR descriptions, commit messages, UI copy, and code comments without banning ordinary docs.",
       "AGENTS.md must not narrow PR description sync via pr-body/<PR> to Worker branches.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",
+      "AGENTS.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
+      "docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
+      "AGENTS.md must scope the prompt-cache check to changes that touch session prompts, vendor launch arguments, or tool and MCP definitions.",
+      "AGENTS.md must route every task through poteto-mode and replace its subagents with Project Manager Workers or Task Graph steps.",
+      "AGENTS.md must not bring back the retired plan-first workflow.",
     ]);
-  });
-});
-
-function planSections(markdown: string) {
-  const sections = markdown.split(/^(?=\d+\. \*\*|#{1,6} )/mu);
-  return (section: string) => sections.find((part) => part.startsWith(section))
-    ?.split(/^\s*- (?=\*\*)/mu).map((item) => item.replace(/\s+/gu, " ")) ?? [];
-}
-
-function hasPlanRule(entries: string[], label: string, phrases: string[]) {
-  const entry = entries.find((item) => item.startsWith(`**${label}.**`))?.toLowerCase();
-  return phrases.every((phrase) => entry?.includes(phrase));
-}
-
-function validatePlanReuseRules(markdown: string): string[] {
-  const items = planSections(markdown);
-  const review = items("### Plan review and decisions");
-  const history = items("2. **Current state and history.");
-  const comparison = items("3. **Reference designs and approach comparison.");
-  const problems: string[] = [];
-
-  function requireRule(entries: string[], label: string, phrases: string[], problem: string) {
-    if (!hasPlanRule(entries, label, phrases)) problems.push(problem);
-  }
-
-  requireRule(history, "Core concepts", ["list existing concepts and containers", "same lifecycle"],
-    "Inventory the existing concepts and containers with the same lifecycle.");
-  requireRule(comparison, "Extend existing concepts", ["before proposing a parallel table, role, state machine, or ui container", "evaluate extending the existing core concept"],
-    "Evaluate extension before proposing a parallel structure.");
-  requireRule(comparison, "Extend existing concepts", ["reject extension only", "cite the source", "invariant it would break"],
-    "Require source evidence that rules out extension.");
-  requireRule(comparison, "Model boundaries", ["name each variant in the data model", "at the type boundary", "share the lifecycle implementation", "avoid prompt overrides and scattered conditionals"],
-    "Name and enforce semantic variants where the model shares infrastructure.");
-  requireRule(comparison, "Design red flags", ["two ways to do one task", "competing paths for the same operation", "distinct typed variants can share one lifecycle"],
-    "Distinguish duplicate operations from variants sharing a lifecycle.");
-  requireRule(review, "Project Manager plan review", ["check the source evidence for rejecting extension", "verify the model and type boundaries"],
-    "Review the reuse evidence and model boundaries.");
-  return problems;
-}
-
-function validatePlanDesignRules(markdown: string): string[] {
-  const items = planSections(markdown);
-  const problems: string[] = [];
-  function requireRule(section: string, label: string, phrases: string[], problem: string) {
-    if (!hasPlanRule(items(section), label, phrases)) problems.push(problem);
-  }
-
-  requireRule("### Plan review and decisions", "Project Manager plan review", ["reason from first principles", "question the existing structure"],
-    "Review the structure from first principles.");
-  requireRule("### Plan review and decisions", "Project Manager plan review", ["user's intended outcome", "metrics", "checklists"],
-    "Check that metrics and checklists serve the user's intent.");
-  requireRule("2. **Current state and history.", "Original structure and history", ["whether the structure itself causes the problem", "even when the code looks clean"],
-    "Investigate structural causes regardless of code condition.");
-  requireRule("3. **Reference designs and approach comparison.", "Candidate designs", ["challenge the current architecture", "from day one", "why its premises still hold"],
-    "Challenge the architecture against a day-one design.");
-  requireRule("## Code skeleton and acceptance tests", "Acceptance tests", [
-    "use real test databases, contexts, and routers", "forbid dummy empty casts", "{} as never", "invalid lifecycle call orders",
-  ], "Require real fixtures and forbid empty casts and invalid lifecycle calls.");
-  if (/at most one real-environment verification/iu.test(markdown.replace(/\s+/gu, " "))) {
-    problems.push("Keep real-environment scheduling in the review policy.");
-  }
-  return problems;
-}
-
-describe("plan standard reuse rules", () => {
-  const standard = readFileSync(join(DOCS_DIR, "plan-standard.md"), "utf8");
-
-  it("requires reuse evidence and explicit model boundaries in planning and review", () => {
-    expect(validatePlanReuseRules(standard)).toEqual([]);
-  });
-
-  it.each([
-    ["list existing concepts and containers", "Inventory the existing concepts and containers with the same lifecycle."],
-    ["evaluate extending the existing core concept", "Evaluate extension before proposing a parallel structure."],
-    ["cite the source", "Require source evidence that rules out extension."],
-    ["at the type boundary", "Name and enforce semantic variants where the model shares infrastructure."],
-    ["avoid prompt overrides and scattered conditionals", "Name and enforce semantic variants where the model shares infrastructure."],
-    ["distinct typed variants can share one lifecycle", "Distinguish duplicate operations from variants sharing a lifecycle."],
-    ["check the source evidence for rejecting extension", "Review the reuse evidence and model boundaries."],
-  ])("rejects moving '%s' outside its section", (phrase, problem) => {
-    const misplaced = standard.replace(new RegExp(phrase, "iu"), "") + "\n## Notes\n" + phrase;
-    expect(validatePlanReuseRules(misplaced)).toEqual([problem]);
-  });
-
-  it("requires structural alternatives, user intent, and real fixtures in the plan", () => {
-    expect(validatePlanDesignRules(standard)).toEqual([]);
-  });
-
-  it.each([
-    ["question the existing structure", "Review the structure from first principles."],
-    ["metrics", "Check that metrics and checklists serve the user's intent."],
-    ["even when the code looks clean", "Investigate structural causes regardless of code condition."],
-    ["challenge the current architecture", "Challenge the architecture against a day-one design."],
-    ["use real test databases, contexts, and routers", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
-    ["forbid dummy empty casts", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
-    ["invalid lifecycle call orders", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
-  ])("rejects moving '%s' outside its section", (phrase, problem) => {
-    const misplaced = standard.replace(new RegExp(phrase, "iu"), "") + "\n## Notes\n" + phrase;
-    expect(validatePlanDesignRules(misplaced)).toEqual([problem]);
-  });
-
-  it("rejects reintroducing the obsolete local verification limit", () => {
-    const stale = standard + "\nRun at most one real-environment verification or review session locally.";
-    expect(validatePlanDesignRules(stale)).toEqual(["Keep real-environment scheduling in the review policy."]);
   });
 });

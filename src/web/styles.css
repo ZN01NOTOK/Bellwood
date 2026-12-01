@@ -263,6 +263,45 @@ code {
   padding-top: var(--safe-top);
   padding-bottom: var(--safe-bottom);
 }
+.chat-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "lead tools toggle";
+  align-items: center;
+  column-gap: 0.25rem;
+  min-height: 2.75rem;
+  padding-block: 0.25rem;
+}
+.chat-head-lead {
+  grid-area: lead;
+  margin-right: 0.5rem;
+}
+.chat-head-tools {
+  grid-area: tools;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.chat-head-tools:empty {
+  display: none;
+}
+.chat-head-toggle {
+  grid-area: toggle;
+  display: flex;
+  align-items: center;
+}
+@container chat (max-width: 32rem) {
+  .chat-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "lead toggle" "tools tools";
+  }
+  .chat-head-lead {
+    margin-right: 0;
+  }
+  .chat-head-tools {
+    margin-left: -0.4375rem;
+  }
+}
 /* A desktop conversation reads at the size of a Worker thread; the phone keeps the 15px body. */
 [data-shell="desktop"] .chat-text {
   --text-body: var(--text-minor);

@@ -103,6 +103,14 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/web/components/Messages.tsx", "src/web/components/TurnProgress.tsx"],
   },
   {
+    testFile: "src/web/stick-to-bottom.test.tsx",
+    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
+  },
+  {
+    testFile: "src/web/App.test.tsx",
+    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
+  },
+  {
     testFile: "src/web/charts.test.tsx",
     include: [
       "src/web/components/Markdown.tsx",

@@ -74,6 +74,21 @@ function reviewLinks(section: string, checkOnly = false): string[] {
   });
 }
 
+function ruleTriggerGlobs(markdown: string): string[] {
+  const rules = sectionText(markdown, "## Rules");
+  const paragraphs = markdownParser.parse(rules).children.filter((node) => node.type === "paragraph");
+  return paragraphs.flatMap(({ children }) => {
+    const first = children[0];
+    if (!(first?.type === "text" && first.value.startsWith("Trigger: "))) return [];
+    return children.filter((node) => node.type === "inlineCode").map((code) => code.value);
+  });
+}
+
+function deadReviewGlobs(markdown: string, trackedFiles: readonly string[]): string[] {
+  const globs = [...parseStampPaths(markdown), ...ruleTriggerGlobs(markdown)];
+  return globs.filter((glob) => matchStampPaths(trackedFiles, [glob]).length === 0);
+}
+
 describe("matchStampPaths", () => {
   it("* 只匹配一段路径，** 跨目录，跟 REVIEW.md 的 Trigger 同一套语义", () => {
     const globs = ["src/vendors/*/driver.ts", "migrations/**", ".github/**", "scripts/stage-*.ts"];
@@ -156,6 +171,7 @@ describe("matchStampPaths", () => {
     expect(reviewLinks(sectionText(review, "## Paths that require a review stamp"))).toContain("docs/review-and-merge.md#independent-verdict");
     expect(reviewLinks(sectionText(review, "## Add or remove a rule"))).toContain("docs/review-and-merge.md#updating-tests-and-reviewmd");
     expect(reviewLinks(sectionText(review, "### Interface changes come with a real-browser render"))).toContain("docs/review-and-merge.md#verify-on-the-real-surface");
+    expect(reviewLinks(sectionText(review, "### Vendor drivers and test doubles match the real CLI contract"), true)).toContain("docs/review-and-merge.md#verify-on-the-real-surface");
   });
 
   it("rejects a link shown as inline code", () => {
@@ -167,11 +183,13 @@ describe("matchStampPaths", () => {
     expect(sectionText("## Findings and rounds\n\nRerun the review.", "## Findings")).toBe("");
   });
 
-  it("keeps the Node relay's default client address in manual review", () => {
+  it("matches every REVIEW.md stamp path and Trigger glob to at least one tracked file", () => {
     const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    const rule = sectionText(review, "### The Node relay uses the socket peer by default");
-    expect(rule).toMatch(/^Trigger: .*`src\/relay\/node\/\*\*`/mu);
-    expect(rule).toMatch(/^Check: .*rate.limit.*socket peer.*forwarded headers.*explicit/imu);
+    const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES })
+      .split("\0")
+      .filter(Boolean);
+    expect(deadReviewGlobs(review, trackedFiles)).toEqual([]);
+    expect(deadReviewGlobs(`${review}\n\n### Dead rule\n\nTrigger: \`src/does-not-exist/**\`\n`, trackedFiles)).toEqual(["src/does-not-exist/**"]);
   });
 
   it("requires execution evidence for each changed read-only MCP entry point", () => {

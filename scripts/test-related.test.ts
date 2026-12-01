@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { SCOPED_SOURCE_GUARDS } from "./local-gate-select.ts";
+import { loadVitestProjectSpecs, SCOPED_SOURCE_GUARDS, selectFastLocalTests } from "./local-gate-select.ts";
 import { REPO_ROOT } from "./stage-runtime-common.ts";
 import { ALWAYS_RUN_TESTS, listChangedFiles, sandboxSkipReport } from "./test-related.ts";
 
@@ -256,6 +256,18 @@ process.exit(code);
       'const file = resolve(import.meta.dirname, "..", "src/foo.ts");\nreadFileSync(file, "utf8");\n',
     ]) {
       expect(scansRepoSourceTree(benignTestText), benignTestText).toBe(false);
+    }
+  });
+
+  it("selects stick-to-bottom and App tests when scroll-follow modules change", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    for (const source of ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/web/stick-to-bottom.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/App.test.tsx");
     }
   });
 

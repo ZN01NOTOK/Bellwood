@@ -9,6 +9,7 @@ import type { MeshIdentity } from "../../daemon/mesh/identity.ts";
 import { createRelayClient, registerWithRelay } from "../../daemon/mesh/relay-client.ts";
 import { signTrustStatement } from "../../daemon/mesh/trust.ts";
 import type { DeviceId } from "../../shared/api.ts";
+import { RELAY_CONCURRENT_SOCKETS_PER_IP, RELAY_REGISTER_PER_IP_PER_MINUTE } from "../../shared/limits.ts";
 import type { AccountId } from "../../shared/mesh.ts";
 import {
   RELAY_PATHS,
@@ -358,6 +359,64 @@ describe("startNodeRelay", () => {
       process.off("unhandledRejection", onRejection);
     }
   });
+
+  it("ignores forwarded headers by default for register rate limits and WS concurrency, honoring them only when trustProxy is enabled", async () => {
+    const postSpoofed = (base: string, idx: number) =>
+      fetch(`${base}/v1/register`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": `203.0.113.${idx + 1}`,
+          "cf-connecting-ip": `198.51.100.${idx + 1}`,
+        },
+        body: "{}",
+      });
+
+    const def = await start();
+    const defaultStatuses: number[] = [];
+    for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE; i++) {
+      defaultStatuses.push((await postSpoofed(def.base, i)).status);
+    }
+    expect(defaultStatuses.slice(0, RELAY_REGISTER_PER_IP_PER_MINUTE).every((s) => s === 400)).toBe(true);
+    expect(defaultStatuses[RELAY_REGISTER_PER_IP_PER_MINUTE]).toBe(429);
+
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    const accountAt = (i: number) => `acct_${Array.from({ length: 26 }, (_, k) => alphabet[(i + k) % 32]).join("")}` as AccountId;
+    const sockets: WebSocket[] = [];
+    try {
+      let rejectedStatus: number | null = null;
+      for (let i = 0; i <= RELAY_CONCURRENT_SOCKETS_PER_IP; i++) {
+        const sock = new WebSocket(def.ws + RELAY_PATHS.control(accountAt(i)), {
+          headers: { "x-forwarded-for": `203.0.113.${(i % 200) + 1}`, "cf-connecting-ip": `198.51.100.${(i % 200) + 1}` },
+        });
+        const result = await new Promise<"open" | number>((resolve, reject) => {
+          sock.once("open", () => resolve("open"));
+          sock.once("unexpected-response", (req, res) => {
+            req.destroy();
+            resolve(res.statusCode ?? 0);
+          });
+          sock.once("error", reject);
+        });
+        if (result === "open") sockets.push(sock);
+        else {
+          rejectedStatus = result;
+          break;
+        }
+      }
+      expect(sockets).toHaveLength(RELAY_CONCURRENT_SOCKETS_PER_IP);
+      expect(rejectedStatus).toBe(429);
+    } finally {
+      for (const s of sockets) s.terminate();
+    }
+
+    const trusted = await startNodeRelay({ port: 0, dbFile: join(tempDir(), "trusted.sqlite"), publicOrigin: "http://relay.test", trustProxy: true, fetch: fakeGithub });
+    running.push(trusted);
+    const trustedStatuses: number[] = [];
+    for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE; i++) {
+      trustedStatuses.push((await postSpoofed(`http://127.0.0.1:${trusted.port}`, i)).status);
+    }
+    expect(trustedStatuses.every((s) => s === 400)).toBe(true);
+  });
 });
 
 describe("runRelayCli", () => {
@@ -385,5 +444,55 @@ describe("runRelayCli", () => {
     signals.emit("SIGTERM");
     expect(await done).toBe(0);
     expect(out.out.join("")).toContain("中继已关闭");
+  });
+
+  it("keeps proxy trust disabled by default in CLI mode and enables it only with --trust-proxy", async () => {
+    async function probeCli(extraArgs: string[]): Promise<number[]> {
+      const signals = new EventEmitter();
+      let resolveListening!: (port: number) => void;
+      const listening = new Promise<number>((resolve) => {
+        resolveListening = resolve;
+      });
+      const out = io();
+      const cliIo = {
+        stderr: out.io.stderr,
+        stdout: {
+          write(text: string) {
+            out.io.stdout.write(text);
+            const match = /中继在听 127\.0\.0\.1:(\d+)/u.exec(out.out.join(""));
+            if (match) resolveListening(Number(match[1]));
+          },
+        },
+      };
+      const done = runRelayCli(
+        ["--port", "0", "--host", "127.0.0.1", "--origin", "https://relay.test", "--db", join(tempDir(), "cli.sqlite"), ...extraArgs],
+        cliIo,
+        signals,
+      );
+      try {
+        const port = await listening;
+        const base = `http://127.0.0.1:${port}`;
+        const statuses: number[] = [];
+        for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE; i++) {
+          const res = await fetch(`${base}/v1/register`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-forwarded-for": `203.0.113.${i + 1}` },
+            body: "{}",
+          });
+          statuses.push(res.status);
+        }
+        return statuses;
+      } finally {
+        signals.emit("SIGTERM");
+        expect(await done).toBe(0);
+      }
+    }
+
+    const defaultStatuses = await probeCli([]);
+    expect(defaultStatuses.slice(0, RELAY_REGISTER_PER_IP_PER_MINUTE).every((s) => s === 400)).toBe(true);
+    expect(defaultStatuses[RELAY_REGISTER_PER_IP_PER_MINUTE]).toBe(429);
+
+    const trustedStatuses = await probeCli(["--trust-proxy"]);
+    expect(trustedStatuses.every((s) => s === 400)).toBe(true);
   });
 });

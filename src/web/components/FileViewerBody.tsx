@@ -13,6 +13,7 @@ import {
 } from "../../shared/index.ts";
 import { fetchFileBytes } from "../client.ts";
 import { useClient } from "../device-scope.tsx";
+import { HEADER_ICON } from "../limits.ts";
 import { parseCsv } from "../csv.ts";
 import { useServerInfo } from "../server-info.tsx";
 import { highlightHtml } from "../highlight.ts";
@@ -303,7 +304,7 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
       ) : <>
         {toolbar && createPortal(
           <Popover>
-            <PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal className="size-4" /></Button></PopoverTrigger>
+            <PopoverTrigger asChild><Button size="icon-sm" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
             <PopoverContent align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
           </Popover>, toolbar)}
         {controls && <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-1">{controls}</div>}

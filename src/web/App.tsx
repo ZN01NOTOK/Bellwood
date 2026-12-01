@@ -1,6 +1,7 @@
 import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
+import { cn } from "./lib/utils.ts";
 import { routeHash } from "./route.ts";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +21,7 @@ import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { errorTitle } from "./format.ts";
-import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
 import { MobileShell } from "./mobile/MobileShell.tsx";
 import { TabBar, mobileTabOf, type MobileTab } from "./mobile/TabBar.tsx";
@@ -328,10 +329,12 @@ function Workbench({
   const closeMobilePanel = useCallback(() => setDrawerOpen(false), []);
   const panelOpen = sideDraft !== null || (mobile ? drawerOpen : desktopPanel);
   const hasFolders = activePmId !== undefined && !!c.active?.folders.length;
-  const toolbar = useMemo(() => c.activeId === null ? null : (
-    <>{hasFolders && <Button variant="ghost" size="icon-sm" title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder className="size-4" /></Button>}
-    <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} /></>
-  ), [openFiles, hasFolders, c.activeId, panelOpen, c.railAttention, c.look, toggleWorkPanel]);
+  const toolbar = useMemo(() => c.activeId === null || !hasFolders ? null : (
+    <Button variant="ghost" size="icon-sm" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
+  ), [openFiles, hasFolders, c.activeId]);
+  const panelToggle = useMemo(() => c.activeId === null ? null : (
+    <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} />
+  ), [c.activeId, panelOpen, c.railAttention, c.look, toggleWorkPanel]);
 
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
@@ -377,6 +380,7 @@ function Workbench({
           hidePanel: toggleWorkPanel,
           leading,
           openFiles,
+          panelToggle,
           toolbar,
           panelLayout,
           onSelectProject: selectFromList,

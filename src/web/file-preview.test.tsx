@@ -6,6 +6,7 @@ import { API_PATHS, MAX_PREVIEW_CSV_ROWS, MAX_PREVIEW_TEXT_BYTES, sentFileMime, 
 import { WorkPanelReader } from "./components/WorkPanelFilePreview.tsx";
 import { AttachmentList } from "./components/Attachments.tsx";
 import { FilePreview, type PreviewFile } from "./components/FilePreview.tsx";
+import { HEADER_ICON } from "./limits.ts";
 import { ServerInfoProvider } from "./server-info.tsx";
 
 const highlight = vi.hoisted(() => vi.fn());
@@ -63,7 +64,7 @@ describe("Work panel reader", () => {
       expect(within(header).queryByRole("button", { name })).toBeNull();
     }
     if (layout === "side") {
-      expect(within(header).getByRole("button", { name: "Expand" }).querySelector("svg")).toHaveClass("size-4");
+      expect(within(header).getByRole("button", { name: "Expand" }).querySelector("svg")).toHaveClass(HEADER_ICON.className);
       expect(within(header).getByRole("button", { name: "Close work panel" })).toBeVisible();
     } else {
       expect(within(header).queryByRole("button", { name: "Expand" })).toBeNull();

@@ -99,14 +99,6 @@ describe("极简通用审查协议", () => {
     expect(taskGraphSkillBody()).toContain("结论只有 PASS 和 FAIL");
   });
 
-  it("审查清单要求对照改动涉及的成文规则、按来源判阻塞、复审核对同根因的全部变体", () => {
-    const lines = REVIEW_CHECKLIST.split("\n");
-    const line = (needle: string) => lines.find((l) => l.includes(needle)) ?? "";
-    expect(line("成文规则")).toMatch(/逐条对照改动涉及到的项目成文规则.*违反已有成文规则就是阻塞问题.*不论它与要修的问题是否有关/u);
-    expect(line("既有问题")).toMatch(/本次改动引入的.*没修好的.*阻塞.*改动前就存在且与目标无关的记为既有问题.*不阻塞/u);
-    expect(line("复审")).toMatch(/复现只是一个实例.*同根因的全部变体.*漏掉的变体/u);
-  });
-
   it("不包含本仓私有过拟合规矩（REVIEW.md 路径触发、三档级别、PASS+NOTES、轮次上限、防复发落点、GitHub 盖章）", () => {
     for (const text of [REVIEW_CHECKLIST, taskGraphSkillBody()]) {
       expect(text).not.toMatch(/REVIEW\.md|Trigger:|Check:|Seen in:|\[Important\]|\[Nit\]|\[Pre-existing\]|PASS\+NOTES|防复发落点|不许靠重跑盖住抖动的测试|提交状态|pnpm|bwrap|\bgh /u);

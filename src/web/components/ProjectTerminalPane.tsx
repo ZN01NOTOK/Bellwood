@@ -5,7 +5,7 @@ import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { CircleAlert, Terminal, X } from "../ui/icons.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { cn } from "../lib/utils.ts";
-import { TERMINAL_PANE_KEY_STEP_PX } from "../limits.ts";
+import { HEADER_ICON, TERMINAL_PANE_KEY_STEP_PX } from "../limits.ts";
 import type { ProjectFolder, TerminalDimensions } from "../../shared/index.ts";
 import { shouldForwardEscapeToTerminal, type TerminalPaneState, type TerminalTriggerState } from "../terminal-model.ts";
 
@@ -39,9 +39,9 @@ export function ProjectTerminalTrigger({ state, onToggle }: ProjectTerminalTrigg
   if (!state.visible) return null;
   return <Button variant="ghost" size="icon-sm" data-terminal-trigger aria-label={state.label} title={state.label}
     aria-expanded={state.expanded} disabled={state.disabled} onClick={onToggle}
-    className={cn("relative shrink-0 text-muted-foreground hover:text-foreground", state.expanded && "bg-hover text-foreground")}>
-    <Terminal className="size-4" />
-    {state.runningDot && <span data-testid="terminal-running-dot" className="absolute top-0.5 right-0.5 size-2 rounded-full bg-status-active ring-2 ring-background" />}
+    className={cn("relative size-7 shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:size-8", state.expanded && "bg-hover text-foreground")}>
+    <Terminal {...HEADER_ICON} />
+    {state.runningDot && <span data-testid="terminal-running-dot" className="absolute top-1 right-1 size-1.5 rounded-full bg-status-active ring-2 ring-background" />}
   </Button>;
 }
 
@@ -77,7 +77,7 @@ function TerminalHeader(p: ProjectTerminalPaneProps) {
   const folder = p.folders.find((f) => f.id === p.state.folderId) ?? p.folders[0];
   const name = (f: ProjectFolder) => f.path.split(/[\\/]/).filter(Boolean).at(-1) ?? f.path;
   return <div className={cn("flex shrink-0 items-center gap-3 border-b border-border bg-panel px-4", p.mobile ? "h-14" : "h-9")}>
-    <Terminal className="size-4 shrink-0" />
+    <Terminal {...HEADER_ICON} className={`${HEADER_ICON.className} shrink-0`} />
     {p.folders.length > 1 && folder ?
       <Select value={String(folder.id)} onValueChange={(id) => p.onSelectFolder(Number(id))}>
         <SelectTrigger variant="plain" aria-label="Project folder"><SelectValue /></SelectTrigger>
@@ -87,7 +87,7 @@ function TerminalHeader(p: ProjectTerminalPaneProps) {
     <div className="ml-auto flex shrink-0 items-center gap-2">
       {!p.mobile && <button className="info-action" onClick={p.onClear}>Clear</button>}
       {p.state.phase === "running" && <button className={cn("info-action info-action-danger", p.mobile && "min-h-11 min-w-11")} onClick={p.onEnd}>End</button>}
-      <Button variant="ghost" size="icon-sm" aria-label="Hide terminal" title="Hide terminal" className={p.mobile ? "size-11" : "size-7"} onClick={p.onHide}><X className="size-4" /></Button>
+      <Button variant="ghost" size="icon-sm" aria-label="Hide terminal" title="Hide terminal" className={p.mobile ? "size-11" : "size-7"} onClick={p.onHide}><X {...HEADER_ICON} /></Button>
     </div>
   </div>;
 }

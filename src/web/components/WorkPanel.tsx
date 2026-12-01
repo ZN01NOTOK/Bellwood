@@ -3,6 +3,7 @@ import type * as React from "react";
 import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { cn } from "../lib/utils.ts";
+import { HEADER_ICON } from "../limits.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ArrowLeft, X } from "../ui/icons.ts";
@@ -41,7 +42,7 @@ export function WorkPanelHeader({
       <div className="flex h-full min-w-0 items-center gap-2">
         {onBack !== undefined && (
           <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
-            <ArrowLeft aria-hidden="true" />
+            <ArrowLeft {...HEADER_ICON} aria-hidden="true" />
           </Button>
         )}
         <TabsList aria-label="Work panel tabs" className="flex h-full items-stretch gap-5">
@@ -67,7 +68,7 @@ export function WorkPanelHeader({
           title="Close work panel"
           onClick={onClose}
         >
-          <X className="size-4" aria-hidden="true" />
+          <X {...HEADER_ICON} aria-hidden="true" />
         </Button>
       )}
     </header>
@@ -96,7 +97,7 @@ export function WorkPanelDetailHeader({
   return (
     <header data-window-drag className="work-panel-header flex h-11 shrink-0 items-center gap-2 px-3">
       {onBack && <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label={backLabel} title={backLabel} onClick={onBack}>
-        <ArrowLeft aria-hidden="true" />
+        <ArrowLeft {...HEADER_ICON} aria-hidden="true" />
       </Button>}
       <div className="min-w-0 flex-1">{title}</div>
       {actions}
@@ -109,7 +110,7 @@ export function WorkPanelDetailHeader({
           title={closeLabel}
           onClick={onClose}
         >
-          <X className="size-4" aria-hidden="true" />
+          <X {...HEADER_ICON} aria-hidden="true" />
         </Button>
       )}
     </header>

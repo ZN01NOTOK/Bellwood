@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover.tsx";
 import { Button } from "../ui/button.tsx";
 import { MessageSquare } from "../ui/icons.ts";
+import { HEADER_ICON } from "../limits.ts";
 
 export interface SideChatHeaderButtonProps {
   openCount: number;
@@ -28,7 +29,7 @@ export function SideChatHeaderButton({ openCount, disabled, busy, pmName = "the 
         disabled={disabled || busy} onMouseEnter={() => setShowTip(true)} onMouseLeave={() => setShowTip(false)}
         onFocus={event => setShowTip(event.currentTarget.matches(":focus-visible"))} onBlur={() => setShowTip(false)}
         onClick={() => { setShowTip(false); onStartSideChat(); }}>
-        <MessageSquare className="size-3.5" /><span className="@max-[30rem]/chat:hidden">Side chat</span>
+        <MessageSquare {...HEADER_ICON} /><span className="@max-[30rem]/chat:hidden">Side chat</span>
         {openCount > 0 && <span className="tabular-nums">{openCount}</span>}
       </Button>
     </PopoverAnchor>

@@ -51,7 +51,14 @@ const CODEX_TOOL_ITEM_TYPES = [
 
 export type CodexToolItemType = (typeof CODEX_TOOL_ITEM_TYPES)[number];
 
+/** Both sets describe the same app-server process and thread working directory. */
+export interface CodexMcpSources {
+  disabledByPlugin: ReadonlySet<string>;
+  configuredServers: ReadonlySet<string>;
+}
+
 export interface CodexLaunchConfig {
+  mcpSources?: CodexMcpSources;
   developerInstructions: string;
   readonly: boolean;
   readonlyPolicy: ReadonlyPolicy | null;
@@ -180,6 +187,10 @@ export function decideMcpElicitation(params: Record<string, unknown>, context: M
   return connectorToolAllowed(context.policy, server, tool, annotations) ? { action: "accept" } : decline;
 }
 
+function threadConfig(launch: CodexLaunchConfig): Record<string, unknown> {
+  return launch.config;
+}
+
 export function buildThreadStartRequest(
   id: number | string,
   session: Pick<AgentSessionRow, "cwd" | "model">,
@@ -195,7 +206,7 @@ export function buildThreadStartRequest(
       developerInstructions: launch.developerInstructions,
       sandbox: launch.readonly ? undefined : "workspace-write",
       approvalPolicy: "on-request",
-      config: launch.config,
+      config: threadConfig(launch),
     },
   });
 }
@@ -216,7 +227,7 @@ export function buildThreadResumeRequest(
       developerInstructions: launch.developerInstructions,
       sandbox: launch.readonly ? undefined : "workspace-write",
       approvalPolicy: "on-request",
-      config: launch.config,
+      config: threadConfig(launch),
     },
   });
 }

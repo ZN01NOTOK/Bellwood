@@ -95,6 +95,22 @@ function appendTextDelta(
     flushTextBuffer(host, st, proc, at);
   }
   const bytes = Buffer.from(delta, "utf8");
+  const reply = proc.standaloneReply;
+  if (reply) {
+    // Without a wire ID, only contiguous text chunks identify one reply.
+    const key = messageId ?? proc.textSegmentSeq;
+    if (
+      (reply.messageKey !== null && reply.messageKey !== key) ||
+      (messageId?.length ?? 0) > MAX_MESSAGE_BYTES ||
+      reply.bytes + bytes.length > MAX_MESSAGE_BYTES
+    ) {
+      proc.standaloneReply = null;
+    } else {
+      reply.messageKey = key;
+      reply.text += delta;
+      reply.bytes += bytes.length;
+    }
+  }
   let offset = 0;
   while (offset < bytes.length) {
     let end = Math.min(bytes.length, offset + MAX_MESSAGE_BYTES - proc.textBufferBytes);
@@ -307,6 +323,8 @@ export function handleSessionUpdate(
     case "agent_message_chunk": {
       if (update.content.type === "text") {
         appendTextDelta(host, st, proc, update.content.text, update.messageId ?? null, at);
+      } else {
+        proc.standaloneReply = null;
       }
       return;
     }

@@ -110,33 +110,100 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
   assert.equal(await draft.inputValue(), DRAFT, `${label}: typing did not reach the composer`);
 }
 
-async function verifyNarrowProfileClicks(page: Page): Promise<void> {
+const HEADER_WIDTHS = [320, 375, 390, 600, 839];
+const CLICK_WIDTHS = { xl: [320, 375, 390], lg: [320, 390], md: [320], sm: [320] };
+const HEADER_BUTTONS = ["New side chat", "Browse project files", /^Show work panel/];
+
+interface HeaderProbe {
+  header: Rect | null;
+  controls: Array<{ name: string; box: Rect; parts: Array<{ part: string; box: Rect; hits: boolean }> }>;
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface HeaderDom {
+  querySelector(selector: string): HeaderDom | null;
+  querySelectorAll(selector: string): Iterable<HeaderDom>;
+  getAttribute(name: string): string | null;
+  getBoundingClientRect(): Rect;
+}
+
+function probeHeader(profileName: string): HeaderProbe {
+  const g = globalThis as unknown as { document: HeaderDom & BrowserGlobal["document"] };
+  const rect = (el: HeaderDom): Rect => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  const header = g.document.querySelector("#chat header");
+  const controls = Array.from(header?.querySelectorAll("button") ?? [], (button, i) => {
+    const name = button.getAttribute("aria-label") ?? `button ${i}`;
+    const targets: Array<[string, HeaderDom | null]> = name === profileName
+      ? [["avatar", button.querySelector('[data-slot="avatar"]')], ["name", button.querySelector("h1")], ["chevron", button.querySelector(":scope > svg")]]
+      : [["center", button]];
+    const parts = targets.map(([part, el]) => {
+      const box: Rect = el ? rect(el) : { x: 0, y: 0, width: 0, height: 0 };
+      const hit = g.document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { part, box, hits: hit?.closest("button") === button };
+    });
+    return { name, box: rect(button), parts };
+  });
+  return { header: header ? rect(header) : null, controls };
+}
+
+async function assertHeaderHits(page: Page, pmName: string, label: string, width: number): Promise<void> {
+  const profileName = `View ${pmName}'s profile`;
+  const { header, controls } = await page.evaluate(probeHeader, profileName);
+  assert.ok(header, `${label}: the conversation header is missing`);
+  const names = controls.map((c) => c.name);
+  for (const expected of [profileName, ...HEADER_BUTTONS]) {
+    assert.ok(names.some((n) => typeof expected === "string" ? n === expected : expected.test(n)), `${label}: the header lacks ${String(expected)}`);
+  }
+  for (const [i, a] of controls.entries()) {
+    const right = a.box.x + a.box.width;
+    assert.ok(a.box.width > 0 && a.box.x >= header.x - 0.5 && right <= Math.min(header.x + header.width, width) + 0.5, `${label}: ${a.name} sticks out of the header`);
+    for (const b of controls.slice(i + 1)) {
+      const apart = right <= b.box.x + 0.5 || b.box.x + b.box.width <= a.box.x + 0.5 ||
+        a.box.y + a.box.height <= b.box.y + 0.5 || b.box.y + b.box.height <= a.box.y + 0.5;
+      assert.ok(apart, `${label}: ${a.name} overlaps ${b.name}`);
+    }
+    for (const { part, box, hits } of a.parts) {
+      assert.ok(box.width > 0 && box.height > 0, `${label}: ${a.name} ${part} is hidden`);
+      assert.ok(hits, `${label}: the ${a.name} ${part} at ${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)} lands on another control`);
+    }
+  }
+}
+
+async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmName: string): Promise<void> {
   using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-header-"));
   const previousUrl = page.url();
   const origin = new URL(previousUrl).origin;
   const response = await page.request.post(origin + API_PATHS.pms, {
     headers: { origin },
-    data: { name: "Fern", mode: "manage_only", persona: "", folder: folder.path },
+    data: { name: pmName, mode: "manage_only", persona: "", folder: folder.path },
   });
   assert.equal(response.status(), 201);
   const { pmId, conversationId } = await response.json() as CreatePmResponse;
   await page.goto(`${origin}/#/c/${conversationId}`);
-  const profile = page.getByRole("button", { name: "View Fern's profile" });
+  const profile = page.getByRole("button", { name: `View ${pmName}'s profile` });
   await page.getByRole("button", { name: "Browse project files" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-  for (const width of [320, 375, 390]) {
+  for (const width of [...HEADER_WIDTHS, MIN_WIDTH[scale]]) {
+    const label = `${scale} header at ${width}px`;
     await page.setViewportSize({ width, height: HEIGHT_PX });
     const widths = await settledWidths(page);
     assert.equal(widths.shell, "desktop");
     assert.equal(widths.panelPx, null);
-    assert.ok(widths.scrollPx <= width);
+    assert.ok(widths.scrollPx <= width, `${label}: page scrolls sideways (${widths.scrollPx}px)`);
+    await assertHeaderHits(page, pmName, label, width);
+    if (!CLICK_WIDTHS[scale].includes(width)) continue;
     for (const [part, selector] of [["avatar", '[data-slot="avatar"]'], ["chevron", ":scope > svg"]] as const) {
       const box = await profile.locator(selector).boundingBox();
-      assert.ok(box && box.width > 0 && box.height > 0, `XL at ${width}px hides the profile ${part}`);
-      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-      const hitsProfile = await profile.evaluate((button, { x, y }) =>
-        (globalThis as unknown as BrowserGlobal).document.elementFromPoint(x, y)?.closest("button") === button, point);
-      assert.ok(hitsProfile, `XL at ${width}px: the profile ${part} misses its button`);
-      await page.mouse.click(point.x, point.y);
+      assert.ok(box, `${label}: the profile ${part} is hidden`);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForURL(`${origin}/#/pm/${pmId}`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       await page.getByRole("tabpanel", { name: "Info" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
       await page.getByRole("button", { name: "Close work panel" }).click();
@@ -263,7 +330,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in the narrow window is gone`);
       await draft.fill("");
 
-      if (scale === "xl") await verifyNarrowProfileClicks(page);
+      await verifyHeaderClicks(page, scale, `Fern ${scale}`);
       await verifyWorkPanelRoundTrip(page, scale, outDir);
       if (scale === "md") {
 

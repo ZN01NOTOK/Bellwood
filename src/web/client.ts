@@ -1,7 +1,7 @@
 import type { AppApprovalId, DecideAppApprovalRequest, DecideAppApprovalResponse } from "../shared/app-approval.ts";
 import type { DecideSandboxApprovalRequest, DecideSandboxApprovalResponse, SandboxApprovalId } from "../shared/index.ts";
 import {
-  API_PATHS, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
+  API_PATHS, type OpenTerminalResponse, type ListTerminalsResponse, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
   API_REQUEST_TIMEOUT_MS,
   MAX_PREVIEW_TEXT_BYTES,
   SLOW_API_REQUEST_TIMEOUT_MS,
@@ -261,6 +261,9 @@ export function createClient(device: DeviceId | null) {
   return {
     device,
     url: at,
+    listTerminals: (pmId: PmId) => request<ListTerminalsResponse>(at(API_PATHS.pmTerminals(pmId))),
+    openTerminal: (pmId: PmId, folderId: number, clientId: string) => postJson<OpenTerminalResponse>(at(API_PATHS.pmTerminals(pmId)), { folderId, clientId }),
+    endTerminal: (id: string) => request<void>(at(API_PATHS.terminal(id)), { method: "DELETE" }),
     projectDir: (pmId: PmId, folderId: ProjectFolderId, path: string, cursor: string | null, signal: AbortSignal) =>
       request<ProjectDirPage>(at(API_PATHS.pmFilesList(pmId, folderId, path, cursor)), { signal }),
     searchProjectFiles: (pmId: PmId, folderId: ProjectFolderId | null, query: string, signal: AbortSignal) =>

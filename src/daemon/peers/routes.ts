@@ -214,8 +214,8 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
     };
 
     // Check the device before upgrading; unknown devices get 404 without a WebSocket.
-    proxy.get(
-      `/d/:id${API_PATHS.ws}`,
+    for (const path of [`/d/:id${API_PATHS.ws}`, "/d/:id/api/terminals/:terminalId/ws"]) proxy.get(
+      path,
       {
         websocket: true,
         preHandler: async (req, reply) => {

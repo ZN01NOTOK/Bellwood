@@ -32,6 +32,7 @@ export function DialogContent({
   title,
   titleClassName,
   fullScreen = false,
+  fullScreenHeader,
   workspace,
   onPointerDownOutside,
   onCloseAutoFocus,
@@ -40,6 +41,7 @@ export function DialogContent({
   title: string;
   titleClassName?: string;
   fullScreen?: boolean;
+  fullScreenHeader?: React.ReactNode;
   workspace?: "page" | "drawer";
 }) {
   const accent = useAccentColor();
@@ -99,14 +101,14 @@ export function DialogContent({
           </>
         ) : fullScreen ? (
           <>
-            <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
+            {fullScreenHeader ? <><DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>{fullScreenHeader}</> : <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
               <DialogPrimitive.Title className={cn("min-w-0 truncate text-title font-semibold", titleClassName)}>{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close asChild>
                 <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label="Close">
                   <X aria-hidden="true" />
                 </Button>
               </DialogPrimitive.Close>
-            </header>
+            </header>}
             {children}
           </>
         ) : (

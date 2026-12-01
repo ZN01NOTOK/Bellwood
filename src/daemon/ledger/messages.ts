@@ -153,7 +153,7 @@ function userMessageMetaOf(input: PostUserMessageInput, sentWhileBusy: boolean):
 function stopSessionIn(
   deps: {
     db: Db;
-    sessions: Pick<LedgerSessions, "liveOf" | "updateLive" | "cancelStreamTimer">;
+    sessions: Pick<LedgerSessions, "liveOf" | "updateLive" | "clearStream">;
     transition: (p: Pending, id: MessageId, to: MessageStatus) => unknown;
     options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop">;
   },
@@ -180,7 +180,7 @@ function stopSessionIn(
       clearStreaming(l);
     });
   } else {
-    p.after.push(() => sessions.cancelStreamTimer(session.id));
+    p.after.push(() => sessions.clearStream(session.id));
   }
   options.requestTurnStop?.(p, session.id, source);
   p.stops.push({ conversationId: session.conversationId, sessionId: session.id, ...(stopId !== undefined ? { stopId } : {}) });
@@ -509,10 +509,10 @@ export function createLedgerMessages(
             insertSystemMessage(p, session.conversationId, meta, CONTEXT_COMPACTED_TEXT);
           }
         }
-        if (liveOf(sessionId).streamingText !== undefined) {
+        if (liveOf(sessionId).streaming) {
           updateLive(p, sessionId, clearStreaming);
         } else {
-          sessions.cancelStreamTimer(sessionId);
+          sessions.clearStream(sessionId);
         }
         return;
       case "commands.changed":

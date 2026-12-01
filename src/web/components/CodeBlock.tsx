@@ -1,11 +1,11 @@
+import { planCodeHighlightRefresh } from "../streaming-markdown.ts";
+import { STREAM_CODE_HIGHLIGHT_THROTTLE_MS } from "../limits.ts";
 import { Check, Copy } from "../ui/icons.ts";
-import { Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { memo, Children, isValidElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { highlightHtml } from "../highlight.ts";
 import { cn } from "../lib/utils.ts";
 
 const PLAIN_LANGUAGES = new Set(["text", "txt", "plain", "plaintext"]);
-const INITIAL_HIGHLIGHT_MS = 0;
-const HIGHLIGHT_DEBOUNCE_MS = 120;
 export const COPIED_RESET_MS = 1500;
 
 export function languageOf(className: string | undefined): string {
@@ -22,31 +22,36 @@ function plainTextOf(node: ReactNode): string {
 }
 export const codeSource = (node: ReactNode) => plainTextOf(node).replace(/\n$/, "");
 
-const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-function useHighlightedHtml(code: string, language: string): string | null {
-  const [done, setDone] = useState<{ code: string; html: string } | null>(null);
-  const enabled = language !== "" && !PLAIN_LANGUAGES.has(language.toLowerCase());
+function useHighlightedHtml(code: string, language: string) {
+  const [done, setDone] = useState<{ code: string; language: string; html: string } | null>(null);
+  const latest = useRef(code);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const last = useRef(-Infinity);
+  const generation = useRef(0);
+  useEffect(() => () => {
+    generation.current++;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    last.current = -Infinity;
+  }, [language]);
   useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      highlightHtml(code, language).then(
-        (html) => alive && setDone({ code, html }),
-        () => {},
-      );
-    }, done === null ? INITIAL_HIGHLIGHT_MS : HIGHLIGHT_DEBOUNCE_MS);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-    // done only gates the first delay; adding it as a dependency would re-run after highlighting.
-  }, [code, language, enabled]);
-  if (!enabled || done === null) return null;
-  if (done.code === code) return done.html;
-  if (!code.startsWith(done.code)) return null;
-  const tail = escapeHtml(code.slice(done.code.length));
-  return done.html.replace(/(<\/code>\s*<\/pre>\s*)$/, `${tail}$1`);
+    latest.current = code;
+    if (!language || PLAIN_LANGUAGES.has(language.toLowerCase())) return;
+    const plan = planCodeHighlightRefresh({ nowMs: performance.now(), lastRunAtMs: last.current, throttleMs: STREAM_CODE_HIGHLIGHT_THROTTLE_MS, pendingTimer: timer.current !== undefined });
+    if (plan.action === "keep_pending") return;
+    function run() {
+      timer.current = undefined;
+      last.current = performance.now();
+      const source = latest.current;
+      const id = ++generation.current;
+      void highlightHtml(source, language).then(html => {
+        if (generation.current === id) setDone({ code: source, language, html: /<code[^>]*>([\s\S]*)<\/code>/.exec(html)?.[1] ?? "" });
+      }, () => {});
+    }
+    if (plan.action === "run_now") run();
+    else timer.current = setTimeout(run, plan.delayMs);
+  }, [code, language]);
+  return done && done.language === language && code.startsWith(done.code) ? done : null;
 }
 
 export async function copyText(text: string): Promise<void> {
@@ -103,14 +108,18 @@ export function codeElementOf(props: ComponentProps<"pre">): ReactElement<{ clas
   return Children.toArray(props.children).find((c) => isValidElement(c)) as ReactElement<{ className?: string; children?: ReactNode }> | undefined;
 }
 
+const HighlightedCode = memo(function HighlightedCode({ html }: { html: string }) {
+  return <span dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
 export function CodeBody({ code, language }: { code: string; language: string }) {
-  const html = useHighlightedHtml(code, language);
-  return html !== null ? (
-    <div className="md-code-body" dangerouslySetInnerHTML={{ __html: html }} />
-  ) : (
-    <pre className="md-code-body">
-      <code>{code}</code>
-    </pre>
+  const done = useHighlightedHtml(code, language);
+  // WebKit clamps the chat offset while highlighted nodes and their plain-text suffix are being replaced.
+  const lines = code.split("\n").length - Number(code.endsWith("\n"));
+  return (
+    <pre className="md-code-body"><code className="block" style={{ minHeight: `${lines}lh` }}>
+      {done && <HighlightedCode html={done.html} />}{code.slice(done?.code.length ?? 0)}
+    </code></pre>
   );
 }
 

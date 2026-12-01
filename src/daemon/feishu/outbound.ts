@@ -35,6 +35,10 @@ export interface FeishuProjectionContext {
   awaitingUser(conversationId: ConversationId): boolean;
 }
 
+export function projectStreamPreview(conversationId: ConversationId, text: string): Extract<FeishuOutboundIntent, { kind: "stream" }> {
+  return { kind: "stream", conversationId, text };
+}
+
 export function projectFeishuChange(change: Change, ctx: FeishuProjectionContext): FeishuOutboundIntent[] {
   switch (change.type) {
     case "pm.created":
@@ -47,7 +51,7 @@ export function projectFeishuChange(change: Change, ctx: FeishuProjectionContext
     case "session.status": {
       const { conversationId, pmId, streamingText, status, activity, step } = change.data.session;
       if (conversationId === null || pmId === null || ctx.chatOfConversation(conversationId) === null) return [];
-      if (typeof streamingText === "string" && streamingText !== "") return [{ kind: "stream", conversationId, text: streamingText }];
+      if (typeof streamingText === "string" && streamingText !== "") return [projectStreamPreview(conversationId, streamingText)];
       // A turn ends when activity returns to idle while the process keeps running, or when the session ends.
       if (status !== "running" || activity === "idle") return [{ kind: "turn_end", conversationId }];
       if ((activity !== "working" && activity !== "stopping") || !ctx.awaitingUser(conversationId)) return [];

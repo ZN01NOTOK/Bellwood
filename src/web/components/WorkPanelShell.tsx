@@ -35,6 +35,7 @@ export function WorkerPane({
 }) {
   return (
     <WorkerConversation
+        streams={hub.streams}
       mobile={mobile}
       key={c.keyOf(workerId)}
       title={c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker"}

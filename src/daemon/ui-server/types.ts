@@ -3,7 +3,6 @@ import type {
   AuthStatusResponse,
   Ledger,
   ModelCatalog,
-  QuotaResponse,
   SelfReloadResponse,
   SelfReloadStatus,
   ServerInfo,
@@ -14,10 +13,12 @@ import type { Mesh } from "../mesh/index.ts";
 import type { RunOpen } from "../open-file.ts";
 import type { PeerRoutesOptions, Peers } from "../peers/index.ts";
 import type { FolderPicker } from "../pick-folder.ts";
+import type { DesktopWindowBridge } from "../desktop-window.ts";
 import type { CapabilityInventoryService } from "../pm-capabilities/inventory.ts";
 import type { ProviderManager } from "../provider-manager/index.ts";
 import type { PresenceBoard } from "../push/presence.ts";
 import type { PushSubscriptionRecord } from "../push/subscriptions.ts";
+import type { ProviderQuota } from "../quota/provider-quota.ts";
 import type { ResourceInspector } from "../resources/index.ts";
 import type { RouterDispatcher, RouterTargetPort } from "../router/index.ts";
 import type { Db } from "../store/index.ts";
@@ -38,12 +39,13 @@ export interface UiServerOptions {
   port?: number;
   logger?: boolean;
   models?: { list(options?: { refresh?: boolean | "unusable"; vendor?: AgentVendor }): Promise<ModelCatalog[]> };
-  quota?: { get(): Promise<QuotaResponse> };
+  quota?: Pick<ProviderQuota, "snapshot" | "requestRefresh">;
   composer?: ComposerService;
   vendorSync?: VendorSyncService;
   capabilityInventory?: CapabilityInventoryService;
   providers?: ProviderManager;
   folderPicker?: FolderPicker;
+  desktopWindow?: DesktopWindowBridge;
   runOpen?: RunOpen;
   serverInfo?: ServerInfo;
   push?: {

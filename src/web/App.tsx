@@ -1,4 +1,4 @@
-import { FilePreviewHostProvider, type WorkPanelPreview } from "./file-preview-host.tsx";
+import { FilePreviewHostProvider, useWorkPanelPreview } from "./file-preview-host.tsx";
 import { WorkPanelFilePreview } from "./components/WorkPanelFilePreview.tsx";
 import { ProjectFilesPanel } from "./components/ProjectFilesPanel.tsx";
 import { routeHash } from "./route.ts";
@@ -20,7 +20,7 @@ import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { errorTitle } from "./format.ts";
-import { SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
+import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
 import { MobileShell } from "./mobile/MobileShell.tsx";
 import { TabBar, mobileTabOf, type MobileTab } from "./mobile/TabBar.tsx";
@@ -29,11 +29,14 @@ import { usePaneWidths } from "./pane-widths.ts";
 import { quotaMeterOf } from "./rail-model.ts";
 import { useResourcesAttention } from "./resources-model.ts";
 import { quotaUsage } from "./selectors.ts";
-import { useDesktopShellFloor, useMobileShell } from "./shell-layout.ts";
+import { useNativeWindowMinSizeSync } from "./desktop-window-bridge.ts";
+import { desktopPanePresentationOf, nativeWindowMinSizePx, useDesktopShellFloor, useDesktopViewportFit, useMobileShell, type DesktopPanePresentation } from "./shell-layout.ts";
+import { useSideChatNavigation } from "./use-side-chat.ts";
 import { workPanelOf } from "./side-panel.ts";
 import { useShellModel } from "./shell-model.ts";
 import { Button } from "./ui/button.tsx";
-import { ArrowLeft, Folder } from "./ui/icons.ts";
+import { Dialog, DialogContent } from "./ui/dialog.tsx";
+import { ArrowLeft, Folder, PanelLeftOpen } from "./ui/icons.ts";
 import { Pane, PaneGroup, PaneHandle } from "./ui/resizable.tsx";
 import { useUpdateReminder } from "./update-model.ts";
 import { useAutoHideScrollbars } from "./useAutoHideScrollbars.ts";
@@ -83,14 +86,14 @@ function DesktopWorkbench({
   quota,
   panel,
   rename,
-}: LayoutProps) {
-  const { minWidthPx, chatMinRem } = useDesktopShellFloor(c.routerActive ? panel ? "router-panel" : "router" : panel === null ? "chat" : "chat-panel");
+  panes,
+}: LayoutProps & { panes: DesktopPanePresentation }) {
   const { widths, commit, reset } = usePaneWidths((s) => s);
   const meter = useMemo(() => quotaMeterOf(quota), [quota]);
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
   return (
-    <div style={{ minWidth: minWidthPx }} data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
+    <div data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
       <SurfaceOutlet id="topbar" />
       <div className="flex min-h-0 min-w-0 flex-1">
         <AppRail
@@ -112,23 +115,27 @@ function DesktopWorkbench({
             <main className="shell-group chat-main flex min-h-0 min-w-0 flex-1 flex-col bg-background">
               <SurfaceOutlet id="router" />
             </main>
+          ) : !panes.showChatColumn && panel !== null ? (
+            <div className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <SurfaceOutlet id={panel} />
+            </div>
           ) : (
             <div className="shell-group flex min-h-0 min-w-0 flex-1">
               <PaneGroup id="shell-panes">
-                {!c.routerActive && <>
-                <Pane
-                  key="list"
-                  id="list"
-                  defaultRem={widths.list}
-                  minRem={SHELL_LIST_REM.min}
-                  maxRem={SHELL_LIST_REM.max}
-                  onCommit={(rem) => commit("list", rem)}
-                >
-                  <SurfaceOutlet id="list" />
-                </Pane>
-                <PaneHandle seam="joint" label="Resize project list" onReset={() => reset("list")} />
+                {!c.routerActive && panes.showListColumn && <>
+                  <Pane
+                    key="list"
+                    id="list"
+                    defaultRem={widths.list}
+                    minRem={SHELL_LIST_REM.min}
+                    maxRem={SHELL_LIST_REM.max}
+                    onCommit={(rem) => commit("list", rem)}
+                  >
+                    <SurfaceOutlet id="list" />
+                  </Pane>
+                  <PaneHandle seam="joint" label="Resize project list" onReset={() => reset("list")} />
                 </>}
-                <Pane key="chat" id="chat" minRem={chatMinRem} className="shell-sheet shell-sheet-joined">
+                <Pane key="chat" id="chat" minRem={panes.workPanelLayout === "sheet" ? 0 : SHELL_CHAT_MIN_REM} className="shell-sheet shell-sheet-joined">
                   <SurfaceOutlet id={c.routerActive ? "router" : "conversation"} />
                 </Pane>
                 {panel !== null && <PaneHandle seam="gap" label="Resize side panel" onReset={() => reset("panel")} />}
@@ -227,39 +234,57 @@ function Workbench({
     if (keepPanelOpen.current) keepPanelOpen.current = false;
     else setDrawerOpen(false);
   }, [route, current.key]);
+  const showMobileList = useCallback((routeChanges: boolean) => {
+    if (!mobile) return;
+    keepPanelOpen.current = routeChanges;
+    setDrawerOpen(true);
+  }, [mobile]);
   const location = (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
-  const [opened, setOpened] = useState<{ location: string; preview: WorkPanelPreview } | null>(null);
-  const closePreview = useCallback(() => setOpened(null), []);
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
-  const openPreview = useCallback((preview: WorkPanelPreview) => {
-    setOpened({ location, preview: { ...preview, returnLabel } });
-  }, [location, returnLabel]);
-  const candidate = opened?.location === location ? opened.preview : null;
-  const activePreview = candidate?.origin === "staged" && !c.staging.of(candidate.conversationKey).files.some(
-    item => item.key === candidate.stagedKey && item.previewUrl === candidate.file.url) ? null : candidate;
-  useEffect(() => { if (opened && !activePreview) closePreview(); }, [opened, activePreview, closePreview]);
-  const host = useMemo(() => ({ activePreview, openPreview, closePreview }), [activePreview, openPreview, closePreview]);
-  const [initialFolder, setInitialFolder] = useState<number | null>(null);
+  const panelPreview = useWorkPanelPreview(location, returnLabel, c.staging.of);
+  const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, panelPreview.restorePreview);
+  const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat", key =>
+    sideChat.staging?.conversationKey === key ? sideChat.staging : c.staging.of(key));
+  const host = sideChat.draft ? draftPreview : panelPreview;
+  const { activePreview, closePreview } = host;
+  const [filesVisit, setFilesVisit] = useState<{ key: number; folderId: number | null }>({ key: 0, folderId: null });
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
     closePreview();
-    setInitialFolder(folderId ?? null);
+    setFilesVisit(visit => ({ key: visit.key + 1, folderId: folderId ?? null }));
     navigate({ view: "files", pmId: activePmId, ...routeDeviceOf(current.key) });
   }, [activePmId, closePreview, navigate, current.key]);
   const closeFiles = useCallback(() => {
     c.toggleRail(false);
     if (c.activeId !== null) navigate({ view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) });
   }, [c.toggleRail, c.activeId, current.key, navigate]);
-  const panelContent = workPanelOf({ route, open: c.railOpen, tab: c.workTab, preview: activePreview });
+  const panelContent = workPanelOf({ route, open: c.railOpen, tab: c.workTab, preview: activePreview, sideChatDraft: sideChat.draft });
   const desktopPanel = !c.routerActive && state.phase === "ready" && panelContent !== null &&
     (panelContent.kind !== "info" || c.profile !== null);
   const mobilePanel = !c.routerActive && state.phase === "ready" && (
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
   const filesRoute = state.phase === "ready" && route?.view === "files" ? route : null;
-  const panel = activePreview ? "preview" : filesRoute ? "files" : (mobile ? mobilePanel : desktopPanel) ? c.openWorker === null ? "panel" : "worker" : null;
+  const filesPmId = filesRoute?.pmId ?? sideChat.filesPmId;
+  const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
+  const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
+
+  const { remPx } = useDesktopShellFloor("chat-panel");
+  const fit = useDesktopViewportFit(remPx);
+  const panes = desktopPanePresentationOf(fit, panel !== null);
+  useNativeWindowMinSizeSync(nativeWindowMinSizePx(remPx), { enabled: !mobile });
+  const panelLayout = mobile ? "page" : panes.workPanelLayout;
+  const [listOpen, setListOpen] = useState(false);
+  const listButton = useRef<HTMLButtonElement>(null);
+  const canOpenList = !mobile && !c.routerActive && panes.showListToggle && panes.showChatColumn;
+  useEffect(() => { setListOpen(false); }, [canOpenList, current.key, route, settings]);
+  const closeList = useCallback(() => setListOpen(false), []);
+  const selectFromList = useCallback<ShellContent["select"]>((ref) => {
+    setListOpen(false);
+    c.select(ref);
+  }, [c.select]);
 
   const back = useCallback(() => {
     mobileBack(
@@ -269,9 +294,18 @@ function Workbench({
     );
   }, [route?.view, c.activeId, current.key, replace]);
 
+  const { draft: sideDraft, discard } = sideChat;
   const toggleWorkPanel = useCallback(() => {
-    if (activePreview) closePreview();
-    else if (route?.view === "files") closeFiles();
+    if (activePreview) { closePreview(); return; }
+    if (sideDraft) {
+      panelPreview.closePreview();
+      discard();
+      c.toggleRail(false);
+      setDrawerOpen(false);
+      if (c.activeId !== null && route?.view !== "conversation") c.select({ device: current.key, id: c.activeId });
+      return;
+    }
+    if (route?.view === "files") closeFiles();
     else if (mobile) {
       setDrawerOpen((open) => !open);
     } else if (c.activeId !== null && desktopPanel && (route?.view === "worker" || route?.view === "profile")) {
@@ -280,15 +314,19 @@ function Workbench({
     } else {
       c.toggleRail();
     }
-  }, [activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>
       <ArrowLeft aria-hidden="true" />
     </Button>
-  ) : null, [mobile, back]);
+  ) : canOpenList ? (
+    <Button ref={listButton} variant="slot" size="icon" className="shrink-0" aria-label="Show project list" aria-haspopup="dialog" onClick={() => setListOpen(true)}>
+      <PanelLeftOpen />
+    </Button>
+  ) : null, [mobile, back, canOpenList]);
   const closeMobilePanel = useCallback(() => setDrawerOpen(false), []);
-  const panelOpen = mobile ? drawerOpen : desktopPanel;
+  const panelOpen = sideDraft !== null || (mobile ? drawerOpen : desktopPanel);
   const hasFolders = activePmId !== undefined && !!c.active?.folders.length;
   const toolbar = useMemo(() => c.activeId === null ? null : (
     <>{hasFolders && <Button variant="ghost" size="icon-sm" title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder className="size-4" /></Button>}
@@ -297,12 +335,20 @@ function Workbench({
 
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
-      {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={mobile ? "page" : "side"} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
-      {filesRoute && <Surface id="files"><ProjectFilesPanel key={location} layout={mobile ? "page" : "side"} deviceKey={current.key}
-        pmId={filesRoute.pmId} folders={activePmId === filesRoute.pmId ? c.active?.folders ?? [] : []} initialFolderId={initialFolder} onClose={closeFiles} /></Surface>}
+      {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={panelLayout} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
+      {filesPmId !== null && <Surface id="files"><ProjectFilesPanel key={current.key + "/" + filesPmId + "/" + c.activeId + "/" + filesVisit.key} layout={panelLayout} deviceKey={current.key}
+        pmId={filesPmId} folders={activePmId === filesPmId ? c.active?.folders ?? [] : []} initialFolderId={filesVisit.folderId} onClose={closeFiles} /></Surface>}
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
-        : <div className="desktop-viewport"><DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} /></div>}
+        : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}
+      {canOpenList && <Dialog open={listOpen} onOpenChange={setListOpen}>
+        <DialogContent workspace="drawer" title="Project list" onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          listButton.current?.focus();
+        }}>
+          <SurfaceOutlet id="list" />
+        </DialogContent>
+      </Dialog>}
       {(mobile || settings !== null) && (
         <FleetLooks lookOf={c.routerView.lookOf}>
           <WorkbenchSettings
@@ -326,11 +372,15 @@ function Workbench({
         mobile={mobile}
         onManageLocalProviders={openLocalProviders}
         onManageCurrentProviders={openCurrentProviders}
+        sideChat={sideChat}
         chrome={{
+          hidePanel: toggleWorkPanel,
           leading,
           openFiles,
           toolbar,
-          panelLayout: mobile ? "page" : "side",
+          panelLayout,
+          onSelectProject: selectFromList,
+          onCloseList: listOpen && canOpenList ? closeList : undefined,
           onBack: back,
           onCloseMobile: closeMobilePanel,
           onSwitchMobileTab: (tab) => {
@@ -366,7 +416,7 @@ export function App() {
   if (gate !== null) {
     return (
       <div data-window-drag className="wood flex h-full w-full p-[var(--frame-inset)] pt-[var(--topbar-height)]">
-        <main className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col">{gate}</main>
+        <div role={model.local.state.phase === "loading" ? "status" : "main"} className="shell-sheet flex min-h-0 min-w-0 flex-1 flex-col">{gate}</div>
       </div>
     );
   }

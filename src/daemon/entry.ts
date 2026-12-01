@@ -1,4 +1,5 @@
 // Process shell for the daemon. Fatal errors still attempt a bounded graceful shutdown so Worker children are not orphaned, then exit 1 for the supervisor to restart.
+import { createDesktopWindowBridge } from "./desktop-window.ts";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -169,6 +170,7 @@ export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
       ...options,
       ...(supervised && options.onSelfReload === undefined ? { onSelfReload } : {}),
       ...(options.onExternalShutdown === undefined ? { onExternalShutdown: () => onSignal("SIGTERM") } : {}),
+      desktopWindow: options.desktopWindow ?? createDesktopWindowBridge({ dialogUrl, bridgeToken: dialogToken }),
       ...(desktopFolderPicker !== undefined && options.folderPicker === undefined ? { folderPicker: desktopFolderPicker } : {}),
     });
   } catch (error) {

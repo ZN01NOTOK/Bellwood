@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  DESKTOP_WINDOW_DPI_MARGIN_PX,
+  DESKTOP_WINDOW_MIN_PX,
   SHELL_CHAT_MIN_REM,
   SHELL_FRAME_PX,
   SHELL_GAP_PX,
@@ -13,7 +15,7 @@ import { MOBILE_SHELL_QUERY, useMediaQuery } from "./useMediaQuery.ts";
 // jsdom does not apply styles.css, so its computed root size stays at the browser default whatever the scale.
 const BROWSER_DEFAULT_PX = 16;
 
-const safeRemPx = (remPx: number) => (remPx > 0 ? remPx : UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]);
+const safeRemPx = (remPx: number) => (Number.isFinite(remPx) && remPx > 0 ? remPx : UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE]);
 
 export function readRootRemPx(): number {
   const fallback = UI_SCALE_ROOT_PX[DEFAULT_UI_SCALE];
@@ -69,4 +71,60 @@ export function desktopMinWidthPx(remPx: number, mode: DesktopShellMode): number
 export function useDesktopShellFloor(mode: DesktopShellMode): DesktopShellFloor {
   const remPx = useRootRemPx();
   return useMemo(() => ({ minWidthPx: desktopMinWidthPx(remPx, mode), chatMinRem: SHELL_CHAT_MIN_REM, remPx }), [mode, remPx]);
+}
+
+/** Discrete desktop viewport fit tier preventing horizontal overflow without switching to the touch-phone shell. */
+export type DesktopViewportFit = "all-columns" | "chat-panel" | "compact";
+
+/** Resolved desktop column and sheet presentation for a given viewport fit tier and WorkPanel open state. */
+export interface DesktopPanePresentation {
+  readonly showListColumn: boolean;
+  readonly showListToggle: boolean;
+  readonly showChatColumn: boolean;
+  readonly workPanelLayout: "side" | "sheet";
+}
+
+/** Native desktop minimum window size in logical pixels for the active interface scale. */
+export interface NativeWindowMinSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export function nativeWindowMinSizePx(remPx: number): NativeWindowMinSize {
+  const floor = desktopMinWidthPx(remPx, "chat-panel") + DESKTOP_WINDOW_DPI_MARGIN_PX;
+  return { width: Math.ceil(floor / 4) * 4, height: DESKTOP_WINDOW_MIN_PX.height };
+}
+
+export function desktopChatPanelMinWidthPx(remPx: number): number {
+  return desktopMinWidthPx(remPx, "router-panel");
+}
+
+export function desktopViewportFitOf(width: number, remPx: number): DesktopViewportFit {
+  if (!Number.isFinite(width) || width <= 0 || width >= desktopMinWidthPx(remPx, "chat-panel")) return "all-columns";
+  return width >= desktopChatPanelMinWidthPx(remPx) ? "chat-panel" : "compact";
+}
+
+export function desktopPanePresentationOf(fit: DesktopViewportFit, panelOpen: boolean): DesktopPanePresentation {
+  const showListColumn = fit === "all-columns" || (fit === "chat-panel" && !panelOpen);
+  return {
+    showListColumn,
+    showListToggle: !showListColumn,
+    showChatColumn: fit !== "compact" || !panelOpen,
+    workPanelLayout: fit === "compact" ? "sheet" : "side",
+  };
+}
+
+function observeViewport(listener: () => void) {
+  if (typeof ResizeObserver === "undefined") {
+    window.addEventListener("resize", listener);
+    return () => window.removeEventListener("resize", listener);
+  }
+  const observer = new ResizeObserver(listener);
+  observer.observe(document.documentElement);
+  return () => observer.disconnect();
+}
+
+export function useDesktopViewportFit(remPx: number): DesktopViewportFit {
+  const snapshot = useCallback(() => desktopViewportFitOf(document.documentElement.clientWidth || window.innerWidth, remPx), [remPx]);
+  return useSyncExternalStore(observeViewport, snapshot);
 }

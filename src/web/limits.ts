@@ -10,6 +10,8 @@ export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;
 export const COMPOSER_WRAP_PROBE_CHARS = 512;
 export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
+// Usage re-reads the daemon snapshot this often only while a vendor probe is in flight.
+export const QUOTA_REFRESHING_POLL_MS = 1_000;
 
 // Workbench column widths are rem so they follow the interface scale.
 export const SHELL_RAIL_REM = 4.5;
@@ -20,8 +22,10 @@ export const SHELL_CHAT_MIN_REM = 20;
 // conversation sheet join with no gap. styles.css keeps the same values in --frame-inset and --shell-gap.
 export const SHELL_FRAME_PX = 6;
 export const SHELL_GAP_PX = 4;
-// Native macOS and Windows desktop minimum window bounds fitting four columns at Compact and Default scales.
+// Native macOS and Windows desktop minimum window bounds for Default scale; runtime sync updates width per active scale.
 export const DESKTOP_WINDOW_MIN_PX = { width: 960, height: 560 } as const;
+// Margin rounded up to a 4px grid so 125% to 250% DPI scaling never truncates a native window below the 4-column floor.
+export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
@@ -49,6 +53,7 @@ export const TOPBAR_ROUTER_INPUT_MAX_REM = 35;
 export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 
 export const FEISHU_SETUP_POLL_MS = 3_000;
+export const MAX_SIDE_CHAT_RETURN_TARGETS = 64;
 
 export const STREAM_PACER_DRAIN_MS = 130;
 export const STREAM_PACER_FLUSH_MS = 65;

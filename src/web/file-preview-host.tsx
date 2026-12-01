@@ -1,8 +1,9 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { FilePreview } from "./components/FilePreview.tsx";
 import { useClient } from "./device-scope.tsx";
 import { useServerInfo } from "./server-info.tsx";
 import type { PreviewFile } from "./components/FilePreview.tsx";
+import type { StagedFiles } from "./upload.ts";
 
 export type WorkPanelPreview =
   | {
@@ -23,6 +24,22 @@ export interface FilePreviewHostApi {
   activePreview: WorkPanelPreview | null;
   openPreview: (preview: WorkPanelPreview) => void;
   closePreview: () => void;
+}
+
+export function useWorkPanelPreview<Scope>(scope: Scope | null, returnLabel: string | null, stagedFiles: (key: string) => StagedFiles) {
+  const [opened, setOpened] = useState<{ scope: typeof scope; preview: WorkPanelPreview } | null>(null);
+  const closePreview = useCallback(() => setOpened(null), []);
+  const openPreview = useCallback((preview: WorkPanelPreview) => {
+    if (scope !== null) setOpened({ scope, preview: { ...preview, returnLabel } });
+  }, [scope, returnLabel]);
+  const candidate = opened && opened.scope === scope ? opened.preview : null;
+  const activePreview = candidate?.origin === "staged" && !stagedFiles(candidate.conversationKey).files.some(
+    item => item.key === candidate.stagedKey && item.previewUrl === candidate.file.url) ? null : candidate;
+  useEffect(() => { if (opened && !activePreview) closePreview(); }, [opened, activePreview, closePreview]);
+  return useMemo(() => ({
+    activePreview, openPreview, closePreview,
+    restorePreview: activePreview ? () => setOpened(opened) : null,
+  }), [activePreview, openPreview, closePreview, opened]);
 }
 
 const OpenPreview = createContext<FilePreviewHostApi["openPreview"] | null>(null);

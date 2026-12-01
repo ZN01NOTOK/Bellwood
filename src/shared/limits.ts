@@ -293,10 +293,9 @@ export const PROCESS_LEDGER_PURPOSE_MAX_CHARS = 64;
 
 export const PICK_FOLDER_TIMEOUT_MS = 5 * 60 * 1000;
 
-export const FETCHED_QUOTA_FRESH_MS = 60_000;
-export const FETCHED_QUOTA_RETRY_MS = 30_000;
 export const FETCHED_QUOTA_TIMEOUT_MS = 20_000;
-export const CLAUDE_QUOTA_ACCOUNT_CACHE_MAX_ENTRIES = 1;
+// Opening Usage repeatedly starts at most one vendor CLI probe per vendor in this window.
+export const QUOTA_REFRESH_MIN_INTERVAL_MS = 15_000;
 export const OBSERVED_QUOTA_FALLBACK_TTL_MS = 15 * 60_000;
 export const HUB_MODELS_QUOTA_WAIT_MS = 1_500;
 export const HUB_MODELS_REFRESH_QUOTA_WAIT_MS = 8_000;
@@ -832,6 +831,10 @@ export const READONLY_MCP_CATALOG_MAX_ENTRIES = 64;
 export const READONLY_MCP_CATALOG_TTL_MS = 10 * 60 * 1_000;
 export const READONLY_MCP_CATALOG_RETRY_MS = 15_000;
 export const READONLY_MCP_HTTP_MAX_BYTES = 1_048_576;
+
+export const DESKTOP_WINDOW_MIN_WIDTH_BOUNDS_PX = { min: 800, max: 1_600 } as const;
+export const DESKTOP_WINDOW_MIN_HEIGHT_BOUNDS_PX = { min: 480, max: 1_200 } as const;
+export const DESKTOP_WINDOW_BRIDGE_TIMEOUT_MS = 2_000;
 
 export const TERMINAL_MAX_PER_PM = 1;
 export const TERMINAL_MAX_CONCURRENT = 4;

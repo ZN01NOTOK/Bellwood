@@ -1,6 +1,10 @@
 {
   "product": "fusa",
   "protocolVersion": 1,
+  "windowMinWidth": 960,
+  "windowMinHeight": 560,
+  "windowMinWidthBounds": { "min": 800, "max": 1600 },
+  "windowMinHeightBounds": { "min": 480, "max": 1200 },
   "defaultPort": 4317,
   "statusPath": "/api/auth/status",
   "healthPath": "/api/health",

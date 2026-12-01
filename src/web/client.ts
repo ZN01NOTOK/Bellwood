@@ -4,6 +4,7 @@ import {
   API_PATHS, type OpenTerminalResponse, type ListTerminalsResponse, type StartSideChatRequest, type StartSideChatResponse, type DraftSideChatSummaryResponse, type ReturnSideChatRequest, type ReturnSideChatResponse, type RenameSideChatResponse,
   API_REQUEST_TIMEOUT_MS,
   MAX_PREVIEW_TEXT_BYTES,
+  QUOTA_REFRESH_PARAM,
   SLOW_API_REQUEST_TIMEOUT_MS,
   UPLOAD_TOO_LARGE_MESSAGE,
   devicePath,
@@ -55,6 +56,8 @@ import {
   type REFRESH_UNUSABLE,
   type PickFolderRequest,
   type PickFolderResponse,
+  type DesktopWindowMinSizeRequest,
+  type DesktopWindowMinSizeResponse,
   type PostMessageRequest,
   type PostRouterCommandRequest,
   type PostRouterCommandResponse,
@@ -317,7 +320,12 @@ export function createClient(device: DeviceId | null) {
     deleteSchedule: (scheduleId: ScheduleId) => request<void>(at(API_PATHS.schedule(scheduleId)), { method: "DELETE" }),
     fetchModels: (options: { refresh?: typeof REFRESH_UNUSABLE } = {}) =>
       request<ModelsResponse>(at(options.refresh ? `${API_PATHS.models}?refresh=${options.refresh}` : API_PATHS.models), undefined, SLOW_API_REQUEST_TIMEOUT_MS),
-    fetchQuota: (signal?: AbortSignal) => request<QuotaResponse>(at(API_PATHS.quota), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
+    fetchQuota: (signal?: AbortSignal, options: { refresh?: boolean } = {}) =>
+      request<QuotaResponse>(
+        at(options.refresh ? `${API_PATHS.quota}?${QUOTA_REFRESH_PARAM}=1` : API_PATHS.quota),
+        signal ? { signal } : undefined,
+        SLOW_API_REQUEST_TIMEOUT_MS,
+      ),
     fetchResources: (options: { refresh?: boolean } = {}) =>
       request<ResourcesSnapshot>(
         at(options.refresh ? `${API_PATHS.resources}?refresh=1` : API_PATHS.resources),
@@ -436,6 +444,8 @@ export const feishuSetup = {
 
 export const fetchUpdate = () => request<UpdateStatus>(API_PATHS.update);
 export const postUpdateCheck = () => postJson<UpdateStatus>(API_PATHS.updateCheck);
+export const postDesktopWindowMinSize = (body: DesktopWindowMinSizeRequest) =>
+  postJson<DesktopWindowMinSizeResponse>(API_PATHS.desktopWindowMinSize, body);
 
 export type FileActionTarget =
   | { kind: "sent"; messageId: MessageId; index: number }

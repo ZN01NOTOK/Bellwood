@@ -8,7 +8,7 @@ import type { ConversationRef } from "../notify.ts";
 import { filterProjectList, isPinned, type ProjectListComputerSwitcher, projectListHeaderModeOf, projectListOf } from "../project-list.ts";
 import type { ConversationEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus } from "../ui/icons.ts";
+import { ChevronDown, ChevronRight, MessageSquare, Pin, PinFilled, Plus, X } from "../ui/icons.ts";
 import { AvatarTile } from "./Avatar.tsx";
 import { ComputerSwitcher } from "./ComputerSwitcher.tsx";
 import { SearchField } from "./SearchField.tsx";
@@ -29,6 +29,7 @@ interface ProjectListBaseProps {
   /** The computer is offline: avatars dim and pin toggles are disabled. */
   readOnly: boolean;
   onSelect: (ref: ConversationRef) => void;
+  onClose?: (() => void) | undefined;
   onNewPm: () => void;
   onTogglePin: (pmId: PmId, pinned: boolean) => void;
 }
@@ -142,6 +143,7 @@ export const ProjectList = memo(function ProjectList({
   readOnly,
   onSelect,
   onNewPm,
+  onClose,
   onTogglePin,
 }: ProjectListProps): React.ReactElement {
   const [query, setQuery] = useState("");
@@ -198,6 +200,11 @@ export const ProjectList = memo(function ProjectList({
         <Button variant="slot" size="icon" className="size-7 shrink-0" aria-label="New project manager" title="New project manager" onClick={onNewPm}>
           <Plus aria-hidden="true" />
         </Button>
+        {onClose && (
+          <Button variant="slot" size="icon" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
+            <X aria-hidden="true" />
+          </Button>
+        )}
       </header>
 
       <div className="shrink-0 px-2 pt-3 pb-1">

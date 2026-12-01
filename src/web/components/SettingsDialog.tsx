@@ -109,7 +109,7 @@ export function SettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         title="Settings"
-        page
+        workspace="page"
         onPointerDownOutside={(event) => {
           // A surface is hosted outside the dialog's React tree, but its outlet is inside the dialog.
           const target = event.detail.originalEvent.target;

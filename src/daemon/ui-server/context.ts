@@ -14,6 +14,7 @@ import {
 } from "../../shared/index.ts";
 import { FileActionsUnavailable, runOpenCommand, type RunOpen } from "../open-file.ts";
 import { createFolderPicker, type FolderPicker } from "../pick-folder.ts";
+import { createNoopDesktopWindowBridge, type DesktopWindowBridge } from "../desktop-window.ts";
 import { migrate, openDatabase, type Db } from "../store/index.ts";
 import type { RequestContext } from "./entry.ts";
 import { digest, readCookie } from "./http.ts";
@@ -44,6 +45,7 @@ export interface UiCtx {
   socketsBySession: Map<string, Set<ClosableSocket>>;
   contexts: WeakMap<IncomingMessage, RequestContext>;
   folderPicker: FolderPicker;
+  desktopWindow: DesktopWindowBridge;
 }
 
 export function createUiCtx(opts: UiServerOptions): UiCtx {
@@ -69,6 +71,7 @@ export function createUiCtx(opts: UiServerOptions): UiCtx {
   const sessions = createBrowserSessions((opts.db ?? ownedDb)!, { ...(opts.now ? { now: opts.now } : {}) });
   const loginLinks = createLoginLinks({ ...(opts.now ? { now: opts.now } : {}) });
   const folderPicker = opts.folderPicker ?? createFolderPicker({ available: serverInfo.folderPicker });
+  const desktopWindow = opts.desktopWindow ?? createNoopDesktopWindowBridge();
   return {
     opts,
     ledger: opts.ledger,
@@ -84,6 +87,7 @@ export function createUiCtx(opts: UiServerOptions): UiCtx {
     socketsBySession: new Map(),
     contexts: new WeakMap(),
     folderPicker,
+    desktopWindow,
   };
 }
 

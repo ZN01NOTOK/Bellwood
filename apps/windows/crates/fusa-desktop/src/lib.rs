@@ -4,6 +4,7 @@ pub mod navigation;
 pub mod platform;
 pub mod self_test;
 pub mod tray;
+mod window_size;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -157,21 +158,6 @@ fn show_and_focus_main_window<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
-fn refresh_tray_from_controller<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-    controller: &DesktopController,
-) {
-    let Some(tray) = app.tray_by_id(TRAY_ICON_ID) else {
-        return;
-    };
-    let snap = controller.supervisor.snapshot();
-    let model = TrayMenuModel::from_snapshot(&snap, &controller.contract);
-    let _ = tray.set_tooltip(Some(&model.tooltip));
-    if let Ok(menu) = build_tauri_tray_menu(app, &model) {
-        let _ = tray.set_menu(Some(menu));
-    }
-}
-
 fn begin_async_app_quit<R: tauri::Runtime>(
     app: &AppHandle<R>,
     controller: &Arc<DesktopController>,
@@ -262,7 +248,18 @@ pub fn run() {
             )
             .title("Bellwood")
             .inner_size(1180.0, 780.0)
-            .min_inner_size(960.0, 560.0)
+            .min_inner_size(controller.contract.window_min_width.into(), controller.contract.window_min_height.into())
+            .initialization_script(format!(r#"
+                if (window === window.top && location.origin === "http://127.0.0.1:{daemon_port}") {{
+                    const mark = () => document.documentElement.dataset.desktopShell = "windows";
+                    if (document.documentElement) mark();
+                    else {{
+                        const observer = new MutationObserver(() => {{
+                            if (document.documentElement) {{ observer.disconnect(); mark(); }}
+                        }});
+                        observer.observe(document, {{ childList: true }});
+                    }}
+                }}"#))
             .center()
             .on_navigation(move |target_url| {
                 match classify_navigation_url(target_url, daemon_port) {
@@ -368,7 +365,7 @@ pub fn run() {
             controller.set_callbacks(
                 Arc::new(move |view| {
                     let _ = app_for_view.emit(BOOTSTRAP_STATE_EVENT, &view);
-                    refresh_tray_from_controller(&app_for_view, &ctrl_for_view);
+                    tray::refresh_tray_from_controller(&app_for_view, &ctrl_for_view);
                     if view.tone == "ready" && ctrl_for_view.has_navigated_to_daemon() {
                         if let Some(win) = app_for_view.get_webview_window(MAIN_WINDOW_LABEL) {
                             let _ = sync_session_cookie_to_webview(&win, &ctrl_for_view);

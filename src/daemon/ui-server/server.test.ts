@@ -2007,13 +2007,20 @@ describe("同时上传的个数", () => {
 });
 
 describe("GET /api/quota（额度）", () => {
-  it("没接来源：回空；接了：原样回", async () => {
+  it("returns an empty answer without a source and the collector snapshot with one, refreshing only on ?refresh=1", async () => {
     expect((await call("GET", "/api/quota")).json()).toEqual({ groups: [] });
-    const value: QuotaResponse = { groups: [{ vendor: "agy", id: "gemini", windows: { five_hour: { utilization: 0.25, resetsAt: 1, status: "allowed" } } }] };
-    const other = createUiServer({ ledger: ledger.asLedger(), token: TOKEN, staticDir, uploadsDir, sentFilesDir, port: PORT, db, quota: { get: async () => value } });
+    const value: QuotaResponse = {
+      groups: [{ vendor: "agy", id: "gemini", windows: { five_hour: { utilization: 0.25, resetsAt: 1, status: "allowed" } } }],
+      vendors: [{ vendor: "agy", fetchedAt: 1, refreshing: false, lastAttempt: { at: 1, outcome: "ok" } }],
+    };
+    const requestRefresh = vi.fn(async () => {});
+    const other = createUiServer({ ledger: ledger.asLedger(), token: TOKEN, staticDir, uploadsDir, sentFilesDir, port: PORT, db, quota: { snapshot: () => value, requestRefresh } });
     try {
       const res = await other.inject({ method: "GET", url: "/api/quota", headers: { host: HOST, cookie: COOKIE } });
       expect(res.json()).toEqual(value);
+      expect(requestRefresh).not.toHaveBeenCalled();
+      await other.inject({ method: "GET", url: "/api/quota?refresh=1", headers: { host: HOST, cookie: COOKIE } });
+      expect(requestRefresh).toHaveBeenCalledTimes(1);
       const state = await other.inject({ method: "GET", url: "/api/state", headers: { host: HOST, cookie: COOKIE } });
       expect(state.json().server.currentQuota).toBe(true);
     } finally {

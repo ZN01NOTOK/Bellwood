@@ -97,7 +97,7 @@ describe("hub models quota inventory", () => {
 
   it("shows the observed quota and reset, clears on expiry and success, and leaves automatic dispatch enabled", async () => {
     const observed = createObservedQuotaStore({ now: f.now });
-    const api = f.api({ quota: { observed, now: f.now, get: async () => ({ groups: [] }) } });
+    const api = f.api({ quota: { observed, now: f.now, getSnapshot: async () => ({ response: { groups: [] }, probedAt: {} }) } });
     const models = async () => (await api("models", { vendor: "claude" })).json();
     const reject = () => observeDriverQuota(observed, "claude", {
       type: "turn.ended", ok: false, interrupted: false, at: f.now(), messageIds: [], durationMs: 1,

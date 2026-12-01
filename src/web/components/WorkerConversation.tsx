@@ -24,6 +24,7 @@ import { CircleX, Info } from "../ui/icons.ts";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { SideChatIntroMessage } from "./SideChatDraftPane.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { AgentHead, CopyButton, displayText, type AgentIdentity, type MessageActions } from "./Messages.tsx";
 import { useStop, type StopRequestResult } from "../useStop.ts";
@@ -220,6 +221,7 @@ export const WorkerConversation = memo(function WorkerConversation({
           ) : (
             <div className="relative min-h-0 flex-1">
               <MessageList
+                intro={view.workerKind === "side_chat" ? <SideChatIntroMessage pmName={pm.name} look={pm.look} /> : undefined}
                 messages={view.messages}
                 turns={view.turns}
                 activeTurnId={session?.activeTurnId}

@@ -1582,13 +1582,6 @@ input[type="search"]::-webkit-search-cancel-button {
   }
 }
 
-.desktop-viewport {
-  width: 100%;
-  height: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
 .work-panel {
   container: work-panel / inline-size;
 }
@@ -1599,6 +1592,22 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .work-panel-header [role="tablist"] {
     gap: 1rem;
+  }
+}
+
+@container work-panel (max-width: 16rem) {
+  .work-panel-header:has([role="tablist"]) {
+    height: auto;
+    min-height: 2.75rem;
+    padding-inline: 0.5rem;
+  }
+  .work-panel-header [role="tablist"] {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 0 0.5rem;
+  }
+  .work-panel-header .work-panel-tab {
+    height: 2.5rem;
   }
 }
 

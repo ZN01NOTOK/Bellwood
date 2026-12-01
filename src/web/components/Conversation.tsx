@@ -14,6 +14,7 @@ import { useClient } from "../device-scope.tsx";
 import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton } from "./SideChatTriggers.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
+import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTerminal.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { MessageList } from "./MessageList.tsx";
 import type { MessageActions } from "./Messages.tsx";
@@ -158,6 +159,7 @@ export const Conversation = memo(function Conversation({
   const statusNode = useAgentStatusNode(session);
   const avatarSize = mobile ? 34 : 24;
   return (
+    <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={!!link?.readOnly || !!link?.waiting} mobile={mobile}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
       <header
         data-window-drag
@@ -196,6 +198,7 @@ export const Conversation = memo(function Conversation({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} pmName={entry.name} active={sideChatActive} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={onSideChatDraft} />}
+          <ConversationTerminalSlot slot="trigger" />
           {toolbar}
         </div>
       </header>
@@ -241,6 +244,8 @@ export const Conversation = memo(function Conversation({
           />
         )}
       </div>
+      <ConversationTerminalSlot slot="pane" />
     </FileDropZone>
+    </ConversationTerminal>
   );
 });

@@ -1,6 +1,6 @@
 # Review rules
 
-These rules are the second layer of an independent review in Bellwood. The first layer is the general checklist in `src/shared/review.ts`, and it runs on every review. A rule here runs only when the PR changes a path that its `Trigger:` names.
+These rules tell the Worker giving an [independent verdict](docs/review-and-merge.md#independent-verdict) where to look and what to run, after the general checklist in `src/shared/review.ts` that applies to every PR. A rule here applies only when the PR changes a path that its `Trigger:` names.
 
 ## Read this file from main
 
@@ -31,11 +31,9 @@ Run both checks before grading any diff or issuing a verdict:
 
 Start each finding in the report's "问题" field with one tag:
 
-- `[Important]`: a real crash, a security or sandbox escape, data loss or corruption, or a broken contract between two components. Only an `[Important]` finding can make the verdict `FAIL`.
-- `[Nit]`: naming, style, or a small detail. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
-- `[Pre-existing]`: the problem is already on `main` and this PR did not add it. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
-
-Apply the [review rounds and escalation policy](docs/review-and-merge.md#aggregation-and-rounds) after the required tracks finish.
+- `[Important]`: either a defect the diff adds, or a same-root-cause variant of the defect the PR set out to fix left unfixed, shown by a run (a failing test, a reproduction script, or command output); or a violation the diff adds of a written rule in `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line. Only an `[Important]` finding can make the verdict `FAIL`.
+- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
+- `[Pre-existing]`: the problem is already on `main`, this PR did not add it, and fixing it is not part of the PR's goal. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
 
 ## Add or remove a rule
 
@@ -43,7 +41,7 @@ Use the [per-fix, second-occurrence and nightly maintenance policy](docs/review-
 
 ## Paths that require a review stamp
 
-Before a PR that changes any path below can merge into `main`, its head commit needs a `bellwood/review` status of `success`. After independent review judges `PASS` on that head (both tracks, or logic review only for PRs that change only documentation and repository rules), the Project Manager posts the status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]`. Branch protection requires this status. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `bellwood/review` as `success` itself when a PR touches none of these paths. A new head needs a new review for these paths unless the gate carries a prior review success. The gate carries the stamp only when the head is the clean merge of the previous stamped head and `main` and the PR patch has the same changes. Patterns match like `Trigger:` patterns.
+Before a PR that changes any path below can merge into `main`, its head commit needs a `bellwood/review` status of `success`. After the independent verdict on that head is `PASS`, the Project Manager posts the status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]`. Branch protection requires this status. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `bellwood/review` as `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries it when the head is the clean merge of the previous stamped head and `main` and the PR patch has the same changes. Otherwise, when the patch id still matches the verdict SHA ([a verdict covers a patch](docs/review-and-merge.md#independent-verdict)), the Project Manager posts the stamp on the new head without a new verdict. Patterns match like `Trigger:` patterns.
 
 - Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/launch.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
@@ -138,7 +136,7 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`
 
-Check: Inspect the changed screen at wide and narrow widths against the [UI standard](docs/ui-standard.md). Check whether dynamic labels, counts, dialogs and focus indicators stay usable in the recorded [real-environment walkthrough](docs/review-and-merge.md#real-environment-review).
+Check: Inspect the changed screen at wide and narrow widths against the [UI standard](docs/ui-standard.md). Check whether dynamic labels, counts, dialogs and focus indicators stay usable in a real-browser render of the isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)).
 
 Seen in: `0fc0e181`, `a55ca6f0`, #469, `59358e6e`, #541, #552
 
@@ -205,14 +203,6 @@ Trigger: `src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/proj
 Check: Read changed agent-facing instructions as a user of another toolchain, shell, or project with no git or CI. Check that each prerequisite is explicit and examples leave other supported workflows possible. Keep unconditional Bellwood development rules in the repository instructions.
 
 Seen in: `2ede7cc6`, `7eaeea84`, #402
-
-### Planned acceptance scenarios cover every requirement and pass real tests
-
-Trigger: `**`
-
-Check: For a PR that introduces, changes, or implements a plan, trace each quoted requirement, settled decision, and matching rule on main to its scenario and runnable assertion in the [plan standard](docs/plan-standard.md#for-workers-and-reviewers). Check the [initial and per-step baselines](docs/plan-standard.md#implementation) against the implementation history and passing tests on the reviewed head. Flag missing assertions and weakened planning tests without an approved revision. Apply the [real-environment evidence and prompt-cache gates](docs/review-and-merge.md#real-environment-review) to each applicable scenario and vendor.
-
-Seen in: #441, #443, #494, #504, #505, #506, #514, #517, #519, #520, #522, #532, #537, #541
 
 ### A result is matched to its request by an id both carry
 

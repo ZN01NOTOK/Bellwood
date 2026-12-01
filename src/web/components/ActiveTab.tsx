@@ -5,7 +5,8 @@ import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
-import { ChevronRight, Maximize2 } from "../ui/icons.ts";
+import { Button } from "../ui/button.tsx";
+import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
 import { stepTargetOf, type ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
@@ -23,6 +24,10 @@ export interface ActiveTabProps {
   onOpenAsk: (id: MessageId) => void;
   /** The expand icon on a graph section. */
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
+  /** Inline quick-close action for open side chats in the Active list. */
+  onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
+  /** Side-chat conversation IDs whose close request is currently in flight. */
+  closingSideChatIds?: ReadonlySet<ConversationId>;
 }
 
 const GraphSection = memo(function GraphSection({
@@ -101,6 +106,8 @@ export const ActiveTab = memo(function ActiveTab({
   onOpenWorker,
   onOpenAsk,
   onExpandGraph,
+  onCloseSideChat,
+  closingSideChatIds,
 }: ActiveTabProps): React.ReactElement {
   const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
   if (work.graphs.length === 0 && work.workers.length === 0) {
@@ -135,13 +142,13 @@ export const ActiveTab = memo(function ActiveTab({
               const title = cleanWorkerTitle(worker.title);
               const status = workerWorkStatusOf(worker);
               return (
-                <li key={worker.conversationId}>
+                <li key={worker.conversationId} className="flex min-w-0 items-center">
                   <button
                     type="button"
                     aria-label={`${title}, ${WORK_STATUS_LABEL[status]}`}
                     title={worker.title}
                     onClick={() => onOpenWorker(worker.conversationId)}
-                    className="work-worker-row h-6.5 pointer-coarse:min-h-11"
+                    className="work-worker-row h-6.5 min-w-0 flex-1 pointer-coarse:min-h-11"
                   >
                     <WorkStatusIcon status={status} />
                     <span className="min-w-0 flex-1 truncate text-left text-minor font-medium" title={worker.title}>
@@ -149,6 +156,11 @@ export const ActiveTab = memo(function ActiveTab({
                     </span>
                     <ChevronRight className="work-row-chevron size-3.5 shrink-0" aria-hidden="true" />
                   </button>
+                  {worker.workerKind === "side_chat" && onCloseSideChat && (
+                    <Button variant="ghost" size="icon-sm" className="shrink-0 pointer-coarse:size-11" title="Close side chat"
+                      aria-label={`Close side chat ${title}`} disabled={closingSideChatIds?.has(worker.conversationId)}
+                      onClick={() => void onCloseSideChat(worker.conversationId)}><X className="size-3.5" /></Button>
+                  )}
                 </li>
               );
             })}

@@ -122,3 +122,11 @@ export function deriveSideChatTitleFromMessage(text: string): string {
 export function formatSideChatReturnText(input: { workerId: WorkerId; title: string; summary: string }): string {
   return `分身侧聊 #${input.workerId}「${input.title}」的讨论结论：\n\n${input.summary}`;
 }
+
+export function buildSideChatIntroMessage(pmName: string): string {
+  return `${pmName.trim() || "项目经理"}的只读分身\n你可以在这里和我聊清问题，不会打断主项目经理的工作。发出第一条消息后才会创建侧聊。聊完可以把结论发回主项目经理，也可以直接关闭。`;
+}
+
+export function hasSideChatInitialInput(text: string, attachmentCount: number): boolean {
+  return text.trim().length > 0 || attachmentCount > 0;
+}

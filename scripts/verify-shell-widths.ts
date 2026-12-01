@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright";
+import { API_PATHS, type CreatePmResponse } from "../src/shared/api.ts";
 import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 import { SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "../src/web/limits.ts";
 
@@ -33,7 +36,7 @@ interface BrowserGlobal {
     } | null;
     documentElement: { scrollWidth: number };
     querySelector(selector: string): { getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
-    elementFromPoint(x: number, y: number): unknown;
+    elementFromPoint(x: number, y: number): { closest(selector: string): unknown } | null;
   };
   getComputedStyle(el: unknown): { fontSize: string; outlineStyle: string; outlineWidth: string; borderRadius: string; overflow: string };
   localStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
@@ -105,6 +108,42 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
   await draft.fill("");
   await page.keyboard.type(DRAFT);
   assert.equal(await draft.inputValue(), DRAFT, `${label}: typing did not reach the composer`);
+}
+
+async function verifyNarrowProfileClicks(page: Page): Promise<void> {
+  using folder = mkdtempDisposableSync(join(tmpdir(), "bellwood-header-"));
+  const previousUrl = page.url();
+  const origin = new URL(previousUrl).origin;
+  const response = await page.request.post(origin + API_PATHS.pms, {
+    headers: { origin },
+    data: { name: "Fern", mode: "manage_only", persona: "", folder: folder.path },
+  });
+  assert.equal(response.status(), 201);
+  const { pmId, conversationId } = await response.json() as CreatePmResponse;
+  await page.goto(`${origin}/#/c/${conversationId}`);
+  const profile = page.getByRole("button", { name: "View Fern's profile" });
+  await page.getByRole("button", { name: "Browse project files" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+  for (const width of [320, 375, 390]) {
+    await page.setViewportSize({ width, height: HEIGHT_PX });
+    const widths = await settledWidths(page);
+    assert.equal(widths.shell, "desktop");
+    assert.equal(widths.panelPx, null);
+    assert.ok(widths.scrollPx <= width);
+    for (const [part, selector] of [["avatar", '[data-slot="avatar"]'], ["chevron", ":scope > svg"]] as const) {
+      const box = await profile.locator(selector).boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0, `XL at ${width}px hides the profile ${part}`);
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const hitsProfile = await profile.evaluate((button, { x, y }) =>
+        (globalThis as unknown as BrowserGlobal).document.elementFromPoint(x, y)?.closest("button") === button, point);
+      assert.ok(hitsProfile, `XL at ${width}px: the profile ${part} misses its button`);
+      await page.mouse.click(point.x, point.y);
+      await page.waitForURL(`${origin}/#/pm/${pmId}`, { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      await page.getByRole("tabpanel", { name: "Info" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+      await page.getByRole("button", { name: "Close work panel" }).click();
+      await profile.waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    }
+  }
+  await page.goto(previousUrl);
 }
 
 async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number], outDir: string): Promise<void> {
@@ -224,6 +263,7 @@ export async function verifyShellWidths(browser: Browser, loginUrl: string, orig
       assert.equal(await draft.inputValue(), DRAFT, `${scale} back at ${WIDE_PX}px: the draft typed in the narrow window is gone`);
       await draft.fill("");
 
+      if (scale === "xl") await verifyNarrowProfileClicks(page);
       await verifyWorkPanelRoundTrip(page, scale, outDir);
       if (scale === "md") {
 

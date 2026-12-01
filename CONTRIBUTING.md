@@ -35,9 +35,8 @@ pnpm verify         # real daemon plus headless Chromium smoke check
 - Branch from `main` and keep each PR to one change.
 - Title the PR in Conventional Commits form, for example `fix(daemon): close the socket on shutdown`.
 - Fill in the PR template. Write the description, commit messages, code comments, and docs in English.
-- Open a design or plan PR that still waits for a decision as a draft. Mark it ready after the decision.
-- Wait for every CI check on the PR to finish green (`node scripts/wait-checks.ts <PR>`, which skips pending `bellwood/review` on paths awaiting independent review and fails immediately on merge conflicts). A red check blocks the merge, even when it looks unrelated. Never rerun a failed job to hide a flaky test; report the flake instead.
-- Changes that touch a `Trigger:` path in `REVIEW.md` need an independent review before merge.
+- Wait for every CI check on the PR to finish green (`node scripts/wait-checks.ts <PR>`, which skips pending `bellwood/review` on paths awaiting an independent verdict and fails immediately on merge conflicts). A red check blocks the merge, even when it looks unrelated. Never rerun a failed job to hide a flaky test; report the flake instead.
+- Every PR needs an independent verdict before merge: someone who did not write the change runs it and reports `PASS` or `FAIL` ([docs/review-and-merge.md](docs/review-and-merge.md#independent-verdict)).
 - Maintainers merge with squash merge. Direct pushes to `main` are blocked.
 
 ## Project layout

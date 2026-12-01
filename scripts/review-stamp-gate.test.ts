@@ -151,9 +151,9 @@ describe("matchStampPaths", () => {
     expect(matchStampPaths(trackedFiles, globs)).toEqual(trackedFiles);
   });
 
-  it("links reviewers to the follow-up round and nightly maintenance policies", () => {
+  it("links reviewers to the verdict and nightly maintenance policies", () => {
     const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
-    expect(reviewLinks(sectionText(review, "## Grade every finding"))).toContain("docs/review-and-merge.md#findings-and-follow-up-rounds");
+    expect(reviewLinks(sectionText(review, "## Paths that require a review stamp"))).toContain("docs/review-and-merge.md#independent-verdict");
     expect(reviewLinks(sectionText(review, "## Add or remove a rule"))).toContain("docs/review-and-merge.md#updating-tests-and-reviewmd");
     expect(reviewLinks(sectionText(review, "### Interface changes come with a real-browser render"))).toContain("docs/review-and-merge.md#verify-on-the-real-surface");
   });
@@ -187,7 +187,7 @@ describe("matchStampPaths", () => {
     expect(gate).toMatch(/compare before and after `TokenUsage\.cacheRead` from real sessions for every affected vendor/iu);
     expect(gate).toMatch(/same vendor, same model, comparable session and warm-up.*on the testbed if unavailable locally/iu);
     expect(gate).toMatch(/Skip this check for other changes/iu);
-    expect(gate).toMatch(/measured regression of `TokenUsage\.cacheRead` fails review and blocks merge/iu);
+    expect(gate).toMatch(/measured regression of `TokenUsage\.cacheRead` fails the verdict and blocks merge/iu);
     expect(gate).toMatch(/cannot run either locally or on the testbed.*decision card for that vendor/iu);
     expect(gate).toContain("decision card ID and the user's exact quote in the PR body");
     const merge = sectionText(policy, "## Merging and post-merge");
@@ -205,11 +205,24 @@ describe("matchStampPaths", () => {
     expect(surface).toMatch(/say which (?:scenario|flow) stayed unverified and why/iu);
   });
 
+  it("takes the merge verdict from a run by a Worker that did not write the change and binds it to the patch", () => {
+    const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
+    const verdict = sectionText(policy, "## Independent verdict");
+    expect(verdict).toMatch(/review step that wrote no part of the change/u);
+    expect(verdict).toMatch(/Prefer a different vendor from the implementation when one is available, and never hold a PR for want of one/u);
+    expect(verdict).toMatch(/run the change on the real surface below, parent against head/u);
+    expect(verdict).toMatch(/Documentation and rule-only PRs.*guard tests passing.*one read of the diff by a Worker that did not write it/u);
+    expect(verdict).toMatch(/git patch-id --stable.*An equal patch id keeps the verdict without a new run/u);
+    expect(verdict).toContain("Rounds have no fixed count");
+    expect(verdict).toContain("checks that the fix covers every variant with the same root cause");
+    expect(verdict).toContain("writes down the premise that every failed fix assumed and tests it before dispatching another fix");
+    const grade = sectionText(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"), "## Grade every finding");
+    expect(grade).toMatch(/`\[Important\]`:.*shown by a run \(a failing test, a reproduction script, or command output\).*naming the rule and the changed line/u);
+    expect(grade).toMatch(/`\[Nit\]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown/u);
+  });
+
   it("distinguishes per-fix, second-occurrence, and nightly maintenance in the review policy", () => {
     const policy = readFileSync(join(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
-    const rounds = sectionText(policy, "### Findings and follow-up rounds");
-    expect(rounds).toContain("checks that each fix covers every variant with the same root cause");
-    expect(rounds).toContain("writes down the premise that every failed fix assumed and tests it before dispatching another fix");
     const maintenance = sectionText(policy, "### Updating tests and `REVIEW.md`");
     expect(maintenance).toContain("A finding's reproduction is one instance");
     expect(maintenance).toContain("list every variant with the same root cause");
@@ -231,6 +244,7 @@ describe("matchStampPaths", () => {
       const doc = readFileSync(join(REPO_ROOT, path), "utf8");
       expect(doc).not.toMatch(/plan-standard|Plan first|code skeleton|both tracks|two tracks|After 3 rounds with an open/iu);
       expect(doc).not.toMatch(/start-to-finish screenshot sequence|`not verified` record|Aggregation and rounds|real-environment review/iu);
+      expect(doc).not.toMatch(/on a different vendor from the implementation|Findings and follow-up rounds|required reviews pass|review judges `PASS`/iu);
       expect(doc).not.toMatch(/record(?:ed|ing)? (?:real[- ]CLI )?samples?|replay recorded/iu);
     }
   });

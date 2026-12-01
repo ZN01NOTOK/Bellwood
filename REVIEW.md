@@ -1,6 +1,6 @@
 # Review rules
 
-These rules are the second layer of an independent review in Bellwood. The first layer is the general checklist in `src/shared/review.ts`, and it runs on every review. A rule here runs only when the PR changes a path that its `Trigger:` names.
+These rules tell the Worker giving an [independent verdict](docs/review-and-merge.md#independent-verdict) where to look and what to run, after the general checklist in `src/shared/review.ts` that applies to every PR. A rule here applies only when the PR changes a path that its `Trigger:` names.
 
 ## Read this file from main
 
@@ -31,11 +31,9 @@ Run both checks before grading any diff or issuing a verdict:
 
 Start each finding in the report's "问题" field with one tag:
 
-- `[Important]`: a real crash, a security or sandbox escape, data loss or corruption, a broken contract between two components, a violation of a written rule in `AGENTS.md`, `docs/`, or this file that the diff adds (whether or not it relates to the reported issue), or a same-root-cause variant of a defect the PR set out to fix that remains unfixed. Only an `[Important]` finding can make the verdict `FAIL`.
-- `[Nit]`: naming, style, or a small detail. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
+- `[Important]`: either a defect the diff adds, or a same-root-cause variant of the defect the PR set out to fix left unfixed, shown by a run (a failing test, a reproduction script, or command output); or a violation the diff adds of a written rule in `AGENTS.md`, `docs/`, or this file, naming the rule and the changed line. Only an `[Important]` finding can make the verdict `FAIL`.
+- `[Nit]`: anything else found by reading, such as naming, style, structure, or a risk no run has shown. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
 - `[Pre-existing]`: the problem is already on `main`, this PR did not add it, and fixing it is not part of the PR's goal. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
-
-Apply the [follow-up round policy](docs/review-and-merge.md#findings-and-follow-up-rounds) after the review Workers finish.
 
 ## Add or remove a rule
 
@@ -43,7 +41,7 @@ Use the [per-fix, second-occurrence and nightly maintenance policy](docs/review-
 
 ## Paths that require a review stamp
 
-Before a PR that changes any path below can merge into `main`, its head commit needs a `bellwood/review` status of `success`. After independent review judges `PASS` on that head, the Project Manager posts the status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]`. Branch protection requires this status. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `bellwood/review` as `success` itself when a PR touches none of these paths. A new head needs a new review for these paths unless the gate carries a prior review success. The gate carries the stamp only when the head is the clean merge of the previous stamped head and `main` and the PR patch has the same changes. Patterns match like `Trigger:` patterns.
+Before a PR that changes any path below can merge into `main`, its head commit needs a `bellwood/review` status of `success`. After the independent verdict on that head is `PASS`, the Project Manager posts the status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]`. Branch protection requires this status. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `bellwood/review` as `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries it when the head is the clean merge of the previous stamped head and `main` and the PR patch has the same changes. Otherwise, when the patch id still matches the verdict SHA ([a verdict covers a patch](docs/review-and-merge.md#independent-verdict)), the Project Manager posts the stamp on the new head without a new verdict. Patterns match like `Trigger:` patterns.
 
 - Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/launch.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`

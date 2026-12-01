@@ -192,6 +192,13 @@ export function validateAgentsRuleScopes(input: {
     problems.push("AGENTS.md must not bring back the retired plan-first workflow.");
   }
 
+  if (!/a Worker that did not write the change runs it[^\n]*?Green CI and a review that only reads the diff are not verdicts/u.test(agentsMd)) {
+    problems.push("AGENTS.md must take the merge verdict from a run by a Worker that did not write the change, not from green CI or a read-only review.");
+  }
+  if (/on a different vendor from the implementation/u.test(agentsMd)) {
+    problems.push("AGENTS.md must not require a different vendor for the verdict.");
+  }
+
   return problems;
 }
 
@@ -259,6 +266,7 @@ describe("AGENTS.md rule scope guards", () => {
       "Update a PR description from a Worker branch by pushing an annotated `pr-body/<PR>` tag.",
       "Every `[Important]` fix adds a reproducing regression test or structural guard in the same PR.",
       "Plan first. Deliver docs/<topic>-design.md per `docs/plan-standard.md`.",
+      "- **Independent review.** The Project Manager dispatches a review Worker on a different vendor from the implementation. Only `[Important]` fails.",
     ].join("\n");
     const regressedReviewAndMerge = [
       "Exception: wait when touching Linux `bwrap`.",
@@ -290,6 +298,8 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must scope the prompt-cache check to changes that touch session prompts, vendor launch arguments, or tool and MCP definitions.",
       "AGENTS.md must route every task through poteto-mode and replace its subagents with Project Manager Workers or Task Graph steps.",
       "AGENTS.md must not bring back the retired plan-first workflow.",
+      "AGENTS.md must take the merge verdict from a run by a Worker that did not write the change, not from green CI or a read-only review.",
+      "AGENTS.md must not require a different vendor for the verdict.",
     ]);
   });
 });

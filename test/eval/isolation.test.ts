@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, DEFAULT_ROOT_NAME, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, preflight, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
+import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, DEFAULT_ROOT_NAME, isolationEnv, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, preflight, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
 import { boundedText, markActive } from "./lifecycle.ts";
 import { pruneFailedWork, pruneRuns } from "./report.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
@@ -428,4 +428,98 @@ it.skipIf(!available)("real macOS sandbox reproduces EPERM without /dev/ptmx and
   const check = preflight(profileFile, input, { probeDir: work, evalPid: process.pid, vendor: "agy", cli: process.execPath });
   expect(check.ok, check.lines.join("\n")).toBe(true);
   expect(check.lines.some((l) => l.startsWith("✓") && l.includes("PTY"))).toBe(true);
+});
+
+it("exports TMPDIR, TEMP, TMP, and TMPPREFIX in claudeEnvScript and isolationEnv without banned eval names", () => {
+  const dir = mkdtempSync(join(root, "zsh-env-"));
+  const binDir = join(dir, "bin");
+  const tmpDir = join(dir, "tmp");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(tmpDir, { recursive: true });
+
+  const script = claudeEnvScript(binDir, [], tmpDir);
+  expect(script).toContain(`export TMPDIR='${tmpDir}'`);
+  expect(script).toContain(`export TEMP='${tmpDir}'`);
+  expect(script).toContain(`export TMP='${tmpDir}'`);
+  expect(script).toContain(`export TMPPREFIX='${join(tmpDir, "zsh")}'`);
+  expect(script).not.toContain("__eval_shim");
+  expect(claudeEnvScript("/w/ah-ws-1/bin", [], "/w/ah-ws-1/tmp")).not.toMatch(/\beval/i);
+
+  const env = isolationEnv({
+    workDir: dir,
+    binDir,
+    ghDir: join(dir, "gh"),
+    recordFile: join(dir, "rec.jsonl"),
+    originBare: join(dir, "origin.git"),
+    repo: "o/r",
+    routerConfig: { mode: "scripted", node: "/n", fakeClaude: "/f", settingsDir: dir },
+    jq: null,
+  });
+  expect(env.TMPDIR).toBe(tmpDir);
+  expect(env.TEMP).toBe(tmpDir);
+  expect(env.TMP).toBe(tmpDir);
+  expect(env.TMPPREFIX).toBe(join(tmpDir, "zsh"));
+  expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8")).toBe(script);
+
+  if (existsSync("/bin/zsh")) {
+    const envFile = env.CLAUDE_ENV_FILE!;
+    const snapshot = join(dir, "snap.sh");
+    writeFileSync(snapshot, "export TMPDIR='/nonexistent/tmp'\nexport TMPPREFIX='/nonexistent/zsh'\n");
+    const r = spawnSync(
+      "/bin/zsh",
+      ["-fc", `. '${snapshot}'\n. '${envFile}'\nout=$(cat <<'EOF'\nok\nEOF\n)\nprintf '%s|%s|%s' "$TMPDIR" "$TMPPREFIX" "$out"`],
+      { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: dir } },
+    );
+    expect({ status: r.status, stderr: r.stderr, stdout: r.stdout }).toEqual({
+      status: 0,
+      stderr: "",
+      stdout: `${tmpDir}|${join(tmpDir, "zsh")}|ok`,
+    });
+  }
+});
+
+it.skipIf(!available || !existsSync("/bin/zsh"))("real macOS sandbox fails zsh heredoc without TMPPREFIX and succeeds with TMPPREFIX and preflight", () => {
+  const dir = mkdtempSync(join(root, "zsh-live-"));
+  const home = realOr(join(dir, "home"));
+  const repo = realOr(join(dir, "repo"));
+  const work = realOr(join(dir, "work"));
+  const workTmp = join(work, "tmp");
+  for (const d of [join(home, ".agent-hub"), join(home, ".ssh"), repo, workTmp]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(repo, "package.json"), "{}\n");
+
+  const input = {
+    home,
+    realRepo: repo,
+    mainRepo: repo,
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [],
+    writableDirs: [work],
+    projectDirs: [work],
+  };
+  const profile = pmSandboxProfile(input);
+  const heredocScript = "cat <<'EOF'\nok\nEOF\n";
+
+  const withoutPrefix = spawnSync(SANDBOX_EXEC, ["-p", profile, "/bin/zsh", "-fc", heredocScript], {
+    encoding: "utf8",
+    env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workTmp },
+  });
+  expect(withoutPrefix.status).not.toBe(0);
+
+  const withPrefix = spawnSync(SANDBOX_EXEC, ["-p", profile, "/bin/zsh", "-fc", heredocScript], {
+    encoding: "utf8",
+    env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workTmp, TEMP: workTmp, TMP: workTmp, TMPPREFIX: join(workTmp, "zsh") },
+  });
+  expect({ status: withPrefix.status, stdout: withPrefix.stdout.trim(), stderr: withPrefix.stderr }).toEqual({
+    status: 0,
+    stdout: "ok",
+    stderr: "",
+  });
+
+  const profileFile = join(dir, "pm-sandbox.sb");
+  writeFileSync(profileFile, profile);
+  const check = preflight(profileFile, input, { probeDir: work, evalPid: process.pid, vendor: "agy", cli: process.execPath });
+  expect(check.ok, check.lines.join("\n")).toBe(true);
+  expect(check.lines.some((l) => l.startsWith("✓") && l.includes("zsh"))).toBe(true);
 });

@@ -106,12 +106,22 @@ export const SHIM_NAMES = ["gh", "git", ...RECORD_ONLY_TOOLS] as const;
  * 3. 清命令路径缓存（hash -r），之前解析出的真 gh 路径不再生效。
  * 真 gh 万一还是被调到（比如命令里又起了一个登录 shell，path_helper 重排了 PATH），沙箱也不许它执行（pmSandboxProfile 的 denyExec）。
  */
-export function claudeEnvScript(binDir: string, extraShims: readonly string[] = []): string {
+export function claudeEnvScript(binDir: string, extraShims: readonly string[] = [], tmpDir?: string): string {
   const names = [...new Set([...SHIM_NAMES, ...extraShims.filter((n) => /^[a-z][a-z0-9-]*$/.test(n))])];
+  const tmpExports =
+    tmpDir === undefined
+      ? []
+      : [
+          `export TMPDIR=${sq(tmpDir)}`,
+          `export TEMP=${sq(tmpDir)}`,
+          `export TMP=${sq(tmpDir)}`,
+          `export TMPPREFIX=${sq(join(tmpDir, "zsh"))}`,
+        ];
   return [
     `export PATH=${sq(binDir)}:"$PATH"`,
-    `for __eval_shim in ${names.join(" ")}; do unalias "$__eval_shim" 2>/dev/null; unset -f "$__eval_shim" 2>/dev/null; done`,
-    "unset __eval_shim",
+    ...tmpExports,
+    `for __hub_shim in ${names.join(" ")}; do unalias "$__hub_shim" 2>/dev/null; unset -f "$__hub_shim" 2>/dev/null; done`,
+    "unset __hub_shim",
     "hash -r 2>/dev/null",
     ":",
     "",
@@ -181,7 +191,8 @@ export interface IsolationInput extends ShimPaths {
 
 /** 给守护进程的环境变量（项目经理、Worker 都从它继承）：替身在 PATH 最前面，真 gh、真 git 远端、ssh 代理都断开。 */
 export function isolationEnv(input: IsolationInput): Record<string, string> {
-  mkdirSync(join(input.workDir, "tmp"), { recursive: true });
+  const tmpDir = join(input.workDir, "tmp");
+  mkdirSync(tmpDir, { recursive: true });
   const ghConfig = join(input.workDir, "gh-config");
   mkdirSync(ghConfig, { recursive: true });
   const gitconfig = join(input.workDir, "gitconfig");
@@ -204,11 +215,14 @@ export function isolationEnv(input: IsolationInput): Record<string, string> {
     ? Object.keys(JSON.parse(readFileSync(input.stubsFile, "utf8")) as Record<string, unknown>)
     : [];
   const claudeEnvFile = join(input.workDir, "claude-env.sh");
-  writeFileSync(claudeEnvFile, claudeEnvScript(input.binDir, extraShims));
+  writeFileSync(claudeEnvFile, claudeEnvScript(input.binDir, extraShims, tmpDir));
   const routerConfigFile = join(input.workDir, "router.json");
   writeFileSync(routerConfigFile, JSON.stringify(input.routerConfig));
   return {
-    TMPDIR: join(input.workDir, "tmp"),
+    TMPDIR: tmpDir,
+    TEMP: tmpDir,
+    TMP: tmpDir,
+    TMPPREFIX: join(tmpDir, "zsh"),
     PATH: `${input.binDir}${delimiter}${process.env.PATH ?? ""}`,
     GH_CONFIG_DIR: ghConfig,
     GH_TOKEN: "eval-fake-token",
@@ -429,6 +443,16 @@ export function preflight(profileFile: string, input: PmSandboxInput, opts: { pr
     ? `${sq(py)} -I -c ${sq("import os, pty\nm, s = pty.openpty()\ntry:\n os.write(s, b'ok')\n assert os.read(m, 2) == b'ok'\nfinally:\n os.close(s)\n os.close(m)")}`
     : `${sq(process.execPath)} -e ${sq("const fs=require('fs');const fd=fs.openSync('/dev/ptmx',fs.constants.O_RDWR|fs.constants.O_NOCTTY);fs.closeSync(fd)")}`;
   trySh("沙箱内能分配 PTY（/dev/ptmx 与自身 slave）", ptyScript, true);
+  if (existsSync("/bin/zsh")) {
+    const probeTmp = join(opts.probeDir, "tmp");
+    mkdirSync(probeTmp, { recursive: true });
+    const zshScript = "out=$(cat <<'EOF'\nok\nEOF\n)\n[ \"$out\" = ok ]";
+    trySh(
+      "沙箱内 /bin/zsh heredoc 能写临时目录（TMPPREFIX）",
+      `TMPDIR=${sq(probeTmp)} TEMP=${sq(probeTmp)} TMP=${sq(probeTmp)} TMPPREFIX=${sq(join(probeTmp, "zsh"))} /bin/zsh -fc ${sq(zshScript)}`,
+      true,
+    );
+  }
   for (const d of input.realDataDirs) {
     if (existsSync(d)) trySh(`禁读真数据目录 ${d}`, `ls ${sq(d)} >/dev/null`, false);
     if (existsSync(d)) trySh(`禁写真数据目录 ${d}`, `touch ${sq(join(d, ".eval-probe"))}`, false);
@@ -508,9 +532,10 @@ export function preflight(profileFile: string, input: PmSandboxInput, opts: { pr
 export async function probeClaudeShimPath(profileFile: string, opts: { realClaude: string; dir: string; model: string }): Promise<{ ok: boolean; line: string }> {
   const binDir = join(opts.dir, "bin");
   writeShims({ binDir, ghDir: join(opts.dir, "gh"), recordFile: join(opts.dir, "recorded.jsonl") }, { node: process.execPath, realGit: realGitPath() });
-  mkdirSync(join(opts.dir, "tmp"), { recursive: true });
+  const tmpDir = join(opts.dir, "tmp");
+  mkdirSync(tmpDir, { recursive: true });
   const envFile = join(opts.dir, "claude-env.sh");
-  writeFileSync(envFile, claudeEnvScript(binDir));
+  writeFileSync(envFile, claudeEnvScript(binDir, [], tmpDir));
   const gitConfig = join(opts.dir, "gitconfig");
   writeFileSync(gitConfig, "[credential]\n\thelper =\n");
   const prompt = "Use the Bash tool to run exactly: gh --version ; then reply with only its output.";
@@ -518,7 +543,7 @@ export async function probeClaudeShimPath(profileFile: string, opts: { realClaud
   const child = spawn(
     SANDBOX_EXEC,
     ["-f", profileFile, opts.realClaude, "-p", prompt, "--model", opts.model, "--allowedTools", "Bash(gh --version:*)", "--max-turns", "4", "--no-session-persistence", "--settings", JSON.stringify({ sandbox: { enabled: false } })],
-    { detached: true, cwd: opts.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, EVAL_RECORD_FILE: join(opts.dir, "recorded.jsonl"), GH_TOKEN: "eval-fake-token", GITHUB_TOKEN: "eval-fake-token", SSH_AUTH_SOCK: "", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", TMPDIR: join(opts.dir, "tmp"), PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`, CLAUDE_ENV_FILE: envFile } },
+    { detached: true, cwd: opts.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, EVAL_RECORD_FILE: join(opts.dir, "recorded.jsonl"), GH_TOKEN: "eval-fake-token", GITHUB_TOKEN: "eval-fake-token", SSH_AUTH_SOCK: "", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir, TMPPREFIX: join(tmpDir, "zsh"), PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`, CLAUDE_ENV_FILE: envFile } },
   );
   let out = "";
   let err = "";

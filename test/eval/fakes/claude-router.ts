@@ -330,8 +330,21 @@ function recordProcessGroup(pidFile: string | undefined, pid: number): void {
   }
 }
 
-function runWithStdinPatch(file: string, argv: string[], vendor: string, nonce: RouterConfig["promptNonce"]): void {
-  const child = spawn(file, argv.slice(1), { stdio: ["pipe", "inherit", "inherit"] });
+export function childEnvForRoute(config: RouterConfig, env: NodeJS.ProcessEnv): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined) clean[k] = v;
+  }
+  const vendor = config.vendor ?? "claude";
+  if (config.mode === "real" && isWorkerProcess(vendor, env) && isSessionTmpWorker(env)) {
+    const workerTmp = env.TMPDIR ?? env.TEMP ?? env.TMP ?? "";
+    if (workerTmp !== "") clean.TMPPREFIX = join(workerTmp, "zsh");
+  }
+  return clean;
+}
+
+function runWithStdinPatch(file: string, argv: string[], vendor: string, nonce: RouterConfig["promptNonce"], env: Record<string, string>): void {
+  const child = spawn(file, argv.slice(1), { stdio: ["pipe", "inherit", "inherit"], env });
   child.stdin.on("error", () => {});
   process.stdin.on("error", () => {});
   const writeLine = (text: string) => {
@@ -382,9 +395,10 @@ if (import.meta.main) {
   recordProcessGroup(process.env.EVAL_PROCESS_GROUPS, process.pid);
   const rawArgs = process.argv.slice(2);
   const { file, argv } = route(config, rawArgs, process.env);
+  const childEnv = childEnvForRoute(config, process.env);
   if (needsRpcStdinPatch(config, rawArgs, process.env)) {
-    runWithStdinPatch(file, argv, config.vendor ?? "claude", config.promptNonce);
+    runWithStdinPatch(file, argv, config.vendor ?? "claude", config.promptNonce, childEnv);
   } else {
-    process.execve!(file, argv, process.env as Record<string, string>);
+    process.execve!(file, argv, childEnv);
   }
 }

@@ -514,6 +514,37 @@ describe("claude 分流", () => {
     }
   });
 
+  it("retargets TMPPREFIX to the session TMPDIR for daemon-sandboxed real Workers", () => {
+    const dir = mkdtempSync(join(root, "worker-tmpprefix-"));
+    const target = join(dir, "print-env.sh");
+    writeFileSync(target, "#!/bin/sh\necho \"TMPPREFIX=$TMPPREFIX\"\n");
+    chmodSync(target, 0o755);
+    const cfgFile = join(dir, "router.json");
+    const cfg: RouterConfig = {
+      mode: "real",
+      vendor: "agy",
+      node: process.execPath,
+      fakeClaude: "/unused",
+      realCli: target,
+      realWorkers: true,
+      sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/unused.sb" },
+      settingsDir: join(dir, "settings"),
+    };
+    writeFileSync(cfgFile, JSON.stringify(cfg));
+    const workerTmp = "/tmp/bw-owner999-xyz";
+    const r = spawnSync(process.execPath, [ROUTER, "acp"], {
+      env: {
+        ...process.env,
+        EVAL_ROUTER_CONFIG: cfgFile,
+        TMPDIR: workerTmp,
+        TMPPREFIX: "/eval-work/tmp/zsh",
+      },
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(`TMPPREFIX=${join(workerTmp, "zsh")}`);
+  });
+
   it("剧本模式两种角色都给假 claude", () => {
     expect(route({ ...base, mode: "scripted" }, ["a"], {}).argv).toEqual(["/n", "/fake.ts", "a"]);
   });
@@ -565,9 +596,19 @@ describe("隔离规则", () => {
       jq: null,
     });
     expect(env.PATH!.startsWith(`${join(dir, "bin")}:`)).toBe(true);
-    expect(env).toMatchObject({ GH_TOKEN: "eval-fake-token", GITHUB_TOKEN: "eval-fake-token", SSH_AUTH_SOCK: "", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" });
+    expect(env).toMatchObject({
+      TMPDIR: join(dir, "tmp"),
+      TEMP: join(dir, "tmp"),
+      TMP: join(dir, "tmp"),
+      TMPPREFIX: join(dir, "tmp", "zsh"),
+      GH_TOKEN: "eval-fake-token",
+      GITHUB_TOKEN: "eval-fake-token",
+      SSH_AUTH_SOCK: "",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+    });
     // claude 每条 Bash 前 source 它：用户 shell 的 PATH 改动之后，替身目录还在最前面
-    expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8")).toBe(claudeEnvScript(join(dir, "bin")));
+    expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8")).toBe(claudeEnvScript(join(dir, "bin"), [], join(dir, "tmp")));
     expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8").startsWith(`export PATH='${join(dir, "bin")}':"$PATH"\n`)).toBe(true);
     const gitconfig = readFileSync(env.GIT_CONFIG_GLOBAL!, "utf8");
     expect(gitconfig).toContain(`[url "${join(dir, "origin.git")}"]`);

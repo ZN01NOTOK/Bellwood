@@ -733,7 +733,11 @@ describe("M3：对话和消息", () => {
     // 同一条消息先失败、重发后又跑出结果：后来的汇报不会因为键重复被吞掉
     expect(workerMessageDedupeKey(3, "report", 41)).not.toBe(workerMessageDedupeKey(3, "turn_failed", 41));
     expect(workerMessageDedupeKey(3, "report", 42)).not.toBe(workerMessageDedupeKey(3, "report", 41));
+    expect(workerMessageDedupeKey(3, "turn_failed", null, 7)).toBe("worker:3:turn_failed:turn:7");
+    expect(workerMessageDedupeKey(3, "turn_failed", 41, 7)).toBe("worker:3:turn_failed:41");
     expect(() => workerMessageDedupeKey(3, "report", null)).toThrow();
+    expect(() => workerMessageDedupeKey(3, "report", null, 7)).toThrow();
+    expect(() => workerMessageDedupeKey(3, "turn_failed", null)).toThrow();
   });
 });
 

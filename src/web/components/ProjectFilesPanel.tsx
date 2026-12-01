@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { PmId, ProjectFileEntry, ProjectFolder, ProjectFolderId } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import type { DeviceKey } from "../devices.ts";
@@ -61,7 +61,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
 }) {
   const [relPath, navigate] = useState("");
   const [query, setQuery] = useState("");
-  const [selected, select] = useState<ProjectFileEntry | null>(null);
+  const [selectedPath, select] = useState<string | null>(null);
   const qc = useHubQueryClient();
   const client = useClient();
   const refresh = () => { void invalidateProjectFiles(qc, deviceKey, pmId); };
@@ -74,6 +74,11 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
     if (search.data?.query !== term) return [];
     return search.data.hits.map(hit => ({ key: hit.relPath, entry: { ...hit, kind: "file" as const }, sizeLabel: formatBytes(hit.size) }));
   }, [dir.data, term, search.data]);
+  const selected = selectedPath === null ? null : rows.find(row => row.entry.relPath === selectedPath && row.entry.kind === "file")?.entry;
+  const listing = term ? search : dir;
+  useEffect(() => {
+    if (selectedPath !== null && !selected && listing.isSuccess && !listing.isFetching) select(null);
+  }, [selectedPath, selected, listing.isSuccess, listing.isFetching]);
   if (folder && selected) return <WorkPanelReader layout={layout} file={projectFilePreviewOf(pmId, folder.id, selected, client.url)}
     onBack={() => select(null)} backLabel="Back to files" onClose={onClose} />;
   const pending = term ? search.isPending || search.data?.query !== term : dir.isPending;
@@ -100,7 +105,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
     {failed ? <div role="alert" className="px-5 text-minor text-danger">Can't read this folder <Button variant="ghost" size="sm" onClick={refresh}>Retry</Button></div> :
       !folder || pending || !rows.length ? <p role="status" className="px-5 py-4 text-minor text-muted-foreground">{!folder ? "No folders" : pending ? "Loading…" : term ? "No matching files" : "Empty folder"}</p> :
       <DirectoryRows key={relPath + "/" + term} rows={rows} showPath={!!term} onSelect={entry => {
-        if (entry.kind === "dir") navigate(entry.relPath); else select(entry);
+        if (entry.kind === "dir") navigate(entry.relPath); else select(entry.relPath);
       }} />}
     {(term ? search.data?.truncated : dir.data?.truncated) && <p className="px-5 py-2 text-xs text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}
   </WorkPanel>;

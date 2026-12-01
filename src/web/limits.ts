@@ -50,6 +50,7 @@ export const TOPBAR_ROUTER_INPUT_MAX_REM = 35;
 export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 
 export const FEISHU_SETUP_POLL_MS = 3_000;
+export const MAX_SIDE_CHAT_RETURN_TARGETS = 64;
 
 export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
 export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;

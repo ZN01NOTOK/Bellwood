@@ -1,7 +1,7 @@
 import { WebSocket } from "ws";
 import { WS_HEARTBEAT_MS, WS_HEARTBEAT_TEXT } from "../shared/index.ts";
 
-export function keepAlive(socket: WebSocket, intervalMs: number = WS_HEARTBEAT_MS): void {
+export function keepAlive(socket: WebSocket, intervalMs: number = WS_HEARTBEAT_MS, sendText = true): void {
   let alive = true;
   socket.on("pong", () => {
     alive = true;
@@ -14,7 +14,7 @@ export function keepAlive(socket: WebSocket, intervalMs: number = WS_HEARTBEAT_M
     }
     alive = false;
     socket.ping();
-    socket.send(WS_HEARTBEAT_TEXT);
+    if (sendText) socket.send(WS_HEARTBEAT_TEXT);
   }, intervalMs);
   timer.unref();
   socket.once("close", () => clearInterval(timer));

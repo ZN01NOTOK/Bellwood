@@ -47,6 +47,13 @@ export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 
 export const FEISHU_SETUP_POLL_MS = 3_000;
 
+export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
+export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;
+export const TERMINAL_CHAT_MIN_REM = 12.5;
+export const TERMINAL_PANE_DEFAULT_MAX_RATIO = 0.42;
+export const TERMINAL_PANE_DRAG_MAX_RATIO = 0.65;
+export const TERMINAL_PANE_KEY_STEP_PX = 24;
+export const TERMINAL_STATUS_REFRESH_MS = 5_000;
 export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;
 export const STAGED_SLOTS_MAX = 64;
 export const PROJECT_FILES_SEARCH_DEBOUNCE_MS = 180;

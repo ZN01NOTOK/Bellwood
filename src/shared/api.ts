@@ -96,6 +96,9 @@ export const API_PATHS = {
   schedule: (scheduleId: ScheduleId) => `/api/schedules/${scheduleId}`,
   commands: (conversationId: ConversationId) => `/api/conversations/${conversationId}/commands`,
   files: (conversationId: ConversationId, q: string) => `/api/conversations/${conversationId}/files?q=${encodeURIComponent(q)}`,
+  pmTerminals: (pmId: PmId) => `/api/pms/${pmId}/terminals`,
+  terminal: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}`,
+  terminalWs: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/ws`,
   pmFilesList: (pmId: PmId, folderId: ProjectFolderId, relPath: string, cursor?: string | null) => {
     const query: Record<string, string> = { folderId: String(folderId), path: relPath };
     if (cursor) query.cursor = cursor;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_OPEN_SIDE_CHATS_PER_PM,
@@ -101,6 +101,7 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     expect(button.textContent).toContain("Side chat");
     expect(button.textContent).toContain("1");
     expect(button.textContent).not.toContain("\u00b7");
+    expect(within(button).getByText("Side chat")).toHaveClass("@max-[30rem]/chat:hidden");
 
     fireEvent.mouseEnter(button);
     const tip = screen.getByRole("tooltip");

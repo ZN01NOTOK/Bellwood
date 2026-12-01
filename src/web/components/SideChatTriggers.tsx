@@ -24,11 +24,11 @@ export function SideChatHeaderButton({ openCount, disabled, busy, pmName = "the 
   const tipId = useId();
   return <Popover open={showTip} onOpenChange={setShowTip}>
     <PopoverAnchor asChild>
-      <Button variant="ghost" size="sm" className="shrink-0 px-2.5" aria-label={openCount > 0 ? `Side chat (${openCount} open)` : "Side chat"} aria-expanded={active} aria-describedby={showTip ? tipId : undefined}
+      <Button variant="ghost" size="sm" className="shrink-0 px-2.5 @max-[30rem]/chat:px-2" aria-label={openCount > 0 ? `Side chat (${openCount} open)` : "Side chat"} aria-expanded={active} aria-describedby={showTip ? tipId : undefined}
         disabled={disabled || busy} onMouseEnter={() => setShowTip(true)} onMouseLeave={() => setShowTip(false)}
         onFocus={event => setShowTip(event.currentTarget.matches(":focus-visible"))} onBlur={() => setShowTip(false)}
         onClick={() => { setShowTip(false); onStartSideChat(); }}>
-        <MessageSquare className="size-3.5" />Side chat
+        <MessageSquare className="size-3.5" /><span className="@max-[30rem]/chat:hidden">Side chat</span>
         {openCount > 0 && <span className="tabular-nums">{openCount}</span>}
       </Button>
     </PopoverAnchor>

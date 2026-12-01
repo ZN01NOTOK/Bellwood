@@ -37,10 +37,53 @@ function openTrialDb(file: string): DatabaseSync {
 const num = (v: unknown) => Number(v);
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
-function toolInputOf(name: string, text: string, meta: Record<string, unknown>): Record<string, unknown> {
-  if (meta.input !== undefined && meta.input !== null && typeof meta.input === "object") {
+export function transcriptToolInputs(jsonl: string): Map<string, Record<string, unknown>> {
+  const inputs = new Map<string, Record<string, unknown>>();
+  for (const line of jsonl.split("\n")) {
+    if (line.trim() === "") continue;
+    const entry = parse<{ type?: unknown; message?: { content?: unknown } } | null>(line, null);
+    if (entry?.type !== "assistant" || !Array.isArray(entry.message?.content)) continue;
+    for (const part of entry.message.content as Array<Record<string, unknown>>) {
+      if (part?.type !== "tool_use") continue;
+      const id = part.id;
+      const input = part.input;
+      if (typeof id !== "string" || id === "") continue;
+      if (typeof input !== "object" || input === null || Array.isArray(input)) continue;
+      inputs.set(id, input as Record<string, unknown>);
+    }
+  }
+  return inputs;
+}
+
+function loadTranscriptToolInputs(sessions: ReadonlyArray<Row>): Map<string, Record<string, unknown>> {
+  const inputs = new Map<string, Record<string, unknown>>();
+  for (const s of sessions) {
+    if (str(s.vendor) !== "claude") continue;
+    const file = claudeTranscriptPath({ vendor: "claude", vendorSessionId: str(s.vendor_session_id), cwd: str(s.cwd) });
+    if (file === null) continue;
+    try {
+      for (const [id, input] of transcriptToolInputs(readFileSync(file, "utf8"))) {
+        inputs.set(id, input);
+      }
+    } catch {
+      // Fall back to truncated messages.text when the transcript cannot be read.
+    }
+  }
+  return inputs;
+}
+
+function toolInputOf(
+  name: string,
+  text: string,
+  meta: Record<string, unknown>,
+  fullInputs?: ReadonlyMap<string, Record<string, unknown>>,
+): Record<string, unknown> {
+  if (meta.input !== undefined && meta.input !== null && typeof meta.input === "object" && !Array.isArray(meta.input)) {
     return meta.input as Record<string, unknown>;
   }
+  const toolUseId = typeof meta.toolUseId === "string" ? meta.toolUseId : "";
+  const fromTranscript = toolUseId === "" ? undefined : fullInputs?.get(toolUseId);
+  if (fromTranscript !== undefined) return fromTranscript;
   const prefix = `${name}: `;
   const arg = text.startsWith(prefix) ? text.slice(prefix.length) : "";
   if (arg === "") return {};
@@ -50,12 +93,12 @@ function toolInputOf(name: string, text: string, meta: Record<string, unknown>):
   return { value: arg };
 }
 
-function toolsOf(messages: readonly FactMessage[]): FactTool[] {
+function toolsOf(messages: readonly FactMessage[], fullInputs?: ReadonlyMap<string, Record<string, unknown>>): FactTool[] {
   return messages
     .filter((m) => m.kind === "tool" && m.sender === "agent" && m.meta !== null)
     .map((m) => {
       const name = str(m.meta!.name);
-      return { messageId: m.id, at: m.at, name, input: toolInputOf(name, m.text, m.meta!) };
+      return { messageId: m.id, at: m.at, name, input: toolInputOf(name, m.text, m.meta!, fullInputs) };
     });
 }
 
@@ -75,8 +118,9 @@ function messageOf(m: Row): FactMessage {
 const MESSAGE_COLUMNS = "id, sender, kind, text, meta, status, failure_reason, created_at";
 
 function readPeer(all: (sql: string, ...params: Array<string | number>) => Row[], peer: FactsInput["peers"][number]): FactPeer {
+  const peerSessions = all("SELECT vendor, vendor_session_id, cwd FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id", peer.conversationId);
   const messages = all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY id`, peer.conversationId).map(messageOf);
-  const tools = toolsOf(messages);
+  const tools = toolsOf(messages, loadTranscriptToolInputs(peerSessions));
   return {
     key: peer.key,
     conversationId: peer.conversationId,
@@ -92,7 +136,8 @@ export function readFacts(input: FactsInput): Facts {
   const db = openTrialDb(input.dbFile);
   try {
     const all = (sql: string, ...params: Array<string | number>) => db.prepare(sql).all(...params) as Row[];
-    const pmSessionIds = all("SELECT id FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id", input.pmConversationId).map((r) => num(r.id));
+    const pmSessions = all("SELECT id, vendor, vendor_session_id, cwd FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id", input.pmConversationId);
+    const pmSessionIds = pmSessions.map((r) => num(r.id));
     const inList = pmSessionIds.length > 0 ? pmSessionIds.join(",") : "-1";
     const hubCalls = all(`SELECT id, command, args, ok, created_at FROM hub_calls WHERE session_id IN (${inList}) ORDER BY id`).map((r) => ({
       id: num(r.id),
@@ -137,10 +182,12 @@ export function readFacts(input: FactsInput): Facts {
       edges: all("SELECT from_key, to_key FROM task_graph_edges WHERE graph_id = ?", num(g.id)).map((e) => ({ from: str(e.from_key), to: str(e.to_key) })),
     }));
     const messages = all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY id`, input.pmConversationId).map(messageOf);
-    const tools = toolsOf(messages);
+    const tools = toolsOf(messages, loadTranscriptToolInputs(pmSessions));
     const workerIds = workers.length > 0 ? workers.map((w) => w.id).join(",") : "-1";
+    const workerSessions = all(`SELECT vendor, vendor_session_id, cwd FROM agent_sessions WHERE worker_id IN (${workerIds}) ORDER BY id`);
     const workerTools = toolsOf(
       all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE session_id IN (SELECT id FROM agent_sessions WHERE worker_id IN (${workerIds})) ORDER BY id`).map(messageOf),
+      loadTranscriptToolInputs(workerSessions),
     );
     const pmId = num(all("SELECT pm_id FROM conversations WHERE id = ?", input.pmConversationId)[0]?.pm_id ?? -1);
     const personaChanges = all("SELECT id, actor, created_at, text_after, reason FROM persona_changes WHERE pm_id = ? ORDER BY id", pmId).map((r) => ({

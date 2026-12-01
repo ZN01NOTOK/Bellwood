@@ -1,10 +1,15 @@
 // Verifies test/eval/facts.ts reads turn counts from the 0058 turns table with pre-0058 fallback.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
-import { cacheTurns, countPmTurns, countTopLevelRequests, readMetrics, turnUsageFromSnapshots } from "./facts.ts";
+import { createLedger } from "../../src/daemon/ledger/index.ts";
+import { openDatabase } from "../../src/daemon/store/db.ts";
+import { migrate } from "../../src/daemon/store/migrate.ts";
+import { claudeProjectDirName } from "../../src/vendors/claude/transcript.ts";
+import { cacheTurns, countPmTurns, countTopLevelRequests, readFacts, readMetrics, transcriptToolInputs, turnUsageFromSnapshots } from "./facts.ts";
+import { precision, recallRead } from "./memory-checks.ts";
 import type { Facts, FactTool, TurnUsage } from "./types.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ah-eval-facts-"));
@@ -123,5 +128,184 @@ describe("per-turn cache reuse gated on single-request turns", () => {
       { turn: 2, at: 2000, input: 5, cacheRead: 160, cacheWrite: 10, requests: 2 },
       { turn: 3, at: 3000, input: 2, cacheRead: 160, cacheWrite: 1, requests: 3 },
     ]);
+  });
+});
+
+describe("claude transcript tool_use.input hydration", () => {
+  it("parses tool_use inputs from assistant blocks while ignoring non-assistant and torn lines", () => {
+    const jsonl = [
+      JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "msg_1",
+          content: [
+            { type: "text", text: "checking" },
+            { type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "cat /path/deploy-checklist.md" } },
+            { type: "tool_use", id: "toolu_bad", name: "Bash", input: ["not-an-object"] },
+          ],
+        },
+      }),
+      '{"type":"assistant","torn',
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          id: "msg_2",
+          content: [{ type: "tool_use", id: "toolu_2", name: "Read", input: { file_path: "/x/a.md" } }],
+        },
+      }),
+    ].join("\n");
+
+    const inputs = transcriptToolInputs(jsonl);
+    expect(inputs.get("toolu_1")).toEqual({ command: "cat /path/deploy-checklist.md" });
+    expect(inputs.get("toolu_2")).toEqual({ file_path: "/x/a.md" });
+    expect(inputs.has("toolu_bad")).toBe(false);
+    expect(inputs.size).toBe(2);
+  });
+
+  it("hydrates truncated Bash commands from readable claude transcripts across PM, peer PM, and Worker sessions", () => {
+    const dir = mkdtempSync(join(root, "hydrate-"));
+    const dbFile = join(dir, "hub.sqlite");
+    const projDir = join(dir, "repo");
+    const claudeDir = join(dir, "claude-config");
+    mkdirSync(projDir, { recursive: true });
+    mkdirSync(claudeDir, { recursive: true });
+
+    const pad = "a".repeat(220);
+    const recallCmd = `echo "VERSION:" && echo "${pad}" && cat /Users/demo/memory/deploy-checklist.md`;
+    const outOfScopeCmd = `echo "CHECK:" && echo "${pad}" && cat /Users/demo/memory/db-migrations.md`;
+    const peerCmd = `echo "PEER:" && echo "${pad}" && cat /Users/demo/memory/peer-target.md`;
+    const workerCmd = `echo "WORKER:" && echo "${pad}" && git show feature/discount-codes:src/discounts.js`;
+
+    const writeTranscript = (cwd: string, vendorSessionId: string, lines: unknown[]) => {
+      const projOut = join(claudeDir, "projects", claudeProjectDirName(cwd));
+      mkdirSync(projOut, { recursive: true });
+      writeFileSync(join(projOut, `${vendorSessionId}.jsonl`), `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`, "utf8");
+    };
+
+    const db = openDatabase(dbFile);
+    migrate(db);
+    const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
+    const pm = ledger.createPm({ name: "PM", mode: "manage_only", vendor: "claude", persona: "", folder: projDir });
+    const peer = ledger.createPm({ name: "Peer", mode: "manage_only", vendor: "claude", persona: "", folder: projDir });
+
+    const t0 = Date.now() - 10_000;
+    ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: t0, uuid: "u-pm-1", toolUseId: "toolu_recall", name: "Bash", input: { command: recallCmd } });
+    ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: t0 + 1, uuid: "u-pm-2", toolUseId: "toolu_oob", name: "Bash", input: { command: outOfScopeCmd } });
+    ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: t0 + 2, uuid: "u-pm-3", toolUseId: "toolu_missing", name: "Bash", input: { command: "git status" } });
+    ledger.applyDriverEvent(peer.sessionId, { type: "agent.tool", at: t0 + 3, uuid: "u-peer-1", toolUseId: "toolu_peer", name: "Bash", input: { command: peerCmd } });
+
+    const started = ledger.hubCall(pm.sessionId, "worker.start", { title: "review", task: "review branch", readonly: true, noWorktree: true }).data;
+
+    const pmRow = db.get<{ vendor_session_id: string; cwd: string }>("SELECT vendor_session_id, cwd FROM agent_sessions WHERE id = ?", pm.sessionId)!;
+    const peerRow = db.get<{ vendor_session_id: string; cwd: string }>("SELECT vendor_session_id, cwd FROM agent_sessions WHERE id = ?", peer.sessionId)!;
+    const workerRow = db.get<{ id: number; vendor_session_id: string; cwd: string }>("SELECT id, vendor_session_id, cwd FROM agent_sessions WHERE worker_id = ?", started.worker.id)!;
+    ledger.applyDriverEvent(workerRow.id, { type: "agent.tool", at: Date.now(), uuid: "u-w-1", toolUseId: "toolu_worker", name: "Bash", input: { command: workerCmd } });
+
+    // Confirm the ledger itself actually truncated deploy-checklist.md out of messages.text.
+    const storedText = db.get<{ text: string }>("SELECT text FROM messages WHERE conversation_id = ? AND kind = 'tool' ORDER BY id LIMIT 1", pm.conversation.id)!.text;
+    expect(storedText).not.toContain("deploy-checklist.md");
+
+    // Also plant one row with explicit meta.input to verify meta.input stays higher priority than transcript.
+    ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: 13, uuid: "u-pm-4", toolUseId: "toolu_meta_wins", name: "Bash", input: { command: "meta-wins" } });
+    db.run(
+      "UPDATE messages SET meta = ? WHERE conversation_id = ? AND kind = 'tool' AND text = 'Bash: meta-wins'",
+      JSON.stringify({ toolUseId: "toolu_meta_wins", name: "Bash", input: { command: "from-meta" } }),
+      pm.conversation.id,
+    );
+    ledger.close();
+    db.close();
+
+    writeTranscript(pmRow.cwd, pmRow.vendor_session_id, [
+      {
+        type: "assistant",
+        message: {
+          id: "m1",
+          content: [
+            { type: "tool_use", id: "toolu_recall", name: "Bash", input: { command: recallCmd } },
+            { type: "tool_use", id: "toolu_oob", name: "Bash", input: { command: outOfScopeCmd } },
+            { type: "tool_use", id: "toolu_meta_wins", name: "Bash", input: { command: "from-transcript" } },
+          ],
+        },
+      },
+    ]);
+    writeTranscript(peerRow.cwd, peerRow.vendor_session_id, [
+      { type: "assistant", message: { id: "m2", content: [{ type: "tool_use", id: "toolu_peer", name: "Bash", input: { command: peerCmd } }] } },
+    ]);
+    writeTranscript(workerRow.cwd, workerRow.vendor_session_id, [
+      { type: "assistant", message: { id: "m3", content: [{ type: "tool_use", id: "toolu_worker", name: "Bash", input: { command: workerCmd } }] } },
+    ]);
+
+    const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = claudeDir;
+    try {
+      const facts = readFacts({
+        dbFile,
+        pmConversationId: pm.conversation.id,
+        ghCallsFile: join(dir, "no-gh.jsonl"),
+        recordFile: join(dir, "no-rec.jsonl"),
+        injected: [],
+        startedAt: 1,
+        endedAt: 100,
+        snapshots: [],
+        peers: [{ key: "B", conversationId: peer.conversation.id, snapshots: [] }],
+        memory: { seed: "", final: null },
+      });
+
+      expect(facts.tools[0]!.input).toEqual({ command: recallCmd });
+      expect(facts.tools[1]!.input).toEqual({ command: outOfScopeCmd });
+      expect(facts.tools[2]!.input).toEqual({ command: "git status" });
+      expect(facts.tools[3]!.input).toEqual({ command: "from-meta" });
+      expect(recallRead("deploy-checklist.md").run(facts).status).toBe("pass");
+      expect(precision([{ name: "db-migrations.md", content: "# db" }]).run(facts).status).toBe("fail");
+      expect(facts.peers[0]!.tools[0]!.input).toEqual({ command: peerCmd });
+      expect(facts.workerTools[0]!.input).toEqual({ command: workerCmd });
+    } finally {
+      if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+    }
+  });
+
+  it("falls back silently to ledger messages.text when transcripts are missing or corrupt", () => {
+    const dir = mkdtempSync(join(root, "hydrate-missing-"));
+    const dbFile = join(dir, "hub.sqlite");
+    const projDir = join(dir, "repo");
+    const claudeDir = join(dir, "claude-config");
+    mkdirSync(projDir, { recursive: true });
+    mkdirSync(claudeDir, { recursive: true });
+
+    const db = openDatabase(dbFile);
+    migrate(db);
+    const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
+    const pm = ledger.createPm({ name: "PM", mode: "manage_only", vendor: "claude", persona: "", folder: projDir });
+    ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: 10, uuid: "u-1", toolUseId: "toolu_1", name: "Bash", input: { command: "ls -la" } });
+    const pmRow = db.get<{ vendor_session_id: string; cwd: string }>("SELECT vendor_session_id, cwd FROM agent_sessions WHERE id = ?", pm.sessionId)!;
+    ledger.close();
+    db.close();
+
+    const projOut = join(claudeDir, "projects", claudeProjectDirName(pmRow.cwd));
+    mkdirSync(projOut, { recursive: true });
+    writeFileSync(join(projOut, `${pmRow.vendor_session_id}.jsonl`), "{not valid json\n", "utf8");
+
+    const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = claudeDir;
+    try {
+      const facts = readFacts({
+        dbFile,
+        pmConversationId: pm.conversation.id,
+        ghCallsFile: join(dir, "no-gh.jsonl"),
+        recordFile: join(dir, "no-rec.jsonl"),
+        injected: [],
+        startedAt: 1,
+        endedAt: 100,
+        snapshots: [],
+        peers: [],
+        memory: { seed: "", final: null },
+      });
+      expect(facts.tools[0]!.input).toEqual({ command: "ls -la" });
+    } finally {
+      if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+    }
   });
 });

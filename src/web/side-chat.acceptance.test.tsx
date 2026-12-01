@@ -2,9 +2,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_OPEN_SIDE_CHATS_PER_PM, defaultLookOf, type WorkerMessageMeta } from "../shared/index.ts";
+import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { BUBBLE, MessageBubble, PendingBubble } from "./components/Messages.tsx";
-import { ReturnToPmDialog } from "./components/ReturnToPmDialog.tsx";
+import { SideChatReturnPanel } from "./components/SideChatActionBar.tsx";
 import { BusyDraftSideChatButton, SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
 import { ThreadCard } from "./components/ThreadCard.tsx";
 import { canMoveDraftToSideChat, openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
@@ -119,7 +120,7 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
     ).toBe(false);
   });
 
-  it("S1/S3/S4/S9: renders header trigger, busy draft trigger, and ReturnToPmDialog without explanatory subtext", () => {
+  it("S1/S3/S4/S9: renders header trigger, busy draft trigger, and SideChatReturnPanel without explanatory subtext", () => {
     const onStart = vi.fn();
     const onMove = vi.fn();
     const onSubmit = vi.fn(async () => {});
@@ -128,18 +129,18 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
       <>
         <SideChatHeaderButton openCount={1} disabled={false} onStartSideChat={onStart} />
         <BusyDraftSideChatButton visible onMoveDraftToSideChat={onMove} />
-        <ReturnToPmDialog
-          open
+        <SideChatReturnPanel
           pmName="Lin"
           conversationId={101}
           initialSummary="结论：按 WorkerKind 扩展复用。"
-          onOpenChange={vi.fn()}
+          onCancel={vi.fn()}
           onSubmit={onSubmit}
         />
       </>,
     );
-    expect(screen.getByRole("button", { name: /side chat/i })).toBeTruthy();
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Side chat (1 open)" }));
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("S12: renders user message bubbles with rounded-sm (8px) corners matching the approved prototypes", () => {
@@ -179,14 +180,26 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
 });
 
 it("marks an invalid summary and clears the error when editing", () => {
-  render(<ReturnToPmDialog open conversationId={1} pmName="Lin" onOpenChange={vi.fn()} onSubmit={vi.fn()} />);
+  render(<SideChatReturnPanel conversationId={1} pmName="Lin" onCancel={vi.fn()} onSubmit={vi.fn()} />);
   const field = screen.getByRole("textbox", { name: "Summary" });
   fireEvent.change(field, { target: { value: "A".repeat(8001) } });
-  fireEvent.click(screen.getByRole("button", { name: "Send side chat summary to Lin" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send to PM & close" }));
   expect(screen.getByRole("alert")).toHaveTextContent("Summary is too long");
   expect(field).toHaveAttribute("aria-invalid", "true");
   fireEvent.change(field, { target: { value: "Ready" } });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(field).toHaveClass("focus:field-focus");
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("h-8");
+});
+
+it("edits a side chat title in the work panel", async () => {
+  render(<WorkerDetailHeader title="Layout" sideChat renameConversationId={101} status="done"
+    backLabel="Back" facts={{ model: null, duration: null, branch: null, readonly: true }}
+    onBack={vi.fn()} onEnd={null} onStop={null} />);
+  fireEvent.click(screen.getByRole("button", { name: "More worker actions" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+  expect(screen.getByRole("textbox", { name: "Side chat title" })).toHaveValue("Layout");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("textbox", { name: "Side chat title" })).toBeNull();
 });

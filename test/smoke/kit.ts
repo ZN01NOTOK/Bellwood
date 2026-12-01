@@ -127,7 +127,7 @@ export async function startTestHub(): Promise<TestHub> {
   const folder = realpathSync.native(mkdtempSync(join(shortTmp(), "ah-project-")));
   const db = openTestDb();
   const ledger = createLedger(db, { pmHomeRoot: join(dataDir, "pm-home"), dataHome: dataDir, worktreesDir: join(dataDir, "worktrees") });
-  const pm = ledger.createPm({ name: "冒烟", mode: "hands_on", persona: "", defaultModel: null });
+  const pm = ledger.createPm({ name: "冒烟", persona: "", defaultModel: null });
   ledger.hubCall(pm.sessionId, "project.create", { folder });
   const worker = ledger.hubCall(pm.sessionId, "worker.start", { title: "冒烟", task: "冒烟测试用的 Worker", noWorktree: true }).data.worker;
   const sessionId = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", worker.id)!.id as SessionId;

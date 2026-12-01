@@ -10,7 +10,7 @@ afterEach(async () => {
   await env?.cleanup();
 });
 
-const pm = (name: string): CreatePmRequest => ({ name, mode: "manage_only", persona: "" });
+const pm = (name: string): CreatePmRequest => ({ name, persona: "" });
 const createdPm = (messages: readonly WsServerMessage[], pmId: number) => messages.filter((m) => m.type === "pm.created" && m.data.pm.id === pmId);
 
 describe("change stream recovery across daemon restarts", { timeout: 60_000 }, () => {

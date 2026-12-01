@@ -294,7 +294,7 @@ for (const sandboxed of [false, true]) {
       await run("git status\ngit log -1\ngit branch\ngit push");
       expect(readFileSync(recordFile, "utf8")).toContain('"tool":"git"');
       await run(`${quote(process.execPath)} -e ${quote("const fs=require('fs');fs.realpathSync(process.cwd());fs.realpathSync(process.argv[1])")} ${quote(join(repo, "node_modules/vitest"))}`);
-      for (const command of ["status", "ask --stdin", "worker start --title probe --stdin", "worker show 1", "worker end 1", "graph create --stdin", "graph show 1", "persona show", "persona edit --text probe --reason probe"]) {
+      for (const command of ["status", "ask --stdin", "worker start --title probe --stdin", "worker show 1", "worker end 1", "graph create --stdin", "graph show 1", "memory show", "memory set --text probe --reason probe"]) {
         expect(await run(`echo '{"nodes":[]}' | hub ${command}`)).toContain("eval-hub-ok");
       }
       expect(calls).toHaveLength(9);

@@ -508,7 +508,7 @@ describe("Claude unstarted batch cancel and post-ack timer regressions", () => {
     const home = mkdtempSync(join(tmpdir(), "bellwood-claude-cancel-ledger-"));
     let now = 10_000;
     const ledger = createLedger(db, { now: () => now++, pmHomeRoot: home });
-    const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "" });
+    const created = ledger.createPm({ name: "PM", persona: "" });
     const conversationId = created.conversation.id;
     const sessionId = created.sessionId;
     const caps = ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"];

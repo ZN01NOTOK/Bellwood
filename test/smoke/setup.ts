@@ -33,7 +33,7 @@ export async function runSetup(outcomes: Outcome[], only: (name: string) => bool
         "按汇报格式汇报，摘要里写通过了几条测试。",
       ].join("\n"),
     });
-    const { conversationId: chat } = await smoke.client.createPm({ name: "小林", mode: "hands_on", defaultModel: MODEL, persona: "小林：简洁、直接。", folder: dir });
+    const { conversationId: chat } = await smoke.client.createPm({ name: "小林", defaultModel: MODEL, persona: "小林：简洁、直接。", folder: dir });
     const command = `${hub} project setup --stdin < ${tasks}/setup.txt && ${hub} worker start --title 跑测试 --stdin < ${tasks}/task.txt`;
     await smoke.ask(chat, `用 Bash 原样运行下面这一条命令（不要拆开，不要改），运行完只回复“派了”：\n\n${command}`);
     const setupCommand = smoke.query<{ setup_command: string | null }>("SELECT setup_command FROM projects")[0]?.setup_command;

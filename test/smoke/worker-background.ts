@@ -1,6 +1,6 @@
 // Exercise held Worker reports with a real ledger, Claude driver, and web server without starting the daemon.
 // （和 S26 一样直接用驱动层：守护进程的 Worker 会话要包 sandbox-exec，在已经被 OS 沙箱包着的 Worker 里跑冒烟时套不上；
-// 要整条路走守护进程的是 m3.ts 的 S21、S21b）。Worker 的提示词用真的（buildLaunchPrompt，含“长命令放后台”那条）。
+// 要整条路走守护进程的是 m3.ts 的 S21、S21b）。Worker 的提示词用真的（systemPromptOf，含“长命令放后台”那条）。
 // S33 任务里放一个后台 sleep 90：第一轮结束时还有后台命令，不出汇报、会话显示在等后台命令（网页同时开着，可以截图）；
 //     跑完 claude 自己开一轮，项目经理那边只出一行汇报，带 BG-DONE。
 // S33b 等后台命令时项目经理收工：后台的 sleep 跟着停，不出汇报。
@@ -14,7 +14,7 @@ import { workerEventOf, type SessionId, type WorkerMessageMeta } from "../../src
 import { DEFAULT_STATIC_DIR } from "../../src/daemon/daemon.ts";
 import { createClaudeDriver } from "../../src/vendors/claude/driver.ts";
 import { createLedger } from "../../src/daemon/ledger/index.ts";
-import { buildLaunchPrompt } from "../../src/daemon/prompt.ts";
+import { systemPromptOf } from "../../src/daemon/test-helpers.ts";
 import { createSessionStore } from "../../src/daemon/store/index.ts";
 import { openTestDb } from "../../src/daemon/store/test-helpers.ts";
 import { startUiServer } from "../../src/daemon/ui-server/server.ts";
@@ -43,7 +43,7 @@ async function withWorker(sleepSec: number, fn: (w: {
   mkdirSync(folder, { recursive: true });
   const db = openTestDb();
   const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "home"), worktreesDir: join(dir, "home", "worktrees") });
-  const pm = ledger.createPm({ name: "小林", mode: "hands_on", persona: "", defaultModel: MODEL });
+  const pm = ledger.createPm({ name: "小林", persona: "", defaultModel: MODEL });
   ledger.hubCall(pm.sessionId, "project.create", { folder });
   const worker = ledger.hubCall(pm.sessionId, "worker.start", { title: "后台命令", task: task(sleepSec), noWorktree: true, model: MODEL }).data.worker;
   const sessionId = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", worker.id)!.id as SessionId;
@@ -55,7 +55,7 @@ async function withWorker(sleepSec: number, fn: (w: {
     store,
     prepareLaunch: async (row) => {
       const promptFile = join(launchDir, `${row.id}.md`);
-      writeFileSync(promptFile, buildLaunchPrompt(ledger.getLaunchContext(row.id), row.cwd));
+      writeFileSync(promptFile, systemPromptOf(ledger.getLaunchContext(row.id), row.cwd));
       return { promptFile, env: {}, fingerprint: "" };
     },
     log: (l) => console.log(`  [driver] ${l}`),

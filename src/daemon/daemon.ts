@@ -483,6 +483,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       launchDir: paths.launchDir,
       dataDir,
       stateDir,
+      pmMemoryDir,
       worktreesDir,
       protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir),
       getLaunchContext: (sessionId) => ledger.getLaunchContext(sessionId),
@@ -496,7 +497,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       capabilityInventory,
       sessionTmp: sessionScope.tmp, sessionTagNonce: sessionScope.tagNonce, parentSessionTag: sessionScope.parentTag,
     });
-    const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since), paths.launchDir);
+    const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since));
     const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, prepareLaunch, personaNote, pmMemoryDir, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
     const driver = createMultiVendorDriver({
       store: sessions,

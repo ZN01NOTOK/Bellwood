@@ -4,14 +4,14 @@ import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "oxc-parser";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildLaunchPrompt, buildWorkerFirstMessage, buildWorkerSystemPrompt } from "./daemon/prompt.ts";
+import { buildSystemPrompt, buildWorkerFirstMessage } from "./daemon/prompt.ts";
 import { buildRouterSystemPrompt } from "./daemon/router/prompt.ts";
 import { buildCatalogSystemPrompt } from "./daemon/project-catalog/prompt.ts";
 import { taskGraphManualNote } from "./daemon/task-graph-skill.ts";
 import { handoverRequestText } from "./daemon/ledger/handover-text.ts";
-import { card, noProjectContext, projectContext, workerContext } from "./daemon/test-helpers.ts";
+import { card, noProjectContext, projectContext, systemPromptOf, workerContext } from "./daemon/test-helpers.ts";
 import { HUB_USAGE } from "./hub/usage.ts";
-import { PM_MODES, TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "./shared/index.ts";
+import { TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "./shared/index.ts";
 import {
   auditShippedPromptSurfaces,
   describeWorkflowOverfitViolation,
@@ -256,12 +256,14 @@ function renderedTexts(): Array<{ name: string; text: string }> {
     { name: "handover request (manual forked)", text: handoverRequestText({ auto: false, transcriptPath: "/logs/t.jsonl", forked: true }) },
   ];
   for (const vendor of AGENT_VENDORS) {
-    for (const mode of PM_MODES) {
-      const pm = { ...projectContext().pm, vendor, mode };
-      texts.push({ name: `PM prompt (${vendor}, ${mode})`, text: buildLaunchPrompt(projectContext({ pm, project }), cwd) });
-      texts.push({ name: `PM prompt without project (${vendor}, ${mode})`, text: buildLaunchPrompt(noProjectContext({ pm }), cwd) });
-    }
-    texts.push({ name: `Worker prompt (${vendor})`, text: buildWorkerSystemPrompt({ ...workerContext({ readonly: true }), vendor, project }, cwd) });
+    const pm = { ...projectContext().pm, vendor };
+    texts.push({ name: `PM prompt (${vendor})`, text: systemPromptOf(projectContext({ pm, project }), cwd, "/data/state/launch/7") });
+    texts.push({ name: `PM prompt without project (${vendor})`, text: systemPromptOf(noProjectContext({ pm }), cwd) });
+    texts.push({ name: `Worker prompt (${vendor})`, text: systemPromptOf({ ...workerContext({ readonly: true }), vendor, project }, cwd) });
+    texts.push({
+      name: `Side chat prompt (${vendor})`,
+      text: buildSystemPrompt({ kind: "side_chat", pm: { id: 1, name: "PM" }, workspace: null, memory: { dir: "/data/state/launch/9/pm-memory", resident: "" } }, vendor, { cwd }),
+    });
   }
   const worker = { id: 5, title: "fix login", workspace: "worktree" as const, worktreePath: "/w/5", branch: "hub/5", readonly: false };
   const task = "Fix the login button.";
@@ -286,7 +288,7 @@ describe("product text holds in any project", () => {
       "改动可能碰到别处，诸如 src/shared/limits.ts 这类共享阈值文件。",
       "项目托管在 GitHub 的话，等检查用 `gh pr checks <PR 号> --watch`。",
       "如果项目用 pnpm，依赖用 `pnpm install` 装。",
-      "长文本用 --stdin 从标准输入读，例如：\n  hub persona edit --stdin <<'EOF'\n  正文\n  EOF",
+      "长文本用 --stdin 从标准输入读，例如：\n  hub memory set --stdin <<'EOF'\n  正文\n  EOF",
       "bash、zsh 用 `--stdin <<'EOF'`；PowerShell 用单引号 here-string 管道传入。",
       "主干叫 main、远端叫 origin 的话，用 `git diff --name-only origin/main...HEAD` 列出改动。",
       "macOS、Linux 用守护进程的 $SHELL -c 跑，Windows 依次找 Git Bash、PowerShell 7、cmd。",

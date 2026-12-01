@@ -12,71 +12,83 @@ let f: ReturnType<typeof workerOpsFixture>;
 beforeEach(() => { f = workerOpsFixture(); });
 afterEach(async () => { await f.close(); });
 
-const emit = (event: DriverEvent, sessionId: SessionId = f.pm.sessionId) => f.ledger.applyDriverEvent(sessionId, event);
-const tool = (name: string, id: string, sessionId?: SessionId, input: unknown = {}) => emit({
+const emit = (event: DriverEvent, sessionId: SessionId) => f.ledger.applyDriverEvent(sessionId, event);
+const tool = (name: string, id: string, sessionId: SessionId, input: unknown = {}) => emit({
   type: "agent.tool", name, uuid: id, toolUseId: id, input, at: f.now(),
 }, sessionId);
 const reminders = () => f.db.all<{ id: number }>(`SELECT id FROM messages WHERE ${CHECKLIST_REMINDER_SQL} ORDER BY id`);
-const endTurn = () => emit({ type: "turn.ended", messageIds: [], at: f.now(), ok: true, interrupted: false, durationMs: 1 });
+const endTurn = (sessionId: SessionId) => emit({ type: "turn.ended", messageIds: [], at: f.now(), ok: true, interrupted: false, durationMs: 1 }, sessionId);
 
-it("queues a hidden reminder after an edit, at most once per turn and once pending per session", () => {
+function startWorker(vendor: "claude" | "pi" | "agy" | "codex" | "opencode" | "kimi" = "claude", title = "Edit a file") {
+  const { worker } = f.hub("worker.start", { title, task: "Make the edit.", vendor, noWorktree: true }).data;
+  const sessionId = f.sessionOf(worker.id);
+  const conversationId = f.db.get<{ conversation_id: number }>("SELECT conversation_id FROM agent_sessions WHERE id = ?", sessionId)!.conversation_id;
+  emit({ type: "turn.started", at: f.now() }, sessionId);
+  return { worker, sessionId, conversationId };
+}
+
+it("never reminds a PM session, even after edits or multiple commands", () => {
+  tool("Edit", "pm-edit", f.pm.sessionId);
+  tool("Bash", "pm-cmd-1", f.pm.sessionId);
+  tool("Bash", "pm-cmd-2", f.pm.sessionId);
+  expect(reminders()).toEqual([]);
+});
+
+it("queues a hidden reminder after a Worker edit, at most once per turn and once pending per session", () => {
+  const { sessionId, conversationId: id } = startWorker();
   const changes: number[] = [];
   f.ledger.onChange((change) => {
     if (change.type === "message.created" || change.type === "message.updated") changes.push(change.data.message.id);
   });
-  tool("Read", "read");
-  tool("Bash", "one-command");
-  tool("Bash", "one-command");
+  tool("Read", "read", sessionId);
+  tool("Bash", "one-command", sessionId);
+  tool("Bash", "one-command", sessionId);
   expect(reminders()).toEqual([]);
-  tool("Edit", "missed");
-  tool("Write", "another");
+  tool("Edit", "missed", sessionId);
+  tool("Write", "another", sessionId);
   const [reminder] = reminders();
   expect(reminders()).toHaveLength(1);
   expect(f.ledger.getMessage(reminder!.id)).toMatchObject({
-    sender: "system", status: "queued", meta: { event: CHECKLIST_REMINDER_EVENT, sessionId: f.pm.sessionId },
+    sender: "system", status: "queued", meta: { event: CHECKLIST_REMINDER_EVENT, sessionId },
   });
   expect(listActions(f.db)).toContainEqual(expect.objectContaining({
-    type: "session.send", params: { sessionId: f.pm.sessionId, messageId: reminder!.id, source: "system", rider: true },
+    type: "session.send", params: { sessionId, messageId: reminder!.id, source: "system", rider: true },
   }));
 
-  endTurn();
-  tool("Edit", "missed-next-turn");
+  endTurn(sessionId);
+  tool("Edit", "missed-next-turn", sessionId);
   expect(reminders()).toEqual([reminder]);
-  emit({ type: "message.delivered", messageIds: [reminder!.id], at: f.now(), midTurn: true });
-  emit({ type: "message.processing", messageIds: [reminder!.id], at: f.now(), midTurn: true });
-  tool("Edit", "same-turn");
+  emit({ type: "message.delivered", messageIds: [reminder!.id], at: f.now(), midTurn: true }, sessionId);
+  emit({ type: "message.processing", messageIds: [reminder!.id], at: f.now(), midTurn: true }, sessionId);
+  tool("Edit", "same-turn", sessionId);
   expect(reminders()).toEqual([reminder]);
   expect(changes).not.toContain(reminder!.id);
-  const id = f.pm.conversation.id;
   expect(f.ledger.messagesBefore(id, Number.MAX_SAFE_INTEGER).messages.some(isChecklistReminder)).toBe(false);
   expect(f.ledger.messagesAfter(id, 0, 100).some(isChecklistReminder)).toBe(false);
   expect(f.ledger.snapshot().conversations.find((entry) => entry.conversation.id === id)?.messages.some(isChecklistReminder)).toBe(false);
 
-  emit({ type: "turn.started", at: f.now() });
-  tool("Edit", "missed-third-turn");
+  emit({ type: "turn.started", at: f.now() }, sessionId);
+  tool("Edit", "missed-third-turn", sessionId);
   expect(reminders()).toHaveLength(2);
 });
 
-it("counts hub checklist updates in a Worker turn independently of the PM", () => {
-  const { worker } = f.hub("worker.start", {
+it("counts hub checklist updates per Worker session independently", () => {
+  const { worker: first } = f.hub("worker.start", {
     title: "Inspect files", task: "Check the list.", vendor: "pi", readonly: true, noWorktree: true,
   }).data;
-  const workerId = f.sessionOf(worker.id);
-  emit({ type: "turn.started", at: f.now() }, workerId);
-  f.ledger.hubCall(workerId, "checklist", { kind: "set", titles: ["Inspect"] });
-  tool("bash", "first-command", workerId);
-  tool("bash", "second-command", workerId);
+  const firstSession = f.sessionOf(first.id);
+  const { sessionId: secondSession } = startWorker("claude", "Second edit");
+  emit({ type: "turn.started", at: f.now() }, firstSession);
+  f.ledger.hubCall(firstSession, "checklist", { kind: "set", titles: ["Inspect"] });
+  tool("bash", "first-command", firstSession);
+  tool("bash", "second-command", firstSession);
   expect(reminders()).toEqual([]);
-  tool("Edit", "pm-missed");
-  expect(reminders().map(({ id }) => f.ledger.getMessage(id)?.sessionId)).toEqual([f.pm.sessionId]);
+  tool("Edit", "second-missed", secondSession);
+  expect(reminders().map(({ id }) => f.ledger.getMessage(id)?.sessionId)).toEqual([secondSession]);
 });
 
 it.each(["sequential", "parallel"])("does not remind after a Pi checklist command with %s work", (order) => {
-  const { worker } = f.hub("worker.start", {
-    title: "Edit a file", task: "Make the edit.", vendor: "pi", noWorktree: true,
-  }).data;
-  const sessionId = f.sessionOf(worker.id);
-  emit({ type: "turn.started", at: f.now() }, sessionId);
+  const { sessionId } = startWorker("pi");
   tool("bash", "first-command", sessionId, { command: "pwd" });
   tool("bash", "checklist-call", sessionId, { command: 'hub checklist set "Edit the file"' });
   expect(reminders()).toEqual([]);
@@ -94,11 +106,7 @@ it.each([
   { vendor: "opencode", todo: "todowrite", work: "shell" },
   { vendor: "kimi", todo: "SetTodoList", work: "Bash" },
 ] as const)("credits $todo before its checklist snapshot arrives", ({ vendor, todo, work }) => {
-  const { worker } = f.hub("worker.start", {
-    title: "Edit a file", task: "Make the edit.", vendor, noWorktree: true,
-  }).data;
-  const sessionId = f.sessionOf(worker.id);
-  emit({ type: "turn.started", at: f.now() }, sessionId);
+  const { sessionId } = startWorker(vendor);
   emit({ type: "agent.tool", name: todo, toolUseId: "todo", uuid: "todo", input: {}, pending: true, at: f.now() }, sessionId);
   tool(work, "first-work", sessionId);
   tool(work, "second-work", sessionId);
@@ -108,13 +116,14 @@ it.each([
 });
 
 it("does not treat read-only task calls or subagent writes as the turn's checklist", () => {
-  tool("TaskList", "list");
-  tool("TaskGet", "get");
+  const { sessionId } = startWorker();
+  tool("TaskList", "list", sessionId);
+  tool("TaskGet", "get", sessionId);
   emit({
     type: "agent.tool", name: "TaskCreate", toolUseId: "child-todo", uuid: "child-todo",
     parentToolUseId: "subagent", input: {}, at: f.now(),
-  });
-  tool("Edit", "file-edit");
+  }, sessionId);
+  tool("Edit", "file-edit", sessionId);
   expect(reminders()).toHaveLength(1);
 });
 
@@ -149,7 +158,9 @@ it("keeps the Worker report tied to the PM input after a reminder is delivered m
 });
 
 it("sends the persisted row as a rider, recovers it while queued, and drops it when the session ends", async () => {
-  tool("Edit", "missed");
+  const { worker, sessionId } = startWorker();
+  f.begin(worker.id);
+  tool("Edit", "missed", sessionId);
   const [reminder] = reminders();
   const action = listActions(f.db).find((row) => row.type === "session.send" && row.params.messageId === reminder?.id);
   if (action?.type !== "session.send" || reminder === undefined) throw new Error("Missing reminder action");
@@ -161,34 +172,34 @@ it("sends the persisted row as a rider, recovers it while queued, and drops it w
     tokens: { revoke: () => {} },
   });
   await expect(handle(action)).resolves.toEqual({ kind: "done", skipped: true });
-  expect(send).toHaveBeenCalledWith(f.pm.sessionId, {
+  expect(send).toHaveBeenCalledWith(sessionId, {
     messageIds: [reminder.id], source: "system", rider: true, text: expect.stringContaining("进度清单"),
   });
   setActionStatus(f.db, action.id, { status: "done" }, f.now());
   expect(f.ledger.recoverAfterRestart().requeuedMessageIds).toContain(reminder.id);
   expect(listActions(f.db).find((row) => row.id === action.id)).toMatchObject({ status: "pending", params: { rider: true } });
-  store.update(f.pm.sessionId, { status: "ended" });
-  f.ledger.refreshSessionState(f.pm.sessionId);
+  store.update(sessionId, { status: "ended" });
+  f.ledger.refreshSessionState(sessionId);
   expect(f.ledger.getMessage(reminder.id)?.status).toBe("stopped");
   await expect(handle(action)).resolves.toEqual({ kind: "done", skipped: true });
   expect(send).toHaveBeenCalledTimes(1);
 });
 
 it("prunes terminal reminder rows by age and count without removing active or ordinary messages", () => {
+  const { sessionId, conversationId: id } = startWorker();
   const old = f.now() - CHECKLIST_REMINDER_RETENTION_MS - 1;
-  const id = f.pm.conversation.id;
   f.db.run(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
      INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
      SELECT ?, ?, 'system', 'text', 'Reminder', ?, 'retention-' || i, 'replied',
        CASE WHEN i = ? THEN ? ELSE ? END, CASE WHEN i = ? THEN ? ELSE ? END FROM n`,
-    CHECKLIST_REMINDERS_MAX_ROWS + 1, id, f.pm.sessionId, JSON.stringify({ event: CHECKLIST_REMINDER_EVENT }),
+    CHECKLIST_REMINDERS_MAX_ROWS + 1, id, sessionId, JSON.stringify({ event: CHECKLIST_REMINDER_EVENT }),
     CHECKLIST_REMINDERS_MAX_ROWS + 1, old, f.now(), CHECKLIST_REMINDERS_MAX_ROWS + 1, old, f.now(),
   );
-  tool("Edit", "pending");
+  tool("Edit", "pending", sessionId);
   const pending = reminders().at(-1)!;
   f.db.run("UPDATE messages SET updated_at = ? WHERE id = ?", old, pending.id);
-  const { messageId } = f.ledger.postUserMessage({ conversationId: id, clientId: "ordinary", text: "Ordinary message" });
+  const { messageId } = f.ledger.postUserMessage({ conversationId: f.pm.conversation.id, clientId: "ordinary", text: "Ordinary message" });
   expect(f.ledger.purgeGrowingTables(f.now(), 10)).toEqual({ rows: 2, more: false });
   expect(f.ledger.getMessage(pending.id)?.status).toBe("queued");
   expect(f.ledger.getMessage(messageId)?.text).toBe("Ordinary message");

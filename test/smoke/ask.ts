@@ -10,7 +10,6 @@ export async function runAsk(outcomes: Outcome[], only: (name: string) => boolea
   const ok = await scenario(outcomes, "S20 项目经理要用户选方案：用 hub ask 问，消息带“等你确定”标记", async () => {
     const { conversationId } = await smoke.client.createPm({
       name: "阿周",
-      mode: "manage_only",
       defaultModel: MODEL,
       persona: "阿周：简洁、直接。",
       folder: smoke.folder("s19"),

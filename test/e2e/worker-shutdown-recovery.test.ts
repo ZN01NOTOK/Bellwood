@@ -45,7 +45,7 @@ it.each(["resend", "notify"] as const)(
     });
     const first = await boot();
     const client = await Client.login(first);
-    const pm = await client.createPm({ name: "PM", mode: "manage_only", persona: "", folder });
+    const pm = await client.createPm({ name: "PM", persona: "", folder });
     await waitForStatus(client, await client.post(pm.conversationId, "Prepare to start the Worker"), "replied");
     const pmSessionId = (await client.state()).sessions.find((s) => s.conversationId === pm.conversationId)!.sessionId;
     const pmPid = e.procsOf(pmSessionId)[0]!.pid;

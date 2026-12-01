@@ -2060,7 +2060,7 @@ describe("CodexDriver 性格设定、模式改了不重启（下一条前面加�
     await turn(t, s.id, 3, "三", 3);
     expect(procs(t)).toHaveLength(1);
     const [, second, third] = inputs(t);
-    expect(second).toMatch(/^【系统】你的性格设定刚更新了，以下面这份为准：/);
+    expect(second).toMatch(/^【系统】你的记忆刚更新了，以下面这份为准：/);
     expect(second).toContain("以后回复都用列表。");
     expect(second!.endsWith("\n\n二")).toBe(true);
     expect(third).toBe("三");
@@ -2086,7 +2086,7 @@ describe("CodexDriver 性格设定、模式改了不重启（下一条前面加�
     await turn(t, s.id, 2, "二", 2);
     expect(procs(t)).toHaveLength(2);
     expect(t.rpcIn().filter((r) => r.method === "thread/resume")).toHaveLength(1);
-    expect(inputs(t)[1]!.startsWith(`${RELAUNCH_NOTE}\n\n【系统】你的性格设定刚更新了`)).toBe(true);
+    expect(inputs(t)[1]!.startsWith(`${RELAUNCH_NOTE}\n\n【系统】你的记忆刚更新了`)).toBe(true);
     expect(inputs(t)[1]).toContain("新习惯");
   });
 
@@ -2129,7 +2129,7 @@ describe("CodexDriver 性格设定、模式改了不重启（下一条前面加�
     await turn(t, s.id, 2, "二", 2);
     f!.revert();
     await turn(t, s.id, 3, "三", 3);
-    expect(inputs(t)[2]).toMatch(/^【系统】你的性格设定刚更新了/);
+    expect(inputs(t)[2]).toMatch(/^【系统】你的记忆刚更新了/);
     expect(inputs(t)[2]).toContain("小林的习惯");
     expect(procs(t)).toHaveLength(1);
   });
@@ -2140,7 +2140,7 @@ describe("CodexDriver 性格设定、模式改了不重启（下一条前面加�
     await turn(t, s.id, 1, "一", 1);
     f!.selfEdit("我自己记的");
     await turn(t, s.id, 2, "二", 2);
-    expect(inputs(t)[1]).toBe("【系统】你刚改的性格设定已生效。\n\n二");
+    expect(inputs(t)[1]).toBe("【系统】你刚改的记忆已生效。\n\n二");
   });
 
   it("turn/steer 中途交的那条带上；停止时没读到，下一条再带", async () => {

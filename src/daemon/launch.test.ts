@@ -26,7 +26,8 @@ import { readCodexLaunchConfig } from "../vendors/codex/protocol.ts";
 import { projectWorktreesDir } from "../shared/paths.ts";
 import { createLaunchPreparer } from "./launch.ts";
 import { taskGraphSkillFile } from "./task-graph-skill.ts";
-import { buildFingerprintPrompt, buildLaunchPrompt, buildWorkerPrompt } from "./prompt.ts";
+import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
+import { buildFingerprintPrompt, buildSystemPrompt } from "./prompt.ts";
 import { noProjectContext, projectContext, workerContext } from "./test-helpers.ts";
 
 let dir: string;
@@ -58,6 +59,11 @@ describe("prepareLaunch（M2、M3）", () => {
       return tmp;
     },
   };
+  const seatOf = (ctx: LaunchContext) => agentSeatOf(ctx, join(dir, "state", "pm-memory", String(ctx.pm.id)));
+  const promptOf = (ctx: LaunchContext, cwd: string, sessionDir?: string) =>
+    buildSystemPrompt(seatOf(ctx), launchVendorOf(ctx), sessionDir === undefined ? { cwd } : { cwd, launchDir: sessionDir });
+  const fingerprintOf = (ctx: LaunchContext, cwd: string, sessionDir?: string) =>
+    buildFingerprintPrompt(seatOf(ctx), launchVendorOf(ctx), sessionDir === undefined ? { cwd } : { cwd, launchDir: sessionDir });
   const make = (basePath = "/usr/bin:/bin", osSandboxed = true, env?: NodeJS.ProcessEnv) =>
     createLaunchPreparer({ sessionTmp, env,
       launchDir,
@@ -109,7 +115,7 @@ describe("prepareLaunch（M2、M3）", () => {
     worktreesDir = join(dir, "worktrees");
   });
 
-  it("写 prompt.md、settings.json（放行 hub、hub.sock）；env 带令牌、socket、PATH；fingerprint 按两份内容算（性格设定、模式除外）", async () => {
+  it("写 prompt.md、settings.json（放行 hub、hub.sock）；env 带令牌、socket、PATH；fingerprint 按两份内容算（记忆除外）", async () => {
     const files = await make()(row(7));
     const base = join(launchDir, "7");
     expect(files).toMatchObject({
@@ -119,11 +125,10 @@ describe("prepareLaunch（M2、M3）", () => {
     });
     const prompt = readFileSync(files.promptFile, "utf8");
     const settings = readFileSync(files.settingsFile!, "utf8");
-    const promptOptions = { taskGraphSkillFile: taskGraphSkillFile(base) };
-    expect(prompt).toBe(buildLaunchPrompt(projectContext(), dir, promptOptions));
+    expect(prompt).toBe(promptOf(projectContext(), dir, base));
     expect(JSON.parse(settings)).toEqual(buildSessionSettings({ role: "pm", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
     expect(files.fingerprint).toBe(
-      launchFingerprint({ prompt: buildFingerprintPrompt(projectContext(), dir, promptOptions), settings, skills: taskGraphSkillCatalogEntry() }),
+      launchFingerprint({ prompt: fingerprintOf(projectContext(), dir, base), settings, skills: taskGraphSkillCatalogEntry() }),
     );
     expect(files.personaRevision).toBe(projectContext().pm.personaRevision);
     // 项目经理不受可写范围限制
@@ -150,13 +155,12 @@ describe("prepareLaunch（M2、M3）", () => {
     expect((await prepare(row(8))).fingerprint).not.toBe(before.fingerprint);
   });
 
-  it("性格设定、模式变了：提示词里是新的、带上新的版本号，fingerprint 不变（不重启，下一条消息前加说明）", async () => {
+  it("记忆变了：提示词里是新的、带上新的版本号，fingerprint 不变（不重启，下一条消息前加说明）", async () => {
     const prepare = make();
     const base = await prepare(row(7));
     const ctx = projectContext();
     const variants: LaunchContext[] = [
       { ...ctx, pm: { ...ctx.pm, persona: "以后回复都用列表。", personaRevision: 3 } },
-      { ...ctx, pm: { ...ctx.pm, mode: ctx.pm.mode === "hands_on" ? "manage_only" : "hands_on", personaRevision: 4 } },
       { ...ctx, pm: { ...ctx.pm, persona: "", personaRevision: 5 } },
     ];
     for (const v of variants) {
@@ -164,7 +168,7 @@ describe("prepareLaunch（M2、M3）", () => {
       const files = await prepare(row(7));
       expect(files.fingerprint).toBe(base.fingerprint);
       expect(files.personaRevision).toBe(v.pm.personaRevision);
-      expect(readFileSync(files.promptFile, "utf8")).toBe(buildLaunchPrompt(v, dir, { taskGraphSkillFile: taskGraphSkillFile(join(launchDir, "7")) }));
+      expect(readFileSync(files.promptFile, "utf8")).toBe(promptOf(v, dir, join(launchDir, "7")));
     }
   });
 
@@ -249,7 +253,7 @@ describe("prepareLaunch（M2、M3）", () => {
     const prompt = readFileSync(files.promptFile, "utf8");
     expect(prompt).not.toContain("SKILL.md");
     expect(prompt).not.toContain(TASK_GRAPH_SKILL_NAME);
-    expect(files.fingerprint).toBe(launchFingerprint({ prompt: buildFingerprintPrompt(workerContext(), dir), settings: readFileSync(files.settingsFile!, "utf8") }));
+    expect(files.fingerprint).toBe(launchFingerprint({ prompt: fingerprintOf(workerContext(), dir), settings: readFileSync(files.settingsFile!, "utf8") }));
   });
 
   it("Worker 的会话不带性格设定的版本号", async () => {
@@ -303,12 +307,12 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(existsSync(worktreesDir)).toBe(false);
   });
 
-  it("Worker：提示词是 buildWorkerPrompt（含规矩、没有先问用户清单）；设置文件是 buildSessionSettings(worker)；env 有自己的令牌和关自动记忆", async () => {
+  it("Worker：提示词是 Worker 的四段提示词（含规矩、没有先问用户清单）；设置文件是 buildSessionSettings(worker)；env 有自己的令牌和关自动记忆", async () => {
     const worktree = join(dir, "wt");
     contexts.set(9, workerContext({ worktreePath: worktree }));
     const files = await make()(row(9, worktree, "worker"));
     const prompt = readFileSync(files.promptFile, "utf8");
-    expect(prompt).toBe(buildWorkerPrompt(workerContext({ worktreePath: worktree }), worktree));
+    expect(prompt).toBe(promptOf(workerContext({ worktreePath: worktree }), worktree));
     expect(prompt).not.toContain("先问用户的事");
     expect(JSON.parse(readFileSync(files.settingsFile!, "utf8"))).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
     expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });

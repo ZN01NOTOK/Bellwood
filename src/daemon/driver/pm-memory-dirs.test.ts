@@ -13,7 +13,7 @@ import { buildPiArgs } from "../../vendors/pi/protocol.ts";
 import { DAEMON_VENDORS } from "../vendors/index.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { BaseSessionDriver, launchChanged } from "./base-driver.ts";
-import { withPmMemoryAddDir } from "./pm-memory-dirs.ts";
+import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 
 function makeSessionRow(over: Partial<AgentSessionRow> = {}): AgentSessionRow {
   return {
@@ -58,15 +58,15 @@ describe("8 家厂商统一挂载 PM 专属 pm-memory addDirs 与 Worker 隔离"
     await removeTreeWithRetry(root);
   });
 
-  it("withPmMemoryAddDir：为 PM 会话自动创建并追加 realpath 后的 pm-memory/<pmId>（去重），Worker 与 assistant 绝不挂载", () => {
+  it("withMemoryAddDirs：为 PM 会话自动创建并追加 realpath 后的 pm-memory/<pmId>（去重），Worker 与 assistant 绝不挂载", () => {
     const pmRow = makeSessionRow({ role: "pm", pmId: 7, cwd, addDirs: ["/extra/docs"] });
-    const mounted = withPmMemoryAddDir(pmRow, pmMemoryDir);
+    const mounted = withMemoryAddDirs(pmRow, pmMemoryDir);
     const expectedDir = realpathSync.native(pmMemoryDirPath(pmMemoryDir, 7));
     expect(existsSync(expectedDir)).toBe(true);
     expect(mounted.addDirs).toEqual(["/extra/docs", expectedDir]);
 
     // 重复调用不会重复追加，且与 launchChanged 保持稳定一致（不触发误重启）
-    const mountedAgain = withPmMemoryAddDir(mounted, pmMemoryDir);
+    const mountedAgain = withMemoryAddDirs(mounted, pmMemoryDir);
     expect(mountedAgain.addDirs).toEqual(["/extra/docs", expectedDir]);
     expect(
       launchChanged(
@@ -78,9 +78,9 @@ describe("8 家厂商统一挂载 PM 专属 pm-memory addDirs 与 Worker 隔离"
 
     // 普通 Worker（无论 worktree 还是主文件夹）与 assistant 会话绝不追加 pm-memory
     const workerRow = makeSessionRow({ id: 2, role: "worker", pmId: null, workerId: 42, cwd, addDirs: [] });
-    expect(withPmMemoryAddDir(workerRow, pmMemoryDir).addDirs).toEqual([]);
+    expect(withMemoryAddDirs(workerRow, pmMemoryDir).addDirs).toEqual([]);
     const assistantRow = makeSessionRow({ id: 3, role: "assistant", pmId: null, cwd, addDirs: [] });
-    expect(withPmMemoryAddDir(assistantRow, pmMemoryDir).addDirs).toEqual([]);
+    expect(withMemoryAddDirs(assistantRow, pmMemoryDir).addDirs).toEqual([]);
   });
 
   it("8 家厂商（claude / codex / agy / pi / cursor / deepseek / opencode / kimi）驱动底座统一注入 pm-memory/<pmId>", async () => {

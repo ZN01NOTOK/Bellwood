@@ -7,26 +7,21 @@ import {
   MAX_PERSONA_BYTES,
   PM_ARCHIVE_RETENTION_MS,
   PM_MEMORY_INDEX_FILE,
-  PM_MEMORY_MAX_BYTES,
   PM_MEMORY_MAX_DIR_SCAN,
-  PM_MEMORY_MAX_LINES,
   PM_MEMORY_MAX_SUBFILES,
   PM_MEMORY_MAX_SUBFILE_BYTES,
   PM_MEMORY_MAX_TOTAL_BYTES,
   checkPmMemoryFileName,
-  pmMemoryLineCount,
   utf8Bytes,
 } from "../shared/index.ts";
 import { pmMemoryDirPath, pmMemoryIndexPath, resolveHubPaths } from "../shared/paths.ts";
 import { createPersonaNoter } from "./launch.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
 import {
-  PM_MEMORY_TRUNCATION_HINT,
   countPmMemoryFiles,
   deletePmMemoryFile,
   listPmMemoryFiles,
   readPmMemoryFile,
-  truncatePmMemoryForPrompt,
   writePmMemoryFile,
 } from "./pm-memory.ts";
 import { openTestDb } from "./store/test-helpers.ts";
@@ -68,61 +63,6 @@ describe("paths & limits：pm-memory 目录与文件名校验", () => {
     ]) {
       expect(checkPmMemoryFileName(bad), JSON.stringify(bad)).not.toBeNull();
     }
-  });
-});
-
-describe("truncatePmMemoryForPrompt：200 行与 25 KB 双上限安全截断", () => {
-  it("未超限时无损原样返回（含恰好 200 行与恰好 25 KB）", () => {
-    expect(truncatePmMemoryForPrompt("")).toEqual({ text: "", truncated: false });
-    const exact200 = Array.from({ length: PM_MEMORY_MAX_LINES }, (_, i) => `line-${i + 1}`).join("\n");
-    expect(truncatePmMemoryForPrompt(exact200)).toEqual({ text: exact200, truncated: false });
-
-    const exact25k = "x".repeat(PM_MEMORY_MAX_BYTES);
-    expect(truncatePmMemoryForPrompt(exact25k)).toEqual({ text: exact25k, truncated: false });
-  });
-
-  it("末尾单个换行不算多一行：恰好 200 行并以换行结尾不截断、不附提示，201 行才截断", () => {
-    expect(pmMemoryLineCount("")).toBe(0);
-    expect(pmMemoryLineCount("a")).toBe(1);
-    expect(pmMemoryLineCount("a\n")).toBe(1);
-    expect(pmMemoryLineCount("a\n\n")).toBe(2);
-    const exact200Nl = Array.from({ length: PM_MEMORY_MAX_LINES }, (_, i) => `line-${i + 1}`).join("\n") + "\n";
-    expect(truncatePmMemoryForPrompt(exact200Nl)).toEqual({ text: exact200Nl, truncated: false });
-    const over201Nl = Array.from({ length: PM_MEMORY_MAX_LINES + 1 }, (_, i) => `line-${i + 1}`).join("\n") + "\n";
-    const res = truncatePmMemoryForPrompt(over201Nl);
-    expect(res.truncated).toBe(true);
-    expect(res.text).not.toContain("line-201");
-    expect(res.text.endsWith(`\n${PM_MEMORY_TRUNCATION_HINT}`)).toBe(true);
-  });
-
-  it("超过 200 行时截断到前 200 行，并在末尾附单行拆分提示", () => {
-    const overLines = Array.from({ length: 205 }, (_, i) => `第 ${i + 1} 行`).join("\n");
-    const res = truncatePmMemoryForPrompt(overLines);
-    expect(res.truncated).toBe(true);
-    expect(PM_MEMORY_TRUNCATION_HINT.includes("\n")).toBe(false);
-    const lines = res.text.split("\n");
-    expect(lines).toHaveLength(PM_MEMORY_MAX_LINES + 1);
-    expect(lines[0]).toBe("第 1 行");
-    expect(lines[PM_MEMORY_MAX_LINES - 1]).toBe("第 200 行");
-    expect(lines[PM_MEMORY_MAX_LINES]).toBe(PM_MEMORY_TRUNCATION_HINT);
-    expect(res.text).not.toContain("第 201 行");
-  });
-
-  it("超过 25 KB（含多字节中文与 Emoji 代理对）时按完整字符安全截断且总字节 <= 25 KB", () => {
-    const cjk = "记".repeat(10_000); // 30_000 UTF-8 bytes
-    const resCjk = truncatePmMemoryForPrompt(cjk);
-    expect(resCjk.truncated).toBe(true);
-    expect(utf8Bytes(resCjk.text)).toBeLessThanOrEqual(PM_MEMORY_MAX_BYTES);
-    expect(resCjk.text.includes("\uFFFD")).toBe(false);
-    expect(resCjk.text.endsWith(`\n${PM_MEMORY_TRUNCATION_HINT}`)).toBe(true);
-
-    const emoji = "🍊".repeat(8_000); // 32_000 UTF-8 bytes, UTF-16 surrogate pairs
-    const resEmoji = truncatePmMemoryForPrompt(emoji);
-    expect(resEmoji.truncated).toBe(true);
-    expect(utf8Bytes(resEmoji.text)).toBeLessThanOrEqual(PM_MEMORY_MAX_BYTES);
-    expect(resEmoji.text.includes("\uFFFD")).toBe(false);
-    expect(Buffer.from(resEmoji.text, "utf8").toString("utf8")).toBe(resEmoji.text);
-    expect(resEmoji.text.endsWith(`\n${PM_MEMORY_TRUNCATION_HINT}`)).toBe(true);
   });
 });
 
@@ -256,7 +196,7 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
   });
 
   it("老库首次读取：MEMORY.md 不存在且数据库现有性格设定非空时，自动无损写入 MEMORY.md", () => {
-    const created = ledger.createPm({ name: "老林", mode: "manage_only", persona: "老库里的性格设定\n第二行" });
+    const created = ledger.createPm({ name: "老林", persona: "老库里的性格设定\n第二行" });
     const indexFile = pmMemoryIndexPath(pmMemoryDir, created.pm.id);
     // 模拟升级前状态：删掉 pm-memory 目录，只留数据库里的 pms.persona
     rmSync(pmMemoryDir, { recursive: true, force: true });
@@ -279,19 +219,19 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
   });
 
   it("双向同步与撤销：资料页编辑、hub persona show/edit、PM 直接改磁盘 MEMORY.md、Undo 全部一致", () => {
-    const { pm, sessionId } = ledger.createPm({ name: "阿青", mode: "manage_only", persona: "初始设定" });
+    const { pm, sessionId } = ledger.createPm({ name: "阿青", persona: "初始设定" });
     const indexFile = pmMemoryIndexPath(pmMemoryDir, pm.id);
     expect(readFileSync(indexFile, "utf8")).toBe("初始设定");
 
     // 1. hub persona.edit 同步写 MEMORY.md
-    ledger.hubCall(sessionId, "persona.edit", { text: "PM 通过 hub 改的索引", reason: "整理索引" });
+    ledger.hubCall(sessionId, "memory.set", { text: "PM 通过 hub 改的索引", reason: "整理索引" });
     expect(readFileSync(indexFile, "utf8")).toBe("PM 通过 hub 改的索引");
     expect(ledger.getPersona(pm.id).text).toBe("PM 通过 hub 改的索引");
 
     // 2. PM 通过 addDirs 文件工具直接改磁盘 MEMORY.md -> hub persona.show 与 getPersona 感知并记入历史，支持 Undo！
     writeFileSync(indexFile, "PM 直接用 Edit 工具改的 MEMORY.md");
-    const shown = ledger.hubCall(sessionId, "persona.show", {});
-    expect(shown.data).toEqual({ text: "PM 直接用 Edit 工具改的 MEMORY.md", mode: "manage_only" });
+    const shown = ledger.hubCall(sessionId, "memory.show", {});
+    expect(shown.data).toEqual({ text: "PM 直接用 Edit 工具改的 MEMORY.md" });
     const afterDiskEdit = ledger.getPersona(pm.id);
     expect(afterDiskEdit.text).toBe("PM 直接用 Edit 工具改的 MEMORY.md");
     expect(afterDiskEdit.changes[0]).toMatchObject({
@@ -307,7 +247,7 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
   });
 
   it("PM 手写的 MEMORY.md 超过 MAX_PERSONA_BYTES：原文挪成 MEMORY-overflow-<时间>.md 子文件保全，再按数据库重写，不丢内容", () => {
-    const { pm, sessionId } = ledger.createPm({ name: "超大索引", mode: "manage_only", persona: "数据库里的索引" });
+    const { pm, sessionId } = ledger.createPm({ name: "超大索引", persona: "数据库里的索引" });
     const indexFile = pmMemoryIndexPath(pmMemoryDir, pm.id);
     const big = "规则\n".repeat(Math.ceil((MAX_PERSONA_BYTES + 1) / utf8Bytes("规则\n")));
     expect(utf8Bytes(big)).toBeGreaterThan(MAX_PERSONA_BYTES);
@@ -328,31 +268,19 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
     expect(readFileSync(indexFile, "utf8")).toBe("数据库里的索引");
   });
 
-  it("getLaunchContext 与 createPersonaNoter 对超 200 行 / 25 KB 的 MEMORY.md 自动截断并附拆分提示，完整原文仍无损保留", () => {
+  it("getLaunchContext and createPersonaNoter load the whole memory with no truncation", () => {
     const longPersona = Array.from({ length: 220 }, (_, i) => `规则 ${i + 1}: 保持清晰`).join("\n");
     expect(utf8Bytes(longPersona)).toBeLessThanOrEqual(MAX_PERSONA_BYTES);
-    const { pm, sessionId } = ledger.createPm({ name: "超长测试", mode: "manage_only", persona: "短" });
+    const { pm, sessionId } = ledger.createPm({ name: "超长测试", persona: "短" });
     ledger.editPersona(pm.id, { text: longPersona }, { kind: "user" });
 
-    // 资料页与磁盘保留完整 220 行
-    expect(ledger.getPersona(pm.id).text).toBe(longPersona);
-    expect(readFileSync(pmMemoryIndexPath(pmMemoryDir, pm.id), "utf8")).toBe(longPersona);
-
-    // 系统提示词上下文与中途更新说明均截断到 200 行并附单行提示
-    const ctx = ledger.getLaunchContext(sessionId);
-    expect(ctx.pm.persona).toContain("规则 200: 保持清晰");
-    expect(ctx.pm.persona).not.toContain("规则 201: 保持清晰");
-    expect(ctx.pm.persona.endsWith(`\n${PM_MEMORY_TRUNCATION_HINT}`)).toBe(true);
-
-    const noter = createPersonaNoter((sid, since) => ledger.personaUpdate(sid, since));
-    const note = noter(sessionId, 0);
-    expect(note?.note).toContain("规则 200: 保持清晰");
-    expect(note?.note).not.toContain("规则 201: 保持清晰");
-    expect(note?.note).toContain(PM_MEMORY_TRUNCATION_HINT);
+    expect(ledger.getLaunchContext(sessionId).pm.persona).toBe(longPersona);
+    const note = createPersonaNoter((sid, since) => ledger.personaUpdate(sid, since))(sessionId, 0);
+    expect(note?.note).toContain("规则 220: 保持清晰");
   });
 
   it("归档保护与到期清理：归档后禁止改删子文件，到期清理一并删掉 state/pm-memory/<pmId>", () => {
-    const { pm } = ledger.createPm({ name: "将归档", mode: "manage_only", persona: "设定" });
+    const { pm } = ledger.createPm({ name: "将归档", persona: "设定" });
     ledger.putPmMemoryFile(pm.id, "roadmap.md", "# 路线图");
     expect(existsSync(join(pmMemoryDirPath(pmMemoryDir, pm.id), "roadmap.md"))).toBe(true);
 
@@ -368,7 +296,7 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
   });
 
   it("HTTP /api/pms/:id/memory-files 接口：鉴权、列表、读取、新建/编辑、删除与非法文件名 400 拦截", async () => {
-    const { pm } = ledger.createPm({ name: "接口测试", mode: "manage_only", persona: "" });
+    const { pm } = ledger.createPm({ name: "接口测试", persona: "" });
     const token = "test-ui-token-123456";
     const app = createUiServer({
       ledger,

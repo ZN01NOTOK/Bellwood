@@ -79,7 +79,7 @@ describe("要用户动手的事：真守护进程", { timeout: 90_000 }, () => {
     const daemon = await env.start({ env: { [vendorSpec("agy").cli.envVar]: agyPath } });
     const client = await Client.login(daemon);
 
-    const pm1 = await client.createPm({ name: "小林", mode: "manage_only", persona: "", folder: repo("one") });
+    const pm1 = await client.createPm({ name: "小林", persona: "", folder: repo("one") });
     await waitForStatus(client, await client.post(pm1.conversationId, "在吗"), "replied", 20_000);
     const pm1Pid = await firstPidOfConversation(env, client, pm1.conversationId);
     const hub = async (pid: number, args: string[], stdin: string) => {
@@ -94,7 +94,7 @@ describe("要用户动手的事：真守护进程", { timeout: 90_000 }, () => {
     expect(step(g1, "verify")).toMatchObject({ status: "waiting", waiting_for: "user", active_worker_id: null });
     expect(query<{ n: number }>("SELECT count(*) AS n FROM workers")[0]!.n).toBe(0);
 
-    const pm2 = await client.createPm({ name: "小周", mode: "manage_only", persona: "", folder: repo("two") });
+    const pm2 = await client.createPm({ name: "小周", persona: "", folder: repo("two") });
     await waitForStatus(client, await client.post(pm2.conversationId, "在吗"), "replied", 20_000);
     const pm2Pid = await firstPidOfConversation(env, client, pm2.conversationId);
     expect(pm2Pid).not.toBe(pm1Pid);

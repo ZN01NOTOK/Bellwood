@@ -1,5 +1,5 @@
 import { isSideChatWorkerRow } from "./kind.ts";
-import type { AgentSessionRow, PmMode, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
+import type { AgentSessionRow, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult, WorkerHubStatus } from "../../../shared/hub.ts";
 import type { LaunchContext } from "../../../shared/ledger.ts";
 import { WORKER_LIST_RECENT_ENDED } from "../../../shared/limits.ts";
@@ -158,7 +158,7 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
     sessionId: session.id,
     role: "worker",
     conversationId: worker.worker_conversation_id,
-    pm: { id: pm.id, name: pm.name, mode: pm.mode as PmMode, persona: pm.persona ?? "" },
+    pm: { id: pm.id, name: pm.name, persona: pm.persona ?? "" },
     project: w.projects.projectCard(projectRow(w, worker.project_id)),
     worker: isSideChatWorkerRow(w.db, worker.id) ? { ...toWorkerRecord(worker), kind: "side_chat" } : withTakeoverOf(w, worker),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),

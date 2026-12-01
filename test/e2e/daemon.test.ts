@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { sandboxAllowsPs } from "../sandbox-probes.ts";
 import { API_PATHS, CRASH_RECOVERY_NOTE, RESEND_NOTE, RESTART_RECOVERY_NOTE, isDeviceId, type Attachment, type QuotaResponse } from "../../src/shared/index.ts";
-import { AGENTS_NOTE, DEFAULT_PM_NAME, HUB_USAGE_PROMPT, buildPmModePrompt } from "../../src/daemon/prompt.ts";
+import { AGENTS_NOTE, DEFAULT_PM_NAME } from "../../src/daemon/prompt.ts";
+import { renderHubManual } from "../../src/shared/hub-manual.ts";
 import { taskGraphSkillMarkdown } from "../../src/shared/task-graph-skill.ts";
 import {
   Client,
@@ -111,15 +112,14 @@ describe("W5 组装 + 端到端", () => {
     const promptFile = argv[argv.indexOf("--append-system-prompt-file") + 1]!;
     expect(promptFile).toBe(join(env.home, "state", "launch", String(state.sessions[0]!.sessionId), "prompt.md"));
     const prompt = readFileSync(promptFile, "utf8");
-    expect(prompt).toContain(`你是用户的项目经理“${DEFAULT_PM_NAME}”`);
-    // 模式那一节：第 2 步“建图”那条写着这个会话启动目录里的任务图手册路径（launch.ts 给的）
+    expect(prompt).toContain(`- 你是项目经理“${DEFAULT_PM_NAME}”。`);
+    // The workspace section names this session's task graph manual written by launch.ts.
     const skillFile = join(env.home, "state", "launch", String(state.sessions[0]!.sessionId), "skills", "fusa-task-graph", "SKILL.md");
-    expect(prompt).toContain(buildPmModePrompt("manage_only", "claude", skillFile));
+    expect(prompt).toContain(`- 任务图手册：${skillFile}`);
     expect(readFileSync(skillFile, "utf8")).toBe(taskGraphSkillMarkdown());
     expect(argv[argv.indexOf("--plugin-dir") + 1]).toBe(join(env.home, "state", "launch", String(state.sessions[0]!.sessionId), "claude-plugin"));
-    // hub 用法里 --vendor 只列这台设备上能用的厂商（看机器装了哪些），比到那里为止
-    expect(prompt).toContain(HUB_USAGE_PROMPT.slice(0, HUB_USAGE_PROMPT.indexOf("[--vendor ")));
-    expect(prompt).not.toContain("# 性格设定");
+    expect(prompt).toContain(renderHubManual("pm", "claude"));
+    expect(prompt).not.toContain("# 你的记忆");
     // pm-home 里没有 CLAUDE.md：不加“先读 AGENTS.md”
     expect(prompt).not.toContain(AGENTS_NOTE);
     // 不限制 MCP：不带这两个参数，claude 按默认方式加载用户的连接器

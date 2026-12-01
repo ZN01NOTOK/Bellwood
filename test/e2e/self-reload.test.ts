@@ -65,7 +65,7 @@ describe("hot restart with the exclusive ledger lock", () => {
     const installed = { ...SUPERVISED_ENV, [ENV_DB_SHARED_ACCESS]: "0" };
     const first = await env.start({ main: RELOAD_MAIN, env: installed });
     const client = await Client.login(first);
-    const { conversationId } = await client.createPm({ name: "Reload PM", mode: "manage_only", persona: "" });
+    const { conversationId } = await client.createPm({ name: "Reload PM", persona: "" });
     await client.post(conversationId, "restart the daemon");
 
     const exit = await first.exited;
@@ -102,7 +102,7 @@ describe("热重启等全库空闲有上限", () => {
 
     const first = await env.start({ main: RELOAD_MAIN, env: SUPERVISED_ENV });
     const client = await Client.login(first);
-    const { pmId, conversationId } = await client.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯", folder: dir });
+    const { pmId, conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯", folder: dir });
     await client.post(conversationId, "派个一直忙的 Worker");
     const { workerConversationId, taskId, worktree } = await waitUntil(
       "worker turn running",
@@ -164,7 +164,7 @@ describe("热重启等全库空闲有上限", () => {
     });
     const first = await env.start({ main: RELOAD_MAIN, env: SUPERVISED_ENV });
     const client = await Client.login(first);
-    const { pmId, conversationId } = await client.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯" });
+    const { pmId, conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯" });
     const asked = await client.post(conversationId, "代码合进去了，重启一下后台");
     const registered = await waitUntil("self-reload registered", () => env.bashRuns().find((r) => r.command === `${hub} self-reload`), 20_000);
     const registeredAt = Date.now();
@@ -207,7 +207,7 @@ describe("热重启等全库空闲有上限", () => {
     });
     const setup = await env.start();
     const client = await Client.login(setup);
-    const { pmId, conversationId } = await client.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯" });
+    const { pmId, conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯" });
     const created = await client.post(conversationId, "每 15 分钟汇报一次");
     await waitUntil("schedule created", () => (query<{ status: string }>("SELECT status FROM messages WHERE id = ?", created)[0]?.status === "replied" ? true : undefined));
     expect(await setup.terminate()).toEqual({ code: 0, signal: null });

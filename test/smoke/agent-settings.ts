@@ -10,7 +10,6 @@ export async function runAgentSettings(outcomes: Outcome[], only: (name: string)
     const secret = `PEAR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const { pmId, conversationId } = await smoke.client.createPm({
       name: "阿周",
-      mode: "hands_on",
       defaultModel: MODEL,
       persona: "阿周：简洁、直接。",
       folder: smoke.folder("s17"),

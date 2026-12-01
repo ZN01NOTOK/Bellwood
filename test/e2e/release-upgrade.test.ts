@@ -115,7 +115,7 @@ describe("upgrading ledgers written by released versions", { timeout: 30_000 }, 
 
     expect((await client.postJson(API_PATHS.archivePm(samplePm.id), undefined)).status).toBe(200);
     expect((await client.postJson(API_PATHS.unarchivePm(samplePm.id), undefined)).status).toBe(200);
-    const pm = await client.createPm({ name: "Created after the upgrade", mode: "manage_only", persona: "" });
+    const pm = await client.createPm({ name: "Created after the upgrade", persona: "" });
     await waitForStatus(client, await client.post(pm.conversationId, "hello after the upgrade"), "replied");
     expect(agentTexts(await client.state(), pm.conversationId)).toEqual(["after the upgrade"]);
     expect(await daemon.terminate()).toEqual({ code: 0, signal: null });

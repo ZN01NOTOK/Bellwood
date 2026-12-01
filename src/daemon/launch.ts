@@ -48,10 +48,11 @@ import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeeds
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
-import { truncatePmMemoryForPrompt } from "./pm-memory.ts";
-import { projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
-import { buildFingerprintPrompt, buildLaunchPrompt, personaUpdateNote } from "./prompt.ts";
-import { removeProductSkills, taskGraphSkillFile, writeProductSkills } from "./task-graph-skill.ts";
+import { snapshotPmMemoryDir } from "./pm-memory.ts";
+import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
+import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote } from "./prompt.ts";
+import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
 import { makeSessionOwnerTag, writeExecutableFileAtomicSync } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import { prepareRouterSandboxLaunch } from "./router/sandbox.ts";
@@ -61,6 +62,8 @@ export interface LaunchPreparerOptions {
   launchDir: string;
   dataDir: string;
   stateDir: string;
+  /** Root of every PM's memory directory; defaults to `<stateDir>/pm-memory`. */
+  pmMemoryDir?: string;
   homeDir?: string;
   osSandboxed?: boolean | (() => boolean);
   worktreesDir: string;
@@ -201,23 +204,25 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       return prepareRouterLaunch(options, session, { basePath, homeDir, prepareOsSandbox, tmpDir, ownerTag, ownerEnv });
     }
     const osSandboxed = typeof options.osSandboxed === "function" ? options.osSandboxed() : (options.osSandboxed ?? osSandboxAvailable());
-    const rawCtx = getLaunchContext(session.id);
-    const ctx: LaunchContext = {
-      ...rawCtx,
-      ...(rawCtx.role === "pm" || rawCtx.worker?.kind === "side_chat" ? { pm: { ...rawCtx.pm, persona: truncatePmMemoryForPrompt(rawCtx.pm.persona).text } } : {}),
-    };
+    const ctx = getLaunchContext(session.id);
     const role = sessionRole(ctx);
     if (ctx.project !== null) mkdirSync(projectWorktreesDir(worktreesDir, ctx.project.id), { recursive: true });
     const stateRoot = dirname(launchDir);
     mkdirSync(stateRoot, { recursive: true, mode: 0o700 });
     const dir = sessionLaunchDir(join(realpathSync.native(stateRoot), basename(launchDir)), session.id);
-    const promptOptions = role === "pm" ? { taskGraphSkillFile: taskGraphSkillFile(dir) } : {};
-    const prompt = buildLaunchPrompt(ctx, session.cwd, promptOptions);
     const readonly = role === "worker" && ctx.worker !== null && ctx.worker.readonly;
     const extraRoots = options.protectedRoots?.();
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const realDir = realpathSync.native(dir);
     if (normalizePathForComparison(realDir) !== normalizePathForComparison(dir)) throw new Error("Unexpected symlink in session launch directory");
+    const pmMemoryRoot = options.pmMemoryDir ?? join(stateDir, "pm-memory");
+    // A side chat's sandbox denies the data directory, so it reads a copy of the PM memory inside its own launch dir.
+    const sideChatMemoryDir = join(dir, "pm-memory");
+    if (ctx.worker?.kind === "side_chat") snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
+    const seat = agentSeatOf(ctx, ctx.worker?.kind === "side_chat" ? sideChatMemoryDir : pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
+    const promptVendor = launchVendorOf(ctx);
+    const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };
+    const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
     const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
@@ -344,9 +349,8 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         ...vendorFiles?.env,
         ...reviewEnv,
       },
-      // Persona and mode are excluded from the fingerprint so edits do not restart the process; the driver adds a note before the next message instead.
       fingerprint: launchFingerprint({
-        prompt: buildFingerprintPrompt(ctx, session.cwd, promptOptions),
+        prompt: buildFingerprintPrompt(seat, promptVendor, promptEnv),
         settings: baseSettings ?? "",
         readonly: readonlyPolicy,
         ...(skillsDir === undefined ? {} : { skills: taskGraphSkillCatalogEntry() }),
@@ -376,22 +380,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
 
 export function createPersonaNoter(
   personaUpdate: (sessionId: SessionId, sinceRevision: number) => PersonaUpdate | null,
-  launchDir?: string,
 ): (sessionId: SessionId, sinceRevision: number) => PersonaNote | null {
   return (sessionId, sinceRevision) => {
     const update = personaUpdate(sessionId, sinceRevision);
     if (update === null || update.revision === sinceRevision) return null;
-    const truncatedUpdate: PersonaUpdate =
-      update.persona === null
-        ? update
-        : {
-            ...update,
-            persona: {
-              ...update.persona,
-              text: truncatePmMemoryForPrompt(update.persona.text).text,
-            },
-          };
-    const skillFile = launchDir === undefined ? undefined : taskGraphSkillFile(sessionLaunchDir(launchDir, sessionId));
-    return { revision: update.revision, note: personaUpdateNote(truncatedUpdate, skillFile) };
+    return { revision: update.revision, note: personaUpdateNote(update) };
   };
 }

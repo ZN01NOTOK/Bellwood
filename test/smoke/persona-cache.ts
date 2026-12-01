@@ -25,7 +25,6 @@ export async function runPersonaCache(outcomes: Outcome[], only: (name: string) 
   const ok = await scenario(outcomes, "S29 资料页改性格设定：看改完后第一次请求的缓存命中", async () => {
     const { pmId, conversationId } = await smoke.client.createPm({
       name: "阿周",
-      mode: "hands_on",
       defaultModel: MODEL,
       persona: "阿周：简洁、直接。",
       folder: smoke.folder("s29"),

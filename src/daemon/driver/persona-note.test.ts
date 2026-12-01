@@ -20,7 +20,7 @@ afterEach(async () => {
 
 const CAPS = ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"];
 const user = (id: number, text: string) => ({ messageIds: [id], source: "user" as const, text });
-const SELF_NOTE = "【系统】你刚改的性格设定已生效。";
+const SELF_NOTE = "【系统】你刚改的记忆已生效。";
 const FULL = "以下面这份为准";
 
 function harness(script: FakeScript = {}, driver: { idleCloseMs?: number } = {}): { t: Harness; f: PersonaFixture } {
@@ -88,25 +88,23 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(t.argvs()).toHaveLength(1);
     const blocks = t.stdinBlocks();
     expect(blocks[1]).toHaveLength(2);
-    expect(blocks[1]![0]).toMatch(/^【系统】你的性格设定刚更新了，以下面这份为准：/);
+    expect(blocks[1]![0]).toMatch(/^【系统】你的记忆刚更新了，以下面这份为准：/);
     expect(blocks[1]![0]).toContain("以后回复都用列表。");
     expect(blocks[1]![1]).toBe("二");
     expect(blocks[2]).toEqual(["三"]);
   });
 
-  it("连改两次（正文、模式）：只带最新的一份", async () => {
+  it("连改两次：只带最新的一份", async () => {
     const { t, f } = harness();
     t.addSession();
     await turn(t, 1, "一", 1);
     f.userEdit({ text: "第一版" });
     f.userEdit({ text: "第二版" });
-    f.userEdit({ mode: "hands_on" });
     await turn(t, 2, "二", 2);
     const note = t.stdinBlocks()[1]![0]!;
-    expect(note).toMatch(/^【系统】你的模式和性格设定刚更新了/);
+    expect(note).toMatch(/^【系统】你的记忆刚更新了/);
     expect(note).toContain("第二版");
     expect(note).not.toContain("第一版");
-    expect(note).toContain("# 怎么干活");
     expect(t.argvs()).toHaveLength(1);
   });
 
@@ -188,7 +186,7 @@ describe("claude：性格设定、模式改了不重启", () => {
       await again.turn(s.id, 2, "二");
       await again.turn(s.id, 3, "三");
       const blocks = t.stdinBlocks();
-      expect(blocks.at(-2)![0]).toMatch(/^【系统】你的性格设定刚更新了，以下面这份为准：/);
+      expect(blocks.at(-2)![0]).toMatch(/^【系统】你的记忆刚更新了，以下面这份为准：/);
       expect(blocks.at(-2)![0]).toContain("升级前改的");
       expect(blocks.at(-1)).toEqual(["三"]);
     } finally {
@@ -240,24 +238,25 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(t.stdinBlocks().at(-1)![1]).toBe("四");
   });
 
-  it("中途写进去的两行各带了说明（先改模式、再改正文），一起被停止收回：退到最早那行之前，下一条两样都带", async () => {
+  it("中途写进去的两行各带了说明（改了两次记忆），一起被停止收回：退到最早那行之前，下一条带最新一份", async () => {
     const { t, f } = harness();
     writeFileSync(join(t.dir, "script.json"), JSON.stringify({ capabilities: CAPS, turns: [toolTurn(t, "go1")], defaultTurn: { steps: [{ text: "好" }] } }));
     const s = t.addSession();
     await t.driver.send(s.id, user(1, "开始"));
     await t.waitFor("agent.text");
-    f.userEdit({ mode: "hands_on" });
+    f.userEdit({ text: "旧习惯" });
     await t.driver.send(s.id, user(2, "插一句"));
     f.userEdit({ text: "新习惯" });
     await t.driver.send(s.id, user(3, "再插一句"));
-    expect((await nthBlock(t, 2))[0]).toMatch(/^【系统】你的模式刚更新了/);
-    expect((await nthBlock(t, 3))[0]).toMatch(/^【系统】你的性格设定刚更新了/);
+    expect((await nthBlock(t, 2))[0]).toMatch(/^【系统】你的记忆刚更新了/);
+    expect((await nthBlock(t, 3))[0]).toMatch(/^【系统】你的记忆刚更新了/);
     await t.driver.interrupt(s.id);
     await t.waitFor("turn.ended");
     await turn(t, 4, "四", 2);
     const last = t.stdinBlocks().at(-1)!;
-    expect(last[0]).toMatch(/^【系统】你的模式和性格设定刚更新了/);
+    expect(last[0]).toMatch(/^【系统】你的记忆刚更新了/);
     expect(last[0]).toContain("新习惯");
+    expect(last[0]).not.toContain("旧习惯");
     expect(last[1]).toBe("四");
   });
 

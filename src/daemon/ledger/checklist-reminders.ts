@@ -11,7 +11,7 @@ export function createChecklistReminders({ db, now, enqueue }: Pick<LedgerContex
   const forget = (id: SessionId) => { watches.delete(id); };
 
   const observe = (p: Pending, session: AgentSessionRow, event: DriverEvent): void => {
-    if ((session.role !== "pm" && session.role !== "worker") || session.conversationId === null || session.status === "ended") return;
+    if (session.role !== "worker" || session.conversationId === null || session.status === "ended") return;
     const prev = watches.get(session.id) ?? null;
     const { watch, remind } = turnWatchStep(prev, event);
     if (watch !== prev) p.after.push(() => {

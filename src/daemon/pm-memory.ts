@@ -17,14 +17,12 @@ import {
   LedgerRequestError,
   MAX_PERSONA_BYTES,
   PM_MEMORY_INDEX_FILE,
-  PM_MEMORY_MAX_BYTES,
+  PM_MEMORY_MAX_DEPTH,
   PM_MEMORY_MAX_DIR_SCAN,
-  PM_MEMORY_MAX_LINES,
   PM_MEMORY_MAX_SUBFILES,
   PM_MEMORY_MAX_SUBFILE_BYTES,
   PM_MEMORY_MAX_TOTAL_BYTES,
   checkPmMemoryFileName,
-  pmMemoryLineCount,
   utf8Bytes,
   type PmId,
   type PmMemoryFileDetail,
@@ -37,59 +35,6 @@ import {
   openRegularFileNoFollowSync,
   renameSyncWithWindowsRetry,
 } from "./platform/index.ts";
-
-export const PM_MEMORY_TRUNCATION_HINT =
-  "[提示：MEMORY.md 已超出 200 行或 25 KB 自动加载上限，此处已截断；请把具体专题拆到记忆目录同级的 <topic>.md 子文件按需查阅。]";
-
-function codePointUtf8Bytes(cp: number): number {
-  if (cp <= 0x7f) return 1;
-  if (cp <= 0x7ff) return 2;
-  if (cp <= 0xffff) return 3;
-  return 4;
-}
-
-export function truncatePmMemoryForPrompt(raw: string): { text: string; truncated: boolean } {
-  if (raw === "" || raw === PM_MEMORY_TRUNCATION_HINT) return { text: raw, truncated: false };
-  const lines = raw.split("\n");
-  const lineCount = pmMemoryLineCount(raw);
-  if (
-    raw.endsWith(`\n${PM_MEMORY_TRUNCATION_HINT}`) &&
-    lineCount <= PM_MEMORY_MAX_LINES + 1 &&
-    utf8Bytes(raw) <= PM_MEMORY_MAX_BYTES
-  ) {
-    return { text: raw, truncated: false };
-  }
-  const overLines = lineCount > PM_MEMORY_MAX_LINES;
-  if (!overLines && utf8Bytes(raw) <= PM_MEMORY_MAX_BYTES) {
-    return { text: raw, truncated: false };
-  }
-
-  const candidate = overLines ? lines.slice(0, PM_MEMORY_MAX_LINES).join("\n") : raw;
-  const suffix = `\n${PM_MEMORY_TRUNCATION_HINT}`;
-  const budgetBytes = Math.max(0, PM_MEMORY_MAX_BYTES - utf8Bytes(suffix));
-
-  if (utf8Bytes(candidate) <= budgetBytes) {
-    return {
-      text: candidate.length > 0 ? `${candidate}${suffix}` : PM_MEMORY_TRUNCATION_HINT,
-      truncated: true,
-    };
-  }
-
-  let usedBytes = 0;
-  let utf16End = 0;
-  for (const ch of candidate) {
-    const cp = ch.codePointAt(0)!;
-    const chBytes = codePointUtf8Bytes(cp);
-    if (usedBytes + chBytes > budgetBytes) break;
-    usedBytes += chBytes;
-    utf16End += ch.length;
-  }
-  const sliced = candidate.slice(0, utf16End);
-  return {
-    text: sliced.length > 0 ? `${sliced}${suffix}` : PM_MEMORY_TRUNCATION_HINT,
-    truncated: true,
-  };
-}
 
 function isMissingError(err: unknown): boolean {
   return (err as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -291,6 +236,57 @@ export function countPmMemoryFiles(pmMemoryDir: string, pmId: PmId): number | nu
   } catch {
     return null;
   }
+}
+
+function readBytesNoFollow(path: string, maxBytes: number): Buffer | null {
+  try {
+    const fd = openRegularFileNoFollowSync(path);
+    try {
+      const st = fstatSync(fd);
+      if (!st.isFile() || st.size > maxBytes) return null;
+      const buf = readFileSync(fd);
+      return buf.length <= maxBytes ? buf : null;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function isSafeSubdir(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return !st.isSymbolicLink() && st.isDirectory() && normalizePathForComparison(realpathSync.native(path)) === normalizePathForComparison(path);
+  } catch {
+    return false;
+  }
+}
+
+/** Replaces `target` with a copy of the PM memory tree for a seat that may only read it; symlinks and anything past the depth, scan, or byte caps are skipped. */
+export function snapshotPmMemoryDir(pmMemoryDir: string, pmId: PmId, target: string): void {
+  rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  const realDir = resolveSafePmDir(pmMemoryDir, pmId, { create: false });
+  if (realDir === null) return;
+  let budget = PM_MEMORY_MAX_TOTAL_BYTES;
+  const copyDir = (from: string, to: string, depth: number) => {
+    for (const entry of scanMemoryDir(from)) {
+      if (entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) continue;
+      const source = join(from, entry.name);
+      const dest = join(to, entry.name);
+      if (entry.isDirectory() && depth < PM_MEMORY_MAX_DEPTH && isSafeSubdir(source)) {
+        mkdirSync(dest, { mode: 0o700 });
+        copyDir(source, dest, depth + 1);
+      } else if (entry.isFile()) {
+        const bytes = readBytesNoFollow(source, budget);
+        if (bytes === null) continue;
+        writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
+        budget -= bytes.length;
+      }
+    }
+  };
+  copyDir(realDir, target, 1);
 }
 
 export function listPmMemoryFiles(pmMemoryDir: string, pmId: PmId): PmMemoryFilesList {

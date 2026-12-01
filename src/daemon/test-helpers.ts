@@ -1,4 +1,21 @@
+import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
 import type { LaunchContext, ProjectCard, WorkerRecord } from "../shared/index.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, type SystemPromptEnv } from "./prompt.ts";
+
+export const TEST_MEMORY_DIR = "/data/state/pm-memory/1";
+
+/** The system prompt the launch preparer would write for this context, with a fixed memory directory. */
+export function systemPromptOf(ctx: LaunchContext, cwd: string, launchDir?: string): string {
+  return buildSystemPrompt(agentSeatOf(ctx, TEST_MEMORY_DIR), launchVendorOf(ctx), envOf(cwd, launchDir));
+}
+
+export function fingerprintPromptOf(ctx: LaunchContext, cwd: string, launchDir?: string): string {
+  return buildFingerprintPrompt(agentSeatOf(ctx, TEST_MEMORY_DIR), launchVendorOf(ctx), envOf(cwd, launchDir));
+}
+
+function envOf(cwd: string, launchDir: string | undefined): SystemPromptEnv {
+  return launchDir === undefined ? { cwd } : { cwd, launchDir };
+}
 
 export const card = (id: number, name: string, mainFolder: string, otherFolders: string[] = [], description: string | null = null): ProjectCard => ({
   id,
@@ -13,7 +30,7 @@ export function projectContext(over: Partial<LaunchContext> = {}): LaunchContext
     sessionId: 7,
     role: "pm",
     conversationId: 3,
-    pm: { id: 1, name: "小林", mode: "manage_only", vendor: "claude", persona: "# 性格设定\n\n- 说话直接。\n", personaRevision: 2 },
+    pm: { id: 1, name: "小林", vendor: "claude", persona: "# 性格设定\n\n- 说话直接。\n", personaRevision: 2 },
     project: card(1, "foo", "/work/foo", ["/work/foo-docs"], "做一个记账小工具"),
     worker: null,
     ...over,
@@ -25,7 +42,7 @@ export function noProjectContext(over: Partial<LaunchContext> = {}): LaunchConte
     sessionId: 8,
     role: "pm",
     conversationId: 2,
-    pm: { id: 2, name: "阿周", mode: "hands_on", vendor: "claude", persona: "" },
+    pm: { id: 2, name: "阿周", vendor: "claude", persona: "" },
     project: null,
     worker: null,
     ...over,
@@ -60,7 +77,7 @@ export function workerContext(over: Partial<WorkerRecord> = {}): LaunchContext {
     sessionId: 9,
     role: "worker",
     conversationId: 11,
-    pm: { id: 1, name: "小林", mode: "manage_only", persona: "# 性格设定\n\n- 说话直接。\n" },
+    pm: { id: 1, name: "小林", persona: "# 性格设定\n\n- 说话直接。\n" },
     project: card(1, "foo", "/work/foo", ["/work/foo-docs"], "做一个记账小工具"),
     worker: workerRecord(over),
   };

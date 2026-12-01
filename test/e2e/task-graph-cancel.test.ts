@@ -31,7 +31,7 @@ async function startGraph() {
   });
   const daemon = await env.start();
   const client = await Client.login(daemon);
-  const { conversationId } = await client.createPm({ name: "PM", mode: "manage_only", persona: "", folder: realpathSync.native(folder) });
+  const { conversationId } = await client.createPm({ name: "PM", persona: "", folder: realpathSync.native(folder) });
   const hub = await pmHub(client, conversationId);
   await hub(["graph", "create", "--stdin"], JSON.stringify({ title: "Cancellation", steps: [
     { key: "plan", title: "Plan", deps: [] },

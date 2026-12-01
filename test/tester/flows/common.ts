@@ -20,7 +20,7 @@ export interface BenchPmSpec {
 }
 
 export function scenarioPm(scenario: BenchScenario): BenchPmSpec {
-  return { name: `${BENCH_PM_PREFIX}${scenario}`, request: { name: `${BENCH_PM_PREFIX}${scenario}`, mode: "manage_only", vendor: "claude", persona: `Bench PM for scripted runs. ${scenarioMarker(scenario)}` } };
+  return { name: `${BENCH_PM_PREFIX}${scenario}`, request: { name: `${BENCH_PM_PREFIX}${scenario}`, vendor: "claude", persona: `Bench PM for scripted runs. ${scenarioMarker(scenario)}` } };
 }
 
 export function vendorPm(vendor: AgentVendor, instance: InstanceRole): BenchPmSpec {
@@ -28,14 +28,14 @@ export function vendorPm(vendor: AgentVendor, instance: InstanceRole): BenchPmSp
   const model = recipe.coverage === "turn" ? recipe.model : null;
   return {
     name: `${BENCH_PM_PREFIX}${vendor}`,
-    request: { name: `${BENCH_PM_PREFIX}${vendor}`, mode: "manage_only", vendor, ...(model ? { defaultModel: model } : {}), persona: "Bench PM. Answer every message with one short line and do not start Workers." },
+    request: { name: `${BENCH_PM_PREFIX}${vendor}`, vendor, ...(model ? { defaultModel: model } : {}), persona: "Bench PM. Answer every message with one short line and do not start Workers." },
   };
 }
 
 export function workerPm(sandboxProject: string): BenchPmSpec {
   return {
     name: `${BENCH_PM_PREFIX}worker`,
-    request: { name: `${BENCH_PM_PREFIX}worker`, mode: "manage_only", vendor: "claude", defaultModel: "haiku", folder: sandboxProject, persona: "Bench PM. Delegate every change to one Worker on the cheapest model and report back in one line." },
+    request: { name: `${BENCH_PM_PREFIX}worker`, vendor: "claude", defaultModel: "haiku", folder: sandboxProject, persona: "Bench PM. Delegate every change to one Worker on the cheapest model and report back in one line." },
   };
 }
 

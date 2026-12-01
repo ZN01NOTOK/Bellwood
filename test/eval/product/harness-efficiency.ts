@@ -6,7 +6,8 @@ import { takePendingBatch } from "../../../src/daemon/driver/driver-helpers.ts";
 import { takePersonaNote } from "../../../src/daemon/driver/persona-note.ts";
 import { MemorySessionStore } from "../../../src/daemon/driver/test-helpers.ts";
 import { createLedger } from "../../../src/daemon/ledger/index.ts";
-import { buildLaunchPrompt, personaUpdateNote } from "../../../src/daemon/prompt.ts";
+import { personaUpdateNote } from "../../../src/daemon/prompt.ts";
+import { systemPromptOf } from "../../../src/daemon/test-helpers.ts";
 import { openDatabase } from "../../../src/daemon/store/db.ts";
 import { migrate } from "../../../src/daemon/store/migrate.ts";
 import {
@@ -86,13 +87,12 @@ export async function runResidentEfficiencyScenario(
   try {
     const pm = ledger.createPm({
       name: "Resident Eval PM",
-      mode: "manage_only",
       vendor: "claude",
       persona: "Prefer concise evidence-first replies.",
       folder: projDir,
     });
     const launchCtx1 = ledger.getLaunchContext(pm.sessionId);
-    const systemPrompt = buildLaunchPrompt(launchCtx1, projDir);
+    const systemPrompt = systemPromptOf(launchCtx1, projDir);
     const holder = { personaSeen: launchCtx1.pm.personaRevision ?? 0 };
 
     const post1 = ledger.postUserMessage({
@@ -176,7 +176,7 @@ export async function runResidentEfficiencyScenario(
 
     const recorded = server.requests();
     const stableReport = checkPromptPrefixStability(recorded);
-    const rebakedSystemPrompt = buildLaunchPrompt(ledger.getLaunchContext(pm.sessionId), projDir);
+    const rebakedSystemPrompt = systemPromptOf(ledger.getLaunchContext(pm.sessionId), projDir);
     const brokenReport = checkPromptPrefixStability([
       recorded[0]!,
       { ...recorded[1]!, systemText: rebakedSystemPrompt },
@@ -262,13 +262,12 @@ export async function runFirstMessageEfficiencyScenario(
 
   const pm = ledger.createPm({
     name: "FirstMsg Eval PM",
-    mode: "manage_only",
     vendor: "opencode",
     persona: "Initial first-message persona.",
     folder: realProjDir,
   });
   const launchCtx1 = ledger.getLaunchContext(pm.sessionId);
-  const initialPrompt = buildLaunchPrompt(launchCtx1, realProjDir);
+  const initialPrompt = systemPromptOf(launchCtx1, realProjDir);
   writeFileSync(promptFile, initialPrompt, "utf8");
 
   const row: AgentSessionRow = {
@@ -408,7 +407,7 @@ export async function runFirstMessageEfficiencyScenario(
     const recorded = server.requests();
     const stableReport = checkPromptPrefixStability(recorded);
     const updatedPromptFile = join(fmRoot, "prompt-updated.md");
-    writeFileSync(updatedPromptFile, buildLaunchPrompt(ledger.getLaunchContext(pm.sessionId), realProjDir), "utf8");
+    writeFileSync(updatedPromptFile, systemPromptOf(ledger.getLaunchContext(pm.sessionId), realProjDir), "utf8");
     const rebakedBlock = readAcpSystemPrompt(updatedPromptFile) ?? "";
     const brokenReport = checkPromptPrefixStability([
       recorded[0]!,

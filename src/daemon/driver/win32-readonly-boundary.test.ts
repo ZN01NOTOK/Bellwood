@@ -64,7 +64,7 @@ function createWin32LedgerFixture(opts: { osSandboxed?: () => boolean; readonlyK
     osSandboxed: opts.osSandboxed ?? (() => true),
     readonlyKernelSandboxed: opts.readonlyKernelSandboxed ?? (() => false),
   });
-  const created = ledger.createPm({ name: "WinPM", vendor: "pi", mode: "manage_only", persona: "" });
+  const created = ledger.createPm({ name: "WinPM", vendor: "pi", persona: "" });
   const pmSessionId = created.sessionId;
   ledger.hubCall(pmSessionId, "project.create", { folder: projectDir, name: "Repo" });
   return { db, ledger, pmSessionId, projectDir, root };

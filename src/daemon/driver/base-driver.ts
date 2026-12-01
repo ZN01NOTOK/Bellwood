@@ -45,7 +45,7 @@ import {
 } from "../../shared/index.ts";
 import type { VendorComposerBase } from "../vendors/types.ts";
 import { BackgroundTasks, idleDelayMs } from "./background-tasks.ts";
-import { withPmMemoryAddDir } from "./pm-memory-dirs.ts";
+import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 import { personaSeenFromRow, takePersonaNote, type PersonaNoteTaken } from "./persona-note.ts";
 import {
   forceKill,
@@ -1072,7 +1072,7 @@ export abstract class BaseSessionDriver<
       throw new DriverError("internal_error", `reading agent session ${st.id} failed: ${errorMessage(error)}`, this.vendor);
     }
     if (!row) throw new DriverError("internal_error", `no agent session ${st.id}`, this.vendor);
-    return withPmMemoryAddDir(row, this.opts.pmMemoryDir);
+    return withMemoryAddDirs(row, this.opts.pmMemoryDir);
   }
 
   protected row(st: TState): AgentSessionRow | null {

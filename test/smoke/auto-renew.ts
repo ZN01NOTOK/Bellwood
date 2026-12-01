@@ -70,7 +70,7 @@ try {
     const ok = await scenario(outcomes, `AR ${vendor}：对话到门槛空闲后自动换新会话，新会话从交接里答得出暗号`, async () => {
       const secret = `KIWI-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       const { model, effort } = await modelFor(vendor);
-      const created = await client.createPm({ name: `阿${vendor}`, mode: "hands_on", vendor, defaultModel: model, ...(effort ? { effort } : {}), persona: "回复极简。不要改自己的性格设定（不用 hub persona edit），要记的事记在对话里。" });
+      const created = await client.createPm({ name: `阿${vendor}`, vendor, defaultModel: model, ...(effort ? { effort } : {}), persona: "回复极简。不要改自己的记忆（不用 hub memory set），要记的事记在对话里。" });
       const chat = created.conversationId;
       const ask = async (text: string) => {
         const id = await client.post(chat, text);

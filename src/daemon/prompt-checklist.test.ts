@@ -6,8 +6,8 @@ import { HUB_COMMAND } from "../shared/names.ts";
 import type { AgentVendor } from "../shared/vendors.ts";
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
-import { buildLaunchPrompt, checklistReminderNote, checklistRuleSection } from "./prompt.ts";
-import { noProjectContext, workerContext } from "./test-helpers.ts";
+import { checklistReminderNote, checklistRuleSection } from "./prompt.ts";
+import { noProjectContext, systemPromptOf, workerContext } from "./test-helpers.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -20,8 +20,8 @@ const VENDORS = VENDOR_LIST.map((spec) => [spec.id, spec] as const);
 function prompts(vendor: AgentVendor): { pm: string; worker: string } {
   const pm = noProjectContext();
   return {
-    pm: buildLaunchPrompt({ ...pm, pm: { ...pm.pm, vendor } }, dir),
-    worker: buildLaunchPrompt({ ...workerContext(), vendor }, dir),
+    pm: systemPromptOf({ ...pm, pm: { ...pm.pm, vendor } }, dir),
+    worker: systemPromptOf({ ...workerContext(), vendor }, dir),
   };
 }
 
@@ -36,11 +36,11 @@ describe(checklistPromptTool.name, () => {
 });
 
 describe(checklistRuleSection.name, () => {
-  it.each(VENDORS)("%s: PM and Worker prompts both carry the same section", (id) => {
+  it.each(VENDORS)("%s: only the Worker prompt carries the section", (id) => {
     const section = checklistRuleSection(id);
     expect(section.startsWith("# 进度清单")).toBe(true);
     const { pm, worker } = prompts(id);
-    expect(pm).toContain(section);
+    expect(pm).not.toContain("# 进度清单");
     expect(worker).toContain(section);
   });
 

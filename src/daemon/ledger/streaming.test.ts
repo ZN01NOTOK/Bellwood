@@ -4,14 +4,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Change } from "../../shared/api.ts";
+import type { Change, SessionStreamDeltaMessage } from "../../shared/api.ts";
 import type { ConversationId, SessionId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import {
   MAX_STREAMING_TEXT_CHARS,
   MIN_TOOL_STEP_VISIBLE_MS,
   PM_ARCHIVE_RETENTION_MS,
-  STREAMING_TEXT_THROTTLE_MS,
+  STREAMING_DELTA_COALESCE_MS,
 } from "../../shared/limits.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { applyReminderChange, reminderStateFrom } from "../../shared/reminders.ts";
@@ -26,6 +26,7 @@ let home: string;
 let ledger: SqliteLedger;
 let now: number;
 let changes: Change[];
+let frames: SessionStreamDeltaMessage[];
 let conversationId: ConversationId;
 let sessionId: SessionId;
 
@@ -43,6 +44,8 @@ beforeEach(() => {
   conversationId = created.conversation.id;
   sessionId = created.sessionId;
   createSessionStore(db, { now: () => now }).update(sessionId, { status: "running" });
+  frames = [];
+  ledger.onStream((frame) => frames.push(frame));
   changes = [];
   ledger.onChange((c) => changes.push(c));
 });
@@ -70,8 +73,9 @@ describe("ledger 流式文字（agent.text_delta）", () => {
       sessionId,
       activity: "working",
       step: { type: "text" },
-      streamingText: "我先",
     });
+
+    expect(frames).toMatchObject([{ mode: "reset", delta: "我先" }]);
 
     // 同一节流窗口内连续来多块：不立即刷屏，合并在内存里
     now += 10;
@@ -81,11 +85,10 @@ describe("ledger 流式文字（agent.text_delta）", () => {
     expect(statusChanges()).toHaveLength(1);
     expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText).toBe("我先查一下代码。");
 
-    // 窗口到点：合并推一次最新全文
-    now += STREAMING_TEXT_THROTTLE_MS;
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS);
-    expect(statusChanges()).toHaveLength(2);
-    expect(statusChanges()[1]?.streamingText).toBe("我先查一下代码。");
+    now += STREAMING_DELTA_COALESCE_MS;
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS);
+    expect(statusChanges()).toHaveLength(1);
+    expect(frames).toMatchObject([{ mode: "reset", delta: "我先" }, { mode: "append", delta: "查一下代码。" }]);
 
     // 全程 0 次 messages / session_steps 数据库写入
     expect(count("messages")).toBe(msgBefore);
@@ -102,13 +105,14 @@ describe("ledger 流式文字（agent.text_delta）", () => {
     now += 5;
     ev({ type: "agent.text", uuid: "u-1", text: "正在生成下半句", at: now });
 
-    expect(changes.map((c) => c.type)).toEqual(["message.created", "session.status"]);
-    const statusAfter = statusChanges()[0]!;
-    expect(statusAfter.streamingText).toBeUndefined();
+    expect(changes.map((c) => c.type)).toEqual(["message.created"]);
+    expect(frames.at(-1)?.mode).toBe("clear");
+    const afterCommit = frames.length;
 
     // 推进定时器：旧定时器已被取消，绝不会死灰复燃推回残留的 streamingText
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 3);
-    expect(changes).toHaveLength(2);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 3);
+    expect(frames).toHaveLength(afterCommit);
+    expect(changes).toHaveLength(1);
     expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText).toBeUndefined();
   });
 
@@ -127,8 +131,10 @@ describe("ledger 流式文字（agent.text_delta）", () => {
       item.clear();
       expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText, item.label).toBeUndefined();
       const countAfterClear = changes.length;
-      vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 2);
+      const framesAfterClear = frames.length;
+      vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 2);
       expect(changes.length, `${item.label} timer cancelled`).toBe(countAfterClear);
+      expect(frames).toHaveLength(framesAfterClear);
     }
 
     // ledger.close() 取消挂起的节流定时器
@@ -136,7 +142,7 @@ describe("ledger 流式文字（agent.text_delta）", () => {
     ev({ type: "agent.text_delta", delta: "关机前尾块", at: (now += 5) });
     const beforeClose = changes.length;
     ledger.close();
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 2);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 2);
     expect(changes.length).toBe(beforeClose);
   });
 
@@ -144,7 +150,7 @@ describe("ledger 流式文字（agent.text_delta）", () => {
     ev({ type: "agent.text_delta", delta: "正在输出", at: now });
     ledger.requestStop(conversationId);
     ev({ type: "agent.text_delta", delta: "停止后迟到", at: ++now });
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 2);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 2);
     expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)).toMatchObject({ activity: "stopping" });
     expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText).toBeUndefined();
   });
@@ -157,7 +163,7 @@ describe("ledger 流式文字（agent.text_delta）", () => {
     ledger.requestStop(conversationId);
     expect(ledger.rewindLastUserMessage(conversationId)?.id).toBe(id);
     ev({ type: "agent.text_delta", delta: "迟到旧回复", at: ++now });
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 2);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 2);
     expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -184,7 +190,7 @@ describe("ledger 流式文字（agent.text_delta）", () => {
     for (let i = 0; i < 5; i++) {
       ev({ type: "agent.text_delta", delta: chunk, at: (now += 5) });
     }
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 2);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 2);
     const liveText = ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText ?? "";
     expect([...liveText].length).toBe(MAX_STREAMING_TEXT_CHARS);
 
@@ -212,7 +218,7 @@ describe("ledger 流式文字（agent.text_delta）", () => {
       now,
     );
     ev({ type: "agent.text_delta", delta: "这是后台交接草稿，用户不该看见", at: (now += 100) });
-    vi.advanceTimersByTime(STREAMING_TEXT_THROTTLE_MS * 2);
+    vi.advanceTimersByTime(STREAMING_DELTA_COALESCE_MS * 2);
     expect(statusChanges()).toHaveLength(0);
     expect(ledger.snapshot().sessions.find((s) => s.sessionId === sessionId)?.streamingText).toBeUndefined();
   });

@@ -1,3 +1,4 @@
+import { createStreamChannel } from "../ledger/stream-channel.ts";
 import {
   applyCapabilitiesPatch,
   applyCapabilityLayerPatch,
@@ -149,6 +150,7 @@ function makePersonaView(pmId: PmId, changes: PersonaChange[] = []): PersonaView
 }
 
 export class FakeLedger {
+  readonly streams = createStreamChannel();
   conversations = new Set<ConversationId>([1]);
   messages: Message[] = [];
   readonly posted: PostUserMessageInput[] = [];
@@ -650,6 +652,8 @@ export class FakeLedger {
       lookupConversations: (q) => this.lookupConversations(q),
       completedWork: (p, c, l) => this.completedWork(p, c, l),
       changesSince: (s) => this.changesSince(s),
+      onStream: this.streams.subscribe,
+      streamPreview: this.streams.previewOf,
       onChange: (l) => this.onChange(l),
       onStopRequested: unused("onStopRequested"),
       onActionEnqueued: unused("onActionEnqueued"),

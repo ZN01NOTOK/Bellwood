@@ -16,7 +16,7 @@ import {
   settleRouterItem,
 } from "./decision-cards.ts";
 import { admit, enqueue, requestControl, whenIdle } from "./lanes.ts";
-import { catchUpIntents, projectFeishuChange, type FeishuOutboundIntent } from "./outbound.ts";
+import { catchUpIntents, projectStreamPreview, projectFeishuChange, type FeishuOutboundIntent } from "./outbound.ts";
 import {
   activeTarget,
   centerRouterChat,
@@ -127,6 +127,15 @@ function runIntent(ctx: FeishuContext, intent: FeishuOutboundIntent) {
       if (chat !== null) scheduleRouterSettingsCardRefresh(ctx, chat.chatId);
       return;
     }
+  }
+}
+
+export function onStreamPreview(ctx: FeishuContext, conversationId: ConversationId, text?: string) {
+  if (!text || ctx.link.transport === null || !isReady(ctx) || owner(ctx) === null) return;
+  try {
+    runPmIntent(ctx, projectStreamPreview(conversationId, text));
+  } catch (error) {
+    ctx.log(`飞书：投影流式预览出错：${errorText(error)}`);
   }
 }
 

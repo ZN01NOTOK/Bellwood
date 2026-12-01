@@ -1028,10 +1028,12 @@ input[type="search"]::-webkit-search-cancel-button {
   overflow-wrap: anywhere;
   line-height: 1.65;
 }
-.markdown > :first-child {
+.markdown:not(.stream-block) > :first-child,
+.stream-block:first-child > :first-child {
   margin-top: 0;
 }
-.markdown > :last-child {
+.markdown:not(.stream-block) > :last-child,
+.stream-block:last-child > :last-child {
   margin-bottom: 0;
 }
 .markdown p,
@@ -2323,4 +2325,24 @@ input[type="search"]::-webkit-search-cancel-button {
   .work-report-file-chip-btn {
     transition: none;
   }
+}
+
+@keyframes stream-tail-in {
+  from { opacity: 0.15; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stream-tail { animation: stream-tail-in 110ms ease-out both; }
+}
+
+.messages [data-stream-anchor] {
+  height: 1px;
+  flex-shrink: 0;
+  overflow-anchor: none;
+}
+.messages > [data-stream-follow] > [data-stream-anchor] {
+  overflow-anchor: auto;
+}
+.messages > [data-stream-follow] > :not([data-stream-anchor]) {
+  overflow-anchor: none;
 }

@@ -57,5 +57,6 @@ export function registerWsRoute(routes: FastifyInstance, c: UiCtx): void {
 
     if (streamRequest.kind === "resync") send({ type: "resync" });
     if (streamRequest.kind === "replay") catchUp(c, socket, req, streamRequest.since, send, unsubscribe);
+    onceClosed(socket, c.ledger.onStream(send, true));
   });
 }

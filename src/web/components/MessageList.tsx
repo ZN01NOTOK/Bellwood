@@ -1,5 +1,6 @@
+import type { StreamSource } from "./StreamingReply.tsx";
 import { ChevronDown } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { attachmentsOf, isHandoverTraffic, isRewoundMessage, isSilentTriggerMessage, userMessageDedupeKey, type Message, type MessageId, type PersonaChangeId } from "../../shared/index.ts";
 import type { TurnId, TurnSummary } from "../../shared/turn.ts";
 import { groupMessages, liveTurnKeyOf } from "../selectors.ts";
@@ -21,7 +22,7 @@ interface RowContext {
   actions: MessageActions;
   highlightId: MessageId | null;
   revertedChanges: ReadonlySet<PersonaChangeId>;
-  liveTurn: { key: string; status: React.ReactNode; stepStartedAt: number | null; streamingText: string | null | undefined } | null;
+  liveTurn: { streamSource?: StreamSource; key: string; status: React.ReactNode; stepStartedAt: number | null; streamingText: string | null | undefined } | null;
   leanReports: boolean;
 }
 
@@ -40,6 +41,7 @@ function rowContent(index: number, { items, pending, agentOf, onRetry, actions, 
         identity={agentOf(first)}
         status={live?.status}
         stepStartedAt={live?.stepStartedAt ?? null}
+        streamSource={live?.streamSource}
         streamingText={live?.streamingText}
         actions={actions}
         highlightId={highlightId}
@@ -83,6 +85,7 @@ export const MessageList = memo(function MessageList({
   stepStartedAt = null,
   statusAgent,
   streamingText,
+  streamSource,
   intro,
   footer,
   leanReports = false,
@@ -103,6 +106,7 @@ export const MessageList = memo(function MessageList({
   stepStartedAt?: number | null;
   statusAgent?: AgentIdentity;
   streamingText?: string | null;
+  streamSource?: StreamSource;
   intro?: React.ReactNode;
   footer?: React.ReactNode;
   leanReports?: boolean;
@@ -111,10 +115,15 @@ export const MessageList = memo(function MessageList({
   const items = groupMessageRows(grouped.items);
   const revertedChanges = useMemo(() => revertedChangeIds(messages), [messages]);
   const busy = status != null || Boolean(streamingText);
+  const streaming = busy && streamSource !== undefined;
   const lastKey = `${messages.findLast((m) => !isHandoverTraffic(m) && !isSilentTriggerMessage(m) && !(isRewoundMessage(m) && attachmentsOf(m).length === 0))?.id ?? 0}:${pending.length}:${busy}:${footer != null}`;
 
-  const { ref, contentRef, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const [seeking, setSeeking] = useState<MessageId | null>(null);
+  const cancelSeek = useCallback(() => setSeeking(null), []);
+  const { ref, contentRef, following, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
+    streaming,
+    onNavigate: cancelSeek,
     ownCount: pending.length,
     canLoadOlder: hasMore,
     onLoadOlder,
@@ -126,24 +135,24 @@ export const MessageList = memo(function MessageList({
   const getItemKey = useCallback(
     (index: number) => {
       const item = items[index];
-      if (item === undefined) return `pending:${pending[index - items.length]!.clientId}`;
-      return item.kind === "message" ? `message:${item.message.id}` : item.key;
+      if (item) return item.kind === "message" ? `message:${item.message.dedupeKey}` : item.key;
+      const outgoing = pending[index - items.length]!;
+      return `message:${userMessageDedupeKey(outgoing.conversationId, outgoing.clientId)}`;
     },
     [items, pending],
   );
-  const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
-  const indexOf = useCallback(
-    (id: MessageId) =>
-      items.findLastIndex((item) =>
-        item.kind === "turn"
-          ? [...item.work, ...item.checklists, ...item.parts].some((m) => m.id === id)
-          : item.kind === "event_group"
-            ? item.messages.some((m) => m.id === id)
-            : item.message.id === id,
-      ),
-    [items],
+  const seekIndex = useMemo(
+    () => seeking === null ? -1 : items.findLastIndex((item) =>
+      item.kind === "turn"
+        ? [...item.work, ...item.checklists, ...item.parts].some((m) => m.id === seeking)
+        : item.kind === "event_group"
+          ? item.messages.some((m) => m.id === seeking)
+          : item.message.id === seeking,
+    ),
+    [items, seeking],
   );
-  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, onFocusDone, indexOf });
+  const { virtualizer, onFocus, onBlur } = useVirtualRows({ scrollRef: ref, listRef, count, getItemKey, following, seekIndex, headLayoutKey: `${hasMore}:${older}:${items.length === 0}` });
+  const highlightId = useFocusMessage({ scrollRef: ref, virtualizer, focus, disengage, onFocusDone, seeking, setSeeking, seekIndex, hasMore, older, loadOlder });
 
   useEffect(() => {
     if (messages.length === 0 && hasMore && older === undefined) {
@@ -156,20 +165,11 @@ export const MessageList = memo(function MessageList({
     : liveTurnKeyOf(grouped, activeTurnId);
   const liveTurn = liveKey === null
     ? null
-    : { key: liveKey, status, stepStartedAt, streamingText };
+    : { streamSource, key: liveKey, status, stepStartedAt, streamingText };
   const typing = busy && liveTurn === null && statusAgent !== undefined;
   const empty = items.length === 0 && pending.length === 0 && !busy && !hasMore && intro == null && footer == null;
 
-  const enterItemAt = (index: number): EnterItem => {
-    if (index >= items.length) {
-      const p = pending[index - items.length]!;
-      return { key: userMessageDedupeKey(p.conversationId, p.clientId), turn: false };
-    }
-    const item = items[index]!;
-    if (item.kind === "turn") return { key: item.key, turn: true };
-    if (item.kind === "event_group") return { key: item.key, turn: false };
-    return { key: item.message.dedupeKey, turn: false };
-  };
+  const enterItemAt = (index: number): EnterItem => ({ key: getItemKey(index), turn: items[index]?.kind === "turn" });
   const enterRows = () => ({
     row: (index: number) => listRef.current?.querySelector(`:scope > [data-index="${index}"]`)?.firstElementChild,
     typingRow: typingRef.current?.firstElementChild,
@@ -181,8 +181,8 @@ export const MessageList = memo(function MessageList({
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" ref={ref} role="log" aria-label="Messages" onScroll={onScroll}>
-        <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef}>
+      <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" ref={ref} role="log" tabIndex={0} aria-label="Messages" onScroll={onScroll}>
+        <div className="relative flex min-h-full flex-col pt-8 pb-12" ref={contentRef} style={{ overflowAnchor: streaming && !following ? "none" : undefined }} data-stream-follow={(streaming && following) || undefined}>
           {hasMore && (
             <button
               type="button"
@@ -211,10 +211,11 @@ export const MessageList = memo(function MessageList({
           </div>
           {typing && statusAgent && (
             <div ref={typingRef} className="flex flex-col" data-list-head={count === 0 && !hasMore ? "" : undefined}>
-              <TurnView turn={EMPTY_TURN} identity={statusAgent} status={status} stepStartedAt={stepStartedAt} streamingText={streamingText} actions={actions} />
+              <TurnView turn={EMPTY_TURN} identity={statusAgent} status={status} stepStartedAt={stepStartedAt} streamSource={streamSource} streamingText={streamingText} actions={actions} />
             </div>
           )}
           {footer}
+          {streaming && <div data-stream-anchor aria-hidden="true" />}
         </div>
       </div>
       {away && (

@@ -125,6 +125,7 @@ function ConversationPane({
   if (c.active && c.view) {
     return (
       <Conversation
+        streams={hub.streams}
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}

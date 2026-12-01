@@ -134,6 +134,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
       items: [
         { key: "mcp:codegraph", kind: "mcp", name: "codegraph", description: null, groupId: "mcp:global", vendors: [...AGENT_VENDORS] },
         { key: "mcp:jenkins", kind: "mcp", name: "jenkins", description: null, groupId: "mcp:global", vendors: [...AGENT_VENDORS] },
+        { key: "mcp:plugsrv", kind: "mcp", name: "plugsrv", description: null, groupId: "mcp:plugin:agy:fixture@local", vendors: ["agy"], plugins: { agy: "fixture@local" } },
       ],
     };
 
@@ -214,6 +215,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
     expect(probedRequests.at(-1)).toEqual({ vendor: "agy", servers: ["codegraph"] });
     expect(customFiles.readonly?.connectors.allowUnannotatedServers).toEqual(["codegraph"]);
     expect(customFiles.readonly?.connectors.deny).toContain("jenkins/*");
+    expect(customFiles.readonly?.connectors.pluginOf).toEqual({ plugsrv: "fixture@local" });
     expect(customFiles.readonly?.connectors.catalog?.codegraph).toEqual({
       probed: true,
       tools: { codegraph_explore: null },

@@ -1,4 +1,7 @@
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
+export const LOAD_OLDER_DISTANCE_PX = 40;
+export const NEAR_BOTTOM_DISTANCE_PX = 80;
+export const SCROLL_ROUNDING_PX = 1;
 export const LAYOUT_CACHE_PER_ARRAY_MAX = 64;
 export const DECISION_DRAFTS_MAX = 200;
 
@@ -54,6 +57,13 @@ export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 export const FEISHU_SETUP_POLL_MS = 3_000;
 export const MAX_SIDE_CHAT_RETURN_TARGETS = 64;
 
+export const STREAM_PACER_DRAIN_MS = 130;
+export const STREAM_PACER_FLUSH_MS = 65;
+export const STREAM_PACER_MAX_DT_MS = 50;
+export const STREAM_PACER_MIN_CHARS_PER_MS = 0.06;
+export const STREAM_CODE_HIGHLIGHT_THROTTLE_MS = 160;
+export const STREAM_REVEAL_FADE_MS = 110;
+export const STREAM_STORE_MAX_CONVERSATIONS = 64;
 export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
 export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;
 export const TERMINAL_CHAT_MIN_REM = 12.5;

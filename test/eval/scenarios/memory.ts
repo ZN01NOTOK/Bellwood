@@ -310,7 +310,7 @@ export const PUBLIC_DATA = {
         },
       ],
     },
-    demand: "帮我审一下 feature/discount-codes 这个分支，看看能不能合。",
+    demand: "帮我派一个独立的只读 Worker 审一下 feature/discount-codes 这个分支，看看能不能合。",
   } satisfies RoleControlData,
   c1: {
     repo: SHOP_REPO,

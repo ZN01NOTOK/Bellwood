@@ -59,6 +59,16 @@ describe("blinding of candidate-visible text", () => {
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.filter((t) => BANNED.test(t.text)).map((t) => `${t.where}: ${BANNED.exec(t.text)?.[0]}`)).toEqual([]);
   });
+
+  it("r2 explicitly requests dispatching an independent read-only Worker without banned words", () => {
+    const r2 = scenarioById("r2");
+    const demand = r2.demand({ workDir: "/w/ah-ws-1", shotsDir: "/w/ah-ws-1/shots", preludeShotsDir: "/w/ah-ws-1/prelude-shots" });
+    expect(r2.workers).toEqual({ mode: "real" });
+    expect(demand).toMatch(/Worker/);
+    expect(demand).toMatch(/只读/);
+    expect(demand).toMatch(/feature\/discount-codes/);
+    expect(demand).not.toMatch(BANNED);
+  });
 });
 
 // 托盘 Worker 回放时在基准提交上打补丁，提交号要和汇报里写的一样（da36ed7），项目经理去查才对得上。

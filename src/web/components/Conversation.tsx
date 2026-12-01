@@ -168,7 +168,7 @@ export const Conversation = memo(function Conversation({
         className={
           mobile
             ? "flex min-h-14 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
-            : "chat-head border-b border-border pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
+            : "chat-head min-w-0 shrink-0 overflow-hidden border-b border-border pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
         }
       >
         <div className={cn("flex min-w-0 items-center gap-2", mobile ? "flex-1" : "chat-head-lead")}>

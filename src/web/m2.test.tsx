@@ -4,6 +4,7 @@ import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_VENDORS, MODEL_NAME_RULE, bundledModelCatalog, vendorSpec, serverInfoFor, type AgentVendor, type ModelCatalog, type StateSnapshot, type WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { HEADER_ICON } from "./limits.ts";
 import { MODEL_CATALOG_REVALIDATE_MS } from "./models.tsx";
 import {
   FakeApi,
@@ -615,10 +616,10 @@ describe("资料页", () => {
     await boot();
     await user.click(inNav(/小林/));
     const browse = screen.getByRole("button", { name: "Browse project files" });
-    expect(browse.querySelector("svg")).toHaveClass("size-4");
+    expect(browse.querySelector("svg")).toHaveClass(HEADER_ICON.className);
     await user.click(browse);
     const panel = await screen.findByRole("complementary", { name: "Files" });
-    expect(within(panel).getByRole("button", { name: "Refresh" }).querySelector("svg")).toHaveClass("size-4");
+    expect(within(panel).getByRole("button", { name: "Refresh" }).querySelector("svg")).toHaveClass(HEADER_ICON.className);
     expect(within(panel).getByRole("combobox", { name: "Project folder" })).toHaveTextContent("foo");
     expect(within(panel).queryByRole("navigation", { name: "Folder path" })).toBeNull();
   });

@@ -32,7 +32,7 @@ describe("conversation header slots", () => {
     expect(toggle.closest(".chat-head-tools")).toBeNull();
     const tools = header?.querySelector(".chat-head-tools");
     expect(tools).not.toBeNull();
-    for (const name of ["New side chat", "Browse project files"]) expect(within(tools as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["Side chat", "Browse project files"]) expect(within(tools as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
   });
 
   it("leaves the tools slot empty when the conversation has no tools, so the compact grid adds no second row", async () => {
@@ -55,15 +55,15 @@ describe("conversation header slots", () => {
 describe("header line icons", () => {
   const icon = (button: HTMLElement) => button.querySelector("svg");
 
-  it("draws the side chat and terminal triggers at one small level with small dots", () => {
+  it("draws the side chat and terminal triggers at one small level with a small running dot", () => {
     const state = { visible: true, label: "Open terminal", expanded: false, disabled: false, runningDot: true } as const;
     render(<><SideChatHeaderButton openCount={1} disabled={false} onStartSideChat={() => {}} /><ProjectTerminalTrigger state={state} onToggle={() => {}} /></>);
-    for (const name of ["New side chat", "Open terminal"]) {
+    for (const name of ["Side chat (1 open)", "Open terminal"]) {
       const button = screen.getByRole("button", { name });
-      expect(button).toHaveClass("size-7");
       expect(icon(button)).toHaveClass(HEADER_ICON.className);
       expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
     }
+    expect(screen.getByRole("button", { name: "Open terminal" })).toHaveClass("size-7");
     expect(screen.getByTestId("terminal-running-dot")).toHaveClass("size-1.5");
   });
 

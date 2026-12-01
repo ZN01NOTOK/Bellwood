@@ -40,6 +40,7 @@ import {
   MessageSquare as LucideMessageSquare,
   Monitor as LucideMonitor,
   MoreHorizontal as LucideMoreHorizontal,
+  PanelLeftOpen as LucidePanelLeftOpen,
   Pencil as LucidePencil,
   PencilLine as LucidePencilLine,
   Pin as LucidePin,
@@ -255,6 +256,7 @@ export const MessageCircleQuestionMark = smooth(LucideMessageCircleQuestionMark,
 export const MessageSquare = smooth(LucideMessageSquare, "MessageSquare");
 export const Monitor = smooth(LucideMonitor, "Monitor");
 export const MoreHorizontal = smooth(LucideMoreHorizontal, "MoreHorizontal");
+export const PanelLeftOpen = smooth(LucidePanelLeftOpen, "PanelLeftOpen");
 export const Pencil = smooth(LucidePencil, "Pencil");
 export const PencilLine = smooth(LucidePencilLine, "PencilLine");
 export const Play = smooth(LucidePlay, "Play");

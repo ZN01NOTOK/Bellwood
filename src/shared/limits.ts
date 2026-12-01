@@ -835,6 +835,10 @@ export const NPX_MANIFEST_MAX_BYTES = 1024 * 1024;
 export const NPX_CACHE_SCAN_MAX_ENTRIES = 256;
 export const CD4A_CONFIG_MAX_BYTES = 65_536;
 
+export const DESKTOP_WINDOW_MIN_WIDTH_BOUNDS_PX = { min: 800, max: 1_600 } as const;
+export const DESKTOP_WINDOW_MIN_HEIGHT_BOUNDS_PX = { min: 480, max: 1_200 } as const;
+export const DESKTOP_WINDOW_BRIDGE_TIMEOUT_MS = 2_000;
+
 export const TERMINAL_MAX_PER_PM = 1;
 export const TERMINAL_MAX_CONCURRENT = 4;
 export const TERMINAL_MAX_EXITED_RETAINED = 8;

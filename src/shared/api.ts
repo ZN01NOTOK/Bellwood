@@ -90,6 +90,7 @@ export const API_PATHS = {
   models: "/api/models",
   quota: "/api/quota",
   pickFolder: "/api/pick-folder",
+  desktopWindowMinSize: "/api/desktop/window-min-size",
   sentFileAction: (messageId: MessageId, index: number, action: FileAction) => `/api/messages/${messageId}/files/${index}/${action}`,
   attachmentAction: (id: string, action: FileAction) => `/api/attachments/${id}/${action}`,
   pmSchedules: (pmId: PmId) => `/api/pms/${pmId}/schedules`,
@@ -392,6 +393,17 @@ export interface PickFolderResponse {
   path: string | null;
 }
 
+export interface DesktopWindowMinSizeRequest {
+  width: number;
+  height: number;
+}
+
+export interface DesktopWindowMinSizeResponse {
+  applied: boolean;
+  width: number;
+  height: number;
+}
+
 export const CHANGE_TYPES = [
   "message.created",
   "message.updated",
@@ -492,7 +504,7 @@ export function devicePath(device: DeviceId | null, path: string): string {
 
 export const PEER_CLIENT_SCOPE_HEADER = "x-agent-hub-client-scope";
 
-export const ENTRY_ONLY_API_PREFIXES: readonly string[] = ["/api/devices", "/api/account", "/api/sessions", "/api/login-links", "/api/push/", "/api/auth/", "/api/health", "/api/self-reload", "/api/update"];
+export const ENTRY_ONLY_API_PREFIXES: readonly string[] = ["/api/devices", "/api/account", "/api/sessions", "/api/login-links", "/api/push/", "/api/auth/", "/api/health", "/api/self-reload", "/api/update", "/api/desktop/"];
 
 export const DEVICE_OFFLINE_WS_CLOSE_CODE = 4502;
 export const DEVICE_OFFLINE_REASON = "device_offline";

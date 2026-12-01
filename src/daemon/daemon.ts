@@ -111,6 +111,7 @@ import { DaemonAlreadyRunningError, acquireLock, createSessionStore, openStore, 
 import { StartupError } from "./startup-error.ts";
 import { resolveStartupPaths } from "./startup-paths.ts";
 import { loadOrCreateUiToken, loginUrl, rotateUiToken, startUiServer, type RunningUiServer } from "./ui-server/index.ts";
+import type { DesktopWindowBridge } from "./desktop-window.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { defaultDeviceName, loadOrCreateDevice, saveDevice } from "./device.ts";
 import { createPeers, type Peers } from "./peers/index.ts";
@@ -167,6 +168,7 @@ export interface DaemonOptions {
   selfReloadDrainMaxMs?: number;
   onExternalShutdown?: () => void;
   folderPicker?: FolderPicker;
+  desktopWindow?: DesktopWindowBridge;
 }
 
 export interface RunningDaemon {
@@ -1023,6 +1025,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       routerLocalPort,
       resources: parts.resources.inspector,
       ...(parts.selfReload ? { selfReload: parts.selfReload } : {}),
+      desktopWindow: options.desktopWindow,
       ...(options.folderPicker ? { folderPicker: options.folderPicker } : {}),
     });
 

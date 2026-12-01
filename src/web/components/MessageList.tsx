@@ -133,8 +133,9 @@ export const MessageList = memo(function MessageList({
   const getItemKey = useCallback(
     (index: number) => {
       const item = items[index];
-      if (item === undefined) return `pending:${pending[index - items.length]!.clientId}`;
-      return item.kind === "message" ? `message:${item.message.id}` : item.key;
+      if (item) return item.kind === "message" ? `message:${item.message.dedupeKey}` : item.key;
+      const outgoing = pending[index - items.length]!;
+      return `message:${userMessageDedupeKey(outgoing.conversationId, outgoing.clientId)}`;
     },
     [items, pending],
   );
@@ -166,16 +167,7 @@ export const MessageList = memo(function MessageList({
   const typing = busy && liveTurn === null && statusAgent !== undefined;
   const empty = items.length === 0 && pending.length === 0 && !busy && !hasMore && footer == null;
 
-  const enterItemAt = (index: number): EnterItem => {
-    if (index >= items.length) {
-      const p = pending[index - items.length]!;
-      return { key: userMessageDedupeKey(p.conversationId, p.clientId), turn: false };
-    }
-    const item = items[index]!;
-    if (item.kind === "turn") return { key: item.key, turn: true };
-    if (item.kind === "event_group") return { key: item.key, turn: false };
-    return { key: item.message.dedupeKey, turn: false };
-  };
+  const enterItemAt = (index: number): EnterItem => ({ key: getItemKey(index), turn: items[index]?.kind === "turn" });
   const enterRows = () => ({
     row: (index: number) => listRef.current?.querySelector(`:scope > [data-index="${index}"]`)?.firstElementChild,
     typingRow: typingRef.current?.firstElementChild,

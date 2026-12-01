@@ -54,14 +54,24 @@ const gap = (log: Locator) => log.evaluate(node => {
   return scrollHeight - scrollTop - clientHeight;
 });
 
+async function expectVisibleCodeTail(log: Locator, line: string) {
+  const code = log.locator("pre code").filter({ hasText: line });
+  await code.waitFor({ state: "attached" });
+  await waitUntil(`Visible code tail at ${line}`, async () => {
+    const tail = await code.boundingBox();
+    const viewport = await log.boundingBox();
+    if (!tail || !viewport) return;
+    const bottom = tail.y + tail.height;
+    return bottom > viewport.y && bottom <= viewport.y + viewport.height && await gap(log) <= 2 || undefined;
+  });
+}
+
 async function reading(page: Page, log: Locator, key: boolean) {
   const pre = log.locator("[data-streaming] pre");
   await pre.locator('span[style]').first().waitFor({ state: "attached" });
   const box = (await log.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
-  const back = page.getByRole("button", { name: "Scroll to bottom" });
-  if (await back.isVisible()) await back.click();
   if (key) await page.mouse.click(x, y);
   else await page.mouse.move(x, y);
   const start = await waitUntil("Pinned at the end of a long code block", async () => {
@@ -111,7 +121,7 @@ async function jump(page: Page, log: Locator, id: number, cancel: boolean) {
 
 async function verifyScroll(scenario: string) {
   const env = makeEnv();
-  const engine = ["webkit-card", "wheel", "key"].includes(scenario) ? webkit : chromium;
+  const engine = ["first-send", "webkit-card", "wheel", "key"].includes(scenario) ? webkit : chromium;
   const startDaemon = () => env.start({ env: { HOME: env.dir, USERPROFILE: env.dir } });
   const browser = await engine.launch();
   try {
@@ -119,19 +129,34 @@ async function verifyScroll(scenario: string) {
     const id = seed(env);
     streamCode(env);
     const daemon = await startDaemon();
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, hasTouch: true, serviceWorkers: "block" });
+    const compact = { width: 960, height: 560 };
+    const page = await browser.newPage({ viewport: scenario === "first-send" ? compact : { width: 1440, height: 900 }, hasTouch: true, serviceWorkers: "block" });
     await page.goto(`http://127.0.0.1:${daemon.port}/auth?token=${daemon.token}`);
     const log = page.getByRole("log", { name: "Messages" });
     await page.getByText("Scroll review", { exact: true }).first().click();
     if (!await log.count()) await page.getByText("Scroll review", { exact: true }).first().click();
     await log.waitFor();
     if (scenario === "mobile") await page.setViewportSize({ width: 390, height: 844 });
-    if (engine === webkit) await page.setViewportSize({ width: 960, height: 560 });
+    if (engine === webkit && scenario !== "first-send") await page.setViewportSize(compact);
+    if (scenario === "first-send") {
+      await log.getByText("Review sample 52", { exact: true }).waitFor({ state: "attached" });
+      await waitUntil("History pinned before sending", async () => await gap(log) <= 2 || undefined);
+    }
     const editor = page.locator("textarea:visible").last();
     await editor.fill("Stream the code");
     await page.locator(".composer-frame").getByRole("button", { name: "Send", exact: true }).click();
     const code = log.locator("[data-streaming] pre code").filter({ hasText: "frame320" });
     await code.waitFor({ state: "attached" });
+    if (scenario === "first-send") {
+      for (const line of ["frame320", "frame400", "frame700"]) {
+        await expectVisibleCodeTail(log, line);
+        assert.equal(await log.locator("[data-stream-follow]").count(), 1);
+      }
+      await log.locator("pre code").filter({ hasText: "frame999" }).waitFor({ state: "attached" });
+      await log.locator("[data-streaming]").waitFor({ state: "detached" });
+      await expectVisibleCodeTail(log, "frame999");
+      return;
+    }
     if (scenario === "webkit-card") {
       await editor.fill("Draft before jumping\n");
       await page.route("**/messages?before=*", async route => {
@@ -155,6 +180,6 @@ async function verifyScroll(scenario: string) {
   }
 }
 
-for (const scenario of ["mobile", "webkit-card", "wheel", "key", "cancel", "wide"]) {
+for (const scenario of ["first-send", "mobile", "webkit-card", "wheel", "key", "cancel", "wide"]) {
   await test(scenario, () => verifyScroll(scenario));
 }

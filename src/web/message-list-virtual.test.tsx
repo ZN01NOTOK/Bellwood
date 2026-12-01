@@ -79,6 +79,18 @@ describe("MessageList virtual rows", () => {
     expect(screen.queryByText("question 1")).not.toBeInTheDocument();
   });
 
+  it("keeps the measured outgoing row when its server confirmation arrives", () => {
+    const history = conversation(50);
+    const sent = makeUserMessage({ id: 51, text: "Stream the code" });
+    const view = render(list(history, null, {
+      pending: [{ conversationId: sent.conversationId, clientId: "c51", text: sent.text, attachments: [], createdAt: sent.createdAt, phase: "sending" }],
+    }));
+    const measured = screen.getByText(sent.text).closest("[data-index]");
+    expect(measured).toBeInTheDocument();
+    view.rerender(list([...history, sent]));
+    expect(screen.getByText(sent.text).closest("[data-index]")).toBe(measured);
+  });
+
   it("jumping to an unmounted message scrolls its row into the window, then centers the message itself and highlights it", () => {
     const messages = conversation(300);
     const view = render(list(messages));

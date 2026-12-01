@@ -24,6 +24,8 @@ export async function runAcpPromptTurn(
   startedAt: number,
 ): Promise<void> {
   try {
+    const classifyReply = host.config.errors?.classifyStandaloneReply;
+    proc.standaloneReply = classifyReply ? { messageKey: null, text: "", bytes: 0 } : null;
     const checkOutcome = host.config.watchPromptOutcome?.({ sessionId: acpSessionId }) ?? null;
     const res = await proc.acpConn.agent.request(methods.agent.session.prompt, {
       sessionId: acpSessionId,
@@ -33,7 +35,9 @@ export async function runAcpPromptTurn(
     await Promise.resolve();
     await Promise.resolve();
     if (proc.streamEnded || st.proc !== proc) return;
-    const vendorError = checkOutcome && res.stopReason === "end_turn" ? await checkOutcome(res).catch(() => null) : null;
+    const watchedError = checkOutcome && res.stopReason === "end_turn"
+      ? await checkOutcome(res).catch(() => null)
+      : null;
     if (proc.streamEnded || st.proc !== proc) return;
 
     const at = Date.now();
@@ -41,6 +45,11 @@ export async function runAcpPromptTurn(
     flushTextBuffer(host, st, proc, at);
     closeOpenTools(host, st, proc, at);
 
+    const vendorError = watchedError ?? (
+      proc.standaloneReply && (res.stopReason === "end_turn" || res.stopReason === "max_tokens")
+        ? classifyReply?.(proc.standaloneReply.text) ?? null
+        : null
+    );
     const interrupted =
       res.stopReason === "cancelled" || st.turnInterrupted || st.stopRequested;
     const ok = !interrupted && res.stopReason !== "refusal" && vendorError === null;
@@ -104,6 +113,7 @@ function finishAcpTurn(
   batch: AcpBatch,
   outcome: AcpTurnOutcome,
 ): void {
+  proc.standaloneReply = null;
   const settled = st.inFlight.length > 0 ? [...st.inFlight] : [batch];
   st.inFlight = [];
   st.selfTurn = false;

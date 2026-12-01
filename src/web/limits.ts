@@ -7,6 +7,8 @@ export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;
 export const COMPOSER_WRAP_PROBE_CHARS = 512;
 export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
+// Usage re-reads the daemon snapshot this often only while a vendor probe is in flight.
+export const QUOTA_REFRESHING_POLL_MS = 1_000;
 
 // Workbench column widths are rem so they follow the interface scale.
 export const SHELL_RAIL_REM = 4.5;

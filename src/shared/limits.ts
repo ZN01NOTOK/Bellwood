@@ -294,6 +294,8 @@ export const PICK_FOLDER_TIMEOUT_MS = 5 * 60 * 1000;
 export const FETCHED_QUOTA_FRESH_MS = 60_000;
 export const FETCHED_QUOTA_RETRY_MS = 30_000;
 export const FETCHED_QUOTA_TIMEOUT_MS = 20_000;
+// Opening Usage repeatedly starts at most one vendor CLI probe per vendor in this window.
+export const QUOTA_REFRESH_MIN_INTERVAL_MS = 15_000;
 export const CLAUDE_QUOTA_ACCOUNT_CACHE_MAX_ENTRIES = 1;
 export const OBSERVED_QUOTA_FALLBACK_TTL_MS = 15 * 60_000;
 export const HUB_MODELS_QUOTA_WAIT_MS = 1_500;

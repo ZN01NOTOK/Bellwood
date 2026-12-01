@@ -1,3 +1,6 @@
+// Invariants: every quota-capable vendor in VENDOR_LIST goes through one collector with the same rules; a probe that
+// answers nothing or fails never replaces the last good reading and never blocks the next refresh past
+// QUOTA_REFRESH_MIN_INTERVAL_MS; a superseded probe's answer is dropped.
 import { FETCHED_QUOTA_TIMEOUT_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import type { VendorRuntimeResolver } from "../provider-manager/runtime-resolver.ts";
@@ -15,6 +18,17 @@ export interface ProviderQuotaOptions {
 }
 
 export interface ProviderQuota {
+  /**
+   * Postcondition: starts no probe; groups holds each vendor's last good unexpired reading, and vendors holds one entry per
+   * quota-capable vendor whose CLI is installed, with refreshing true while its probe is in flight.
+   */
+  snapshot(): QuotaResponse;
+  /**
+   * Postcondition: starts one probe per selected vendor (options.vendor, otherwise all) unless one is in flight or the
+   * last attempt started less than QUOTA_REFRESH_MIN_INTERVAL_MS ago; force skips that interval and supersedes an
+   * in-flight probe. Resolves after every probe this call started or joined has settled.
+   */
+  requestRefresh(options?: { readonly vendor?: AgentVendor; readonly force?: boolean }): Promise<void>;
   get(): Promise<QuotaResponse>;
   /**
    * Postcondition: queries only options.vendor when specified (otherwise all quota-capable vendors), invalidating cached entries first when options.refresh is true; when options.timeoutMs is set, races each vendor independently against the deadline so already-settled vendors are never dropped when a sibling CLI is slow.
@@ -53,6 +67,12 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
   const merged = mergeFetchedQuotas([...sources.values()]);
   let closed = false;
   return {
+    snapshot(): QuotaResponse {
+      throw new Error("Not implemented");
+    },
+    requestRefresh(): Promise<void> {
+      throw new Error("Not implemented");
+    },
     get: () => closed ? Promise.resolve({ groups: [] }) : merged.get(),
     async getSnapshot(opts?: { readonly vendor?: AgentVendor; readonly refresh?: boolean; readonly timeoutMs?: number }): Promise<ProviderQuotaSnapshot> {
       if (closed) return { response: { groups: [] }, probedAt: {} };

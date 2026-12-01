@@ -1,6 +1,7 @@
 import { Hourglass } from "../ui/icons.ts";
 import { memo } from "react";
 import { formatQuotaReset } from "../format.ts";
+import type { QuotaVendorStatusView } from "../quota.ts";
 import type { QuotaVendor, QuotaWindowUsage } from "../selectors.ts";
 import { cn } from "../lib/utils.ts";
 import { Button } from "../ui/button.tsx";
@@ -57,6 +58,8 @@ export const QuotaPopover = memo(function QuotaPopover({
   trigger,
 }: {
   quota: readonly QuotaVendor[];
+  /** Per-vendor refresh state; a vendor with a status and no rows still gets its section. */
+  statuses?: readonly QuotaVendorStatusView[];
   loading?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;

@@ -1,12 +1,23 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
-import { FETCHED_QUOTA_FRESH_MS, FETCHED_QUOTA_RETRY_MS, type QuotaResponse } from "../shared/index.ts";
+import { FETCHED_QUOTA_FRESH_MS, FETCHED_QUOTA_RETRY_MS, type AgentVendor, type QuotaResponse } from "../shared/index.ts";
 import type { HubClient } from "./client.ts";
 import { refreshDeviceModels } from "./models.tsx";
 import { fetchedQuotaUsage, type QuotaVendor } from "./selectors.ts";
 import { useRerenderAt } from "./useRerenderAt.ts";
 
 const EMPTY: QuotaResponse = { groups: [] };
+
+/** fresh: settled reading; refreshing: reading shown while a probe runs; stale: the last probe failed or answered nothing; loading: no reading yet and a probe runs or is due; none: no reading and the last probe got nothing. */
+export type QuotaVendorPhase = "fresh" | "refreshing" | "stale" | "loading" | "none";
+
+export interface QuotaVendorStatusView {
+  vendor: AgentVendor;
+  name: string;
+  phase: QuotaVendorPhase;
+  asOf: number | null;
+}
+
 const NO_QUOTA: QuotaVendor[] = [];
 const quotaKey = (client: HubClient) => ["quota", client.device ?? ""] as const;
 

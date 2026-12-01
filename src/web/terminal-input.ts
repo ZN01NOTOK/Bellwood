@@ -1,33 +1,58 @@
 import { TERMINAL_WS_INPUT_MAX_BYTES } from "../shared/limits.ts";
 import { byteLength } from "./format.ts";
 
+type PendingInput = { kind: "keys" | "paste"; data: string };
+
 export class TerminalInputBuffer {
-  private pending = "";
+  private pending: PendingInput[] = [];
   private bytes = 0;
   private closed = false;
   private write?: (data: string) => void;
-  private readonly overflow: () => void;
+  private readonly fail: (message: string) => void;
 
-  constructor(overflow: () => void) {
-    this.overflow = overflow;
+  constructor(fail: (message: string) => void) {
+    this.fail = fail;
+  }
+
+  private enqueue(kind: PendingInput["kind"], data: string): void {
+    if (this.closed || !data) return;
+    // Reserve both bracketed paste delimiters before accepting the clipboard text.
+    this.bytes += byteLength(data) + (kind === "paste" ? 12 : 0);
+    if (this.bytes > TERMINAL_WS_INPUT_MAX_BYTES) {
+      this.close();
+      this.fail("Input exceeded the connection buffer. Reconnect and enter the command again.");
+      return;
+    }
+    const last = this.pending.at(-1);
+    if (last?.kind === "keys" && kind === "keys") last.data += data;
+    else this.pending.push({ kind, data });
   }
 
   send(data: string): void {
     if (this.closed || !data) return;
-    if (this.write) return this.write(data);
-    this.bytes += byteLength(data);
-    if (this.bytes <= TERMINAL_WS_INPUT_MAX_BYTES) this.pending += data;
-    else {
-      this.close();
-      this.overflow();
-    }
+    if (this.write) this.write(data);
+    else this.enqueue("keys", data);
   }
 
-  connect(write: (data: string) => void): void {
+  queuePaste(data: string): boolean {
+    if (this.write) return false;
+    this.enqueue("paste", data);
+    return true;
+  }
+
+  connect(write: (data: string) => void, paste: (data: string) => void, bracketedPaste: boolean): void {
     if (this.closed) return;
+    if (!bracketedPaste && this.pending.some((input) => input.kind === "paste" && /[\r\n]/.test(input.data))) {
+      this.close();
+      this.fail("Shell cannot safely paste these lines. Retry and enter the command manually.");
+      return;
+    }
     this.write = write;
-    if (this.pending) write(this.pending);
-    this.pending = "";
+    for (const item of this.pending) {
+      if (item.kind === "paste") paste(item.data);
+      else write(item.data);
+    }
+    this.pending = [];
     this.bytes = 0;
   }
 
@@ -37,7 +62,7 @@ export class TerminalInputBuffer {
 
   close(): void {
     this.closed = true;
-    this.pending = "";
+    this.pending = [];
     this.write = undefined;
   }
 }

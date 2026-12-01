@@ -17,7 +17,8 @@ vi.mock("@xterm/xterm", () => ({
       this.textarea.onkeydown = (e) => write(({ Enter: "\r", Escape: "\x1b" } as Record<string, string>)[e.key] ?? e.key);
     }
     onResize() { return { dispose() {} }; }
-    write() {}
+    modes = { bracketedPasteMode: false };
+    write(_data: string, parsed?: () => void) { parsed?.(); }
     dispose() { this.textarea.remove(); }
   },
 }));
@@ -85,5 +86,22 @@ it("discards the hidden pane's buffered input when its HTTP response arrives aft
   await pane.deliverHttp();
   await pane.ready();
   await pane.user.keyboard("{Enter}");
+  expect(pane.input.join("")).toBe("pwd\r");
+});
+
+it("rejects the whole pending batch when the shell cannot protect a multiline paste and retries without ending it", async () => {
+  const pane = await openPane(false);
+  const end = vi.spyOn(localClient, "endTerminal");
+  await pane.deliverHttp();
+  await pane.user.keyboard("p");
+  await pane.user.paste("wd\n");
+  await pane.user.keyboard("{Enter}");
+  await pane.ready();
+  expect(pane.input).toEqual([]);
+  await pane.user.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(end).not.toHaveBeenCalled();
+  await pane.deliverHttp();
+  await pane.ready();
+  await pane.user.keyboard("pwd{Enter}");
   expect(pane.input.join("")).toBe("pwd\r");
 });

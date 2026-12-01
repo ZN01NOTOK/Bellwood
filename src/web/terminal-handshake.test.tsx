@@ -13,7 +13,8 @@ vi.mock("@xterm/xterm", () => ({
     attachCustomKeyEventHandler() {}
     onData(write: (text: string) => void) { keyboard.type = write; }
     onResize() { return { dispose() {} }; }
-    write() {}
+    modes = { bracketedPasteMode: false };
+    write(_data: string, parsed?: () => void) { parsed?.(); }
     dispose() {}
   },
 }));

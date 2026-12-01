@@ -31,7 +31,6 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
-    terminal.focus();
     terminal.attachCustomKeyEventHandler((event) => !isTerminalToggleShortcut(event));
     onInputReady({ focus: () => terminal.focus(), clear: () => { terminal.clear(); terminal.focus(); } });
     terminal.onData((data) => buffer.send(data));
@@ -69,14 +68,17 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
         if (ready || exited || disposed || frame.terminal.id !== id) return;
         ready = true;
         exited = frame.terminal.status === "exited";
-        terminal.write(frame.replay);
-        if (!exited) {
+        terminal.write(frame.replay, () => {
+          if (disposed || exited || ws.readyState !== WebSocket.OPEN) return;
           dispatch({ type: "opened", terminal: frame.terminal, requestSeq });
-          buffer.connect((data) => send({ type: "input", data }));
-        } else buffer.close();
-        measure();
-        send({ type: "resize", rows: terminal.rows, cols: terminal.cols });
-        if (exited) dispatch({ type: "exited", terminalId: id, exitCode: frame.terminal.exitCode, signal: frame.terminal.signal, reason: frame.terminal.closeReason ?? "process_exited" });
+          buffer.connect((data) => send({ type: "input", data }), (text) => terminal.paste(text), terminal.modes.bracketedPasteMode);
+          measure();
+          send({ type: "resize", rows: terminal.rows, cols: terminal.cols });
+        });
+        if (exited) {
+          buffer.close();
+          dispatch({ type: "exited", terminalId: id, exitCode: frame.terminal.exitCode, signal: frame.terminal.signal, reason: frame.terminal.closeReason ?? "process_exited" });
+        }
       } else if (frame.type === "output") terminal.write(frame.data);
       else if (frame.type === "exited") {
         exited = true;
@@ -102,5 +104,10 @@ export default function TerminalSurface({ id, buffer, requestSeq, onInputReady, 
       ws.close();
     };
   }, [buffer, client, dispatch, id, requestSeq]);
-  return <div ref={element} className="h-full min-w-0" />;
+  return <div ref={element} className="h-full min-w-0" onPasteCapture={(event) => {
+    if (buffer.queuePaste(event.clipboardData.getData("text/plain"))) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }} />;
 }

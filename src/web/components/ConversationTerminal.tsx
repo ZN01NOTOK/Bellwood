@@ -42,7 +42,12 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const buffer = useRef<TerminalInputBuffer | null>(null);
   const [Surface, setSurface] = useState<typeof TerminalSurface | null>(null);
   const [composing, setComposing] = useState(false);
-  const onInputReady = useCallback((handle: TerminalInput | null) => { input.current = handle; }, []);
+  const focusOnMount = useRef(true);
+  const releaseInput = useCallback((focused: boolean) => { focusOnMount.current = focused; }, []);
+  const onInputReady = useCallback((handle: TerminalInput | null) => {
+    input.current = handle;
+    if (focusOnMount.current) handle?.focus();
+  }, []);
   const scope = useRef<HTMLDivElement>(null);
   const [bodyHeight, setBodyHeight] = useState(0);
   const [rem, setRem] = useState(readRootRemPx);
@@ -68,8 +73,9 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     setPendingFolder(null);
     const requestSeq = ++seq.current;
     buffer.current?.close();
-    buffer.current = new TerminalInputBuffer(() => {
-      dispatch({ type: "open_failed", requestSeq, message: "Input exceeded the connection buffer. Reconnect and enter the command again." });
+    focusOnMount.current = true;
+    buffer.current = new TerminalInputBuffer((message) => {
+      dispatch({ type: "open_failed", requestSeq, message });
     });
     if (!Surface) void import("./TerminalSurface.tsx").then(
       (module) => setSurface(() => module.default),
@@ -172,7 +178,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
         if (state.status === "running") setPendingFolder(id);
         else void open(id);
       }}
-      onEnd={() => void end()} onRestart={() => void open(state.folderId ?? folders[0]!.id, state.terminalId ?? undefined, true)}
+      onEnd={() => void end()} onRestart={() => void open(state.folderId ?? folders[0]!.id, state.terminalId ?? undefined, state.phase !== "error")}
       onInput={sendInput} onClear={() => input.current?.clear()}>
       {pendingFolder !== null && <div role="alert" className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-background px-3 py-2 text-minor">
         <span className="mr-auto">End this shell to switch folders?</span>
@@ -181,7 +187,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
       </div>}
       {Surface && buffer.current && !composing && state.phase !== "error"
         ? <Surface key={state.requestSeq} id={state.terminalId} buffer={buffer.current} requestSeq={state.requestSeq} onInputReady={onInputReady} dispatch={dispatch} />
-        : state.phase === "connecting" && <ConnectingTerminalInput key={state.requestSeq} send={sendInput} onComposing={setComposing} />}
+        : state.phase === "connecting" && <ConnectingTerminalInput key={state.requestSeq} send={sendInput} paste={(text) => buffer.current?.queuePaste(text)} onRelease={releaseInput} onComposing={setComposing} />}
     </ProjectTerminalPane>
   </div>;
   return <Placement.Provider value={{ trigger: <ProjectTerminalTrigger state={trigger} onToggle={toggle} />, pane }}>{children}</Placement.Provider>;

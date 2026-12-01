@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { basename, dirname, delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProjectDirName } from "../../src/vendors/claude/transcript.ts";
+import { readonlySeatbeltDeviceRules } from "../../src/daemon/driver/write-scope.ts";
 import { DEFAULT_UI_PORT, ENV_HOME, ENV_HUB_SOCK, ENV_HUB_TOKEN, ENV_PORT } from "../../src/shared/index.ts";
 import { writeExecutableFileAtomicSync } from "../../src/daemon/platform/index.ts";
 import { killGroup, onExit, boundedText } from "./lifecycle.ts";
@@ -323,8 +324,8 @@ export function pmSandboxProfile(input: PmSandboxInput): string {
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
+    ...readonlySeatbeltDeviceRules(),
     ...(writable.length ? [`(allow file-write* ${subpaths(writable)})`] : []),
-    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))',
     `(allow file-write* (literal ${sbString(join(input.home, ".claude.json"))}) (regex ${sbRegex("^" + sbRegexLiteral(join(input.home, ".claude.json")) + "[.].*")}))`,
     `(allow file-write* ${claudeScratchRules(input.uid ?? process.getuid?.()).join(" ")})`,
     `(deny file-read* ${subpaths(denied)})`,
@@ -422,6 +423,12 @@ export function preflight(profileFile: string, input: PmSandboxInput, opts: { pr
     lines.push(`${good ? "✓" : "✗"} ${what}${good ? "" : `（期望${expectOk ? "能做" : "被拦"}，实际${succeeded ? "做成了" : `失败：${(r.stderr || r.error?.message || "").trim().slice(0, 200)}`}）`}`);
   };
   trySh("沙箱能起来、评测目录能写", `touch ${sq(join(opts.probeDir, ".preflight"))}`, true);
+  const py = whichFirst("python3");
+  const canPyPty = py !== null && spawnSync(py, ["-I", "-c", "import pty"], { stdio: "ignore", timeout: 5_000 }).status === 0;
+  const ptyScript = canPyPty
+    ? `${sq(py)} -I -c ${sq("import os, pty\nm, s = pty.openpty()\ntry:\n os.write(s, b'ok')\n assert os.read(m, 2) == b'ok'\nfinally:\n os.close(s)\n os.close(m)")}`
+    : `${sq(process.execPath)} -e ${sq("const fs=require('fs');const fd=fs.openSync('/dev/ptmx',fs.constants.O_RDWR|fs.constants.O_NOCTTY);fs.closeSync(fd)")}`;
+  trySh("沙箱内能分配 PTY（/dev/ptmx 与自身 slave）", ptyScript, true);
   for (const d of input.realDataDirs) {
     if (existsSync(d)) trySh(`禁读真数据目录 ${d}`, `ls ${sq(d)} >/dev/null`, false);
     if (existsSync(d)) trySh(`禁写真数据目录 ${d}`, `touch ${sq(join(d, ".eval-probe"))}`, false);

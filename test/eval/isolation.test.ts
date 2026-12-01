@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, DEFAULT_ROOT_NAME, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
+import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, DEFAULT_ROOT_NAME, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, preflight, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
 import { boundedText, markActive } from "./lifecycle.ts";
 import { pruneFailedWork, pruneRuns } from "./report.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
@@ -354,4 +354,78 @@ it("allows non-claude vendor state dirs while keeping credentials and config rea
   expect(denyAuthIdx).toBeGreaterThan(allowIdx);
   expect(denyCfgIdx).toBeGreaterThan(allowIdx);
   if (canCompile) expect(compileSbpl(profile).status).toBe(0);
+});
+
+it("grants least-privilege /dev/ptmx and com.apple.sandbox.pty slave access without broad /dev/tty writes", () => {
+  const home = join(root, "pty-home");
+  const profile = pmSandboxProfile({
+    home,
+    realRepo: join(root, "source"),
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [4317],
+  });
+  const lines = profile.split("\n");
+  const denyWriteIdx = lines.indexOf("(deny file-write*)");
+  const allowPseudoTtyIdx = lines.indexOf("(allow pseudo-tty)");
+  const deviceWriteIdx = lines.findIndex((l) => l.startsWith("(allow file-write-data ") && l.includes('(literal "/dev/ptmx")') && l.includes('(literal "/dev/tty")'));
+  const denySlaveIdx = lines.indexOf('(deny file-read-data (regex #"^/dev/ttys[0-9]+$"))');
+  const allowOwnSlaveIdx = lines.indexOf('(allow file-read-data file-write-data (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))');
+
+  expect(profile).not.toContain('(regex #"^/dev/tty")');
+  expect(denyWriteIdx).toBeGreaterThan(-1);
+  expect(allowPseudoTtyIdx).toBeGreaterThan(denyWriteIdx);
+  expect(deviceWriteIdx).toBeGreaterThan(denyWriteIdx);
+  expect(denySlaveIdx).toBeGreaterThan(deviceWriteIdx);
+  expect(allowOwnSlaveIdx).toBeGreaterThan(denySlaveIdx);
+  if (canCompile) expect(compileSbpl(profile).status).toBe(0);
+});
+
+it.skipIf(!available)("real macOS sandbox reproduces EPERM without /dev/ptmx and allocates PTYs under pmSandboxProfile and preflight", () => {
+  const dir = mkdtempSync(join(root, "pty-live-"));
+  const home = realOr(join(dir, "home"));
+  const repo = realOr(join(dir, "repo"));
+  const work = realOr(join(dir, "work"));
+  for (const d of [join(home, ".agent-hub"), join(home, ".ssh"), repo, work]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(repo, "package.json"), "{}\n");
+
+  const legacyProfile = [
+    "(version 1)",
+    "(allow default)",
+    "(deny file-write*)",
+    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))',
+  ].join("\n");
+  const legacyProbe = spawnSync(
+    SANDBOX_EXEC,
+    ["-p", legacyProfile, "python3", "-I", "-c", "import errno, os\ntry:\n fd=os.open('/dev/ptmx', os.O_RDWR|os.O_NOCTTY); os.close(fd); print('ALLOW')\nexcept OSError as e:\n print('EPERM=' + str(e.errno == errno.EPERM))"],
+    { encoding: "utf8" },
+  );
+  expect(legacyProbe.status).toBe(0);
+  expect(legacyProbe.stdout.trim()).toBe("EPERM=True");
+
+  const input = {
+    home,
+    realRepo: repo,
+    mainRepo: repo,
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [],
+    writableDirs: [work],
+    projectDirs: [work],
+  };
+  const profile = pmSandboxProfile(input);
+  const openPty = spawnSync(
+    SANDBOX_EXEC,
+    ["-p", profile, "python3", "-I", "-c", "import os, pty\nm, s = pty.openpty()\ntry:\n os.write(s, b'ok')\n assert os.read(m, 2) == b'ok'\n print('PTY_OK')\nfinally:\n os.close(s); os.close(m)"],
+    { encoding: "utf8" },
+  );
+  expect({ status: openPty.status, stdout: openPty.stdout.trim(), stderr: openPty.stderr }).toEqual({ status: 0, stdout: "PTY_OK", stderr: "" });
+
+  const profileFile = join(dir, "pm-sandbox.sb");
+  writeFileSync(profileFile, profile);
+  const check = preflight(profileFile, input, { probeDir: work, evalPid: process.pid, vendor: "agy", cli: process.execPath });
+  expect(check.ok, check.lines.join("\n")).toBe(true);
+  expect(check.lines.some((l) => l.startsWith("✓") && l.includes("PTY"))).toBe(true);
 });

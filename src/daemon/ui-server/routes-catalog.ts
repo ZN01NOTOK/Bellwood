@@ -3,6 +3,7 @@ import type { z } from "zod";
 import {
   AGENT_VENDORS,
   API_PATHS,
+  QUOTA_REFRESH_PARAM,
   REFRESH_UNUSABLE,
   bundledModelCatalog,
   type AgentVendor,
@@ -86,7 +87,11 @@ export function registerCatalogRoutes(routes: FastifyInstance, c: UiCtx): void {
     return { catalogs: opts.models ? await opts.models.list({ refresh }) : AGENT_VENDORS.map((v) => bundledModelCatalog(v)) };
   });
 
-  routes.get(API_PATHS.quota, async (): Promise<QuotaResponse> => (opts.quota ? await opts.quota.get() : { groups: [] }));
+  routes.get(API_PATHS.quota, async (req): Promise<QuotaResponse> => {
+    if (!opts.quota) return { groups: [] };
+    if ((req.query as Record<string, unknown>)[QUOTA_REFRESH_PARAM] === "1") void opts.quota.requestRefresh();
+    return opts.quota.snapshot();
+  });
 
   registerVendorSyncRoutes(routes, c);
 

@@ -6,10 +6,10 @@ import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import type { QuotaResponse } from "../../shared/api.ts";
 import type { HubVendorModels } from "../../shared/hub.ts";
 import {
-  FETCHED_QUOTA_FRESH_MS,
   HUB_MODELS_QUOTA_WAIT_MS,
   HUB_MODELS_REFRESH_QUOTA_WAIT_MS,
   OBSERVED_QUOTA_CACHE_MAX,
+  QUOTA_REFRESH_MIN_INTERVAL_MS,
 } from "../../shared/limits.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { AGENT_VENDORS, bundledModelCatalog, vendorFailureOf, type AgentVendor, type ModelCatalog } from "../../shared/vendors.ts";
@@ -19,7 +19,6 @@ import { removeTreeWithRetry } from "../platform/index.ts";
 import { createManagedProviderSecrets, createVendorRuntimeResolver } from "../provider-manager/index.ts";
 import { createUiServer } from "../ui-server/server.ts";
 import { testLogin } from "../ui-server/test-login.ts";
-import { createFetchedQuota } from "./fetched-quota.ts";
 import {
   createObservedQuotaStore,
   formatVendorQuotaStatus,
@@ -29,7 +28,7 @@ import {
   type PersistedSessionRateLimit,
   type QuotaReconcileOutcome,
 } from "./observed-quota.ts";
-import { createProviderQuota } from "./provider-quota.ts";
+import { createProviderQuota, type ProviderQuota, type ProviderQuotaOptions } from "./provider-quota.ts";
 
 const NOW = Date.parse("2026-11-28T05:40:00Z");
 const FUTURE_RESET_SEC = Date.parse("2026-12-05T05:40:00Z") / 1000;
@@ -66,6 +65,26 @@ function rejectedResponse(vendor: AgentVendor, resetsAt = FUTURE_RESET_SEC): Quo
   };
 }
 
+function codexOnlyQuota(home: string, codexScript: string, options: ProviderQuotaOptions): ProviderQuota {
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    CODEX_HOME: join(home, ".codex"),
+    CLAUDE_CONFIG_DIR: home,
+    AGENT_HUB_HOME: join(home, "hub"),
+    AGENT_HUB_CODEX: writeExecutableNodeScript(join(home, "codex"), codexScript),
+    AGENT_HUB_CLAUDE: join(home, "missing-claude"),
+    AGENT_HUB_AGY: join(home, "missing-agy"),
+  };
+  const paths = resolveHubPaths(env, home, { platform: process.platform });
+  const runtime = createVendorRuntimeResolver({ paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile) });
+  const service = createProviderQuota(runtime, options);
+  onTestFinished(() => service.close());
+  return service;
+}
+
 describe("Codex reset timestamp parsing (new behavior)", () => {
   it("parses Codex 'try again at Dec 2nd, 2026 10:19 AM.' with explicit timezone and rejects malformed dates", () => {
     expect(parseQuotaResetAt(CODEX_LIMIT_ERROR, NOW, "Asia/Shanghai")).toBe(DEC2_SHANGHAI_SEC);
@@ -84,37 +103,47 @@ describe("Claude and vendor quota error classification (new behavior)", () => {
   });
 });
 
-describe("FetchedQuota probe-start timestamps and scope callbacks (new behavior)", () => {
-  it("records probedAt at probe start (before async completion) and invokes onFetched and onScopeChanged", async () => {
+describe("ProviderQuota probe-start timestamps and account switches (new behavior)", () => {
+  it("records probedAt at probe start (before async completion), invokes onFetched, and lets the next account's probe clear a stale limit", async () => {
+    const home = mkdtempSync(join(tmpdir(), "provider-quota-start-"));
+    onTestFinished(async () => { await removeTreeWithRetry(home); });
+    const account = join(home, "account.json");
+    const reset = Math.floor(NOW / 1000) + 7200;
+    writeFileSync(account, JSON.stringify({ used: 100 }));
     let now = NOW;
-    let scope = "acct-1";
-    let finishProbe!: (res: QuotaResponse) => void;
-    const fetchedEvents: Array<{ response: QuotaResponse; probedAt: number }> = [];
-    const scopeChanges: number[] = [];
-
-    const quota = createFetchedQuota({
+    const observed = createObservedQuotaStore({ now: () => now });
+    const fetchedEvents: Array<{ vendor: AgentVendor; probedAt: number; used: number | undefined }> = [];
+    const service = codexOnlyQuota(home, `
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") console.log(JSON.stringify({ id, result: {} }));
+  else if (method === "account/rateLimits/read") {
+    const { used } = JSON.parse(fs.readFileSync(${JSON.stringify(account)}, "utf8"));
+    console.log(JSON.stringify({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: used, windowDurationMins: 10080, resetsAt: ${reset} }, secondary: null } } }));
+  }
+});
+`, {
       now: () => now,
-      fingerprint: () => scope,
-      query: () => new Promise<QuotaResponse>((resolve) => { finishProbe = resolve; }),
-      onFetched: (response, probedAt) => fetchedEvents.push({ response, probedAt }),
-      onScopeChanged: () => scopeChanges.push(now),
+      onFetched: (vendor, response, probedAt) => {
+        fetchedEvents.push({ vendor, probedAt, used: response.groups[0]?.windows.seven_day?.utilization });
+        observed.reconcileFetched(vendor, response, probedAt, now);
+      },
     });
-    onTestFinished(() => quota.close());
 
-    const pending = quota.getSnapshot();
+    const pending = service.requestRefresh();
     now += 2_500;
-    const payload = allowedResponse("codex");
-    finishProbe(payload);
+    await pending;
+    expect(service.snapshot().vendors).toEqual([{ vendor: "codex", fetchedAt: NOW, refreshing: false, lastAttempt: { at: NOW, outcome: "ok" } }]);
+    expect(fetchedEvents).toEqual([{ vendor: "codex", probedAt: NOW, used: 1 }]);
+    expect(observed.getActive("codex", now)).toMatchObject({ vendor: "codex", source: "fetched" });
 
-    expect(await pending).toEqual({ response: payload, probedAt: NOW });
-    expect(fetchedEvents).toEqual([{ response: payload, probedAt: NOW }]);
-
-    scope = "acct-2";
-    now += 1_000;
-    const nextPending = quota.getSnapshot();
-    finishProbe(payload);
-    expect(await nextPending).toEqual({ response: payload, probedAt: NOW + 3_500 });
-    expect(scopeChanges).toEqual([NOW + 3_500]);
+    writeFileSync(account, JSON.stringify({ used: 0 }));
+    now += QUOTA_REFRESH_MIN_INTERVAL_MS;
+    await service.requestRefresh();
+    expect(fetchedEvents.at(-1)).toEqual({ vendor: "codex", probedAt: NOW + 2_500 + QUOTA_REFRESH_MIN_INTERVAL_MS, used: 0 });
+    expect(observed.getActive("codex", now)).toBeNull();
   });
 });
 
@@ -145,11 +174,11 @@ describe("ObservedQuotaStore reconciliation and real rate-limit protection (new 
     },
   );
 
-  it("caches fetched exhaustion past FETCHED_QUOTA_FRESH_MS (60s) and clears once a newer allowed probe arrives", () => {
+  it("keeps fetched exhaustion past the refresh gap and clears once a newer allowed probe arrives", () => {
     const store = createObservedQuotaStore({ now: () => NOW });
     expect(store.reconcileFetched("claude", rejectedResponse("claude", FUTURE_RESET_SEC), NOW, NOW)).toBe("recorded");
 
-    const afterFreshExpiry = NOW + FETCHED_QUOTA_FRESH_MS + 5_000;
+    const afterFreshExpiry = NOW + QUOTA_REFRESH_MIN_INTERVAL_MS + 5_000;
     const cached = store.getActive("claude", afterFreshExpiry);
     expect(cached).toMatchObject({ vendor: "claude", source: "fetched", resetsAt: FUTURE_RESET_SEC });
     const merged = mergeVendorQuota("claude", cached, null, afterFreshExpiry);
@@ -441,7 +470,6 @@ describe("hub models quota feedback and --refresh recovery (new behavior)", () =
       quota: {
         observed,
         now: f.now,
-        get: async () => allowedResponse("codex", Math.floor(f.now() / 1000) + 3600, 0),
         getSnapshot: async (opts) => {
           const snap = await getSnapshot(opts);
           return { response: snap.response, probedAt: snap.probedAt };
@@ -485,7 +513,6 @@ describe("hub models quota feedback and --refresh recovery (new behavior)", () =
       quota: {
         observed,
         now: f.now,
-        get: async () => ({ groups: [] }),
         getSnapshot,
       },
     });
@@ -555,27 +582,27 @@ describe("hub models quota feedback and --refresh recovery (new behavior)", () =
     });
     onTestFinished(() => models.close());
 
-    let utilization = 1;
-    const codexQuota = createFetchedQuota({
+    const home = mkdtempSync(join(tmpdir(), "provider-quota-s14-"));
+    onTestFinished(async () => { await removeTreeWithRetry(home); });
+    const usage = join(home, "usage.txt");
+    writeFileSync(usage, "100");
+    const codexQuota = codexOnlyQuota(home, `
+const fs = require("node:fs");
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") console.log(JSON.stringify({ id, result: {} }));
+  else if (method === "account/rateLimits/read") {
+    const usedPercent = Number(fs.readFileSync(${JSON.stringify(usage)}, "utf8"));
+    console.log(JSON.stringify({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent, windowDurationMins: 10080, resetsAt: ${Math.floor(Date.now() / 1000) + 3600} }, secondary: null } } }));
+  }
+});
+`, {
       now: f.now,
-      query: async () => allowedResponse("codex", Math.floor(f.now() / 1000) + 3600, utilization),
-      onFetched: (res, probedAt) => observed.reconcileFetched("codex", res, probedAt, f.now()),
+      onFetched: (vendor, res, probedAt) => observed.reconcileFetched(vendor, res, probedAt, f.now()),
     });
-    onTestFinished(() => codexQuota.close());
 
-    const api = f.api({
-      models,
-      quota: {
-        observed,
-        now: f.now,
-        get: () => codexQuota.get(),
-        getSnapshot: async (opts) => {
-          if (opts?.refresh) codexQuota.invalidate();
-          const snap = await codexQuota.getSnapshot();
-          return { response: snap.response, probedAt: snap.probedAt === null ? {} : { codex: snap.probedAt } };
-        },
-      },
-    });
+    const api = f.api({ models, quota: { observed, now: f.now, getSnapshot: codexQuota.getSnapshot } });
 
     const token = "s14-test-token-0123456789";
     const uiPort = 4099;
@@ -589,7 +616,7 @@ describe("hub models quota feedback and --refresh recovery (new behavior)", () =
       sentFilesDir: join(f.root, "sent"),
       port: uiPort,
       models,
-      quota: { get: () => codexQuota.get() },
+      quota: codexQuota,
     });
     onTestFinished(() => ui.close());
     const headers = { host: `127.0.0.1:${uiPort}`, cookie: login.cookie() };
@@ -609,7 +636,7 @@ describe("hub models quota feedback and --refresh recovery (new behavior)", () =
 
     // Upstream recovers with gpt-6.2-sol / gpt-6.2-astra and 0% quota.
     degraded = false;
-    utilization = 0;
+    writeFileSync(usage, "0");
     f.advance(5_000);
 
     const hubRes = (await api("models", { vendor: "codex", refresh: true })).json() as {

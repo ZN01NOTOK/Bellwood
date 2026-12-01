@@ -401,12 +401,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log,
     });
     parts.models = models;
-    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => observedQuota.reconcileFetched(v, res, probedAt), onScopeChanged: (v) => observedQuota.clearVendor(v) });
+    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => observedQuota.reconcileFetched(v, res, probedAt) });
     parts.quota = quota;
     const providerManager = createProviderManager({
       runtime: vendorRuntime,
       models,
-      onVendorChanged: (vendor) => { observedQuota.clearVendor(vendor); quota.refresh(vendor); },
+      onVendorChanged: (vendor) => { observedQuota.clearVendor(vendor); void quota.requestRefresh({ vendor, force: true }); },
       log: (line) => log(`${LOG_PREFIX} ${line}`),
     });
     parts.providerManager = providerManager;
@@ -455,7 +455,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       runDir: paths.runDir,
       hubSock: paths.hubSock,
       log,
-      models, quota: { observed: observedQuota, get: quota.get, getSnapshot: quota.getSnapshot },
+      models, quota: { observed: observedQuota, getSnapshot: quota.getSnapshot },
       refreshVendor: (vendor) => models.ensureUsable(vendor),
       capabilityInventory,
       sandboxGuard,
@@ -1026,7 +1026,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       ...(options.folderPicker ? { folderPicker: options.folderPicker } : {}),
     });
 
-    void quota.get();
+    void quota.requestRefresh();
     let stopping: Promise<void> | undefined;
     return {
       paths,

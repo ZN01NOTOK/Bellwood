@@ -1,31 +1,7 @@
-import { join } from "node:path";
-import { LRUCache } from "lru-cache";
-import { CLAUDE_QUOTA_ACCOUNT_CACHE_MAX_ENTRIES, MAX_VENDOR_SYNC_CONFIG_BYTES, type QuotaResponse } from "../../shared/index.ts";
-import { readBoundedJsonObject } from "../_common/setup/file-helpers.ts";
-import { fileStamp } from "../_common/setup/file-stamp.ts";
+import type { QuotaResponse } from "../../shared/index.ts";
 import type { VendorQuotaQuery } from "../daemon-types.ts";
 import { queryClaudeControl } from "./catalog.ts";
 import spec from "./spec.ts";
-
-const accountByFile = new LRUCache<string, { stamp: string; account: string }>({ max: CLAUDE_QUOTA_ACCOUNT_CACHE_MAX_ENTRIES });
-
-function accountScope(file: string): string {
-  const stamp = fileStamp(file);
-  const cached = accountByFile.get(file);
-  if (cached?.stamp === stamp) return cached.account;
-  const metadata = readBoundedJsonObject(file, MAX_VENDOR_SYNC_CONFIG_BYTES)?.oauthAccount;
-  const account = typeof metadata === "object" && metadata !== null && !Array.isArray(metadata)
-    ? JSON.stringify(["accountUuid", "organizationUuid"].map((key) => (metadata as Record<string, unknown>)[key]))
-    : "";
-  accountByFile.set(file, { stamp, account });
-  return account;
-}
-
-export function claudeQuotaScope(home: string, env: NodeJS.ProcessEnv): string {
-  const override = env.CLAUDE_CONFIG_DIR?.trim();
-  const config = override || join(home, ".claude");
-  return JSON.stringify([config, accountScope(join(override || home, ".claude.json")), fileStamp(join(config, ".credentials.json")), fileStamp(join(config, "settings.json"))]);
-}
 
 function parseClaudeQuota(usage: Record<string, unknown>): QuotaResponse {
   const limits = usage.rate_limits;

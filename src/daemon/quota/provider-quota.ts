@@ -1,10 +1,19 @@
 // Invariants: every quota-capable vendor in VENDOR_LIST goes through one collector with the same rules; a probe that
 // answers nothing or fails never replaces the last good reading and never blocks the next refresh past
 // QUOTA_REFRESH_MIN_INTERVAL_MS; a superseded probe's answer is dropped.
-import { FETCHED_QUOTA_TIMEOUT_MS, VENDOR_LIST, type AgentVendor, type QuotaResponse } from "../../shared/index.ts";
+import {
+  FETCHED_QUOTA_TIMEOUT_MS,
+  PROBE_SHUTDOWN_DRAIN_MS,
+  QUOTA_REFRESH_MIN_INTERVAL_MS,
+  VENDOR_LIST,
+  type AgentVendor,
+  type QuotaRefreshOutcome,
+  type QuotaResponse,
+  type VendorQuotaStatus,
+} from "../../shared/index.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import type { VendorRuntimeResolver } from "../provider-manager/runtime-resolver.ts";
-import { createFetchedQuota, mergeFetchedQuotas, queryFetchedQuota, type CachedQuota } from "./fetched-quota.ts";
+import { queryFetchedQuota } from "./fetched-quota.ts";
 
 export interface ProviderQuotaSnapshot {
   readonly response: QuotaResponse;
@@ -13,7 +22,6 @@ export interface ProviderQuotaSnapshot {
 
 export interface ProviderQuotaOptions {
   readonly onFetched?: (vendor: AgentVendor, response: QuotaResponse, probedAt: number) => void;
-  readonly onScopeChanged?: (vendor: AgentVendor) => void;
   readonly now?: () => number;
 }
 
@@ -29,99 +37,168 @@ export interface ProviderQuota {
    * in-flight probe. Resolves after every probe this call started or joined has settled.
    */
   requestRefresh(options?: { readonly vendor?: AgentVendor; readonly force?: boolean }): Promise<void>;
-  get(): Promise<QuotaResponse>;
   /**
-   * Postcondition: queries only options.vendor when specified (otherwise all quota-capable vendors), invalidating cached entries first when options.refresh is true; when options.timeoutMs is set, races each vendor independently against the deadline so already-settled vendors are never dropped when a sibling CLI is slow.
+   * Postcondition: requests a refresh of options.vendor (otherwise every quota vendor), forced when options.refresh is true, waits for it at most options.timeoutMs, and returns the readings and probe start times current at that moment.
    */
   getSnapshot(options?: { readonly vendor?: AgentVendor; readonly refresh?: boolean; readonly timeoutMs?: number }): Promise<ProviderQuotaSnapshot>;
-  refresh(vendor: AgentVendor): void;
   /**
-   * Postcondition: prevents new quota probes, aborts all in-flight and draining vendor quota probes, and resolves only after every underlying child process has exited.
+   * Postcondition: prevents new quota probes, aborts all in-flight and superseded vendor quota probes, and resolves only after every underlying child process has exited.
    */
   close(): Promise<void>;
 }
 
+type QuotaQuery = (signal: AbortSignal) => Promise<QuotaResponse | null>;
+
+interface Probe {
+  readonly abort: AbortController;
+  readonly done: Promise<void>;
+}
+
+interface VendorCollector {
+  readonly vendor: AgentVendor;
+  readonly query: QuotaQuery;
+  reading: { readonly response: QuotaResponse; readonly fetchedAt: number } | null;
+  lastAttempt: { readonly at: number; readonly outcome: QuotaRefreshOutcome } | null;
+  lastStartedAt: number | null;
+  current: Probe | null;
+}
+
+function currentReading(response: QuotaResponse, at: number): QuotaResponse["groups"] {
+  return response.groups.flatMap((group) => {
+    const entries = Object.entries(group.windows).filter(([, w]) => w.resetsAt <= 0 || w.resetsAt * 1000 > at);
+    return entries.length > 0 ? [{ ...group, windows: Object.fromEntries(entries) }] : [];
+  });
+}
+
+function vendorQuery(runtime: VendorRuntimeResolver, vendor: AgentVendor): QuotaQuery | null {
+  const { queryQuota } = VENDOR_DAEMONS[vendor];
+  const fetched = VENDOR_LIST.find((v) => v.id === vendor)?.quota?.fetched;
+  if (queryQuota === undefined && fetched === undefined) return null;
+  return async (signal) => {
+    const path = runtime.locateBinary(vendor);
+    if (path === null) throw new Error(`${vendor} is not installed`);
+    const options = { path, cwd: runtime.userHome, env: runtime.resolveVendorEnv(vendor), signal, timeoutMs: FETCHED_QUOTA_TIMEOUT_MS };
+    return queryQuota ? queryQuota(options) : queryFetchedQuota({ ...options, vendor, spec: fetched! });
+  };
+}
+
+async function drain(probes: ReadonlySet<Probe>): Promise<void> {
+  for (const probe of probes) probe.abort.abort();
+  if (probes.size === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled([...probes].map((probe) => probe.done)),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, PROBE_SHUTDOWN_DRAIN_MS);
+      timer.unref();
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 export function createProviderQuota(runtime: VendorRuntimeResolver, options?: ProviderQuotaOptions): ProviderQuota {
-  const sources = new Map<AgentVendor, CachedQuota>(VENDOR_LIST.flatMap(({ id, quota }) => {
-    if (quota === undefined) return [];
-    const { queryQuota, quotaScope } = VENDOR_DAEMONS[id];
-    const fetched = quota.fetched;
-    return [[id, createFetchedQuota({
-      ...(options?.now ? { now: options.now } : {}),
-      ...(options?.onFetched ? { onFetched: (response, probedAt) => options.onFetched!(id, response, probedAt) } : {}),
-      ...(options?.onScopeChanged ? { onScopeChanged: () => options.onScopeChanged!(id) } : {}),
-      fingerprint: () => JSON.stringify([
-        runtime.locateBinary(id),
-        runtime.secrets.fingerprint(id),
-        quotaScope?.(runtime.userHome, runtime.resolveVendorEnv(id)),
-      ]),
-      query: async (signal) => {
-        const path = runtime.locateBinary(id);
-        if (path === null) return { groups: [] };
-        const queryOpts = { path, cwd: runtime.userHome, env: runtime.resolveVendorEnv(id), signal, timeoutMs: FETCHED_QUOTA_TIMEOUT_MS };
-        if (queryQuota) return queryQuota(queryOpts);
-        return fetched ? queryFetchedQuota({ ...queryOpts, vendor: id, spec: fetched }) : { groups: [] };
-      },
-    })] as const];
+  const now = options?.now ?? Date.now;
+  const collectors = new Map<AgentVendor, VendorCollector>(VENDOR_LIST.flatMap(({ id, quota }) => {
+    const query = quota === undefined ? null : vendorQuery(runtime, id);
+    return query === null ? [] : [[id, { vendor: id, query, reading: null, lastAttempt: null, lastStartedAt: null, current: null }] as const];
   }));
-  const merged = mergeFetchedQuotas([...sources.values()]);
+  const running = new Set<Probe>();
   let closed = false;
+
+  const settle = (c: VendorCollector, probe: Probe, startedAt: number, outcome: QuotaRefreshOutcome, response?: QuotaResponse) => {
+    if (closed || c.current !== probe) return;
+    c.current = null;
+    c.lastAttempt = { at: startedAt, outcome };
+    if (response === undefined) return;
+    c.reading = { response, fetchedAt: startedAt };
+    options?.onFetched?.(c.vendor, response, startedAt);
+  };
+
+  const start = (c: VendorCollector): Promise<void> => {
+    c.current?.abort.abort();
+    const startedAt = now();
+    const abort = new AbortController();
+    let resolveDone!: () => void;
+    const probe: Probe = { abort, done: new Promise<void>((resolve) => { resolveDone = resolve; }) };
+    c.current = probe;
+    c.lastStartedAt = startedAt;
+    running.add(probe);
+    void c.query(abort.signal).then(
+      (value) => {
+        const groups = value === null ? [] : currentReading(value, now());
+        if (groups.length === 0) settle(c, probe, startedAt, "unavailable");
+        else settle(c, probe, startedAt, "ok", { groups });
+      },
+      () => settle(c, probe, startedAt, "failed"),
+    ).finally(() => {
+      running.delete(probe);
+      resolveDone();
+    });
+    return probe.done;
+  };
+
+  const refreshOne = (c: VendorCollector, force: boolean): Promise<void> => {
+    if (closed || runtime.locateBinary(c.vendor) === null) return Promise.resolve();
+    if (!force && c.current !== null) return c.current.done;
+    if (!force && c.lastStartedAt !== null && now() - c.lastStartedAt < QUOTA_REFRESH_MIN_INTERVAL_MS) return Promise.resolve();
+    return start(c);
+  };
+
+  const selected = (vendor: AgentVendor | undefined): VendorCollector[] => {
+    if (vendor === undefined) return [...collectors.values()];
+    const c = collectors.get(vendor);
+    return c === undefined ? [] : [c];
+  };
+
+  const snapshotOf = (list: readonly VendorCollector[]): QuotaResponse => {
+    const at = now();
+    const groups: QuotaResponse["groups"] = [];
+    const vendors: VendorQuotaStatus[] = [];
+    for (const c of list) {
+      if (runtime.locateBinary(c.vendor) === null) continue;
+      const current = c.reading === null ? [] : currentReading(c.reading.response, at);
+      groups.push(...current);
+      vendors.push({
+        vendor: c.vendor,
+        fetchedAt: current.length > 0 ? c.reading!.fetchedAt : null,
+        refreshing: c.current !== null,
+        lastAttempt: c.lastAttempt,
+      });
+    }
+    return { groups, vendors };
+  };
+
   return {
-    snapshot(): QuotaResponse {
-      throw new Error("Not implemented");
+    snapshot: () => snapshotOf(closed ? [] : [...collectors.values()]),
+    async requestRefresh(opts) {
+      await Promise.all(selected(opts?.vendor).map((c) => refreshOne(c, opts?.force === true)));
     },
-    requestRefresh(): Promise<void> {
-      throw new Error("Not implemented");
-    },
-    get: () => closed ? Promise.resolve({ groups: [] }) : merged.get(),
-    async getSnapshot(opts?: { readonly vendor?: AgentVendor; readonly refresh?: boolean; readonly timeoutMs?: number }): Promise<ProviderQuotaSnapshot> {
+    async getSnapshot(opts) {
       if (closed) return { response: { groups: [] }, probedAt: {} };
-      const entries: ReadonlyArray<readonly [AgentVendor, CachedQuota]> =
-        opts?.vendor !== undefined
-          ? (sources.has(opts.vendor) ? [[opts.vendor, sources.get(opts.vendor)!]] : [])
-          : [...sources.entries()];
-      if (entries.length === 0) return { response: { groups: [] }, probedAt: {} };
-      if (opts?.refresh === true) {
-        for (const [, source] of entries) source.invalidate();
-      }
+      const list = selected(opts?.vendor);
+      const refreshed = Promise.all(list.map((c) => refreshOne(c, opts?.refresh === true)));
       const timeoutMs = opts?.timeoutMs;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timedOut =
-        timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0
-          ? new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), timeoutMs);
-            })
-          : null;
       try {
-        const settled = await Promise.all(
-          entries.map(async ([vendor, source]) => {
-            const snap = timedOut === null
-              ? await source.getSnapshot()
-              : await Promise.race([source.getSnapshot(), timedOut]);
-            return { vendor, source, snap };
-          }),
-        );
-        const groups: QuotaResponse["groups"] = [];
-        const probedAt: Partial<Record<AgentVendor, number>> = {};
-        for (const { vendor, source, snap } of settled) {
-          if (snap === null || !source.isCurrent(snap.response)) continue;
-          groups.push(...snap.response.groups);
-          if (snap.probedAt !== null) probedAt[vendor] = snap.probedAt;
+        if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0) {
+          await Promise.race([refreshed, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+        } else {
+          await refreshed;
         }
-        return { response: { groups }, probedAt };
       } finally {
         clearTimeout(timer);
       }
-    },
-    refresh(vendor: AgentVendor) {
-      if (closed) return;
-      const source = sources.get(vendor);
-      source?.invalidate();
-      void source?.get();
+      const response = snapshotOf(closed ? [] : list);
+      const probedAt: Partial<Record<AgentVendor, number>> = {};
+      for (const status of response.vendors ?? []) {
+        if (status.fetchedAt !== null) probedAt[status.vendor] = status.fetchedAt;
+      }
+      return { response: { groups: response.groups }, probedAt };
     },
     async close() {
       closed = true;
-      await Promise.allSettled([...sources.values()].map((source) => source.close()));
+      for (const c of collectors.values()) c.current = null;
+      await drain(running);
     },
   };
 }

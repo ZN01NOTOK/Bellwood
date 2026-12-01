@@ -243,7 +243,8 @@ describe("matchStampPaths", () => {
     const rounds = sectionText(policy, "### Aggregation and rounds");
     expect(rounds).toContain("After 3 rounds with an open `[Important]` finding, stop and have the Project Manager escalate to the user with a decision card");
     const maintenance = sectionText(policy, "### Updating tests and `REVIEW.md`");
-    expect(maintenance).toContain("fixing any `[Important]` finding from either logic review or real-environment review, add a reproducing regression test or structural guard in the same PR");
+    expect(maintenance).toContain("fixing any `[Important]` finding from either logic review or real-environment review, list every variant with the same root cause");
+    expect(maintenance).toContain("add a regression test or structural guard for each variant in the same PR");
     expect(maintenance.split("**Second occurrence (`REVIEW.md` rule).**")[1]?.split("\n")[0]).toContain("at least 2 PRs");
     const nightly = maintenance.split("**Nightly review pass (00:00).**")[1]?.split("\n")[0] ?? "";
     expect(nightly).toContain("different PRs");

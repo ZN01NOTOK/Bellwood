@@ -31,9 +31,9 @@ Run both checks before grading any diff or issuing a verdict:
 
 Start each finding in the report's "问题" field with one tag:
 
-- `[Important]`: a real crash, a security or sandbox escape, data loss or corruption, or a broken contract between two components. Only an `[Important]` finding can make the verdict `FAIL`.
+- `[Important]`: a real crash, a security or sandbox escape, data loss or corruption, a broken contract between two components, a violation of a written rule in `AGENTS.md`, `docs/`, or this file that the diff adds (whether or not it relates to the reported issue), or a same-root-cause variant of a defect the PR set out to fix that remains unfixed. Only an `[Important]` finding can make the verdict `FAIL`.
 - `[Nit]`: naming, style, or a small detail. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
-- `[Pre-existing]`: the problem is already on `main` and this PR did not add it. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
+- `[Pre-existing]`: the problem is already on `main`, this PR did not add it, and fixing it is not part of the PR's goal. Note it in the report's "问题" field and judge `PASS`, never `FAIL`.
 
 Apply the [review rounds and escalation policy](docs/review-and-merge.md#aggregation-and-rounds) after the required tracks finish.
 

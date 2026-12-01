@@ -171,6 +171,15 @@ export function validateAgentsRuleScopes(input: {
     problems.push("docs/review-and-merge.md must not narrow PR description sync to Worker branches.");
   }
 
+  const fixCoversVariants = /reproduction is one instance[^\n]*?every variant with the same root cause[^\n]*?at the root cause[^\n]*?regression test or structural guard for each variant/iu;
+  const reproOnlyFix = /\badds? a reproducing regression test or structural guard/iu;
+  if (!fixCoversVariants.test(agentsMd) || reproOnlyFix.test(agentsMd)) {
+    problems.push("AGENTS.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
+  }
+  if (reviewAndMergeMd !== undefined && (!fixCoversVariants.test(reviewAndMergeMd) || reproOnlyFix.test(reviewAndMergeMd))) {
+    problems.push("docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.");
+  }
+
   return problems;
 }
 
@@ -236,10 +245,12 @@ describe("AGENTS.md rule scope guards", () => {
       "Push and hand off right away so parallel review and cloud CI run together. Exception: wait for CI when touching Linux `bwrap`, Windows native, or desktop packaging, or when no review step follows immediately.",
       "Only design docs (`docs/*-design.md`) may name reference products; PR descriptions, commit messages, UI copy, and code comments must not.",
       "Update a PR description from a Worker branch by pushing an annotated `pr-body/<PR>` tag.",
+      "Every `[Important]` fix adds a reproducing regression test or structural guard in the same PR.",
     ].join("\n");
     const regressedReviewAndMerge = [
       "Exception: wait when touching Linux `bwrap`.",
       "To update a PR description from a Worker branch, write the Markdown body to `<file>`.",
+      "When fixing any `[Important]` finding, add a reproducing regression test or structural guard in the same PR.",
     ].join("\n");
     const regressedVerifySkill = "After you push, wait for the PR's CI checks with `node scripts/wait-checks.ts <PR>`.";
 
@@ -261,6 +272,8 @@ describe("AGENTS.md rule scope guards", () => {
       "AGENTS.md must allow reference products in docs/*-design.md and forbid them in PR descriptions, commit messages, UI copy, and code comments without banning ordinary docs.",
       "AGENTS.md must not narrow PR description sync via pr-body/<PR> to Worker branches.",
       "docs/review-and-merge.md must not narrow PR description sync to Worker branches.",
+      "AGENTS.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
+      "docs/review-and-merge.md must make each `[Important]` fix cover every variant with the same root cause, not only the reported reproduction.",
     ]);
   });
 });
@@ -315,6 +328,14 @@ function validatePlanDesignRules(markdown: string): string[] {
     "Check that metrics and checklists serve the user's intent.");
   requireRule("2. **Current state and history.", "Original structure and history", ["whether the structure itself causes the problem", "even when the code looks clean"],
     "Investigate structural causes regardless of code condition.");
+  requireRule("2. **Current state and history.", "Original structure and history", ["several earlier fixes", "why each layer exists", "which layers this design deletes"],
+    "Explain and prune patch layers in repeatedly fixed areas.");
+  requireRule("3. **Reference designs and approach comparison.", "Simplest model", [
+    "before comparing architectures", "simplest single model that covers every user story", "makes redundant", "evidence that no capability is lost",
+    "why the simplest model cannot cover it",
+  ], "Start from the simplest single model and justify every deletion and addition.");
+  requireRule("### Plan review and decisions", "Project Manager plan review", ["simplest single model", "no capability is lost", "cannot cover"],
+    "Review the simplest model, its deletions, and each added mechanism.");
   requireRule("3. **Reference designs and approach comparison.", "Candidate designs", ["challenge the current architecture", "from day one", "why its premises still hold"],
     "Challenge the architecture against a day-one design.");
   requireRule("## Code skeleton and acceptance tests", "Acceptance tests", [
@@ -355,6 +376,11 @@ describe("plan standard reuse rules", () => {
     ["metrics", "Check that metrics and checklists serve the user's intent."],
     ["even when the code looks clean", "Investigate structural causes regardless of code condition."],
     ["challenge the current architecture", "Challenge the architecture against a day-one design."],
+    ["why each layer exists", "Explain and prune patch layers in repeatedly fixed areas."],
+    ["simplest single model that covers every user story", "Start from the simplest single model and justify every deletion and addition."],
+    ["evidence that no capability is lost", "Start from the simplest single model and justify every deletion and addition."],
+    ["why the simplest model cannot cover it", "Start from the simplest single model and justify every deletion and addition."],
+    ["no capability is lost", "Review the simplest model, its deletions, and each added mechanism."],
     ["use real test databases, contexts, and routers", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
     ["forbid dummy empty casts", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],
     ["invalid lifecycle call orders", "Require real fixtures and forbid empty casts and invalid lifecycle calls."],

@@ -1,15 +1,19 @@
-export interface StickScrollInput {
-  readonly scrollTop: number;
-  readonly prevScrollTop: number;
-  readonly prevMaxTop?: number;
+export interface ScrollLayout {
   readonly scrollHeight: number;
   readonly clientHeight: number;
+  readonly clientWidth?: number;
+}
+
+export interface StickScrollInput extends ScrollLayout {
+  readonly scrollTop: number;
+  readonly prevScrollTop: number;
+  /** Layout at the previous observation; omitted means unchanged. */
+  readonly prevLayout?: ScrollLayout;
   readonly stickDistancePx: number;
   readonly userScrolledUp?: boolean;
   readonly userScrolledDown?: boolean;
   readonly following?: boolean;
   readonly navigating?: boolean;
-  readonly streaming?: boolean;
 }
 
 export interface StickScrollState {
@@ -27,10 +31,11 @@ export function shouldDisengageStick(input: StickScrollInput): StickScrollState 
   const maxTop = Math.max(0, input.scrollHeight - input.clientHeight);
   const gap = maxTop - input.scrollTop;
   const nearBottom = gap <= input.stickDistancePx;
-  const prevMax = input.prevMaxTop ?? maxTop;
-  // A shrinking scroll range clamps the offset, even if another row grows before the scroll event.
-  const clamped = input.prevScrollTop > maxTop && (nearBottom || (input.streaming && maxTop < prevMax));
-  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (input.scrollTop < input.prevScrollTop && !clamped));
+  const prev = input.prevLayout ?? input;
+  const prevMax = Math.max(0, prev.scrollHeight - prev.clientHeight);
+  // When the scroller or its content changes size the browser moves the offset itself (clamping, scroll anchoring), so only reader input counts as leaving.
+  const layoutStable = prev.scrollHeight === input.scrollHeight && prev.clientHeight === input.clientHeight && prev.clientWidth === input.clientWidth;
+  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (input.scrollTop < input.prevScrollTop && layoutStable));
   const returning = nearBottom && input.scrollTop > input.prevScrollTop && (input.userScrolledDown || gap < prevMax - input.prevScrollTop);
   const stick = !input.navigating && ((input.following ?? true) ? !movedUp : returning);
   return { nearBottom, stick };
@@ -67,8 +72,15 @@ export function observeScrollIntent(el: HTMLElement, onInput: (intent: ScrollInt
     else if (["ArrowDown", "PageDown", "End"].includes(event.key)) report(event, false);
     else if (event.key === " " && !(event.target instanceof Element && event.target.closest("button"))) report(event, event.shiftKey);
   }, options);
+  let dragging = false;
+  // Content fills the scroller, so a press on the scroller itself is its scrollbar, including overlay scrollbars that take no width.
   el.addEventListener("pointerdown", (event) => {
-    if (event.target === el && event.offsetX >= el.clientWidth) onInput("drag");
+    dragging = event.target === el;
+    if (dragging) onInput("drag");
+  }, options);
+  el.ownerDocument.addEventListener("pointerup", () => {
+    if (dragging) onInput(null);
+    dragging = false;
   }, options);
   el.addEventListener("scrollend", () => onInput(null), options);
   return () => controller.abort();

@@ -160,6 +160,7 @@ describe("MessageList virtual rows", () => {
     act(() => focusable.focus());
     const log = screen.getByRole("log");
     act(() => {
+      fireEvent.wheel(log, { deltaY: -48_000 });
       log.scrollTop = 0;
       fireEvent.scroll(log);
     });

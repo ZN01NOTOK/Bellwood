@@ -119,9 +119,33 @@ async function jump(page: Page, log: Locator, id: number, cancel: boolean) {
   assert.equal(await note.inputValue(), "Review note");
 }
 
+async function expectPinned(page: Page, log: Locator, label: string, streaming: boolean) {
+  await page.waitForTimeout(500);
+  await waitUntil(`Pinned after ${label}`, async () => await gap(log) <= 2 || undefined);
+  assert.equal(await page.locator("[data-back-to-bottom]").count(), 0, `No back-to-bottom after ${label}`);
+  if (streaming) assert.equal(await log.locator("[data-stream-follow]").count(), 1, `Following after ${label}`);
+}
+
+async function changeLayout(page: Page, log: Locator, streaming: boolean) {
+  const panel = page.getByRole("button", { name: /(Show|Hide) work panel/ }).first();
+  const changes: [string, () => Promise<unknown>][] = [
+    ["shrinking the window", () => page.setViewportSize({ width: 960, height: 560 })],
+    ["toggling the work panel", () => panel.click()],
+    ["enlarging the text", () => page.evaluate(() => { document.documentElement.style.fontSize = "18px"; })],
+    ["restoring the text size", () => page.evaluate(() => { document.documentElement.style.fontSize = ""; })],
+    ["toggling the work panel back", () => panel.click()],
+    ["enlarging the window", () => page.setViewportSize({ width: 1440, height: 900 })],
+  ];
+  for (const [label, change] of changes) {
+    await change();
+    await expectPinned(page, log, `${label}${streaming ? " mid-stream" : ""}`, streaming);
+  }
+}
+
 async function verifyScroll(scenario: string) {
   const env = makeEnv();
-  const engine = ["first-send", "webkit-card", "wheel", "key"].includes(scenario) ? webkit : chromium;
+  const engine = ["first-send", "webkit-card", "wheel", "key", "resize-webkit"].includes(scenario) ? webkit : chromium;
+  const resizing = scenario.startsWith("resize-");
   const startDaemon = () => env.start({ env: { HOME: env.dir, USERPROFILE: env.dir } });
   const browser = await engine.launch();
   try {
@@ -137,11 +161,12 @@ async function verifyScroll(scenario: string) {
     if (!await log.count()) await page.getByText("Scroll review", { exact: true }).first().click();
     await log.waitFor();
     if (scenario === "mobile") await page.setViewportSize({ width: 390, height: 844 });
-    if (engine === webkit && scenario !== "first-send") await page.setViewportSize(compact);
-    if (scenario === "first-send") {
+    if (engine === webkit && scenario !== "first-send" && !resizing) await page.setViewportSize(compact);
+    if (scenario === "first-send" || resizing) {
       await log.getByText("Review sample 52", { exact: true }).waitFor({ state: "attached" });
       await waitUntil("History pinned before sending", async () => await gap(log) <= 2 || undefined);
     }
+    if (resizing) await changeLayout(page, log, false);
     const editor = page.locator("textarea:visible").last();
     await editor.fill("Stream the code");
     await page.locator(".composer-frame").getByRole("button", { name: "Send", exact: true }).click();
@@ -154,6 +179,13 @@ async function verifyScroll(scenario: string) {
       }
       await log.locator("pre code").filter({ hasText: "frame999" }).waitFor({ state: "attached" });
       await log.locator("[data-streaming]").waitFor({ state: "detached" });
+      await expectVisibleCodeTail(log, "frame999");
+      return;
+    }
+    if (resizing) {
+      await expectVisibleCodeTail(log, "frame320");
+      await changeLayout(page, log, true);
+      await log.locator("[data-streaming]").waitFor({ state: "detached", timeout: 60_000 });
       await expectVisibleCodeTail(log, "frame999");
       return;
     }
@@ -180,6 +212,6 @@ async function verifyScroll(scenario: string) {
   }
 }
 
-for (const scenario of ["first-send", "mobile", "webkit-card", "wheel", "key", "cancel", "wide"]) {
+for (const scenario of ["first-send", "resize-webkit", "resize-chromium", "mobile", "webkit-card", "wheel", "key", "cancel", "wide"]) {
   await test(scenario, () => verifyScroll(scenario));
 }

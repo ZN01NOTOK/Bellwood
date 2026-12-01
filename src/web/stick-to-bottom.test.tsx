@@ -40,9 +40,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** jsdom 不排版：给滚动区一个可控的 scrollHeight / clientHeight / scrollTop。 */
 function fakeLayout(el: HTMLElement, initial: { scrollHeight: number; clientHeight: number }) {
-  const box = { ...initial, scrollTop: 0 };
+  const box = { clientWidth: 800, ...initial, scrollTop: 0 };
   Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => box.scrollHeight });
   Object.defineProperty(el, "clientHeight", { configurable: true, get: () => box.clientHeight });
+  Object.defineProperty(el, "clientWidth", { configurable: true, get: () => box.clientWidth });
   Object.defineProperty(el, "scrollTop", {
     configurable: true,
     get: () => box.scrollTop,
@@ -159,8 +160,10 @@ it("receives ArrowUp after the reader clicks message text while the reply grows"
   expect(log.querySelector("[data-stream-follow]")).toBeNull();
 });
 
-it("preserves an upward scrollbar or keyboard move while the reply grows", () => {
+it.each(["scrollbar", "keyboard"])("preserves an upward %s move while the reply grows", (input) => {
   const { log, box } = setup();
+  if (input === "scrollbar") fireEvent.pointerDown(log);
+  else fireEvent.keyDown(log, { key: "ArrowUp" });
   box.scrollHeight += 200;
   log.scrollTop -= 120;
   fireEvent.scroll(log);
@@ -332,8 +335,9 @@ describe("scrolling through a growing reply", () => {
     expect(log.querySelector("[data-stream-anchor]")).toBe(anchor);
   });
 
-  it.each(["before", "after"] as const)("preserves small upward steps when the scroll event arrives %s the resize frame", (order) => {
+  it.each(["before", "after"] as const)("preserves small upward scrollbar steps when the scroll event arrives %s the resize frame", (order) => {
     const { log, box } = setup(messages, true);
+    fireEvent.pointerDown(log);
     for (const top of [584, 568, 552, 536]) {
       log.scrollTop = top;
       box.scrollHeight += 4;
@@ -358,5 +362,54 @@ describe("scrolling through a growing reply", () => {
     resize();
     frame();
     expect(log.scrollTop).toBe(box.scrollHeight - box.clientHeight);
+  });
+});
+
+describe("layout changes under a pinned list", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  type Box = ReturnType<typeof fakeLayout>;
+  // Each change lowers the offset the way the browser does on its own: clamping to a shorter range or scroll anchoring after text re-wraps.
+  const changes: Record<string, (box: Box) => number> = {
+    "window gets shorter": (box) => { box.clientHeight = 240; box.clientWidth = 560; box.scrollHeight = 1400; return 541; },
+    "window gets taller": (box) => { box.clientHeight = 560; box.clientWidth = 1040; box.scrollHeight = 900; return 200; },
+    "side panel toggles": (box) => { box.clientWidth = 1040; box.scrollHeight = 860; return 330; },
+    "font size changes": (box) => { box.scrollHeight = 1300; return 541; },
+  };
+
+  it.each(Object.keys(changes).flatMap((change) => [false, true].flatMap((streaming) => ["scroll", "resize"].map((first) => [change, streaming, first] as const))))(
+    "stays pinned when the %s (streaming %s, %s observed first)",
+    (change, streaming, first) => {
+      const { log, box } = setup(messages, streaming);
+      const top = changes[change]!(box);
+      log.scrollTop = top;
+      expect(log.scrollTop).toBe(top);
+      if (first === "scroll") fireEvent.scroll(log);
+      resize();
+      act(() => { vi.advanceTimersToNextFrame(); });
+      fireEvent.scroll(log);
+      expect(log.scrollTop).toBe(box.scrollHeight - box.clientHeight);
+      expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+      if (streaming) expect(log.querySelector("[data-stream-follow]")).toBeInTheDocument();
+      box.scrollHeight += 120;
+      resize();
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(log.scrollTop).toBe(box.scrollHeight - box.clientHeight);
+    },
+  );
+
+  it("still releases the bottom when the reader scrolls up while the window resizes", () => {
+    const { log, box } = setup(messages, true);
+    fireEvent.wheel(log, { deltaY: -40 });
+    box.clientHeight = 240;
+    box.scrollHeight = 1400;
+    log.scrollTop = 500;
+    fireEvent.scroll(log);
+    resize();
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(log.scrollTop).toBe(500);
+    expect(log.querySelector("[data-stream-follow]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
   });
 });

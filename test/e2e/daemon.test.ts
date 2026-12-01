@@ -50,10 +50,10 @@ describe("W5 组装 + 端到端", () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
     env.setScript({ controlDelayMs: 300, subscriptionQuota: { five_hour: { utilization: 37, resets_at: new Date(resetsAt * 1000).toISOString() } } });
     const { daemon, client, state } = await boot();
-    await waitUntil("startup quota probe", () =>
-      env.log().find((entry) => entry.kind === "stdin" && entry.line.includes('"subtype":"get_usage"')),
-    );
-    const quota = (await (await client.get(API_PATHS.quota)).json()) as QuotaResponse;
+    const quota = await waitUntil("startup quota landed in the cache", async () => {
+      const body = (await (await client.get(API_PATHS.quota)).json()) as QuotaResponse;
+      return body.groups.length > 0 ? body : undefined;
+    });
     expect(quota.groups).toEqual([{ id: "claude", vendor: "claude", windows: { five_hour: { utilization: 0.37, resetsAt, status: "allowed" } } }]);
     expect(env.procsOf(state.sessions[0]!.sessionId)).toHaveLength(0);
     expect(await terminate(daemon)).toEqual({ code: 0, signal: null });

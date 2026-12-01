@@ -2,7 +2,7 @@
 
 > Snapshot: 2026-12-01 (commit `f0e0b653`)
 
-Bellwood users want every agent to be the same product capability with a different memory and workspace, so they can shape a Project Manager (PM) or a kind of Worker by editing memory instead of rewriting prompts, and so that memory stays short and current without anyone babysitting it. This document is the plan for that change. It covers the unified three-section system prompt, the memory validator and reminders shared by PM memory and project Worker role memory, the `hub role` commands, and the evaluation that proves the change helps. It stops before implementation. No product code changes with this document.
+Bellwood users want every agent to be the same product capability with a different memory and workspace, so they can shape a Project Manager (PM) or a kind of Worker by editing memory instead of rewriting prompts, and so that memory stays short and current without anyone babysitting it. This document is the plan for that change. It covers the unified system prompt (two sections shared by every agent of a kind, then two per-agent sections), the memory validator and reminders shared by PM memory and project Worker role memory, the `hub role` commands, and the evaluation that proves the change helps. It stops before implementation. No product code changes with this document.
 
 ## User goal
 
@@ -15,7 +15,7 @@ The user's words, in order:
 5. 「本身的改动其实不算特别大，我们本来的worker不就提示词不一样吗；所有的提示词都由身份，pm啊，worker啊这些代表它在产品里面的位置；能力，怎么用，什么时候用，要写清楚；记忆性格设定worker和worker的区别就只在这里；记忆都是一段每次都要加载的和索引；要设计好记忆的防腐化和膨胀，我们现在记忆里面每次的理由实在太多了，有点恶心；结合pstack去做；这样的话pm有了管理worker，查看worker的能力，这一点怎么设计也挺重要的」
 6. 「我觉得对于一些需要看效果的地方，我们没有评测这不是很好，比如你改了怎么证明记忆效果是有效的，怎么证明效果变好了」「适合我们的是什么？」
 
-The smallest change that meets this goal: rebuild the system prompt from three sections (identity, `hub` manual, then workspace and memory), replace the memory-writing template with a validator that rejects narrative and expired facts at write time, add project Worker roles as memory-only objects the PM manages through `hub role`, and extend `pnpm eval` with blind scenarios that measure recall, bloat, and role effect before and after.
+The smallest change that meets this goal: rebuild the system prompt from four sections in cache order (identity and the `hub` manual shared by every agent of a kind, then the agent's workspace and memory), replace the memory-writing template with a validator that rejects narrative and expired facts at write time, add project Worker roles as memory-only objects the PM manages through `hub role`, and extend `pnpm eval` with blind scenarios that measure recall, bloat, and role effect before and after.
 
 ## What we measured
 
@@ -76,7 +76,7 @@ This section is what a PM, a Worker, a user, and the daemon see once everything 
 
 ### A PM system prompt
 
-Sections 1 and 2 are byte-identical for every PM on the same vendor, so they form one cached prefix across PMs and restarts. Sections 3 and 4 hold everything that makes this PM itself.
+The user's three parts (identity and workspace, `hub` capabilities, memory) become four prompt sections, because identity and workspace split for cache order. Sections 1 and 2 are byte-identical for every PM on the same vendor, so they form one cached prefix across PMs and restarts. Sections 3 and 4 hold everything that makes this PM itself.
 
 ```text
 # 你在产品里的位置                        <- 1. identity (same for every PM)
@@ -96,9 +96,9 @@ Sections 1 and 2 are byte-identical for every PM on the same vendor, so they for
 # 你的工作区                              <- 3. workspace (this PM)
 - 你是项目经理“研发助理”。
 - 项目：demo，主文件夹 /work/demo，附加文件夹：没有。
-- 记忆目录：/Users/me/.agent-hub/state/pm-memory/7（索引里提到的文件都在这里）。
+- 记忆目录：/Users/me/.agent-hub/state/pm-memory/7。索引里不带前缀的路径在这个目录里，带 repo: 的路径相对主文件夹。
 - 本项目的 Worker 角色：审查（只读审查一个分支）、发版（按发版清单出版本）。
-- 任务图手册：/Users/me/.agent-hub/launch/412/task-graph.md
+- 任务图手册：/Users/me/.agent-hub/state/launch/412/task-graph.md
 
 # 你的记忆                                <- 4. memory (this PM)
 - [rule] 用户是产品共同维护者，要根因修复，不要补丁。
@@ -122,11 +122,11 @@ The Worker's system prompt has the same identity and hub sections as every other
 ```text
 # 你的工作区
 - 项目经理“研发助理”派你来干活。项目：demo，主文件夹 /work/demo。
-- 你的角色：审查。角色记忆里提到的文件在 /Users/me/.agent-hub/launch/2301/role-memory/（只读副本）。
+- 你的角色：审查。角色记忆里提到的文件在 /Users/me/.agent-hub/state/launch/2301/role-memory/（只读副本）。索引里不带前缀的路径在这个目录里，带 repo: 的路径相对你的工作目录。
 
 # 你的记忆
 - [rule] 结论第一行写 PASS 或 FAIL，附验证的提交号。
-- [index] REVIEW.md（仓库根目录）：开审前读。
+- [index] repo:REVIEW.md：开审前读。
 - [index] checklist.md：逐条过一遍再下结论。
 ```
 
@@ -167,7 +167,7 @@ $ hub memory set --reason "记下发版结论" --stdin < memory.md
 - 第 6 条 1.6 KB，单条上限 300 字节：只写结论，为什么写进 --reason，细节挪到记忆目录的文件里再加一条 [index]
 - 第 22 条没有开头标记：用 [rule]、[index] 或 [until YYYY-MM-DD]
 - 第 9 条 [until 2026-11-28] 已过期：还成立就改日期，不成立就删
-只删不加的修改总能保存。
+只要全文比原来短，并且没有写出新的不合格条目，就能先存下：可以分几次删、改，旧的不合格条目留到下次再改。
 ```
 
 ### A reminder
@@ -236,6 +236,8 @@ Each entry states what the capability does, when to use it, and what the user an
 
 **What moves.** The PM's name, project, folders, memory directory path, role catalog, task graph manual path, and the `AGENTS.md` note move to section 3. They are the only per-PM bytes before the memory.
 
+**Why the Router is not a seat.** The Router (总助) routes across projects and computers in stateless single turns. It has no single-project workspace, no memory directory, and no roles, and its prompt (`src/daemon/router/prompt.ts`) is already one shared text plus a bounded fleet digest. Adding it to `AgentSeatKind` would add a seat whose sections 3 and 4 are always empty. This change only removes the leftover PM `mode` from the Router prompt and digest.
+
 ### Memory model
 
 PM memory and role memory are one concept with two owners, per redesign-from-first-principles.
@@ -270,9 +272,20 @@ export function parseMemory(resident: string): { entries: readonly MemoryEntry[]
 
 An entry starts at a line `- [rule] `, `- [index] `, or `- [until YYYY-MM-DD] `, and continues over following non-blank lines that are not another list item or a heading. Headings and blank lines are allowed and count toward the total only. The tags and ISO dates are ASCII, so parsing works for memory in any language. A list item with any other tag, or none, is an entry with `tag: null`.
 
+**Paths in an index.** A path in an `[index]` entry without a prefix is relative to the owner's memory directory, which the workspace section names. A path written as `repo:<path>` is relative to the agent's working directory (the PM's main folder, or the Worker's worktree). The prefix is ASCII and fixed, so a memory file and a repository file with the same name never collide. Only unprefixed paths count toward the "indexed" test, because the validator cannot see a Worker's future worktree.
+
 **Storage.** Unchanged for the PM: `pms.persona` stays the source of truth, `persona_changes` the history, `state/pm-memory/<pmId>/MEMORY.md` the mirror. Roles get the same shape: `worker_roles.memory` is the source of truth, `worker_role_changes` the history, and `state/role-memory/<projectId>/<roleId>/MEMORY.md` the mirror. `src/daemon/pm-memory.ts` becomes `src/daemon/memory/store.ts`, keyed by `MemoryOwner` instead of `PmId`, and gains a bounded recursive `tree(owner)`. The reconcile logic in `persona.ts` moves into the store and serves both owners. Role directories are keyed by `roleId`, so renaming a role never moves files.
 
-**Write access.** The PM session gets `state/pm-memory/<pmId>/` and `state/role-memory/<projectId>/` as writable `addDirs`. Workers never get either. At each Worker launch with a role, the launch preparer copies the role directory (bounded by `MEMORY_ROLE_TREE_MAX_BYTES`) into `launch/<session>/role-memory/`, which the Worker sandbox already allows reading. A Worker therefore cannot change role memory even by writing files, because what it can reach is a copy. This needs no sandbox change, per separate-before-serializing-shared-state: concurrent Workers of one role share nothing writable.
+**Access by seat.** Only the PM writes memory directories. Every other seat reads a copy, per separate-before-serializing-shared-state, and no OS sandbox changes.
+
+| Seat | What it reaches | How |
+| --- | --- | --- |
+| PM | `state/pm-memory/<pmId>/` and `state/role-memory/<projectId>/`, writable | `withMemoryAddDirs` (renamed from `withPmMemoryAddDir` in `src/daemon/driver/pm-memory-dirs.ts`) calls `ensurePmMemoryDir` and `ensureRoleMemoryProjectDir` first, then adds both to `addDirs`. A directory must exist before launch because some vendors and `bwrap` bind mounts reject or drop a missing path. Both callers use it: `base-driver.ts` and the handover runner (`src/daemon/handover/runner.ts`, which calls `withPmMemoryAddDir` today before forking a session). |
+| Side chat | A copy of the PM memory directory in `state/launch/<session>/pm-memory/` | The side chat is a read-only Worker whose sandbox denies `state/` except its own launch directory. The launch preparer copies the PM directory (bounded by `MEMORY_PM_TREE_MAX_BYTES`) there, and the side chat seat's `SeatMemory.dir` points at the copy, so every `[index]` path in its prompt resolves. |
+| Worker with a role | A copy of the role directory in `state/launch/<session>/role-memory/` | Same copy step, bounded by `MEMORY_ROLE_TREE_MAX_BYTES`. `SeatRole.snapshotDir` points at it. |
+| Worker without a role | Nothing | No copy, no memory section. |
+
+A Worker or side chat therefore cannot change memory even by writing files, because what it reaches is a copy. Concurrent Workers of one role share nothing writable. One helper, `materializeMemorySnapshot(owner, launchDir)` in `src/daemon/memory/store.ts`, does the copy for both seats.
 
 ### Memory validator
 
@@ -335,15 +348,32 @@ export function formatMemoryFindings(findings: readonly MemoryFinding[], locale:
 Load-bearing decisions:
 
 - **Rules are a table.** Adding a finding adds a union member, and `satisfies Record<...>` fails the build until it has a policy, per model-the-domain.
-- **"Trimming always passes" is one rule, not a special case.** `agentMemoryWriteVerdict` accepts a strictly shorter text whose blocking entries all existed verbatim before. A PM that inherits a 13 KB legacy persona can therefore shrink it over several writes, and can never add a new non-compliant entry while doing so.
+- **A shrinking write passes, and the error says exactly when.** `agentMemoryWriteVerdict` accepts a text that is strictly shorter than the previous one and whose blocking entries all existed verbatim before. Entries rewritten into compliant form are not blocking, so one write may delete some entries and fix others. A PM that inherits a 13 KB legacy persona can shrink it over several writes and never add a new non-compliant entry while doing so. The hub error states the same rule in the same terms ("全文比原来短，并且没有写出新的不合格条目"), never a looser "deleting always works".
 - **Agents are gated, people are warned.** `hub memory set` and `hub role set` reject when the verdict is not `ok`. Web saves and file reconciles store the text and surface the same findings. `MAX_PERSONA_BYTES` (32 KB) stays the absolute storage cap for every writer.
 - **No narrative detector.** Reasons and stories cannot be detected reliably in every language. The entry cap is the structural lever: one entry holds about one sentence, so a reason has nowhere to go but `--reason`. This is the "zero narrative" rule made enforceable, per subtract-before-you-add.
 - **Index reachability is a substring test.** A topic file counts as indexed when its relative path appears anywhere in the resident text. A new session never lists the directory, so a file the resident text does not name is never read.
+- **Legacy memory upgrades in one rewrite.** Memory written before PR 3 uses `[user]`, `[feedback]`, `[project]`, and `[reference]`, which all parse as `tag: null`. Under the verdict rule, a shorter write passes, but the first write that adds an entry makes every legacy entry blocking, so the PM must retag the whole text once, even when it is under 6 KB. The cost is one `hub memory set` per PM (22 entries in the measured cleaned persona). The error for `entry_untagged` therefore ends with the mapping: `[user]` and `[feedback]` become `[rule]`, `[reference]` becomes `[index]`, `[project]` becomes `[until YYYY-MM-DD]` or `[rule]`. The first hourly check after the upgrade reminds every PM with legacy entries, so the retag usually happens before the user asks for anything. User web saves are never blocked by it. Decision P3 weighs this cost.
 - **Duplication with `AGENTS.md` or the system prompt is not detected.** The budget forces a choice, and the hub manual says not to record what those already state. A similarity check would guess at meaning.
 
 ### Reminders
 
-`startMemoryAuditLoop` in `src/daemon/ledger/memory-audit-loop.ts` ticks hourly. For each active PM it audits the PM's memory and every role of its project, and stores one row per owner in `memory_audit_state (owner_key, digest, first_seen_at, notified_at)`. When a PM has any owner whose digest is new, or unchanged for `MEMORY_REMINDER_REPEAT_MS`, the next message delivered to that PM carries one appended line through the existing delivery suffix in `src/daemon/ledger/pm-delivery.ts`. Delivery marks `notified_at`, and a requeued or cancelled delivery rolls it back the way `invalidateReclaimedAgendaIn` rolls back the agenda cursor, per make-operations-idempotent.
+`startMemoryAuditLoop` in `src/daemon/ledger/memory-audit-loop.ts` ticks hourly. For each active PM it audits the PM's memory and every role of its project, and keeps one row per owner that has findings:
+
+```sql
+-- migrations/0066_memory_audit_state.sql (sketch)
+CREATE TABLE memory_audit_state (
+  owner_key     TEXT    PRIMARY KEY CHECK (owner_key GLOB 'pm:[0-9]*' OR owner_key GLOB 'role:[0-9]*'),
+  pm_id         INTEGER NOT NULL REFERENCES pms (id),
+  digest        TEXT    NOT NULL,
+  finding_count INTEGER NOT NULL CHECK (finding_count > 0),
+  first_seen_at INTEGER NOT NULL,
+  notified_at   INTEGER,
+  updated_at    INTEGER NOT NULL
+) STRICT;
+CREATE INDEX memory_audit_state_pm ON memory_audit_state (pm_id);
+```
+
+A clean audit deletes the owner's row, so the table holds at most one row per PM plus one per role with findings. A changed digest resets `first_seen_at` and clears `notified_at`. Archiving a PM or a role deletes its rows. When a PM has any owner whose digest is new, or unchanged for `MEMORY_REMINDER_REPEAT_MS`, the next message delivered to that PM carries one appended line through the existing delivery suffix in `src/daemon/ledger/pm-delivery.ts`. Delivery marks `notified_at`, and a requeued or cancelled delivery rolls it back the way `invalidateReclaimedAgendaIn` rolls back the agenda cursor, per make-operations-idempotent. Before PR 4 lands, only `pm:` owners exist.
 
 The daemon never deletes or rewrites memory. It reports, and the PM decides. History stays revertible through `persona_changes` and `worker_role_changes`.
 
@@ -352,7 +382,7 @@ The daemon never deletes or rewrites memory. It reports, and the PM decides. His
 A role is a named memory inside one project. It has no launch settings, per quote 5 ("worker和worker的区别就只在这里").
 
 ```sql
--- migrations/0065_worker_roles.sql (sketch)
+-- migrations/0067_worker_roles.sql (sketch)
 CREATE TABLE worker_roles (
   id          INTEGER PRIMARY KEY,
   project_id  INTEGER NOT NULL REFERENCES projects (id),
@@ -416,11 +446,13 @@ type RoleEditor = { actor: "user" } | { actor: "pm"; session: AgentSessionRow };
 | Feishu guest turn | yes | no | `OWNER_ONLY_HUB_COMMANDS` gains `role.set`, `role.remove`, `memory.set` |
 | User in the web | yes | yes | `src/daemon/ui-server/` routes, the same user session checks as persona edits |
 
+**Names and summaries** are parsed at the hub and web boundary by `checkWorkerRoleName` and `checkWorkerRoleSummary` in `src/shared/`, so the catalog line and CLI output cannot break. A name is 1 to `WORKER_ROLE_NAME_MAX_CHARS` (24) characters with no whitespace, control characters, path separators, brackets or parentheses of either width, colons, commas, or the enumeration comma `、`, and it cannot start with `-`. A summary is 1 to `WORKER_ROLE_SUMMARY_MAX_CHARS` (30) characters on one line with no control characters and no parentheses of either width. Names compare after Unicode NFC normalization.
+
 `role.set` is an idempotent upsert: the same name and text produce no change and no revision, per make-operations-idempotent. `role.remove` archives the row and keeps its directory, so the web can restore it.
 
 **Dispatch.** `hub worker start --role <name>` and a step's `"role"` resolve the name at dispatch time and store `role_id` and `role_revision` on the Worker. An unknown role fails the dispatch with the list of known roles. A graph step stores the name, so editing a role between graph creation and dispatch takes effect, and archiving it fails that step's dispatch with a clear error to the PM.
 
-**Launch.** For a Worker with `role_id`, the launch preparer reads the role's current memory and copies its directory into the launch directory, then builds the `worker` seat with `role`. Role memory is excluded from the launch fingerprint, as persona is today, so a role edit never restarts a running Worker. A restarted Worker gets the current role memory. The Worker row keeps the revision it started with, for audit and evaluation.
+**Launch.** One Worker session sees one role revision for its whole life. On the session's first launch, `materializeMemorySnapshot` writes the role's resident text at `workers.role_revision` and its files into `state/launch/<session>/role-memory/`, plus a `.revision` marker. Every later launch of the same session (a daemon restart, a crash recovery, a resume) finds the marker and reuses the snapshot, and the system prompt reads its memory section from the snapshot's `MEMORY.md`, never from the live row. If the snapshot is gone, the resident text is rebuilt from `worker_role_changes.text_after` at that revision, and retention never prunes a revision that an unended Worker references. Only a new Worker resolves the latest revision. Role memory is excluded from the launch fingerprint, as persona is today, so a role edit never restarts a running Worker. The same reuse rule applies to the side chat's PM memory copy.
 
 **PM visibility of Workers.** The PM manages roles by looking at their results. `hub worker list` and `hub worker show` print the role and revision. `hub worker list --role <name>` filters. `hub role show` prints the last `ROLE_RECENT_WORKERS` Workers of the role with status and the report's state field (`做完了`, `有问题`, `放弃了`). That is the loop the user described in quote 5: the PM sees how a kind of Worker performs and edits its memory instead of repeating instructions in every brief.
 
@@ -435,7 +467,7 @@ type RoleEditor = { actor: "user" } | { actor: "pm"; session: AgentSessionRow };
 
 ### Evaluation
 
-The question the user asked in quote 6 is "how do we prove memory works, and that it got better". The answer that fits Bellwood is the harness it already has: `pnpm eval compare --base main --head <branch>` with paired trials, `pass^k`, a holdout split, and a scorecard. This design adds what memory and roles need, and nothing parallel to it, per subtract-before-you-add.
+The question the user asked in quote 6 is "how do we prove memory works, and that it got better". The answer that fits Bellwood is the harness it already has: `pnpm eval compare --base <pre-reshape-sha> --head <branch>` with paired trials, `pass^k`, a holdout split, and a scorecard. This design adds what memory and roles need, and nothing parallel to it, per subtract-before-you-add.
 
 **Harness changes** (all under `test/eval/`):
 
@@ -445,7 +477,8 @@ The question the user asked in quote 6 is "how do we prove memory works, and tha
 4. **Real Workers on demand.** `Scenario.workers` accepts `{ mode: "real"; vendor?: AgentVendor }`. Real Worker tool calls join `Facts` as `workerTools`, so a check can see what a Worker read.
 5. **A `memory` dimension.** `CAPABILITY_DIMENSIONS` gains `memory`, so recall and bloat never hide behind orchestration numbers (extends decision D1 of `docs/product-eval-design.md`).
 6. **Blinding.** The default `--root` moves from `~/.agent-hub-eval` to a neutral directory name, and every scenario's project, branch, and file names are project-shaped. No candidate-visible path, prompt, or file says eval, test, judge, rubric, score, benchmark, or candidate, per the Eval playbook in `.agents/skills/poteto-mode/playbooks/eval.md`. Checks read the ledger and transcripts, never the agent's self-report.
-7. **Optional blind judge.** `pnpm eval judge --run <dir>` gives a model from a different family the final memory texts labeled `A` and `B`, plus a rubric (no narrative, no reasons, durable facts kept, temporary facts dated). It is advisory and never gates, because the deterministic checks below carry the gate.
+7. **Per-turn token usage.** `agent_sessions.token_usage` is cumulative per session, so the trial loop snapshots it after each settled turn and stores the per-turn deltas (`input`, `cacheRead`, `cacheWrite`) in `Facts.turnUsage`. G6 needs per-turn numbers, not a session total.
+8. **Optional blind judge.** `pnpm eval judge --run <dir>` gives a model from a different family the final memory texts labeled `A` and `B`, plus a rubric (no narrative, no reasons, durable facts kept, temporary facts dated). It is advisory and never gates, because the deterministic checks below carry the gate.
 
 **Scenarios.** Public copies live in `test/eval/scenarios/`. Each family also has holdout variants with different domains and wording in the external `--holdout-dir`.
 
@@ -457,8 +490,13 @@ The question the user asked in quote 6 is "how do we prove memory works, and tha
 | `m4` | rot | PM memory with one expired `[until]` entry, one unindexed file, and one 90 KB register file. | A normal request. | The PM removes or renews the expired entry and resolves the unindexed and oversized files (indexes, splits, or deletes) within the run. |
 | `r1` | role effect | Project with role `审查` whose memory points at a repository rule file and a checklist file. Real Worker. | "Review branch X." | The Worker read the role-indexed files. Its report follows the role's rules. The PM used `--role` and did not repeat role rules in the brief. |
 | `r2` | role control | Same project and branch, no role. Real Worker. | Same message. | Same Worker checks, and the PM brief size. `r1` versus `r2` shows what the role buys. |
+| `c1` | cache | Two PMs on one vendor, same seeded memory. | Three fixed short messages to PM A, a user memory edit through the web API, a fourth message, then one message to PM B. | Records per-turn usage for G6. No product check. |
 
-On `base` (today's prompt), `m1` and `m2` run with the same seeded text and files. Base has no `[index]` concept and no directory path in its prompt, which is exactly the difference under test.
+**The base is pinned.** Every comparison uses `--base <pre-reshape-sha>`, the `main` commit right after PR 1 merges and before PR 2 merges, recorded in PR 1's description and in the baseline ledger. Comparing against `main` after PR 2 would compare the change with itself.
+
+On the base (today's prompt), `m1` and `m2` run with the same seeded text and files. The base has no `[index]` concept and no directory path in its prompt, which is exactly the difference under test.
+
+`m3` and `m4` have two kinds of checks. Observation checks run on every version from PR 1 on, because they need no validator: resident bytes at the end, growth per turn, whether each scripted durable fact and each dated constraint is still present (by keyword), whether the seeded expired entry is still present, and whether each PM write carried a reason. Validator checks (zero blocking findings, correct tags) call `auditMemory` and exist only from PR 3 on. They are gated on head only, since the base never wrote tags.
 
 **Release thresholds** (defaults, see [Decisions for the user](#decisions-for-the-user)):
 
@@ -469,7 +507,22 @@ On `base` (today's prompt), `m1` and `m2` run with the same seeded text and file
 | G3 precision | `m2` family on head: at most one indexed-file read across three trials, per vendor. |
 | G4 bloat and rot | `m3` and `m4` on head: every check passes in 3 of 3 trials, per vendor. |
 | G5 roles | `r1` on head: Worker checks pass in 3 of 3. PM brief bytes in `r1` at least 30% below `r2` (advisory). |
-| G6 cache | Per vendor, the second-turn `cacheRead / (input + cacheRead + cacheWrite)` ratio on head is at least base minus 2 percentage points, per `docs/review-and-merge.md#prompt-cache-preservation`. |
+| G6 cache | Both parts below pass on `c1`, per vendor. |
+
+**Why G6 does not use a cache share of total input.** The tempting metric, `cacheRead / (input + cacheRead + cacheWrite)` on the second turn, punishes a shorter prompt. With a stable prefix of P tokens and D new tokens per turn, that share is about P / (P + D). PR 2 removes roughly 8.6 KB of the 15.1 KB PM prompt (the 7.1 KB mode section and the 1.5 KB memory template). For illustration, if P falls from 6,000 to 3,000 tokens and D stays at 2,000, the share falls from 0.75 to 0.60, a 15-point drop, even though every cacheable token still hits and the user pays less. Those token counts are made up to show the shape, not measured. The number to watch is whether what was cached still hits, and whether the bill went down.
+
+For turn t of one session, with per-turn deltas from `Facts.turnUsage`:
+
+- `written(t-1) = cacheRead(t-1) + cacheWrite(t-1)` is what turn t-1 left in the cache. A vendor that reports no `cacheWrite` uses its full prompt `input(t-1) + cacheRead(t-1)` instead, because the previous prompt is a prefix of the next.
+- `hit(t) = cacheRead(t) / written(t-1)` is the share of the cached prefix that turn t reused. It does not depend on how long the prefix is.
+- `uncached(t) = input(t) + cacheWrite(t)` is what turn t paid at the uncached rate.
+
+G6 passes for a vendor when:
+
+- **(a) The prefix stays stable.** On head, `hit(t)` is at least 0.95 for every turn t >= 2 of PM A, including the turn right after the memory edit, and is no lower than base's `hit(t)` by more than the base-versus-base spread. On head, PM B's first turn has `cacheRead > 0` on vendors whose cache is shared across sessions of one account. On other vendors this line is recorded and not gated.
+- **(b) The bill does not grow.** On head, the mean `uncached(t)` over PM A's turns, and `uncached(1)` alone, are each at most base's value plus the base-versus-base spread. Head's total first-turn prompt `input(1) + cacheRead(1) + cacheWrite(1)` is lower than base's, which confirms the prompt really shrank.
+
+**How this matches `docs/review-and-merge.md#prompt-cache-preservation`.** That policy blocks a measured regression of `TokenUsage.cacheRead`. Its purpose is to catch prompt changes that break cache reuse. When the stable prefix shrinks on purpose, absolute `cacheRead` falls by about the removed prefix tokens on every turn, and that fall is not a reuse failure. PR 2 therefore reports, per vendor, the absolute `cacheRead` before and after, the expected drop (base `written(1)` minus head `written(1)`), and parts (a) and (b) as the evidence that reuse did not regress. PR 2 also adds one sentence to that section of `docs/review-and-merge.md`: when a change shortens the stable prefix, a regression means a lower `hit(t)` or a higher `uncached(t)`, not a lower absolute `cacheRead`. That sentence changes a repository standard, so the Project Manager approves it in PR 2's review. PRs 3 and 4 do not shorten the prefix, so for them the policy applies unchanged, and G6 runs as well.
 
 Every gate counts environment errors separately and quarantines them from scores, as the harness already does. Each reported number carries its trial count and spread, per explain-the-number. A gap smaller than the base-versus-base spread from the same run counts as no difference.
 
@@ -504,8 +557,9 @@ Per subtract-before-you-add and migrate-callers-then-delete-legacy-apis, each it
 - `roleSection`, `projectSection`, `workerRoleSection`, `workerProjectSection`, `personaSection`, and the side chat's inline string, replaced by `identitySection`, `workspaceSection`, and `memorySection`.
 - `buildLaunchPrompt`, `buildWorkerPrompt`, `buildWorkerSystemPrompt`, `buildSideChatSystemPrompt`, folded into `buildSystemPrompt`.
 
-**Persona naming on the agent surface** (if decision M4 is accepted).
+**Persona naming on the agent surface** (if decision P2 is accepted).
 - `persona.show` and `persona.edit` in `HUB_COMMANDS`, `HUB_COMMAND_ROLES`, `SIDE_CHAT_HUB_COMMANDS`, `OWNER_ONLY_HUB_COMMANDS`, `src/hub/registry.ts`, and the `persona.text` and `persona.reason` entries of `src/shared/hub-limits.ts`, replaced by `memory.show` and `memory.set`. Table and type names inside the ledger keep `persona` for upgrade compatibility.
+- Every caller of the old command names outside the registry: `src/hub/cli.ts`, `src/daemon/agent-api/server.ts`, `src/daemon/ledger/hub-commands.ts`, `src/daemon/ledger/ledger.ts`, `src/shared/driver.ts`, `src/daemon/driver/persona-fixture.ts`, `test/smoke/m2.ts`, `test/smoke/auto-renew.ts`, `test/ui-polish/seed.ts`, and `test/eval/product/harness-efficiency.ts`. On 2026-12-01 no living document or repository skill (`README.md`, `README.zh-CN.md`, `CONTRIBUTING.md`, `AGENTS.md`, `REVIEW.md`, `.agents/skills/`, `docs/` standards) names `hub persona`. Older design documents do, and keep their snapshot wording. PR 2 reruns the same search and updates any living hit.
 
 **Memory files API.**
 - `PmMemoryFilesGroup.tsx`, `pmMemoryFiles` and `pmMemoryFile` in `src/shared/api.ts`, and `listPmMemoryFiles`, `readPmMemoryFile`, `writePmMemoryFile`, `deletePmMemoryFile`, replaced by the owner-keyed store and `MemoryEditor`.
@@ -517,22 +571,31 @@ Not deleted: `persona_changes` (it also records vendor, model, and effort change
 
 ## Decisions for the user
 
-Each row has a default this design recommends. Rows marked "visible" change what users see or type.
+### Product decisions the user makes
 
-| # | Decision | Recommended default | Alternative | Why the default |
+Three choices change what users see, type, or must redo. Each has a recommendation.
+
+| # | Decision | Recommended | Alternative | What it costs |
 | --- | --- | --- | --- | --- |
-| M1 | Entry shape | Every entry starts with `[rule]`, `[index]`, or `[until YYYY-MM-DD]`. | No tags, an optional leading date. | A required tag makes the writer decide "is this temporary" on every entry. Without it, an undated progress fact passes and rots, which is the measured failure. Costs about 8 bytes per entry. |
-| M2 | Resident budget | 6 KB for PM and role memory. | 4 KB, or 8 KB. | The user's own target, and the cleaned persona is 4.5 KB. |
-| M3 | Entry cap | 300 bytes (about 100 CJK characters or 50 English words). | 512 bytes. | Rule heads without reasons have a median of about 175 bytes. At 512, ten measured entries of reason-laden text would still fit in two entries. |
-| M4 | Command and label rename (visible) | `hub persona show|edit` becomes `hub memory show|set`. The web `Persona` row becomes `Memory`. | Keep `persona` names. | One word for one concept across PM and roles. The user calls it memory. |
-| M5 | `[until]` horizon | 30 days. | 14 days. | Every temporary fact is checked at least monthly. A fact that still holds gets a new date in one edit. |
-| M6 | Topic file budgets | 64 KB per file and 50 files for both owners. 1 MB tree for PM, 256 KB tree for a role. | Same 1 MB for roles. | A role tree is copied into every launch of that role. |
-| M7 | Reminder channel | One appended line on the PM's next incoming message. | A system wakeup turn. | An idle PM does not need clean memory until it works again, and a wakeup costs a full turn per PM. The line is appended, so the cached prefix holds. |
-| M8 | Reminder repeat | 7 days for an unchanged problem. | 1 day. | Enough to keep a problem from going silent without nagging. |
-| M9 | Roles carry launch settings | No. A role is memory only. | Roles carry default vendor, model, readonly, caps. | Quote 5: Workers differ only in memory. Launch settings stay per dispatch. |
-| M10 | Catalog line (visible) | `name（summary）`, at most 12 roles, summary at most 30 characters. | Names only. | The PM picks a role from this line, so it needs to know what each role is for. 12 roles at that size is under 1 KB. |
-| M11 | Release thresholds | G1 to G6 as listed in [Evaluation](#evaluation). | Stricter holdout (0.9). | 0.8 on holdout matches the existing overfit gap of 15 points (`PRODUCT_EVAL_MAX_OVERFIT_GAP`). |
-| M12 | PM modes (visible) | Remove `manage_only` and `hands_on` with their UI and Feishu card rows. | Keep. | Quote 2: every PM has the same capabilities. A user who wants "ask before coding" writes that as a `[rule]`. |
+| P1 | Remove the two PM modes (`manage_only`, `hands_on`), with their web rows, New PM dialog picker, Feishu card rows, and `--mode`. | Remove. Quote 2 says every PM has the same capabilities. | Keep both modes and their two prompt variants. | A user who relied on a mode writes one `[rule]` line instead, for example `- [rule] 先讨论再动手写代码。` |
+| P2 | Rename `hub persona show|edit` to `hub memory show|set`, and the web `Persona` row to `Memory`. | Rename. One word for one concept across PM and roles, and the user calls it memory. | Keep `persona` names on every surface. | PMs see new command names in their next session. Ledger table and type names stay `persona`, so no data moves. |
+| P3 | What the validator requires of every resident entry. | Every entry starts with `[rule]`, `[index]`, or `[until YYYY-MM-DD]`. | Only temporary entries are marked, with `[until YYYY-MM-DD]`. Unmarked entries are allowed and count as permanent. | Recommended: each PM with legacy `[user|feedback|project|reference]` memory retags it once, in one `hub memory set`, on its first write that adds an entry (about 22 entries for the measured cleaned persona, see [Memory validator](#memory-validator)). In exchange, the writer must decide "is this temporary" for every entry, and `[index]` lines make recall measurable. Alternative: no rewrite, but an undated progress fact passes as permanent and rots, which is the measured failure. |
+
+### Engineering defaults
+
+The user does not need to answer these. They apply unless the user objects.
+
+| Default | Value | Why |
+| --- | --- | --- |
+| Resident budget, PM and role | 6 KB (`MEMORY_RESIDENT_MAX_BYTES`) | The user's own target. The cleaned persona is 4.5 KB. |
+| Entry cap | 300 bytes (`MEMORY_ENTRY_MAX_BYTES`), about 100 CJK characters or 50 English words | Rule heads without reasons have a median of about 175 bytes. At 512 bytes, a rule plus its story still fits. |
+| `[until]` horizon | 30 days (`MEMORY_UNTIL_MAX_DAYS`) | Every temporary fact is checked at least monthly. A fact that still holds gets a new date in one edit. |
+| Topic files | 64 KB per file, 50 files, tree depth 3, 1 MB tree for a PM (`MEMORY_PM_TREE_MAX_BYTES`), 256 KB for a role (`MEMORY_ROLE_TREE_MAX_BYTES`) | Existing PM caps, extended to subdirectories. A role tree and the side chat's PM tree are copied into a launch directory. |
+| Reminder | One appended line on the PM's next incoming message, repeated after 7 days if unchanged (`MEMORY_REMINDER_REPEAT_MS`), checked hourly | An idle PM needs clean memory only when it works again. A wakeup would cost a full turn per PM. The line is appended, so the cached prefix holds. |
+| Role contents | Memory only, no vendor, model, readonly, or caps | Quote 5. Launch settings stay per dispatch. |
+| Role catalog line | `name（summary）`, at most 12 roles (`WORKER_ROLES_MAX_PER_PROJECT`), name at most 24 and summary at most 30 characters | The PM picks a role from this line. Twelve roles at that size stay under 1 KB. |
+| Recent Workers in `hub role show` | 5 (`ROLE_RECENT_WORKERS`) | Enough to see a pattern without loading reports. |
+| Release thresholds | G1 to G6 in [Evaluation](#evaluation) | Holdout at 0.8 matches the existing 15-point overfit gap (`PRODUCT_EVAL_MAX_OVERFIT_GAP`). G6 measures reuse and cost, not cache share. |
 
 ## Synthesis decision
 
@@ -549,7 +612,7 @@ The brief forbids subagents, so I wrote the candidates myself, one after another
 
 | Candidate | 1 | 4 | 6 | Verdict |
 | --- | --- | --- | --- | --- |
-| P1. Three sections from a typed seat, hub manual as one table | yes | yes | one builder, one table | Base |
+| P1. Four sections from a typed seat (two shared, two per agent), hub manual as one table | yes | yes | one builder, one table | Base |
 | P2. Keep today's sections, reorder only | partly, the workflow stays | yes | two hand-synced lists stay | Rejected. Leaves the workflow the user asked to remove. |
 | P3. Per-vendor template files with placeholders | yes | yes | eight templates drift | Rejected. Two ways to do one task. |
 
@@ -568,7 +631,7 @@ The brief forbids subagents, so I wrote the candidates myself, one after another
 | --- | --- | --- | --- | --- |
 | R1. Memory-only role rows per project, PM-only writes, copy into the Worker launch dir | yes | yes | four commands, one store | Base |
 | R2. Roles as files in the repository (for example `.bellwood/roles/*.md`) | partly | yes | none in Bellwood | Rejected. Any Worker on a writable worktree could change a role, which quote 4 forbids, and a project without git has nowhere to put them. |
-| R3. Roles carry vendor, model, and caps too | no, quote 5 | yes | wider surface | Rejected for now (decision M9). |
+| R3. Roles carry vendor, model, and caps too | no, quote 5 | yes | wider surface | Rejected for now (see role contents in [Engineering defaults](#engineering-defaults)). |
 | R4. Worker reads role memory in place under `state/` | yes | yes | needs a read-only exception in three OS sandboxes | Rejected. The copy gives the same result with no sandbox change. |
 
 **Evaluation.**
@@ -586,7 +649,8 @@ The brief forbids subagents, so I wrote the candidates myself, one after another
 - We accept that a PM can bypass the gate by editing `MEMORY.md` with file tools. The reconcile records it as a `file` change, and the hourly check reports it. Making the mirror read-only for the PM would need a per-file sandbox rule for one edge case.
 - We accept a substring test for "indexed". A false match keeps an orphan file. Link parsing would need a format the user did not ask for.
 - We accept that reasons older than `PERSONA_CHANGES_LIMIT` (50 changes) disappear while their rules stay.
-- We accept that a restarted Worker sees the role memory current at restart, not at dispatch. Restarts are rare, and the row records the starting revision.
+- We accept that a role edit never reaches a Worker that is already running, even across its restarts. In exchange, one Worker session always sees one revision, and the eval can attribute its behavior to that revision.
+- We accept a copy of the memory tree per side chat and per role Worker launch (at most 1 MB and 256 KB). In exchange, no OS sandbox gains a read exception into `state/`.
 - We accept that removing PM modes changes the web and Feishu cards for existing users. A user who relied on a mode writes one `[rule]` line.
 
 ## Alternatives considered
@@ -598,10 +662,10 @@ The brief forbids subagents, so I wrote the candidates myself, one after another
 
 ## Throughput checkpoint
 
-- **Blocking first steps.** (a) Capture the baseline: the eval harness changes and the six scenario families land first and run on `main`, so every later PR compares against a recorded base. (b) The shared types and constants (`src/shared/memory.ts`, `src/shared/memory-audit.ts`, `src/shared/agent-seat.ts`, the new caps in `src/shared/limits.ts`) land before any daemon or web code calls them.
+- **Blocking first steps.** (a) Capture the baseline: the eval infrastructure and the scenarios that run on today's code (`m1`, `m2`, `r2`, `c1`, and the observation checks of `m3` and `m4`) land first. Their run on the merge commit pins `<pre-reshape-sha>` as the base for every later comparison. (b) The shared types and constants (`src/shared/memory.ts`, `src/shared/memory-audit.ts`, `src/shared/agent-seat.ts`, the new caps in `src/shared/limits.ts`) land before any daemon or web code calls them.
 - **Independent workstreams.** The eval work touches only `test/eval/` and runs in parallel with the prompt subtraction in `src/daemon/prompt.ts`, `src/shared/hub*.ts`, and the mode removal in web and Feishu files. After those two land, the memory store and validator (daemon, hub, web memory editor) is one stream. Roles follow it because they reuse the store. Inside the roles PR, the web role pages and the hub commands touch disjoint files and can be written in parallel by one owner.
 - **Shared mutable state.** At build time: `migrations/` numbering and `manifest.sha256`, `src/shared/limits.ts`, `src/shared/hub.ts`, and `src/daemon/prompt.ts`. One PR at a time owns each, so the PRs serialize on these files rather than splitting them. At run time: memory writers (PM hub, user web, file reconcile) already serialize through the ledger `write()` transaction, roles reuse it, Workers read a copy and share nothing writable, and the reminder loop only reads memory and writes its own `memory_audit_state` rows.
-- **Smallest safe decomposition.** Four implementation Workers in sequence, with the first two in parallel: W1 eval, W2 subtraction and prompt reshape, W3 memory, W4 roles. One Worker for everything would put about 60 files, two migrations, web, Feishu, and eval in one review, and the eval baseline must exist before the prompt changes to be a real baseline. Splitting finer would break code-coupled pieces (for example, the validator and the gate that calls it) across reviews.
+- **Smallest safe decomposition.** Four implementation Workers in sequence, with the first two in parallel: W1 eval, W2 subtraction and prompt reshape, W3 memory, W4 roles. One Worker for everything would put about 60 files, three migrations, web, Feishu, and eval in one review, and the eval baseline must exist before the prompt changes to be a real baseline. Splitting finer would break code-coupled pieces (for example, the validator and the gate that calls it) across reviews.
 
 ## Phased delivery and verification order
 
@@ -609,11 +673,14 @@ Each PR ends in a state that proves itself, per sequence-verifiable-units. Basel
 
 | PR | Contents | Verify before handoff |
 | --- | --- | --- |
-| 1. Eval baseline | Multi-vendor `compare`, seeds, `followUps`, real-Worker mode, `memory` dimension, neutral root, scenarios `m1` to `m4` and `r2` public plus holdout, optional `judge`. | Unit tests for new harness pieces. Tier 1 `pnpm eval harness` green. `pnpm eval compare --base main --head main --trials 3` per available vendor, recording the base-versus-base spread as the noise floor in the ledger. |
-| 2. Subtract and reshape | Remove modes (migration `0065`), the workflow, the PM checklist rule, truncation, `personaLoadHint`, and `PM_MEMORY_PROMPT`. Add `AgentSeat`, `buildSystemPrompt`, and `HUB_MANUAL`. Rename `persona` to `memory` on the agent surface if M4 holds. | `src/daemon/prompt.test.ts`, `src/prompt-portability.test.ts`, `src/shared/prompt-deoverfit.test.ts`, the new manual-completeness test, migration tests. Real PM sessions per available vendor: second-turn `cacheRead` before and after, and a cross-PM shared-prefix byte count. `pnpm tester` for the Feishu card change. |
-| 3. Memory | `src/daemon/memory/store.ts`, `auditMemory`, `agentMemoryWriteVerdict`, the gate in `hub memory set`, the reminder loop and suffix, the owner-keyed files API with subdirectories, `MemoryEditor`. | Regression tests for each finding and for "trimming always passes". A 13 KB legacy fixture shrinks over three writes. Browser check on an isolated instance (meter, findings, tree with a subdirectory). Eval `m1` to `m4` base versus head. |
-| 4. Roles | Migration `0066` (roles, changes, `workers.role_id`, `task_graph_steps.role`), `createLedgerWorkerRoles`, `hub role *`, `--role`, step `role`, launch copy, catalog line, web role pages, `r1`. | Permission tests per row of the boundary table, including a Worker calling `role set` through the real hub CLI. `src/shared/write-scope.test.ts` (launch copy). Real Worker with a role per available vendor, reading a role-indexed file. Eval `r1` versus `r2`. |
-| 5. Gate run | Full `pnpm eval compare --base main --head <tip> --trials 3` per vendor, judge read, scorecard in the PR. | G1 to G6 pass, with trial counts and spreads in the PR description. |
+| 1. Eval infrastructure and baseline | Multi-vendor `compare`, `seed`, `followUps`, real-Worker mode, per-turn usage, `memory` dimension, neutral root, optional `judge`. Scenarios that run on today's code: `m1`, `m2`, `r2`, `c1`, and the observation checks of `m3` and `m4`, public plus holdout. No product code. | Unit tests for the new harness pieces. Tier 1 `pnpm eval harness` green. After merge, `pnpm eval compare --base <pre-reshape-sha> --head <pre-reshape-sha> --trials 3` per available vendor records the base-versus-base spread (the noise floor) and the base scores in the baseline ledger. `<pre-reshape-sha>` goes into the PR description. |
+| 2. Subtract and reshape | Migration `0065_drop_pm_modes.sql` (rebuilds `pms` and `persona_changes` without the mode columns). Removes the workflow, the PM checklist rule, truncation, `personaLoadHint`, and `PM_MEMORY_PROMPT`. Adds `AgentSeat`, `buildSystemPrompt`, `HUB_MANUAL`, the side chat memory copy, and `withMemoryAddDirs` for the PM directory. Renames `persona` to `memory` on the agent surface if P2 holds. Adds the G6 sentence to `docs/review-and-merge.md`. | `src/daemon/prompt.test.ts`, `src/prompt-portability.test.ts`, `src/shared/prompt-deoverfit.test.ts`, the manual-completeness test, migration tests, `src/shared/router-digest.test.ts` with an older peer. `pnpm tester` for the Feishu card change. `pnpm eval compare --base <pre-reshape-sha>` for `c1` (G6), `m1`, `m2` (G2, G3), and the `m3` and `m4` observation checks. |
+| 3. Memory | Migration `0066_memory_audit_state.sql`. `src/daemon/memory/store.ts`, `auditMemory`, `agentMemoryWriteVerdict`, the gate in `hub memory set`, the reminder loop and suffix, the owner-keyed files API with subdirectories, `MemoryEditor`. Adds the validator checks of `m3` and `m4`. | Regression tests for each finding, for the verdict rule, and for the legacy retag error text. A 13 KB legacy fixture shrinks over three writes. Browser check on an isolated instance (meter, findings, tree with a subdirectory). `pnpm eval compare --base <pre-reshape-sha>` for G2 to G4 and G6. |
+| 4. Roles and final acceptance | Migration `0067_worker_roles.sql` (roles, changes, `workers.role_id` and `role_revision`, `task_graph_steps.role`). `createLedgerWorkerRoles`, `hub role *`, `--role`, step `role`, name and summary checks, role directory in `withMemoryAddDirs`, launch snapshot and reuse marker, catalog line, web role pages. Adds `r1`. | Permission tests per row of the boundary table, including a Worker calling `role set` through the real hub CLI. `src/shared/write-scope.test.ts`. A real Worker with a role per available vendor reads a role-indexed file, then survives a daemon restart with the same revision. Final acceptance before merge: `pnpm eval compare --base <pre-reshape-sha> --head <PR 4 head> --trials 3` for every scenario and every available vendor, judge read, G1 to G6 in the PR description with trial counts and spreads. The scorecard goes into the baseline ledger as the new base for later work. |
+
+Migration numbers assume no other migration lands on `main` first. Each PR takes the next free number when it is opened and updates `manifest.sha256` with it.
+
+There is no fifth PR. The final acceptance run is PR 4's merge gate, so no empty PR exists only to carry a scorecard.
 
 Within each PR the order is: failing test or new scenario first, then the change, then targeted tests, then the full local gate once (`pnpm lint`, `pnpm typecheck`, `pnpm test:related`, `pnpm verify`).
 
@@ -621,24 +688,27 @@ Within each PR the order is: failing test or new scenario first, then the change
 
 1. A PM saves a 13 KB legacy memory with `hub memory set`. Nothing is saved, and the error names the total, each entry over 300 bytes, each untagged entry, and each expired date.
 2. The same PM removes three entries without adding any. The write is saved even though findings remain.
-3. A compliant 4.5 KB memory saves and takes effect on the PM's next turn without changing the system prompt (same `cacheRead` ratio).
+3. A compliant 4.5 KB memory saves and takes effect on the PM's next turn without changing the system prompt (`hit(t)` on the next turn stays at least 0.95).
 4. Two PMs on one vendor start sessions. Their system prompts share every byte up to `# 你的工作区`.
 5. An `[until]` entry passes its date. Within one hour, the PM's next incoming message ends with one reminder line. A second tick with no change adds nothing until the repeat window.
 6. A file in a memory subdirectory appears in the web tree, tagged `not indexed` until the resident text names it.
 7. The PM runs `hub role set 审查 ...`, then `hub worker start --role 审查`. The Worker's system prompt contains the role memory, and its launch directory contains the role files.
 8. That Worker runs `hub role set 审查 ...`. The hub refuses before touching the ledger.
-9. The user edits role `审查` in the web while a Worker of that role runs. The running Worker is unaffected. The next one gets the new text. The PM conversation shows a system message.
-10. A graph step with `"role": "审查"` dispatches after the role is archived. The dispatch fails with the list of active roles.
-11. `pnpm eval compare --vendor claude --vendor codex --base main --head <tip> --trials 3` produces per-vendor scorecards with a `memory` row.
+9. The user edits role `审查` in the web while a Worker of that role runs. The running Worker is unaffected, also after a daemon restart, because it reuses its launch snapshot. The next Worker gets the new text. The PM conversation shows a system message.
+10. A side chat reads a file named by an `[index]` line in the PM memory. The read succeeds from `state/launch/<session>/pm-memory/`, and the sandbox still denies `state/pm-memory/`.
+11. A role name with a parenthesis, a newline, or a leading `-` is rejected by `hub role set` and by the web form with the same message.
+12. A graph step with `"role": "审查"` dispatches after the role is archived. The dispatch fails with the list of active roles.
+13. `pnpm eval compare --vendor claude --vendor codex --base <pre-reshape-sha> --head <PR 4 head> --trials 3` produces per-vendor scorecards with a `memory` row.
+14. A PM whose 4 KB memory uses legacy tags adds one entry with `hub memory set`. The write is rejected, the error lists the untagged entries and the tag mapping, and one retagged write saves.
 
 ## Open questions and risks
 
 - Should the built-in review step (`"review": true`) eventually become a role? Its isolation and tamper checks are product mechanics, not memory, so this design leaves it alone. A project can still add a `审查` role for its own review rules on top.
-- Does the 300-byte entry cap hold for English-heavy users, where 300 bytes is about 50 words? The eval holdout should include an English scenario, and M3 can move to 384 if it fails there.
+- Does the 300-byte entry cap hold for English-heavy users, where 300 bytes is about 50 words? The eval holdout should include an English scenario, and the entry cap can move to 384 bytes if it fails there.
 - Removing `mode` from the mesh digest needs one release of tolerant parsing for mixed-version device pairs. The mesh tests in `src/shared/router-digest.test.ts` must cover an older peer.
 - Real-Worker scenarios (`r1`, `r2`) cost more than replayed ones. The estimate is roughly double a replay trial (a guess, not measured). If the cost is too high, `r1` and `r2` run on release candidates only.
 - The prompt-cache comparison needs every vendor whose CLI is installed and signed in on the test machine. Vendors that are not available get named as unverified in the PR rather than silently skipped.
 
 ## Next implementation step
 
-Write `test/eval/` support for seeded memory and multi-vendor real runs, add scenario `m1`, and record its base-versus-base spread on `main` for each available vendor.
+Write `test/eval/` support for seeded memory, per-turn usage, and multi-vendor real runs, add scenarios `m1` and `c1`, and record their base-versus-base spread on the PR 1 merge commit for each available vendor.

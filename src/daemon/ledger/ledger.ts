@@ -38,6 +38,7 @@ import { createTurnCompletionLedger, type TurnEndedEvent } from "./turn-completi
 import { createLedgerPersona } from "./persona.ts";
 import { createLedgerPmCapabilities } from "./pm-capabilities.ts";
 import { createLedgerPmPins } from "./pm-pins.ts";
+import { createLedgerPmMemoryReviews } from "./pm-memory-reviews.ts";
 import { createLedgerProjectCatalog } from "./project-catalog.ts";
 import type { LedgerProjectCatalog, ProjectCatalogLedgerOptions } from "./project-catalog.ts";
 import { createLedgerProjects } from "./projects.ts";
@@ -614,6 +615,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
     setPmLook: persona.setPmLook,
     ...createLedgerPmPins(ctx, persona),
+    ...createLedgerPmMemoryReviews(ctx, persona, files.pmMemoryDir),
     pmProjectMainFolder: projects.pmProjectMainFolder,
     pmProjectFolders: projects.pmProjectFolders,
 

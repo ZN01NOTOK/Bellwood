@@ -298,7 +298,7 @@ export type SystemMessageMeta =
   | { event: "pm.wakeup"; source: PmWakeupSource; ref: string; subject?: PmNoticeSubject }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
-export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval"] as const;
+export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval", "memory"] as const;
 export type PmWakeupSource = (typeof PM_WAKEUP_SOURCES)[number];
 
 export interface GateRef {

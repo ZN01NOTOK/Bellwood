@@ -28,6 +28,8 @@ import { HUB_CHECKLIST_COMMAND } from "../shared/hub-checklist.ts";
 import type { BranchTipFinding, FastForwardOutcome, WorkspaceCheckoutNote } from "../shared/ledger.ts";
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
 import { cleanTerminalText } from "./setup/index.ts";
+import type { PmMemoryUsage, PmMemoryWriteProblem } from "../shared/pm-memory-budget.ts";
+import type { PmMemoryReviewPlan } from "./pm-memory-review.ts";
 
 export const DEFAULT_PM_NAME = "项目经理";
 
@@ -133,6 +135,30 @@ export const PM_MEMORY_PROMPT = `# 怎么记事情
 - \`reference\`：外部资源入口（链接、看板、工单、环境手册路径）。
 
 改的时候先跑 \`${HUB} persona show\` 看最新原文，在上面增删（已有同类条目就更新，不重复建；记错的删掉），再用 \`${HUB} persona edit --reason "<为什么改>" --stdin\` 写回**完整**内容，马上生效，聊过的不会丢。Worker 也要遵守的长期项目规矩写进项目已有的规矩文件（如 \`AGENTS.md\`、\`CONTRIBUTING.md\`），项目没有这类文件就先问用户放哪。不记代码库和 git 历史里已有的东西，也不记只跟当次对话有关的事；旧记忆提到的文件、函数或开关，用之前先确认还在。`;
+
+/**
+ * Postcondition: the PM's memory rules: the always-loaded budget and per-note limit rendered from `src/shared/limits.ts`,
+ * the note format with every type in `PM_MEMORY_ENTRY_TYPES` and a required date on `project` notes, the memory
+ * directory path (when given) for details read on demand, and no required narrative per note.
+ */
+export function pmMemoryPrompt(_memoryDir: string | undefined): string {
+  throw new Error("Not implemented");
+}
+
+/** Postcondition: one rejection text for `hub persona edit` naming every problem and what to shorten or move. */
+export function pmMemoryWriteRejectionText(_problems: readonly PmMemoryWriteProblem[]): string {
+  throw new Error("Not implemented");
+}
+
+/** Postcondition: the size line appended to a successful `hub persona edit` reply. */
+export function pmMemoryUsageText(_usage: PmMemoryUsage): string {
+  throw new Error("Not implemented");
+}
+
+/** Postcondition: a wakeup text that opens with a bracketed title like other PM wakeups and lists every trigger of the plan and what the PM should do for each. */
+export function pmMemoryReviewWakeupText(_plan: PmMemoryReviewPlan, _memoryDir: string | undefined): string {
+  throw new Error("Not implemented");
+}
 
 function formatSubagentTools(specs: readonly VendorSpec[] = VENDOR_LIST): string {
   const tools = [...new Set(specs.flatMap((spec) => spec.prompt.subagentTools))];

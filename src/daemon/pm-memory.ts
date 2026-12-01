@@ -32,6 +32,7 @@ import {
   type PmMemoryFilesList,
 } from "../shared/index.ts";
 import { pmMemoryDirPath } from "../shared/paths.ts";
+import type { PmMemoryEntry } from "../shared/pm-memory-budget.ts";
 import {
   normalizePathForComparison,
   openRegularFileNoFollowSync,
@@ -89,6 +90,21 @@ export function truncatePmMemoryForPrompt(raw: string): { text: string; truncate
     text: sliced.length > 0 ? `${sliced}${suffix}` : PM_MEMORY_TRUNCATION_HINT,
     truncated: true,
   };
+}
+
+export interface LoadablePmMemory {
+  text: string;
+  expired: PmMemoryEntry[];
+  truncated: boolean;
+}
+
+/**
+ * The single load-time bound for the always-loaded memory, whatever wrote it (PM, user, or a hand-edited mirror file).
+ * Postcondition: expired dated `project` entries are left out, the result is at most `PM_MEMORY_CORE_BUDGET_BYTES`
+ * UTF-8 bytes, and a cut result ends with a hint telling the PM to shorten memory.
+ */
+export function loadablePmMemory(_raw: string, _nowMs: number): LoadablePmMemory {
+  throw new Error("Not implemented");
 }
 
 function isMissingError(err: unknown): boolean {

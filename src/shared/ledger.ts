@@ -185,7 +185,7 @@ export interface LaunchContext {
   sessionId: SessionId;
   role: AgentRole;
   conversationId: ConversationId;
-  pm: { id: PmId; name: string; mode: PmMode; vendor?: AgentVendor; persona: string; personaRevision?: number };
+  pm: { id: PmId; name: string; mode: PmMode; vendor?: AgentVendor; persona: string; personaRevision?: number; memoryDir?: string };
   project: ProjectCard | null;
   worker: WorkerRecord | null;
   workerCapabilities?: WorkerCapabilities;
@@ -321,6 +321,11 @@ export interface Ledger extends LedgerHandoverWork {
    * Postcondition: pinned=true keeps an existing pinnedAt or records now(); pinned=false clears it; returns the PM and emits pm.updated only when the pin changed.
    */
   setPmPinned(pmId: PmId, pinned: boolean): Pm;
+  /**
+   * Postcondition: queues at most one `memory` system wakeup per idle, unarchived PM whose memory review is due and
+   * returns those PMs; repeated calls with unchanged state queue nothing.
+   */
+  runPmMemoryReviews(): { queued: PmId[] };
   pmProjectMainFolder(pmId: PmId): string | null;
   pmProjectFolders?(pmId: PmId): ProjectFolder[] | null;
   editPersona(pmId: PmId, input: EditPersonaInput, actor: LedgerActor): EditPersonaResult;

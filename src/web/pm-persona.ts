@@ -275,6 +275,14 @@ export function usePersonaText({
   };
 }
 
+/**
+ * Postcondition: the line under the persona editor: loaded size against `PM_MEMORY_CORE_BUDGET_BYTES`, a note that
+ * only the budget loads when the text is over it, and the count of expired dated notes that no longer load.
+ */
+export function personaBudgetHint(_text: string, _nowMs: number): string {
+  throw new Error("Not implemented");
+}
+
 export function personaLoadHint(text: string): string | null {
   const lines = pmMemoryLineCount(text);
   const bytes = utf8Bytes(text);

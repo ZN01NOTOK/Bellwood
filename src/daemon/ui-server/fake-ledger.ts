@@ -744,6 +744,7 @@ export class FakeLedger {
       getReviewVerifyTask: unused("getReviewVerifyTask"),
       onReviewVerified: unused("onReviewVerified"),
       syncPersonaFiles: unused("syncPersonaFiles"),
+      runPmMemoryReviews: unused("runPmMemoryReviews"),
     };
   }
 }

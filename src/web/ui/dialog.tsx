@@ -32,7 +32,8 @@ export function DialogContent({
   title,
   titleClassName,
   fullScreen = false,
-  page = false,
+  fullScreenHeader,
+  workspace,
   onPointerDownOutside,
   onCloseAutoFocus,
   ...props
@@ -40,9 +41,8 @@ export function DialogContent({
   title: string;
   titleClassName?: string;
   fullScreen?: boolean;
-  /** Covers the workspace beside the rail and below the top bar as a page of the workbench: the frame wood with no scrim,
-   * outline, or shadow. The page draws its own close button in its header, and the top bar keeps dragging the window. */
-  page?: boolean;
+  fullScreenHeader?: React.ReactNode;
+  workspace?: "page" | "drawer";
 }) {
   const accent = useAccentColor();
   const pressedChrome = useRef<HTMLElement | null>(null);
@@ -50,15 +50,19 @@ export function DialogContent({
     <>
       <DialogPrimitive.Overlay
         data-slot="dialog-overlay"
-        className={cn("fixed z-50", page ? "inset-x-0 top-[var(--topbar-height)] bottom-0 bg-transparent" : "inset-0 bg-[rgb(28_25_23_/_0.3)]")}
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-50",
+          workspace ? "top-[var(--topbar-height)]" : "top-0",
+          workspace === "page" ? "bg-transparent" : "bg-[rgb(28_25_23_/_0.3)]",
+        )}
       />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         data-fullscreen={fullScreen || undefined}
-        data-page={page || undefined}
+        data-page={workspace}
         aria-describedby={undefined}
         onPointerDownOutside={
-          page
+          workspace
             ? (event) => {
                 onPointerDownOutside?.(event);
                 keepWindowChrome(event);
@@ -67,42 +71,44 @@ export function DialogContent({
             : onPointerDownOutside
         }
         onCloseAutoFocus={
-          page
+          workspace
             ? (event) => {
-                onCloseAutoFocus?.(event);
                 const control = pressedChrome.current;
                 pressedChrome.current = null;
-                if (control === null || event.defaultPrevented) return;
-                event.preventDefault();
-                control.focus();
+                if (control) {
+                  event.preventDefault();
+                  control.focus();
+                } else onCloseAutoFocus?.(event);
               }
             : onCloseAutoFocus
         }
         className={cn(
           fullScreen
             ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-panel pt-[var(--safe-top)] pb-[max(var(--safe-bottom),var(--kb-inset))] outline-none"
-            : page
-              ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
-              : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-48px)] w-[calc(100%-48px)] max-w-130 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-sm border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
+            : workspace === "drawer"
+              ? "shell-group fixed top-[calc(var(--topbar-height)+var(--frame-inset))] bottom-[var(--frame-inset)] left-18 z-50 flex w-[min(20rem,calc(100%-4.5rem-var(--frame-inset)))] flex-col bg-list shadow-[var(--shadow-dialog)] outline-none"
+              : workspace === "page"
+                ? "wood shell-frame fixed top-[var(--topbar-height)] right-0 bottom-0 left-18 z-50 flex flex-col overflow-hidden outline-none"
+                : "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-48px)] w-[calc(100%-48px)] max-w-130 -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-sm border border-border bg-background p-5 shadow-[var(--shadow-dialog)] outline-none",
           className,
         )}
         {...props}
       >
-        {page ? (
+        {workspace ? (
           <>
             <DialogPrimitive.Title className={cn("sr-only", titleClassName)}>{title}</DialogPrimitive.Title>
             {children}
           </>
         ) : fullScreen ? (
           <>
-            <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
+            {fullScreenHeader ? <><DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>{fullScreenHeader}</> : <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4">
               <DialogPrimitive.Title className={cn("min-w-0 truncate text-title font-semibold", titleClassName)}>{title}</DialogPrimitive.Title>
               <DialogPrimitive.Close asChild>
                 <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label="Close">
                   <X aria-hidden="true" />
                 </Button>
               </DialogPrimitive.Close>
-            </header>
+            </header>}
             {children}
           </>
         ) : (

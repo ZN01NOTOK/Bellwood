@@ -15,6 +15,7 @@ pub enum SandboxMode {
 pub enum FusaRunCommand {
     Run {
         sandbox: SandboxMode,
+        terminal: bool,
         ctrl_pipe: Option<String>,
         cwd: Option<PathBuf>,
         raw_tail: Option<String>,
@@ -229,6 +230,7 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
     let mut state_dir: Option<PathBuf> = None;
     let mut worker_id: Option<String> = None;
     let mut reader: Option<String> = None;
+    let mut terminal = false;
     let mut ctrl_pipe: Option<String> = None;
     let mut cwd: Option<PathBuf> = None;
     let mut raw_tail: Option<String> = None;
@@ -240,6 +242,7 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
             "--state-dir" => state_dir = Some(PathBuf::from(next_val(&mut it, "--state-dir")?)),
             "--worker" => worker_id = Some(next_val(&mut it, "--worker")?),
             "--reader" => reader = Some(next_val(&mut it, "--reader")?),
+            "--terminal" => terminal = true,
             "--ctrl-pipe" => ctrl_pipe = Some(next_val(&mut it, "--ctrl-pipe")?),
             "--cwd" => cwd = Some(PathBuf::from(next_val(&mut it, "--cwd")?)),
             "--raw-tail" => raw_tail = Some(next_val(&mut it, "--raw-tail")?),
@@ -265,6 +268,7 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
 
     Ok(FusaRunCommand::Run {
         sandbox,
+        terminal,
         ctrl_pipe,
         cwd,
         raw_tail,
@@ -308,6 +312,7 @@ mod tests {
                     worker_id: "524".to_string(),
                     reader: Some("7".to_string()),
                 },
+                terminal: false,
                 ctrl_pipe: Some("\\\\.\\pipe\\fusa-ctrl-1".to_string()),
                 cwd: None,
                 raw_tail: None,

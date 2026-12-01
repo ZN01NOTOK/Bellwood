@@ -9,6 +9,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     private let onStatusUpdate: (Int, Int, Int) -> Void
     private let openExternalURL: (URL) -> Void
     private let navigationPolicy: ShellNavigationPolicy
+    private var requestedMinimum: NSSize
     private var didAttemptTokenAuth = false
     private(set) var isShowingErrorPage = false
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
@@ -20,6 +21,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         onStatusUpdate: @escaping (Int, Int, Int) -> Void,
         openExternalURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }
     ) {
+        self.requestedMinimum = NSSize(width: supervisor.contract.windowMinWidth, height: supervisor.contract.windowMinHeight)
         self.supervisor = supervisor
         self.onStatusUpdate = onStatusUpdate
         self.openExternalURL = openExternalURL
@@ -28,6 +30,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         let contentController = WKUserContentController()
         let scriptSource = """
         (function() {
+          document.documentElement.dataset.desktopShell = "macos";
           document.documentElement.dataset.macosApp = "true";
 
           var origFocus = window.focus ? window.focus.bind(window) : function() {};
@@ -107,6 +110,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         super.init()
 
         contentController.add(self, name: "hubStatus")
+        contentController.add(self, name: "windowMinSize")
         contentController.add(self, name: "windowDrag")
         contentController.add(self, name: "authNeeded")
         contentController.add(self, name: "sendNotification")
@@ -117,12 +121,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = false
         window.backgroundColor = NSColor.white
-        window.minSize = NSSize(width: 960, height: 560)
         window.delegate = self
         window.contentView = webView
         if !window.setFrameUsingName("AgentHubMainWindow") {
             window.center()
         }
+        applyWindowMinimum(animate: false)
         window.setFrameAutosaveName("AgentHubMainWindow")
 
         webView.navigationDelegate = self
@@ -152,6 +156,42 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
                 button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y))
             }
         }
+    }
+
+    static func resolveWindowMinSize(_ body: Any, contract: DesktopContract) -> NSSize? {
+        guard let values = body as? [String: Any] else { return nil }
+        func dimension(_ key: String, _ bounds: DesktopContract.DimensionBounds) -> CGFloat? {
+            guard let number = values[key] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue.isFinite, number.doubleValue > 0 else { return nil }
+            return min(CGFloat(bounds.max), max(CGFloat(bounds.min), CGFloat(number.doubleValue.rounded())))
+        }
+        guard let width = dimension("width", contract.windowMinWidthBounds),
+              let height = dimension("height", contract.windowMinHeightBounds) else { return nil }
+        return NSSize(width: width, height: height)
+    }
+
+    static func expandedWindowFrame(_ frame: NSRect, minimum: NSSize, visible: NSRect?) -> NSRect {
+        guard frame.width < minimum.width || frame.height < minimum.height else { return frame }
+        var expanded = NSRect(x: frame.minX, y: frame.maxY - max(frame.height, minimum.height),
+                              width: max(frame.width, minimum.width), height: max(frame.height, minimum.height))
+        if let visible {
+            expanded.origin.x = max(visible.minX, min(expanded.minX, visible.maxX - expanded.width))
+            expanded.origin.y = max(visible.minY, min(expanded.minY, visible.maxY - expanded.height))
+        }
+        return expanded
+    }
+
+    private func applyWindowMinimum(animate: Bool) {
+        let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+        let minimum = NSSize(width: min(requestedMinimum.width, visible?.width ?? requestedMinimum.width),
+                             height: min(requestedMinimum.height, visible?.height ?? requestedMinimum.height))
+        let frame = Self.expandedWindowFrame(window.frame, minimum: minimum, visible: visible)
+        if frame != window.frame { window.setFrame(frame, display: true, animate: animate) }
+        window.minSize = minimum
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        applyWindowMinimum(animate: false)
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -278,6 +318,13 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
             let askingCount = body["askingCount"] as? Int ?? 0
             let waitingCount = body["waitingCount"] as? Int ?? 0
             onStatusUpdate(runningWorkers, askingCount, waitingCount)
+
+        case "windowMinSize":
+            guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+                  url.scheme == "http", navigationPolicy.decide(url, target: .mainFrame) == .allow,
+                  let size = Self.resolveWindowMinSize(message.body, contract: supervisor.contract) else { return }
+            requestedMinimum = size
+            applyWindowMinimum(animate: window.isVisible)
 
         case "windowDrag":
             let body = message.body as? [String: Any]

@@ -326,7 +326,7 @@ export const Composer = memo(function Composer({
     if (composing !== null || e.isComposing || e.keyCode === 229) return;
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (e.target instanceof Node && !document.contains(e.target)) return;
-    if (hasOpenOverlay() || isOtherEditable(e.target, ref.current)) return;
+    if (document.activeElement?.closest("[data-terminal-pane]") || hasOpenOverlay() || isOtherEditable(e.target, ref.current)) return;
     if (suggest.menu !== null) {
       e.preventDefault();
       suggest.dismiss();

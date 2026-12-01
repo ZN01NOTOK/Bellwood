@@ -226,3 +226,18 @@ pub fn build_tauri_tray_menu<R: tauri::Runtime>(
 
     Ok(menu)
 }
+
+pub(super) fn refresh_tray_from_controller<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    controller: &crate::bootstrap::DesktopController,
+) {
+    let Some(tray) = app.tray_by_id(crate::TRAY_ICON_ID) else {
+        return;
+    };
+    let snap = controller.supervisor.snapshot();
+    let model = TrayMenuModel::from_snapshot(&snap, &controller.contract);
+    let _ = tray.set_tooltip(Some(&model.tooltip));
+    if let Ok(menu) = build_tauri_tray_menu(app, &model) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}

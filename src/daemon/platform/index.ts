@@ -1,6 +1,7 @@
 // OS differences belong here; other modules should not branch on process.platform.
 export {
   makeSessionOwnerTag,
+  makeTerminalOwnerTag,
   makeWatchOwnerTag,
   reapTaggedProcesses,
   runsInsideRoots,
@@ -9,6 +10,16 @@ export {
   type ReapTaggedProcessesOptions,
   type TaggedProcessInfo,
 } from "./process-tag.ts";
+export {
+  buildTerminalEnv,
+  createDefaultPtyDriver,
+  resolveInteractiveShell,
+  type InteractiveShellSpec,
+  type PtyDriver,
+  type PtyExitEvent,
+  type PtyProcess,
+  type PtySpawnOptions,
+} from "./pty.ts";
 export {
   MACOS_CAFFEINATE_BIN,
   WIN32_KEEP_AWAKE_BIN,

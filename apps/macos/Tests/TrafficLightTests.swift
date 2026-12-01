@@ -31,6 +31,15 @@ enum TrafficLightTestsMain {
         let controller = MainWindowController(supervisor: supervisor, onStatusUpdate: { _, _, _ in })
         let window = controller.window
 
+        let contract = supervisor.contract
+        expect(MainWindowController.resolveWindowMinSize(["width": 1120, "height": 560], contract: contract) == NSSize(width: 1120, height: 560), "accepts the XL floor")
+        expect(MainWindowController.resolveWindowMinSize(["width": true, "height": 560], contract: contract) == nil, "rejects boolean dimensions")
+        let visible = NSRect(x: -1440, y: 20, width: 1440, height: 880)
+        let frame = NSRect(x: -960, y: 40, width: 960, height: 600)
+        let expanded = MainWindowController.expandedWindowFrame(frame, minimum: NSSize(width: 1120, height: 560), visible: visible)
+        expect(expanded == NSRect(x: -1120, y: 40, width: 1120, height: 600), "expands inside the current screen")
+        expect(MainWindowController.expandedWindowFrame(expanded, minimum: NSSize(width: 876, height: 560), visible: visible) == expanded, "a smaller floor preserves the window")
+
         func centers() -> [CGFloat] {
             let frame = window.contentView?.superview
             frame?.layoutSubtreeIfNeeded()

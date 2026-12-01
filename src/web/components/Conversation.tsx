@@ -14,6 +14,7 @@ import { useClient } from "../device-scope.tsx";
 import { useStartSideChat } from "../use-side-chat.ts";
 import { SideChatHeaderButton } from "./SideChatTriggers.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
+import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTerminal.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { MessageList } from "./MessageList.tsx";
 import type { MessageActions } from "./Messages.tsx";
@@ -145,16 +146,17 @@ export const Conversation = memo(function Conversation({
   const statusNode = useAgentStatusNode(session);
   const avatarSize = mobile ? 34 : 24;
   return (
+    <ConversationTerminal pm={isPm ? entry.pm : null} folders={entry.folders} readOnly={!!link?.readOnly || !!link?.waiting} mobile={mobile}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" aria-label={entry.name} onFiles={staging.add}>
       <header
         data-window-drag
         className={
           mobile
             ? "flex min-h-14 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border pt-[var(--safe-top)] pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
-            : "flex h-11 min-w-0 shrink-0 items-center justify-between gap-3 overflow-hidden border-b border-border pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
+            : "flex min-h-11 min-w-0 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 overflow-hidden border-b border-border py-1 pr-[var(--header-gutter-end)] pl-[var(--header-gutter-start)]"
         }
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className={cn("flex min-w-0 flex-1 items-center gap-2", !mobile && "basis-32")}>
           {leading}
           {entry.pm ? (
             <button
@@ -181,8 +183,9 @@ export const Conversation = memo(function Conversation({
             </div>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={() => void start(false)} />}
+          <ConversationTerminalSlot slot="trigger" />
           {toolbar}
         </div>
       </header>
@@ -228,6 +231,8 @@ export const Conversation = memo(function Conversation({
           />
         )}
       </div>
+      <ConversationTerminalSlot slot="pane" />
     </FileDropZone>
+    </ConversationTerminal>
   );
 });

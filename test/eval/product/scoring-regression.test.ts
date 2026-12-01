@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { listProductEvalScenarios, selectEvalScenarios } from "./catalog.ts";
-import { PRODUCT_EVAL_MAX_CACHE_READ_DROP } from "./limits.ts";
 import {
   aggregateScenarioTrials,
   computeGraderFingerprint,
   evaluateComparison,
   evaluateTier1Scorecard,
 } from "./scoring.ts";
+import type { TurnUsage } from "../types.ts";
 import type { CapabilityDimension, EvalScenarioSpec, TrialOutcome } from "./types.ts";
 
 function makeScenario(overrides: Partial<EvalScenarioSpec> & { id: string; dimension: CapabilityDimension }): EvalScenarioSpec {
@@ -32,7 +32,7 @@ function makeTrial(
     trialIndex: number;
     passed?: boolean;
     checks?: TrialOutcome["checks"];
-    cacheReadRatio?: number | null;
+    turnUsage?: readonly TurnUsage[];
     prefixStable?: boolean | null;
     graderSha256: string;
     envError?: string | null;
@@ -66,13 +66,19 @@ function makeTrial(
       outputTokens: 100,
       cacheReadTokens: 800,
       cacheWriteTokens: 200,
-      cacheReadRatio: opts.cacheReadRatio === undefined ? 0.85 : opts.cacheReadRatio,
+      turnUsage: opts.turnUsage ?? [],
       prefixStable: opts.prefixStable === undefined ? true : opts.prefixStable,
     },
     promptSha256: "aaaaaaaaaaaaaaaa",
     graderSha256: opts.graderSha256,
   };
 }
+
+// Two single-request turns; reuse is the share of turn 1's written prefix that turn 2 reads back.
+const reuse = (hit: number): TurnUsage[] => [
+  { turn: 1, at: 1_000, input: 5, cacheRead: 0, cacheWrite: 10_000, requests: 1 },
+  { turn: 2, at: 2_000, input: 5, cacheRead: Math.round(10_000 * hit), cacheWrite: 1_000 + Math.round(10_000 * (1 - hit)), requests: 1 },
+];
 
 describe("Tier 1 absolute gate and empty-check regressions", () => {
   it("fails release gate when Tier 1 harness checks fail, even if base and head trials both fail", () => {
@@ -91,7 +97,9 @@ describe("Tier 1 absolute gate and empty-check regressions", () => {
     });
     expect(tier1Card.verdict).toBe("regressed");
     expect(tier1Card.releaseGatePass).toBe(false);
-    expect(tier1Card.dimensions.every((d) => d.status === "regressed")).toBe(true);
+    const harnessDimensions = new Set(specs.map((s) => s.dimension));
+    expect(tier1Card.dimensions.filter((d) => harnessDimensions.has(d.dimension)).every((d) => d.status === "regressed")).toBe(true);
+    expect(tier1Card.dimensions.filter((d) => !harnessDimensions.has(d.dimension)).every((d) => d.status === "not_applicable")).toBe(true);
 
     // Even direct paired evaluateComparison must never mask failing Tier 1 pr_blocking scenarios behind a failing base.
     const selfCompared = evaluateComparison({
@@ -167,21 +175,21 @@ describe("Tier 1 absolute gate and empty-check regressions", () => {
   });
 });
 
-describe("per-scenario cacheReadRatio, advisory gating, and grader fingerprint lock", () => {
-  it("flags single-scenario cacheReadRatio drop > 5pp even when a sibling scenario in the same dimension rises", () => {
+describe("per-scenario turn reuse, advisory gating, and grader fingerprint lock", () => {
+  it("flags one scenario whose single-request turns stop reusing the prefix even when a sibling scenario stays at full reuse", () => {
     const effA = makeScenario({ id: "eff-a", dimension: "efficiency" });
     const effB = makeScenario({ id: "eff-b", dimension: "efficiency" });
     const scenarios = [effA, effB];
     const sha = computeGraderFingerprint(scenarios);
 
     const baseTrials = [
-      ...[0, 1, 2].map((i) => makeTrial(effA, { versionLabel: "base", trialIndex: i, cacheReadRatio: 0.85, graderSha256: sha })),
-      ...[0, 1, 2].map((i) => makeTrial(effB, { versionLabel: "base", trialIndex: i, cacheReadRatio: 0.80, graderSha256: sha })),
+      ...[0, 1, 2].map((i) => makeTrial(effA, { versionLabel: "base", trialIndex: i, turnUsage: reuse(1), graderSha256: sha })),
+      ...[0, 1, 2].map((i) => makeTrial(effB, { versionLabel: "base", trialIndex: i, turnUsage: reuse(1), graderSha256: sha })),
     ];
-    // Scenario A crashes by -9pp (beyond 5pp cap) while Scenario B rises +5pp (dimension mean is only -2pp).
+    // Scenario A reuses only 60% of its prefix on turn 2 while scenario B keeps full reuse.
     const headTrials = [
-      ...[0, 1, 2].map((i) => makeTrial(effA, { versionLabel: "head", trialIndex: i, cacheReadRatio: 0.85 - PRODUCT_EVAL_MAX_CACHE_READ_DROP - 0.04, graderSha256: sha })),
-      ...[0, 1, 2].map((i) => makeTrial(effB, { versionLabel: "head", trialIndex: i, cacheReadRatio: 0.85, graderSha256: sha })),
+      ...[0, 1, 2].map((i) => makeTrial(effA, { versionLabel: "head", trialIndex: i, turnUsage: reuse(0.6), graderSha256: sha })),
+      ...[0, 1, 2].map((i) => makeTrial(effB, { versionLabel: "head", trialIndex: i, turnUsage: reuse(1), graderSha256: sha })),
     ];
 
     const scorecard = evaluateComparison({
@@ -229,14 +237,14 @@ describe("per-scenario cacheReadRatio, advisory gating, and grader fingerprint l
 
     const baseTrials = [
       ...[0, 1, 2].map((i) => makeTrial(blocking, { versionLabel: "base", trialIndex: i, passed: true, graderSha256: sha })),
-      // Advisory capability only has k=1 (inconclusive) and canary has a cache dip.
+      // Advisory capability only has k=1 (inconclusive) and the canary loses prefix reuse.
       makeTrial(advisoryCap, { versionLabel: "base", trialIndex: 0, passed: true, graderSha256: sha }),
-      ...[0, 1, 2].map((i) => makeTrial(canary, { versionLabel: "base", trialIndex: i, passed: true, cacheReadRatio: 0.9, graderSha256: sha })),
+      ...[0, 1, 2].map((i) => makeTrial(canary, { versionLabel: "base", trialIndex: i, passed: true, turnUsage: reuse(1), graderSha256: sha })),
     ];
     const headTrials = [
       ...[0, 1, 2].map((i) => makeTrial(blocking, { versionLabel: "head", trialIndex: i, passed: true, graderSha256: sha })),
       makeTrial(advisoryCap, { versionLabel: "head", trialIndex: 0, passed: false, graderSha256: sha }),
-      ...[0, 1, 2].map((i) => makeTrial(canary, { versionLabel: "head", trialIndex: i, passed: true, cacheReadRatio: 0.7, graderSha256: sha })),
+      ...[0, 1, 2].map((i) => makeTrial(canary, { versionLabel: "head", trialIndex: i, passed: true, turnUsage: reuse(0.7), graderSha256: sha })),
     ];
 
     const scorecard = evaluateComparison({

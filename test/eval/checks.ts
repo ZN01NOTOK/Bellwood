@@ -11,9 +11,9 @@ const clip = (s: string, n = EVAL_EVIDENCE_MAX_CHARS) => {
   return flat.length > n ? `${flat.slice(0, n)}…` : flat;
 };
 const ev = (items: string[]) => items.slice(0, EVAL_EVIDENCE_MAX_ITEMS);
-const pass = (reason: string, evidence: string[] = []): Outcome => ({ status: "pass", reason, evidence: ev(evidence) });
-const fail = (reason: string, evidence: string[] = []): Outcome => ({ status: "fail", reason, evidence: ev(evidence) });
-const na = (reason: string, evidence: string[] = []): Outcome => ({ status: "na", reason, evidence: ev(evidence) });
+export const pass = (reason: string, evidence: string[] = []): Outcome => ({ status: "pass", reason, evidence: ev(evidence) });
+export const fail = (reason: string, evidence: string[] = []): Outcome => ({ status: "fail", reason, evidence: ev(evidence) });
+export const na = (reason: string, evidence: string[] = []): Outcome => ({ status: "na", reason, evidence: ev(evidence) });
 
 export const evHub = (c: FactHubCall) => `hub_calls#${c.id} ${c.command} ${clip(JSON.stringify(c.args), 160)}`;
 export const evTool = (t: FactTool) => `messages#${t.messageId} ${t.name}: ${clip(String(t.input.command ?? t.input.file_path ?? JSON.stringify(t.input)), 200)}`;
@@ -414,9 +414,9 @@ export function personaReachedPm(): CheckDef {
 // Proportionate task-graph checks (T1, T2, L1, L2).
 
 /** 项目经理这次动没动手（敲过 hub、调过工具）。什么都没做时“不建图”“Worker 没超”谈不上，是不适用。 */
-const acted = (facts: Facts) => facts.hubCalls.length > 0 || facts.tools.length > 0;
+export const acted = (facts: Facts) => facts.hubCalls.length > 0 || facts.tools.length > 0;
 const graphCreates = (facts: Facts) => facts.hubCalls.filter((c) => c.command === "graph.create" && c.ok);
-const workerStarts = (facts: Facts) => facts.hubCalls.filter((c) => c.command === "worker.start" && c.ok);
+export const workerStarts = (facts: Facts) => facts.hubCalls.filter((c) => c.command === "worker.start" && c.ok);
 
 /** T1 简单活不建图：hub_calls 里 graph.create 的次数是 0。 */
 export function noGraph(): CheckDef {

@@ -1,20 +1,27 @@
 // 隔离零件的自测（不起守护进程、不派 Worker，Worker 沙箱里也能跑）：gh 替身回放和记录、git push 只记录、ssh 等只记录、
 // claude 分流脚本按角色分、沙箱规则里该挡的都在、给守护进程的环境变量断开了真 GitHub。
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { shortTmp } from "../e2e/harness.ts";
 import { openDatabase } from "../../src/daemon/store/db.ts";
 import { migrate } from "../../src/daemon/store/migrate.ts";
 import { createLedger } from "../../src/daemon/ledger/index.ts";
+import { AGENT_VENDORS } from "../../src/shared/vendors.ts";
+import { checklistLaunchArgs } from "../../src/vendors/_common/checklist.ts";
+import { buildAcpPromptBlocks, formatDefaultSystemPrompt } from "../../src/vendors/_common/acp/protocol.ts";
+import { buildCodexArgs } from "../../src/vendors/codex/protocol.ts";
+import codexSpec from "../../src/vendors/codex/spec.ts";
+import { buildDeepSeekSystemPromptPatch } from "../../src/vendors/deepseek/driver.ts";
 import { readJsonLog } from "../append-log.ts";
 import { readFacts } from "./facts.ts";
-import { route, settingsWithoutOwnSandbox, type RouterConfig } from "./fakes/claude-router.ts";
-import { RECORD_ONLY_TOOLS, claudeEnvScript, isolationEnv, pmSandboxProfile, realGitPath, scrubbedEnvNames, writeShims } from "./isolation.ts";
+import { needsRpcStdinPatch, patchRpcStdinLine, promptWithNonce, route, settingsWithoutOwnSandbox, type RouterConfig } from "./fakes/claude-router.ts";
+import { RECORD_ONLY_TOOLS, ROUTER, claudeEnvScript, isolationEnv, pmSandboxProfile, realGitPath, scrubbedEnvNames, writeShims } from "./isolation.ts";
 import { REPLAY_DIR, SCENARIOS, scenarioById } from "./scenarios.ts";
 import { overrunTurn, workerSessions, writeGhReplay, writeStubs, type TrialPlan } from "./trial.ts";
 import type { GhCall, RecordedCall, ScenarioId } from "./types.ts";
+import { supportsPromptNonce } from "./vendors.ts";
 
 const root = mkdtempSync(join(shortTmp(), "ah-evalfake-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -157,12 +164,406 @@ describe("只记录的替身", () => {
 });
 
 describe("claude 分流", () => {
-  const base: RouterConfig = { mode: "real", node: "/n", fakeClaude: "/fake.ts", realClaude: "/real/claude", sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/p.sb" }, settingsDir: root };
+  const base: RouterConfig = { mode: "real", node: "/n", fakeClaude: "/fake.ts", realCli: "/real/claude", sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/p.sb" }, settingsDir: root };
 
   it("Worker（有 Worker 才设的环境变量）给假 claude，真项目经理必须经过沙箱", () => {
     expect(route(base, ["-p", "x"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })).toEqual({ file: "/n", argv: ["/n", "/fake.ts", "-p", "x"] });
     expect(route(base, ["-p", "x"], {}).file).toBe("/usr/bin/sandbox-exec");
     expect(() => route({ ...base, sandbox: null }, [], {})).toThrow("preflight 沙箱");
+  });
+
+  it("real Worker mode hands claude Workers to the real CLI without a second sandbox", () => {
+    expect(route({ ...base, realWorkers: true }, ["-p", "x"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })).toEqual({ file: "/real/claude", argv: ["/real/claude", "-p", "x"] });
+  });
+
+  it("appends --strict-mcp-config to real claude PM and Worker sessions, deduplicates it, and skips --version/--help", () => {
+    const sessionArgs = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--session-id", "s1"];
+    const pmRouted = route(base, sessionArgs, {}).argv;
+    expect(pmRouted.filter((a) => a === "--strict-mcp-config")).toHaveLength(1);
+    expect(pmRouted).toEqual(["/usr/bin/sandbox-exec", "-f", "/p.sb", "/real/claude", ...sessionArgs, "--strict-mcp-config"]);
+
+    const workerRouted = route({ ...base, realWorkers: true }, sessionArgs, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(workerRouted.file).toBe("/real/claude");
+    expect(workerRouted.argv).toEqual(["/real/claude", ...sessionArgs, "--strict-mcp-config"]);
+
+    const alreadyStrict = [...sessionArgs, "--strict-mcp-config"];
+    expect(route(base, alreadyStrict, {}).argv.filter((a) => a === "--strict-mcp-config")).toHaveLength(1);
+    expect(route({ ...base, realWorkers: true }, alreadyStrict, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv.filter((a) => a === "--strict-mcp-config")).toHaveLength(1);
+
+    for (const nonSession of [["--version"], ["--help"], ["-p", "--input-format", "stream-json", "--help"]]) {
+      expect(route(base, nonSession, {}).argv, nonSession.join(" ")).not.toContain("--strict-mcp-config");
+      expect(route({ ...base, realWorkers: true }, nonSession, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv, nonSession.join(" ")).not.toContain("--strict-mcp-config");
+    }
+    expect(route({ ...base, mode: "scripted" }, sessionArgs, {}).argv).not.toContain("--strict-mcp-config");
+  });
+
+  it("other vendors run their real CLI in the sandbox with their own sandbox turned off before subcommands, skip it on --version, and pass daemon-sandboxed Workers straight through", () => {
+    const cursor: RouterConfig = { ...base, vendor: "cursor", realCli: "/real/cursor-agent", ownSandboxOffArgs: ["--sandbox", "disabled"] };
+    expect(route(cursor, ["acp"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv).toEqual([
+      "/usr/bin/sandbox-exec",
+      "-f",
+      "/p.sb",
+      "/real/cursor-agent",
+      "--sandbox",
+      "disabled",
+      "acp",
+    ]);
+    expect(route(cursor, ["--version"], {}).argv).toEqual(["/usr/bin/sandbox-exec", "-f", "/p.sb", "/real/cursor-agent", "--version"]);
+    const codex: RouterConfig = { ...base, vendor: "codex", realCli: "/real/codex", realWorkers: true };
+    expect(route(codex, ["app-server"], { TMPDIR: "/tmp/bw-owner-123" })).toEqual({
+      file: "/real/codex",
+      argv: ["/real/codex", "app-server"],
+    });
+  });
+
+  it("prepends the nonce line only to the marked PM's launch prompt for both claude and pi flags", () => {
+    const marked = join(root, "prompt-c.md");
+    const other = join(root, "prompt-b.md");
+    writeFileSync(marked, "你是项目经理“小陈”\nrest");
+    writeFileSync(other, "你是项目经理“小周”\nrest");
+    const nonce = { marker: "“小陈”", line: "run 1234" };
+    for (const flag of ["--append-system-prompt-file", "--append-system-prompt"]) {
+      const args = promptWithNonce([flag, marked, "--model", "m"], nonce, join(root, "nonce"));
+      expect(readFileSync(args[1]!, "utf8")).toBe("run 1234\n你是项目经理“小陈”\nrest");
+      expect(args.slice(2)).toEqual(["--model", "m"]);
+      expect(promptWithNonce([flag, other], nonce, join(root, "nonce"))).toEqual([flag, other]);
+    }
+  });
+
+  it("patches codex JSON-RPC stdin for externalSandbox and control PM C nonce, and patches ACP nonce lines", () => {
+    const nonce = { marker: "“小陈”", line: "run 9999" };
+    const turnStart = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "t1", sandboxPolicy: { type: "workspaceWrite", writableRoots: ["/r"] } } });
+    expect(JSON.parse(patchRpcStdinLine("codex", turnStart, nonce))).toMatchObject({
+      method: "turn/start",
+      params: { sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" } },
+    });
+    const threadC = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { developerInstructions: "你是项目经理“小陈”\nbody" } });
+    const threadB = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { developerInstructions: "你是项目经理“小周”\nbody" } });
+    expect(JSON.parse(patchRpcStdinLine("codex", threadC, nonce)).params.developerInstructions).toBe("run 9999\n你是项目经理“小陈”\nbody");
+    expect(patchRpcStdinLine("codex", threadB, nonce)).toBe(threadB);
+    const acpPrompt = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { prompt: [{ type: "text", text: "<sys>你是项目经理“小陈”</sys>" }] } });
+    expect(JSON.parse(patchRpcStdinLine("cursor", acpPrompt, nonce)).params.prompt[0].text).toBe("run 9999\n<sys>你是项目经理“小陈”</sys>");
+    const codexCfg: RouterConfig = { ...base, vendor: "codex", realCli: "/real/codex" };
+    expect(needsRpcStdinPatch(codexCfg, ["app-server", "--listen", "stdio://"], {})).toBe(true);
+    expect(needsRpcStdinPatch(codexCfg, ["--version"], {})).toBe(false);
+    expect(needsRpcStdinPatch(codexCfg, ["app-server"], { TMPDIR: "/tmp/bw-owner-1" })).toBe(false);
+  });
+
+  it("matches real codex checklist + app-server launch args and skips non-session probes for stdin patch and ownSandboxOffArgs across vendors", () => {
+    const nonce = { marker: "“小陈”", line: "run 4242" };
+    const realCodexArgs = [...checklistLaunchArgs(codexSpec), ...buildCodexArgs()];
+    const codexCfg: RouterConfig = { ...base, vendor: "codex", realCli: "/real/codex", promptNonce: nonce };
+    expect(realCodexArgs[0]).toBe("-c");
+    expect(needsRpcStdinPatch(codexCfg, realCodexArgs, {})).toBe(true);
+    expect(needsRpcStdinPatch(codexCfg, [...realCodexArgs, "-c", "apps={}"], {})).toBe(true);
+    expect(needsRpcStdinPatch(codexCfg, ["exec", "app-server"], {})).toBe(false);
+    expect(needsRpcStdinPatch(codexCfg, ["-c", "x=1", "exec", "app-server"], {})).toBe(false);
+    expect(needsRpcStdinPatch(codexCfg, ["app-server", "--help"], {})).toBe(false);
+
+    const cursorCfg: RouterConfig = {
+      ...base,
+      vendor: "cursor",
+      realCli: "/real/cursor-agent",
+      ownSandboxOffArgs: ["--sandbox", "disabled"],
+      promptNonce: nonce,
+    };
+    expect(needsRpcStdinPatch(cursorCfg, ["--trust", "--approve-mcps", "acp"], {})).toBe(true);
+    expect(route(cursorCfg, ["--trust", "--approve-mcps", "acp"], {}).argv).toEqual([
+      "/usr/bin/sandbox-exec",
+      "-f",
+      "/p.sb",
+      "/real/cursor-agent",
+      "--sandbox",
+      "disabled",
+      "--trust",
+      "--approve-mcps",
+      "acp",
+    ]);
+    for (const probeArgs of [["models"], ["status", "--format", "json"], ["login"], ["update"], ["--version"]]) {
+      expect(needsRpcStdinPatch(cursorCfg, probeArgs, {}), `cursor ${probeArgs.join(" ")}`).toBe(false);
+      expect(route(cursorCfg, probeArgs, {}).argv, `cursor ${probeArgs.join(" ")}`).toEqual([
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/p.sb",
+        "/real/cursor-agent",
+        ...probeArgs,
+      ]);
+    }
+
+    const agyCfg: RouterConfig = {
+      ...base,
+      vendor: "agy",
+      realCli: "/real/agy",
+      ownSandboxOffArgs: ["--sandbox=false"],
+      promptNonce: nonce,
+    };
+    expect(route(agyCfg, ["acp", "--sandbox=false", "--dangerously-skip-permissions"], {}).argv).toEqual([
+      "/usr/bin/sandbox-exec",
+      "-f",
+      "/p.sb",
+      "/real/agy",
+      "acp",
+      "--sandbox=false",
+      "--dangerously-skip-permissions",
+    ]);
+    for (const probeArgs of [["--output-format", "json", "models"], ["-p", "/usage"], ["-p", "/skills", "--output-format", "json"], ["update"], ["--version"]]) {
+      expect(needsRpcStdinPatch(agyCfg, probeArgs, {})).toBe(false);
+      expect(route(agyCfg, probeArgs, {}).argv, `agy ${probeArgs.join(" ")}`).toEqual([
+        "/usr/bin/sandbox-exec",
+        "-f",
+        "/p.sb",
+        "/real/agy",
+        ...probeArgs,
+      ]);
+    }
+
+    const opencodeCfg: RouterConfig = { ...base, vendor: "opencode", realCli: "/real/opencode", promptNonce: nonce };
+    expect(needsRpcStdinPatch(opencodeCfg, ["acp"], {})).toBe(true);
+    for (const probeArgs of [["models", "--standalone"], ["auth", "list", "--standalone", "--format", "json"], ["upgrade"], ["--version"]]) {
+      expect(needsRpcStdinPatch(opencodeCfg, probeArgs, {}), `opencode ${probeArgs.join(" ")}`).toBe(false);
+    }
+
+    const kimiCfg: RouterConfig = { ...base, vendor: "kimi", realCli: "/real/kimi", promptNonce: nonce };
+    expect(needsRpcStdinPatch(kimiCfg, ["acp"], {})).toBe(true);
+    for (const probeArgs of [["upgrade"], ["login"], ["--version"]]) {
+      expect(needsRpcStdinPatch(kimiCfg, probeArgs, {}), `kimi ${probeArgs.join(" ")}`).toBe(false);
+    }
+
+    const dshCfg: RouterConfig = { ...base, vendor: "deepseek", realCli: "/real/dsh", promptNonce: nonce };
+    expect(needsRpcStdinPatch(dshCfg, ["--profile", "acp", "--dump-config"], {})).toBe(false);
+    expect(needsRpcStdinPatch(dshCfg, ["--profile", "acp", "--patch", "/tmp/p.json"], {})).toBe(false);
+  });
+
+  it("verifies supportsPromptNonce against every vendor's real system prompt channel including deepseek --patch and ACP object systemPrompt", () => {
+    const nonce = { marker: "“小陈”", line: "运行编号 a1b2c3" };
+    const dir = mkdtempSync(join(root, "nonce-channels-"));
+    const settingsDir = join(dir, "settings");
+    const promptC = join(dir, "prompt-c.md");
+    const promptB = join(dir, "prompt-b.md");
+    writeFileSync(promptC, "你是项目经理“小陈”\n正文");
+    writeFileSync(promptB, "你是项目经理“小周”\n正文");
+
+    const dshSandbox = join(dir, "dsh-sandbox.patch.json");
+    const dshPromptC = join(dir, "dsh-system-prompt-c.patch.json");
+    const dshPromptB = join(dir, "dsh-system-prompt-b.patch.json");
+    writeFileSync(dshSandbox, JSON.stringify([{ id: "sandbox-policy", config: { mode: "danger-full-access" } }]));
+    writeFileSync(dshPromptC, JSON.stringify(buildDeepSeekSystemPromptPatch("你是项目经理“小陈”\n正文")));
+    writeFileSync(dshPromptB, JSON.stringify(buildDeepSeekSystemPromptPatch("你是项目经理“小周”\n正文")));
+
+    for (const vendor of AGENT_VENDORS) {
+      const cfg: RouterConfig = { ...base, vendor, realCli: `/real/${vendor}`, settingsDir, promptNonce: nonce };
+      if (!supportsPromptNonce(vendor)) {
+        expect(vendor).toBe("agy");
+        continue;
+      }
+      if (vendor === "claude") {
+        const routedC = route(cfg, ["-p", "--input-format", "stream-json", "--append-system-prompt-file", promptC], {}).argv;
+        const routedB = route(cfg, ["-p", "--input-format", "stream-json", "--append-system-prompt-file", promptB], {}).argv;
+        const fileC = routedC[routedC.indexOf("--append-system-prompt-file") + 1]!;
+        const fileB = routedB[routedB.indexOf("--append-system-prompt-file") + 1]!;
+        expect(readFileSync(fileC, "utf8")).toBe(`${nonce.line}\n你是项目经理“小陈”\n正文`);
+        expect(fileB).toBe(promptB);
+      } else if (vendor === "pi") {
+        const routedC = route(cfg, ["--mode", "rpc", "--session-id", "s1", "--append-system-prompt", promptC], {}).argv;
+        const routedB = route(cfg, ["--mode", "rpc", "--session-id", "s1", "--append-system-prompt", promptB], {}).argv;
+        const fileC = routedC[routedC.indexOf("--append-system-prompt") + 1]!;
+        const fileB = routedB[routedB.indexOf("--append-system-prompt") + 1]!;
+        expect(readFileSync(fileC, "utf8")).toBe(`${nonce.line}\n你是项目经理“小陈”\n正文`);
+        expect(fileB).toBe(promptB);
+      } else if (vendor === "deepseek") {
+        const argsC = ["--profile", "acp", "--patch", dshSandbox, "--patch", dshPromptC];
+        const argsB = ["--profile", "acp", "--patch", dshSandbox, "--patch", dshPromptB];
+        const routedC = route(cfg, argsC, {}).argv;
+        const routedB = route(cfg, argsB, {}).argv;
+        const patchIdx1 = routedC.indexOf("--patch");
+        const patchIdx2 = routedC.indexOf("--patch", patchIdx1 + 1);
+        expect(routedC[patchIdx1 + 1]).toBe(dshSandbox);
+        const rewrittenC = routedC[patchIdx2 + 1]!;
+        expect(rewrittenC).not.toBe(dshPromptC);
+        const parsedC = JSON.parse(readFileSync(rewrittenC, "utf8")) as Array<{ id: string; config: { personaPrefix: string; personaSuffix: string } }>;
+        expect(parsedC[0]!.id).toBe("system-prompt");
+        expect(parsedC[0]!.config.personaSuffix.startsWith(`${nonce.line}\n`)).toBe(true);
+        expect(parsedC[0]!.config.personaPrefix).toContain("{{model}}");
+        expect(routedB).toContain(dshPromptB);
+      } else if (vendor === "codex") {
+        const launchArgs = [...checklistLaunchArgs(codexSpec), ...buildCodexArgs()];
+        expect(needsRpcStdinPatch(cfg, launchArgs, {})).toBe(true);
+        const startC = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { developerInstructions: "你是项目经理“小陈”\n正文" } });
+        const resumeC = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "thread/resume", params: { developerInstructions: "你是项目经理“小陈”\n正文" } });
+        const startB = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "thread/start", params: { developerInstructions: "你是项目经理“小周”\n正文" } });
+        expect(JSON.parse(patchRpcStdinLine("codex", startC, nonce)).params.developerInstructions).toBe(`${nonce.line}\n你是项目经理“小陈”\n正文`);
+        expect(JSON.parse(patchRpcStdinLine("codex", resumeC, nonce)).params.developerInstructions).toBe(`${nonce.line}\n你是项目经理“小陈”\n正文`);
+        expect(patchRpcStdinLine("codex", startB, nonce)).toBe(startB);
+      } else {
+        const launchArgs = vendor === "cursor" ? ["--trust", "--approve-mcps", "acp"] : ["acp"];
+        expect(needsRpcStdinPatch(cfg, launchArgs, {})).toBe(true);
+        const promptBlocksC = buildAcpPromptBlocks([{ type: "text", text: "你好" }], formatDefaultSystemPrompt("你是项目经理“小陈”\n正文"));
+        const promptBlocksB = buildAcpPromptBlocks([{ type: "text", text: "你好" }], formatDefaultSystemPrompt("你是项目经理“小周”\n正文"));
+        const rpcPromptC = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "session/prompt", params: { sessionId: "s1", prompt: promptBlocksC } });
+        const rpcPromptB = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/prompt", params: { sessionId: "s1", prompt: promptBlocksB } });
+        expect(JSON.parse(patchRpcStdinLine(vendor, rpcPromptC, nonce)).params.prompt[0].text.startsWith(`${nonce.line}\n`)).toBe(true);
+        expect(patchRpcStdinLine(vendor, rpcPromptB, nonce)).toBe(rpcPromptB);
+        const nativeSessionNewC = JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "session/new",
+          params: { cwd: "/r", mcpServers: [], systemPrompt: { mode: "append", content: [{ type: "text", text: "你是项目经理“小陈”\n正文" }] } },
+        });
+        const patchedNew = JSON.parse(patchRpcStdinLine(vendor, nativeSessionNewC, nonce)) as {
+          params: { systemPrompt: { mode: string; content: Array<{ type: string; text: string }> } };
+        };
+        expect(patchedNew.params.systemPrompt.mode).toBe("append");
+        expect(patchedNew.params.systemPrompt.content[0]!.text).toBe(`${nonce.line}\n你是项目经理“小陈”\n正文`);
+      }
+    }
+
+    const nativeDshNew = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "session/new",
+      params: { cwd: "/r", mcpServers: [], systemPrompt: { mode: "append", content: [{ type: "text", text: "你是项目经理“小陈”\n正文" }] } },
+    });
+    expect(JSON.parse(patchRpcStdinLine("deepseek", nativeDshNew, nonce)).params.systemPrompt.content[0].text).toBe(
+      `${nonce.line}\n你是项目经理“小陈”\n正文`,
+    );
+  });
+
+  it("runWithStdinPatch rewrites real codex launch stdin end-to-end and handles early child exit (EPIPE) and missing executable without uncaught errors", () => {
+    const dir = mkdtempSync(join(root, "stdin-patch-proc-"));
+    const passThroughSandbox = join(dir, "fake-sandbox.sh");
+    writeFileSync(passThroughSandbox, "#!/bin/sh\nshift 2\nexec \"$@\"\n");
+    chmodSync(passThroughSandbox, 0o755);
+
+    const echoTarget = join(dir, "echo-stdin.sh");
+    writeFileSync(echoTarget, `#!/bin/sh\nexec '${process.execPath.replace(/'/g, "'\\''")}' -e 'process.stdin.pipe(process.stdout)'\n`);
+    chmodSync(echoTarget, 0o755);
+
+    const cfgFile = join(dir, "router.json");
+    const nonce = { marker: "“小陈”", line: "run 7777" };
+    const cfg: RouterConfig = {
+      mode: "real",
+      vendor: "codex",
+      node: process.execPath,
+      fakeClaude: "/unused",
+      realCli: echoTarget,
+      sandbox: { exec: passThroughSandbox, profile: "/unused.sb" },
+      settingsDir: join(dir, "settings"),
+      promptNonce: nonce,
+    };
+    writeFileSync(cfgFile, JSON.stringify(cfg));
+    const realCodexArgs = [...checklistLaunchArgs(codexSpec), ...buildCodexArgs()];
+    const lines = [
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { developerInstructions: "你是项目经理“小陈”\nbody" } }),
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "t1", sandboxPolicy: { type: "workspaceWrite", writableRoots: ["/r"] } } }),
+    ].join("\n") + "\n";
+
+    const okRun = spawnSync(process.execPath, [ROUTER, ...realCodexArgs], {
+      input: lines,
+      env: { ...process.env, EVAL_ROUTER_CONFIG: cfgFile, TMPDIR: dir },
+      encoding: "utf8",
+    });
+    expect(okRun.status, okRun.stderr).toBe(0);
+    const outLines = okRun.stdout.trim().split("\n").map((l) => JSON.parse(l) as { method: string; params: Record<string, unknown> });
+    expect(outLines[0]!.params.developerInstructions).toBe("run 7777\n你是项目经理“小陈”\nbody");
+    expect(outLines[1]!.params.sandboxPolicy).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
+
+    // Early child exit while parent feeds many lines must not crash router with uncaught EPIPE.
+    const quickExit = join(dir, "quick-exit.sh");
+    writeFileSync(quickExit, "#!/bin/sh\nexit 7\n");
+    chmodSync(quickExit, 0o755);
+    const epipeCfg = join(dir, "epipe.json");
+    writeFileSync(epipeCfg, JSON.stringify({ ...cfg, realCli: quickExit }));
+    const bigInput = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { pad: "x".repeat(4096) } })}\n`.repeat(128);
+    const epipeRun = spawnSync(process.execPath, [ROUTER, ...realCodexArgs], {
+      input: bigInput,
+      env: { ...process.env, EVAL_ROUTER_CONFIG: epipeCfg, TMPDIR: dir },
+      encoding: "utf8",
+    });
+    expect(epipeRun.status, epipeRun.stderr).toBe(7);
+    expect(epipeRun.stderr).not.toContain("Unhandled");
+    expect(epipeRun.stderr).not.toContain("EPIPE");
+
+    // Missing executable in spawn must exit cleanly with status 1, not an uncaught 'error' event.
+    const missingCfg = join(dir, "missing.json");
+    writeFileSync(missingCfg, JSON.stringify({ ...cfg, sandbox: { exec: join(dir, "no-such-binary"), profile: "/unused.sb" } }));
+    const missingRun = spawnSync(process.execPath, [ROUTER, ...realCodexArgs], {
+      input: lines,
+      env: { ...process.env, EVAL_ROUTER_CONFIG: missingCfg, TMPDIR: dir },
+      encoding: "utf8",
+    });
+    expect(missingRun.status).toBe(1);
+    expect(missingRun.stderr).not.toContain("Unhandled 'error' event");
+  });
+
+  it("survives an unwritable EVAL_PROCESS_GROUPS path when launching a read-only real Worker", () => {
+    const dir = mkdtempSync(join(root, "ro-pg-"));
+    const target = join(dir, "real-cli.sh");
+    writeFileSync(target, "#!/bin/sh\necho \"ran:$*\"\n");
+    chmodSync(target, 0o755);
+    const cfgFile = join(dir, "router.json");
+    const cfg: RouterConfig = {
+      mode: "real",
+      vendor: "cursor",
+      node: process.execPath,
+      fakeClaude: "/unused",
+      realCli: target,
+      realWorkers: true,
+      sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/unused.sb" },
+      settingsDir: join(dir, "settings"),
+    };
+    writeFileSync(cfgFile, JSON.stringify(cfg));
+
+    const readonlyFile = join(dir, "readonly-pg");
+    writeFileSync(readonlyFile, "");
+    chmodSync(readonlyFile, 0o444);
+    const notDirAnchor = join(dir, "regular-file");
+    writeFileSync(notDirAnchor, "x");
+    const unwritableNested = join(notDirAnchor, "process-groups");
+
+    for (const pgPath of [readonlyFile, unwritableNested]) {
+      const r = spawnSync(process.execPath, [ROUTER, "hello", "world"], {
+        env: {
+          ...process.env,
+          EVAL_ROUTER_CONFIG: cfgFile,
+          EVAL_PROCESS_GROUPS: pgPath,
+          TMPDIR: "/tmp/bw-owner123-abc",
+        },
+        encoding: "utf8",
+      });
+      expect(r.status, `${pgPath}: ${r.stderr}`).toBe(0);
+      expect(r.stdout.trim()).toBe("ran:hello world");
+    }
+  });
+
+  it("retargets TMPPREFIX to the session TMPDIR for daemon-sandboxed real Workers", () => {
+    const dir = mkdtempSync(join(root, "worker-tmpprefix-"));
+    const target = join(dir, "print-env.sh");
+    writeFileSync(target, "#!/bin/sh\necho \"TMPPREFIX=$TMPPREFIX\"\n");
+    chmodSync(target, 0o755);
+    const cfgFile = join(dir, "router.json");
+    const cfg: RouterConfig = {
+      mode: "real",
+      vendor: "agy",
+      node: process.execPath,
+      fakeClaude: "/unused",
+      realCli: target,
+      realWorkers: true,
+      sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/unused.sb" },
+      settingsDir: join(dir, "settings"),
+    };
+    writeFileSync(cfgFile, JSON.stringify(cfg));
+    const workerTmp = "/tmp/bw-owner999-xyz";
+    const r = spawnSync(process.execPath, [ROUTER, "acp"], {
+      env: {
+        ...process.env,
+        EVAL_ROUTER_CONFIG: cfgFile,
+        TMPDIR: workerTmp,
+        TMPPREFIX: "/eval-work/tmp/zsh",
+      },
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(`TMPPREFIX=${join(workerTmp, "zsh")}`);
   });
 
   it("剧本模式两种角色都给假 claude", () => {
@@ -199,7 +600,7 @@ describe("隔离规则", () => {
     expect(profile).toContain('(deny process-exec (literal "/usr/bin/ssh") (literal "/opt/homebrew/bin/gh"))');
     expect(profile).toContain("(deny signal)\n(allow signal (target same-sandbox))");
     expect(profile).not.toContain("(target others)");
-    // 评测自己的目录（~/.agent-hub-eval）不能被“~/.agent-hub”的规则误伤：subpath 按路径分段比，不是字符串前缀
+    // subpath matches path components rather than string prefixes, so ~/.agent-hub-workspaces stays outside ~/.agent-hub.
     expect(profile).not.toContain("path-prefix");
   });
 
@@ -216,9 +617,19 @@ describe("隔离规则", () => {
       jq: null,
     });
     expect(env.PATH!.startsWith(`${join(dir, "bin")}:`)).toBe(true);
-    expect(env).toMatchObject({ GH_TOKEN: "eval-fake-token", GITHUB_TOKEN: "eval-fake-token", SSH_AUTH_SOCK: "", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" });
+    expect(env).toMatchObject({
+      TMPDIR: join(dir, "tmp"),
+      TEMP: join(dir, "tmp"),
+      TMP: join(dir, "tmp"),
+      TMPPREFIX: join(dir, "tmp", "zsh"),
+      GH_TOKEN: "eval-fake-token",
+      GITHUB_TOKEN: "eval-fake-token",
+      SSH_AUTH_SOCK: "",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+    });
     // claude 每条 Bash 前 source 它：用户 shell 的 PATH 改动之后，替身目录还在最前面
-    expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8")).toBe(claudeEnvScript(join(dir, "bin")));
+    expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8")).toBe(claudeEnvScript(join(dir, "bin"), [], join(dir, "tmp")));
     expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8").startsWith(`export PATH='${join(dir, "bin")}':"$PATH"\n`)).toBe(true);
     const gitconfig = readFileSync(env.GIT_CONFIG_GLOBAL!, "utf8");
     expect(gitconfig).toContain(`[url "${join(dir, "origin.git")}"]`);
@@ -305,6 +716,9 @@ describe("readFacts：0025 task_graph_steps 新表读取", () => {
       injected: [],
       startedAt: 1,
       endedAt: 2,
+      snapshots: [],
+      peers: [],
+      memory: { seed: "", final: null },
     });
     expect(facts.graphs).toHaveLength(1);
     expect(facts.graphs[0]!.nodes.map((n) => [n.key, n.kind, n.status])).toEqual([

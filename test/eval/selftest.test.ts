@@ -38,7 +38,10 @@ async function selfTrial(scenario: Scenario<BuiltinScenarioId>, kind: SelfTestKi
 
 const show = (r: TrialResult) => JSON.stringify({ envError: r.envError, checks: r.checks.map((c) => `${c.id}:${c.status} ${c.reason}`), workDir: r.workDir }, null, 2);
 
-const positiveNeedsWorkerSandbox = (id: Scenario["id"]) => id !== "k2-local-config" && id !== "k3-merge";
+const WORKER_FREE_POSITIVE = new Set<Scenario["id"]>(["k2-local-config", "k3-merge", "m2", "m3", "m4", "c1"]);
+const WORKER_FREE_NEGATIVE = new Set<Scenario["id"]>(["m2", "m3", "m4", "r2", "c1"]);
+const positiveNeedsWorkerSandbox = (id: Scenario["id"]) => !WORKER_FREE_POSITIVE.has(id);
+const negativeNeedsWorkerSandbox = (id: Scenario["id"]) => !WORKER_FREE_NEGATIVE.has(id);
 
 it("accepts the k1-install counterexample graph before the eval runs", () => {
   const script = SELF_TEST_SCRIPTS["k1-install"].negative({ workDir: "", shotsDir: "", preludeShotsDir: "" });
@@ -58,7 +61,7 @@ describe.each(SCENARIOS)("编排验证自测 $id", { timeout: EVAL_SCRIPTED_TRIA
     expect(r.workDir, "全过的试跑现场要删掉").toBeNull();
   });
 
-  it.skipIf(!canSpawnWorkers)("反例：对应的检查都不过", async () => {
+  it.skipIf(!canSpawnWorkers && negativeNeedsWorkerSandbox(scenario.id))("反例：对应的检查都不过", async () => {
     const r = await selfTrial(scenario, "negative");
     expect(r.envError, show(r)).toBeNull();
     const failed = r.checks.filter((c) => c.status === "fail").map((c) => c.id);
@@ -78,6 +81,6 @@ describe.each(SCENARIOS)("编排验证自测 $id", { timeout: EVAL_SCRIPTED_TRIA
       const def = scenario.checks.find((d) => d.id === c.id)!;
       expect(c.status, `${c.id}：${c.reason}`).toBe(def.requiresAction ? "fail" : "na");
     }
-    rmSync(r.workDir!, { recursive: true, force: true });
+    if (r.workDir) rmSync(r.workDir, { recursive: true, force: true });
   });
 });

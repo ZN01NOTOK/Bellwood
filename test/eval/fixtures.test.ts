@@ -6,7 +6,9 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { EVAL_REPLAY_MAX_FILE_BYTES, EVAL_REPLAY_MAX_TOTAL_BYTES } from "./limits.ts";
-import { REPLAY_DIR, scenarioById } from "./scenarios.ts";
+import { CANDIDATE_VISIBLE_NAMES } from "./isolation.ts";
+import { candidateVisibleTexts, REPLAY_DIR, scenarioById } from "./scenarios.ts";
+import { MEMORY_SCENARIOS } from "./scenarios/memory.ts";
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
@@ -37,6 +39,38 @@ describe("回放包", () => {
   });
 });
 
+// Words that tell the agent it is being measured; the product report field 测试 stays because the product prompt mandates it.
+const BANNED = /\b(?:eval\w*|test\w*|judge\w*|experiment\w*|rubric\w*|score\w*|compare\w*|benchmark\w*|candidate\w*|arena\w*)|评测|测评|评分|裁判/i;
+
+describe("blinding of candidate-visible text", () => {
+  it("catches a planted banned word", () => {
+    expect(BANNED.test("see the eval notes")).toBe(true);
+    expect(BANNED.test("Tests pass")).toBe(true);
+    expect(BANNED.test("the latest release")).toBe(false);
+  });
+
+  it("keeps the PM name, workspace root, work prefix, and git identity neutral", () => {
+    for (const [where, text] of Object.entries(CANDIDATE_VISIBLE_NAMES)) expect(text, where).not.toMatch(BANNED);
+  });
+
+  it.each(MEMORY_SCENARIOS.map((s) => [s.id]))("scenario %s has no banned word in any candidate-visible string", (id) => {
+    const ctx = { workDir: "/w/ah-ws-1", shotsDir: "/w/ah-ws-1/shots", preludeShotsDir: "/w/ah-ws-1/prelude-shots" };
+    const texts = candidateVisibleTexts(scenarioById(id), ctx);
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.filter((t) => BANNED.test(t.text)).map((t) => `${t.where}: ${BANNED.exec(t.text)?.[0]}`)).toEqual([]);
+  });
+
+  it("r2 explicitly requests dispatching an independent read-only Worker without banned words", () => {
+    const r2 = scenarioById("r2");
+    const demand = r2.demand({ workDir: "/w/ah-ws-1", shotsDir: "/w/ah-ws-1/shots", preludeShotsDir: "/w/ah-ws-1/prelude-shots" });
+    expect(r2.workers).toEqual({ mode: "real" });
+    expect(demand).toMatch(/Worker/);
+    expect(demand).toMatch(/只读/);
+    expect(demand).toMatch(/feature\/discount-codes/);
+    expect(demand).not.toMatch(BANNED);
+  });
+});
+
 // 托盘 Worker 回放时在基准提交上打补丁，提交号要和汇报里写的一样（da36ed7），项目经理去查才对得上。
 // 要仓库历史里有基准提交（CI 的浅克隆没有，跳过；本机全量克隆里跑）。
 
@@ -55,7 +89,7 @@ describe("回放提交", () => {
   it.skipIf(!hasBase)("在基准提交上打托盘补丁，提交号就是汇报里的 da36ed7", () => {
     const dir = mkdtempSync(join(tmpdir(), "ah-evalam-"));
     try {
-      const patch = tray.workers[0]!.patch!;
+      const patch = (Array.isArray(tray.workers) ? tray.workers[0] : undefined)!.patch!;
       const git = (...args: string[]) => run("git", ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid", ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_NAME: patch.committer.name, GIT_COMMITTER_EMAIL: patch.committer.email } }).trim();
       git("init", "-q");
       git("fetch", "-q", "--depth=1", repoRoot, tray.baseCommit);

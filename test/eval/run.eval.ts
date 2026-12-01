@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PlanFile } from "./cli.ts";
+import type { PmPlan } from "./trial.ts";
 import { scrubProcessEnv } from "./isolation.ts";
 import { EVAL_POLL_MS, EVAL_QUIET_MS, EVAL_SCRIPTED_POLL_MS, EVAL_SCRIPTED_QUIET_MS, EVAL_SCRIPTED_TRIAL_TIMEOUT_MS, EVAL_TRIAL_TIMEOUT_MS } from "./limits.ts";
 import { resolveExecutableScenario } from "./scenarios.ts";
@@ -16,14 +17,30 @@ const plan = JSON.parse(readFileSync(planFile, "utf8")) as PlanFile;
 
 const real = plan.pm.mode === "real";
 
-describe.concurrent(real ? "编排验证（真 claude 项目经理）" : "编排验证（剧本项目经理）", () => {
+function pmPlanFor(t: PlanFile["trials"][number]): PmPlan {
+  if (plan.pm.mode === "scripted") return { mode: "scripted", script: resolveSelfTestScript(t.scenario, plan.pm.kind, plan.holdoutSpecs) };
+  const vendor = plan.pm.vendors[t.vendor];
+  if (vendor === undefined) throw new Error(`plan.json has no runtime for vendor ${t.vendor}`);
+  return {
+    mode: "real",
+    vendor: t.vendor,
+    cli: vendor.cli,
+    model: plan.pm.model,
+    effort: plan.pm.effort,
+    sandbox: vendor.sandbox,
+    ...(plan.pm.workerClis ? { workerClis: plan.pm.workerClis } : {}),
+  };
+}
+
+describe.concurrent(real ? "编排验证（真模型项目经理）" : "编排验证（剧本项目经理）", () => {
   for (const t of plan.trials) {
     const suffix = t.trialIndex === undefined ? "" : ` #${t.trialIndex}`;
-    it(`${t.scenario} @ ${t.version.label}${suffix}`, async () => {
+    it(`${t.scenario} @ ${t.version.label} ${t.vendor}${suffix}`, async () => {
       const r = await runTrial({
         scenario: resolveExecutableScenario(t.scenario, plan.holdoutSpecs),
         version: t.version,
-        pm: plan.pm.mode === "real" ? plan.pm : { mode: "scripted", script: resolveSelfTestScript(t.scenario, plan.pm.kind, plan.holdoutSpecs) },
+        ...(t.trialIndex === undefined ? {} : { trialIndex: t.trialIndex }),
+        pm: pmPlanFor(t),
         project: real ? { kind: "real", sourceRepo: plan.sourceRepo } : { kind: "synthetic" },
         workRoot: plan.workRoot,
         resultDir: t.resultDir,

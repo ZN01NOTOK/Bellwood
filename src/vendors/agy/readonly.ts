@@ -1,4 +1,7 @@
 // Outer OS sandbox parameters for read-only Antigravity Workers.
+import { join } from "node:path";
+import { safeCachePath } from "../../daemon/driver/npx-cache.ts";
+import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { realpathSync } from "node:fs";
 import type { ReadonlyPolicy } from "../../shared/index.ts";
 import { agyHomePaths } from "./paths.ts";
@@ -13,23 +16,28 @@ export const AGY_RUNTIME_DIRS: readonly string[] = [
   "updater",
   "crashes",
   "annotations",
+  "mcp",
   "implicit",
 ];
-// run_command rewrites bin/agentapi* on every call; mcp/* caches tool definitions two levels deep.
+export function agyRuntimeDirs(cli: string, homeDir: string, policy?: ReadonlyPolicy): string[] {
+  const protectedRoots = [...(policy?.protectedRoots ?? []), ...(policy?.dataDirScope ? [policy.dataDirScope.dataDir] : [])];
+  return AGY_RUNTIME_DIRS.map(name => join(cli, name)).filter(dir => safeCachePath(dir, {
+    homeDir, protectedRoots, secretPaths: policy?.secretPaths,
+  }));
+}
+
+// run_command rewrites bin/agentapi* on every call.
 export const AGY_RUNTIME_FILES: readonly string[] = [
   "cli.log",
   "conversation_summaries.db*",
   "jetbox_summaries_proto.pb",
   "last_check.timestamp",
   "bin/agentapi*",
-  "mcp/*",
-  "mcp/*/*",
 ];
 export const AGY_RUNTIME_FILES_LEGACY: readonly string[] = [
   "conversation_summaries.db*",
   "agyhub_summaries_proto.pb",
 ];
-export const READONLY_CACHE_DIRS: readonly string[] = [".cache", "Library/Caches", ".npm"];
 
 // agy keeps its Google login in the macOS keychain; denying read fails every turn with 'Authentication required'.
 export const AGY_READABLE_SECRET_HOME_PATHS: readonly string[] = ["Library/Keychains"];
@@ -75,8 +83,8 @@ export function agyReadonlySandboxInput(input: {
     ...(input.policy.stateDir ? { stateDir: input.policy.stateDir } : {}),
     ...(input.policy.protectedRoots ? { protectedRoots: input.policy.protectedRoots } : {}),
     writableDirs: [
-      ...AGY_RUNTIME_DIRS.map((d) => `${cli}/${d}`),
-      ...READONLY_CACHE_DIRS.map((d) => `${home}/${d}`),
+      ...agyRuntimeDirs(cli, home, input.policy),
+      ...writableStandardCaches(home, input.policy),
     ],
     writableFileGlobs,
     writableFileRegexes: writableFileGlobs.map(fileRegex),

@@ -48,7 +48,7 @@ describe("W5 组装 + 端到端", () => {
   it("reads the signed-in account quota at startup before launching a session", async () => {
     env = makeEnv();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
-    env.setScript({ subscriptionQuota: { five_hour: { utilization: 37, resets_at: new Date(resetsAt * 1000).toISOString() } } });
+    env.setScript({ controlDelayMs: 300, subscriptionQuota: { five_hour: { utilization: 37, resets_at: new Date(resetsAt * 1000).toISOString() } } });
     const { daemon, client, state } = await boot();
     await waitUntil("startup quota probe", () =>
       env.log().find((entry) => entry.kind === "stdin" && entry.line.includes('"subtype":"get_usage"')),

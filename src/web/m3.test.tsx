@@ -1,9 +1,8 @@
 // M3 网页（W4）：项目经理会话里的 Worker 汇报那一行、点开看 Worker 的过程、顶栏的额度、顶栏的 Worker 列表面板。接口和 WebSocket 都是假的。
-import { focusManager } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bundledModelCatalog, FETCHED_QUOTA_FRESH_MS, FETCHED_QUOTA_RETRY_MS, vendorSpec } from "../shared/index.ts";
+import { bundledModelCatalog, vendorSpec } from "../shared/index.ts";
 import type { AgentVendor, Message, QuotaResponse, RateLimitInfo, RateLimitWindow, SessionState, StateSnapshot, WsServerMessage } from "../shared/index.ts";
 import { formatContext, formatCount, formatQuotaReset, formatTokens } from "./format.ts";
 import { App } from "./App.tsx";
@@ -692,26 +691,28 @@ describe("最左栏的额度", () => {
     expect(within(screen.getByRole("group", { name: "Gemini" })).getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
   });
 
-  it("preloads the desktop meter once, polls while Usage is open, and stops after it closes", async () => {
+  it("preloads the desktop meter once, asks for one refresh per open, and reads nothing more while no vendor is refreshing", async () => {
     currentQuotaTimers();
     const user = userEvent.setup();
     const readQuota = vi.fn(() => ({ status: 200, body: {
       groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win(0.25) } }],
     } }));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
+    const refreshes = () => api.calls.filter((c) => c.path === "/api/quota" && c.query.get("refresh") === "1").length;
     await within(railNav()).findByRole("button", { name: /5h usage 25%/ });
-    await act(() => vi.advanceTimersByTimeAsync(FETCHED_QUOTA_FRESH_MS / 2));
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
     expect(readQuota).toHaveBeenCalledTimes(1);
+    expect(refreshes()).toBe(0);
 
     await user.click(badge());
     expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-    expect(readQuota).toHaveBeenCalledTimes(1);
-    await act(() => vi.advanceTimersByTimeAsync(FETCHED_QUOTA_FRESH_MS + 250));
+    await waitFor(() => expect(refreshes()).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
     expect(readQuota).toHaveBeenCalledTimes(2);
 
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Usage" })).not.toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(3 * FETCHED_QUOTA_FRESH_MS));
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
     expect(readQuota).toHaveBeenCalledTimes(2);
   });
 
@@ -721,26 +722,28 @@ describe("最左栏的额度", () => {
     const quotaReply = (utilization: number) => ({ status: 200, body: {
       groups: [{ vendor: "codex", id: "codex", windows: {
         five_hour: win(utilization),
-        seven_day: win(0.2, { resetsAt: (T_BEFORE_RESET + FETCHED_QUOTA_RETRY_MS) / 1000 }),
+        seven_day: win(0.2, { resetsAt: (T_BEFORE_RESET + 30_000) / 1000 }),
       } }],
     } });
     const refresh = deferred<ReturnType<typeof quotaReply>>();
-    const readQuota = vi.fn<FakeApi["quota"]>(() => refresh.promise).mockReturnValueOnce(quotaReply(0.25));
+    let hold = false;
+    const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? refresh.promise : quotaReply(0.25));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
     await user.click(badge());
     expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
     expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "20");
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await user.keyboard("{Escape}");
     await act(() => vi.advanceTimersByTimeAsync(120_000));
-    const requestsBeforeReopening = readQuota.mock.calls.length;
+    expect(readQuota).toHaveBeenCalledTimes(2);
 
+    hold = true;
     await user.click(badge());
-    expect.soft(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
     expect(screen.queryByRole("progressbar", { name: "7d usage" })).not.toBeInTheDocument();
     expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-    expect(requestsBeforeReopening).toBe(1);
-    expect(readQuota).toHaveBeenCalledTimes(2);
     refresh.resolve(quotaReply(0.5));
     await waitFor(() => expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "50"));
   });
@@ -748,27 +751,31 @@ describe("最左栏的额度", () => {
   it("shows Loading on reopen while replacing the only window after it resets", async () => {
     currentQuotaTimers();
     const user = userEvent.setup();
-    const quotaReply = (utilization: number, window = win(utilization)) => ({ status: 200, body: {
-      groups: [{ vendor: "codex", id: "codex", windows: { five_hour: window } }],
+    const quotaReply = (window: RateLimitWindow, fetchedAt: number) => ({ status: 200, body: {
+      groups: [{ vendor: "codex" as const, id: "codex", windows: { five_hour: window } }],
+      vendors: [{ vendor: "codex" as const, fetchedAt, refreshing: false, lastAttempt: { at: fetchedAt, outcome: "ok" as const } }],
     } });
     const refresh = deferred<ReturnType<typeof quotaReply>>();
-    const readQuota = vi.fn<FakeApi["quota"]>(() => refresh.promise)
-      .mockReturnValueOnce(quotaReply(0.25, win(0.25, { resetsAt: (T_BEFORE_RESET + 30_000) / 1000 })));
+    let hold = false;
+    const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? refresh.promise : quotaReply(win(0.25, { resetsAt: (T_BEFORE_RESET + 30_000) / 1000 }), T_BEFORE_RESET));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
     await user.click(badge());
     await screen.findByRole("progressbar", { name: "5h usage" });
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     await user.keyboard("{Escape}");
     await act(() => vi.advanceTimersByTimeAsync(120_000));
 
+    hold = true;
     await user.click(badge());
-    expect(readQuota).toHaveBeenCalledTimes(2);
-    expect.soft(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
-    expect(screen.getByText("Loading…")).toBeVisible();
-    refresh.resolve(quotaReply(0.5));
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Codex" })).getByText("Loading…")).toBeVisible();
+    refresh.resolve(quotaReply(win(0.5), Date.now()));
     expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
   });
 
-  it("reopens mobile Settings after ten minutes with the cached reading and no closed polling", async () => {
+  it("reopens mobile Settings after ten minutes with the cached reading, a fresh refresh, and no closed polling", async () => {
     currentQuotaTimers();
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
     const user = userEvent.setup();
@@ -776,52 +783,39 @@ describe("最左栏的额度", () => {
       groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win(utilization) } }],
     } });
     const refresh = deferred<ReturnType<typeof quotaReply>>();
-    const readQuota = vi.fn<FakeApi["quota"]>(() => refresh.promise).mockReturnValueOnce(quotaReply(0.25));
+    let hold = false;
+    const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? refresh.promise : quotaReply(0.25));
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
     expect(readQuota).not.toHaveBeenCalled();
     act(() => { window.location.hash = "#/settings"; });
     const bar = { name: "Codex 5h usage" };
     expect(await screen.findByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "25");
+    expect(readQuota).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Projects" }));
     expect(screen.queryByRole("progressbar", bar)).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(600_000));
     expect(readQuota).toHaveBeenCalledTimes(1);
 
+    hold = true;
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
     expect(screen.getByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "25");
-    expect(readQuota).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
     refresh.resolve(quotaReply(0.5));
     await waitFor(() => expect(screen.getByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "50"));
   });
 
-  it.each([200, 503])("keeps the empty state during a retry after HTTP %i while Usage is open", async (status) => {
+  it("keeps the last reading when the refresh read fails", async () => {
     currentQuotaTimers();
     const user = userEvent.setup();
     const reading = { status: 200, body: { groups: [{ vendor: "codex", id: "codex", windows: { five_hour: win(0.25) } }] } };
-    const retry = deferred<typeof reading>();
-    const readQuota = vi.fn<FakeApi["quota"]>(() => retry.promise)
-      .mockReturnValueOnce(reading)
-      .mockReturnValueOnce({ status, body: { groups: [] } });
+    const readQuota = vi.fn<FakeApi["quota"]>(() => ({ status: 503, body: { error: "unavailable" } })).mockReturnValueOnce(reading);
     await boot(withWorker({ server: currentQuotaServer, sessions: [] }), (fake) => { fake.quota = readQuota; });
+    await within(railNav()).findByRole("button", { name: /5h usage 25%/ });
     await user.click(badge());
-    await screen.findByRole("progressbar", { name: "5h usage" });
-    await act(() => vi.advanceTimersByTimeAsync(FETCHED_QUOTA_FRESH_MS + 250));
-    expect(screen.getByText("No usage reported yet")).toBeVisible();
-    expect(readQuota).toHaveBeenCalledTimes(2);
-
-    act(() => focusManager.setFocused(false));
-    try {
-      await act(() => vi.advanceTimersByTimeAsync(FETCHED_QUOTA_RETRY_MS + 250));
-      expect(readQuota).toHaveBeenCalledTimes(2);
-      act(() => focusManager.setFocused(true));
-      await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(3));
-      expect(screen.getByText("No usage reported yet")).toBeVisible();
-      expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
-      retry.resolve(reading);
-      expect(await screen.findByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
-    } finally {
-      act(() => focusManager.setFocused(undefined));
-    }
+    await waitFor(() => expect(readQuota).toHaveBeenCalledTimes(2));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByRole("progressbar", { name: "5h usage" })).toHaveAttribute("aria-valuenow", "25");
+    expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
   });
 
   describe("Fetched Antigravity quota on legacy daemons", () => {

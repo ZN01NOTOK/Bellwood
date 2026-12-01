@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
+import { QUOTA_REFRESH_MIN_INTERVAL_MS } from "../../shared/index.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import { removeTreeWithRetry } from "../platform/index.ts";
 import { createManagedProviderSecrets, createVendorRuntimeResolver } from "../provider-manager/index.ts";
 import { createProviderQuota } from "./provider-quota.ts";
 
-it("reads all three current accounts through their CLIs before any session exists", async () => {
+it("reads all three current accounts through their CLIs before any session exists and drops windows once they reset", async () => {
   const home = mkdtempSync(join(tmpdir(), "provider-quota-"));
   const reset = Math.floor(Date.now() / 1000) + 3600;
   const iso = new Date(reset * 1000).toISOString();
@@ -61,9 +62,11 @@ console.log("Gemini Models\\tWeekly Limit Remaining\\t75%\\t${iso}");
   const runtime = createVendorRuntimeResolver({
     paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile),
   });
-  const service = createProviderQuota(runtime);
+  let now = Date.now();
+  const service = createProviderQuota(runtime, { now: () => now });
   try {
-    const { groups } = await service.get();
+    await service.requestRefresh();
+    const { groups } = service.snapshot();
     expect(groups).toEqual(expect.arrayContaining([
       { id: "codex", vendor: "codex", windows: { seven_day: { utilization: 0, resetsAt: reset, status: "allowed" } } },
       { id: "claude", vendor: "claude", windows: { five_hour: { utilization: 0.43, resetsAt: reset, status: "allowed" } } },
@@ -72,8 +75,15 @@ console.log("Gemini Models\\tWeekly Limit Remaining\\t75%\\t${iso}");
     expect(groups).toHaveLength(3);
 
     writeFileSync(codexAuth, JSON.stringify({ account: "hourly" }));
-    const updated = (await service.get()).groups.find((group) => group.vendor === "codex");
+    now += QUOTA_REFRESH_MIN_INTERVAL_MS;
+    await service.requestRefresh();
+    const updated = service.snapshot().groups.find((group) => group.vendor === "codex");
     expect(updated?.windows).toEqual({ five_hour: { utilization: 0, resetsAt: reset, status: "allowed" } });
+
+    now = reset * 1000 + 1;
+    const expired = service.snapshot();
+    expect(expired.groups).toEqual([]);
+    expect(expired.vendors?.map((v) => v.fetchedAt)).toEqual([null, null, null]);
   } finally {
     await service.close();
     await removeTreeWithRetry(home);

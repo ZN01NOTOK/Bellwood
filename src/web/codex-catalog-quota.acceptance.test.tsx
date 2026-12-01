@@ -2,7 +2,6 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  FETCHED_QUOTA_FRESH_MS,
   bundledModelCatalog,
   type ModelCatalog,
   type QuotaResponse,
@@ -158,22 +157,21 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     });
   });
 
-  it("reopens desktop QuotaPopover after freshness expiry while refresh is held without empty flicker, then updates from 100% to 0% (S9, S14 wide)", async () => {
+  it("reopens desktop QuotaPopover while its refresh is held without empty flicker, then updates from 100% to 0% (S9, S14 wide)", async () => {
     vi.useFakeTimers({
       toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
       shouldAdvanceTime: true,
       now: T0,
     });
     const heldQuota = deferred<{ status: number; body: QuotaResponse }>();
-    const readQuota = vi.fn<FakeApi["quota"]>(() => heldQuota.promise).mockReturnValueOnce({
-      status: 200,
-      body: codexQuotaBody(1, "rejected"),
-    });
+    let hold = false;
+    const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? heldQuota.promise : { status: 200, body: codexQuotaBody(1, "rejected") });
 
-    await bootApp((api) => {
+    const api = await bootApp((api) => {
       api.quota = readQuota;
       api.models = () => ({ status: 200, body: { catalogs: [CODEX_LIVE_CATALOG] } });
     });
+    const refreshCalls = () => api.calls.filter((c) => c.path === "/api/quota" && c.query.get("refresh") === "1").length;
 
     const user = userEvent.setup();
     const rail = screen.getByRole("navigation", { name: "Workspace" });
@@ -181,13 +179,16 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
 
     await user.click(await within(rail).findByRole("button", { name: /usage/i }));
     expect(await screen.findByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "100");
+    await waitFor(() => expect(refreshCalls()).toBe(1));
     await user.keyboard("{Escape}");
 
-    await act(() => vi.advanceTimersByTimeAsync(FETCHED_QUOTA_FRESH_MS + 5_000));
-    expect(readQuota).toHaveBeenCalledTimes(1);
+    const closedCalls = readQuota.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(readQuota).toHaveBeenCalledTimes(closedCalls);
 
+    hold = true;
     await user.click(usageButton());
-    expect(readQuota).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(refreshCalls()).toBe(2));
     expect(screen.queryByText("No usage reported yet")).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar", { name: "7d usage" })).toHaveAttribute("aria-valuenow", "100");
 
@@ -207,15 +208,14 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
       removeEventListener() {},
     }));
     const heldQuota = deferred<{ status: number; body: QuotaResponse }>();
-    const readQuota = vi.fn<FakeApi["quota"]>(() => heldQuota.promise).mockReturnValueOnce({
-      status: 200,
-      body: codexQuotaBody(1, "rejected"),
-    });
+    let hold = false;
+    const readQuota = vi.fn<FakeApi["quota"]>(() => hold ? heldQuota.promise : { status: 200, body: codexQuotaBody(1, "rejected") });
 
-    await bootApp((api) => {
+    const api = await bootApp((api) => {
       api.quota = readQuota;
       api.models = () => ({ status: 200, body: { catalogs: [CODEX_LIVE_CATALOG] } });
     });
+    const refreshCalls = () => api.calls.filter((c) => c.path === "/api/quota" && c.query.get("refresh") === "1").length;
 
     const user = userEvent.setup();
     act(() => {
@@ -223,11 +223,14 @@ describe("Codex catalog and quota stale-reopen and wide/narrow acceptance (S9, S
     });
     const bar = { name: "Codex 7d usage" };
     expect(await screen.findByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "100");
+    await waitFor(() => expect(refreshCalls()).toBe(1));
 
     await user.click(screen.getByRole("button", { name: "Projects" }));
-    await act(() => vi.advanceTimersByTimeAsync(FETCHED_QUOTA_FRESH_MS + 5_000));
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
 
+    hold = true;
     await user.click(screen.getByRole("button", { name: /^Settings/ }));
+    await waitFor(() => expect(refreshCalls()).toBe(2));
     expect(screen.getByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "100");
     heldQuota.resolve({ status: 200, body: codexQuotaBody(0, "allowed") });
     await waitFor(() => expect(screen.getByRole("progressbar", bar)).toHaveAttribute("aria-valuenow", "0"));

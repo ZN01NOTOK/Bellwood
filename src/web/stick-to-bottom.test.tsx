@@ -328,9 +328,9 @@ describe("scrolling through a growing reply", () => {
     const { log, rerender } = setup(messages, true);
     const anchor = log.querySelector("[data-stream-anchor]");
     expect(anchor).toBeInTheDocument();
-    log.scrollTop--;
+    log.scrollTop -= 2;
     rerender([...messages, makeMessage({ id: 3 })]);
-    expect(log.scrollTop).toBe(599);
+    expect(log.scrollTop).toBe(598);
     expect(button()).toBeNull();
     expect(log.querySelector("[data-stream-anchor]")).toBe(anchor);
   });
@@ -398,6 +398,20 @@ describe("layout changes under a pinned list", () => {
       expect(log.scrollTop).toBe(box.scrollHeight - box.clientHeight);
     },
   );
+
+  it.each([false, true])("ignores a 1px offset rounding under an unchanged layout (streaming %s)", (streaming) => {
+    const { log, box } = setup(messages, streaming);
+    log.scrollTop = 599;
+    fireEvent.scroll(log);
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(log.scrollTop).toBe(600);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+    if (streaming) expect(log.querySelector("[data-stream-follow]")).toBeInTheDocument();
+    box.scrollHeight += 120;
+    resize();
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(log.scrollTop).toBe(720);
+  });
 
   it("still releases the bottom when the reader scrolls up while the window resizes", () => {
     const { log, box } = setup(messages, true);

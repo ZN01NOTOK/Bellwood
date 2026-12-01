@@ -1,3 +1,5 @@
+import { SCROLL_ROUNDING_PX } from "./limits.ts";
+
 export interface ScrollLayout {
   readonly scrollHeight: number;
   readonly clientHeight: number;
@@ -35,7 +37,8 @@ export function shouldDisengageStick(input: StickScrollInput): StickScrollState 
   const prevMax = Math.max(0, prev.scrollHeight - prev.clientHeight);
   // When the scroller or its content changes size the browser moves the offset itself (clamping, scroll anchoring), so only reader input counts as leaving.
   const layoutStable = prev.scrollHeight === input.scrollHeight && prev.clientHeight === input.clientHeight && prev.clientWidth === input.clientWidth;
-  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (input.scrollTop < input.prevScrollTop && layoutStable));
+  // Engines snap fractional offsets to device pixels, so a pinned offset can read 1px lower with nothing moved.
+  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (input.scrollTop < input.prevScrollTop - SCROLL_ROUNDING_PX && layoutStable));
   const returning = nearBottom && input.scrollTop > input.prevScrollTop && (input.userScrolledDown || gap < prevMax - input.prevScrollTop);
   const stick = !input.navigating && ((input.following ?? true) ? !movedUp : returning);
   return { nearBottom, stick };

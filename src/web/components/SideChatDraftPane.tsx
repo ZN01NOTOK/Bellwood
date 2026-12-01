@@ -21,6 +21,7 @@ export interface SideChatDraftPaneProps {
   draft: DraftSlot;
   staging: StagedFiles;
   mobile?: boolean;
+  layout?: "side" | "sheet" | "page";
   sending?: boolean;
   error?: string;
   link?: ComposerLink | null;
@@ -39,9 +40,9 @@ export function SideChatIntroMessage({ pmName, look }: SideChatIntroMessageProps
   </div>;
 }
 
-export function SideChatDraftPane({ pmName, look, draft, staging, mobile, sending, error, link,
+export function SideChatDraftPane({ pmName, look, draft, staging, mobile, layout, sending, error, link,
   backLabel, onBack, onClose, onSend }: SideChatDraftPaneProps): React.ReactElement {
-  return <WorkPanel layout={mobile ? "page" : "side"} label="Side chat"
+  return <WorkPanel layout={layout ?? (mobile ? "page" : "side")} label="Side chat"
     header={<WorkPanelDetailHeader title={<h1 className="text-minor font-semibold">Side chat</h1>}
       backLabel={backLabel} onBack={onBack} onClose={onClose} closeLabel="Hide work panel" />}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>

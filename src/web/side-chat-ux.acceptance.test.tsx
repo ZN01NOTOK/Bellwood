@@ -45,10 +45,12 @@ function workerEntry(over: Partial<WorkerEntry> & { conversationId: number; titl
 
 function DraftPaneHarness({
   pmName,
+  layout,
   onBack,
   onSend,
 }: {
   pmName: string;
+  layout?: "side" | "sheet" | "page";
   onBack: () => void;
   onSend: (text: string, files: File[]) => void;
 }) {
@@ -61,6 +63,7 @@ function DraftPaneHarness({
       look={LOOK}
       draft={drafts.of(key)}
       staging={staging.of(key)}
+      layout={layout}
       backLabel="Back to Worker"
       onBack={onBack}
       onClose={vi.fn()}
@@ -119,6 +122,12 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
     fireEvent.click(screen.getByRole("button", { name: "Back to Worker" }));
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("U2: draft pane follows the compact sheet layout instead of forcing the side layout", () => {
+    const { container } = render(<DraftPaneHarness pmName="Lin" layout="sheet" onBack={vi.fn()} onSend={vi.fn()} />);
+    expect(container.querySelector("[data-layout='sheet']")).not.toBeNull();
+    expect(container.querySelector("[data-layout='side']")).toBeNull();
   });
 
   it("U3: renders SideChatIntroMessage directly with the PM slime avatar and intro text", () => {

@@ -268,7 +268,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
         <Surface id="panel" key={set.panel}>
           <AccentScope color={color}>
             {sideChat.draft && sideChat.staging && c.active
-              ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile}
+              ? <SideChatDraftPanel view={sideChat.draft} staging={sideChat.staging} backToPreview={sideChat.backToPreview} pmName={c.active.name} look={c.active.look} mobile={mobile} layout={chrome.panelLayout}
                   onBack={() => sideChat.exit()} onClose={mobile ? undefined : chrome.hidePanel} send={sideChat.send} link={c.link} />
               : <PmWorkPanel model={model} content={c} layout={chrome.panelLayout} {...chrome} />}
           </AccentScope>

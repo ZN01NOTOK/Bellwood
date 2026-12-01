@@ -188,6 +188,8 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
 describe("只读 Worker 的线程和轮次请求不带 sandbox / sandboxPolicy（codex-cli 0.169.0 实测：带了就换成内置 read-only，权限档的读边界失效）", () => {
   const session = { cwd: "/Users/u/.agent-hub/worktrees/1/2", model: null, vendorSessionId: "t1", addDirs: [], effort: null };
   const launch = (readonly: boolean) => ({
+    pluginMcp: null,
+    configuredMcp: null,
     developerInstructions: "",
     readonly,
     readonlyPolicy: readonly ? policy() : null,

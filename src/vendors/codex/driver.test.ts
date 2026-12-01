@@ -8,6 +8,7 @@ import { readJsonLog } from "../../../test/append-log.ts";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import {
   EMPTY_TOKEN_USAGE,
+  buildReadonlyConnectorPolicy,
   buildReadonlyPolicy,
   workerWriteScope,
   RELAUNCH_NOTE,
@@ -15,6 +16,7 @@ import {
   type AgentSessionRow,
   type DriverEvent,
   type LaunchFiles,
+  type SessionCapabilities,
   type SessionId,
   type SessionStore,
 } from "../../shared/index.ts";
@@ -143,6 +145,8 @@ export interface FakeCodexScript {
   resumeReplayTokenUsage?: { turnId: string; tokenUsage: Record<string, unknown> };
   /** skills/extraRoots/set 是否报错（模拟没有这个实验接口的老版本 codex）。 */
   failSkillsRootsWith?: string;
+  /** Reply to config/read: an error message or the result body. */
+  configRead?: { error: string } | { result: unknown };
   /** 每轮剧本（按顺序取，取完用最后一个或默认成功）。 */
   turns?: FakeCodexTurnScript[];
 }
@@ -441,6 +445,14 @@ function handleMessage(msg) {
     return;
   }
 
+  if (msg.method === "config/read") {
+    const reply = script.configRead || { result: { config: { mcp_servers: {} } } };
+    send(reply.error
+      ? { jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: reply.error } }
+      : { jsonrpc: "2.0", id: msg.id, result: reply.result });
+    return;
+  }
+
   if (msg.method === "thread/start") {
     currentThreadId = script.startThreadId || "thread-new-1";
     send({
@@ -594,6 +606,7 @@ function makeCodexHarness(
     probeInDataDir?: string;
     /** 项目经理会话带产品技能目录（LaunchFiles.skillsDir = 启动目录/skills）。 */
     skills?: boolean;
+    capabilities?: SessionCapabilities;
   } = {},
 ): CodexTestHarness {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-hub-codex-driver-")));
@@ -638,13 +651,15 @@ function makeCodexHarness(
         };
       }
       if (options.skills && session.role === "pm") files.skillsDir = join(launchDir, "skills");
+      if (options.capabilities) files.capabilities = options.capabilities;
       // 数据目录默认是临时目录本身：state/、别的会话的 workspace/<编号> 都在里面（和 launch.ts 一样用 workerWriteScope）
       const writeScope = workerWriteScope({ role: session.role, dataDir, cwd: session.cwd });
       if (writeScope !== null) files.writeScope = writeScope;
       if (!readonly) return files;
       const tmpDir = join(dir, "session-tmp", String(session.id));
       mkdirSync(tmpDir, { recursive: true });
-      return { ...files, readonly: buildReadonlyPolicy({ homeDir: "/Users/u", stateDir }), tmpDir };
+      const connectors = options.capabilities && buildReadonlyConnectorPolicy({ workerMode: "none", capabilities: options.capabilities });
+      return { ...files, readonly: buildReadonlyPolicy({ homeDir: "/Users/u", stateDir, ...(connectors && { connectors }) }), tmpDir };
     },
     env: {
       FAKE_CODEX_LOG: logFile,
@@ -980,6 +995,56 @@ describe("CodexDriver 项目经理会话的产品技能（skills/extraRoots/set�
     await expect(t.driver.send(s.id, user(10, "你好"))).resolves.toEqual({ kind: "written" });
     await t.waitFor("turn.ended");
     expect(t.rpcIn().map((r) => r.method)).not.toContain("skills/extraRoots/set");
+  });
+});
+
+describe("CodexDriver read-only Worker with a disabled plugin MCP server", () => {
+  const capabilities: SessionCapabilities = {
+    deny: { skills: [], mcp: ["codex_app"], connectors: [], plugins: ["fixture@local"], pluginOf: { skills: {}, mcp: { codex_app: "fixture@local" } } },
+    allow: { skills: [], mcp: [] },
+  };
+  const readonlyWorker = (script: FakeCodexScript = {}) => {
+    const t = makeCodexHarness({ capabilities, script });
+    const s = t.addSession({ role: "worker", pmId: null, workerId: 3 });
+    t.setReadonly(s.id, true);
+    return { t, s };
+  };
+
+  it("reads the config at the thread cwd before thread/start and keeps the plugin-only disable out of the top-level table", async () => {
+    const { t, s } = readonlyWorker();
+    await expect(t.driver.send(s.id, user(10, "你好"))).resolves.toEqual({ kind: "written" });
+    await t.waitFor("turn.ended");
+    const rpcs = t.rpcIn();
+    expect(rpcs.map((r) => r.method)).toEqual(["initialize", "initialized", "config/read", "thread/start", "turn/start"]);
+    expect(rpcs[2]).toMatchObject({ params: { cwd: s.cwd } });
+    const config = (rpcs[3]!.params as { config: Record<string, unknown> }).config;
+    expect(config).toMatchObject({ default_permissions: "hub_readonly" });
+    expect(Object.keys(config).filter((key) => key.includes("codex_app"))).toEqual([]);
+  });
+
+  it("keeps the top-level disable when config/read reports a standalone server with the same name", async () => {
+    const { t, s } = readonlyWorker({ configRead: { result: { config: { mcp_servers: { codex_app: { command: "x" } } } } } });
+    await t.driver.send(s.id, user(10, "你好"));
+    await t.waitFor("turn.ended");
+    const start = t.rpcIn().find((r) => r.method === "thread/start");
+    expect((start!.params as { config: Record<string, unknown> }).config["mcp_servers.codex_app.enabled"]).toBe(false);
+  });
+
+  it.each([
+    { label: "an error", configRead: { error: "config unreadable" }, message: "config unreadable" },
+    { label: "no server table", configRead: { result: { config: { mcp_servers: [] } } }, message: "config/read returned no MCP server table" },
+  ])("fails startup without opening a thread when config/read returns $label", async ({ configRead, message }) => {
+    const { t, s } = readonlyWorker({ configRead });
+    await expect(t.driver.start(s.id)).rejects.toThrow(message);
+    expect(t.rpcIn().map((r) => r.method)).not.toContain("thread/start");
+  });
+
+  it("does not read the config for a writable Worker with the same capabilities", async () => {
+    const t = makeCodexHarness({ capabilities });
+    const s = t.addSession({ role: "worker", pmId: null, workerId: 3 });
+    await t.driver.send(s.id, user(10, "你好"));
+    await t.waitFor("turn.ended");
+    expect(t.rpcIn().map((r) => r.method)).not.toContain("config/read");
   });
 });
 

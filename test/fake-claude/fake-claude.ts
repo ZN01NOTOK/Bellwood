@@ -787,10 +787,13 @@ function onLine(line: string): void {
   if (msg.type === "control_request") {
     if (script.ignoreControl) return;
     if (msg.request?.subtype === "get_usage") {
-      emit({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {
-        rate_limits_available: script.subscriptionQuota !== undefined,
-        rate_limits: script.subscriptionQuota ?? null,
-      } } });
+      const reply = () =>
+        emit({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {
+          rate_limits_available: script.subscriptionQuota !== undefined,
+          rate_limits: script.subscriptionQuota ?? null,
+        } } });
+      if (script.controlDelayMs) setTimeout(reply, script.controlDelayMs);
+      else reply();
       return;
     }
     const handle = () => {

@@ -112,7 +112,7 @@ async function typeNarrowDraft(page: Page, label: string): Promise<void> {
 
 const HEADER_WIDTHS = [320, 375, 390, 600, 839];
 const CLICK_WIDTHS = { xl: [320, 375, 390], lg: [320, 390], md: [320], sm: [320] };
-const HEADER_BUTTONS = ["New side chat", "Browse project files", /^Show work panel/];
+const HEADER_BUTTONS = [/^Side chat/, "Browse project files", /^Show work panel/];
 
 interface HeaderProbe {
   header: Rect | null;

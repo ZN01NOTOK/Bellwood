@@ -14,6 +14,7 @@ export function noticeUnresentShutdownTurnsIn(w: WorkersCtx, p: Pending, turns: 
   const workers = w.db.all<WorkerDbRow>(
     `SELECT w.* FROM workers w WHERE w.status = 'open'
       AND (w.workspace = 'main' OR w.base_commit IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id)
       AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = w.pm_id)
       AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending')`,
   );
@@ -34,7 +35,9 @@ export function noticeUnresentShutdownTurnsIn(w: WorkersCtx, p: Pending, turns: 
         `SELECT m.id FROM turn_inputs i JOIN messages m ON m.id = i.message_id WHERE i.turn_id = ?
          AND m.sender IN ('pm', 'user') ORDER BY i.message_id DESC LIMIT 1`, turn.id,
       ))?.id ?? null;
-    if (w.db.get("SELECT 1 FROM messages WHERE dedupe_key = ?", workerMessageDedupeKey(worker.id, "turn_failed", messageId))) continue;
-    insertTurnFailed(w, p, worker, messageId, [], SHUTDOWN_TURN_NOT_RESENT);
+    const turnId = turn?.id ?? null;
+    if (messageId === null && turnId === null) continue;
+    if (w.db.get("SELECT 1 FROM messages WHERE dedupe_key = ?", workerMessageDedupeKey(worker.id, "turn_failed", messageId, turnId))) continue;
+    insertTurnFailed(w, p, worker, messageId, [], SHUTDOWN_TURN_NOT_RESENT, undefined, turnId);
   }
 }

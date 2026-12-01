@@ -11,7 +11,7 @@ import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
-import { useStartSideChat } from "../use-side-chat.ts";
+import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton } from "./SideChatTriggers.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { ConversationTerminal, ConversationTerminalSlot } from "./ConversationTerminal.tsx";
@@ -79,6 +79,9 @@ export const Conversation = memo(function Conversation({
   actions,
   link = null,
   openSideChats = 0,
+  onSideChatDraft,
+  onSideChatSend,
+  sideChatActive,
   focus,
   onFocusDone,
   onOpenProfile,
@@ -104,6 +107,9 @@ export const Conversation = memo(function Conversation({
   actions: MessageActions;
   link?: ComposerLink | null;
   openSideChats?: number;
+  onSideChatDraft: () => void;
+  onSideChatSend: SideChatSend;
+  sideChatActive?: boolean;
   focus: { id: MessageId; n: number } | null;
   onFocusDone: () => void;
   onOpenProfile: (pmId: PmId) => void;
@@ -130,8 +136,15 @@ export const Conversation = memo(function Conversation({
   const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
   const archived = entry.pm?.archivedAt != null;
   const sideChatPm = isPm && entry.project && !archived ? entry.pm?.id ?? null : null;
-  const { start, busy, error } = useStartSideChat(sideChatPm, openSideChats, draft, staging, actions.onOpenWorker);
-  const move = useCallback(() => void start(true), [start]);
+  const { submit, busy, error } = useSideChatSend(onSideChatSend);
+  const move = useCallback(async () => {
+    const text = draft.get().trim();
+    const files = staging.files.map(item => item.file);
+    if (await submit(text, files)) {
+      draft.clearIfMatch(text);
+      staging.removeSent(files);
+    }
+  }, [submit, draft, staging]);
   const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move },
     [sideChatPm, stop.busy, openSideChats, busy, move]);
   const messageActions = useMemo<MessageActions>(
@@ -184,7 +197,7 @@ export const Conversation = memo(function Conversation({
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={() => void start(false)} />}
+          {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} pmName={entry.name} active={sideChatActive} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={onSideChatDraft} />}
           <ConversationTerminalSlot slot="trigger" />
           {toolbar}
         </div>

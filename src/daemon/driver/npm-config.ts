@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { winPathEntries } from "../../shared/path-entries.ts";
 import { NPM_CONFIG_QUERY_MAX_BYTES, NPM_CONFIG_QUERY_TIMEOUT_MS } from "../../shared/limits.ts";
 import { normalizePathForComparison } from "../platform/win32/path-key.ts";
 import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
@@ -21,15 +22,18 @@ function executable(file: string): boolean {
 }
 
 /** PATH entries the service sees once the launcher drops its own directory. */
-export function servicePath(env: NodeJS.ProcessEnv, launcherDir?: string): string[] {
-  const key = win ? firstEnvKey(env, "PATH") : "PATH";
+export function servicePath(env: NodeJS.ProcessEnv, launcherDir?: string, platform: NodeJS.Platform = process.platform): string[] {
+  const isWin = platform === "win32";
+  const key = isWin ? firstEnvKey(env, "PATH") : "PATH";
+  const raw = (key && env[key]) || "";
+  const dirs = isWin ? winPathEntries(raw) : raw.split(delimiter);
   const self = launcherDir === undefined ? undefined : pathKey(launcherDir);
-  return ((key && env[key]) || "").split(delimiter).filter(dir => self === undefined || pathKey(dir || ".") !== self);
+  return dirs.filter(dir => self === undefined || pathKey(dir || ".") !== self);
 }
 
-export function findServiceNpx(dirs: readonly string[]): string | undefined {
+export function findServiceNpx(dirs: readonly string[], platform: NodeJS.Platform = process.platform): string | undefined {
   for (const dir of dirs) {
-    for (const name of win ? ["npx.exe", "npx.cmd"] : ["npx"]) {
+    for (const name of platform === "win32" ? ["npx.exe", "npx.cmd"] : ["npx"]) {
       const file = resolve(dir, name);
       if (executable(file)) return file;
     }

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { npmCacheDir } from "./npm-config.ts";
+import { findServiceNpx, npmCacheDir, servicePath } from "./npm-config.ts";
 
 const win = process.platform === "win32";
 let root: string;
@@ -64,4 +64,39 @@ it("gives no answer when the service npx has no npm that can report a cache", ()
     program(dir, "npm", body);
     expect(query([dir]), label).toBeUndefined();
   }
+});
+
+const quoted = (dir: string) => `"${dir}"`;
+
+it("finds the service npx through a quoted, padded Windows PATH entry", () => {
+  const bin = join(root, "Program Files", "nodejs");
+  mkdirSync(bin, { recursive: true });
+  const npx = join(bin, "npx.cmd");
+  writeFileSync(npx, "", { mode: 0o755 });
+  const env = { PATH: ` ${quoted(bin)} ;;relative\\bin;` };
+  expect(findServiceNpx(servicePath(env, undefined, "win32"), "win32")).toBe(npx);
+});
+
+it("drops a quoted launcher directory from the Windows service PATH and keeps the rest", () => {
+  const launcher = join(root, "launcher dir");
+  const rest = join(root, "rest");
+  mkdirSync(launcher, { recursive: true });
+  const env = { PATH: [quoted(launcher), quoted(rest), ""].join(";") };
+  expect(servicePath(env, launcher, "win32")).toEqual([rest]);
+});
+
+it.skipIf(!win)("asks the npm behind a quoted Windows PATH entry for the cache", () => {
+  const bin = join(root, "Program Files", "nodejs");
+  program(bin, "npx");
+  program(bin, "npm", { cache: cacheOf("quoted") });
+  expect(npmCacheDir({ ...baseEnv, PATH: quoted(bin) }, root)).toBe(cacheOf("quoted"));
+});
+
+it.skipIf(!win)("falls back past a quoted launcher directory to the real npx", () => {
+  const launcher = join(root, "launcher dir");
+  const real = join(root, "Program Files", "nodejs");
+  program(launcher, "npx");
+  program(real, "npx");
+  program(real, "npm", { cache: cacheOf("real") });
+  expect(npmCacheDir({ ...baseEnv, PATH: [quoted(launcher), quoted(real)].join(";") }, root, launcher)).toBe(cacheOf("real"));
 });

@@ -413,6 +413,26 @@ describe("layout changes under a pinned list", () => {
     expect(log.scrollTop).toBe(720);
   });
 
+  it("keeps following an idle conversation that drifts up inside the stick distance without input", () => {
+    const { log, box } = setup(messages, false);
+    log.scrollTop = 580;
+    fireEvent.scroll(log);
+    act(() => { vi.advanceTimersToNextFrame(); });
+    expect(log.scrollTop).toBe(600);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+    box.scrollHeight += 120;
+    resize();
+    expect(log.scrollTop).toBe(720);
+  });
+
+  it("releases an idle conversation that jumps beyond the stick distance without input", () => {
+    const { log } = setup(messages, false);
+    log.scrollTop = 400;
+    fireEvent.scroll(log);
+    expect(log.scrollTop).toBe(400);
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeVisible();
+  });
+
   it("still releases the bottom when the reader scrolls up while the window resizes", () => {
     const { log, box } = setup(messages, true);
     fireEvent.wheel(log, { deltaY: -40 });

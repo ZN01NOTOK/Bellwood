@@ -16,6 +16,8 @@ export interface StickScrollInput extends ScrollLayout {
   readonly userScrolledDown?: boolean;
   readonly following?: boolean;
   readonly navigating?: boolean;
+  /** While a reply streams, any unexplained upward drift is the reader leaving; otherwise only a jump beyond the stick distance is. */
+  readonly streaming?: boolean;
 }
 
 export interface StickScrollState {
@@ -38,7 +40,8 @@ export function shouldDisengageStick(input: StickScrollInput): StickScrollState 
   // When the scroller or its content changes size the browser moves the offset itself (clamping, scroll anchoring), so only reader input counts as leaving.
   const layoutStable = prev.scrollHeight === input.scrollHeight && prev.clientHeight === input.clientHeight && prev.clientWidth === input.clientWidth;
   // Engines snap fractional offsets to device pixels, so a pinned offset can read 1px lower with nothing moved.
-  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (input.scrollTop < input.prevScrollTop - SCROLL_ROUNDING_PX && layoutStable));
+  const drifted = layoutStable && input.scrollTop < input.prevScrollTop - SCROLL_ROUNDING_PX;
+  const movedUp = input.scrollTop < maxTop && (input.userScrolledUp || (drifted && (input.streaming === true || !nearBottom)));
   const returning = nearBottom && input.scrollTop > input.prevScrollTop && (input.userScrolledDown || gap < prevMax - input.prevScrollTop);
   const stick = !input.navigating && ((input.following ?? true) ? !movedUp : returning);
   return { nearBottom, stick };

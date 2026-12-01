@@ -21,6 +21,8 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
   const lastLayout = useRef<ScrollLayout | undefined>(undefined);
   const intent = useRef<ScrollIntent>(null);
   const navigating = useRef(false);
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
   const [position, setPosition] = useState<"following" | "near" | "away">("following");
   const anchorHeight = useRef<number | null>(null);
   const prevOwnCount = useRef(ownCount);
@@ -60,6 +62,7 @@ export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false
       userScrolledUp: (intent.current === "up" || intent.current === "drag") && scrollTop < lastTop.current,
       userScrolledDown: intent.current === "down" || intent.current === "drag",
       navigating: navigating.current,
+      streaming: streamingRef.current,
       stickDistancePx: NEAR_BOTTOM_DISTANCE_PX,
     });
     stick.current = following;

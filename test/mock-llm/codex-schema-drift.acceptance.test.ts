@@ -289,6 +289,7 @@ function writeBaselineCodexSchemas(dir: string): void {
   writeJson(dir, "v2/ModelListResponse.json", { type: "object", properties: { data: { type: "array" } } });
   writeJson(dir, "v2/GetAccountResponse.json", { type: "object", properties: { account: { type: ["object", "null"] }, requiresOpenaiAuth: { type: "boolean" } } });
   writeJson(dir, "v2/GetAccountRateLimitsResponse.json", { type: "object", properties: { rateLimits: { type: "object" } } });
+  writeJson(dir, "v2/ConfigReadResponse.json", { type: "object", properties: { config: { type: "object" } } });
   writeJson(dir, "v2/ThreadStartResponse.json", { type: "object", properties: { thread: { type: "object", properties: { id: { type: "string" } } } } });
   writeJson(dir, "v2/ThreadResumeResponse.json", { type: "object", properties: { thread: { type: "object", properties: { id: { type: "string" } } } } });
   writeJson(dir, "v2/ThreadForkResponse.json", { type: "object", properties: { thread: { type: "object", properties: { id: { type: "string" } } } } });

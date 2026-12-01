@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
+import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { boundedJson, configuredNpmCache, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
@@ -185,15 +186,20 @@ export function buildMcpProbeEnv(input: McpProbeEnvInput): Record<string, string
   };
 }
 
-export function writeLaunchNpxShim(input: WriteLaunchNpxShimInput): string {
+export function prepareNpxLauncher(input: WriteLaunchNpxShimInput) {
   const { launchBinDir } = input;
   mkdirSync(launchBinDir, { recursive: true, mode: 0o700 });
   const config = join(launchBinDir, "npx.json");
-  writeFileAtomicSyncWithRetry(config, JSON.stringify(input), { mode: 0o600 });
+  writeFileAtomicSyncWithRetry(config, JSON.stringify({ ...input, npmCli: resolveNpmCliJsPath() }), { mode: 0o600 });
   const cli = fileURLToPath(new URL("./npx-launch.ts", import.meta.url));
+  return { command: process.execPath, args: [cli, config] };
+}
+
+export function writeLaunchNpxShim(input: WriteLaunchNpxShimInput): string {
+  const launcher = prepareNpxLauncher(input);
   const win = (input.platform ?? process.platform) === "win32";
-  const shim = join(launchBinDir, win ? "npx.cmd" : "npx");
-  const command = [process.execPath, cli, config];
+  const shim = join(input.launchBinDir, win ? "npx.cmd" : "npx");
+  const command = [launcher.command, ...launcher.args];
   const content = win
     ? '@echo off\r\nsetlocal DisableDelayedExpansion\r\n' + command.map(s => '"' + s.replaceAll("%", "%%") + '"').join(" ") + ' %*\r\n'
     : "#!/bin/sh\nexec " + command.map(s => "'" + s.replaceAll("'", "'\\''") + "'").join(" ") + ' "$@"\n';

@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { LRUCache } from "lru-cache";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
-import { isNpxCommand } from "./npx-cache.ts";
+import { configuredNpmCache, isNpxCommand } from "./npx-cache.ts";
 import {
   READONLY_MCP_CATALOG_MAX_ENTRIES, READONLY_MCP_CATALOG_RETRY_MS, READONLY_MCP_CATALOG_TTL_MS,
   READONLY_MCP_MAX_TOOLS_PER_SERVER, READONLY_MCP_PROBE_TIMEOUT_MS, READONLY_MCP_PROBE_NPX_TIMEOUT_MS, type ReadonlyMcpServerCatalog,
@@ -88,11 +88,13 @@ export function createReadonlyMcpCatalogService(options: ReadonlyMcpCatalogServi
         const spec = scan.servers[name]!;
         const key = createHash("sha256").update(JSON.stringify([scope, name, spec])).digest("hex");
         const hit = cache.get(key);
+        const npx = spec.transport === "stdio" && isNpxCommand(spec.command);
+        const cacheFromNpmrc = npx && !configuredNpmCache(spec.env) && !configuredNpmCache(input.env);
         if (hit && now() < hit.expires) {
           results[name] = hit.value;
           continue;
         }
-        const timeoutMs = spec.transport === "stdio" && isNpxCommand(spec.command) ? READONLY_MCP_PROBE_NPX_TIMEOUT_MS : READONLY_MCP_PROBE_TIMEOUT_MS;
+        const timeoutMs = npx ? READONLY_MCP_PROBE_NPX_TIMEOUT_MS : READONLY_MCP_PROBE_TIMEOUT_MS;
         const signals = [shutdown.signal, AbortSignal.timeout(timeoutMs)];
         if (input.signal) signals.push(input.signal);
         const signal = AbortSignal.any(signals);
@@ -112,7 +114,8 @@ export function createReadonlyMcpCatalogService(options: ReadonlyMcpCatalogServi
         }
         if (version !== generation || shutdown.signal.aborted || configIdentity(scan.configPath) !== stat) return Object.fromEntries(names.map((n) => [n, failed]));
         results[name] = value;
-        cache.set(key, { value, expires: now() + (value.probed ? READONLY_MCP_CATALOG_TTL_MS : READONLY_MCP_CATALOG_RETRY_MS) });
+        // The selected npm installation can change without a change to the vendor configuration.
+        if (!cacheFromNpmrc || !value.probed) cache.set(key, { value, expires: now() + (value.probed ? READONLY_MCP_CATALOG_TTL_MS : READONLY_MCP_CATALOG_RETRY_MS) });
       }
       if (configIdentity(scan.configPath) !== stat) return Object.fromEntries(names.map((n) => [n, failed]));
     } catch {

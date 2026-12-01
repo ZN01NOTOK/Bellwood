@@ -8,8 +8,8 @@ import type { CanonicalMcpServer } from "../../vendors/daemon-types.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import type { McpListedTool, ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
-import { cachedNpxLaunch, configuredNpmCache, conflictingNpmCacheSettings, isNpxCommand } from "./npx-cache.ts";
-import { buildMcpProbeEnv, resolveCachedNpxCommand } from "./sandbox-runtime.ts";
+import { configuredNpmCache, conflictingNpmCacheSettings, isNpxCommand } from "./npx-cache.ts";
+import { buildMcpProbeEnv, prepareNpxLauncher } from "./sandbox-runtime.ts";
 import { parseMcpToolsListResult } from "./mcp-tools-list.ts";
 import { killChildAndWait } from "./process.ts";
 import { scanSecretGlobs, wrapInReadonlyOsSandbox } from "./write-scope.ts";
@@ -107,28 +107,38 @@ async function httpProbe(server: Extract<CanonicalMcpServer, { transport: "http"
   });
 }
 
-async function stdioProbe(server: Extract<CanonicalMcpServer, { transport: "stdio" }>, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal, temp: string) {
+export function prepareStdioProbe(server: Extract<CanonicalMcpServer, { transport: "stdio" }>, input: ReadonlyMcpAnnotationProbeInput, temp: string, scanned: readonly string[]) {
+  const env = buildMcpProbeEnv({ hostEnv: input.env, serverEnv: server.env, homeDir: input.homeDir, tmpDir: temp, useIsolatedNpmCache: true });
+  if (!isNpxCommand(server.command)) return { command: server.command, args: [...server.args], env };
   // Vendor launchers can reorder or collapse duplicate names before the Worker sees them.
-  if (isNpxCommand(server.command) && conflictingNpmCacheSettings(server.env)) throw new Error("Conflicting npm cache settings");
+  if (conflictingNpmCacheSettings(server.env)) throw new Error("Conflicting npm cache settings");
+  const declared = new Set(Object.keys(server.env).map(key => key.toLowerCase()));
+  for (const [key, value] of Object.entries(input.env)) {
+    if (value !== undefined && /^npm_config_(?:userconfig|globalconfig|prefix)$/i.test(key) && !declared.has(key.toLowerCase())) env[key] = value;
+  }
   const { policy } = input;
-  const cwd = input.cwd ?? input.homeDir;
-  const scanned = process.platform === "linux" || process.platform === "win32" ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
-  const cached = resolveCachedNpxCommand({ command: server.command, args: server.args, cwd, homeDir: input.homeDir,
-    env: { LOCALAPPDATA: input.env.LOCALAPPDATA, ...server.env },
-    lookupCache: configuredNpmCache(input.env), isolatedCache: input.tmpDir && join(input.tmpDir, "npm-cache"),
+  const launch = prepareNpxLauncher({
+    launchBinDir: temp, homeDir: input.homeDir, isolatedCache: join(temp, "npm-cache"),
+    lookupCache: configuredNpmCache(server.env) ?? configuredNpmCache(input.env),
     secretPaths: [...policy.secretPaths, ...scanned],
     protectedRoots: [...policy.protectedRoots ?? [], ...policy.dataDirScope ? [policy.dataDirScope.dataDir] : [], ...policy.stateDir ? [policy.stateDir] : []],
   });
-  const env = buildMcpProbeEnv({ hostEnv: input.env, serverEnv: server.env, homeDir: input.homeDir, tmpDir: temp, useIsolatedNpmCache: true });
-  const launch = cached.kind === "resolved" ? cachedNpxLaunch(cached, env) : { command: server.command, args: [...server.args], env };
-  const wrapped = wrapInReadonlyOsSandbox({ command: launch.command, args: launch.args }, {
+  return { command: launch.command, args: [...launch.args, ...server.args], env };
+}
+
+async function stdioProbe(server: Extract<CanonicalMcpServer, { transport: "stdio" }>, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal, temp: string) {
+  const { policy } = input;
+  const cwd = input.cwd ?? input.homeDir;
+  const scanned = process.platform === "linux" || process.platform === "win32" ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
+  const { command, args, env } = prepareStdioProbe(server, input, temp, scanned);
+  const wrapped = wrapInReadonlyOsSandbox({ command, args }, {
     tmpDir: temp, stateDir: policy.stateDir, protectedRoots: policy.protectedRoots, dataDirScope: policy.dataDirScope && { ...policy.dataDirScope, connectable: [] },
     secretGlobs: policy.secretGlobs, secretPaths: [...new Set([...policy.secretPaths, ...scanned])], writableDirs: [], writableFileRegexes: [],
   }, process.platform, { env: input.env });
   if (!wrapped.osSandboxed) throw new Error("Read-only sandbox unavailable");
   signal.throwIfAborted();
   const { child, detached } = spawnOwnedProcess(wrapped.command, wrapped.args, {
-    cwd, env: launch.env, stdio: ["pipe", "pipe", "pipe"],
+    cwd, env, stdio: ["pipe", "pipe", "pipe"],
   });
   trackChild(child, "probe:readonly-mcp", { detached });
   child.stderr.resume();

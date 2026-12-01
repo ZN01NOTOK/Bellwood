@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { delimiter, dirname, resolve } from "node:path";
 import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
 import { normalizePathForComparison } from "../platform/win32/path-key.ts";
@@ -11,17 +12,41 @@ function pathKey(dir: string) {
   catch { return normalizePathForComparison(resolve(dir)); }
 }
 
-function run(configFile: string, args: string[]): number {
-  const config = JSON.parse(readFileSync(configFile, "utf8")) as WriteLaunchNpxShimInput;
+type LauncherConfig = WriteLaunchNpxShimInput & { npmCli: string | null };
+
+async function lookupNpmCache(config: LauncherConfig, env: NodeJS.ProcessEnv) {
+  if (!config.npmCli) return undefined;
+  const selected = serviceNpmCache(env, config.lookupCache, config.isolatedCache);
+  const lookupEnv = Object.fromEntries(Object.entries(env).filter(([key]) => key.toLowerCase() !== "npm_config_cache"));
+  if (selected) lookupEnv.npm_config_cache = selected;
+  try {
+    // Load npm's own config inside the sandbox without starting its cache or log writers.
+    const requireFromNpm = createRequire(config.npmCli);
+    const Config = requireFromNpm("@npmcli/config");
+    const definitions = requireFromNpm("@npmcli/config/lib/definitions");
+    const npm = new Config({ ...definitions, npmPath: dirname(dirname(config.npmCli)),
+      argv: [process.execPath, config.npmCli, "exec"], env: lookupEnv });
+    await npm.load();
+    const cache: unknown = npm.get("cache");
+    return typeof cache === "string" ? cache : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function run(configFile: string, args: string[]): Promise<number> {
+  const config = JSON.parse(readFileSync(configFile, "utf8")) as LauncherConfig;
   let env = process.env;
-  const result = resolveCachedNpxCommand({
-    ...config, command: "npx", args, cwd: process.cwd(), env,
+  const cache = await lookupNpmCache(config, env);
+  const result = cache && resolveCachedNpxCommand({
+    command: "npx", args, cwd: process.cwd(), homeDir: config.homeDir, lookupCache: cache,
+    secretPaths: config.secretPaths, protectedRoots: config.protectedRoots,
   });
   const writeCache = config.isolatedCache ?? serviceNpmCache(env, config.lookupCache);
   if (writeCache) env = { ...env, ...npmCacheOverrides(env, writeCache) };
   const win = process.platform === "win32";
   let program: string | undefined;
-  if (result.kind === "resolved") {
+  if (result && result.kind === "resolved") {
     const launch = cachedNpxLaunch(result, env);
     program = launch.command;
     args = launch.args;
@@ -49,4 +74,4 @@ function run(configFile: string, args: string[]): number {
   return child.status ?? 1;
 }
 
-process.exitCode = run(process.argv[2]!, process.argv.slice(3));
+process.exitCode = await run(process.argv[2]!, process.argv.slice(3));

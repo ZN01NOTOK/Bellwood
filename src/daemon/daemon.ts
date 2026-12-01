@@ -103,6 +103,7 @@ import { prepareSentFilesDir } from "./sent-files.ts";
 import { resolveUpload } from "./uploads.ts";
 import { createWatchCommandRunner } from "./watches/launch.ts";
 import { createWatchRunner, type WatchRunner } from "./watches/runner.ts";
+import { startProjectTerminals } from "./terminal/service.ts";
 import { createSetupRunner, type SetupRunner } from "./setup/index.ts";
 import { wireSessionStopHandler } from "./stop-handler.ts";
 import { createSkillFiles } from "./skill-files.ts";
@@ -110,6 +111,7 @@ import { DaemonAlreadyRunningError, acquireLock, createSessionStore, openStore, 
 import { StartupError } from "./startup-error.ts";
 import { resolveStartupPaths } from "./startup-paths.ts";
 import { loadOrCreateUiToken, loginUrl, rotateUiToken, startUiServer, type RunningUiServer } from "./ui-server/index.ts";
+import type { DesktopWindowBridge } from "./desktop-window.ts";
 import type { FolderPicker } from "./pick-folder.ts";
 import { defaultDeviceName, loadOrCreateDevice, saveDevice } from "./device.ts";
 import { createPeers, type Peers } from "./peers/index.ts";
@@ -166,6 +168,7 @@ export interface DaemonOptions {
   selfReloadDrainMaxMs?: number;
   onExternalShutdown?: () => void;
   folderPicker?: FolderPicker;
+  desktopWindow?: DesktopWindowBridge;
 }
 
 export interface RunningDaemon {
@@ -210,6 +213,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     handoverRunner?: HandoverRunner;
     catalogRunner?: ProjectCatalogRunner;
     setup?: SetupRunner;
+    terminals?: Awaited<ReturnType<typeof startProjectTerminals>>;
     watches?: WatchRunner;
     executor?: ActionExecutor;
     driver?: Driver;
@@ -274,6 +278,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
     parts.stopFileCleanup?.();
     parts.stopWorkerRetention?.();
+    if (parts.terminals) await step("项目终端", () => parts.terminals!.shutdown());
     if (setup) await step("准备命令", () => setup.shutdown());
     if (parts.watches) await step("后台盯的条件", () => parts.watches!.close());
     parts.feishuAccountBot?.close();
@@ -556,18 +561,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
     const synced = ledger.syncPersonaFiles();
     if (synced.recordedPmIds.length > 0) log(`${LOG_PREFIX} 发现 ${synced.recordedPmIds.length} 个手改过的性格设定文件，已记下修改`);
-    await ensureFirstRunPm({
-      ledger,
-      models,
-      hasAnyPm: () => db.get("SELECT 1 AS x FROM pms LIMIT 1") !== undefined,
-      defaultModel: env[ENV_DEFAULT_MODEL],
-      log,
-    });
+    await ensureFirstRunPm({ ledger, models, hasAnyPm: () => db.get("SELECT 1 AS x FROM pms LIMIT 1") !== undefined, defaultModel: env[ENV_DEFAULT_MODEL], log });
 
     const executor = createActionExecutor(db, ledger);
     const setup = createSetupRunner({ log });
     parts.setup = setup;
-    const sessionProcesses = createSessionProcessReaper({ db, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
+    const terminals = await startProjectTerminals(db, ledger, processLedger, sessionScope.tagNonce, log);
+    parts.terminals = terminals;
+    const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
     const deps = { driver, ledger, sessions, tokens, setup, probeDiffNumstat, probePr, sessionTmp: sessionScope.tmp, reapSessionProcesses: sessionProcesses.reapSession };
     executor.register("session.start", createSessionStartHandler(deps));
     executor.register("session.send", createSessionSendHandler(deps));
@@ -993,6 +994,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       });
     }
     parts.ui = await startUiServer({
+      terminals,
       ledger,
       token,
       port,
@@ -1023,6 +1025,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       routerLocalPort,
       resources: parts.resources.inspector,
       ...(parts.selfReload ? { selfReload: parts.selfReload } : {}),
+      desktopWindow: options.desktopWindow,
       ...(options.folderPicker ? { folderPicker: options.folderPicker } : {}),
     });
 

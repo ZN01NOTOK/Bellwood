@@ -8,7 +8,7 @@ import { FileViewerBody } from "./FileViewerBody.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 
 interface ReaderProps {
-  layout: "side" | "page";
+  layout: "side" | "sheet" | "page";
   file: PreviewFile;
   onBack?: () => void;
   backLabel?: string;
@@ -21,12 +21,12 @@ export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: Re
   return (
     <WorkPanel layout={layout} label={file.name} header={
       <WorkPanelDetailHeader title={<h1 title={file.name} className="truncate text-minor font-semibold">{file.name}</h1>}
-        onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel={backLabel ?? "Back"} onClose={layout === "side" ? onClose : undefined}
+        onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel={backLabel ?? "Back"} onClose={layout !== "page" ? onClose : undefined}
         actions={<><div ref={setToolbar} className="flex shrink-0 items-center gap-1" />
-          {layout === "side" && <Button size="icon-sm" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 className="size-4" /></Button>}</>} />
+          {layout !== "page" && <Button size="icon-sm" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 className="size-4" /></Button>}</>} />
     }>
       <FileViewerBody file={file} toolbar={toolbar} />
-      {layout === "side" && expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}
+      {layout !== "page" && expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}
     </WorkPanel>
   );
 }

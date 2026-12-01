@@ -171,6 +171,12 @@ export const addScheduleBodySchema = z
 export const setScheduleEnabledBodySchema = z.object({ enabled: z.boolean() }).strict();
 export const putPmMemoryFileBodySchema = z.object({ content: z.string() }).strict();
 export const pickFolderBodySchema = z.object({ startDir: boundedBytesSchema(MAX_PATH_BYTES, "startDir").optional() }).strict();
+export const desktopWindowMinSizeBodySchema = z
+  .object({
+    width: z.number().finite().positive(),
+    height: z.number().finite().positive(),
+  })
+  .strict();
 export const pushUnsubscribeBodySchema = z.object({ endpoint: z.string() });
 
 export const resolveRouterItemBodySchema = z.union([

@@ -19,8 +19,10 @@ export const SHELL_CHAT_MIN_REM = 20;
 // conversation sheet join with no gap. styles.css keeps the same values in --frame-inset and --shell-gap.
 export const SHELL_FRAME_PX = 6;
 export const SHELL_GAP_PX = 4;
-// Native macOS and Windows desktop minimum window bounds fitting four columns at Compact and Default scales.
+// Native macOS and Windows desktop minimum window bounds for Default scale; runtime sync updates width per active scale.
 export const DESKTOP_WINDOW_MIN_PX = { width: 960, height: 560 } as const;
+// Margin rounded up to a 4px grid so 125% to 250% DPI scaling never truncates a native window below the 4-column floor.
+export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
@@ -49,6 +51,13 @@ export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 
 export const FEISHU_SETUP_POLL_MS = 3_000;
 
+export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
+export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;
+export const TERMINAL_CHAT_MIN_REM = 12.5;
+export const TERMINAL_PANE_DEFAULT_MAX_RATIO = 0.42;
+export const TERMINAL_PANE_DRAG_MAX_RATIO = 0.65;
+export const TERMINAL_PANE_KEY_STEP_PX = 24;
+export const TERMINAL_STATUS_REFRESH_MS = 5_000;
 export const STAGED_IMAGE_PREVIEW_CACHE_MAX = 64;
 export const STAGED_SLOTS_MAX = 64;
 export const PROJECT_FILES_SEARCH_DEBOUNCE_MS = 180;

@@ -265,6 +265,7 @@ impl Drop for AttrList {
 
 pub struct RunSessionSpec<'a> {
     pub sandbox: &'a SandboxMode,
+    pub terminal: bool,
     pub ctrl_pipe: Option<&'a str>,
     pub cwd: Option<&'a Path>,
     pub raw_tail: Option<&'a str>,
@@ -278,11 +279,15 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     let stdout_h = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
     let stderr_h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
 
-    setup_private_console(stdin_h, stdout_h, stderr_h);
+    if spec.terminal {
+        unsafe { SetConsoleCtrlHandler(Some(swallow_ctrl_handler), 1) };
+    } else {
+        setup_private_console(stdin_h, stdout_h, stderr_h);
+    }
 
     let mut unique_handles: Vec<HANDLE> = Vec::with_capacity(3);
     for h in [stdin_h, stdout_h, stderr_h] {
-        if !h.is_null() && h != INVALID_HANDLE_VALUE {
+        if !spec.terminal && !h.is_null() && h != INVALID_HANDLE_VALUE {
             unsafe {
                 let _ = SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
             }
@@ -294,10 +299,11 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
 
     let is_worker_sandbox = matches!(spec.sandbox, SandboxMode::Worker { .. });
     let job = SessionJob::create(is_worker_sandbox).ok().map(Arc::new);
-    if is_worker_sandbox && job.is_none() {
+    let requires_job = is_worker_sandbox || spec.terminal;
+    if requires_job && job.is_none() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "failed to create Job Object required for Worker sandbox",
+            "failed to create required Job Object",
         ));
     }
 
@@ -321,7 +327,11 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     let mut attr_list = AttrList::build(unique_handles.clone())?;
     let mut si_ex: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
     si_ex.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
-    si_ex.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si_ex.StartupInfo.dwFlags = if spec.terminal {
+        0
+    } else {
+        STARTF_USESTDHANDLES
+    };
     si_ex.StartupInfo.hStdInput = stdin_h;
     si_ex.StartupInfo.hStdOutput = stdout_h;
     si_ex.StartupInfo.hStdError = stderr_h;
@@ -381,7 +391,7 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
 
     if let Some(ref job_ref) = job {
         if let Err(assign_err) = unsafe { job_ref.assign(proc_handle.0) } {
-            if is_worker_sandbox {
+            if requires_job {
                 unsafe {
                     let _ = TerminateProcess(proc_handle.0, 1);
                 }

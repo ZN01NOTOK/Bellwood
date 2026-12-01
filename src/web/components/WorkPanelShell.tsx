@@ -153,7 +153,7 @@ interface WorkPanelShellProps {
   openFiles: (id?: number) => void;
   model: ShellModel;
   content: ShellContent;
-  layout: "side" | "page";
+  layout: "side" | "sheet" | "page";
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
@@ -203,9 +203,10 @@ export function PmWorkPanel({
 
   const { openAsk: focusAsk, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
-    if (mobile) onCloseMobile();
+    if (layout === "page") onCloseMobile();
+    if (layout === "sheet") toggleRail(false);
     focusAsk(id);
-  }, [mobile, onCloseMobile, focusAsk]);
+  }, [layout, onCloseMobile, toggleRail, focusAsk]);
   const keepPanelOpen = useCallback(() => toggleRail(true), [toggleRail]);
 
   const page = c.profilePage;

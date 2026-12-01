@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::bootstrap::DesktopController;
+use crate::window_size::{WindowMinimum, WindowSizeRequests};
 use fusa_supervisor::compute_file_sha256_hex;
 use serde::Deserialize;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 const MAX_DIALOG_HEADER_BYTES: usize = 8 * 1024;
@@ -114,29 +116,45 @@ fn drain_request_remainder(stream: &mut TcpStream) {
 }
 
 impl DesktopDialogBridge {
-    pub fn start<R: tauri::Runtime>(
+    pub(crate) fn start<R: tauri::Runtime>(
         app_handle: AppHandle<R>,
         on_focus_window: impl Fn(&AppHandle<R>) + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
-        let focus_fn = Arc::new(on_focus_window);
-        Self::start_with_handler(move |start_dir| {
-            focus_fn(&app_handle);
-            let mut builder = app_handle.dialog().file().set_title("Choose Main Folder");
-            if let Some(dir_str) = start_dir {
-                let p = PathBuf::from(dir_str.trim());
-                if p.is_dir() {
-                    builder = builder.set_directory(p);
+        let size_app = app_handle.clone();
+        let sizing = WindowSizeRequests::default();
+        Self::start_with_handlers(
+            move |start_dir| {
+                on_focus_window(&app_handle);
+                let mut builder = app_handle.dialog().file().set_title("Choose Main Folder");
+                if let Some(dir_str) = start_dir {
+                    let p = PathBuf::from(dir_str.trim());
+                    if p.is_dir() {
+                        builder = builder.set_directory(p);
+                    }
                 }
-            }
-            builder.blocking_pick_folder().and_then(|fp| match fp {
-                FilePath::Path(p) => Some(p.to_string_lossy().into_owned()),
-                FilePath::Url(_) => None,
-            })
-        })
+                builder.blocking_pick_folder().and_then(|fp| match fp {
+                    FilePath::Path(p) => Some(p.to_string_lossy().into_owned()),
+                    FilePath::Url(_) => None,
+                })
+            },
+            move |size| {
+                let controller = size_app.try_state::<Arc<DesktopController>>()?;
+                let window = size_app.get_webview_window(crate::MAIN_WINDOW_LABEL)?;
+                sizing.request(&window, &controller.contract, size)
+            },
+        )
     }
 
+    #[cfg(test)]
     pub fn start_with_handler(
         pick_handler: impl Fn(Option<String>) -> Option<String> + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start_with_handlers(pick_handler, |_| None)
+    }
+
+    fn start_with_handlers(
+        pick_handler: impl Fn(Option<String>) -> Option<String> + Send + Sync + 'static,
+        resize: impl Fn(WindowMinimum) -> Option<WindowMinimum> + Send + 'static,
     ) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
@@ -235,7 +253,8 @@ impl DesktopDialogBridge {
                 };
                 let header_text = String::from_utf8_lossy(&buf[..end]);
                 let first_line = header_text.lines().next().unwrap_or("");
-                if !first_line.starts_with("POST /pick-folder ") {
+                let resize_request = first_line.starts_with("POST /window-min-size ");
+                if !resize_request && !first_line.starts_with("POST /pick-folder ") {
                     write_json_response(
                         &mut stream,
                         404,
@@ -280,6 +299,31 @@ impl DesktopDialogBridge {
                     continue;
                 }
 
+                let body_slice = &buf[end..end + content_len];
+                if resize_request {
+                    match serde_json::from_slice::<WindowMinimum>(body_slice) {
+                        Ok(request) if request.valid() => {
+                            let applied = resize(request);
+                            let size = applied.unwrap_or(request);
+                            let body = serde_json::json!({"width": size.width, "height": size.height, "applied": applied.is_some()});
+                            write_json_response(
+                                &mut stream,
+                                200,
+                                "OK",
+                                &body.to_string(),
+                                linger_drain,
+                            );
+                        }
+                        _ => write_json_response(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            r#"{"error":"invalid_size"}"#,
+                            linger_drain,
+                        ),
+                    }
+                    continue;
+                }
                 if busy_flag
                     .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                     .is_err()
@@ -294,7 +338,6 @@ impl DesktopDialogBridge {
                     continue;
                 }
 
-                let body_slice = &buf[end..end + content_len];
                 let req_payload: PickFolderReq = if body_slice.is_empty() {
                     PickFolderReq::default()
                 } else {
@@ -344,5 +387,40 @@ impl DesktopDialogBridge {
     pub fn stop(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
         let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn size_endpoint_requires_authentication_and_valid_dimensions() {
+        let bridge = DesktopDialogBridge::start_with_handlers(|_| None, Some).unwrap();
+        let post = |body: &str, token: &str| {
+            let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+            write!(client, "POST /window-min-size HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).unwrap();
+            response
+        };
+        let valid = r#"{"width":1120,"height":560}"#;
+        assert!(post(valid, "wrong").starts_with("HTTP/1.1 401"));
+        for invalid in [
+            "{}",
+            "invalid",
+            r#"{"width":0,"height":560}"#,
+            r#"{"width":1120,"height":-1}"#,
+        ] {
+            assert!(post(invalid, &bridge.token).starts_with("HTTP/1.1 400"));
+        }
+        let success = post(valid, &bridge.token);
+        assert!(success.starts_with("HTTP/1.1 200"));
+        let (_, body) = success.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            serde_json::json!({"width":1120.0,"height":560.0,"applied":true})
+        );
+        bridge.stop();
     }
 }

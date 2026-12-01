@@ -180,6 +180,9 @@ jobs:
       - name: Run pnpm verify
         run: pnpm verify --composer-layout --out "$RUNNER_TEMP/verify-smoke"
 
+      - name: Check terminal input in Chromium
+        run: node --test test/browser/terminal-input.browser.ts
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

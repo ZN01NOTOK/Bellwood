@@ -5,7 +5,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { cacheFixtureMetadata, fixtureSpec, installNpxFixture, runHelper } from "../../../test/npx-cache-fixture.ts";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
-import { buildReadonlyPolicy } from "../../shared/index.ts";
+import { buildReadonlyPolicy, CREDENTIAL_HOME_PATHS } from "../../shared/index.ts";
 import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
 import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { prepareNpmCacheQuery, prepareStdioProbe, probeMcpServer } from "./mcp-probe.ts";
@@ -135,6 +135,7 @@ it("runs the installation npm selects for every cache source in each Worker mode
     ...[standard, caches.host, caches.selected].map(cache => ({ ...home, FIXTURE_NPM: npm, npm_config_cache: cache })));
   const policy = buildReadonlyPolicy({ homeDir: root, stateDir: join(root, "state"), env: {} });
   const seen = new Set<string>();
+  let defaultIdentity: string | undefined;
   for (const source of cacheSources) {
     const files = source.files?.(caches) ?? {};
     for (const [file, text] of Object.entries(files)) {
@@ -150,6 +151,7 @@ it("runs the installation npm selects for every cache source in each Worker mode
       // npm runs the package through a shell, so compare the installation rather than the environment the shell rebuilt.
       const installed = native.identity.slice(0, native.identity.indexOf(sep + "_npx" + sep));
       seen.add(installed);
+      defaultIdentity ??= native.identity;
       for (const mode of ["worker_normal", "worker_readonly"] as const) {
         const actual = JSON.parse(workerService(hostEnv, service, mode, cwd));
         expect(actual, source.name + " " + mode).toEqual({
@@ -166,7 +168,9 @@ it("runs the installation npm selects for every cache source in each Worker mode
         .toEqual({ identity: native.identity, cache: join(tmp, "npm-cache") });
       if (sandbox) {
         const tools = await probeMcpServer({ ...server, args: [...server.args, "--probe"] }, probeInput, AbortSignal.timeout(10_000));
-        expect(tools.map(tool => tool.name), source.name + " sandboxed probe").toEqual([native.identity]);
+        // The sandbox hides credential files such as ~/.npmrc from every sandboxed npm, so npm falls back to its default there.
+        const hidden = Object.keys(files).some(file => CREDENTIAL_HOME_PATHS.some(path => file === join(root, path)));
+        expect(tools.map(tool => tool.name), source.name + " sandboxed probe").toEqual([hidden ? defaultIdentity : native.identity]);
       }
     } finally {
       for (const file of Object.keys(files)) rmSync(file, { force: true });

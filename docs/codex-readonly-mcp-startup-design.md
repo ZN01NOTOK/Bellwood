@@ -32,7 +32,20 @@ The fixture installs a real local marketplace plugin under a fresh home and sets
 | Plugin disable plus Bellwood's top-level thread disable | `initialize` succeeds. `thread/start` returns `-32600`, with `failed to load configuration: invalid transport`. The actual driver fails with each reported name independently. |
 | Plugin and standalone stdio server share a name | With the plugin disabled, `mcp list --json` still shows the enabled standalone transport. A top-level denial protects this configuration. |
 
-A second probe on the same fixture shows the failure is not limited to `.enabled`. A top-level `mcp_servers.<plugin-only name>.enabled_tools`, `.disabled_tools` or `.tools.<tool>.approval_mode` returns the same `-32600 invalid transport` at `thread/start`, for both stdio and HTTP plugin servers. The same keys on a name with a top-level stdio or HTTP declaration load. The plugin-scoped form `plugins.<id>.mcp_servers.<name>.{enabled,enabled_tools,disabled_tools,tools.<tool>.approval_mode}` is accepted at `thread/start`. [Measured on codex-cli 0.172.0 with synthetic servers; whether the nested tool filters take effect is not yet measured.] The catalog loop in `codexReadonlyConfig` (`src/vendors/codex/protocol.ts`) emits tool-level keys for probed servers in `inherit` and `custom` Worker modes, so implementation must handle the whole key family. It must not drop tool filters for an allowed plugin-only server, because that would widen tool visibility. Prefer routing those keys through the plugin-scoped form once the nested filters are verified to take effect, and use omission only for the redundant whole-server disable.
+A second probe on the same fixture shows the failure is not limited to `.enabled`. A top-level `mcp_servers.<plugin-only name>.enabled_tools`, `.disabled_tools` or `.tools.<tool>.approval_mode` returns the same `-32600 invalid transport` at `thread/start`, for both stdio and HTTP plugin servers. The same keys on a name with a top-level stdio or HTTP declaration load. The plugin-scoped form `plugins.<id>.mcp_servers.<name>.{enabled,enabled_tools,disabled_tools,tools.<tool>.approval_mode}` is accepted at `thread/start`. [Measured on codex-cli 0.172.0 with synthetic servers.] The catalog loop in `codexReadonlyConfig` (`src/vendors/codex/protocol.ts`) emits tool-level keys for probed servers in `inherit` and `custom` Worker modes, so implementation must handle the whole key family. It must not drop tool filters for an allowed plugin-only server, because that would widen tool visibility.
+
+A third probe used a real stdio MCP fixture server with three tools and read the thread's `mcpServerStatus/list`:
+
+| Thread config on codex-cli 0.172.0 | Visible plugin tools |
+| --- | --- |
+| None | All three. |
+| `plugins.<id>.mcp_servers.<name>.enabled_tools` with one tool | Only that tool. |
+| `plugins.<id>.mcp_servers.<name>.disabled_tools` with one tool | The other two. `mcpServer/tool/call` on the disabled tool fails with `tool ... is disabled`. |
+| Process disables the plugin server, thread sets the dotted `enabled_tools` or `approval_mode` | None. A dotted key merges into the process table and never re-enables the server. |
+| Process disables the plugin server, thread sets an object value at `plugins` | The listed tools. The object value replaces the process's server table and re-enables the server. |
+| `plugins."<id>"...` or `mcp_servers."<name>"...` | Codex takes the quotes literally. It silently ignores the plugin key and fails on the server key. |
+
+Route tool-level keys for allowed plugin-only servers through dotted plugin-scoped keys. Never use an object value. `approval_mode` is accepted in the nested form, but whether it takes effect cannot be observed without a model turn. Ignoring it would only cause an extra elicitation that `decideMcpElicitation` answers with the same policy, so it cannot widen access.
 
 Bellwood's Codex thread serializer owns the reproduced defect. The same vendor diagnostic can also originate during CLI configuration loading. The original incident report gives the names but does not distinguish these phases. A successful resume of #2196 is a separate delivery criterion.
 
@@ -46,9 +59,9 @@ Codex defines standalone servers by stdio command or HTTP URL. Claude Code also 
 | Remove every thread denial for names in the plugin map | The same-name standalone fixture keeps an enabled server. Inventory metadata identifies a plugin owner but does not exclude another declaration. |
 | Build a private copy of the merged Codex configuration for each launch | This would require reproducing config layers, plugin registration, and credential handling. The real app-server already exposes the relevant declarations. |
 
-Use the first approach. For a read-only launch with plugin MCP denies, derive the candidate names from the plugin disables actually applied to that process. Read `config/read` with the thread cwd after initialization and before opening the thread. Keep only candidate names that also occur in the returned top-level server table. Never log the returned configuration. If Codex cannot resolve the configuration, fail closed and retain the original error.
+Use the first approach. For a read-only launch, derive the candidate names from the thread config keys whose server a plugin owns. Take that ownership from the plugin disables actually applied to that process, plus the launch's `ReadonlyConnectorPolicy.pluginOf` for allowed plugin servers, which `src/daemon/launch.ts` fills from the same inventory snapshot. Read `config/read` with the thread cwd after initialization and before opening the thread. Keep only candidate names that also occur in the returned top-level server table. Never log the returned configuration. If Codex cannot resolve the configuration, fail closed and retain the original error.
 
-At the shared start and resume serializer, omit the redundant whole-server key only for a plugin disable with no top-level declaration. Preserve standalone denials, an explicit independent policy denial, per-tool decisions, and the filesystem profile. Keep the capability fingerprint and pre-turn change checks. An independently initiated fork that did not receive the capability arguments has no grounds to omit a denial. Keep all source information local to the process that sent the arguments.
+At the shared start and resume serializer, a key for a plugin-owned name with no top-level declaration is omitted when the process already disables that server, and is otherwise moved to `plugins.<id>.mcp_servers.<name>.<key>`. A name or plugin ID outside plain `[A-Za-z0-9_-]` (plus `@` for plugin IDs) keeps its top-level key, so Codex fails closed. Preserve standalone denials, an explicit independent policy denial, per-tool decisions, and the filesystem profile. Keep the capability fingerprint and pre-turn change checks. An independently initiated fork that did not receive the capability arguments has no grounds to omit a denial. Keep all source information local to the process that sent the arguments.
 
 ## 4. Performance and bounds
 
@@ -64,9 +77,10 @@ Remove the duplicate standalone disable for a plugin-only name from the serializ
 
 ## 7. Skeleton files
 
-- [protocol.ts](../src/vendors/codex/protocol.ts) defines the process-local source sets and the one serialization point used by start and resume. The skeleton returns the existing configuration so the baseline exercises the defect.
-- [readonly-mcp-startup.acceptance.test.ts](../src/vendors/codex/readonly-mcp-startup.acceptance.test.ts) covers protocol output, the same-name collision, the read-only profile, and a real Worker launch with each synthetic plugin.
-- [README.md](README.md) indexes this plan. Implementation also wires the source facts into the existing [handshake](../src/vendors/codex/handshake.ts) and process state. The driver must supply the facts from the same launch that produced the CLI arguments.
+- [protocol.ts](../src/vendors/codex/protocol.ts) derives `pluginMcp` from the launch, applies the `config/read` reply with `applyConfigRead`, and owns the one serialization point used by start and resume.
+- [handshake.ts](../src/vendors/codex/handshake.ts) sends `config/read` with the thread cwd after `initialize` and any skill roots, only when `pluginMcp` is set. An error or a reply without a server table fails startup before a thread opens. The reply is not logged, and the result lives only on that process's launch config.
+- [readonly-mcp-startup.acceptance.test.ts](../src/vendors/codex/readonly-mcp-startup.acceptance.test.ts) covers protocol output through `applyConfigRead`, the same-name collision, tool-level keys in `inherit` and `custom` modes, the read-only profile, real Worker launches with stdio and HTTP plugin servers, and real tool visibility.
+- [README.md](README.md) indexes this plan.
 
 ## 8. Verification plan
 
@@ -83,7 +97,9 @@ Run the deterministic cases on each supported OS. The real-CLI cases require an 
 BELLWOOD_TEST_CODEX_BIN=codex pnpm exec vitest run src/vendors/codex/readonly-mcp-startup.acceptance.test.ts src/vendors/codex/protocol.test.ts
 ```
 
-On macOS with codex-cli 0.172.0, six changed-behavior cases failed and 24 controls passed. The failures were four start/resume assertions and two real driver launches reporting `invalid transport`, one per server name. Keep these assertions intact for the green run. Run the existing cross-vendor read-only acceptance suite and the local gates, including `pnpm verify`, on the implementation head.
+On macOS with codex-cli 0.172.0, six changed-behavior cases failed and 24 controls passed. The failures were four start/resume assertions and two real driver launches reporting `invalid transport`, one per server name. Keep these assertions intact for the green run.
+
+On the implementation head, all 17 acceptance cases pass with `BELLWOOD_TEST_CODEX_BIN`. Reverting only the serializer fails 12 of them with `invalid transport`: the original six, the HTTP launch, real tool visibility and four new protocol cases. The fixture sets `project_doc_max_bytes=0` because Codex reads AGENTS.md through its own `sandbox-exec` helper, which cannot run inside a Worker's macOS sandbox. Run the existing cross-vendor read-only acceptance suite and the local gates, including `pnpm verify`, on the implementation head.
 
 For real-environment review, capture the original Worker settings, launch outcome, two consecutive review turns and final result in a screenshot sequence with inspection content excluded. Reopen or restart the driver between runs and exercise resume. On a synthetic queued Worker, add a same-name declaration before launch and verify its denial. Exercise a failed or malformed config reply and require the driver to report a startup error before a turn. Compare the allowed tool list and warm `TokenUsage.cacheRead` on comparable Astra high sessions using a working pre-fix control. The failing launch produces no usage sample. Real-CLI synthetic startup was verified on macOS. Windows, Linux, model turns and the original review await their assigned verification steps.
 

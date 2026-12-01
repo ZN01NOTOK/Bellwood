@@ -182,6 +182,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-y", "chrome-devtools-mcp@latest", "--headless"],
         cwd,
         homeDir: home,
+        cache: npmCache,
         protectedRoots: [protectedDir],
       }),
     ).toEqual({
@@ -198,6 +199,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["--yes", "shadcn@latest", "mcp"],
         cwd,
         homeDir: home,
+        cache: npmCache,
         protectedRoots: [protectedDir],
       }),
     ).toMatchObject({
@@ -213,6 +215,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-y", "rea-agents@6.7.0", "mcp"],
         cwd,
         homeDir: home,
+        cache: npmCache,
         protectedRoots: [protectedDir],
       }),
     ).toMatchObject({
@@ -228,6 +231,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-v"],
         cwd,
         homeDir: home,
+        cache: npmCache,
       }),
     ).toEqual({ kind: "fallback", reason: "not_npx" });
 
@@ -237,6 +241,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-y", "-p", "chrome-devtools-mcp@latest", "chrome-devtools-mcp"],
         cwd,
         homeDir: home,
+        cache: npmCache,
       }),
     ).toEqual({ kind: "fallback", reason: "unsupported_args" });
 
@@ -250,6 +255,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-y", "shadcn@latest", "mcp"],
         cwd,
         homeDir: home,
+        cache: npmCache,
       }),
     ).toEqual({ kind: "fallback", reason: "local_bin_present" });
 
@@ -260,7 +266,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-y", "chrome-devtools-mcp@latest"],
         cwd,
         homeDir: home,
-        env: { npm_config_cache: join(protectedDir, "state", "npm") },
+        cache: join(protectedDir, "state", "npm"),
         protectedRoots: [protectedDir],
       }),
     ).toEqual({ kind: "fallback", reason: "unsafe_cache_path" });
@@ -280,6 +286,7 @@ describe("npx MCP sandbox startup acceptance (pre-implementation failing baselin
         args: ["-y", "evil-mcp@1.0.0"],
         cwd,
         homeDir: home,
+        cache: npmCache,
       }),
     ).toEqual({ kind: "fallback", reason: "unsafe_target" });
   });
@@ -710,7 +717,7 @@ rl.on("line", (line) => {
     });
     writeFileSync(join(xdgConfig, "cd4a", "config.json"), JSON.stringify({ viewport: "1024x768" }));
 
-    const first = resolveCachedNpxCommand({ command: "npx", args: ["-y", "dynamic-mcp@latest"], cwd, homeDir: home });
+    const first = resolveCachedNpxCommand({ command: "npx", args: ["-y", "dynamic-mcp@latest"], cwd, homeDir: home, cache: npmCache });
     expect(first.kind).toBe("resolved");
     const rt1 = prepareSandboxRuntime({ mode: "worker_normal", tmpDir: tmp1, homeDir: home, platform: "darwin", env: { XDG_CONFIG_HOME: xdgConfig }, outerOsSandboxed: true });
     expect(JSON.parse(readFileSync(rt1.cd4aConfigFile!, "utf8")).viewport).toBe("1024x768");
@@ -721,7 +728,7 @@ rl.on("line", (line) => {
     symlinkSync(join(seeded.hashDir, "node_modules", "dynamic-mcp", "v2.js"), seeded.binFile);
     writeFileSync(join(xdgConfig, "cd4a", "config.json"), JSON.stringify({ viewport: "1440x900" }));
 
-    const second = resolveCachedNpxCommand({ command: "npx", args: ["-y", "dynamic-mcp@latest"], cwd, homeDir: home });
+    const second = resolveCachedNpxCommand({ command: "npx", args: ["-y", "dynamic-mcp@latest"], cwd, homeDir: home, cache: npmCache });
     expect(second).toMatchObject({ kind: "resolved", executable: realpathSync.native(join(seeded.hashDir, "node_modules", "dynamic-mcp", "v2.js")) });
     const rt2 = prepareSandboxRuntime({ mode: "worker_normal", tmpDir: tmp2, homeDir: home, platform: "darwin", env: { XDG_CONFIG_HOME: xdgConfig }, outerOsSandboxed: true });
     expect(JSON.parse(readFileSync(rt2.cd4aConfigFile!, "utf8")).viewport).toBe("1440x900");
@@ -746,9 +753,9 @@ rl.on("line", (line) => {
       scriptBody: "#!/usr/bin/env node\n",
     });
 
-    const hit = resolveCachedNpxCommand({ command: "npx", args: ["-y", "chrome-devtools-mcp@latest"], cwd, homeDir: home });
+    const hit = resolveCachedNpxCommand({ command: "npx", args: ["-y", "chrome-devtools-mcp@latest"], cwd, homeDir: home, cache: npmCache });
     expect(hit).toMatchObject({ kind: "resolved", executable: realpathSync.native(seeded.binFile) });
-    const miss = resolveCachedNpxCommand({ command: "npx", args: ["-y", "never-installed@9.9.9"], cwd, homeDir: home });
+    const miss = resolveCachedNpxCommand({ command: "npx", args: ["-y", "never-installed@9.9.9"], cwd, homeDir: home, cache: npmCache });
     expect(miss).toEqual({ kind: "fallback", reason: "cache_miss" });
 
     const tmpRoot = join(root, "tmp");

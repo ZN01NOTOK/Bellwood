@@ -30,7 +30,7 @@ export function installNpxFixture(root: string, label: string, script: string): 
   return cache;
 }
 
-export async function cacheFixtureMetadata(npm: string, cwd: string, env: NodeJS.ProcessEnv): Promise<string> {
+export async function cacheFixtureMetadata(npm: string, cwd: string, ...envs: NodeJS.ProcessEnv[]): Promise<string> {
   const [name, version] = fixtureSpec.split("@") as [string, string];
   const server = createServer((req, res) => {
     if (req.url !== "/" + name) { res.writeHead(404).end(); return; }
@@ -42,7 +42,9 @@ export async function cacheFixtureMetadata(npm: string, cwd: string, env: NodeJS
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const registry = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   try {
-    await promisify(execFile)(process.execPath, [npm, "exec", "--registry", registry, "--offline=false", "--yes", "--", fixtureSpec], { cwd, env });
+    for (const env of envs) {
+      await promisify(execFile)(process.execPath, [npm, "exec", "--registry", registry, "--offline=false", "--yes", "--", fixtureSpec], { cwd, env });
+    }
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }

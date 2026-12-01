@@ -20,31 +20,28 @@ export function isNpxCommand(command: string): boolean {
   return /^npx(?:\.cmd)?$/i.test(command);
 }
 
-const npmCacheKey = "npm_config_cache";
-
-function npmCacheEntries(env: NodeJS.ProcessEnv) {
-  return Object.entries(env).filter(([key]) => key.toLowerCase() === npmCacheKey);
+function envKeys(env: Readonly<Record<string, string | undefined>>, name: string): string[] {
+  return Object.keys(env).filter(key => key.toLowerCase() === name.toLowerCase());
 }
 
-export function conflictingNpmCacheSettings(env: NodeJS.ProcessEnv): boolean {
-  return new Set(npmCacheEntries(env).map(([, value]) => value)).size > 1;
-}
-
-export function configuredNpmCache(env: NodeJS.ProcessEnv, inherited?: string): string | undefined {
-  return npmCacheEntries(env).findLast(([, value]) => value && value !== inherited)?.[1];
-}
-
-export function serviceNpmCache(env: NodeJS.ProcessEnv, hostCache?: string, isolatedCache?: string): string | undefined {
-  // Shells can reorder aliases, so exclude the value injected before the vendor applies the service configuration.
-  return configuredNpmCache(env, isolatedCache ?? hostCache) ?? hostCache;
-}
-
-export function npmCacheOverrides(env: NodeJS.ProcessEnv, cache: string): Record<string, string> {
+export function npmCacheOverrides(env: Readonly<Record<string, string | undefined>>, cache: string): Record<string, string> {
   const overrides: Record<string, string> = {};
-  for (const [key] of npmCacheEntries(env)) {
-    if (key !== npmCacheKey) overrides[key] = cache;
+  for (const key of envKeys(env, "npm_config_cache")) overrides[key] = cache;
+  return { ...overrides, npm_config_cache: cache };
+}
+
+export function configuredNpmCaches(env: Readonly<Record<string, string | undefined>>): string[] {
+  return envKeys(env, "npm_config_cache").map(key => env[key]).filter((dir): dir is string => !!dir);
+}
+
+export function ambiguousEnv(env: Readonly<Record<string, string>>): boolean {
+  const seen = new Map<string, string>();
+  for (const [key, value] of Object.entries(env)) {
+    const prior = seen.get(key.toLowerCase());
+    if (prior !== undefined && prior !== value) return true;
+    seen.set(key.toLowerCase(), value);
   }
-  return { ...overrides, [npmCacheKey]: cache };
+  return false;
 }
 
 export function defaultNpmCache(home: string, env: NodeJS.ProcessEnv, platform = process.platform): string {
@@ -166,8 +163,7 @@ export function resolveCachedNpxCommand(input: ResolveCachedNpxInput): CachedNpx
   if ((yes !== "-y" && yes !== "--yes") || !match || !spec) return fallback("unsupported_args");
   const pkg = match[1]!;
   if (localShadow(input.cwd, basename(pkg))) return fallback("local_bin_present");
-  const env = input.env ?? {};
-  const cache = serviceNpmCache(env, input.lookupCache, input.isolatedCache) ?? defaultNpmCache(input.homeDir, env, input.platform);
+  const { cache } = input;
   if (!safeCachePath(cache, input)) return fallback("unsafe_cache_path");
   const root = join(cache, "_npx");
   const hash = createHash("sha512").update(spec).digest("hex").slice(0, 16);

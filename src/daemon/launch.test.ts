@@ -208,14 +208,24 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(taskGraphSkillCatalogEntry()).not.toContain("## 建图");
   });
 
-  it("records the inherited npm cache for normal Worker launches", async () => {
+  it("leaves the inherited npm cache to npm for normal Worker launches", async () => {
     contexts.set(9, workerContext());
     const cache = join(dir, "host-cache");
-    const prepare = make(undefined, true, { Npm_Config_Cache: cache });
-    const files = await prepare(row(9, dir, "worker"));
+    const files = await make(undefined, true, { Npm_Config_Cache: cache })(row(9, dir, "worker"));
     const config = JSON.parse(readFileSync(join(launchDir, "9", "bin", "npx.json"), "utf8"));
-    expect(config.lookupCache).toBe(cache);
-    expect(files.env.npm_config_cache).toBe(cache);
+    expect(Object.keys(files.env).filter((key) => /^npm_config_cache$/i.test(key))).toEqual([]);
+    expect(config.isolatedCache).toBeUndefined();
+    expect(config.injected.npm_config_cache).toBeUndefined();
+  });
+
+  it("records the npm cache it replaces for read-only Worker launches", async () => {
+    contexts.set(9, workerContext({ readonly: true }));
+    const cache = join(dir, "host-cache");
+    const files = await make(undefined, true, { Npm_Config_Cache: cache })({ ...row(9, dir, "worker"), vendor: "agy" });
+    const config = JSON.parse(readFileSync(join(launchDir, "9", "bin", "npx.json"), "utf8"));
+    expect(files.env.Npm_Config_Cache).toBe(config.isolatedCache);
+    expect(config.injected.Npm_Config_Cache).toBe(config.isolatedCache);
+    expect(config.inherited).toMatchObject({ Npm_Config_Cache: cache, npm_config_cache: null });
   });
 
   it.skipIf(process.platform === "win32")("prepares a Worker through a trusted data-root alias", async () => {

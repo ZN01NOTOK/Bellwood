@@ -1,12 +1,12 @@
 // Invariant: sandbox runtime preparation never widens write or read access into dataDir, protectedRoots, or secretPaths; every generated temp file stays inside tmpDir and every launch shim lives read-only inside launchDir.
-import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { isAbsolute, join, win32 } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
 import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
-import { boundedJson, configuredNpmCache, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
+import { boundedJson, configuredNpmCaches, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
 export type SandboxRuntimeMode = "worker_normal" | "worker_readonly" | "mcp_probe";
@@ -43,14 +43,12 @@ export type CachedNpxResolution =
     };
 
 export interface ResolveCachedNpxInput {
-  readonly lookupCache?: string;
-  readonly isolatedCache?: string;
+  readonly cache: string;
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly homeDir: string;
   readonly platform?: NodeJS.Platform;
-  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly protectedRoots?: readonly string[];
   readonly secretPaths?: readonly string[];
 }
@@ -83,8 +81,13 @@ export interface McpProbeEnvInput {
 }
 
 export interface WriteLaunchNpxShimInput {
-  readonly lookupCache?: string;
+  /** Cache npm already selected for this service; the launcher asks npm itself when absent. */
+  readonly cache?: string;
+  /** Session cache that receives every npm write. */
   readonly isolatedCache?: string;
+  /** Variables Bellwood set for the Worker, and the values they replaced (null when unset). */
+  readonly injected?: Readonly<Record<string, string>>;
+  readonly inherited?: Readonly<Record<string, string | null>>;
   readonly launchBinDir: string;
   readonly homeDir: string;
   readonly platform?: NodeJS.Platform;
@@ -99,7 +102,7 @@ export function resolveReadonlyCacheDirs(input: ReadonlyCacheDirsInput): string[
     defaultNpmCache(input.homeDir, env, platform),
     win32.join(env.LOCALAPPDATA || win32.join(input.homeDir, "AppData", "Local"), "uv"),
   ] : [];
-  const lookup = [...native, configuredNpmCache(env), env.XDG_CACHE_HOME, env.UV_CACHE_DIR]
+  const lookup = [...native, ...configuredNpmCaches(env), env.XDG_CACHE_HOME, env.UV_CACHE_DIR]
     .filter((dir): dir is string => !!dir && safeCachePath(dir, input));
   return [...new Set([...checkedStandardCaches(input), ...lookup])];
 }
@@ -146,10 +149,9 @@ export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSa
   const platform = input.platform ?? process.platform;
   const env: Record<string, string> = npmEnv(tmpDir);
   const inherited = input.env ?? {};
-  const cache = input.mode === "worker_normal" ? configuredNpmCache(inherited) : join(tmpDir, "npm-cache");
-  if (cache) Object.assign(env, npmCacheOverrides(inherited, cache));
   if (input.mode !== "worker_normal") {
-    Object.assign(env, { XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
+    Object.assign(env, npmCacheOverrides(inherited, join(tmpDir, "npm-cache")),
+      { XDG_CACHE_HOME: join(tmpDir, "xdg-cache"), UV_CACHE_DIR: join(tmpDir, "uv-cache") });
   }
   if (!input.outerOsSandboxed || input.mode === "mcp_probe" || (platform !== "darwin" && platform !== "linux")) return { env, launchBinDir };
   const plugin = join(tmpDir, "cd4a");
@@ -186,6 +188,14 @@ export function buildMcpProbeEnv(input: McpProbeEnvInput): Record<string, string
   };
 }
 
+export function replacedEnv(hostEnv: Readonly<Record<string, string | undefined>>, injected: Readonly<Record<string, string>>,
+  platform = process.platform): Record<string, string | null> {
+  const lookup = (key: string) => platform === "win32"
+    ? Object.entries(hostEnv).find(([k]) => k.toLowerCase() === key.toLowerCase())?.[1]
+    : hostEnv[key];
+  return Object.fromEntries(Object.keys(injected).map(key => [key, lookup(key) ?? null]));
+}
+
 export function prepareNpxLauncher(input: WriteLaunchNpxShimInput) {
   const { launchBinDir } = input;
   mkdirSync(launchBinDir, { recursive: true, mode: 0o700 });
@@ -195,14 +205,24 @@ export function prepareNpxLauncher(input: WriteLaunchNpxShimInput) {
   return { command: process.execPath, args: [cli, config] };
 }
 
+function shebangInterpreter(launchBinDir: string): string {
+  if (!/\s/.test(process.execPath)) return process.execPath;
+  const link = join(launchBinDir, ".node");
+  rmSync(link, { force: true });
+  symlinkSync(process.execPath, link);
+  if (/\s/.test(link)) throw new Error("Node.js and the launch directory paths both contain whitespace");
+  return link;
+}
+
 export function writeLaunchNpxShim(input: WriteLaunchNpxShimInput): string {
   const launcher = prepareNpxLauncher(input);
   const win = (input.platform ?? process.platform) === "win32";
   const shim = join(input.launchBinDir, win ? "npx.cmd" : "npx");
-  const command = [launcher.command, ...launcher.args];
+  const [cli, config] = launcher.args as [string, string];
+  // A shell would rebuild the environment and reorder names that differ only in case, which changes npm's choice.
   const content = win
-    ? '@echo off\r\nsetlocal DisableDelayedExpansion\r\n' + command.map(s => '"' + s.replaceAll("%", "%%") + '"').join(" ") + ' %*\r\n'
-    : "#!/bin/sh\nexec " + command.map(s => "'" + s.replaceAll("'", "'\\''") + "'").join(" ") + ' "$@"\n';
+    ? '@echo off\r\nsetlocal DisableDelayedExpansion\r\n' + [launcher.command, cli, config].map(s => '"' + s.replaceAll("%", "%%") + '"').join(" ") + ' %*\r\n'
+    : "#!" + shebangInterpreter(input.launchBinDir) + "\nprocess.argv.splice(2, 0, " + JSON.stringify(config) + ");\nimport(" + JSON.stringify(pathToFileURL(cli).href) + ");\n";
   writeExecutableFileAtomicSync(shim, content, { mode: 0o755 });
   return shim;
 }

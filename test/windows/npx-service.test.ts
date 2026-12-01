@@ -54,8 +54,7 @@ const blocked = [denied(() => fs.readFileSync(marker)), denied(() => fs.writeFil
 fs.writeFileSync(allowed, "ok");
 console.log(JSON.stringify({label, blocked, args}));`);
     const bin = join(launchDir, "bin");
-    const hostCache = join(root, "host-cache");
-    const shim = writeLaunchNpxShim({ launchBinDir: bin, homeDir: root, lookupCache: hostCache });
+    const shim = writeLaunchNpxShim({ launchBinDir: bin, homeDir: root });
     const realBin = join(root, "fallback");
     mkdirSync(realBin);
     writeFileSync(join(realBin, "echo.cjs"), "console.log(JSON.stringify(process.argv.slice(2)))");
@@ -74,7 +73,7 @@ const cmd = resolveSpawn({program: process.argv[2], args: process.argv.slice(3)}
 const child = spawnSync(cmd.file, cmd.args, {...cmd.options, stdio: "inherit"});
 process.exitCode = child.status ?? 1;`);
     const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "npm_config_cache"));
-    const env = { ...base, npm_config_cache: hostCache, Npm_Config_Cache: cache, PATH: [bin, realBin, process.env.PATH].join(delimiter) };
+    const env = { ...base, Npm_Config_Cache: cache, PATH: [bin, realBin, process.env.PATH].join(delimiter) };
     function invoke(args: string[], path = env.PATH) {
       const cmd = wrapInOsSandbox({ command: process.execPath, args: [driver, shim, ...args] }, scope, "win32", { stateDir });
       expect(cmd.osSandboxed).toBe(true);

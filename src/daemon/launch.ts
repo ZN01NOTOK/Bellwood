@@ -42,8 +42,7 @@ import type {
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
 import { normalizePathForComparison } from "./platform/win32/path-key.ts";
-import { configuredNpmCache } from "./driver/npx-cache.ts";
-import { prepareSandboxRuntime, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
+import { prepareSandboxRuntime, replacedEnv, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
 import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
@@ -322,10 +321,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         protectedRoots: [dataDir, ...extraRoots ?? []],
         secretPaths: (readonlyPolicy ?? buildReadonlyPolicy({ homeDir, stateDir, env })).secretPaths,
       };
-      writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds,
-        lookupCache: configuredNpmCache(env), ...(readonly ? { isolatedCache: join(tmpDir, "npm-cache") } : {}) });
       runtimeEnv = prepareSandboxRuntime({ mode: readonly ? "worker_readonly" : "worker_normal", platform, tmpDir,
         homeDir, launchBinDir, env, outerOsSandboxed: true, ...bounds }).env;
+      writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds, injected: runtimeEnv, inherited: replacedEnv(env, runtimeEnv, platform),
+        ...(readonly ? { isolatedCache: join(tmpDir, "npm-cache") } : {}) });
     }
     return {
       promptFile,

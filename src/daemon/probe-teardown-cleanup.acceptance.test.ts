@@ -32,7 +32,6 @@ import { closeAndWaitChild, isAlive, killChildAndWait, waitForExit } from "./dri
 import { removeTreeWithRetry, spawnOwnedProcess } from "./platform/index.ts";
 import { createProcessLedger, installProcessLedger, readLedgerFile, type ProcessLedger } from "./process-ledger.ts";
 import { createManagedProviderSecrets, createVendorRuntimeResolver } from "./provider-manager/index.ts";
-import { createFetchedQuota } from "./quota/fetched-quota.ts";
 import { createProviderQuota } from "./quota/provider-quota.ts";
 import { createSelfReload } from "./self-reload.ts";
 
@@ -466,7 +465,7 @@ setInterval(() => {}, 1000);
         secrets: createManagedProviderSecrets(paths.providerSecretsFile),
       });
       const service = createProviderQuota(runtime);
-      const pending = service.get();
+      const pending = service.requestRefresh();
 
       await expect.poll(
         () => existsSync(claudePidFile) && existsSync(codexPidFile) && existsSync(agyPidFile),
@@ -480,45 +479,41 @@ setInterval(() => {}, 1000);
       await pending;
     });
 
-    it("S4: FetchedQuota.close() drains previously invalidated probes as well as the current probe", async () => {
-      let scope = "account-a";
-      let releaseFirst!: () => void;
-      let firstSettled = false;
-      let calls = 0;
-      const quota = createFetchedQuota({
-        fingerprint: () => scope,
-        query: (signal) => {
-          calls += 1;
-          if (calls === 1) {
-            return new Promise((resolve) => {
-              signal.addEventListener("abort", () => {
-                releaseFirst = () => {
-                  firstSettled = true;
-                  resolve({ groups: [] });
-                };
-              });
-            });
-          }
-          return Promise.resolve({ groups: [] });
-        },
-      });
+    it("S4: ProviderQuota.close() drains a probe superseded by a forced refresh as well as the current probe", async () => {
+      const home = join(root, "quota-supersede-home");
+      mkdirSync(home, { recursive: true });
+      const { file } = installIsolatedLedger("quota-supersede.json");
+      const pidDir = join(root, "q-supersede");
+      mkdirSync(pidDir, { recursive: true });
+      const pidFile = (n: number) => join(pidDir, `codex-${n}.pid`);
+      pidFilesToClean.push(pidFile(1), pidFile(2));
+      const hangingCodex = writeExecutableNodeScript(
+        join(root, "hang-codex-supersede"),
+        `
+const fs = require("node:fs");
+process.on("SIGTERM", () => {});
+process.on("SIGINT", () => {});
+const n = fs.existsSync(${JSON.stringify(pidFile(1))}) ? 2 : 1;
+fs.writeFileSync(require("node:path").join(${JSON.stringify(pidDir)}, "codex-" + n + ".pid"), String(process.pid));
+setInterval(() => {}, 1000);
+`,
+      );
+      const env = makeIsolatedEnv(join(root, "q-supersede-hub"), home, { AGENT_HUB_CODEX: hangingCodex });
+      const paths = resolveHubPaths(env, home, { platform: process.platform });
+      const runtime = createVendorRuntimeResolver({ paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile) });
+      const service = createProviderQuota(runtime);
 
-      const first = quota.get();
-      scope = "account-b";
-      const second = quota.get();
-      await second;
-      expect(firstSettled).toBe(false);
+      const first = service.requestRefresh({ vendor: "codex" });
+      await expect.poll(() => existsSync(pidFile(1)), { timeout: 15_000 }).toBe(true);
+      const second = service.requestRefresh({ vendor: "codex", force: true });
+      await expect.poll(() => existsSync(pidFile(2)), { timeout: 15_000 }).toBe(true);
+      const pids = [readPidFile(pidFile(1)), readPidFile(pidFile(2))];
+      expect(service.snapshot().vendors).toEqual([expect.objectContaining({ vendor: "codex", refreshing: true })]);
 
-      let closed = false;
-      const closing = quota.close().then(() => {
-        closed = true;
-      });
-      await Promise.resolve();
-      expect(closed).toBe(false);
-      releaseFirst();
-      await closing;
-      await first;
-      expect(firstSettled).toBe(true);
+      await service.close();
+      for (const pid of pids) expect(isAlive(pid)).toBe(false);
+      expect(readLedgerFile(file)).toEqual([]);
+      await Promise.all([first, second]);
     });
 
     it("S3b: SelfReloadController.close() waits for an aborted staged web build to finish exiting", async () => {

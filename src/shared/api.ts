@@ -331,9 +331,23 @@ export interface ModelsResponse {
   catalogs: ModelCatalog[];
 }
 
+export type QuotaRefreshOutcome = "ok" | "unavailable" | "failed";
+
+/** One quota-capable vendor whose CLI is installed. fetchedAt is the probe start time of the readings in groups. */
+export interface VendorQuotaStatus {
+  vendor: AgentVendor;
+  fetchedAt: number | null;
+  refreshing: boolean;
+  lastAttempt: { at: number; outcome: QuotaRefreshOutcome } | null;
+}
+
+/** groups holds the last good reading per vendor; daemons older than vendors status omit it. */
 export interface QuotaResponse {
   groups: Array<{ vendor?: AgentVendor; id: string; windows: Partial<Record<QuotaWindowKey, RateLimitWindow>> }>;
+  vendors?: VendorQuotaStatus[];
 }
+
+export const QUOTA_REFRESH_PARAM = "refresh";
 
 export interface ComposerCommand {
   name: string;

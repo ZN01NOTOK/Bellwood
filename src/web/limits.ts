@@ -7,6 +7,8 @@ export const COMPOSER_SINGLE_ROW_SLACK_PX = 4;
 export const COMPOSER_WRAP_PROBE_CHARS = 512;
 export const SECOND_TICK_MS = 1_000;
 export const MINUTE_TICK_MS = 60_000;
+// Usage re-reads the daemon snapshot this often only while a vendor probe is in flight.
+export const QUOTA_REFRESHING_POLL_MS = 1_000;
 
 // Workbench column widths are rem so they follow the interface scale.
 export const SHELL_RAIL_REM = 4.5;
@@ -48,6 +50,7 @@ export const TOPBAR_ROUTER_INPUT_MAX_REM = 35;
 export const TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM = 32;
 
 export const FEISHU_SETUP_POLL_MS = 3_000;
+export const MAX_SIDE_CHAT_RETURN_TARGETS = 64;
 
 export const TERMINAL_XTERM_SCROLLBACK_LINES = 2_000;
 export const TERMINAL_PANE_HEIGHT_REM = { min: 9.5, default: 16.5, max: 36 } as const;

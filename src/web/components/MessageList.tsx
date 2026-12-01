@@ -83,6 +83,7 @@ export const MessageList = memo(function MessageList({
   stepStartedAt = null,
   statusAgent,
   streamingText,
+  intro,
   footer,
   leanReports = false,
 }: {
@@ -102,6 +103,7 @@ export const MessageList = memo(function MessageList({
   stepStartedAt?: number | null;
   statusAgent?: AgentIdentity;
   streamingText?: string | null;
+  intro?: React.ReactNode;
   footer?: React.ReactNode;
   leanReports?: boolean;
 }) {
@@ -156,7 +158,7 @@ export const MessageList = memo(function MessageList({
     ? null
     : { key: liveKey, status, stepStartedAt, streamingText };
   const typing = busy && liveTurn === null && statusAgent !== undefined;
-  const empty = items.length === 0 && pending.length === 0 && !busy && !hasMore && footer == null;
+  const empty = items.length === 0 && pending.length === 0 && !busy && !hasMore && intro == null && footer == null;
 
   const enterItemAt = (index: number): EnterItem => {
     if (index >= items.length) {
@@ -191,6 +193,7 @@ export const MessageList = memo(function MessageList({
               {older === "error" ? "Couldn't load. Click to retry" : older === "loading" ? "Loading…" : "Load earlier messages"}
             </button>
           )}
+          {!hasMore && intro}
           {empty && <EmptyConversation identity={statusAgent} />}
           <div ref={listRef} className="relative w-full shrink-0" style={{ height: virtualizer.getTotalSize() }} onFocus={onFocus} onBlur={onBlur}>
             {virtualizer.getVirtualItems().map((row) => (

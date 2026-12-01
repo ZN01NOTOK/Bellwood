@@ -1,3 +1,4 @@
+import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { ReadonlyPolicy } from "../../shared/index.ts";
@@ -12,7 +13,6 @@ export const PI_READONLY_CLI_ARGS: readonly string[] = ["--exclude-tools", "edit
 
 const PI_RUNTIME_DIRS: readonly string[] = ["sessions", "logs"];
 
-const PI_READONLY_CACHE_DIRS: readonly string[] = [".cache", "Library/Caches", ".npm"];
 
 const PI_SELF_READABLE_CONFIG_FILES: readonly string[] = ["auth.json", "models.json"];
 
@@ -49,7 +49,7 @@ export function piReadonlySandboxInput(input: {
   const writableDirs = [
     ...PI_RUNTIME_DIRS.map((d) => `${configDir}/${d}`),
     ...(sessionDirOverride ? [trimSlash(real(sessionDirOverride))] : []),
-    ...PI_READONLY_CACHE_DIRS.map((d) => `${home}/${d}`),
+    ...writableStandardCaches(home, input.policy),
   ];
 
   const cmpKey = (p: string) => trimSlash(p).replace(/\\/g, "/").toLowerCase();

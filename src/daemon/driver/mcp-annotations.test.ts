@@ -25,3 +25,23 @@ it("reuses a catalog when only the session read scope changes", async () => {
     await svc.close();
   }
 });
+
+it("discovers npx tools again when npm can select a different installed server", async () => {
+  const configPath = fileURLToPath(import.meta.url);
+  let installed = "first";
+  const svc = createReadonlyMcpCatalogService({ listTools: async () => [{ name: installed, annotations: null }], adapters: { agy: {
+    supportsSseMcp: false,
+    scanMcp: () => ({ configPath, servers: { docs: { transport: "stdio", command: "npx", args: ["-y", "docs"], env: {} } }, nonSyncable: [] }),
+    planMcpPatch: () => ({ configPath, nextContent: null }),
+    skillTarget: () => ({ mode: "native" }),
+  } } });
+  const homeDir = tmpdir();
+  const input = { vendor: "agy" as const, servers: ["docs"], homeDir, env: {}, policy: buildReadonlyPolicy({ homeDir, stateDir: homeDir }) };
+  try {
+    expect((await svc.probeForLaunch(input)).docs?.tools).toEqual({ first: null });
+    installed = "second";
+    expect((await svc.probeForLaunch(input)).docs?.tools).toEqual({ second: null });
+  } finally {
+    await svc.close();
+  }
+});

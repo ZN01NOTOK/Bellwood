@@ -226,6 +226,11 @@ function withNodePath(env: NodeJS.ProcessEnv, prefix: string): NodeJS.ProcessEnv
   return { ...env, [key]: existing ? `${prefix};${existing}` : prefix };
 }
 
+/** The node.exe an npm .cmd shim in `directory` would start, or null when it would start something else. */
+export function resolveCmdShimNode(directory: string, env: NodeJS.ProcessEnv): string | null {
+  return resolveShimNode(directory, env, statFile);
+}
+
 export type WindowsCmdShimResolution = {
   program: string;
   prefixArgs: readonly string[];

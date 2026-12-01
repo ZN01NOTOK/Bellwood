@@ -1,3 +1,4 @@
+import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { armPostAckInterruptEscalation } from "../../daemon/driver/stop-coordination.ts";
 import { claudeChecklistFromToolResult, claudeChecklistFromToolUse, createClaudeChecklistState } from "./checklist.ts";
@@ -371,13 +372,13 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       };
       const privateTmp = realOrSelf(files.tmpDir);
       const home = realOrSelf(homedir());
-      const claudeDirs = [join(home, ".claude"), join(home, ".cache"), join(home, ".npm")].filter((d) => existsSync(d)).map(realOrSelf);
+      const cliDir = join(home, ".claude");
       const roProtectedRoots = files.writeScope?.protectedRoots ?? files.readonly.protectedRoots;
       const roInput: ReadonlySandboxInput = {
         tmpDir: privateTmp,
         ...(files.readonly.stateDir ? { stateDir: files.readonly.stateDir } : {}),
         ...(roProtectedRoots ? { protectedRoots: roProtectedRoots } : {}),
-        writableDirs: claudeDirs,
+        writableDirs: [...(existsSync(cliDir) ? [realOrSelf(cliDir)] : []), ...writableStandardCaches(home, { ...files.readonly, protectedRoots: roProtectedRoots }, this.#platform)],
         writableFileRegexes: [],
         secretPaths: [
           ...new Set([

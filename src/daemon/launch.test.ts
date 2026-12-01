@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -58,8 +58,8 @@ describe("prepareLaunch（M2、M3）", () => {
       return tmp;
     },
   };
-  const make = (basePath = "/usr/bin:/bin", osSandboxed = true) =>
-    createLaunchPreparer({ sessionTmp,
+  const make = (basePath = "/usr/bin:/bin", osSandboxed = true, env?: NodeJS.ProcessEnv) =>
+    createLaunchPreparer({ sessionTmp, env,
       launchDir,
       // 数据目录：临时目录本身（Worker 的 worktree 建在它下面）
       dataDir: dir,
@@ -208,6 +208,36 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(taskGraphSkillCatalogEntry()).not.toContain("## 建图");
   });
 
+  it("leaves the inherited npm cache to npm for normal Worker launches", async () => {
+    contexts.set(9, workerContext());
+    const cache = join(dir, "host-cache");
+    const files = await make(undefined, true, { Npm_Config_Cache: cache })(row(9, dir, "worker"));
+    const config = JSON.parse(readFileSync(join(launchDir, "9", "bin", "npx.json"), "utf8"));
+    expect(Object.keys(files.env).filter((key) => /^npm_config_cache$/i.test(key))).toEqual([]);
+    expect(config.isolatedCache).toBeUndefined();
+    expect(config.injected.npm_config_cache).toBeUndefined();
+  });
+
+  it("records the npm cache it replaces for read-only Worker launches", async () => {
+    contexts.set(9, workerContext({ readonly: true }));
+    const cache = join(dir, "host-cache");
+    const files = await make(undefined, true, { Npm_Config_Cache: cache })({ ...row(9, dir, "worker"), vendor: "agy" });
+    const config = JSON.parse(readFileSync(join(launchDir, "9", "bin", "npx.json"), "utf8"));
+    expect(files.env.Npm_Config_Cache).toBe(config.isolatedCache);
+    expect(config.injected.Npm_Config_Cache).toBe(config.isolatedCache);
+    expect(config.inherited).toMatchObject({ Npm_Config_Cache: cache, npm_config_cache: null });
+  });
+
+  it.skipIf(process.platform === "win32")("prepares a Worker through a trusted data-root alias", async () => {
+    const alias = join(dir, "alias");
+    symlinkSync(dir, alias, "dir");
+    launchDir = join(alias, "state", "launch");
+    const cwd = join(dir, "worktree");
+    contexts.set(9, workerContext({ worktreePath: cwd }));
+    const files = await make()(row(9, cwd, "worker"));
+    expect(readFileSync(join(files.env.PLUGIN_DATA!, "cd4a.config.json"), "utf8")).toContain("chromeArg");
+  });
+
   it("Worker：不写、不挂任务图技能（没有 skillsDir，提示词里没有路径）；启动目录里残留的也删掉", async () => {
     contexts.set(9, workerContext());
     const stale = join(launchDir, "9", "skills", TASK_GRAPH_SKILL_NAME);
@@ -281,7 +311,7 @@ describe("prepareLaunch（M2、M3）", () => {
     expect(prompt).toBe(buildWorkerPrompt(workerContext({ worktreePath: worktree }), worktree));
     expect(prompt).not.toContain("先问用户的事");
     expect(JSON.parse(readFileSync(files.settingsFile!, "utf8"))).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
-    expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
+    expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
     expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     // 可写范围：数据目录里只有自己的 worktree
     expect(files.writeScope).toMatchObject({ dataDir: dir, protectedRoots: [dir], writableDirs: [worktree] });
@@ -383,7 +413,7 @@ describe("prepareLaunch（M2、M3）", () => {
       const files = await make()({ ...row(9, dir, "worker"), vendor });
       expect(files.settingsFile, vendor).toBeUndefined();
       for (const key of Object.keys(WORKER_ENV)) expect(files.env[key], `${vendor}:${key}`).toBeUndefined();
-      expect(files.env).toMatchObject({ [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
+      expect(files.env).toMatchObject({ [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
     }
   });
 

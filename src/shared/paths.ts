@@ -3,6 +3,7 @@ import { existsSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve, win32 } from "node:path";
 import { LRUCache } from "lru-cache";
+import { winPathEntries } from "./path-entries.ts";
 import { ENV_HOME, PM_MEMORY_INDEX_FILE, WIN_EXEC_RESOLVE_CACHE_MAX } from "./limits.ts";
 import { DATA_DIR_NAME } from "./names.ts";
 import { VENDOR_PATHS } from "../vendors/paths-registry.ts";
@@ -211,9 +212,7 @@ export function findExecutable(
       return null;
     }
     if (envPath) {
-      for (const rawDir of envPath.split(win32.delimiter)) {
-        const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
-        if (!dir) continue;
+      for (const dir of winPathEntries(envPath)) {
         const hit = findWinCandidateInDir(dir, cmd, exts);
         if (hit !== null) return hit;
       }

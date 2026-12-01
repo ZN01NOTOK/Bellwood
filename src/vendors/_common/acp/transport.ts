@@ -1,7 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { writableStandardCaches } from "../../../daemon/driver/sandbox-runtime.ts";
 import {
   RequestError,
   client,
@@ -27,19 +27,10 @@ export async function buildAcpReadonlySandboxInput(
   const { row } = launch;
   const homeDir = realpathOrSelf(homedir());
   const realCwd = realpathOrSelf(row.cwd);
-  const defaultCaches = [
-    join(homeDir, ".cache"),
-    join(homeDir, "Library", "Caches"),
-    join(homeDir, ".npm"),
-  ];
+  const roProtectedRoots = launch.files.writeScope?.protectedRoots ?? policy.protectedRoots;
+  const caches = writableStandardCaches(homeDir, { ...policy, protectedRoots: roProtectedRoots });
   const extraDirs = sandboxCfg?.writableDirs?.(homeDir, realCwd, launch) ?? [];
-  const writableDirs = [
-    ...new Set(
-      [...defaultCaches, ...extraDirs]
-        .filter((d) => existsSync(d))
-        .map(realpathOrSelf),
-    ),
-  ];
+  const writableDirs = [...new Set([...caches, ...extraDirs.filter(d => existsSync(d)).map(realpathOrSelf)])];
   const writableFileGlobs = [
     ...(sandboxCfg?.writableFileGlobs?.(homeDir, realCwd, launch) ?? []),
   ];
@@ -56,7 +47,6 @@ export async function buildAcpReadonlySandboxInput(
         ]
       : [...new Set(policySecretPaths)];
   const secretPaths = allSecretPaths.filter((p) => !readableFiles.includes(p));
-  const roProtectedRoots = launch.files.writeScope?.protectedRoots ?? policy.protectedRoots;
 
   return {
     input: {

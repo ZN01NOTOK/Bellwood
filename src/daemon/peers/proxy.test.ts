@@ -275,6 +275,25 @@ describe("WebSocket 转发", () => {
     return { bootId, seq };
   }
 
+  it("forwards input and output on a trusted device's terminal socket", async () => {
+    const { a, up } = await entryAndUpstream();
+    const path = API_PATHS.terminalWs(randomUUID());
+    const paths: string[] = [];
+    upstreamWebSocket(up).on("connection", (socket, req) => {
+      paths.push(req.url!);
+      socket.on("message", () => socket.send(JSON.stringify({ type: "output", data: "ready" })));
+    });
+    const ws = open(a, `/d/${up.id}${path}`);
+    try {
+      await ws.opened;
+      ws.socket.send(JSON.stringify({ type: "input", data: "\r" }));
+      await expect.poll(() => ws.messages).toContainEqual({ type: "output", data: "ready" });
+      expect(paths).toEqual([path]);
+    } finally {
+      ws.socket.close();
+    }
+  });
+
   it("uses the target boot and forwards its resync when the entry boot is used instead", async () => {
     const [entry, target] = await paired();
     const prefix = `/d/${target.id}`;

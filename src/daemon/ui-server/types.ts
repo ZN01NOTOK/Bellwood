@@ -21,6 +21,7 @@ import type { PushSubscriptionRecord } from "../push/subscriptions.ts";
 import type { ResourceInspector } from "../resources/index.ts";
 import type { RouterDispatcher, RouterTargetPort } from "../router/index.ts";
 import type { Db } from "../store/index.ts";
+import type { TerminalManager } from "../terminal/manager.ts";
 import type { UpdateChecker } from "../update-checker.ts";
 import type { VendorSyncService } from "../vendor-sync/index.ts";
 
@@ -65,6 +66,7 @@ export interface UiServerOptions {
   };
   update?: UpdateChecker;
   resources?: ResourceInspector;
+  terminals?: TerminalManager;
 }
 
 export const DESKTOP_PRODUCT = "fusa" as const;

@@ -130,6 +130,7 @@ pub fn run_sandbox_probe(custom_state_dir: Option<&Path>) -> io::Result<()> {
     ];
     let code = run_session(RunSessionSpec {
         sandbox: &sandbox,
+        terminal: false,
         ctrl_pipe: None,
         cwd: Some(&allowed_dir),
         raw_tail: None,

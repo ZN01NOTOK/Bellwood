@@ -229,6 +229,10 @@ interface ScenarioPair {
  */
 function cacheReuseRegressions(id: string, b: ScenarioAggregate, h: ScenarioAggregate): string[] {
   const reasons: string[] = [];
+  if (h.minHit === null && h.meanUncached === null && (b.minHit !== null || b.meanUncached !== null)) {
+    reasons.push(`${id}: head missing single-request turnUsage metrics while base recorded cache reuse`);
+    return reasons;
+  }
   if (h.minHit !== null && h.minHit < PRODUCT_EVAL_MIN_TURN_HIT - EPSILON) {
     reasons.push(`${id}: single-request turn hit(t) ${h.minHit.toFixed(3)} below ${PRODUCT_EVAL_MIN_TURN_HIT.toFixed(2)}`);
   } else if (h.minHit !== null && b.minHit !== null && h.minHit < b.minHit - (b.hitSpread ?? 0) - EPSILON) {

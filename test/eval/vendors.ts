@@ -1,6 +1,7 @@
 // Per-vendor runtime for real-model compare: the real CLI binary, a cheap probe model, and the sandbox state the CLI writes.
 import { join } from "node:path";
 import { AGENT_VENDORS, vendorSpec, type AgentVendor } from "../../src/shared/vendors.ts";
+import { PROMPT_NONCE_CHANNELS, type PromptNonceChannel } from "./fakes/claude-router.ts";
 
 export interface VendorRuntime {
   vendor: AgentVendor;
@@ -40,7 +41,10 @@ export function ownSandboxOffArgs(vendor: AgentVendor): readonly string[] {
   return vendorSpec(vendor).capabilities.ownSandboxOffArgs ?? [];
 }
 
-/** Vendors whose router can prepend a per-run nonce line to PM C's prompt (flag rewrite or JSON-RPC stdin patch). */
+// Compile-time check: every AgentVendor must declare its real prompt-nonce channel in claude-router.ts.
+const VERIFIED_PROMPT_NONCE_CHANNELS: Readonly<Record<AgentVendor, PromptNonceChannel>> = PROMPT_NONCE_CHANNELS;
+
+/** True only when claude-router rewrites this vendor's actual system prompt channel. */
 export function supportsPromptNonce(vendor: AgentVendor): boolean {
-  return vendor !== "agy";
+  return VERIFIED_PROMPT_NONCE_CHANNELS[vendor] !== "none";
 }

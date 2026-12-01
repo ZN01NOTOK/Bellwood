@@ -8,9 +8,23 @@
 // 配置在 EVAL_ROUTER_CONFIG 指的 JSON 文件里（RouterConfig）。用 process.execve 换掉自己：进程号不变，守护进程按进程组管它照常管得住。
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { SESSION_TMP_DIR_PREFIX } from "../../../src/shared/limits.ts";
+
+export type PromptNonceChannel = "flag_file" | "deepseek_patch" | "codex_rpc" | "acp_rpc" | "none";
+
+/** Single source of truth linking each vendor's real prompt channel to the router's nonce rewriter. */
+export const PROMPT_NONCE_CHANNELS = {
+  claude: "flag_file",
+  codex: "codex_rpc",
+  agy: "none",
+  pi: "flag_file",
+  deepseek: "deepseek_patch",
+  cursor: "acp_rpc",
+  opencode: "acp_rpc",
+  kimi: "acp_rpc",
+} as const satisfies Record<string, PromptNonceChannel>;
 
 export interface RouterConfig {
   mode: "scripted" | "real";
@@ -34,7 +48,16 @@ export interface RouterConfig {
 }
 
 const WORKER_MARK = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
-const ACP_VENDORS = new Set(["deepseek", "cursor", "opencode", "kimi"]);
+const ACP_RPC_VENDORS = new Set(["deepseek", "cursor", "opencode", "kimi"]);
+const INFO_FLAGS = new Set(["--version", "-V", "--help", "-h"]);
+const CODEX_VALUE_FLAGS = new Set(["-c", "--config", "-C", "--cd", "-p", "--profile", "-m", "--model", "-s", "--sandbox", "-a", "--ask-for-approval", "--enable", "--disable", "--add-dir", "-i", "--image"]);
+const CURSOR_VALUE_FLAGS = new Set(["--sandbox", "--model", "--output-format", "--workspace", "--api-key", "--resume", "--mode"]);
+const AGY_VALUE_FLAGS = new Set(["--output-format", "-p", "--prompt", "--model", "--effort", "--sandbox"]);
+const OPENCODE_VALUE_FLAGS = new Set(["--model", "-m", "--agent", "--format"]);
+const KIMI_VALUE_FLAGS = new Set(["--model", "-m", "--config", "--work-dir"]);
+const DEEPSEEK_VALUE_FLAGS = new Set(["--profile", "--patch", "--config"]);
+const PI_VALUE_FLAGS = new Set(["--mode", "--session", "--session-id", "--model", "--thinking", "--append-system-prompt", "--skill", "--exclude-tools", "--fork"]);
+const CLAUDE_VALUE_FLAGS = new Set(["--input-format", "--output-format", "--session-id", "--resume", "--model", "--effort", "--append-system-prompt-file", "--settings", "--plugin-dir", "--permission-prompt-tool", "--add-dir"]);
 
 export function isWorkerEnv(env: NodeJS.ProcessEnv): boolean {
   return env[WORKER_MARK] === "1";
@@ -43,6 +66,70 @@ export function isWorkerEnv(env: NodeJS.ProcessEnv): boolean {
 function isSessionTmpWorker(env: NodeJS.ProcessEnv): boolean {
   const dir = env.TMPDIR ?? env.TEMP ?? env.TMP ?? "";
   return dir !== "" && basename(dir).startsWith(SESSION_TMP_DIR_PREFIX);
+}
+
+function isWorkerProcess(vendor: string, env: NodeJS.ProcessEnv): boolean {
+  return vendor === "claude" ? isWorkerEnv(env) || isSessionTmpWorker(env) : isSessionTmpWorker(env);
+}
+
+function hasTopLevelInfoFlag(args: readonly string[], valueFlags: ReadonlySet<string>): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i]!;
+    if (a === "--") return false;
+    if (INFO_FLAGS.has(a)) return true;
+    if (valueFlags.has(a)) i += 1;
+  }
+  return false;
+}
+
+function firstSubcommand(args: readonly string[], valueFlags: ReadonlySet<string>): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i]!;
+    if (a === "--") return args[i + 1] ?? null;
+    if (INFO_FLAGS.has(a)) return null;
+    if (valueFlags.has(a)) {
+      i += 1;
+      continue;
+    }
+    if (a.startsWith("-")) continue;
+    return a;
+  }
+  return null;
+}
+
+function flagValue(args: readonly string[], flag: string, valueFlags: ReadonlySet<string>): string | null {
+  const prefix = `${flag}=`;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i]!;
+    if (a === "--") return null;
+    if (a === flag) return args[i + 1] ?? null;
+    if (a.startsWith(prefix)) return a.slice(prefix.length);
+    if (valueFlags.has(a)) i += 1;
+  }
+  return null;
+}
+
+function isSessionLaunchArgs(vendor: string, args: readonly string[]): boolean {
+  switch (vendor) {
+    case "codex":
+      return !hasTopLevelInfoFlag(args, CODEX_VALUE_FLAGS) && firstSubcommand(args, CODEX_VALUE_FLAGS) === "app-server";
+    case "cursor":
+      return !hasTopLevelInfoFlag(args, CURSOR_VALUE_FLAGS) && firstSubcommand(args, CURSOR_VALUE_FLAGS) === "acp";
+    case "agy":
+      return !hasTopLevelInfoFlag(args, AGY_VALUE_FLAGS) && firstSubcommand(args, AGY_VALUE_FLAGS) === "acp";
+    case "opencode":
+      return !hasTopLevelInfoFlag(args, OPENCODE_VALUE_FLAGS) && firstSubcommand(args, OPENCODE_VALUE_FLAGS) === "acp";
+    case "kimi":
+      return !hasTopLevelInfoFlag(args, KIMI_VALUE_FLAGS) && firstSubcommand(args, KIMI_VALUE_FLAGS) === "acp";
+    case "deepseek":
+      return !hasTopLevelInfoFlag(args, DEEPSEEK_VALUE_FLAGS) && flagValue(args, "--profile", DEEPSEEK_VALUE_FLAGS) === "acp" && !args.includes("--dump-config");
+    case "pi":
+      return !hasTopLevelInfoFlag(args, PI_VALUE_FLAGS) && flagValue(args, "--mode", PI_VALUE_FLAGS) === "rpc" && !args.includes("--list-models");
+    case "claude":
+      return !hasTopLevelInfoFlag(args, CLAUDE_VALUE_FLAGS) && args.includes("-p") && flagValue(args, "--input-format", CLAUDE_VALUE_FLAGS) === "stream-json";
+    default:
+      return false;
+  }
 }
 
 /** 把 --settings 换成关掉 claude 自带沙箱的一份（内容哈希做文件名，同样的设置只写一次）。 */
@@ -62,12 +149,61 @@ export function settingsWithoutOwnSandbox(args: string[], settingsDir: string): 
 
 const PROMPT_FILE_FLAGS = ["--append-system-prompt-file", "--append-system-prompt"] as const;
 
+function patchDeepSeekPromptPatch(args: string[], nonce: NonNullable<RouterConfig["promptNonce"]>, settingsDir: string): string[] {
+  const escapedLine = nonce.line.replace(/\{(?=\{)/g, "{\u200b");
+  let out: string[] | null = null;
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    const inline = token.startsWith("--patch=");
+    if (token !== "--patch" && !inline) continue;
+    const rawPath = inline ? token.slice("--patch=".length) : args[i + 1];
+    if (!rawPath || !existsSync(rawPath)) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(rawPath, "utf8")) as unknown;
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    let changed = false;
+    const nextEntries = parsed.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+      const rec = entry as { id?: unknown; config?: unknown };
+      if (rec.id !== "system-prompt" || !rec.config || typeof rec.config !== "object" || Array.isArray(rec.config)) return entry;
+      const cfg = rec.config as Record<string, unknown>;
+      if (typeof cfg.personaSuffix !== "string" || !cfg.personaSuffix.includes(nonce.marker)) return entry;
+      changed = true;
+      return { ...rec, config: { ...cfg, personaSuffix: `${escapedLine}\n${cfg.personaSuffix}` } };
+    });
+    if (!changed) continue;
+    const body = `${JSON.stringify(nextEntries, null, 2)}\n`;
+    mkdirSync(settingsDir, { recursive: true });
+    const file = join(settingsDir, `dsh-prompt-${createHash("sha256").update(body).digest("hex").slice(0, 16)}.patch.json`);
+    writeFileSync(file, body, { mode: 0o600 });
+    out ??= [...args];
+    if (inline) out[i] = `--patch=${file}`;
+    else out[i + 1] = file;
+  }
+  return out ?? args;
+}
+
 /** Copy the launch prompt with the nonce line on top when it belongs to the marked PM; other prompts pass through. */
-export function promptWithNonce(args: string[], nonce: RouterConfig["promptNonce"], settingsDir: string): string[] {
+export function promptWithNonce(args: string[], nonce: RouterConfig["promptNonce"], settingsDir: string, vendor?: string): string[] {
   if (nonce === undefined) return args;
-  const i = args.findIndex((a) => (PROMPT_FILE_FLAGS as readonly string[]).includes(a));
+  const channel = vendor === undefined ? undefined : PROMPT_NONCE_CHANNELS[vendor as keyof typeof PROMPT_NONCE_CHANNELS];
+  if (channel === "deepseek_patch") return patchDeepSeekPromptPatch(args, nonce, settingsDir);
+  if (channel !== undefined && channel !== "flag_file") return args;
+  if (vendor === undefined && args.some((a) => a === "--patch" || a.startsWith("--patch="))) {
+    const patchedDsh = patchDeepSeekPromptPatch(args, nonce, settingsDir);
+    if (patchedDsh !== args) return patchedDsh;
+  }
+  const flags: readonly string[] =
+    vendor === "claude" ? ["--append-system-prompt-file"] : vendor === "pi" ? ["--append-system-prompt"] : PROMPT_FILE_FLAGS;
+  const i = args.findIndex((a) => flags.includes(a));
   if (i < 0 || args[i + 1] === undefined) return args;
-  const text = readFileSync(args[i + 1]!, "utf8");
+  const target = args[i + 1]!;
+  if (!existsSync(target)) return args;
+  const text = readFileSync(target, "utf8");
   if (!text.includes(nonce.marker)) return args;
   mkdirSync(settingsDir, { recursive: true });
   const body = `${nonce.line}\n${text}`;
@@ -76,16 +212,38 @@ export function promptWithNonce(args: string[], nonce: RouterConfig["promptNonce
   return [...args.slice(0, i + 1), file, ...args.slice(i + 2)];
 }
 
-function prependOwnSandboxOffArgs(args: string[], offArgs: readonly string[] | undefined): string[] {
-  if (!offArgs || offArgs.length === 0 || args.includes("--version") || args.includes("-V")) return args;
-  if (offArgs.every((a) => args.includes(a))) return args;
+function prependOwnSandboxOffArgs(vendor: string, args: string[], offArgs: readonly string[] | undefined): string[] {
+  if (!offArgs || offArgs.length === 0 || !isSessionLaunchArgs(vendor, args)) return args;
+  for (let i = 0; i + offArgs.length <= args.length; i += 1) {
+    if (offArgs.every((token, offset) => args[i + offset] === token)) return args;
+  }
   return [...offArgs, ...args];
+}
+
+function patchTextBlockList(blocks: unknown, nonce: NonNullable<RouterConfig["promptNonce"]>, firstOnly: boolean): unknown[] | null {
+  if (!Array.isArray(blocks)) return null;
+  const limit = firstOnly ? Math.min(1, blocks.length) : blocks.length;
+  for (let i = 0; i < limit; i += 1) {
+    const block = blocks[i] as { type?: unknown; text?: unknown } | null;
+    if (block?.type === "text" && typeof block.text === "string" && block.text.includes(nonce.marker)) {
+      return [...blocks.slice(0, i), { ...block, text: `${nonce.line}\n${block.text}` }, ...blocks.slice(i + 1)];
+    }
+  }
+  return null;
+}
+
+function patchAcpSystemPrompt(raw: unknown, nonce: NonNullable<RouterConfig["promptNonce"]>): unknown | null {
+  if (typeof raw === "string") return raw.includes(nonce.marker) ? `${nonce.line}\n${raw}` : null;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const sp = raw as Record<string, unknown>;
+  const content = patchTextBlockList(sp.content, nonce, false);
+  return content === null ? null : { ...sp, content };
 }
 
 /**
  * Rewrites one JSON-RPC stdin line for a sandboxed non-claude PM:
  * - codex turn/start gets externalSandbox so codex does not nest Seatbelt inside pm-sandbox.sb;
- * - codex thread/start|resume and ACP session/new|prompt prepend the control nonce line for PM C.
+ * - codex thread/start|resume and ACP session/new|resume|load|prompt prepend the control nonce line for PM C.
  */
 export function patchRpcStdinLine(vendor: string, line: string, nonce?: RouterConfig["promptNonce"]): string {
   if (line.trim() === "") return line;
@@ -116,36 +274,38 @@ export function patchRpcStdinLine(vendor: string, line: string, nonce?: RouterCo
       nextParams.developerInstructions = `${nonce.line}\n${params.developerInstructions}`;
       changed = true;
     }
-  } else if (nonce !== undefined && ACP_VENDORS.has(vendor)) {
-    if (msg.method === "session/new" && typeof params.systemPrompt === "string" && params.systemPrompt.includes(nonce.marker)) {
-      nextParams.systemPrompt = `${nonce.line}\n${params.systemPrompt}`;
-      changed = true;
-    } else if (msg.method === "session/prompt" && Array.isArray(params.prompt)) {
-      const blocks = params.prompt as Array<{ type?: unknown; text?: unknown }>;
-      const first = blocks[0];
-      if (first?.type === "text" && typeof first.text === "string" && first.text.includes(nonce.marker)) {
-        nextParams.prompt = [{ ...first, text: `${nonce.line}\n${first.text}` }, ...blocks.slice(1)];
+  } else if (nonce !== undefined && ACP_RPC_VENDORS.has(vendor)) {
+    if (msg.method === "session/new" || msg.method === "session/resume" || msg.method === "session/load") {
+      const patched = patchAcpSystemPrompt(params.systemPrompt, nonce);
+      if (patched !== null) {
+        nextParams.systemPrompt = patched;
+        changed = true;
+      }
+    } else if (msg.method === "session/prompt") {
+      const patched = patchTextBlockList(params.prompt, nonce, true);
+      if (patched !== null) {
+        nextParams.prompt = patched;
         changed = true;
       }
     }
   }
 
-  return changed ? JSON.stringify({ ...msg, params: nextParams }) : line;
+  return changed ? JSON.stringify({ ...msg, params: nextParams }).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029") : line;
 }
 
 export function needsRpcStdinPatch(config: RouterConfig, args: string[], env: NodeJS.ProcessEnv): boolean {
   const vendor = config.vendor ?? "claude";
-  if (config.mode === "scripted" || vendor === "claude" || vendor === "pi") return false;
-  if (isSessionTmpWorker(env) || args.includes("--version") || args.includes("-V")) return false;
-  if (vendor === "codex") return args[0] === "app-server";
-  return config.promptNonce !== undefined && ACP_VENDORS.has(vendor);
+  if (config.mode === "scripted" || isWorkerProcess(vendor, env) || !isSessionLaunchArgs(vendor, args)) return false;
+  const channel = PROMPT_NONCE_CHANNELS[vendor as keyof typeof PROMPT_NONCE_CHANNELS];
+  if (channel === "codex_rpc") return true;
+  return config.promptNonce !== undefined && channel === "acp_rpc";
 }
 
 /** 分流结果：要 execve 的程序和完整参数（含 argv[0]）。 */
 export function route(config: RouterConfig, args: string[], env: NodeJS.ProcessEnv): { file: string; argv: string[] } {
   const vendor = config.vendor ?? "claude";
   const claude = vendor === "claude";
-  const worker = claude ? isWorkerEnv(env) || isSessionTmpWorker(env) : isSessionTmpWorker(env);
+  const worker = isWorkerProcess(vendor, env);
   if (config.mode === "scripted" || (claude && worker && config.realWorkers !== true)) {
     return { file: config.node, argv: [config.node, config.fakeClaude, ...args] };
   }
@@ -154,13 +314,29 @@ export function route(config: RouterConfig, args: string[], env: NodeJS.ProcessE
   if (worker) return { file: config.realCli, argv: [config.realCli, ...args] };
   if (!config.sandbox) throw new Error("真模型必须使用 preflight 沙箱");
   const patched = claude
-    ? promptWithNonce(settingsWithoutOwnSandbox(args, config.settingsDir), config.promptNonce, config.settingsDir)
-    : promptWithNonce(prependOwnSandboxOffArgs(args, config.ownSandboxOffArgs), config.promptNonce, config.settingsDir);
+    ? promptWithNonce(settingsWithoutOwnSandbox(args, config.settingsDir), config.promptNonce, config.settingsDir, vendor)
+    : isSessionLaunchArgs(vendor, args)
+      ? promptWithNonce(prependOwnSandboxOffArgs(vendor, args, config.ownSandboxOffArgs), config.promptNonce, config.settingsDir, vendor)
+      : args;
   return { file: config.sandbox.exec, argv: [config.sandbox.exec, "-f", config.sandbox.profile, config.realCli, ...patched] };
+}
+
+function recordProcessGroup(pidFile: string | undefined, pid: number): void {
+  if (!pidFile) return;
+  try {
+    appendFileSync(pidFile, `${pid}\n`);
+  } catch {
+    // Real Workers inside daemon OS sandboxes cannot write to the eval run directory; the daemon reaps them.
+  }
 }
 
 function runWithStdinPatch(file: string, argv: string[], vendor: string, nonce: RouterConfig["promptNonce"]): void {
   const child = spawn(file, argv.slice(1), { stdio: ["pipe", "inherit", "inherit"] });
+  child.stdin.on("error", () => {});
+  process.stdin.on("error", () => {});
+  const writeLine = (text: string) => {
+    if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.write(text);
+  };
   let buf = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk: string) => {
@@ -170,19 +346,27 @@ function runWithStdinPatch(file: string, argv: string[], vendor: string, nonce: 
       if (nl < 0) break;
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
-      child.stdin.write(`${patchRpcStdinLine(vendor, line, nonce)}\n`);
+      writeLine(`${patchRpcStdinLine(vendor, line, nonce)}\n`);
     }
   });
   process.stdin.on("end", () => {
-    if (buf.length > 0) child.stdin.write(patchRpcStdinLine(vendor, buf, nonce));
-    child.stdin.end();
+    if (buf.length > 0) writeLine(patchRpcStdinLine(vendor, buf, nonce));
+    if (!child.stdin.destroyed && !child.stdin.writableEnded) child.stdin.end();
   });
-  for (const sig of ["SIGTERM", "SIGINT"] as const) {
-    process.on(sig, () => {
-      if (child.pid) child.kill(sig);
-    });
-  }
+  const forwardSignal = (sig: NodeJS.Signals) => {
+    if (child.pid) child.kill(sig);
+  };
+  const onSigterm = () => forwardSignal("SIGTERM");
+  const onSigint = () => forwardSignal("SIGINT");
+  process.on("SIGTERM", onSigterm);
+  process.on("SIGINT", onSigint);
+  child.on("error", (err) => {
+    process.stderr.write(`router spawn failed (${file}): ${err.message}\n`);
+    process.exit(1);
+  });
   child.on("exit", (code, signal) => {
+    process.off("SIGTERM", onSigterm);
+    process.off("SIGINT", onSigint);
     if (signal) process.kill(process.pid, signal);
     else process.exit(code ?? 1);
   });
@@ -195,7 +379,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   const config = JSON.parse(readFileSync(configFile, "utf8")) as RouterConfig;
-  if (process.env.EVAL_PROCESS_GROUPS) appendFileSync(process.env.EVAL_PROCESS_GROUPS, String(process.pid) + "\n");
+  recordProcessGroup(process.env.EVAL_PROCESS_GROUPS, process.pid);
   const rawArgs = process.argv.slice(2);
   const { file, argv } = route(config, rawArgs, process.env);
   if (needsRpcStdinPatch(config, rawArgs, process.env)) {

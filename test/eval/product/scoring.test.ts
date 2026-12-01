@@ -265,6 +265,39 @@ describe("non-collapsed scorecard, grader lock, cache regression, and holdout an
     expect(scorecard.dimensions.find((d) => d.dimension === "efficiency")?.reasons.join("\n")).toContain("uncached(t)");
   });
 
+  it("blocks releaseGatePass when base records single-request turnUsage but head drops all turnUsage, while allowing fewer-turn improvements", () => {
+    const spec = makeScenario({ id: "cache-missing", dimension: "efficiency" });
+    const graderSha = computeGraderFingerprint([spec]);
+    const missingHead = evaluateComparison({
+      runId: "20261201-120200",
+      baseRef: "main",
+      baseCommit: "11111111",
+      headRef: "broken-usage",
+      headCommit: "22222222",
+      scenarios: [spec],
+      baseTrials: [0, 1, 2].map((trialIndex) => makeTrial(spec, { versionLabel: "base", trialIndex, graderSha256: graderSha, efficiency: { turnUsage: steadyTurns(6_000) } })),
+      headTrials: [0, 1, 2].map((trialIndex) => makeTrial(spec, { versionLabel: "head", trialIndex, graderSha256: graderSha, efficiency: { turnUsage: [] } })),
+    });
+    expect(missingHead.verdict).toBe("regressed");
+    expect(missingHead.releaseGatePass).toBe(false);
+    expect(missingHead.dimensions.find((d) => d.dimension === "efficiency")?.reasons.join("\n")).toContain("turnUsage");
+
+    // Completing in one single-request turn leaves minHit=null (no turn t-1) but keeps meanUncached valid and lower.
+    const singleTurnHead: TurnUsage[] = [{ turn: 1, at: 1_000, input: 5, cacheRead: 0, cacheWrite: 2_000, requests: 1 }];
+    const fewerTurns = evaluateComparison({
+      runId: "20261201-120300",
+      baseRef: "main",
+      baseCommit: "11111111",
+      headRef: "faster-head",
+      headCommit: "22222222",
+      scenarios: [spec],
+      baseTrials: [0, 1, 2].map((trialIndex) => makeTrial(spec, { versionLabel: "base", trialIndex, graderSha256: graderSha, efficiency: { turnUsage: steadyTurns(6_000) } })),
+      headTrials: [0, 1, 2].map((trialIndex) => makeTrial(spec, { versionLabel: "head", trialIndex, graderSha256: graderSha, efficiency: { turnUsage: singleTurnHead } })),
+    });
+    expect(fewerTurns.verdict).toBe("pass");
+    expect(fewerTurns.releaseGatePass).toBe(true);
+  });
+
   it("rejects comparison with grader_changed when base and head grader fingerprints disagree", () => {
     const s = makeScenario({ id: "route-1", dimension: "routing" });
     const baseTrials = [0, 1, 2].map((trialIndex) =>

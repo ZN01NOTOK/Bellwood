@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { AGENT_VENDORS, type AgentVendor } from "../../src/shared/vendors.ts";
+import { AGENT_VENDORS, checkAgentSetting, normalizeEffortInput, type AgentVendor } from "../../src/shared/vendors.ts";
 import {
   type PmSandboxInput,
   buildCompareSandboxInput,
@@ -76,7 +76,7 @@ Compare options:
   --holdout-dir <dir>  External holdout scenario directory outside the repository (denied inside real PM sandbox)
   --parallel <n>       Concurrent trials (default ${EVAL_DEFAULT_PARALLEL}, max ${EVAL_MAX_PARALLEL})
   --model <name>       Target model override (single --vendor only)
-  --effort <level>     Target effort override (default xhigh)
+  --effort <level>     Target effort override (default: each vendor's default)
   --root <dir>         Workspace root (default ~/${DEFAULT_ROOT_NAME})
   --ledger <file>      Append resulting CapabilityScorecard to a JSONL baseline ledger
   --require-gate       Exit non-zero if any vendor's releaseGatePass is false (or chain pnpm eval scorecard --file <runDir>/scorecard.json)
@@ -261,9 +261,40 @@ function runScorecardCommand(values: Record<string, string | boolean | string[] 
 type CliValues = Record<string, string | boolean | string[] | undefined>;
 const log = (line: string) => process.stdout.write(`${line}\n`);
 
+/** Validates --model and --effort against every selected vendor; defaults effort to null so every vendor uses its own default. */
+export function resolveRealPmOptions(
+  vendors: readonly AgentVendor[],
+  opts: { readonly model?: string; readonly effort?: string },
+): { readonly model: string | null; readonly effort: string | null } {
+  const model = opts.model?.trim() || null;
+  const rawEffort = opts.effort?.trim() || null;
+  if (vendors.length > 1 && model !== null) {
+    throw new Error("--model names one vendor's model; pass a single --vendor with it.");
+  }
+  const normalizedSet = new Set<string | null>();
+  for (const vendor of vendors) {
+    const normalized = normalizeEffortInput(vendor, rawEffort);
+    const problem = checkAgentSetting({ vendor, model, effort: normalized });
+    if (problem !== null) {
+      throw new Error(`Invalid PM option for ${vendor}: ${problem}`);
+    }
+    normalizedSet.add(normalized);
+  }
+  const effort = normalizedSet.size === 1 ? [...normalizedSet][0]! : rawEffort;
+  return { model, effort };
+}
+
 /** Preflight every vendor's sandbox with its own binary; the paid gh shim probe drives `claude -p`, so it runs for claude only. */
 async function prepareRealPm(vendors: readonly AgentVendor[], values: CliValues, env: NodeJS.ProcessEnv, dirs: { runDir: string; runsDir: string; holdoutDir?: string }): Promise<PlanFile["pm"]> {
-  if (vendors.length > 1 && typeof values.model === "string") fail("--model names one vendor's model; pass a single --vendor with it.");
+  let options: { readonly model: string | null; readonly effort: string | null };
+  try {
+    options = resolveRealPmOptions(vendors, {
+      ...(typeof values.model === "string" ? { model: values.model } : {}),
+      ...(typeof values.effort === "string" ? { effort: values.effort } : {}),
+    });
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
   const runtimes: Extract<PlanFile["pm"], { mode: "real" }>["vendors"] = {};
   for (const vendor of vendors) {
     let runtime;
@@ -293,7 +324,7 @@ async function prepareRealPm(vendors: readonly AgentVendor[], values: CliValues,
     }
     runtimes[vendor] = { cli: runtime.binary, sandbox: { exec: SANDBOX_EXEC, profile, input } };
   }
-  return { mode: "real", model: typeof values.model === "string" ? values.model : null, effort: typeof values.effort === "string" ? values.effort : "xhigh", vendors: runtimes };
+  return { mode: "real", model: options.model, effort: options.effort, vendors: runtimes };
 }
 
 async function runVitest(planFile: string, parallel: number): Promise<number | null> {

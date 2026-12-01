@@ -4,11 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { openDatabase } from "../../src/daemon/store/db.ts";
+import { migrate } from "../../src/daemon/store/migrate.ts";
+import { createLedger } from "../../src/daemon/ledger/index.ts";
 import { osSandboxAvailable } from "../../src/daemon/driver/write-scope.ts";
 import { shortTmp } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
 import { AGENT_VENDORS, vendorSpec } from "../../src/shared/vendors.ts";
-import { buildInterleavedTrials, evaluateByVendor, parseVendors, resolveCompareSelection, scenariosForVendor } from "./cli.ts";
+import { buildInterleavedTrials, evaluateByVendor, parseVendors, resolveCompareSelection, resolveRealPmOptions, scenariosForVendor } from "./cli.ts";
 import { listProductEvalScenarios } from "./product/catalog.ts";
 import { computeGraderFingerprint } from "./product/scoring.ts";
 import { CAPABILITY_DIMENSIONS, type CapabilityScorecard, type EvalScenarioSpec, type TrialOutcome } from "./product/types.ts";
@@ -30,6 +33,7 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
       expect(r.stdout).toContain("pnpm eval harness");
       expect(r.stdout).toContain("--holdout-dir");
       expect(r.stdout).toContain("--require-gate");
+      expect(r.stdout).not.toContain("default xhigh");
     }
   });
 
@@ -111,6 +115,47 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
     expect(parseVendors(undefined)).toEqual(["claude"]);
     expect(parseVendors(["codex", "claude", "codex"])).toEqual(["codex", "claude"]);
     expect(() => parseVendors(["gpt"])).toThrow(/gpt.*claude/s);
+  });
+
+  it("defaults effort to null so ledger.createPm succeeds across all 8 vendors and validates explicit --effort per vendor", () => {
+    const dir = mkdtempSync(join(root, "effort-vendors-"));
+    const db = openDatabase(join(dir, "hub.sqlite"));
+    migrate(db);
+    const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
+    try {
+      const multiDefault = resolveRealPmOptions(AGENT_VENDORS, {});
+      expect(multiDefault).toEqual({ model: null, effort: null });
+      for (const vendor of AGENT_VENDORS) {
+        const singleDefault = resolveRealPmOptions([vendor], {});
+        expect(singleDefault).toEqual({ model: null, effort: null });
+        const projDir = join(dir, `repo-${vendor}`);
+        mkdirSync(projDir, { recursive: true });
+        const created = ledger.createPm({
+          name: `PM-${vendor}`,
+          mode: "manage_only",
+          vendor,
+          defaultModel: singleDefault.model,
+          effort: singleDefault.effort,
+          persona: "",
+          folder: projDir,
+        });
+        expect(created.pm.vendor).toBe(vendor);
+        expect(created.pm.effort).toBeNull();
+      }
+      expect(() => resolveRealPmOptions(["cursor"], { effort: "xhigh" })).toThrow(/cursor/);
+      expect(() => resolveRealPmOptions(["deepseek"], { effort: "xhigh" })).toThrow(/deepseek/);
+      expect(() => resolveRealPmOptions(["opencode"], { effort: "xhigh" })).toThrow(/opencode/);
+      expect(() => resolveRealPmOptions(["claude", "cursor"], { effort: "high" })).toThrow(/cursor/);
+      expect(() => resolveRealPmOptions(["agy"], { model: "gemini-4-argon", effort: "xhigh" })).toThrow(/agy/);
+      expect(() => resolveRealPmOptions(["claude", "codex"], { model: "opus" })).toThrow(/--model/);
+      expect(resolveRealPmOptions(["claude", "codex"], { effort: "high" })).toEqual({ model: null, effort: "high" });
+      expect(resolveRealPmOptions(["cursor"], { effort: "medium" })).toEqual({ model: null, effort: "medium" });
+      expect(resolveRealPmOptions(["deepseek"], { effort: "high" })).toEqual({ model: null, effort: "high" });
+      expect(resolveRealPmOptions(["opencode"], { effort: "max" })).toEqual({ model: null, effort: "max" });
+    } finally {
+      ledger.close();
+      db.close();
+    }
   });
 
   it.each(AGENT_VENDORS.map((v) => [v]))("resolves the %s binary from its override variable, then PATH, and names the vendor when missing", (vendor) => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -150,9 +150,9 @@ await describe("side chat in the workbench", async () => {
     assert.equal(creations(), 0);
   });
 
-  for (const send of [false, true]) {
-    const scenario = send ? "first-send" : "unsent";
-    await it(`returns from the ${scenario} side chat to the main conversation image, then the original Worker`, async t => {
+  for (const scenario of ["unsent", "first-send", "removed-attachment"] as const) {
+    const send = scenario !== "unsent";
+    await it(`restores the main conversation image or its Worker (${scenario})`, async t => {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       t.after(() => page.close());
       const creations = countCreations(page);
@@ -183,6 +183,7 @@ await describe("side chat in the workbench", async () => {
         const back = page.getByRole("button", { name: "Back to previous panel" });
         await back.waitFor();
         await screenshot(page, scenario + "-04-created");
+        if (scenario === "removed-attachment") await main.getByRole("button", { name: "Remove main.png" }).click();
         await back.click();
       } else {
         await draft.getByRole("button", { name: "Back to preview" }).click();
@@ -192,16 +193,74 @@ await describe("side chat in the workbench", async () => {
       await screenshot(page, scenario + "-05-first-back");
       t.diagnostic(`First Back at ${origin}: ${await reader.or(worker).getAttribute("aria-label")}, side-chat creation requests: ${creations()}`);
       assert.equal(creations(), send ? 1 : 0);
-      await imageReader(page, "main.png");
-      assert.equal(await image.getAttribute("src"), source);
-      await reader.getByRole("button", { name: "Back to Worker" }).click();
+      if (scenario !== "removed-attachment") {
+        await imageReader(page, "main.png");
+        assert.equal(await image.getAttribute("src"), source);
+        await reader.getByRole("button", { name: "Back to Worker" }).click();
+      }
       await worker.waitFor();
-      await screenshot(page, scenario + "-06-second-back");
-      t.diagnostic(`Second Back at ${new URL(page.url()).hash}: ${await worker.getAttribute("aria-label")}, side-chat creation requests: ${creations()}`);
+      if (scenario !== "removed-attachment") await screenshot(page, scenario + "-06-second-back");
       assert.equal(new URL(page.url()).hash, origin);
       assert.equal(await composer.inputValue(), message);
-      await thumbnail.waitFor();
+      await thumbnail.waitFor({ state: scenario === "removed-attachment" ? "hidden" : "visible" });
       assert.equal(creations(), send ? 1 : 0);
+    });
+  }
+
+  for (const scenario of ["unsent", "first-send", "deleted", "browse-again"] as const) {
+    await it(`restores the project file browser (${scenario})`, async t => {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      t.after(() => page.close());
+      const creations = countCreations(page);
+      const name = `project-${scenario}.png`;
+      const file = join(root, "projects", "crawler", "docs", name);
+      copyFileSync(new URL("../../src/web/public/icons/icon-192.png", import.meta.url), file);
+      await page.goto(daemon.loginUrl);
+      await page.goto(`${daemon.origin}/#/c/${ids["c.qing"]}`);
+      await page.getByRole("button", { name: "Browse project files" }).click();
+      const files = page.getByRole("complementary", { name: "Files", exact: true });
+      await files.getByRole("button", { name: "docs", exact: true }).click();
+      const folder = files.getByRole("navigation", { name: "Folder path" }).getByRole("button", { name: "docs" });
+      await folder.waitFor();
+      const row = files.getByRole("button").and(page.locator(`[title="${name}"]`));
+      await row.click();
+      const reader = await imageReader(page, name);
+      const source = await reader.getByRole("img", { name }).getAttribute("src");
+      assert.ok(source);
+      await screenshot(page, `project-${scenario}-01-reader`);
+      await page.getByRole("button", { name: /^Side chat/ }).click();
+      const draft = page.getByRole("complementary", { name: "Side chat", exact: true });
+      await draft.getByRole("textbox").fill("Discuss the project image");
+      await screenshot(page, `project-${scenario}-02-draft`);
+      assert.equal(creations(), 0);
+      if (scenario === "unsent") {
+        await draft.getByRole("button", { name: /^Back/ }).click();
+      } else {
+        await sendFirstMessage(page, draft);
+        await screenshot(page, `project-${scenario}-03-created`);
+        if (scenario === "browse-again") {
+          await page.getByRole("button", { name: "Browse project files" }).click();
+          await files.getByRole("button", { name: "src", exact: true }).waitFor();
+          assert.equal(creations(), 1);
+          return;
+        }
+        if (scenario === "deleted") rmSync(file);
+        await page.getByRole("button", { name: "Back to previous panel" }).click();
+      }
+      await page.waitForURL(url => url.hash === `#/pm/${ids["pm.qing"]}/files`);
+      if (scenario !== "deleted") {
+        await imageReader(page, name);
+        assert.equal(await reader.getByRole("img", { name }).getAttribute("src"), source);
+        await screenshot(page, `project-${scenario}-04-first-back`);
+        await reader.getByRole("button", { name: "Back to files" }).click();
+        await row.waitFor();
+      }
+      await folder.waitFor({ timeout: 5000 });
+      assert.ok(await folder.isDisabled());
+      await files.getByRole("button", { name: /^plan\.md/ }).waitFor();
+      if (scenario === "deleted") assert.equal(await row.count(), 0);
+      assert.equal(creations(), scenario === "unsent" ? 0 : 1);
+      await screenshot(page, `project-${scenario}-05-directory`);
     });
   }
 

@@ -242,12 +242,12 @@ function Workbench({
     sideChat.staging?.conversationKey === key ? sideChat.staging : c.staging.of(key));
   const host = sideChat.draft ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
-  const [initialFolder, setInitialFolder] = useState<number | null>(null);
+  const [filesVisit, setFilesVisit] = useState<{ key: number; folderId: number | null }>({ key: 0, folderId: null });
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
     closePreview();
-    setInitialFolder(folderId ?? null);
+    setFilesVisit(visit => ({ key: visit.key + 1, folderId: folderId ?? null }));
     navigate({ view: "files", pmId: activePmId, ...routeDeviceOf(current.key) });
   }, [activePmId, closePreview, navigate, current.key]);
   const closeFiles = useCallback(() => {
@@ -261,6 +261,7 @@ function Workbench({
     route?.view === "profile" ? c.profile !== null : c.openWorker !== null || drawerOpen
   );
   const filesRoute = state.phase === "ready" && route?.view === "files" ? route : null;
+  const filesPmId = filesRoute?.pmId ?? sideChat.filesPmId;
   const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
   const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
 
@@ -310,8 +311,8 @@ function Workbench({
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
       {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={mobile ? "page" : "side"} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
-      {filesRoute && <Surface id="files"><ProjectFilesPanel key={location} layout={mobile ? "page" : "side"} deviceKey={current.key}
-        pmId={filesRoute.pmId} folders={activePmId === filesRoute.pmId ? c.active?.folders ?? [] : []} initialFolderId={initialFolder} onClose={closeFiles} /></Surface>}
+      {filesPmId !== null && <Surface id="files"><ProjectFilesPanel key={current.key + "/" + filesPmId + "/" + c.activeId + "/" + filesVisit.key} layout={mobile ? "page" : "side"} deviceKey={current.key}
+        pmId={filesPmId} folders={activePmId === filesPmId ? c.active?.folders ?? [] : []} initialFolderId={filesVisit.folderId} onClose={closeFiles} /></Surface>}
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <div className="desktop-viewport"><DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} /></div>}

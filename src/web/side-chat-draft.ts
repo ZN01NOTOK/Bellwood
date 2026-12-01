@@ -12,6 +12,7 @@ export interface SideChatDraftScope {
 export interface ReturnTargetStore {
   set(conversationId: ConversationId, target: WorkPanelReturnTarget): void;
   get(conversationId: ConversationId): WorkPanelReturnTarget | null;
+  originOf(conversationId: ConversationId | null): WorkPanelReturnTarget | null;
   take(conversationId: ConversationId): WorkPanelReturnTarget | null;
   retainThrough(conversationId: ConversationId | null): void;
   readonly size: number;
@@ -46,6 +47,17 @@ export function createReturnTargetStore(maxEntries = MAX_SIDE_CHAT_RETURN_TARGET
       if (visits.length > maxEntries) visits.shift();
     },
     get: id => visits[lastVisit(id)]?.target ?? null,
+    originOf(id) {
+      let target: WorkPanelReturnTarget | null = null;
+      for (let i = lastVisit(id); i >= 0; i--) {
+        const visit = visits[i]!;
+        if (visit.conversationId !== id) continue;
+        target = visit.target;
+        if (target.kind !== "worker") break;
+        id = target.workerId;
+      }
+      return target;
+    },
     take(id) {
       const index = lastVisit(id);
       return index < 0 ? null : visits.splice(index, 1)[0]!.target;

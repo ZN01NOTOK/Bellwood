@@ -118,6 +118,8 @@ export function useSideChatNavigation(model: ShellModel, c: ShellContent, panelO
     if (routeHash(next.route) !== page) navigate(next.route);
     returnTarget?.restorePreview?.();
   };
-  return { draft, staging, backToPreview: !!restorePreview, open, discard, send, exit, openFromConversation };
+  const workerOrigin = targets.originOf(c.openWorker);
+  const filesPmId = workerOrigin?.kind === "files" ? workerOrigin.pmId : null;
+  return { draft, staging, filesPmId, backToPreview: !!restorePreview, open, discard, send, exit, openFromConversation };
 }
 export type SideChatNavigation = ReturnType<typeof useSideChatNavigation>;

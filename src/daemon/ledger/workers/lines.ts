@@ -1,6 +1,7 @@
 import { isSideChatWorkerRow } from "./kind.ts";
 import { workerMessageDedupeKey } from "../../../shared/domain.ts";
 import type { AgentSessionRow, MessageId, WorkerEvent, WorkerLineStatus, WorkerMessageMeta } from "../../../shared/domain.ts";
+import type { TurnId } from "../../../shared/turn.ts";
 import { workerLineText, workerReportHeader } from "../../../shared/worker.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
@@ -15,6 +16,7 @@ export type WorkerLine = {
   status: WorkerLineStatus | null;
   summary: string | null;
   turnMessageId: MessageId | null;
+  turnId?: TurnId | null;
   vendor?: WorkerMessageMeta["vendor"];
   deliver: string | null;
   wakePm?: boolean;
@@ -53,7 +55,7 @@ export function insertLine(w: WorkersCtx, p: Pending, worker: WorkerDbRow, line:
     worker.id,
     text,
     JSON.stringify(meta),
-    workerMessageDedupeKey(worker.id, line.event, line.turnMessageId),
+    workerMessageDedupeKey(worker.id, line.event, line.turnMessageId, line.turnId ?? null),
     pmSession === null ? null : "queued",
     t,
     t,

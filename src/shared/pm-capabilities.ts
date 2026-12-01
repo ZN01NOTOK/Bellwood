@@ -292,6 +292,15 @@ export function resolveSessionCapabilities(
   };
 }
 
+export function mcpPluginOwners(inventory: CapabilityInventory, vendor: AgentVendor): Record<string, string> {
+  const owners: Record<string, string> = {};
+  for (const item of inventory.items) {
+    const pluginId = item.kind === "mcp" && item.vendors.includes(vendor) ? item.plugins?.[vendor] : undefined;
+    if (pluginId !== undefined) owners[item.name] = pluginId;
+  }
+  return owners;
+}
+
 export const INHERIT_WORKER_CAPABILITIES: WorkerCapabilities = { mode: "inherit" };
 
 const CAPABILITY_KEY_HINT = "写成 skill:<名>、mcp:<名> 或 connector:<厂商>:<编号>";

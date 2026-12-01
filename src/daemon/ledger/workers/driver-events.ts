@@ -136,7 +136,8 @@ function reportEmptyRecovery(w: WorkersCtx, p: Pending, session: AgentSessionRow
   )) return;
   clearMaxTimeIn(w, p, worker.worker_conversation_id);
   insertTurnFailed(w, p, worker, lastInputId || null, [], "重启后重发的这一轮没有产出",
-    `守护进程重启后重发了上一轮的任务，但这一轮没有调用工具也没有文字产出（不是汇报格式错误）。请用 ${HUB_COMMAND} worker show ${workerId} 看现场，再用 ${HUB_COMMAND} worker send ${workerId} 说明下一步。`);
+    `守护进程重启后重发了上一轮的任务，但这一轮没有调用工具也没有文字产出（不是汇报格式错误）。请用 ${HUB_COMMAND} worker show ${workerId} 看现场，再用 ${HUB_COMMAND} worker send ${workerId} 说明下一步。`,
+    settled.turn.id);
 }
 
 export function settleTurn(

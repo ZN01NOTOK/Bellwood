@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, DEFAULT_ROOT_NAME, isolationEnv, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, preflight, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
+import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, claudeShimProbeArgs, DEFAULT_ROOT_NAME, isolationEnv, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, preflight, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
 import { boundedText, markActive } from "./lifecycle.ts";
 import { pruneFailedWork, pruneRuns } from "./report.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
@@ -522,4 +522,13 @@ it.skipIf(!available || !existsSync("/bin/zsh"))("real macOS sandbox fails zsh h
   const check = preflight(profileFile, input, { probeDir: work, evalPid: process.pid, vendor: "agy", cli: process.execPath });
   expect(check.ok, check.lines.join("\n")).toBe(true);
   expect(check.lines.some((l) => l.startsWith("✓") && l.includes("zsh"))).toBe(true);
+});
+
+it("disables host MCP servers and hooks in claudeShimProbeArgs", () => {
+  const args = claudeShimProbeArgs({ model: "claude-haiku-4-5", prompt: "probe" });
+  expect(args).toContain("--strict-mcp-config");
+  expect(args).toContain("--no-session-persistence");
+  const settingsIdx = args.indexOf("--settings");
+  expect(settingsIdx).toBeGreaterThan(-1);
+  expect(JSON.parse(args[settingsIdx + 1]!)).toEqual({ sandbox: { enabled: false }, disableAllHooks: true });
 });

@@ -301,6 +301,12 @@ export function needsRpcStdinPatch(config: RouterConfig, args: string[], env: No
   return config.promptNonce !== undefined && channel === "acp_rpc";
 }
 
+function withStrictMcpConfig(args: string[]): string[] {
+  if (!isSessionLaunchArgs("claude", args) || args.includes("--strict-mcp-config")) return args;
+  const sep = args.indexOf("--");
+  return sep >= 0 ? [...args.slice(0, sep), "--strict-mcp-config", ...args.slice(sep)] : [...args, "--strict-mcp-config"];
+}
+
 /** 分流结果：要 execve 的程序和完整参数（含 argv[0]）。 */
 export function route(config: RouterConfig, args: string[], env: NodeJS.ProcessEnv): { file: string; argv: string[] } {
   const vendor = config.vendor ?? "claude";
@@ -311,10 +317,13 @@ export function route(config: RouterConfig, args: string[], env: NodeJS.ProcessE
   }
   if (!config.realCli) throw new Error("分流：real 模式没有 realCli");
   // The daemon already wraps a real Worker in its own OS sandbox, and macOS sandboxes cannot nest.
-  if (worker) return { file: config.realCli, argv: [config.realCli, ...args] };
+  if (worker) {
+    const workerArgs = claude ? withStrictMcpConfig(args) : args;
+    return { file: config.realCli, argv: [config.realCli, ...workerArgs] };
+  }
   if (!config.sandbox) throw new Error("真模型必须使用 preflight 沙箱");
   const patched = claude
-    ? promptWithNonce(settingsWithoutOwnSandbox(args, config.settingsDir), config.promptNonce, config.settingsDir, vendor)
+    ? withStrictMcpConfig(promptWithNonce(settingsWithoutOwnSandbox(args, config.settingsDir), config.promptNonce, config.settingsDir, vendor))
     : isSessionLaunchArgs(vendor, args)
       ? promptWithNonce(prependOwnSandboxOffArgs(vendor, args, config.ownSandboxOffArgs), config.promptNonce, config.settingsDir, vendor)
       : args;

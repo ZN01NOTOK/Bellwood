@@ -176,6 +176,27 @@ describe("claude 分流", () => {
     expect(route({ ...base, realWorkers: true }, ["-p", "x"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })).toEqual({ file: "/real/claude", argv: ["/real/claude", "-p", "x"] });
   });
 
+  it("appends --strict-mcp-config to real claude PM and Worker sessions, deduplicates it, and skips --version/--help", () => {
+    const sessionArgs = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--session-id", "s1"];
+    const pmRouted = route(base, sessionArgs, {}).argv;
+    expect(pmRouted.filter((a) => a === "--strict-mcp-config")).toHaveLength(1);
+    expect(pmRouted).toEqual(["/usr/bin/sandbox-exec", "-f", "/p.sb", "/real/claude", ...sessionArgs, "--strict-mcp-config"]);
+
+    const workerRouted = route({ ...base, realWorkers: true }, sessionArgs, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+    expect(workerRouted.file).toBe("/real/claude");
+    expect(workerRouted.argv).toEqual(["/real/claude", ...sessionArgs, "--strict-mcp-config"]);
+
+    const alreadyStrict = [...sessionArgs, "--strict-mcp-config"];
+    expect(route(base, alreadyStrict, {}).argv.filter((a) => a === "--strict-mcp-config")).toHaveLength(1);
+    expect(route({ ...base, realWorkers: true }, alreadyStrict, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv.filter((a) => a === "--strict-mcp-config")).toHaveLength(1);
+
+    for (const nonSession of [["--version"], ["--help"], ["-p", "--input-format", "stream-json", "--help"]]) {
+      expect(route(base, nonSession, {}).argv, nonSession.join(" ")).not.toContain("--strict-mcp-config");
+      expect(route({ ...base, realWorkers: true }, nonSession, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv, nonSession.join(" ")).not.toContain("--strict-mcp-config");
+    }
+    expect(route({ ...base, mode: "scripted" }, sessionArgs, {}).argv).not.toContain("--strict-mcp-config");
+  });
+
   it("other vendors run their real CLI in the sandbox with their own sandbox turned off before subcommands, skip it on --version, and pass daemon-sandboxed Workers straight through", () => {
     const cursor: RouterConfig = { ...base, vendor: "cursor", realCli: "/real/cursor-agent", ownSandboxOffArgs: ["--sandbox", "disabled"] };
     expect(route(cursor, ["acp"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv).toEqual([

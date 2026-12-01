@@ -1,6 +1,6 @@
 // Verifies the advisory blind judge: A/B labels hide which version wrote each memory and the judge family differs from the candidate.
 import { describe, expect, it } from "vitest";
-import { buildJudgePairs, judgePrompt, judgeVendorForPair, parseJudgeReply, pickJudgeVendor } from "./judge.ts";
+import { buildJudgePairs, judgeCliArgs, judgePrompt, judgeVendorForPair, parseJudgeReply, pickJudgeVendor } from "./judge.ts";
 import type { TrialResult } from "./types.ts";
 
 function trial(version: string, trialIndex: number, finalMemory: string | null, vendor: "claude" | "codex" = "claude"): TrialResult {
@@ -54,5 +54,20 @@ describe("blind memory judge", () => {
     for (const item of ["narrative", "reasons", "durable", "dated"]) expect(prompt).toMatch(new RegExp(item, "i"));
     expect(parseJudgeReply('noise {"better":"B","notes":"keeps dates"} tail')).toEqual({ better: "B", notes: "keeps dates" });
     expect(parseJudgeReply("no json here")).toEqual({ better: "unparsed", notes: "no json here" });
+  });
+
+  it("disables host MCP servers, tools, hooks, and persistence in claude judge CLI args and keeps codex read-only", () => {
+    const claudeArgs = judgeCliArgs("claude", "claude-haiku-4-5", "compare A and B");
+    expect(claudeArgs).toContain("--strict-mcp-config");
+    expect(claudeArgs).toContain("--no-session-persistence");
+    const toolsIdx = claudeArgs.indexOf("--tools");
+    expect(toolsIdx).toBeGreaterThan(-1);
+    expect(claudeArgs[toolsIdx + 1]).toBe("");
+    const settingsIdx = claudeArgs.indexOf("--settings");
+    expect(settingsIdx).toBeGreaterThan(-1);
+    expect(JSON.parse(claudeArgs[settingsIdx + 1]!)).toEqual({ disableAllHooks: true });
+
+    const codexArgs = judgeCliArgs("codex", "gpt-5-mini", "compare A and B");
+    expect(codexArgs).toEqual(["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-m", "gpt-5-mini", "compare A and B"]);
   });
 });

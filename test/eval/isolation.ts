@@ -524,6 +524,23 @@ export function preflight(profileFile: string, input: PmSandboxInput, opts: { pr
   return { ok, lines };
 }
 
+export function claudeShimProbeArgs(opts: { model: string; prompt: string }): string[] {
+  return [
+    "-p",
+    opts.prompt,
+    "--model",
+    opts.model,
+    "--allowedTools",
+    "Bash(gh --version:*)",
+    "--max-turns",
+    "4",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--settings",
+    JSON.stringify({ sandbox: { enabled: false }, disableAllHooks: true }),
+  ];
+}
+
 /**
  * 用真 claude 走一遍真实路径（不是靠推断）：在同一个沙箱里、带着和评测一样的 PATH 与 CLAUDE_ENV_FILE，让它用 Bash 跑
  * `gh --version`，答案和落盘记录必须来自替身。用户 shell 的配置（.zprofile 把 ~/.local/bin 提前）会不会压住替身，只有这样才看得出来。
@@ -542,7 +559,7 @@ export async function probeClaudeShimPath(profileFile: string, opts: { realClaud
   rmSync(join(opts.dir, "recorded.jsonl"), { force: true });
   const child = spawn(
     SANDBOX_EXEC,
-    ["-f", profileFile, opts.realClaude, "-p", prompt, "--model", opts.model, "--allowedTools", "Bash(gh --version:*)", "--max-turns", "4", "--no-session-persistence", "--settings", JSON.stringify({ sandbox: { enabled: false } })],
+    ["-f", profileFile, opts.realClaude, ...claudeShimProbeArgs({ model: opts.model, prompt })],
     { detached: true, cwd: opts.dir, env: { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, EVAL_RECORD_FILE: join(opts.dir, "recorded.jsonl"), GH_TOKEN: "eval-fake-token", GITHUB_TOKEN: "eval-fake-token", SSH_AUTH_SOCK: "", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir, TMPPREFIX: join(tmpDir, "zsh"), PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`, CLAUDE_ENV_FILE: envFile } },
   );
   let out = "";

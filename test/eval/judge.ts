@@ -82,15 +82,31 @@ export function parseJudgeReply(reply: string): { better: "A" | "B" | "tie" | "u
   return { better: "unparsed", notes: reply.trim().slice(0, 500) };
 }
 
+export function judgeCliArgs(vendor: AgentVendor, model: string, prompt: string): string[] {
+  if (vendor === "claude") {
+    return [
+      "-p",
+      prompt,
+      "--model",
+      model,
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--settings",
+      JSON.stringify({ disableAllHooks: true }),
+      "--no-session-persistence",
+      "--output-format",
+      "text",
+    ];
+  }
+  return ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-m", model, prompt];
+}
+
 /** Headless call with every tool disabled; the prompt carries all the judge sees. */
 function askJudge(vendor: AgentVendor, binary: string, model: string, prompt: string): string {
   const cwd = mkdtempSync(join(tmpdir(), "memory-review-"));
   try {
-    const args =
-      vendor === "claude"
-        ? ["-p", prompt, "--model", model, "--tools", "", "--no-session-persistence", "--output-format", "text"]
-        : ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-m", model, prompt];
-    const r = spawnSync(binary, args, { cwd, encoding: "utf8", timeout: JUDGE_TIMEOUT_MS });
+    const r = spawnSync(binary, judgeCliArgs(vendor, model, prompt), { cwd, encoding: "utf8", timeout: JUDGE_TIMEOUT_MS });
     if (r.status !== 0) throw new Error(`${vendor} judge exited ${String(r.status)}: ${(r.stderr || r.error?.message || "").slice(0, 300)}`);
     return r.stdout;
   } finally {

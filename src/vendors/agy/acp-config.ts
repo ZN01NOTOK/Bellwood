@@ -350,6 +350,13 @@ function rejectPermission(context: AcpPermissionDecisionContext): RequestPermiss
   return rejected ? { outcome: "selected", optionId: rejected.optionId } : { outcome: "cancelled" };
 }
 
+const AGY_QUOTA_NOTICE = /^⚠️? Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+h)?(?:\d+m)?\d+s\.$/u;
+
+function classifyAgyQuotaReply(standaloneReply: string): { subtype: "quota_exceeded"; message: string } | null {
+  if (!AGY_QUOTA_NOTICE.test(standaloneReply.trim())) return null;
+  return { subtype: "quota_exceeded", message: standaloneReply };
+}
+
 function classifyAgyTurnError(error: unknown): { subtype: string; message: string } {
   const base = defaultClassifyAcpTurnError(error);
   const sign = vendorFailureOf(base.message, "agy");
@@ -468,6 +475,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       },
     },
     errors: {
+      classifyStandaloneReply: classifyAgyQuotaReply,
       classifyTurnError: classifyAgyTurnError,
       isSessionNotFoundError: isAgySessionNotFoundError,
     },

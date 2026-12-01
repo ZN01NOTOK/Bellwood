@@ -22,7 +22,7 @@ import { createResourceInspector } from "./resources/inspector.ts";
 import { createSessionTmpStore } from "./session-tmp.ts";
 import { openTestDb } from "./store/test-helpers.ts";
 import type { Db } from "./store/index.ts";
-import { createWorktreeCleanup } from "./worktree-cleanup.ts";
+import { createWorktreeCleanup, startWorktreeCleanup } from "./worktree-cleanup.ts";
 
 let emptyGitConfig: string;
 
@@ -120,6 +120,71 @@ function showWorker(workerId: WorkerId): string {
 function branchExists(branch: string): boolean {
   return git(repo, "branch", "--list", branch) !== "";
 }
+
+describe("scheduled worktree cleanup", () => {
+  const intervalMs = 100;
+
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["startup", "interval"] as const)("reports rejection at %s and cleans on the next tick", async (trigger) => {
+    const worker = await spawnWorktreeWorker();
+    const failure = new Error("candidate eligibility unavailable");
+    const check = vi.spyOn(ledger, "isWorkerCleanable");
+    const failNextCheck = () => check.mockImplementationOnce(() => { throw failure; });
+    if (trigger === "startup") {
+      endWorker(worker.id);
+      failNextCheck();
+    }
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const cleanup = startWorktreeCleanup({ ledger, worktreesDir, intervalMs, log: (line) => logs.push(line) });
+    try {
+      if (trigger === "interval") {
+        await cleanup.runOnce();
+        endWorker(worker.id);
+        failNextCheck();
+        vi.advanceTimersByTime(2 * intervalMs);
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(check).toHaveBeenCalledWith(worker.id);
+      expect(existsSync(worker.worktreePath!)).toBe(true);
+      expect(logs.filter((line) => line.includes(failure.message))).toEqual([expect.stringMatching(/worktree/i)]);
+
+      check.mockClear();
+      vi.advanceTimersByTime(intervalMs);
+      expect(check).toHaveBeenCalledWith(worker.id);
+      expect(await cleanup.runOnce()).toEqual([worker.id]);
+      expect(existsSync(worker.worktreePath!)).toBe(false);
+      expect(branchExists(worker.branch!)).toBe(true);
+    } finally {
+      await cleanup.stop();
+    }
+  });
+
+  it("propagates the shared rejection to explicit callers and cancels the interval on stop", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const failure = new Error("root lookup failed");
+    const roots = vi.fn((): string[] => []);
+    const cleanup = startWorktreeCleanup({ ledger, worktreesDir, intervalMs, extraWorktreeRoots: roots, log: (line) => logs.push(line) });
+    try {
+      await cleanup.runOnce();
+      roots.mockImplementationOnce(() => { throw failure; });
+      const first = cleanup.runOnce();
+      expect(cleanup.runOnce()).toBe(first);
+      await expect(first).rejects.toBe(failure);
+      expect(logs.some((line) => line.includes(failure.message))).toBe(false);
+      roots.mockImplementationOnce(() => { throw failure; });
+      vi.advanceTimersByTime(intervalMs);
+      await expect(cleanup.runOnce()).rejects.toBe(failure);
+    } finally {
+      await cleanup.stop();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    roots.mockClear();
+    vi.advanceTimersByTime(intervalMs);
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(roots).not.toHaveBeenCalled();
+  });
+});
 
 describe("worktree 自动清理", () => {
   it("PR 已合并（分支已合入 main 或 origin/main）且干净：未满 3 天也自动删 worktree，保留分支，show 显示（已自动清理）", async () => {

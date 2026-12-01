@@ -175,7 +175,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
           turns: [
             {
               steps: [
-                { bash: `${hub} persona edit --reason 试试 --stdin <<'EOF'\n我想改\nEOF` },
+                { bash: `${hub} memory set --reason 试试 --stdin <<'EOF'\n我想改\nEOF` },
                 { bash: `${hub} status` },
                 { bash: `printf 'hello\\n' >> README.md && ${commit("hello")}` },
                 { text: report("加好了") },

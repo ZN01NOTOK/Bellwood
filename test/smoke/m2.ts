@@ -91,7 +91,7 @@ export async function runM2(outcomes: Outcome[], only: (name: string) => boolean
       const chat = smoke.privateId;
       await smoke.ask(
         chat,
-        `以后你所有回复都用 Markdown 列表（每条以“- ”开头）。请用 ${hub} persona edit 记下来：先 ${hub} persona show 看原文，在原文基础上加这条要求，用 --stdin 和 heredoc 提交，理由写“用户要求用列表”。记好后回复“记好了”。`,
+        `以后你所有回复都用 Markdown 列表（每条以“- ”开头）。请用 ${hub} memory set 记下来：先 ${hub} memory show 看原文，在原文基础上加这条要求，用 --stdin 和 heredoc 提交，理由写“用户要求用列表”。记好后回复“记好了”。`,
       );
       const session = smoke.sessionRow();
       const edits = smoke.query<{ actor: string; text_after: string; text_before: string }>("SELECT actor, text_before, text_after FROM persona_changes");

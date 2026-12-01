@@ -152,7 +152,7 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     // 多行 --stdin（含换行、%PATH%、&、|、中文、emoji）逐字节一致
     ledger.calls.length = 0;
     const multilinePayload = "第一行 & | ^ %PATH% !x!\n第二行 \"引号\" 中文 🚀\n第三行末尾";
-    const stdinRes = await runChildAsync(hubExe, ["persona", "edit", "--stdin"], {
+    const stdinRes = await runChildAsync(hubExe, ["memory", "set", "--stdin"], {
       env: baseEnv,
       input: `${multilinePayload}\n`,
     });

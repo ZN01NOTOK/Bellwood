@@ -262,7 +262,7 @@ function renderedTexts(): Array<{ name: string; text: string }> {
     texts.push({ name: `Worker prompt (${vendor})`, text: systemPromptOf({ ...workerContext({ readonly: true }), vendor, project }, cwd) });
     texts.push({
       name: `Side chat prompt (${vendor})`,
-      text: buildSystemPrompt({ kind: "side_chat", pm: { id: 1, name: "PM" }, workspace: null, memory: { dir: "/data/state/launch/9/pm-memory", resident: "" } }, vendor, { cwd }),
+      text: buildSystemPrompt({ kind: "side_chat", pm: { id: 1, name: "PM" }, workspace: null, memory: { dir: "/data/state/launch/9/pm-memory", resident: "" } }, vendor, { cwd: "/work/ledger-app" }),
     });
   }
   const worker = { id: 5, title: "fix login", workspace: "worktree" as const, worktreePath: "/w/5", branch: "hub/5", readonly: false };

@@ -26,7 +26,9 @@ interface SurfaceChrome {
   openFiles: (id?: number) => void;
   leading: ReactNode;
   toolbar: ReactNode;
-  panelLayout: "side" | "page";
+  onSelectProject: ShellContent["select"];
+  onCloseList: (() => void) | undefined;
+  panelLayout: "side" | "sheet" | "page";
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
@@ -153,6 +155,7 @@ function ConversationPane({
   }
   return (
     <>
+      {leading}
       {notices}
       <div className="flex flex-1 items-center justify-center text-minor text-muted-foreground">No conversations yet</div>
     </>
@@ -219,7 +222,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           waiting={c.reminders.waiting}
           asking={c.reminders.asking}
           readOnly={isReadOnly(current.status)}
-          onSelect={c.select}
+          onClose={chrome.onCloseList}
+          onSelect={chrome.onSelectProject}
           onNewPm={c.openNewPm}
           onTogglePin={c.togglePin}
         />

@@ -567,6 +567,10 @@ enum SupervisorTestsMain {
         let shortStopContract = DesktopContract(
             product: decodedContract.product,
             protocolVersion: decodedContract.protocolVersion,
+            windowMinWidth: decodedContract.windowMinWidth,
+            windowMinHeight: decodedContract.windowMinHeight,
+            windowMinWidthBounds: decodedContract.windowMinWidthBounds,
+            windowMinHeightBounds: decodedContract.windowMinHeightBounds,
             defaultPort: decodedContract.defaultPort,
             statusPath: decodedContract.statusPath,
             healthPath: decodedContract.healthPath,
@@ -683,6 +687,10 @@ enum SupervisorTestsMain {
         let fastCrashContract = DesktopContract(
             product: decodedContract.product,
             protocolVersion: decodedContract.protocolVersion,
+            windowMinWidth: decodedContract.windowMinWidth,
+            windowMinHeight: decodedContract.windowMinHeight,
+            windowMinWidthBounds: decodedContract.windowMinWidthBounds,
+            windowMinHeightBounds: decodedContract.windowMinHeightBounds,
             defaultPort: decodedContract.defaultPort,
             statusPath: decodedContract.statusPath,
             healthPath: decodedContract.healthPath,

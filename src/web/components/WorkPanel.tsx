@@ -117,7 +117,7 @@ export function WorkPanelDetailHeader({
 }
 
 export interface WorkPanelProps {
-  layout: "side" | "page";
+  layout: "side" | "sheet" | "page";
   label: string;
   header: React.ReactNode;
   children: React.ReactNode;
@@ -198,7 +198,7 @@ export function WorkPanelTabsSheet({
   readOnly,
   info,
 }: {
-  layout: "side" | "page";
+  layout: "side" | "sheet" | "page";
   tab: WorkPanelTab;
   pmId: PmId | null;
   graphs: readonly TaskGraph[];

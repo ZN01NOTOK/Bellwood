@@ -831,6 +831,10 @@ export const READONLY_MCP_CATALOG_TTL_MS = 10 * 60 * 1_000;
 export const READONLY_MCP_CATALOG_RETRY_MS = 15_000;
 export const READONLY_MCP_HTTP_MAX_BYTES = 1_048_576;
 
+export const DESKTOP_WINDOW_MIN_WIDTH_BOUNDS_PX = { min: 800, max: 1_600 } as const;
+export const DESKTOP_WINDOW_MIN_HEIGHT_BOUNDS_PX = { min: 480, max: 1_200 } as const;
+export const DESKTOP_WINDOW_BRIDGE_TIMEOUT_MS = 2_000;
+
 export const TERMINAL_MAX_PER_PM = 1;
 export const TERMINAL_MAX_CONCURRENT = 4;
 export const TERMINAL_MAX_EXITED_RETAINED = 8;

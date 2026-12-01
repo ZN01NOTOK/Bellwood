@@ -69,7 +69,7 @@ describe("守护进程启动失败：终端上的输出", () => {
     const headers = { cookie: login.headers.get("set-cookie")?.split(";", 1)[0] ?? "" };
     const response = await fetch(new URL(API_PATHS.quota, daemon.url), { headers });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ groups: [] });
+    expect(await response.json()).toEqual({ groups: [], vendors: [] });
     expect(existsSync(marker) ? readFileSync(marker, "utf8") : "").toBe("");
   });
 

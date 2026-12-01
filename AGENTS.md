@@ -29,7 +29,7 @@ Cross-platform multi-agent workbench for macOS, Windows, and Linux. **Router** a
 
 Every cache, state snapshot, and growing collection must satisfy all four rules (guarded by `src/web/selectors-cache.test.ts`, `src/daemon/store/db-cache.test.ts`, and `src/web/sw-rules-cache.test.ts`):
 
-1. **Invalidation.** Invalidate entries promptly when underlying files, configs, or ledger rows change, and clean up session state on exit or deletion. Keep failed or empty lookups only for a short retry backoff such as `FETCHED_QUOTA_RETRY_MS`, never as normal cached values.
+1. **Invalidation.** Invalidate entries promptly when underlying files, configs, or ledger rows change, and clean up session state on exit or deletion. Keep failed or empty lookups only for a short retry backoff such as `MODEL_CATALOG_RETRY_MS`, never as normal cached values.
 2. **Upper bounds.** Size in-memory collections, single API responses, and command output for one month of continuous use: 300 finished Workers, 30,000 messages, and 50,000 step logs. Put cap constants in `src/shared/limits.ts` (web-only in `src/web/limits.ts`), and compress large responses.
 3. **Stable front-end references.** Selectors and hooks must return the same object reference when inputs have not changed (for example through a `WeakMap` keyed on the input object) so child `memo` boundaries hold.
 4. **Measured verification.** For performance or wide-impact changes, measure before and after numbers using `.agents/skills/benchmark-checklist/SKILL.md` and `blast-radius`, and record them in the PR.

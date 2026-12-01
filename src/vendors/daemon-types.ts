@@ -40,7 +40,6 @@ export interface VendorDaemon {
   catalog?: { probe: VendorCatalogProbe; source(options: VendorCatalogSourceOptions): VendorCatalogSource };
   /** Null means the current login does not provide subscription quota. */
   queryQuota?(options: VendorQuotaQuery): Promise<QuotaResponse | null>;
-  quotaScope?(home: string, env: NodeJS.ProcessEnv): string;
   forkers?: readonly SessionForker[];
   transcriptPath?(ref: TranscriptRef, roots: TranscriptRoots): string | null;
   sessionFiles?(ref: TranscriptRef, roots: TranscriptRoots): string[];

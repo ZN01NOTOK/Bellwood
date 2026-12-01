@@ -2,6 +2,8 @@
 
 > Snapshot: 2026-11-28 (commit `fca449c2`)
 
+> Superseded in part by [Refresh usage when the user opens it](quota-refresh-on-open-design.md): the freshness TTLs, login fingerprints (`quotaScope`, `onScopeChanged`), and `createFetchedQuota` described here were replaced by one refresh-on-open collector.
+
 ## Plan review and decisions
 
 - **Files to review.**

@@ -15,6 +15,7 @@ import {
   buildReadonlyConnectorPolicy,
   dataDirReadScope,
   isAgentVendor,
+  mcpPluginOwners,
   resolveOuterSandboxLaunchMode,
   resolveSessionCapabilities,
   reviewPushGuardEnv,
@@ -245,6 +246,8 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       const servers = caps?.allow.mcp ?? snapshot?.items
         .filter((item) => item.kind === "mcp" && item.vendors.includes(vendor)).map((item) => item.name) ?? [];
       const connectors = buildReadonlyConnectorPolicy({ workerMode, capabilities: caps });
+      const pluginOf = snapshot ? mcpPluginOwners(snapshot, vendor) : {};
+      if (Object.keys(pluginOf).length > 0) connectors.pluginOf = pluginOf;
       if (workerMode !== "none" && servers.length && VENDOR_DAEMONS[vendor].probeReadonlyMcp) {
         connectors.catalog = await options.readonlyMcpCatalog?.probeForLaunch({
           vendor, homeDir, tmpDir, cwd: session.cwd, env: { ...(options.env ?? process.env), PATH: basePath },

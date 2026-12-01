@@ -1348,6 +1348,22 @@ describe("WebSocket /api/ws", () => {
     return encodeChangeStreamQuery({ bootId, seq });
   }
 
+  it("recovers the published preview after durable catch-up and forwards its live clear", async () => {
+    const since = ledger.currentSeq;
+    const change = ledger.emitHealthChange("backfill");
+    ledger.streams.push({ sessionId: 10, conversationId: 1, delta: "Already visible" });
+    const client = await connect(since);
+    ledger.streams.clear(10);
+    await client.waitFor(3);
+    expect(client.received).toMatchObject([
+      change,
+      { type: "session.stream", mode: "reset", delta: "Already visible", sessionId: 10, conversationId: 1 },
+      { type: "session.stream", mode: "clear", sessionId: 10, conversationId: 1 },
+    ]);
+    expect(ledger.currentSeq).toBe(change.seq);
+    client.ws.terminate();
+  });
+
   it("sends resync before live changes for a previous boot even when the sequence is in the replay window", async () => {
     const seq = ledger.currentSeq;
     ledger.emitHealthChange("retained");

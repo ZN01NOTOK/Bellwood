@@ -1,0 +1,116 @@
+import { notifyLedgerListeners } from "./notify-listeners.ts";
+import { MAX_ACTIVE_STREAM_BUFFERS, MAX_STREAMING_TEXT_CHARS, STREAMING_DELTA_COALESCE_MS, STREAMING_DELTA_MAX_CHARS_PER_FRAME } from "../../shared/limits.ts";
+import type { SessionStreamDeltaMessage } from "../../shared/api.ts";
+import type { ConversationId, SessionId, Unsubscribe } from "../../shared/domain.ts";
+
+export interface StreamDeltaInput {
+  readonly sessionId: SessionId;
+  readonly conversationId: ConversationId;
+  readonly delta: string;
+  readonly reset?: boolean;
+}
+
+export interface StreamChannelOptions {
+  readonly now?: () => number;
+  readonly coalesceMs?: number;
+  readonly maxTextChars?: number;
+  readonly maxFrameChars?: number;
+  readonly maxBuffers?: number;
+}
+
+export interface StreamChannel {
+  push(input: StreamDeltaInput): void;
+
+  clear(sessionId: SessionId, conversationId?: ConversationId): void;
+
+  previewOf(sessionId: SessionId): string | undefined;
+
+  activeCount(): number;
+
+  subscribe(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;
+
+  close(): void;
+}
+
+interface BufferState {
+  conversationId: ConversationId;
+  text: string;
+  chars: number;
+  sent: number;
+  at: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export function createStreamChannel(options: StreamChannelOptions = {}): StreamChannel {
+  const now = options.now ?? Date.now;
+  const windowMs = options.coalesceMs ?? STREAMING_DELTA_COALESCE_MS;
+  const limit = options.maxTextChars ?? MAX_STREAMING_TEXT_CHARS;
+  const frameSize = options.maxFrameChars ?? STREAMING_DELTA_MAX_CHARS_PER_FRAME;
+  const buffers = new Map<SessionId, BufferState>();
+  const listeners = new Set<(event: SessionStreamDeltaMessage) => void>();
+  let seq = 0;
+  let closed = false;
+  function emit(event: SessionStreamDeltaMessage) {
+    notifyLedgerListeners(listeners, event);
+  }
+  function chunks(sessionId: SessionId, conversationId: ConversationId, text: string, reset: boolean, send: typeof emit) {
+    const chars = Array.from(text);
+    for (let i = 0; i < chars.length; i += frameSize) {
+      send({ type: "session.stream", sessionId, conversationId, streamSeq: ++seq, mode: reset && i === 0 ? "reset" : "append", delta: chars.slice(i, i + frameSize).join("") });
+    }
+  }
+  function clear(sessionId: SessionId) {
+    const buffer = buffers.get(sessionId);
+    if (!buffer) return;
+    clearTimeout(buffer.timer);
+    buffers.delete(sessionId);
+    emit({ type: "session.stream", sessionId, conversationId: buffer.conversationId, streamSeq: ++seq, mode: "clear" });
+  }
+  return {
+    push({ sessionId, conversationId, delta, reset }) {
+      if (closed) return;
+      if (!delta) {
+        if (reset) clear(sessionId);
+        return;
+      }
+      let buffer = buffers.get(sessionId);
+      if (!buffer || reset) {
+        if (buffer) clearTimeout(buffer.timer);
+        else if (buffers.size >= (options.maxBuffers ?? MAX_ACTIVE_STREAM_BUFFERS)) clear(buffers.keys().next().value!);
+        buffer = { conversationId, text: "", sent: 0, chars: 0, at: -Infinity };
+        buffers.set(sessionId, buffer);
+      }
+      if (buffer.chars >= limit) return;
+      const room = limit - buffer.chars;
+      const chars = Array.from(delta.slice(0, room * 2)).slice(0, room);
+      buffer.text += chars.join("");
+      buffer.chars += chars.length;
+      const state = buffer;
+      const flush = () => {
+        state.timer = undefined;
+        state.at = now();
+        const start = state.sent;
+        state.sent = state.text.length;
+        chunks(sessionId, conversationId, state.text.slice(start), start === 0, emit);
+      };
+      if (state.timer !== undefined) return;
+      const delay = state.at + windowMs - now();
+      if (delay <= 0) flush();
+      else state.timer = setTimeout(flush, delay);
+    },
+    clear,
+    previewOf: (id) => buffers.get(id)?.text,
+    activeCount: () => buffers.size,
+    subscribe(listener, replay) {
+      listeners.add(listener);
+      if (replay) for (const [id, buffer] of buffers) chunks(id, buffer.conversationId, buffer.text.slice(0, buffer.sent), true, listener);
+      return () => listeners.delete(listener);
+    },
+    close() {
+      closed = true;
+      for (const buffer of buffers.values()) clearTimeout(buffer.timer);
+      buffers.clear();
+      listeners.clear();
+    },
+  };
+}

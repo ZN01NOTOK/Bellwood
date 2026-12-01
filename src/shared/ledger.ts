@@ -4,6 +4,7 @@ import type {
   CancelTaskGraphRequest,
   CancelTaskGraphResponse,
   Change,
+  SessionStreamDeltaMessage,
   ConversationsLookup,
   DecideTaskNodeRequest,
   DecideTaskNodeResponse,
@@ -301,6 +302,8 @@ export interface Ledger extends LedgerHandoverWork {
   lookupConversations(query: { ids: readonly ConversationId[]; workerIds: readonly WorkerId[] }): ConversationsLookup;
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage;
   changesSince(seq: number): ChangesSince;
+  onStream(listener: (event: SessionStreamDeltaMessage) => void, replay?: boolean): Unsubscribe;
+  streamPreview(sessionId: SessionId): string | undefined;
   onChange(listener: (change: Change) => void): Unsubscribe;
 
   getPersona(pmId: PmId): PersonaView;

@@ -5,6 +5,7 @@ import { canDeliverSystemMessage, createSessionSendHandler } from "../handlers.t
 import { createSessionStore } from "../store/index.ts";
 import { join } from "node:path";
 import { TURN_RECOVERY_MAX_ATTEMPTS } from "../../shared/limits.ts";
+import { SHUTDOWN_INTERRUPTED_REASON } from "./turns.ts";
 import { createLedger } from "./ledger.ts";
 import { workerOpsFixture } from "./test-helpers.ts";
 
@@ -145,4 +146,85 @@ it("caps resends of a taken input across repeated daemon restarts", () => {
   for (const [index, turn] of attempts.slice(1).entries()) {
     expect(turn).toMatchObject({ cause: "recovery", stop_source: "shutdown", parent_turn_id: attempts[index]!.id });
   }
+});
+
+it("recovers without crashing when a self-started continuation turn is interrupted by shutdown", async () => {
+  const graphId = graph();
+  const { id: workerId } = f.hub("worker.start", { ...task(graphId), noWorktree: true }).data.worker;
+  const initMsg = f.begin(workerId);
+  f.emit(workerId, { type: "agent.text", uuid: "u-self-1", text: "waiting for background command", at: f.now() });
+  f.end(workerId, { messageIds: [initMsg], ok: true });
+
+  f.advance(1_000);
+  f.emit(workerId, { type: "turn.started", at: f.now() });
+  f.end(workerId, { messageIds: [], ok: false, interrupted: true, shutdown: true });
+
+  expect(f.ledger.recoverAfterRestart().resentMessageIds).toEqual([]);
+  expect(f.ledger.recoverAfterRestart().resentMessageIds).toEqual([]);
+  await receiveFailure(workerId, "没能自动重发");
+  expect(f.hub("graph.show", { graphId }).data.graph.nodes[0]).toMatchObject({ status: "waiting", waitingFor: "pm" });
+});
+
+it("recovers without crashing when a system-only turn is interrupted by shutdown", async () => {
+  const { id: workerId, workerConversationId } = f.hub("worker.start", { title: "Worker", task: "Inspect", noWorktree: true }).data.worker;
+  const sessionId = f.sessionOf(workerId);
+  const initMsg = f.begin(workerId);
+  f.emit(workerId, { type: "agent.text", uuid: "u-sys-1", text: "first turn done", at: f.now() });
+  f.end(workerId, { messageIds: [initMsg], ok: true });
+
+  f.advance(1_000);
+  const sysId = f.db.run(
+    `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+     VALUES (?, ?, ?, 'system', 'text', 'system ping', 'sys:test:1', 'delivered', ?, ?)`,
+    workerConversationId, sessionId, workerId, f.now(), f.now(),
+  ).lastInsertRowid;
+  f.emit(workerId, { type: "message.processing", messageIds: [sysId], at: f.now() });
+  f.end(workerId, { messageIds: [sysId], ok: false, interrupted: true, shutdown: true });
+  f.db.run("UPDATE messages SET status = 'stopped' WHERE id = ?", sysId);
+
+  expect(f.ledger.recoverAfterRestart().resentMessageIds).toEqual([]);
+  expect(f.ledger.recoverAfterRestart().resentMessageIds).toEqual([]);
+  await receiveFailure(workerId, "没能自动重发");
+});
+
+it("skips side chats and inputless legacy shutdown turns during restart recovery", async () => {
+  const { id: workerId } = f.hub("worker.start", { title: "Worker", task: "Inspect", noWorktree: true }).data.worker;
+  const sessionId = f.sessionOf(workerId);
+  f.db.run("DELETE FROM messages WHERE session_id = ?", sessionId);
+  f.db.run(
+    "INSERT INTO session_steps (session_id, kind, summary, at) VALUES (?, 'turn_ended', ?, ?)",
+    sessionId, SHUTDOWN_INTERRUPTED_REASON, f.now(),
+  );
+  expect(() => f.ledger.recoverAfterRestart()).not.toThrow();
+  expect(failures(workerId)).toEqual([]);
+
+  const scFix = workerOpsFixture({ readonlyKernelSandboxed: () => true });
+  try {
+    const sc = scFix.ledger.startSideChat({ pmId: scFix.pm.pm.id, clientId: "sc-restart-test" });
+    const scSession = scFix.sessionOf(sc.workerId);
+    scFix.ledger.applyDriverEvent(scSession, { type: "turn.started", at: scFix.now() });
+    scFix.ledger.applyDriverEvent(scSession, { type: "turn.ended", messageIds: [], ok: false, interrupted: true, shutdown: true, durationMs: null, at: scFix.now() });
+    expect(() => scFix.ledger.recoverAfterRestart()).not.toThrow();
+    expect(scFix.db.all("SELECT id FROM messages WHERE worker_id = ? AND json_extract(meta, '$.event') = 'turn_failed'", sc.workerId)).toEqual([]);
+  } finally {
+    await scFix.close();
+  }
+});
+
+it("notifies PM without crashing when an empty recovery turn settles with no inputs", async () => {
+  const { id: workerId, workerConversationId } = f.hub("worker.start", { title: "Worker", task: "Inspect", noWorktree: true }).data.worker;
+  const sessionId = f.sessionOf(workerId);
+  const initMsg = f.begin(workerId);
+  f.end(workerId, { messageIds: [initMsg], ok: true });
+
+  f.advance(1_000);
+  f.db.run(
+    `INSERT INTO turns (session_id, conversation_id, cause, status, started_at, updated_at)
+     VALUES (?, ?, 'recovery', 'running', ?, ?)`,
+    sessionId, workerConversationId, f.now(), f.now(),
+  );
+  f.end(workerId, { messageIds: [], ok: true });
+  await f.ledger.settleDriverEvents();
+
+  await receiveFailure(workerId, "没有调用工具也没有文字产出");
 });

@@ -1,3 +1,4 @@
+import { useState, type ComponentProps } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message, MessageId } from "../shared/index.ts";
@@ -49,7 +50,7 @@ afterEach(() => {
 const conversation = (rows: number): Message[] =>
   Array.from({ length: rows }, (_, i) => (i % 2 === 0 ? makeUserMessage({ id: i + 1, text: `question ${i + 1}` }) : makeMessage({ id: i + 1, text: `answer ${i + 1}` })));
 
-function list(messages: Message[], focus: { id: MessageId; n: number } | null = null) {
+function list(messages: Message[], focus: { id: MessageId; n: number } | null = null, options: Partial<ComponentProps<typeof MessageList>> = {}) {
   return (
     <MessageList
       messages={messages}
@@ -62,6 +63,7 @@ function list(messages: Message[], focus: { id: MessageId; n: number } | null = 
       actions={actions}
       focus={focus}
       onFocusDone={() => {}}
+      {...options}
     />
   );
 }
@@ -77,6 +79,18 @@ describe("MessageList virtual rows", () => {
     expect(screen.queryByText("question 1")).not.toBeInTheDocument();
   });
 
+  it("keeps the measured outgoing row when its server confirmation arrives", () => {
+    const history = conversation(50);
+    const sent = makeUserMessage({ id: 51, text: "Stream the code" });
+    const view = render(list(history, null, {
+      pending: [{ conversationId: sent.conversationId, clientId: "c51", text: sent.text, attachments: [], createdAt: sent.createdAt, phase: "sending" }],
+    }));
+    const measured = screen.getByText(sent.text).closest("[data-index]");
+    expect(measured).toBeInTheDocument();
+    view.rerender(list([...history, sent]));
+    expect(screen.getByText(sent.text).closest("[data-index]")).toBe(measured);
+  });
+
   it("jumping to an unmounted message scrolls its row into the window, then centers the message itself and highlights it", () => {
     const messages = conversation(300);
     const view = render(list(messages));
@@ -87,6 +101,48 @@ describe("MessageList virtual rows", () => {
     expect(target).toHaveAttribute("data-highlighted", "true");
     const rowTop = Number.parseFloat(/translateY\((.+)px\)/.exec(target!.closest<HTMLElement>("[data-index]")!.style.transform)![1]!);
     expect(rowTop - screen.getByRole("log").scrollTop).toBe(viewportPx / 2);
+  });
+
+  it("centers the first unmounted ask after the earlier page shifts its row index", () => {
+    const history = conversation(75);
+    const ask = makeMessage({ id: 35, text: "Review checkpoint?", meta: { needsUser: true } });
+    history[34] = ask;
+    const newest = history.slice(34);
+    const load = vi.fn();
+    const focus = { id: ask.id, n: 1 };
+    function PagedConversation({ loaded }: { loaded: boolean }) {
+      const [request, setRequest] = useState<typeof focus | null>(null);
+      return <>
+        <button onClick={() => setRequest(focus)}>Review checkpoint</button>
+        {list(loaded ? history : newest, request, { hasMore: !loaded, onLoadOlder: load, onFocusDone: () => setRequest(null) })}
+      </>;
+    }
+    const view = render(<PagedConversation loaded={false} />);
+    expect(document.querySelector('[data-message-id="35"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review checkpoint" }));
+    expect(load).toHaveBeenCalled();
+    view.rerender(<PagedConversation loaded />);
+    const row = document.querySelector('[data-message-id="35"]')?.closest<HTMLElement>("[data-index]");
+    expect(row).toBeInTheDocument();
+    const start = Number.parseFloat(/translateY\((.+)px\)/.exec(row!.style.transform)![1]!);
+    expect(start - screen.getByRole("log").scrollTop).toBe(viewportPx / 2);
+  });
+
+  it("keeps the bottom button's destination when a page requested by a card jump arrives", () => {
+    const history = conversation(75);
+    history[34] = makeMessage({ id: 35, text: "Review?", meta: { needsUser: true } });
+    const newest = history.slice(34);
+    const load = vi.fn();
+    const view = render(list(newest, null, { hasMore: true, onLoadOlder: load }));
+    view.rerender(list(newest, { id: 35, n: 1 }, { hasMore: true, onLoadOlder: load }));
+    expect(load).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Scroll to bottom" }));
+    const log = screen.getByRole("log");
+    fireEvent.scroll(log);
+    view.rerender(list(history));
+    fireEvent.scroll(log);
+    expect(log.scrollTop + log.clientHeight).toBe(log.scrollHeight);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
   });
 
   it("a viewport without layout renders a bounded tail instead of a single row", () => {
@@ -104,6 +160,7 @@ describe("MessageList virtual rows", () => {
     act(() => focusable.focus());
     const log = screen.getByRole("log");
     act(() => {
+      fireEvent.wheel(log, { deltaY: -48_000 });
       log.scrollTop = 0;
       fireEvent.scroll(log);
     });

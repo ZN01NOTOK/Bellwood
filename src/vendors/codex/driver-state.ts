@@ -35,7 +35,7 @@ export interface Steer {
   resolve: (outcome: SteerOutcome) => void;
 }
 
-type RpcPhase = "initialize" | "skills_extra_roots" | "thread_resume" | "thread_start" | "turn_start" | "turn_interrupt" | "turn_steer";
+type RpcPhase = "initialize" | "skills_extra_roots" | "config_read" | "thread_resume" | "thread_start" | "turn_start" | "turn_interrupt" | "turn_steer";
 
 export interface Proc extends BaseProc<StartupOutcome> {
   appApprovals: { gate: AppApprovalGate; state: CodexAppApprovalState; computerUseServers: readonly string[] } | null;

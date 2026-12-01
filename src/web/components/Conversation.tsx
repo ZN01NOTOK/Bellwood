@@ -1,3 +1,4 @@
+import type { LiveStreamStore } from "../stream-store.ts";
 import { memo, useCallback, useMemo, useState } from "react";
 import { HUB_COMPOSER_COMMANDS, type ConversationId, type MessageId, type PmId, type WorkerPick } from "../../shared/index.ts";
 import { errorText, type ErrorLike } from "../format.ts";
@@ -63,6 +64,7 @@ export const Conversation = memo(function Conversation({
   view,
   pending,
   session,
+  streams,
   older,
   draft,
   staging,
@@ -91,6 +93,7 @@ export const Conversation = memo(function Conversation({
   view: ConversationView;
   pending: PendingMessage[];
   session: SessionState | null;
+  streams?: LiveStreamStore;
   older: OlderState | undefined;
   draft: DraftSlot;
   staging: StagedFiles;
@@ -116,6 +119,7 @@ export const Conversation = memo(function Conversation({
   onManageProviders?: () => void;
 }) {
   const id = view.conversation.id;
+  const streamSource = useMemo(() => streams && id !== undefined ? { id, store: streams } : undefined, [streams, id]);
   const hasQueuedUser = useMemo(
     () => pending.some((p) => p.phase === "sending") || view.messages.some((m) => m.sender === "user" && m.status === "queued"),
     [pending, view.messages],
@@ -222,6 +226,7 @@ export const Conversation = memo(function Conversation({
           status={statusNode}
           stepStartedAt={actionStartedAt(session)}
           statusAgent={agent}
+          streamSource={streamSource}
           streamingText={session?.streamingText ?? null}
         />
       </div>

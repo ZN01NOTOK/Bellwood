@@ -1661,8 +1661,15 @@ describe("createFeishuService：单点失败隔离与流式保护", () => {
     await connect();
     const chat = chatOf(lin.pmId);
     const original = fake.call.bind(fake);
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    let createStarted!: () => void;
+    const createEntered = new Promise<void>((resolve) => { createStarted = resolve; });
     fake.call = async (method, args) => {
-      if (method === "chat.create") await new Promise((resolve) => setTimeout(resolve, 80));
+      if (method === "chat.create") {
+        createStarted();
+        await createGate;
+      }
       return original(method, args);
     };
     running(lin.sessionId);
@@ -1670,8 +1677,9 @@ describe("createFeishuService：单点失败隔离与流式保护", () => {
     ev(lin.sessionId, { type: "agent.text_delta", delta: "前半截", at: Date.now() });
     await settle();
     ledger.createPm({ name: "小美", mode: "manage_only", persona: "" });
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await createEntered;
     ev(lin.sessionId, { type: "agent.text_delta", delta: "中半截", at: Date.now() });
+    releaseCreate();
     await settle();
     ev(lin.sessionId, { type: "agent.text", uuid: "lin-1", text: "前半截中半截全文完", at: Date.now() });
     await settle();
@@ -2797,6 +2805,31 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     fake.recordMessage(event);
     return event;
   }
+  const drainEventLoop = async (turns = 3) => {
+    for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  /** Holds every `application.scopes` call until `release()`, so a reconnect's scope check stays in flight across the first round's unwind. */
+  function holdScopes() {
+    const original = fake.call.bind(fake);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    fake.call = (async (method: string, args: unknown) => {
+      if (method === "application.scopes") await gate;
+      return original(method as never, args as never);
+    }) as typeof fake.call;
+    return { release, restore: () => { fake.call = original; } };
+  }
+  const DEADLOCK_GUARD_MS = 5_000;
+  /** Resolves false only when settling makes no progress for the whole guard, which is a lane deadlock rather than a slow machine. */
+  async function settleOrDeadlock(): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const guard = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), DEADLOCK_GUARD_MS); });
+    try {
+      return await Promise.race([settle().then(() => true as const), guard]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const textsTo = (chatId: string) =>
     fake.callsOf("message.create").filter((c) => c.receive_id === chatId && c.msg_type === "text").map((c) => (JSON.parse(c.content) as { text: string }).text);
   const RESEND_REMINDER = /^电脑离线超过 15 分钟，离线期间 \d\d-\d\d \d\d:\d\d 之前发的消息没收到。没得到回复的请重发。$/;
@@ -3137,7 +3170,7 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     };
     clockNow += 5_000;
     fake.handlers!.onConnected();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainEventLoop();
     fake.handlers!.onConnected();
     fake.handlers!.onConnected();
     releaseFirst();
@@ -3302,13 +3335,12 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     const gate = new Promise<void>((resolve) => { release = resolve; });
     fake.beforeListMessages = async (args) => { if (args.container_id === linChat) await gate; };
     fake.handlers!.onConnected();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainEventLoop();
     const closing = svc.close();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainEventLoop();
     release();
     await closing;
     fake.beforeListMessages = null;
-    await new Promise((resolve) => setTimeout(resolve, 20));
     clockNow += 2_000;
     svc = makeService({ now: () => clockNow });
     await svc.start();
@@ -3359,7 +3391,7 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
         createTime: clockNow,
       });
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await drainEventLoop();
 
     clockNow += 5_000;
     fake.handlers!.onDisconnected("drop while full");
@@ -3522,12 +3554,8 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     };
     fake.handlers!.onConnected();
     await linDone;
-    await new Promise((r) => setTimeout(r, 20));
-    const origCall = fake.call.bind(fake);
-    fake.call = (async (method: string, args: unknown) => {
-      if (method === "application.scopes") await new Promise((r) => setTimeout(r, 100));
-      return origCall(method as never, args as never);
-    }) as typeof fake.call;
+    await drainEventLoop();
+    const scopes = holdScopes();
     fake.handlers!.onConnected();
     fake.event({
       type: "im.message.receive_v1",
@@ -3543,9 +3571,11 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
       createTime: clockNow,
     });
     releaseRouter();
+    await drainEventLoop();
+    scopes.release();
     await settle();
     fake.beforeListMessages = null;
-    fake.call = origCall;
+    scopes.restore();
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["第一次断网", "第二次断网", "重连后实时"]);
     clockNow += 5_000;
     fake.handlers!.onDisconnected("drop 3");
@@ -3606,12 +3636,8 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
 
     fake.handlers!.onConnected();
     await routerDropped;
-    await new Promise((r) => setTimeout(r, 15));
-    const origCall = fake.call.bind(fake);
-    fake.call = (async (method: string, args: unknown) => {
-      if (method === "application.scopes") await new Promise((r) => setTimeout(r, 80));
-      return origCall(method as never, args as never);
-    }) as typeof fake.call;
+    await drainEventLoop();
+    const scopes = holdScopes();
     fake.handlers!.onConnected();
     fake.event({
       type: "im.message.receive_v1",
@@ -3627,11 +3653,13 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
       createTime: clockNow,
     });
     releaseLin();
-    await new Promise((r) => setTimeout(r, 30));
+    await drainEventLoop();
     fake.beforeListMessages = null;
     releaseZhou();
+    await drainEventLoop();
+    scopes.release();
     await settle();
-    fake.call = origCall;
+    scopes.restore();
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["第一次断网", "第二次断网", "重连后实时"]);
   });
 
@@ -3666,11 +3694,7 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     clockNow += 90_000;
     offlineUserMessage(linChat, "重握手空档漏收", { createTime: clockNow });
     clockNow += 60_000;
-    const origCall = fake.call.bind(fake);
-    fake.call = (async (method: string, args: unknown) => {
-      if (method === "application.scopes") await new Promise((r) => setTimeout(r, 50));
-      return origCall(method as never, args as never);
-    }) as typeof fake.call;
+    const scopes = holdScopes();
     fake.handlers!.onConnected();
     fake.event({
       type: "im.message.receive_v1",
@@ -3687,8 +3711,10 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     });
     fake.beforeListMessages = null;
     releaseLin();
+    await drainEventLoop();
+    scopes.release();
     await settle();
-    fake.call = origCall;
+    scopes.restore();
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["第一段漏收", "重握手空档漏收", "重握手后实时"]);
   });
 
@@ -3734,12 +3760,8 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
 
     fake.handlers!.onConnected();
     await linDropped;
-    await new Promise((r) => setTimeout(r, 15));
-    const origCall = fake.call.bind(fake);
-    fake.call = (async (method: string, args: unknown) => {
-      if (method === "application.scopes") await new Promise((r) => setTimeout(r, 60));
-      return origCall(method as never, args as never);
-    }) as typeof fake.call;
+    await drainEventLoop();
+    const scopes = holdScopes();
     fake.handlers!.onConnected();
     fake.event({
       type: "im.message.receive_v1",
@@ -3756,8 +3778,10 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     });
     fake.beforeListMessages = null;
     releaseZhou();
+    await drainEventLoop();
+    scopes.release();
     await settle();
-    fake.call = origCall;
+    scopes.restore();
     expect(routerCalls.map((c) => c.text)).toEqual(["总助断网指令一", "总助断网指令二", "总助实时指令三"]);
   });
 
@@ -3809,16 +3833,12 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
 
     fake.handlers!.onConnected();
     await drop2Ready;
-    await new Promise((r) => setTimeout(r, 15));
+    await drainEventLoop();
     fake.handlers!.onConnected();
     releaseR1();
     await drop3Ready;
-    await new Promise((r) => setTimeout(r, 15));
-    const origCall = fake.call.bind(fake);
-    fake.call = (async (method: string, args: unknown) => {
-      if (method === "application.scopes") await new Promise((r) => setTimeout(r, 60));
-      return origCall(method as never, args as never);
-    }) as typeof fake.call;
+    await drainEventLoop();
+    const scopes = holdScopes();
     fake.handlers!.onConnected();
     fake.event({
       type: "im.message.receive_v1",
@@ -3835,8 +3855,10 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     });
     fake.beforeListMessages = null;
     releaseR2();
+    await drainEventLoop();
+    scopes.release();
     await settle();
-    fake.call = origCall;
+    scopes.restore();
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["断网一", "断网二", "断网三", "三次重连实时"]);
   });
 
@@ -3876,12 +3898,8 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
 
     fake.handlers!.onConnected();
     await linDropped;
-    await new Promise((r) => setTimeout(r, 15));
-    const origCall = fake.call.bind(fake);
-    fake.call = (async (method: string, args: unknown) => {
-      if (method === "application.scopes") await new Promise((r) => setTimeout(r, 60));
-      return origCall(method as never, args as never);
-    }) as typeof fake.call;
+    await drainEventLoop();
+    const scopes = holdScopes();
     fake.handlers!.onConnected();
     fake.event({
       type: "im.message.receive_v1",
@@ -3898,11 +3916,10 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     });
     fake.beforeListMessages = null;
     releaseRouter();
-    const settled = await Promise.race([
-      settle().then(() => true),
-      new Promise<boolean>((r) => setTimeout(() => r(false), 400)),
-    ]);
-    fake.call = origCall;
+    await drainEventLoop();
+    scopes.release();
+    const settled = await settleOrDeadlock();
+    scopes.restore();
     if (!settled) fake.handlers!.onDisconnected("drain deadlocked lane before close");
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["先发的断网一", "再发的断网二", "最后发的实时三"]);
     expect(settled).toBe(true);

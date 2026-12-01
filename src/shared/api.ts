@@ -17,6 +17,7 @@ import type {
   RateLimitWindow,
   RouterCommandId,
   RouterItemId,
+  SessionId,
   SessionState,
   StopId,
   TaskGraph,
@@ -485,7 +486,18 @@ export interface AccountUpdatedMessage {
   type: "account.updated";
 }
 
-export type WsServerMessage = Change | ResyncMessage | AccountUpdatedMessage;
+export type SessionStreamMode = "reset" | "append" | "clear";
+
+export interface SessionStreamDeltaMessage {
+  type: "session.stream";
+  sessionId: SessionId;
+  conversationId: ConversationId;
+  streamSeq: number;
+  mode: SessionStreamMode;
+  delta?: string;
+}
+
+export type WsServerMessage = Change | ResyncMessage | AccountUpdatedMessage | SessionStreamDeltaMessage;
 
 export interface HeartbeatMessage {
   type: "heartbeat";

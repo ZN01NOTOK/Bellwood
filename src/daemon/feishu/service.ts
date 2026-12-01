@@ -17,7 +17,7 @@ import type { FeishuInboundPeerPort, FeishuInboundRelayPort, FeishuInboundStateS
 import { onRawEvent } from "./inbound-dispatch.ts";
 import { settleIdle, whenIdle } from "./lanes.ts";
 import { scheduleApprovalCardsSync } from "./mesh-approvals.ts";
-import { drainBeforeClose, onLedgerChange } from "./replay.ts";
+import { drainBeforeClose, onLedgerChange, onStreamPreview } from "./replay.ts";
 import type { FeishuSdkOptions, registerFeishuApp } from "./sdk.ts";
 import { readFeishuSecrets } from "./secrets.ts";
 import { applyPeerApp, createSetupService } from "./setup-service.ts";
@@ -28,6 +28,8 @@ export type FeishuLedgerPort = Pick<
   SqliteLedger,
   | "snapshot"
   | "onChange"
+  | "onStream"
+  | "streamPreview"
   | "getMessage"
   | "getSandboxApproval"
   | "getPersona"
@@ -110,7 +112,13 @@ async function chatDescription(ctx: FeishuContext, chatId: FeishuChatId): Promis
 
 function subscribe(ctx: FeishuContext) {
   const { life, options } = ctx;
-  life.unsubscribe ??= ctx.ledger.onChange((change) => onLedgerChange(ctx, change));
+  if (!life.unsubscribe) {
+    const offChange = ctx.ledger.onChange((change) => onLedgerChange(ctx, change));
+    const offStream = ctx.ledger.onStream((frame) => {
+      if (frame.mode !== "clear") onStreamPreview(ctx, frame.conversationId, ctx.ledger.streamPreview(frame.sessionId));
+    });
+    life.unsubscribe = () => { offChange(); offStream(); };
+  }
   if (options.lease !== undefined && life.offLease === null) {
     life.offLease = options.lease.onChange(() => {
       void syncTransport(ctx);

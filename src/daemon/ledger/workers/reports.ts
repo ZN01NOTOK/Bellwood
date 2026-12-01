@@ -1,4 +1,5 @@
 import type { AgentSessionRow, MessageId, SessionId, WorkerLineStatus } from "../../../shared/domain.ts";
+import type { TurnId } from "../../../shared/turn.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { parseReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
 import { userBlockerKindOfFailure } from "../../../shared/user-blockers.ts";
@@ -18,7 +19,16 @@ import { NO_REPLY_TEXT, TURN_STOPPED, backgroundKilledNote, toReportMessage } fr
 import { clearMaxTimeIn } from "./timers.ts";
 import type { ReportMessage, ReportMessageRow, WorkersCtx } from "./types.ts";
 
-export function insertTurnFailed(w: WorkersCtx, p: Pending, worker: WorkerDbRow, turnMessageId: MessageId | null, messageIds: MessageId[], reason: string, detail?: string): void {
+export function insertTurnFailed(
+  w: WorkersCtx,
+  p: Pending,
+  worker: WorkerDbRow,
+  turnMessageId: MessageId | null,
+  messageIds: MessageId[],
+  reason: string,
+  detail?: string,
+  turnId: TurnId | null = null,
+): void {
   const detailBody = detail ?? (
     reason === TURN_STOPPED
       ? `用户亲手停了这一轮，它现在是停着的。用户没有明确说继续之前，不要用 ${HUB_COMMAND} worker send 叫醒它；先告诉用户它停了、现在是什么状态，由用户决定继续还是 ${HUB_COMMAND} worker end。`
@@ -36,6 +46,7 @@ export function insertTurnFailed(w: WorkersCtx, p: Pending, worker: WorkerDbRow,
       summary: reason,
       vendor,
       turnMessageId,
+      ...(turnId !== null ? { turnId } : {}),
       deliver: graphNote ?? `Worker #${worker.id} 起不来：${userBlockedPmNote(blocker)}。`,
     });
     return;
@@ -47,7 +58,7 @@ export function insertTurnFailed(w: WorkersCtx, p: Pending, worker: WorkerDbRow,
       detailBody,
       stoppedByUser: reason === TURN_STOPPED,
     }) ?? null;
-  insertLine(w, p, worker, { event: "turn_failed", status: null, summary: reason, ...(isAgentVendor(vendor) ? { vendor } : {}), turnMessageId, deliver: graphDeliver ?? detailBody });
+  insertLine(w, p, worker, { event: "turn_failed", status: null, summary: reason, ...(isAgentVendor(vendor) ? { vendor } : {}), turnMessageId, ...(turnId !== null ? { turnId } : {}), deliver: graphDeliver ?? detailBody });
 }
 
 export const onlyManualCompact = (w: WorkersCtx, session: AgentSessionRow, turnStart: number): boolean =>

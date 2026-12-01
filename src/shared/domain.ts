@@ -564,10 +564,11 @@ export function workerEventOf(message: Pick<Message, "kind" | "meta">): WorkerMe
   return isOneOf(WORKER_EVENTS, message.meta.event) ? (message.meta as WorkerMessageMeta) : null;
 }
 
-export function workerMessageDedupeKey(workerId: WorkerId, event: Exclude<WorkerEvent, "user_message">, turnMessageId: MessageId | null): string {
+export function workerMessageDedupeKey(workerId: WorkerId, event: Exclude<WorkerEvent, "user_message">, turnMessageId: MessageId | null, turnId: number | null = null): string {
   if (event === "report" || event === "turn_failed" || event === "side_chat_returned") {
-    if (turnMessageId === null) throw new Error(`workerMessageDedupeKey: ${event} needs the turn's message id`);
-    return `worker:${workerId}:${event}:${turnMessageId}`;
+    if (turnMessageId !== null) return `worker:${workerId}:${event}:${turnMessageId}`;
+    if (event === "turn_failed" && turnId !== null) return `worker:${workerId}:turn_failed:turn:${turnId}`;
+    throw new Error(`workerMessageDedupeKey: ${event} needs the turn's message id`);
   }
   return `worker:${workerId}:${event}`;
 }

@@ -1,3 +1,4 @@
+import { createStreamChannel } from "./stream-channel.ts";
 import type { TurnId } from "../../shared/turn.ts";
 import type { StopId } from "../../shared/ledger.ts";
 import type { RecoveryResend } from "./turns.ts";
@@ -18,9 +19,7 @@ import type {
 import type { AgentTextDeltaEvent, BackgroundTaskInfo } from "../../shared/driver.ts";
 import { clearRateLimitRejection, isQuotaExhausted } from "../../shared/domain.ts";
 import {
-  MAX_STREAMING_TEXT_CHARS,
   MIN_TOOL_STEP_VISIBLE_MS,
-  STREAMING_TEXT_THROTTLE_MS,
   SESSION_STEPS_KEEP,
 } from "../../shared/limits.ts";
 import { deleteLegacyPendingSessionSend } from "../actions/index.ts";
@@ -42,9 +41,7 @@ export interface LiveSession {
   openTools?: LiveTool[];
   backgroundTasks?: number;
   backgroundTaskList?: readonly BackgroundTaskInfo[];
-  streamingText?: string;
-  /** Cached code point count so each delta does not re-count the whole string. */
-  streamingChars?: number;
+  streaming?: boolean;
   toolStepAt?: number;
   stopId?: StopId | null;
   settledStopId?: StopId;
@@ -128,8 +125,7 @@ export const toolRunning = (toolUseId: string, startedAt: number) => (l: LiveSes
 };
 
 export const clearStreaming = (l: LiveSession) => {
-  l.streamingText = undefined;
-  l.streamingChars = undefined;
+  l.streaming = false;
 };
 
 export const idle = (l: LiveSession) => {
@@ -179,7 +175,7 @@ function hasRateLimitRejection(info: RateLimitInfo | null | undefined): boolean 
 export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: SessionId) => void, activeTurnIdOf?: (id: SessionId) => TurnId | null) {
   const { db, now, write, emitChange, enqueue, pushed } = ctx;
   const live = new Map<SessionId, LiveSession>();
-  const streamThrottles = new Map<SessionId, { lastFlushedAt: number; timer: ReturnType<typeof setTimeout> | null }>();
+  const channel = createStreamChannel({ now });
   const toolHoldTimers = new Map<SessionId, ReturnType<typeof setTimeout>>();
 
   const safeGetSession = (sessionId: SessionId): AgentSessionRow | null => {
@@ -190,13 +186,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     }
   };
 
-  const cancelStreamTimer = (sessionId: SessionId) => {
-    const entry = streamThrottles.get(sessionId);
-    if (entry !== undefined) {
-      if (entry.timer !== null) clearTimeout(entry.timer);
-      streamThrottles.delete(sessionId);
-    }
-  };
+  const clearStream = channel.clear;
 
   const cancelToolHoldTimer = (sessionId: SessionId) => {
     const timer = toolHoldTimers.get(sessionId);
@@ -209,7 +199,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
   const hasToolHold = (sessionId: SessionId): boolean => toolHoldTimers.has(sessionId);
 
   const forgetSession = (sessionId: SessionId) => {
-    cancelStreamTimer(sessionId);
+    clearStream(sessionId);
     cancelToolHoldTimer(sessionId);
     live.delete(sessionId);
     pushed.delete(sessionId);
@@ -217,10 +207,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
   };
 
   const clearAllStreaming = () => {
-    for (const entry of streamThrottles.values()) {
-      if (entry.timer !== null) clearTimeout(entry.timer);
-    }
-    streamThrottles.clear();
+    channel.close();
     for (const timer of toolHoldTimers.values()) clearTimeout(timer);
     toolHoldTimers.clear();
     for (const l of live.values()) {
@@ -261,7 +248,6 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
       step: l.step ?? null,
       stepStartedAt: l.stepStartedAt ?? null,
       lastEventAt: row.lastEventAt,
-      ...(l.streamingText ? { streamingText: l.streamingText } : {}),
       ...(l.stopId != null ? { stopId: l.stopId } : {}),
       ...(l.settledStopId !== undefined ? { settledStopId: l.settledStopId } : {}),
     };
@@ -276,7 +262,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     const keepsHold = stampToolStep(prev, next, toolHoldTimers.has(sessionId), now);
     stageLive(staged, p, sessionId, next);
     p.after.push(() => {
-      if (next.streamingText === undefined) cancelStreamTimer(sessionId);
+      if (!next.streaming) clearStream(sessionId);
       if (!keepsHold) cancelToolHoldTimer(sessionId);
       live.set(sessionId, next);
     });
@@ -333,7 +319,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     // Only upgrade a running turn; stopping, preparing and idle stay as they are.
     if (prev.activity !== "working") return;
 
-    cancelStreamTimer(sessionId);
+    clearStream(sessionId);
     cancelToolHoldTimer(sessionId);
 
     const step = stepOfTool(preview.name, preview.input);
@@ -393,7 +379,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
             cur === undefined ||
             cur.activity !== "working" ||
             (cur.openTools?.length ?? 0) > 0 ||
-            cur.streamingText !== undefined ||
+            cur.streaming ||
             cur.step?.type !== "tool_use"
           ) {
             return;
@@ -415,83 +401,23 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     });
   };
 
-  /** Streaming text deltas are throttled broadcasts of in-memory state and never write to SQLite. */
   const applyStreamingDelta = (session: AgentSessionRow, { delta, reset, startedAt, at }: AgentTextDeltaEvent) => {
-    if (delta === "" && !reset && startedAt === undefined) return;
-    const sessionId = session.id;
-    if (isHiddenStreamingSession(session)) {
-      return;
-    }
-
-    const prev = liveOf(sessionId);
+    if (!delta && !reset && startedAt === undefined) return;
+    if (session.conversationId === null || isHiddenStreamingSession(session)) return;
+    const prev = liveOf(session.id);
     if (prev.activity === "stopping") return;
-    const base = reset ? "" : (prev.streamingText ?? "");
-    const baseChars = reset || prev.streamingText === undefined ? 0 : (prev.streamingChars ?? [...base].length);
-    if (!reset && baseChars >= MAX_STREAMING_TEXT_CHARS) return;
-
-    let combined = base;
-    let nextChars = baseChars;
-    if (delta !== "" && baseChars < MAX_STREAMING_TEXT_CHARS) {
-      const room = MAX_STREAMING_TEXT_CHARS - baseChars;
-      if (delta.length <= room) {
-        combined = base + delta;
-        nextChars = baseChars + [...delta].length;
-      } else {
-        const deltaChars = [...delta];
-        const slice = deltaChars.length <= room ? delta : deltaChars.slice(0, room).join("");
-        combined = base + slice;
-        nextChars = baseChars + Math.min(deltaChars.length, room);
+    if (!prev.streaming || startedAt !== undefined || reset) {
+      const next = { ...prev, streaming: Boolean(delta || (!reset && prev.streaming)) };
+      if (next.streaming || startedAt !== undefined) {
+        cancelToolHoldTimer(session.id);
+        next.toolStepAt = undefined;
+        working(at, null, { type: "text" })(next);
+        if (startedAt !== undefined) next.stepStartedAt = startedAt;
       }
+      live.set(session.id, next);
+      flushSessionStatusNow(session.id, session);
     }
-
-    const next: LiveSession = { ...prev };
-    if (combined === "") clearStreaming(next);
-    if (combined !== "" || startedAt !== undefined) {
-      cancelToolHoldTimer(sessionId);
-      next.toolStepAt = undefined;
-      working(at, null, { type: "text" })(next);
-      if (startedAt !== undefined) next.stepStartedAt = startedAt;
-      if (combined !== "") {
-        next.streamingText = combined;
-        next.streamingChars = nextChars;
-      }
-    }
-    live.set(sessionId, next);
-
-    const flushNow = () => flushSessionStatusNow(sessionId);
-
-    const currentNow = now();
-    let entry = streamThrottles.get(sessionId);
-    if (entry === undefined) {
-      if (streamThrottles.size > 64) {
-        for (const [id, item] of streamThrottles) {
-          if (item.timer === null && currentNow - item.lastFlushedAt >= STREAMING_TEXT_THROTTLE_MS) {
-            streamThrottles.delete(id);
-          }
-        }
-      }
-      streamThrottles.set(sessionId, { lastFlushedAt: currentNow, timer: null });
-      flushNow();
-      return;
-    }
-
-    const elapsed = currentNow - entry.lastFlushedAt;
-    if (entry.timer === null && elapsed >= STREAMING_TEXT_THROTTLE_MS) {
-      entry.lastFlushedAt = currentNow;
-      flushNow();
-      return;
-    }
-
-    if (entry.timer === null) {
-      const delay = Math.max(1, STREAMING_TEXT_THROTTLE_MS - Math.max(0, elapsed));
-      entry.timer = setTimeout(() => {
-        const latest = streamThrottles.get(sessionId);
-        if (latest === undefined) return;
-        latest.timer = null;
-        latest.lastFlushedAt = now();
-        flushNow();
-      }, delay);
-    }
+    channel.push({ sessionId: session.id, conversationId: session.conversationId, delta, reset });
   };
 
   const insertSession = (
@@ -571,14 +497,18 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     currentSession,
     liveOf,
     workingSessionIds,
-    sessionState,
+    sessionState: (row: AgentSessionRow) => {
+      const text = channel.previewOf(row.id);
+      return { ...sessionState(row), ...(text && { streamingText: text }) };
+    },
+    channel,
     updateLive,
     dropRateLimitRejection,
     applyStreamingDelta,
     applyToolPreview,
     finishTools,
     hasToolHold,
-    cancelStreamTimer,
+    clearStream,
     cancelToolHoldTimer,
     clearAllStreaming,
     forgetSession,

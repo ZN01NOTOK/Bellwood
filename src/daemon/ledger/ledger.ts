@@ -539,6 +539,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     completedWork: (pmId, cursor, limit) => completedWorkPage(db, pmId, cursor, limit),
 
     changesSince: (seq) => log.since(seq),
+    onStream: sessions.channel.subscribe,
+    streamPreview: sessions.channel.previewOf,
     onChange: (listener) => subscribe(changeListeners, listener),
     onStopRequested: (listener) => subscribe(stopListeners, listener),
     settleStop: (id, stopId, state) => { if (!closing.signal.aborted) stopSettlement.settleStop(id, stopId, state); },

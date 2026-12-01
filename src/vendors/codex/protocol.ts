@@ -51,7 +51,16 @@ const CODEX_TOOL_ITEM_TYPES = [
 
 export type CodexToolItemType = (typeof CODEX_TOOL_ITEM_TYPES)[number];
 
+/** Plugin-provided MCP servers named by this launch's thread config; `disabled` holds the ones the process arguments already turn off. */
+export interface CodexPluginMcp {
+  owner: Readonly<Record<string, string>>;
+  disabled: ReadonlySet<string>;
+}
+
 export interface CodexLaunchConfig {
+  pluginMcp: CodexPluginMcp | null;
+  /** Top-level `mcp_servers` names from `config/read` on the same process and cwd; null until read. */
+  configuredMcp: ReadonlySet<string> | null;
   developerInstructions: string;
   readonly: boolean;
   readonlyPolicy: ReadonlyPolicy | null;
@@ -109,7 +118,62 @@ export function readCodexLaunchConfig(files: LaunchFiles): CodexLaunchConfig {
     config["shell_environment_policy.set"] = { ...files.env };
   }
   if (files.readonly !== undefined) Object.assign(config, codexReadonlyConfig(files.readonly));
-  return { developerInstructions, readonly, readonlyPolicy: files.readonly ?? null, config, skillRoots: files.skillsDir ? [files.skillsDir] : [] };
+  return {
+    pluginMcp: files.readonly === undefined ? null : referencedPluginMcp(config, files.readonly, files.capabilities),
+    configuredMcp: null,
+    developerInstructions,
+    readonly,
+    readonlyPolicy: files.readonly ?? null,
+    config,
+    skillRoots: files.skillsDir ? [files.skillsDir] : [],
+  };
+}
+
+const MCP_SERVERS_PREFIX = "mcp_servers.";
+// Thread config keys split on every dot and keep quotes literally (codex-cli 0.172.0), so only plain segments can be re-addressed.
+const PLAIN_SERVER_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const PLAIN_PLUGIN_SEGMENT = /^[A-Za-z0-9_@-]+$/;
+
+function mcpServerKey(key: string): { server: string; rest: string } | null {
+  if (!key.startsWith(MCP_SERVERS_PREFIX)) return null;
+  const tail = key.slice(MCP_SERVERS_PREFIX.length);
+  const dot = tail.indexOf(".");
+  const server = tail.slice(0, dot);
+  return dot > 0 && PLAIN_SERVER_SEGMENT.test(server) ? { server, rest: tail.slice(dot + 1) } : null;
+}
+
+function referencedPluginMcp(
+  config: Record<string, unknown>,
+  policy: ReadonlyPolicy,
+  capabilities: SessionCapabilities | undefined,
+): CodexPluginMcp | null {
+  const disabledOwner = capabilities?.deny.pluginOf.mcp ?? {};
+  const known: Record<string, string> = { ...policy.connectors.pluginOf, ...disabledOwner };
+  const owner: Record<string, string> = {};
+  for (const key of Object.keys(config)) {
+    const server = mcpServerKey(key)?.server;
+    if (server !== undefined && Object.hasOwn(known, server) && PLAIN_PLUGIN_SEGMENT.test(known[server]!)) owner[server] = known[server]!;
+  }
+  if (Object.keys(owner).length === 0) return null;
+  return { owner, disabled: new Set(Object.keys(owner).filter((server) => Object.hasOwn(disabledOwner, server))) };
+}
+
+function configuredMcpServers(result: Record<string, unknown> | null): ReadonlySet<string> | null {
+  const config = result?.config;
+  if (typeof config !== "object" || config === null || Array.isArray(config)) return null;
+  const servers = (config as Record<string, unknown>).mcp_servers;
+  if (servers === undefined || servers === null) return new Set();
+  return typeof servers === "object" && !Array.isArray(servers) ? new Set(Object.keys(servers)) : null;
+}
+
+/** Returns null for a reply without a readable top-level server table, so the caller fails the launch instead of guessing. */
+export function applyConfigRead(launch: CodexLaunchConfig, result: Record<string, unknown> | null): CodexLaunchConfig | null {
+  const configuredMcp = configuredMcpServers(result);
+  return configuredMcp === null ? null : { ...launch, configuredMcp };
+}
+
+export function buildConfigReadRequest(id: number | string, cwd: string): string {
+  return serializeJsonRpcLine({ jsonrpc: "2.0", id, method: "config/read", params: { cwd } });
 }
 
 function configKeySegment(name: string): string {
@@ -180,6 +244,20 @@ export function decideMcpElicitation(params: Record<string, unknown>, context: M
   return connectorToolAllowed(context.policy, server, tool, annotations) ? { action: "accept" } : decline;
 }
 
+// A top-level `mcp_servers.<name>` key without a top-level transport fails thread loading with `invalid transport`.
+function threadConfig(launch: CodexLaunchConfig): Record<string, unknown> {
+  const { pluginMcp, configuredMcp } = launch;
+  if (pluginMcp === null || configuredMcp === null) return launch.config;
+  const config: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(launch.config)) {
+    const ref = mcpServerKey(key);
+    const plugin = ref && !configuredMcp.has(ref.server) && Object.hasOwn(pluginMcp.owner, ref.server) ? pluginMcp.owner[ref.server] : undefined;
+    if (!ref || plugin === undefined) config[key] = value;
+    else if (!pluginMcp.disabled.has(ref.server)) config[`plugins.${plugin}.mcp_servers.${ref.server}.${ref.rest}`] = value;
+  }
+  return config;
+}
+
 export function buildThreadStartRequest(
   id: number | string,
   session: Pick<AgentSessionRow, "cwd" | "model">,
@@ -195,7 +273,7 @@ export function buildThreadStartRequest(
       developerInstructions: launch.developerInstructions,
       sandbox: launch.readonly ? undefined : "workspace-write",
       approvalPolicy: "on-request",
-      config: launch.config,
+      config: threadConfig(launch),
     },
   });
 }
@@ -216,7 +294,7 @@ export function buildThreadResumeRequest(
       developerInstructions: launch.developerInstructions,
       sandbox: launch.readonly ? undefined : "workspace-write",
       approvalPolicy: "on-request",
-      config: launch.config,
+      config: threadConfig(launch),
     },
   });
 }

@@ -1,10 +1,12 @@
 // Statistical multi-trial aggregation, anti-gaming guards, paired comparison, and release-gate policy.
 // Invariant: pure functions with no I/O and no wall-clock reads; environment errors are quarantined from product scores.
 import { createHash } from "node:crypto";
+import type { AgentVendor } from "../../../src/shared/vendors.ts";
+import { cacheTurns } from "../facts.ts";
 import {
-  PRODUCT_EVAL_MAX_CACHE_READ_DROP,
   PRODUCT_EVAL_MAX_ENV_ERROR_RATE,
   PRODUCT_EVAL_MAX_OVERFIT_GAP,
+  PRODUCT_EVAL_MIN_TURN_HIT,
 } from "./limits.ts";
 import {
   CAPABILITY_DIMENSIONS,
@@ -124,6 +126,16 @@ function meanOf(values: readonly number[]): number | null {
   return sum / values.length;
 }
 
+const nonNull = (values: ReadonlyArray<number | null | undefined>): number[] => values.filter((v): v is number => v !== null && v !== undefined);
+const spreadOf = (values: readonly number[]): number | null => (values.length === 0 ? null : Math.max(...values) - Math.min(...values));
+
+/** Lowest hit(t) and mean uncached(t) over the single-request turns of one trial. */
+export function trialCacheReuse(trial: TrialOutcome): { minHit: number | null; meanUncached: number | null } {
+  const turns = cacheTurns(trial.efficiency.turnUsage).filter((t) => t.requests === 1);
+  const hits = nonNull(turns.map((t) => t.hit));
+  return { minHit: hits.length > 0 ? Math.min(...hits) : null, meanUncached: meanOf(turns.map((t) => t.uncached)) };
+}
+
 export function aggregateScenarioTrials(
   spec: EvalScenarioSpec,
   trials: readonly TrialOutcome[],
@@ -140,10 +152,9 @@ export function aggregateScenarioTrials(
   const passPowK = nValid > 0 ? computePassPowK(nValid, nPassed, k) : null;
   const ci = nValid > 0 ? wilsonInterval(nValid, nPassed) : null;
   const meanTurns = meanOf(valid.map((t) => t.efficiency.turns));
-  const cacheRatios = valid
-    .map((t) => t.efficiency.cacheReadRatio)
-    .filter((v): v is number => v !== null);
-  const meanCacheReadRatio = meanOf(cacheRatios);
+  const reuse = valid.map(trialCacheReuse);
+  const trialHits = nonNull(reuse.map((r) => r.minHit));
+  const trialUncached = nonNull(reuse.map((r) => r.meanUncached));
   const allPrefixesStable = valid.every((t) => t.efficiency.prefixStable !== false);
 
   let status: ScenarioStatus;
@@ -177,7 +188,10 @@ export function aggregateScenarioTrials(
     wilsonLow: ci?.low ?? null,
     wilsonHigh: ci?.high ?? null,
     meanTurns,
-    meanCacheReadRatio,
+    minHit: trialHits.length > 0 ? Math.min(...trialHits) : null,
+    hitSpread: spreadOf(trialHits),
+    meanUncached: meanOf(trialUncached),
+    uncachedSpread: spreadOf(trialUncached),
     allPrefixesStable,
     status,
   };
@@ -206,6 +220,24 @@ interface ScenarioPair {
   readonly spec: EvalScenarioSpec;
   readonly base: ScenarioAggregate | null;
   readonly head: ScenarioAggregate | null;
+}
+
+/**
+ * Per-turn cache reuse on single-request turns: head must read back at least PRODUCT_EVAL_MIN_TURN_HIT of what the previous
+ * turn cached, stay within the base spread of base's lowest hit(t), and not pay more uncached tokens than base plus its spread.
+ * Absolute cacheRead and the cache share of total input are not gated: a shorter stable prefix lowers both on purpose.
+ */
+function cacheReuseRegressions(id: string, b: ScenarioAggregate, h: ScenarioAggregate): string[] {
+  const reasons: string[] = [];
+  if (h.minHit !== null && h.minHit < PRODUCT_EVAL_MIN_TURN_HIT - EPSILON) {
+    reasons.push(`${id}: single-request turn hit(t) ${h.minHit.toFixed(3)} below ${PRODUCT_EVAL_MIN_TURN_HIT.toFixed(2)}`);
+  } else if (h.minHit !== null && b.minHit !== null && h.minHit < b.minHit - (b.hitSpread ?? 0) - EPSILON) {
+    reasons.push(`${id}: single-request turn hit(t) ${b.minHit.toFixed(3)} -> ${h.minHit.toFixed(3)} beyond base spread ${(b.hitSpread ?? 0).toFixed(3)}`);
+  }
+  if (h.meanUncached !== null && b.meanUncached !== null && h.meanUncached > b.meanUncached + (b.uncachedSpread ?? 0) + EPSILON) {
+    reasons.push(`${id}: mean uncached(t) ${Math.round(b.meanUncached)} -> ${Math.round(h.meanUncached)} beyond base spread ${Math.round(b.uncachedSpread ?? 0)}`);
+  }
+  return reasons;
 }
 
 function evaluatePairGroup(pairs: readonly ScenarioPair[]): {
@@ -245,14 +277,10 @@ function evaluatePairGroup(pairs: readonly ScenarioPair[]): {
     const b = p.base!;
     const h = p.head!;
 
-    if (b.meanCacheReadRatio !== null && h.meanCacheReadRatio !== null) {
-      const delta = h.meanCacheReadRatio - b.meanCacheReadRatio;
-      if (delta < -PRODUCT_EVAL_MAX_CACHE_READ_DROP - EPSILON) {
-        regressed = true;
-        reasons.push(
-          `${p.spec.id}: cacheReadRatio dropped by ${(-delta * 100).toFixed(1)}pp (limit ${(PRODUCT_EVAL_MAX_CACHE_READ_DROP * 100).toFixed(1)}pp)`,
-        );
-      }
+    const reuseReasons = cacheReuseRegressions(p.spec.id, b, h);
+    if (reuseReasons.length > 0) {
+      regressed = true;
+      reasons.push(...reuseReasons);
     }
 
     if (requiresAbsolutePass(p.spec) && h.status !== "pass") {
@@ -289,7 +317,8 @@ function buildDimensionScorecard(
       headPassPowK: null,
       basePassAtK: null,
       headPassAtK: null,
-      cacheReadDelta: null,
+      hitDelta: null,
+      uncachedDelta: null,
       turnDelta: null,
       prefixRegressed: false,
       status: "not_applicable",
@@ -306,12 +335,15 @@ function buildDimensionScorecard(
   const headPassPowK = meanOf(primaryPairs.map((p) => p.head?.passPowK).filter((v): v is number => v !== null && v !== undefined));
   const basePassAtK = meanOf(primaryPairs.map((p) => p.base?.passAtK).filter((v): v is number => v !== null && v !== undefined));
   const headPassAtK = meanOf(primaryPairs.map((p) => p.head?.passAtK).filter((v): v is number => v !== null && v !== undefined));
-  const baseCache = meanOf(primaryPairs.map((p) => p.base?.meanCacheReadRatio).filter((v): v is number => v !== null && v !== undefined));
-  const headCache = meanOf(primaryPairs.map((p) => p.head?.meanCacheReadRatio).filter((v): v is number => v !== null && v !== undefined));
+  const baseHits = nonNull(primaryPairs.map((p) => p.base?.minHit));
+  const headHits = nonNull(primaryPairs.map((p) => p.head?.minHit));
+  const baseUncached = meanOf(nonNull(primaryPairs.map((p) => p.base?.meanUncached)));
+  const headUncached = meanOf(nonNull(primaryPairs.map((p) => p.head?.meanUncached)));
   const baseTurns = meanOf(primaryPairs.map((p) => p.base?.meanTurns).filter((v): v is number => v !== null && v !== undefined));
   const headTurns = meanOf(primaryPairs.map((p) => p.head?.meanTurns).filter((v): v is number => v !== null && v !== undefined));
 
-  const cacheReadDelta = baseCache !== null && headCache !== null ? headCache - baseCache : null;
+  const hitDelta = baseHits.length > 0 && headHits.length > 0 ? Math.min(...headHits) - Math.min(...baseHits) : null;
+  const uncachedDelta = baseUncached !== null && headUncached !== null ? headUncached - baseUncached : null;
   const turnDelta = baseTurns !== null && headTurns !== null ? headTurns - baseTurns : null;
 
   const primaryEval = evaluatePairGroup(primaryPairs);
@@ -330,7 +362,8 @@ function buildDimensionScorecard(
     headPassPowK,
     basePassAtK,
     headPassAtK,
-    cacheReadDelta,
+    hitDelta,
+    uncachedDelta,
     turnDelta,
     prefixRegressed: primaryEval.prefixRegressed,
     status: primaryEval.status,
@@ -338,7 +371,15 @@ function buildDimensionScorecard(
   };
 }
 
+/** The single vendor all trials ran on; scorecards are per vendor, so a mixed set is a caller bug. */
+function vendorOf(trials: readonly TrialOutcome[]): AgentVendor | null {
+  const vendors = [...new Set(trials.map((t) => t.vendor))];
+  if (vendors.length > 1) throw new RangeError(`Trials from several vendors cannot share one scorecard: ${vendors.join(", ")}`);
+  return vendors[0] ?? null;
+}
+
 export function evaluateComparison(input: ComparisonInput): CapabilityScorecard {
+  const vendor = vendorOf([...input.baseTrials, ...input.headTrials]);
   const baseByScenario = new Map<string, TrialOutcome[]>();
   const headByScenario = new Map<string, TrialOutcome[]>();
   for (const t of input.baseTrials) {
@@ -459,6 +500,7 @@ export function evaluateComparison(input: ComparisonInput): CapabilityScorecard 
   return {
     schemaVersion: 1,
     runId: input.runId,
+    vendor,
     baseRef: input.baseRef,
     baseCommit: input.baseCommit,
     headRef: input.headRef,
@@ -522,7 +564,8 @@ export function evaluateTier1Scorecard(input: Tier1EvaluationInput): CapabilityS
         headPassPowK: null,
         basePassAtK: null,
         headPassAtK: null,
-        cacheReadDelta: null,
+        hitDelta: null,
+        uncachedDelta: null,
         turnDelta: null,
         prefixRegressed: false,
         status: "not_applicable",
@@ -581,7 +624,8 @@ export function evaluateTier1Scorecard(input: Tier1EvaluationInput): CapabilityS
       headPassPowK,
       basePassAtK: null,
       headPassAtK,
-      cacheReadDelta: null,
+      hitDelta: null,
+      uncachedDelta: null,
       turnDelta: null,
       prefixRegressed: dimPrefixRegressed,
       status,
@@ -624,6 +668,7 @@ export function evaluateTier1Scorecard(input: Tier1EvaluationInput): CapabilityS
   return {
     schemaVersion: 1,
     runId: input.runId,
+    vendor: null,
     baseRef: "absolute-gate",
     baseCommit: "tier1",
     headRef: input.ref,

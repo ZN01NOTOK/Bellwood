@@ -7,10 +7,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { osSandboxAvailable } from "../../src/daemon/driver/write-scope.ts";
 import { shortTmp } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
-import { buildInterleavedTrials, resolveCompareSelection } from "./cli.ts";
-import { CAPABILITY_DIMENSIONS, type CapabilityScorecard, type EvalScenarioSpec } from "./product/types.ts";
+import { AGENT_VENDORS, vendorSpec } from "../../src/shared/vendors.ts";
+import { buildInterleavedTrials, evaluateByVendor, parseVendors, resolveCompareSelection, scenariosForVendor } from "./cli.ts";
+import { listProductEvalScenarios } from "./product/catalog.ts";
+import { computeGraderFingerprint } from "./product/scoring.ts";
+import { CAPABILITY_DIMENSIONS, type CapabilityScorecard, type EvalScenarioSpec, type TrialOutcome } from "./product/types.ts";
 import type { Summary } from "./report.ts";
 import { SCENARIOS, scenarioById } from "./scenarios.ts";
+import { resolveVendorRuntime } from "./vendors.ts";
 
 const canSpawnWorkers = process.platform === "darwin" ? sandboxAllowsNestedSandbox() : osSandboxAvailable();
 
@@ -63,6 +67,7 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
         { label: "base", commit: "111", daemonMain: "/b" },
         { label: "head", commit: "222", daemonMain: "/h" },
       ],
+      vendors: ["claude"],
       trialCount: 2,
       runDir: join(root, "plan-order"),
     });
@@ -76,6 +81,96 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
       "holdout-orch-unit:base:t1",
       "holdout-orch-unit:head:t1",
     ]);
+  });
+
+  it("interleaves trials per vendor inside each trial index and keeps per-vendor result directories apart", () => {
+    const trials = buildInterleavedTrials({
+      scenarios: [{ id: "c1" }],
+      versions: [
+        { label: "base", commit: "111", daemonMain: "/b" },
+        { label: "head", commit: "222", daemonMain: "/h" },
+      ],
+      vendors: ["claude", "codex"],
+      trialCount: 2,
+      runDir: join(root, "plan-vendors"),
+    });
+    expect(trials.map((t) => `${t.vendor}:${t.version.label}:t${t.trialIndex}`)).toEqual([
+      "claude:base:t0",
+      "claude:head:t0",
+      "codex:base:t0",
+      "codex:head:t0",
+      "claude:base:t1",
+      "claude:head:t1",
+      "codex:base:t1",
+      "codex:head:t1",
+    ]);
+    expect(new Set(trials.map((t) => t.resultDir)).size).toBe(trials.length);
+  });
+
+  it("parses a repeatable --vendor, defaults to claude, and rejects unknown vendors", () => {
+    expect(parseVendors(undefined)).toEqual(["claude"]);
+    expect(parseVendors(["codex", "claude", "codex"])).toEqual(["codex", "claude"]);
+    expect(() => parseVendors(["gpt"])).toThrow(/gpt.*claude/s);
+  });
+
+  it.each(AGENT_VENDORS.map((v) => [v]))("resolves the %s binary from its override variable, then PATH, and names the vendor when missing", (vendor) => {
+    const spec = vendorSpec(vendor);
+    const fromEnv = resolveVendorRuntime(vendor, { [spec.cli.envVar]: `/opt/${vendor}/bin/cli`, PATH: "/nowhere" }, () => null);
+    expect(fromEnv).toEqual({ vendor, binary: `/opt/${vendor}/bin/cli`, probeModel: spec.models.routerDefault.model });
+    const fromPath = resolveVendorRuntime(vendor, { PATH: "/usr/local/bin" }, (name) => (name === spec.cli.command ? `/usr/local/bin/${name}` : null));
+    expect(fromPath.binary).toBe(`/usr/local/bin/${spec.cli.command}`);
+    expect(() => resolveVendorRuntime(vendor, { PATH: "/nowhere" }, () => null)).toThrow(new RegExp(`${vendor}.*${spec.cli.command}.*${spec.cli.envVar}`, "s"));
+  });
+
+  it("runs replayed-Worker scenarios on claude only and keeps Worker-free scenarios on every vendor", () => {
+    const ids = scenariosForVendor(SCENARIOS, "codex").map((s) => s.id);
+    expect(ids).toContain("c1");
+    expect(ids).toContain("r2");
+    expect(ids).not.toContain("s3a-tray");
+    expect(scenariosForVendor(SCENARIOS, "claude")).toHaveLength(SCENARIOS.length);
+  });
+
+  it("scores each vendor separately, records the real vendor, and never averages vendors", () => {
+    const specs = listProductEvalScenarios().filter((s) => s.id === "m1" || s.id === "c1");
+    const sha = computeGraderFingerprint(specs);
+    const outcome = (vendor: "claude" | "codex", spec: EvalScenarioSpec, versionLabel: string, trialIndex: number, pass: boolean): TrialOutcome => ({
+      scenarioId: spec.id,
+      dimension: spec.dimension,
+      suite: spec.suite,
+      split: spec.split,
+      versionLabel,
+      commit: versionLabel,
+      vendor,
+      model: "default",
+      effort: null,
+      trialIndex,
+      envError: null,
+      checks: spec.checkIds.map((id) => ({ id, title: id, status: pass ? "pass" : "fail", reason: "", evidence: [] })),
+      efficiency: { turns: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, turnUsage: [], prefixStable: null },
+      promptSha256: null,
+      graderSha256: sha,
+    });
+    const outcomes = specs.flatMap((spec) =>
+      [0, 1, 2].flatMap((i) => [
+        outcome("claude", spec, "base", i, true),
+        outcome("claude", spec, "head", i, true),
+        outcome("codex", spec, "base", i, true),
+        outcome("codex", spec, "head", i, false),
+      ]),
+    );
+    const cards = evaluateByVendor({
+      runId: "r1",
+      vendors: ["claude", "codex"],
+      base: { ref: "main", commit: "base" },
+      head: { ref: "feature", commit: "head" },
+      specsByVendor: new Map([["claude", specs], ["codex", specs]]),
+      outcomes,
+    });
+    expect(cards.map((c) => c.vendor)).toEqual(["claude", "codex"]);
+    expect(cards.every((c) => c.dimensions.some((d) => d.dimension === "memory"))).toBe(true);
+    expect(cards[0]!.verdict).toBe("pass");
+    expect(cards[1]!.verdict).toBe("regressed");
+    expect(cards.every((c) => c.scenarioAggregates.every((a) => a.head?.nTotal === 3))).toBe(true);
   });
 
   it("runs Tier 1 harness, writes baseline ledger, and renders scorecard", () => {
@@ -103,7 +198,7 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
     expect(rendered.stdout).toContain("Bellwood Product Capability Scorecard");
   });
 
-  it("runs scripted compare across two refs and writes five-dimension scorecard.json and summary.md", () => {
+  it("runs scripted compare across two refs and writes six-dimension scorecard.json and summary.md", () => {
     const kind = canSpawnWorkers ? "positive" : "nothing";
     const r = spawnSync(
       process.execPath,
@@ -114,13 +209,14 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
     const [runId] = readdirSync(join(root, "runs"));
     const runDir = join(root, "runs", runId!);
     const summary = JSON.parse(readFileSync(join(runDir, "summary.json"), "utf8")) as Summary;
-    const scorecard = JSON.parse(readFileSync(join(runDir, "scorecard.json"), "utf8")) as CapabilityScorecard;
+    const [scorecard] = JSON.parse(readFileSync(join(runDir, "scorecard.json"), "utf8")) as CapabilityScorecard[];
     expect(summary.trials.map((t) => t.version).sort()).toEqual(["base", "head"]);
     expect(existsSync(join(runDir, "summary.md"))).toBe(true);
-    expect(scorecard.dimensions).toHaveLength(5);
+    expect(scorecard!.vendor).toBe("claude");
+    expect(scorecard!.dimensions).toHaveLength(CAPABILITY_DIMENSIONS.length);
     // k=1 exploratory scripted run must not pass the multi-trial release gate.
-    expect(scorecard.verdict).toBe("inconclusive");
-    expect(scorecard.releaseGatePass).toBe(false);
+    expect(scorecard!.verdict).toBe("inconclusive");
+    expect(scorecard!.releaseGatePass).toBe(false);
     expect(r.stdout).toContain("Bellwood Product Capability Scorecard");
     if (kind === "positive") {
       const s3a = scenarioById("s3a-tray");
@@ -178,11 +274,11 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
       expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(1);
       const [runId] = readdirSync(join(holdoutRoot, "runs"));
       const runDir = join(holdoutRoot, "runs", runId!);
-      const scorecard = JSON.parse(readFileSync(join(runDir, "scorecard.json"), "utf8")) as CapabilityScorecard;
-      expect(scorecard.scenarioAggregates.map((a) => a.scenarioId)).toEqual(["holdout-orch-1"]);
-      expect(scorecard.scenarioAggregates[0]?.head?.split).toBe("holdout");
-      expect(scorecard.verdict).toBe("inconclusive");
-      expect(scorecard.releaseGatePass).toBe(false);
+      const [scorecard] = JSON.parse(readFileSync(join(runDir, "scorecard.json"), "utf8")) as CapabilityScorecard[];
+      expect(scorecard!.scenarioAggregates.map((a) => a.scenarioId)).toEqual(["holdout-orch-1"]);
+      expect(scorecard!.scenarioAggregates[0]?.head?.split).toBe("holdout");
+      expect(scorecard!.verdict).toBe("inconclusive");
+      expect(scorecard!.releaseGatePass).toBe(false);
     } finally {
       rmSync(holdoutRoot, { recursive: true, force: true });
     }

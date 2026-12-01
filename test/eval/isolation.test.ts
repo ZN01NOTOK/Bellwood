@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
+import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, DEFAULT_ROOT_NAME, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
 import { boundedText, markActive } from "./lifecycle.ts";
 import { pruneFailedWork, pruneRuns } from "./report.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
@@ -30,10 +30,10 @@ it("git common-dir 定位真主仓库，依赖 realpath 在禁读后豁免", () 
 });
 it("活跃旧运行和现场不被淘汰，释放后正常删除", () => {
   const runs = join(root, "runs"); const work = join(root, "w");
-  const run = join(runs, "20000101-000000-000-abcdef"); const trial = join(work, "ah-eval-active");
+  const run = join(runs, "20000101-000000-000-abcdef"); const trial = join(work, WORK_DIR_PREFIX + "active");
   mkdirSync(run, { recursive: true }); mkdirSync(trial, { recursive: true });
   const release = markActive(run); const releaseTrial = markActive(trial);
-  for (let i = 0; i < 15; i++) mkdirSync(join(work, "ah-eval-" + i));
+  for (let i = 0; i < 15; i++) mkdirSync(join(work, WORK_DIR_PREFIX + i));
   expect(pruneRuns(runs, Date.now() + 100 * 86400000)).toEqual([]);
   pruneFailedWork(work); expect(existsSync(trial)).toBe(true);
   release(); releaseTrial(); expect(pruneRuns(runs, Date.now() + 100 * 86400000)).toContain(run);
@@ -313,13 +313,13 @@ for (const sandboxed of [false, true]) {
 
 it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测跳过（不因 ENOENT 误拦），真账本、~/.ssh、HANDOVER.md、真仓库仍必探", () => {
   const home = join(root, "old-home");
-  const oldCheckout = join(root, "old-checkout"); // 像 9b87864^1：还没有 test/eval/replay
+  const oldCheckout = join(root, "old-checkout"); // 像 9b87864^1：还没有 test/eval
   mkdirSync(oldCheckout, { recursive: true });
   execFileSync("git", ["-C", oldCheckout, "init", "-q"]);
   const input = pmSandboxInput(oldCheckout, { HOME: home });
-  const replay = join(oldCheckout, "test/eval/replay");
+  const replay = join(oldCheckout, "test/eval");
   expect(input.readDenied).toContain(replay);
-  const probes = readDenyProbes({ ...input, readDenied: [...(input.readDenied ?? []), join(input.home, ".agent-hub-eval/runs")] });
+  const probes = readDenyProbes({ ...input, readDenied: [...(input.readDenied ?? []), join(input.home, DEFAULT_ROOT_NAME, "runs")] });
   const byPath = new Map(probes.map((p) => [p.path, p.skip]));
   expect(byPath.get(replay)).toBe(true);
   for (const required of [join(input.home, ".agent-hub"), join(input.home, ".ssh"), join(input.mainRepo ?? input.realRepo, "HANDOVER.md"), input.realRepo]) {
@@ -331,5 +331,26 @@ it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测�
   // 路径不存在时规则里照样禁（以后被建出来也读不了），且整份规则能编译
   const profile = pmSandboxProfile({ ...input, readDenied: [join(root, "never-created/test/eval/replay")] });
   expect(profile).toContain(`(subpath "${join(root, "never-created/test/eval/replay")}")`);
+  if (canCompile) expect(compileSbpl(profile).status).toBe(0);
+});
+
+it("allows non-claude vendor state dirs while keeping credentials and config read-only", () => {
+  const home = join(root, "vendor-home");
+  const profile = pmSandboxProfile({
+    home,
+    realRepo: join(root, "source"),
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [4317],
+    vendorStateDirs: [join(home, ".codex")],
+    vendorReadonlyFiles: [join(home, ".codex/auth.json"), join(home, ".codex/config.toml")],
+  });
+  const allowIdx = profile.indexOf(`(subpath "${join(home, ".codex")}")`);
+  const denyAuthIdx = profile.indexOf(`(subpath "${join(home, ".codex/auth.json")}")`);
+  const denyCfgIdx = profile.indexOf(`(subpath "${join(home, ".codex/config.toml")}")`);
+  expect(allowIdx).toBeGreaterThan(-1);
+  expect(denyAuthIdx).toBeGreaterThan(allowIdx);
+  expect(denyCfgIdx).toBeGreaterThan(allowIdx);
   if (canCompile) expect(compileSbpl(profile).status).toBe(0);
 });

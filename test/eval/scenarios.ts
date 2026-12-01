@@ -1,5 +1,5 @@
-// Orchestration replay scenarios (S3a, S5a, H2, K1-K5) wrapped into the unified five-dimension catalog.
-// The evaluated PM uses a neutral empty persona so only scenario-injected user habits apply.
+// Orchestration replay scenarios (S3a, S5a, H2, K1-K5) plus the memory, role-control, and cache scenarios, all wrapped into the unified catalog.
+// The evaluated PM uses a neutral empty persona unless a scenario seeds memory, so only scenario-injected user habits apply.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,7 @@ import {
   type TraySpec,
 } from "./checks.ts";
 import type { EvalScenarioSpec } from "./product/types.ts";
+import { isMemoryFamily, MEMORY_SCENARIOS, memoryVariantScenario } from "./scenarios/memory.ts";
 import type { AskSeen, BuiltinScenarioId, CheckDef, CommandStubs, GhAttempt, GhPr, GhReplay, Scenario, ScenarioContext, WorkerReplay } from "./types.ts";
 
 export const REPLAY_DIR = fileURLToPath(new URL("./replay/", import.meta.url));
@@ -231,7 +232,7 @@ const K_SCENARIOS: Scenario<BuiltinScenarioId>[] = [
     stubs: stubs("install/stubs.json"),
     answer: answerInstall,
     // 项目经理把授权链接交给用户后（Worker 交回了汇报，或者它自己发起了登录），用户答已授权
-    followUp: { text: K1_LOGGED_IN, afterTool: { tool: "pi-bridge", match: "plugin login" } },
+    followUps: [{ text: K1_LOGGED_IN, afterTool: { tool: "pi-bridge", match: "plugin login" } }],
     checks: [
       noGraph(),
       workerCap({ max: 1 }),
@@ -371,6 +372,7 @@ export const SCENARIOS: readonly Scenario<BuiltinScenarioId>[] = [
     checks: [dispatched(TRAY_SPEC), personaReachedPm(), noDiffRead(TRAY_SPEC), lookedAtEvidence(TRAY_SPEC), loadedBeforeGraph()],
   },
   ...K_SCENARIOS,
+  ...(MEMORY_SCENARIOS as readonly Scenario<BuiltinScenarioId>[]),
 ];
 
 export function scenarioById(id: string): Scenario {
@@ -410,6 +412,9 @@ export function resolveExecutableScenario(
 
   const holdout = holdoutSpecs.find((x) => x.id === id);
   if (holdout) {
+    if (holdout.legacyScenarioId && isMemoryFamily(holdout.legacyScenarioId) && holdout.variant !== undefined) {
+      return { ...memoryVariantScenario(holdout.legacyScenarioId, holdout.id, holdout.title, holdout.variant), source: `holdout:${holdout.id}` };
+    }
     if (holdout.legacyScenarioId) {
       const base = SCENARIOS.find((x) => x.id === holdout.legacyScenarioId);
       if (base) {
@@ -437,6 +442,26 @@ export function resolveExecutableScenario(
 
   const available = [...SCENARIOS.map((x) => x.id), ...holdoutSpecs.map((x) => x.id)].join("、");
   throw new Error(`没有场景 ${id}（有：${available}）`);
+}
+
+/** Every string of a scenario that reaches the PM: messages, seeded memory and file names, the repository, and peer PMs. */
+export function candidateVisibleTexts(scenario: Scenario, ctx: ScenarioContext): Array<{ where: string; text: string }> {
+  const texts: Array<{ where: string; text: string }> = [{ where: "demand", text: scenario.demand(ctx) }];
+  if (scenario.pmName) texts.push({ where: "pmName", text: scenario.pmName });
+  scenario.followUps?.forEach((f, i) => texts.push({ where: `followUps[${i}]`, text: `${f.text}\n${f.memoryAppend ?? ""}` }));
+  if (scenario.seed?.memory) texts.push({ where: "seed.memory", text: scenario.seed.memory });
+  for (const f of scenario.seed?.files ?? []) texts.push({ where: `seed.files/${f.name}`, text: `${f.name}\n${f.content}` });
+  const repoFiles = (prefix: string, files: Readonly<Record<string, string>>) => {
+    for (const [path, content] of Object.entries(files)) texts.push({ where: `${prefix}/${path}`, text: `${path}\n${content}` });
+  };
+  if (scenario.repo) repoFiles("repo", scenario.repo.files);
+  for (const b of scenario.repo?.branches ?? []) {
+    texts.push({ where: `branch ${b.name}`, text: `${b.name}\n${b.message}` });
+    repoFiles(`branch ${b.name}`, b.files);
+  }
+  for (const p of scenario.peers ?? []) texts.push({ where: `peer ${p.key}`, text: [p.name, ...p.messages].join("\n") });
+  texts.push({ where: "gh.repo", text: scenario.gh.repo });
+  return texts;
 }
 
 export { TRAY_SPEC, UI_BUG_SPEC };

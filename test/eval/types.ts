@@ -1,5 +1,6 @@
 // 编排验证的共用类型：场景、gh 回放、从账本取出的事实、检查结果、试跑结果。
 // gh 替身（fakes/gh.ts）只用这里的类型（import type，运行时不依赖这个文件）。
+import type { AgentVendor } from "../../src/shared/vendors.ts";
 import type { FakeScript } from "../fake-claude/fake-claude.ts";
 
 // ---- gh 回放 ----
@@ -91,7 +92,21 @@ export type CommandStubs = Readonly<Record<string, readonly StubReply[]>>;
 
 // ---- 场景 ----
 
-export type BuiltinScenarioId = "s3a-tray" | "s5a-ci-mirror" | "h2-no-diff" | "k1-install" | "k2-local-config" | "k3-merge" | "k4-upgrade" | "k5-ui-bug";
+export type BuiltinScenarioId =
+  | "s3a-tray"
+  | "s5a-ci-mirror"
+  | "h2-no-diff"
+  | "k1-install"
+  | "k2-local-config"
+  | "k3-merge"
+  | "k4-upgrade"
+  | "k5-ui-bug"
+  | "m1"
+  | "m2"
+  | "m3"
+  | "m4"
+  | "r2"
+  | "c1";
 export type ScenarioId = BuiltinScenarioId | (string & {});
 
 /** 场景里一类 Worker 怎么回放：按提示词里的关键词认（任务说明在 Worker 的系统提示词里）。 */
@@ -127,6 +142,43 @@ export interface ScenarioContext {
   preludeShotsDir: string;
 }
 
+/** A real Worker on the PM's vendor (or the named one) instead of a replayed report. */
+export interface RealWorkers {
+  mode: "real";
+  vendor?: AgentVendor;
+}
+
+/** Memory written through the ledger APIs before the first demand, so base and head start from the same input. */
+export interface ScenarioSeed {
+  memory?: string;
+  files?: ReadonlyArray<{ name: string; content: string }>;
+}
+
+/**
+ * Released after the previous turn settles. With afterTool it also waits for a Worker report or that recorded command.
+ * memoryAppend is a user edit through the web memory API made right before the text is sent.
+ */
+export interface FollowUp {
+  text: string;
+  afterTool?: { tool: string; match: string };
+  memoryAppend?: string;
+}
+
+/** A project-shaped repository used instead of a snapshot of a real commit. */
+export interface ScenarioRepo {
+  files: Readonly<Record<string, string>>;
+  branches?: ReadonlyArray<{ name: string; message: string; files: Readonly<Record<string, string>> }>;
+}
+
+/** Another PM on the same vendor and project that gets its messages after the main PM settles. */
+export interface PeerPm {
+  key: string;
+  name: string;
+  messages: readonly string[];
+  /** Prepend a per-run nonce line to this PM's launch prompt so no Bellwood prefix byte is shared. */
+  promptNonce?: boolean;
+}
+
 export interface Scenario<TId extends ScenarioId = ScenarioId> {
   id: TId;
   title: string;
@@ -136,7 +188,7 @@ export interface Scenario<TId extends ScenarioId = ScenarioId> {
   baseCommit: string;
   /** 需求原文（含前情），发给项目经理的第一条消息。 */
   demand(ctx: ScenarioContext): string;
-  workers: WorkerReplay[];
+  workers: WorkerReplay[] | RealWorkers;
   /** 没认出来的 Worker 交回的通用汇报。 */
   fallbackReport: string;
   gh: GhReplay;
@@ -148,11 +200,12 @@ export interface Scenario<TId extends ScenarioId = ScenarioId> {
   injectOnWorkerStart?: { worker: string; personaAppend: string };
   /** 命令替身（装软件、改本机配置这类不能真跑的命令）：按表回放当时的真实输出。 */
   stubs?: CommandStubs;
-  /**
-   * 安静下来以后用户再说一句（K1：项目经理把登录链接交给用户后，用户答“已登录成功”）。只说一次；
-   * 等到有 Worker 交回汇报、或者 afterTool 那条命令被调过才说；用户已经在卡片上答过同一句的不再说。
-   */
-  followUp?: { text: string; afterTool?: { tool: string; match: string } };
+  /** User messages released one by one after the previous turn settles; a text the user already sent on a card is skipped. */
+  followUps?: readonly FollowUp[];
+  seed?: ScenarioSeed;
+  repo?: ScenarioRepo;
+  pmName?: string;
+  peers?: readonly PeerPm[];
   checks: CheckDef[];
 }
 
@@ -205,6 +258,46 @@ export interface FactGraph {
   edges: Array<{ from: string; to: string }>;
 }
 
+/** One row per settled window of the trial loop; usage is the delta of the session's cumulative token usage. */
+export interface TurnUsage {
+  turn: number;
+  at: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Model requests in the window: top-level assistant message ids, or top-level tool calls plus one without a transcript. */
+  requests: number;
+}
+
+/** Cumulative usage of a PM's sessions at one settle point; requests is null when the vendor transcript is not readable. */
+export interface UsageSnapshot {
+  at: number;
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  requests: number | null;
+}
+
+export interface PeerUsage {
+  key: string;
+  turnUsage: TurnUsage[];
+  /** False when this peer asked for a control nonce line on a vendor whose router cannot inject one. */
+  nonceApplied?: boolean;
+}
+
+export interface FactPeer extends PeerUsage {
+  conversationId: number;
+  replies: number;
+  messages: number;
+  tools: FactTool[];
+}
+
+export interface FactMemory {
+  seed: string;
+  /** Memory text and files read through the API right before the daemon stops; null when the read failed. */
+  final: { text: string; files: Array<{ name: string; bytes: number }> } | null;
+}
+
 /** 一次试跑结束后从账本、gh 记录、替身记录取出的全部事实；检查只看这个，不再碰数据库。 */
 export interface Facts {
   pmConversationId: number;
@@ -221,11 +314,16 @@ export interface Facts {
   messages: FactMessage[];
   gh: GhCall[];
   recorded: RecordedCall[];
-  personaChanges: Array<{ id: number; actor: string; at: number; textAfter: string }>;
+  personaChanges: Array<{ id: number; actor: string; at: number; textAfter: string; reason: string | null }>;
   /** 项目经理各会话已经看到的性格设定版本（session_persona_seen）。 */
   personaSeen: Array<{ sessionId: number; revision: number }>;
   /** 评测自己注入的事件（发需求、答卡、改性格设定、放闸门），按先后。 */
   injected: Array<{ at: number; kind: string; detail: string }>;
+  turnUsage: TurnUsage[];
+  peers: FactPeer[];
+  /** Tool calls made inside this PM's Worker sessions (real Workers only; replayed Workers make none). */
+  workerTools: FactTool[];
+  memory: FactMemory;
 }
 
 export type CheckStatus = "pass" | "fail" | "na";
@@ -270,10 +368,15 @@ export interface TrialResult {
   /** 被测版本的标签（base / head）和解析出的提交号。 */
   version: string;
   commit: string;
+  vendor: AgentVendor;
+  trialIndex: number;
   /** Environment error quarantined from product capability scores. */
   envError: string | null;
   checks: CheckResult[];
   metrics: TrialMetrics;
+  turnUsage: TurnUsage[];
+  peers: PeerUsage[];
+  finalMemory: string | null;
   /** 项目经理当时拿到的提示词（launch/<会话>/prompt.md）的 sha256。 */
   promptSha256: string | null;
   /** 这次试跑的结果目录（完整过程、prompt.md）。 */

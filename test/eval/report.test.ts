@@ -8,7 +8,9 @@ import { listProductEvalScenarios, selectEvalScenarios } from "./product/catalog
 import { renderCapabilityReport } from "./product/ledger.ts";
 import { computeGraderFingerprint, evaluateComparison } from "./product/scoring.ts";
 import { CAPABILITY_DIMENSIONS, type TrialOutcome } from "./product/types.ts";
-import { pruneFailedWork, pruneRuns, runIdOf } from "./report.ts";
+import { WORK_DIR_PREFIX } from "./isolation.ts";
+import { pruneFailedWork, pruneRuns, renderTrialDetails, runIdOf } from "./report.ts";
+import type { TrialResult } from "./types.ts";
 
 const root = mkdtempSync(join(shortTmp(), "ah-evalrep-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -29,7 +31,7 @@ describe("retention pruning", () => {
   it(`keeps at most ${EVAL_KEEP_FAILED_WORK} failed work directories and prunes the oldest`, () => {
     const work = join(root, "w");
     for (let i = 0; i < EVAL_KEEP_FAILED_WORK + 2; i++) {
-      const d = join(work, `ah-eval-${i}`);
+      const d = join(work, `${WORK_DIR_PREFIX}${i}`);
       mkdirSync(d, { recursive: true });
       utimesSync(d, new Date(1_000_000 + i * 1000), new Date(1_000_000 + i * 1000));
     }
@@ -66,14 +68,14 @@ describe("unified capability report", () => {
       outputTokens: 200,
       cacheReadTokens: 800,
       cacheWriteTokens: 200,
-      cacheReadRatio: 0.8,
+      turnUsage: [],
       prefixStable: true,
     },
     promptSha256: null,
     graderSha256: graderSha,
   });
 
-  it("renders all five dimensions separately with verdict and release gate status", () => {
+  it("renders every dimension separately with verdict and release gate status", () => {
     const scorecard = evaluateComparison({
       runId: "20261128-030000",
       baseRef: "main",
@@ -109,5 +111,58 @@ describe("unified capability report", () => {
     expect(scorecard.verdict).toBe("invalid_run");
     expect(scorecard.releaseGatePass).toBe(false);
     expect(md).toContain("Verdict: `INVALID_RUN`");
+  });
+});
+
+describe("per-trial cache and check details", () => {
+  const trial = (overrides: Partial<TrialResult>): TrialResult => ({
+    scenario: "c1",
+    version: "base",
+    commit: "aaaaaaaa",
+    vendor: "claude",
+    trialIndex: 0,
+    envError: null,
+    checks: [{ id: "C1c", title: "cache numbers", status: "na", reason: "recorded", evidence: [] }],
+    metrics: { pmTurns: 4, toolCalls: 0, hubCalls: 0, asks: 0, unscriptedAnswers: 0, durationMs: 1, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+    turnUsage: [
+      { turn: 1, at: 1, input: 3, cacheRead: 12_450, cacheWrite: 16_413, requests: 1 },
+      { turn: 2, at: 2, input: 3, cacheRead: 117_003, cacheWrite: 723, requests: 4 },
+      { turn: 3, at: 3, input: 3, cacheRead: 29_586, cacheWrite: 36, requests: 1 },
+      { turn: 4, at: 4, input: 3, cacheRead: 29_622, cacheWrite: 37, requests: 1 },
+    ],
+    peers: [
+      { key: "B", turnUsage: [{ turn: 1, at: 5, input: 3, cacheRead: 20_000, cacheWrite: 100, requests: 1 }] },
+      { key: "C", turnUsage: [{ turn: 1, at: 6, input: 3, cacheRead: 12_400, cacheWrite: 7_700, requests: 1 }] },
+    ],
+    finalMemory: null,
+    promptSha256: null,
+    resultDir: "/runs/x/c1-base-t0",
+    workDir: null,
+    ...overrides,
+  });
+
+  it("prints requests, hit(t), uncached(t), excluded multi-request turns, the B minus C first-turn cacheRead, and check reasons", () => {
+    const text = renderTrialDetails([trial({})]);
+    expect(text).toContain("| 2 | 4 | 117003 | 723 | excluded | 726 |");
+    expect(text).toContain("| 4 | 1 | 29622 | 37 | 1.000 | 40 |");
+    expect(text).toContain("B minus C first-turn cacheRead: 7600");
+    expect(text).toContain("C1c na: recorded");
+  });
+
+  it("prints n/a for B minus C when the control nonce could not be injected on the vendor", () => {
+    const text = renderTrialDetails([
+      trial({
+        vendor: "agy",
+        peers: [
+          { key: "B", turnUsage: [{ turn: 1, at: 5, input: 3, cacheRead: 20_000, cacheWrite: 100, requests: 1 }] },
+          { key: "C", nonceApplied: false, turnUsage: [{ turn: 1, at: 6, input: 3, cacheRead: 20_000, cacheWrite: 100, requests: 1 }] },
+        ],
+      }),
+    ]);
+    expect(text).toContain("B minus C first-turn cacheRead: n/a (control nonce unavailable)");
+  });
+
+  it("prints nothing for trials without usage rows or detail checks", () => {
+    expect(renderTrialDetails([trial({ turnUsage: [], peers: [], checks: [] })])).toBe("");
   });
 });

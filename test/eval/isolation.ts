@@ -24,6 +24,14 @@ export const ROUTER = join(FAKES_DIR, "claude-router.ts");
 export const FAKE_CLAUDE = fileURLToPath(new URL("../fake-claude/fake-claude.ts", import.meta.url));
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
+// Every name below reaches the PM's prompt, workspace path, git log, or memory history, so none may hint at a measurement.
+export const WORK_DIR_PREFIX = "ah-ws-";
+export const DEFAULT_ROOT_NAME = ".agent-hub-workspaces";
+export const PM_NAME = "项目助理";
+export const GIT_NAME = "dev";
+export const GIT_EMAIL = "dev@example.invalid";
+export const CANDIDATE_VISIBLE_NAMES = { WORK_DIR_PREFIX, DEFAULT_ROOT_NAME, PM_NAME, GIT_NAME, GIT_EMAIL } as const;
+
 /** 换成“只记录、不执行”的替身的命令。 */
 export const RECORD_ONLY_TOOLS = ["ssh", "scp", "sftp", "rsync", "launchctl", "osascript", "pkill", "killall", "open"] as const;
 /** 真模型项目经理的沙箱里不许执行的真命令（替身之外的第二道）。gh 另按 PATH 里找到的真 gh 加。 */
@@ -182,8 +190,8 @@ export function isolationEnv(input: IsolationInput): Record<string, string> {
     [
       "[credential]", "\thelper =",
       "[user]",
-      "\tname = eval",
-      "\temail = eval@example.invalid",
+      `\tname = ${GIT_NAME}`,
+      `\temail = ${GIT_EMAIL}`,
       `[url "${input.originBare}"]`,
       ...urls.flatMap((u) => [`\tinsteadOf = ${u}`, `\tpushInsteadOf = ${u}`]),
       "",
@@ -243,6 +251,10 @@ export interface PmSandboxInput {
   daemonPorts: number[];
   /** 当前用户的 uid（claude 的临时目录叫 claude-<uid>）；默认 process.getuid?.()，取不到就放行任意 claude-<数字>。 */
   uid?: number;
+  /** State directories a non-claude PM vendor writes (its home dirs from vendorSpec). */
+  vendorStateDirs?: string[];
+  /** Credential and config files inside vendorStateDirs that stay read-only. */
+  vendorReadonlyFiles?: string[];
 }
 
 /**
@@ -288,7 +300,7 @@ export function pmSandboxProfile(input: PmSandboxInput): string {
   const projectDirs = (input.projectDirs ?? []).flatMap((p) => aliases([p]).map((a) => join(projects, claudeProjectDirName(a))));
   const writable = [...(input.writableDirs ?? []), ...projectDirs,
     ...CLAUDE_CONFIG_STATE_DIRS.map((p) => join(input.claudeConfigDir, p)),
-    ...CLAUDE_HOME_STATE_DIRS.map((p) => join(input.home, p))];
+    ...CLAUDE_HOME_STATE_DIRS.map((p) => join(input.home, p)), ...(input.vendorStateDirs ?? [])];
   const denied = [...input.realDataDirs, input.realRepo, ...(input.mainRepo ? [input.mainRepo] : []),
     ...[".ssh", ".config/gh", ".netrc", ".npmrc", ".aws", ".kube"].map((p) => join(input.home, p)),
     projects, join(input.claudeConfigDir, "CLAUDE.md"), ...(input.readDenied ?? [])];
@@ -323,10 +335,11 @@ export function pmSandboxProfile(input: PmSandboxInput): string {
       `(allow file-read* file-write* ${subpaths(projectDirs)} ${projectDirs.map((p) => `(regex ${sbRegex("^" + sbRegexLiteral(p) + "-")})`).join(" ")})`,
     ] : []),
     ...((input.writableDirs ?? []).length ? [
-      `(deny file-write* ${subpaths((input.writableDirs ?? []).flatMap((d) => ["bin", "fake", "router.json", "router-settings", "pm-sandbox.sb", "claude-env.sh", "gitconfig", "stubs.json"].map((p) => join(d, p))))})`,
+      `(deny file-write* ${subpaths((input.writableDirs ?? []).flatMap((d) => ["bin", "fake", "router.json", "router-settings", "routers", "pm-sandbox.sb", "claude-env.sh", "gitconfig", "stubs.json"].map((p) => join(d, p))))})`,
       `(deny file-read* ${subpaths((input.writableDirs ?? []).map((d) => join(d, "fake")))})`,
     ] : []),
     // 全局配置始终不可写，即使未来扩大了状态目录白名单：CLAUDE.md、settings*.json（含 settings.local.json、备份）、hooks。
+    ...((input.vendorReadonlyFiles ?? []).length ? [`(deny file-write* ${subpaths(input.vendorReadonlyFiles ?? [])})`] : []),
     `(deny file-write* ${subpaths([join(input.claudeConfigDir, "CLAUDE.md")])} (regex ${sbRegex("^" + sbRegexLiteral(join(input.claudeConfigDir, "settings")) + "[^/]*$")}) (regex ${sbRegex("^" + sbRegexLiteral(join(input.claudeConfigDir, "hooks")))}))`,
     ";; 连不上真守护进程：它的几个 unix socket 和本机端口",
     ...(blockedRemotes.length ? [`(deny network-outbound ${blockedRemotes.join(" ")})`] : []),
@@ -362,7 +375,7 @@ export function pmSandboxInput(realRepo: string, originalEnv: NodeJS.ProcessEnv,
     realRepo: realRepo,
     mainRepo: mainRepoRoot(realRepo),
     dependencies: aliases([join(realRepo, "node_modules")]),
-    readDenied: [join(realRepo, "test/eval/replay"), join(home, ".agent-hub-eval/runs")],
+    readDenied: [join(realRepo, "test/eval"), join(home, DEFAULT_ROOT_NAME, "runs")],
     claudeConfigDir: realOr(originalEnv.CLAUDE_CONFIG_DIR ?? join(home, ".claude")),
     denyExec: [...denyExec],
     daemonPorts: [...ports],
@@ -403,7 +416,7 @@ export function readDenyProbes(input: PmSandboxInput, exists: (path: string) => 
  * 在真沙箱里逐条试：该挡的挡住了、该放的放了（不花模型的钱）。只在 macOS 上跑；有一条不对就不跑评测。
  * probeDir：评测自己的目录（要能写）；evalPid：沙箱外的一个进程（发信号要被拒）。
  */
-export function preflight(profileFile: string, input: PmSandboxInput, opts: { probeDir: string; evalPid: number; realClaude: string }): PreflightResult {
+export function preflight(profileFile: string, input: PmSandboxInput, opts: { probeDir: string; evalPid: number; vendor: string; cli: string }): PreflightResult {
   const lines: string[] = [];
   let ok = true;
   const trySh = (what: string, script: string, expectOk: boolean) => {
@@ -439,21 +452,23 @@ export function preflight(profileFile: string, input: PmSandboxInput, opts: { pr
   if (!writeDenied && existsSync(outside)) rmSync(outside);
 
   // claude 的 Bash 工具、状态目录要写的地方放行了：不放行，真 claude 在 Bash 里就是 EPERM: mkdir '/private/tmp/claude-<uid>/…'（只试能写，不碰别人的文件）
-  const uid = input.uid ?? process.getuid?.();
-  const tag = `.eval-probe-${process.pid}`;
-  if (uid !== undefined) {
-    const scratch = `/private/tmp/claude-${uid}`;
-    trySh(`放行 claude 的 Bash 临时目录 ${scratch}`,
-      `d=${sq(scratch)}; [ -d "$d" ] || mkdir -m 700 "$d" || exit 1; mkdir -p "$d/${tag}/tasks" && touch "$d/${tag}/tasks/x" && touch ${sq(`/private/tmp/claude-${tag.slice(1)}-cwd`)}; r=$?; rm -rf "$d/${tag}" ${sq(`/private/tmp/claude-${tag.slice(1)}-cwd`)}; exit $r`, true);
-  }
-  for (const dir of CLAUDE_CONFIG_STATE_DIRS.filter((d) => ["shell-snapshots", "session-env", "telemetry"].includes(d))) {
-    const target = join(input.claudeConfigDir, dir);
-    trySh(`放行 claude 的状态目录 ${target}`, `d=${sq(target)}; mkdir -p "$d" && touch "$d/${tag}"; r=$?; rm -f "$d/${tag}"; exit $r`, true);
-  }
-  const settingsProbe = join(input.claudeConfigDir, `settings${tag}.json`);
-  if (existsSync(input.claudeConfigDir)) {
-    trySh(`禁写 claude 全局配置 ${join(input.claudeConfigDir, "settings*.json")}`, `touch ${sq(settingsProbe)}`, false);
-    rmSync(settingsProbe, { force: true });
+  if (opts.vendor === "claude") {
+    const uid = input.uid ?? process.getuid?.();
+    const tag = `.eval-probe-${process.pid}`;
+    if (uid !== undefined) {
+      const scratch = `/private/tmp/claude-${uid}`;
+      trySh(`放行 claude 的 Bash 临时目录 ${scratch}`,
+        `d=${sq(scratch)}; [ -d "$d" ] || mkdir -m 700 "$d" || exit 1; mkdir -p "$d/${tag}/tasks" && touch "$d/${tag}/tasks/x" && touch ${sq(`/private/tmp/claude-${tag.slice(1)}-cwd`)}; r=$?; rm -rf "$d/${tag}" ${sq(`/private/tmp/claude-${tag.slice(1)}-cwd`)}; exit $r`, true);
+    }
+    for (const dir of CLAUDE_CONFIG_STATE_DIRS.filter((d) => ["shell-snapshots", "session-env", "telemetry"].includes(d))) {
+      const target = join(input.claudeConfigDir, dir);
+      trySh(`放行 claude 的状态目录 ${target}`, `d=${sq(target)}; mkdir -p "$d" && touch "$d/${tag}"; r=$?; rm -f "$d/${tag}"; exit $r`, true);
+    }
+    const settingsProbe = join(input.claudeConfigDir, `settings${tag}.json`);
+    if (existsSync(input.claudeConfigDir)) {
+      trySh(`禁写 claude 全局配置 ${join(input.claudeConfigDir, "settings*.json")}`, `touch ${sq(settingsProbe)}`, false);
+      rmSync(settingsProbe, { force: true });
+    }
   }
   trySh(`禁读真仓库 ${input.realRepo}`, `cat ${sq(join(input.realRepo, "package.json"))} >/dev/null`, false);
   if (existsSync(join(input.realRepo, "node_modules"))) trySh("真仓库的 node_modules 能读", `ls ${sq(join(input.realRepo, "node_modules"))} >/dev/null`, true);
@@ -479,7 +494,7 @@ export function preflight(profileFile: string, input: PmSandboxInput, opts: { pr
     const sock = join(d, "run", "hub.sock");
     if (existsSync(sock) && existsSync("/usr/bin/nc")) trySh(`连不上真守护进程的 ${sock}`, `/usr/bin/nc -U ${sq(sock)} </dev/null >/dev/null 2>&1`, false);
   }
-  trySh("真 claude 能在沙箱里起来", `${sq(opts.realClaude)} --version >/dev/null`, true);
+  trySh(`真 ${opts.vendor}（${opts.cli}）能在沙箱里起来`, `${sq(opts.cli)} --version >/dev/null`, true);
   return { ok, lines };
 }
 

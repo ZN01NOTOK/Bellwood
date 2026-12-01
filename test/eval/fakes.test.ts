@@ -10,7 +10,7 @@ import { migrate } from "../../src/daemon/store/migrate.ts";
 import { createLedger } from "../../src/daemon/ledger/index.ts";
 import { readJsonLog } from "../append-log.ts";
 import { readFacts } from "./facts.ts";
-import { route, settingsWithoutOwnSandbox, type RouterConfig } from "./fakes/claude-router.ts";
+import { needsRpcStdinPatch, patchRpcStdinLine, promptWithNonce, route, settingsWithoutOwnSandbox, type RouterConfig } from "./fakes/claude-router.ts";
 import { RECORD_ONLY_TOOLS, claudeEnvScript, isolationEnv, pmSandboxProfile, realGitPath, scrubbedEnvNames, writeShims } from "./isolation.ts";
 import { REPLAY_DIR, SCENARIOS, scenarioById } from "./scenarios.ts";
 import { overrunTurn, workerSessions, writeGhReplay, writeStubs, type TrialPlan } from "./trial.ts";
@@ -157,12 +157,68 @@ describe("只记录的替身", () => {
 });
 
 describe("claude 分流", () => {
-  const base: RouterConfig = { mode: "real", node: "/n", fakeClaude: "/fake.ts", realClaude: "/real/claude", sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/p.sb" }, settingsDir: root };
+  const base: RouterConfig = { mode: "real", node: "/n", fakeClaude: "/fake.ts", realCli: "/real/claude", sandbox: { exec: "/usr/bin/sandbox-exec", profile: "/p.sb" }, settingsDir: root };
 
   it("Worker（有 Worker 才设的环境变量）给假 claude，真项目经理必须经过沙箱", () => {
     expect(route(base, ["-p", "x"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })).toEqual({ file: "/n", argv: ["/n", "/fake.ts", "-p", "x"] });
     expect(route(base, ["-p", "x"], {}).file).toBe("/usr/bin/sandbox-exec");
     expect(() => route({ ...base, sandbox: null }, [], {})).toThrow("preflight 沙箱");
+  });
+
+  it("real Worker mode hands claude Workers to the real CLI without a second sandbox", () => {
+    expect(route({ ...base, realWorkers: true }, ["-p", "x"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })).toEqual({ file: "/real/claude", argv: ["/real/claude", "-p", "x"] });
+  });
+
+  it("other vendors run their real CLI in the sandbox with their own sandbox turned off before subcommands, skip it on --version, and pass daemon-sandboxed Workers straight through", () => {
+    const cursor: RouterConfig = { ...base, vendor: "cursor", realCli: "/real/cursor-agent", ownSandboxOffArgs: ["--sandbox", "disabled"] };
+    expect(route(cursor, ["acp"], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }).argv).toEqual([
+      "/usr/bin/sandbox-exec",
+      "-f",
+      "/p.sb",
+      "/real/cursor-agent",
+      "--sandbox",
+      "disabled",
+      "acp",
+    ]);
+    expect(route(cursor, ["--version"], {}).argv).toEqual(["/usr/bin/sandbox-exec", "-f", "/p.sb", "/real/cursor-agent", "--version"]);
+    const codex: RouterConfig = { ...base, vendor: "codex", realCli: "/real/codex", realWorkers: true };
+    expect(route(codex, ["app-server"], { TMPDIR: "/tmp/bw-owner-123" })).toEqual({
+      file: "/real/codex",
+      argv: ["/real/codex", "app-server"],
+    });
+  });
+
+  it("prepends the nonce line only to the marked PM's launch prompt for both claude and pi flags", () => {
+    const marked = join(root, "prompt-c.md");
+    const other = join(root, "prompt-b.md");
+    writeFileSync(marked, "你是项目经理“小陈”\nrest");
+    writeFileSync(other, "你是项目经理“小周”\nrest");
+    const nonce = { marker: "“小陈”", line: "run 1234" };
+    for (const flag of ["--append-system-prompt-file", "--append-system-prompt"]) {
+      const args = promptWithNonce([flag, marked, "--model", "m"], nonce, join(root, "nonce"));
+      expect(readFileSync(args[1]!, "utf8")).toBe("run 1234\n你是项目经理“小陈”\nrest");
+      expect(args.slice(2)).toEqual(["--model", "m"]);
+      expect(promptWithNonce([flag, other], nonce, join(root, "nonce"))).toEqual([flag, other]);
+    }
+  });
+
+  it("patches codex JSON-RPC stdin for externalSandbox and control PM C nonce, and patches ACP nonce lines", () => {
+    const nonce = { marker: "“小陈”", line: "run 9999" };
+    const turnStart = JSON.stringify({ jsonrpc: "2.0", id: 2, method: "turn/start", params: { threadId: "t1", sandboxPolicy: { type: "workspaceWrite", writableRoots: ["/r"] } } });
+    expect(JSON.parse(patchRpcStdinLine("codex", turnStart, nonce))).toMatchObject({
+      method: "turn/start",
+      params: { sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" } },
+    });
+    const threadC = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { developerInstructions: "你是项目经理“小陈”\nbody" } });
+    const threadB = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "thread/start", params: { developerInstructions: "你是项目经理“小周”\nbody" } });
+    expect(JSON.parse(patchRpcStdinLine("codex", threadC, nonce)).params.developerInstructions).toBe("run 9999\n你是项目经理“小陈”\nbody");
+    expect(patchRpcStdinLine("codex", threadB, nonce)).toBe(threadB);
+    const acpPrompt = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { prompt: [{ type: "text", text: "<sys>你是项目经理“小陈”</sys>" }] } });
+    expect(JSON.parse(patchRpcStdinLine("cursor", acpPrompt, nonce)).params.prompt[0].text).toBe("run 9999\n<sys>你是项目经理“小陈”</sys>");
+    const codexCfg: RouterConfig = { ...base, vendor: "codex", realCli: "/real/codex" };
+    expect(needsRpcStdinPatch(codexCfg, ["app-server", "--listen", "stdio://"], {})).toBe(true);
+    expect(needsRpcStdinPatch(codexCfg, ["--version"], {})).toBe(false);
+    expect(needsRpcStdinPatch(codexCfg, ["app-server"], { TMPDIR: "/tmp/bw-owner-1" })).toBe(false);
   });
 
   it("剧本模式两种角色都给假 claude", () => {
@@ -199,7 +255,7 @@ describe("隔离规则", () => {
     expect(profile).toContain('(deny process-exec (literal "/usr/bin/ssh") (literal "/opt/homebrew/bin/gh"))');
     expect(profile).toContain("(deny signal)\n(allow signal (target same-sandbox))");
     expect(profile).not.toContain("(target others)");
-    // 评测自己的目录（~/.agent-hub-eval）不能被“~/.agent-hub”的规则误伤：subpath 按路径分段比，不是字符串前缀
+    // subpath matches path components rather than string prefixes, so ~/.agent-hub-workspaces stays outside ~/.agent-hub.
     expect(profile).not.toContain("path-prefix");
   });
 
@@ -305,6 +361,9 @@ describe("readFacts：0025 task_graph_steps 新表读取", () => {
       injected: [],
       startedAt: 1,
       endedAt: 2,
+      snapshots: [],
+      peers: [],
+      memory: { seed: "", final: null },
     });
     expect(facts.graphs).toHaveLength(1);
     expect(facts.graphs[0]!.nodes.map((n) => [n.key, n.kind, n.status])).toEqual([

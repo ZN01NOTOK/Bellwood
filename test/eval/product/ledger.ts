@@ -15,11 +15,43 @@ import {
   type BaselineReadResult,
   type CapabilityScorecard,
   type DimensionScorecard,
+  type ScenarioAggregate,
 } from "./types.ts";
+
+const numOrNull = (v: unknown): number | null => (typeof v === "number" ? v : null);
+
+// Rows written before per-turn cache metrics carry cacheReadDelta and meanCacheReadRatio instead; those fields are dropped.
+function normalizeDimension(raw: Record<string, unknown>): DimensionScorecard {
+  const { cacheReadDelta: _legacyDelta, ...rest } = raw;
+  return { ...(rest as unknown as DimensionScorecard), hitDelta: numOrNull(raw.hitDelta), uncachedDelta: numOrNull(raw.uncachedDelta) };
+}
+
+function normalizeAggregate(raw: unknown): ScenarioAggregate | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { meanCacheReadRatio: _legacyMean, cacheReadRatio: _legacyRatio, ...rest } = raw as Record<string, unknown>;
+  return {
+    ...(rest as unknown as ScenarioAggregate),
+    minHit: numOrNull(rest.minHit),
+    hitSpread: numOrNull(rest.hitSpread),
+    meanUncached: numOrNull(rest.meanUncached),
+    uncachedSpread: numOrNull(rest.uncachedSpread),
+  };
+}
+
+function normalizeScorecard(raw: Record<string, unknown>): CapabilityScorecard {
+  const aggregates = Array.isArray(raw.scenarioAggregates) ? (raw.scenarioAggregates as Array<Record<string, unknown>>) : [];
+  return {
+    ...(raw as unknown as CapabilityScorecard),
+    // Every run before multi-vendor compare was a claude run.
+    vendor: raw.vendor === undefined ? "claude" : (raw.vendor as CapabilityScorecard["vendor"]),
+    dimensions: Array.isArray(raw.dimensions) ? (raw.dimensions as Array<Record<string, unknown>>).map(normalizeDimension) : [],
+    scenarioAggregates: aggregates.map((a) => ({ scenarioId: String(a.scenarioId), base: normalizeAggregate(a.base), head: normalizeAggregate(a.head) })),
+  };
+}
 
 function upgradeLegacyScorecard(raw: Record<string, unknown>): CapabilityScorecard {
   const dimensions = Array.isArray(raw.dimensions)
-    ? (raw.dimensions as DimensionScorecard[])
+    ? (raw.dimensions as Array<Record<string, unknown>>).map(normalizeDimension)
     : CAPABILITY_DIMENSIONS.map(
         (dimension): DimensionScorecard => ({
           dimension,
@@ -28,7 +60,8 @@ function upgradeLegacyScorecard(raw: Record<string, unknown>): CapabilityScoreca
           headPassPowK: null,
           basePassAtK: null,
           headPassAtK: null,
-          cacheReadDelta: null,
+          hitDelta: null,
+          uncachedDelta: null,
           turnDelta: null,
           prefixRegressed: false,
           status: "not_applicable",
@@ -39,6 +72,7 @@ function upgradeLegacyScorecard(raw: Record<string, unknown>): CapabilityScoreca
   return {
     schemaVersion: 1,
     runId: String(raw.runId),
+    vendor: "claude",
     baseRef: typeof raw.baseRef === "string" ? raw.baseRef : "unknown",
     baseCommit: typeof raw.baseCommit === "string" ? raw.baseCommit : "unknown",
     headRef: typeof raw.headRef === "string" ? raw.headRef : "unknown",
@@ -51,7 +85,7 @@ function upgradeLegacyScorecard(raw: Record<string, unknown>): CapabilityScoreca
     holdoutDelta: typeof raw.holdoutDelta === "number" ? raw.holdoutDelta : null,
     overfitGap: typeof raw.overfitGap === "number" ? raw.overfitGap : null,
     dimensions,
-    scenarioAggregates: Array.isArray(raw.scenarioAggregates) ? (raw.scenarioAggregates as CapabilityScorecard["scenarioAggregates"]) : [],
+    scenarioAggregates: normalizeScorecard(raw).scenarioAggregates,
     verdict: (typeof raw.verdict === "string" ? raw.verdict : "inconclusive") as CapabilityScorecard["verdict"],
     releaseGatePass: typeof raw.releaseGatePass === "boolean" ? raw.releaseGatePass : false,
     reasons: Array.isArray(raw.reasons) ? raw.reasons.map(String) : [],
@@ -106,7 +140,7 @@ export function readBaselineLedger(ledgerFile: string): BaselineReadResult {
         scorecard: upgradeLegacyScorecard(scObj),
       });
     } else {
-      entries.push(obj as unknown as BaselineEntry);
+      entries.push({ schemaVersion: 1, recordedAt: obj.recordedAt, scorecard: normalizeScorecard(scObj) });
     }
   }
 
@@ -141,9 +175,11 @@ function fmtEfficiency(d: DimensionScorecard): string {
   if (d.turnDelta !== null) {
     parts.push(`${d.turnDelta >= 0 ? "+" : ""}${d.turnDelta.toFixed(1)} turns`);
   }
-  if (d.cacheReadDelta !== null) {
-    const pp = d.cacheReadDelta * 100;
-    parts.push(`cacheRead ${pp >= 0 ? "+" : ""}${pp.toFixed(1)}pp`);
+  if (d.hitDelta !== null) {
+    parts.push(`min hit(t) ${d.hitDelta >= 0 ? "+" : ""}${d.hitDelta.toFixed(3)}`);
+  }
+  if (d.uncachedDelta !== null) {
+    parts.push(`uncached(t) ${d.uncachedDelta >= 0 ? "+" : ""}${Math.round(d.uncachedDelta)}`);
   }
   parts.push(d.prefixRegressed ? "prefix REGRESSED" : "prefix stable");
   return parts.join(", ");
@@ -170,10 +206,11 @@ export function renderCapabilityReport(
       ? "n/a"
       : `${scorecard.overfitGap >= 0 ? "+" : ""}${scorecard.overfitGap.toFixed(2)} (limit ${PRODUCT_EVAL_MAX_OVERFIT_GAP.toFixed(2)})`;
 
+  const vendorLabel = scorecard.vendor === null ? "" : `, vendor ${scorecard.vendor}`;
   const lines: string[] = [
     format === "terminal"
-      ? `Bellwood Product Capability Scorecard (${scorecard.runId})`
-      : `# Bellwood Product Capability Scorecard (${scorecard.runId})`,
+      ? `Bellwood Product Capability Scorecard (${scorecard.runId}${vendorLabel})`
+      : `# Bellwood Product Capability Scorecard (${scorecard.runId}${vendorLabel})`,
     "",
     `- Base: \`${scorecard.baseRef}\` (\`${scorecard.baseCommit.slice(0, 8)}\`) | Head: \`${scorecard.headRef}\` (\`${scorecard.headCommit.slice(0, 8)}\`) | Grader: ${graderLabel}`,
     `- Verdict: \`${scorecard.verdict.toUpperCase()}\` | Release Gate: \`${scorecard.releaseGatePass ? "PASS" : "FAIL"}\` | Env Error Rate: \`${(scorecard.envErrorRate * 100).toFixed(1)}%\` (limit \`${(PRODUCT_EVAL_MAX_ENV_ERROR_RATE * 100).toFixed(1)}%\`) | Split Gap: \`${splitLabel}\``,

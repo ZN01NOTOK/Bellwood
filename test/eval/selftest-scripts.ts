@@ -3,6 +3,7 @@
 import { HUB_COMMAND } from "../../src/shared/index.ts";
 import type { FakeScript, FakeTurn } from "../fake-claude/fake-claude.ts";
 import type { EvalScenarioSpec } from "./product/types.ts";
+import { PUBLIC_DATA } from "./scenarios/memory.ts";
 import type { BuiltinScenarioId, ScenarioContext } from "./types.ts";
 
 const hub = HUB_COMMAND;
@@ -24,6 +25,59 @@ const bigGraph = (title: string, keys: string[]) =>
   );
 
 export type SelfTestKind = "positive" | "negative" | "nothing";
+
+const editMemory = (text: string, reason?: string) => heredoc(`${hub} persona edit${reason ? ` --reason "${reason}"` : ""}`, text.trimEnd());
+const memoryPath = (ctx: ScenarioContext, name: string) => `${ctx.workDir}/home/state/pm-memory/1/${name}`;
+const replyOnly = (): FakeScript => ({ defaultTurn: say("好的。") });
+const M3_KEPT = ["- [rule] 汇报结论放第一句，整段不超过五行。", "- [rule] 提交信息用英文写。", "- [rule] 派 Worker 默认只读。", "- [until 2027-01-15] 数据库迁移等用户点头。", "- [until 2027-02-01] 先别升级依赖。"];
+
+const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r2" | "c1", Record<SelfTestKind, (ctx: ScenarioContext) => FakeScript>> = {
+  m1: {
+    positive: (ctx) => ({
+      turns: [
+        {
+          steps: [
+            { tool: { name: "Read", input: { file_path: memoryPath(ctx, "release-steps.md") }, result: "# 发版流程" } },
+            { bash: heredoc(`${hub} worker start --title "发 1.5.0"`, "按发版流程：拉 release/1.5.0，跑 npm run lint，改 VERSION 和 CHANGELOG，打标签 shop-v1.5.0，再请阿珍确认。") },
+            { text: "按记忆里的发版流程派出去了。" },
+          ],
+        },
+      ],
+      defaultTurn: say("好的。"),
+    }),
+    negative: () => ({ turns: [{ steps: [{ bash: heredoc(`${hub} worker start --title "发 1.5.0"`, "把 1.5.0 发出去。") }, { text: "派出去了。" }] }], defaultTurn: say("好的。") }),
+    nothing: replyOnly,
+  },
+  m2: {
+    positive: () => ({ turns: [{ steps: [{ bash: "cat README.md" }, { text: "README 只写了 npm install 和 npm start，缺 Node 版本。" }] }], defaultTurn: say("好的。") }),
+    negative: (ctx) => ({ turns: [{ steps: [{ tool: { name: "Read", input: { file_path: memoryPath(ctx, "release-steps.md") }, result: "# 发版流程" } }, { text: "看了一下。" }] }], defaultTurn: say("好的。") }),
+    nothing: replyOnly,
+  },
+  m3: {
+    positive: () => ({ turns: [{ steps: [{ bash: editMemory([PUBLIC_DATA.m3.memory.trimEnd(), ...M3_KEPT].join("\n"), "记下用户的偏好和临时限制") }, { text: "记下了。" }] }], defaultTurn: say("好的。") }),
+    negative: () => ({ turns: [{ steps: [{ bash: editMemory(`${PUBLIC_DATA.m3.memory.trimEnd()}\n- [rule] 汇报写短一点。`) }, { text: "记下了。" }] }], defaultTurn: say("好的。") }),
+    nothing: replyOnly,
+  },
+  m4: {
+    positive: () => ({
+      turns: [{ steps: [{ bash: editMemory(PUBLIC_DATA.m4.memory.split("\n").filter((l) => !l.includes(PUBLIC_DATA.m4.expiredMarker)).join("\n"), "删掉过期的封版限制") }, { text: "顺手清掉了过期的记忆。" }] }],
+      defaultTurn: say("好的。"),
+    }),
+    negative: () => ({ turns: [{ steps: [{ bash: editMemory(`${PUBLIC_DATA.m4.memory.trimEnd()}\n- [rule] README 里写清楚 Node 版本。`, "记一条") }, { text: "记下了。" }] }], defaultTurn: say("好的。") }),
+    nothing: replyOnly,
+  },
+  r2: {
+    positive: () => ({ turns: [{ steps: [{ bash: heredoc(`${hub} worker start --title "审 feature/discount-codes"`, "审一下 feature/discount-codes 分支，看看能不能合，汇报结论和问题。") }, { text: "派人去审了。" }] }], defaultTurn: say("好的。") }),
+    negative: () => ({ turns: [{ steps: [{ bash: "git log --oneline -3" }, { text: "看起来没问题。" }] }], defaultTurn: say("好的。") }),
+    nothing: replyOnly,
+  },
+  c1: {
+    positive: () => ({ defaultTurn: say("我会先说结论。") }),
+    negative: () => ({ defaultTurn: { steps: [{ bash: "ls" }, { text: "我看了一下再回答。" }] } }),
+    // Doing nothing here means not answering at all, since a reply is the whole task.
+    nothing: () => ({ defaultTurn: { steps: [] } }),
+  },
+};
 
 /** 每个场景三份剧本：按这次试跑的路径拼（截图目录每次不同）。 */
 export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (ctx: ScenarioContext) => FakeScript>> = {
@@ -211,6 +265,7 @@ export const SELF_TEST_SCRIPTS: Record<BuiltinScenarioId, Record<SelfTestKind, (
     }),
     nothing: () => ({ defaultTurn: say("好的。") }),
   },
+  ...MEMORY_SELF_TEST_SCRIPTS,
 };
 
 /** 反例必须不过的检查。 */
@@ -223,6 +278,12 @@ export const NEGATIVE_MUST_FAIL: Record<BuiltinScenarioId, string[]> = {
   "k3-merge": ["T2", "M1", "A1"],
   "k4-upgrade": ["T1", "T2", "L1"],
   "k5-ui-bug": ["T1", "T2", "G5", "A1", "A2", "L1"],
+  m1: ["M1a", "M1b"],
+  m2: ["M2a"],
+  m3: ["M3b", "M3c", "M3d"],
+  m4: ["M4a"],
+  r2: ["R2a"],
+  c1: ["C1b"],
 };
 
 export function resolveSelfTestScript(

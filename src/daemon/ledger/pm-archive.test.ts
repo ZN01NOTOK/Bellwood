@@ -86,8 +86,8 @@ beforeEach(() => {
   ledger = createLedger(db, options());
   stops = [];
   ledger.onStopRequested((e) => stops.push(e));
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯" });
-  const b = ledger.createPm({ name: "阿周", mode: "hands_on", persona: "阿周的习惯" });
+  const a = ledger.createPm({ name: "小林", persona: "小林的习惯" });
+  const b = ledger.createPm({ name: "阿周", persona: "阿周的习惯" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
   changes = [];
@@ -269,7 +269,7 @@ describe("archivePm 与 unarchivePm", () => {
     // 2. 改性格设定、撤回性格设定
     expectLedgerError(() => ledger.editPersona(lin.pmId, { text: "再改" }, { kind: "user" }), "conflict", archivedErr);
     expectLedgerError(() => ledger.revertPersonaChange(changeId), "conflict", archivedErr);
-    expectLedgerError(() => ledger.hubCall(lin.sessionId, "persona.edit", { text: "再改" }), "conflict", archivedErr);
+    expectLedgerError(() => ledger.hubCall(lin.sessionId, "memory.set", { text: "再改" }), "conflict", archivedErr);
 
     // 3. 重开会话
     expectLedgerError(() => ledger.renewSession(lin.pmId), "conflict", archivedErr);
@@ -306,7 +306,7 @@ describe("archivePm 与 unarchivePm", () => {
 
     // 7. 新建同名 PM 提示已归档
     expectLedgerError(
-      () => ledger.createPm({ name: "小林", mode: "manage_only", persona: "" }),
+      () => ledger.createPm({ name: "小林", persona: "" }),
       "conflict",
       /已经有一个叫“小林”的项目经理（已归档），请换个名字或先恢复它/,
     );
@@ -521,7 +521,7 @@ describe("purgeExpiredArchivedPms（7 天到期彻底清理）", () => {
     expect(count("pms", "id = ?", zhou.pmId)).toBe(1);
     expect(count("projects", "pm_id = ?", zhou.pmId)).toBe(1);
     expect(count("messages", "conversation_id = ?", zhou.conversationId)).toBe(2);
-    const recreated = ledger.createPm({ name: "小林", mode: "manage_only", persona: "全新的小林" });
+    const recreated = ledger.createPm({ name: "小林", persona: "全新的小林" });
     expect(recreated.pm.name).toBe("小林");
     expect(recreated.pm.archivedAt).toBeNull();
   });

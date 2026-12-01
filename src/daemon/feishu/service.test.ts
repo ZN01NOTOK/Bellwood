@@ -101,8 +101,8 @@ beforeEach(() => {
     worktreesDir: join(dataHome, "worktrees"),
     resolveFolder: createResolveFolder({ dataHome, userHome: root }),
   });
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
-  const b = ledger.createPm({ name: "阿周", mode: "manage_only", persona: "" });
+  const a = ledger.createPm({ name: "小林", persona: "" });
+  const b = ledger.createPm({ name: "阿周", persona: "" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
   fake = createFakeFeishu();
@@ -379,7 +379,7 @@ describe("createFeishuService：接入与建群", () => {
 
   it("新建项目经理建群、改名改群名；重复收到同一变化不多建群", async () => {
     await connect();
-    const created = ledger.createPm({ name: "新来的", mode: "manage_only", persona: "" });
+    const created = ledger.createPm({ name: "新来的", persona: "" });
     await settle();
     expect(fake.callsOf("chat.create").map((c) => c.name)).toContain("新来的");
     db.run("UPDATE pms SET name = '改了名' WHERE id = ?", created.pm.id);
@@ -442,13 +442,13 @@ describe("createFeishuService：接入与建群", () => {
   it("凭证失效时状态变 auth_failed，不重试，不往账本抛错", async () => {
     await connect();
     fake.failNext["chat.create"] = new (await import("./transport.ts")).FeishuAuthError(99991663, "token invalid");
-    expect(() => ledger.createPm({ name: "又一个", mode: "manage_only", persona: "" })).not.toThrow();
+    expect(() => ledger.createPm({ name: "又一个", persona: "" })).not.toThrow();
     await settle();
     expect(svc.setup.status().state).toBe("auth_failed");
     expect(svc.setup.status().lastError).toContain("凭证失效");
     const callsAfterFailure = fake.calls.length;
     expect(fake.calls.at(-1)?.method).toBe("chat.create");
-    ledger.createPm({ name: "再一个", mode: "manage_only", persona: "" });
+    ledger.createPm({ name: "再一个", persona: "" });
     ledger.postUserMessage({ conversationId: lin.conversationId, clientId: "web-after-auth", text: "网页照常" });
     await settle();
     expect(fake.calls.length).toBe(callsAfterFailure);
@@ -1376,7 +1376,7 @@ describe("createFeishuService：流式、急停与卡片", () => {
   });
 
   it("三个项目经理同时流式回复时，每秒卡片接口调用不超过 FEISHU_CARDKIT_BUDGET_PER_SECOND，每个群每秒发送不超过 FEISHU_CHAT_SENDS_PER_SECOND", async () => {
-    const third = ledger.createPm({ name: "老王", mode: "manage_only", persona: "" });
+    const third = ledger.createPm({ name: "老王", persona: "" });
     await connect();
     const sessions = [lin.sessionId, zhou.sessionId, third.sessionId];
     for (const s of sessions) running(s);
@@ -1588,7 +1588,7 @@ describe("createFeishuService：断线与补发", () => {
       ev(lin.sessionId, { type: "agent.text", uuid: `load-${i}`, text: `出站 ${i}`, at: Date.now() });
     }
     expect(svc.setup.status().lastError).toContain("出站队列已满");
-    const created = ledger.createPm({ name: "满载时创建", mode: "manage_only", persona: "" });
+    const created = ledger.createPm({ name: "满载时创建", persona: "" });
     await settle();
     expect(fake.chats.get(chatOf(created.pm.id))?.name).toBe("满载时创建");
     expect(fake.sent.filter((entry) => entry.chatId === chat && entry.content.includes("出站 "))).toHaveLength(FEISHU_OUTBOUND_QUEUE_MAX + 7);
@@ -1676,7 +1676,7 @@ describe("createFeishuService：单点失败隔离与流式保护", () => {
     ev(lin.sessionId, { type: "turn.started", at: Date.now() });
     ev(lin.sessionId, { type: "agent.text_delta", delta: "前半截", at: Date.now() });
     await settle();
-    ledger.createPm({ name: "小美", mode: "manage_only", persona: "" });
+    ledger.createPm({ name: "小美", persona: "" });
     await createEntered;
     ev(lin.sessionId, { type: "agent.text_delta", delta: "中半截", at: Date.now() });
     releaseCreate();
@@ -3454,7 +3454,7 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
 
   it("多群重连按 FEISHU_INBOUND_CATCHUP_CONCURRENCY 并发补拉，避免串行长队阻塞末尾群实时消息", async ({ signal }) => {
     const pms = Array.from({ length: FEISHU_INBOUND_CATCHUP_CONCURRENCY }, (_, i) =>
-      ledger.createPm({ name: `并发${i}`, mode: "manage_only", persona: "" }),
+      ledger.createPm({ name: `并发${i}`, persona: "" }),
     );
     await connect();
     const slowChat = chatOf(lin.pmId);

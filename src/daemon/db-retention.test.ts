@@ -119,7 +119,7 @@ describe("Router 与已完成任务图的到期清理", () => {
     const realDb = openTestDb();
     const realLedger = createLedger(realDb, { pmHomeRoot: join(root, "pm-home"), dataHome: root });
     try {
-      const { pm, conversation } = realLedger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+      const { pm, conversation } = realLedger.createPm({ name: "小林", persona: "" });
       const nowMs = 200 * 24 * 60 * 60 * 1000;
       const oldRouterAt = nowMs - ROUTER_ITEM_RETENTION_MS - 1_000;
       const freshRouterAt = nowMs - 1_000;
@@ -229,7 +229,7 @@ describe("Router 与已完成任务图的到期清理", () => {
     const realDb = openTestDb();
     const realLedger = createLedger(realDb, { pmHomeRoot: join(root, "pm-home"), dataHome: root });
     try {
-      const { pm, conversation } = realLedger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+      const { pm, conversation } = realLedger.createPm({ name: "小林", persona: "" });
       const nowMs = 300 * 24 * 60 * 60 * 1000;
       const fresh = nowMs - 1_000;
       const projectId = Number(

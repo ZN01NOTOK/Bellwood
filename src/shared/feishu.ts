@@ -212,7 +212,7 @@ const OWNER_ONLY_HUB_COMMANDS: readonly HubCommand[] = [
   "project.attach",
   "project.detach",
   "project.setup",
-  "persona.edit",
+  "memory.set",
 ];
 
 const NON_COLLABORATOR_BLOCKED_HUB_COMMANDS: readonly HubCommand[] = [

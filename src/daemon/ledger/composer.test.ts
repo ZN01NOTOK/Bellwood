@@ -25,7 +25,7 @@ beforeEach(() => {
   db = openTestDb();
   home = mkdtempSync(join(tmpdir(), "agent-hub-ledger-composer-"));
   ledger = createLedger(db, { now: () => 1_000, pmHomeRoot: join(home, "pm-home"), worktreesDir: join(home, "worktrees") });
-  const created = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+  const created = ledger.createPm({ name: "项目经理", persona: "" });
   conversationId = created.conversation.id;
   sessionId = created.sessionId;
   changes = [];
@@ -87,7 +87,7 @@ describe("手打命令：缓存里是用户自己的就放行（隐藏名单只�
         return known;
       },
     });
-    const pm = withCache.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+    const pm = withCache.createPm({ name: "项目经理", persona: "" });
     const post = (text: string) => withCache.postUserMessage({ conversationId: pm.conversation.id, clientId: text, text });
     expect(post("/debug 看看").messageId).toBeGreaterThan(0);
     expect(() => post("/model opus")).toThrow(/资料页/);

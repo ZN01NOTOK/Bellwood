@@ -599,7 +599,6 @@ rl.on("line", (line) => {
 
     const agyPm = await client.createPm({
       name: "阿吉PM",
-      mode: "hands_on",
       vendor: "agy",
       defaultModel: "gemini-4-argon",
       effort: "high",
@@ -611,7 +610,6 @@ rl.on("line", (line) => {
 
     const codexPm = await client.createPm({
       name: "小科PM",
-      mode: "hands_on",
       vendor: "codex",
       defaultModel: "gpt-5.4",
       effort: "medium",
@@ -623,7 +621,6 @@ rl.on("line", (line) => {
 
     const deepseekPm = await client.createPm({
       name: "小深PM",
-      mode: "hands_on",
       vendor: "deepseek",
       defaultModel: "deepseek-v4-pro",
       effort: "high",
@@ -635,7 +632,6 @@ rl.on("line", (line) => {
 
     const cursorPm = await client.createPm({
       name: "小游PM",
-      mode: "hands_on",
       vendor: "cursor",
       defaultModel: "composer-2.5",
       effort: null,

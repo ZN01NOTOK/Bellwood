@@ -57,7 +57,7 @@ function options(): LedgerOptions {
 function newPm(name: string, projectName: string, description?: string): Pm {
   const folder = join(root, "work", name);
   mkdirSync(folder, { recursive: true });
-  const created = ledger.createPm({ name, mode: "manage_only", persona: "" });
+  const created = ledger.createPm({ name, persona: "" });
   const project = ledger.hubCall(created.sessionId, "project.create", {
     folder: realpathSync.native(folder),
     name: projectName,

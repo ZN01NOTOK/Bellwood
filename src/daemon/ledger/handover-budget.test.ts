@@ -200,7 +200,7 @@ describe("end-to-end ledger handover & skill carryover acceptance scenarios", ()
       userHome,
       launchDir: join(root, "launch"),
     });
-    const created = ledger.createPm({ name: "统筹", mode: "manage_only", persona: "", defaultModel: "opus" });
+    const created = ledger.createPm({ name: "统筹", persona: "", defaultModel: "opus" });
     pmId = created.pm.id;
     conversationId = created.conversation.id;
     firstSession = created.sessionId;

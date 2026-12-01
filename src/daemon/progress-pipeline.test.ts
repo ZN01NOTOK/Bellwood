@@ -102,7 +102,7 @@ async function replayVendor(vendor: AgentVendor, fixture: ReplayCase, nextFrames
 
   const db = openTestDb();
   const ledger = createLedger(db, { pmHomeRoot: dir, userHome: dir, initialSeq: 1 });
-  const { sessionId, conversation } = ledger.createPm({ name: "Progress replay", mode: "hands_on", persona: "", vendor });
+  const { sessionId, conversation } = ledger.createPm({ name: "Progress replay", persona: "", vendor });
   const driver = DAEMON_VENDORS[vendor].createDriver({
     executablePath,
     store: createSessionStore(db),

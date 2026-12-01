@@ -91,7 +91,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
     ledger.onChange((c) => changes.push(c));
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "严谨", folder: repoDir });
+    const created = ledger.createPm({ name: "林经理", persona: "严谨", folder: repoDir });
     lin = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
     enqueued.length = 0;
   });
@@ -396,7 +396,7 @@ describe("要用户动手的事：系统挂卡、处理完接着派", () => {
       writeFileSync(join(repo2, "README.md"), "# repo2\n");
       git(repo2, "add", "README.md");
       git(repo2, "commit", "-m", "initial commit");
-      const created = ledger.createPm({ name: "周经理", mode: "manage_only", persona: "细心", folder: repo2 });
+      const created = ledger.createPm({ name: "周经理", persona: "细心", folder: repo2 });
       zhou = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
       enqueued.length = 0;
     });

@@ -72,7 +72,7 @@ beforeEach(() => {
     worktreesDir,
     resolveFolder: createResolveFolder({ dataHome, userHome: root }),
   });
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", folder: repo });
+  const created = ledger.createPm({ name: "小林", persona: "", folder: repo });
   pm = { pmId: created.pm.id, sessionId: created.sessionId };
 });
 
@@ -936,7 +936,7 @@ process.exit(res.status ?? 1);
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
     try {
-      const crossCreated = crossLedger.createPm({ name: "跨盘PM", mode: "manage_only", persona: "", folder: repo });
+      const crossCreated = crossLedger.createPm({ name: "跨盘PM", persona: "", folder: repo });
       const crossProjId = crossCreated.project!.id;
 
       const spawnOnCrossRoot = async (title: string): Promise<WorkerRecord> => {
@@ -1325,7 +1325,7 @@ process.exit(res.status ?? 1);
     git(repoB, "add", "-A");
     git(repoB, "commit", "-q", "-m", "init b");
 
-    const pmB = ledger.createPm({ name: "RepoBPM", mode: "manage_only", persona: "", folder: repoB });
+    const pmB = ledger.createPm({ name: "RepoBPM", persona: "", folder: repoB });
 
     const wA1 = await spawnWorktreeWorker("busy-a1");
     const wA2 = await spawnWorktreeWorker("busy-a2");

@@ -104,7 +104,7 @@ describe("审查步骤只查不修", () => {
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "严谨", folder: repoDir });
+    const created = ledger.createPm({ name: "林经理", persona: "严谨", folder: repoDir });
     lin = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
   });
 

@@ -43,7 +43,7 @@ beforeEach(() => {
   mkdirSync(userHome);
   now = 1_000;
   ledger = createLedger(db, { now: () => now, pmHomeRoot: join(root, "pm-home"), userHome, launchDir: join(root, "launch") });
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", defaultModel: "opus" });
+  const created = ledger.createPm({ name: "小林", persona: "", defaultModel: "opus" });
   pmId = created.pm.id;
   conversationId = created.conversation.id;
   firstSession = created.sessionId;
@@ -444,7 +444,7 @@ describe("和提问卡交付物、提醒卡交汇（#333、#336）", () => {
       models: { current: () => null, availability },
       resolveFolder: createResolveFolder({ dataHome: join(root, "data"), userHome }),
     });
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "", folder });
+    const created = ledger.createPm({ name: "林经理", persona: "", folder });
     pmId = created.pm.id;
     conversationId = created.conversation.id;
     firstSession = created.sessionId;

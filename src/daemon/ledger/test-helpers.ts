@@ -24,7 +24,7 @@ export function workerOpsFixture(extra: Partial<LedgerOptions> = {}) {
     resolveFolder: createResolveFolder({ dataHome, userHome: root }), osSandboxed: () => true,
     ...extra,
   });
-  const pm = ledger.createPm({ name: "PM", vendor: "claude", mode: "manage_only", persona: "" });
+  const pm = ledger.createPm({ name: "PM", vendor: "claude", persona: "" });
   const project = ledger.hubCall(pm.sessionId, "project.create", { folder }).data.project;
   const hub = <C extends HubCommand>(command: C, args: HubArgs<C>) => ledger.hubCall(pm.sessionId, command, args);
   const sessionOf = (id: WorkerId) => db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ? ORDER BY generation DESC LIMIT 1", id)!.id;

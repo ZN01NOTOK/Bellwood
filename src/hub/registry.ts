@@ -1,7 +1,7 @@
 // Invariant: every hub CLI command (HUB_COMMANDS, self-reload, and dispatch) has one metadata entry in HUB_CLI_REGISTRY,
 // and progressive help, scoped usage, and CLI diagnostic suggestions derive from this registry only.
 
-import { PM_MODES, type AgentRole } from "../shared/domain.ts";
+import type { AgentRole } from "../shared/domain.ts";
 import { HUB_CHECKLIST_USAGE } from "../shared/hub-checklist.ts";
 import {
   ASK_CARD_WHERE,
@@ -36,11 +36,12 @@ import { CAPABILITY_KINDS } from "../shared/pm-capabilities.ts";
 import { formatDurationShort } from "../shared/schedule.ts";
 import { TASK_GRAPH_MANUAL_SUMMARY } from "../shared/task-graph-skill.ts";
 import { AGENT_VENDORS, ALL_EFFORTS } from "../shared/vendors.ts";
+import { DISPATCH_CLI_ENTRIES } from "./registry-dispatch.ts";
 
 const hub = HUB_COMMAND;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
 
-export type HubCommandCategory = "core" | "project" | "persona" | "worker" | "ask" | "schedule" | "watch" | "graph" | "router" | "dispatch";
+export type HubCommandCategory = "core" | "project" | "memory" | "worker" | "ask" | "schedule" | "watch" | "graph" | "router" | "dispatch";
 
 export type HubCliCommandId = HubCommand | "caps" | "self.reload" | `dispatch.${string}`;
 
@@ -168,28 +169,27 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
   }),
   cmdEntry({
-    id: "persona.show",
-    category: "persona",
-    group: "persona",
+    id: "memory.show",
+    category: "memory",
+    group: "memory",
     action: "show",
-    cli: "persona show",
-    summary: "输出当前性格设定正文",
-    usage: `  ${hub} persona show                                        输出性格设定正文，可增删后用 persona edit --stdin 写回；
-                                                          查看当前模式用 ${hub} status`,
+    cli: "memory show",
+    summary: "输出当前记忆正文",
+    usage: `  ${hub} memory show                                         输出记忆正文，可增删后用 memory set --stdin 写回`,
     allowedFlags: [],
     minPositionals: 0,
     maxPositionals: 0,
   }),
   cmdEntry({
-    id: "persona.edit",
-    category: "persona",
-    group: "persona",
-    action: "edit",
-    cli: "persona edit",
-    summary: "改模式或完整性格设定",
-    usage: `  ${hub} persona edit [--mode ${PM_MODES.join("|")}] [--reason <理由>] [--stdin | --text <新的完整性格设定>]
-                                                          改模式或性格设定（正文是改完以后的完整性格设定，不是增量）；改完马上生效`,
-    allowedFlags: ["mode", "reason", "stdin", "text"],
+    id: "memory.set",
+    category: "memory",
+    group: "memory",
+    action: "set",
+    cli: "memory set",
+    summary: "写回完整记忆",
+    usage: `  ${hub} memory set [--reason <理由>] (--stdin | --text <新的完整记忆>)
+                                                          正文是改完以后的完整记忆，不是增量；改完马上生效`,
+    allowedFlags: ["reason", "stdin", "text"],
     minPositionals: 0,
     maxPositionals: 0,
   }),
@@ -676,116 +676,13 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
     roles: ["pm"],
   },
-  {
-    id: "dispatch.pm",
-    category: "dispatch",
-    group: "dispatch",
-    action: "pm",
-    cli: "dispatch pm",
-    summary: "总助向目标项目经理派发消息",
-    usage: `  ${hub} dispatch pm --device <self|deviceId> --pm <pmId> [--verbatim | --stdin]`,
-    allowedFlags: ["device", "pm", "project", "verbatim", "stdin"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.worker-start",
-    category: "dispatch",
-    group: "dispatch",
-    action: "worker-start",
-    cli: "dispatch worker-start",
-    summary: "总助在目标项目启动临时 Worker",
-    usage: `  ${hub} dispatch worker-start --device <self|deviceId> --project <projectId> --title <标题> [--vendor <${AGENT_VENDORS.join("|")}>] [--model <模型>] [--effort <${ALL_EFFORTS.join("|")}>] [--readonly] [--no-worktree] [--verbatim | --stdin]`,
-    allowedFlags: ["device", "project", "title", "vendor", "model", "effort", "readonly", "no-worktree", "verbatim", "stdin"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.worker-stop",
-    category: "dispatch",
-    group: "dispatch",
-    action: "worker-stop",
-    cli: "dispatch worker-stop",
-    summary: "总助打断目标 Worker 当前轮次",
-    usage: `  ${hub} dispatch worker-stop --device <self|deviceId> --worker <workerId>`,
-    allowedFlags: ["device", "worker"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.worker-send",
-    category: "dispatch",
-    group: "dispatch",
-    action: "worker-send",
-    cli: "dispatch worker-send",
-    summary: "总助向目标 Worker 发消息",
-    usage: `  ${hub} dispatch worker-send --device <self|deviceId> --worker <workerId> [--verbatim | --stdin]`,
-    allowedFlags: ["device", "worker", "verbatim", "stdin"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.worker-end",
-    category: "dispatch",
-    group: "dispatch",
-    action: "worker-end",
-    cli: "dispatch worker-end",
-    summary: "总助收工目标 Worker",
-    usage: `  ${hub} dispatch worker-end --device <self|deviceId> --worker <workerId>`,
-    allowedFlags: ["device", "worker"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.worker-list",
-    category: "dispatch",
-    group: "dispatch",
-    action: "worker-list",
-    cli: "dispatch worker-list",
-    summary: "总助查询设备上的 Worker 列表",
-    usage: `  ${hub} dispatch worker-list --device <self|deviceId> [--project <projectId>]`,
-    allowedFlags: ["device", "project"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.project-show",
-    category: "dispatch",
-    group: "dispatch",
-    action: "project-show",
-    cli: "dispatch project-show",
-    summary: "总助展开目标项目档案",
-    usage: `  ${hub} dispatch project-show --device <self|deviceId> --project <projectId>`,
-    allowedFlags: ["device", "project"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
-  {
-    id: "dispatch.project-create",
-    category: "dispatch",
-    group: "dispatch",
-    action: "project-create",
-    cli: "dispatch project-create",
-    summary: "总助在目标设备新建项目与项目经理",
-    usage: `  ${hub} dispatch project-create --device <self|deviceId> --folder <路径> [--name <项目名>] [--pm-name <PM名>] [--vendor <${AGENT_VENDORS.join("|")}>] [--mode ${PM_MODES.join("|")}]`,
-    allowedFlags: ["device", "folder", "name", "pm-name", "vendor", "mode"],
-    minPositionals: 0,
-    maxPositionals: 0,
-    roles: ["assistant"],
-  },
+  ...DISPATCH_CLI_ENTRIES,
 ];
 
 const CATEGORY_ORDER: readonly { key: Exclude<HubCommandCategory, "dispatch">; label: string }[] = [
   { key: "core", label: "核心" },
   { key: "project", label: "项目" },
-  { key: "persona", label: "性格" },
+  { key: "memory", label: "记忆" },
   { key: "worker", label: "Worker" },
   { key: "ask", label: "提问卡" },
   { key: "schedule", label: "定时任务" },
@@ -949,8 +846,8 @@ ${reloadEntry.usage}
 
 长文本用 --stdin 从标准输入原样读，标准输入最多 ${hubLimitMaximum("stdin")}。下面的例子照抄时保持顶格，结束标记前不能有空格。
 bash、zsh 用 heredoc（引号不能省），例如：
-${hub} persona edit --stdin <<'EOF'
-新的完整性格设定
+${hub} memory set --stdin <<'EOF'
+新的完整记忆
 EOF
 ${hub} worker start --title "修 X" --stdin <<'EOF'
 任务说明：目标、验收标准
@@ -964,6 +861,11 @@ ${POWERSHELL_UTF8_PIPE}; @'
 '@ | ${hub} worker start --title "修 X" --stdin
 令牌和 socket 路径由 ${hub} 自己从环境变量 ${ENV_HUB_TOKEN}、${ENV_HUB_SOCK} 读，命令里不要写变量。
 `;
+}
+
+export function renamedCommandHint(group: string, action: string | undefined): string | null {
+  if (group !== "persona") return null;
+  return `（改名了，用 ${hub} ${action === "edit" ? "memory set" : "memory show"}）`;
 }
 
 export function suggestSubcommands(group: string | undefined, token: string): string[] {

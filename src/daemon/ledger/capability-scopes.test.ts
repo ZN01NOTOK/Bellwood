@@ -50,7 +50,7 @@ describe("统一能力底座：总助能力、Worker 三档、项目准备命令
       models: { current: () => null, availability: () => "available" },
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "", folder: repo });
+    const created = ledger.createPm({ name: "林经理", persona: "", folder: repo });
     lin = { pmId: created.pm.id, sessionId: created.sessionId, projectId: created.project!.id };
     changes = [];
     ledger.onChange((c) => changes.push(c));

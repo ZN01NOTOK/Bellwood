@@ -28,7 +28,7 @@ async function fixture() {
     return { db, ledger, terminals };
   };
   let live = await boot();
-  const pm = live.ledger.createPm({ name: "Test", mode: "manage_only", persona: "Testing" });
+  const pm = live.ledger.createPm({ name: "Test", persona: "Testing" });
   live.ledger.hubCall(pm.sessionId, "project.create", { folder: root });
   return { ...live, root, extra, pm, log, async restart() {
     await live.terminals.shutdown();

@@ -37,7 +37,6 @@ beforeEach(() => {
   now = 1_000;
   const created = createLedger(db, { now: () => now, pmHomeRoot: home }).createPm({
     name: "项目经理",
-    mode: "manage_only",
     persona: "",
   });
   ledger = createLedger(db, { now: () => now, initialSeq: INITIAL_SEQ, pmHomeRoot: home });

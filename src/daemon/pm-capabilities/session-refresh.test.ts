@@ -26,7 +26,7 @@ beforeEach(() => {
   ledger = createLedger(db, { pmHomeRoot: join(dataHome, "pm"), userHome: dir, osSandboxed: () => true });
   const projectDir = join(dir, "project");
   mkdirSync(projectDir);
-  const { sessionId } = ledger.createPm({ name: "PM", persona: "", mode: "manage_only", vendor: "claude", folder: projectDir });
+  const { sessionId } = ledger.createPm({ name: "PM", persona: "", vendor: "claude", folder: projectDir });
   session = getAgentSession(db, sessionId)!;
   const launchDir = join(dataHome, "launch");
   prepareLaunch = createLaunchPreparer({

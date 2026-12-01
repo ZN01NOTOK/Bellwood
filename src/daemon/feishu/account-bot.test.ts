@@ -280,7 +280,7 @@ describe("createFeishuAccountBot", () => {
       worktreesDir: join(dataHome, "worktrees"),
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+    const created = ledger.createPm({ name: "小林", persona: "" });
     const fake = createFakeFeishu();
     fake.granted = [...FEISHU_REQUIRED_SCOPES, FEISHU_GROUP_MSG_SCOPE];
     const service = createFeishuService({
@@ -794,7 +794,7 @@ describe("createFeishuService：中心租约、凭证同步与新电脑加入卡
       worktreesDir: join(dataHome, "worktrees"),
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const created = ledger.createPm({ name: `项目-${deviceName}`, mode: "manage_only", persona: "" });
+    const created = ledger.createPm({ name: `项目-${deviceName}`, persona: "" });
     const service = createFeishuService({
       db,
       ledger,

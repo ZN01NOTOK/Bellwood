@@ -160,7 +160,7 @@ describe("daemon stream channel acceptance (new behavior - fails against skeleto
       const { db } = openStore({ stateDir: home, dbFile });
       let now = 50_000;
       const ledger = createLedger(db, { now: () => now, pmHomeRoot: join(home, "pms") });
-      const pm = ledger.createPm({ name: "RestartPM", mode: "manage_only", persona: "" });
+      const pm = ledger.createPm({ name: "RestartPM", persona: "" });
       createSessionStore(db, { now: () => now }).update(pm.sessionId, { status: "running" });
 
       const durableSeqBefore = ledger.snapshot().seq;
@@ -218,7 +218,7 @@ describe("daemon ledger streaming unchanged-rule regressions (must pass on basel
 
   it("persists agent.text for every registered vendor while keeping agent.text_delta free of SQLite message rows", () => {
     for (const vendor of AGENT_VENDORS) {
-      const pm = ledger.createPm({ name: `PM-${vendor}`, vendor, mode: "manage_only", persona: "" });
+      const pm = ledger.createPm({ name: `PM-${vendor}`, vendor, persona: "" });
       createSessionStore(db, { now: () => now }).update(pm.sessionId, { status: "running" });
       const beforeRows = db.get<{ n: number }>("SELECT count(*) AS n FROM messages WHERE conversation_id = ?", pm.conversation.id)!.n;
 

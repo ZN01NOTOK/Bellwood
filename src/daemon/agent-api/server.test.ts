@@ -49,8 +49,8 @@ const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   "project.attach": { folder: "/y" },
   "project.detach": { folder: "/y" },
   "project.setup": { command: "pnpm install --frozen-lockfile --ignore-scripts" },
-  "persona.show": {},
-  "persona.edit": { text: "新的性格设定", mode: "hands_on", reason: "用户要求" },
+  "memory.show": {},
+  "memory.set": { text: "新的性格设定", reason: "用户要求" },
   models: { vendor: "claude", refresh: true },
   caps: { kind: "mcp", vendor: "claude" },
   "worker.start": { title: "修 X", task: "把 X 修好，测试要过", model: "claude-haiku-5-5", readonly: true, noWorktree: true, maxTimeMs: 1_800_000 },
@@ -149,7 +149,7 @@ describe("agent api over inject", () => {
     it("checks the token before the route and the body (unknown command, oversized body)", async () => {
       expect((await call("nope", {}, null)).statusCode).toBe(401);
       const huge = { text: "x".repeat(HUB_MAX_BODY_BYTES + 10) };
-      expect((await call("persona.edit", huge, "bad")).statusCode).toBe(401);
+      expect((await call("memory.set", huge, "bad")).statusCode).toBe(401);
       expect(ledger.calls).toHaveLength(0);
     });
   });
@@ -182,9 +182,8 @@ describe("agent api over inject", () => {
 
     it("accepts optional fields being absent", async () => {
       expect((await call("project.create", { folder: "/x" })).statusCode).toBe(200);
-      expect((await call("persona.edit", { mode: "manage_only" })).statusCode).toBe(200);
-      expect((await call("persona.edit", { text: "只改正文" })).statusCode).toBe(200);
-      expect(ledger.calls).toHaveLength(3);
+      expect((await call("memory.set", { text: "只改正文" })).statusCode).toBe(200);
+      expect(ledger.calls).toHaveLength(2);
     });
 
     it("preserves an explicit null effort on worker.start", async () => {
@@ -195,7 +194,7 @@ describe("agent api over inject", () => {
 
     it("accepts a field exactly at its byte limit", async () => {
       const text = "a".repeat(MAX_PERSONA_BYTES);
-      expect((await call("persona.edit", { text })).statusCode).toBe(200);
+      expect((await call("memory.set", { text })).statusCode).toBe(200);
     });
   });
 
@@ -784,8 +783,8 @@ describe("agent api over inject", () => {
       expect(await message("worker.send", { workerId: "3", text: "x" })).toBe("参数不对：workerId 必须是整数");
       expect(await message("project.create", { name: "", folder: "/x" })).toBe("参数不对：name 不能是空的");
       expect(await message("worker.send", { workerId: 0, text: "x" })).toBe("参数不对：workerId 不能小于 1");
-      expect(await message("persona.edit", { mode: "boss" })).toBe("参数不对：mode 只能是 manage_only、hands_on");
-      expect(await message("persona.edit", {})).toBe("参数不对：缺 text 或 mode");
+      expect(await message("memory.set", { text: "x", mode: "boss" })).toBe("参数不对：多了 mode");
+      expect(await message("memory.set", {})).toBe("参数不对：缺 text");
       expect(await message("status", [])).toBe("参数不对：请求体必须是对象（JSON）");
       expect(await message("project.create", { name: "n".repeat(MAX_NAME_CHARS + 1), folder: "/x" })).toBe(
         `项目名有 ${MAX_NAME_CHARS + 1} 字，上限 ${MAX_NAME_CHARS} 字`,
@@ -808,8 +807,8 @@ describe("agent api over inject", () => {
       await expectInvalid(await call("project.create", { name: "foo" }));
       await expectInvalid(await call("project.attach", {}));
       await expectInvalid(await call("project.detach", {}));
-      await expectInvalid(await call("persona.edit", {}));
-      await expectInvalid(await call("persona.edit", { reason: "只有理由" }));
+      await expectInvalid(await call("memory.set", {}));
+      await expectInvalid(await call("memory.set", { reason: "只有理由" }));
     });
 
     it("extra parameters → invalid (not silently dropped)", async () => {
@@ -820,7 +819,7 @@ describe("agent api over inject", () => {
 
     it("wrong types are not coerced → invalid", async () => {
       await expectInvalid(await call("project.create", { name: 123, folder: "/x" }));
-      await expectInvalid(await call("persona.edit", { mode: "boss" }));
+      await expectInvalid(await call("memory.set", { mode: "boss" }));
       await expectInvalid(await call("status", []));
       await expectInvalid(await call("status", "null", tokenA, { "content-type": "application/json" }));
     });
@@ -836,26 +835,26 @@ describe("agent api over inject", () => {
         await call("project.create", { name: "foo", folder: "/x", description: "d".repeat(MAX_DESCRIPTION_CHARS + 1) }),
       );
       await expectInvalid(await call("project.attach", { folder: `/${"p".repeat(MAX_PATH_BYTES)}` }));
-      await expectInvalid(await call("persona.edit", { mode: "hands_on", reason: "r".repeat(MAX_REASON_CHARS + 1) }));
+      await expectInvalid(await call("memory.set", { reason: "r".repeat(MAX_REASON_CHARS + 1) }));
     });
 
     it("byte limits count UTF-8 bytes, not characters", async () => {
       // 字符数没超、字节数超了
       const text = "性".repeat(Math.floor(MAX_PERSONA_BYTES / 3) + 1);
       expect(text.length).toBeLessThan(MAX_PERSONA_BYTES);
-      await expectInvalid(await call("persona.edit", { text }));
+      await expectInvalid(await call("memory.set", { text }));
       const folder = `/${"路".repeat(Math.floor(MAX_PATH_BYTES / 3) + 1)}`;
       await expectInvalid(await call("project.create", { folder }));
     });
 
     it("a whole body over HUB_MAX_BODY_BYTES → 400 invalid, not 413", async () => {
       // 字段本身都合法，只在后面补空白把整个请求体撑过上限：挡住它的只能是 bodyLimit，不是字段的长度上限。
-      const payload = `${JSON.stringify({ mode: "hands_on" })}${" ".repeat(HUB_MAX_BODY_BYTES)}`;
-      const res = await call("persona.edit", payload, tokenA, { "content-type": "application/json" });
+      const payload = `${JSON.stringify({ text: "x" })}${" ".repeat(HUB_MAX_BODY_BYTES)}`;
+      const res = await call("memory.set", payload, tokenA, { "content-type": "application/json" });
       await expectInvalid(res);
       expect(res.json().message).toContain(`请求体上限 ${HUB_MAX_BODY_BYTES / 1024} KB`);
       // 同样的请求体不补空白就能过
-      expect((await call("persona.edit", { mode: "hands_on" })).statusCode).toBe(200);
+      expect((await call("memory.set", { text: "x" })).statusCode).toBe(200);
     });
 
     it("path fields must be absolute and free of NUL", async () => {
@@ -924,7 +923,7 @@ describe("agent api over inject", () => {
     });
 
     it("multi-line free text (persona text) may still contain newlines and tabs", async () => {
-      expect((await call("persona.edit", { text: "第一行\n\t第二行\r\n" })).statusCode).toBe(200);
+      expect((await call("memory.set", { text: "第一行\n\t第二行\r\n" })).statusCode).toBe(200);
     });
 
     it("hub router & hub graph：缺少必填字段或超出 specJson 字节上限 → invalid", async () => {
@@ -1203,7 +1202,7 @@ describe.skipIf(process.platform === "win32")("startAgentApi on a unix socket", 
       sandboxGuard.bind(103, 55);
 
       // 1. assistant calling regular commands is strictly forbidden (never hits ledger.hubCall)
-      for (const cmd of ["status", "worker.start", "persona.edit"] as const) {
+      for (const cmd of ["status", "worker.start", "memory.set"] as const) {
         const res = await app.inject({
           method: "POST",
           url: hubPath(cmd),

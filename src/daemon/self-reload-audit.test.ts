@@ -127,12 +127,12 @@ describe("S8 and S9: PM-own memory file sharing, Worker/cross-PM isolation, rece
     mkdirSync(folder, { recursive: true });
     mkdirSync(pmMemoryDir, { recursive: true });
     ledger = openLedger();
-    const pm1 = ledger.createPm({ name: "PM1", mode: "manage_only", persona: "", folder });
+    const pm1 = ledger.createPm({ name: "PM1", persona: "", folder });
     pm1Id = pm1.pm.id;
     pm1SessionId = pm1.sessionId;
     const pm2Folder = join(root, "proj2");
     mkdirSync(pm2Folder, { recursive: true });
-    const pm2 = ledger.createPm({ name: "PM2", mode: "manage_only", persona: "", folder: pm2Folder });
+    const pm2 = ledger.createPm({ name: "PM2", persona: "", folder: pm2Folder });
     pm2Id = pm2.pm.id;
   });
 

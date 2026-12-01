@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_AGENT_VENDOR, parseDeviceRouterDigest, type DeviceRouterDigest } from "./index.ts";
+import { z } from "zod";
+import { DEFAULT_AGENT_VENDOR, parseDeviceRouterDigest, toDeviceRouterDigestWire, type DeviceRouterDigest } from "./index.ts";
 
 function validDigest(): DeviceRouterDigest {
   return {
@@ -8,7 +9,6 @@ function validDigest(): DeviceRouterDigest {
       {
         pmId: 7,
         name: "Remote PM",
-        mode: "manage_only",
         vendor: "claude",
         model: "claude-sonnet-4-6",
         conversationId: 70,
@@ -55,7 +55,7 @@ describe("parseDeviceRouterDigest", () => {
     // Legacy minimal peer digest omitting newer optional fields normalizes to safe typed arrays and nulls.
     const legacy = parseDeviceRouterDigest({
       generatedAt: 50_000,
-      pms: [{ pmId: 7, name: "远端小林", mode: "manage_only", activity: "idle", pendingDecisionCount: 1 }],
+      pms: [{ pmId: 7, name: "远端小林", activity: "idle", pendingDecisionCount: 1 }],
     });
     expect(legacy).toEqual({
       ok: true,
@@ -65,7 +65,6 @@ describe("parseDeviceRouterDigest", () => {
           {
             pmId: 7,
             name: "远端小林",
-            mode: "manage_only",
             vendor: DEFAULT_AGENT_VENDOR,
             model: null,
             activity: "idle",
@@ -111,7 +110,6 @@ describe("parseDeviceRouterDigest", () => {
       { generatedAt: 1, pms: [null] },
       { generatedAt: 1, pms: [{ ...pm, pmId: "7" }] },
       { generatedAt: 1, pms: [{ ...pm, name: 123 }] },
-      { generatedAt: 1, pms: [{ ...pm, mode: "invalid_mode" }] },
       { generatedAt: 1, pms: [{ ...pm, activity: "invalid_activity" }] },
       { generatedAt: 1, pms: [{ ...pm, pendingDecisionCount: -1 }] },
       { generatedAt: 1, pms: [{ ...pm, activeWorkers: null }] },
@@ -125,5 +123,29 @@ describe("parseDeviceRouterDigest", () => {
     for (const payload of badPayloads) {
       expect(parseDeviceRouterDigest(payload)).toMatchObject({ ok: false });
     }
+  });
+});
+
+describe("PM mode compatibility with mixed-version peers", () => {
+  // The entry shape a peer from before PM modes were removed parses with: `mode` is required.
+  const legacyPeerSchema = z.object({
+    generatedAt: z.number(),
+    pms: z.array(z.object({ pmId: z.number(), name: z.string(), mode: z.enum(["manage_only", "hands_on"]) }).loose()),
+  });
+
+  it("a head digest on the wire still parses on a peer whose schema requires mode", () => {
+    const wire = JSON.parse(JSON.stringify(toDeviceRouterDigestWire(validDigest()))) as unknown;
+    expect(legacyPeerSchema.safeParse(wire).success).toBe(true);
+  });
+
+  it("a digest without mode parses at head", () => {
+    expect(parseDeviceRouterDigest(validDigest())).toEqual({ ok: true, digest: validDigest() });
+  });
+
+  it("a digest with mode from an older peer parses at head and drops the field", () => {
+    const digest = validDigest();
+    const legacy = { ...digest, pms: digest.pms.map((pm) => ({ ...pm, mode: "manage_only" })) };
+    const parsed = parseDeviceRouterDigest(legacy);
+    expect(parsed).toEqual({ ok: true, digest });
   });
 });

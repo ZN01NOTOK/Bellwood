@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentApi, startAgentApi, type RunningAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
 import { createLedger } from "../daemon/ledger/index.ts";
-import { HUB_USAGE_PROMPT, WORKER_HUB_USAGE_PROMPT } from "../daemon/prompt.ts";
+import { renderHubManual } from "../shared/hub-manual.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
 import { openTestDb } from "../daemon/store/test-helpers.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, HUB_HELP_ONLY_COMMANDS } from "../shared/hub.ts";
@@ -130,8 +130,8 @@ describe("S6 & S4 (Agent API): POST /v1/schedule.edit validation and round-trip"
       pmHomeRoot: join(root, "pm-home"),
       dataHome: join(root, ".agent-hub"),
     });
-    const lin = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
-    const zhou = ledger.createPm({ name: "阿周", mode: "manage_only", persona: "" });
+    const lin = ledger.createPm({ name: "小林", persona: "" });
+    const zhou = ledger.createPm({ name: "阿周", persona: "" });
     scheduleId = ledger.hubCall(lin.sessionId, "schedule.add", { name: "日报", prompt: "v1", daily: "09:00" }).data.schedule.id;
     const routerSessionId = Number(
       db.run(
@@ -219,7 +219,7 @@ describe("S6 (CLI end-to-end): authenticated hub schedule edit exits 2 on invali
       pmHomeRoot: join(root, "pm-home"),
       dataHome: join(root, ".agent-hub"),
     });
-    const lin = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+    const lin = ledger.createPm({ name: "小林", persona: "" });
     sessionId = lin.sessionId;
     scheduleId = ledger.hubCall(lin.sessionId, "schedule.add", { name: "日报", prompt: "v1", daily: "09:00" }).data.schedule.id;
 
@@ -334,8 +334,7 @@ describe("S7: CLI help discovery, limits line, and zero prompt-cache impact", ()
 
   it("S7.2 (regression): schedule.edit stays out of pinned system prompts across all roles", () => {
     expect(HUB_HELP_ONLY_COMMANDS["schedule.edit"]).toContain(`${HUB_COMMAND} schedule edit`);
-    expect(HUB_USAGE_PROMPT).not.toContain(`${HUB_COMMAND} schedule edit`);
-    expect(WORKER_HUB_USAGE_PROMPT).not.toContain(`${HUB_COMMAND} schedule edit`);
+    for (const seat of ["pm", "side_chat", "worker"] as const) expect(renderHubManual(seat, "claude")).not.toContain(`${HUB_COMMAND} schedule edit`);
     expect(buildRouterSystemPrompt()).not.toContain(`${HUB_COMMAND} schedule edit`);
   });
 });

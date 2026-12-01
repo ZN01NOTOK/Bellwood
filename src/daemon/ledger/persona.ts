@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { LRUCache } from "lru-cache";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
-import { PM_MODES, PM_MODE_LABELS, isOneOf, normalizeName, utf8Bytes } from "../../shared/domain.ts";
+import { normalizeName, utf8Bytes } from "../../shared/domain.ts";
 import type {
   AgentSessionRow,
   ConversationId,
@@ -12,7 +12,6 @@ import type {
   PmId,
   PmMemoryFileDetail,
   PmMemoryFilesList,
-  PmMode,
   SessionId,
 } from "../../shared/domain.ts";
 import type {
@@ -220,13 +219,8 @@ export function createLedgerPersona(
   };
 
   const validPersonaText = (text: string) => {
-    if (typeof text !== "string") throw fail("invalid", "性格设定必须是文字");
-    assertHubLimit("persona.text", text);
-  };
-
-  const validMode = (mode: unknown): PmMode => {
-    if (!isOneOf(PM_MODES, mode)) throw fail("invalid", `模式只能是 ${PM_MODES.join(" 或 ")}`);
-    return mode;
+    if (typeof text !== "string") throw fail("invalid", "记忆必须是文字");
+    assertHubLimit("memory.text", text);
   };
 
   const getPersona = (pmId: PmId, activePending?: Pending): PersonaView => {
@@ -241,7 +235,6 @@ export function createLedgerPersona(
     return {
       pmId,
       text: pm.persona ?? "",
-      mode: pm.mode as PmMode,
       ...agent,
       switchingToVendor: active !== null ? (active.to_vendor as AgentVendor) : null,
       changes,
@@ -274,46 +267,39 @@ export function createLedgerPersona(
     if (session === null) return null;
     reconcilePmMemoryIndex(session.pmId);
     const pm = requirePm(session.pmId);
-    const vendor = pm.vendor as AgentVendor;
     const after = db.all<PersonaChangeDbRow>("SELECT * FROM persona_changes WHERE pm_id = ? AND id > ? ORDER BY id", pm.id, sinceRevision);
-    if (after.length === 0) return { revision: sinceRevision, vendor, persona: null, mode: null };
+    if (after.length === 0) return { revision: sinceRevision, persona: null };
     const base = db.get<PersonaChangeDbRow>("SELECT * FROM persona_changes WHERE id = ? AND pm_id = ?", sinceRevision, pm.id);
     const seenText = base?.text_after ?? after[0]!.text_before;
-    const seenMode = base?.mode_after ?? after[0]!.mode_before;
     const text = pm.persona ?? "";
-    const mode = pm.mode as PmMode;
     const bySelf = (changed: (r: PersonaChangeDbRow) => boolean) =>
       after.filter(changed).every((r) => r.actor === "pm" && r.session_id === sessionId);
     return {
       revision: after.at(-1)!.id,
-      vendor,
       persona: text === seenText ? null : { text, bySelf: bySelf((r) => r.text_before !== r.text_after) },
-      mode: mode === seenMode ? null : { mode, bySelf: bySelf((r) => r.mode_before !== r.mode_after) },
     };
   };
 
   const editPersonaIn = (
     p: Pending,
     pm: PmDbRow,
-    next: { text: string; mode: PmMode; agent: AgentSetting; reason: string | null },
+    next: { text: string; agent: AgentSetting; reason: string | null },
     editor: PersonaEditor,
     revertOf: PersonaChangeId | null = null,
   ): PersonaChange | null => {
     const textBefore = pm.persona ?? "";
-    const modeBefore = pm.mode as PmMode;
     const agentBefore = effectiveAgent(pm);
     const agentChanged = !sameAgent(agentBefore, next.agent);
-    if (revertOf === null && next.text === textBefore && next.mode === modeBefore && !agentChanged && pm.persona !== null) return null;
+    if (revertOf === null && next.text === textBefore && !agentChanged && pm.persona !== null) return null;
     const t = now();
     const conversationId = privateConversation(pm.id)?.id;
     const switchingVendor = next.agent.vendor !== (pm.vendor as AgentVendor);
     if (switchingVendor) {
-      db.run("UPDATE pms SET persona = ?, mode = ? WHERE id = ?", next.text, next.mode, pm.id);
+      db.run("UPDATE pms SET persona = ? WHERE id = ?", next.text, pm.id);
     } else {
       db.run(
-        "UPDATE pms SET persona = ?, mode = ?, vendor = ?, default_model = ?, effort = ? WHERE id = ?",
+        "UPDATE pms SET persona = ?, vendor = ?, default_model = ?, effort = ? WHERE id = ?",
         next.text,
-        next.mode,
         next.agent.vendor,
         next.agent.model,
         next.agent.effort,
@@ -337,17 +323,15 @@ export function createLedgerPersona(
     }
     const change = toPersonaChange(
       db.get<PersonaChangeDbRow>(
-        `INSERT INTO persona_changes (pm_id, actor, session_id, text_before, text_after, mode_before, mode_after,
+        `INSERT INTO persona_changes (pm_id, actor, session_id, text_before, text_after,
                                       vendor_before, vendor_after, model_before, model_after, effort_before, effort_after,
                                       reason, revert_of, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
         pm.id,
         editor.actor,
         editor.actor === "pm" ? editor.session.id : null,
         textBefore,
         next.text,
-        modeBefore,
-        next.mode,
         agentBefore.vendor,
         next.agent.vendor,
         agentBefore.model,
@@ -361,15 +345,14 @@ export function createLedgerPersona(
     );
     p.changes.push({ type: "pm.updated", data: { pm: toPm(pmRow(pm.id)!) } });
     const notes = agentNotes(agentBefore, next.agent, ctx.modelLabel, ctx.modelCatalog);
-    if (next.mode !== modeBefore) notes.unshift(`模式：${PM_MODE_LABELS[modeBefore]} → ${PM_MODE_LABELS[next.mode]}`);
-    const modeNote = notes.length === 0 ? "" : `（${notes.join("，")}）`;
+    const settingNote = notes.length === 0 ? "" : `（${notes.join("，")}）`;
     const reasonNote = next.reason === null ? "" : `。理由：${next.reason}`;
-    const what = agentChanged && next.text === textBefore && next.mode === modeBefore ? "设置" : "性格设定";
+    const what = agentChanged && next.text === textBefore ? "设置" : "记忆";
     let text: string;
-    if (revertOf !== null) text = `已撤销${pm.name}的上一次${what}修改${modeNote}`;
-    else if (editor.actor === "pm") text = `${pm.name}改了自己的做事习惯${modeNote}${reasonNote}`;
-    else if (editor.actor === "file") text = `发现${pm.name}的性格设定文件被手改过，已按文件更新`;
-    else text = `你改了${pm.name}的${what}${modeNote}${reasonNote}`;
+    if (revertOf !== null) text = `已撤销${pm.name}的上一次${what}修改${settingNote}`;
+    else if (editor.actor === "pm") text = `${pm.name}改了自己的记忆${settingNote}${reasonNote}`;
+    else if (editor.actor === "file") text = `发现${pm.name}的记忆文件被手改过，已按文件更新`;
+    else text = `你改了${pm.name}的${what}${settingNote}${reasonNote}`;
     if (conversationId !== undefined) {
       insertSystemMessage(p, conversationId, { event: "persona.changed", pmId: pm.id, personaChangeId: change.id, revertOf }, text);
       if (switchingVendor) hooks.switchVendorIn?.(p, conversationId, next.agent);
@@ -420,14 +403,14 @@ export function createLedgerPersona(
     if (isPmArchived(pmId)) return null;
     knownMemoryIndexHash.set(pmId, hash);
     if (activePending !== undefined) {
-      editPersonaIn(activePending, pm, { text: diskText, mode: pm.mode as PmMode, agent: effectiveAgent(pm), reason: null }, { actor: "file" });
+      editPersonaIn(activePending, pm, { text: diskText, agent: effectiveAgent(pm), reason: null }, { actor: "file" });
       return "recorded";
     }
     if (!db.inTransaction) {
       write((txPending) => {
         const fresh = pmRow(pmId);
         if (fresh !== null) {
-          editPersonaIn(txPending, fresh, { text: diskText, mode: fresh.mode as PmMode, agent: effectiveAgent(fresh), reason: null }, { actor: "file" });
+          editPersonaIn(txPending, fresh, { text: diskText, agent: effectiveAgent(fresh), reason: null }, { actor: "file" });
         }
       });
       return "recorded";
@@ -441,24 +424,23 @@ export function createLedgerPersona(
     reconcilePmMemoryIndex(pmId, p);
     const pm = requirePm(pmId);
     const touchesAgent = input.vendor !== undefined || input.model !== undefined || input.effort !== undefined;
-    if (input.text === undefined && input.mode === undefined && !touchesAgent) {
-      throw fail("invalid", "新的性格设定正文、模式、厂商、模型、思考程度至少给一个");
+    if (input.text === undefined && !touchesAgent) {
+      throw fail("invalid", "新的记忆正文、厂商、模型、思考程度至少给一个");
     }
     if (touchesAgent && editor.actor === "pm") throw fail("forbidden", "厂商、模型、思考程度只能由用户在资料页改");
     if (input.text !== undefined) validPersonaText(input.text);
-    const mode = input.mode === undefined ? (pm.mode as PmMode) : validMode(input.mode);
     const current = effectiveAgent(pm);
     const agent = touchesAgent ? nextAgent(current, input, ctx.modelCatalog) : current;
     const reason = input.reason?.trim() || null;
-    if (reason !== null) assertHubLimit("persona.reason", reason);
-    return editPersonaIn(p, pm, { text: input.text ?? pm.persona ?? "", mode, agent, reason }, editor);
+    if (reason !== null) assertHubLimit("memory.reason", reason);
+    return editPersonaIn(p, pm, { text: input.text ?? pm.persona ?? "", agent, reason }, editor);
   };
 
   const editPersona = (pmId: PmId, input: EditPersonaInput, actor: LedgerActor): EditPersonaResult => {
     let editor: PersonaEditor = { actor: "user" };
     if (actor.kind === "session") {
       const session = pmSession(actor.sessionId);
-      if (session === null || session.pmId !== pmId) throw fail("forbidden", "只能改自己的性格设定");
+      if (session === null || session.pmId !== pmId) throw fail("forbidden", "只能改自己的记忆");
       editor = { actor: "pm", session };
     }
     const change = write((p) => editPersonaChecked(p, pmId, input, editor));
@@ -508,7 +490,7 @@ export function createLedgerPersona(
       persistPersonaFile(pm.id, pm.persona);
       return "rewritten";
     }
-    write((p) => editPersonaIn(p, pm, { text: content, mode: pm.mode as PmMode, agent: effectiveAgent(pm), reason: null }, { actor: "file" }));
+    write((p) => editPersonaIn(p, pm, { text: content, agent: effectiveAgent(pm), reason: null }, { actor: "file" }));
     return "recorded";
   };
 
@@ -546,7 +528,6 @@ export function createLedgerPersona(
   const createPmIn = (p: Pending, input: CreatePmInput): Omit<CreatePmResult, "project"> => {
     const name = validName(input.name, "项目经理");
     if (input.look !== undefined) validLook(input.look);
-    const mode = validMode(input.mode);
     validPersonaText(input.persona);
     const agent = validAgent({ vendor: input.vendor ?? defaultPmVendor(ctx.vendorAvailability), model: input.defaultModel, effort: input.effort }, ctx.modelCatalog);
     const dup = db.get<{ id: number; archived_at: number | null }>(
@@ -561,9 +542,8 @@ export function createLedgerPersona(
     }
     const t = now();
     const pmId = db.run(
-      "INSERT INTO pms (name, mode, vendor, default_model, effort, persona, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO pms (name, vendor, default_model, effort, persona, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       name,
-      mode,
       agent.vendor,
       agent.model,
       agent.effort,
@@ -606,7 +586,6 @@ export function createLedgerPersona(
         pmRow(row.pm_id)!,
         {
           text: row.text_before,
-          mode: row.mode_before as PmMode,
           agent: { vendor: row.vendor_before as AgentVendor, model: row.model_before, effort: row.effort_before },
           reason: null,
         },

@@ -18,7 +18,8 @@ import { projectWorktreesDir, workerWorktreePath } from "../../shared/paths.ts";
 import { REPORT_END, REPORT_START, deliveryParts, workerBranchName } from "../../shared/worker.ts";
 import { listActions } from "../actions/index.ts";
 import { createSessionSendHandler } from "../handlers.ts";
-import { buildLaunchPrompt, SETUP_RECEIPT_NOTE, setupNote } from "../prompt.ts";
+import { SETUP_RECEIPT_NOTE, setupNote } from "../prompt.ts";
+import { systemPromptOf } from "../test-helpers.ts";
 import { createSessionStore } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
@@ -86,8 +87,8 @@ beforeEach(() => {
   vendorAvailability = {};
   now = 1_000;
   ledger = createLedger(db, options());
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", defaultModel: "claude-sonnet-5-5" });
-  const b = ledger.createPm({ name: "阿周", mode: "hands_on", persona: "" });
+  const a = ledger.createPm({ name: "小林", persona: "", defaultModel: "claude-sonnet-5-5" });
+  const b = ledger.createPm({ name: "阿周", persona: "" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
   main = folder("foo");
@@ -512,8 +513,8 @@ describe("按角色放行", () => {
     const worker = start().data.worker;
     const sessionId = workerSessionId(worker.id);
     const before = tableCounts();
-    expectLedgerError(() => hub(sessionId, "persona.edit", { text: "改" }), "forbidden", /Worker/);
-    expectLedgerError(() => hub(sessionId, "persona.show", {}), "forbidden");
+    expectLedgerError(() => hub(sessionId, "memory.set", { text: "改" }), "forbidden", /Worker/);
+    expectLedgerError(() => hub(sessionId, "memory.show", {}), "forbidden");
     expectLedgerError(() => hub(sessionId, "project.create", { folder: folder("bar") }), "forbidden");
     expectLedgerError(() => hub(sessionId, "project.attach", { folder: folder("bar") }), "forbidden");
     expectLedgerError(() => start({}, sessionId), "forbidden");
@@ -551,7 +552,7 @@ describe("Worker 的启动上下文", () => {
       sessionId,
       role: "worker",
       conversationId: worker.workerConversationId,
-      pm: { id: lin.pmId, name: "小林", mode: "manage_only", persona: "" },
+      pm: { id: lin.pmId, name: "小林", persona: "" },
       project: { id: projectId, name: "foo", description: null, mainFolder: main, otherFolders: [] },
       worker,
       // Worker 自己那家（提示词按它写长命令怎么等）
@@ -1524,10 +1525,10 @@ describe("worktree 准备命令（hub project setup）", () => {
   });
 
   it("26 改准备命令：项目经理会话的提示词（指纹的来源）不变，不重启", () => {
-    const before = buildLaunchPrompt(ledger.getLaunchContext(lin.sessionId), main);
+    const before = systemPromptOf(ledger.getLaunchContext(lin.sessionId), main);
     const row = sessionRow(lin.sessionId);
     setup("pnpm install");
-    expect(buildLaunchPrompt(ledger.getLaunchContext(lin.sessionId), main)).toBe(before);
+    expect(systemPromptOf(ledger.getLaunchContext(lin.sessionId), main)).toBe(before);
     expect(sessionRow(lin.sessionId)).toEqual(row);
   });
 

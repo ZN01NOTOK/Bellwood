@@ -38,8 +38,8 @@ beforeEach(() => {
   mkdirSync(join(root, "pm-home"), { recursive: true });
   now = local(4, 8);
   ledger = createLedger(db, { now: () => now, initialSeq: 9_000, pmHomeRoot: join(root, "pm-home"), dataHome: join(root, ".agent-hub") });
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
-  const b = ledger.createPm({ name: "阿周", mode: "hands_on", persona: "" });
+  const a = ledger.createPm({ name: "小林", persona: "" });
+  const b = ledger.createPm({ name: "阿周", persona: "" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
   changes = [];

@@ -79,21 +79,11 @@ export type SessionRole = Extract<AgentRole, "pm" | "worker">;
 const SESSION_STATUSES = ["idle", "running", "ended", "broken"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
-export const PM_MODES = ["manage_only", "hands_on"] as const;
-export type PmMode = (typeof PM_MODES)[number];
-export const DEFAULT_PM_MODE: PmMode = "manage_only";
-
-export const PM_MODE_LABELS: Readonly<Record<PmMode, string>> = {
-  manage_only: "只管理",
-  hands_on: "自己也干活",
-};
-
 export interface Pm {
   id: PmId;
   name: string;
   avatarFruit?: PmFruit | null;
   avatarColor?: JellyColorId | null;
-  mode: PmMode;
   vendor: AgentVendor;
   defaultModel: string | null;
   effort: string | null;
@@ -177,8 +167,6 @@ export interface PersonaChange {
   sessionId: SessionId | null;
   textBefore: string;
   textAfter: string;
-  modeBefore: PmMode;
-  modeAfter: PmMode;
   vendorBefore: AgentVendor;
   vendorAfter: AgentVendor;
   modelBefore: string | null;
@@ -972,12 +960,6 @@ export interface PmMemoryFileDetail extends PmMemoryFileSummary {
 export interface PmMemoryFilesList {
   files: PmMemoryFileSummary[];
   totalBytes: number;
-}
-
-export function pmMemoryLineCount(text: string): number {
-  if (text === "") return 0;
-  const n = text.split("\n").length;
-  return text.endsWith("\n") ? n - 1 : n;
 }
 
 export function checkPmMemoryFileName(raw: string): string | null {

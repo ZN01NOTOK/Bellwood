@@ -2,8 +2,8 @@ import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
 import { formatVendorQuotaStatus } from "../quota/observed-quota.ts";
 import { z } from "zod";
-import { PM_MODE_LABELS, validateAskOptions } from "../../shared/domain.ts";
-import type { AgentSessionRow, PmId, PmMode, SessionId } from "../../shared/domain.ts";
+import { validateAskOptions } from "../../shared/domain.ts";
+import type { AgentSessionRow, PmId, SessionId } from "../../shared/domain.ts";
 import { feishuGuestTurnBlockReason, feishuOriginOf } from "../../shared/feishu.ts";
 import { sideChatKindOfSession } from "./workers/kind.ts";
 import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, hubCommandAllowed } from "../../shared/hub.ts";
@@ -160,10 +160,10 @@ function pmStatusIn(deps: PmStatusDeps, caller: AgentSessionRow & { pmId: PmId }
   const selfReload = context.selfReload !== undefined && describeSelfReload(context.selfReload) !== "" ? context.selfReload : undefined;
   const reloadNote = selfReload === undefined ? "" : `\n${describeSelfReload(selfReload)}`;
   return {
-    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”（${PM_MODE_LABELS[pm.mode as PmMode]}），${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
+    text: `${formatPmAgenda(agenda, deps.now)}\n\n你是项目经理“${pm.name}”，${describeProject(project)}${describeSetup(project, setupCommand)}${manual === "" ? "" : `\n${manual}`}${reloadNote}`,
     data: {
       role: "pm",
-      pm: { id: pm.id, name: pm.name, mode: pm.mode as PmMode },
+      pm: { id: pm.id, name: pm.name },
       sessionId: caller.id,
       conversationId: caller.conversationId ?? -1,
       project,
@@ -275,14 +275,14 @@ export function createLedgerHubCommands(
         return detachIn(p, caller, args as HubArgs<"project.detach">);
       case "project.setup":
         return setupIn(p, caller, args as HubArgs<"project.setup">);
-      case "persona.show": {
-        const { text, mode } = getPersona(caller.pmId, p);
-        return { text, data: { text, mode } };
+      case "memory.show": {
+        const { text } = getPersona(caller.pmId, p);
+        return { text, data: { text } };
       }
-      case "persona.edit": {
-        const change = editPersonaChecked(p, caller.pmId, args as HubArgs<"persona.edit">, { actor: "pm", session: caller });
+      case "memory.set": {
+        const change = editPersonaChecked(p, caller.pmId, args as HubArgs<"memory.set">, { actor: "pm", session: caller });
         const text =
-          change === null ? "性格设定和模式都和现在一样，没有改动。" : "已改好自己的做事习惯，马上生效，聊过的不会丢；用户可以在资料页撤销。";
+          change === null ? "记忆和现在一样，没有改动。" : "已改好记忆，马上生效，聊过的不会丢；用户可以在资料页撤销。";
         return { text, data: { change } };
       }
       case "worker.start":

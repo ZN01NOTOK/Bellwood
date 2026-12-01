@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HUB_USAGE_PROMPT } from "../daemon/prompt.ts";
+import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, type HubHelpOnlyCommand } from "../shared/hub.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { parseCommand } from "./parse.ts";
@@ -8,11 +8,12 @@ import { HUB_COMMAND_SPECS, HUB_USAGE } from "./usage.ts";
 describe("help-only hub commands (prompt cache safety + discoverability)", () => {
   const helpOnlyCommands = Object.keys(HUB_HELP_ONLY_COMMANDS) as HubHelpOnlyCommand[];
 
-  it("regression: none of HUB_HELP_ONLY_COMMANDS appears in HUB_USAGE_PROMPT", () => {
+  it("regression: none of HUB_HELP_ONLY_COMMANDS appears in any seat's hub manual", () => {
+    const manuals = (["pm", "side_chat", "worker"] as const).map((seat) => renderHubManual(seat, "claude")).join("\n");
     expect(helpOnlyCommands.length).toBeGreaterThan(0);
     for (const command of helpOnlyCommands) {
       expect(HUB_COMMANDS).toContain(command);
-      expect(HUB_USAGE_PROMPT, command).not.toContain(`${HUB_COMMAND} ${command.replace(".", " ")}`);
+      expect(manuals, command).not.toContain(`${HUB_COMMAND} ${command.replace(".", " ")}`);
     }
   });
 

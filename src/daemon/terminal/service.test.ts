@@ -16,7 +16,7 @@ it("opens the attached ledger folder in a native PTY and ends it when its PM is 
   const processLedger = createProcessLedger({ file: join(root, "children.json") });
   const terminals = await startProjectTerminals(db, ledger, processLedger, randomUUID(), () => {});
   try {
-    const pm = ledger.createPm({ name: "Test", mode: "manage_only", persona: "Testing" });
+    const pm = ledger.createPm({ name: "Test", persona: "Testing" });
     ledger.hubCall(pm.sessionId, "project.create", { folder: root });
     const { terminal } = await terminals.open(pm.pm.id);
     expect(terminal.folderName).toBe(root.split(/[\\/]/).at(-1));

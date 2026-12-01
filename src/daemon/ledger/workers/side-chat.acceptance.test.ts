@@ -19,7 +19,7 @@ import {
   type SessionId,
   type WorkerRecord,
 } from "../../../shared/index.ts";
-import { buildLaunchPrompt, buildSideChatSystemPrompt } from "../../prompt.ts";
+import { systemPromptOf } from "../../test-helpers.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import type { Db } from "../../store/index.ts";
 import { completedWorkPage, recordWorkerEnded } from "../completed-work.ts";
@@ -57,7 +57,6 @@ interface PmFixture {
 function createPmWithProject(name = "Lin"): PmFixture {
   const { pm, conversation, sessionId } = ledger.createPm({
     name,
-    mode: "manage_only",
     persona: "Prefer concise plans and explicit trade-offs.",
   });
   const projectId = Number(
@@ -95,7 +94,7 @@ describe("side chat daemon unchanged regression rules", () => {
   it("keeps main PM system prompt unchanged (0-byte cache preservation baseline) and preserves task Worker completed outcome", () => {
     const fx = createPmWithProject();
     const pmCtx = ledger.getLaunchContext(fx.pmSessionId);
-    const pmPrompt = buildLaunchPrompt(pmCtx, join(root, "repo"));
+    const pmPrompt = systemPromptOf(pmCtx, join(root, "repo"));
     expect(pmPrompt).not.toContain("side_chat");
 
     const workerConvId = Number(
@@ -275,12 +274,12 @@ describe("side chat daemon acceptance scenarios (pre-implementation failing)", (
       sessionId: 99,
       role: "worker",
       conversationId: 500,
-      pm: { id: fx.pmId, name: "Lin", mode: "manage_only", persona: "Prefer concise plans." },
+      pm: { id: fx.pmId, name: "Lin", persona: "Prefer concise plans." },
       project: { id: fx.projectId, name: "proj-Lin", description: null, mainFolder: join(root, "repo"), otherFolders: [] },
       worker: sideWorker,
       vendor: "claude",
     };
-    const prompt = buildSideChatSystemPrompt(sideCtx, join(root, "repo"));
+    const prompt = systemPromptOf(sideCtx, join(root, "repo"));
     expect(prompt).toContain("Prefer concise plans.");
     expect(prompt).not.toContain("=== 汇报 ===");
   });
@@ -364,10 +363,10 @@ it("keeps private side chats out of Router discovery and addressing", () => {
 
 it("S11 enforces the side chat hub permission boundary in the ledger", () => {
   const { sid } = startDiscussion();
-  for (const command of ["graph.list", "worker.list", "ask.list", "persona.show", "caps"] as const) {
+  for (const command of ["graph.list", "worker.list", "ask.list", "memory.show", "caps"] as const) {
     expect(ledger.hubCall(sid, command, {}).data).toBeDefined();
   }
-  for (const command of ["worker.start", "persona.edit", "ask", "graph.create"] as const) {
+  for (const command of ["worker.start", "memory.set", "ask", "graph.create"] as const) {
     expect(() => ledger.hubCall(sid, command, { task: "Test", text: "Test", specJson: "{}" }))
       .toThrow(expect.objectContaining({ code: "forbidden", message: expect.stringContaining("只读") }));
   }

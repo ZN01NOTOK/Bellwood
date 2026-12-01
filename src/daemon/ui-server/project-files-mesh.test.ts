@@ -19,7 +19,7 @@ it("reads project files through a trusted peer with byte ranges, sandbox headers
   const db = openTestDb();
   const runOpen = vi.fn(async () => {});
   const ledger = createLedger(db, { dataHome, userHome: tmp, pmHomeRoot: join(dataHome, "pms"), worktreesDir: join(dataHome, "worktrees") });
-  const pmId = ledger.createPm({ name: "Lin", mode: "manage_only", vendor: "claude", persona: "", folder }).pm.id;
+  const pmId = ledger.createPm({ name: "Lin", vendor: "claude", persona: "", folder }).pm.id;
   const folderId = ledger.pmProjectFolders!(pmId)![0]!.id;
   try {
     const relay = await startTestRelay();

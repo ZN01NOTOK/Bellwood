@@ -22,7 +22,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "agent-hub-pm-pins-"));
   now = 1_000;
   ledger = createLedger(db, { now: () => now, pmHomeRoot: home });
-  pmId = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" }).pm.id;
+  pmId = ledger.createPm({ name: "小林", persona: "" }).pm.id;
   changes = [];
   ledger.onChange((c) => changes.push(c));
 });

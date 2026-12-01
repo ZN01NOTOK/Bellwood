@@ -37,7 +37,7 @@ beforeEach(() => {
   now = 1_000_000;
   db = openTestDb();
   ledger = createLedger(db, { pmHomeRoot: join(root, "pm-home"), now: () => now });
-  ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+  ledger.createPm({ name: "小林", persona: "" });
   fake = createFakeFeishu();
   fake.granted = [...FEISHU_REQUIRED_SCOPES, FEISHU_GROUP_MSG_SCOPE];
   pending = [];

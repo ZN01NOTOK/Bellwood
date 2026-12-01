@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HUB_USAGE_PROMPT, WORKER_HUB_USAGE_PROMPT } from "../daemon/prompt.ts";
+import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_LIMITS, hubLimitsHelpLine, type HubLimitId, type HubLimitRule } from "../shared/hub-limits.ts";
 import { HUB_MAX_BODY_BYTES, MAX_STEP_BRIEF_CHARS, ROUTER_REPORT_SUMMARY_MAX_CHARS } from "../shared/limits.ts";
 import { HUB_COMMAND_SPECS, HUB_USAGE, commandUsageFor } from "./usage.ts";
@@ -41,8 +41,8 @@ describe("hub limits in help", () => {
 });
 
 describe("system prompts stay unchanged", () => {
-  it("adds no limit line to the PM or Worker hub prompt", () => {
-    for (const prompt of [HUB_USAGE_PROMPT, WORKER_HUB_USAGE_PROMPT]) {
+  it("adds no limit line to any seat's hub manual", () => {
+    for (const prompt of (["pm", "side_chat", "worker"] as const).map((seat) => renderHubManual(seat, "claude"))) {
       expect(prompt).not.toContain("上限：");
       expect(prompt).not.toContain("提问背景");
       expect(prompt).not.toContain("交付摘要");

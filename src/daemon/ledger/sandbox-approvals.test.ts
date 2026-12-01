@@ -27,7 +27,7 @@ function fixture() {
     osSandboxed: () => true, workerPlatform: "darwin",
   });
   let ledger = create();
-  const pm = ledger.createPm({ name: "Example", mode: "manage_only", vendor: "codex", persona: "", defaultModel: null });
+  const pm = ledger.createPm({ name: "Example", vendor: "codex", persona: "", defaultModel: null });
   ledger.hubCall(pm.sessionId, "project.create", { folder: workspace });
   const tokens = createSessionTokens();
   const hubToken = tokens.issue(pm.sessionId);

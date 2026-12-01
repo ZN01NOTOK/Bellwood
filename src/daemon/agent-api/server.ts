@@ -12,7 +12,6 @@ import {
   LedgerRequestError,
   MAX_NAME_CHARS,
   MAX_MODEL_CHARS,
-  PM_MODES,
   ROUTER_DISPATCH_AGENT_PATH,
   SELF_RELOAD_AGENT_PATH,
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
@@ -130,14 +129,13 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
     required: ["command"],
     properties: { command: { type: ["string", "null"] } },
   },
-  "persona.show": noArgs,
-  "persona.edit": {
+  "memory.show": noArgs,
+  "memory.set": {
     type: "object",
     additionalProperties: false,
-    anyOf: [{ required: ["text"] }, { required: ["mode"] }],
+    required: ["text"],
     properties: {
       text: { type: "string" },
-      mode: { type: "string", enum: [...PM_MODES] },
       reason: { type: "string" },
     },
   },
@@ -405,7 +403,7 @@ const STRING_LIMITS: Partial<Record<HubCommand, Readonly<Record<string, HubLimit
   "project.attach": { folder: "project.folder" },
   "project.detach": { folder: "project.folder" },
   "project.setup": { command: "project.setup" },
-  "persona.edit": { text: "persona.text", reason: "persona.reason" },
+  "memory.set": { text: "memory.text", reason: "memory.reason" },
   "worker.start": { title: "worker.title", task: "worker.task", model: "worker.model", node: "step.key" },
   "worker.send": { text: "worker.task" },
   ask: { node: "step.key" },
@@ -833,7 +831,6 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       folder: pathField,
       name: nameField,
       pmName: nameField,
-      mode: { type: "string", enum: [...PM_MODES] },
     },
   };
 

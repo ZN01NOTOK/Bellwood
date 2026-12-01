@@ -128,7 +128,7 @@ describe("编排简化第 6 步：hub ask --node、confirm 检查点与答案直
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
 
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "", folder: repoDir });
+    const created = ledger.createPm({ name: "林经理", persona: "", folder: repoDir });
     lin = {
       pmId: created.pm.id,
       conversationId: created.conversation.id,

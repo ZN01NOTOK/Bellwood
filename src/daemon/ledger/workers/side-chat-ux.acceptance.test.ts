@@ -17,7 +17,7 @@ import {
   type StartSideChatResponse,
   type WorkerRecord,
 } from "../../../shared/index.ts";
-import { buildLaunchPrompt, buildSideChatSystemPrompt } from "../../prompt.ts";
+import { systemPromptOf } from "../../test-helpers.ts";
 import type { Db } from "../../store/index.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createUiCtx } from "../../ui-server/context.ts";
@@ -59,7 +59,6 @@ interface PmFixture {
 function createPmWithProject(name = "Lin"): PmFixture {
   const { pm, conversation, sessionId } = ledger.createPm({
     name,
-    mode: "manage_only",
     persona: "Prefer concise plans and explicit trade-offs.",
   });
   const projectId = Number(
@@ -94,7 +93,7 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
   it("U3/U9: keeps prompt-cache prefixes unchanged across all 8 vendors and preserves read-only hub and OS sandbox boundaries", () => {
     const fx = createPmWithProject("Lin");
     const pmCtx = ledger.getLaunchContext(fx.pmSessionId);
-    const pmPrompt = buildLaunchPrompt(pmCtx, join(root, "repo"));
+    const pmPrompt = systemPromptOf(pmCtx, join(root, "repo"));
     expect(pmPrompt).not.toContain("side_chat");
     expect(pmPrompt).not.toContain("只读分身");
 
@@ -122,12 +121,12 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
       sessionId: 99,
       role: "worker",
       conversationId: 500,
-      pm: { id: fx.pmId, name: "Lin", mode: "manage_only", persona: "Prefer concise plans." },
+      pm: { id: fx.pmId, name: "Lin", persona: "Prefer concise plans." },
       project: { id: fx.projectId, name: "proj-Lin", description: null, mainFolder: join(root, "repo"), otherFolders: [] },
       worker: sideWorker,
       vendor: "claude",
     };
-    const sidePrompt = buildSideChatSystemPrompt(sideCtx, join(root, "repo"));
+    const sidePrompt = systemPromptOf(sideCtx, join(root, "repo"));
     expect(sidePrompt).toContain("侧聊分身");
     expect(sidePrompt).not.toContain("=== 汇报 ===");
     expect(sidePrompt).not.toContain("发第一条消息后才会创建");
@@ -173,7 +172,7 @@ describe("side chat UX redesign daemon unchanged regression rules", () => {
     expect(hubCommandAllowed("worker", "graph.list", "side_chat")).toBe(true);
     expect(hubCommandAllowed("worker", "worker.start", "side_chat")).toBe(false);
     expect(hubCommandAllowed("worker", "graph.create", "side_chat")).toBe(false);
-    expect(hubCommandAllowed("worker", "persona.edit", "side_chat")).toBe(false);
+    expect(hubCommandAllowed("worker", "memory.set", "side_chat")).toBe(false);
   });
 
   it("U7/U8: supports direct one-click closing of an open side chat without sending any message to the main PM", () => {

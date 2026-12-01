@@ -112,7 +112,7 @@ describe("Task Graph multi-review fan-in workspace inheritance (end-to-end)", ()
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
-    const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", folder: repoDir });
+    const created = ledger.createPm({ name: "PM", persona: "", folder: repoDir });
     lin = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
     enqueued.length = 0;
   });

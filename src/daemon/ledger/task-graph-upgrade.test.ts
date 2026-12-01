@@ -39,7 +39,7 @@ beforeEach(() => {
   ledger = createLedger(db, options());
   const folder = join(root, "work", "app");
   mkdirSync(folder, { recursive: true });
-  const pm = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+  const pm = ledger.createPm({ name: "项目经理", persona: "" });
   ledger.hubCall(pm.sessionId, "project.create", { folder: realpathSync.native(folder), name: "agent-hub" });
   lin = { pmId: pm.pm.id, conversationId: pm.conversation.id, sessionId: pm.sessionId };
 });

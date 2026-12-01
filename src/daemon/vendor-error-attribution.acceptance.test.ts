@@ -34,7 +34,7 @@ function createLedgerFixture(vendor: AgentVendor = "agy", nowRef = { value: 1_00
   const db = openTestDb();
   const home = makeTempDir("bellwood-vendor-attr-");
   const ledger = createLedger(db, { now: () => nowRef.value, pmHomeRoot: home });
-  const created = ledger.createPm({ name: "项目经理geminni", mode: "manage_only", persona: "", vendor });
+  const created = ledger.createPm({ name: "项目经理geminni", persona: "", vendor });
   const changes: Change[] = [];
   ledger.onChange((c) => changes.push(c));
   return {
@@ -119,7 +119,7 @@ describe("vendor error attribution and per-vendor health (daemon acceptance)", (
   it("ActionExecutor attributes DriverError to the session vendor and never clears unrelated or skipped driver health", async () => {
     const fx = createLedgerFixture("agy");
     try {
-      const claudePm = fx.ledger.createPm({ name: "ClaudePM", mode: "manage_only", persona: "", vendor: "claude" });
+      const claudePm = fx.ledger.createPm({ name: "ClaudePM", persona: "", vendor: "claude" });
       const agyMsg = fx.ledger.postUserMessage({ conversationId: fx.created.conversation.id, clientId: "m1", text: "hi agy" }).messageId;
       const claudeMsg = fx.ledger.postUserMessage({ conversationId: claudePm.conversation.id, clientId: "m2", text: "hi claude" }).messageId;
 
@@ -234,7 +234,7 @@ describe("vendor error attribution and per-vendor health (daemon acceptance)", (
   it("handles two consecutive turns via driver events with per-vendor driver.error and session.started recovery", () => {
     const fx = createLedgerFixture("agy");
     try {
-      const claudePm = fx.ledger.createPm({ name: "ClaudePM", mode: "manage_only", persona: "", vendor: "claude" });
+      const claudePm = fx.ledger.createPm({ name: "ClaudePM", persona: "", vendor: "claude" });
       const msg1 = fx.ledger.postUserMessage({ conversationId: fx.created.conversation.id, clientId: "t1", text: "turn 1" }).messageId;
       fx.ledger.applyDriverEvent(fx.created.sessionId, {
         type: "driver.error",
@@ -400,7 +400,7 @@ describe("vendor error attribution and per-vendor health (daemon acceptance)", (
     const db = openTestDb();
     const store = createSessionStore(db);
     const ledger = createLedger(db, { pmHomeRoot: join(dir, "pms") });
-    const created = ledger.createPm({ name: "AgyPM", mode: "manage_only", persona: "", vendor: "agy" });
+    const created = ledger.createPm({ name: "AgyPM", persona: "", vendor: "agy" });
 
     const driver = new AcpSessionDriver(
       { vendor: "agy", launchArgs: ["acp"] },

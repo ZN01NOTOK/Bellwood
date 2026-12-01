@@ -281,9 +281,9 @@ function seedProject(db: Db): void {
   `);
 }
 
-function migratedWithPm(): Db {
+function migratedWithPm(upTo?: number): Db {
   const db = open();
-  migrate(db, migrationsDir);
+  migrate(db, upTo === undefined ? migrationsDir : migrationsUpTo(upTo));
   db.exec(`
     INSERT INTO pms (id, name, created_at) VALUES (1, '小林', 0);
     INSERT INTO conversations (id, kind, pm_id, title, created_at) VALUES (1, 'pm', 1, '小林', 0);
@@ -426,15 +426,15 @@ describe("0002_projects：从 M1 的库升级", () => {
     expect(migrate(db, migrationsDir)).toEqual({ from: 0, to: LATEST_VERSION, applied: ALL_VERSIONS });
   });
 
-  it("新建的项目经理默认只管理", () => {
-    const db = migratedWithPm();
+  it("新建的项目经理默认只管理（0002 当时的列）", () => {
+    const db = migratedWithPm(2);
     expect(db.get("SELECT mode FROM pms WHERE id = 1")).toEqual({ mode: "manage_only" });
   });
 });
 
 describe("0002_projects：约束", () => {
-  it("模式只能是两种之一（插入和修改都查）", () => {
-    const db = migratedWithPm();
+  it("模式只能是两种之一（0002 当时的列，插入和修改都查）", () => {
+    const db = migratedWithPm(2);
     expect(() => db.run("INSERT INTO pms (name, mode, created_at) VALUES ('阿周', 'foo', 0)")).toThrow(/CHECK/);
     expect(() => db.run("UPDATE pms SET mode = 'default' WHERE id = 1")).toThrow(/CHECK/);
     db.run("UPDATE pms SET mode = 'hands_on' WHERE id = 1");
@@ -469,26 +469,31 @@ describe("0002_projects：约束", () => {
     db.run("INSERT INTO project_folders (project_id, path, added_at) VALUES (1, '/code/docs', 6)");
   });
 
-  it("性格设定修改记录：模式只能是两种之一，能指向被撤销的那一条", () => {
-    const db = migratedWithPm();
-    db.run(
+  it("性格设定修改记录：0002 模式只能是两种之一，最新版本能指向被撤销的那一条", () => {
+    const db2 = migratedWithPm(2);
+    db2.run(
       `INSERT INTO persona_changes (id, pm_id, actor, text_before, text_after, mode_before, mode_after, created_at)
        VALUES (1, 1, 'pm', 'a', 'b', 'manage_only', 'hands_on', 0)`,
     );
-    db.run(
-      `INSERT INTO persona_changes (pm_id, actor, text_before, text_after, mode_before, mode_after, revert_of, created_at)
-       VALUES (1, 'user', 'b', 'a', 'hands_on', 'manage_only', 1, 0)`,
-    );
     expect(() =>
-      db.run(
+      db2.run(
         `INSERT INTO persona_changes (pm_id, actor, text_before, text_after, mode_before, mode_after, created_at)
          VALUES (1, 'pm', 'a', 'b', 'default', 'hands_on', 0)`,
       ),
     ).toThrow(/CHECK/);
+    const db = migratedWithPm();
+    db.run(
+      `INSERT INTO persona_changes (id, pm_id, actor, text_before, text_after, created_at)
+       VALUES (1, 1, 'pm', 'a', 'b', 0)`,
+    );
+    db.run(
+      `INSERT INTO persona_changes (pm_id, actor, text_before, text_after, revert_of, created_at)
+       VALUES (1, 'user', 'b', 'a', 1, 0)`,
+    );
     expect(() =>
       db.run(
-        `INSERT INTO persona_changes (pm_id, actor, text_before, text_after, mode_before, mode_after, revert_of, created_at)
-         VALUES (1, 'user', 'a', 'b', 'manage_only', 'manage_only', 99, 0)`,
+        `INSERT INTO persona_changes (pm_id, actor, text_before, text_after, revert_of, created_at)
+         VALUES (1, 'user', 'a', 'b', 99, 0)`,
       ),
     ).toThrow(/FOREIGN KEY/);
   });
@@ -530,8 +535,8 @@ describe("0002_projects：审查补的约束", () => {
     expect(() => db.run("INSERT INTO project_folders (project_id, path, is_main, added_at) VALUES (1, '/code/x', 2, 0)")).toThrow(/CHECK/);
   });
 
-  it("修改记录的 mode_after 只能是两种之一", () => {
-    const db = migratedWithPm();
+  it("修改记录的 mode_after 只能是两种之一（0002 当时的列）", () => {
+    const db = migratedWithPm(2);
     expect(() =>
       db.run(
         `INSERT INTO persona_changes (pm_id, actor, text_before, text_after, mode_before, mode_after, created_at)
@@ -554,11 +559,11 @@ describe("0002_projects：审查补的约束", () => {
       ["project_folders.project_id", "INSERT INTO project_folders (project_id, path, added_at) VALUES (99, '/x', 0)"],
       [
         "persona_changes.pm_id",
-        "INSERT INTO persona_changes (pm_id, actor, text_before, text_after, mode_before, mode_after, created_at) VALUES (99, 'pm', 'a', 'b', 'manage_only', 'manage_only', 0)",
+        "INSERT INTO persona_changes (pm_id, actor, text_before, text_after, created_at) VALUES (99, 'pm', 'a', 'b', 0)",
       ],
       [
         "persona_changes.session_id",
-        "INSERT INTO persona_changes (pm_id, actor, session_id, text_before, text_after, mode_before, mode_after, created_at) VALUES (1, 'pm', 99, 'a', 'b', 'manage_only', 'manage_only', 0)",
+        "INSERT INTO persona_changes (pm_id, actor, session_id, text_before, text_after, created_at) VALUES (1, 'pm', 99, 'a', 'b', 0)",
       ],
       [
         "handoffs.from_session_id",
@@ -751,6 +756,18 @@ describe("0003_pm_conversation：约束", () => {
  * 升级后这张表里升级前就有的那几列：之后的迁移给老表加的列（比如 0028 的 workers.review_json）不是老数据，不比；
  * 老列被删、被改值照样比得出来。old 是升级前读出来的行，空表就原样返回。
  */
+// Columns removed by 0065_drop_pm_modes.sql; historical upgrade-to-latest assertions project out only these known drops.
+const DROPPED_COLUMNS_IN_LATEST: Partial<Record<string, ReadonlySet<string>>> = {
+  pms: new Set(["mode"]),
+  persona_changes: new Set(["mode_before", "mode_after"]),
+};
+
+function withoutDroppedColumns(table: string, rows: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  const dropped = DROPPED_COLUMNS_IN_LATEST[table];
+  if (dropped === undefined) return [...rows];
+  return rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !dropped.has(k))));
+}
+
 function rowsInOldShape(db: Db, table: string, old: readonly unknown[]): unknown[] {
   const rows = db.all<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY rowid`);
   const first = old[0] as Record<string, unknown> | undefined;
@@ -993,7 +1010,9 @@ describe("0006_agent_settings：从 M3 的库升级", () => {
     const tables = ["pms", "agent_sessions", "workers", "persona_changes"];
     const dump = Object.fromEntries(tables.map((t) => [t, db.all<Record<string, unknown>>(`SELECT * FROM ${t} ORDER BY rowid`)]));
     expect(migrate(db, migrationsDir)).toMatchObject({ from: 4, to: LATEST_VERSION });
-    expect(db.all("SELECT * FROM pms ORDER BY id")).toEqual(dump.pms!.map((r) => ({ ...r, vendor: "claude", effort: null })));
+    expect(db.all("SELECT * FROM pms ORDER BY id")).toEqual(
+      withoutDroppedColumns("pms", dump.pms!).map((r) => ({ ...r, vendor: "claude", effort: null })),
+    );
     // token_usage 是 0007 加的，这里只看 0006 的变化
     expect(db.all("SELECT * FROM agent_sessions ORDER BY id").map(({ token_usage: _, ...r }: Record<string, unknown>) => r)).toEqual(
       dump.agent_sessions!.map((r) => ({ ...r, effort: null })),
@@ -1001,7 +1020,7 @@ describe("0006_agent_settings：从 M3 的库升级", () => {
     expect(rowsInOldShape(db, "workers", dump.workers!.map((r) => ({ ...r, effort: null })))).toEqual(dump.workers!.map((r) => ({ ...r, effort: null })));
     // 老的修改记录：前后都是项目经理现在的值
     expect(db.all("SELECT * FROM persona_changes ORDER BY id")).toEqual(
-      dump.persona_changes!.map((r) => ({
+      withoutDroppedColumns("persona_changes", dump.persona_changes!).map((r) => ({
         ...r,
         vendor_before: "claude",
         vendor_after: "claude",
@@ -1038,7 +1057,10 @@ describe("0008_schedules：从 0007 的库升级", () => {
     expect(userVersion(db)).toBe(7);
     expect(migrate(db, migrationsDir)).toMatchObject({ from: 7, to: LATEST_VERSION });
     expect(LATEST_VERSION).toBeGreaterThanOrEqual(8);
-    for (const { name } of tables) expect(rowsInOldShape(db, name, dump[name]!)).toEqual(dump[name]);
+    for (const { name } of tables) {
+      const expected = withoutDroppedColumns(name, dump[name]!);
+      expect(rowsInOldShape(db, name, expected)).toEqual(expected);
+    }
     expect(db.all("SELECT * FROM schedules")).toEqual([]);
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
   });
@@ -1222,7 +1244,10 @@ describe("0012_session_persona_revision：从 0011 的库升级", () => {
     const tables = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
     const dump = Object.fromEntries(tables.map(({ name }) => [name, db.all<Record<string, unknown>>(`SELECT * FROM ${name} ORDER BY rowid`)]));
     expect(migrate(db, migrationsDir)).toMatchObject({ from: 11, to: LATEST_VERSION });
-    for (const { name } of tables) expect(rowsInOldShape(db, name, dump[name]!)).toEqual(dump[name]);
+    for (const { name } of tables) {
+      const expected = withoutDroppedColumns(name, dump[name]!);
+      expect(rowsInOldShape(db, name, expected)).toEqual(expected);
+    }
     expect(db.all("SELECT * FROM session_persona_seen")).toEqual([]);
     db.exec("PRAGMA user_version = 11");
     expect(() => migrate(db, migrationsDir)).not.toThrow();
@@ -1263,7 +1288,10 @@ describe("0013_handovers：从 0012 的库升级", () => {
     const tables = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
     const dump = Object.fromEntries(tables.map(({ name }) => [name, db.all<Record<string, unknown>>(`SELECT * FROM ${name} ORDER BY rowid`)]));
     expect(migrate(db, migrationsDir)).toMatchObject({ from: 12, to: LATEST_VERSION });
-    for (const { name } of tables) expect(rowsInOldShape(db, name, dump[name]!)).toEqual(dump[name]);
+    for (const { name } of tables) {
+      const expected = withoutDroppedColumns(name, dump[name]!);
+      expect(rowsInOldShape(db, name, expected)).toEqual(expected);
+    }
     expect(db.all("SELECT * FROM handovers")).toEqual([]);
     expect(
       db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'handovers' AND name NOT LIKE 'sqlite_%' ORDER BY name"),
@@ -2290,13 +2318,13 @@ describe("0033_pm_capabilities：每个项目经理的能力选择", () => {
          VALUES (2, '{"oneLiner":"keep"}', 5, 10, 0, 0, 10)`,
       );
     }
-    const pmsBefore = db.all("SELECT * FROM pms ORDER BY id");
+    const pmsBefore = db.all<Record<string, unknown>>("SELECT * FROM pms ORDER BY id");
 
     expect(migrate(db, migrationsDir)).toMatchObject({ from, to: LATEST_VERSION });
     expect(LATEST_VERSION).toBeGreaterThanOrEqual(33);
     expect(tableNames(db)).toContain("pm_capability_policies");
     expect(tableNames(db)).toContain("pm_capability_overrides");
-    expect(db.all("SELECT * FROM pms ORDER BY id")).toEqual(pmsBefore);
+    expect(db.all("SELECT * FROM pms ORDER BY id")).toEqual(withoutDroppedColumns("pms", pmsBefore));
     if (from >= 32) {
       expect(db.all("SELECT catalog_json FROM project_catalogs WHERE project_id = 2")).toEqual([
         { catalog_json: '{"oneLiner":"keep"}' },
@@ -2405,7 +2433,7 @@ describe("0038_pm_looks（docs/slime-cohesion-design.md）", () => {
   it("删项目经理时它在 pm_looks 的那一行跟着删", () => {
     const db = m3Db();
     migrate(db, migrationsDir);
-    const pmId = db.run("INSERT INTO pms (name, mode, vendor, persona, created_at) VALUES ('临时', 'manage_only', 'claude', '', 1)").lastInsertRowid;
+    const pmId = db.run("INSERT INTO pms (name, vendor, persona, created_at) VALUES ('临时', 'claude', '', 1)").lastInsertRowid;
     db.run("INSERT INTO pm_looks (pm_id, fruit, color, updated_at) VALUES (?, 'kiwi', 'sakura', 100)", pmId);
     db.run("INSERT INTO pm_looks (pm_id, fruit, color, updated_at) VALUES (1, 'lime', NULL, 100)");
     db.run("DELETE FROM pms WHERE id = ?", pmId);

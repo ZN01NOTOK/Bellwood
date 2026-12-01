@@ -100,7 +100,7 @@ describe("probePr", () => {
         worktreesDir: join(dataHome, "worktrees"),
         resolveFolder: createResolveFolder({ dataHome, userHome: root }),
       });
-      const pm = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+      const pm = ledger.createPm({ name: "小林", persona: "" });
       const repo = join(root, "repo");
       mkdirSync(repo, { recursive: true });
       ledger.hubCall(pm.sessionId, "project.create", { folder: repo });

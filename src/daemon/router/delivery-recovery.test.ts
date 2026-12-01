@@ -12,7 +12,7 @@ const preset = vendorSpec("claude").models.routerDefault;
 function fixture() {
   const f = workerOpsFixture();
   const first = f.pm;
-  const second = f.ledger.createPm({ name: "PM Two", vendor: "claude", mode: "manage_only", persona: "" });
+  const second = f.ledger.createPm({ name: "PM Two", vendor: "claude", persona: "" });
   f.ledger.updateRouterSettings({ vendor: "claude", model: null, effort: null });
   const dispatchers: RouterDispatcher[] = [];
   const targetCalls: RouterTargetOp[] = [];

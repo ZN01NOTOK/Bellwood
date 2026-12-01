@@ -67,8 +67,8 @@ beforeEach(() => {
   mkdirSync(folderA, { recursive: true });
   mkdirSync(folderB, { recursive: true });
 
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "# 风格\n简洁直接\n先测后合" });
-  const b = ledger.createPm({ name: "阿周", mode: "hands_on", persona: "负责移动端" });
+  const a = ledger.createPm({ name: "小林", persona: "# 风格\n简洁直接\n先测后合" });
+  const b = ledger.createPm({ name: "阿周", persona: "负责移动端" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId, folder: realpathSync.native(folderA) };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId, folder: realpathSync.native(folderB) };
   ledger.hubCall(lin.sessionId, "project.create", { folder: lin.folder, name: "后端核心", description: "API 与存储" });
@@ -356,7 +356,7 @@ describe("统一 hub ask 与 router report / note 同源桥接", () => {
       const extra = join(root, "repos", `enterprise-workspace-shared-lib-${i}`);
       mkdirSync(main, { recursive: true });
       mkdirSync(extra, { recursive: true });
-      const pm = ledger.createPm({ name: `项目经理-${i}`, mode: "manage_only", persona: "" });
+      const pm = ledger.createPm({ name: `项目经理-${i}`, persona: "" });
       ledger.hubCall(pm.sessionId, "project.create", { folder: main, name: `enterprise-service-${i}`, description: "说".repeat(MAX_DESCRIPTION_CHARS) });
       ledger.hubCall(pm.sessionId, "project.attach", { folder: extra });
       ledger.hubCall(pm.sessionId, "router.report", { summary: "近".repeat(400) });
@@ -528,7 +528,7 @@ describe("临时 assistant 会话收尾：agent_sessions.id 只增不退、不�
   it("轨道 B 结束后紧接着新建项目经理：拿到的号严格大于刚结束的 assistant 号；下一轮收尾把更早的那行修剪掉", () => {
     const a = newAssistant();
     ledger.endRouterAssistantSession(a.id);
-    const pm = ledger.createPm({ name: "新来的", mode: "manage_only", persona: "测试" });
+    const pm = ledger.createPm({ name: "新来的", persona: "测试" });
     expect(pm.sessionId).toBeGreaterThan(a.id);
 
     // 并发两轮：先结束的那轮不是最大行，当场删；后结束的留着
@@ -558,7 +558,7 @@ describe("临时 assistant 会话收尾：agent_sessions.id 只增不退、不�
 
     expect(assistantRows()).toEqual([{ id: leftover2.id, status: "ended" }]);
     expect(leftover1.id).toBeLessThan(leftover2.id);
-    const pm = ledger.createPm({ name: "重启后", mode: "manage_only", persona: "测试" });
+    const pm = ledger.createPm({ name: "重启后", persona: "测试" });
     expect(pm.sessionId).toBeGreaterThan(maxBefore);
 
     // 再重启一次：最大行已是项目经理会话，残留的那行 assistant 被修剪掉

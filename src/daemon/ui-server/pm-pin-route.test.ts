@@ -33,8 +33,8 @@ beforeEach(async () => {
   ledger.snapshotValue = {
     ...ledger.snapshotValue,
     pms: [
-      { id: 3, name: "小林", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, pinnedAt: null },
-      { id: 4, name: "已归档", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, archivedAt: 500, pinnedAt: null },
+      { id: 3, name: "小林", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, pinnedAt: null },
+      { id: 4, name: "已归档", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, archivedAt: 500, pinnedAt: null },
     ],
   };
   db = openTestDb();
@@ -115,7 +115,7 @@ describe("PUT /api/pms/:id/pin", () => {
     const [a, b] = devices as [TestDevice, TestDevice];
     b.ledger.snapshotValue = {
       ...b.ledger.snapshotValue,
-      pms: [{ id: 7, name: "远程项目经理", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, pinnedAt: null }],
+      pms: [{ id: 7, name: "远程项目经理", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, pinnedAt: null }],
     };
 
     const res = await a.browser(`/d/${b.id}${API_PATHS.pmPin(7)}`, { method: "PUT", body: { pinned: true } });

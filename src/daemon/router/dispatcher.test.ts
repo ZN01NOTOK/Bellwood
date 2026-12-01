@@ -207,7 +207,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
 
     const created = ledger.createPm({
       name: "总控PM",
-      mode: "manage_only",
       vendor: "claude",
       persona: "负责核心仓库研发",
     });
@@ -252,7 +251,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
                 name: "推理PM",
                 vendor: "claude",
                 model: null,
-                mode: "hands_on",
                 activity: "idle",
                 conversationId: 200,
                 project: {
@@ -615,7 +613,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
     mkdirSync(dupFolder, { recursive: true });
     const dupPm = ledger.createPm({
       name: "本机GPU负责人",
-      mode: "manage_only",
       vendor: "claude",
       persona: "本机测试",
     });
@@ -931,7 +928,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       expect(first.status).toBe("answered");
       const assistantId = driver.ended.at(-1)!;
 
-      const pm = ledger.createPm({ name: "后建的PM", mode: "manage_only", vendor: "claude", persona: "测试" });
+      const pm = ledger.createPm({ name: "后建的PM", vendor: "claude", persona: "测试" });
       expect(pm.sessionId).toBeGreaterThan(assistantId);
       await expect(driver.start(pm.sessionId)).resolves.toBeUndefined();
 
@@ -952,7 +949,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
       const after = await dispatcher.submitCommand({ clientId: "cid-post-restart", text: "重启后" });
       expect(after.status).toBe("answered");
       expect(driver.started.at(-1)!).toBeGreaterThan(maxEnded);
-      const pm = ledger.createPm({ name: "重启后PM", mode: "manage_only", vendor: "claude", persona: "测试" });
+      const pm = ledger.createPm({ name: "重启后PM", vendor: "claude", persona: "测试" });
       expect(pm.sessionId).toBeGreaterThan(driver.started.at(-1)!);
     });
   });
@@ -1379,7 +1376,7 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
           res.end(
             JSON.stringify({
               generatedAt: fakeNow,
-              pms: [{ pmId: 20, name: "推理PM", mode: "hands_on", activity: "idle", pendingDecisionCount: 0, activeWorkers: null }],
+              pms: [{ pmId: 20, name: "推理PM", activity: "idle", pendingDecisionCount: 0, activeWorkers: null }],
             }),
           );
         } else {
@@ -1390,7 +1387,6 @@ describe("RouterDispatcher (Track A zero-model pass-through & Track B read-only 
                 {
                   pmId: 20,
                   name: "推理PM",
-                  mode: "hands_on",
                   vendor: "claude",
                   model: null,
                   conversationId: 200,

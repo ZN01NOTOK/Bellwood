@@ -36,7 +36,6 @@ export type Options = {
   description?: string;
   text?: string;
   stdin?: boolean;
-  mode?: string;
   reason?: string;
   title?: string;
   vendor?: string;
@@ -107,7 +106,6 @@ export const HUB_ARG_OPTIONS = {
   description: { type: "string" },
   text: { type: "string" },
   stdin: { type: "boolean" },
-  mode: { type: "string" },
   reason: { type: "string" },
   title: { type: "string" },
   vendor: { type: "string" },

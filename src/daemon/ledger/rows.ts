@@ -12,7 +12,6 @@ import type {
   PersonaActor,
   PersonaChange,
   Pm,
-  PmMode,
   Project,
   ProjectFolder,
   ProjectStatus,
@@ -30,7 +29,6 @@ export const PM_SELECT =
 export interface PmDbRow {
   id: number;
   name: string;
-  mode: string;
   default_model: string | null;
   persona_file: string | null;
   vendor: string;
@@ -72,8 +70,6 @@ export interface PersonaChangeDbRow {
   session_id: number | null;
   text_before: string;
   text_after: string;
-  mode_before: string;
-  mode_after: string;
   vendor_before: string;
   vendor_after: string;
   model_before: string | null;
@@ -165,7 +161,6 @@ export function toPm(row: PmDbRow): Pm {
     name: row.name,
     avatarFruit: isPmFruit(row.look_fruit) ? row.look_fruit : null,
     avatarColor: isJellyColorId(row.look_color) ? row.look_color : null,
-    mode: row.mode as PmMode,
     vendor: row.vendor as AgentVendor,
     defaultModel: row.default_model,
     effort: row.effort,
@@ -276,8 +271,6 @@ export function toPersonaChange(row: PersonaChangeDbRow): PersonaChange {
     sessionId: row.session_id,
     textBefore: row.text_before,
     textAfter: row.text_after,
-    modeBefore: row.mode_before as PmMode,
-    modeAfter: row.mode_after as PmMode,
     vendorBefore: row.vendor_before as AgentVendor,
     vendorAfter: row.vendor_after as AgentVendor,
     modelBefore: row.model_before,

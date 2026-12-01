@@ -43,7 +43,7 @@ interface Fixture {
 }
 
 function createFixture(name = "Lin"): Fixture {
-  const { pm, conversation, sessionId } = ledger.createPm({ name, mode: "manage_only", persona: "" });
+  const { pm, conversation, sessionId } = ledger.createPm({ name, persona: "" });
   const projectId = Number(
     db.run(
       "INSERT INTO projects (name, pm_id, conversation_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",

@@ -1,6 +1,6 @@
 // Invariant: every untrusted remote DeviceRouterDigest is parsed and normalized into the domain type before caching or dispatch, rejecting malformed structures while stripping unknown future keys and defaulting omitted legacy optional fields.
 import { z } from "zod";
-import { PM_MODES, SESSION_ACTIVITIES } from "./domain.ts";
+import { SESSION_ACTIVITIES } from "./domain.ts";
 import type { DeviceRouterDigest, PmDigestActiveWorker, PmDigestEntry } from "./router.ts";
 import { AGENT_VENDORS, DEFAULT_AGENT_VENDOR } from "./vendors.ts";
 
@@ -39,7 +39,6 @@ const pmDigestActiveWorkerSchema = z.object({
 const pmDigestEntrySchema = z.object({
   pmId: positiveInt,
   name: z.string(),
-  mode: z.enum(PM_MODES),
   vendor: z.enum(AGENT_VENDORS).optional(),
   model: z.string().nullable().optional(),
   conversationId: positiveInt.optional(),
@@ -57,6 +56,17 @@ const deviceRouterDigestSchema = z.object({
   pms: z.array(pmDigestEntrySchema),
   omittedPms: nonNegativeInt.optional(),
 });
+
+// Peers from before PM modes were removed reject a digest entry without `mode`, so the wire keeps a constant one for one release.
+const LEGACY_PM_MODE = "hands_on";
+
+export type DeviceRouterDigestWire = Omit<DeviceRouterDigest, "pms"> & {
+  pms: Array<PmDigestEntry & { mode: typeof LEGACY_PM_MODE }>;
+};
+
+export function toDeviceRouterDigestWire(digest: DeviceRouterDigest): DeviceRouterDigestWire {
+  return { ...digest, pms: digest.pms.map((pm) => ({ ...pm, mode: LEGACY_PM_MODE })) };
+}
 
 /**
  * Precondition: raw is the result of JSON.parse on a remote /api/router/digest response body.
@@ -91,7 +101,6 @@ export function parseDeviceRouterDigest(raw: unknown): DeviceRouterDigestParseRe
     return {
       pmId: pm.pmId,
       name: pm.name,
-      mode: pm.mode,
       vendor: pm.vendor ?? DEFAULT_AGENT_VENDOR,
       model: pm.model ?? null,
       ...(pm.conversationId !== undefined ? { conversationId: pm.conversationId } : {}),

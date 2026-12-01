@@ -12,7 +12,7 @@ export const SIDE_CHAT_DEFAULT_TITLE = "Side chat";
 export const SIDE_CHAT_HUB_COMMANDS: readonly HubCommand[] = [
   "status",
   "checklist",
-  "persona.show",
+  "memory.show",
   "worker.list",
   "worker.show",
   "worker.log",

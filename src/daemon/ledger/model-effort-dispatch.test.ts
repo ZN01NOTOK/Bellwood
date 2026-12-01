@@ -37,7 +37,7 @@ it("rejects an unsupported pair in PM defaults", () => {
 
 it("checks the effective model and effort after inheriting PM defaults", () => {
   const { sessionId } = f.ledger.createPm({
-    name: "Agy PM", mode: "manage_only", vendor: "agy", persona: "", defaultModel: "unlisted-model", effort: "xhigh",
+    name: "Agy PM", vendor: "agy", persona: "", defaultModel: "unlisted-model", effort: "xhigh",
   });
   f.ledger.hubCall(sessionId, "project.create", { folder: f.folder });
   expect(() => f.ledger.hubCall(sessionId, "worker.start", {
@@ -47,7 +47,7 @@ it("checks the effective model and effort after inheriting PM defaults", () => {
 
 function startFromPmWithEffort(effort: string) {
   const { sessionId } = f.ledger.createPm({
-    name: "Agy PM", mode: "manage_only", vendor: "agy", persona: "", defaultModel: "unlisted-model", effort,
+    name: "Agy PM", vendor: "agy", persona: "", defaultModel: "unlisted-model", effort,
   });
   f.ledger.hubCall(sessionId, "project.create", { folder: f.folder });
   return (setting: { model?: string; effort?: string | null }) => {

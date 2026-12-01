@@ -8,7 +8,6 @@ import {
 import type { CanonicalMcpServer } from "../../vendors/daemon-types.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { spawnOwnedProcess } from "../platform/index.ts";
-import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { trackChild } from "../process-ledger.ts";
 import type { McpListedTool, ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
 import { ambiguousEnv, isNpxCommand } from "./npx-cache.ts";
@@ -121,11 +120,9 @@ function probeSandbox(policy: ReadonlyPolicy, temp: string, scanned: readonly st
 }
 
 export function prepareNpmCacheQuery(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput) {
-  const npmCli = resolveNpmCliJsPath();
-  if (!npmCli) throw new Error("npm CLI unavailable");
   const script = fileURLToPath(new URL("./npm-cache-query.ts", import.meta.url));
   // npm answers with the environment the Worker's copy of this service receives.
-  return { command: process.execPath, args: [script, npmCli], env: buildChildEnv(input.env, server.env) };
+  return { command: process.execPath, args: [script], env: buildChildEnv(input.env, server.env) };
 }
 
 export function prepareStdioProbe(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput, temp: string, scanned: readonly string[], cache?: string) {

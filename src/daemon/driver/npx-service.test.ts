@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { cacheFixtureMetadata, fixtureSpec, installNpxFixture, runHelper } from "../../../test/npx-cache-fixture.ts";
+import { cacheFixtureMetadata, fixtureSpec, installNpxFixture, installSeparateNpm, runHelper, type SeparateNpm } from "../../../test/npx-cache-fixture.ts";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { buildReadonlyPolicy, CREDENTIAL_HOME_PATHS } from "../../shared/index.ts";
-import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
+import { mergePathPrependedEnv, resolveSpawn } from "../platform/win32/spawn-resolution.ts";
 import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { prepareNpmCacheQuery, prepareStdioProbe, probeMcpServer } from "./mcp-probe.ts";
 import { buildChildEnv } from "./protocol.ts";
@@ -19,13 +19,17 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 type Mode = "worker_normal" | "worker_readonly";
 
+const pathOf = (env: NodeJS.ProcessEnv) => Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1];
+
 function workerService(hostEnv: NodeJS.ProcessEnv, service: Record<string, string>, mode: Mode = "worker_readonly", cwd = root) {
   const tmpDir = join(root, "session");
   mkdirSync(tmpDir, { recursive: true });
   const runtime = prepareSandboxRuntime({ mode, tmpDir, homeDir: root, env: hostEnv, outerOsSandboxed: true });
   const shim = writeLaunchNpxShim({ homeDir: root, launchBinDir: join(root, "launch"), injected: runtime.env,
     inherited: replacedEnv(hostEnv, runtime.env), ...mode === "worker_readonly" ? { isolatedCache: join(tmpDir, "npm-cache") } : {} });
-  const env = buildChildEnv(buildChildEnv(hostEnv, runtime.env), service);
+  const launchDir = join(root, "launch");
+  const workerEnv = buildChildEnv(hostEnv, runtime.env);
+  const env = buildChildEnv(mergePathPrependedEnv(workerEnv, launchDir, pathOf(workerEnv)), service);
   const cmd = resolveSpawn({ program: shim, args: ["-y", fixtureSpec], env });
   return execFileSync(cmd.file, cmd.args, { ...cmd.options, cwd, encoding: "utf8" }).trim();
 }
@@ -70,20 +74,21 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
 
 const identityScript = `const { dev, ino } = require("node:fs").statSync(__filename, { bigint: true });
 const identity = [__filename, String(dev), String(ino)].join("|");
+const node = process.execPath;
 if (process.argv.includes("--probe")) {
   require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
     const { id, method } = JSON.parse(line);
     if (id === undefined) return;
-    const result = method === "initialize" ? { protocolVersion: "2025-06-18" } : { tools: [{ name: identity }] };
+    const result = method === "initialize" ? { protocolVersion: "2025-06-18" } : { tools: [{ name: identity + "|" + node }] };
     console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
 } else {
   const cache = require("node:child_process").execFileSync(process.execPath,
     [process.env.FIXTURE_NPM, "config", "get", "cache"], { encoding: "utf8" }).trim();
-  console.log(JSON.stringify({ identity, cache }));
+  console.log(JSON.stringify({ identity, node, cache }));
 }`;
 
-interface Caches { readonly host: string; readonly selected: string; readonly cwd: string; readonly project: string }
+interface Caches { readonly host: string; readonly selected: string; readonly cwd: string; readonly project: string; readonly user: SeparateNpm }
 interface CacheSource {
   readonly name: string;
   readonly host?: (c: Caches) => Record<string, string>;
@@ -112,6 +117,8 @@ const cacheSources: CacheSource[] = [
   { name: "project .npmrc", files: c => ({ [join(c.project, ".npmrc")]: "cache=" + posixPath(c.cwd, c.selected) }) },
   { name: "global npmrc under PREFIX", host: () => ({ PREFIX: join(root, "prefix") }),
     files: c => ({ [join(root, "prefix", "etc", "npmrc")]: "cache=" + c.selected }) },
+  { name: "global npmrc of the npm on PATH", files: c => ({ [join(c.user.prefix, "etc", "npmrc")]: "cache=" + c.selected }) },
+  { name: "builtin npmrc of the npm on PATH", files: c => ({ [join(c.user.npmDir, "npmrc")]: "cache=" + c.selected }) },
   { name: "Worker variable expanded in .npmrc", host: c => ({ XDG_CACHE_HOME: dirname(c.selected) }),
     files: c => ({ [join(c.project, ".npmrc")]: "cache=${XDG_CACHE_HOME}/" + basename(c.selected) }) },
   { name: "home-relative path in .npmrc", files: c => ({ [join(c.project, ".npmrc")]: "cache=~/" + posixPath(root, c.selected) }) },
@@ -126,11 +133,13 @@ it("runs the installation npm selects for every cache source in each Worker mode
   mkdirSync(tmp, { recursive: true });
   writeFileSync(join(project, "package.json"), "{}");
   const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:npm_config_\w+|PREFIX|DESTDIR|XDG_CACHE_HOME)$/i.test(key)));
-  const home = { ...base, HOME: root, USERPROFILE: root, LOCALAPPDATA: join(root, "local") };
-  const standard = process.platform === "win32" ? join(home.LOCALAPPDATA, "npm-cache") : join(root, ".npm");
+  // The npx on PATH belongs to a different node and npm than the one running Bellwood.
+  const user = installSeparateNpm(root);
+  const home = mergePathPrependedEnv({ ...base, HOME: root, USERPROFILE: root, LOCALAPPDATA: join(root, "local") }, user.bin, pathOf(base));
+  const standard = process.platform === "win32" ? join(root, "local", "npm-cache") : join(root, ".npm");
   mkdirSync(dirname(standard), { recursive: true });
   renameSync(installNpxFixture(root, "default", identityScript), standard);
-  const caches: Caches = { host: installNpxFixture(root, "host", identityScript), selected: installNpxFixture(root, "selected", identityScript), cwd, project };
+  const caches: Caches = { host: installNpxFixture(root, "host", identityScript), selected: installNpxFixture(root, "selected", identityScript), cwd, project, user };
   const registry = await cacheFixtureMetadata(npm, cwd,
     ...[standard, caches.host, caches.selected].map(cache => ({ ...home, FIXTURE_NPM: npm, npm_config_cache: cache })));
   const policy = buildReadonlyPolicy({ homeDir: root, stateDir: join(root, "state"), env: {} });
@@ -144,33 +153,33 @@ it("runs the installation npm selects for every cache source in each Worker mode
     }
     try {
       const hostEnv = { ...home, ...source.host?.(caches) };
-      const service = { ...source.service?.(caches), FIXTURE_NPM: npm, npm_config_offline: "true", npm_config_registry: registry };
-      const native = JSON.parse(execFileSync(process.execPath, [npm, "exec", "--offline", "--", fixtureSpec], {
-        cwd, env: buildChildEnv(hostEnv, service), encoding: "utf8",
-      })) as { identity: string };
+      const service = { ...source.service?.(caches), FIXTURE_NPM: join(user.npmDir, "bin", "npm-cli.js"), npm_config_offline: "true", npm_config_registry: registry };
+      const nativeCmd = resolveSpawn({ program: user.npx, args: ["-y", fixtureSpec], env: buildChildEnv(hostEnv, service) });
+      const native = JSON.parse(execFileSync(nativeCmd.file, nativeCmd.args, { ...nativeCmd.options, cwd, encoding: "utf8" })) as { identity: string; node: string };
+      expect(native.node, source.name + " native node").toBe(user.node);
       // npm runs the package through a shell, so compare the installation rather than the environment the shell rebuilt.
       const installed = native.identity.slice(0, native.identity.indexOf(sep + "_npx" + sep));
       seen.add(installed);
-      defaultIdentity ??= native.identity;
+      defaultIdentity ??= native.identity + "|" + native.node;
       for (const mode of ["worker_normal", "worker_readonly"] as const) {
         const actual = JSON.parse(workerService(hostEnv, service, mode, cwd));
-        expect(actual, source.name + " " + mode).toEqual({
-          identity: native.identity, cache: mode === "worker_readonly" ? join(tmp, "npm-cache") : installed,
+        expect.soft(actual, source.name + " " + mode).toEqual({
+          identity: native.identity, node: native.node, cache: mode === "worker_readonly" ? join(tmp, "npm-cache") : installed,
         });
       }
       const server = { transport: "stdio" as const, command: "npx", args: ["-y", fixtureSpec], env: service };
       const probeInput = { vendor: "agy" as const, homeDir: root, cwd, tmpDir: tmp, servers: ["fixture"], env: hostEnv, policy };
       const query = prepareNpmCacheQuery(server, probeInput);
       const { cache } = JSON.parse(execFileSync(query.command, query.args, { cwd, env: query.env, encoding: "utf8" }));
-      expect(cache, source.name + " probe").toBe(installed);
+      expect.soft(cache, source.name + " probe").toBe(installed);
       const probe = prepareStdioProbe(server, probeInput, tmp, [], cache);
-      expect(JSON.parse(execFileSync(probe.command, probe.args, { cwd, env: probe.env, encoding: "utf8" })), source.name + " probe")
-        .toEqual({ identity: native.identity, cache: join(tmp, "npm-cache") });
+      expect.soft(JSON.parse(execFileSync(probe.command, probe.args, { cwd, env: probe.env, encoding: "utf8" })), source.name + " probe")
+        .toEqual({ identity: native.identity, node: native.node, cache: join(tmp, "npm-cache") });
       if (sandbox) {
         const tools = await probeMcpServer({ ...server, args: [...server.args, "--probe"] }, probeInput, AbortSignal.timeout(10_000));
         // The sandbox hides credential files such as ~/.npmrc from every sandboxed npm, so npm falls back to its default there.
         const hidden = Object.keys(files).some(file => CREDENTIAL_HOME_PATHS.some(path => file === join(root, path)));
-        expect(tools.map(tool => tool.name), source.name + " sandboxed probe").toEqual([hidden ? defaultIdentity : native.identity]);
+        expect.soft(tools.map(tool => tool.name), source.name + " sandboxed probe").toEqual([hidden ? defaultIdentity : native.identity + "|" + native.node]);
       }
     } finally {
       for (const file of Object.keys(files)) rmSync(file, { force: true });

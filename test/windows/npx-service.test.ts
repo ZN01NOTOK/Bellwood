@@ -59,6 +59,9 @@ console.log(JSON.stringify({label, blocked, args}));`);
     mkdirSync(realBin);
     writeFileSync(join(realBin, "echo.cjs"), "console.log(JSON.stringify(process.argv.slice(2)))");
     writeFileSync(join(realBin, "npx.cmd"), '@echo off\r\n"' + process.execPath + '" "%~dp0echo.cjs" %*\r\n');
+    const npm = resolveNpmCliJsPath()!;
+    // The launcher asks the npm beside the npx on PATH which cache that npx reads.
+    writeFileSync(join(realBin, "npm.cmd"), '@echo off\r\n"' + process.execPath + '" "' + npm + '" %*\r\n');
     await ensureWin32ProtectedRootAcl(stateDir, dataDir);
     hardenWin32PrivateDirAcl(stateDir, stateDir);
     await allowWin32WorkerWorktreeAcl(stateDir, "72", own);
@@ -91,7 +94,6 @@ process.exitCode = child.status ?? 1;`);
     expect(existsSync(join(other, "blocked"))).toBe(false);
     const miss = ["-y", "bellwood-missing@1", ...args];
     expect(JSON.parse(invoke(miss))).toEqual(miss);
-    const npm = resolveNpmCliJsPath()!;
     const version = spawnSync(process.execPath, [npm, "--version"], { encoding: "utf8" });
     expect(version.status, version.stderr).toBe(0);
     expect(invoke(["--version"], [bin, process.env.PATH].join(delimiter))).toBe(version.stdout.trim());

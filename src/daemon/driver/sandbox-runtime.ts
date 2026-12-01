@@ -5,7 +5,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
-import { resolveNpmCliJsPath } from "../provider-manager/recipes.ts";
 import { boundedJson, configuredNpmCaches, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
@@ -200,7 +199,7 @@ export function prepareNpxLauncher(input: WriteLaunchNpxShimInput) {
   const { launchBinDir } = input;
   mkdirSync(launchBinDir, { recursive: true, mode: 0o700 });
   const config = join(launchBinDir, "npx.json");
-  writeFileAtomicSyncWithRetry(config, JSON.stringify({ ...input, npmCli: resolveNpmCliJsPath() }), { mode: 0o600 });
+  writeFileAtomicSyncWithRetry(config, JSON.stringify(input), { mode: 0o600 });
   const cli = fileURLToPath(new URL("./npx-launch.ts", import.meta.url));
   return { command: process.execPath, args: [cli, config] };
 }

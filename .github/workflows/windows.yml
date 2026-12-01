@@ -153,6 +153,7 @@ jobs:
           src/shared/write-scope.test.ts
           src/shared/readonly-mcp-gating.acceptance.test.ts
           src/daemon/driver/npx-service.test.ts
+          src/daemon/driver/npm-config.test.ts
           src/daemon/driver/mcp-annotations.acceptance.test.ts
           src/vendors/readonly-mcp-gating.acceptance.test.ts
           src/shared/readonly-policy.test.ts

@@ -4,6 +4,7 @@ import { basename, dirname, join, posix, win32 } from "node:path";
 import { NPX_CACHE_SCAN_MAX_ENTRIES, NPX_MANIFEST_MAX_BYTES } from "../../shared/limits.ts";
 import { openRegularFileNoFollowSync } from "../platform/win32/fs-safe.ts";
 import { mergePathPrependedEnv } from "../platform/win32/spawn-resolution.ts";
+import { resolveCmdShimNode } from "../platform/win32/windows-cmd-shim-resolution.ts";
 import { isPathInsideOrEqual, normalizePathForComparison } from "../platform/win32/path-key.ts";
 import type { CachedNpxFallbackReason, CachedNpxResolution, ReadonlyCacheDirsInput, ResolveCachedNpxInput } from "./sandbox-runtime.ts";
 
@@ -51,12 +52,14 @@ export function defaultNpmCache(home: string, env: NodeJS.ProcessEnv, platform =
 }
 
 export function cachedNpxLaunch(cached: Extract<CachedNpxResolution, { kind: "resolved" }>, env: NodeJS.ProcessEnv) {
-  const nodeScript = process.platform === "win32" && !cached.executable.toLowerCase().endsWith(".exe");
-  return {
-    command: nodeScript ? process.execPath : cached.executable,
-    args: nodeScript ? [cached.executable, ...cached.args] : [...cached.args],
-    env: mergePathPrependedEnv(env, join(cached.cacheDir, "node_modules", ".bin"), env.PATH),
-  };
+  const binDir = join(cached.cacheDir, "node_modules", ".bin");
+  const launchEnv = mergePathPrependedEnv(env, binDir, env.PATH);
+  if (process.platform !== "win32" || cached.executable.toLowerCase().endsWith(".exe")) {
+    return { command: cached.executable, args: [...cached.args], env: launchEnv };
+  }
+  // npm's .cmd shim starts the node it finds next to it or on PATH, which need not be Bellwood's.
+  const node = resolveCmdShimNode(binDir, launchEnv);
+  return node ? { command: node, args: [cached.executable, ...cached.args], env: launchEnv } : undefined;
 }
 
 export function safeCachePath(path: string, input: ReadonlyCacheDirsInput): boolean {

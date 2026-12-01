@@ -1,19 +1,66 @@
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { NPM_CONFIG_QUERY_MAX_BYTES, NPM_CONFIG_QUERY_TIMEOUT_MS } from "../../shared/limits.ts";
+import { normalizePathForComparison } from "../platform/win32/path-key.ts";
+import { resolveSpawn } from "../platform/win32/spawn-resolution.ts";
+import { firstEnvKey } from "../platform/win32/windows-cmd-shim-resolution.ts";
 
-// npm resolves relative paths against process.cwd(), so callers run this in the directory the service starts in.
-export async function npmCacheDir(npmCli: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+const win = process.platform === "win32";
+
+function pathKey(dir: string) {
+  try { return normalizePathForComparison(realpathSync.native(dir)); }
+  catch { return normalizePathForComparison(resolve(dir)); }
+}
+
+function executable(file: string): boolean {
   try {
-    // Load npm's own configuration without starting its cache or log writers.
-    const requireFromNpm = createRequire(npmCli);
-    const Config = requireFromNpm("@npmcli/config");
-    const definitions = requireFromNpm("@npmcli/config/lib/definitions");
-    const config = new Config({ ...definitions, npmPath: dirname(dirname(npmCli)),
-      argv: [process.execPath, npmCli, "exec"], env, cwd: process.cwd() });
-    await config.load();
-    const cache: unknown = config.get("cache");
-    return typeof cache === "string" && cache ? resolve(cache) : undefined;
-  } catch {
-    return undefined;
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch { return false; }
+}
+
+/** PATH entries the service sees once the launcher drops its own directory. */
+export function servicePath(env: NodeJS.ProcessEnv, launcherDir?: string): string[] {
+  const key = win ? firstEnvKey(env, "PATH") : "PATH";
+  const self = launcherDir === undefined ? undefined : pathKey(launcherDir);
+  return ((key && env[key]) || "").split(delimiter).filter(dir => self === undefined || pathKey(dir || ".") !== self);
+}
+
+export function findServiceNpx(dirs: readonly string[]): string | undefined {
+  for (const dir of dirs) {
+    for (const name of win ? ["npx.exe", "npx.cmd"] : ["npx"]) {
+      const file = resolve(dir, name);
+      if (executable(file)) return file;
+    }
   }
+  return undefined;
+}
+
+// The npm from the same installation as this npx reads the same global and builtin npmrc and runs under the same node.
+function companionNpm(npx: string): string | undefined {
+  if (!win) {
+    try {
+      const real = realpathSync(npx);
+      const cli = join(dirname(real), "npm-cli.js");
+      if (basename(real) === "npx-cli.js" && executable(cli)) return cli;
+    } catch {}
+  }
+  const npm = join(dirname(npx), "npm" + (win ? npx.slice(-4) : ""));
+  return executable(npm) ? npm : undefined;
+}
+
+/** Asks the npm behind the service's own npx which cache it uses; undefined when that npm cannot answer. */
+export function npmCacheDir(env: NodeJS.ProcessEnv, cwd: string, launcherDir?: string): string | undefined {
+  const dirs = servicePath(env, launcherDir);
+  const npx = findServiceNpx(dirs);
+  const npm = npx && companionNpm(npx);
+  if (!npm) return undefined;
+  const queryEnv = { ...env, [(win && firstEnvKey(env, "PATH")) || "PATH"]: dirs.join(delimiter) };
+  // These flags only stop npm from writing logs or update checks; neither changes which cache it reports.
+  const cmd = resolveSpawn({ program: npm, args: ["config", "get", "cache", "--no-update-notifier", "--logs-max=0"], env: queryEnv });
+  const out = spawnSync(cmd.file, cmd.args, { ...cmd.options, cwd, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8",
+    timeout: NPM_CONFIG_QUERY_TIMEOUT_MS, maxBuffer: NPM_CONFIG_QUERY_MAX_BYTES });
+  const cache = out.status === 0 ? out.stdout.trim() : "";
+  return cache && !/[\r\n]/.test(cache) && isAbsolute(cache) ? resolve(cache) : undefined;
 }

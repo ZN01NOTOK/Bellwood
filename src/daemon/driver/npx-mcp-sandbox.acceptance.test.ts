@@ -528,6 +528,7 @@ rl.on("line", (line) => {
         "#!/bin/sh\necho \"REAL:$*\"\n",
         { mode: 0o755 },
       );
+      writeFileSync(join(fakeRealBin, "npm"), "#!/bin/sh\necho " + JSON.stringify(npmCache) + "\n", { mode: 0o755 });
       const testPath = [launchBinDir, fakeRealBin, process.env.PATH ?? ""].join(delimiter);
       const fastOut = execFileSync(shimPath, ["-y", "fast-mcp@latest", "--flag", "val"], {
         cwd,
@@ -542,6 +543,15 @@ rl.on("line", (line) => {
         encoding: "utf8",
       });
       expect(missOut.trim()).toBe("REAL:-y uncached-mcp@1.0.0 serve");
+
+      // Without an npm beside the real npx, nothing can say which cache that npx reads.
+      rmSync(join(fakeRealBin, "npm"));
+      const unknownOut = execFileSync(shimPath, ["-y", "fast-mcp@latest"], {
+        cwd,
+        env: { ...process.env, HOME: home, PATH: testPath },
+        encoding: "utf8",
+      });
+      expect(unknownOut.trim()).toBe("REAL:-y fast-mcp@latest");
     }
   });
 

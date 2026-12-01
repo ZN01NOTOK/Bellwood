@@ -13,11 +13,10 @@ User guides, active engineering standards, and architecture snapshots for Bellwo
 
 ## Standards
 
-- [Testing, review, and merge policy](review-and-merge.md): Local verification, `pnpm test:related` selection, layered cloud CI, parallel logic and real-environment review, prompt-cache gates, `REVIEW.md` updates, merging, and PR body tag sync.
+- [Testing, review, and merge policy](review-and-merge.md): Local verification, `pnpm test:related` selection, layered cloud CI, independent verdicts, conditional prompt-cache gates, `REVIEW.md` updates, merging, and PR body tag sync.
 - [Direct dependencies and repository skills](dependencies.md): Direct npm and Cargo dependencies enforced by `src/direct-dependencies.test.ts`, installed `src/web/ui/` primitives, and `pstack` skill update rules.
 - [UI standard](ui-standard.md): Spacing, border radius, type scale, slime accent palette, controls, focus states, responsive shells, Markdown, Task Graph tracks, Router workbench, and deliverables.
 - [UI polish baseline style brief](ui-polish/baseline/style-brief.md): Visual DNA and `S1`–`S6` baseline rules for `pnpm ui:polish` screenshot reviews.
-- [Plan and code-skeleton standard](plan-standard.md): Structure for design documents, architecture reviews, plain-language acceptance scenarios, typed code skeletons, runnable acceptance tests, implementation handoffs, and acceptance evidence.
 - [Work panel design](work-panel-design.md): The wide right panel with `Active`, `Completed`, and `Info` tabs and Worker detail, the paged Completed feed, per-graph switch to a vertical list, and what replaces the old side panel and PM settings panel.
 - [Info-style settings, dialogs, and small surfaces](info-style-rollout-design.md): The inventory of Settings pages, the New PM dialog, Info drill-down pages, phone settings, dialogs, popovers, and full-page states moved to the project manager `Info` row recipe, with before screenshots in Chromium and WebKit and the color choices.
 - [Top-bar Router input and reply popover](router-topbar-design.md): Centered translucent-to-solid quick Router input in the `40px` desktop wood top bar, non-modal reply popover with follow-up chat and `Expand` handoff, shared Router command dispatch and turn rendering, and cross-platform window-drag boundaries.

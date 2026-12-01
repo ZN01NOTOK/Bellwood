@@ -1,0 +1,86 @@
+import { render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "./App.tsx";
+import { ProjectTerminalTrigger } from "./components/ProjectTerminalPane.tsx";
+import { WorkPanelDetailHeader } from "./components/WorkPanel.tsx";
+import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
+import { HEADER_ICON } from "./limits.ts";
+import { FakeApi, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function boot(coarse: boolean, withProject = true) {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: coarse && query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
+  history.replaceState(null, "", "/#/c/1");
+  const project = withProject ? { projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })], folders: [makeFolder({ projectId: 1 })] } : {};
+  new FakeApi(makeSnapshot({ ...project, pms: [makePm({ id: 1, name: "Fern" })], conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "Fern" } })] })).install();
+  installFakeWebSocket();
+  return render(<App />);
+}
+
+describe("conversation header slots", () => {
+  it("keeps the work panel toggle in its own slot beside the tools on desktop", async () => {
+    boot(false);
+    const toggle = await screen.findByRole("button", { name: "Show work panel" });
+    const header = toggle.closest("header");
+    expect(header).toHaveClass("chat-head");
+    expect(toggle.closest(".chat-head-toggle")).not.toBeNull();
+    expect(toggle.closest(".chat-head-tools")).toBeNull();
+    const tools = header?.querySelector(".chat-head-tools");
+    expect(tools).not.toBeNull();
+    for (const name of ["New side chat", "Browse project files"]) expect(within(tools as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
+  });
+
+  it("leaves the tools slot empty when the conversation has no tools, so the compact grid adds no second row", async () => {
+    boot(false, false);
+    const toggle = await screen.findByRole("button", { name: "Show work panel" });
+    expect(toggle.closest("header")?.querySelector(".chat-head-tools")).toBeEmptyDOMElement();
+  });
+
+  it("keeps one flat row on a touch phone with the toggle last", async () => {
+    boot(true);
+    const toggle = await screen.findByRole("button", { name: "Show work panel" });
+    const header = toggle.closest("header");
+    expect(header).not.toHaveClass("chat-head");
+    expect(header?.querySelector(".chat-head-tools")).toBeNull();
+    const buttons = [...(header?.querySelectorAll("button") ?? [])];
+    expect(buttons.at(-1)).toBe(toggle);
+  });
+});
+
+describe("header line icons", () => {
+  const icon = (button: HTMLElement) => button.querySelector("svg");
+
+  it("draws the side chat and terminal triggers at one small level with small dots", () => {
+    const state = { visible: true, label: "Open terminal", expanded: false, disabled: false, runningDot: true } as const;
+    render(<><SideChatHeaderButton openCount={1} disabled={false} onStartSideChat={() => {}} /><ProjectTerminalTrigger state={state} onToggle={() => {}} /></>);
+    for (const name of ["New side chat", "Open terminal"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toHaveClass("size-7");
+      expect(icon(button)).toHaveClass(HEADER_ICON.className);
+      expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
+    }
+    expect(screen.getByTestId("terminal-running-dot")).toHaveClass("size-1.5");
+  });
+
+  it("draws the work panel Close at the same level", () => {
+    render(<WorkPanelDetailHeader title="Files" backLabel="Back" onClose={() => {}} />);
+    const close = screen.getByRole("button", { name: "Close work panel" });
+    expect(icon(close)).toHaveClass(HEADER_ICON.className);
+    expect(icon(close)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
+  });
+});
+
+describe("conversation header container query", () => {
+  it("switches .chat-head to a two-row grid below 32rem of conversation width", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.chat-main\s*\{[^}]*container:\s*chat\s*\/\s*inline-size/);
+    const block = /@container chat \(max-width: 32rem\)\s*\{\s*\.chat-head\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(block).toMatch(/grid-template-areas:\s*"lead toggle"\s*"tools tools"/);
+    expect(css).toMatch(/\.chat-head-tools:empty\s*\{\s*display:\s*none/);
+  });
+});

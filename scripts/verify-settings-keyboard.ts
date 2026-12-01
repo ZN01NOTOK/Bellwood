@@ -180,7 +180,7 @@ function assertReaches(stops: readonly FocusStop[], expected: readonly string[],
 }
 
 export function assertNewPmStops(stops: readonly FocusStop[], folderPicker: boolean): void {
-  const expected = ["Change look", "Name", "Main folder", ...(folderPicker ? ["Choose…"] : []), "Mode", "More settings", "Provider", "Model", "Effort", "Persona", "Create"];
+  const expected = ["Change look", "Name", "Main folder", ...(folderPicker ? ["Choose…"] : []), "More settings", "Provider", "Model", "Effort", "Memory", "Create"];
   assertReaches(stops, expected, "New PM");
   assertRings(stops, "New PM");
 }
@@ -277,7 +277,7 @@ export async function verifySettingsKeyboard(browser: Browser, loginUrl: string,
     const dialog = page.getByRole("dialog", { name: "New project manager" });
     await dialog.getByRole("textbox", { name: "Name" }).fill("Keyboard check", { timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     await dialog.getByRole("button", { name: "More settings" }).click({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
-    await dialog.getByRole("textbox", { name: "Persona" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
+    await dialog.getByRole("textbox", { name: "Memory" }).waitFor({ timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     assert.ok(await dialog.getByRole("button", { name: "Create" }).isEnabled(), "New PM: Create stays disabled with a valid name");
     await dialog.getByRole("textbox", { name: "Name" }).focus();
     assertNewPmStops(await walkFocus(page, "new-pm", shotDir), folderPicker);

@@ -15,7 +15,7 @@ function seed(env: E2eEnv) {
   let now = Date.now() - 60_000;
   const ledger = createLedger(db, { now: () => ++now, dataHome: env.home, userHome: env.dir, pmHomeRoot: join(env.home, "pm-home"), models: { current: () => null, availability: () => "available" } });
   try {
-    const pm = ledger.createPm({ name: "Scroll review", mode: "manage_only", persona: "", folder });
+    const pm = ledger.createPm({ name: "Scroll review", persona: "", folder });
     const history = (from: number, to: number) => {
       for (let i = from; i < to; i++) {
         const sender = i % 2 === 0 ? "user" : "agent";

@@ -150,7 +150,7 @@ describe("T4 row actions are text actions", () => {
 });
 
 describe("T5 New PM dialog", () => {
-  it("puts the look avatar beside the name, draws no group box, and shows Mode as a menu", () => {
+  it("puts the look avatar beside the name, draws no group box, and renders no Mode picker", () => {
     render(
       <NewPmDialog
         open
@@ -168,8 +168,7 @@ describe("T5 New PM dialog", () => {
     expect(within(dialog).queryByText("Look")).toBeNull();
     const body = dialog.querySelector<HTMLElement>("[data-slot='dialog-body']")!;
     for (const group of within(body).getAllByRole("region")) expectNoBoxInside(group);
-    const mode = within(dialog).getByRole("combobox", { name: "Mode" });
-    expect(mode).toHaveTextContent("Orchestrate");
+    expect(within(dialog).queryByRole("combobox", { name: "Mode" })).toBeNull();
     expect(within(dialog).queryByRole("radiogroup", { name: "Mode" })).toBeNull();
   });
 });
@@ -335,7 +334,7 @@ describe("keyboard focus on row controls", () => {
     expect(trigger).not.toHaveClass("outline-none");
   });
 
-  it("gives the New PM Persona field a 2px outline on focus", async () => {
+  it("gives the New PM Memory field a 2px outline on focus", async () => {
     render(
       <NewPmDialog
         open
@@ -346,9 +345,9 @@ describe("keyboard focus on row controls", () => {
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "More settings" }));
-    const persona = screen.getByRole("textbox", { name: "Persona" });
-    expect(persona).toHaveClass("info-field");
-    expect(persona.className).not.toMatch(/(^|\s)(outline-none|focus:shadow-none|focus-visible:outline-none)(\s|$)/);
+    const memory = screen.getByRole("textbox", { name: "Memory" });
+    expect(memory).toHaveClass("info-field");
+    expect(memory.className).not.toMatch(/(^|\s)(outline-none|focus:shadow-none|focus-visible:outline-none)(\s|$)/);
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\.info-field:focus-visible\s*\{\s*outline: 2px solid var\(--border-focus\);\s*outline-offset: -2px;/);
   });

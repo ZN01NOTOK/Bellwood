@@ -87,7 +87,6 @@ export function makePm(over: Partial<Pm> = {}): Pm {
   return {
     id: 1,
     name: "项目经理",
-    mode: "manage_only",
     vendor: DEFAULT_AGENT_VENDOR,
     defaultModel: null,
     effort: null,
@@ -218,8 +217,6 @@ export function makePersonaChange(over: Partial<PersonaChange> = {}): PersonaCha
     sessionId: null,
     textBefore: "旧设定",
     textAfter: "新设定",
-    modeBefore: "manage_only",
-    modeAfter: "manage_only",
     vendorBefore: DEFAULT_AGENT_VENDOR,
     vendorAfter: DEFAULT_AGENT_VENDOR,
     modelBefore: null,
@@ -237,7 +234,6 @@ export function makePersonaView(over: Partial<PersonaView> = {}): PersonaView {
   return {
     pmId: 1,
     text: "# 性格设定\n\n说大白话",
-    mode: "manage_only",
     vendor: DEFAULT_AGENT_VENDOR,
     model: null,
     effort: null,

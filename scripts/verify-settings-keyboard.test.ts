@@ -29,7 +29,7 @@ describe("focusMarkVisible", () => {
 });
 
 describe("assertNewPmStops", () => {
-  const stops = ["Change look", "Name", "Main folder", "Choose…", "Mode", "More settings", "Provider", "Model", "Effort", "Persona", "Create"].map((name) => ({
+  const stops = ["Change look", "Name", "Main folder", "Choose…", "More settings", "Provider", "Model", "Effort", "Memory", "Create"].map((name) => ({
     name,
     role: name === "Choose…" ? "button" : "",
     focusVisible: true,

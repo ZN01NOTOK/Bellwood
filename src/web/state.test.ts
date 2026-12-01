@@ -341,9 +341,9 @@ describe("M2 新的变化类型", () => {
     const s0 = loaded({ pms: [makePm({ id: 1, name: "小林" })] });
     const s1 = applyChange(s0, changeOf(11, "pm.created", { pm: makePm({ id: 2, name: "阿周" }) }));
     expect(s1.pms.map((p) => p.name)).toEqual(["小林", "阿周"]);
-    const s2 = applyChange(s1, changeOf(12, "pm.updated", { pm: makePm({ id: 2, name: "阿周", mode: "hands_on" }) }));
+    const s2 = applyChange(s1, changeOf(12, "pm.updated", { pm: makePm({ id: 2, name: "阿周改名" }) }));
     expect(s2.pms).toHaveLength(2);
-    expect(s2.pms[1]?.mode).toBe("hands_on");
+    expect(s2.pms[1]?.name).toBe("阿周改名");
     // 推两次（补发）不会重复
     expect(applyChange(s2, changeOf(11, "pm.created", { pm: makePm({ id: 2 }) }))).toBe(s2);
     expect(applyChange(s1, changeOf(13, "pm.created", { pm: makePm({ id: 2, name: "阿周" }) })).pms).toHaveLength(2);

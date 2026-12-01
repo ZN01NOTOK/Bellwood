@@ -168,17 +168,17 @@ it("keeps the project list search across the switch, including while the one-col
   expect(search).toHaveValue("agent");
 });
 
-it("keeps an unsaved persona edit on the PM's settings page across the switch", async () => {
+it("keeps an unsaved memory edit on the PM's settings page across the switch", async () => {
   const { resize } = boot("#/pm/1/persona");
   const user = userEvent.setup();
-  const persona = await screen.findByRole("textbox", { name: "Persona" });
-  await user.clear(persona);
-  await user.type(persona, "Answer in short lines");
+  const memory = await screen.findByRole("textbox", { name: "Memory" });
+  await user.clear(memory);
+  await user.type(memory, "Answer in short lines");
 
   for (const width of ROUND_TRIPS) {
     resize(width);
-    expect(await screen.findByRole("textbox", { name: "Persona" })).toBe(persona);
-    expect(persona).toHaveValue("Answer in short lines");
+    expect(await screen.findByRole("textbox", { name: "Memory" })).toBe(memory);
+    expect(memory).toHaveValue("Answer in short lines");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   }
 });
@@ -208,12 +208,12 @@ it("turns the open Settings dialog into the phone page for its tab, and back, ke
 
 // Each scenario crosses the one-column width twice and expects the same DOM element for the input after every switch.
 describe("layout switch acceptance", () => {
-  it.each(["Close", "Back"])("returns from Settings to the same Persona draft after two round trips via %s", async (exit) => {
+  it.each(["Close", "Back"])("returns from Settings to the same Memory draft after two round trips via %s", async (exit) => {
     const { resize } = boot("#/pm/1/persona");
     const user = userEvent.setup();
-    const persona = await screen.findByRole("textbox", { name: "Persona" });
-    await user.clear(persona);
-    await user.type(persona, "Keep this draft behind Settings");
+    const memory = await screen.findByRole("textbox", { name: "Memory" });
+    await user.clear(memory);
+    await user.type(memory, "Keep this draft behind Settings");
     await user.click(screen.getByRole("button", { name: "Settings" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Settings" })).getByRole("tab", { name: "Capabilities" }));
     for (const width of ROUND_TRIPS) resize(width);
@@ -226,8 +226,8 @@ describe("layout switch acceptance", () => {
       await user.click(within(await screen.findByRole("dialog", { name: "Settings" })).getByRole("button", { name: "Close" }));
     }
     await waitFor(() => expect(location.hash).toBe("#/pm/1/persona"));
-    expect(screen.getByRole("textbox", { name: "Persona" })).toBe(persona);
-    expect(persona).toHaveValue("Keep this draft behind Settings");
+    expect(screen.getByRole("textbox", { name: "Memory" })).toBe(memory);
+    expect(memory).toHaveValue("Keep this draft behind Settings");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
   it("keeps an unsent reply on the closed card after its decision is resolved elsewhere", async () => {

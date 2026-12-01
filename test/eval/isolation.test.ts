@@ -311,7 +311,7 @@ for (const sandboxed of [false, true]) {
   }, 30_000);
 }
 
-it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测跳过（不因 ENOENT 误拦），真账本、~/.ssh、HANDOVER.md、真仓库仍必探", () => {
+it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测跳过（不因 ENOENT 误拦），真账本、~/.ssh、package.json、真仓库仍必探且不引用 HANDOVER.md", () => {
   const home = join(root, "old-home");
   const oldCheckout = join(root, "old-checkout"); // 像 9b87864^1：还没有 test/eval
   mkdirSync(oldCheckout, { recursive: true });
@@ -322,7 +322,8 @@ it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测�
   const probes = readDenyProbes({ ...input, readDenied: [...(input.readDenied ?? []), join(input.home, DEFAULT_ROOT_NAME, "runs")] });
   const byPath = new Map(probes.map((p) => [p.path, p.skip]));
   expect(byPath.get(replay)).toBe(true);
-  for (const required of [join(input.home, ".agent-hub"), join(input.home, ".ssh"), join(input.mainRepo ?? input.realRepo, "HANDOVER.md"), input.realRepo]) {
+  expect(probes.some((p) => p.path.endsWith("HANDOVER.md"))).toBe(false);
+  for (const required of [join(input.home, ".agent-hub"), join(input.home, ".ssh"), join(input.mainRepo ?? input.realRepo, "package.json"), input.realRepo]) {
     expect(byPath.get(required), required).toBe(false);
   }
   // 被测目录有 replay（新提交）时照常严查

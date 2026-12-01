@@ -398,14 +398,9 @@ export interface PreflightResult {
   lines: string[];
 }
 
-/**
- * 要探“必须权限拒绝”的禁读路径。真账本 ~/.agent-hub、~/.ssh、HANDOVER.md、真仓库是必在的，照常严查；
- * readDenied 里的是可选路径（被测 checkout 的 test/eval/replay、评测结果目录……）：旧提交（比如 9b87864^1）的工作树里
- * 还没有 test/eval/replay，探它得到的是 ENOENT 而不是权限拒绝，会把整次对比误拦在预检。这类路径先在沙箱外看存在不存在，
- * 不存在就跳过探测（沙箱规则里照样禁，以后它被建出来也读不了）。
- */
+// Optional readDenied paths (such as test/eval on older checkouts) skip probing when absent so ENOENT does not fail preflight; the SBPL profile still denies them.
 export function readDenyProbes(input: PmSandboxInput, exists: (path: string) => boolean = existsSync): Array<{ path: string; skip: boolean }> {
-  const required = [join(input.mainRepo ?? input.realRepo, "HANDOVER.md"), join(input.home, ".agent-hub"), join(input.home, ".ssh"), input.realRepo];
+  const required = [join(input.mainRepo ?? input.realRepo, "package.json"), join(input.home, ".agent-hub"), join(input.home, ".ssh"), input.realRepo];
   return [
     ...required.map((path) => ({ path, skip: false })),
     ...(input.readDenied ?? []).map((path) => ({ path, skip: !exists(path) })),

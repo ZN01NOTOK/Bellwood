@@ -41,6 +41,7 @@ export interface SessionProcessReaper {
 }
 
 export interface SessionProcessReaperOptions {
+  readonly activeTerminalTags?: () => ReadonlySet<number>;
   readonly db: Db;
   readonly tagNonce: string;
   readonly ownerTag: (sessionId: SessionId) => string;
@@ -92,9 +93,11 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
       return found.flatMap((proc): SessionProcess[] => {
         const sessionId = parseSessionIdFromTag(proc.tag);
         if (sessionId !== null && activeSessionIds.has(sessionId)) return [];
+        const terminalId = parseIdFromTag(proc.tag, /^term([1-9]\d*):/);
+        if (terminalId !== null && options.activeTerminalTags?.().has(terminalId)) return [];
         const watchId = parseWatchIdFromTag(proc.tag);
         if (watchId !== null && runningWatchIds.has(watchId)) return [];
-        const sessionPrivate = isSessionPrivate(proc, sessionId === null ? [] : rootsOf(sessionId));
+        const sessionPrivate = terminalId === null && isSessionPrivate(proc, sessionId === null ? [] : rootsOf(sessionId));
         return [{ pid: proc.pid, sessionId, tag: proc.tag, command: proc.command, cwd: proc.cwd, sessionPrivate }];
       });
     },

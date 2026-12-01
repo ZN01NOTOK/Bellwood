@@ -8,6 +8,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 
 ### Daemon (`src/daemon`)
 
+- `@lydell/node-pty`: Prebuilt native project terminals on macOS, Linux, and Windows (`daemon/platform/pty.ts`).
 - `fastify`: HTTP server (`agent-api/server.ts`, `ui-server/server.ts`, `peers/proxy.ts`).
 - `@fastify/websocket` and `ws`: WebSocket server and client (`ui-server/server.ts`, `peers/routes.ts`, `peers/proxy.ts`).
 - `@fastify/static`: Serves the built web assets (`ui-server/server.ts`).
@@ -29,6 +30,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 
 ### Web workbench (`src/web`)
 
+- `@xterm/xterm` and `@xterm/addon-fit`: On-demand terminal emulation and cell sizing in the conversation pane.
 - `react` and `react-dom`: UI runtime. `vite` and `@vitejs/plugin-react`: bundler (`vite.config.ts`).
 - `zustand`: Client state (`components/Composer.tsx`, `device-hub.ts`).
 - `@tanstack/react-query`: On-demand fetching and caching (`App.tsx`, `query-client.ts`, `components/PmMemoryFilesGroup.tsx`, `settings-model.ts`).

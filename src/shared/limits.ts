@@ -831,6 +831,23 @@ export const READONLY_MCP_CATALOG_TTL_MS = 10 * 60 * 1_000;
 export const READONLY_MCP_CATALOG_RETRY_MS = 15_000;
 export const READONLY_MCP_HTTP_MAX_BYTES = 1_048_576;
 
+export const TERMINAL_MAX_PER_PM = 1;
+export const TERMINAL_MAX_CONCURRENT = 4;
+export const TERMINAL_MAX_EXITED_RETAINED = 8;
+export const TERMINAL_SCROLLBACK_MAX_BYTES = 128 * 1024;
+export const TERMINAL_IDLE_TTL_MS = 15 * 60_000;
+export const TERMINAL_OPEN_REQUESTS_MAX = 4096;
+export const TERMINAL_REAP_RETRY_MS = 30_000;
+export const TERMINAL_EXIT_RETAIN_MS = 5 * 60_000;
+export const TERMINAL_KILL_GRACE_MS = 2_000;
+export const TERMINAL_WS_INPUT_MAX_BYTES = 64 * 1024;
+// A JSON string may use six ASCII bytes per input byte through Unicode escapes.
+export const TERMINAL_WS_FRAME_MAX_BYTES = 6 * TERMINAL_WS_INPUT_MAX_BYTES + 64;
+export const TERMINAL_WS_BACKPRESSURE_MAX_BYTES = 2 * 1024 * 1024;
+export const TERMINAL_COLS_MIN = 20;
+export const TERMINAL_COLS_MAX = 400;
+export const TERMINAL_ROWS_MIN = 5;
+export const TERMINAL_ROWS_MAX = 150;
 export const PROJECT_FILES_LIST_PAGE_SIZE = 200;
 export const PROJECT_FILES_MAX_DIR_ENTRIES = 500;
 export const PROJECT_FILES_SEARCH_MAX_SCAN = 20_000;

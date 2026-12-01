@@ -5,6 +5,14 @@ import Foundation
 struct DesktopContract: Codable, Equatable {
     let product: String
     let protocolVersion: Int
+    struct DimensionBounds: Codable, Equatable {
+        let min: Int
+        let max: Int
+    }
+    let windowMinWidth: Int
+    let windowMinHeight: Int
+    let windowMinWidthBounds: DimensionBounds
+    let windowMinHeightBounds: DimensionBounds
     let defaultPort: Int
     let statusPath: String
     let healthPath: String
@@ -405,30 +413,20 @@ final class DaemonSupervisor {
         httpSession.invalidateAndCancel()
     }
 
-    var baseURL: URL {
-        URL(string: "http://127.0.0.1:\(port)")!
-    }
+    var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
     var probeURL: URL {
         let path = contract.statusPath.hasPrefix("/") ? contract.statusPath : "/\(contract.statusPath)"
         return URL(string: "http://127.0.0.1:\(port)\(path)")!
     }
 
-    var authURL: URL {
-        URL(string: "http://127.0.0.1:\(port)/auth")!
-    }
+    var authURL: URL { URL(string: "http://127.0.0.1:\(port)/auth")! }
 
-    var cookieName: String {
-        "agent_hub_ui_\(port)"
-    }
+    var cookieName: String { "agent_hub_ui_\(port)" }
 
-    var uiTokenPath: String {
-        (homeDir as NSString).appendingPathComponent("state/ui-token")
-    }
+    var uiTokenPath: String { (homeDir as NSString).appendingPathComponent("state/ui-token") }
 
-    var logFilePath: String {
-        (homeDir as NSString).appendingPathComponent(contract.logRelativePath)
-    }
+    var logFilePath: String { (homeDir as NSString).appendingPathComponent(contract.logRelativePath) }
 
     var currentPid: Int32? {
         lock.lock()

@@ -55,6 +55,8 @@ import {
   type REFRESH_UNUSABLE,
   type PickFolderRequest,
   type PickFolderResponse,
+  type DesktopWindowMinSizeRequest,
+  type DesktopWindowMinSizeResponse,
   type PostMessageRequest,
   type PostRouterCommandRequest,
   type PostRouterCommandResponse,
@@ -436,6 +438,8 @@ export const feishuSetup = {
 
 export const fetchUpdate = () => request<UpdateStatus>(API_PATHS.update);
 export const postUpdateCheck = () => postJson<UpdateStatus>(API_PATHS.updateCheck);
+export const postDesktopWindowMinSize = (body: DesktopWindowMinSizeRequest) =>
+  postJson<DesktopWindowMinSizeResponse>(API_PATHS.desktopWindowMinSize, body);
 
 export type FileActionTarget =
   | { kind: "sent"; messageId: MessageId; index: number }

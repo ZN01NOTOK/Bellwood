@@ -1,6 +1,8 @@
 # Desktop side-by-side squeeze layout and minimum window width
 
 > Snapshot: 2026-11-30 (commit `626df6eb`)
+>
+> **Superseded in part by [Desktop zero-clip floor and dynamic native minimum window width](desktop-zero-clip-floor-design.md):** The `.desktop-viewport` horizontal-scroll overflow fallback, inline `minWidth` push-out, and static `960x560` native minimum window width below have been retired because they clipped the right work panel under `Large`/`XL` scales and narrow browser viewports. See `desktop-zero-clip-floor-design.md` for dynamic per-scale native `minSize` sync (`876 / 960 / 1040 / 1120 x 560`) and the zero-overflow responsive fallback (auto-collapse `ProjectList` first to preserve side-by-side `Conversation + WorkPanel`, and full `.shell-frame` sheet below the chat-plus-panel floor).
 
 Opening the right work panel on a desktop computer should squeeze the adjacent columns down to readable minimums instead of replacing the conversation, and shrinking a desktop window should never morph the workbench into the phone layout.
 
@@ -26,8 +28,8 @@ Opening the right work panel on a desktop computer should squeeze the adjacent c
 Four user-visible behavior and geometry rules need sign-off before implementation begins (rendered in `/tmp/desktop-squeeze-context/prototypes/`):
 
 1. **Remove desktop overlay stacking completely.** Clicking the top-right work panel toggle, clicking a PM header to open `Info`, or opening a Worker detail view on desktop always squeezes the PM list, conversation, and work panel side by side. It never hides or covers the conversation pane (`01-before-1084-stack-bug.png` versus `02-after-1084-side-by-side.png`).
-2. **Raise native desktop window minimum from `860x560` to `960x560`.** Both the macOS and Windows apps enforce `960x560`, which fits all four columns (`AppRail`, `ProjectList`, `Conversation`, and `WorkPanel`) side by side with zero horizontal scrolling at `Compact` (`874px` floor) and `Default` (`955px` floor) (`03-min-960-default-panel-closed.png`, `04-min-960-default-panel-open.png`, `05-min-960-compact-panel-open.png`).
-3. **Never switch desktop pointers to the phone shell; lock minimum desktop widths with horizontal pan below the floor.** Shrinking a desktop browser window below the active floor (or opening the work panel at `960px` under `Large` `1036px` or `XL` `1117px`) keeps all desktop columns intact at their readable minimums inside a horizontally scrollable desktop viewport instead of switching to the single-column phone shell (`06-min-960-large-panel-open.png`, `07-min-960-xl-panel-open.png`, `08-browser-narrow-700-fallback.png`, `09-browser-narrow-700-panel-closed.png`). Real touch phones (`pointer: coarse` with short edge under `600px`) keep the mobile shell unchanged.
+2. **Raise native desktop window minimum from `860x560` to `960x560` (superseded by dynamic per-scale sync in [desktop-zero-clip-floor-design.md](desktop-zero-clip-floor-design.md)).** Native macOS and Windows apps now synchronize `minSize` dynamically per interface scale (`876x560` Compact, `960x560` Default, `1040x560` Large, `1120x560` XL).
+3. **Never switch desktop pointers to the phone shell; keep zero horizontal overflow below the four-column floor (superseded by auto-collapsed `ProjectList` + full-sheet compact mode in [desktop-zero-clip-floor-design.md](desktop-zero-clip-floor-design.md)).** Narrow desktop browsers stay in `data-shell="desktop"` without `.desktop-viewport` horizontal scrolling: between the chat-plus-panel floor (`690 / 754 / 818 / 882px`) and the four-column floor, opening `WorkPanel` auto-collapses `ProjectList` into a header toggle so `Conversation` and `WorkPanel` remain 100% side by side; only below the chat-plus-panel floor does `WorkPanel` take the full `.shell-frame` sheet beside `AppRail` (`data-layout="sheet"`) with zero partial-overlay text slicing. Real touch phones (`pointer: coarse` with short edge under `600px`) keep the mobile shell unchanged.
 4. **Compact minimum and balanced default widths.** `SHELL_LIST_REM.min` lowers from `13.75rem` to `11.5rem` (keeping `default: 16.5rem`, `max: 25rem`), `SHELL_CHAT_MIN_REM` lowers from `30rem` to `20rem`, and `SHELL_PANEL_REM` updates from `{ min: 22.5, default: 40, max: 50 }` to `{ min: 18, default: 28, max: 50 }` so the 1440px view splits cleanly between chat (`573px`) and work panel (`490px`) while users can still drag the panel up to `50rem` (`10-regular-1440-panel-open.png`, `11-min-960-default-worker-detail.png`).
 
 ---
@@ -115,10 +117,10 @@ Formula:
 
 | Scale | Root px | Rail (`4.5rem`) | List min (`11.5rem`) | Chat min (`20rem`) | Panel min (`18rem`) | `router` floor | `chat` floor | `chat-panel` floor | Behavior in `960px` native window |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Compact (`sm`) | `16.0` | `72.0` | `184.0` | `320.0` | `288.0` | `398px` | `582px` | `874px` | All 4 columns fit with `86px` spare, zero scroll |
-| Default (`md`) | `17.5` | `78.75` | `201.25` | `350.0` | `315.0` | `435px` | `636px` | `955px` | All 4 columns fit with `5px` spare, zero scroll |
-| Large (`lg`) | `19.0` | `85.5` | `218.5` | `380.0` | `342.0` | `472px` | `690px` | `1036px` | 3 cols fit zero scroll; 4 cols hold `1036px` inside `.desktop-viewport` horizontal scroll |
-| XL (`xl`) | `20.5` | `92.25` | `235.75` | `410.0` | `369.0` | `509px` | `744px` | `1117px` | 3 cols fit zero scroll; 4 cols hold `1117px` inside `.desktop-viewport` horizontal scroll |
+| Compact (`sm`) | `16.0` | `72.0` | `184.0` | `320.0` | `288.0` | `398px` | `582px` | `874px` | Superseded by dynamic native `876x560` floor in `desktop-zero-clip-floor-design.md` |
+| Default (`md`) | `17.5` | `78.75` | `201.25` | `350.0` | `315.0` | `435px` | `636px` | `955px` | Dynamic native `960x560` floor in `desktop-zero-clip-floor-design.md` |
+| Large (`lg`) | `19.0` | `85.5` | `218.5` | `380.0` | `342.0` | `472px` | `690px` | `1036px` | Superseded by dynamic native `1040x560` floor and browser zero-clip fallback in `desktop-zero-clip-floor-design.md` |
+| XL (`xl`) | `20.5` | `92.25` | `235.75` | `410.0` | `369.0` | `509px` | `744px` | `1117px` | Superseded by dynamic native `1120x560` floor and browser zero-clip fallback in `desktop-zero-clip-floor-design.md` |
 
 At `1440px` (`Default` `17.5px`), opening the work panel with `SHELL_LIST_REM.default = 16.5` (`288.75px`) and `SHELL_PANEL_REM.default = 28` (`490px`) gives `Conversation` `572.5px` (`32.7rem`). At `1084px` (`Default`, matching `/tmp/desktop-squeeze-context/user-shot.png`), `ProjectList` stays at `288.75px` with zero jump, `Conversation` takes `350px` (`20rem`), and `WorkPanel` takes `356.5px` (`20.4rem`).
 
@@ -142,7 +144,7 @@ At `1440px` (`Default` `17.5px`), opening the work panel with `SHELL_LIST_REM.de
 - **Cross-platform**:
   - **macOS** (`apps/macos/MainWindowController.swift:120`): Updates `window.minSize = NSSize(width: 960, height: 560)`.
   - **Windows** (`apps/windows/crates/fusa-desktop/src/lib.rs:265`): Updates `.min_inner_size(960.0, 560.0)`.
-  - **Linux and desktop browsers**: Browser windows cannot enforce OS `minSize`; `.desktop-viewport` (`overflow-x: auto; overflow-y: hidden`) plus `minWidth: desktopMinWidthPx(remPx, mode)` guarantees identical readable desktop columns at any browser width without switching to the phone shell.
+  - **Linux and desktop browsers**: Browser windows cannot enforce OS `minSize`; `.desktop-viewport` horizontal scroll was retired in [desktop-zero-clip-floor-design.md](desktop-zero-clip-floor-design.md) in favor of zero-overflow responsive fallbacks (auto-collapsing `ProjectList` first to preserve side-by-side `Conversation + WorkPanel`, and using a full `.shell-frame` sheet below the chat-plus-panel floor) that keep `scrollWidth <= innerWidth` without switching to the phone shell.
   - A structural unit test in `src/web/desktop-squeeze.test.tsx` (and updated `src/web/shell-layout.test.ts`) reads both `MainWindowController.swift` and `fusa-desktop/src/lib.rs` and fails if either diverges from `DESKTOP_WINDOW_MIN_PX`.
 
 ### 6. Deletions

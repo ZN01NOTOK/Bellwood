@@ -6,6 +6,7 @@ import {
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
   serverInfoForClient,
   type BrowserSessionsResponse,
+  type DesktopWindowMinSizeResponse,
   type LoginLinkResponse,
   type SelfReloadRequestBody,
   type SelfReloadResponse,
@@ -28,7 +29,7 @@ import {
 } from "./context.ts";
 import { digest, fail, parseWithSchema, tokenEquals } from "./http.ts";
 import { LOGIN_LINK_FRAGMENT_KEY, LOGIN_LINK_PAGE } from "./login-page.ts";
-import { selfReloadBodySchema } from "./schemas.ts";
+import { desktopWindowMinSizeBodySchema, selfReloadBodySchema } from "./schemas.ts";
 import { UI_TOKEN_PATTERN, newUiToken } from "./token.ts";
 import { DESKTOP_PRODUCT, DESKTOP_PROTOCOL_VERSION, type DesktopAuthStatusResponse, type DesktopHealthResponse } from "./types.ts";
 
@@ -137,6 +138,12 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
   });
 
   routes.get(API_PATHS.selfReload, async (): Promise<SelfReloadStatus> => opts.selfReload?.status() ?? idleSelfReload());
+
+  routes.post(API_PATHS.desktopWindowMinSize, async (req, reply): Promise<DesktopWindowMinSizeResponse> => {
+    if (!contextOf(c, req)?.rule.sameMachine) return fail(reply, "forbidden_peer");
+    const raw = parseWithSchema(desktopWindowMinSizeBodySchema, req.body ?? {});
+    return c.desktopWindow.setMinSize(raw);
+  });
 
   routes.get(API_PATHS.state, async (req): Promise<StateSnapshot> => {
     const snap = ledger.snapshot();

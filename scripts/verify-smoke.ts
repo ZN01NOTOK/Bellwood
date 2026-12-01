@@ -272,7 +272,7 @@ async function runChromiumChecks(
   });
 
   await tracker.runPhase("Desktop pane widths at every scale", async () => {
-    await verifyShellWidths(browser, daemon.loginUrl, daemon.origin);
+    await verifyShellWidths(browser, daemon.loginUrl, daemon.origin, outDir);
   });
 
   await tracker.runPhase("Settings and New PM keyboard focus at Compact and XL", async () => {

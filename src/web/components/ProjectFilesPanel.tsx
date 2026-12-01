@@ -16,7 +16,7 @@ import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkPanelReader } from "./WorkPanelFilePreview.tsx";
 
 interface ProjectFilesPanelProps {
-  layout: "side" | "page";
+  layout: "side" | "sheet" | "page";
   deviceKey: DeviceKey;
   pmId: PmId;
   folders: readonly ProjectFolder[];
@@ -79,7 +79,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
   const pending = term ? search.isPending || search.data?.query !== term : dir.isPending;
   const failed = term ? search.isError : dir.isError;
   return <WorkPanel label="Files" layout={layout} header={<WorkPanelDetailHeader onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel="Back to conversation"
-    onClose={layout === "side" ? onClose : undefined} title={<h1 className="text-minor font-semibold">Files</h1>}
+    onClose={layout !== "page" ? onClose : undefined} title={<h1 className="text-minor font-semibold">Files</h1>}
     actions={<Button variant="ghost" size="icon-sm" title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw className="size-4" /></Button>} />}>
     {folder && <>
       <div className="space-y-2 px-3 py-3">

@@ -22,21 +22,15 @@ fn bare_hub_reports_structured_diagnostics_and_never_leaks_token() {
 
     assert_eq!(out.status.code(), Some(3));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let canonical_exe = fs::canonicalize(&bare_exe).unwrap();
-    let expected_exe_raw = canonical_exe.to_string_lossy();
-    let expected_exe = expected_exe_raw
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&expected_exe_raw);
-    let exe_matched = if cfg!(windows) {
-        stderr
-            .to_ascii_lowercase()
-            .contains(&expected_exe.to_ascii_lowercase())
-    } else {
-        stderr.contains(expected_exe)
-    };
-    assert!(
-        exe_matched,
-        "expected exe path ({expected_exe}) in stderr, got:\n{stderr}"
+    let reported_exe = stderr
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("exe: "))
+        .unwrap_or_else(|| panic!("expected `exe:` line in stderr, got:\n{stderr}"));
+    assert_eq!(
+        fs::canonicalize(reported_exe).unwrap(),
+        fs::canonicalize(&bare_exe).unwrap(),
+        "reported exe path ({reported_exe}) did not resolve to bare_exe ({}), stderr:\n{stderr}",
+        bare_exe.display()
     );
     assert!(
         stderr.contains("NotFound"),

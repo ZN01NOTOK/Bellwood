@@ -226,7 +226,12 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
       },
     });
     expect(missingCfg.status).toBe(3);
-    expect(missingCfg.stderr).toContain(bareHubExe);
+    const exeLine = missingCfg.stderr
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find((line) => line.startsWith("exe: "));
+    expect(exeLine, missingCfg.stderr).toBeDefined();
+    expect(realpathSync.native(exeLine!.slice("exe: ".length)).toLowerCase()).toBe(bareHubExe.toLowerCase());
     expect(missingCfg.stderr).toContain("NotFound");
     expect(missingCfg.stderr).toContain("HUB_SOCK=present");
     expect(missingCfg.stderr).toContain("HUB_TOKEN=present");

@@ -1373,4 +1373,139 @@ process.exit(1);
       await models.close();
     }
   });
+
+  it("routes hosted landing URLs to inputHandler on code_or_callback flows while preserving loopback SSRF boundaries", async () => {
+    const root = makeTempDir("fusa-hosted-submit-");
+    tempDirs.push(root);
+    const userHome = join(root, "home");
+    mkdirSync(userHome, { recursive: true });
+    const fakeAgy = writeExecutable(join(userHome, ".local", "bin", "agy"), "#!/bin/sh\nexit 0\n");
+    const fakeCodex = writeExecutable(join(userHome, ".local", "bin", "codex"), "#!/bin/sh\nexit 0\n");
+
+    const baseEnv: Record<string, string | undefined> = {
+      ...isolatedVendorPaths(userHome),
+      [vendorSpec("agy").cli.envVar]: fakeAgy,
+      [vendorSpec("codex").cli.envVar]: fakeCodex,
+      HOME: userHome,
+      PATH: "/usr/bin:/bin",
+    };
+    const paths = resolveHubPaths(baseEnv, userHome);
+    const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
+    const runtime = createVendorRuntimeResolver({ paths, userHome, baseEnv, platform: "linux", secrets });
+    const models = createModelCatalogs({ sources: {} });
+
+    const receivedInputs: string[] = [];
+    const forwardedUrls: string[] = [];
+    let agyMode: "hosted" | "loopback" = "hosted";
+    let finishAgy!: () => void;
+    let finishCodex!: () => void;
+
+    const manager = createProviderManager({
+      runtime,
+      models,
+      forwardLoopback: async (url) => {
+        forwardedUrls.push(url.href);
+        finishAgy?.();
+      },
+      adapters: {
+        agy: {
+          ...VENDOR_DAEMONS.agy.setup!,
+          async startAuthFlow(_ctx, _input, hooks, signal) {
+            const done = new Promise<void>((resolve, reject) => {
+              finishAgy = resolve;
+              signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+            });
+            hooks.onUserInput((val) => {
+              receivedInputs.push(val);
+              if (val.startsWith("https://antigravity.google/oauth-callback?")) finishAgy();
+            });
+            if (agyMode === "hosted") {
+              hooks.onAuthorizeUrl(
+                "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_hosted",
+              );
+            } else {
+              hooks.onAuthorizeUrl(
+                "https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A51234%2Fauth%2Fcallback&state=st_loop",
+              );
+            }
+            await done;
+          },
+        },
+        codex: {
+          ...VENDOR_DAEMONS.codex.setup!,
+          async startAuthFlow(_ctx, _input, hooks, signal) {
+            const done = new Promise<void>((resolve, reject) => {
+              finishCodex = resolve;
+              signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+            });
+            hooks.onAuthorizeUrl(
+              "https://auth.openai.com/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=st_codex",
+            );
+            await done;
+          },
+        },
+      },
+    });
+
+    try {
+      const hosted = await manager.startAuth("agy", { methodId: "browser", remoteHint: true }, "session:1");
+      const hostedFlowId = hosted.authFlow!.flowId;
+
+      await expect(
+        manager.submitAuth(
+          "agy",
+          { flowId: hostedFlowId, input: "https://antigravity.google/oauth-callback?code=bad\ninjected" },
+          "session:1",
+        ),
+      ).rejects.toThrow(/control characters/i);
+
+      await manager.submitAuth("agy", { flowId: hostedFlowId, input: "http://127.0.0.1:4317/admin/shutdown" }, "session:1");
+      expect(forwardedUrls).toEqual([]);
+      expect(receivedInputs).toEqual(["http://127.0.0.1:4317/admin/shutdown"]);
+
+      const landingUrl = "https://antigravity.google/oauth-callback?state=st_hosted&code=4%2F0A_real_code";
+      const submitted = await manager.submitAuth("agy", { flowId: hostedFlowId, input: landingUrl }, "session:1");
+      expect(submitted.authFlow?.phase).toBe("succeeded");
+      expect(forwardedUrls).toEqual([]);
+      expect(receivedInputs.at(-1)).toBe(landingUrl);
+
+      agyMode = "loopback";
+      receivedInputs.length = 0;
+      const looped = await manager.startAuth("agy", { methodId: "browser", variantId: "oauth-business" }, "session:1");
+      const loopedFlowId = looped.authFlow!.flowId;
+
+      await expect(
+        manager.submitAuth(
+          "agy",
+          { flowId: loopedFlowId, input: "http://127.0.0.1:4317/auth/callback?code=c1&state=st_loop" },
+          "session:1",
+        ),
+      ).rejects.toThrow(/port does not match/i);
+      expect(forwardedUrls).toEqual([]);
+      expect(receivedInputs).toEqual([]);
+
+      await manager.submitAuth("agy", { flowId: loopedFlowId, input: "http://169.254.169.254/latest/meta-data" }, "session:1");
+      expect(forwardedUrls).toEqual([]);
+
+      const validLoopUrl = "http://localhost:51234/auth/callback?code=ok_loop&state=st_loop";
+      const loopedDone = await manager.submitAuth("agy", { flowId: loopedFlowId, input: validLoopUrl }, "session:1");
+      expect(loopedDone.authFlow?.phase).toBe("succeeded");
+      expect(forwardedUrls).toEqual([validLoopUrl]);
+
+      const codexFlow = await manager.startAuth("codex", { methodId: "browser" }, "session:1");
+      await expect(
+        manager.submitAuth(
+          "codex",
+          { flowId: codexFlow.authFlow!.flowId, input: "https://antigravity.google/oauth-callback?code=1&state=st_codex" },
+          "session:1",
+        ),
+      ).rejects.toThrow(/http:\/\/127\.0\.0\.1 or http:\/\/localhost/i);
+      finishCodex();
+    } finally {
+      finishAgy?.();
+      finishCodex?.();
+      await manager.close();
+      await models.close();
+    }
+  });
 });

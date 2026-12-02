@@ -430,11 +430,11 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     await endHandler({
       id: 1,
       type: "session.end",
+      dedupeKey: "session.end:88:1",
       params: { sessionId: 88, generation: 1 },
       status: "running",
       attempts: 1,
-      maxAttempts: 1,
-      nextRunAt: 0,
+      nextAttemptAt: 0,
       lastError: null,
       createdAt: 1,
       updatedAt: 1,

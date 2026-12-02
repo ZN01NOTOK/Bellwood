@@ -240,7 +240,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     if (isSideChat) {
-      if (!vendor || !readonly || ctx.worker.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
+      if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
       const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
         readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
       if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);

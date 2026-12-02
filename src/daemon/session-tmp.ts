@@ -8,7 +8,7 @@ import { isPathInsideOrEqual, makeSessionOwnerTag, removeTreeWithRetry } from ".
 import { dataDirOwnerId, realpathOrSelf, shortOsTmpRoot } from "./session-tmp-paths.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import type { Db } from "./store/index.ts";
-export { dataDirOwnerId, shortOsTmpRoot } from "./session-tmp-paths.ts";
+export { shortOsTmpRoot } from "./session-tmp-paths.ts";
 
 export interface SessionTmpEntry {
   readonly sessionId: SessionId;

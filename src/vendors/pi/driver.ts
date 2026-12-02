@@ -413,9 +413,11 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
   async #spawn(st: SessionState, resume: boolean, prepared: LaunchFiles | null): Promise<Proc> {
     const { row, files } = await this.resolveLaunchFiles(st, prepared);
     const exePath = this.#resolvePiPath();
+    const resolvedDriverEnv = typeof this.opts.env === "function" ? this.opts.env() : this.opts.env;
     const { sessionId, effectiveFiles, launch, tmpDir, childEnv } = await preparePiLaunch(row, files, resume, {
       exePath,
       homeDir: this.#homeDir,
+      baseEnv: { ...process.env, ...resolvedDriverEnv },
       writeScopeSpawn: this.#writeScopeSpawn,
       readonlySpawn: this.#readonlySpawn,
       log: this.opts.log,

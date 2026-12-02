@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { readonlySandboxUnavailableMessage } from "../../daemon/driver/kernel-readonly.ts";
 import {
@@ -18,12 +18,13 @@ import {
   type WriteScope,
 } from "../../shared/index.ts";
 import { buildPiArgs, isValidPiSessionId } from "./protocol.ts";
-import { piReadonlySandboxInput } from "./readonly.ts";
+import { piReadonlySandboxInput, preparePiReadonlyAgentDir } from "./readonly.ts";
 import { piTranscriptPath } from "./transcript.ts";
 
 export interface PiLaunchDeps {
   exePath: string;
   homeDir: string | undefined;
+  baseEnv?: Readonly<Record<string, string | undefined>>;
   writeScopeSpawn: ((base: SpawnCommand, scope: WriteScope | null) => ScopedSpawn) | undefined;
   readonlySpawn: ((base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn) | undefined;
   log: Parameters<typeof spawnInWriteScope>[3];
@@ -36,6 +37,22 @@ export interface PiLaunch {
   launch: ScopedSpawn;
   tmpDir: string | null;
   childEnv: Record<string, string>;
+}
+
+function mergeEnv(
+  base: Readonly<Record<string, string | undefined>>,
+  override: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  if (process.platform !== "win32") return { ...base, ...override };
+  const merged: Record<string, string | undefined> = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const lower = key.toLowerCase();
+    for (const existing of Object.keys(merged)) {
+      if (existing.toLowerCase() === lower && existing !== key) delete merged[existing];
+    }
+    merged[key] = value;
+  }
+  return merged;
 }
 
 async function withScannedSecrets(row: AgentSessionRow, files: LaunchFiles): Promise<ReadonlyPolicy | undefined> {
@@ -64,10 +81,12 @@ export async function preparePiLaunch(
   const effectiveFiles: LaunchFiles =
     files.readonly === undefined || readonlyPolicy === undefined ? files : { ...files, readonly: readonlyPolicy };
 
+  const mergedEnv = mergeEnv(deps.baseEnv ?? process.env, effectiveFiles.env);
+
   const resumedTranscript = resume
     ? piTranscriptPath(
         { vendor: "pi", cwd: row.cwd, vendorSessionId: sessionId },
-        { home: deps.homeDir, env: effectiveFiles.env },
+        { home: deps.homeDir, env: mergedEnv },
       )
     : null;
 
@@ -90,16 +109,24 @@ export async function preparePiLaunch(
   const home = realpathSync(deps.homeDir ?? homedir());
   const wrap = deps.readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input));
   const privateTmp = realpathSync(effectiveFiles.tmpDir);
+  const staged = preparePiReadonlyAgentDir({
+    homeDir: home,
+    tmpDir: privateTmp,
+    policy: readonlyPolicy,
+    env: mergedEnv,
+  });
   const launch = wrap(
     { command: deps.exePath, args },
     piReadonlySandboxInput({
       homeDir: home,
       tmpDir: privateTmp,
       policy: readonlyPolicy,
-      env: effectiveFiles.env,
+      env: mergedEnv,
+      sessionsDir: staged.sessionsDir,
     }),
   );
   if (!launch.osSandboxed) {
+    rmSync(staged.agentDir, { recursive: true, force: true });
     throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage());
   }
   return {
@@ -109,6 +136,8 @@ export async function preparePiLaunch(
     tmpDir: privateTmp,
     childEnv: {
       ...childEnv,
+      PI_CODING_AGENT_DIR: staged.agentDir,
+      PI_CODING_AGENT_SESSION_DIR: staged.sessionsDir,
       TMPDIR: privateTmp,
       ...(process.platform === "win32" ? { TEMP: privateTmp, TMP: privateTmp } : {}),
     },

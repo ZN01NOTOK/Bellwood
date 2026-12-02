@@ -21,6 +21,7 @@ import {
 } from "../_common/setup/browser-capture.ts";
 import { readBoundedJsonObject, writePrivateFileAtomic } from "../_common/setup/file-helpers.ts";
 import { formatLogoutFailure, isAlreadySignedOutMessage, isEnoentError } from "../_common/setup/logout.ts";
+import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
 import { agyCliDataDir } from "./paths.ts";
 import { AGY_LOGOUT_CLEANUP_RELS, AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 
@@ -99,6 +100,30 @@ function hasAgyOauthCredentialFile(userHome: string): boolean {
   return AGY_OAUTH_CREDENTIAL_RELS.some((rel) => existsSync(joinByStyle(userHome, rel)));
 }
 
+const HEADLESS_SSH_ENV_KEYS = new Set(["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]);
+
+function isHeadlessLinuxEnv(platform: string, env: Readonly<Record<string, string | undefined>>): boolean {
+  return platform === "linux" && !env.DISPLAY?.trim() && !env.WAYLAND_DISPLAY?.trim();
+}
+
+function isAgyNoBrowserError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\bno browser is available\b/iu.test(msg);
+}
+
+// Browser capture intercepts openers, so clearing SSH_* and adding a placeholder DISPLAY bypasses agy's precheck without touching X11.
+function prepareAgyAuthenticateEnv(env: Record<string, string>, platform: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (HEADLESS_SSH_ENV_KEYS.has(key.toUpperCase())) continue;
+    out[key] = value;
+  }
+  if (platform === "linux" && !out.DISPLAY?.trim() && !out.WAYLAND_DISPLAY?.trim()) {
+    out.DISPLAY = ":0";
+  }
+  return out;
+}
+
 interface AgyAcpRpcOptions {
   agyPath: string;
   cwd: string;
@@ -155,7 +180,7 @@ function driveAgyAcpRpc(
   capture: BrowserCaptureSession | null,
   emitUrl: (url: string) => void,
 ): Promise<void> {
-  const { agyPath, cwd, method, hooks, signal } = options;
+  const { agyPath, cwd, method, signal } = options;
   return new Promise<void>((resolve, reject) => {
     let spawned: { child: ChildProcessWithoutNullStreams; detached: boolean };
     try {
@@ -173,12 +198,6 @@ function driveAgyAcpRpc(
     trackChild(child, `provider:agy-acp:${method}`, { detached });
     child.once("exit", () => termGroupAfterExit(child));
     child.stdin.on("error", () => {});
-
-    hooks?.onUserInput((input) => {
-      if (child.exitCode === null && child.signalCode === null && !child.stdin.destroyed) {
-        child.stdin.write(`${input.trim()}\n`);
-      }
-    });
 
     let stderrTail = "";
     let settled = false;
@@ -278,8 +297,8 @@ async function runAgyAcpRpc(options: AgyAcpRpcOptions): Promise<void> {
     : null;
 
   try {
-    const cleanBase = buildChildEnv(baseEnv, undefined);
-    const childEnv = capture ? capture.applyEnv(cleanBase) : cleanBase;
+    const cleanBase = buildChildEnv(baseEnv, undefined, platform as NodeJS.Platform);
+    const childEnv = capture ? prepareAgyAuthenticateEnv(capture.applyEnv(cleanBase), platform) : cleanBase;
     await driveAgyAcpRpc(options, childEnv, capture, emitUrl);
   } finally {
     capture?.dispose();
@@ -334,16 +353,50 @@ export const agySetupAdapter: VendorSetupAdapter = {
       throw new Error(`Unsupported Antigravity sign-in method: ${input.methodId}`);
     }
     const acpMethodId = input.variantId === "oauth-business" ? "oauth-business" : "oauth-personal";
-    await runAgyAcpRpc({
-      agyPath: ctx.executablePath(),
-      cwd: ctx.userHome,
-      baseEnv: ctx.env(),
-      platform: ctx.platform,
-      method: "authenticate",
-      params: { methodId: acpMethodId },
-      hooks,
-      signal,
-    });
+    const baseEnv = ctx.env();
+    const runHeadlessLogin = () =>
+      runCliAuthFlowProcess({
+        program: ctx.executablePath(),
+        args: ["acp", "--login"],
+        cwd: ctx.userHome,
+        baseEnv,
+        platform: ctx.platform,
+        purpose: "provider:auth:agy:login",
+        hooks,
+        signal,
+        captureBrowserUrl: false,
+      });
+
+    if (acpMethodId === "oauth-personal" && (input.remoteHint === true || isHeadlessLinuxEnv(ctx.platform, baseEnv))) {
+      await runHeadlessLogin();
+    } else {
+      let emittedUrl = false;
+      const trackedHooks: AuthFlowHooks = {
+        ...hooks,
+        onAuthorizeUrl(url) {
+          emittedUrl = true;
+          hooks.onAuthorizeUrl(url);
+        },
+      };
+      try {
+        await runAgyAcpRpc({
+          agyPath: ctx.executablePath(),
+          cwd: ctx.userHome,
+          baseEnv,
+          platform: ctx.platform,
+          method: "authenticate",
+          params: { methodId: acpMethodId },
+          hooks: trackedHooks,
+          signal,
+        });
+      } catch (err) {
+        if (acpMethodId === "oauth-personal" && !emittedUrl && !signal.aborted && isAgyNoBrowserError(err)) {
+          await runHeadlessLogin();
+        } else {
+          throw err;
+        }
+      }
+    }
     ctx.secrets.remove("agy", ["GEMINI_API_KEY"]);
     patchAgySettingsModelProvider(ctx.userHome, "clear", ctx.platform);
   },

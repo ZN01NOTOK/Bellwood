@@ -55,6 +55,60 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     expect(rest).toEqual(["/bin/sh", "-c", "gh pr checks 7"]);
   });
 
+  it.skipIf(win32)("macOS profile: skips cwd secret glob scan and relies on Seatbelt regex rules to deny .env", async () => {
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp);
+    const envFile = join(project, ".env");
+    writeFileSync(envFile, "TOP_SECRET_ENV=1");
+    const launch = await watchSandboxLaunch(
+      {
+        dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "darwin", baseEnv: { SHELL: "/bin/sh" },
+        scanLimits: { maxEntries: 0, maxMs: -1 },
+      },
+      { command: "cat .env", cwd: project },
+      tmp,
+    );
+    const profile = launch!.args[1]!;
+    expect(profile).not.toContain(`(deny file-read* (subpath "${envFile}"))`);
+    expect(profile).toContain('(deny file-read* (regex #"/\\.env$"))');
+  });
+
+  it.skipIf(win32)("Linux arguments: scans cwd secrets and masks .env with /dev/null", async () => {
+    const tmp = join(root, "tmp");
+    mkdirSync(tmp);
+    const envFile = join(project, ".env");
+    writeFileSync(envFile, "TOP_SECRET_ENV=1");
+    const launch = await watchSandboxLaunch(
+      { dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", baseEnv: { SHELL: "/bin/sh" } },
+      { command: "true", cwd: project },
+      tmp,
+    );
+    const args = launch!.args;
+    expect(args.some((arg, i) => arg === "--ro-bind" && args[i + 1] === "/dev/null" && args[i + 2] === envFile)).toBe(true);
+  });
+
+  it.skipIf(win32)("classifies Linux scan timeouts as retryable while structural entry caps and missing sandboxes fail immediately", async () => {
+    writeFileSync(join(project, ".env"), "SECRET=1");
+    let clock = 1_000;
+    const timeoutRun = createWatchCommandRunner({
+      dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", sandboxAvailable: () => true,
+      baseEnv: { SHELL: "/bin/sh" },
+      scanLimits: { maxMs: 100, now: () => (clock += 200) },
+    });
+    const timeoutResult = await timeoutRun(job("true"));
+    expect(timeoutResult).toMatchObject({ kind: "error", retryable: true });
+    expect(timeoutResult.kind === "error" ? timeoutResult.reason : "").toMatch(/耗时超限/u);
+
+    const entriesRun = createWatchCommandRunner({
+      dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "linux", sandboxAvailable: () => true,
+      baseEnv: { SHELL: "/bin/sh" },
+      scanLimits: { maxEntries: 0 },
+    });
+    const entriesResult = await entriesRun(job("true"));
+    expect(entriesResult).toMatchObject({ kind: "error" });
+    expect(entriesResult.kind === "error" ? entriesResult.retryable : true).toBeFalsy();
+  });
+
   it.skipIf(win32)("Linux arguments: the root is bound read-only, only the temp folder is writable, and the data directory is masked", async () => {
     const tmp = join(root, "tmp");
     mkdirSync(tmp);
@@ -130,6 +184,13 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
       const result = await runner()(job(`cat ${join(dataDir, "state", "secret.txt")}`));
       expect(result.kind === "exited" ? result.exitCode : 0).not.toBe(0);
       expect(result.outputTail).not.toContain("top-secret-token");
+    });
+
+    it("cannot read project .env files", async () => {
+      writeFileSync(join(project, ".env"), "WATCH_PROJECT_SECRET_VALUE");
+      const result = await runner()(job("cat .env"));
+      expect(result.kind === "exited" ? result.exitCode : 0).not.toBe(0);
+      expect(result.outputTail).not.toContain("WATCH_PROJECT_SECRET_VALUE");
     });
 
     it("stops a command past its timeout and when aborted", async () => {

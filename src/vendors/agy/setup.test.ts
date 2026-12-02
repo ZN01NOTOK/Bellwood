@@ -199,4 +199,208 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     expect(existsSync(jetskiToken)).toBe(false);
     expect(existsSync(join(dir, ".gemini", "antigravity-cli", "cache", "acp-auth-state.json"))).toBe(false);
   });
+
+  it("uses agy acp --login directly for remote or headless Linux oauth-personal and completes via pasted landing URL", async () => {
+    const argvLogFile = join(dir, "argv.jsonl");
+    const fakeAgy = writeExecutableNodeScript(
+      join(dir, "agy"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+fs.appendFileSync(${JSON.stringify(argvLogFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.argv[2] === "acp" && process.argv[3] === "--login") {
+  process.stdout.write("Open this link in a browser to log in with Google:\\n\\n  https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_headless\\n\\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\\n");
+  readline.createInterface({ input: process.stdin }).once("line", (line) => {
+    if (line.trim() === "https://antigravity.google/oauth-callback?state=st_headless&code=ok_code") {
+      process.exit(0);
+    }
+    process.stderr.write("bad code\\n");
+    process.exit(1);
+  });
+} else {
+  process.stderr.write("unexpected invocation: " + process.argv.slice(2).join(" ") + "\\n");
+  process.exit(1);
+}
+`,
+    );
+
+    const settingsFile = join(dir, ".gemini", "antigravity-cli", "settings.json");
+    writeFile(settingsFile, '{\n  "modelProvider": "gemini"\n}\n');
+
+    for (const scenario of [
+      { platform: "darwin", remoteHint: true, env: { HOME: dir, PATH: process.env.PATH } },
+      { platform: "linux", remoteHint: false, env: { HOME: dir, PATH: process.env.PATH } },
+    ]) {
+      const { ctx, store } = makeCtx({
+        platform: scenario.platform,
+        executablePath: () => fakeAgy,
+        env: () => scenario.env,
+      });
+      ctx.secrets.set("agy", { GEMINI_API_KEY: "AIzaOldKey" });
+
+      let authUrl: string | null = null;
+      let sendInput: ((input: string) => void | Promise<void>) | null = null;
+      const flowPromise = agySetupAdapter.startAuthFlow!(
+        ctx,
+        { methodId: "browser", variantId: "oauth-personal", remoteHint: scenario.remoteHint },
+        {
+          onAuthorizeUrl: (url) => {
+            authUrl = url;
+            void sendInput?.("https://antigravity.google/oauth-callback?state=st_headless&code=ok_code");
+          },
+          onDeviceCode: () => {},
+          onUserInput: (handler) => {
+            sendInput = handler;
+          },
+        },
+        AbortSignal.timeout(5_000),
+      );
+      await flowPromise;
+      expect(authUrl).toBe(
+        "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_headless",
+      );
+      expect(store).toEqual({});
+      expect(readFileSync(settingsFile, "utf8")).not.toContain('"modelProvider"');
+    }
+
+    const invocations = readJsonLog<string[]>(argvLogFile);
+    expect(invocations).toEqual([
+      ["acp", "--login"],
+      ["acp", "--login"],
+    ]);
+  });
+
+  it("strips SSH_* and injects placeholder DISPLAY=:0 on headless Linux during agy acp authenticate", async () => {
+    const envLogFile = join(dir, "env.json");
+    const fakeAgy = writeExecutableNodeScript(
+      join(dir, "agy"),
+      `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const readline = require("node:readline");
+const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+  } else if (msg.method === "authenticate") {
+    fs.writeFileSync(${JSON.stringify(envLogFile)}, JSON.stringify({
+      SSH_CONNECTION: process.env.SSH_CONNECTION ?? null,
+      SSH_CLIENT: process.env.SSH_CLIENT ?? null,
+      SSH_TTY: process.env.SSH_TTY ?? null,
+      DISPLAY: process.env.DISPLAY ?? null,
+      hasBrowser: Boolean(process.env.BROWSER),
+    }));
+    if (process.env.BROWSER) {
+      spawnSync(process.env.BROWSER, ["https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A50123%2Fauth%2Fcallback&state=st_biz"], { stdio: "ignore" });
+    }
+    out({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+    );
+
+    const { ctx } = makeCtx({
+      platform: "linux",
+      executablePath: () => fakeAgy,
+      env: () => ({
+        HOME: dir,
+        PATH: process.env.PATH,
+        SSH_CONNECTION: "1.2.3.4 1111 5.6.7.8 22",
+        SSH_CLIENT: "1.2.3.4 1111 22",
+        SSH_TTY: "/dev/pts/0",
+      }),
+    });
+
+    let capturedUrl: string | null = null;
+    await agySetupAdapter.startAuthFlow!(
+      ctx,
+      { methodId: "browser", variantId: "oauth-business", remoteHint: true },
+      {
+        onAuthorizeUrl: (url) => {
+          capturedUrl = url;
+        },
+        onDeviceCode: () => {},
+        onUserInput: () => {},
+      },
+      AbortSignal.timeout(5_000),
+    );
+
+    const seenEnv = JSON.parse(readFileSync(envLogFile, "utf8")) as Record<string, unknown>;
+    expect(seenEnv).toEqual({
+      SSH_CONNECTION: null,
+      SSH_CLIENT: null,
+      SSH_TTY: null,
+      DISPLAY: ":0",
+      hasBrowser: true,
+    });
+    expect(capturedUrl).toBe(
+      "https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A50123%2Fauth%2Fcallback&state=st_biz",
+    );
+  });
+
+  it("falls back automatically from agy acp authenticate to agy acp --login when oauth-personal reports No browser", async () => {
+    const argvLogFile = join(dir, "fallback-argv.jsonl");
+    const fakeAgy = writeExecutableNodeScript(
+      join(dir, "agy"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+fs.appendFileSync(${JSON.stringify(argvLogFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+
+if (process.argv[2] === "acp" && process.argv[3] === "--login") {
+  process.stdout.write("Open this link:\\n  https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_fb\\n");
+  readline.createInterface({ input: process.stdin }).once("line", (line) => {
+    process.exit(line.trim() === "fb-code-123" ? 0 : 1);
+  });
+} else {
+  readline.createInterface({ input: process.stdin }).on("line", (line) => {
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+    } else if (msg.method === "authenticate") {
+      out({
+        jsonrpc: "2.0",
+        id: msg.id,
+        error: { code: -32603, message: "No browser is available here. Run agy acp --login." },
+      });
+    }
+  });
+}
+`,
+    );
+
+    const { ctx } = makeCtx({
+      platform: "darwin",
+      executablePath: () => fakeAgy,
+    });
+
+    let authUrl: string | null = null;
+    let sendInput: ((input: string) => void | Promise<void>) | null = null;
+    await agySetupAdapter.startAuthFlow!(
+      ctx,
+      { methodId: "browser", variantId: "oauth-personal", remoteHint: false },
+      {
+        onAuthorizeUrl: (url) => {
+          authUrl = url;
+          void sendInput?.("fb-code-123");
+        },
+        onDeviceCode: () => {},
+        onUserInput: (handler) => {
+          sendInput = handler;
+        },
+      },
+      AbortSignal.timeout(5_000),
+    );
+
+    expect(readJsonLog<string[]>(argvLogFile)).toEqual([
+      ["acp"],
+      ["acp", "--login"],
+    ]);
+    expect(authUrl).toBe(
+      "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_fb",
+    );
+  });
 });

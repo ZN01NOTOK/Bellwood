@@ -11,7 +11,7 @@ import {
 } from "../../shared/limits.ts";
 import { handleError, sendText } from "./api.ts";
 import { ensureScopesChecked } from "./connection.ts";
-import { errorText, owner, type FeishuContext } from "./context.ts";
+import { errorText, owner, recordLinkError, type FeishuContext } from "./context.ts";
 import { feishuLocalStamp, handleInbound } from "./inbound-dispatch.ts";
 import { parseFeishuEvent, type FeishuInbound } from "./inbound.ts";
 import { inboundTask, laneOf, settleIdle, startLane } from "./lanes.ts";
@@ -224,7 +224,7 @@ function queueMissedMessages(ctx: FeishuContext, chat: FeishuChatBinding, missed
   else ctx.catchUp.cursorHold.delete(chat.chatId);
   if (holdAt === null) return;
   ctx.directory.markAllStale();
-  ctx.link.lastError = "飞书入站队列已满，请重发未收到回复的消息";
+  recordLinkError(ctx, "飞书入站队列已满，请重发未收到回复的消息");
   ctx.log(
     `飞书：入站补拉队列已满 chatId=${chat.chatId} target=${inboundTargetLabel(chat)} dropped=${dropped.length} queued=${accepted.length} limit=${inbound.limit} firstDroppedId=${firstDropped?.messageId ?? "none"} unfetched=${unfetchedFrom !== null}`,
   );

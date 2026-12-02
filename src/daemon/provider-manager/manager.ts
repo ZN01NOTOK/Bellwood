@@ -237,6 +237,25 @@ function assertSignedOutAfterRefresh(vendor: AgentVendor, item: ProviderStatusIt
   }
 }
 
+function isLoopbackUrlInput(input: string): boolean {
+  if (!/^https?:\/\//iu.test(input)) return false;
+  try {
+    const host = new URL(input).hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function shouldForwardAsLoopback(
+  trimmed: string,
+  manualInput: ProviderAuthManualInput,
+  loopbackContract: LoopbackCallbackContract | null,
+): boolean {
+  if (manualInput === "callback_url") return true;
+  return manualInput === "code_or_callback" && loopbackContract !== null && isLoopbackUrlInput(trimmed);
+}
+
 export function createProviderManager(options: ProviderManagerOptions): ProviderManager {
   const { runtime, models } = options;
   const versionCache = options.versionCache ?? createVendorVersionCache();
@@ -683,13 +702,15 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (trimmed === "" || trimmed.length > PROVIDER_AUTH_INPUT_MAX_CHARS) {
         throw new ProviderRequestError(400, "Submitted authorization input is empty or too long");
       }
+      if (/[\r\n\0]/u.test(trimmed)) {
+        throw new ProviderRequestError(400, "Authorization input contains invalid control characters");
+      }
+      if (flow.manualInput === "none") {
+        throw new ProviderRequestError(400, "This sign-in flow does not accept manual input");
+      }
 
-      const looksLikeUrl = /^https?:\/\//iu.test(trimmed) || flow.manualInput === "callback_url";
       const prevPhase = flow.phase;
-      if (looksLikeUrl) {
-        if (flow.manualInput !== "callback_url" && flow.manualInput !== "code_or_callback") {
-          throw new ProviderRequestError(400, "This sign-in flow does not accept a callback URL");
-        }
+      if (shouldForwardAsLoopback(trimmed, flow.manualInput, flow.loopbackContract)) {
         const validation = validateLoopbackCallbackUrl(trimmed, flow.loopbackContract);
         if (!validation.ok) {
           throw new ProviderRequestError(400, validation.reason);
@@ -705,12 +726,6 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
           throw new ProviderRequestError(400, msg);
         }
       } else {
-        if (flow.manualInput !== "code" && flow.manualInput !== "code_or_callback") {
-          throw new ProviderRequestError(400, "This sign-in flow requires a loopback callback URL");
-        }
-        if (/[\r\n\0]/u.test(trimmed)) {
-          throw new ProviderRequestError(400, "Authorization code contains invalid control characters");
-        }
         if (!flow.inputHandler) {
           throw new ProviderRequestError(409, "Sign-in process is not ready for code input yet");
         }

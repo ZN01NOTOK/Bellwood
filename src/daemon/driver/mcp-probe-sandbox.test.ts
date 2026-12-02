@@ -5,7 +5,11 @@ import { buildReadonlyPolicy } from "../../shared/index.ts";
 import { probeMcpServer } from "./mcp-probe.ts";
 import { scanSecretGlobs, wrapInReadonlyOsSandbox } from "./write-scope.ts";
 
-vi.mock("./write-scope.ts", () => ({ scanSecretGlobs: vi.fn(), wrapInReadonlyOsSandbox: vi.fn() }));
+vi.mock("./write-scope.ts", () => ({
+  readonlySandboxNeedsSecretScan: (os: NodeJS.Platform = process.platform) => os !== "darwin",
+  scanSecretGlobs: vi.fn(),
+  wrapInReadonlyOsSandbox: vi.fn(),
+}));
 
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 afterEach(() => {
@@ -31,4 +35,17 @@ it.each(["linux", "win32"])("protects scanned secrets before launching a %s prob
   expect(wrapInReadonlyOsSandbox).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
     secretPaths: expect.arrayContaining([...policy.secretPaths, secret]),
   }), os, { env });
+});
+
+it("skips scanSecretGlobs on darwin because Seatbelt enforces secretGlobs natively", async () => {
+  const homeDir = tmpdir();
+  const cwd = join(homeDir, "workspace");
+  const policy = buildReadonlyPolicy({ homeDir, stateDir: homeDir });
+  const env = { PATH: "probe-path" };
+  const spec = { transport: "stdio", command: "test", args: [], env: {} } as const;
+  const input = { vendor: "agy", cwd, homeDir, env, servers: ["test"], policy } as const;
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  vi.mocked(wrapInReadonlyOsSandbox).mockReturnValue({ command: "test", args: [], osSandboxed: false });
+  await expect(probeMcpServer(spec, input, new AbortController().signal)).rejects.toThrow("sandbox unavailable");
+  expect(scanSecretGlobs).not.toHaveBeenCalled();
 });

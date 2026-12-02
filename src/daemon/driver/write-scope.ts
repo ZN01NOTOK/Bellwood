@@ -1,7 +1,6 @@
 // Maps the generic write scope to each OS sandbox. A process already inside the OS sandbox cannot start the vendor's own sandbox, so each vendor disables it.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
-import { opendir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { LRUCache } from "lru-cache";
 import { LOCAL_ERRORS } from "../../shared/errors.ts";
@@ -700,147 +699,15 @@ export function readonlyBwrapArgs(
   return args;
 }
 
-/** Hard cap on readonly glob scans; exceeding it refuses to launch (fail closed). */
-export const SECRET_SCAN_MAX_ENTRIES = 20_000;
-export const SECRET_SCAN_MAX_MS = 200;
-export const SECRET_SCAN_MAX_MATCHES = 500;
-/** Skip VCS, dependency and build directories to keep scans bounded. */
-export const SECRET_SCAN_SKIP_DIRS: ReadonlySet<string> = new Set([
-  ".git",
-  "node_modules",
-  ".pnpm-store",
-  "target",
-  ".venv",
-  "venv",
-  "vendor",
-  "__pycache__",
-  ".tox",
-  ".mypy_cache",
-  ".pytest_cache",
-  ".ruff_cache",
-  "dist",
-  "build",
-  "coverage",
-  ".next",
-  ".nuxt",
-  ".svelte-kit",
-  ".turbo",
-  ".parcel-cache",
-  ".gradle",
-  ".cargo",
-  ".dart_tool",
-  "Pods",
-  "DerivedData",
-  ".terraform",
-  ".codegraph",
-]);
-
-export interface SecretScanLimits {
-  maxEntries?: number;
-  maxMs?: number;
-  maxMatches?: number;
-  now?: () => number;
-  openDir?: (dir: string) => Promise<AsyncIterable<Dirent>>;
-}
-
-async function realpathOrNull(path: string): Promise<string | null> {
-  try {
-    return await realpath(path);
-  } catch {
-    return null;
-  }
-}
-
-async function statIs(path: string, kind: "file" | "directory"): Promise<boolean> {
-  try {
-    const st = await stat(path);
-    return kind === "file" ? st.isFile() : st.isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-export async function scanSecretGlobs(
-  roots: readonly string[],
-  globs: readonly string[],
-  limits?: SecretScanLimits,
-): Promise<string[]> {
-  if (roots.length === 0 || globs.length === 0) return [];
-  const maxEntries = limits?.maxEntries ?? SECRET_SCAN_MAX_ENTRIES;
-  const maxMs = limits?.maxMs ?? SECRET_SCAN_MAX_MS;
-  const maxMatches = limits?.maxMatches ?? SECRET_SCAN_MAX_MATCHES;
-  const now = limits?.now ?? Date.now;
-  const openDir = limits?.openDir ?? ((dir: string) => opendir(dir));
-
-  const matchers = globs.map((g) => new RegExp(secretGlobRegex(g)));
-  const uniqueRoots: string[] = [];
-  const seenRoots = new Set<string>();
-  for (const r of roots) {
-    const real = await realpathOrNull(r);
-    if (real === null || seenRoots.has(real) || !(await statIs(real, "directory"))) continue;
-    seenRoots.add(real);
-    uniqueRoots.push(real);
-  }
-
-  const startAt = now();
-  let entriesVisited = 0;
-  const matched = new Set<string>();
-  const checkTime = (root: string) => {
-    if (now() - startAt > maxMs) {
-      throw new DriverError("spawn_failed", `只读沙箱扫描敏感文件耗时超限（超过 ${maxMs} ms，目录 ${root}）`);
-    }
-  };
-  const match = (path: string, root: string) => {
-    matched.add(path);
-    if (matched.size > maxMatches) {
-      throw new DriverError("spawn_failed", `只读沙箱扫描敏感文件超出命中数量上限（超过 ${maxMatches} 个，目录 ${root}）`);
-    }
-  };
-  const listFailed = (dir: string, error: unknown) =>
-    new DriverError("spawn_failed", `只读沙箱扫描敏感文件出错（列不出 ${dir}：${(error as NodeJS.ErrnoException).code ?? String(error)}）`);
-
-  for (const root of uniqueRoots) {
-    const stack: string[] = [root];
-    while (stack.length > 0) {
-      checkTime(root);
-      const dir = stack.pop()!;
-      let entries: AsyncIterable<Dirent>;
-      try {
-        entries = await openDir(dir);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "ENOTDIR") continue;
-        if (code === "EACCES" || code === "EPERM") {
-          match(dir, root);
-          continue;
-        }
-        throw listFailed(dir, error);
-      }
-      try {
-        for await (const entry of entries) {
-          entriesVisited++;
-          if (entriesVisited > maxEntries) {
-            throw new DriverError("spawn_failed", `只读沙箱扫描敏感文件超出目录项上限（超过 ${maxEntries} 项，目录 ${root}）`);
-          }
-          checkTime(root);
-          if (entry.isDirectory()) {
-            // Dirent.isDirectory() is false for symlinks, so symlinked directories are never followed.
-            if (!SECRET_SCAN_SKIP_DIRS.has(entry.name)) stack.push(join(dir, entry.name));
-            continue;
-          }
-          if (!matchers.some((re) => re.test(`/${entry.name}`))) continue;
-          const fullPath = join(dir, entry.name);
-          if (entry.isSymbolicLink() && !(await statIs(fullPath, "file"))) continue;
-          match((await realpathOrNull(fullPath)) ?? fullPath, root);
-        }
-      } catch (error) {
-        throw error instanceof DriverError ? error : listFailed(dir, error);
-      }
-    }
-  }
-
-  return [...matched].sort();
-}
+export {
+  SECRET_SCAN_MAX_ENTRIES,
+  SECRET_SCAN_MAX_MATCHES,
+  SECRET_SCAN_MAX_MS,
+  SecretScanError,
+  readonlySandboxNeedsSecretScan,
+  scanSecretGlobs,
+  type SecretScanLimits,
+} from "./secret-scan.ts";
 
 export interface OsSandboxBackend {
   available(): boolean;

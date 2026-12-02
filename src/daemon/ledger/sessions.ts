@@ -273,13 +273,13 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     p.changes.push({ type: "session.status", data: { session: after } });
   };
 
-  const dropRateLimitRejection = (p: Pending, sessionId: SessionId) => {
+  const dropRateLimitRejection = (p: Pending, sessionId: SessionId): boolean => {
     const row = getAgentSession(db, sessionId);
-    if (row === null) return;
+    if (row === null) return false;
     const l = liveOf(sessionId);
     const rowExhausted = hasRateLimitRejection(row.rateLimit);
     const liveExhausted = l.rateLimit !== undefined && hasRateLimitRejection(l.rateLimit);
-    if (!rowExhausted && !liveExhausted) return;
+    if (!rowExhausted && !liveExhausted) return false;
     const info = l.rateLimit !== undefined ? l.rateLimit : row.rateLimit;
     const cleared = info === null ? null : clearRateLimitRejection(info);
     db.run("UPDATE agent_sessions SET rate_limit = ? WHERE id = ?", cleared === null ? null : JSON.stringify(cleared), sessionId);
@@ -287,7 +287,26 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
       next.rateLimit = cleared;
       next.rateLimitReported = false;
     });
+    return true;
   };
+
+  const clearVendorRateLimitRejections = (vendor: AgentVendor): number =>
+    write((p) => {
+      const ids = new Set<SessionId>();
+      for (const row of db.all<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE vendor = ? AND rate_limit IS NOT NULL", vendor)) {
+        ids.add(row.id);
+      }
+      for (const [id, l] of live) {
+        if (l.rateLimit !== undefined && hasRateLimitRejection(l.rateLimit) && getAgentSession(db, id)?.vendor === vendor) {
+          ids.add(id);
+        }
+      }
+      let cleared = 0;
+      for (const id of ids) {
+        if (dropRateLimitRejection(p, id)) cleared++;
+      }
+      return cleared;
+    });
 
   const isHiddenStreamingSession = (session: AgentSessionRow): boolean =>
     session.conversationId === null ||
@@ -504,6 +523,7 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     channel,
     updateLive,
     dropRateLimitRejection,
+    clearVendorRateLimitRejections,
     applyStreamingDelta,
     applyToolPreview,
     finishTools,

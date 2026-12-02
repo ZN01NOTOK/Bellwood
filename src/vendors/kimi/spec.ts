@@ -33,6 +33,10 @@ export default defineVendor({
     ],
     catalogWatchPaths: [`${KIMI_HOME_REL}/config.toml`, `${KIMI_HOME_REL}/credentials`],
     configHome: { rel: KIMI_HOME_REL, env: KIMI_HOME_ENV },
+    credentialAnchors: {
+      files: [`${KIMI_HOME_REL}/config.toml`],
+      dirs: [{ rel: `${KIMI_HOME_REL}/credentials`, ext: ".json" }],
+    },
   },
   models: {
     bundled: [{ id: "kimi-code/k3", label: "Kimi K3" }],

@@ -446,6 +446,29 @@ describe("model-level quota buckets regression", () => {
     });
     expect(reported).toContainEqual({ vendor: "claude", availability: "signed_out" });
     expect(observed.getActiveBuckets("claude", NOW + 700)).toEqual([]);
+
+    // 403 account_blocked must NOT mark vendor signed_out or record bucket auth_failed.
+    reported.length = 0;
+    observer(3, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: false,
+      messageIds: [],
+      durationMs: 1,
+      at: NOW + 800,
+      error: { subtype: "account_blocked", message: "API Error: 403 PERMISSION_DENIED" },
+    });
+    observer(2, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: false,
+      messageIds: [],
+      durationMs: 1,
+      at: NOW + 850,
+      error: { subtype: "account_blocked", message: "HTTP 403 Forbidden" },
+    });
+    expect(reported.some((r) => r.availability === "signed_out")).toBe(false);
+    expect(observed.getActive("claude", { at: NOW + 900 })).toBeNull();
   });
 
   it("hydrates and clears SQLite persisted rate limits per bucket without cross-contaminating sibling buckets", () => {

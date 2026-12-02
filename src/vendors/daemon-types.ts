@@ -17,6 +17,7 @@ import type { VendorCatalogProbe, VendorCatalogSourceOptions, VendorComposer, Ve
 export interface VendorDriverDeps extends DriverOptions {
   composer?: VendorComposerBase;
   defaultModel?: () => Promise<string | null>;
+  homeDir?: string;
 }
 
 export interface VendorComposerDeps {

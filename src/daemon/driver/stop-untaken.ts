@@ -1,9 +1,9 @@
 import type { DriverEvent, MessageId, MessageSource, SessionExitReason } from "../../shared/index.ts";
-import type { BaseBatch } from "./driver-helpers.ts";
+import type { BaseBatch, ClosingReason } from "./driver-helpers.ts";
 
 export type UntakenReleaseCause = "user_stop" | "shutdown" | "turn_end";
 
-export function untakenReleaseCause(closing: SessionExitReason | null, interrupted: boolean): UntakenReleaseCause {
+export function untakenReleaseCause(closing: ClosingReason | SessionExitReason | null, interrupted: boolean): UntakenReleaseCause {
   if (closing === "shutdown") return "shutdown";
   return closing === "interrupt" || interrupted ? "user_stop" : "turn_end";
 }

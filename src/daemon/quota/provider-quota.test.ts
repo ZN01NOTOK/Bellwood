@@ -63,9 +63,16 @@ console.log("Gemini Models\\tWeekly Limit Remaining\\t75%\\t${iso}");
     paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile),
   });
   let now = Date.now();
-  const service = createProviderQuota(runtime, { now: () => now });
+  const beforeRefreshes: Array<string | undefined> = [];
+  const service = createProviderQuota(runtime, {
+    now: () => now,
+    onBeforeRefresh: async (vendor) => {
+      beforeRefreshes.push(vendor);
+    },
+  });
   try {
     await service.requestRefresh();
+    expect(beforeRefreshes).toEqual([undefined]);
     const { groups } = service.snapshot();
     expect(groups).toEqual(expect.arrayContaining([
       { id: "codex", vendor: "codex", windows: { seven_day: { utilization: 0, resetsAt: reset, status: "allowed" } } },
@@ -84,6 +91,69 @@ console.log("Gemini Models\\tWeekly Limit Remaining\\t75%\\t${iso}");
     const expired = service.snapshot();
     expect(expired.groups).toEqual([]);
     expect(expired.vendors?.map((v) => v.fetchedAt)).toEqual([null, null, null]);
+  } finally {
+    await service.close();
+    await removeTreeWithRetry(home);
+  }
+});
+
+it("aborts and drains in-flight onBeforeRefresh during close() before resolving and starts no quota probes afterward", async () => {
+  const home = mkdtempSync(join(tmpdir(), "provider-quota-close-"));
+  const marker = join(home, "probe-ran");
+  const fakeAgy = writeExecutableNodeScript(
+    join(home, "agy"),
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");`,
+  );
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    AGENT_HUB_HOME: join(home, "hub"),
+    AGENT_HUB_AGY: fakeAgy,
+    AGENT_HUB_CLAUDE: join(home, "missing-claude"),
+    AGENT_HUB_CODEX: join(home, "missing-codex"),
+  };
+  const paths = resolveHubPaths(env, home, { platform: process.platform });
+  const runtime = createVendorRuntimeResolver({
+    paths,
+    userHome: home,
+    baseEnv: env,
+    secrets: createManagedProviderSecrets(paths.providerSecretsFile),
+  });
+
+  let enteredBefore!: () => void;
+  const beforeEntered = new Promise<void>((r) => (enteredBefore = r));
+  let releaseBefore!: () => void;
+  const beforeGate = new Promise<void>((r) => (releaseBefore = r));
+  let receivedSignal: AbortSignal | undefined;
+
+  const service = createProviderQuota(runtime, {
+    onBeforeRefresh: async (_vendor, signal?: AbortSignal) => {
+      receivedSignal = signal;
+      enteredBefore();
+      await beforeGate;
+    },
+  });
+
+  try {
+    const refreshPromise = service.requestRefresh({ vendor: "agy", force: true });
+    await beforeEntered;
+    expect(receivedSignal).toBeDefined();
+    expect(receivedSignal?.aborted).toBe(false);
+
+    let closeSettled = false;
+    const closePromise = service.close().then(() => {
+      closeSettled = true;
+    });
+    expect(receivedSignal?.aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(closeSettled).toBe(false);
+
+    releaseBefore();
+    await closePromise;
+    await refreshPromise;
+    expect(closeSettled).toBe(true);
+    expect(service.snapshot().groups).toEqual([]);
   } finally {
     await service.close();
     await removeTreeWithRetry(home);

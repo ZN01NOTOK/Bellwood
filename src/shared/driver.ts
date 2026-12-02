@@ -231,6 +231,7 @@ export const DRIVER_ERROR_CODES = [
   "start_timeout",
   ...VENDOR_NOT_FOUND_CODES,
   "spawn_failed",
+  "auth_failed",
   "invalid_input",
   "bad_output_line",
   "start_args_conflict",
@@ -318,6 +319,8 @@ export interface Driver {
   isBusy?(sessionId: SessionId): boolean;
   /** Synchronously marks the session ending so queued follow-up batches are dropped before session.end runs. */
   markEnding?(sessionId: SessionId): void;
+  /** Closes idle sessions for the vendor and marks active sessions to retire after their current turn. */
+  invalidateVendorAuth?(vendor: AgentVendor): void;
   onEvent(listener: DriverEventListener): Unsubscribe;
 }
 
@@ -367,6 +370,10 @@ export interface DriverOptions {
   canDeliverSystemMessage?: (sessionId: SessionId, messageId: MessageId) => boolean;
   /** Called when a session finishes an in-progress startup, delivery, or turn and becomes idle in the driver. */
   onSessionQuiescent?: (sessionId: SessionId) => void;
+  /** Secret-free credential revision snapshot checked on demand before reusing an idle process. */
+  credentialRevision?: () => Promise<string | null>;
+  /** Called when an idle process detects an external credential revision change. */
+  onCredentialChanged?: () => void;
   /** Receives vendor app-permission requests from processes launched with outerSandbox "vendor_only"; absent means decline. */
   appApprovals?: AppApprovalGate;
   env?: Record<string, string> | (() => Record<string, string>);

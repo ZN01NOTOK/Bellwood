@@ -712,3 +712,69 @@ it.each(["aborted event", "silent close"])("preserves a Pi steer on daemon shutd
   expect(h.of("message.requeued")).toContainEqual(expect.objectContaining({ messageIds: [2] }));
   expect(h.of("message.cancelled")).toEqual([]);
 });
+
+describe("PiDriver 鉴权失败、403 退休与跨账号损坏恢复", () => {
+  it("启动 get_state 返回 401/403 时抛不可重试 DriverError(auth_failed)", async () => {
+    for (const failGetStateError of ["401 Unauthorized: invalid_api_key", "HTTP 403 PERMISSION_DENIED"]) {
+      const h = makePiHarness({ script: { failGetStateError } });
+      const row = h.addSession();
+      await expect(h.driver.send(row.id, { messageIds: [1], source: "user", text: "hi" }), failGetStateError).rejects.toMatchObject({
+        code: "auth_failed",
+        retryable: false,
+      });
+    }
+  });
+
+  it("轮次命中 403 归 account_blocked 并退休进程；命中签名损坏归 session_poisoned 并轮换会话；工具 403 不误杀热进程", async () => {
+    const hWarm = makePiHarness({
+      driver: { idleCloseMs: 600_000 },
+      script: {
+        turns: [
+          {
+            tools: [{ id: "t403", name: "bash", arguments: { cmd: "git push" }, output: "fatal: Error 403 Forbidden", isError: true }],
+            finalText: "git push failed with 403",
+          },
+          { finalText: "still warm" },
+        ],
+      },
+    });
+    const warmRow = hWarm.addSession();
+    await hWarm.driver.send(warmRow.id, { messageIds: [1], source: "user", text: "push" });
+    expect((await hWarm.waitFor("turn.ended")).ok).toBe(true);
+    const warmPid = hWarm.store.get(warmRow.id)!.pid;
+    expect(warmPid).not.toBeNull();
+    await hWarm.driver.send(warmRow.id, { messageIds: [2], source: "user", text: "again" });
+    expect((await hWarm.waitFor("turn.ended", undefined, 2)).ok).toBe(true);
+    expect(hWarm.store.get(warmRow.id)!.pid).toBe(warmPid);
+
+    const hBlocked = makePiHarness({
+      driver: { idleCloseMs: 600_000 },
+      script: { turns: [{ errorMessage: "HTTP 403 PERMISSION_DENIED: account restricted" }] },
+    });
+    const blockedRow = hBlocked.addSession();
+    await hBlocked.driver.send(blockedRow.id, { messageIds: [10], source: "user", text: "go" });
+    const blockedEnd = await hBlocked.waitFor("turn.ended");
+    await hBlocked.waitFor("session.exited");
+    expect(blockedEnd).toMatchObject({ ok: false, error: { subtype: "account_blocked" } });
+    expect(hBlocked.store.get(blockedRow.id)!.pid).toBeNull();
+
+    const hPoison = makePiHarness({
+      driver: { idleCloseMs: 600_000 },
+      script: {
+        writeSessionFile: true,
+        turns: [
+          { errorMessage: "Invalid signature in thinking block" },
+        ],
+      },
+    });
+    const poisonRow = hPoison.addSession();
+    const oldId = poisonRow.vendorSessionId;
+    await hPoison.driver.send(poisonRow.id, { messageIds: [20], source: "user", text: "first" });
+    const poisonEnd = await hPoison.waitFor("turn.ended");
+    await hPoison.waitFor("session.exited");
+    expect(poisonEnd).toMatchObject({ ok: false, error: { subtype: "session_poisoned" } });
+    const nextId = hPoison.store.get(poisonRow.id)!.vendorSessionId;
+    expect(nextId).not.toBe(oldId);
+    expect(hPoison.store.get(poisonRow.id)!.hasCompletedTurn).toBe(false);
+  });
+});

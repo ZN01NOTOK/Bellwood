@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { classifyTurnErrorMessage } from "../../daemon/driver/base-driver.ts";
 import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { preservePositiveContext } from "../../daemon/driver/usage.ts";
 import { EMPTY_TOKEN_USAGE, type AgentSessionPatch, type DriverEvent, type TokenUsage } from "../../shared/index.ts";
@@ -76,17 +78,16 @@ export function finalizeTurn(
   if (proc.closing === "shutdown" && (!ok || interrupted)) event.shutdown = true;
   if (!ok) {
     if (!interrupted) {
-      event.error = {
-        subtype: "error_during_execution",
-        message: st.turnErrorMessage ?? "turn_failed",
-      };
+      event.error = classifyTurnErrorMessage("pi", st.turnErrorMessage ?? "turn_failed", "error_during_execution");
     }
     host.forgetWritten(st, settled);
   } else {
     host.markHealthy(st.id);
   }
 
-  settleTurnUsage(host, st, proc, statsData, ok);
+  const poisoned = event.error?.subtype === "session_poisoned";
+  if (poisoned) st.resumeHint = false;
+  settleTurnUsage(host, st, proc, statsData, ok, poisoned);
 
   st.turnInterrupted = false;
   st.stopRequested = false;
@@ -108,6 +109,7 @@ function settleTurnUsage(
   proc: Proc,
   statsData: Record<string, unknown> | null,
   ok: boolean,
+  poisoned: boolean,
 ): void {
   const parsedStats = parsePiSessionStats(statsData);
   let deltaCounts: PiRawTokenCounts | null = null;
@@ -135,6 +137,11 @@ function settleTurnUsage(
   } else {
     st.turnUsage.reset();
   }
-  if (row?.hasCompletedTurn === false && ok) patch.hasCompletedTurn = true;
+  if (poisoned) {
+    patch.vendorSessionId = randomUUID();
+    patch.hasCompletedTurn = false;
+  } else if (row?.hasCompletedTurn === false && ok) {
+    patch.hasCompletedTurn = true;
+  }
   if (Object.keys(patch).length > 0) host.update(st, patch);
 }

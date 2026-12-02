@@ -431,5 +431,6 @@ export interface Ledger extends LedgerHandoverWork {
   decideTaskNode(graphId: TaskGraphId, nodeKey: TaskNodeKey, input: DecideTaskNodeRequest): DecideTaskNodeResponse;
   skipTaskNode(graphId: TaskGraphId, nodeKey: TaskNodeKey, input: SkipTaskNodeRequest): SkipTaskNodeResponse;
   cancelTaskGraph(graphId: TaskGraphId, input: CancelTaskGraphRequest): CancelTaskGraphResponse;
+  clearVendorRateLimitRejections?(vendor: AgentVendor): number;
   close?(): void;
 }

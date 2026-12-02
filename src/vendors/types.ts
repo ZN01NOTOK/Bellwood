@@ -21,7 +21,7 @@ interface ComposerSpec {
   blockedCommands: Readonly<Record<string, string>>;
 }
 
-export type FailureKind = "busy" | "quota" | "network" | "missing" | "start" | "auth" | "context";
+export type FailureKind = "busy" | "quota" | "network" | "missing" | "start" | "auth" | "account_blocked" | "context";
 
 export type ToolAction =
   | "command"
@@ -90,6 +90,36 @@ export interface VendorChecklistSpec {
   promptTool?: string;
 }
 
+export interface VendorOsKeyringAnchor {
+  readonly kind: "exact" | "suffix";
+  readonly winTarget?: string;
+  readonly macosService?: string;
+  readonly macosAccount?: string;
+  readonly macosServiceHashEnv?: string;
+  readonly linuxService?: string;
+  readonly linuxUsername?: string;
+  readonly mode?: "always" | "when_no_file_creds" | "codex_keyring_mode";
+}
+
+export interface VendorCredentialDirAnchor {
+  readonly rel: string;
+  readonly ext: string;
+}
+
+export interface VendorCredentialAnchors {
+  readonly files?: readonly string[];
+  readonly fileCreds?: readonly string[];
+  readonly dirs?: readonly VendorCredentialDirAnchor[];
+  readonly envVars?: readonly string[];
+  readonly claudeConfigDirEnv?: string;
+  readonly claudeAccountFile?: string;
+  readonly sqliteAccountDb?: {
+    readonly rel: string;
+    readonly tables: readonly string[];
+  };
+  readonly osKeyring?: readonly VendorOsKeyringAnchor[];
+}
+
 export interface VendorSpec<Id extends string = string> {
   // Stored in agent_sessions.vendor and pms.vendor; never change after release.
   id: Id;
@@ -105,6 +135,7 @@ export interface VendorSpec<Id extends string = string> {
     catalogWatchPaths: readonly string[];
     catalogProbeStatePaths?: readonly string[];
     configHome?: { rel: string; env: string };
+    credentialAnchors?: VendorCredentialAnchors;
   };
   models: VendorModelsSpec;
   quota?: { name: string; windows: readonly QuotaWindowKey[]; warningStatus?: string; fetched?: FetchedQuotaSpec };

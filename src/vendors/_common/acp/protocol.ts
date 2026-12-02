@@ -1,3 +1,4 @@
+import { classifyTurnErrorMessage, isSessionPoisonedMessage } from "../../../daemon/driver/base-driver.ts";
 import { positiveContextTokens, preservePositiveContext } from "../../../daemon/driver/usage.ts";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -23,6 +24,7 @@ import {
   MAX_MESSAGE_BYTES,
   evaluateReadonlyMcpTool,
   mergeConnectorAnnotations,
+  vendorFailureOf,
   vendorSpec,
   type AgentSessionRow,
   type AgentVendor,
@@ -567,8 +569,11 @@ export function acpErrorDetail(error: unknown): string {
 export function defaultIsAcpSessionNotFoundError(error: unknown): boolean {
   const code = asRecord(error)?.code;
   if (code === -32000 || code === -32800) return false;
-  if (code === -32002) return true;
-  const msg = acpErrorDetail(error).toLowerCase();
+  const detail = acpErrorDetail(error);
+  const failureKind = vendorFailureOf(detail)?.kind;
+  if (failureKind === "auth" || failureKind === "account_blocked") return false;
+  if (code === -32002 || isSessionPoisonedMessage(detail)) return true;
+  const msg = detail.toLowerCase();
   return (
     msg.includes("not found") ||
     msg.includes("no such session") ||
@@ -577,19 +582,22 @@ export function defaultIsAcpSessionNotFoundError(error: unknown): boolean {
   );
 }
 
-export function defaultClassifyAcpTurnError(error: unknown): { subtype: string; message: string } {
+export function classifyAcpTurnError(
+  vendor: AgentVendor,
+  error: unknown,
+  isSessionNotFound: (error: unknown) => boolean = defaultIsAcpSessionNotFoundError,
+): { subtype: string; message: string } {
+  const detail = acpErrorDetail(error);
   if (error instanceof RequestError) {
-    const detail =
-      typeof error.data === "string" && error.data.trim() !== ""
-        ? `${error.message} (${error.data})`
-        : error.message;
+    if (error.code === -32800) return { subtype: "cancelled", message: detail };
     if (error.code === -32000) return { subtype: "auth_required", message: detail };
     if (error.code === -32002) return { subtype: "session_not_found", message: detail };
-    if (error.code === -32800) return { subtype: "cancelled", message: detail };
-    return { subtype: `rpc_${error.code}`, message: detail };
   }
-  const msg = error instanceof Error ? error.message : String(error);
-  return { subtype: "error_during_execution", message: msg };
+  const fallbackSubtype = error instanceof RequestError ? `rpc_${error.code}` : "error_during_execution";
+  const classified = classifyTurnErrorMessage(vendor, detail, fallbackSubtype);
+  if (classified.subtype !== fallbackSubtype) return classified;
+  if (isSessionNotFound(error)) return { subtype: "session_not_found", message: detail };
+  return classified;
 }
 
 export async function identifyAcpStaleProcess(

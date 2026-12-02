@@ -10,7 +10,7 @@ import { MIN_TOOL_STEP_VISIBLE_MS, SNAPSHOT_RECENT_MESSAGES } from "../../shared
 import type { ConversationId, MessageId, MessageStatus, SessionId } from "../../shared/domain.ts";
 import { enqueueAction, getAction, listActions, setActionStatus } from "../actions/index.ts";
 import { createSessionSendHandler } from "../handlers.ts";
-import { createSessionStore } from "../store/index.ts";
+import { createSessionStore, getAgentSession } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createLedger, summarizeToolCall } from "./index.ts";
@@ -529,6 +529,29 @@ describe("applyDriverEvent", () => {
       })(actionRow);
       expect(res).toEqual({ kind: "done" });
       expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it("clearVendorRateLimitRejections clears persisted and live rejections for the target vendor only and pushes session.status", () => {
+      const rejected = {
+        status: "rejected",
+        resetsAt: 9_999,
+        windows: { five_hour: { utilization: 1, resetsAt: 9_999, status: "rejected" } },
+      };
+      const otherPm = ledger.createPm({ name: "Codex PM", persona: "", vendor: "codex" });
+      const sessions = createSessionStore(db, { now: () => now });
+      sessions.update(sessionId, { rateLimit: rejected });
+      sessions.update(otherPm.sessionId, { rateLimit: rejected });
+      ev({ type: "rate_limit", at: 1, info: rejected });
+      ledger.applyDriverEvent(otherPm.sessionId, { type: "rate_limit", at: 2, info: rejected });
+      changes = [];
+      expect(getAgentSession(db, sessionId)?.rateLimit?.status).toBe("rejected");
+      expect(getAgentSession(db, otherPm.sessionId)?.rateLimit?.status).toBe("rejected");
+
+      const clearedCount = ledger.clearVendorRateLimitRejections?.("claude");
+      expect(clearedCount).toBe(1);
+      expect(getAgentSession(db, sessionId)?.rateLimit?.status).toBe("allowed");
+      expect(getAgentSession(db, otherPm.sessionId)?.rateLimit?.status).toBe("rejected");
+      expect(sessionStates().filter((s) => s.sessionId === sessionId).at(-1)?.rateLimit?.status).toBe("allowed");
     });
   });
 

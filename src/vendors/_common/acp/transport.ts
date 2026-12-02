@@ -10,7 +10,7 @@ import {
   type SessionNotification,
   type Stream,
 } from "@agentclientprotocol/sdk/unstable";
-import { scanSecretGlobs, type ReadonlySandboxInput } from "../../../daemon/driver/write-scope.ts";
+import { readonlySandboxNeedsSecretScan, scanSecretGlobs, type ReadonlySandboxInput } from "../../../daemon/driver/write-scope.ts";
 import { MAX_MESSAGE_BYTES, PRODUCT_NAME, vendorSpec, type ChecklistUpdate, type ReadonlyPolicy } from "../../../shared/index.ts";
 import { realpathOrSelf, type AcpProc } from "./driver-state.ts";
 import { decideAcpPermission } from "./protocol.ts";
@@ -37,15 +37,14 @@ export async function buildAcpReadonlySandboxInput(
   const readableFiles = [...new Set((sandboxCfg?.readableFiles?.(homeDir) ?? []).map(realpathOrSelf))];
   const policySecretPaths = [...policy.secretPaths, ...(sandboxCfg?.hiddenPaths?.(homeDir, realCwd, launch) ?? [])].map(realpathOrSelf);
 
-  const allSecretPaths =
-    process.platform === "linux" || process.platform === "win32"
-      ? [
-          ...new Set([
-            ...policySecretPaths,
-            ...(await scanSecretGlobs([realCwd, ...row.addDirs.map(realpathOrSelf)], policy.secretGlobs)),
-          ]),
-        ]
-      : [...new Set(policySecretPaths)];
+  const allSecretPaths = readonlySandboxNeedsSecretScan(process.platform)
+    ? [
+        ...new Set([
+          ...policySecretPaths,
+          ...(await scanSecretGlobs([realCwd, ...row.addDirs.map(realpathOrSelf)], policy.secretGlobs)),
+        ]),
+      ]
+    : [...new Set(policySecretPaths)];
   const secretPaths = allSecretPaths.filter((p) => !readableFiles.includes(p));
 
   return {

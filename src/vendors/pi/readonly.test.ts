@@ -800,6 +800,52 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "models.json"));
   });
 
+  it("skips cwd secret glob scan on macOS (relying on Seatbelt secretGlobs) while scanning on Linux and Windows", async () => {
+    const root = makeTempRoot();
+    const homeDir = join(root, "home");
+    const dataDir = join(root, "data");
+    const stateDir = join(dataDir, "state");
+    const cwd = join(root, "repo");
+    const tmpDir = join(root, "tmp");
+    for (const d of [homeDir, stateDir, cwd, tmpDir]) mkdirSync(d, { recursive: true });
+    const envFile = join(cwd, ".env");
+    writeFileSync(envFile, "PI_TEST_SECRET=1");
+
+    const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const runFor = async (os: NodeJS.Platform): Promise<ReadonlySandboxInput> => {
+      Object.defineProperty(process, "platform", { ...platformDesc, value: os });
+      try {
+        let captured: ReadonlySandboxInput | null = null;
+        await preparePiLaunch(
+          makeRow(cwd),
+          makeReadonlyFiles({ homeDir, stateDir, tmpDir, dataDir, cwd }),
+          false,
+          {
+            exePath: "/usr/local/bin/pi",
+            homeDir,
+            writeScopeSpawn: undefined,
+            readonlySpawn: (base, input) => {
+              captured = input;
+              return { ...base, osSandboxed: true };
+            },
+            log: undefined,
+            sessionLabel: `test-scan-${os}`,
+          },
+        );
+        return captured!;
+      } finally {
+        Object.defineProperty(process, "platform", platformDesc);
+      }
+    };
+
+    const darwinInput = await runFor("darwin");
+    expect(darwinInput.secretPaths).not.toContain(envFile);
+    expect(darwinInput.secretGlobs).toContain("**/.env");
+
+    const linuxInput = await runFor("linux");
+    expect(linuxInput.secretPaths).toContain(envFile);
+  });
+
   it("blocks staging symlinks and PI_CODING_AGENT_SESSION_DIR targeting policy.isolatedReadDir.root", () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");

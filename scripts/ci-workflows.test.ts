@@ -52,12 +52,24 @@ const SANDBOX_RUNTIME_SYMBOLS = new Set([
   "dataDirReadScope",
   "buildReadonlyPolicy",
   "dataDirDenyList",
+  "scanSecretGlobs",
+  "readonlySandboxNeedsSecretScan",
   "win32WorkerSandboxArgs",
   "wrapReadonlyWithWin32Mxc",
   "win32MxcReadonlyAvailable",
   "WRITE_SCOPE_ENFORCERS",
   "OS_SANDBOX_BACKENDS",
 ]);
+const SANDBOX_BOUNDARY_ENTRIES = [
+  "src/daemon/driver/write-scope.ts",
+  "src/daemon/driver/kernel-readonly.ts",
+  "src/daemon/driver/sandbox-runtime.ts",
+  "src/daemon/driver/npx-launch.ts",
+  "src/daemon/driver/npm-cache-query.ts",
+  "src/shared/write-scope.ts",
+  "src/shared/readonly-policy.ts",
+] as const;
+const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
 const SANDBOX_SYMBOL_PREFILTER = new RegExp(`\\b(?:${[...SANDBOX_RUNTIME_SYMBOLS].join("|")})\\b`, "u");
 const RUNTIME_TS_WRAPPERS = new Set(["TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion"]);
 
@@ -144,6 +156,72 @@ function findUncoveredSandboxCallers(
     if (matchStampPaths([file], windowsPrPaths).length === 0) problems.push(`windows.yml pull_request.paths missing ${file}`);
     if (matchStampPaths([file], windowsPushPaths).length === 0) problems.push(`windows.yml push.paths missing ${file}`);
     if (matchStampPaths([file], stampGlobs).length === 0) problems.push(`REVIEW.md stamp paths missing ${file}`);
+  }
+  return problems;
+}
+
+function parseRuleTriggerPaths(reviewMd: string, heading: string): string[] {
+  const lines = reviewMd.split(/\r?\n/u);
+  const start = lines.findIndex((line) => line.trim() === heading);
+  if (start === -1) throw new Error(`REVIEW.md has no "${heading}" section`);
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ") || line.startsWith("### ")) break;
+    if (!line.trimStart().startsWith("Trigger:")) continue;
+    const globs = [...line.matchAll(/`([^`]+)`/gu)].map((m) => m[1]!);
+    if (globs.length === 0) throw new Error(`REVIEW.md "${heading}" Trigger lists no path`);
+    return globs;
+  }
+  throw new Error(`REVIEW.md "${heading}" has no Trigger line`);
+}
+
+function sameDirRuntimeImports(file: string, source: string): string[] {
+  const { program, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
+  const out: string[] = [];
+  for (const node of program.body) {
+    let spec: string | undefined;
+    if (node.type === "ImportDeclaration" && node.importKind !== "type") {
+      if (node.specifiers.length === 0 || node.specifiers.some((s) => s.type !== "ImportSpecifier" || s.importKind !== "type")) {
+        spec = node.source.value;
+      }
+    } else if (node.type === "ExportNamedDeclaration" && node.exportKind !== "type" && node.source) {
+      if (node.specifiers.some((s) => s.exportKind !== "type")) {
+        spec = node.source.value;
+      }
+    } else if (node.type === "ExportAllDeclaration" && node.exportKind !== "type") {
+      spec = node.source.value;
+    }
+    if (spec?.startsWith("./")) {
+      out.push(relative(REPO_ROOT, join(REPO_ROOT, dirname(file), spec)).split("\\").join("/"));
+    }
+  }
+  return out;
+}
+
+function findUncoveredSandboxModules(
+  entries: readonly string[],
+  sources: ReadonlyMap<string, string>,
+  windowsPrPaths: readonly string[],
+  windowsPushPaths: readonly string[],
+  stampGlobs: readonly string[],
+  sandboxTriggerGlobs: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const source = sources.get(file);
+    if (source === undefined) continue;
+    for (const dep of sameDirRuntimeImports(file, source)) queue.push(dep);
+  }
+  const problems: string[] = [];
+  for (const file of [...seen].sort()) {
+    if (matchStampPaths([file], windowsPrPaths).length === 0) problems.push(`windows.yml pull_request.paths missing ${file}`);
+    if (matchStampPaths([file], windowsPushPaths).length === 0) problems.push(`windows.yml push.paths missing ${file}`);
+    if (matchStampPaths([file], stampGlobs).length === 0) problems.push(`REVIEW.md stamp paths missing ${file}`);
+    if (matchStampPaths([file], sandboxTriggerGlobs).length === 0) problems.push(`REVIEW.md sandbox Trigger missing ${file}`);
   }
   return problems;
 }
@@ -440,12 +518,67 @@ describe(".github/workflows", () => {
     const win = workflow("windows.yml");
     const prPaths = win.on.pull_request?.paths ?? [];
     const pushPaths = win.on.push?.paths ?? [];
-    const stampGlobs = parseStampPaths(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"));
-    for (const name of ["sandbox-runtime", "npx-cache", "npx-launch", "npm-config", "npm-cache-query"]) {
+    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const stampGlobs = parseStampPaths(reviewMd);
+    const sandboxTriggerGlobs = parseRuleTriggerPaths(reviewMd, SANDBOX_RULE_HEADING);
+    const sources = productionSrcFiles();
+    expect(findUncoveredSandboxModules(SANDBOX_BOUNDARY_ENTRIES, sources, prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs)).toEqual([]);
+    for (const name of ["sandbox-runtime", "npx-cache", "npx-launch", "npm-config", "npm-cache-query", "secret-scan"]) {
       const file = `src/daemon/driver/${name}.ts`;
-      for (const paths of [prPaths, pushPaths, stampGlobs]) expect(matchStampPaths([file], paths)).toContain(file);
+      for (const paths of [prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs]) {
+        expect(matchStampPaths([file], paths)).toContain(file);
+      }
     }
-    expect(findUncoveredSandboxCallers(productionSrcFiles(), prPaths, pushPaths, stampGlobs)).toEqual([]);
+    expect(findUncoveredSandboxCallers(sources, prPaths, pushPaths, stampGlobs)).toEqual([]);
+  });
+
+  it("flag uncovered sandbox sibling imports and re-exports while ignoring type-only imports and comments", () => {
+    const win = workflow("windows.yml");
+    const prPaths = win.on.pull_request?.paths ?? [];
+    const pushPaths = win.on.push?.paths ?? [];
+    const reviewMd = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const stampGlobs = parseStampPaths(reviewMd);
+    const sandboxTriggerGlobs = parseRuleTriggerPaths(reviewMd, SANDBOX_RULE_HEADING);
+    const synthetic = new Map<string, string>([
+      [
+        "src/daemon/driver/write-scope.ts",
+        [
+          '// import "./commented.ts";',
+          'import type { IgnoredType } from "./type-only.ts";',
+          'import { type InlineType } from "./inline-type.ts";',
+          'export type { ExportedType } from "./export-type.ts";',
+          'import { crossDir } from "../other.ts";',
+          'import { helper } from "./uncovered-import.ts";',
+          'export {\n  scan,\n  type ScanOpt,\n} from "./uncovered-reexport.ts";',
+        ].join("\n"),
+      ],
+      ["src/daemon/driver/uncovered-import.ts", 'export * from "./uncovered-transitive.ts";'],
+      ["src/daemon/driver/uncovered-reexport.ts", "export const scan = () => [];"],
+      ["src/daemon/driver/uncovered-transitive.ts", "export const helper = 1;"],
+      ["src/shared/readonly-policy.ts", 'import { LIST } from "./uncovered-shared.ts"; export { LIST };'],
+      ["src/shared/uncovered-shared.ts", "export const LIST = [];"],
+    ]);
+    expect(
+      findUncoveredSandboxModules(
+        ["src/daemon/driver/write-scope.ts", "src/shared/readonly-policy.ts"],
+        synthetic,
+        prPaths,
+        pushPaths,
+        stampGlobs,
+        sandboxTriggerGlobs,
+      ),
+    ).toEqual([
+      "REVIEW.md stamp paths missing src/daemon/driver/uncovered-import.ts",
+      "REVIEW.md sandbox Trigger missing src/daemon/driver/uncovered-import.ts",
+      "REVIEW.md stamp paths missing src/daemon/driver/uncovered-reexport.ts",
+      "REVIEW.md sandbox Trigger missing src/daemon/driver/uncovered-reexport.ts",
+      "REVIEW.md stamp paths missing src/daemon/driver/uncovered-transitive.ts",
+      "REVIEW.md sandbox Trigger missing src/daemon/driver/uncovered-transitive.ts",
+      "windows.yml pull_request.paths missing src/shared/uncovered-shared.ts",
+      "windows.yml push.paths missing src/shared/uncovered-shared.ts",
+      "REVIEW.md stamp paths missing src/shared/uncovered-shared.ts",
+      "REVIEW.md sandbox Trigger missing src/shared/uncovered-shared.ts",
+    ]);
   });
 
   it("flag uncovered sandbox scope builders, parenthesis-less callback forwarding, and aliased imports while ignoring type-only imports", () => {
@@ -475,6 +608,10 @@ describe(".github/workflows", () => {
         "src/daemon/jobs/alias.ts",
         'import { wrapInReadonlyOsSandbox as wrap } from "../driver/write-scope.ts"; export const run = () => wrap;',
       ],
+      [
+        "src/daemon/jobs/secret-scan-caller.ts",
+        'import { readonlySandboxNeedsSecretScan, scanSecretGlobs } from "../driver/write-scope.ts"; export const run = () => readonlySandboxNeedsSecretScan() ? scanSecretGlobs([], []) : [];',
+      ],
     ]);
     expect(findUncoveredSandboxCallers(synthetic, prPaths, pushPaths, stampGlobs)).toEqual([
       "windows.yml pull_request.paths missing src/daemon/jobs/launch.ts",
@@ -489,6 +626,9 @@ describe(".github/workflows", () => {
       "windows.yml pull_request.paths missing src/daemon/jobs/alias.ts",
       "windows.yml push.paths missing src/daemon/jobs/alias.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/alias.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/secret-scan-caller.ts",
+      "windows.yml push.paths missing src/daemon/jobs/secret-scan-caller.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/secret-scan-caller.ts",
     ]);
   });
 

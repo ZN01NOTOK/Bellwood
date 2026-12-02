@@ -1,5 +1,13 @@
 import { statSync } from "node:fs";
-import { PROBE_SHUTDOWN_DRAIN_MS, WATCH_PROBE_TIMEOUT_MS, WATCH_PRUNE_EVERY_MS, WATCH_TICK_MS, WATCHES_RUNNING_MAX } from "../../shared/limits.ts";
+import {
+  PROBE_SHUTDOWN_DRAIN_MS,
+  WATCH_POLL_ERROR_BACKOFF_MAX_MS,
+  WATCH_POLL_TRANSIENT_ERROR_MAX,
+  WATCH_PROBE_TIMEOUT_MS,
+  WATCH_PRUNE_EVERY_MS,
+  WATCH_TICK_MS,
+  WATCHES_RUNNING_MAX,
+} from "../../shared/limits.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import type { PmWatchId, PmWatchOutcome, PmWatchRecord } from "../../shared/pm-watch.ts";
 import type { PmWatchRunnerLedger } from "../ledger/pm-watch-commands.ts";
@@ -17,7 +25,7 @@ export type WatchRunResult =
   | { kind: "exited"; exitCode: number | null; outputTail: string }
   | { kind: "timed_out"; outputTail: string }
   | { kind: "stopped"; outputTail: string }
-  | { kind: "error"; reason: string; outputTail: string };
+  | { kind: "error"; reason: string; outputTail: string; retryable?: boolean };
 
 export interface WatchRunnerOptions {
   ledger: { readonly watches: PmWatchRunnerLedger };
@@ -60,6 +68,7 @@ export function createWatchRunner(options: WatchRunnerOptions): WatchRunner {
   const watches = options.ledger.watches;
   const log = options.log ?? ((line: string) => console.error(line));
   const running = new Map<PmWatchId, RunningWatch>();
+  const consecutiveErrors = new Map<PmWatchId, number>();
   let closed = false;
   let timer: NodeJS.Timeout | undefined;
   let prunedAt = Number.NEGATIVE_INFINITY;
@@ -82,8 +91,10 @@ export function createWatchRunner(options: WatchRunnerOptions): WatchRunner {
     }
   };
 
-  const settle = (watch: PmWatchRecord, run: number, outcome: PmWatchOutcome) =>
+  const settle = (watch: PmWatchRecord, run: number, outcome: PmWatchOutcome) => {
+    consecutiveErrors.delete(watch.id);
     guarded(`#${watch.id} settle`, () => watches.settle(watch.id, run, outcome));
+  };
 
   const finish = (watch: PmWatchRecord, entry: RunningWatch, result: WatchRunResult): void => {
     if (closed) return;
@@ -97,14 +108,29 @@ export function createWatchRunner(options: WatchRunnerOptions): WatchRunner {
         // The runner stops a run when its watch leaves the open list; one still watching (PM unarchived) runs again.
         guarded(`#${watch.id} reschedule`, () => watches.deferRun(watch.id, entry.run, watches.now(), { exitCode: watch.exitCode, outputTail: watch.outputTail ?? "" }));
         return;
-      case "error":
-        settle(watch, entry.run, { kind: "failed", exitCode: null, outputTail: [result.reason, tail].filter(Boolean).join("\n") });
+      case "error": {
+        const errorTail = [result.reason, tail].filter(Boolean).join("\n");
+        if (watch.condition.kind === "poll" && result.retryable === true) {
+          const failures = (consecutiveErrors.get(watch.id) ?? 0) + 1;
+          if (failures < WATCH_POLL_TRANSIENT_ERROR_MAX) {
+            consecutiveErrors.set(watch.id, failures);
+            const { everyMs } = watch.condition;
+            const delayMs = Math.min(everyMs * 2 ** (failures - 1), Math.max(everyMs, WATCH_POLL_ERROR_BACKOFF_MAX_MS));
+            log(`${LOG_PREFIX} Watch #${watch.id} transient error (${failures}/${WATCH_POLL_TRANSIENT_ERROR_MAX}), retrying in ${delayMs}ms: ${result.reason}`);
+            guarded(`#${watch.id} reschedule`, () => watches.deferRun(watch.id, entry.run, watches.now() + delayMs, { exitCode: null, outputTail: errorTail }));
+            return;
+          }
+        }
+        settle(watch, entry.run, { kind: "failed", exitCode: null, outputTail: errorTail });
         return;
+      }
       case "exited":
+        consecutiveErrors.delete(watch.id);
         if (result.exitCode === 0) return settle(watch, entry.run, { kind: "met", exitCode: 0, outputTail: tail });
         if (watch.condition.kind === "once") return settle(watch, entry.run, { kind: "failed", exitCode: result.exitCode, outputTail: tail });
         break;
       case "timed_out":
+        consecutiveErrors.delete(watch.id);
         break;
     }
     if (watch.condition.kind !== "poll") return;
@@ -165,6 +191,7 @@ export function createWatchRunner(options: WatchRunnerOptions): WatchRunner {
     if (open === null) return;
     const ids = new Set(open.map((watch) => watch.id));
     for (const [id, entry] of running) if (!ids.has(id)) entry.controller.abort();
+    for (const id of consecutiveErrors.keys()) if (!ids.has(id)) consecutiveErrors.delete(id);
     for (const watch of open) visit(watch, now);
   };
 
@@ -188,6 +215,7 @@ export function createWatchRunner(options: WatchRunnerOptions): WatchRunner {
     idle,
     async close() {
       closed = true;
+      consecutiveErrors.clear();
       if (timer !== undefined) clearInterval(timer);
       for (const entry of running.values()) entry.controller.abort();
       let wait: NodeJS.Timeout | undefined;

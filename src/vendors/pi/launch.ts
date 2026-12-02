@@ -3,6 +3,7 @@ import { realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { readonlySandboxUnavailableMessage } from "../../daemon/driver/kernel-readonly.ts";
 import {
+  readonlySandboxNeedsSecretScan,
   scanSecretGlobs,
   spawnInWriteScope,
   wrapInReadonlyOsSandbox,
@@ -75,6 +76,7 @@ function setEnvValue(env: Record<string, string>, key: string, value: string): v
 
 async function withScannedSecrets(row: AgentSessionRow, files: LaunchFiles): Promise<ReadonlyPolicy | undefined> {
   if (files.readonly === undefined) return undefined;
+  if (!readonlySandboxNeedsSecretScan(process.platform)) return files.readonly;
   return {
     ...files.readonly,
     secretPaths: [

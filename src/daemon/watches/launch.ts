@@ -7,7 +7,16 @@ import { buildReadonlyPolicy, WATCH_SECRET_HOME_PATHS } from "../../shared/reado
 import { dataDirReadScope } from "../../shared/write-scope.ts";
 import { forceKillTree, streamClosed, termGroupAfterExit } from "../driver/process.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
-import { prepareOsSandboxForLaunch, scanSecretGlobs, wrapInReadonlyOsSandbox, type OsSandboxWrapOptions, type ReadonlySandboxInput } from "../driver/write-scope.ts";
+import {
+  SecretScanError,
+  prepareOsSandboxForLaunch,
+  readonlySandboxNeedsSecretScan,
+  scanSecretGlobs,
+  wrapInReadonlyOsSandbox,
+  type OsSandboxWrapOptions,
+  type ReadonlySandboxInput,
+  type SecretScanLimits,
+} from "../driver/write-scope.ts";
 import { makeWatchOwnerTag, spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
@@ -25,9 +34,30 @@ export interface WatchLaunchOptions {
   sandboxAvailable?: () => boolean;
   wrap?: Pick<OsSandboxWrapOptions, "disableWin32Mxc">;
   baseEnv?: Record<string, string | undefined>;
+  scanLimits?: SecretScanLimits;
 }
 
 const NO_SANDBOX = "这台电脑建不起只读沙箱，命令没跑";
+const TRANSIENT_LAUNCH_ERRNO_CODES: ReadonlySet<string> = new Set([
+  "EAGAIN",
+  "EBUSY",
+  "EMFILE",
+  "ENFILE",
+  "ENOMEM",
+  "ETIMEDOUT",
+  "EIO",
+]);
+
+function isTransientLaunchError(error: unknown): boolean {
+  if (error instanceof SecretScanError) {
+    return (
+      error.scanReason === "timeout" ||
+      (error.scanReason === "io_error" && error.errnoCode !== undefined && TRANSIENT_LAUNCH_ERRNO_CODES.has(error.errnoCode))
+    );
+  }
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === "string" && TRANSIENT_LAUNCH_ERRNO_CODES.has(code);
+}
 
 const realOrSelf = (path: string): string => {
   try {
@@ -44,18 +74,21 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
  * data directory or the read-only Worker's home credential list, except code host logins: a watch exists to ask outside
  * services with the user's own tools. Hub tokens and model credentials are removed from its environment.
  */
-async function sandboxInput(options: WatchLaunchOptions, cwd: string, tmpDir: string): Promise<ReadonlySandboxInput> {
+async function sandboxInput(options: WatchLaunchOptions, cwd: string, tmpDir: string, platform: NodeJS.Platform): Promise<ReadonlySandboxInput> {
   const dataDir = realOrSelf(options.dataDir);
   const policy = buildReadonlyPolicy({
     homeDir: realOrSelf(options.homeDir ?? homedir()), homeSecrets: WATCH_SECRET_HOME_PATHS, stateDir: options.stateDir, env: options.baseEnv ?? process.env,
   });
+  const scannedSecrets = readonlySandboxNeedsSecretScan(platform)
+    ? await scanSecretGlobs([cwd], policy.secretGlobs, options.scanLimits)
+    : [];
   return {
     tmpDir,
     stateDir: options.stateDir,
     protectedRoots: [dataDir, ...(options.protectedRoots?.() ?? [])],
     writableDirs: [],
     writableFileRegexes: [],
-    secretPaths: [...new Set([...policy.secretPaths, ...(await scanSecretGlobs([cwd], policy.secretGlobs))])],
+    secretPaths: [...new Set([...policy.secretPaths, ...scannedSecrets])],
     secretGlobs: policy.secretGlobs,
     dataDirScope: dataDirReadScope({ dataDir }),
     isolatedReadDir: { root: sideChatMemoryRootPath(options.stateDir, { platform: options.platform }) },
@@ -74,7 +107,7 @@ export async function watchSandboxLaunch(
   const env = options.baseEnv ?? process.env;
   const wrapOptions = { ...wrapOptionsOf(options), available: true };
   if (!kernelReadonlySandboxAvailable(platform, wrapOptions)) return null;
-  const input = await sandboxInput(options, job.cwd, tmpDir);
+  const input = await sandboxInput(options, job.cwd, tmpDir, platform);
   const readonly = {
     secretPaths: input.secretPaths, secretGlobs: input.secretGlobs, connectors: { extraAllow: [], deny: [] },
     stateDir: options.stateDir, protectedRoots: [...(input.protectedRoots ?? [])],
@@ -103,7 +136,12 @@ export function createWatchCommandRunner(options: WatchLaunchOptions): (job: Wat
       };
       return await runChild(launch.command, launch.args, job, env);
     } catch (error) {
-      return { kind: "error", reason: `命令起不来：${errorText(error)}`, outputTail: "" };
+      return {
+        kind: "error",
+        reason: `命令起不来：${errorText(error)}`,
+        outputTail: "",
+        ...(isTransientLaunchError(error) ? { retryable: true } : {}),
+      };
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -145,7 +183,14 @@ async function runChild(program: string, args: string[], job: WatchRunJob, env: 
   });
   clearTimeout(timer);
   job.signal.removeEventListener("abort", onAbort);
-  if ("error" in exited) return { kind: "error", reason: `命令起不来：${exited.error.message}`, outputTail: "" };
+  if ("error" in exited) {
+    return {
+      kind: "error",
+      reason: `命令起不来：${exited.error.message}`,
+      outputTail: "",
+      ...(isTransientLaunchError(exited.error) ? { retryable: true } : {}),
+    };
+  }
   await killed.done;
   const drain = setTimeout(() => {
     child.stdout.destroy();

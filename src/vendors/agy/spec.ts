@@ -5,6 +5,19 @@ import { AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES } from "./limits.ts";
 export const AGY_CLI_HOME_REL = ".gemini/antigravity-cli";
 export const AGY_LEGACY_HOME_REL = ".gemini/antigravity";
 export const AGY_MCP_CONFIG_REL = ".gemini/config/mcp_config.json";
+export const AGY_OAUTH_TOKEN_REL = `${AGY_CLI_HOME_REL}/antigravity-oauth-token`;
+export const AGY_ACP_AUTH_STATE_REL = `${AGY_CLI_HOME_REL}/cache/acp-auth-state.json`;
+export const AGY_JETSKI_OAUTH_TOKEN_REL = ".gemini/jetski-standalone-oauth-token";
+export const AGY_LEGACY_OAUTH_CREDS_REL = ".gemini/oauth_creds.json";
+export const AGY_OAUTH_CREDENTIAL_RELS: readonly string[] = [
+  AGY_OAUTH_TOKEN_REL,
+  AGY_JETSKI_OAUTH_TOKEN_REL,
+  AGY_LEGACY_OAUTH_CREDS_REL,
+];
+export const AGY_LOGOUT_CLEANUP_RELS: readonly string[] = [
+  ...AGY_OAUTH_CREDENTIAL_RELS,
+  AGY_ACP_AUTH_STATE_REL,
+];
 export const AGY_CHECKLIST_TOOL = "update_steps";
 
 const STANDARD_EFFORTS: readonly string[] = ["low", "medium", "high"];
@@ -25,8 +38,8 @@ export default defineVendor({
   },
   home: {
     dirs: [".gemini"],
-    readonlySecrets: [".gemini/oauth_creds.json", ".gemini/mcp-oauth-tokens.json"],
-    catalogWatchPaths: [`${AGY_CLI_HOME_REL}/settings.json`, `${AGY_CLI_HOME_REL}/antigravity-oauth-token`, ".gemini/oauth_creds.json"],
+    readonlySecrets: [AGY_LEGACY_OAUTH_CREDS_REL, ".gemini/mcp-oauth-tokens.json"],
+    catalogWatchPaths: [`${AGY_CLI_HOME_REL}/settings.json`, ...AGY_OAUTH_CREDENTIAL_RELS],
   },
   models: {
     bundled: [

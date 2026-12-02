@@ -20,7 +20,9 @@ import {
   type BrowserCaptureSession,
 } from "../_common/setup/browser-capture.ts";
 import { readBoundedJsonObject, writePrivateFileAtomic } from "../_common/setup/file-helpers.ts";
+import { formatLogoutFailure, isAlreadySignedOutMessage, isEnoentError } from "../_common/setup/logout.ts";
 import { agyCliDataDir } from "./paths.ts";
+import { AGY_LOGOUT_CLEANUP_RELS, AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 
 const AGY_POSIX_INSTALL_URL = "https://antigravity.google/cli/install.sh";
 const AGY_WINDOWS_INSTALL_URL = "https://antigravity.google/cli/install.ps1";
@@ -82,14 +84,19 @@ export function patchAgySettingsModelProvider(
 }
 
 function readAgyOauthEmail(userHome: string): string | null {
-  const credsPath = joinByStyle(userHome, ".gemini", "oauth_creds.json");
-  const obj = readBoundedJsonObject(credsPath);
-  if (!obj) return null;
-  for (const field of ["email", "account", "user_email"]) {
-    const val = obj[field];
-    if (typeof val === "string" && val.trim() !== "") return val.trim();
+  for (const rel of AGY_OAUTH_CREDENTIAL_RELS) {
+    const obj = readBoundedJsonObject(joinByStyle(userHome, rel));
+    if (!obj) continue;
+    for (const field of ["email", "account", "user_email"]) {
+      const val = obj[field];
+      if (typeof val === "string" && val.trim() !== "") return val.trim();
+    }
   }
   return null;
+}
+
+function hasAgyOauthCredentialFile(userHome: string): boolean {
+  return AGY_OAUTH_CREDENTIAL_RELS.some((rel) => existsSync(joinByStyle(userHome, rel)));
 }
 
 interface AgyAcpRpcOptions {
@@ -120,7 +127,7 @@ function onAgyAcpMessage(
       `${JSON.stringify({
         jsonrpc: "2.0",
         id: 2,
-        method: method === "logout" ? "auth/logout" : "authenticate",
+        method,
         params,
       })}\n`,
     );
@@ -190,7 +197,14 @@ function driveAgyAcpRpc(
       }
     };
 
-    const onAbort = () => finish(new Error("cancelled"));
+    const onAbort = () => {
+      const reason = signal.reason;
+      const err =
+        reason instanceof Error && reason.name === "TimeoutError"
+          ? new Error(`Antigravity ${method} timed out`)
+          : new Error("cancelled");
+      finish(err);
+    };
     signal.addEventListener("abort", onAbort, { once: true });
 
     child.once("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
@@ -244,7 +258,13 @@ function driveAgyAcpRpc(
 
 async function runAgyAcpRpc(options: AgyAcpRpcOptions): Promise<void> {
   const { baseEnv, platform, hooks, signal } = options;
-  if (signal.aborted) throw new Error("cancelled");
+  if (signal.aborted) {
+    const reason = signal.reason;
+    if (reason instanceof Error && reason.name === "TimeoutError") {
+      throw new Error(`Antigravity ${options.method} timed out`);
+    }
+    throw new Error("cancelled");
+  }
 
   let urlEmitted = false;
   const emitUrl = (url: string) => {
@@ -294,7 +314,7 @@ export const agySetupAdapter: VendorSetupAdapter = {
         methods: AGY_AUTH_METHODS,
       };
     }
-    const hasOauthFile = existsSync(joinByStyle(ctx.userHome, ".gemini", "oauth_creds.json"));
+    const hasOauthFile = hasAgyOauthCredentialFile(ctx.userHome);
     if (ctx.availability === "available" || hasOauthFile) {
       return {
         accountSummary: "Signed in",
@@ -336,22 +356,46 @@ export const agySetupAdapter: VendorSetupAdapter = {
   async signOut(ctx) {
     ctx.secrets.remove("agy");
     patchAgySettingsModelProvider(ctx.userHome, "clear", ctx.platform);
-    const oauthFile = joinByStyle(ctx.userHome, ".gemini", "oauth_creds.json");
-    if (existsSync(oauthFile)) {
+
+    let rpcError: unknown = null;
+    if (ctx.installed()) {
       try {
-        rmSync(oauthFile, { force: true });
-      } catch {
+        await runAgyAcpRpc({
+          agyPath: ctx.executablePath(),
+          cwd: ctx.userHome,
+          baseEnv: ctx.env(),
+          platform: ctx.platform,
+          method: "logout",
+          params: {},
+          signal: AbortSignal.timeout(PROVIDER_LOGOUT_TIMEOUT_MS),
+        });
+      } catch (err) {
+        rpcError = err;
       }
     }
-    if (!ctx.installed()) return;
-    await runAgyAcpRpc({
-      agyPath: ctx.executablePath(),
-      cwd: ctx.userHome,
-      baseEnv: ctx.env(),
-      platform: ctx.platform,
-      method: "logout",
-      params: {},
-      signal: AbortSignal.timeout(PROVIDER_LOGOUT_TIMEOUT_MS),
-    }).catch(() => undefined);
+
+    const cleanupErrors: string[] = [];
+    for (const rel of AGY_LOGOUT_CLEANUP_RELS) {
+      const filePath = joinByStyle(ctx.userHome, rel);
+      try {
+        rmSync(filePath, { force: true });
+      } catch (err) {
+        if (!isEnoentError(err)) {
+          cleanupErrors.push(`${rel}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+
+    if (cleanupErrors.length > 0) {
+      throw new Error(formatLogoutFailure("Antigravity", cleanupErrors.join("; ")));
+    }
+    if (rpcError !== null) {
+      const detail = rpcError instanceof Error ? rpcError.message : String(rpcError);
+      const ignorable =
+        (isEnoentError(rpcError) || isAlreadySignedOutMessage(detail)) && !hasAgyOauthCredentialFile(ctx.userHome);
+      if (!ignorable) {
+        throw new Error(formatLogoutFailure("Antigravity", detail));
+      }
+    }
   },
 };

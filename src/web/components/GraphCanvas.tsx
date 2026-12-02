@@ -1,41 +1,48 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import type { TaskNodeKey } from "../../shared/index.ts";
+import type { Message, TaskGraph, TaskNode, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import {
-  activeFrontierScrollLeftOf,
+  activeFrontierStepsOf,
   causalSetsOf,
-  compactLinearLayoutOf,
-  graphPresentationOf,
-  horizontalDagLayoutOf,
+  compactStickyLayoutOf,
   isEdgeHighlighted,
-  minimapGeometryOf,
+  wideStickyLayoutOf,
   type CausalSets,
   type DagLayout,
+  type FlowStep,
   type GraphFlow,
-  type PlacedDagNode,
 } from "../graph-flow.ts";
-import { cn } from "../lib/utils.ts";
-import { GRAPH_EDGE_FADE_THRESHOLD_PX, GRAPH_FLOW_REM, GRAPH_MINIMAP_MIN_LENS_PX } from "../limits.ts";
+import { useAccentColor } from "../lib/accent-scope.tsx";
+import { sendColorsOf } from "../lib/palette.ts";
+import { STICKY_COMPACT_DEFAULT_WIDTH_PX, STICKY_FRONTIER_MAX_ROWS } from "../limits.ts";
+import type { WorkerEntry } from "../selectors.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
-import { WORK_STATUS_LABEL, WORK_STATUS_META } from "../work-status.ts";
+import { WORK_STATUS_META } from "../work-status.ts";
+import { resolveBoundWorker } from "./GateDecisionCard.tsx";
+import { chatCardIdOf } from "./GraphStepInspector.tsx";
+import { CompactStickyNote, StickyHoverPopover, WideStickyCard } from "./StickyNoteParts.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
+
+const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
 
 export interface GraphCanvasProps {
   flow: GraphFlow;
-  /** Expanded split pane uses slightly wider cards and gaps. */
   wide?: boolean;
-  /** Currently selected step key for causal spotlight and active ring. */
+  graph?: TaskGraph;
+  workerByKey?: ReadonlyMap<WorkerId, WorkerEntry>;
+  asks?: readonly Message[];
   selectedKey?: TaskNodeKey | null;
-  /** Incrementing nonce tells the canvas to scroll selectedKey into view. */
   scrollToSelectedNonce?: number;
-  /** Omit for read-only historical graphs in Completed. */
+  /** Suppresses the watch wait row when GraphDeliveryRow already renders below an all-done graph. */
+  hasDeliveryRow?: boolean;
   onSelectStep?: (key: TaskNodeKey) => void;
+  onOpenWorkerById?: (workerId: WorkerId) => void;
 }
 
 function useCanvasMetrics(box: HTMLDivElement | null): { width: number; remPx: number } {
   const [remPx, setRemPx] = useState<number>(() => readRootRemPx());
-  const [width, setWidth] = useState<number>(0);
+  const [width, setWidth] = useState<number>(STICKY_COMPACT_DEFAULT_WIDTH_PX);
 
   useEffect(() => {
     const sync = () => setRemPx(readRootRemPx());
@@ -50,13 +57,11 @@ function useCanvasMetrics(box: HTMLDivElement | null): { width: number; remPx: n
   }, []);
 
   useLayoutEffect(() => {
-    if (box === null) {
-      setWidth(0);
-      return;
-    }
+    if (box === null) return;
     const update = (next: number) => {
-      const safe = Number.isFinite(next) && next > 0 ? next : 0;
-      setWidth((prev) => (Math.abs(prev - safe) < 0.5 ? prev : safe));
+      if (!Number.isFinite(next) || !(next > 0)) return;
+      const snapped = Math.round(next);
+      setWidth((prev) => (Math.abs(prev - snapped) < 1 ? prev : snapped));
     };
     update(box.clientWidth || box.getBoundingClientRect().width);
     if (typeof ResizeObserver === "undefined") return;
@@ -72,243 +77,192 @@ function useCanvasMetrics(box: HTMLDivElement | null): { width: number; remPx: n
   return { width, remPx };
 }
 
-function DagCard({
-  node,
-  singleLine,
-  selected,
+function WideStickyStage({
+  layout,
   causal,
-  interactive,
-  onSelect,
-  onHover,
+  nodeByKey,
+  workerByKey,
+  selectedKey,
+  scrollerRef,
+  onEnter,
+  onLeave,
+  onFocusVisible,
+  onBlur,
+  onActivateStep,
+  onOpenWorkerById,
 }: {
-  node: PlacedDagNode;
-  singleLine: boolean;
-  selected: boolean;
+  layout: DagLayout;
   causal: CausalSets;
-  interactive: boolean;
-  onSelect?: (key: TaskNodeKey) => void;
-  onHover?: (key: TaskNodeKey | null) => void;
+  nodeByKey: ReadonlyMap<TaskNodeKey, TaskNode> | null;
+  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
+  selectedKey: TaskNodeKey | null;
+  scrollerRef: React.RefObject<HTMLDivElement | null>;
+  onEnter: (key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => void;
+  onLeave: () => void;
+  onFocusVisible: (key: TaskNodeKey, el: HTMLElement) => void;
+  onBlur: () => void;
+  onActivateStep: (key: TaskNodeKey) => void;
+  onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
 }): React.ReactElement {
-  const pill = WORK_STATUS_META[node.status].pillLabel;
-  const dimmed = causal.active !== null && !causal.active.has(node.key);
-  const causalRole = selected
-    ? "selected"
-    : causal.ancestors.has(node.key)
-      ? "upstream"
-      : causal.descendants.has(node.key)
-        ? "downstream"
-        : undefined;
-  const hasTopRow = !singleLine && pill !== null;
-  const style: React.CSSProperties = { left: node.x, top: node.y, width: node.w, height: node.h };
-  const cardClass = cn(
-    "work-dag-node",
-    singleLine ? "work-dag-node-single" : hasTopRow ? "work-dag-node-stacked" : "work-dag-node-row",
-    interactive && "work-dag-node-interactive",
-    selected && "work-dag-node-selected",
-    dimmed && "work-dag-dimmed",
-  );
-
-  const content = singleLine ? (
-    <>
-      <WorkStatusIcon status={node.status} />
-      <span className="work-dag-title work-dag-title-single" title={node.title}>
-        {node.title}
-      </span>
-      {pill !== null && (
-        <span className="work-status-pill" data-status={node.status}>
-          {pill}
-        </span>
-      )}
-    </>
-  ) : hasTopRow ? (
-    <>
-      <span className="work-dag-node-top">
-        <WorkStatusIcon status={node.status} />
-        <span className="work-status-pill" data-status={node.status}>
-          {pill}
-        </span>
-      </span>
-      <span className="work-dag-title" title={node.title}>
-        {node.title}
-      </span>
-    </>
-  ) : (
-    <>
-      <WorkStatusIcon status={node.status} className="work-dag-row-icon" />
-      <span className="work-dag-title" title={node.title}>
-        {node.title}
-      </span>
-    </>
-  );
-
-  if (interactive && onSelect !== undefined) {
-    return (
-      <button
-        type="button"
-        data-step-key={node.key}
-        data-status={node.status}
-        data-selected={selected ? "true" : undefined}
-        data-causal={causalRole}
-        data-dimmed={dimmed ? "true" : undefined}
-        aria-label={`${node.title}, ${WORK_STATUS_LABEL[node.status]}`}
-        aria-pressed={selected}
-        title={node.title}
-        style={style}
-        onClick={() => onSelect(node.key)}
-        onPointerEnter={() => onHover?.(node.key)}
-        onPointerLeave={() => onHover?.(null)}
-        className={cardClass}
-      >
-        {content}
-      </button>
-    );
-  }
-
   return (
-    <div
-      data-step-key={node.key}
-      data-status={node.status}
-      data-causal={causalRole}
-      data-dimmed={dimmed ? "true" : undefined}
-      title={node.title}
-      style={style}
-      className={cardClass}
-    >
-      {content}
-      <span className="sr-only">{WORK_STATUS_LABEL[node.status]}</span>
+    <div ref={scrollerRef} data-graph-scroller className="sticky-wide-scroller">
+      <div className="sticky-wide-canvas" style={{ width: layout.width, height: layout.height }}>
+        <svg
+          aria-hidden="true"
+          width={layout.width}
+          height={layout.height}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          className="sticky-svg"
+        >
+          {layout.edges.map((edge) => {
+            const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
+            const dimmed = causal.active !== null && !highlighted;
+            const activeStroke = causal.active !== null && highlighted;
+            const stroke = activeStroke ? "var(--send-ink)" : edge.visual.color;
+            const strokeWidth = activeStroke ? edge.visual.width + 0.35 : edge.visual.width;
+            return (
+              <g
+                key={`${edge.fromKey}->${edge.toKey}`}
+                data-edge-from={edge.fromKey}
+                data-edge-to={edge.toKey}
+                data-edge-tone={edge.visual.tone}
+                data-dimmed={dimmed ? "true" : undefined}
+                className="sticky-edge"
+                opacity={dimmed ? 0.18 : 1}
+              >
+                <path
+                  d={edge.d}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={edge.visual.dash || undefined}
+                  strokeLinecap="round"
+                />
+                {edge.arrowD !== undefined && (
+                  <path
+                    d={edge.arrowD}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+              </g>
+            );
+          })}
+        </svg>
+        {layout.nodes.map((placed) => {
+          const realNode = nodeByKey?.get(placed.key) ?? null;
+          const bound = realNode !== null ? resolveBoundWorker(realNode, workerByKey) : { workerId: null, worker: null };
+          const dimmed = causal.active !== null && !causal.active.has(placed.key);
+          const canOpenWorker = bound.workerId !== null && onOpenWorkerById !== undefined;
+          return (
+            <WideStickyCard
+              key={placed.key}
+              node={placed}
+              workerId={bound.workerId}
+              selected={selectedKey === placed.key}
+              dimmed={dimmed}
+              onEnter={(ev) => onEnter(placed.key, ev)}
+              onLeave={onLeave}
+              onFocusVisible={(el) => onFocusVisible(placed.key, el)}
+              onBlur={onBlur}
+              onClick={() => onActivateStep(placed.key)}
+              onOpenWorkerClick={canOpenWorker ? () => onOpenWorkerById(bound.workerId!) : undefined}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-function MinimapBar({
-  layout,
-  causal,
-  selectedKey,
-  availableWidth,
-  remPx,
-  lens,
-  onJumpRatio,
-  onFocusActive,
-  onScrollStart,
+function StickyFrontierStrip({
+  visibleFrontier,
+  overflow,
+  watchWait,
+  waitingPmStep,
+  nodeByKey,
+  workerByKey,
+  hoverKey,
+  onHoverStep,
+  onActivateStep,
 }: {
-  layout: DagLayout;
-  causal: CausalSets;
-  selectedKey: TaskNodeKey | null;
-  availableWidth: number;
-  remPx: number;
-  lens: { left: number; width: number };
-  onJumpRatio: (ratio: number) => void;
-  onFocusActive: () => void;
-  onScrollStart: () => void;
-}): React.ReactElement {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
-  const paperPadPx = Math.round(GRAPH_FLOW_REM.paperPadInline * remPx);
-  const mmW = Math.max(200, Math.round(availableWidth - paperPadPx));
-  const mmH = Math.round(GRAPH_FLOW_REM.minimapH * remPx);
-  const mmPad = Math.round(GRAPH_FLOW_REM.minimapPad * remPx);
-  const mm = useMemo(() => minimapGeometryOf(layout, mmW, mmH, mmPad), [layout, mmW, mmH, mmPad]);
-
-  const jumpAt = useCallback(
-    (clientX: number) => {
-      const stage = stageRef.current;
-      if (stage === null) return;
-      const rect = stage.getBoundingClientRect();
-      if (!(rect.width > 0)) return;
-      const svgX = ((clientX - rect.left) / rect.width) * mm.width;
-      const contentSpan = Math.max(1, layout.width * mm.scale);
-      const ratio = (svgX - mm.offX) / contentSpan;
-      onJumpRatio(Math.max(0, Math.min(1, ratio)));
-    },
-    [layout.width, mm.offX, mm.scale, mm.width, onJumpRatio],
-  );
-
-  const lensLeft = Math.max(1, Math.min(mm.width - 10, mm.offX + lens.left * layout.width * mm.scale));
-  const lensW = Math.max(
-    GRAPH_MINIMAP_MIN_LENS_PX,
-    Math.min(mm.width - lensLeft - 1, lens.width * layout.width * mm.scale),
-  );
-
+  visibleFrontier: readonly FlowStep[];
+  overflow: number;
+  watchWait: { watchId: number; body: string } | null;
+  waitingPmStep: FlowStep | null;
+  nodeByKey: ReadonlyMap<TaskNodeKey, TaskNode> | null;
+  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
+  hoverKey: TaskNodeKey | null;
+  onHoverStep: (key: TaskNodeKey | null) => void;
+  onActivateStep: (key: TaskNodeKey) => void;
+}): React.ReactElement | null {
+  if (visibleFrontier.length === 0 && watchWait === null) return null;
   return (
-    <div className="work-minimap-bar" data-minimap-bar>
-      <div className="work-minimap-head">
-        <span className="text-xs font-medium text-muted-foreground">Overview</span>
-        <div className="flex items-center gap-1.5 pointer-coarse:gap-2">
-          <button type="button" className="work-minimap-btn touch-target" onClick={onFocusActive}>
-            Focus active
+    <div className="sticky-frontier-strip" data-frontier-strip>
+      {visibleFrontier.map((step, idx, arr) => {
+        const pill = WORK_STATUS_META[step.status].pillLabel;
+        const realNode = nodeByKey?.get(step.key) ?? null;
+        const bound = realNode !== null ? resolveBoundWorker(realNode, workerByKey) : { workerId: null, worker: null };
+        const showOverflow = idx === arr.length - 1 && overflow > 0;
+        return (
+          <button
+            key={step.key}
+            type="button"
+            className="sticky-frontier-row pointer-coarse:min-h-11"
+            data-frontier-key={step.key}
+            data-hovered={hoverKey === step.key ? "true" : undefined}
+            onPointerEnter={(ev) => {
+              if (ev.pointerType !== "touch") onHoverStep(step.key);
+            }}
+            onPointerLeave={() => onHoverStep(null)}
+            onClick={() => onActivateStep(step.key)}
+          >
+            <WorkStatusIcon status={step.status} />
+            <span className="sticky-frontier-title" title={step.title}>
+              {step.title}
+            </span>
+            <span className="sticky-frontier-right">
+              {(step.status === "waiting" || step.status === "flagged" || step.status === "failed") && pill !== null ? (
+                <span className="work-status-pill" data-status={step.status}>
+                  {pill}
+                </span>
+              ) : bound.workerId !== null ? (
+                <span>#{bound.workerId}</span>
+              ) : null}
+              {showOverflow && <span className="sticky-frontier-more">+{overflow}</span>}
+            </span>
           </button>
-          <button type="button" className="work-minimap-btn touch-target" onClick={onScrollStart}>
-            Start
-          </button>
-        </div>
-      </div>
-      <div
-        ref={stageRef}
-        role="presentation"
-        data-minimap-stage
-        className="work-minimap-stage"
-        style={{ height: mmH }}
-        onPointerDown={(event) => {
-          draggingRef.current = true;
-          jumpAt(event.clientX);
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          if (draggingRef.current) jumpAt(event.clientX);
-        }}
-        onPointerUp={() => {
-          draggingRef.current = false;
-        }}
-        onPointerCancel={() => {
-          draggingRef.current = false;
-        }}
-      >
-        <svg className="block h-full w-full" viewBox={`0 0 ${mm.width} ${mm.height}`} preserveAspectRatio="none" aria-hidden="true">
-          {mm.edges.map((edge) => {
-            const dimmed = causal.active !== null && !isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
-            return (
-              <path
-                key={`${edge.fromKey}->${edge.toKey}`}
-                d={edge.d}
-                fill="none"
-                stroke={edge.color}
-                strokeWidth={causal.active !== null && !dimmed ? 1.5 : 1}
-                strokeDasharray={edge.dash || undefined}
-                opacity={dimmed ? 0.22 : 1}
-              />
-            );
-          })}
-          {mm.nodes.map((node) => {
-            const dimmed = causal.active !== null && !causal.active.has(node.key);
-            const selected = selectedKey === node.key;
-            return (
-              <rect
-                key={node.key}
-                x={node.x}
-                y={node.y}
-                width={node.w}
-                height={node.h}
-                rx={2.5}
-                fill={node.fill}
-                opacity={dimmed ? 0.22 : 1}
-                stroke={selected ? "var(--select-line)" : undefined}
-                strokeWidth={selected ? 1.5 : undefined}
-              />
-            );
-          })}
-          <rect
-            data-minimap-lens
-            x={lensLeft}
-            y={2}
-            width={lensW}
-            height={Math.max(8, mm.height - 4)}
-            rx={4}
-            fill="var(--graph-lens-bg)"
-            stroke="var(--graph-lens-border)"
-            strokeWidth={1.5}
-          />
-        </svg>
-      </div>
+        );
+      })}
+      {watchWait !== null && waitingPmStep !== null && (
+        <button
+          type="button"
+          className="sticky-frontier-row pointer-coarse:min-h-11"
+          data-frontier-watch={watchWait.watchId}
+          data-hovered={hoverKey === waitingPmStep.key ? "true" : undefined}
+          onPointerEnter={(ev) => {
+            if (ev.pointerType !== "touch") onHoverStep(waitingPmStep.key);
+          }}
+          onPointerLeave={() => onHoverStep(null)}
+          onClick={() => onActivateStep(waitingPmStep.key)}
+        >
+          <WorkStatusIcon status="waiting_pm" />
+          <span
+            className="sticky-frontier-title sticky-frontier-muted"
+            title={`Waiting for #${watchWait.watchId}: ${watchWait.body}`}
+          >
+            {`Waiting for #${watchWait.watchId}: ${watchWait.body}`}
+          </span>
+          <span className="sticky-frontier-right">
+            <span className="work-status-pill" data-status="waiting_pm">
+              {WORK_STATUS_META.waiting_pm.pillLabel}
+            </span>
+          </span>
+        </button>
+      )}
     </div>
   );
 }
@@ -316,227 +270,218 @@ function MinimapBar({
 export const GraphCanvas = memo(function GraphCanvas({
   flow,
   wide = false,
+  graph,
+  workerByKey = EMPTY_WORKERS,
+  asks,
   selectedKey = null,
   scrollToSelectedNonce = 0,
+  hasDeliveryRow = false,
   onSelectStep,
+  onOpenWorkerById,
 }: GraphCanvasProps): React.ReactElement {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const dragStateRef = useRef<{ active: boolean; startX: number; startScroll: number }>({ active: false, startX: 0, startScroll: 0 });
-  const centeredOnceRef = useRef(false);
   const [hoverKey, setHoverKey] = useState<TaskNodeKey | null>(null);
-  const [scrollState, setScrollState] = useState({ leftRatio: 0, widthRatio: 1, fadeLeft: false, fadeRight: false });
-
+  const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
+  const accentColor = useAccentColor();
   const { width: paperWidth, remPx } = useCanvasMetrics(box);
-  const innerAvailW = Math.max(0, paperWidth - Math.round(GRAPH_FLOW_REM.paperPadInline * remPx));
-  const horizontal = useMemo(() => horizontalDagLayoutOf(flow, { wide, remPx }), [flow, wide, remPx]);
-  const presentation = useMemo(
-    () => graphPresentationOf(flow, horizontal.width, innerAvailW),
-    [flow, horizontal.width, innerAvailW],
-  );
-  const activeLayout = useMemo(
-    () => (presentation.mode === "compact-linear" ? compactLinearLayoutOf(flow, innerAvailW, remPx) : horizontal),
-    [presentation.mode, flow, innerAvailW, remPx, horizontal],
-  );
 
-  const focusKey = selectedKey ?? hoverKey;
+  const nodeByKey = useMemo(
+    () => (graph === undefined ? null : new Map(graph.nodes.map((n) => [n.key, n]))),
+    [graph],
+  );
+  const wideLayout = useMemo(() => (wide ? wideStickyLayoutOf(flow, remPx) : null), [wide, flow, remPx]);
+  const compactLayout = useMemo(() => (wide ? null : compactStickyLayoutOf(flow, paperWidth)), [wide, flow, paperWidth]);
+  const focusKey = hoverKey ?? selectedKey;
   const causal = useMemo(() => causalSetsOf(flow, focusKey), [flow, focusKey]);
+  const frontierSteps = useMemo(() => activeFrontierStepsOf(flow), [flow]);
 
-  const syncScrollState = useCallback(() => {
-    const scroller = scrollerRef.current;
-    if (scroller === null) return;
-    const cw = scroller.clientWidth;
-    const sw = scroller.scrollWidth;
-    const sl = scroller.scrollLeft;
-    if (!(sw > 0) || !(cw > 0)) return;
-    const widthRatio = Math.min(1, cw / sw);
-    const maxScroll = Math.max(1, sw - cw);
-    const leftRatio = sw <= cw ? 0 : (sl / maxScroll) * Math.max(0, 1 - widthRatio);
-    const fadeLeft = sl > GRAPH_EDGE_FADE_THRESHOLD_PX;
-    const fadeRight = sl < sw - cw - GRAPH_EDGE_FADE_THRESHOLD_PX;
-    setScrollState((prev) =>
-      Math.abs(prev.leftRatio - leftRatio) < 0.002 &&
-      Math.abs(prev.widthRatio - widthRatio) < 0.002 &&
-      prev.fadeLeft === fadeLeft &&
-      prev.fadeRight === fadeRight
-        ? prev
-        : { leftRatio, widthRatio, fadeLeft, fadeRight },
-    );
+  const clearHover = useCallback(() => {
+    setHoverKey(null);
+    setHoverRect(null);
   }, []);
 
-  const focusActiveFrontier = useCallback(() => {
-    const scroller = scrollerRef.current;
-    if (scroller === null || presentation.mode !== "horizontal") return;
-    scroller.scrollLeft = activeFrontierScrollLeftOf(activeLayout, scroller.clientWidth, scroller.scrollWidth);
-    syncScrollState();
-  }, [activeLayout, presentation.mode, syncScrollState]);
-
-  const scrollToStart = useCallback(() => {
-    const scroller = scrollerRef.current;
-    if (scroller === null) return;
-    scroller.scrollLeft = 0;
-    syncScrollState();
-  }, [syncScrollState]);
-
-  const jumpToRatio = useCallback(
-    (ratio: number) => {
-      const scroller = scrollerRef.current;
-      if (scroller === null) return;
-      const target = ratio * scroller.scrollWidth - scroller.clientWidth / 2;
-      scroller.scrollLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, target));
-      syncScrollState();
-    },
-    [syncScrollState],
-  );
-
-  useLayoutEffect(() => {
-    if (!presentation.showMinimap) {
-      centeredOnceRef.current = false;
-      return;
-    }
-    if (!centeredOnceRef.current) {
-      centeredOnceRef.current = true;
-      focusActiveFrontier();
-    } else {
-      syncScrollState();
-    }
-  }, [presentation.showMinimap, focusActiveFrontier, syncScrollState]);
+  useEffect(() => {
+    if (hoverKey !== null && !flow.byKey.has(hoverKey)) clearHover();
+  }, [hoverKey, flow.byKey, clearHover]);
 
   useEffect(() => {
-    if (scrollToSelectedNonce === 0 || selectedKey === null || !presentation.showMinimap) return;
-    const scroller = scrollerRef.current;
-    const node = activeLayout.byKey.get(selectedKey);
-    if (scroller === null || node === undefined) return;
-    const target = node.x + node.w / 2 - scroller.clientWidth / 2;
-    scroller.scrollLeft = Math.max(0, Math.min(scroller.scrollWidth - scroller.clientWidth, target));
-    syncScrollState();
-  }, [scrollToSelectedNonce, selectedKey, presentation.showMinimap, activeLayout, syncScrollState]);
+    if (hoverKey === null) return;
+    const onScroll = () => clearHover();
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => window.removeEventListener("scroll", onScroll, { capture: true });
+  }, [hoverKey, clearHover]);
 
   useEffect(() => {
-    if (selectedKey !== null) setHoverKey(null);
-  }, [selectedKey]);
+    if (!wide || scrollToSelectedNonce === 0 || selectedKey === null || wideLayout === null) return;
+    const scroller = scrollerRef.current;
+    const placed = wideLayout.byKey.get(selectedKey);
+    if (scroller === null || placed === undefined) return;
+    const target = placed.x + placed.w / 2 - scroller.clientWidth / 2;
+    scroller.scrollLeft = Math.max(0, Math.min(Math.max(0, scroller.scrollWidth - scroller.clientWidth), target));
+  }, [wide, scrollToSelectedNonce, selectedKey, wideLayout]);
 
-  const handleHover = useCallback(
-    (key: TaskNodeKey | null) => {
-      if (selectedKey !== null || onSelectStep === undefined) return;
-      setHoverKey(key);
+  const handleNoteEnter = useCallback((key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => {
+    if (ev.pointerType === "touch") return;
+    setHoverKey(key);
+    setHoverRect(ev.currentTarget.getBoundingClientRect());
+  }, []);
+
+  const handleNoteFocus = useCallback((key: TaskNodeKey, el: HTMLElement) => {
+    setHoverKey(key);
+    setHoverRect(el.getBoundingClientRect());
+  }, []);
+
+  const handleStepActivate = useCallback(
+    (key: TaskNodeKey) => {
+      clearHover();
+      onSelectStep?.(key);
     },
-    [selectedKey, onSelectStep],
+    [clearHover, onSelectStep],
   );
 
-  const singleLine = presentation.mode === "compact-linear";
+  // Portals mount on document.body outside AccentScope, so forward the four --send* tokens explicitly.
+  const accentStyle = useMemo<React.CSSProperties>(() => {
+    if (accentColor !== null) {
+      const send = sendColorsOf(accentColor);
+      return {
+        "--send": send.rest,
+        "--send-hover": send.hover,
+        "--send-press": send.press,
+        "--send-ink": send.ink,
+      } as React.CSSProperties;
+    }
+    if (box === null || typeof getComputedStyle !== "function") return {};
+    const cs = getComputedStyle(box);
+    const vars: Record<string, string> = {};
+    for (const name of ["--send", "--send-hover", "--send-press", "--send-ink"]) {
+      const val = cs.getPropertyValue(name).trim();
+      if (val) vars[name] = val;
+    }
+    return vars as React.CSSProperties;
+  }, [accentColor, box]);
+
+  const hoveredStep = hoverKey !== null ? (flow.byKey.get(hoverKey) ?? null) : null;
+  const hoveredNode = hoverKey !== null && nodeByKey !== null ? (nodeByKey.get(hoverKey) ?? null) : null;
+  const hoveredWorkerId = hoveredNode !== null ? resolveBoundWorker(hoveredNode, workerByKey).workerId : null;
+  const hoveredHasChat =
+    hoveredNode !== null && graph !== undefined && chatCardIdOf(hoveredNode, graph.status, asks, graph.id) !== null;
+  const panelElement = box?.closest<HTMLElement>("aside.work-panel") ?? null;
+
+  const hoverPopover =
+    hoveredStep !== null && hoverRect !== null ? (
+      <StickyHoverPopover
+        step={hoveredStep}
+        node={hoveredNode}
+        graphStatus={graph?.status ?? "completed"}
+        deliveryWatch={graph?.deliveryWatch}
+        workerId={hoveredWorkerId}
+        hasChatCard={hoveredHasChat}
+        anchorRect={hoverRect}
+        panelElement={panelElement}
+        accentStyle={accentStyle}
+      />
+    ) : null;
+
+  if (wide && wideLayout !== null) {
+    return (
+      <div ref={setBox} data-graph-canvas data-graph-mode="wide" className="work-graph-paper">
+        <WideStickyStage
+          layout={wideLayout}
+          causal={causal}
+          nodeByKey={nodeByKey}
+          workerByKey={workerByKey}
+          selectedKey={selectedKey}
+          scrollerRef={scrollerRef}
+          onEnter={handleNoteEnter}
+          onLeave={clearHover}
+          onFocusVisible={handleNoteFocus}
+          onBlur={clearHover}
+          onActivateStep={handleStepActivate}
+          onOpenWorkerById={onOpenWorkerById}
+        />
+        {hoverPopover}
+      </div>
+    );
+  }
+
+  const layout = compactLayout!;
   const interactive = onSelectStep !== undefined;
+  const activeGraph = graph !== undefined && graph.status === "active";
+  const waitingPmStep = activeGraph ? (flow.steps.find((s) => s.status === "waiting_pm") ?? null) : null;
+  const watchWait =
+    activeGraph && !hasDeliveryRow && graph.deliveryWatch !== undefined && waitingPmStep !== null ? graph.deliveryWatch : null;
+  const maxStepRows = watchWait !== null ? STICKY_FRONTIER_MAX_ROWS - 1 : STICKY_FRONTIER_MAX_ROWS;
+  const visibleFrontier = activeGraph ? frontierSteps.slice(0, maxStepRows) : [];
+  const frontierOverflow = activeGraph ? Math.max(0, frontierSteps.length - visibleFrontier.length) : 0;
+  const needsCompactScroll = layout.width > paperWidth + 1;
 
   return (
-    <div
-      ref={setBox}
-      data-graph-canvas
-      data-graph-layout={presentation.mode}
-      data-minimap-hidden={presentation.showMinimap ? "false" : "true"}
-      className="work-graph-paper"
-    >
-      {presentation.showMinimap && (
-        <MinimapBar
-          layout={activeLayout}
-          causal={causal}
-          selectedKey={selectedKey}
-          availableWidth={paperWidth}
-          remPx={remPx}
-          lens={{ left: scrollState.leftRatio, width: scrollState.widthRatio }}
-          onJumpRatio={jumpToRatio}
-          onFocusActive={focusActiveFrontier}
-          onScrollStart={scrollToStart}
-        />
-      )}
-      <div className="work-hflow-wrap">
-        {presentation.showMinimap && (
-          <>
-            <div aria-hidden="true" className={cn("work-hflow-fade work-hflow-fade-left", !scrollState.fadeLeft && "opacity-0")} />
-            <div aria-hidden="true" className={cn("work-hflow-fade work-hflow-fade-right", !scrollState.fadeRight && "opacity-0")} />
-          </>
-        )}
-        <div
-          ref={scrollerRef}
-          data-graph-scroller
-          className={cn("work-hflow-scroller", !presentation.showMinimap && "work-hflow-no-scroll")}
-          onScroll={presentation.showMinimap ? syncScrollState : undefined}
-          onPointerDown={(event) => {
-            if (!presentation.showMinimap) return;
-            if ((event.target as Element).closest("button") !== null) return;
-            const scroller = scrollerRef.current;
-            if (scroller === null) return;
-            dragStateRef.current = { active: true, startX: event.clientX, startScroll: scroller.scrollLeft };
-            scroller.setPointerCapture?.(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            if (!dragStateRef.current.active) return;
-            const scroller = scrollerRef.current;
-            if (scroller === null) return;
-            scroller.scrollLeft = dragStateRef.current.startScroll - (event.clientX - dragStateRef.current.startX);
-          }}
-          onPointerUp={() => {
-            dragStateRef.current.active = false;
-          }}
-          onPointerCancel={() => {
-            dragStateRef.current.active = false;
-          }}
-        >
-          <div className="work-dag-canvas" style={{ width: activeLayout.width, height: activeLayout.height }}>
-            <svg
-              aria-hidden="true"
-              width={activeLayout.width}
-              height={activeLayout.height}
-              viewBox={`0 0 ${activeLayout.width} ${activeLayout.height}`}
-              className="work-dag-svg"
-            >
-              {activeLayout.edges.map((edge) => {
-                const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
-                const dimmed = causal.active !== null && !highlighted;
-                const strokeW = causal.active !== null && highlighted ? Math.max(2, edge.visual.width + 0.45) : edge.visual.width;
-                return (
-                  <g
-                    key={`${edge.fromKey}->${edge.toKey}`}
-                    data-edge-from={edge.fromKey}
-                    data-edge-to={edge.toKey}
-                    data-edge-tone={edge.visual.tone}
-                    data-dimmed={dimmed ? "true" : undefined}
-                    className={cn("work-dag-edge", dimmed && "work-dag-dimmed")}
-                  >
-                    <path
-                      d={edge.d}
-                      fill="none"
-                      stroke={edge.visual.color}
-                      strokeWidth={strokeW}
-                      strokeDasharray={edge.visual.dash || undefined}
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d={edge.arrowD}
-                      fill="none"
-                      stroke={edge.visual.color}
-                      strokeWidth={strokeW}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </g>
-                );
-              })}
-            </svg>
-            {activeLayout.nodes.map((node) => (
-              <DagCard
-                key={node.key}
-                node={node}
-                singleLine={singleLine}
-                selected={selectedKey === node.key}
-                causal={causal}
+    <div ref={setBox} data-graph-canvas data-graph-mode="compact" className="work-graph-paper">
+      <div className={needsCompactScroll ? "sticky-stage-scroll" : undefined}>
+        <div className="sticky-stage" style={{ width: needsCompactScroll ? layout.width : "100%", height: layout.height }}>
+          <svg
+            aria-hidden="true"
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            preserveAspectRatio="none"
+            className="sticky-svg"
+          >
+            {layout.edges.map((edge) => {
+              const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
+              const dimmed = causal.active !== null && !highlighted;
+              const activeStroke = causal.active !== null && highlighted;
+              return (
+                <path
+                  key={`${edge.fromKey}->${edge.toKey}`}
+                  data-edge-from={edge.fromKey}
+                  data-edge-to={edge.toKey}
+                  data-edge-tone={edge.visual.tone}
+                  data-dimmed={dimmed ? "true" : undefined}
+                  d={edge.d}
+                  fill="none"
+                  stroke={activeStroke ? "var(--send-ink)" : edge.visual.color}
+                  strokeWidth={activeStroke ? edge.visual.width + 0.35 : edge.visual.width}
+                  strokeDasharray={edge.visual.dash || undefined}
+                  strokeLinecap="round"
+                  className="sticky-edge"
+                  opacity={dimmed ? 0.18 : 1}
+                />
+              );
+            })}
+          </svg>
+          {layout.nodes.map((placed) => {
+            const dimmed = causal.active !== null && !causal.active.has(placed.key);
+            return (
+              <CompactStickyNote
+                key={placed.key}
+                node={placed}
+                hovered={hoverKey === placed.key}
+                dimmed={dimmed}
                 interactive={interactive}
-                onSelect={onSelectStep}
-                onHover={handleHover}
+                onEnter={(ev) => handleNoteEnter(placed.key, ev)}
+                onLeave={clearHover}
+                onFocusVisible={(el) => handleNoteFocus(placed.key, el)}
+                onBlur={clearHover}
+                onClick={interactive ? () => handleStepActivate(placed.key) : undefined}
               />
-            ))}
-          </div>
+            );
+          })}
         </div>
       </div>
+
+      <StickyFrontierStrip
+        visibleFrontier={visibleFrontier}
+        overflow={frontierOverflow}
+        watchWait={watchWait}
+        waitingPmStep={waitingPmStep}
+        nodeByKey={nodeByKey}
+        workerByKey={workerByKey}
+        hoverKey={hoverKey}
+        onHoverStep={setHoverKey}
+        onActivateStep={handleStepActivate}
+      />
+
+      {hoverPopover}
     </div>
   );
 });

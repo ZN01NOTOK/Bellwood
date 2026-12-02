@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
@@ -28,6 +28,48 @@ export interface TaskGraphExpandedPaneProps {
   onReturn: () => void;
   onOpenWorker: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
+  onNeedWorkers?: (ids: WorkerId[]) => void;
+}
+
+function initialSelection(target: TaskGraph | null, key: TaskNodeKey | undefined): TaskNodeKey | null {
+  if (target === null) return null;
+  if (key !== undefined && target.nodes.some((n) => n.key === key)) return key;
+  return target.nodes.find((n) => showStepUserCard(n, target.status))?.key ?? null;
+}
+
+function CancelGraphDialog({
+  open,
+  title,
+  pending,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  pending: boolean;
+  onOpenChange: (next: boolean) => void;
+  onConfirm: () => void;
+}): React.ReactElement {
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
+      <DialogContent title="Cancel this task graph?" className="max-w-110">
+        <p className="text-minor">
+          Unfinished steps in “{title}” won't run. The project manager is told to wrap up any Workers still working. This can't be undone.
+        </p>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="ghost" size="sm" disabled={pending}>
+              Keep going
+            </Button>
+          </DialogClose>
+          <Button variant="destructive" size="sm" disabled={pending} onClick={onConfirm}>
+            {pending && <Loader2 aria-hidden="true" />}
+            Cancel graph
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
@@ -40,6 +82,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   onReturn,
   onOpenWorker,
   onOpenAsk,
+  onNeedWorkers,
 }: TaskGraphExpandedPaneProps): React.ReactElement {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -52,15 +95,12 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
     inFlightRef.current = false;
   };
 
-  const initialSelection = (target: TaskGraph | null, key: TaskNodeKey | undefined): TaskNodeKey | null => {
-    if (target === null) return null;
-    if (key !== undefined && target.nodes.some((n) => n.key === key)) return key;
-    return target.nodes.find((n) => showStepUserCard(n, target.status))?.key ?? null;
-  };
-
   const [selectedKey, setSelectedKey] = useState<TaskNodeKey | null>(() => initialSelection(graph, initialStepKey));
-  const [scrollToSelectedNonce, setScrollToSelectedNonce] = useState(0);
+  const [scrollToSelectedNonce, setScrollToSelectedNonce] = useState(() =>
+    initialSelection(graph, initialStepKey) !== null ? 1 : 0,
+  );
   const [autoFocusDecision, setAutoFocusDecision] = useState(initialStepKey !== undefined);
+  const [pendingWorkerId, setPendingWorkerId] = useState<WorkerId | null>(null);
   const prevInitRef = useRef<{ graphId: number | null; initialStepKey: TaskNodeKey | undefined }>({
     graphId: graph?.id ?? null,
     initialStepKey,
@@ -70,7 +110,9 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
     const graphId = graph?.id ?? null;
     if (prevInitRef.current.graphId === graphId && prevInitRef.current.initialStepKey === initialStepKey) return;
     prevInitRef.current = { graphId, initialStepKey };
-    setSelectedKey(initialSelection(graph, initialStepKey));
+    const next = initialSelection(graph, initialStepKey);
+    setSelectedKey(next);
+    if (next !== null) setScrollToSelectedNonce((n) => n + 1);
     setAutoFocusDecision(initialStepKey !== undefined);
   }, [graph, initialStepKey]);
 
@@ -158,10 +200,36 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
 
   const handleOpenWorker = useCallback(
     (id: ConversationId) => {
+      setPendingWorkerId(null);
       onReturn();
       onOpenWorker(id);
     },
     [onReturn, onOpenWorker],
+  );
+
+  useEffect(() => {
+    if (pendingWorkerId === null) return;
+    const loaded = workerByKey.get(pendingWorkerId);
+    if (loaded !== undefined) {
+      setPendingWorkerId(null);
+      onReturn();
+      onOpenWorker(loaded.conversationId);
+    }
+  }, [pendingWorkerId, workerByKey, onReturn, onOpenWorker]);
+
+  const handleOpenWorkerById = useCallback(
+    (workerId: WorkerId) => {
+      const loaded = workerByKey.get(workerId);
+      if (loaded !== undefined) {
+        handleOpenWorker(loaded.conversationId);
+        return;
+      }
+      if (onNeedWorkers !== undefined) {
+        setPendingWorkerId(workerId);
+        onNeedWorkers([workerId]);
+      }
+    },
+    [workerByKey, handleOpenWorker, onNeedWorkers],
   );
 
   const mobile = layout === "page";
@@ -244,10 +312,14 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
 
         <GraphCanvas
           flow={flow}
-          wide={!mobile}
+          wide
+          graph={graph}
+          workerByKey={workerByKey}
+          {...(asks !== undefined ? { asks } : {})}
           selectedKey={selectedKey}
           scrollToSelectedNonce={scrollToSelectedNonce}
           onSelectStep={handleSelectStep}
+          onOpenWorkerById={handleOpenWorkerById}
         />
 
         {selectedNode !== null && (
@@ -271,29 +343,13 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
         {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleJumpToStep} />}
         {delivery.row !== null && <GraphDeliveryRow row={delivery.row} detail />}
 
-        <Dialog
+        <CancelGraphDialog
           open={graph.status === "active" && confirmingCancel}
-          onOpenChange={(next) => {
-            if (!cancelMutation.isPending) setConfirmingCancel(next);
-          }}
-        >
-          <DialogContent title="Cancel this task graph?" className="max-w-110">
-            <p className="text-minor">
-              Unfinished steps in “{graph.title}” won't run. The project manager is told to wrap up any Workers still working. This can't be undone.
-            </p>
-            <DialogFooter>
-              <DialogClose asChild>
-                <Button variant="ghost" size="sm" disabled={cancelMutation.isPending}>
-                  Keep going
-                </Button>
-              </DialogClose>
-              <Button variant="destructive" size="sm" disabled={cancelMutation.isPending} onClick={() => runExclusive(() => cancelMutation.mutate())}>
-                {cancelMutation.isPending && <Loader2 aria-hidden="true" />}
-                Cancel graph
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+          title={graph.title}
+          pending={cancelMutation.isPending}
+          onOpenChange={setConfirmingCancel}
+          onConfirm={() => runExclusive(() => cancelMutation.mutate())}
+        />
       </div>
     </WorkPanel>
   );

@@ -1,16 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { CompletedWorkItem, TaskNode } from "../shared/index.ts";
 import {
-  activeFrontierScrollLeftOf,
+  activeFrontierStepsOf,
   causalSetsOf,
-  compactLinearLayoutOf,
+  compactStickyLayoutOf,
   completedFlowOf,
   edgeVisualOf,
   graphFlowOf,
-  graphPresentationOf,
-  horizontalDagLayoutOf,
   isEdgeHighlighted,
-  minimapGeometryOf,
+  wideStickyLayoutOf,
 } from "./graph-flow.ts";
 
 function makeNode(
@@ -97,7 +95,42 @@ describe("graphFlowOf", () => {
   });
 });
 
-describe("horizontalDagLayoutOf", () => {
+describe("compactStickyLayoutOf", () => {
+  it("fits a multi-branch left-to-right DAG inside the narrow panel width with cached layout references", () => {
+    const flow = graphFlowOf({
+      nodes: [
+        makeNode("scope", { status: "done", sortOrder: 0 }),
+        makeNode("api", { status: "done", sortOrder: 1 }),
+        makeNode("ui", { status: "running", sortOrder: 2 }),
+        makeNode("flag", { status: "waiting", waitingFor: "pm", waitReason: "flagged", sortOrder: 3 }),
+        makeNode("gate", { status: "waiting", waitingFor: "user", sortOrder: 4 }),
+        makeNode("ship", { status: "pending", sortOrder: 5 }),
+      ],
+      edges: [
+        { fromKey: "scope", toKey: "api" },
+        { fromKey: "scope", toKey: "ui" },
+        { fromKey: "api", toKey: "flag" },
+        { fromKey: "api", toKey: "gate" },
+        { fromKey: "ui", toKey: "ship" },
+        { fromKey: "flag", toKey: "ship" },
+        { fromKey: "gate", toKey: "ship" },
+      ],
+    });
+    const layout = compactStickyLayoutOf(flow, 300);
+    expect(compactStickyLayoutOf(flow, 300)).toBe(layout);
+    expect(layout.width).toBe(300);
+    expect(layout.nodes).toHaveLength(6);
+    for (const n of layout.nodes) {
+      expect(n.x).toBeGreaterThanOrEqual(10);
+      expect(n.x + n.w).toBeLessThanOrEqual(300);
+    }
+    expect(layout.byKey.get("scope")!.x).toBeLessThan(layout.byKey.get("api")!.x);
+    expect(layout.byKey.get("api")!.x).toBeLessThan(layout.byKey.get("gate")!.x);
+    expect(layout.byKey.get("gate")!.x).toBeLessThan(layout.byKey.get("ship")!.x);
+  });
+});
+
+describe("wideStickyLayoutOf", () => {
   it("separates multi-input target ports vertically in source y order so incoming arrowheads never overlap", () => {
     const flow = graphFlowOf({
       nodes: [
@@ -112,8 +145,8 @@ describe("horizontalDagLayoutOf", () => {
         { fromKey: "p3", toKey: "join" },
       ],
     });
-    const layout = horizontalDagLayoutOf(flow, { wide: false, remPx: 16 });
-    expect(horizontalDagLayoutOf(flow, { wide: false, remPx: 16 })).toBe(layout);
+    const layout = wideStickyLayoutOf(flow, 16);
+    expect(wideStickyLayoutOf(flow, 16)).toBe(layout);
     const incoming = layout.edges.filter((e) => e.toKey === "join");
     expect(incoming).toHaveLength(3);
     const portYs = incoming.map((e) => e.targetPortY);
@@ -130,152 +163,18 @@ describe("horizontalDagLayoutOf", () => {
     expect(orderedBySource[1]!.targetPortY).toBeLessThan(orderedBySource[2]!.targetPortY);
   });
 
-  it("scales node geometry proportionally with root remPx for Compact through XL scales", () => {
+  it("scales wide sticky card geometry proportionally with root remPx for Compact through XL scales", () => {
     const flow = graphFlowOf({
       nodes: [makeNode("a", { status: "done", sortOrder: 0 }), makeNode("b", { status: "running", sortOrder: 1 })],
       edges: [{ fromKey: "a", toKey: "b" }],
     });
-    const compact = horizontalDagLayoutOf(flow, { wide: false, remPx: 16 });
-    const xl = horizontalDagLayoutOf(flow, { wide: false, remPx: 20.5 });
+    const compact = wideStickyLayoutOf(flow, 16);
+    const xl = wideStickyLayoutOf(flow, 20.5);
+    expect(compact.nodes[0]!.w).toBe(142);
+    expect(compact.nodes[0]!.h).toBe(50);
     expect(xl.width).toBeGreaterThan(compact.width);
     expect(xl.height).toBeGreaterThan(compact.height);
     expect(xl.nodes[0]!.h).toBeGreaterThan(compact.nodes[0]!.h);
-  });
-});
-
-describe("edgeVisualOf", () => {
-  it("uses strictly neutral warm-gray and warm-brown edges with zero red or pink strokes", () => {
-    expect(edgeVisualOf("done", "done")).toMatchObject({ tone: "completed", dash: "" });
-    expect(edgeVisualOf("done", "failed")).toMatchObject({ tone: "active", dash: "" });
-    expect(edgeVisualOf("failed", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
-    expect(edgeVisualOf("waiting", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
-    expect(edgeVisualOf("done", "flagged")).toMatchObject({ tone: "active", dash: "" });
-    expect(edgeVisualOf("flagged", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
-    expect(edgeVisualOf("waiting_pm", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
-    expect(edgeVisualOf("running", "pending")).toMatchObject({ tone: "active", dash: "" });
-    expect(edgeVisualOf("done", "cancelled")).toMatchObject({ tone: "cancelled", dash: "2 3" });
-
-    const all = [
-      edgeVisualOf("done", "done"),
-      edgeVisualOf("failed", "pending"),
-      edgeVisualOf("done", "failed"),
-      edgeVisualOf("waiting", "pending"),
-      edgeVisualOf("running", "pending"),
-      edgeVisualOf("cancelled", "pending"),
-    ];
-    for (const v of all) {
-      expect(v.color.toLowerCase()).not.toMatch(/d92d20|ff0000|f0b5b0|be4a28|a83e1f/);
-    }
-  });
-});
-
-describe("graphPresentationOf & compactLinearLayoutOf", () => {
-  it("auto-hides the minimap for a 3-step linear graph in a narrow 340px panel via compact vertical stack", () => {
-    const smallLinear = graphFlowOf({
-      nodes: [
-        makeNode("s1", { title: "Repro race", status: "done", sortOrder: 0 }),
-        makeNode("s2", { title: "Implement backoff", status: "running", sortOrder: 1 }),
-        makeNode("s3", { title: "Smoke check", status: "pending", sortOrder: 2 }),
-      ],
-      edges: [
-        { fromKey: "s1", toKey: "s2" },
-        { fromKey: "s2", toKey: "s3" },
-      ],
-    });
-    const horiz = horizontalDagLayoutOf(smallLinear, { wide: false, remPx: 16 });
-    expect(graphPresentationOf(smallLinear, horiz.width, 300)).toEqual({
-      mode: "compact-linear",
-      showMinimap: false,
-    });
-    expect(graphPresentationOf(smallLinear, horiz.width, 800)).toEqual({
-      mode: "horizontal",
-      showMinimap: false,
-    });
-
-    const compact = compactLinearLayoutOf(smallLinear, 300, 16);
-    expect(compact.nodes).toHaveLength(3);
-    expect(compact.nodes[0]!.y).toBeLessThan(compact.nodes[1]!.y);
-    expect(compact.nodes[1]!.y).toBeLessThan(compact.nodes[2]!.y);
-    expect(compact.edges).toHaveLength(2);
-  });
-
-  it("shows the Overview minimap only when horizontal panning is needed for multi-branch or >3 step graphs", () => {
-    const branching = graphFlowOf({
-      nodes: [
-        makeNode("a", { status: "done", sortOrder: 0 }),
-        makeNode("b", { status: "running", sortOrder: 1 }),
-        makeNode("c", { status: "waiting", waitingFor: "user", sortOrder: 2 }),
-        makeNode("d", { status: "pending", sortOrder: 3 }),
-      ],
-      edges: [
-        { fromKey: "a", toKey: "b" },
-        { fromKey: "a", toKey: "c" },
-        { fromKey: "b", toKey: "d" },
-        { fromKey: "c", toKey: "d" },
-      ],
-    });
-    const horiz = horizontalDagLayoutOf(branching, { wide: false, remPx: 16 });
-    expect(graphPresentationOf(branching, horiz.width, 300)).toEqual({
-      mode: "horizontal",
-      showMinimap: true,
-    });
-    expect(graphPresentationOf(branching, horiz.width, 900)).toEqual({
-      mode: "horizontal",
-      showMinimap: false,
-    });
-  });
-});
-
-describe("causalSetsOf, minimapGeometryOf, and activeFrontierScrollLeftOf", () => {
-  it("computes upstream ancestors, downstream descendants, and edge highlighting accurately", () => {
-    const flow = graphFlowOf({
-      nodes: [
-        makeNode("a", { status: "done", sortOrder: 0 }),
-        makeNode("b", { status: "running", sortOrder: 1 }),
-        makeNode("c", { status: "done", sortOrder: 2 }),
-        makeNode("d", { status: "pending", sortOrder: 3 }),
-      ],
-      edges: [
-        { fromKey: "a", toKey: "b" },
-        { fromKey: "b", toKey: "d" },
-        { fromKey: "c", toKey: "d" },
-      ],
-    });
-    const causal = causalSetsOf(flow, "b");
-    expect([...causal.ancestors]).toEqual(["a"]);
-    expect([...causal.descendants]).toEqual(["d"]);
-    expect(isEdgeHighlighted("a", "b", causal)).toBe(true);
-    expect(isEdgeHighlighted("b", "d", causal)).toBe(true);
-    expect(isEdgeHighlighted("c", "d", causal)).toBe(false);
-  });
-
-  it("centers the active frontier (prioritizing failed/waiting/running) and maps minimap bounds cleanly", () => {
-    const flow = graphFlowOf({
-      nodes: [
-        makeNode("s1", { status: "done", sortOrder: 0 }),
-        makeNode("s2", { status: "done", sortOrder: 1 }),
-        makeNode("s3", { status: "done", sortOrder: 2 }),
-        makeNode("s4", { status: "waiting", waitingFor: "pm", waitReason: "review_failed", sortOrder: 3 }),
-        makeNode("s5", { status: "pending", sortOrder: 4 }),
-      ],
-      edges: [
-        { fromKey: "s1", toKey: "s2" },
-        { fromKey: "s2", toKey: "s3" },
-        { fromKey: "s3", toKey: "s4" },
-        { fromKey: "s4", toKey: "s5" },
-      ],
-    });
-    const layout = horizontalDagLayoutOf(flow, { wide: false, remPx: 16 });
-    const scrollLeft = activeFrontierScrollLeftOf(layout, 300, layout.width);
-    expect(scrollLeft).toBeGreaterThan(0);
-    const failedNode = layout.byKey.get("s4")!;
-    expect(failedNode.x).toBeGreaterThanOrEqual(scrollLeft);
-    expect(failedNode.x + failedNode.w).toBeLessThanOrEqual(scrollLeft + 320);
-
-    const mm = minimapGeometryOf(layout, 280, 46, 6);
-    expect(mm.nodes).toHaveLength(5);
-    expect(mm.edges).toHaveLength(4);
-    expect(mm.scale).toBeGreaterThan(0);
   });
 
   it("routes skip-column edges through an unobstructed horizontal channel without crossing intermediate cards", () => {
@@ -301,7 +200,7 @@ describe("causalSetsOf, minimapGeometryOf, and activeFrontierScrollLeftOf", () =
         { fromKey: "docs_sync", toKey: "release_notes" },
       ],
     });
-    const layout = horizontalDagLayoutOf(flow, { wide: false, remPx: 17.5 });
+    const layout = wideStickyLayoutOf(flow, 17.5);
     const impl = layout.byKey.get("pr2_impl")!;
     const review = layout.byKey.get("pr2_review")!;
     const fix = layout.byKey.get("pr2_fix")!;
@@ -318,5 +217,73 @@ describe("causalSetsOf, minimapGeometryOf, and activeFrontierScrollLeftOf", () =
       if (node.col <= fromCol || node.col >= toCol) continue;
       expect(channelY < node.y - 2 || channelY > node.y + node.h + 2, `channelY=${channelY} hit ${node.key} [${node.y}, ${node.y + node.h}]`).toBe(true);
     }
+  });
+});
+
+describe("edgeVisualOf", () => {
+  it("uses strictly neutral warm-gray and warm-brown edges with zero red or pink strokes", () => {
+    expect(edgeVisualOf("done", "done")).toMatchObject({ tone: "completed", dash: "" });
+    expect(edgeVisualOf("done", "failed")).toMatchObject({ tone: "active", dash: "" });
+    expect(edgeVisualOf("failed", "pending")).toMatchObject({ tone: "unsatisfied", dash: "3 2.5" });
+    expect(edgeVisualOf("waiting", "pending")).toMatchObject({ tone: "unsatisfied", dash: "3 2.5" });
+    expect(edgeVisualOf("done", "flagged")).toMatchObject({ tone: "active", dash: "" });
+    expect(edgeVisualOf("flagged", "pending")).toMatchObject({ tone: "unsatisfied", dash: "3 2.5" });
+    expect(edgeVisualOf("waiting_pm", "pending")).toMatchObject({ tone: "unsatisfied", dash: "3 2.5" });
+    expect(edgeVisualOf("running", "pending")).toMatchObject({ tone: "active", dash: "" });
+    expect(edgeVisualOf("done", "cancelled")).toMatchObject({ tone: "cancelled", dash: "2 2.5" });
+
+    const all = [
+      edgeVisualOf("done", "done"),
+      edgeVisualOf("failed", "pending"),
+      edgeVisualOf("done", "failed"),
+      edgeVisualOf("waiting", "pending"),
+      edgeVisualOf("running", "pending"),
+      edgeVisualOf("cancelled", "pending"),
+    ];
+    for (const v of all) {
+      expect(v.color.toLowerCase()).not.toMatch(/d92d20|ff0000|f0b5b0|be4a28|a83e1f/);
+    }
+  });
+});
+
+describe("activeFrontierStepsOf & causalSetsOf", () => {
+  it("orders active frontier steps by waiting > failed > flagged > running with WeakMap caching", () => {
+    const flow = graphFlowOf({
+      nodes: [
+        makeNode("s_done", { status: "done", sortOrder: 0 }),
+        makeNode("s_run", { status: "running", sortOrder: 1 }),
+        makeNode("s_flag", { status: "waiting", waitingFor: "pm", waitReason: "flagged", sortOrder: 2 }),
+        makeNode("s_fail", { status: "waiting", waitingFor: "pm", waitReason: "review_failed", sortOrder: 3 }),
+        makeNode("s_wait", { status: "waiting", waitingFor: "user", sortOrder: 4 }),
+        makeNode("s_pm", { status: "waiting", waitingFor: "pm", sortOrder: 5 }),
+        makeNode("s_pend", { status: "pending", sortOrder: 6 }),
+      ],
+      edges: [],
+    });
+    const frontier = activeFrontierStepsOf(flow);
+    expect(activeFrontierStepsOf(flow)).toBe(frontier);
+    expect(frontier.map((s) => s.key)).toEqual(["s_wait", "s_fail", "s_flag", "s_run"]);
+  });
+
+  it("computes upstream ancestors, downstream descendants, and edge highlighting accurately", () => {
+    const flow = graphFlowOf({
+      nodes: [
+        makeNode("a", { status: "done", sortOrder: 0 }),
+        makeNode("b", { status: "running", sortOrder: 1 }),
+        makeNode("c", { status: "done", sortOrder: 2 }),
+        makeNode("d", { status: "pending", sortOrder: 3 }),
+      ],
+      edges: [
+        { fromKey: "a", toKey: "b" },
+        { fromKey: "b", toKey: "d" },
+        { fromKey: "c", toKey: "d" },
+      ],
+    });
+    const causal = causalSetsOf(flow, "b");
+    expect([...causal.ancestors]).toEqual(["a"]);
+    expect([...causal.descendants]).toEqual(["d"]);
+    expect(isEdgeHighlighted("a", "b", causal)).toBe(true);
+    expect(isEdgeHighlighted("b", "d", causal)).toBe(true);
+    expect(isEdgeHighlighted("c", "d", causal)).toBe(false);
   });
 });

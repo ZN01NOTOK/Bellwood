@@ -152,7 +152,7 @@ function deferred() {
 }
 
 describe("桌面右栏：App 接通工作面板任务图画布", () => {
-  it("渲染当前项目的活跃任务图与单独 Workers；绑图 Worker 不重复列出，无 Needs You 组；点节点进那个 Worker 的对话", async () => {
+  it("渲染当前项目的活跃任务图与单独 Workers；绑图 Worker 不重复列出，无 Needs You 组；点折角便签 1 次直进那个 Worker 的对话", async () => {
     const user = userEvent.setup();
     await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
@@ -160,7 +160,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const graphSection = within(rail).getByRole("region", { name: "发布流水线" });
     expect(within(graphSection).getByText("发布流水线")).toBeInTheDocument();
     expect(within(graphSection).getByText("0/2 steps")).toBeInTheDocument();
-    expect(within(graphSection).getByRole("button", { name: /确认上线/ })).toBeInTheDocument();
+    expect(within(graphSection).getByRole("button", { name: "确认上线, waiting on you" })).toBeInTheDocument();
     expect(within(graphSection).queryByTestId("peel-gate-card")).toBeNull();
     expect(within(rail).queryByRole("region", { name: /^Needs You$/ })).toBeNull();
 
@@ -168,10 +168,8 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(within(workersSection).getByRole("button", { name: /零散的活/ })).toBeInTheDocument();
     expect(within(workersSection).queryByRole("button", { name: /绑图的活/ })).toBeNull();
 
-    await user.click(within(graphSection).getByRole("button", { name: /构建产物/ }));
-    const inspector = graphSection.querySelector<HTMLElement>('[data-step-inspector="build"]')!;
-    expect(inspector).not.toBeNull();
-    await user.click(within(inspector).getByRole("button", { name: "Worker #3" }));
+    await user.click(within(graphSection).getByRole("button", { name: "构建产物, running" }));
+    expect(graphSection.querySelector("[data-step-inspector]")).toBeNull();
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
   });
 
@@ -181,7 +179,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     await bootSingle(graphSnapshot());
     const panel = sidePanel();
     expect(panel).toHaveAttribute("data-layout", "sheet");
-    await user.click(await within(panel).findByRole("button", { name: /确认上线/ }));
+    await user.click(await within(panel).findByRole("button", { name: "确认上线, waiting on you" }));
     const chat = await screen.findByRole("main");
     await waitFor(() => expect(chat.querySelector('[data-message-id="99"]')).toHaveAttribute("data-highlighted", "true"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
@@ -208,7 +206,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(window.location.hash).toBe("#/c/1");
   });
 
-  it("jumps to the live chat decision card ahead of a bound Worker without duplicating it, and falls back inline once the chat card closes", async () => {
+  it("jumps to the live chat decision card ahead of a bound Worker without mounting a rail inspector, and opens the expanded pane once the chat card closes", async () => {
     const user = userEvent.setup();
     const snapshot = graphSnapshot();
     const waiting = graph();
@@ -219,10 +217,9 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
     const { ws } = await bootSingle(snapshot);
-    const step = await within(sidePanel()).findByRole("button", { name: /确认上线/ });
+    const step = await within(sidePanel()).findByRole("button", { name: "确认上线, waiting on you" });
     await user.click(step);
-    const inspector = sidePanel().querySelector<HTMLElement>('[data-step-inspector="gate"]')!;
-    expect(within(inspector).queryByTestId("peel-gate-card")).toBeNull();
+    expect(sidePanel().querySelector("[data-step-inspector]")).toBeNull();
     const message = document.querySelector('[data-message-id="99"]');
     await waitFor(() => expect(message).toHaveAttribute("data-highlighted", "true"));
     expect(window.location.hash).toBe("#/c/1");
@@ -230,10 +227,22 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const closed = snapshot.conversations[0]?.messages.find((item) => item.id === 99);
     if (closed === undefined) throw new Error("Missing gate message");
     act(() => ws.push(messageChange(11, "message.updated", { ...closed, meta: { ...closed.meta, answered: true } })));
-    expect(within(sidePanel()).getByTestId("peel-gate-card")).toBeInTheDocument();
+    await user.click(within(sidePanel()).getByRole("button", { name: "确认上线, waiting on you" }));
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    expect(within(pane).getByTestId("peel-gate-card")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.location.hash).toBe("#/c/1");
     Element.prototype.scrollIntoView = original;
+  });
+
+  it("opens a bound Worker directly in one click from #workerId on a wide sticky card in TaskGraphExpandedPane", async () => {
+    const user = userEvent.setup();
+    await bootSingle(graphSnapshot());
+    await user.click(within(sidePanel()).getByRole("button", { name: "Expand 发布流水线" }));
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    await user.click(within(pane).getByRole("button", { name: "Open Worker #3" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
+    expect(document.querySelector('[data-shell="desktop"]')).not.toHaveAttribute("data-graph-expanded");
   });
 
   it("expands into a non-modal split pane preserving live chat, collapses the list, and updates when another window cancels the graph", async () => {
@@ -337,7 +346,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
       scrolled.push(this);
     };
     const { api } = await bootSingle(graphSnapshot());
-    const step = await waitFor(() => within(sidePanel()).getByRole("button", { name: /确认上线/ }));
+    const step = await waitFor(() => within(sidePanel()).getByRole("button", { name: "确认上线, waiting on you" }));
     await user.click(step);
     const target = document.querySelector('[data-message-id="99"]')!;
     await waitFor(() => expect(target).toHaveAttribute("data-highlighted", "true"));
@@ -412,8 +421,8 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     });
 
     const { api } = await bootSingle(snap);
-    // The work panel shows the checkpoint as a single step box, without options or a reply form.
-    const railStep = await waitFor(() => within(sidePanel()).getByRole("button", { name: /方案检查点/ }));
+    // The work panel shows the checkpoint as a compact folded sticky note, without options or a reply form.
+    const railStep = await waitFor(() => within(sidePanel()).getByRole("button", { name: "方案检查点, waiting on you" }));
     expect(within(sidePanel()).queryByLabelText("Your reply")).toBeNull();
     expect(within(sidePanel()).queryByText("Recommended")).toBeNull();
     expect(railStep.tagName).toBe("BUTTON");
@@ -626,15 +635,16 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     expect(step).toBeInTheDocument();
     if (node.sandboxApproval !== undefined) {
       fireEvent.click(step);
-      const card = await within(panel).findByRole("article", { name: "Worker sandbox approval" });
+      const pane = await waitFor(() => expandedPane("发布流水线"));
+      const card = await within(pane).findByRole("article", { name: "Worker sandbox approval" });
       expect(card).toHaveTextContent(node.sandboxApproval.text);
       expect(within(card).getByRole("button", { name: "Approve this run" })).toBeEnabled();
-      expect(within(panel).queryByTestId("peel-gate-card")).toBeNull();
+      expect(within(pane).queryByTestId("peel-gate-card")).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
     }
   });
 
-  it("手机打开整页 WorkPanel，绑图 Worker 不重复列出；点步骤展开详情后进 Worker", async () => {
+  it("手机打开整页 WorkPanel，绑图 Worker 不重复列出；点折角便签 1 次直进 Worker", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("coarse"),
       addEventListener() {},
@@ -649,8 +659,7 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     expect(within(graphs).getByText("发布流水线")).toBeInTheDocument();
     expect(within(panel).queryByText(/门禁提问/)).toBeNull();
     expect(within(panel).queryByRole("button", { name: /绑图的活/ })).toBeNull();
-    fireEvent.click(within(graphs).getByRole("button", { name: /构建产物/ }));
-    fireEvent.click(within(graphs).getByRole("button", { name: "Worker #3" }));
+    fireEvent.click(within(graphs).getByRole("button", { name: "构建产物, running" }));
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
   });
@@ -884,12 +893,11 @@ describe("跨设备：右栏的请求走当前设备的接口", () => {
     expect(local.callsTo("POST", CANCEL_PATH)).toHaveLength(0);
   });
 
-  it("点东京任务图的节点：在详情里进东京那台的 Worker 对话（网址带设备）", async () => {
+  it("点东京任务图的折角便签：1 次直进东京那台的 Worker 对话（网址带设备）", async () => {
     const user = userEvent.setup();
     await bootFleet();
     const rail = await waitFor(sidePanel);
-    await user.click(within(rail).getByRole("button", { name: /构建产物/ }));
-    await user.click(within(rail).getByRole("button", { name: "Worker #3" }));
+    await user.click(within(rail).getByRole("button", { name: "构建产物, running" }));
     await waitFor(() => expect(window.location.hash).toBe(`#/d/${TOKYO}/w/30`));
   });
 });

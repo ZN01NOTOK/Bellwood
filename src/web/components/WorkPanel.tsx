@@ -282,6 +282,7 @@ export function WorkPanelTabsSheet({
         onReturn={returnToTabs}
         onOpenWorker={onOpenWorker}
         onOpenAsk={onOpenAsk}
+        onNeedWorkers={onNeedWorkers}
       />
     );
   }

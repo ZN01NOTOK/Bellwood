@@ -7,21 +7,19 @@ export type WorkStatus = "done" | "running" | "waiting" | "flagged" | "waiting_p
 
 export interface WorkStatusMeta {
   readonly ariaLabel: string;
-  /** Compact English pill on step cards; null keeps routine states quiet. */
   readonly pillLabel: string | null;
   readonly detailLabel: string;
-  readonly minimapFill: string;
 }
 
 export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
-  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapFill: "#5a8c6c" },
-  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapFill: "#6e5d4e" },
-  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapFill: "#c78828" },
-  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM", minimapFill: "#3b5d74" },
-  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapFill: "#998f84" },
-  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#b43d26" },
-  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapFill: "#d9d2c8" },
-  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapFill: "#ccc5bb" },
+  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done" },
+  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working" },
+  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you" },
+  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM" },
+  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM" },
+  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed" },
+  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started" },
+  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled" },
 };
 
 export const WORK_STATUS_LABEL: Readonly<Record<WorkStatus, string>> = {

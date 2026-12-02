@@ -32,28 +32,23 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
-// Task Graph Scheme B 2D canvas geometry in rem so cards and gaps scale across all four interface scales.
+// Expanded Task Graph folded sticky-note geometry in rem so cards scale across all four interface scales.
 export const GRAPH_FLOW_REM = {
-  nodeW: 9.25,
-  nodeWideW: 9.75,
-  nodeH: 4.5,
-  gapX: 1.5,
-  gapWideX: 1.875,
-  gapY: 0.875,
+  nodeW: 8.875,
+  nodeH: 3.125,
+  gapX: 1.25,
+  gapY: 0.75,
   padX: 0.625,
   padY: 0.5,
-  paperPadInline: 1.5,
-  compactCardMaxW: 18,
-  compactCardH: 2.75,
-  compactGapY: 1.25,
-  minimapH: 2.875,
-  minimapPad: 0.375,
-  portInset: 0.875,
-  portMaxStep: 0.875,
+  portInset: 0.625,
+  portMaxStep: 0.625,
 } as const;
-export const GRAPH_SMALL_LINEAR_MAX_STEPS = 3;
-export const GRAPH_MINIMAP_MIN_LENS_PX = 18;
-export const GRAPH_EDGE_FADE_THRESHOLD_PX = 4;
+export const STICKY_FRONTIER_MAX_ROWS = 2;
+export const STICKY_COMPACT_DEFAULT_WIDTH_PX = 300;
+export const STICKY_POPOVER_WIDTH_PX = 264;
+export const STICKY_POPOVER_PAD_PX = 12;
+export const STICKY_POPOVER_GAP_PX = 8;
+export const STICKY_POPOVER_TOP_GUARD_PX = 48;
 
 // Top-bar quick Router input and reply popover geometry and session cap.
 export const TOPBAR_ROUTER_POPOVER_TURNS_MAX = 20;

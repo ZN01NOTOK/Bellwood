@@ -50,7 +50,7 @@ function estimateRowHeight(row: FlatRow): number {
   if (row.kind === "day") return row.isFirst ? 36 : 44;
   if (row.kind === "footer-error" || row.kind === "footer-loading") return 40;
   if (row.item.kind === "graph" && row.isExpanded) {
-    return 30 + Math.min(row.item.steps.length, 3) * 64 + 32;
+    return 30 + 84;
   }
   return 30;
 }

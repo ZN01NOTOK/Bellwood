@@ -60,8 +60,6 @@ export interface GraphStepInspectorProps {
   asks?: readonly Message[];
   seenGateDraftKeys: Map<string, string>;
   autoFocusDecision?: boolean;
-  /** Keep the right rail compact when the matching card is already live in chat. */
-  preferChatCard?: boolean;
   onClose: () => void;
   onJumpToStep: (key: TaskNodeKey) => void;
   onOpenWorker: (id: ConversationId) => void;
@@ -79,7 +77,6 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   asks,
   seenGateDraftKeys,
   autoFocusDecision = false,
-  preferChatCard = false,
   onClose,
   onJumpToStep,
   onOpenWorker,
@@ -95,7 +92,7 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   const isWaitingCard = showStepUserCard(node, graph.status);
   const { workerId, worker } = resolveBoundWorker(node, workerByKey);
   const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
-  const showInlineUserCard = isWaitingCard && (!preferChatCard || chatCardId === null);
+  const showInlineUserCard = isWaitingCard;
   const canSkip =
     onSkipStep !== undefined &&
     graph.status === "active" &&
@@ -120,6 +117,10 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   const children = flowStep?.children ?? [];
   const decisionLabel = node.decision?.choice ?? node.decision?.note ?? null;
   const queueText = graph.status === "active" && node.status === "pending" ? slotQueueTextOf(node) : null;
+  const watchText =
+    graph.status === "active" && stepStatus === "waiting_pm" && graph.deliveryWatch !== undefined
+      ? `Waiting for #${graph.deliveryWatch.watchId}: ${graph.deliveryWatch.body}`
+      : null;
   const summaryText = node.artifact?.summary ?? null;
 
   const renderJumpChips = (keys: readonly TaskNodeKey[], emptyText: string) => {
@@ -228,6 +229,7 @@ export const GraphStepInspector = memo(function GraphStepInspector({
         </p>
       )}
       {queueText !== null && <p className="text-xs break-words text-muted-foreground">{queueText}</p>}
+      {watchText !== null && <p className="text-xs break-words text-muted-foreground">{watchText}</p>}
       {!isWaitingCard && summaryText !== null && <p className="text-xs wrap-anywhere text-muted-foreground">{summaryText}</p>}
       {!isWaitingCard && <SettledGateDraft draftKey={settledDraftKey} settledNote={node.decision?.note ?? null} />}
 

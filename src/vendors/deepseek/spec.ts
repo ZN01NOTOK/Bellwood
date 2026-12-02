@@ -41,6 +41,9 @@ export default defineVendor({
       `${DEEPSEEK_HOME_REL}/cordis.patch.yml`,
     ],
     configHome: { rel: DEEPSEEK_HOME_REL, env: "DSH_HOME" },
+    credentialAnchors: {
+      files: [`${DEEPSEEK_HOME_REL}/.credentials.yaml`, `${DEEPSEEK_HOME_REL}/.env`],
+    },
   },
   models: {
     bundled: [

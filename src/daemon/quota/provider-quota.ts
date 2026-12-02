@@ -22,6 +22,7 @@ export interface ProviderQuotaSnapshot {
 
 export interface ProviderQuotaOptions {
   readonly onFetched?: (vendor: AgentVendor, response: QuotaResponse, probedAt: number) => void;
+  readonly onBeforeRefresh?: (vendor: AgentVendor | undefined, signal: AbortSignal) => Promise<void> | void;
   readonly now?: () => number;
 }
 
@@ -82,18 +83,23 @@ function vendorQuery(runtime: VendorRuntimeResolver, vendor: AgentVendor): Quota
   };
 }
 
-async function drain(probes: ReadonlySet<Probe>): Promise<void> {
-  for (const probe of probes) probe.abort.abort();
-  if (probes.size === 0) return;
+async function drainPromises(tasks: ReadonlySet<Promise<unknown>>): Promise<void> {
+  if (tasks.size === 0) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    Promise.allSettled([...probes].map((probe) => probe.done)),
+    Promise.allSettled([...tasks]),
     new Promise<void>((resolve) => {
       timer = setTimeout(resolve, PROBE_SHUTDOWN_DRAIN_MS);
       timer.unref();
     }),
   ]);
   clearTimeout(timer);
+}
+
+async function drain(probes: ReadonlySet<Probe>): Promise<void> {
+  for (const probe of probes) probe.abort.abort();
+  if (probes.size === 0) return;
+  await drainPromises(new Set([...probes].map((probe) => probe.done)));
 }
 
 export function createProviderQuota(runtime: VendorRuntimeResolver, options?: ProviderQuotaOptions): ProviderQuota {
@@ -103,7 +109,22 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     return query === null ? [] : [[id, { vendor: id, query, reading: null, lastAttempt: null, lastStartedAt: null, current: null }] as const];
   }));
   const running = new Set<Probe>();
+  const beforeRefreshTasks = new Set<Promise<void>>();
+  const closeController = new AbortController();
   let closed = false;
+
+  const runBeforeRefresh = async (vendor: AgentVendor | undefined): Promise<void> => {
+    if (closed || closeController.signal.aborted || options?.onBeforeRefresh === undefined) return;
+    const task = Promise.resolve()
+      .then(() => options.onBeforeRefresh!(vendor, closeController.signal))
+      .catch(() => undefined);
+    beforeRefreshTasks.add(task);
+    try {
+      await task;
+    } finally {
+      beforeRefreshTasks.delete(task);
+    }
+  };
 
   const settle = (c: VendorCollector, probe: Probe, startedAt: number, outcome: QuotaRefreshOutcome, response?: QuotaResponse) => {
     if (closed || c.current !== probe) return;
@@ -171,22 +192,44 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
   return {
     snapshot: () => snapshotOf(closed ? [] : [...collectors.values()]),
     async requestRefresh(opts) {
+      if (closed) return;
+      if (options?.onBeforeRefresh !== undefined) {
+        await runBeforeRefresh(opts?.vendor);
+        if (closed) return;
+      }
       await Promise.all(selected(opts?.vendor).map((c) => refreshOne(c, opts?.force === true)));
     },
     async getSnapshot(opts) {
       if (closed) return { response: { groups: [] }, probedAt: {} };
+      if (opts?.refresh === true && options?.onBeforeRefresh !== undefined) {
+        await runBeforeRefresh(opts.vendor);
+        if (closed) return { response: { groups: [] }, probedAt: {} };
+      }
       const list = selected(opts?.vendor);
       const refreshed = Promise.all(list.map((c) => refreshOne(c, opts?.refresh === true)));
       const timeoutMs = opts?.timeoutMs;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
       try {
         if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0) {
-          await Promise.race([refreshed, new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); })]);
+          await Promise.race([
+            refreshed,
+            new Promise<void>((resolve) => {
+              if (closeController.signal.aborted) {
+                resolve();
+                return;
+              }
+              onAbort = () => resolve();
+              closeController.signal.addEventListener("abort", onAbort, { once: true });
+              timer = setTimeout(resolve, timeoutMs);
+            }),
+          ]);
         } else {
           await refreshed;
         }
       } finally {
         clearTimeout(timer);
+        if (onAbort !== undefined) closeController.signal.removeEventListener("abort", onAbort);
       }
       const response = snapshotOf(closed ? [] : list);
       const probedAt: Partial<Record<AgentVendor, number>> = {};
@@ -197,8 +240,9 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     },
     async close() {
       closed = true;
+      closeController.abort();
       for (const c of collectors.values()) c.current = null;
-      await drain(running);
+      await Promise.all([drain(running), drainPromises(beforeRefreshTasks)]);
     },
   };
 }

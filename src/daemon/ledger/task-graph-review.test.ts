@@ -200,14 +200,21 @@ describe("审查步骤只查不修", () => {
     const session = sessionOf(wReview);
     const scriptFile = join(root, "turns.json");
     const promptFile = join(root, "prompt.md");
-    writeFileSync(scriptFile, JSON.stringify({ turns }));
+    const stateDir = join(root, "fake-acp-state");
+    rmSync(stateDir, { recursive: true, force: true });
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(scriptFile, JSON.stringify({ globalTurnCounter: true, turns }));
     writeFileSync(promptFile, "Review the change.");
     const fixture = fileURLToPath(new URL("../../vendors/_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
     const driver = createAgyDriver({
       executablePath: wrapScriptAsPlatformCli(fixture, root, "fake-acp"),
       homeDir: root,
       store: createSessionStore(db),
-      prepareLaunch: async () => ({ promptFile, fingerprint: "review", env: { FAKE_ACP_SCRIPT: scriptFile, PATH: process.env.PATH ?? "" } }),
+      prepareLaunch: async () => ({
+        promptFile,
+        fingerprint: "review",
+        env: { FAKE_ACP_SCRIPT: scriptFile, FAKE_ACP_STATE: stateDir, PATH: process.env.PATH ?? "" },
+      }),
       log: () => {},
     });
     driver.onEvent((id, event) => ledger.applyDriverEvent(id, event));

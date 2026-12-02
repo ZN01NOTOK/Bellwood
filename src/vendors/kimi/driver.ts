@@ -2,10 +2,10 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, real
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
-import { vendorFailureOf, type Driver } from "../../shared/index.ts";
+import { classifyTurnErrorMessage } from "../../daemon/driver/base-driver.ts";
+import type { Driver } from "../../shared/index.ts";
 import {
   createAcpDriver,
-  defaultClassifyAcpTurnError,
   flattenConfigSelectOptions,
   type AcpDriverConfig,
   type AcpDriverOptions,
@@ -112,7 +112,7 @@ export function classifyKimiTurnEnded(ended: KimiTurnEnded): { subtype: string; 
   const message = `${ended.error?.message ?? "Kimi stopped this turn because of an error"} (${code})`;
   if (code === "provider.rate_limit" || /quota/iu.test(code)) return { subtype: "quota_exceeded", message };
   if (code === "provider.auth_error") return { subtype: "auth_required", message };
-  return { subtype: "error_during_execution", message };
+  return classifyTurnErrorMessage("kimi", message, "error_during_execution");
 }
 
 // Kimi Code (2.5 to 2.7.1) resolves a failed non-auth turn with end_turn; wire.jsonl records the real outcome.
@@ -150,15 +150,6 @@ export function resolveKimiModelValue(requested: string, option: SessionConfigOp
   if (trimmed === "" || option?.type !== "select") return null;
   const values = flattenConfigSelectOptions(option).map((c) => c.value);
   return values.find((v) => v.toLowerCase() === trimmed) ?? values.find((v) => v.toLowerCase().endsWith(`/${trimmed}`)) ?? null;
-}
-
-function classifyKimiTurnError(error: unknown): { subtype: string; message: string } {
-  const base = defaultClassifyAcpTurnError(error);
-  if (base.subtype === "auth_required" || base.subtype === "session_not_found") return base;
-  const sign = vendorFailureOf(base.message, "kimi");
-  if (sign?.kind === "auth") return { subtype: "auth_required", message: base.message };
-  if (sign?.kind === "quota") return { subtype: "quota_exceeded", message: base.message };
-  return base;
 }
 
 function realKimiHome(homeDir: string, env: Readonly<Record<string, string | undefined>>): string {
@@ -200,7 +191,6 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
       shutdownGraceMs: KIMI_SHUTDOWN_GRACE_MS,
       interruptGraceMs: KIMI_INTERRUPT_GRACE_MS,
     },
-    errors: { classifyTurnError: classifyKimiTurnError },
     watchPromptOutcome: createKimiPromptOutcomeWatch(resolveKimiHome(undefined, env)),
   };
   return createAcpDriver(config, options);

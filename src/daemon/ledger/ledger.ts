@@ -716,6 +716,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     decideTaskNode: taskGraphs.decideNode,
     skipTaskNode: taskGraphs.skipNode,
     cancelTaskGraph: taskGraphs.cancelGraph,
+    clearVendorRateLimitRejections: sessions.clearVendorRateLimitRejections,
     close(): void {
       closing.abort(); stopSettlement.close(); driverEvents.close(); completions.close(); reminders.close(); workers.closeLifecycles();
     },

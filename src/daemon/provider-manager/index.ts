@@ -1,4 +1,9 @@
 export {
+  createCredentialRevisionReader,
+  createVendorCredentialsCoordinator,
+  type VendorCredentialsCoordinator,
+} from "./credential-revision.ts";
+export {
   createProviderManager,
   ProviderRequestError,
   type ProviderManager,

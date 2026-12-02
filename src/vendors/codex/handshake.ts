@@ -1,5 +1,6 @@
+import { isSessionPoisonedMessage } from "../../daemon/driver/base-driver.ts";
 import { CODEX_RESUME_REBAKES, personaSeenAtStart } from "../../daemon/driver/persona-note.ts";
-import type { AgentSessionPatch } from "../../shared/index.ts";
+import { vendorFailureOf, type AgentSessionPatch } from "../../shared/index.ts";
 import { asObject, type CodexDriverHost, type Proc, type SessionState } from "./driver-state.ts";
 import {
   ZERO_CODEX_USAGE_COUNTS,
@@ -19,6 +20,31 @@ export function isHandshakePhase(phase: string): phase is HandshakePhase {
   return (HANDSHAKE_PHASES as readonly string[]).includes(phase);
 }
 
+const CODEX_RECOVERABLE_RESUME_RE =
+  /\bno\s+rollout\s+found\b|\b(?:no\s+such|unknown|missing|corrupt(?:ed)?|malformed|unreadable)\s+(?:thread|rollout|session|conversation)\b|\b(?:thread|rollout|session|conversation)(?:\s+(?:id|file))?(?:\s+\S+)?\s+(?:not\s+found|does\s+not\s+exist|is\s+missing|is\s+corrupt(?:ed)?|is\s+malformed|is\s+unreadable|corrupt(?:ed)?|malformed)\b|\b(?:invalid\s+(?:thread\s+id|rollout)|file\s+is\s+not\s+a\s+database|database\s+disk\s+image\s+is\s+malformed)\b/i;
+
+function isCodexResumeFallbackEligible(errorObj: Record<string, unknown>, detail: string): boolean {
+  if (errorObj.code === -32000 || errorObj.code === -32800) return false;
+  const failureKind = vendorFailureOf(detail, "codex")?.kind;
+  if (failureKind === "auth" || failureKind === "account_blocked" || failureKind === "quota") return false;
+  if (errorObj.code === -32002 || isSessionPoisonedMessage(detail)) return true;
+  return CODEX_RECOVERABLE_RESUME_RE.test(detail);
+}
+
+function codexErrorDetail(errorObj: Record<string, unknown>, fallback: string): string {
+  const data = asObject(errorObj.data);
+  let detail = typeof errorObj.message === "string" ? errorObj.message.trim() : "";
+  for (const field of [errorObj.data, data?.message, data?.details, data?.error]) {
+    if (typeof field !== "string") continue;
+    const text = field.trim();
+    if (text && !detail.includes(text)) detail = detail ? `${detail}: ${text}` : text;
+  }
+  if (errorObj.code === -32000 && !/auth/i.test(detail)) {
+    return detail ? `auth_required: ${detail}` : "auth_required";
+  }
+  return detail || fallback;
+}
+
 function failStartup(host: CodexDriverHost, st: SessionState, proc: Proc, errorObj: Record<string, unknown>, fallback: string): void {
   proc.resolveReady({
     kind: "failed",
@@ -26,7 +52,7 @@ function failStartup(host: CodexDriverHost, st: SessionState, proc: Proc, errorO
     signal: null,
     stderr: proc.stderr,
     timedOut: false,
-    errorMessage: typeof errorObj.message === "string" ? errorObj.message : fallback,
+    errorMessage: codexErrorDetail(errorObj, fallback),
   });
   host.forceKillProc(st, proc);
 }
@@ -121,7 +147,12 @@ export function onHandshakeResponse(
 
     case "thread_resume": {
       if (errorObj) {
-        // thread/resume fails when the rollout is missing; fall back to thread/start.
+        const detail = codexErrorDetail(errorObj, "thread/resume failed");
+        if (!isCodexResumeFallbackEligible(errorObj, detail)) {
+          failStartup(host, st, proc, errorObj, "thread/resume failed");
+          return;
+        }
+        // Only fall back to thread/start when the saved rollout/thread is confirmed missing, corrupt, or poisoned.
         proc.resume = false;
         proc.threadId = null;
         const row = host.row(st);
@@ -180,6 +211,7 @@ function completeThreadHandshake(
   };
   const row = host.row(st);
   if (row && row.hasCompletedTurn !== resumed) patch.hasCompletedTurn = resumed;
+  st.resumeHint = null;
   host.update(st, patch);
   host.emit(st.id, {
     type: "session.started",

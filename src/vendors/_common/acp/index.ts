@@ -10,8 +10,8 @@ export {
 } from "./handshake.ts";
 export {
   acpErrorDetail,
+  classifyAcpTurnError,
   decideAcpPermission,
-  defaultClassifyAcpTurnError,
   defaultExtractAcpToolUse,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,

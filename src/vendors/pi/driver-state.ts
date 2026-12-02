@@ -6,6 +6,7 @@ import {
 } from "../../shared/index.ts";
 import { isNestedMacOsSandboxError } from "../../shared/errors.ts";
 import {
+  classifyStartupDriverError,
   formatStartupExitDetail,
   type BaseBatch,
   type BaseProc,
@@ -102,16 +103,16 @@ export function clearTurnBuffers(st: SessionState): void {
 }
 
 export function startupError(outcome: Extract<PiStartupOutcome, { kind: "failed" }>, startTimeoutMs: number): DriverError {
-  if (outcome.timedOut) return new DriverError("start_timeout", `no get_state response within ${startTimeoutMs} ms`);
+  if (outcome.timedOut) return new DriverError("start_timeout", `no get_state response within ${startTimeoutMs} ms`, "pi");
   if (
     outcome.errorMessage &&
     !isNestedMacOsSandboxError(outcome.stderr, outcome.exitCode) &&
     !isNestedMacOsSandboxError(outcome.errorMessage, outcome.exitCode)
   ) {
-    return new DriverError("spawn_failed", `pi get_state failed: ${outcome.errorMessage}`);
+    return classifyStartupDriverError("pi", `pi get_state failed: ${outcome.errorMessage}`);
   }
-  return new DriverError(
-    "spawn_failed",
+  return classifyStartupDriverError(
+    "pi",
     formatStartupExitDetail({
       vendorLabel: "pi",
       phase: "get_state",

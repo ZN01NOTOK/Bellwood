@@ -1,10 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
-import { vendorFailureOf, type Driver, type LaunchFiles } from "../../shared/index.ts";
+import type { Driver, LaunchFiles } from "../../shared/index.ts";
 import {
   createAcpDriver,
-  defaultClassifyAcpTurnError,
   flattenConfigSelectOptions,
   type AcpDriverConfig,
   type AcpDriverOptions,
@@ -100,15 +99,6 @@ export function matchesOpenCodeAcpCommand(psArgs: string, _row: unknown, executa
   return hasBinary && /(?:^|\s)acp(?:\s|$)/u.test(psArgs);
 }
 
-export function classifyOpenCodeTurnError(error: unknown): { subtype: string; message: string } {
-  const base = defaultClassifyAcpTurnError(error);
-  if (base.subtype === "auth_required" || base.subtype === "session_not_found") return base;
-  const sign = vendorFailureOf(base.message, "opencode");
-  if (sign?.kind === "auth") return { subtype: "auth_required", message: base.message };
-  if (sign?.kind === "quota") return { subtype: "quota_exceeded", message: base.message };
-  return base;
-}
-
 const opencodeAcpConfig: AcpDriverConfig = {
   vendor: "opencode",
   launchArgs: openCodeLaunchArgs,
@@ -136,7 +126,6 @@ const opencodeAcpConfig: AcpDriverConfig = {
     shutdownGraceMs: OPENCODE_SHUTDOWN_GRACE_MS,
     interruptGraceMs: OPENCODE_INTERRUPT_GRACE_MS,
   },
-  errors: { classifyTurnError: classifyOpenCodeTurnError },
   staleProcess: { matchesCommand: matchesOpenCodeAcpCommand },
 };
 

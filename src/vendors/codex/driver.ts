@@ -19,6 +19,8 @@ import type { VendorComposerBase } from "../../daemon/vendors/types.ts";
 import { codexComposerBase } from "./composer.ts";
 import {
   NO_NOTES,
+  classifyTurnErrorMessage,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   type PendingEntry,
@@ -317,7 +319,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
   }
 
   protected resumeFor(st: SessionState): boolean {
-    return this.store(st).hasCompletedTurn;
+    return st.resumeHint ?? this.store(st).hasCompletedTurn;
   }
 
   protected spawnIdleProcess(st: SessionState, resume: boolean): Promise<Proc> {
@@ -511,6 +513,11 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
     for (const batch of batches) this.markProcessing(st, batch, at);
     this.forgetWritten(st, batches);
     const errMsg = typeof errorObj.message === "string" ? errorObj.message : "turn/start failed";
+    const error = classifyTurnErrorMessage("codex", errMsg, "turn_start_error");
+    if (error.subtype === "session_poisoned") {
+      st.resumeHint = false;
+      this.update(st, { hasCompletedTurn: false });
+    }
     this.clearTimer(st, "interruptTimer");
     st.stopRequested = false;
     st.turnInterrupted = false;
@@ -520,7 +527,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       interrupted: false,
       messageIds: batches.flatMap((b) => b.messageIds),
       durationMs: null,
-      error: { subtype: "turn_start_error", message: errMsg },
+      error,
       at,
     });
     this.resolveInterrupt(st);
@@ -581,7 +588,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       st.inFlight = [];
       st.selfTurn = false;
       st.activeTurnId = null;
-      const reason: SessionExitReason = proc.closing ?? "crash";
+      const reason: SessionExitReason = closingExitReason(proc.closing);
       const missed = batches.filter((b) => b.midTurn && !b.echoed);
       const taken = batches.filter((b) => !missed.includes(b));
       if (taken.length > 0 && reason === "crash") {

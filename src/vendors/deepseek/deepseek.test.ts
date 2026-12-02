@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { homedir, tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { readJsonLog } from "../../../test/append-log.ts";
 import { isAlive, waitForExit } from "../../daemon/driver/process.ts";
 import { createModelCatalogs } from "../../daemon/driver/model-catalog.ts";
@@ -934,6 +935,15 @@ fs.writeFileSync(path.join(profDir, "package.json"), "{}\\n");
         serviceName: "DeepSeek",
       });
     }
+
+    expect(classifyDeepSeekTurnError(new RequestError(-32603, "Internal error", { message: "HTTP 403 PERMISSION_DENIED" }))).toEqual({
+      subtype: "account_blocked",
+      message: "Internal error: HTTP 403 PERMISSION_DENIED",
+    });
+    expect(classifyDeepSeekTurnError(new Error("INVALID_THINKING_SIGNATURE"))).toEqual({
+      subtype: "session_poisoned",
+      message: "INVALID_THINKING_SIGNATURE",
+    });
 
     expect(vendorFailureOf(`${notFoundCode("deepseek")}: spawn dsh ENOENT`)).toEqual({
       kind: "missing",

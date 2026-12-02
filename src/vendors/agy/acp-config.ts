@@ -350,9 +350,9 @@ function rejectPermission(context: AcpPermissionDecisionContext): RequestPermiss
   return rejected ? { outcome: "selected", optionId: rejected.optionId } : { outcome: "cancelled" };
 }
 
-const AGY_QUOTA_NOTICE = /^⚠️? Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?:\d+h)?(?:\d+m)?\d+s\.$/u;
+const AGY_QUOTA_NOTICE = /^⚠️?\s*(?:Individual|Third-party)\s+quota reached\.[^\n]{0,240}\bResets in\s+(?:\d+\s*[dhms])(?:\s*\d+\s*[dhms])*\.?$/u;
 
-function classifyAgyQuotaReply(standaloneReply: string): { subtype: "quota_exceeded"; message: string } | null {
+export function classifyAgyQuotaReply(standaloneReply: string): { subtype: "quota_exceeded"; message: string } | null {
   if (!AGY_QUOTA_NOTICE.test(standaloneReply.trim())) return null;
   return { subtype: "quota_exceeded", message: standaloneReply };
 }

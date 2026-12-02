@@ -48,6 +48,7 @@ export default defineVendor({
       return `Kimi K${k[1]}${suffix}`;
     },
   },
+  statusScope: { quota: "provider_prefix", auth: "bucket" },
   composer: {
     commandPrefix: "/",
     compactCommand: "compact",

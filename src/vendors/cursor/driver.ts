@@ -28,6 +28,10 @@ import {
 
 const LAUNCH_ARGS = ["--trust", "--approve-mcps", "acp"] as const;
 const CURSOR_READONLY_RUNTIME_SUBDIRS = ["acp-sessions", "chats", "projects", "ai-tracking", "logs"] as const;
+const CURSOR_STANDALONE_QUOTA_MAX_CHARS = 240;
+const CURSOR_UPGRADE_PLAN_RE = /\bupgrade your plan to continue\b/i;
+const CURSOR_STANDALONE_QUOTA_RE =
+  /^(?:⚠️?\s*)?(?:(?:you(?:'|’)ve\s+(?:hit|reached)\s+(?:your|the)\s+[^\n]{0,120}\blimit\b[^\n]*)|(?:[^\n]*\bupgrade your plan to continue\b[^\n]*))$/iu;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -56,11 +60,20 @@ export function fallbackCursorModelValue(option: SessionConfigOption | null): st
 
 export { acpErrorDetail as extractCursorErrorDetail, defaultIsAcpSessionNotFoundError as isCursorSessionNotFoundError };
 
+export function classifyCursorStandaloneReply(
+  standaloneReply: string,
+): { subtype: "quota_exceeded"; message: string } | null {
+  const trimmed = standaloneReply.trim();
+  if (trimmed === "" || trimmed.length > CURSOR_STANDALONE_QUOTA_MAX_CHARS || trimmed.includes("\n")) return null;
+  if (!CURSOR_STANDALONE_QUOTA_RE.test(trimmed)) return null;
+  return { subtype: "quota_exceeded", message: standaloneReply };
+}
+
 export function classifyCursorTurnError(error: unknown): { subtype: string; message: string } {
   const detail = acpErrorDetail(error);
   const sign = vendorFailureOf(detail, "cursor");
   if (sign?.kind === "auth") return { subtype: "auth_required", message: detail };
-  if (sign?.kind === "quota") return { subtype: "quota_exceeded", message: detail };
+  if (sign?.kind === "quota" || CURSOR_UPGRADE_PLAN_RE.test(detail)) return { subtype: "quota_exceeded", message: detail };
   if (defaultIsAcpSessionNotFoundError(error)) return { subtype: "session_not_found", message: detail };
   const fallback = defaultClassifyAcpTurnError(error);
   return { subtype: fallback.subtype, message: detail || fallback.message };
@@ -167,6 +180,7 @@ const cursorAcpConfig: AcpDriverConfig = {
     interruptGraceMs: CURSOR_INTERRUPT_GRACE_MS,
   },
   errors: {
+    classifyStandaloneReply: classifyCursorStandaloneReply,
     classifyTurnError: classifyCursorTurnError,
   },
   staleProcess: {

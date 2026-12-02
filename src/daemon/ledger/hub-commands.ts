@@ -1,6 +1,6 @@
 import { formatPmAgenda } from "../../shared/pm-agenda.ts";
 import { pmAgendaOf } from "./pm-agenda.ts";
-import { formatVendorQuotaStatus } from "../quota/observed-quota.ts";
+import { formatModelQuotaStatus, formatVendorQuotaStatus } from "../quota/observed-quota.ts";
 import { z } from "zod";
 import { PM_MODE_LABELS, validateAskOptions } from "../../shared/domain.ts";
 import type { AgentSessionRow, PmId, PmMode, SessionId } from "../../shared/domain.ts";
@@ -8,7 +8,7 @@ import { feishuGuestTurnBlockReason, feishuOriginOf } from "../../shared/feishu.
 import { sideChatKindOfSession } from "./workers/kind.ts";
 import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, hubCommandAllowed } from "../../shared/hub.ts";
 import { HUB_CHECKLIST_COMMAND, HUB_CHECKLIST_USAGE, hubChecklistRequestSchema } from "../../shared/hub-checklist.ts";
-import type { HubArgs, HubCommand, HubResult, HubVendorModels, ProjectCard, WorkerStartQueuedResult } from "../../shared/hub.ts";
+import type { HubArgs, HubBucketQuota, HubCommand, HubModelQuota, HubResult, HubVendorModels, ProjectCard, WorkerStartQueuedResult } from "../../shared/hub.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import { HUB_CALL_RESULT_MAX_BYTES } from "../../shared/limits.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
@@ -16,7 +16,7 @@ import type { SentFile } from "../../shared/sent-files.ts";
 import { deliverablesOfFileArgs, fileArgsProblem } from "../deliverables.ts";
 import { HUB_COMMAND, LOG_PREFIX } from "../../shared/names.ts";
 import type { HubCallContext } from "../../shared/ledger.ts";
-import { AGENT_VENDORS, bundledModelCatalog, effortLabel, effortsFor, isAgentVendor } from "../../shared/vendors.ts";
+import { AGENT_VENDORS, WILDCARD_QUOTA_BUCKET, bundledModelCatalog, effortLabel, effortsFor, isAgentVendor, resolveQuotaBucket } from "../../shared/vendors.ts";
 import type { AgentVendor, ModelCatalog } from "../../shared/vendors.ts";
 import { getAgentSession } from "../store/index.ts";
 import { assertHubLimit, fail } from "./context.ts";
@@ -90,6 +90,8 @@ function toHubVendorModels(catalog: ModelCatalog, quota: HubVendorModels["quota"
     ...(catalog.defaultEffort ? [catalog.defaultEffort] : []),
     ...catalog.models.flatMap((m) => m.efforts ?? []),
   ]);
+  const buckets = quota?.buckets ?? [];
+  const wildcard = buckets.find((b) => b.bucket === WILDCARD_QUOTA_BUCKET && b.status !== "ok");
   return {
     vendor: catalog.vendor,
     label: catalog.label,
@@ -102,11 +104,27 @@ function toHubVendorModels(catalog: ModelCatalog, quota: HubVendorModels["quota"
     defaultEfforts: [...effortsFor(catalog, null)],
     efforts: [...catalog.efforts],
     effortLabels: Object.fromEntries([...keys].map((e) => [e, effortLabel(e, catalog.vendor, catalog)])),
-    models: catalog.models.map((m) => ({
-      id: m.id,
-      label: m.label,
-      efforts: [...effortsFor(catalog, m.id)],
-    })),
+    models: catalog.models.map((m) => {
+      const bucketName = resolveQuotaBucket(catalog.vendor, m.id);
+      const matched = buckets.find((b) => b.bucket === bucketName && b.status !== "ok") ?? wildcard;
+      const modelQuota: HubModelQuota | undefined =
+        matched !== undefined && matched.status !== "ok"
+          ? {
+              status: matched.status,
+              source: matched.source,
+              bucket: matched.bucket,
+              resetsAt: matched.resetsAt,
+              observedAt: matched.observedAt,
+              reason: matched.reason,
+            }
+          : undefined;
+      return {
+        id: m.id,
+        label: m.label,
+        efforts: [...effortsFor(catalog, m.id)],
+        ...(modelQuota === undefined ? {} : { quota: modelQuota }),
+      };
+    }),
   };
 }
 
@@ -122,15 +140,65 @@ function formatDefaultModelText(entry: HubVendorModels): string {
   return entry.defaultModelId ?? entry.defaultModel ?? "默认";
 }
 
+function isActiveUnhealthyBucket(bucket: HubBucketQuota, now: number): boolean {
+  if (bucket.status === "ok") return false;
+  if (bucket.status === "auth_failed") return true;
+  return bucket.resetsAt === null || bucket.resetsAt * 1000 > now;
+}
+
+function sameDisplayedModelQuota(a: HubModelQuota, b: HubModelQuota): boolean {
+  return a.status === b.status && a.resetsAt === b.resetsAt && a.reason === b.reason;
+}
+
+function formatUnlistedBucketTag(bucket: HubBucketQuota): string {
+  return bucket.status === "auth_failed" ? `${bucket.bucket} 鉴权失败` : `${bucket.bucket} 限额已用完`;
+}
+
 function formatVendorModelsBlock(entry: HubVendorModels, now: number): string {
-  const status = formatVendorQuotaStatus(entry.availability, entry.quota, now);
+  const unavailable = entry.availability === "not_installed" || entry.availability === "signed_out";
+  const modelStatuses = unavailable ? entry.models.map(() => null) : entry.models.map((m) => (m.quota ? formatModelQuotaStatus(m.quota, now) : null));
+  const activeUnhealthy = unavailable ? [] : (entry.quota?.buckets ?? []).filter((b) => isActiveUnhealthyBucket(b, now));
+  const wildcardUnhealthy = activeUnhealthy.find((b) => b.bucket === WILDCARD_QUOTA_BUCKET);
+  const listedBuckets = new Set(entry.models.map((m) => resolveQuotaBucket(entry.vendor, m.id)));
+  const unlistedUnhealthy = activeUnhealthy.filter((b) => b.bucket !== WILDCARD_QUOTA_BUCKET && !listedBuckets.has(b.bucket));
+  const allListedShareSameLimit =
+    entry.models.length > 0 &&
+    unlistedUnhealthy.length === 0 &&
+    modelStatuses[0] !== null &&
+    entry.models.every(
+      (m, i) => modelStatuses[i] !== null && m.quota !== undefined && entry.models[0]!.quota !== undefined && sameDisplayedModelQuota(m.quota, entry.models[0]!.quota),
+    );
+
+  let status: string;
+  let showPerModel = false;
+  if (unavailable || wildcardUnhealthy !== undefined) {
+    status = formatVendorQuotaStatus(entry.availability, entry.quota, now);
+  } else if (allListedShareSameLimit) {
+    status = modelStatuses[0]!;
+  } else if (modelStatuses.some((s) => s !== null) || unlistedUnhealthy.length > 0) {
+    const allListedUnhealthy = entry.models.length > 0 && unlistedUnhealthy.length === 0 && modelStatuses.every((s) => s !== null);
+    if (allListedUnhealthy && entry.quota?.status !== "partial") {
+      status = formatVendorQuotaStatus(entry.availability, entry.quota, now);
+    } else {
+      status =
+        unlistedUnhealthy.length > 0
+          ? `部分受限（${unlistedUnhealthy.map(formatUnlistedBucketTag).join("、")}）`
+          : "部分受限";
+    }
+    showPerModel = true;
+  } else {
+    status = formatVendorQuotaStatus(entry.availability, entry.quota, now);
+  }
+
   const defaultModel = formatDefaultModelText(entry);
   const defaultEffort = entry.defaultEffort === null ? "默认" : formatVendorEffort(entry.vendor, entry.defaultEffort, entry.effortLabels);
   const header = `${entry.vendor}（${entry.label}），状态: ${status}，默认模型: ${defaultModel}，默认思考程度: ${defaultEffort}`;
-  const modelLines = entry.models.map((m) => {
+  const modelLines = entry.models.map((m, i) => {
     const name = m.label && m.label !== m.id ? `${m.id}（${m.label}）` : m.id;
     const effortText = m.efforts.length > 0 ? m.efforts.map((e) => formatVendorEffort(entry.vendor, e, entry.effortLabels)).join(", ") : "不可调";
-    return `  - ${name}，思考程度: ${effortText}`;
+    const modelStatus = showPerModel ? modelStatuses[i] : null;
+    const suffix = modelStatus === null ? "" : `，状态: ${modelStatus}`;
+    return `  - ${name}，思考程度: ${effortText}${suffix}`;
   });
   return [header, ...modelLines].join("\n");
 }

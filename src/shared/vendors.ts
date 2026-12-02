@@ -1,9 +1,9 @@
 import { VENDOR_LIST, type AgentVendor } from "../vendors/registry.ts";
-import type { FailureKind, VendorSpec } from "../vendors/types.ts";
+import type { FailureKind, VendorSpec, VendorStatusScopeSpec } from "../vendors/types.ts";
 import { DEFAULT_HANDOVER_MAX_SINGLE_MESSAGE_BYTES, HANDOVER_TOKEN_THRESHOLD, MAX_MODEL_CHARS } from "./limits.ts";
 
 export type { AgentVendor } from "../vendors/registry.ts";
-export type { FailureKind, FetchedQuotaSpec, VendorSpec } from "../vendors/types.ts";
+export type { FailureKind, FetchedQuotaSpec, VendorSpec, VendorStatusScopeSpec } from "../vendors/types.ts";
 
 type IdsOf<L extends readonly unknown[]> = { readonly [K in keyof L]: L[K] extends { id: infer Id } ? Id : never };
 
@@ -30,6 +30,70 @@ export type QuotaWindowKey = keyof typeof QUOTA_WINDOWS;
 export function windowKeyByMinutes(mins: number | null | undefined): QuotaWindowKey | null {
   const hit = (Object.keys(QUOTA_WINDOWS) as QuotaWindowKey[]).find((key) => QUOTA_WINDOWS[key].durationMins === mins);
   return hit ?? null;
+}
+
+export const WILDCARD_QUOTA_BUCKET = "*";
+
+const DEFAULT_STATUS_SCOPE: VendorStatusScopeSpec = { quota: "vendor", auth: "vendor" };
+
+export function vendorStatusScope(vendor: AgentVendor): VendorStatusScopeSpec {
+  return SPECS[vendor].statusScope ?? DEFAULT_STATUS_SCOPE;
+}
+
+export function fetchedGroupBucket(vendor: AgentVendor, groupId: string): string {
+  return groupId === vendor ? WILDCARD_QUOTA_BUCKET : groupId;
+}
+
+function extractProviderPrefix(raw: string): string | null {
+  if (raw.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "string" && parsed[0].trim() !== "") {
+        return parsed[0].trim().toLowerCase();
+      }
+    } catch {
+    }
+  }
+  const slash = raw.indexOf("/");
+  if (slash > 0) {
+    const prefix = raw.slice(0, slash).trim();
+    if (prefix !== "") return prefix.toLowerCase();
+  }
+  return null;
+}
+
+export function resolveQuotaBucket(
+  vendor: AgentVendor,
+  model: string | null | undefined,
+  errorMessage?: string | null,
+): string {
+  const scope = vendorStatusScope(vendor);
+  if (scope.quota === "vendor") return WILDCARD_QUOTA_BUCKET;
+  const raw = model?.trim() ?? "";
+  if (scope.quota === "groups") {
+    const groups = SPECS[vendor].quota?.fetched?.groups ?? [];
+    const base = raw === "" ? "" : (splitModelEffort(vendor, raw, null).model ?? raw).trim();
+    if (base !== "") {
+      const byModel = groups.find((g) => g.modelPattern?.test(base));
+      if (byModel !== undefined) return byModel.key;
+    }
+    if (errorMessage) {
+      const byError = groups.find((g) => g.errorPattern?.test(errorMessage));
+      if (byError !== undefined) return byError.key;
+    }
+    if (base !== "") return base.toLowerCase();
+    return scope.defaultBucket ?? WILDCARD_QUOTA_BUCKET;
+  }
+  if (scope.quota === "provider_prefix") {
+    if (raw !== "") {
+      const prefix = extractProviderPrefix(raw);
+      if (prefix !== null) return prefix;
+    }
+    return scope.defaultBucket ?? WILDCARD_QUOTA_BUCKET;
+  }
+  if (raw === "") return scope.defaultBucket ?? WILDCARD_QUOTA_BUCKET;
+  const normalized = (scope.normalizeBucketModel ? scope.normalizeBucketModel(raw) : raw.toLowerCase()).trim();
+  return normalized === "" ? (scope.defaultBucket ?? WILDCARD_QUOTA_BUCKET) : normalized;
 }
 
 export interface AgentSetting {
@@ -393,7 +457,7 @@ export interface VendorFailureSigns {
   context: RegExp;
 }
 
-const COMMON_AUTH_PATTERN = /not logged in|unauthenticated|authentication required|sign in|to log in|\b401\b|invalid_api_key/i;
+const COMMON_AUTH_PATTERN = /not logged in|unauthenticated|authentication required|auth[_ ]?required|sign in|to log in|\b401\b|invalid_api_key/i;
 const COMMON_QUOTA_PATTERN = /quota[_ ]?exceeded|rate[_ ]?limit|usage[_ ]?limit(?:_reached)?|usage[_ ]?cap|resource_exhausted|\b429\b|credit balance|out of extra usage|quota|\b(?:hit|reached)\s+(?:your|the)\s+limit\b|\b(?:session|weekly|daily|monthly|\d+[ -](?:hour|day|week)) limit\b/i;
 const COMMON_CONTEXT_PATTERN = /context_length_exceeded|context window|prompt is too long/i;
 const COMMON_BUSY_PATTERN = /\b529\b|overloaded|api_error|\b5\d\d\b|internal server error|service unavailable/i;

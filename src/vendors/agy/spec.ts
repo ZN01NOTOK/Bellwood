@@ -30,6 +30,7 @@ export default defineVendor({
     credentialAnchors: {
       fileCreds: [`${AGY_CLI_HOME_REL}/antigravity-oauth-token`, ".gemini/oauth_creds.json"],
       files: [`${AGY_CLI_HOME_REL}/settings.json`],
+      envVars: ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"],
       osKeyring: [
         {
           kind: "exact",

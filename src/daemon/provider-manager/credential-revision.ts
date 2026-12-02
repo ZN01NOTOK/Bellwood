@@ -170,7 +170,7 @@ function computeCredentialEnvDigest(vendor: AgentVendor, env: Record<string, str
   const extraNames = [
     ...(specHome.configHome ? [specHome.configHome.env] : []),
     ...(specHome.credentialAnchors?.claudeConfigDirEnv ? [specHome.credentialAnchors.claudeConfigDirEnv] : []),
-    ...(vendor === "agy" ? ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] : []),
+    ...(specHome.credentialAnchors?.envVars ?? []),
   ];
   const matched: string[] = [];
   for (const key of Object.keys(env).sort()) {
@@ -596,9 +596,9 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
     }
 
     let unsettled = false;
-    const codexHome = vendor === "codex" ? vendorConfigHome("codex", runtime.userHome, env) : null;
+    const configHome = vendorConfigHome(vendor, runtime.userHome, env);
     for (const osAnchor of anchors?.osKeyring ?? []) {
-      if (!shouldProbeOsAnchor(osAnchor, runtime.platform, hasAnyFileCred, codexHome)) {
+      if (!shouldProbeOsAnchor(osAnchor, runtime.platform, hasAnyFileCred, configHome)) {
         parts.push(`os:${osAnchor.kind}:skipped`);
         continue;
       }
@@ -671,8 +671,9 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
         return;
       }
       shortCache.delete(vendor);
-      if (vendor === "claude") claudeAccountCache.clear();
-      if (vendor === "opencode") sqliteMetaCache.clear();
+      const anchors = vendorSpec(vendor).home.credentialAnchors;
+      if (anchors?.claudeAccountFile) claudeAccountCache.clear();
+      if (anchors?.sqliteAccountDb) sqliteMetaCache.clear();
       if (options?.resetBaseline) lastObserved.delete(vendor);
     },
   };

@@ -110,6 +110,7 @@ export interface VendorCredentialAnchors {
   readonly files?: readonly string[];
   readonly fileCreds?: readonly string[];
   readonly dirs?: readonly VendorCredentialDirAnchor[];
+  readonly envVars?: readonly string[];
   readonly claudeConfigDirEnv?: string;
   readonly claudeAccountFile?: string;
   readonly sqliteAccountDb?: {

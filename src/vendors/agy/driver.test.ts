@@ -983,10 +983,12 @@ describe("PR #501 round-1 review regression tests", () => {
     mkdirSync(launchDir, { recursive: true });
 
     const notice = "⚠️ Third-party quota reached. Please switch to Gemini models or wait for quota reset. Resets in 1d4h20m.";
+    const spacedNotice = "⚠️ Third-party quota reached. Please switch to Gemini models or wait for quota reset. Resets in 1d 4h 20m.";
     const conversational = `The user saw: ${notice}\nLet us switch to Gemini.`;
     const { env } = makeFakeAcpEnv(root, {
       turns: [
         { textChunks: [notice] },
+        { textChunks: [spacedNotice] },
         { textChunks: [conversational] },
       ],
     });
@@ -1010,12 +1012,17 @@ describe("PR #501 round-1 review regression tests", () => {
       await firstDone;
 
       const secondDone = waitForEventCount(driver, events, "turn.ended", 2);
-      await driver.send(row.id, { messageIds: [2], source: "user", text: "explain" });
+      await driver.send(row.id, { messageIds: [2], source: "user", text: "retry" });
       await secondDone;
+
+      const thirdDone = waitForEventCount(driver, events, "turn.ended", 3);
+      await driver.send(row.id, { messageIds: [3], source: "user", text: "explain" });
+      await thirdDone;
 
       const ended = events.filter((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
       expect(ended[0]).toMatchObject({ ok: false, error: { subtype: "quota_exceeded", message: notice } });
-      expect(ended[1]).toMatchObject({ ok: true });
+      expect(ended[1]).toMatchObject({ ok: false, error: { subtype: "quota_exceeded", message: spacedNotice } });
+      expect(ended[2]).toMatchObject({ ok: true });
     } finally {
       await driver.shutdown();
     }

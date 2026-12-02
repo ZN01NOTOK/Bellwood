@@ -166,6 +166,22 @@ function pruneBucketState(state: BucketLimitState, at: number): boolean {
   return state.windows.size > 0 || state.unscoped !== null || state.auth !== null;
 }
 
+function maxWindowReset(windows: ReadonlyMap<string, WindowLimitRecord>): number | null {
+  let max: number | null = null;
+  for (const rec of windows.values()) {
+    if (rec.resetsAt !== null && (max === null || rec.resetsAt > max)) max = rec.resetsAt;
+  }
+  return max;
+}
+
+function latestQuotaObservedAt(state: BucketLimitState): number | null {
+  let latest = state.unscoped?.observedAt ?? null;
+  for (const rec of state.windows.values()) {
+    if (latest === null || rec.observedAt > latest) latest = rec.observedAt;
+  }
+  return latest;
+}
+
 function projectObservation(state: BucketLimitState): BucketQuotaObservation {
   if (state.auth !== null) {
     return {
@@ -598,6 +614,7 @@ export function createObservedQuotaStore({
       const at = options.at ?? now();
       const bucket = resolveQuotaBucket(vendor, options.model);
       const state = ensureState(vendor, bucket, at);
+      if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
       const { clearedWindows, clearedUnscoped } = applyRateLimitToBucket(state, info, at, fallbackTtlMs);
       commitState(state);
       if (db !== undefined && (clearedWindows.size > 0 || clearedUnscoped)) {
@@ -612,20 +629,27 @@ export function createObservedQuotaStore({
       if (failureKind === "auth") {
         if (vendorStatusScope(vendor).auth !== "bucket") return null;
         const state = ensureState(vendor, resolveQuotaBucket(vendor, options.model, errorMessage), at);
+        const latestQuotaAt = latestQuotaObservedAt(state);
+        if ((state.auth !== null && at < state.auth.observedAt) || (latestQuotaAt !== null && at < latestQuotaAt)) {
+          return projectObservation(state);
+        }
         state.auth = { source: "observed", observedAt: at, expiresAt: at + authFallbackTtlMs, reason };
         commitState(state);
         return projectObservation(state);
       }
       const state = ensureState(vendor, resolveQuotaBucket(vendor, options.model, errorMessage), at);
-      const inheritedReset = state.unscoped?.resetsAt ?? (state.windows.size > 0 ? projectObservation(state).resetsAt : null);
+      if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
+      const inheritedReset = state.unscoped?.resetsAt ?? maxWindowReset(state.windows);
       const reset = parseQuotaResetAt(errorMessage, at) ?? inheritedReset;
-      state.unscoped = {
-        source: "observed",
-        reason,
-        resetsAt: reset,
-        observedAt: at,
-        expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
-      };
+      if (state.unscoped === null || at >= state.unscoped.observedAt) {
+        state.unscoped = {
+          source: "observed",
+          reason,
+          resetsAt: reset,
+          observedAt: at,
+          expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
+        };
+      }
       commitState(state);
       return projectObservation(state);
     },

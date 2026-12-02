@@ -51,6 +51,132 @@ describe("model-level quota buckets regression", () => {
     expect(parseQuotaResetAt("Resets in 0s.", NOW)).toBeNull();
   });
 
+  it("scans past earlier non-timestamp reset and try-again mentions across relative, ISO, epoch, calendar, and clock formats", () => {
+    const agyNotice = "⚠️ Third-party quota reached. Please switch to Gemini models or wait for quota reset. Resets in 1d4h20m.";
+    const agySpacedNotice = "⚠️ Third-party quota reached. Please switch to Gemini models or wait for quota reset. Resets in 1d 4h 20m.";
+    const expectedAgyReset = NOW / 1000 + 86_400 + 4 * 3600 + 20 * 60;
+    expect(parseQuotaResetAt(agyNotice, NOW)).toBe(expectedAgyReset);
+    expect(parseQuotaResetAt(agySpacedNotice, NOW)).toBe(expectedAgyReset);
+
+    const store = createObservedQuotaStore({ now: () => NOW });
+    expect(
+      store.observeTurnError("agy", agyNotice, { subtype: "quota_exceeded", model: "claude-opus-5-5", at: NOW }),
+    ).toMatchObject({
+      vendor: "agy",
+      bucket: "claude_gpt",
+      kind: "limited",
+      resetsAt: expectedAgyReset,
+      expiresAt: expectedAgyReset * 1000,
+    });
+
+    expect(parseQuotaResetAt("Quota will reset automatically. Resets at 2026-12-02T14:20:00Z", NOW)).toBe(CLAUDE_GPT_RESET);
+    expect(parseQuotaResetAt("Quota will reset soon. Resets 7:10pm (Asia/Shanghai)", NOW)).toBe(
+      Date.parse("2026-12-01T11:10:00Z") / 1000,
+    );
+    expect(parseQuotaResetAt(`Limit reset pending. reset_at: ${CLAUDE_GPT_RESET}`, NOW)).toBe(CLAUDE_GPT_RESET);
+    expect(parseQuotaResetAt("Waiting for quota reset. Resets Dec 2nd, 2026 10:19 AM (Asia/Shanghai)", NOW)).toBe(
+      Date.parse("2026-12-02T02:19:00Z") / 1000,
+    );
+    expect(parseQuotaResetAt("Please try again later or try again in 45m.", NOW)).toBe(NOW / 1000 + 45 * 60);
+    expect(
+      parseQuotaResetAt("Request rejected; try again later. You can try again at Dec 2nd, 2026 10:19 AM.", NOW, "Asia/Shanghai"),
+    ).toBe(Date.parse("2026-12-02T02:19:00Z") / 1000);
+  });
+
+  it("clears stale bucket auth on newer same-bucket quota or rate-limit events while guarding late events and sibling buckets", async () => {
+    const observed = createObservedQuotaStore({ now: f.now });
+    const t0 = f.now();
+    const t1 = t0 + 60_000;
+    const expectedReset = t1 / 1000 + 2 * 3600;
+
+    observed.observeTurnError("pi", "HTTP 401 invalid_api_key", { model: "anthropic/claude-sonnet-5-5", at: t0 });
+
+    observed.observeTurnError("pi", "HTTP 429 quota exceeded. Resets in 2h.", { model: "anthropic/claude-sonnet-5-5", at: t0 - 5_000 });
+    expect(observed.getActive("pi", { bucket: "anthropic", at: t0 + 1_000 })?.kind).toBe("auth_failed");
+    observed.observeRateLimit(
+      "pi",
+      { status: "rejected", resetsAt: expectedReset, windows: { five_hour: { utilization: 1, resetsAt: expectedReset, status: "rejected" } } },
+      { model: "anthropic/claude-sonnet-5-5", at: t0 - 2_000 },
+    );
+    expect(observed.getActive("pi", { bucket: "anthropic", at: t0 + 1_000 })?.kind).toBe("auth_failed");
+    observed.observeRateLimit("pi", { status: "allowed", resetsAt: null, windows: {} }, { model: "anthropic/claude-sonnet-5-5", at: t0 - 1_000 });
+    expect(observed.getActive("pi", { bucket: "anthropic", at: t0 + 1_000 })?.kind).toBe("auth_failed");
+
+    observed.observeTurnError("pi", "HTTP 429 quota exceeded. Resets in 1h.", { model: "deepseek/deepseek-v4-pro", at: t1 });
+    observed.observeRateLimit("pi", { status: "allowed", resetsAt: null, windows: {} }, { model: "deepseek/deepseek-v4-pro", at: t1 + 1_000 });
+    expect(observed.getActive("pi", { bucket: "anthropic", at: t1 + 1_000 })?.kind).toBe("auth_failed");
+
+    const limited = observed.observeTurnError("pi", "HTTP 429 quota exceeded. Resets in 2h.", {
+      model: "anthropic/claude-sonnet-5-5",
+      at: t1,
+    });
+    expect(limited).toMatchObject({ bucket: "anthropic", kind: "limited", resetsAt: expectedReset });
+    expect(observed.getActive("pi", { bucket: "anthropic", at: t1 + 1_000 })).toMatchObject({
+      bucket: "anthropic",
+      kind: "limited",
+      resetsAt: expectedReset,
+    });
+
+    const api = f.api({
+      quota: { observed, now: () => t1 + 1_000, getSnapshot: async () => ({ response: { groups: [] }, probedAt: {} }) },
+    });
+    const res = (await api("models", { vendor: "pi" })).json() as { ok: true; text: string };
+    const anthropicLine = res.text.split("\n").find((l) => l.includes("anthropic/claude-sonnet-5-5"));
+    expect(anthropicLine).toContain("，状态: 限额已用完");
+    expect(anthropicLine).not.toContain("鉴权失败");
+
+    observed.observeTurnError("pi", "HTTP 401 invalid_api_key", { model: "anthropic/claude-sonnet-5-5", at: t1 - 10_000 });
+    expect(observed.getActive("pi", { bucket: "anthropic", at: t1 + 2_000 })?.kind).toBe("limited");
+
+    const winStore = createObservedQuotaStore({ now: () => NOW });
+    winStore.observeRateLimit(
+      "pi",
+      {
+        status: "rejected",
+        resetsAt: CLAUDE_GPT_RESET,
+        windows: { five_hour: { utilization: 1, resetsAt: CLAUDE_GPT_RESET, status: "rejected" } },
+      },
+      { model: "anthropic/claude-sonnet-5-5", at: NOW },
+    );
+    winStore.observeTurnError("pi", "HTTP 401 invalid_api_key", { model: "anthropic/claude-sonnet-5-5", at: NOW + 10_000 });
+    expect(winStore.getActive("pi", { bucket: "anthropic", at: NOW + 11_000 })?.kind).toBe("auth_failed");
+    const inherited = winStore.observeTurnError("pi", "HTTP 429 quota exceeded", {
+      model: "anthropic/claude-sonnet-5-5",
+      at: NOW + 20_000,
+    });
+    expect(inherited).toMatchObject({
+      bucket: "anthropic",
+      kind: "limited",
+      resetsAt: CLAUDE_GPT_RESET,
+      expiresAt: CLAUDE_GPT_RESET * 1000,
+    });
+
+    const rlStore = createObservedQuotaStore({ now: () => NOW });
+    rlStore.observeTurnError("pi", "HTTP 401 invalid_api_key", { model: "anthropic/claude-sonnet-5-5", at: NOW });
+    rlStore.observeRateLimit(
+      "pi",
+      {
+        status: "rejected",
+        resetsAt: CLAUDE_GPT_RESET,
+        windows: { five_hour: { utilization: 1, resetsAt: CLAUDE_GPT_RESET, status: "rejected" } },
+      },
+      { model: "anthropic/claude-sonnet-5-5", at: NOW },
+    );
+    expect(rlStore.getActive("pi", { bucket: "anthropic", at: NOW + 1_000 })).toMatchObject({
+      bucket: "anthropic",
+      kind: "limited",
+      resetsAt: CLAUDE_GPT_RESET,
+    });
+
+    rlStore.observeTurnError("pi", "HTTP 401 invalid_api_key", { model: "deepseek/deepseek-v4-pro", at: NOW });
+    rlStore.observeRateLimit(
+      "pi",
+      { status: "allowed", resetsAt: null, windows: {} },
+      { model: "deepseek/deepseek-v4-pro", at: NOW + 5_000 },
+    );
+    expect(rlStore.getActive("pi", { bucket: "deepseek", at: NOW + 6_000 })).toBeNull();
+  });
+
   it("classifies auth_required and auth required strings as auth failures", () => {
     expect(vendorFailureOf("auth_required: token expired", "pi")).toEqual({ kind: "auth", serviceName: "Pi" });
     expect(vendorFailureOf("Auth required for provider", "opencode")).toEqual({ kind: "auth", serviceName: "OpenCode" });

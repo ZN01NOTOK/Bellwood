@@ -108,11 +108,11 @@ function parseResetTail(tail: string, nowMs: number, fallbackTimeZone?: string):
 }
 
 export function parseQuotaResetAt(errorMessage: string, nowMs: number, fallbackTimeZone?: string): number | null {
-  for (const pattern of [/\breset(?:s?[_ ]?at|s)?["']?\s*[:=]?\s*/i, /\btry again(?:\s+at|\s+after)?\s+/i]) {
-    const marker = pattern.exec(errorMessage);
-    if (marker === null) continue;
-    const parsed = parseResetTail(errorMessage.slice(marker.index + marker[0].length), nowMs, fallbackTimeZone);
-    if (parsed !== null) return parsed;
+  for (const pattern of [/\breset(?:s?[_ ]?at|s)?["']?\s*[:=]?\s*/gi, /\btry again(?:\s+at|\s+after)?\s+/gi]) {
+    for (const marker of errorMessage.matchAll(pattern)) {
+      const parsed = parseResetTail(errorMessage.slice(marker.index + marker[0].length), nowMs, fallbackTimeZone);
+      if (parsed !== null) return parsed;
+    }
   }
   return null;
 }

@@ -7,27 +7,38 @@ describe("nodeWorkStatusOf", () => {
     expect(nodeWorkStatusOf({ status: "done", waitingFor: null })).toBe("done");
   });
 
-  it("maps running steps and steps waiting on the PM to running", () => {
+  it("maps running steps to running and normal waiting-on-PM steps to waiting_pm", () => {
     expect(nodeWorkStatusOf({ status: "running", waitingFor: null })).toBe("running");
-    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm" })).toBe("running");
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm" })).toBe("waiting_pm");
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "stopped" })).toBe("waiting_pm");
+  });
+
+  it("maps failed and review_failed waiting-on-PM steps (and legacy FAIL verdicts) to failed", () => {
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "failed" })).toBe("failed");
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "review_failed" })).toBe("failed");
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", artifact: { reviewVerdict: "FAIL" } })).toBe("failed");
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "stopped", artifact: { reviewVerdict: "FAIL" } })).toBe("waiting_pm");
   });
 
   it("maps steps waiting on the user to waiting", () => {
     expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "user" })).toBe("waiting");
   });
 
-  it("maps pending steps to pending", () => {
+  it("maps pending steps to pending and cancelled steps to cancelled", () => {
     expect(nodeWorkStatusOf({ status: "pending", waitingFor: null })).toBe("pending");
+    expect(nodeWorkStatusOf({ status: "cancelled", waitingFor: null })).toBe("cancelled");
   });
 });
 
 describe("workerWorkStatusOf", () => {
   it("maps an ended Worker to done", () => {
     expect(workerWorkStatusOf({ ended: true, tone: "warn", activity: "idle" })).toBe("done");
+    expect(workerWorkStatusOf({ ended: true, tone: "danger", activity: "idle" })).toBe("done");
     expect(workerWorkStatusOf({ ended: true, tone: "success", activity: "working" })).toBe("done");
   });
 
-  it("maps an idle Worker whose last report has status problem to waiting", () => {
+  it("maps an idle Worker with danger tone to failed and warn tone to waiting", () => {
+    expect(workerWorkStatusOf({ ended: false, tone: "danger", activity: "idle" })).toBe("failed");
     expect(workerWorkStatusOf({ ended: false, tone: "warn", activity: "idle" })).toBe("waiting");
   });
 

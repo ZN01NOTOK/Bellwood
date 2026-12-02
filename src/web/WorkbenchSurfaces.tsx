@@ -34,6 +34,7 @@ interface SurfaceChrome {
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
+  onExpandedGraphChange: (expanded: boolean) => void;
 }
 
 interface WorkbenchSurfacesProps {

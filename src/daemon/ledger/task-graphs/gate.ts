@@ -14,7 +14,7 @@ import { isReportFieldNone, parseWorkerReport } from "../../../shared/worker.ts"
 import { assertHubLimit, fail, type Pending } from "../context.ts";
 import { executeStepDecisionIn, gateDecideWakeupKey, workerDecisionDedupeKey, type DecisionResult } from "./decision.ts";
 import { stopQueuedDeliveryNotesIn } from "./delivery.ts";
-import { artifactWithoutCheckpoint, decisionWakeupClientIdOf, gateOptionsOf, isStoredCheckpoint, readStoredArtifact, serializeArtifact, toTaskNode, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, decisionWakeupClientIdOf, gateOptionsOf, isStoredCheckpoint, readStoredArtifact, serializeArtifact, toTaskNode, workerIdsOf } from "./rows.ts";
 import { charLen, gateOptionsJsonOf, validateGateFields, validateNodeKey, type GateFields } from "./spec.ts";
 import {
   blockersOf,
@@ -198,7 +198,7 @@ function clearStepAskWaitIn(g: TaskGraphCtx, node: TaskNodeDbRow, preserveCheckp
     !sandboxApprovalPendingForStep(g.db, node.id) ? "pm" : node.waiting_for;
   const t = g.now();
   g.db.run("UPDATE task_graph_steps SET waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?",
-    waitingFor, preserveCheckpoint ? node.artifact_json : artifactWithoutCheckpoint(node), t, node.id);
+    waitingFor, artifactWithoutWaitReason(node, preserveCheckpoint), t, node.id);
   touchGraph(g.db, node.graph_id, t);
 }
 

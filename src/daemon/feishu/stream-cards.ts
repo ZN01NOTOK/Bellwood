@@ -6,13 +6,13 @@ import { getSessionVendor } from "../store/index.ts";
 import { api, handleError, postCardEntity, sendMessage, updateCard } from "./api.ts";
 import { attachmentViews, followUpAttachments, prepareAttachments } from "./attachments.ts";
 import { renderReplyCard, unrenderableReplyText, type FeishuAttachmentView } from "./cards.ts";
-import type { FeishuContext, HostCard, StreamSlot } from "./context.ts";
+import { clearLinkError, isReady, type FeishuContext, type HostCard, type StreamSlot } from "./context.ts";
 import { enqueue } from "./lanes.ts";
 import { feishuMarkdownPrefix, splitFeishuMarkdown } from "./outbound.ts";
 import { chatOfConversation, devicePostUuid } from "./projection.ts";
 import type { FeishuPostRef } from "./store.ts";
 import { stepFeishuStream, type FeishuStreamEffect, type FeishuStreamEvent } from "./stream.ts";
-import { FeishuApiError, isFeishuRejection } from "./transport.ts";
+import { FeishuApiError, FeishuAuthError, isFeishuRejection } from "./transport.ts";
 
 type FinalizeEffect = Extract<FeishuStreamEffect, { kind: "finalize" }>;
 
@@ -123,6 +123,7 @@ async function finalizePart(ctx: FeishuContext, p: SegmentPart, posted: StreamSl
 }
 
 export async function finalizeSegment(ctx: FeishuContext, chatId: FeishuChatId, conversationId: ConversationId, effect: FinalizeEffect, posted: StreamSlot["posted"] = null) {
+  const streamErrorSeqBefore = ctx.link.streamOpenErrorSeq;
   const message = ctx.ledger.getMessage(effect.messageId);
   const slots = message === null ? [] : await prepareAttachments(ctx, message);
   const views = attachmentViews(slots);
@@ -138,6 +139,7 @@ export async function finalizeSegment(ctx: FeishuContext, chatId: FeishuChatId, 
   }
   if (host !== null) await followUpAttachments(ctx, chatId, slots, host);
   ctx.store.advanceWatermark(chatId, { messageId: effect.messageId }, ctx.now());
+  if (host !== null && streamErrorSeqBefore !== null && !ctx.life.closed && isReady(ctx)) clearLinkError(ctx, streamErrorSeqBefore);
 }
 
 async function discardStatusCard(ctx: FeishuContext, id: ConversationId, effect: Extract<FeishuStreamEffect, { kind: "discard" }>) {
@@ -165,15 +167,18 @@ function scheduleTick(ctx: FeishuContext, id: ConversationId, slot: StreamSlot, 
 }
 
 async function openStreamCard(ctx: FeishuContext, id: ConversationId, chatId: FeishuChatId, slot: StreamSlot, text: string) {
+  const streamErrorSeqBefore = ctx.link.streamOpenErrorSeq;
   const card = renderReplyCard({ conversationId: id, text, streaming: true, withStop: true });
   let opened: Awaited<ReturnType<typeof postCardEntity>>;
   try {
     opened = await postCardEntity(ctx, chatId, card, `fusa-s-${randomUUID()}`);
   } catch (error) {
-    handleError(ctx, error);
+    const seq = handleError(ctx, error);
+    if (!isFeishuRejection(error) && !(error instanceof FeishuAuthError)) ctx.link.streamOpenErrorSeq = seq;
     await feedStream(ctx, id, { kind: "open_failed" }, chatId, slot);
     return;
   }
+  if (streamErrorSeqBefore !== null && !ctx.life.closed && isReady(ctx)) clearLinkError(ctx, streamErrorSeqBefore);
   slot.posted = { ...opened, text };
   await feedStream(ctx, id, { kind: "opened", ...opened, sequence: 0 }, chatId, slot);
 }
@@ -196,9 +201,12 @@ async function runStreamEffect(ctx: FeishuContext, id: ConversationId, chatId: F
       return;
     case "discard":
       return discardStatusCard(ctx, id, effect);
-    case "notice":
+    case "notice": {
+      const streamErrorSeqBefore = ctx.link.streamOpenErrorSeq;
       await sendReplyCard(ctx, chatId, id, feishuMarkdownPrefix(effect.failure.note), devicePostUuid(ctx, "fail", effect.failure.key));
+      if (streamErrorSeqBefore !== null && !ctx.life.closed && isReady(ctx)) clearLinkError(ctx, streamErrorSeqBefore);
       return;
+    }
     case "schedule_tick":
       scheduleTick(ctx, id, slot, effect.at);
       return;

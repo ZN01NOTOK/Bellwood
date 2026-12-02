@@ -6,7 +6,7 @@ import { sentFilesOf } from "../../shared/sent-files.ts";
 import { resolveUpload } from "../uploads.ts";
 import { handleError } from "./api.ts";
 import type { FeishuAttachmentView } from "./cards.ts";
-import { isReady, type AttachmentScope, type AttachmentSlot, type FeishuContext, type HostCard, type UploadJob } from "./context.ts";
+import { clearLinkError, isReady, type AttachmentScope, type AttachmentSlot, type FeishuContext, type HostCard, type UploadJob } from "./context.ts";
 import { refreshHostCard } from "./decision-cards.ts";
 import { planFeishuFile, type FeishuFileService, type FeishuOutboundFile, type FeishuUploaded } from "./files.ts";
 import { enqueue, settleIdle } from "./lanes.ts";
@@ -58,16 +58,15 @@ function backoff(ctx: FeishuContext, attempt: number) {
 }
 
 async function uploadWithRetry(ctx: FeishuContext, service: FeishuFileService, file: FeishuOutboundFile): Promise<FeishuUploaded | null | undefined> {
-  let retryError: string | null = null;
+  let retryErrorSeq: number | null = null;
   for (let attempt = 0; ; attempt++) {
     if (ctx.life.closed || !isReady(ctx)) return undefined;
     try {
       const uploaded = await service.upload(file);
-      if (retryError !== null && !ctx.link.authFailed && ctx.link.lastError === retryError) ctx.link.lastError = null;
+      if (retryErrorSeq !== null) clearLinkError(ctx, retryErrorSeq);
       return uploaded;
     } catch (error) {
-      handleError(ctx, error);
-      retryError = ctx.link.lastError;
+      retryErrorSeq = handleError(ctx, error);
       if (ctx.life.closed || !isReady(ctx)) return undefined;
       if (isFeishuRejection(error) || error instanceof FeishuAuthError || attempt >= FEISHU_MEDIA_RETRY_MAX) return null;
       await backoff(ctx, attempt);

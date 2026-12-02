@@ -2,7 +2,7 @@ import type { PmId } from "../../shared/domain.ts";
 import { parseFeishuAppId, parseFeishuOpenId, type FeishuChatId, type FeishuOpenId } from "../../shared/feishu.ts";
 import type { FeishuPeerAppSync } from "./account-bot.ts";
 import { api, handleError } from "./api.ts";
-import { errorText, isCenter, type FeishuContext } from "./context.ts";
+import { clearLinkError, errorText, isCenter, recordLinkError, type FeishuContext } from "./context.ts";
 import { createFeishuFileService } from "./files.ts";
 import { onRawCardAction } from "./card-actions.ts";
 import { onRawEvent } from "./inbound-dispatch.ts";
@@ -131,7 +131,7 @@ function onConnected(ctx: FeishuContext) {
     ctx.log(`飞书：长连接已重连，断了 ${Math.round((ctx.now() - link.downSince) / 1000)} 秒`);
   }
   link.downSince = null;
-  if (!link.authFailed) link.lastError = null;
+  clearLinkError(ctx);
   link.wsUp = true;
   link.scopesChecked = false;
   ctx.directory.markAllStale();
@@ -155,7 +155,7 @@ function onDisconnected(ctx: FeishuContext, reason: string) {
     ctx.log(`飞书：长连接断了：${reason}`);
   }
   link.wsUp = false;
-  link.lastError = reason;
+  recordLinkError(ctx, reason);
   stopInboundSession(ctx);
 }
 
@@ -183,7 +183,7 @@ async function stopWs(ctx: FeishuContext, transport: FeishuTransport) {
   link.wsStarted = false;
   link.wsUp = false;
   link.downSince = null;
-  if (!link.authFailed) link.lastError = null;
+  clearLinkError(ctx);
   link.scopesChecked = false;
   ctx.approvalCards.clear();
   stopInboundSession(ctx);
@@ -195,7 +195,7 @@ async function stopWs(ctx: FeishuContext, transport: FeishuTransport) {
 function serveOverHttp(ctx: FeishuContext) {
   if (ctx.link.httpServing) return;
   ctx.link.httpServing = true;
-  if (!ctx.link.authFailed) ctx.link.lastError = null;
+  clearLinkError(ctx);
   ctx.directory.markAllStale();
   requestControl(ctx, "connection");
 }
@@ -272,8 +272,8 @@ export async function connectWith(ctx: FeishuContext, s: FeishuSecrets, ownerOpe
     ctx.store.saveApp({ appId, brand: s.brand, botOpenId: bot.botOpenId, botName: bot.botName, ownerOpenId }, ctx.now());
     ctx.store.setEnabled(true, ctx.now());
     ctx.inboundSync.resetForApp(appId);
-    ctx.link.lastError = null;
     ctx.link.authFailed = false;
+    clearLinkError(ctx);
     ctx.options.lease?.refresh();
     await syncTransport(ctx);
     broadcastPeerApp(ctx);

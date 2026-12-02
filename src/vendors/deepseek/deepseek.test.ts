@@ -12,12 +12,15 @@ import {
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
   type ReadonlySandboxInput,
 } from "../../daemon/driver/write-scope.ts";
+import { buildChildEnv, PARENT_SESSION_ENV } from "../../daemon/driver/protocol.ts";
 import { buildSetupEnv } from "../../daemon/setup/setup.ts";
 import { SENSITIVE_HOME_PATHS } from "../../daemon/sent-files.ts";
 import {
   AGENT_VENDORS,
   DriverError,
   EMPTY_TOKEN_USAGE,
+  ENV_HUB_SESSION_GRANT,
+  ENV_HUB_TOKEN,
   ENV_SETUP_ROOT_PATH,
   ENV_SETUP_WORKTREE_PATH,
   MODEL_CATALOG_FINGERPRINT_COOLDOWN_MS,
@@ -138,6 +141,7 @@ function makeDeepSeekHarness(options: {
   systemPrompt?: string;
   osSandboxed?: boolean;
   driverOptions?: Partial<AcpDriverOptions>;
+  launchEnv?: Record<string, string>;
   /** 项目经理会话带产品技能目录（LaunchFiles.skillsDir = 启动目录/skills）。 */
   skills?: boolean;
 } = {}): DeepSeekHarness {
@@ -209,6 +213,7 @@ function makeDeepSeekHarness(options: {
         fingerprint: "fp-ds-1",
         env: {
           ...built.env,
+          ...options.launchEnv,
           DSH_HOME: dshHome,
           FAKE_ACP_SCRIPT: scriptFile,
           FAKE_ACP_LOG: logFile,
@@ -1088,6 +1093,110 @@ fs.writeFileSync(path.join(profDir, "package.json"), "{}\\n");
       },
     ]);
     expect((sessionNewLogs[1]!.params as { mcpServers?: unknown }).mcpServers).toEqual([]);
+  });
+
+  it("V-01: 动态函数型 options.env 生效于 MCP、只读沙箱路径与大小写不敏感的 DSH_HOME 解析", async () => {
+    const tmpBase = realpathSync(mkdtempSync(join(tmpdir(), "agent-hub-dsh-fn-env-")));
+    try {
+      const fnDshHome1 = join(tmpBase, "fn-dsh-home-1");
+      const fnDshHome2 = join(tmpBase, "fn-dsh-home-2");
+      mkdirSync(join(fnDshHome1, "profiles", "acp"), { recursive: true });
+      writeFileSync(join(fnDshHome1, "profiles", "acp", "package.json"), "{}\n");
+      writeFileSync(
+        join(fnDshHome1, "mcp.json"),
+        JSON.stringify({ mcpServers: { from_fn_env: { command: "node", args: ["-v"] } } }),
+        "utf8",
+      );
+      mkdirSync(join(fnDshHome2, "profiles", "acp"), { recursive: true });
+      writeFileSync(join(fnDshHome2, "profiles", "acp", "package.json"), "{}\n");
+
+      let activeDshHome = fnDshHome1;
+      const hFnEnv = track(
+        makeDeepSeekHarness({
+          driverOptions: {
+            env: () => ({ ...process.env, DSH_HOME: activeDshHome, DEEPSEEK_API_KEY: "sk-from-fn" }),
+          },
+        }),
+      );
+      const pmRow = hFnEnv.addSession({ role: "pm" });
+      await hFnEnv.driver.send(pmRow.id, { messageIds: [91 as never], source: "user", text: "check fn env mcp" });
+      await hFnEnv.waitFor("turn.ended");
+      const sessionNewLogs = hFnEnv.logs().filter((entry) => entry.event === "session/new");
+      expect(sessionNewLogs).toHaveLength(1);
+      expect(JSON.stringify((sessionNewLogs[0]!.params as { mcpServers?: unknown }).mcpServers)).toContain("from_fn_env");
+
+      activeDshHome = fnDshHome2;
+      hFnEnv.setReadonly(buildReadonlyPolicy({ homeDir: homedir(), stateDir: join(hFnEnv.dir, "fn-ro-state") }));
+      const roRow = hFnEnv.addSession({ role: "worker" });
+      await hFnEnv.driver.send(roRow.id, { messageIds: [92 as never], source: "user", text: "check fn env readonly" });
+      await hFnEnv.waitFor("turn.ended", undefined, 2);
+      expect(hFnEnv.readonlySpawns.length).toBeGreaterThanOrEqual(1);
+      const roInput = hFnEnv.readonlySpawns.at(-1)!.input;
+      expect(roInput.writableDirs.some((p) => p.includes("fn-dsh-home-2"))).toBe(true);
+      expect(roInput.readableFiles?.some((p) => p.includes("fn-dsh-home-2"))).toBe(true);
+      expect(resolveDeepSeekHome("/fallback-home", { dsh_home: "C:\\Custom\\Dsh" })).toBe("C:\\Custom\\Dsh");
+    } finally {
+      rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it("HUB_SESSION_GRANT: 仅在 launch.env 携带非空 HUB_TOKEN 时镜像注入，且 PARENT_SESSION_ENV 剥离宿主残留", async () => {
+    expect(PARENT_SESSION_ENV).toContain(ENV_HUB_SESSION_GRANT);
+    const cleaned = buildChildEnv(
+      { PATH: "/usr/bin", [ENV_HUB_TOKEN]: "host-tok", [ENV_HUB_SESSION_GRANT]: "host-grant" },
+      { FOO: "bar" },
+    );
+    expect(cleaned[ENV_HUB_TOKEN]).toBeUndefined();
+    expect(cleaned[ENV_HUB_SESSION_GRANT]).toBeUndefined();
+    expect(cleaned.FOO).toBe("bar");
+
+    const prevHostGrant = process.env[ENV_HUB_SESSION_GRANT];
+    process.env[ENV_HUB_SESSION_GRANT] = "host-leaked-grant";
+    try {
+      const withToken = track(
+        makeDeepSeekHarness({
+          launchEnv: { [ENV_HUB_TOKEN]: "session-tok-123" },
+          driverOptions: { env: {} },
+          script: { turns: [{ textChunks: ["ok"] }] },
+        }),
+      );
+      const pmRow = withToken.addSession({ role: "pm" });
+      await withToken.driver.send(pmRow.id, { messageIds: [101 as never], source: "user", text: "with token" });
+      await withToken.waitFor("turn.ended");
+      const spawnWithToken = withToken.logs().find((e) => e.event === "spawn")?.env as Record<string, string | undefined>;
+      expect(spawnWithToken?.[ENV_HUB_TOKEN]).toBe("session-tok-123");
+      expect(spawnWithToken?.[ENV_HUB_SESSION_GRANT]).toBe("session-tok-123");
+
+      const withoutToken = track(
+        makeDeepSeekHarness({
+          launchEnv: {},
+          driverOptions: { env: {} },
+          script: { turns: [{ textChunks: ["ok"] }] },
+        }),
+      );
+      const roRow = withoutToken.addSession({ role: "worker" });
+      await withoutToken.driver.send(roRow.id, { messageIds: [102 as never], source: "user", text: "without token" });
+      await withoutToken.waitFor("turn.ended");
+      const spawnWithoutToken = withoutToken.logs().find((e) => e.event === "spawn")?.env as Record<string, string | undefined>;
+      expect(spawnWithoutToken?.[ENV_HUB_TOKEN]).toBeUndefined();
+      expect(spawnWithoutToken?.[ENV_HUB_SESSION_GRANT]).toBeUndefined();
+
+      const emptyToken = track(
+        makeDeepSeekHarness({
+          launchEnv: { [ENV_HUB_TOKEN]: "" },
+          driverOptions: { env: {} },
+          script: { turns: [{ textChunks: ["ok"] }] },
+        }),
+      );
+      const emptyRow = emptyToken.addSession({ role: "worker" });
+      await emptyToken.driver.send(emptyRow.id, { messageIds: [103 as never], source: "user", text: "empty token" });
+      await emptyToken.waitFor("turn.ended");
+      const spawnEmptyToken = emptyToken.logs().find((e) => e.event === "spawn")?.env as Record<string, string | undefined>;
+      expect(spawnEmptyToken?.[ENV_HUB_SESSION_GRANT]).toBeUndefined();
+    } finally {
+      if (prevHostGrant === undefined) delete process.env[ENV_HUB_SESSION_GRANT];
+      else process.env[ENV_HUB_SESSION_GRANT] = prevHostGrant;
+    }
   });
 });
 

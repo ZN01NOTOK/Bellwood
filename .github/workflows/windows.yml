@@ -7,52 +7,122 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "src/daemon/platform/**"
-      - "src/daemon/driver/**"
+      - "src/daemon/admin/**"
       - "src/daemon/agent-api/**"
+      - "src/daemon/daemon.ts"
+      - "src/daemon/desktop-preflight.ts"
+      - "src/daemon/desktop-preflight.test.ts"
+      - "src/daemon/driver/**"
+      - "src/daemon/entry.ts"
       - "src/daemon/git/**"
-      - "src/daemon/ledger/**"
-      - "src/daemon/vendor-sync/**"
+      - "src/daemon/handover/forker.ts"
       - "src/daemon/launch.ts"
+      - "src/daemon/ledger/**"
+      - "src/daemon/main.ts"
       - "src/daemon/pm-memory.ts"
-      - "src/daemon/side-chat-memory.ts"
+      - "src/daemon/pm-memory-snapshot.test.ts"
+      - "src/daemon/platform/**"
+      - "src/daemon/process-ledger.ts"
       - "src/daemon/router/sandbox.ts"
-      - "src/daemon/watches/**"
+      - "src/daemon/router/sandbox.test.ts"
       - "src/daemon/run-socket.ts"
+      - "src/daemon/self-reload.ts"
+      - "src/daemon/sent-files.ts"
+      - "src/daemon/sent-files.test.ts"
+      - "src/daemon/side-chat-memory.ts"
+      - "src/daemon/side-chat-memory.test.ts"
+      - "src/daemon/startup-paths.ts"
+      - "src/daemon/store/lock.ts"
+      - "src/daemon/terminal/**"
+      - "src/daemon/ui-server/routes-project-files.ts"
+      - "src/daemon/ui-server/file-actions.test.ts"
+      - "src/daemon/vendor-sync/**"
+      - "src/daemon/watches/**"
       - "src/daemon/worktree-cleanup.ts"
+      - "src/daemon/worktree-cleanup.test.ts"
       - "src/hub/**"
+      - "src/shared/hub-env.ts"
+      - "src/shared/hub.ts"
+      - "src/shared/limits.ts"
       - "src/shared/paths.ts"
+      - "src/shared/paths.test.ts"
+      - "src/shared/readonly-mcp-gating.acceptance.test.ts"
       - "src/shared/readonly-policy.ts"
+      - "src/shared/readonly-policy.test.ts"
       - "src/shared/secret-paths.ts"
+      - "src/shared/vendor-guard.test.ts"
+      - "src/shared/vendors.ts"
       - "src/shared/write-scope.ts"
+      - "src/shared/write-scope.test.ts"
       - "src/vendors/**"
+      - "apps/desktop/contract.json"
       - "apps/windows/**"
+      - "migrations/**"
+      - "scripts/stage-runtime-common.ts"
+      - "scripts/stage-win-runtime.ts"
+      - "scripts/stage-win-runtime.test.ts"
+      - "test/migration.test.ts"
       - "test/windows/**"
       - "test/mock-llm/**"
       - ".github/workflows/windows.yml"
   push:
     branches: [main]
     paths:
-      - "src/daemon/platform/**"
-      - "src/daemon/driver/**"
+      - "src/daemon/admin/**"
       - "src/daemon/agent-api/**"
+      - "src/daemon/daemon.ts"
+      - "src/daemon/desktop-preflight.ts"
+      - "src/daemon/desktop-preflight.test.ts"
+      - "src/daemon/driver/**"
+      - "src/daemon/entry.ts"
       - "src/daemon/git/**"
-      - "src/daemon/ledger/**"
-      - "src/daemon/vendor-sync/**"
+      - "src/daemon/handover/forker.ts"
       - "src/daemon/launch.ts"
+      - "src/daemon/ledger/**"
+      - "src/daemon/main.ts"
       - "src/daemon/pm-memory.ts"
-      - "src/daemon/side-chat-memory.ts"
+      - "src/daemon/pm-memory-snapshot.test.ts"
+      - "src/daemon/platform/**"
+      - "src/daemon/process-ledger.ts"
       - "src/daemon/router/sandbox.ts"
-      - "src/daemon/watches/**"
+      - "src/daemon/router/sandbox.test.ts"
       - "src/daemon/run-socket.ts"
+      - "src/daemon/self-reload.ts"
+      - "src/daemon/sent-files.ts"
+      - "src/daemon/sent-files.test.ts"
+      - "src/daemon/side-chat-memory.ts"
+      - "src/daemon/side-chat-memory.test.ts"
+      - "src/daemon/startup-paths.ts"
+      - "src/daemon/store/lock.ts"
+      - "src/daemon/terminal/**"
+      - "src/daemon/ui-server/routes-project-files.ts"
+      - "src/daemon/ui-server/file-actions.test.ts"
+      - "src/daemon/vendor-sync/**"
+      - "src/daemon/watches/**"
       - "src/daemon/worktree-cleanup.ts"
+      - "src/daemon/worktree-cleanup.test.ts"
       - "src/hub/**"
+      - "src/shared/hub-env.ts"
+      - "src/shared/hub.ts"
+      - "src/shared/limits.ts"
       - "src/shared/paths.ts"
+      - "src/shared/paths.test.ts"
+      - "src/shared/readonly-mcp-gating.acceptance.test.ts"
       - "src/shared/readonly-policy.ts"
+      - "src/shared/readonly-policy.test.ts"
       - "src/shared/secret-paths.ts"
+      - "src/shared/vendor-guard.test.ts"
+      - "src/shared/vendors.ts"
       - "src/shared/write-scope.ts"
+      - "src/shared/write-scope.test.ts"
       - "src/vendors/**"
+      - "apps/desktop/contract.json"
       - "apps/windows/**"
+      - "migrations/**"
+      - "scripts/stage-runtime-common.ts"
+      - "scripts/stage-win-runtime.ts"
+      - "scripts/stage-win-runtime.test.ts"
+      - "test/migration.test.ts"
       - "test/windows/**"
       - "test/mock-llm/**"
       - ".github/workflows/windows.yml"
@@ -66,8 +136,8 @@ permissions:
   contents: read
 
 jobs:
-  windows-helper-and-integration:
-    name: windows (fusa-win-helper & integration)
+  windows-core-and-supervisor:
+    name: windows (fusa-supervisor & core)
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -126,21 +196,25 @@ jobs:
       - name: Check Rust formatting
         run: cargo fmt --manifest-path apps/windows/Cargo.toml --all -- --check
 
-      - name: Test and build fusa-win-helper
+      - name: Test and build fusa-win-helper and fusa-supervisor
         env:
           RUSTFLAGS: -D warnings
         run: |
-          cargo test --manifest-path apps/windows/Cargo.toml -p fusa-win-helper --locked
+          cargo test --manifest-path apps/windows/Cargo.toml -p fusa-win-helper -p fusa-supervisor --locked
           cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-win-helper --locked
+          cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-supervisor --example supervisor-runner --locked
 
       - name: Lint Rust workspace with Clippy
         run: cargo clippy --manifest-path apps/windows/Cargo.toml --workspace --all-targets --locked -- -D warnings
 
-      - name: Smoke probe fusa-run.exe sandbox
+      - name: Smoke probe fusa-run.exe sandbox and expose supervisor-runner
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $helperDir = Join-Path $PWD "apps\windows\target\release"
+          $supervisorRunner = Join-Path $helperDir "examples\supervisor-runner.exe"
           "AGENT_HUB_WIN_HELPERS=$helperDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FUSA_SUPERVISOR_RUNNER=$supervisorRunner" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $diagDir = Join-Path $env:TEMP "fusa-win-diag"
           New-Item -ItemType Directory -Force -Path $diagDir | Out-Null
           "FUSA_WIN_DIAG_DIR=$diagDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -183,40 +257,99 @@ jobs:
           test/migration.test.ts
           --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-windows-core.xml
 
+      - name: Upload Windows core diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-core-diagnostics
+          path: |
+            vitest-windows-integration.xml
+            vitest-windows-core.xml
+            ${{ runner.temp }}/fusa-win-diag/**
+          if-no-files-found: ignore
+
+  windows-real-cli-mock-llm:
+    name: windows (real-CLI mock-LLM)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Enable git core.longpaths
+        run: git config --global core.longpaths true
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Install Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/windows -> target
+
+      - name: Build fusa-win-helper and supervisor-runner
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-win-helper --locked
+          cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-supervisor --example supervisor-runner --locked
+
+      - name: Smoke probe fusa-run.exe sandbox and expose supervisor-runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $helperDir = Join-Path $PWD "apps\windows\target\release"
+          $supervisorRunner = Join-Path $helperDir "examples\supervisor-runner.exe"
+          "AGENT_HUB_WIN_HELPERS=$helperDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "FUSA_SUPERVISOR_RUNNER=$supervisorRunner" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $diagDir = Join-Path $env:TEMP "fusa-win-diag"
+          New-Item -ItemType Directory -Force -Path $diagDir | Out-Null
+          "FUSA_WIN_DIAG_DIR=$diagDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $helperDir "fusa-run.exe") probe
+
       - name: Cache real CLI tools for mock-LLM tests
         id: cache-mock-cli-tools
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/mock-cli-tools
-          key: mock-cli-tools-v1-${{ runner.os }}-codex-0.169.0-pi-1.5.2
+          key: mock-cli-tools-v2-${{ runner.os }}-codex-0.169.0-pi-1.5.2-claude-latest-dsh-0.2.2-rc.1
 
-      - name: Install real Codex and Pi CLIs into isolated temp prefix
+      - name: Install real Codex, Pi, Claude, and DeepSeek CLIs into isolated temp prefix
         if: steps.cache-mock-cli-tools.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $toolsDir = Join-Path $env:RUNNER_TEMP "mock-cli-tools"
           New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-          npm install --prefix $toolsDir --no-audit --no-fund @openai/codex@0.169.0 @earendil-works/pi-coding-agent@1.5.2
+          npm install --prefix $toolsDir --no-audit --no-fund @openai/codex@0.169.0 @earendil-works/pi-coding-agent@1.5.2 @anthropic-ai/claude-code@latest @deepseek-ai/dsh@0.2.2-rc.1
 
       - name: Run mock-LLM unit and real-CLI tests on Windows
         shell: pwsh
         env:
-          BELLWOOD_REQUIRE_REAL_CLI: codex,pi
+          BELLWOOD_REQUIRE_REAL_CLI: codex,pi,claude,deepseek
         run: |
           $ErrorActionPreference = "Stop"
           $binDir = Join-Path $env:RUNNER_TEMP "mock-cli-tools\node_modules\.bin"
           $env:PATH = "$binDir;$env:PATH"
           pnpm exec vitest run --project=node test/mock-llm/server.test.ts test/mock-llm/isolation-and-vendors.test.ts test/mock-llm/prefix-cache.test.ts test/mock-llm/protocol-snapshot.test.ts test/mock-llm/real-cli-e2e.test.ts --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-windows-mock-llm.xml
 
-      - name: Upload Windows integration diagnostics on failure
+      - name: Upload Windows mock-LLM diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-integration-diagnostics
+          name: windows-mock-llm-diagnostics
           path: |
-            vitest-windows-integration.xml
-            vitest-windows-core.xml
             vitest-windows-mock-llm.xml
             ${{ runner.temp }}/fusa-win-diag/**
           if-no-files-found: ignore

@@ -1,10 +1,12 @@
-// Invariant: always boots the unmodified Bellwood daemon inside an isolated HOME with non-target vendors pinned to nonexistent paths, isolated ports/relay, background auxiliary turns segregated from PM turns, and full child-process exit verification before removing temp files.
-import { spawn, type ChildProcess } from "node:child_process";
+// Invariant: always boots the unmodified Bellwood daemon inside an isolated HOME with non-target vendors pinned to nonexistent paths, isolated ports/relay, real fusa-supervisor on Windows when available, background auxiliary turns segregated from PM turns, and full child-process exit verification before removing temp files.
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readLedgerFile } from "../../src/daemon/process-ledger.ts";
 import {
+  API_PATHS,
   ENV_DB_SHARED_ACCESS,
   ENV_HOME,
   ENV_MESH_PORT,
@@ -14,14 +16,40 @@ import {
   TEST_CHILD_EXIT_WAIT_MS,
   TEST_DAEMON_STOP_WAIT_MS,
   VENDOR_LIST,
+  type AgentVendor,
+  type PostRouterCommandResponse,
+  type RouterCommandRecord,
+  type RouterCommandsPage,
 } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
 import { Client, agentTexts, isAlive, messageById, waitUntil, type RunningDaemon } from "../e2e/harness.ts";
 import { buildIsolatedEnv, createIsolatedHome } from "./isolation.ts";
-import { MOCK_LLM_CLI_TURN_TIMEOUT_MS, MOCK_LLM_PROXY_BLACKHOLE_URL } from "./limits.ts";
-import { createMockLlmServer, extractLastUserText, extractSystemText } from "./server.ts";
-import type { MockLlmScript, MockLlmServer, RealCliDaemonOptions, RealCliSessionHandle, RecordedLlmRequest } from "./types.ts";
+import { MOCK_LLM_CLI_TURN_TIMEOUT_MS, MOCK_LLM_PROXY_BLACKHOLE_URL, MOCK_LLM_REQUIRE_ENV } from "./limits.ts";
+import {
+  createMockLlmServer,
+  extractLastUserText,
+  extractSystemText,
+  readHubCallRows,
+} from "./server.ts";
+import {
+  SUPERVISOR_SHUTDOWN_BUDGET_MS,
+  findSupervisorRunnerBinary,
+  findWinHelpersDir,
+  spawnSupervisedDaemon,
+  writeRuntimeManifestFile,
+} from "./supervisor-client.ts";
+import type {
+  HubCallRecord,
+  MockLlmScript,
+  MockLlmServer,
+  RealCliDaemonOptions,
+  RealCliSessionHandle,
+  RecordedLlmRequest,
+  StartSideChatHandleResult,
+} from "./types.ts";
 import { getVendorMockAdapter, probeRealCli } from "./vendors.ts";
+
+export { findSupervisorRunnerBinary, findWinHelpersDir, spawnSupervisedDaemon, writeRuntimeManifestFile };
 
 const DAEMON_MAIN = fileURLToPath(new URL("../../src/daemon/main.ts", import.meta.url));
 const LOGIN_URL = /http:\/\/127\.0\.0\.1:(\d+)\/auth\?token=([A-Za-z0-9_-]+)/u;
@@ -61,34 +89,68 @@ export function isAuxiliaryBackgroundRequest(req: RecordedLlmRequest): boolean {
   return extractLastUserText(req.dialect, req.body).includes(CATALOG_USER_MARKER);
 }
 
-function sendWindowsShutdown(child: ChildProcess, dataDir: string, homeDir: string, uiToken: string): Promise<void> {
-  const adminPipe = resolveHubPaths({ [ENV_HOME]: dataDir }, homeDir, { platform: "win32" }).adminSock;
-  return new Promise<void>((resolve) => {
+export function sendWindowsShutdown(options: {
+  socketPath: string;
+  uiToken: string;
+  timeoutMs?: number;
+}): Promise<{ statusCode: number; body: string }> {
+  const timeoutMs = options.timeoutMs ?? TEST_DAEMON_STOP_WAIT_MS;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    };
     const req = request(
       {
-        socketPath: adminPipe,
+        socketPath: options.socketPath,
         method: "POST",
         path: "/admin/shutdown",
         headers: {
-          authorization: `Bearer ${uiToken}`,
+          authorization: `Bearer ${options.uiToken}`,
           "content-type": "application/json",
           "content-length": 2,
         },
       },
       (res) => {
-        res.resume();
-        res.on("end", () => resolve());
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("error", (err) => finishError(new Error(`POST /admin/shutdown response error: ${err.message}`)));
+        res.on("end", () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          const statusCode = res.statusCode ?? 0;
+          if (statusCode !== 200) {
+            reject(new Error(`POST /admin/shutdown returned HTTP ${statusCode}: ${body}`));
+            return;
+          }
+          resolve({ statusCode, body });
+        });
       },
     );
-    req.on("error", () => {
-      child.kill();
-      resolve();
+    const timer = setTimeout(() => {
+      req.destroy();
+      finishError(new Error(`POST /admin/shutdown to ${options.socketPath} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+    req.on("error", (err) => {
+      finishError(new Error(`POST /admin/shutdown to ${options.socketPath} failed: ${err.message}`));
     });
     req.end("{}");
   });
 }
 
-async function spawnBellwoodDaemon(env: Record<string, string>, dataDir: string, homeDir: string): Promise<RunningDaemon> {
+async function spawnDirectBellwoodDaemon(
+  env: Record<string, string>,
+  dataDir: string,
+  homeDir: string,
+): Promise<{ daemon: RunningDaemon; daemonPid: number | null; logPath: string | null }> {
   const child = spawn(process.execPath, [DAEMON_MAIN], {
     env,
     stdio: ["ignore", "pipe", "pipe"],
@@ -124,7 +186,7 @@ async function spawnBellwoodDaemon(env: Record<string, string>, dataDir: string,
     void exited.then(({ code, signal }) => {
       clearTimeout(timer);
       child.stdout!.off("data", onData);
-      reject(new Error(`Bellwood daemon exited early (code=${code}, signal=${signal}). stderr:\n${err}`));
+      reject(new Error(`Bellwood daemon exited early (code=${String(code)}, signal=${String(signal)}). stderr:\n${err}`));
     });
   }).catch(async (error: unknown) => {
     child.kill("SIGKILL");
@@ -136,7 +198,14 @@ async function spawnBellwoodDaemon(env: Record<string, string>, dataDir: string,
   const token = match[2]!;
   const terminate = async (): Promise<DaemonExit> => {
     if (process.platform === "win32") {
-      await sendWindowsShutdown(child, dataDir, homeDir, token);
+      const adminPipe = resolveHubPaths({ [ENV_HOME]: dataDir }, homeDir, { platform: "win32" }).adminSock;
+      try {
+        await sendWindowsShutdown({ socketPath: adminPipe, uiToken: token });
+      } catch (shutdownErr) {
+        child.kill("SIGKILL");
+        await exited;
+        throw shutdownErr;
+      }
       return exited;
     }
     child.kill("SIGTERM");
@@ -144,23 +213,35 @@ async function spawnBellwoodDaemon(env: Record<string, string>, dataDir: string,
   };
 
   return {
-    child,
-    port,
-    token,
-    stdout: () => out,
-    stderr: () => err,
-    terminate,
-    exited,
+    daemon: {
+      child,
+      port,
+      token,
+      stdout: () => out,
+      stderr: () => err,
+      terminate,
+      exited,
+    },
+    daemonPid: child.pid ?? null,
+    logPath: null,
   };
 }
 
-async function stopDaemonAndVerifyChildren(daemon: RunningDaemon, dataDir: string, homeDir: string): Promise<void> {
+async function stopDaemonAndVerifyChildren(
+  daemon: RunningDaemon,
+  dataDir: string,
+  homeDir: string,
+  supervised: boolean,
+): Promise<void> {
+  const stopBudgetMs = supervised ? Math.max(TEST_DAEMON_STOP_WAIT_MS, SUPERVISOR_SHUTDOWN_BUDGET_MS) : TEST_DAEMON_STOP_WAIT_MS;
   if (daemon.child.exitCode === null && daemon.child.signalCode === null) {
     const stopPromise = daemon.terminate();
-    const timeout = new Promise<"timeout">((resolve) => setTimeout(resolve, TEST_DAEMON_STOP_WAIT_MS, "timeout").unref());
-    if ((await Promise.race([stopPromise, timeout])) === "timeout") {
+    const timeout = new Promise<"timeout">((resolve) => setTimeout(resolve, stopBudgetMs, "timeout").unref());
+    const raceResult = await Promise.race([stopPromise, timeout]);
+    if (raceResult === "timeout") {
       daemon.child.kill("SIGKILL");
       await daemon.exited;
+      throw new Error(`Bellwood daemon did not stop gracefully within ${stopBudgetMs}ms. stderr:\n${daemon.stderr()}`);
     }
   } else {
     await daemon.exited;
@@ -185,6 +266,21 @@ async function stopDaemonAndVerifyChildren(daemon: RunningDaemon, dataDir: strin
       `Surviving child process(es) recorded in child-processes.json after daemon stop: ${leftovers.map((e) => `${e.pid}(${e.purpose})`).join(", ")}`,
     );
   }
+}
+
+function shouldUseSupervisor(options: RealCliDaemonOptions): boolean {
+  const mode = options.supervisor?.mode ?? "auto";
+  if (mode === "direct") return false;
+  if (mode === "supervisor") return true;
+  if (process.platform !== "win32") return false;
+  const runner = findSupervisorRunnerBinary(options.supervisor?.runnerPath);
+  if (runner !== null) return true;
+  if (process.env[MOCK_LLM_REQUIRE_ENV]?.trim()) {
+    throw new Error(
+      `supervisor-runner.exe is required on Windows when ${MOCK_LLM_REQUIRE_ENV} is set; build it with: cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-supervisor --example supervisor-runner --locked`,
+    );
+  }
+  return false;
 }
 
 export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise<RealCliSessionHandle> {
@@ -214,7 +310,10 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
   };
 
   const isolated = createIsolatedHome({ prefix: `bw-${options.vendor.slice(0, 3)}-` });
+  const supervised = shouldUseSupervisor(options);
   let currentDaemon: RunningDaemon | null = null;
+  let currentDaemonPid: number | null = null;
+  let currentLogPath: string | null = null;
   let currentClient: Client | null = null;
   let closed = false;
 
@@ -232,7 +331,7 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
     const daemonEnv = buildIsolatedEnv({
       homeDir: isolated.homeDir,
       vendorEnv: {
-        ...(process.platform === "win32"
+        ...(!supervised && process.platform === "win32"
           ? {
               PATH: `${dirname(process.execPath)};${process.env.PATH ?? process.env.Path ?? ""}`,
               ...(process.env[ENV_WIN_HELPERS] ? { [ENV_WIN_HELPERS]: process.env[ENV_WIN_HELPERS] } : {}),
@@ -249,15 +348,34 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
       },
     });
 
-    currentDaemon = await spawnBellwoodDaemon(daemonEnv, isolated.dataDir, isolated.homeDir);
-    currentClient = await Client.login(currentDaemon);
+    const launchDaemon = async (): Promise<void> => {
+      if (supervised) {
+        const handle = await spawnSupervisedDaemon({
+          appDataDir: join(isolated.rootDir, "app"),
+          hubHomeDir: isolated.dataDir,
+          env: daemonEnv,
+          supervisor: options.supervisor,
+        });
+        currentDaemon = handle.daemon;
+        currentDaemonPid = handle.ready.pid;
+        currentLogPath = handle.ready.logPath;
+      } else {
+        const direct = await spawnDirectBellwoodDaemon(daemonEnv, isolated.dataDir, isolated.homeDir);
+        currentDaemon = direct.daemon;
+        currentDaemonPid = direct.daemonPid;
+        currentLogPath = direct.logPath;
+      }
+      currentClient = await Client.login(currentDaemon);
+    };
 
-    const created = await currentClient.createPm({
+    await launchDaemon();
+
+    const created = await currentClient!.createPm({
       name: `mock-${options.vendor}`,
       vendor: options.vendor,
       defaultModel: provisioned.model,
       persona: options.persona ?? "You are a concise test assistant.",
-      folder: isolated.workDir,
+      folder: options.workDir ?? isolated.workDir,
     });
 
     const pmRequests = (): readonly RecordedLlmRequest[] => {
@@ -275,7 +393,8 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
         predicate: (req) => !isAuxiliaryBackgroundRequest(req),
       });
 
-    const sendAndWait = async (
+    const sendToConversationAndWait = async (
+      conversationId: number,
       text: string,
       sendOptions?: { timeoutMs?: number },
     ): Promise<{ messageId: number; replies: readonly string[] }> => {
@@ -283,8 +402,8 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
       const client = currentClient;
       const daemon = currentDaemon;
       const timeoutMs = sendOptions?.timeoutMs ?? MOCK_LLM_CLI_TURN_TIMEOUT_MS;
-      const beforeTexts = agentTexts(await client.state(), created.conversationId);
-      const messageId = await client.post(created.conversationId, text);
+      const beforeTexts = agentTexts(await client.state(), conversationId);
+      const messageId = await client.post(conversationId, text);
 
       const settled = await waitUntil(
         `real CLI (${options.vendor}) message ${messageId} to finish`,
@@ -293,10 +412,10 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
           const m = messageById(state, messageId);
           if (!m) return undefined;
           if (m.status === "failed" || m.status === "stopped" || m.status === "cancelled") {
-            return { message: m, afterTexts: agentTexts(state, created.conversationId) };
+            return { message: m, afterTexts: agentTexts(state, conversationId) };
           }
           if (m.status === "replied") {
-            const afterTexts = agentTexts(state, created.conversationId);
+            const afterTexts = agentTexts(state, conversationId);
             // agy can emit its final agent_response step_update line right after result; wait until the reply lands.
             if (afterTexts.length > beforeTexts.length) {
               return { message: m, afterTexts };
@@ -309,7 +428,7 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
 
       if (settled.message.status !== "replied") {
         throw new Error(
-          `Message ${messageId} ended with status="${settled.message.status}" for vendor=${options.vendor} (mock requests=${mock.requests().length}). daemon stderr:\n${daemon.stderr()}`,
+          `Message ${messageId} ended with status="${settled.message.status}" for vendor=${options.vendor} (failureReason=${String(settled.message.failureReason ?? "")}, mock requests=${mock.requests().length}). daemon stderr:\n${daemon.stderr()}`,
         );
       }
 
@@ -317,11 +436,96 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
       return { messageId, replies };
     };
 
+    const sendAndWait = (
+      text: string,
+      sendOptions?: { timeoutMs?: number },
+    ): Promise<{ messageId: number; replies: readonly string[] }> =>
+      sendToConversationAndWait(created.conversationId, text, sendOptions);
+
+    const startSideChat = async (sideOptions?: {
+      title?: string;
+      initialText?: string;
+    }): Promise<StartSideChatHandleResult> => {
+      if (!currentClient) throw new Error("RealCliSessionHandle is closed");
+      const res = await currentClient.postJson(`/api/pms/${created.pmId}/side-chats`, {
+        clientId: randomUUID(),
+        ...(sideOptions?.title !== undefined ? { title: sideOptions.title } : {}),
+        ...(sideOptions?.initialText !== undefined ? { initialText: sideOptions.initialText } : {}),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        workerId?: number;
+        conversationId?: number;
+        initialMessageId?: number;
+        error?: { message?: string } | string;
+        message?: string;
+      };
+      if (res.status >= 200 && res.status < 300) {
+        return {
+          status: res.status,
+          ...(body.workerId !== undefined ? { workerId: body.workerId } : {}),
+          ...(body.conversationId !== undefined ? { conversationId: body.conversationId } : {}),
+          ...(body.initialMessageId !== undefined ? { initialMessageId: body.initialMessageId } : {}),
+        };
+      }
+      const errMsg =
+        typeof body.error === "string"
+          ? body.error
+          : typeof body.error?.message === "string"
+            ? body.error.message
+            : typeof body.message === "string"
+              ? body.message
+              : `HTTP ${res.status}`;
+      return { status: res.status, error: errMsg };
+    };
+
+    const submitRouterCommand = async (cmdOptions: {
+      text: string;
+      vendor?: AgentVendor;
+      model?: string;
+      effort?: string | null;
+      timeoutMs?: number;
+    }): Promise<RouterCommandRecord> => {
+      if (!currentClient) throw new Error("RealCliSessionHandle is closed");
+      const client = currentClient;
+      const settingsRes = await client.putJson(API_PATHS.routerSettings, {
+        vendor: cmdOptions.vendor ?? options.vendor,
+        model: cmdOptions.model ?? provisioned.model,
+        effort: cmdOptions.effort ?? null,
+      });
+      if (settingsRes.status !== 200) {
+        throw new Error(`PUT ${API_PATHS.routerSettings} failed: ${settingsRes.status} ${await settingsRes.text()}`);
+      }
+      const postRes = await client.postJson(API_PATHS.routerCommands, {
+        clientId: randomUUID(),
+        text: cmdOptions.text,
+      });
+      if (postRes.status !== 200) {
+        throw new Error(`POST ${API_PATHS.routerCommands} failed: ${postRes.status} ${await postRes.text()}`);
+      }
+      const posted = (await postRes.json()) as PostRouterCommandResponse;
+      const commandId = posted.command.id;
+      const timeoutMs = cmdOptions.timeoutMs ?? MOCK_LLM_CLI_TURN_TIMEOUT_MS;
+      return waitUntil(
+        `router command #${commandId} to finish`,
+        async () => {
+          const listRes = await client.get(API_PATHS.routerCommands);
+          if (listRes.status !== 200) return undefined;
+          const page = (await listRes.json()) as RouterCommandsPage;
+          const hit = page.commands.find((c) => c.id === commandId);
+          if (!hit || hit.status === "planning") return undefined;
+          return hit;
+        },
+        timeoutMs,
+      );
+    };
+
+    const readHubCalls = (filter?: { sessionId?: number; command?: string }): readonly HubCallRecord[] =>
+      readHubCallRows(join(isolated.dataDir, "state", "hub.sqlite"), filter);
+
     const restartDaemon = async (): Promise<void> => {
       if (!currentDaemon) throw new Error("RealCliSessionHandle is closed");
-      await stopDaemonAndVerifyChildren(currentDaemon, isolated.dataDir, isolated.homeDir);
-      currentDaemon = await spawnBellwoodDaemon(daemonEnv, isolated.dataDir, isolated.homeDir);
-      currentClient = await Client.login(currentDaemon);
+      await stopDaemonAndVerifyChildren(currentDaemon, isolated.dataDir, isolated.homeDir, supervised);
+      await launchDaemon();
     };
 
     const close = async (): Promise<void> => {
@@ -330,21 +534,24 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
       let stopError: Error | null = null;
       try {
         if (currentDaemon) {
-          await stopDaemonAndVerifyChildren(currentDaemon, isolated.dataDir, isolated.homeDir);
+          await stopDaemonAndVerifyChildren(currentDaemon, isolated.dataDir, isolated.homeDir, supervised);
         }
       } catch (error) {
         stopError = error instanceof Error ? error : new Error(String(error));
       } finally {
         currentDaemon = null;
+        currentDaemonPid = null;
+        currentLogPath = null;
         currentClient = null;
         await mock.close();
-        isolated.cleanup();
+        await isolated.cleanup();
       }
       if (stopError !== null) throw stopError;
     };
 
     return {
       vendor: options.vendor,
+      model: provisioned.model,
       mock,
       isolated,
       get daemon() {
@@ -357,18 +564,29 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
       },
       pmId: created.pmId,
       conversationId: created.conversationId,
+      supervised,
+      get daemonPid() {
+        return currentDaemonPid;
+      },
+      get supervisorLogPath() {
+        return currentLogPath;
+      },
       pmRequests,
       waitForPmRequests,
       sendAndWait,
+      sendToConversationAndWait,
+      startSideChat,
+      submitRouterCommand,
+      readHubCalls,
       restartDaemon,
       close,
     };
   } catch (error) {
     if (currentDaemon) {
-      await stopDaemonAndVerifyChildren(currentDaemon, isolated.dataDir, isolated.homeDir).catch(() => {});
+      await stopDaemonAndVerifyChildren(currentDaemon, isolated.dataDir, isolated.homeDir, supervised).catch(() => {});
     }
     await mock.close().catch(() => {});
-    isolated.cleanup();
+    await isolated.cleanup();
     throw error;
   }
 }

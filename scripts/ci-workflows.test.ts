@@ -324,10 +324,55 @@ describe(".github/workflows", () => {
     const checkSteps = workflow("check.yml").jobs.check!.steps ?? [];
     expect(checkSteps.some((step) => step.run === "pnpm lint")).toBe(true);
 
-    const winSteps = workflow("windows.yml").jobs["windows-helper-and-integration"]!.steps ?? [];
-    const runs = winSteps.map((step) => step.run ?? "").join("\n");
-    expect(runs).toContain("cargo fmt --manifest-path apps/windows/Cargo.toml --all -- --check");
-    expect(runs).toContain("cargo clippy --manifest-path apps/windows/Cargo.toml --workspace --all-targets --locked -- -D warnings");
+    const win = workflow("windows.yml");
+    const coreSteps = win.jobs["windows-core-and-supervisor"]!.steps ?? [];
+    const coreRuns = coreSteps.map((step) => step.run ?? "").join("\n");
+    expect(coreRuns).toContain("cargo fmt --manifest-path apps/windows/Cargo.toml --all -- --check");
+    expect(coreRuns).toContain("cargo test --manifest-path apps/windows/Cargo.toml -p fusa-win-helper -p fusa-supervisor --locked");
+    expect(coreRuns).toContain("cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-supervisor --example supervisor-runner --locked");
+    expect(coreRuns).toContain("cargo clippy --manifest-path apps/windows/Cargo.toml --workspace --all-targets --locked -- -D warnings");
+    expect(coreRuns).toContain("FUSA_SUPERVISOR_RUNNER=");
+
+    const mockSteps = win.jobs["windows-real-cli-mock-llm"]!.steps ?? [];
+    const mockRuns = mockSteps.map((step) => step.run ?? "").join("\n");
+    expect(mockRuns).toContain("cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-supervisor --example supervisor-runner --locked");
+    expect(mockRuns).toContain("FUSA_SUPERVISOR_RUNNER=");
+    const requireRealCli = mockSteps.map((step) => step.env?.["BELLWOOD_REQUIRE_REAL_CLI"]).find(Boolean);
+    expect(requireRealCli).toBe("codex,pi,claude,deepseek");
+
+    const coreArtifacts = coreSteps
+      .filter((step) => step.uses?.startsWith("actions/upload-artifact@"))
+      .map((step) => step.with?.name);
+    const mockArtifacts = mockSteps
+      .filter((step) => step.uses?.startsWith("actions/upload-artifact@"))
+      .map((step) => step.with?.name);
+    expect(coreArtifacts).toHaveLength(1);
+    expect(mockArtifacts).toHaveLength(1);
+    expect(coreArtifacts[0]).not.toBe(mockArtifacts[0]);
+
+    const prPaths = win.on.pull_request?.paths ?? [];
+    const pushPaths = win.on.push?.paths ?? [];
+    const coreUnitStep = coreSteps.find((step) => step.name === "Run cross-platform core unit tests on Windows");
+    const coreTestFiles = coreUnitStep?.run?.match(/(?:src|scripts|test)\/\S+\.test\.ts/g) ?? [];
+    expect(coreTestFiles.length).toBeGreaterThanOrEqual(20);
+    for (const file of coreTestFiles) {
+      expect(matchStampPaths([file], prPaths), `windows.yml pull_request.paths missing ${file}`).toContain(file);
+      expect(matchStampPaths([file], pushPaths), `windows.yml push.paths missing ${file}`).toContain(file);
+    }
+    for (const required of [
+      "src/daemon/daemon.ts",
+      "src/daemon/entry.ts",
+      "src/daemon/startup-paths.ts",
+      "src/daemon/admin/server.ts",
+      "src/daemon/terminal/manager.ts",
+      "src/daemon/store/lock.ts",
+      "src/shared/hub-env.ts",
+      "scripts/stage-win-runtime.ts",
+      "apps/desktop/contract.json",
+    ]) {
+      expect(matchStampPaths([required], prPaths), `windows.yml pull_request.paths missing ${required}`).toContain(required);
+      expect(matchStampPaths([required], pushPaths), `windows.yml push.paths missing ${required}`).toContain(required);
+    }
   });
 
   it.each(["mac-desktop.yml", "windows-desktop.yml"])("%s rebuilds on main for every staged runtime input", (name) => {

@@ -1,8 +1,9 @@
 // Invariant: isolated homes never overlap the user's real HOME, never inherit real vendor credentials, and blackhole non-loopback proxies.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32, type PlatformPath } from "node:path";
 import { PARENT_SESSION_ENV } from "../../src/daemon/driver/protocol.ts";
+import { removeTreeWithRetry } from "../../src/daemon/platform/index.ts";
 import { WORKER_ENV } from "../../src/vendors/claude/settings.ts";
 import { VENDOR_PATHS } from "../../src/vendors/paths-registry.ts";
 import { shortTmp } from "../e2e/harness.ts";
@@ -211,7 +212,7 @@ export function createIsolatedHome(options?: {
     workDir,
     env,
     cleanup() {
-      rmSync(rootDir, { recursive: true, force: true });
+      return removeTreeWithRetry(rootDir);
     },
   };
 }

@@ -18,9 +18,9 @@ import {
 
 const createdHomes: IsolatedHomeConfig[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   while (createdHomes.length > 0) {
-    createdHomes.pop()!.cleanup();
+    await createdHomes.pop()!.cleanup();
   }
 });
 
@@ -89,7 +89,7 @@ describe("HOME isolation and egress safety", () => {
     ).toThrow(/real home|isolated/i);
   });
 
-  it("creates an isolated home outside real HOME with POSIX socket paths under 104 bytes and removes it on cleanup", () => {
+  it("creates an isolated home outside real HOME with POSIX socket paths under 104 bytes and removes it on cleanup", async () => {
     const iso = createIsolatedHome({ prefix: "bw-iso-test-" });
     createdHomes.push(iso);
     expect(() => assertIsolatedHome(iso.homeDir)).not.toThrow();
@@ -101,7 +101,7 @@ describe("HOME isolation and egress safety", () => {
     }
 
     const root = iso.rootDir;
-    iso.cleanup();
+    await iso.cleanup();
     createdHomes.pop();
     expect(existsSync(root)).toBe(false);
   });

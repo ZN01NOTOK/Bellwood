@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { AgentSessionRow, Driver, LaunchFiles } from "../../shared/index.ts";
+import { ENV_HUB_SESSION_GRANT, ENV_HUB_TOKEN, type AgentSessionRow, type Driver, type LaunchFiles } from "../../shared/index.ts";
 import { DEEPSEEK_PROFILE_INIT_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import {
@@ -339,11 +339,42 @@ export function matchesDeepSeekStaleProcess(
   return /\/launch\/(\d+)\//.exec(psArgs)?.[1] === String(row.id);
 }
 
+function mergeDeepSeekEnv(
+  base: NodeJS.ProcessEnv,
+  override: Readonly<Record<string, string | undefined>> | undefined,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (v !== undefined) out[k] = v;
+  }
+  if (!override) return out;
+  const caseInsensitive = platform === "win32";
+  for (const [k, v] of Object.entries(override)) {
+    if (caseInsensitive) {
+      const lower = k.toLowerCase();
+      for (const existing of Object.keys(out)) {
+        if (existing.toLowerCase() === lower && existing !== k) delete out[existing];
+      }
+    }
+    if (v === undefined) delete out[k];
+    else out[k] = v;
+  }
+  return out;
+}
+
+// dsh scrubs /KEY|PASSWORD|SECRET|TOKEN/i from child shells; mirror HUB_TOKEN only when present.
+export function buildDeepSeekLaunchEnv(filesEnv: Readonly<Record<string, string>>): Record<string, string> {
+  const token = filesEnv[ENV_HUB_TOKEN];
+  return token !== undefined && token !== "" ? { [ENV_HUB_SESSION_GRANT]: token } : {};
+}
+
 export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
-  const env = { ...process.env, ...options.env };
+  const resolveEnv = (): NodeJS.ProcessEnv =>
+    mergeDeepSeekEnv(process.env, typeof options.env === "function" ? options.env() : options.env);
   // The sandbox compares real paths (/tmp -> /private/tmp).
   const dshHomeOf = (homeDir: string) => {
-    const dshHome = resolveDeepSeekHome(homeDir, env);
+    const dshHome = resolveDeepSeekHome(homeDir, resolveEnv());
     try {
       return realpathSync(dshHome);
     } catch {
@@ -355,6 +386,7 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
     const args = buildDeepSeekLaunchArgs(ctx);
     if (ctx.files.readonly) {
       const launchDir = launchDirOf(ctx.files);
+      const env = resolveEnv();
       ensureDeepSeekProfile(ctx.executablePath, resolveDeepSeekHome(undefined, env), env, launchDir);
       const stateDir = join(launchDir, READONLY_STATE_DIR);
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -368,6 +400,7 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
   const config: AcpDriverConfig = {
     vendor: "deepseek",
     launchArgs,
+    launchEnv: (ctx) => buildDeepSeekLaunchEnv(ctx.files.env),
     authenticate: { enabled: false },
     continuation: {
       mode: "resume",
@@ -377,7 +410,7 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
     session: {
       mcpServers: (ctx) => {
         if (ctx.files.readonly) return [];
-        const servers = loadDeepSeekAcpMcpServers(resolveDeepSeekHome(undefined, env));
+        const servers = loadDeepSeekAcpMcpServers(resolveDeepSeekHome(undefined, resolveEnv()));
         return ctx.files.capabilities ? filterDeepSeekMcpServers(servers, ctx.files.capabilities) : servers;
       },
     },

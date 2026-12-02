@@ -225,7 +225,11 @@ export abstract class BaseSessionDriver<
       const promise: Promise<void> = this.spawnIdleProcess(st, this.resumeFor(st))
         .then((p) => {
           this.abortIfStopped(st, p);
-          this.armIdle(st, p);
+          if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && (p.retireReason !== null || p.authEpoch !== this.#authEpoch)) {
+            this.closeStdin(st, p, "auth_refresh");
+          } else {
+            this.armIdle(st, p);
+          }
         })
         .finally(() => {
           if (st.starting === promise) st.starting = null;
@@ -572,7 +576,7 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
-      if (authStale) {
+      if (authStale || proc.retireReason !== null || proc.authEpoch !== this.#authEpoch) {
         return this.#relaunchForDelivery(st, proc, {
           reason: "auth_refresh",
           files: null,
@@ -590,6 +594,13 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
+      if (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch) {
+        return this.#relaunchForDelivery(st, proc, {
+          reason: "auth_refresh",
+          files: null,
+          killNote: true,
+        });
+      }
       if (proc.outerSandbox === "vendor_only" && files?.outerSandbox !== "vendor_only") {
         return this.#relaunchForDelivery(st, proc, { reason: "idle", files });
       }

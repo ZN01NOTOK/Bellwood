@@ -2748,6 +2748,65 @@ describe("CodexDriver tokenUsage 口径与跨轮/恢复累计", () => {
     }
   });
 
+  it.each([
+    "request timeout",
+    "connect ETIMEDOUT 198.51.100.1:443",
+    "HTTP 503 Service Unavailable",
+    "database is locked",
+    "Failed to load thread thr_saved_keep: database is locked",
+    "rate_limit_exceeded",
+    "Internal server error",
+  ])("thread/resume 遇到非白名单错误（%s）时抛 spawn_failed 并保留原 vendorSessionId", async (failResumeWith) => {
+    const t = makeCodexHarness({
+      script: {
+        failResumeWith,
+        startThreadId: "thr_should_not_create",
+      },
+    });
+    const s = t.addSession({
+      hasCompletedTurn: true,
+      vendorSessionId: "thr_saved_keep",
+    });
+
+    await expect(t.driver.send(s.id, user(1, "你好")), failResumeWith).rejects.toMatchObject({
+      code: "spawn_failed",
+      retryable: true,
+    });
+    expect(t.store.get(s.id)!.vendorSessionId, failResumeWith).toBe("thr_saved_keep");
+    expect(t.rpcIn().map((r) => r.method), failResumeWith).toEqual(["initialize", "initialized", "thread/resume"]);
+  });
+
+  it.each([
+    "corrupt rollout file for thr_old",
+    "rollout file is malformed",
+    "INVALID_THINKING_SIGNATURE",
+    "Failed to rebuild agent: incompatible account history",
+  ])("thread/resume 命中白名单错误（%s）时回退 thread/start 并更新 vendorSessionId", async (failResumeWith) => {
+    const t = makeCodexHarness({
+      script: {
+        failResumeWith,
+        startThreadId: "thr_recovered_fresh",
+        turns: [{ messageDeltas: ["recovered ok"] }],
+      },
+    });
+    const s = t.addSession({
+      hasCompletedTurn: true,
+      vendorSessionId: "thr_old",
+    });
+
+    await t.driver.send(s.id, user(1, "你好"));
+    const ended = await t.waitFor("turn.ended");
+    expect(ended.ok, failResumeWith).toBe(true);
+    expect(t.store.get(s.id)!.vendorSessionId, failResumeWith).toBe("thr_recovered_fresh");
+    expect(t.rpcIn().map((r) => r.method), failResumeWith).toEqual([
+      "initialize",
+      "initialized",
+      "thread/resume",
+      "thread/start",
+      "turn/start",
+    ]);
+  });
+
   it("turn/completed 命中 403 或跨账号签名损坏时退休进程，session_poisoned 下轮干净新开 thread/start", async () => {
     const t = makeCodexHarness({
       driver: { idleCloseMs: 600_000 },
@@ -2766,6 +2825,7 @@ describe("CodexDriver tokenUsage 口径与跨轮/恢复累计", () => {
     await t.waitFor("session.exited");
     expect(ended1).toMatchObject({ ok: false, error: { subtype: "session_poisoned" } });
     expect(t.store.get(s.id)!.pid).toBeNull();
+    expect(t.store.get(s.id)!.hasCompletedTurn).toBe(false);
 
     writeFileSync(
       join(t.dir, "script.json"),

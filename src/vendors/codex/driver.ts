@@ -513,6 +513,11 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
     for (const batch of batches) this.markProcessing(st, batch, at);
     this.forgetWritten(st, batches);
     const errMsg = typeof errorObj.message === "string" ? errorObj.message : "turn/start failed";
+    const error = classifyTurnErrorMessage("codex", errMsg, "turn_start_error");
+    if (error.subtype === "session_poisoned") {
+      st.resumeHint = false;
+      this.update(st, { hasCompletedTurn: false });
+    }
     this.clearTimer(st, "interruptTimer");
     st.stopRequested = false;
     st.turnInterrupted = false;
@@ -522,7 +527,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       interrupted: false,
       messageIds: batches.flatMap((b) => b.messageIds),
       durationMs: null,
-      error: classifyTurnErrorMessage("codex", errMsg, "turn_start_error"),
+      error,
       at,
     });
     this.resolveInterrupt(st);

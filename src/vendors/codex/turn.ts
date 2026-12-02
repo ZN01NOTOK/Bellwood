@@ -30,6 +30,7 @@ function settleTurnUsage(
   st: SessionState,
   row: AgentSessionRow | null,
   exhaustedRateLimit: RateLimitInfo | null,
+  poisoned: boolean,
   at: number,
 ): void {
   host.cancelUsagePush(st);
@@ -46,7 +47,8 @@ function settleTurnUsage(
     st.lastTurnContext = null;
     st.turnUsageStepSeq = 0;
   }
-  if (row?.hasCompletedTurn === false) patch.hasCompletedTurn = true;
+  if (poisoned) patch.hasCompletedTurn = false;
+  else if (row?.hasCompletedTurn === false) patch.hasCompletedTurn = true;
   if (exhaustedRateLimit !== null) patch.rateLimit = exhaustedRateLimit;
   if (Object.keys(patch).length > 0) host.update(st, patch);
   if (exhaustedRateLimit !== null) {
@@ -110,7 +112,9 @@ export function onTurnCompleted(
   st.turnInterrupted = false;
   st.stopRequested = false;
 
-  settleTurnUsage(host, st, row, exhaustedRateLimit, at);
+  const poisoned = event.error?.subtype === "session_poisoned";
+  if (poisoned) st.resumeHint = false;
+  settleTurnUsage(host, st, row, exhaustedRateLimit, poisoned, at);
 
   host.clearTimer(st, "interruptTimer");
   host.emit(st.id, event);

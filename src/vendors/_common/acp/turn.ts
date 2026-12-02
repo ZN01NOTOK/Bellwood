@@ -155,7 +155,13 @@ function finishAcpTurn(
     lastEventAt: outcome.at,
   };
   if (mergedUsage !== null) patch.usage = mergedUsage;
-  if (row?.hasCompletedTurn === false) patch.hasCompletedTurn = true;
+  if (outcome.error?.subtype === "session_poisoned") {
+    st.resumeHint = false;
+    st.hasConversation = false;
+    patch.hasCompletedTurn = false;
+  } else if (row?.hasCompletedTurn === false) {
+    patch.hasCompletedTurn = true;
+  }
   host.update(st, patch);
 
   host.clearTimer(st, "interruptTimer");

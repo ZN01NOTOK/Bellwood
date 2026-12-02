@@ -792,4 +792,46 @@ describe("BaseSessionDriver 公共状态机", () => {
 
     await driver.shutdown();
   });
+
+  it("rechecks authEpoch and retireReason after await prepareLaunch in deliverNext before reusing an idle process", async () => {
+    const { store } = makeMemoryStore();
+    let prepareCall = 0;
+    let enteredSecondPrepare!: () => void;
+    const secondPrepareEntered = new Promise<void>((r) => (enteredSecondPrepare = r));
+    let releaseSecondPrepare!: () => void;
+    const secondPrepareGate = new Promise<void>((r) => (releaseSecondPrepare = r));
+
+    const driver = new DummyDriver({
+      store,
+      autoExitOnStdinEnd: true,
+      prepareLaunch: async () => {
+        prepareCall += 1;
+        if (prepareCall === 2) {
+          enteredSecondPrepare();
+          await secondPrepareGate;
+        }
+        return dummyLaunchFiles();
+      },
+    });
+
+    await driver.send(1, { messageIds: [1], source: "user", text: "turn 1" });
+    const pid1 = driver.exposeState(1).proc!.child.pid;
+    driver.exposeFinishTurn(1, { ok: true });
+
+    // Start Turn 2; while deliverNext awaits prepareLaunch, invalidateVendorAuth bumps authEpoch.
+    const send2 = driver.send(1, { messageIds: [2], source: "user", text: "turn 2" });
+    await secondPrepareEntered;
+    driver.invalidateVendorAuth("claude");
+    releaseSecondPrepare();
+    await send2;
+
+    const pid2 = driver.exposeState(1).proc!.child.pid;
+    expect(pid2).not.toBe(pid1);
+    const turn2Batch = driver.writtenBatches.at(-1)!;
+    expect(turn2Batch.notes.relaunch).toBeNull();
+    expect(turn2Batch.prefixes.some((p) => p.includes(RELAUNCH_NOTE))).toBe(false);
+
+    driver.exposeFinishTurn(1, { ok: true });
+    await driver.shutdown();
+  });
 });

@@ -1,3 +1,4 @@
+import { isSessionPoisonedMessage } from "../../daemon/driver/base-driver.ts";
 import { CODEX_RESUME_REBAKES, personaSeenAtStart } from "../../daemon/driver/persona-note.ts";
 import { vendorFailureOf, type AgentSessionPatch } from "../../shared/index.ts";
 import { asObject, type CodexDriverHost, type Proc, type SessionState } from "./driver-state.ts";
@@ -17,6 +18,17 @@ export type HandshakePhase = (typeof HANDSHAKE_PHASES)[number];
 
 export function isHandshakePhase(phase: string): phase is HandshakePhase {
   return (HANDSHAKE_PHASES as readonly string[]).includes(phase);
+}
+
+const CODEX_RECOVERABLE_RESUME_RE =
+  /\bno\s+rollout\s+found\b|\b(?:no\s+such|unknown|missing|corrupt(?:ed)?|malformed|unreadable)\s+(?:thread|rollout|session|conversation)\b|\b(?:thread|rollout|session|conversation)(?:\s+(?:id|file))?(?:\s+\S+)?\s+(?:not\s+found|does\s+not\s+exist|is\s+missing|is\s+corrupt(?:ed)?|is\s+malformed|is\s+unreadable|corrupt(?:ed)?|malformed)\b|\b(?:invalid\s+(?:thread\s+id|rollout)|file\s+is\s+not\s+a\s+database|database\s+disk\s+image\s+is\s+malformed)\b/i;
+
+function isCodexResumeFallbackEligible(errorObj: Record<string, unknown>, detail: string): boolean {
+  if (errorObj.code === -32000 || errorObj.code === -32800) return false;
+  const failureKind = vendorFailureOf(detail, "codex")?.kind;
+  if (failureKind === "auth" || failureKind === "account_blocked" || failureKind === "quota") return false;
+  if (errorObj.code === -32002 || isSessionPoisonedMessage(detail)) return true;
+  return CODEX_RECOVERABLE_RESUME_RE.test(detail);
 }
 
 function codexErrorDetail(errorObj: Record<string, unknown>, fallback: string): string {
@@ -136,12 +148,11 @@ export function onHandshakeResponse(
     case "thread_resume": {
       if (errorObj) {
         const detail = codexErrorDetail(errorObj, "thread/resume failed");
-        const failureKind = vendorFailureOf(detail, "codex")?.kind;
-        if (errorObj.code === -32000 || failureKind === "auth" || failureKind === "account_blocked") {
+        if (!isCodexResumeFallbackEligible(errorObj, detail)) {
           failStartup(host, st, proc, errorObj, "thread/resume failed");
           return;
         }
-        // thread/resume fails when the rollout is missing; fall back to thread/start.
+        // Only fall back to thread/start when the saved rollout/thread is confirmed missing, corrupt, or poisoned.
         proc.resume = false;
         proc.threadId = null;
         const row = host.row(st);

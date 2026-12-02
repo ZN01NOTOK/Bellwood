@@ -1,46 +1,149 @@
 import { describe, expect, it } from "vitest";
 import type { AgentSeatKind } from "./agent-seat.ts";
 import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, hubCommandAllowed, type HubCommand } from "./hub.ts";
-import { HUB_MANUAL, hubManualFor, renderHubManual } from "./hub-manual.ts";
+import { HUB_MANUAL, hubManualFor, renderHubManual, type HubCapability } from "./hub-manual.ts";
 import { HUB_COMMAND } from "./names.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
 
 const SEATS: readonly AgentSeatKind[] = ["pm", "side_chat", "worker"];
+const READ_ONLY_COMMAND = /\.(list|show|log|search)$|^(status|models|caps)$/;
 
 function seatMayCall(seat: AgentSeatKind, command: HubCommand): boolean {
   if (seat === "pm") return hubCommandAllowed("pm", command);
   return hubCommandAllowed("worker", command, seat === "side_chat" ? "side_chat" : "task");
 }
 
-const helpOnly = (command: HubCommand) => Object.hasOwn(HUB_HELP_ONLY_COMMANDS, command);
+function commandGroup(command: HubCommand): string {
+  return command.split(".")[0]!;
+}
+
+function commandAction(command: HubCommand): string | null {
+  const dot = command.indexOf(".");
+  return dot === -1 ? null : command.slice(dot + 1);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function usageNamesCommand(usage: string, capability: HubCapability, command: HubCommand): { hasGroup: boolean; hasAction: boolean } {
+  const group = commandGroup(command);
+  const groupPrefix = `${HUB_COMMAND} ${group}`;
+  if (!usage.includes(groupPrefix)) return { hasGroup: false, hasAction: false };
+  const action = commandAction(command);
+  if (action === null) return { hasGroup: true, hasAction: true };
+
+  const groups = new Set(capability.commands.map(commandGroup));
+  const actionPattern = new RegExp(`(?<![a-z0-9-])${escapeRegExp(action)}(?![a-z0-9-])`);
+  if (groups.size === 1) return { hasGroup: true, hasAction: actionPattern.test(usage) };
+
+  const groupSpan = new RegExp(`\`${escapeRegExp(groupPrefix)}\\b[^\`]*\``, "g");
+  const spans = [...usage.matchAll(groupSpan)].map((m) => m[0]);
+  return { hasGroup: true, hasAction: spans.some((span) => actionPattern.test(span)) };
+}
+
+function auditHubManual(manual: readonly HubCapability[], helpOnlyCommands: ReadonlySet<HubCommand>): string[] {
+  const issues: string[] = [];
+
+  for (const seat of SEATS) {
+    const caps = manual.filter((capability) => capability.seats.includes(seat));
+    const seen = new Set<HubCommand>();
+    for (const capability of caps) {
+      for (const command of capability.commands) {
+        if (seen.has(command)) issues.push(`duplicate:${seat}:${command}`);
+        seen.add(command);
+      }
+    }
+
+    const expected = HUB_COMMANDS.filter((command) => seatMayCall(seat, command) && !helpOnlyCommands.has(command));
+    const expectedSet = new Set(expected);
+    for (const command of expected) {
+      if (!seen.has(command)) issues.push(`missing:${seat}:${command}`);
+    }
+    for (const command of seen) {
+      if (!expectedSet.has(command)) issues.push(`unexpected:${seat}:${command}`);
+    }
+
+    const listedGroups = new Set([...seen].map(commandGroup));
+    const mutatingGroups = new Set(
+      HUB_COMMANDS.filter((command) => seatMayCall(seat, command) && !READ_ONLY_COMMAND.test(command)).map(commandGroup),
+    );
+    for (const group of mutatingGroups) {
+      if (!listedGroups.has(group)) issues.push(`hidden-group:${seat}:${group}`);
+    }
+  }
+
+  for (const capability of manual) {
+    for (const command of capability.commands) {
+      if (helpOnlyCommands.has(command)) issues.push(`help-only:${capability.id}:${command}`);
+    }
+    if (capability.what.trim() === "") issues.push(`empty-what:${capability.id}`);
+    if (capability.when.trim() === "") issues.push(`empty-when:${capability.id}`);
+
+    for (const vendor of AGENT_VENDORS) {
+      const usage = capability.usage(vendor);
+      for (const command of capability.commands) {
+        const { hasGroup, hasAction } = usageNamesCommand(usage, capability, command);
+        if (!hasGroup) issues.push(`missing-group-usage:${capability.id}:${vendor}:${command}`);
+        else if (!hasAction) issues.push(`missing-action-usage:${capability.id}:${vendor}:${command}`);
+      }
+    }
+
+    if (capability.commands.some((command) => !READ_ONLY_COMMAND.test(command)) && !capability.visible?.trim()) {
+      issues.push(`missing-visible:${capability.id}`);
+    }
+  }
+
+  return issues.sort();
+}
+
+const HELP_ONLY_SET = new Set<HubCommand>(Object.keys(HUB_HELP_ONLY_COMMANDS) as HubCommand[]);
 
 describe("HUB_MANUAL completeness", () => {
   it.each(SEATS)("%s: the manual lists exactly the commands the seat may call, minus help-only commands", (seat) => {
-    const expected = HUB_COMMANDS.filter((command) => seatMayCall(seat, command) && !helpOnly(command));
-    const listed = new Set(hubManualFor(seat).flatMap((capability) => capability.commands));
+    const expected = HUB_COMMANDS.filter((command) => seatMayCall(seat, command) && !HELP_ONLY_SET.has(command));
+    const listed = hubManualFor(seat).flatMap((capability) => capability.commands);
+    expect(new Set(listed).size).toBe(listed.length);
     expect([...listed].sort()).toEqual([...expected].sort());
   });
 
-  it("no capability lists a help-only command, so adding one never moves the cached prefix", () => {
-    for (const capability of HUB_MANUAL) {
-      for (const command of capability.commands) expect(helpOnly(command), `${capability.id}: ${command}`).toBe(false);
-    }
+  it("passes all completeness, exemption-boundary, usage, and visibility invariants", () => {
+    expect(auditHubManual(HUB_MANUAL, HELP_ONLY_SET)).toEqual([]);
   });
 
-  it("every capability states what it does and when to use it, and names each of its command groups in its usage", () => {
-    for (const capability of HUB_MANUAL) {
-      expect(capability.what.trim(), capability.id).not.toBe("");
-      expect(capability.when.trim(), capability.id).not.toBe("");
-      const usage = capability.usage("claude");
-      for (const command of capability.commands) {
-        expect(usage, `${capability.id}: ${command}`).toContain(`${HUB_COMMAND} ${command.split(".")[0]}`);
-      }
-    }
-  });
+  it("negative controls: catches missing commands, whole hidden mutating groups, duplicates, help-only leaks, and missing action usage", () => {
+    const dropCommand = (target: HubCommand, seat: AgentSeatKind): HubCapability[] =>
+      HUB_MANUAL.map((cap) =>
+        cap.seats.includes(seat) ? { ...cap, commands: cap.commands.filter((c) => c !== target) } : cap,
+      );
 
-  it("capabilities that change something say what the user sees", () => {
-    const changing = HUB_MANUAL.filter((capability) => capability.commands.some((command) => !/\.(list|show|log|search)$|^(status|models)$/.test(command)));
-    for (const capability of changing) expect(capability.visible, capability.id).toBeTruthy();
+    expect(auditHubManual(dropCommand("memory.set", "pm"), HELP_ONLY_SET)).toContain("missing:pm:memory.set");
+    expect(auditHubManual(dropCommand("schedule.list", "side_chat"), HELP_ONLY_SET)).toContain("missing:side_chat:schedule.list");
+    expect(auditHubManual(dropCommand("checklist", "worker"), HELP_ONLY_SET)).toContain("missing:worker:checklist");
+
+    const scheduleCommands = HUB_COMMANDS.filter((c) => commandGroup(c) === "schedule");
+    const hideScheduleGroup = HUB_MANUAL.filter((cap) => cap.id !== "schedule").map((cap) =>
+      cap.id === "progress" ? { ...cap, commands: cap.commands.filter((c) => commandGroup(c) !== "schedule") } : cap,
+    );
+    const hiddenHelpOnly = new Set<HubCommand>([...HELP_ONLY_SET, ...scheduleCommands]);
+    expect(auditHubManual(hideScheduleGroup, hiddenHelpOnly)).toContain("hidden-group:pm:schedule");
+
+    const duplicateStatus = HUB_MANUAL.map((cap) =>
+      cap.id === "models" ? { ...cap, commands: [...cap.commands, "status" as const] } : cap,
+    );
+    expect(auditHubManual(duplicateStatus, HELP_ONLY_SET)).toContain("duplicate:pm:status");
+
+    const leakHelpOnly = HUB_MANUAL.map((cap) =>
+      cap.id === "ask" ? { ...cap, commands: [...cap.commands, "ask.list" as const] } : cap,
+    );
+    expect(auditHubManual(leakHelpOnly, HELP_ONLY_SET)).toContain("help-only:ask:ask.list");
+
+    const omitActionInUsage = HUB_MANUAL.map((cap) =>
+      cap.id === "schedule"
+        ? { ...cap, usage: (vendor: (typeof AGENT_VENDORS)[number]) => (vendor === "codex" ? `\`${HUB_COMMAND} schedule add|list|pause|resume\`` : cap.usage(vendor)) }
+        : cap,
+    );
+    expect(auditHubManual(omitActionInUsage, HELP_ONLY_SET)).toContain("missing-action-usage:schedule:codex:schedule.remove");
   });
 
   it("the rendered manual is byte-stable and only the graph entry depends on the vendor's skill support", () => {

@@ -99,6 +99,16 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     visible: "资料页的 Schedules 里列出。",
   },
   {
+    id: "watch",
+    title: "盯外部条件",
+    commands: ["watch.add", "watch.list", "watch.close"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} watch add|list|close\`，参数见 \`${HUB} help watch\``,
+    what: "后台盯命令或定时，结果出来叫醒你。",
+    when: "等检查、部署或稍后跟进时。",
+    visible: "挂到图时工作台显示在等它，结束发通知。",
+  },
+  {
     id: "project",
     title: "项目与文件夹",
     commands: ["project.create", "project.attach", "project.detach", "project.setup"],
@@ -120,10 +130,10 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   {
     id: "progress",
     title: "看主对话的进展",
-    commands: ["worker.list", "worker.show", "worker.log", "worker.search", "graph.list", "graph.show", "schedule.list", "memory.show"],
+    commands: ["worker.list", "worker.show", "worker.log", "worker.search", "graph.list", "graph.show", "schedule.list", "watch.list", "memory.show"],
     seats: ["side_chat"],
-    usage: () => `\`${HUB} worker list|show|log|search\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} memory show\``,
-    what: "查阅项目经理派的 Worker、任务图、定时任务和当前记忆。",
+    usage: () => `\`${HUB} worker list|show|log|search\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} watch list\`、\`${HUB} memory show\``,
+    what: "查阅项目经理派的 Worker、任务图、定时任务、在盯条件和当前记忆。",
     when: "用户问到主对话的工作进展时。",
   },
   {

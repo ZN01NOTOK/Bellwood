@@ -9,7 +9,7 @@ import type {
   TaskNodeKey,
   WorkerId,
 } from "../../../shared/domain.ts";
-import { HUB_HELP_ONLY_COMMANDS, type WorkerPr } from "../../../shared/hub.ts";
+import type { WorkerPr } from "../../../shared/hub.ts";
 import type { GraphPrTarget } from "../../../shared/ledger.ts";
 import { DELIVERY_FILES_MAX, DELIVERY_NOTE_MAX_CHARS } from "../../../shared/limits.ts";
 import { graphDeliveryWakeupRef, readyNoticeSubjectOf } from "../../../shared/pm-notice.ts";
@@ -164,7 +164,7 @@ function formatDeliveryNote(db: Db, graph: TaskGraph, extra?: DeliveryExtra): st
     "",
     "",
     `图里画的步骤都已完成；如需按用户要求或项目约定补步骤，可用 ${HUB_COMMAND} graph patch。`,
-    HUB_HELP_ONLY_COMMANDS["watch.add"],
+    `要等外部条件（比如检查通过）再动手，用 ${HUB_COMMAND} watch add 让后台盯着，结果出来叫醒你（用法见 ${HUB_COMMAND} help watch）。`,
     `验收看上面的证据，按项目约定交付后用 ${HUB_COMMAND} graph finish 结束这张图。`,
   ].join("\n");
   const bodyBudget = Math.max(200, DELIVERY_NOTE_MAX_CHARS - [...footer].length);

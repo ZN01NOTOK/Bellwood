@@ -13,7 +13,7 @@ import type { FeishuPeerAppSync } from "./account-bot.ts";
 import { handleError } from "./api.ts";
 import { adoptRouterChat, deleteChat, ensureRouterChat, syncChats } from "./chat-sync.ts";
 import { broadcastPeerApp, checkScopes, connectWith, forgetPreviousApp, syncTransport } from "./connection.ts";
-import { displayOwner, errorText, isCenter, isReady, owner, type FeishuContext } from "./context.ts";
+import { clearLinkError, displayOwner, errorText, isCenter, isReady, owner, recordLinkError, type FeishuContext } from "./context.ts";
 import { retrySyncLater, settleIdle } from "./lanes.ts";
 import { refreshPolicyCard } from "./settings-cards.ts";
 import { FEISHU_APP_ADDONS, feishuAppPreset } from "./scopes.ts";
@@ -95,8 +95,10 @@ function failRegistration(ctx: FeishuContext, abort: AbortController, error: unk
   ctx.app.registration = null;
   const code = error instanceof FeishuRegistrationError ? error.code : "error";
   ctx.log(`飞书：扫码建应用没成：${errorText(error)}`);
-  ctx.link.lastError =
-    code === "access_denied" ? "扫码后点了拒绝" : code === "expired_token" ? "二维码过期了，重新扫一次" : "扫码建应用没成，重新扫一次；还不行看日志";
+  recordLinkError(
+    ctx,
+    code === "access_denied" ? "扫码后点了拒绝" : code === "expired_token" ? "二维码过期了，重新扫一次" : "扫码建应用没成，重新扫一次；还不行看日志",
+  );
 }
 
 async function startRegistration(ctx: FeishuContext): Promise<FeishuStatusView> {
@@ -155,10 +157,13 @@ export async function setChatPolicy(ctx: FeishuContext, input: FeishuChatPolicyR
 
 async function resync(ctx: FeishuContext): Promise<FeishuStatusView> {
   if (ctx.link.transport === null || !isReady(ctx)) throw new FeishuSetupError("飞书没连上");
+  const errorSeqBefore = ctx.link.lastErrorSeq;
   ctx.directory.markAllStale();
   await checkScopes(ctx);
   await ensureRouterChat(ctx);
-  if (!(await syncChats(ctx))) retrySyncLater(ctx);
+  const settled = await syncChats(ctx);
+  if (!settled) retrySyncLater(ctx);
+  else clearLinkError(ctx, errorSeqBefore);
   return status(ctx);
 }
 
@@ -173,8 +178,8 @@ async function disconnectLocal(ctx: FeishuContext, dissolveChats: boolean) {
   }
   ctx.link.secrets = null;
   ctx.app.bindCode = null;
-  ctx.link.lastError = null;
   ctx.link.authFailed = false;
+  clearLinkError(ctx);
   ctx.link.missing = [];
   ctx.link.mentionOnly = false;
   ctx.app.ownerName = null;
@@ -270,8 +275,8 @@ export async function applyPeerApp(ctx: FeishuContext, sync: FeishuPeerAppSync) 
   ctx.store.setEnabled(true, stamp);
   ctx.inboundSync.resetForApp(sync.appId);
   adoptSyncedRouterChat(ctx, sync);
-  ctx.link.lastError = null;
   ctx.link.authFailed = false;
+  clearLinkError(ctx);
   ctx.options.lease?.refresh();
   await syncTransport(ctx);
   broadcastPeerApp(ctx);

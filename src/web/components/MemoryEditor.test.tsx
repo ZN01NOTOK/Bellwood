@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   MAX_PERSONA_BYTES,
@@ -325,5 +326,104 @@ describe("MemoryEditor", () => {
     const auditB = memoryAuditViewOf("pm", resident, items, TODAY);
     expect(auditB).toBe(auditA);
     expect(memoryMeterOf(4_506).label).toBe("4.4 KB of 6 KB");
+  });
+
+  it("stacks inline delete confirmation above right-aligned buttons with anywhere-wrap for long filenames and indexed warnings, and wraps long collision errors", async () => {
+    const user = userEvent.setup();
+    const longName = "very_long_architecture_migration_checklist_without_spaces_v2.md";
+    const longPath = `notes/${longName}`;
+    const items: MemoryTreeItem[] = [
+      { path: "guides", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "guides/release.md", bytes: 48, isDir: false, updatedAt: 1_000 },
+      { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: longPath, bytes: 21, isDir: false, updatedAt: 1_000 },
+    ];
+    renderEditor(
+      { savedText: "- [index] guides/release.md: release checklist" },
+      { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 69 }) },
+    );
+
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText(longName);
+
+    await user.click(within(filesRegion).getByRole("button", { name: `Delete ${longPath}` }));
+    const deleteFileBtn = within(filesRegion).getByRole("button", { name: "Delete file" });
+    const actionsRow = deleteFileBtn.parentElement!;
+    const confirmBox = actionsRow.parentElement!;
+    const confirmCopy = confirmBox.firstElementChild!;
+    expect(confirmBox).toHaveClass("grid", "grid-cols-1");
+    expect(confirmCopy).toHaveClass("break-words", "[overflow-wrap:anywhere]");
+    expect(confirmCopy).not.toHaveClass("flex-1");
+    expect(confirmCopy).toHaveTextContent(`Delete ${longName}?`);
+    expect(actionsRow).toHaveClass("justify-end");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete guides/release.md" }));
+    const indexedDeleteBtn = within(filesRegion).getByRole("button", { name: "Delete file" });
+    const indexedBox = indexedDeleteBtn.parentElement!.parentElement!;
+    const indexedCopy = indexedBox.firstElementChild!;
+    expect(indexedBox).toHaveClass("grid", "grid-cols-1");
+    expect(indexedCopy).toHaveClass("text-danger", "break-words", "[overflow-wrap:anywhere]");
+    expect(indexedCopy).not.toHaveClass("flex-1");
+    expect(indexedCopy).toHaveTextContent("Referenced by MEMORY.md. Deleting breaks that [index] link.");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "New" }));
+    await user.type(within(filesRegion).getByLabelText("File path"), `${longPath}/child.md`);
+    const collisionAlert = within(filesRegion).getByRole("alert");
+    expect(collisionAlert).toHaveTextContent(`A file already exists at ${longPath}`);
+    expect(collisionAlert).toHaveClass("[overflow-wrap:anywhere]");
+    expect(collisionAlert.parentElement).toHaveClass("min-w-0", "basis-full");
+  });
+
+  it("preserves Saved and Undone feedback under React.StrictMode double-rendering", async () => {
+    const user = userEvent.setup();
+    const client = makeEditorClient();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onSave = vi.fn();
+    const onUndo = vi.fn();
+    const baseProps: MemoryEditorProps = {
+      owner: PM_OWNER,
+      savedText: "- [rule] Original",
+      syncKey: "1:0",
+      readOnly: false,
+      saving: false,
+      onSave,
+      canUndo: true,
+      undoing: false,
+      onUndo,
+      today: TODAY,
+    };
+    const wrap = (next: MemoryEditorProps) => (
+      <StrictMode>
+        <QueryClientProvider client={qc}>
+          <DeviceScope client={client} server={TEST_SERVER}>
+            <MemoryEditor {...next} />
+          </DeviceScope>
+        </QueryClientProvider>
+      </StrictMode>
+    );
+    const { rerender } = render(wrap(baseProps));
+    const box = screen.getByRole("textbox", { name: "Memory" });
+    await user.type(box, " edited");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith("- [rule] Original edited");
+
+    rerender(wrap({ ...baseProps, savedText: "- [rule] Original edited", syncKey: "1:1" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    rerender(wrap({ ...baseProps, savedText: "- [rule] Original", syncKey: "1:2", canUndo: false }));
+    expect(screen.getByRole("status")).toHaveTextContent("Undone");
+
+    await user.type(box, " fail");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    rerender(wrap({ ...baseProps, savedText: "- [rule] Original", syncKey: "1:2", saving: true }));
+    rerender(wrap({ ...baseProps, savedText: "- [rule] Original", syncKey: "1:2", saving: false, saveError: "Save failed" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Save failed");
+
+    rerender(wrap({ ...baseProps, owner: { kind: "pm", pmId: 2 }, savedText: "- [rule] Second PM", syncKey: "2:0", saving: false }));
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

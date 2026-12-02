@@ -1,8 +1,9 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MEMORY_MAX_FILES,
+  serverInfoFor,
   utf8Bytes,
   type MemoryFileDetail,
   type MemoryTreeItem,
@@ -10,6 +11,12 @@ import {
   type StateSnapshot,
 } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { PmWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
+import { DeviceScope } from "./device-scope.tsx";
+import { ModelCatalogProvider } from "./models.tsx";
+import { queryClient, resetQueryClient } from "./query-client.ts";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { UnsavedGuardProvider, useRegisterUnsaved, useUnsavedGuard } from "./unsaved-guard.tsx";
 import {
   FakeApi,
   FakeWebSocket,
@@ -17,10 +24,18 @@ import {
   makeConvSnapshot,
   makePersonaView,
   makePm,
+  makeProject,
   makeSession,
   makeSnapshot,
   openFirstConversation,
 } from "./test-utils.ts";
+
+afterEach(() => {
+  resetQueryClient();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
 
 function singlePmSnapshot(): StateSnapshot {
   const pm = makePm({ id: 1, name: "小林" });
@@ -191,5 +206,232 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(newBtn).toBeDisabled();
     expect(within(memoryGroup).getByText(`${MEMORY_MAX_FILES} max`)).toBeInTheDocument();
     expect(memoryGroup.textContent).not.toContain("·");
+  });
+
+  it("does not re-prompt when a confirmed Discard action invokes a nested guard", async () => {
+    const user = userEvent.setup();
+    const committed = vi.fn();
+
+    function NestedGuardedAction() {
+      const { guard } = useUnsavedGuard();
+      useRegisterUnsaved(true);
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            guard(() => {
+              guard(() => committed());
+            })
+          }
+        >
+          Leave
+        </button>
+      );
+    }
+
+    render(
+      <UnsavedGuardProvider>
+        <NestedGuardedAction />
+      </UnsavedGuardProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(committed).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
+  });
+
+  it("guards busy-PM move-to-side-chat when Memory has unsaved edits", async () => {
+    const pm = makePm({ id: 1, name: "小林" });
+    const project = makeProject({ id: 10, name: "demo", pmId: 1, conversationId: 1 });
+    const snapshot = makeSnapshot({
+      pms: [pm],
+      projects: [project],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, kind: "pm", pmId: 1, projectId: 10, title: "小林" } })],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1, status: "running", activity: "working" })],
+    });
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    const { user, page, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
+
+    const chatInput = screen.getByRole("textbox", { name: "Message" });
+    await user.type(chatInput, "先聊一个旁聊问题");
+    const moveBtn = await screen.findByRole("button", { name: "Move draft to side chat" });
+    await user.click(moveBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
+  });
+
+  it("guards InfoTab onNavigate in PmWorkPanel when an unsaved editor is active", async () => {
+    const user = userEvent.setup();
+    const pm = makePm({ id: 1, name: "小林" });
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.install();
+    const openProfileSpy = vi.fn();
+
+    function DirtyPeer() {
+      useRegisterUnsaved(true);
+      return null;
+    }
+
+    const model = {
+      state: {
+        phase: "ready",
+        schedules: [],
+        personaRev: {},
+        sessions: [],
+        conversations: {},
+        pending: [],
+        pms: [pm],
+        projects: [],
+        folders: [],
+        activeTaskGraphs: [],
+        completedWork: {},
+        retry: {},
+        older: {},
+        lookups: {},
+        server: serverInfoFor("darwin"),
+        router: { commands: [], items: [], settings: {} },
+      },
+      current: { key: "", status: "online" },
+      route: { view: "profile", pmId: 1 },
+      navigate: vi.fn(),
+      hub: { subscribeTaskGraphs: () => () => {} },
+    } as unknown as ShellModel;
+
+    const content = {
+      profile: pm,
+      profilePage: null,
+      profileEntry: undefined,
+      active: null,
+      workTab: "active",
+      railGraphs: [],
+      railWorkers: [],
+      railAsks: [],
+      keyOf: (id: number) => `local:${id}`,
+      openProfile: openProfileSpy,
+      openAsk: vi.fn(),
+      toggleRail: vi.fn(),
+      setWorkTab: vi.fn(),
+      openWorkerConversation: vi.fn(),
+      ensureWorkers: vi.fn(),
+      togglePin: vi.fn(),
+      openManageProviders: vi.fn(),
+      openSettingsSection: vi.fn(),
+      routerSummary: { onSelect: vi.fn() },
+    } as unknown as ShellContent;
+
+    const client = {
+      device: "",
+      fetchPersona: async (id: number) => (await api.getPersona(id)).body,
+      fetchCapabilities: async () => ({
+        scope: { kind: "pm", pmId: 1 },
+        inventory: { skills: [], mcpServers: [] },
+        globalPolicy: { skills: {}, mcpServers: {} },
+        effectivePolicy: { skills: {}, mcpServers: {} },
+        ownPolicy: { skills: {}, mcpServers: {} },
+      }),
+    };
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DeviceScope client={client as never} server={serverInfoFor("darwin")}>
+          <ModelCatalogProvider>
+            <UnsavedGuardProvider>
+              <DirtyPeer />
+              <PmWorkPanel
+                model={model}
+                content={content}
+                layout="side"
+                onBack={vi.fn()}
+                onCloseMobile={vi.fn()}
+                onSwitchMobileTab={vi.fn()}
+                openFiles={vi.fn()}
+              />
+            </UnsavedGuardProvider>
+          </ModelCatalogProvider>
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+
+    const memoryRow = await screen.findByRole("button", { name: /^Memory(?:,|$)/ });
+    await user.click(memoryRow);
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(openProfileSpy).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(openProfileSpy).not.toHaveBeenCalled();
+
+    await user.click(memoryRow);
+    const dialog2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog2).getByRole("button", { name: "Discard" }));
+    expect(openProfileSpy).toHaveBeenCalledWith(1, "memory");
+  });
+
+  it("guards unsaved Memory edits on mobile Back to Info navigation", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Mobile rule." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    window.history.replaceState(null, "", "/#/pm/1/memory");
+    api.install();
+    installFakeWebSocket();
+    render(<App />);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
+
+    const memoryBox = await screen.findByRole("textbox", { name: "Memory" });
+    const user = userEvent.setup();
+    await user.type(memoryBox, "\n- [[rule] Unsaved mobile edit");
+
+    await user.click(screen.getByRole("button", { name: "Back to Info" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(memoryBox).toHaveValue("- [rule] Mobile rule.\n- [rule] Unsaved mobile edit");
+
+    await user.click(screen.getByRole("button", { name: "Back to Info" }));
+    const dialog2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog2).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/pm/1"));
+  });
+
+  it("guards switching to a newly created PM when Memory has unsaved edits", async () => {
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    const { user, page, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
+
+    await user.click(screen.getByRole("button", { name: "New project manager" }));
+    const newPmDialog = await screen.findByRole("dialog", { name: "New project manager" });
+    await user.type(within(newPmDialog).getByLabelText("Name"), "新项目");
+    await user.click(within(newPmDialog).getByRole("button", { name: "Create" }));
+
+    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    await user.click(within(discardDialog).getByRole("button", { name: "Keep editing" }));
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
   });
 });

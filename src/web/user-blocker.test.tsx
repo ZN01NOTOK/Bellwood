@@ -89,21 +89,44 @@ afterEach(() => {
 });
 
 describe("要用户动手的提醒卡", () => {
-  it("右栏里这一步只是一个步骤节点，不出提醒卡和拍板卡；点了让对话滚到那张提醒卡并高亮，不发请求", async () => {
+  it("右栏里这一步只是一个步骤节点，不出提醒卡和拍板卡；点折角便签让对话滚到那张提醒卡并高亮，不发请求", async () => {
     const user = userEvent.setup();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
-    const api = await boot(snapshot());
-    const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "卡片修复" }));
-    expect(within(graphs).queryByTestId("peel-gate-card")).toBeNull();
-    expect(within(graphs).queryByTestId("user-blocker-card")).toBeNull();
-    expect(within(graphs).queryByText("Waiting on PM")).toBeNull();
-    expect(within(sidePanel()).queryByRole("region", { name: /^Needs You$/ })).toBeNull();
+    try {
+      const api = await boot(snapshot());
+      const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "卡片修复" }));
+      expect(within(graphs).queryByTestId("peel-gate-card")).toBeNull();
+      expect(within(graphs).queryByTestId("user-blocker-card")).toBeNull();
+      expect(within(graphs).queryByText("Waiting on PM")).toBeNull();
+      expect(within(sidePanel()).queryByRole("region", { name: /^Needs You$/ })).toBeNull();
 
-    await user.click(within(graphs).getByRole("button", { name: /验收/ }));
-    await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
-    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      await user.click(within(graphs).getByRole("button", { name: "验收, waiting on you" }));
+      await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
+    } finally {
+      if (originalScrollIntoView === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      else Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  it("点底部前沿摘要行同样让对话滚到那张提醒卡并高亮，不发请求", async () => {
+    const user = userEvent.setup();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const api = await boot(snapshot());
+      const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "卡片修复" }));
+
+      await user.click(within(graphs).getByRole("button", { name: /^验收\s*You$/ }));
+      await waitFor(() => expect(document.querySelector('[data-message-id="120"]')).toHaveAttribute("data-highlighted", "true"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(0);
+    } finally {
+      if (originalScrollIntoView === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      else Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 
   it("对话里那条消息是同一张卡，带 Done 按钮", async () => {

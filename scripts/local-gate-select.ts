@@ -125,6 +125,33 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
   },
   {
+    testFile: "src/web/user-blocker.test.tsx",
+    include: [
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/StickyNoteParts.tsx",
+      "src/web/components/UserBlockerCard.tsx",
+    ],
+  },
+  {
+    testFile: "src/web/task-graph-app.test.tsx",
+    include: [
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/StickyNoteParts.tsx",
+      "src/web/components/TaskGraphExpandedPane.tsx",
+    ],
+  },
+  {
+    testFile: "src/web/work-panel.test.tsx",
+    include: [
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/CompletedTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/StickyNoteParts.tsx",
+    ],
+  },
+  {
     testFile: "src/web/charts.test.tsx",
     include: [
       "src/web/components/Markdown.tsx",

@@ -291,4 +291,46 @@ process.exit(code);
     expect(virtualPlan.testFiles).toContain("src/web/App.test.tsx");
   });
 
+  it("selects task-graph and user-blocker suites when graph or blocker components change without triggering on unrelated components", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    for (const source of [
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/StickyNoteParts.tsx",
+    ]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/web/user-blocker.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/task-graph-app.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/work-panel.test.tsx");
+    }
+    const blockerCardPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/UserBlockerCard.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(blockerCardPlan.testFiles).toContain("src/web/user-blocker.test.tsx");
+
+    const expandedPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/TaskGraphExpandedPane.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(expandedPlan.testFiles).toContain("src/web/task-graph-app.test.tsx");
+
+    const unrelatedPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/NewPmDialog.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/user-blocker.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/task-graph-app.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/work-panel.test.tsx");
+  });
+
 });

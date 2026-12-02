@@ -5,6 +5,7 @@ import { App } from "./App.tsx";
 import { ProjectTerminalTrigger } from "./components/ProjectTerminalPane.tsx";
 import { WorkPanelDetailHeader } from "./components/WorkPanel.tsx";
 import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
+import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
 import { HEADER_ICON, HEADER_TOOL_CLASS } from "./limits.ts";
 import { FakeApi, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
@@ -57,8 +58,8 @@ describe("header line icons", () => {
 
   it("draws the side chat and terminal triggers at one small level with a small running dot", () => {
     const state = { visible: true, label: "Open terminal", expanded: false, disabled: false, runningDot: true } as const;
-    render(<><SideChatHeaderButton openCount={1} disabled={false} onStartSideChat={() => {}} /><ProjectTerminalTrigger state={state} onToggle={() => {}} /></>);
-    for (const name of ["Side chat (1 open)", "Open terminal"]) {
+    render(<><SideChatHeaderButton disabled={false} onStartSideChat={() => {}} /><ProjectTerminalTrigger state={state} onToggle={() => {}} /></>);
+    for (const name of ["Side chat", "Open terminal"]) {
       const button = screen.getByRole("button", { name });
       expect(icon(button)).toHaveClass(HEADER_ICON.className);
       expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
@@ -75,16 +76,31 @@ describe("header line icons", () => {
     const side = await screen.findByRole("button", { name: "Side chat" });
     const files = await screen.findByRole("button", { name: "Browse project files" });
     for (const button of [side, terminal, files]) for (const name of HEADER_TOOL_CLASS.split(" ")) expect(button).toHaveClass(name);
-    expect(side).toHaveClass("@max-[32rem]/chat:w-7");
+    expect(side).toHaveClass("side-chat-trigger", "min-w-7", "gap-0");
     expect(terminal).toHaveClass("w-7");
     expect(files).toHaveClass("w-7");
   });
 
-  it("draws the work panel Close at the same level", () => {
-    render(<WorkPanelDetailHeader title="Files" backLabel="Back" onClose={() => {}} />);
-    const close = screen.getByRole("button", { name: "Close work panel" });
-    expect(icon(close)).toHaveClass(HEADER_ICON.className);
-    expect(icon(close)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
+  it("draws the work panel Close and Worker detail menu at the same level", () => {
+    render(
+      <>
+        <WorkPanelDetailHeader title="Files" backLabel="Back" onClose={() => {}} />
+        <WorkerDetailHeader
+          title="Layout"
+          status="running"
+          backLabel="Back"
+          facts={{ model: null, duration: null, branch: null }}
+          onBack={() => {}}
+          onStop={null}
+          onEnd={null}
+        />
+      </>,
+    );
+    for (const name of ["Close work panel", "More worker actions"]) {
+      const button = screen.getByRole("button", { name });
+      expect(icon(button)).toHaveClass(HEADER_ICON.className);
+      expect(icon(button)).toHaveAttribute("stroke-width", String(HEADER_ICON.strokeWidth));
+    }
   });
 });
 
@@ -95,5 +111,15 @@ describe("conversation header container query", () => {
     const block = /@container chat \(max-width: 32rem\)\s*\{\s*\.chat-head\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(block).toMatch(/grid-template-areas:\s*"lead toggle"\s*"tools tools"/);
     expect(css).toMatch(/\.chat-head-tools:empty\s*\{\s*display:\s*none/);
+  });
+
+  it("reveals the Side chat label on desktop hover and keyboard focus while staying collapsed on touch, ultra-narrow chat, and reduced motion", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*0fr;[^}]*opacity:\s*0;/s);
+    expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\)\s*\{[\s\S]*?\.side-chat-trigger:hover:not\(:disabled\) \.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*1fr;/);
+    expect(css).toMatch(/\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*1fr;/);
+    expect(css).toMatch(/@container chat \(max-width: 14rem\)\s*\{[\s\S]*?grid-template-columns:\s*0fr;/);
+    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*0fr;/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.side-chat-trigger,\s*\.side-chat-trigger-label,[\s\S]*?transition:\s*none;/);
   });
 });

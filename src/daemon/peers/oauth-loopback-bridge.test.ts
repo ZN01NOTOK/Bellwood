@@ -35,6 +35,7 @@ import {
   createRemoteOAuthLoopbackBridge,
   listenLoopbackHost,
   parseProviderProxyRoute,
+  parseRequestFlowId,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-bridge.ts";
 import { peerRoutes, type PeerRoutesOptions } from "./routes.ts";
@@ -340,6 +341,11 @@ describe("parseProviderProxyRoute and parseLoopbackCallbackTarget", () => {
     expect(parseProviderProxyRoute("POST", "/api/providers/unknown/auth/start")).toBeNull();
     expect(parseProviderProxyRoute("GET", "/api/state")).toBeNull();
     expect(parseProviderProxyRoute("POST", "/api/providers/agy/install")).toBeNull();
+    expect(parseRequestFlowId({ flowId: " flow-1 " })).toBe("flow-1");
+    expect(parseRequestFlowId({ flowId: "   " })).toBeUndefined();
+    expect(parseRequestFlowId({ flowId: "x".repeat(129) })).toBeUndefined();
+    expect(parseRequestFlowId({})).toBeUndefined();
+    expect(parseRequestFlowId(null)).toBeUndefined();
   });
 
   it("extracts loopback hostname, port, path, and state accurately", () => {
@@ -542,7 +548,7 @@ describe("RemoteOAuthLoopbackBridge unit behavior", () => {
     await expectPortClosed("127.0.0.1", allocatedPorts[MAX_REMOTE_OAUTH_BRIDGES]!);
   });
 
-  it("releases bridges on expiry, releaseForVendor, releaseForSession (including concurrent bind race), releaseForDevice, and close (aborting in-flight forward)", async () => {
+  it("releases bridges on expiry, releaseForSession (including concurrent bind race), releaseForDevice, and close (aborting in-flight forward)", async () => {
     const deviceId = randomUUID();
     let forwardAborted = false;
     let forwardStartedResolve!: () => void;
@@ -1653,9 +1659,14 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     expect(bridge.activeCount()).toBe(1);
     expect((await sendRawLoopback("127.0.0.1", freshPort, "/favicon.ico")).status).toBe(204);
 
-    const staleStartToken = bridge.beginVendorStart(deviceId, "claude", "333300003333000033330010");
+    const staleStartToken = bridge.beginSync();
     for (let i = 0; i < 5; i++) {
-      bridge.beginVendorStart(deviceId, "claude", `33330000333300003333002${i}`);
+      await bridge.syncFromProviderResponse(
+        { deviceId, clientScope: `33330000333300003333002${i}`, sessionId: "sess-evict-order" },
+        { kind: "auth_action", vendor: "claude", action: "start" },
+        makeProviderItem({ vendor: "claude", authFlow: null }),
+        bridge.beginSync(),
+      );
     }
     const evictedStartPort = await allocateFreePort();
     await bridge.syncFromProviderResponse(
@@ -1666,7 +1677,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     );
     await expectPortClosed("127.0.0.1", evictedStartPort);
 
-    const freshStartToken = bridge.beginVendorStart(deviceId, "claude", "333300003333000033330010");
+    const freshStartToken = bridge.beginSync();
     const freshStartPort = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       { deviceId, clientScope: "333300003333000033330010", sessionId: "sess-evict-order" },
@@ -1675,6 +1686,24 @@ describe("In-flight proxy window invalidation and liveness races", () => {
       freshStartToken,
     );
     expect((await sendRawLoopback("127.0.0.1", freshStartPort, "/favicon.ico")).status).toBe(204);
+
+    const staleBeforeReset = bridge.beginSync();
+    for (let i = 0; i < 5; i++) {
+      await bridge.syncFromProviderResponse(
+        { deviceId, clientScope: `33330000333300003333003${i}`, sessionId: "sess-evict-reset" },
+        { kind: "auth_action", vendor: "codex", action: "logout" },
+        makeProviderItem({ vendor: "codex", authFlow: null }),
+        bridge.beginSync(),
+      );
+    }
+    const evictedResetPort = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "333300003333000033330099", sessionId: "sess-evict-reset" },
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      waitingBrowserItem("codex", "f-evict-reset-old", evictedResetPort, "st_er_old"),
+      staleBeforeReset,
+    );
+    await expectPortClosed("127.0.0.1", evictedResetPort);
   });
 
   it("Nit 1: responds immediately with 503 when 127.0.0.1 is hit while dual-stack localhost bind awaits ::1", async () => {
@@ -1843,6 +1872,7 @@ async function startPeerRoutesHarness(options: {
   const close = async () => {
     await app.close();
     agent.destroy();
+    upstream.closeAllConnections?.();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   };
 
@@ -2119,7 +2149,12 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
       bridge.beginSync(),
     );
     expect((await sendRawLoopback("127.0.0.1", portClaude, "/favicon.ico")).status).toBe(204);
-    await bridge.releaseForVendor(deviceId, "claude", ctx.clientScope);
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "claude", action: "logout" },
+      makeProviderItem({ vendor: "claude", authFlow: null }),
+      bridge.beginSync(),
+    );
 
     const slowListMulti = bridge.beginSync();
     await bridge.syncFromProviderResponse(
@@ -2337,10 +2372,11 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
 
       s1bRelease.resolve();
       expect((await s1bPromise).status).toBe(200);
-      await expectPortClosed("127.0.0.1", portOld1b);
+      expect((await sendRawLoopback("127.0.0.1", portOld1b, "/favicon.ico")).status).toBe(204);
 
       s2bRelease.resolve();
       expect((await s2bPromise).status).toBe(200);
+      await expectPortClosed("127.0.0.1", portOld1b);
       expect((await sendRawLoopback("127.0.0.1", portNew2b, "/auth/callback?code=s2b&state=st_s2b")).status).toBe(200);
       expect(submittedFlows.at(-1)).toBe("e2e-start-2b");
     } finally {

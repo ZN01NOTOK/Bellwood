@@ -20,6 +20,7 @@ import type { Mesh } from "../mesh/index.ts";
 import {
   createRemoteOAuthLoopbackBridge,
   parseProviderProxyRoute,
+  parseRequestFlowId,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-bridge.ts";
 import { proxyHttp, proxyWebSocket, splitProxyUrl, type ProxyContext, type ProxyTarget } from "./proxy.ts";
@@ -122,52 +123,29 @@ async function proxyDeviceHttpRequest(
     sessionId !== undefined &&
     clientScope !== undefined;
 
-  const isVendorReleaseAction =
-    bridgeEligible &&
-    providerRoute.kind === "auth_action" &&
-    (providerRoute.action === "cancel" || providerRoute.action === "logout" || providerRoute.action === "api-key");
-
-  if (isVendorReleaseAction) {
-    await oauthBridge.releaseForVendor(resolved.device, providerRoute.vendor, clientScope);
-    let releasedAfter = false;
-    const releaseAfter = async () => {
-      if (releasedAfter) return;
-      releasedAfter = true;
-      await oauthBridge.releaseForVendor(resolved.device, providerRoute.vendor, clientScope);
-    };
-    try {
-      return await proxyHttp(req, reply, resolved.target, resolved.rest, {
-        ...opts.proxy,
-        clientScope,
-        onJsonResponse: releaseAfter,
-      });
-    } finally {
-      await releaseAfter();
-    }
-  }
-
   const isVendorStartAction =
     bridgeEligible && providerRoute.kind === "auth_action" && providerRoute.action === "start";
-  const syncToken = isVendorStartAction
-    ? oauthBridge.beginVendorStart(resolved.device, providerRoute.vendor, clientScope)
-    : bridgeEligible
-      ? oauthBridge.beginSync()
-      : undefined;
+  const inspectRequestJson =
+    bridgeEligible &&
+    providerRoute.kind === "auth_action" &&
+    (providerRoute.action === "cancel" || providerRoute.action === "submit");
+  const syncToken = bridgeEligible ? oauthBridge.beginSync() : undefined;
   const proxyCtx: ProxyContext = {
     ...opts.proxy,
     ...(clientScope !== undefined ? { clientScope } : {}),
     ...(isVendorStartAction ? { loopbackBridge: true } : {}),
+    ...(inspectRequestJson ? { inspectRequestJson: true } : {}),
     ...(bridgeEligible && syncToken !== undefined
       ? {
-          onJsonResponse: async (status, body) => {
-            if (status >= 200 && status < 300) {
-              await oauthBridge.syncFromProviderResponse(
-                { deviceId: resolved.device, clientScope, sessionId },
-                providerRoute,
-                body,
-                syncToken,
-              );
-            }
+          onResponse: async (status, responseBody, requestBody) => {
+            const requestFlowId = parseRequestFlowId(requestBody);
+            await oauthBridge.syncFromProviderResponse(
+              { deviceId: resolved.device, clientScope, sessionId },
+              providerRoute,
+              responseBody,
+              syncToken,
+              { status, ...(requestFlowId !== undefined ? { requestFlowId } : {}) },
+            );
           },
         }
       : {}),

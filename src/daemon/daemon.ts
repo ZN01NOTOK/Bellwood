@@ -73,6 +73,7 @@ import {
   createMultiVendorDriver,
   type ModelCatalogs,
 } from "./driver/index.ts";
+import { applyWin32DeniedRootAcl } from "./driver/write-scope.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
@@ -141,7 +142,6 @@ import {
   allowWin32WorkerWorktreeAcl,
   createSleepInhibitor,
   denyWin32WorkerPipeAccess,
-  denyWin32WorkerReadAcl,
   ensureProjectWorktreeBridge,
   ensureWin32ProtectedRootAcl,
   hardenWin32PrivateDirAcl,
@@ -369,8 +369,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       try {
         await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
         sessionScope.sideChatMemory.ensureRoot({ lock: false });
-        await ensureWin32ProtectedRootAcl(stateDir, sessionScope.sideChatMemory.root, { env });
-        await denyWin32WorkerReadAcl(stateDir, sessionScope.sideChatMemory.root, { env });
+        await applyWin32DeniedRootAcl(stateDir, sessionScope.sideChatMemory.root, { env });
         hardenWin32PrivateDirAcl(stateDir, stateDir, { env });
         hardenWin32PrivateDirAcl(stateDir, paths.runDir, { env });
         hardenWin32PrivateDirAcl(stateDir, dirname(paths.syncBackupsDir), { env });

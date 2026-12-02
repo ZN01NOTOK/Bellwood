@@ -3,7 +3,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { LRUCache } from "lru-cache";
 import { LOCAL_ERRORS } from "../../shared/errors.ts";
+import { WIN_PROTECTED_ROOTS_CACHE_MAX } from "../../shared/limits.ts";
 import {
   AGENT_VENDORS,
   DATA_DIR_READABLE_ENTRIES,
@@ -206,11 +208,58 @@ function probeWin32Sandbox(customProbe?: () => boolean): boolean {
   return ok;
 }
 
+const win32DeniedRootCache = new LRUCache<string, string>({ max: WIN_PROTECTED_ROOTS_CACHE_MAX });
+
+function win32DeniedRootStamp(stateDir: string, dirPath: string): string | null {
+  try {
+    const st = statSync(dirPath, { bigint: true });
+    let sidStamp = "";
+    try {
+      const sidSt = statSync(join(stateDir, "win-sandbox-sids.json"), { bigint: true });
+      sidStamp = `${sidSt.ino}:${sidSt.mtimeNs}:${sidSt.size}`;
+    } catch {
+    }
+    return `${st.dev}:${st.ino}:${st.birthtimeNs}\0${sidStamp}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function applyWin32DeniedRootAcl(
+  stateDir: string,
+  denied: string,
+  options?: { env?: Record<string, string | undefined> },
+): Promise<void> {
+  const apply = async () => {
+    await ensureWin32ProtectedRootAcl(stateDir, denied, { env: options?.env });
+    await denyWin32WorkerReadAcl(stateDir, denied, { env: options?.env });
+  };
+  if (process.platform === "win32" && basename(denied).startsWith(SIDE_CHAT_MEMORY_DIR_PREFIX)) {
+    const key = `${normalizePathForComparison(stateDir)}\0${normalizePathForComparison(denied)}`;
+    const stamp = win32DeniedRootStamp(stateDir, denied);
+    if (stamp !== null && win32DeniedRootCache.get(key) === stamp) return;
+    // SetNamedSecurityInfoW silently skips propagating inherited ACEs to existing children while DENY RD blocks listing the parent.
+    let listable = true;
+    try {
+      readdirSync(denied);
+    } catch {
+      listable = false;
+    }
+    if (listable) await apply();
+    else await withUnlockedWin32SideChatRoot(denied, apply);
+    const afterStamp = win32DeniedRootStamp(stateDir, denied);
+    if (afterStamp !== null) win32DeniedRootCache.set(key, afterStamp);
+    return;
+  }
+  await apply();
+}
+
 export function resetOsSandboxCacheForTest(): void {
   linuxSandboxCachedTrue = false;
   win32SandboxCachedTrue = false;
   registeredMxcProvider = null;
   resetWin32MxcCacheForTest();
+  win32DeniedRootCache.clear();
   customProbeCachedTrue = new WeakSet();
 }
 
@@ -912,19 +961,7 @@ export async function prepareOsSandboxForLaunch(
   if (writeScope === null) return;
   for (const denied of writeScope.deniedRoots ?? []) {
     if (!existsSync(denied)) continue;
-    const apply = async () => {
-      await ensureWin32ProtectedRootAcl(stateDir, denied, { env: options?.env });
-      await denyWin32WorkerReadAcl(stateDir, denied, { env: options?.env });
-    };
-    try {
-      await apply();
-    } catch (error) {
-      if (process.platform === "win32" && basename(denied).startsWith(SIDE_CHAT_MEMORY_DIR_PREFIX)) {
-        await withUnlockedWin32SideChatRoot(denied, apply);
-      } else {
-        throw error;
-      }
-    }
+    await applyWin32DeniedRootAcl(stateDir, denied, { env: options?.env });
   }
   const workerId = inferWin32WorkerId(writeScope);
   for (const dir of writeScope.writableDirs) await allowWin32WorkerWorktreeAcl(stateDir, workerId, dir, { env: options?.env });

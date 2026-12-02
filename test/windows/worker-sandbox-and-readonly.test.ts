@@ -484,22 +484,29 @@ writeFileSync(
 
     const scope = workerWriteScope({ role: "worker", dataDir, deniedRoots: [store.root], cwd: ownWt })!;
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: scope, readonly: undefined }, "win32");
+    expect(() => readdirSync(store.root)).toThrow();
+
+    const snap2 = store.allocate(102);
+    writeFileSync(join(snap2.path, "MEMORY.md"), "PM2_WIN_SECRET");
 
     const script = [
       "const fs = require('node:fs');",
       "const out = [];",
       "try { fs.readdirSync(process.env.R); out.push('LISTED'); } catch { out.push('LIST_DENIED'); }",
-      "try { fs.readFileSync(process.env.F, 'utf8'); out.push('READ'); } catch { out.push('READ_DENIED'); }",
-      "try { fs.writeFileSync(process.env.F, 'HACK'); out.push('WROTE'); } catch { out.push('WRITE_DENIED'); }",
+      "try { fs.readFileSync(process.env.F1, 'utf8'); out.push('READ1'); } catch { out.push('READ1_DENIED'); }",
+      "try { fs.writeFileSync(process.env.F1, 'HACK'); out.push('WROTE1'); } catch { out.push('WRITE1_DENIED'); }",
+      "try { fs.readFileSync(process.env.F2, 'utf8'); out.push('READ2'); } catch { out.push('READ2_DENIED'); }",
+      "try { fs.writeFileSync(process.env.F2, 'HACK'); out.push('WROTE2'); } catch { out.push('WRITE2_DENIED'); }",
       "console.log(out.join(','));",
     ].join(" ");
     const wrapped = spawnInWriteScope("claude", { command: process.execPath, args: ["-e", script] }, scope, undefined, undefined, "win32");
     const res = await runChildAsync(wrapped.command, wrapped.args, {
       cwd: ownWt,
-      env: { ...process.env, R: store.root, F: join(snap.path, "MEMORY.md") },
+      env: { ...process.env, R: store.root, F1: join(snap.path, "MEMORY.md"), F2: join(snap2.path, "MEMORY.md") },
     });
     expect(res.status, res.stderr).toBe(0);
-    expect(res.stdout.trim()).toBe("LIST_DENIED,READ_DENIED,WRITE_DENIED");
+    expect(res.stdout.trim()).toBe("LIST_DENIED,READ1_DENIED,WRITE1_DENIED,READ2_DENIED,WRITE2_DENIED");
     expect(readFileSync(join(snap.path, "MEMORY.md"), "utf8")).toBe("PM1_WIN_SECRET");
+    expect(readFileSync(join(snap2.path, "MEMORY.md"), "utf8")).toBe("PM2_WIN_SECRET");
   });
 });

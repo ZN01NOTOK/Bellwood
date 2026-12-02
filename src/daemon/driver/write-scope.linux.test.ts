@@ -448,7 +448,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
           command: "/bin/sh",
           args: [
             "-c",
-            'chmod 700 "$R" 2>/dev/null && echo CHMOD_OK; ls -A "$R" 2>/dev/null && echo LS_OK; cat "$S1/MEMORY.md" 2>/dev/null && echo READ_S1; echo RW_DONE',
+            'chmod 700 "$R" 2>/dev/null && echo CHMOD_OK; echo x > "$R/hack" 2>/dev/null && echo WRITE_R_OK; test -n "$(ls -A "$R" 2>/dev/null)" && echo LS_NONEMPTY; cat "$S1/MEMORY.md" 2>/dev/null && echo READ_S1; echo RW_DONE',
           ],
         },
         rwScope,

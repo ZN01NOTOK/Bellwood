@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, opendirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -17,6 +17,36 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function readDirOrder(dirPath: string): string[] {
+  const dir = opendirSync(dirPath);
+  const names: string[] = [];
+  try {
+    for (;;) {
+      const entry = dir.readSync();
+      if (entry === null) break;
+      names.push(entry.name);
+    }
+  } finally {
+    dir.closeSync();
+  }
+  return names;
+}
+
+function createFileOrderedAfter(dirPath: string, anchorName: string, content: string): string {
+  for (let i = 0; i < 256; i++) {
+    const candidate = `topic-${i}.md`;
+    const candidatePath = join(dirPath, candidate);
+    writeFileSync(candidatePath, "");
+    const order = readDirOrder(dirPath);
+    if (order.indexOf(anchorName) >= 0 && order.indexOf(candidate) > order.indexOf(anchorName)) {
+      writeFileSync(candidatePath, content);
+      return candidate;
+    }
+    rmSync(candidatePath);
+  }
+  throw new Error(`Could not find a filename ordered after ${anchorName} in ${dirPath}`);
+}
 
 describe("snapshotPmMemoryDir", () => {
   it("copies the index and topic files, including subdirectories, into the launch directory", () => {
@@ -180,11 +210,14 @@ describe("snapshotPmMemoryDir", () => {
     const indexBytes = Math.floor(PM_MEMORY_MAX_TOTAL_BYTES * 0.45);
     const topicBytes = Math.floor(PM_MEMORY_MAX_TOTAL_BYTES * 0.3);
     writeFileSync(join(dir, "memory.md"), "m".repeat(indexBytes));
-    writeFileSync(join(dir, "topic.md"), "t".repeat(topicBytes));
+    // Place the topic file after memory.md in opendir order so double-counting exhausts the remaining budget before reaching it.
+    const topicName = createFileOrderedAfter(dir, "memory.md", "t".repeat(topicBytes));
+    expect(readDirOrder(dir)).toEqual(["memory.md", topicName]);
 
     snapshotPmMemoryDir(memoryRoot, 14, target);
 
-    expect(statSync(join(target, "topic.md")).size).toBe(topicBytes);
+    expect(existsSync(join(target, topicName))).toBe(true);
+    expect(statSync(join(target, topicName)).size).toBe(topicBytes);
     const copiedIndex = existsSync(join(target, "MEMORY.md")) ? join(target, "MEMORY.md") : join(target, "memory.md");
     expect(statSync(copiedIndex).size).toBe(indexBytes);
   });

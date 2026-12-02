@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn expand_windows_env_vars(raw: &str, lookup: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -150,4 +150,27 @@ pub fn refresh_current_process_path(prepend_dirs: &[PathBuf]) -> String {
         std::env::set_var("PATH", &merged);
     }
     merged
+}
+
+// Keep win_helpers_dir off PATH so agents never hit the bare template hub.exe; helpers resolve via AGENT_HUB_WIN_HELPERS.
+pub fn child_path_prepend_dirs(node_exe_path: &Path) -> Vec<PathBuf> {
+    node_exe_path
+        .parent()
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::child_path_prepend_dirs;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn child_path_prepend_dirs_includes_only_node_parent() {
+        assert_eq!(
+            child_path_prepend_dirs(Path::new("/opt/bellwood/node/node")),
+            vec![PathBuf::from("/opt/bellwood/node")]
+        );
+    }
 }

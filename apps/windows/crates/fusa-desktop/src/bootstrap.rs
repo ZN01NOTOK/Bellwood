@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use fusa_supervisor::{
-    build_refreshed_path_env, DaemonOwnership, DaemonSupervisor, DesktopContract,
-    NativeRuntimeConfig, StartupPhase, SupervisorSnapshot, SupervisorState,
+    build_refreshed_path_env, child_path_prepend_dirs, DaemonOwnership, DaemonSupervisor,
+    DesktopContract, NativeRuntimeConfig, StartupPhase, SupervisorSnapshot, SupervisorState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -166,10 +166,7 @@ pub fn run_desktop_preflight_probe(
     if !script.is_file() {
         return Err(format!("Missing preflight script: {}", script.display()));
     }
-    let mut prepend = vec![runtime_cfg.win_helpers_dir.clone()];
-    if let Some(node_dir) = runtime_cfg.node_exe_path.parent() {
-        prepend.push(node_dir.to_path_buf());
-    }
+    let prepend = child_path_prepend_dirs(&runtime_cfg.node_exe_path);
     let refreshed_path = build_refreshed_path_env(&prepend);
 
     let mut cmd = Command::new(&runtime_cfg.node_exe_path);
@@ -177,6 +174,7 @@ pub fn run_desktop_preflight_probe(
         .arg(&script)
         .env("PATH", &refreshed_path)
         .env("AGENT_HUB_HOME", &runtime_cfg.hub_home_dir)
+        .env("AGENT_HUB_WIN_HELPERS", &runtime_cfg.win_helpers_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -310,5 +308,85 @@ impl DesktopController {
     fn run_bootstrap_blocking(self: &Arc<Self>) {
         fusa_supervisor::refresh_current_process_path(&[]);
         let _ = self.supervisor.ensure_running();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn desktop_preflight_omits_win_helpers_dir_from_path_and_sets_env() {
+        let Some(node_bin) = std::env::var_os("PATH").and_then(|path_var| {
+            let names: &[&str] = if cfg!(windows) {
+                &["node.exe", "node"]
+            } else {
+                &["node"]
+            };
+            std::env::split_paths(&path_var).find_map(|dir| {
+                names
+                    .iter()
+                    .map(|name| dir.join(name))
+                    .find(|candidate| candidate.is_file())
+            })
+        }) else {
+            return;
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let bin_dir = tmp.path().join("win-helpers-bin");
+        let daemon_dir = tmp.path().join("daemon");
+        let src_daemon = daemon_dir.join("src/daemon");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&src_daemon).unwrap();
+
+        let fake_preflight = r#"
+const pathVal = process.env.PATH ?? process.env.Path ?? "";
+const helpers = process.env.AGENT_HUB_WIN_HELPERS ?? "";
+const summary = {
+  gitInstalled: true,
+  gitPath: `${helpers}|${pathVal}`,
+  gitInstallCommand: "git --version",
+  vendors: [],
+};
+process.stdout.write(`${JSON.stringify(summary)}\n`);
+"#;
+        fs::write(src_daemon.join("desktop-preflight.ts"), fake_preflight).unwrap();
+        fs::write(
+            daemon_dir.join("package.json"),
+            r#"{"name":"fake-preflight","type":"module"}"#,
+        )
+        .unwrap();
+
+        let cfg = NativeRuntimeConfig {
+            app_data_dir: tmp.path().join("app"),
+            hub_home_dir: tmp.path().join("hub"),
+            node_exe_path: node_bin,
+            daemon_root_dir: daemon_dir,
+            win_helpers_dir: bin_dir.clone(),
+            manifest_path: None,
+            extra_envs: Vec::new(),
+        };
+
+        let report = run_desktop_preflight_probe(&cfg).unwrap();
+        let raw = report.git_path.unwrap();
+        let (helpers_env, child_path) = raw.split_once('|').unwrap();
+        assert_eq!(helpers_env, bin_dir.to_string_lossy().as_ref());
+        let norm = |p: &std::path::Path| {
+            let s = p.to_string_lossy().replace('/', "\\");
+            let trimmed = s.trim_end_matches('\\');
+            if cfg!(windows) {
+                trimmed.to_ascii_lowercase()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        assert!(
+            !std::env::split_paths(child_path).any(|p| norm(&p) == norm(&bin_dir)),
+            "preflight PATH must not expose win_helpers_dir ({}), got PATH={child_path}",
+            bin_dir.display()
+        );
     }
 }

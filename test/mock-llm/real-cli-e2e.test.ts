@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openDatabase } from "../../src/daemon/store/index.ts";
 import {
@@ -14,7 +14,7 @@ import { startRealCliDaemon } from "./harness.ts";
 import { MOCK_LLM_CLI_TURN_TIMEOUT_MS } from "./limits.ts";
 import { expectPrefixStable } from "./prefix-cache.ts";
 import { normalizeModelContext } from "./protocol-snapshot.ts";
-import type { RealCliSessionHandle } from "./types.ts";
+import type { RealCliSessionHandle, RecordedLlmRequest } from "./types.ts";
 import { probeRealCli, resolveRequiredRealCliVendors } from "./vendors.ts";
 
 const handles: RealCliSessionHandle[] = [];
@@ -26,6 +26,58 @@ afterEach(async () => {
 });
 
 const SUPPORTED_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function flattenToolContent(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value
+    .map((part) => {
+      if (typeof part === "string") return part;
+      if (isRecord(part) && typeof part.text === "string") return part.text;
+      return "";
+    })
+    .filter((s) => s !== "")
+    .join("\n");
+}
+
+function extractToolResult(
+  requests: readonly RecordedLlmRequest[],
+  callId: string,
+): { text: string; isError: boolean; exitCode: number | null } | null {
+  for (let i = requests.length - 1; i >= 0; i--) {
+    const req = requests[i]!;
+    if (!isRecord(req.body)) continue;
+    if (req.dialect === "anthropic-messages" && Array.isArray(req.body.messages)) {
+      for (const msg of req.body.messages) {
+        if (!isRecord(msg) || !Array.isArray(msg.content)) continue;
+        for (const block of msg.content) {
+          if (isRecord(block) && block.type === "tool_result" && block.tool_use_id === callId) {
+            return { text: flattenToolContent(block.content), isError: block.is_error === true, exitCode: null };
+          }
+        }
+      }
+    }
+    if (req.dialect === "openai-responses" && Array.isArray(req.body.input)) {
+      for (const item of req.body.input) {
+        if (
+          isRecord(item) &&
+          (item.type === "function_call_output" || item.type === "custom_tool_call_output") &&
+          item.call_id === callId
+        ) {
+          const text = flattenToolContent(item.output);
+          const exitMatch = /(?:Process exited with code|Exit code:?|"exit_code"\s*:)\s*(-?\d+)/iu.exec(text);
+          const exitCode = exitMatch ? Number(exitMatch[1]) : null;
+          return { text, isError: exitCode !== null && exitCode !== 0, exitCode };
+        }
+      }
+    }
+  }
+  return null;
+}
 
 function ensureAvailableOrSkip(vendor: AgentVendor): boolean {
   const required = new Set(resolveRequiredRealCliVendors());
@@ -186,10 +238,9 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
   );
 
-  it(
-    "executes hub status from a real CLI tool call scripted by the mock LLM server",
-    async () => {
-      const candidate: AgentVendor = probeRealCli("claude").installed ? "claude" : "codex";
+  it.each(["claude", "codex"] as const)(
+    "executes hub status from a real CLI tool call scripted by the mock LLM server (%s)",
+    async (candidate) => {
       if (!ensureAvailableOrSkip(candidate)) return;
 
       const toolName = candidate === "claude" ? "Bash" : "exec_command";
@@ -207,7 +258,32 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
 
       const res = await handle.sendAndWait("check hub status", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
       expect(res.replies.join("\n")).toContain("hub-status-checked");
-      expect(handle.pmRequests().length).toBeGreaterThanOrEqual(2);
+      const reqs = handle.pmRequests();
+      expect(reqs.length).toBeGreaterThanOrEqual(2);
+
+      const toolResult = extractToolResult(reqs, "tool_hub_1");
+      expect(toolResult).not.toBeNull();
+      expect(toolResult!.isError).toBe(false);
+      if (candidate === "codex") {
+        expect(toolResult!.exitCode).toBe(0);
+      } else if (toolResult!.exitCode !== null) {
+        expect(toolResult!.exitCode).toBe(0);
+      }
+      expect(toolResult!.text).not.toContain("hub：");
+      expect(toolResult!.text).not.toMatch(/hub\.json|direct_pipe|os_error=/i);
+      expect(toolResult!.text).toContain(`你是项目经理“mock-${candidate}”`);
+      expect(toolResult!.text).toContain(`管着项目“${basename(handle.isolated.workDir)}”`);
+
+      const db = openDatabase(join(handle.isolated.dataDir, "state", "hub.sqlite"));
+      try {
+        const hubCallRow = db.get<{ command: string; ok: number; error_code: string | null; result: string }>(
+          "SELECT command, ok, error_code, result FROM hub_calls WHERE command = 'status' ORDER BY id DESC LIMIT 1",
+        );
+        expect(hubCallRow).toMatchObject({ command: "status", ok: 1, error_code: null });
+        expect(hubCallRow!.result).toContain(`你是项目经理“mock-${candidate}”`);
+      } finally {
+        db.close();
+      }
     },
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
   );

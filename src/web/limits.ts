@@ -42,6 +42,7 @@ export const GRAPH_FLOW_REM = {
   gapY: 0.875,
   padX: 0.625,
   padY: 0.5,
+  paperPadInline: 1.5,
   compactCardMaxW: 18,
   compactCardH: 2.75,
   compactGapY: 1.25,

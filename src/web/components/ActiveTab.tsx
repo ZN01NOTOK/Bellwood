@@ -17,7 +17,7 @@ import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
 import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
-import { GraphStepInspector } from "./GraphStepInspector.tsx";
+import { chatCardIdOf, GraphStepInspector } from "./GraphStepInspector.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ActiveTabProps {
@@ -96,10 +96,20 @@ const GraphSection = memo(function GraphSection({
     qc,
   );
 
-  const handleSelectStep = useCallback((key: TaskNodeKey) => {
-    setSkipError(null);
-    setSelectedKey((prev) => (prev === key ? null : key));
-  }, []);
+  const handleSelectStep = useCallback(
+    (key: TaskNodeKey) => {
+      setSkipError(null);
+      const node = nodeByKey.get(key);
+      const chatCardId = node !== undefined ? chatCardIdOf(node, graph.status, asks, graph.id) : null;
+      if (chatCardId !== null) {
+        onOpenAsk(chatCardId);
+        setSelectedKey(key);
+        return;
+      }
+      setSelectedKey((prev) => (prev === key ? null : key));
+    },
+    [nodeByKey, graph.status, asks, graph.id, onOpenAsk],
+  );
 
   const handleJumpToStep = useCallback((key: TaskNodeKey) => {
     setSkipError(null);
@@ -150,6 +160,7 @@ const GraphSection = memo(function GraphSection({
           workerByKey={workerByKey}
           {...(asks !== undefined ? { asks } : {})}
           seenGateDraftKeys={seenGateDraftKeysRef.current}
+          preferChatCard
           onClose={() => setSelectedKey(null)}
           onJumpToStep={handleJumpToStep}
           onOpenWorker={onOpenWorker}

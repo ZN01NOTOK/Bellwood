@@ -182,7 +182,6 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const panel = sidePanel();
     expect(panel).toHaveAttribute("data-layout", "sheet");
     await user.click(await within(panel).findByRole("button", { name: /确认上线/ }));
-    await user.click(await within(panel).findByRole("button", { name: "Show in chat" }));
     const chat = await screen.findByRole("main");
     await waitFor(() => expect(chat.querySelector('[data-message-id="99"]')).toHaveAttribute("data-highlighted", "true"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
@@ -209,7 +208,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(window.location.hash).toBe("#/c/1");
   });
 
-  it("inspects a waiting step inline with both chat-card jump and inline decision card without a modal dialog", async () => {
+  it("jumps to the live chat decision card ahead of a bound Worker without duplicating it, and falls back inline once the chat card closes", async () => {
     const user = userEvent.setup();
     const snapshot = graphSnapshot();
     const waiting = graph();
@@ -223,8 +222,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const step = await within(sidePanel()).findByRole("button", { name: /确认上线/ });
     await user.click(step);
     const inspector = sidePanel().querySelector<HTMLElement>('[data-step-inspector="gate"]')!;
-    expect(within(inspector).getByTestId("peel-gate-card")).toBeInTheDocument();
-    await user.click(within(inspector).getByRole("button", { name: "Show in chat" }));
+    expect(within(inspector).queryByTestId("peel-gate-card")).toBeNull();
     const message = document.querySelector('[data-message-id="99"]');
     await waitFor(() => expect(message).toHaveAttribute("data-highlighted", "true"));
     expect(window.location.hash).toBe("#/c/1");
@@ -332,7 +330,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(location.hash).toBe("#/w/31");
   });
 
-  it("点右栏里等你拍板的步骤：展开内联详情并可跳到对话拍板卡，不发请求；点放大按钮在分栏里点选项才 POST /decide", async () => {
+  it("点右栏里等你拍板的步骤：对话滚到那张拍板卡并高亮且右栏不重复画拍板卡，不发请求；点放大按钮在分栏里点选项才 POST /decide", async () => {
     const user = userEvent.setup();
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -341,10 +339,10 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const { api } = await bootSingle(graphSnapshot());
     const step = await waitFor(() => within(sidePanel()).getByRole("button", { name: /确认上线/ }));
     await user.click(step);
-    await user.click(within(sidePanel()).getByRole("button", { name: "Show in chat" }));
     const target = document.querySelector('[data-message-id="99"]')!;
     await waitFor(() => expect(target).toHaveAttribute("data-highlighted", "true"));
     expect(scrolled).toEqual([target]);
+    expect(within(sidePanel()).queryByTestId("peel-gate-card")).toBeNull();
     expect(api.callsTo("POST", DECIDE_PATH)).toHaveLength(0);
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 

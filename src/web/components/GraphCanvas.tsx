@@ -203,7 +203,8 @@ function MinimapBar({
 }): React.ReactElement {
   const stageRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  const mmW = Math.max(200, Math.round(availableWidth - 24));
+  const paperPadPx = Math.round(GRAPH_FLOW_REM.paperPadInline * remPx);
+  const mmW = Math.max(200, Math.round(availableWidth - paperPadPx));
   const mmH = Math.round(GRAPH_FLOW_REM.minimapH * remPx);
   const mmPad = Math.round(GRAPH_FLOW_REM.minimapPad * remPx);
   const mm = useMemo(() => minimapGeometryOf(layout, mmW, mmH, mmPad), [layout, mmW, mmH, mmPad]);
@@ -327,7 +328,7 @@ export const GraphCanvas = memo(function GraphCanvas({
   const [scrollState, setScrollState] = useState({ leftRatio: 0, widthRatio: 1, fadeLeft: false, fadeRight: false });
 
   const { width: paperWidth, remPx } = useCanvasMetrics(box);
-  const innerAvailW = Math.max(0, paperWidth - 24);
+  const innerAvailW = Math.max(0, paperWidth - Math.round(GRAPH_FLOW_REM.paperPadInline * remPx));
   const horizontal = useMemo(() => horizontalDagLayoutOf(flow, { wide, remPx }), [flow, wide, remPx]);
   const presentation = useMemo(
     () => graphPresentationOf(flow, horizontal.width, innerAvailW),

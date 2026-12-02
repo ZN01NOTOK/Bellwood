@@ -442,10 +442,10 @@ describe("各处入口", () => {
     expectBodyFileLinks(screen.getByTestId("peel-gate-card"), ["验收结论"]);
   });
 
-  it("ActiveTab 未点选步骤时保持紧凑不列交付物，点选后内联展开门禁卡并可通过 Show in chat 交给 onOpenAsk", async () => {
+  it("ActiveTab 里有对话提问卡时点等拍板步骤直接交给 onOpenAsk 且不重复画门禁卡与交付物，无对话卡时内联回退展示", async () => {
     const graph = gateGraph();
     const onOpenAsk = vi.fn();
-    render(
+    const { rerender } = render(
       <ActiveTab
         work={activeWorkOf([graph], [])}
         workers={[]}
@@ -460,9 +460,24 @@ describe("各处入口", () => {
     expect(screen.queryByText(/做完了/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
-    expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
+    expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(77);
+    expect(screen.queryByTestId("peel-gate-card")).toBeNull();
+    expect(document.querySelector("[data-deliverables]")).toBeNull();
+    expect(screen.queryByText(/做完了/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Show in chat" }));
-    expect(onOpenAsk).toHaveBeenCalledWith(77);
+    expect(onOpenAsk).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <ActiveTab
+        work={activeWorkOf([graph], [])}
+        workers={[]}
+        asks={[]}
+        onOpenAsk={onOpenAsk}
+        onOpenWorker={() => {}}
+        onExpandGraph={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
   });
 
   it("全览弹窗的门禁卡：长正文完整展示不折叠", () => {

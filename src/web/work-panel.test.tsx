@@ -431,13 +431,15 @@ describe("ActiveTab", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(501);
 
     fireEvent.click(screen.getByRole("button", { name: "Choose strategy, waiting on you" }));
+    expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(88);
     const gateInspector = container.querySelector<HTMLElement>('[data-step-inspector="gate"]')!;
     expect(gateInspector).not.toBeNull();
+    expect(within(gateInspector).queryByTestId("peel-gate-card")).toBeNull();
     fireEvent.click(within(gateInspector).getByRole("button", { name: "Show in chat" }));
-    expect(onOpenAsk).toHaveBeenCalledWith(88);
+    expect(onOpenAsk).toHaveBeenCalledTimes(2);
   });
 
-  it("renders inline sandbox approval and links to its chat card even when the graph step has an old gate", () => {
+  it("jumps straight to a live sandbox approval chat card without duplicating it, and falls back inline when absent", () => {
     const onOpenAsk = vi.fn();
     const onExpandGraph = vi.fn();
     const graph = makeGraph(7, "Desktop check", [makeNode({
@@ -445,7 +447,7 @@ describe("ActiveTab", () => {
       gateAskMessageId: 99, gateAskPending: false,
       sandboxApproval: { id: 8, text: "Inspect Calculator in this run." },
     })]);
-    const { container } = render(
+    const { container, rerender } = render(
       <ActiveTab
         work={activeWorkOf([graph], [])}
         workers={[]}
@@ -459,11 +461,58 @@ describe("ActiveTab", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Inspect Calculator, waiting on you" }));
-    const inspector = container.querySelector<HTMLElement>('[data-step-inspector="inspect"]')!;
-    expect(within(inspector).getByRole("article", { name: "Worker sandbox approval" })).toBeInTheDocument();
-    fireEvent.click(within(inspector).getByRole("button", { name: "Show in chat" }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(11);
     expect(onExpandGraph).not.toHaveBeenCalled();
+    const inspector = container.querySelector<HTMLElement>('[data-step-inspector="inspect"]')!;
+    expect(within(inspector).queryByRole("article", { name: "Worker sandbox approval" })).toBeNull();
+    fireEvent.click(within(inspector).getByRole("button", { name: "Show in chat" }));
+    expect(onOpenAsk).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <ActiveTab
+        work={activeWorkOf([graph], [])}
+        workers={[]}
+        asks={[makeMessage({ id: 99, meta: { needsUser: true } })]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={onOpenAsk}
+        onExpandGraph={onExpandGraph}
+      />,
+    );
+    expect(within(inspector).getByRole("article", { name: "Worker sandbox approval" })).toBeInTheDocument();
+  });
+
+  it("subtracts 1.5rem inline paper padding at XL scale so compact 3-step canvases stay symmetric", () => {
+    const prevFontSize = document.documentElement.style.fontSize;
+    document.documentElement.style.fontSize = "20.5px";
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 300);
+    const smallLinear = makeGraph(
+      8,
+      "Compact XL",
+      [
+        makeNode({ key: "a", title: "Step One", status: "done", sortOrder: 0 }),
+        makeNode({ key: "b", title: "Step Two", status: "running", sortOrder: 1 }),
+        makeNode({ key: "c", title: "Step Three", status: "pending", sortOrder: 2 }),
+      ],
+      [
+        { fromKey: "a", toKey: "b" },
+        { fromKey: "b", toKey: "c" },
+      ],
+    );
+    try {
+      const { container } = render(
+        <ActiveTab
+          work={activeWorkOf([smallLinear], [])}
+          workers={[]}
+          onOpenWorker={vi.fn()}
+          onOpenAsk={vi.fn()}
+          onExpandGraph={vi.fn()}
+        />,
+      );
+      const canvas = container.querySelector<HTMLElement>(".work-dag-canvas")!;
+      expect(canvas.style.width).toBe(`${300 - Math.round(1.5 * 20.5)}px`);
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize;
+    }
   });
 
   it("places Side chats at the very top of Active above active graphs and standalone Workers", () => {

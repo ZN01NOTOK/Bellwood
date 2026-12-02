@@ -9,6 +9,7 @@ import {
   type Message,
   type MessageId,
   type TaskGraph,
+  type TaskGraphId,
   type TaskNode,
   type TaskNodeKey,
   type WorkerId,
@@ -34,6 +35,17 @@ export function showStepUserCard(node: TaskNode, status: TaskGraph["status"]): b
   return status !== "cancelled" && (node.gateAskPending === true || (status === "active" && isTaskNodeAwaitingUserAction(node)));
 }
 
+export function chatCardIdOf(
+  node: TaskNode,
+  status: TaskGraph["status"],
+  asks: readonly Message[] | undefined,
+  graphId: TaskGraphId,
+): MessageId | null {
+  if (!showStepUserCard(node, status)) return null;
+  const target = stepTargetOf(node, NO_WORKERS, asks, graphId);
+  return target.kind === "ask" ? target.messageId : null;
+}
+
 function SettledGateDraft({ draftKey, settledNote }: { draftKey: string; settledNote: string | null }) {
   const draft = useDecisionDraft(draftKey);
   if (draft.trim() === "" || (settledNote !== null && settledNote.trim() === draft.trim())) return null;
@@ -48,6 +60,8 @@ export interface GraphStepInspectorProps {
   asks?: readonly Message[];
   seenGateDraftKeys: Map<string, string>;
   autoFocusDecision?: boolean;
+  /** Keep the right rail compact when the matching card is already live in chat. */
+  preferChatCard?: boolean;
   onClose: () => void;
   onJumpToStep: (key: TaskNodeKey) => void;
   onOpenWorker: (id: ConversationId) => void;
@@ -65,6 +79,7 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   asks,
   seenGateDraftKeys,
   autoFocusDecision = false,
+  preferChatCard = false,
   onClose,
   onJumpToStep,
   onOpenWorker,
@@ -79,8 +94,8 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   const detailLabel = stepStatusDetailLabelOf(node, graph.status);
   const isWaitingCard = showStepUserCard(node, graph.status);
   const { workerId, worker } = resolveBoundWorker(node, workerByKey);
-  const askTarget = isTaskNodeAwaitingUserAction(node) ? stepTargetOf(node, NO_WORKERS, asks, graph.id) : null;
-  const chatCardId = askTarget?.kind === "ask" ? askTarget.messageId : null;
+  const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
+  const showInlineUserCard = isWaitingCard && (!preferChatCard || chatCardId === null);
   const canSkip =
     onSkipStep !== undefined &&
     graph.status === "active" &&
@@ -95,10 +110,10 @@ export const GraphStepInspector = memo(function GraphStepInspector({
     node.gateAskMessageId !== null ? activeDraftKey : (seenGateDraftKeys.get(nodeRefKey) ?? activeDraftKey);
 
   useEffect(() => {
-    if (autoFocusDecision && isWaitingCard) {
+    if (autoFocusDecision && showInlineUserCard) {
       decisionRef.current?.focus();
     }
-  }, [autoFocusDecision, isWaitingCard, node.key]);
+  }, [autoFocusDecision, showInlineUserCard, node.key]);
 
   const flowStep = flow.byKey.get(node.key);
   const parents = flowStep?.parents ?? [];
@@ -190,7 +205,7 @@ export const GraphStepInspector = memo(function GraphStepInspector({
         </p>
       )}
 
-      {isWaitingCard && (
+      {showInlineUserCard && (
         <div
           ref={decisionRef}
           data-decision-key={node.key}

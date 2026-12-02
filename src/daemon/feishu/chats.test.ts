@@ -11,7 +11,6 @@ const DEVICE = { id: "11111111-2222-3333-4444-555555555555", name: "东京" };
 const pm = (id: number, name: string, archivedAt: number | null = null): Pm => ({
   id,
   name,
-  mode: "manage_only",
   vendor: "claude",
   defaultModel: null,
   effort: null,

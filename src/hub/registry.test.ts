@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { HUB_USAGE_PROMPT, WORKER_HUB_USAGE_PROMPT } from "../daemon/prompt.ts";
+import { renderHubManual } from "../shared/hub-manual.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
 import { HUB_COMMANDS, HUB_EXIT } from "../shared/hub.ts";
 import { HUB_ERROR_SUGGESTIONS_MAX } from "../shared/limits.ts";
@@ -199,8 +199,7 @@ describe("S2: actionable CLI usage errors and recovery suggestions", () => {
 
 describe("S10: prompt cache stability and clean copy", () => {
   it("regression: system prompts omit hub caps and stay free of extra help bloat", () => {
-    expect(HUB_USAGE_PROMPT).not.toContain("hub caps");
-    expect(WORKER_HUB_USAGE_PROMPT).not.toContain("hub caps");
+    for (const seat of ["pm", "side_chat", "worker"] as const) expect(renderHubManual(seat, "claude")).not.toContain("hub caps");
     expect(buildRouterSystemPrompt()).not.toContain("hub caps");
   });
 });

@@ -19,7 +19,7 @@ import { buildStepFirstMessage } from "./daemon/ledger/task-graph-handoff.ts";
 import { formatStepAgentConfig } from "./daemon/ledger/task-graphs/step-agent-label.ts";
 import { formatGraphText } from "./daemon/ledger/task-graphs/text.ts";
 import { formatBackgroundTasksSummary } from "./daemon/ledger/worker-state.ts";
-import { buildPmModePrompt } from "./daemon/prompt.ts";
+import { projectContext, systemPromptOf, workerContext } from "./daemon/test-helpers.ts";
 import { parseQuotaResetAt } from "./daemon/quota/observed-quota.ts";
 import type { DeviceId } from "./shared/api.ts";
 import { formatAppApprovalCardText } from "./shared/app-approval.ts";
@@ -136,8 +136,7 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
 
     const overdue = overdueAgendaNoticeText(agenda, [readyAgendaRef(141, 1_699_999_000_000)], t1 + 1_800_000);
     expect(overdue).not.toContain(MIDDLE_DOT);
-    expect(buildPmModePrompt("manage_only")).not.toContain(MIDDLE_DOT);
-    expect(buildPmModePrompt("hands_on")).not.toContain(MIDDLE_DOT);
+    expect(systemPromptOf(projectContext(), "/nonexistent")).not.toContain(MIDDLE_DOT);
   });
 
   it("A2: restart/upgrade keeps legacy Worker report headers and legacy agenda cursors readable while emitting zero U+00B7", () => {
@@ -419,8 +418,9 @@ describe("new behavior: remove U+00B7 separators and enforce repository hygiene 
 
   it("A8: all eight registered vendors produce zero U+00B7 in prompts and vendor source modules", () => {
     for (const spec of VENDOR_LIST) {
-      expect(buildPmModePrompt("manage_only", spec.id)).not.toContain(MIDDLE_DOT);
-      expect(buildPmModePrompt("hands_on", spec.id)).not.toContain(MIDDLE_DOT);
+      const pm = projectContext();
+      expect(systemPromptOf({ ...pm, pm: { ...pm.pm, vendor: spec.id } }, "/nonexistent")).not.toContain(MIDDLE_DOT);
+      expect(systemPromptOf({ ...workerContext(), vendor: spec.id }, "/nonexistent")).not.toContain(MIDDLE_DOT);
     }
     const vendorViolations = scanRepoForMiddleDots({
       repoRoot: REPO_ROOT,

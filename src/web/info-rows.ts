@@ -1,10 +1,9 @@
 import type { PersonaView, Pm, ProjectFolder, ScheduleRecord } from "../shared/index.ts";
-import { MODE_LABELS } from "./format.ts";
 
 // Invariant: the Info tab is a list of rows that each open one existing editor; values here are display text only.
 
 /** Drill-down pages of the Info tab; route.ts parses `#/pm/<id>/<page>` against this list. */
-export const INFO_PAGES = ["model", "mode", "folders", "schedules", "capabilities", "persona", "memory", "worktree", "history"] as const;
+export const INFO_PAGES = ["model", "folders", "schedules", "capabilities", "persona", "memory", "worktree", "history"] as const;
 export type InfoPage = (typeof INFO_PAGES)[number];
 
 export function isInfoPage(value: string): value is InfoPage {
@@ -20,7 +19,7 @@ export interface InfoRow {
 
 export interface InfoRowsInput {
   pm: Pick<Pm, "archivedAt">;
-  persona: Pick<PersonaView, "text" | "mode" | "changes">;
+  persona: Pick<PersonaView, "text" | "changes">;
   modelText: string;
   folders: readonly Pick<ProjectFolder, "path" | "isMain">[];
   schedules: readonly Pick<ScheduleRecord, "id">[];
@@ -34,11 +33,10 @@ export interface InfoRowsInput {
 
 const INFO_PAGE_TITLES: Readonly<Record<InfoPage, string>> = {
   model: "Model",
-  mode: "Mode",
   folders: "Folders",
   schedules: "Schedules",
   capabilities: "Capabilities",
-  persona: "Persona",
+  persona: "Memory",
   memory: "Memory files",
   worktree: "Worktree setup",
   history: "History",
@@ -55,15 +53,14 @@ function foldersSummary(folders: readonly Pick<ProjectFolder, "path" | "isMain">
 }
 
 /**
- * Postcondition: returns two groups. The first holds Model (model and effort, such as `Opus 5.5 Max`), Mode, and
+ * Postcondition: returns two groups. The first holds Model (model and effort, such as `Opus 5.5 Max`) and
  * Folders (the main folder's name, or the count when there are several). The second holds Schedules (count),
- * Capabilities (`enabled/total`, omitted for an archived PM), Persona (`Set` or `Empty`), Memory files (count),
+ * Capabilities (`enabled/total`, omitted for an archived PM), Memory (`Set` or `Empty`), Memory files (count),
  * Worktree setup (`Configured` or `None`, only with a project), and History (change count). A value still loading is null.
  */
 export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[] {
   const first: InfoRow[] = [
     { page: "model", label: "Model", value: input.modelText },
-    { page: "mode", label: "Mode", value: MODE_LABELS[input.persona.mode] },
     { page: "folders", label: "Folders", value: foldersSummary(input.folders) },
   ];
   const second: InfoRow[] = [{ page: "schedules", label: "Schedules", value: String(input.schedules.length) }];
@@ -75,7 +72,7 @@ export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[
     });
   }
   second.push(
-    { page: "persona", label: "Persona", value: input.persona.text.trim() === "" ? "Empty" : "Set" },
+    { page: "persona", label: "Memory", value: input.persona.text.trim() === "" ? "Empty" : "Set" },
     { page: "memory", label: "Memory files", value: input.memoryFiles === null ? null : String(input.memoryFiles) },
   );
   if (input.hasProject) {

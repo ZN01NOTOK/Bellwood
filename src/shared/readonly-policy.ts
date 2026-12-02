@@ -64,6 +64,11 @@ export interface ReadonlyConnectorCapabilitiesInput {
   readonly deny?: readonly string[];
 }
 
+export interface IsolatedReadDir {
+  readonly root: string;
+  readonly allow?: string;
+}
+
 export interface ReadonlyPolicy {
   secretPaths: string[];
   secretGlobs: string[];
@@ -72,6 +77,7 @@ export interface ReadonlyPolicy {
   protectedRoots?: string[];
   dataDirScope?: DataDirReadScope;
   dataDirDenied?: string[];
+  isolatedReadDir?: IsolatedReadDir;
 }
 
 export const READONLY_SECRET_HOME_PATHS: readonly string[] = [
@@ -86,6 +92,21 @@ export const WATCH_SECRET_HOME_PATHS: readonly string[] = READONLY_SECRET_HOME_P
 
 export const READONLY_SECRET_GLOBS: readonly string[] = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/id_ed25519*"];
 
+function escapeRegexChar(s: string): string {
+  return s.replace(/[.^$*+?()[\]{}|\\]/g, "\\$&");
+}
+
+export function secretGlobRegex(glob: string): string {
+  const tail = glob.replace(/^\*\*\//, "");
+  return `/${tail.split("*").map(escapeRegexChar).join("[^/]*")}$`;
+}
+
+const READONLY_SECRET_GLOB_MATCHERS = READONLY_SECRET_GLOBS.map((g) => new RegExp(secretGlobRegex(g), "i"));
+
+export function isSecretFileName(name: string): boolean {
+  return READONLY_SECRET_GLOB_MATCHERS.some((re) => re.test(`/${name}`));
+}
+
 const READONLY_CONNECTORS: Readonly<ReadonlyPolicy["connectors"]> = { extraAllow: [], deny: [] };
 
 export interface ReadonlyPolicyInput {
@@ -97,6 +118,7 @@ export interface ReadonlyPolicyInput {
   connectors?: Partial<ReadonlyPolicy["connectors"]>;
   dataDirScope?: DataDirReadScope;
   dataDirDenied?: readonly string[];
+  isolatedReadDir?: IsolatedReadDir;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -174,6 +196,14 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
       ? {}
       : { dataDirScope: { ...input.dataDirScope, readable: [...input.dataDirScope.readable], connectable: [...input.dataDirScope.connectable] } }),
     ...(input.dataDirDenied === undefined ? {} : { dataDirDenied: [...input.dataDirDenied] }),
+    ...(input.isolatedReadDir === undefined
+      ? {}
+      : {
+          isolatedReadDir: {
+            root: input.isolatedReadDir.root,
+            ...(input.isolatedReadDir.allow === undefined ? {} : { allow: input.isolatedReadDir.allow }),
+          },
+        }),
   };
 }
 

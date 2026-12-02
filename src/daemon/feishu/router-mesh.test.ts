@@ -222,7 +222,7 @@ function buttonValues(card: FeishuCardJson): unknown[] {
 const routerItemOfAsk = (node: Node, askId: MessageId) => node.db.get<{ id: number }>("SELECT id FROM router_items WHERE ask_message_id = ?", askId)!.id;
 
 function projectOn(node: Node, name: string): { pmId: PmId; sessionId: SessionId } {
-  const created = node.ledger.createPm({ name, mode: "manage_only", persona: "", folder: makeRepo(node, name) });
+  const created = node.ledger.createPm({ name, persona: "", folder: makeRepo(node, name) });
   return { pmId: created.pm.id, sessionId: created.sessionId };
 }
 

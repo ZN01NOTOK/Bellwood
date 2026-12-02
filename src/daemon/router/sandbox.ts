@@ -25,6 +25,7 @@ import { launchFingerprint } from "../../shared/launch.ts";
 import { removeSessionLaunchDir, sessionLaunchDir } from "../../shared/paths.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import { dataDirDenyList, osSandboxAvailable, toolLayerReadScope } from "../driver/write-scope.ts";
+import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { buildCatalogSystemPrompt } from "../project-catalog/prompt.ts";
 import { buildRouterSystemPrompt } from "./prompt.ts";
 import type { RouterTurnPurpose } from "./single-turn.ts";
@@ -75,6 +76,7 @@ export interface RouterSandboxLaunchOptions {
   purpose?: RouterTurnPurpose;
   capabilities?: SessionCapabilities;
   tmpDir: string;
+  sideChatMemoryRoot?: string;
   ownerTag?: string;
   ownerEnv?: string;
 }
@@ -101,6 +103,7 @@ export function prepareRouterSandboxLaunch(
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const launchDir = realpathOr(dir);
   const dataDirScope = dataDirReadScope({ dataDir, launchDir, extraReadable: [routerHomeDir] });
+  const sideChatMemoryRoot = options.sideChatMemoryRoot ?? sideChatMemoryRootPath(stateDir);
   const readonlyPolicy = buildReadonlyPolicy({
     homeDir,
     stateDir,
@@ -109,6 +112,7 @@ export function prepareRouterSandboxLaunch(
       : {}),
     dataDirScope,
     dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, launchDir)),
+    isolatedReadDir: { root: sideChatMemoryRoot },
   });
   const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
   const nativeReadonly = vendor !== null && vendorSpec(vendor).capabilities.readonly === "settings";
@@ -143,6 +147,7 @@ export function prepareRouterSandboxLaunch(
         role: "worker",
         dataDir,
         ...(options.protectedRoots && options.protectedRoots.length > 0 ? { protectedRoots: options.protectedRoots } : {}),
+        deniedRoots: [sideChatMemoryRoot],
         cwd: routerHomeDir,
         launchDir,
       });

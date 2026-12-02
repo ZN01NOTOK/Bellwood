@@ -136,7 +136,7 @@ const tokenOf = (pid: number) => env.envs().find((e) => e.pid === pid)!.env.HUB_
 
 /** 建一个带主文件夹的项目经理，返回它的编号、对话、会话。 */
 async function pmWithProject(client: Client, name: string, dir: string) {
-  const { pmId, conversationId } = await client.createPm({ name, mode: "hands_on", persona: `${name}的习惯`, folder: dir });
+  const { pmId, conversationId } = await client.createPm({ name, persona: `${name}的习惯`, folder: dir });
   const sessionId = sessionsOf(await client.state(), conversationId)[0]!.sessionId;
   return { pmId, conversationId, sessionId };
 }
@@ -243,7 +243,7 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     expect(proc!.cwd).toBe(real(foo));
     expect(proc!.argv).toContain("--session-id");
     const prompt = promptOf(proc!.argv);
-    expect(prompt).toContain("你是用户的项目经理“阿周”");
+    expect(prompt).toContain("- 你是项目经理“阿周”。");
     expect(prompt).toContain("- 项目：foo");
     expect(prompt).toContain(`主文件夹（工作目录）：${real(foo)}`);
     // agent 接口：HUB_SOCK 是真实路径；设置文件放行 hub 和这个 socket；run/bin 在 PATH 最前面
@@ -388,7 +388,7 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     await terminate(daemon);
   });
 
-  it("资料页改性格设定、撤销，项目经理自己 hub persona edit：都不重启（同一个进程），下一条前面带说明、只带一次；换模型 --resume 重启照样带", async () => {
+  it("资料页改记忆、撤销，项目经理自己 hub memory set：都不重启（同一个进程），下一条前面带说明、只带一次；换模型 --resume 重启照样带", async () => {
     env = makeEnv();
     env.setScript({ defaultTurn: quick("好的") });
     const { daemon, client } = await boot();
@@ -401,15 +401,15 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     expect((await client.postJson(API_PATHS.revertPersonaChange(edited.persona.revertableChangeId!), {})).status).toBe(200);
     await warmUp(client, zhou.conversationId, "第四条");
     const [first] = env.procsOf(zhou.sessionId);
-    expect((await rawHub(tokenOf(first!.pid), "persona.edit", { text: "我自己记的" })).status).toBe(200);
+    expect((await rawHub(tokenOf(first!.pid), "memory.set", { text: "我自己记的" })).status).toBe(200);
     await warmUp(client, zhou.conversationId, "第五条");
     expect(env.procsOf(zhou.sessionId)).toHaveLength(1);
     const texts = env.stdinTextsOf(first!.pid);
-    expect(texts[1]).toMatch(/^【系统】你的性格设定刚更新了，以下面这份为准：\n\n# 性格设定\n\n以后回复都用列表。\n\n第二条$/);
+    expect(texts[1]).toMatch(/^【系统】你的记忆刚更新了，以下面这份为准：\n\n# 你的记忆\n\n以后回复都用列表。\n\n第二条$/);
     expect(texts[2]).toBe("第三条");
-    expect(texts[3]).toMatch(/^【系统】你的性格设定刚更新了，以下面这份为准：\n\n# 性格设定\n\n阿周的习惯\n\n第四条$/);
-    expect(texts[4]).toBe("【系统】你刚改的性格设定已生效。\n\n第五条");
-    // 换模型：照旧重启（--resume）；claude 恢复会话沿用最初的系统提示词，同时改的性格设定照样带说明，只带一次
+    expect(texts[3]).toMatch(/^【系统】你的记忆刚更新了，以下面这份为准：\n\n# 你的记忆\n\n阿周的习惯\n\n第四条$/);
+    expect(texts[4]).toBe("【系统】你刚改的记忆已生效。\n\n第五条");
+    // 换模型：照旧重启（--resume）；claude 恢复会话沿用最初的系统提示词，同时改的记忆照样带说明，只带一次
     await put({ model: "haiku", text: "用户最后改的" });
     await warmUp(client, zhou.conversationId, "第六条");
     await warmUp(client, zhou.conversationId, "第七条");
@@ -417,7 +417,7 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     expect(second).toBeDefined();
     expect(second!.argv).toContain("--resume");
     expect(env.stdinTextsOf(second!.pid)).toEqual([
-      `${RELAUNCH_NOTE}\n\n【系统】你的性格设定刚更新了，以下面这份为准：\n\n# 性格设定\n\n用户最后改的\n\n第六条`,
+      `${RELAUNCH_NOTE}\n\n【系统】你的记忆刚更新了，以下面这份为准：\n\n# 你的记忆\n\n用户最后改的\n\n第六条`,
       "第七条",
     ]);
     // 看到的版本记在会话那一行（守护进程重启也接得上）
@@ -539,7 +539,7 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     const gate = join(env.dir, "gate");
     env.setScript({ turns: [{ steps: [{ waitFile: gate }, { text: "这一轮说完了" }] }], defaultTurn: quick("在") });
     const { daemon, client, privateId } = await boot();
-    const zhou = await client.createPm({ name: "阿周", mode: "hands_on", persona: "阿周的习惯" });
+    const zhou = await client.createPm({ name: "阿周", persona: "阿周的习惯" });
     const id = await client.post(privateId, "说一段长的");
     await waitForStatus(client, id, "processing");
     const session = sessionsOf(await client.state(), privateId)[0]!;

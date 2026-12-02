@@ -145,10 +145,9 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
 
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "  Mobile PM  ");
     await user.type(within(dialog).getByRole("textbox", { name: "Main folder" }), "/Users/dev/project");
-    await user.click(within(dialog).getByRole("combobox", { name: "Mode" }));
-    await user.click(await screen.findByRole("option", { name: /Hands-on/ }));
+    expect(within(dialog).queryByRole("combobox", { name: "Mode" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Persona" }), "Ship cleanly.");
+    await user.type(within(dialog).getByRole("textbox", { name: "Memory" }), "Ship cleanly.");
 
     expect(createBtn).toBeEnabled();
     await user.click(createBtn);
@@ -157,7 +156,6 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({
       name: "Mobile PM",
       folder: "/Users/dev/project",
-      mode: "hands_on",
       vendor: DEFAULT_AGENT_VENDOR,
       persona: "Ship cleanly.",
     });

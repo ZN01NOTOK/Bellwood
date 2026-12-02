@@ -2,24 +2,18 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_MODEL,
-  PM_MEMORY_MAX_BYTES,
-  PM_MEMORY_MAX_LINES,
-  PM_MEMORY_SOFT_WARN_RATIO,
   effortLabel,
   modelLabel,
-  pmMemoryLineCount,
   splitModelEffort,
-  utf8Bytes,
   vendorLabel,
   type AgentSetting,
-  type EditPersonaRequest,
   type ModelCatalog,
   type PersonaChange,
   type PersonaView,
 } from "../shared/index.ts";
 import { ApiError } from "./client.ts";
 import { useClient } from "./device-scope.tsx";
-import { ACTOR_LABELS, DEFAULT_CHOICE, MODE_LABELS, errorText, formatTime, type ErrorInfo, type ErrorLike } from "./format.ts";
+import { ACTOR_LABELS, DEFAULT_CHOICE, errorText, formatTime, type ErrorInfo, type ErrorLike } from "./format.ts";
 import { useModelCatalog } from "./models.tsx";
 import { draftOf, settingOf, type AgentDraft, type AgentRowKey } from "./components/AgentRows.tsx";
 import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
@@ -83,8 +77,7 @@ export function usePersona(pmId: number, rev: number) {
 export function describePersonaChange(change: PersonaChange, catalog: ModelCatalog): string {
   if (change.revertOf !== null) return "undid a change";
   const parts: string[] = [];
-  if (change.textBefore !== change.textAfter) parts.push("edited the persona");
-  if (change.modeBefore !== change.modeAfter) parts.push(`set mode to ${MODE_LABELS[change.modeAfter]}`);
+  if (change.textBefore !== change.textAfter) parts.push("edited the memory");
   if (change.vendorBefore !== change.vendorAfter) parts.push(`set provider to ${vendorLabel(change.vendorAfter)}`);
   const beforeCatalog = change.vendorBefore === change.vendorAfter ? catalog : null;
   const before = splitModelEffort(change.vendorBefore, change.modelBefore, change.effortBefore, beforeCatalog);
@@ -104,40 +97,6 @@ export function formatChangeSummary(change: PersonaChange, catalog: ModelCatalog
 
 function sameSetting(a: AgentSetting, b: AgentSetting): boolean {
   return a.vendor === b.vendor && a.model === b.model && a.effort === b.effort;
-}
-
-export function useInstantSave<T>(pmId: number, onUpdate: (p: PersonaView) => void, aliveRef: AliveRef) {
-  const client = useClient();
-  const [draft, setDraft] = useState<T | null>(null);
-  const [error, setError] = useState<ErrorInfo | null>(null);
-  const seq = useRef(0);
-  const save = (next: T, body: EditPersonaRequest) => {
-    setDraft(next);
-    setError(null);
-    const mine = ++seq.current;
-    if (Object.keys(body).length === 0) {
-      setDraft(null);
-      return;
-    }
-    client.putPersona(pmId, body).then(
-      (res) => {
-        if (!aliveRef.current) return;
-        onUpdate(res.persona);
-        if (mine === seq.current) setDraft(null);
-      },
-      (err: unknown) => {
-        if (!aliveRef.current || mine !== seq.current) return;
-        setDraft(null);
-        setError(errorText(err));
-      },
-    );
-  };
-  const reset = () => {
-    seq.current++;
-    setDraft(null);
-    setError(null);
-  };
-  return { draft, error, save, reset };
 }
 
 export function useAgentEditor(pmId: number, persona: PersonaView, onUpdate: (p: PersonaView) => void, aliveRef: AliveRef) {
@@ -273,17 +232,4 @@ export function usePersonaText({
     save: (nextText: string) => textMutation.mutate(nextText),
     revert: (changeId: number) => revertMutation.mutate(changeId),
   };
-}
-
-export function personaLoadHint(text: string): string | null {
-  const lines = pmMemoryLineCount(text);
-  const bytes = utf8Bytes(text);
-  const limit = `${PM_MEMORY_MAX_LINES} lines (${PM_MEMORY_MAX_BYTES / 1024} KB)`;
-  if (lines > PM_MEMORY_MAX_LINES || bytes > PM_MEMORY_MAX_BYTES) {
-    return `Only the first ${limit} load automatically. Move detailed notes into Memory files below`;
-  }
-  const near =
-    lines >= Math.ceil(PM_MEMORY_MAX_LINES * PM_MEMORY_SOFT_WARN_RATIO) ||
-    bytes >= Math.ceil(PM_MEMORY_MAX_BYTES * PM_MEMORY_SOFT_WARN_RATIO);
-  return near ? `Approaching the ${limit} auto-load limit. Move detailed notes into Memory files below` : null;
 }

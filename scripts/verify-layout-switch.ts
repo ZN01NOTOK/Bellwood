@@ -126,7 +126,7 @@ async function topBarRouter({ page, open, rounds, requests }: CaseContext) {
 async function personaBehind(ctx: CaseContext, closeNarrow = false) {
   const { page, open, rounds, screenshot } = ctx;
   await open("#/pm/1/persona");
-  const persona = page.getByRole("textbox", { name: "Persona", exact: true });
+  const persona = page.getByRole("textbox", { name: "Memory", exact: true });
   const samePersona = await remember(persona);
   await persona.fill(PERSONA_DRAFT);
   await screenshot("persona");

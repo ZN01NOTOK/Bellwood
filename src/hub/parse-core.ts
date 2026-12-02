@@ -1,4 +1,3 @@
-import { PM_MODES, type PmMode } from "../shared/domain.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { CAPABILITY_KINDS, type CapabilityKind } from "../shared/pm-capabilities.ts";
 import { checkEveryMinutes, parseDailyTime, parseEvery, validateScheduleName } from "../shared/schedule.ts";
@@ -70,25 +69,19 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
     if (values.stdin !== true) throw new UsageError(`${hub} project setup 要 --stdin（准备命令从标准输入读）或 --clear（清除）`);
     return { command: "project.setup", body: {}, textSource: { kind: "stdin" }, textField: "command" };
   }
-  if (group === "persona" && action === "show") {
-    allowOnly(values, [], "persona show");
-    expectPositionals(rest, 0, "persona show");
-    return { command: "persona.show", body: {}, textSource: null };
+  if (group === "memory" && action === "show") {
+    allowOnly(values, [], "memory show");
+    expectPositionals(rest, 0, "memory show");
+    return { command: "memory.show", body: {}, textSource: null };
   }
-  if (group === "persona" && action === "edit") {
-    allowOnly(values, ["mode", "reason", "text", "stdin"], "persona edit");
-    expectPositionals(rest, 0, "persona edit");
-    if (values.mode !== undefined && !(PM_MODES as readonly string[]).includes(values.mode)) {
-      throw new UsageError(`--mode 只能是 ${PM_MODES.join(" 或 ")}`);
-    }
+  if (group === "memory" && action === "set") {
+    allowOnly(values, ["reason", "text", "stdin"], "memory set");
+    expectPositionals(rest, 0, "memory set");
     const textSource = textSourceOf(values);
-    if (textSource === null && values.mode === undefined) {
-      throw new UsageError(`${hub} persona edit 要新的性格设定（--stdin 或 --text）或者 --mode，至少一样`);
-    }
+    if (textSource === null) throw new UsageError(`${hub} memory set 要新的完整记忆（--stdin 或 --text）`);
     const body: Record<string, unknown> = {};
-    if (values.mode !== undefined) body.mode = values.mode as PmMode;
     if (values.reason !== undefined) body.reason = values.reason;
-    return { command: "persona.edit", body, textSource, textField: "text" };
+    return { command: "memory.set", body, textSource, textField: "text" };
   }
   return undefined;
 }

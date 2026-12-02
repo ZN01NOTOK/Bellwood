@@ -7,6 +7,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const HUB_LIMIT_SOURCES = [
   "src/hub/registry.ts",
+  "src/hub/registry-dispatch.ts",
   "src/hub/usage.ts",
   "src/hub/parse-core.ts",
   "src/hub/parse-worker.ts",

@@ -3,11 +3,12 @@ import type { AgentRole } from "./domain.ts";
 export interface WriteScope {
   dataDir: string;
   protectedRoots?: string[];
+  deniedRoots?: string[];
   writableDirs: string[];
   readScope: DataDirReadScope;
 }
 
-export type WriteBounds = Pick<WriteScope, "dataDir" | "protectedRoots" | "writableDirs">;
+export type WriteBounds = Pick<WriteScope, "dataDir" | "protectedRoots" | "deniedRoots" | "writableDirs">;
 
 export function protectedRootsOf(scope: WriteBounds): string[] {
   const out: string[] = [];
@@ -57,6 +58,7 @@ export function workerWriteScope(input: {
   role: AgentRole;
   dataDir: string;
   protectedRoots?: readonly string[];
+  deniedRoots?: readonly string[];
   cwd: string;
   addDirs?: readonly string[];
   launchDir?: string;
@@ -74,15 +76,27 @@ export function workerWriteScope(input: {
       roots.push(clean);
     }
   }
-  const wrapsAnyRoot = roots.some((root) => {
-    const a = resolveLower(cwd);
+  const deniedRoots: string[] = [];
+  const seenDenied = new Set<string>();
+  for (const raw of input.deniedRoots ?? []) {
+    const clean = trimSlash(raw);
+    const key = resolveLower(clean);
+    if (!seenDenied.has(key)) {
+      seenDenied.add(key);
+      deniedRoots.push(clean);
+    }
+  }
+  const cwdLower = resolveLower(cwd);
+  const wrapsAnyRoot = [...roots, ...deniedRoots].some((root) => {
     const b = resolveLower(root);
-    return a === b || insideLower(b, a);
+    return cwdLower === b || insideLower(b, cwdLower);
   });
-  const insideAnyRoot = !wrapsAnyRoot && roots.some((root) => isStrictlyInside(cwd, root));
+  const insideDeniedRoot = deniedRoots.some((root) => insideLower(cwdLower, resolveLower(root)));
+  const insideAnyRoot = !wrapsAnyRoot && !insideDeniedRoot && roots.some((root) => isStrictlyInside(cwd, root));
   return {
     dataDir,
     protectedRoots: roots,
+    ...(deniedRoots.length > 0 ? { deniedRoots } : {}),
     writableDirs: insideAnyRoot ? [cwd] : [],
     readScope: dataDirReadScope({
       dataDir,
@@ -222,6 +236,7 @@ export function scopeAllowsWrite(scope: WriteBounds, targetPath: string, cwd?: s
   if (targetPath.trim() === "") return true;
   if (hasUnsafeWindowsColonSyntax(targetPath)) return false;
   const p = resolveLower(targetPath, cwd, homeDir);
+  if ((scope.deniedRoots ?? []).some((root) => insideLower(p, resolveLower(root, undefined, homeDir)))) return false;
   const roots = protectedRootsOf(scope);
   const inProtected = roots.some((root) => insideLower(p, resolveLower(root, undefined, homeDir)));
   if (!inProtected) return true;

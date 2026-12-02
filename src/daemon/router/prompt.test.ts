@@ -23,7 +23,6 @@ function makePmCard(index: number, overrides: Partial<PromptPmDigestCard> = {}):
   return {
     pmId: index,
     pmName: `项目经理-${index}`,
-    mode: "manage_only",
     conversationId: 1000 + index,
     activity: "idle",
     project: {

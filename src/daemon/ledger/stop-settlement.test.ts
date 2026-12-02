@@ -159,7 +159,6 @@ describe("ledger stop lifecycle integration (S1, S4, S5, S8, S12)", () => {
     now = 10_000;
     const created = createLedger(db, { now: () => now, pmHomeRoot: home }).createPm({
       name: "PM",
-      mode: "manage_only",
       persona: "",
     });
     ledger = createLedger(db, { now: () => now, pmHomeRoot: home });

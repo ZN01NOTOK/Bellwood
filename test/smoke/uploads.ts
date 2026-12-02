@@ -52,7 +52,7 @@ export async function runUploads(outcomes: Outcome[], only: (name: string) => bo
     await inFreshSmoke(outcomes, "S16 上传 → 带附件发消息 → 项目经理按路径读到内容", async (smoke) => {
       const secret = `MANGO-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       const project = smoke.folder("s16", { "readme.txt": "项目文件夹\n" });
-      const { conversationId } = await smoke.client.createPm({ name: "阿周", mode: "hands_on", defaultModel: MODEL, persona: "阿周：简洁、直接。", folder: project });
+      const { conversationId } = await smoke.client.createPm({ name: "阿周", defaultModel: MODEL, persona: "阿周：简洁、直接。", folder: project });
       const up = async (name: string, body: Buffer): Promise<Attachment> => {
         const res = await fetch(smoke.client.base + `${API_PATHS.uploads}?name=${encodeURIComponent(name)}`, {
           method: "POST",
@@ -95,7 +95,7 @@ export async function runUploads(outcomes: Outcome[], only: (name: string) => bo
       const imageFile = join(dir, "红.png");
       writeFileSync(textFile, `暗号是 ${secret}\n`);
       writeFileSync(imageFile, redPng());
-      const { conversationId } = await smoke.client.createPm({ name: "阿周", mode: "hands_on", defaultModel: MODEL, persona: "阿周：简洁、直接。", folder: project });
+      const { conversationId } = await smoke.client.createPm({ name: "阿周", defaultModel: MODEL, persona: "阿周：简洁、直接。", folder: project });
       const text = await smoke.ask(conversationId, `用读文件的工具读 ${textFile}，只回复里面的暗号原文。`);
       const image = await smoke.ask(conversationId, `用读文件的工具看 ${imageFile} 这张图，只回复它是什么颜色（一个词）。`);
       const session = await smoke.currentSession(conversationId);

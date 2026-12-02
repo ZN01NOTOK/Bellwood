@@ -15,6 +15,7 @@ import {
   findRegistryEntry,
   formatMissingActionError,
   isKnownActionGroup,
+  renamedCommandHint,
   suggestSubcommands,
 } from "./registry.ts";
 import { parseCoreCommand, parseScheduleCommand } from "./parse-core.ts";
@@ -115,6 +116,8 @@ export function parseCommand(argv: string[], env: HubEnv, cwd: string): Parsed {
     const hint = suggestions.length > 0 ? `（你是不是想写 ${suggestions.map((s) => `${group} ${s}`).join("、")}？）` : "";
     throw new UsageError(`不认识的子命令：${group} ${action}${hint}`);
   }
+  const renamed = renamedCommandHint(group, action);
+  if (renamed !== null) throw new UsageError(`不认识的子命令：${[group, action].filter((s) => s !== undefined).join(" ")}${renamed}`);
   const suggestions = suggestSubcommands(undefined, group);
   const hint = suggestions.length > 0 ? `（你是不是想写 ${suggestions.join("、")}？）` : "";
   throw new UsageError(`不认识的子命令：${[group, action].filter((s) => s !== undefined).join(" ")}${hint}`);

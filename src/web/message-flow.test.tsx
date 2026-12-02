@@ -336,7 +336,7 @@ describe("系统行", () => {
     const groups = container.querySelectorAll("[data-event-group]");
     expect(groups).toHaveLength(1);
     expect(within(groups[0] as HTMLElement).getByText("Folder")).toBeInTheDocument();
-    expect(within(groups[0] as HTMLElement).getByText("Persona")).toBeInTheDocument();
+    expect(within(groups[0] as HTMLElement).getByText("Memory")).toBeInTheDocument();
     expect(within(groups[0] as HTMLElement).getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 

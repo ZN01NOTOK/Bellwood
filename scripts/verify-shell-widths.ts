@@ -184,7 +184,7 @@ async function verifyHeaderClicks(page: Page, scale: typeof SCALES[number], pmNa
   const origin = new URL(previousUrl).origin;
   const response = await page.request.post(origin + API_PATHS.pms, {
     headers: { origin },
-    data: { name: pmName, mode: "manage_only", persona: "", folder: folder.path },
+    data: { name: pmName, persona: "", folder: folder.path },
   });
   assert.equal(response.status(), 201);
   const { pmId, conversationId } = await response.json() as CreatePmResponse;

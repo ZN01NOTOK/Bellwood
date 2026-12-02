@@ -11,7 +11,7 @@ export async function runSchedules(outcomes: Outcome[], only: (name: string) => 
   const smoke = await Smoke.boot();
   const ok = await scenario(outcomes, "S23 定时任务：项目经理建任务，1 分钟后到点收到消息并按时回复", async () => {
     const secret = `PEAR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    const { conversationId } = await smoke.client.createPm({ name: "阿周", mode: "hands_on", defaultModel: MODEL, persona: "阿周：简洁、直接。", folder: smoke.folder("s19") });
+    const { conversationId } = await smoke.client.createPm({ name: "阿周", defaultModel: MODEL, persona: "阿周：简洁、直接。", folder: smoke.folder("s19") });
     await smoke.ask(
       conversationId,
       `请用 hub schedule add 建一个定时任务：名字“冒烟”，每隔 15 分钟（--every 15m），任务说明是“只回复这一句：定时暗号 ${secret}”。建完只回复“建好了”。`,

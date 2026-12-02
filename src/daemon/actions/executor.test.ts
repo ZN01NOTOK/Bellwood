@@ -73,7 +73,7 @@ describe("执行器", () => {
   });
 
   it("退避重试：一直抛错，5 秒、10 秒后各重试一次，第 3 次失败后状态失败，health 记下错误", async () => {
-    const { conversation } = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+    const { conversation } = ledger.createPm({ name: "项目经理", persona: "" });
     const { messageId } = ledger.postUserMessage({ conversationId: conversation.id, clientId: "c1", text: "hi" });
     const handler = vi.fn(() => {
       throw new DriverError("claude_not_found", "no such file");
@@ -211,7 +211,7 @@ describe("执行器", () => {
   });
 
   it("没注册处理函数的类型：标放弃，记 health；发消息动作调 onActionFailed，消息标失败", async () => {
-    const { conversation } = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+    const { conversation } = ledger.createPm({ name: "项目经理", persona: "" });
     const { messageId } = ledger.postUserMessage({ conversationId: conversation.id, clientId: "c1", text: "hi" });
     const [action] = db.all<{ id: number }>("SELECT id FROM actions");
     const executor = createActionExecutor(db, deps);
@@ -367,7 +367,7 @@ describe("执行器", () => {
   });
 
   it("health 清零不靠内存：库里留着 driver（来自 driver.error）和 actions 的错误，同厂商发消息成功后清掉", async () => {
-    const { sessionId } = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+    const { sessionId } = ledger.createPm({ name: "项目经理", persona: "" });
     ledger.applyDriverEvent(sessionId, { type: "driver.error", at: 1, code: "bad_output_line", message: "bad_output_line: x" });
     ledger.reportHealth("actions", "old");
     sendAction();

@@ -43,7 +43,7 @@ describe("side chat unchanged regression rules", () => {
     expect(hubCommandAllowed("worker", "checklist")).toBe(true);
     expect(hubCommandAllowed("worker", "graph.show")).toBe(false);
     expect(hubCommandAllowed("worker", "worker.start")).toBe(false);
-    expect(hubCommandAllowed("worker", "persona.edit")).toBe(false);
+    expect(hubCommandAllowed("worker", "memory.set")).toBe(false);
   });
 
   it("keeps role=worker write scope bounded outside dataDir across platforms", () => {
@@ -63,7 +63,7 @@ describe("side chat new behavior acceptance contracts", () => {
     const allowSet = new Set<HubCommand>(SIDE_CHAT_HUB_COMMANDS);
     expect(allowSet.has("graph.show")).toBe(true);
     expect(allowSet.has("worker.list")).toBe(true);
-    expect(allowSet.has("persona.show")).toBe(true);
+    expect(allowSet.has("memory.show")).toBe(true);
 
     for (const cmd of HUB_COMMANDS) {
       expect(hubCommandAllowed("worker", cmd, "side_chat"), `command ${cmd}`).toBe(allowSet.has(cmd));
@@ -83,7 +83,7 @@ describe("side chat new behavior acceptance contracts", () => {
       "graph.finish",
       "ask",
       "ask.close",
-      "persona.edit",
+      "memory.set",
       "project.create",
       "project.attach",
       "project.detach",

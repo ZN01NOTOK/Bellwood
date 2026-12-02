@@ -4,7 +4,6 @@ import {
   truncateChars,
   WORKER_LINE_SUMMARY_CHARS,
   type PersonaChange,
-  type PmMode,
   type ScheduleRecord,
   type TokenUsage,
   type WorkerEvent,
@@ -114,16 +113,6 @@ export function workerLineParts(line: { title: string; event: WorkerEvent; statu
   const detail = line.summary === null ? "" : truncateChars(line.summary.replace(/\s+/g, " ").trim(), WORKER_LINE_SUMMARY_CHARS);
   return { title: line.title, state: line.event === "started" && line.readonly ? `${state} read-only` : state, detail };
 }
-
-export const MODE_LABELS: Readonly<Record<PmMode, string>> = {
-  manage_only: "Orchestrate",
-  hands_on: "Hands-on",
-};
-
-export const MODE_OPTION_DETAILS: Readonly<Record<PmMode, string>> = {
-  manage_only: "Breaks work into Workers and reviews the results",
-  hands_on: "Makes small edits directly, sends bigger work to Workers",
-};
 
 export interface ErrorInfo {
   text: string;

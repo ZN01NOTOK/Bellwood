@@ -12,7 +12,6 @@ function fullEntry(i: number, overrides: Partial<PmDigestEntry> = {}): PmDigestE
   return {
     pmId: i as PmId,
     name: `项目经理-${i}`,
-    mode: "manage_only",
     vendor: "claude",
     model: "claude-opus-5-5",
     conversationId: (1000 + i) as ConversationId,

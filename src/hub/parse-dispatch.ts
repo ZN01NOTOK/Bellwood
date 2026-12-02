@@ -1,4 +1,3 @@
-import { PM_MODES } from "../shared/domain.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { AGENT_VENDORS, isAgentVendor } from "../shared/vendors.ts";
 import {
@@ -114,7 +113,7 @@ export function parseDispatchWorkerCommand({ group, action, rest, values, env, c
     return { command: "router.dispatch", body: { op: "project-show", device, projectId }, textSource: null };
   }
   if (action === "project-create") {
-    allowOnly(values, ["device", "folder", "name", "pm-name", "vendor", "mode"], "dispatch project-create");
+    allowOnly(values, ["device", "folder", "name", "pm-name", "vendor"], "dispatch project-create");
     expectPositionals(rest, 0, "dispatch project-create");
     const device = requireDevice(values, "dispatch project-create");
     if (values.folder === undefined || values.folder.trim() === "") {
@@ -122,9 +121,6 @@ export function parseDispatchWorkerCommand({ group, action, rest, values, env, c
     }
     if (values.vendor !== undefined && !isAgentVendor(values.vendor)) {
       throw new UsageError(`--vendor 只能是 ${AGENT_VENDORS.join("、")}`);
-    }
-    if (values.mode !== undefined && !(PM_MODES as readonly string[]).includes(values.mode)) {
-      throw new UsageError(`--mode 只能是 ${PM_MODES.join(" 或 ")}`);
     }
     const rawFolder = values.folder.trim();
     let folder: string;
@@ -141,7 +137,6 @@ export function parseDispatchWorkerCommand({ group, action, rest, values, env, c
     if (values.name !== undefined) body.name = values.name;
     if (values["pm-name"] !== undefined) body.pmName = values["pm-name"];
     if (values.vendor !== undefined) body.vendor = values.vendor;
-    if (values.mode !== undefined) body.mode = values.mode;
     return { command: "router.dispatch", body, textSource: null };
   }
   return undefined;

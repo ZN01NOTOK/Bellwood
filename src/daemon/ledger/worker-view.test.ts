@@ -43,8 +43,8 @@ beforeEach(() => {
     worktreesDir: join(dataHome, "worktrees"),
     resolveFolder: createResolveFolder({ dataHome, userHome: root }),
   });
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", defaultModel: "claude-sonnet-5-5" });
-  const b = ledger.createPm({ name: "阿周", mode: "hands_on", persona: "" });
+  const a = ledger.createPm({ name: "小林", persona: "", defaultModel: "claude-sonnet-5-5" });
+  const b = ledger.createPm({ name: "阿周", persona: "" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
   main = join(root, "work", "foo");

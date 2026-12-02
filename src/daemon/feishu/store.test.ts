@@ -40,8 +40,8 @@ beforeEach(() => {
   db = openTestDb();
   home = mkdtempSync(join(tmpdir(), "feishu-store-"));
   const ledger = createLedger(db, { now: () => 1, pmHomeRoot: home });
-  pmA = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" }).pm.id;
-  pmB = ledger.createPm({ name: "阿周", mode: "manage_only", persona: "" }).pm.id;
+  pmA = ledger.createPm({ name: "小林", persona: "" }).pm.id;
+  pmB = ledger.createPm({ name: "阿周", persona: "" }).pm.id;
   ledger.close();
   store = createFeishuStore(db);
 });

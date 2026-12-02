@@ -26,7 +26,7 @@ import {
 import { workerWorktreePath } from "../../shared/paths.ts";
 import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { scopeAllowsWrite, workerWriteScope } from "../../shared/write-scope.ts";
-import { buildLaunchPrompt } from "../prompt.ts";
+import { systemPromptOf } from "../test-helpers.ts";
 import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
@@ -69,7 +69,7 @@ beforeEach(() => {
   main = realpathSync.native(join(root, "work", "foo"));
   now = 1_000;
   ledger = createLedger(db, options());
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", defaultModel: "claude-sonnet-5-5" });
+  const a = ledger.createPm({ name: "小林", persona: "", defaultModel: "claude-sonnet-5-5" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   projectId = ledger.hubCall(lin.sessionId, "project.create", { folder: main }).data.project.id;
   enqueued = [];
@@ -210,8 +210,8 @@ describe("换人接手同一步：重放 441", () => {
     expect(scopeAllowsWrite(scope, join(dir, "src", "a.ts"))).toBe(true);
     expect(scopeAllowsWrite(scope, join(workerWorktreePath(worktreesDir, projectId, w2.id), "a.ts"))).toBe(false);
     // 静态系统提示词与前任完全一致（命中前缀缓存），前任目录与原始任务说明统一在第一条接手消息里给出
-    const w1Prompt = buildLaunchPrompt(ledger.getLaunchContext(sessionIdOf(w1.id)), cwd);
-    const w2Prompt = buildLaunchPrompt(ledger.getLaunchContext(w2Session), cwd);
+    const w1Prompt = systemPromptOf(ledger.getLaunchContext(sessionIdOf(w1.id)), cwd);
+    const w2Prompt = systemPromptOf(ledger.getLaunchContext(w2Session), cwd);
     expect(w2Prompt).toBe(w1Prompt);
     expect(first).toContain(`你是 Worker #${w2.id}（实测压缩）`);
     expect(first).toContain(`你就在前任 Worker #${w1.id} 的工作目录 ${dir} 和分支 ${w1.branch} 上`);

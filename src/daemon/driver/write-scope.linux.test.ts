@@ -12,6 +12,7 @@ import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
 import { EXPECTED_PROBE_OUTPUT, makeSandboxDataDir, readProbeScript, writeProbeCli } from "./data-dir-fixture.ts";
 import { forceKill, isAlive, signalChild, signalTarget, termGroupAfterExit } from "./process.ts";
 import { FAKE_CLAUDE, makeHarness, realSleep, type Harness } from "./test-helpers.ts";
+import { createSideChatMemoryStore } from "../side-chat-memory.ts";
 import {
   osSandboxAvailable,
   scanSecretGlobs,
@@ -426,6 +427,76 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
       rmSync(varRoot, { recursive: true, force: true });
       rmSync(sessionTmp, { recursive: true, force: true });
       rmSync(hostShared, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates side-chat memory snapshots in bwrap so side chats read only their own snapshot read-only and normal Workers cannot read or chmod the root even when launched first", async () => {
+    const isoBase = realpathSync.native(mkdtempSync(join("/tmp", "ah-bwrap-scmem-")));
+    const dataDir = join(isoBase, "data");
+    const stateDir = join(dataDir, "state");
+    const ownWt = join(dataDir, "worktrees", "1", "2");
+    const tmpA = join(isoBase, "tmp-a");
+    const scmemTmp = join(isoBase, "scmem-tmp");
+    for (const d of [stateDir, ownWt, tmpA, scmemTmp]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(stateDir, "secret.txt"), "STATE_SECRET");
+    const store = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: scmemTmp });
+    try {
+      store.ensureRoot();
+      const rwScope = workerWriteScope({ role: "worker", dataDir, deniedRoots: [store.root], cwd: ownWt })!;
+      const rwCmd = wrapInOsSandbox(
+        {
+          command: "/bin/sh",
+          args: [
+            "-c",
+            'chmod 700 "$R" 2>/dev/null && echo CHMOD_OK; echo x > "$R/hack" 2>/dev/null && echo WRITE_R_OK; test -n "$(ls -A "$R" 2>/dev/null)" && echo LS_NONEMPTY; cat "$S1/MEMORY.md" 2>/dev/null && echo READ_S1; echo RW_DONE',
+          ],
+        },
+        rwScope,
+        "linux",
+      );
+
+      const s1 = store.allocate(1);
+      const s2 = store.allocate(2);
+      writeFileSync(join(s1.path, "MEMORY.md"), "PM1_SNAPSHOT");
+      writeFileSync(join(s2.path, "MEMORY.md"), "PM2_SECRET");
+
+      const rwOut = execFileSync(rwCmd.command, rwCmd.args, {
+        env: { ...process.env, R: store.root, S1: s1.path },
+        stdio: ["ignore", "pipe", "pipe"],
+        encoding: "utf8",
+      });
+      expect(rwOut.trim().split("\n")).toEqual(["RW_DONE"]);
+
+      const roCmd = wrapInReadonlyOsSandbox(
+        {
+          command: "/bin/sh",
+          args: [
+            "-c",
+            'cat "$S1/MEMORY.md"; echo ""; echo hack > "$S1/MEMORY.md" 2>/dev/null && echo WROTE_S1; cat "$S2/MEMORY.md" 2>/dev/null && echo READ_S2; cat "$ST/secret.txt" 2>/dev/null && echo READ_STATE; echo RO_DONE',
+          ],
+        },
+        {
+          tmpDir: tmpA,
+          writableDirs: [],
+          writableFileRegexes: [],
+          secretPaths: [],
+          secretGlobs: [],
+          dataDirScope: dataDirReadScope({ dataDir }),
+          isolatedReadDir: { root: store.root, allow: s1.path },
+        },
+        "linux",
+      );
+      const roOut = execFileSync(roCmd.command, roCmd.args, {
+        env: { ...process.env, S1: s1.path, S2: s2.path, ST: stateDir },
+        stdio: ["ignore", "pipe", "pipe"],
+        encoding: "utf8",
+      });
+      expect(roOut.trim().split("\n")).toEqual(["PM1_SNAPSHOT", "RO_DONE"]);
+      expect(readFileSync(join(s1.path, "MEMORY.md"), "utf8")).toBe("PM1_SNAPSHOT");
+    } finally {
+      await store.sweepOrphans(new Set());
+      store.cleanupEmptyRoot();
+      rmSync(isoBase, { recursive: true, force: true });
     }
   });
 });

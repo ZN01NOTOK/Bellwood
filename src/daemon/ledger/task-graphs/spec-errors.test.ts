@@ -27,7 +27,7 @@ beforeEach(() => {
     dataHome,
     resolveFolder: createResolveFolder({ dataHome, userHome: root }),
   });
-  const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", folder });
+  const created = ledger.createPm({ name: "PM", persona: "", folder });
   sessionId = created.sessionId;
 });
 

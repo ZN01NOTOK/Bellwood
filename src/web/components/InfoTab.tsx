@@ -11,7 +11,6 @@ import {
   type PersonaChange,
   type PersonaView,
   type Pm,
-  type PmMode,
   type Project,
   type ProjectFolder,
   type ScheduleRecord,
@@ -25,10 +24,8 @@ import { cn } from "../lib/utils.ts";
 import { useModelCatalog } from "../models.tsx";
 import {
   formatChangeSummary,
-  personaLoadHint,
   useAgentEditor,
   useAliveRef,
-  useInstantSave,
   usePersona,
   usePersonaText,
 } from "../pm-persona.ts";
@@ -40,7 +37,6 @@ import { Textarea } from "../ui/input.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
-import { ModeRows } from "./ModeRows.tsx";
 import { PmMemoryFilesGroup } from "./PmMemoryFilesGroup.tsx";
 import { WorktreeSetupGroup } from "./ProjectGroups.tsx";
 import { ScheduleGroup } from "./ScheduleGroup.tsx";
@@ -393,10 +389,9 @@ function PersonaEditor({ persona, readOnly }: { persona: ReturnType<typeof usePe
   const text = readOnly ? savedText : (draftText ?? savedText);
   const dirty = !readOnly && text !== savedText;
   const tooLong = utf8Bytes(text) > MAX_PERSONA_BYTES;
-  const hint = personaLoadHint(text);
   return (
     <SettingsGroup
-      label="Persona"
+      label="Memory"
       action={
         dirty && (
           <Button size="sm" disabled={tooLong || busy !== null} onClick={() => save(text)}>
@@ -407,8 +402,8 @@ function PersonaEditor({ persona, readOnly }: { persona: ReturnType<typeof usePe
       }
     >
       <Textarea
-        aria-label="Persona"
-        placeholder="No persona yet"
+        aria-label="Memory"
+        placeholder="No memory yet"
         rows={1}
         disabled={readOnly}
         variant="bare"
@@ -421,8 +416,7 @@ function PersonaEditor({ persona, readOnly }: { persona: ReturnType<typeof usePe
           if (!readOnly) setDraftText(e.target.value);
         }}
       />
-      {hint !== null && !tooLong && <p className="pb-1 text-xs text-muted-foreground tabular-nums">{hint}</p>}
-      {tooLong ? <RowError>Persona is too long</RowError> : textError !== undefined && <RowError error={textError} />}
+      {tooLong ? <RowError>Memory is too long</RowError> : textError !== undefined && <RowError error={textError} />}
     </SettingsGroup>
   );
 }
@@ -480,7 +474,6 @@ function InfoDetailPage({
 }) {
   const aliveRef = useAliveRef();
   const agent = useAgentEditor(pm.id, persona, onUpdate, aliveRef);
-  const modeSave = useInstantSave<PmMode>(pm.id, onUpdate, aliveRef);
   const text = usePersonaText({ pmId: pm.id, persona, onUpdate, aliveRef, onReverted: () => {} });
   const locked = readOnly || pm.archivedAt != null;
 
@@ -509,15 +502,6 @@ function InfoDetailPage({
             </div>
           </div>
         )}
-      </SettingsGroup>
-    );
-  }
-  if (page === "mode") {
-    const mode = modeSave.draft ?? persona.mode;
-    return (
-      <SettingsGroup label="Mode">
-        <ModeRows label="Mode" value={mode} disabled={locked} onChange={(m) => modeSave.save(m, m === persona.mode ? {} : { mode: m })} />
-        {modeSave.error && <RowError error={modeSave.error} />}
       </SettingsGroup>
     );
   }
@@ -564,7 +548,7 @@ function InfoDetailPage({
  * Postcondition: the summary shows the 44px avatar with no frame (hover shows a pencil badge; clicking opens the look
  * picker), the 16px name and the muted project name, the two row groups from infoRowsOf, and the `New session` and red
  * `Archive` text actions; an archived PM shows the existing archive status group instead of Archive. A page renders the
- * existing editor for that page (AgentRows, ModeRows, folders list, ScheduleGroup, CapabilitiesPanel, persona editor,
+ * existing editor for that page (AgentRows, folders list, ScheduleGroup, CapabilitiesPanel, memory editor,
  * PmMemoryFilesGroup, WorktreeSetupGroup, history list).
  */
 export function InfoTab({

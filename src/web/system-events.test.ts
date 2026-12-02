@@ -27,7 +27,7 @@ describe("system-events", () => {
         event: { event: "persona.changed", pmId: 1, personaChangeId: 3, revertOf: null },
       }),
     );
-    expect(persona.tag).toBe("Persona");
+    expect(persona.tag).toBe("Memory");
     expect(persona.icon).toBe("user-pen");
     expect(persona.tone).toBe("neutral");
 

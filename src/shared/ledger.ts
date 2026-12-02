@@ -37,7 +37,6 @@ import type {
   PmId,
   PmMemoryFileDetail,
   PmMemoryFilesList,
-  PmMode,
   Project,
   ProjectFolder,
   ProjectId,
@@ -131,7 +130,6 @@ export type LedgerActor = { kind: "user" } | { kind: "session"; sessionId: Sessi
 
 export interface CreatePmInput {
   name: string;
-  mode: PmMode;
   vendor?: AgentVendor;
   defaultModel?: string | null;
   effort?: string | null;
@@ -153,7 +151,6 @@ export type ResolveFolder = (path: string) => string;
 export interface PersonaView {
   pmId: PmId;
   text: string;
-  mode: PmMode;
   vendor: AgentVendor;
   model: string | null;
   effort: string | null;
@@ -165,7 +162,6 @@ export interface PersonaView {
 
 export interface EditPersonaInput {
   text?: string;
-  mode?: PmMode;
   vendor?: AgentVendor;
   model?: string | null;
   effort?: string | null;
@@ -186,7 +182,7 @@ export interface LaunchContext {
   sessionId: SessionId;
   role: AgentRole;
   conversationId: ConversationId;
-  pm: { id: PmId; name: string; mode: PmMode; vendor?: AgentVendor; persona: string; personaRevision?: number };
+  pm: { id: PmId; name: string; vendor?: AgentVendor; persona: string; personaRevision?: number };
   project: ProjectCard | null;
   worker: WorkerRecord | null;
   workerCapabilities?: WorkerCapabilities;
@@ -196,9 +192,7 @@ export interface LaunchContext {
 
 export interface PersonaUpdate {
   revision: number;
-  vendor: AgentVendor;
   persona: { text: string; bySelf: boolean } | null;
-  mode: { mode: PmMode; bySelf: boolean } | null;
 }
 
 export interface WorktreeTask {

@@ -54,7 +54,7 @@ async function bootPm(dir: string) {
   env.setScript({ defaultTurn: { steps: [{ text: "收到" }] } });
   const daemon = await env.start();
   const client = await Client.login(daemon);
-  const { conversationId } = await client.createPm({ name: "小林", mode: "manage_only", persona: "", folder: dir });
+  const { conversationId } = await client.createPm({ name: "小林", persona: "", folder: dir });
   await waitForStatus(client, await client.post(conversationId, "在吗"), "replied", 20_000);
   const pmPid = await firstPidOfConversation(env, client, conversationId);
   const hub = async (args: string[], stdin?: string) => {

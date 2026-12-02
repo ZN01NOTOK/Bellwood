@@ -49,7 +49,7 @@ async function terminate(daemon: RunningDaemon) {
 }
 
 async function pmWithProject(client: Client, dir: string) {
-  const { pmId, conversationId } = await client.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯", folder: dir });
+  const { pmId, conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯", folder: dir });
   const project = (await client.state()).projects.find((p) => p.pmId === pmId)!;
   return { pmId, conversationId, projectId: project.id };
 }

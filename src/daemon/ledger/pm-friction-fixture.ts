@@ -116,7 +116,7 @@ export function createPmFrictionFixture(options: { osSandboxed?: boolean; readon
   });
   ledger.onActionEnqueued((a) => enqueued.push(a));
   const createPm = (name: string): PmHandle => {
-    const created = ledger.createPm({ name, mode: "manage_only", persona: "", folder: repoDir });
+    const created = ledger.createPm({ name, persona: "", folder: repoDir });
     return { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
   };
   const lin = createPm("林经理");

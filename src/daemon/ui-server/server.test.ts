@@ -58,7 +58,7 @@ const HOST = `127.0.0.1:${PORT}`;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const INDEX_HTML = "<!doctype html><title>agent-hub</title>";
 
-const NEW_PM = { name: "阿周", mode: "hands_on", defaultModel: "claude-haiku-5-5", persona: "# 性格\n- 简短" };
+const NEW_PM = { name: "阿周", defaultModel: "claude-haiku-5-5", persona: "# 性格\n- 简短" };
 
 let staticDir: string;
 let uploadsDir: string;
@@ -455,7 +455,7 @@ describe("GET /api/state 和 /messages?before=", () => {
       ...ledger.snapshotValue,
       seq: 0,
       pms: [
-        { id: 1, name: "项目经理", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 },
+        { id: 1, name: "项目经理", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 },
       ],
       projects: [],
       folders: [],
@@ -471,7 +471,7 @@ describe("GET /api/state 和 /messages?before=", () => {
   });
 
   it("/api/state 带着 projects 和 folders（M2），原样转给网页", async () => {
-    const created = ledger.createPm({ ...NEW_PM, mode: "hands_on", folder: "/code/foo" });
+    const created = ledger.createPm({ ...NEW_PM, folder: "/code/foo" });
     const project = created.project!;
     const mainFolder = { id: 1, projectId: project.id, path: "/code/foo", isMain: true, addedAt: 1, removedAt: null };
     ledger.snapshotValue = {
@@ -524,7 +524,7 @@ describe("GET /api/state 和 /messages?before=", () => {
   it("completed work feed route parses cursor and limit and returns 404 for unknown PM", async () => {
     ledger.snapshotValue = {
       ...ledger.snapshotValue,
-      pms: [{ id: 1, name: "Lin", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, archivedAt: null }],
+      pms: [{ id: 1, name: "Lin", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1, archivedAt: null }],
     };
     expect((await call("GET", API_PATHS.completedWork(1, null))).json()).toEqual({ items: [], total: 0, next: null });
     expect((await call("GET", "/api/pms/1/completed?cursor=tok1&limit=10")).statusCode).toBe(200);
@@ -853,13 +853,18 @@ describe("POST /api/pms 建项目经理", () => {
   it("边界刚好放行：名字 40 个字符、性格设定 32 KB（按字节）、模型名 100 个字符、路径 4096 字节", async () => {
     const body = {
       name: "名".repeat(MAX_NAME_CHARS),
-      mode: "manage_only",
       defaultModel: "m".repeat(MAX_MODEL_CHARS),
       persona: "a".repeat(MAX_PERSONA_BYTES),
       folder: "/".padEnd(MAX_PATH_BYTES, "a"),
     };
     expect((await call("POST", "/api/pms", { body })).statusCode).toBe(201);
     expect(ledger.createdPms).toHaveLength(1);
+  });
+
+  it("兼容旧客户端传入的 mode 字段并忽略它", async () => {
+    const res = await call("POST", "/api/pms", { body: { ...NEW_PM, mode: "manage_only" } });
+    expect(res.statusCode).toBe(201);
+    expect(ledger.createdPms).toEqual([NEW_PM]);
   });
 
   const persona = "a".repeat(MAX_PERSONA_BYTES);
@@ -870,14 +875,13 @@ describe("POST /api/pms 建项目经理", () => {
     ["名字带换行", { ...NEW_PM, name: "阿\n周" }],
     ["名字带 U+2028", { ...NEW_PM, name: "阿 周" }],
     ["名字不是字符串", { ...NEW_PM, name: 5 }],
-    ["没给名字", { mode: "hands_on", persona: "x" }],
+    ["没给名字", { persona: "x" }],
     ["mode 不是两种之一", { ...NEW_PM, mode: "default" }],
     ["mode 是空串", { ...NEW_PM, mode: "" }],
-    ["没给 mode", { name: "阿周", persona: "x" }],
     ["性格设定超过 32 KB（多 1 字节）", { ...NEW_PM, persona: `${persona}a` }],
     ["性格设定按字节算：中文 10923 个字（32769 字节）", { ...NEW_PM, persona: "字".repeat(10923) }],
     ["性格设定不是字符串", { ...NEW_PM, persona: ["x"] }],
-    ["没给性格设定", { name: "阿周", mode: "hands_on" }],
+    ["没给性格设定", { name: "阿周" }],
     ["模型名超过 100 个字符", { ...NEW_PM, defaultModel: "m".repeat(MAX_MODEL_CHARS + 1) }],
     ["模型名不是字符串", { ...NEW_PM, defaultModel: 3 }],
     ["厂商不在清单里", { ...NEW_PM, vendor: "unknown" }],
@@ -927,7 +931,7 @@ describe("性格设定 GET、PUT /api/pms/:id/persona 和 POST /api/persona-chan
     const res = await call("GET", "/api/pms/3/persona");
     expect(res.statusCode).toBe(200);
     expect(ledger.personaReads).toEqual([3]);
-    expect(res.json()).toMatchObject({ pmId: 3, text: "性格设定正文", mode: "manage_only", revertableChangeId: 1 });
+    expect(res.json()).toMatchObject({ pmId: 3, text: "性格设定正文", revertableChangeId: 1 });
     expect(res.json().changes).toHaveLength(1);
   });
 
@@ -937,18 +941,18 @@ describe("性格设定 GET、PUT /api/pms/:id/persona 和 POST /api/persona-chan
   });
 
   it("PUT：text、mode、reason 原样交给账本（actor 是用户），返回 { changed: true, persona }", async () => {
-    const body = { text: "# 新\n- 用列表", mode: "hands_on", reason: "用户要求" };
+    const body = { text: "# 新\n- 用列表", reason: "用户要求" };
     const res = await call("PUT", "/api/pms/3/persona", { body });
     expect(res.statusCode).toBe(200);
     expect(ledger.personaEdits).toEqual([{ pmId: 3, input: body, actor: { kind: "user" } }]);
     expect(res.json()).toMatchObject({ changed: true, persona: { pmId: 3 } });
   });
 
-  it("PUT：只给 text、只给 mode 都行；text 给空串（清空性格设定）也行", async () => {
-    for (const body of [{ text: "x" }, { mode: "hands_on" }, { text: "" }]) {
+  it("PUT：只给 text 或空串（清空记忆）都行", async () => {
+    for (const body of [{ text: "x" }, { text: "" }]) {
       expect((await call("PUT", "/api/pms/3/persona", { body })).statusCode).toBe(200);
     }
-    expect(ledger.personaEdits.map((e) => e.input)).toEqual([{ text: "x" }, { mode: "hands_on" }, { text: "" }]);
+    expect(ledger.personaEdits.map((e) => e.input)).toEqual([{ text: "x" }, { text: "" }]);
   });
 
   it("PUT：厂商、模型、思考程度原样交给账本；model、effort 给 null 是改回默认", async () => {
@@ -1541,14 +1545,14 @@ describe("WebSocket /api/ws", () => {
 
   /** M2 新增的 6 种变化，各造一条。 */
   function m2Changes(): Array<() => Change> {
-    const created = ledger.createPm({ ...NEW_PM, mode: "hands_on", folder: "/code/foo" });
+    const created = ledger.createPm({ ...NEW_PM, folder: "/code/foo" });
     const { pm } = created;
     const project = created.project!;
     const mainFolder = { id: 1, projectId: project.id, path: "/code/foo", isMain: true, addedAt: 1, removedAt: null };
     const session = { sessionId: 700, conversationId: 70, pmId: 7, generation: 1, status: "idle", activity: "idle", currentTool: null, rateLimit: null, lastEventAt: null } as const;
     return [
       () => ledger.emitChange("pm.created", { pm }),
-      () => ledger.emitChange("pm.updated", { pm: { ...pm, mode: "manage_only" } }),
+      () => ledger.emitChange("pm.updated", { pm: { ...pm } }),
       () => ledger.emitChange("project.created", { project }),
       () => ledger.emitChange("folders.updated", { projectId: project.id, folders: [mainFolder] }),
       () => ledger.emitChange("conversation.created", { conversation: created.conversation }),
@@ -2780,7 +2784,7 @@ describe("Router 与 TaskGraph 轨道 A 接口", () => {
 
 describe("PUT /api/pms/:id/look（docs/slime-cohesion-design.md）", () => {
   const withPm = () => {
-    ledger.snapshotValue = { ...ledger.snapshotValue, pms: [{ id: 3, name: "小林", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 }] };
+    ledger.snapshotValue = { ...ledger.snapshotValue, pms: [{ id: 3, name: "小林", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 }] };
   };
 
   it("两项都给（可为 null）时调 setPmLook，回 { pm }", async () => {

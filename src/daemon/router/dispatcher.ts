@@ -380,7 +380,6 @@ function promptDevicesOf(fleet: ReadonlyArray<{ port: RouterTargetPort; result: 
     pms: (result.digest?.pms ?? []).map((pm) => ({
       pmId: pm.pmId,
       pmName: pm.name,
-      mode: pm.mode,
       ...(pm.conversationId !== undefined ? { conversationId: pm.conversationId } : {}),
       activity: pm.activity,
       project: pm.project
@@ -1028,7 +1027,6 @@ export function createRouterDispatcher(options: RouterDispatcherOptions): Router
             ...(payload.name !== undefined ? { name: payload.name } : {}),
             ...(payload.pmName !== undefined ? { pmName: payload.pmName } : {}),
             ...(payload.vendor !== undefined ? { vendor: payload.vendor } : {}),
-            ...(payload.mode !== undefined ? { mode: payload.mode } : {}),
           };
           break;
       }

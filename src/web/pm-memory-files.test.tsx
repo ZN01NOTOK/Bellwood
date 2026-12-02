@@ -2,7 +2,6 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import {
-  PM_MEMORY_MAX_LINES,
   PM_MEMORY_MAX_SUBFILES,
   utf8Bytes,
   type PmMemoryFileDetail,
@@ -23,7 +22,7 @@ import {
 } from "./test-utils.ts";
 
 function singlePmSnapshot(): StateSnapshot {
-  const pm = makePm({ id: 1, name: "小林", mode: "manage_only" });
+  const pm = makePm({ id: 1, name: "小林" });
   return makeSnapshot({
     pms: [pm],
     conversations: [makeConvSnapshot([], { conversation: { id: 1, kind: "pm", pmId: 1, title: "小林" } })],
@@ -87,10 +86,10 @@ describe("PmProfile 记忆子文件折叠管理（Memory files）", () => {
 
     const { user, page, nav } = await openProfile(api, snapshot);
 
-    // 1. 摘要页里位于 Persona 下方、History 上方，打开记忆子文件页前绝不拉取 /memory-files
-    const personaRow = within(nav).getByRole("button", { name: /Persona/ });
-    const memoryRow = within(nav).getByRole("button", { name: /Memory files/ });
-    const historyRow = within(nav).getByRole("button", { name: /History/ });
+    // 1. 摘要页里位于 Memory 下方、History 上方，打开记忆子文件页前绝不拉取 /memory-files
+    const personaRow = within(nav).getByRole("button", { name: /^Memory(?:,|$)/ });
+    const memoryRow = within(nav).getByRole("button", { name: /^Memory files/ });
+    const historyRow = within(nav).getByRole("button", { name: /^History/ });
     expect(personaRow.compareDocumentPosition(memoryRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(memoryRow.compareDocumentPosition(historyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(api.callsTo("GET", /\/api\/pms\/1\/memory-files$/)).toHaveLength(0);
@@ -143,11 +142,10 @@ describe("PmProfile 记忆子文件折叠管理（Memory files）", () => {
     expect(store.has("architecture.md")).toBe(false);
   });
 
-  it("接近或达到上限时柔和提示：Persona 超过/接近 200 行提示拆分，子文件接近/满 50 个柔和提示并禁用 New", async () => {
+  it("接近或达到上限时柔和提示：子文件满 50 个柔和提示并禁用 New", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
-    const nearLimitPersona = Array.from({ length: PM_MEMORY_MAX_LINES + 5 }, (_, i) => `rule ${i + 1}`).join("\n");
-    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: nearLimitPersona }) });
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "rule 1" }) });
     const fiftyFiles: PmMemoryFileSummary[] = Array.from({ length: PM_MEMORY_MAX_SUBFILES }, (_, i) => ({
       name: `topic-${i + 1}.md`,
       bytes: 128,
@@ -156,13 +154,7 @@ describe("PmProfile 记忆子文件折叠管理（Memory files）", () => {
     api.getPmMemoryFiles = () => ({ status: 200, body: { files: fiftyFiles, totalBytes: fiftyFiles.length * 128 } });
 
     const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /Persona/ }));
-    const personaGroup = await within(page).findByRole("region", { name: "Persona" });
-    expect(personaGroup.textContent).toMatch(/200 lines/i);
-
-    await user.click(within(page).getByRole("button", { name: "Back to Info" }));
-    const summaryNav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
-    await user.click(within(summaryNav).getByRole("button", { name: /Memory files/ }));
+    await user.click(within(nav).getByRole("button", { name: /^Memory files/ }));
     const memoryGroup = await within(page).findByRole("region", { name: "Memory files" });
     expect(await within(memoryGroup).findByText("topic-1.md")).toBeInTheDocument();
     const newBtn = within(memoryGroup).getByRole("button", { name: /New/ });

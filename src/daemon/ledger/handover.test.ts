@@ -88,7 +88,7 @@ beforeEach(() => {
   wakes = 0;
   logs = [];
   ledger = open();
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", defaultModel: "opus" });
+  const created = ledger.createPm({ name: "小林", persona: "", defaultModel: "opus" });
   pmId = created.pm.id;
   conversationId = created.conversation.id;
   firstSession = created.sessionId;
@@ -281,7 +281,7 @@ describe("进队列：这一轮结束时用量到门槛", () => {
     const originalHandover = agy.handover;
     agy.handover = { ...originalHandover, tokenThreshold: 80_000 };
     try {
-      const agyPm = ledger.createPm({ name: "阿吉", mode: "manage_only", persona: "", vendor: "agy", defaultModel: "gemini-4-argon" });
+      const agyPm = ledger.createPm({ name: "阿吉", persona: "", vendor: "agy", defaultModel: "gemini-4-argon" });
       const agyConv = agyPm.conversation.id;
       const agySession = agyPm.sessionId;
 
@@ -327,7 +327,7 @@ describe("进队列：这一轮结束时用量到门槛", () => {
     };
     const one = measure();
     expect(one).toBeGreaterThan(0);
-    for (let i = 0; i < 49; i++) ledger.createPm({ name: `项目经理${i}`, mode: "manage_only", persona: "", defaultModel: "opus" });
+    for (let i = 0; i < 49; i++) ledger.createPm({ name: `项目经理${i}`, persona: "", defaultModel: "opus" });
     expect(measure()).toBe(one);
   });
 
@@ -1148,7 +1148,7 @@ describe("给已有项目经理换厂商", () => {
   it("6 家厂商全矩阵可移植性：claude/codex/pi 切出附 .jsonl 路径；agy/deepseek/cursor 切出隐藏专有记录路径并给说明", () => {
     for (const fromVendor of AGENT_VENDORS) {
       const toVendor = fromVendor === "claude" ? "codex" : "claude";
-      const p = ledger.createPm({ name: `测试-${fromVendor}`, mode: "manage_only", persona: "", vendor: fromVendor });
+      const p = ledger.createPm({ name: `测试-${fromVendor}`, persona: "", vendor: fromVendor });
       const m = post(`${fromVendor} 聊一句`, p.conversation.id);
       turn(p.sessionId, [m], [`${fromVendor} 回一句`]);
       const switched = ledger.editPersona(p.pm.id, { vendor: toVendor }, { kind: "user" });
@@ -1246,7 +1246,7 @@ describe("给已有项目经理换厂商", () => {
     ledger = open({
       findTranscript: ({ vendor, vendorSessionId }) => bySession.get(`${vendor}:${vendorSessionId}`) ?? `/logs/${vendor}-${vendorSessionId}.jsonl`,
     });
-    const created = ledger.createPm({ name: "连切测试", mode: "manage_only", persona: "", vendor: "claude" });
+    const created = ledger.createPm({ name: "连切测试", persona: "", vendor: "claude" });
     const cId = created.conversation.id;
     const pId = created.pm.id;
     const s1 = created.sessionId;

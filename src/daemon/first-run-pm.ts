@@ -1,4 +1,4 @@
-import { DEFAULT_PM_MODE, type Pm } from "../shared/domain.ts";
+import type { Pm } from "../shared/domain.ts";
 import type { Ledger } from "../shared/ledger.ts";
 import { ENV_DEFAULT_MODEL, VENDOR_RECHECK_BUDGET_MS } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
@@ -39,7 +39,6 @@ export async function ensureFirstRunPm(options: FirstRunPmOptions): Promise<Pm |
   }
   const { pm } = options.ledger.createPm({
     name: DEFAULT_PM_NAME,
-    mode: DEFAULT_PM_MODE,
     persona: "",
     vendor,
     ...(defaultModel ? { defaultModel } : {}),

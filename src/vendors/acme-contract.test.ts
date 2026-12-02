@@ -46,8 +46,7 @@ const {
   vendorSpec,
 } = await import("../shared/vendors.ts");
 const { describeStep, toolCategory } = await import("../shared/step-labels.ts");
-const { buildLaunchPrompt, buildWorkerPrompt } = await import("../daemon/prompt.ts");
-const { projectContext, workerContext } = await import("../daemon/test-helpers.ts");
+const { projectContext, systemPromptOf, workerContext } = await import("../daemon/test-helpers.ts");
 
 const { DAEMON_VENDORS, VENDOR_CATALOG_PROBES, composerBaseOf, createVendorCatalogSources, createVendorDrivers } = await import("../daemon/vendors/index.ts");
 const { FORKERS } = await import("../daemon/handover/forkers.ts");
@@ -80,12 +79,12 @@ describe("名单加一项 acme，公共代码就认得它", () => {
   });
 
   it("提示词：不用厂商自带子代理那条点得到它的工具（spec 的 subagentTools）和命令行，厂商名单不写进提示词（用 hub models 查）；没写 instructionFile 不加“先读 AGENTS.md”", () => {
-    const prompt = buildLaunchPrompt(projectContext(), "/nonexistent/acme-contract");
+    const prompt = systemPromptOf(projectContext(), "/nonexistent/acme-contract");
     expect(prompt).toContain("`acme_spawn`");
     expect(prompt).toContain("Acme Rocket");
     expect(prompt).not.toContain("`acme`（Acme Rocket");
     // 不能放后台叫醒自己（backgroundWake: false）的 Worker：一条命令等到底
-    expect(buildWorkerPrompt({ ...workerContext(), vendor: acme }, "/nonexistent/acme-contract")).toContain("长命令一条等到底");
+    expect(systemPromptOf({ ...workerContext(), vendor: acme }, "/nonexistent/acme-contract")).toContain("长命令一条等到底");
   });
 
   it("没写 tools：它的工具显示“Using <名>”、统计里认不出（按原名计）；mcp__ 开头的照样按连接器认", () => {

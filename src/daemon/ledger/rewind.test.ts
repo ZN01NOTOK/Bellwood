@@ -49,7 +49,7 @@ beforeEach(() => {
   now = 1_000;
   clientSeq = 0;
   open();
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+  const a = ledger.createPm({ name: "小林", persona: "" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   changes = [];
 });

@@ -20,7 +20,6 @@ import type {
   Message,
   MessageId,
   PmId,
-  PmMode,
   ProjectId,
   RouterCommandId,
   RouterItemId,
@@ -796,7 +795,6 @@ export function createLedgerRouter(
     return {
       pmId: pm.id,
       name: pm.name,
-      mode: pm.mode as PmMode,
       vendor: pm.vendor as AgentVendor,
       model: pm.default_model,
       ...(conv !== null ? { conversationId: conv.id } : {}),

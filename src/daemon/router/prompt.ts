@@ -2,7 +2,6 @@ import {
   AGENT_VENDORS,
   ALL_EFFORTS,
   HUB_COMMAND as HUB,
-  PM_MODES,
   PRODUCT_NAME,
   PROJECT_CATALOG_COMPACT_ONE_LINER_CHARS,
   PROJECT_CATALOG_ITEM_MAX_CHARS,
@@ -17,7 +16,6 @@ import {
   truncateChars,
   utf8Bytes,
   type AgentVendor,
-  type PmMode,
   type VendorAvailabilityMap,
 } from "../../shared/index.ts";
 import { catalogAgeText, type ProjectCatalogCard } from "../../shared/project-catalog.ts";
@@ -40,7 +38,6 @@ export interface PromptActiveWorker {
 export interface PromptPmDigestCard {
   readonly pmId: number;
   readonly pmName: string;
-  readonly mode?: PmMode;
   readonly conversationId?: number;
   readonly activity?: string;
   readonly project: {
@@ -131,7 +128,6 @@ export function buildRouterSystemPrompt(options: RouterSystemPromptOptions = {})
   const vendors = selectableVendorsOf(options.vendorAvailability);
   const vendorChoices = vendors.join("|");
   const effortChoices = ALL_EFFORTS.join("|");
-  const modeChoices = PM_MODES.join("|");
   const subagentBan = formatSubagentBanNote();
 
   return `# 你的角色与工作环境
@@ -186,8 +182,8 @@ ${PRODUCT_NAME} 采用三层分工：**总助（你） → 项目经理（PM） 
   \`${HUB} dispatch project-show --device <self|deviceId> --project <projectId>\`
   看项目的核心模块、已定的事、悬着的事；名片上写“未建档”的项目没有档案可看。
 - **在设备上新建项目和它的项目经理**
-  \`${HUB} dispatch project-create --device <self|deviceId> --folder <路径> [--name <项目名>] [--pm-name <PM名>] [--vendor <${vendorChoices}>] [--mode <${modeChoices}>]\`
-  把指定文件夹注册成新项目并创建配套 PM（\`--mode\` 默认 \`manage_only\` 只管不写代码，\`hands_on\` 为亲自写代码）。
+  \`${HUB} dispatch project-create --device <self|deviceId> --folder <路径> [--name <项目名>] [--pm-name <PM名>] [--vendor <${vendorChoices}>]\`
+  把指定文件夹注册成新项目并创建配套 PM。
 `;
 }
 

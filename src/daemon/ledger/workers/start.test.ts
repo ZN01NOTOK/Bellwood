@@ -71,7 +71,6 @@ beforeEach(() => {
   ledger = createLedger(db, makeOptions());
   const pm = ledger.createPm({
     name: "小林",
-    mode: "manage_only",
     vendor: "claude",
     persona: "",
     defaultModel: "claude-sonnet-5-5",

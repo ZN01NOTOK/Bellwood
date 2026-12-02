@@ -41,7 +41,7 @@ beforeEach(() => {
   db = openTestDb();
   home = mkdtempSync(join(tmpdir(), "feishu-wiring-"));
   ledger = createLedger(db, { now: () => 1_000, pmHomeRoot: home });
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+  const created = ledger.createPm({ name: "小林", persona: "" });
   conversationId = created.conversation.id;
   sessionId = created.sessionId;
 });
@@ -81,7 +81,7 @@ describe("账本接线", () => {
     processing(post(origin({ guestTier: "collaborator" })));
     let error: unknown;
     try {
-      ledger.hubCall(sessionId, "persona.edit", { text: "改掉" } as never);
+      ledger.hubCall(sessionId, "memory.set", { text: "改掉" } as never);
     } catch (e) {
       error = e;
     }
@@ -97,7 +97,7 @@ describe("账本接线", () => {
     processing(post(origin({ role: "owner", openId: "ou_owner" as FeishuOpenId })));
     let error: unknown = null;
     try {
-      ledger.hubCall(sessionId, "persona.edit", { text: "改掉" } as never);
+      ledger.hubCall(sessionId, "memory.set", { text: "改掉" } as never);
     } catch (e) {
       error = e;
     }

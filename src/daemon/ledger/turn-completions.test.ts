@@ -44,7 +44,7 @@ beforeEach(() => {
   now = 1_000;
   changes = [];
   ledger = openLedger();
-  const created = ledger.createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+  const created = ledger.createPm({ name: "项目经理", persona: "" });
   conversationId = created.conversation.id;
   sessionId = created.sessionId;
   changes = [];
@@ -102,7 +102,7 @@ function restart(): void {
 }
 
 function secondPm(name = "另一个项目经理"): { conversationId: ConversationId; sessionId: SessionId } {
-  const created = ledger.createPm({ name, mode: "manage_only", persona: "" });
+  const created = ledger.createPm({ name, persona: "" });
   return { conversationId: created.conversation.id, sessionId: created.sessionId };
 }
 

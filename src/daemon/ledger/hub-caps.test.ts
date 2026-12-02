@@ -81,7 +81,7 @@ beforeEach(() => {
   folder = join(root, "proj");
   mkdirSync(folder, { recursive: true });
   ledger = makeLedger();
-  const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", folder, vendor: "codex" });
+  const created = ledger.createPm({ name: "PM", persona: "", folder, vendor: "codex" });
   pmId = created.pm.id;
   sessionId = created.sessionId;
 });

@@ -2,13 +2,11 @@ import { Loader2, Pencil, TriangleAlert } from "../ui/icons.ts";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   MAX_PERSONA_BYTES,
-  DEFAULT_PM_MODE,
   isSelectable,
   normalizeName,
   utf8Bytes,
   type ConversationId,
   type AgentVendor,
-  type PmMode,
   type ServerInfo,
 } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
@@ -26,7 +24,6 @@ import { Input, Textarea } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { AgentRows, draftOf, settingOf, type AgentDraft } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
-import { ModeSelect } from "./ModeRows.tsx";
 import { SlimePicker } from "./SlimePicker.tsx";
 import { CollapsibleGroup, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { newPmDefaultVendor, newPmProviderNotice } from "./new-pm-provider.ts";
@@ -61,7 +58,6 @@ function NewPmForm({
   const allCatalogs = useModelCatalogs();
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
-  const [mode, setMode] = useState<PmMode>(DEFAULT_PM_MODE);
   const [pickedAgent, setAgent] = useState<AgentDraft | null>(null);
   const defaultVendor = newPmDefaultVendor(allCatalogs);
   const defaultAgent = useMemo(() => draftOf({ vendor: defaultVendor, model: null, effort: null }), [defaultVendor]);
@@ -106,7 +102,6 @@ function NewPmForm({
       const mainFolder = folder.trim();
       const res = await client.postCreatePm({
         name: cleanName,
-        mode,
         vendor,
         ...(model !== null ? { defaultModel: model } : {}),
         ...(effort !== null ? { effort } : {}),
@@ -173,7 +168,6 @@ function NewPmForm({
                 </div>
               )}
             </SettingsRow>
-            <SettingsRow label="Mode">{(id) => <ModeSelect id={id} value={mode} onChange={setMode} disabled={busy} />}</SettingsRow>
             <CollapsibleGroup title="More settings" defaultOpen={providerNotice !== null}>
               <section aria-label="Model">
                 <AgentRows
@@ -185,15 +179,15 @@ function NewPmForm({
                 />
               </section>
               <Textarea
-                aria-label="Persona"
-                placeholder="Persona"
+                aria-label="Memory"
+                placeholder="Memory"
                 rows={3}
                 variant="bare"
                 className="mt-1 max-h-[60vh] min-h-20 font-mono"
                 value={persona}
                 onChange={(e) => setPersona(e.target.value)}
               />
-              {personaTooLong && <RowError>Persona is too long</RowError>}
+              {personaTooLong && <RowError>Memory is too long</RowError>}
             </CollapsibleGroup>
           </SettingsGroup>
         </div>

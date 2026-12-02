@@ -55,7 +55,7 @@ beforeEach(async () => {
     models,
     osSandboxed: () => true,
   });
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", folder: repo });
+  const created = ledger.createPm({ name: "小林", persona: "", folder: repo });
   lin = { pmId: created.pm.id, sessionId: created.sessionId };
   fake = createFakeFeishu();
   fake.granted = [...FEISHU_REQUIRED_SCOPES, FEISHU_GROUP_MSG_SCOPE];

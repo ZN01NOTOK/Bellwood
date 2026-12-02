@@ -799,7 +799,7 @@ describe("Cross-hub Feishu end-to-end deduplication acceptance scenarios", () =>
     await linuxC.service.applyPeerApp(tokyo.service.exportPeerApp()!);
     await linuxC.service.idle();
 
-    const { pm, conversation } = mac.ledger.createPm({ name: "MacPM", mode: "hands_on", persona: "" });
+    const { pm, conversation } = mac.ledger.createPm({ name: "MacPM", persona: "" });
     const conversationId = conversation.id;
     cluster.fakeFeishu.chats.set(PM_CHAT, {
       chatId: PM_CHAT,

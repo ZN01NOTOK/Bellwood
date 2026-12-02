@@ -1,0 +1,49 @@
+import type { PmId } from "./domain.ts";
+import type { ProjectCard } from "./hub.ts";
+import type { LaunchContext } from "./ledger.ts";
+import { DEFAULT_AGENT_VENDOR, type AgentVendor } from "./vendors.ts";
+
+// Invariant: a seat is what the system prompt reads. Kind decides the shared sections; workspace and memory are per-seat attributes, never part of the identity.
+
+export type AgentSeatKind = "pm" | "side_chat" | "worker";
+
+export interface SeatPm {
+  readonly id: PmId;
+  readonly name: string;
+}
+
+export interface SeatWorkspace {
+  readonly name: string;
+  readonly description: string | null;
+  readonly mainFolder: string;
+  readonly otherFolders: readonly string[];
+}
+
+export interface SeatMemory {
+  readonly dir: string;
+  readonly resident: string;
+}
+
+export type AgentSeat =
+  | { readonly kind: "pm"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly memory: SeatMemory }
+  | { readonly kind: "side_chat"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly memory: SeatMemory }
+  | { readonly kind: "worker"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null };
+
+export function seatWorkspaceOf(project: ProjectCard | null): SeatWorkspace | null {
+  if (project === null) return null;
+  return { name: project.name, description: project.description, mainFolder: project.mainFolder, otherFolders: project.otherFolders };
+}
+
+/** `memoryDir` is the directory this seat reads memory files from: the PM's own directory, or the side chat's launch copy. */
+export function agentSeatOf(ctx: Pick<LaunchContext, "role" | "pm" | "project" | "worker">, memoryDir: string): AgentSeat {
+  const pm = { id: ctx.pm.id, name: ctx.pm.name };
+  const workspace = seatWorkspaceOf(ctx.project);
+  const memory = { dir: memoryDir, resident: ctx.pm.persona };
+  if (ctx.role === "pm") return { kind: "pm", pm, workspace, memory };
+  if (ctx.worker?.kind === "side_chat") return { kind: "side_chat", pm, workspace, memory };
+  return { kind: "worker", pm, workspace };
+}
+
+export function launchVendorOf(ctx: Pick<LaunchContext, "role" | "pm" | "vendor">): AgentVendor {
+  return (ctx.role === "pm" ? ctx.pm.vendor : ctx.vendor) ?? DEFAULT_AGENT_VENDOR;
+}

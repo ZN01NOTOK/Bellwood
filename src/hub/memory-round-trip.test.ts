@@ -26,7 +26,7 @@ async function personaFixture(text: string) {
     rmSync(dir, { recursive: true, force: true });
   };
   try {
-    const { pm, sessionId } = ledger.createPm({ name: "PM", mode: "manage_only", persona: text });
+    const { pm, sessionId } = ledger.createPm({ name: "PM", persona: text });
     const tokens = createSessionTokens();
     const running = await startAgentApi({ ledger, tokens, runDir: paths.runDir, hubSock: paths.hubSock });
     closeApi = () => running.close();
@@ -55,7 +55,7 @@ async function personaFixture(text: string) {
   }
 }
 
-it("writes back repeated show edits without adding mode headers or dropping body text", async () => {
+it("writes back repeated show edits without adding headers or dropping body text", async () => {
   const heading = "模式：只管理\n\nMode: Hands on\n模式：自己也干活\n";
   const fixture = await personaFixture(`${heading}Original note\r\n`);
   try {
@@ -64,9 +64,9 @@ it("writes back repeated show edits without adding mode headers or dropping body
       { before: "Original note\nAdded note", after: "Added note" },
       { before: "Added note", after: "Updated note" },
     ]) {
-      const shown = await fixture.hub(["persona", "show"]);
-      await fixture.hub(["persona", "edit", "--stdin"], shown.replace(before, after));
-      expect.soft(fixture.persona()).toMatchObject({ text: `${heading}${after}\r\n`, mode: "manage_only" });
+      const shown = await fixture.hub(["memory", "show"]);
+      await fixture.hub(["memory", "set", "--stdin"], shown.replace(before, after));
+      expect.soft(fixture.persona()).toMatchObject({ text: `${heading}${after}\r\n` });
     }
     expect.soft(fixture.personaFile()).toBe(`${heading}Updated note\r\n`);
     expect.soft(fixture.memoryIndex()).toBe(`${heading}Updated note\r\n`);
@@ -75,19 +75,18 @@ it("writes back repeated show edits without adding mode headers or dropping body
   }
 });
 
-it("lets a PM remove existing legacy headers and change mode in the same edit", async () => {
+it("lets a PM remove legacy mode headers left in memory", async () => {
   const legacy = "模式：只管理\n\n模式：自己也干活\n\n模式：只管理\n\n";
   const body = "Mode: Manage only\n\nKeep the example below.\n模式：自己也干活";
   const fixture = await personaFixture(legacy + body);
   try {
-    const shown = await fixture.hub(["persona", "show"]);
-    await fixture.hub(["persona", "edit", "--stdin", "--mode", "hands_on"], shown.replace(legacy, ""));
-    expect.soft(fixture.persona()).toMatchObject({ text: body, mode: "hands_on" });
-    expect.soft(await fixture.hub(["status"])).toContain("自己也干活");
+    const shown = await fixture.hub(["memory", "show"]);
+    await fixture.hub(["memory", "set", "--stdin"], shown.replace(legacy, ""));
+    expect.soft(fixture.persona()).toMatchObject({ text: body });
 
-    const shownAgain = await fixture.hub(["persona", "show"]);
-    await fixture.hub(["persona", "edit", "--stdin"], shownAgain);
-    expect.soft(fixture.persona()).toMatchObject({ text: body, mode: "hands_on", changes: [{ textBefore: legacy + body, textAfter: body }] });
+    const shownAgain = await fixture.hub(["memory", "show"]);
+    await fixture.hub(["memory", "set", "--stdin"], shownAgain);
+    expect.soft(fixture.persona()).toMatchObject({ text: body, changes: [{ textBefore: legacy + body, textAfter: body }] });
     expect.soft(fixture.memoryIndex()).toBe(body);
   } finally {
     await fixture.close();

@@ -31,7 +31,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "agent-hub-ledger-"));
   now = 1_000;
   // createPm 会推 pm.created 等变化：用另一个账本实例建，下面的 seq 从 INITIAL_SEQ 算起
-  const created = createLedger(db, { now: () => now, pmHomeRoot: home }).createPm({ name: "项目经理", mode: "manage_only", persona: "" });
+  const created = createLedger(db, { now: () => now, pmHomeRoot: home }).createPm({ name: "项目经理", persona: "" });
   ledger = createLedger(db, { now: () => now, initialSeq: INITIAL_SEQ, pmHomeRoot: home });
   conversationId = created.conversation.id;
   sessionId = created.sessionId;
@@ -77,8 +77,8 @@ describe("createPm", () => {
     const db2 = openTestDb();
     try {
       const l = createLedger(db2, { now: () => 42, pmHomeRoot: join(home, "pm-home") });
-      const result = l.createPm({ name: "老王", mode: "manage_only", persona: "", defaultModel: "opus" });
-      expect(result.pm).toMatchObject({ name: "老王", mode: "manage_only", defaultModel: "opus", personaFile: null, createdAt: 42 });
+      const result = l.createPm({ name: "老王", persona: "", defaultModel: "opus" });
+      expect(result.pm).toMatchObject({ name: "老王", defaultModel: "opus", personaFile: null, createdAt: 42 });
       expect(result.conversation).toMatchObject({ kind: "pm", pmId: result.pm.id, projectId: null, title: "老王", createdAt: 42 });
       const session = createSessionStore(db2).get(result.sessionId);
       const cwd = join(home, "pm-home", String(result.pm.id));
@@ -1172,7 +1172,7 @@ it("pm-home 目录已存在时 createPm 不报错", () => {
   const db2 = openTestDb();
   try {
     const l = createLedger(db2, { pmHomeRoot: home });
-    l.createPm({ name: "a", mode: "manage_only", persona: "" });
+    l.createPm({ name: "a", persona: "" });
     expect(existsSync(join(home, "1"))).toBe(true);
   } finally {
     db2.close();
@@ -1275,16 +1275,16 @@ describe("项目经理的形象（docs/slime-cohesion-design.md）", () => {
   it("新建项目经理：存下 pickNewPmLook 分的形象，和没归档的项目经理不撞造型", () => {
     // beforeEach 建的第一个拿到名录里第一个造型
     expect(pmOf(pmId())).toMatchObject({ avatarFruit: "grapefruit", avatarColor: "grapefruit" });
-    const second = ledger.createPm({ name: "老二", mode: "manage_only", persona: "" }).pm;
+    const second = ledger.createPm({ name: "老二", persona: "" }).pm;
     expect(second).toMatchObject({ avatarFruit: "orange", avatarColor: "orange" });
     // 归档的让出造型；换过造型的按换过的算
     ledger.setPmLook(second.id, { fruit: "kiwi", color: "sky" });
     ledger.archivePm(pmId());
-    const third = ledger.createPm({ name: "老三", mode: "manage_only", persona: "" }).pm;
+    const third = ledger.createPm({ name: "老三", persona: "" }).pm;
     expect(third).toMatchObject({ avatarFruit: "grapefruit", avatarColor: "grapefruit" });
-    const fourth = ledger.createPm({ name: "老四", mode: "manage_only", persona: "", look: { fruit: "kiwi", color: "teal" } }).pm;
+    const fourth = ledger.createPm({ name: "老四", persona: "", look: { fruit: "kiwi", color: "teal" } }).pm;
     expect(fourth).toMatchObject({ avatarFruit: "kiwi", avatarColor: "teal" });
-    expect(() => ledger.createPm({ name: "老五", mode: "manage_only", persona: "", look: { fruit: "durian" as never, color: "teal" } })).toThrow(
+    expect(() => ledger.createPm({ name: "老五", persona: "", look: { fruit: "durian" as never, color: "teal" } })).toThrow(
       expect.objectContaining({ code: "invalid" }),
     );
   });

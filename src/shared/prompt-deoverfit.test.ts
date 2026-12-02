@@ -5,19 +5,16 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildCatalogSystemPrompt } from "../daemon/project-catalog/prompt.ts";
 import {
   AGENTS_NOTE,
-  buildFingerprintPrompt,
-  buildLaunchPrompt,
   buildWorkerFirstMessage,
-  buildWorkerSystemPrompt,
   personaUpdateNote,
 } from "../daemon/prompt.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
 import { taskGraphManualNote } from "../daemon/task-graph-skill.ts";
-import { card, noProjectContext, projectContext, workerContext } from "../daemon/test-helpers.ts";
+import { card, fingerprintPromptOf, noProjectContext, projectContext, systemPromptOf, workerContext } from "../daemon/test-helpers.ts";
 import { handoverRequestText } from "../daemon/ledger/handover-text.ts";
 import { createPmFrictionFixture, reportBlock } from "../daemon/ledger/pm-friction-fixture.ts";
 import { HUB_USAGE } from "../hub/usage.ts";
-import { PM_MODES, systemEventOf } from "./domain.ts";
+import { systemEventOf } from "./domain.ts";
 import {
   HUB_COMMANDS,
   STDIN_SHELL_NOTE,
@@ -70,21 +67,19 @@ function collectShippedSurfaces(cwd: string): ShippedPromptSurface[] {
     { name: "handover request (manual forked)", text: handoverRequestText({ auto: false, transcriptPath: "/logs/t.jsonl", forked: true }) },
   ];
   for (const vendor of AGENT_VENDORS) {
-    for (const mode of PM_MODES) {
-      const pm = { ...projectContext().pm, vendor, mode };
-      surfaces.push({ name: `PM prompt (${vendor}, ${mode})`, text: buildLaunchPrompt(projectContext({ pm, project }), cwd) });
-      surfaces.push({ name: `PM prompt without project (${vendor}, ${mode})`, text: buildLaunchPrompt(noProjectContext({ pm }), cwd) });
-    }
+    const pm = { ...projectContext().pm, vendor };
+    surfaces.push({ name: `PM prompt (${vendor})`, text: systemPromptOf(projectContext({ pm, project }), cwd) });
+    surfaces.push({ name: `PM prompt without project (${vendor})`, text: systemPromptOf(noProjectContext({ pm }), cwd) });
     surfaces.push({
       name: `Worker prompt (${vendor})`,
-      text: buildWorkerSystemPrompt({ ...workerContext(), vendor, project }, cwd),
+      text: systemPromptOf({ ...workerContext(), vendor, project }, cwd),
     });
   }
   return surfaces;
 }
 
 describe("new behavior: shipped prompt de-overfitting (expected to fail before implementation)", () => {
-  it("S1: PM system prompt across all 8 vendors and both modes removes baked-in plan/review/acceptance workflows and states opt-in boundaries", () => {
+  it("S1: PM system prompt across all vendors removes baked-in plan/review/acceptance workflows and states opt-in boundaries", () => {
     const cwd = makeTempDir();
     const project = card(1, "demo-app", "/work/demo-app");
     const forbidden = [
@@ -101,16 +96,12 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
       "建图、改图、换人、审查的做法",
     ];
     for (const vendor of AGENT_VENDORS) {
-      for (const mode of PM_MODES) {
-        const pm = { ...projectContext().pm, vendor, mode, persona: "" };
-        const prompt = buildLaunchPrompt(projectContext({ pm, project }), cwd);
-        for (const phrase of forbidden) {
-          expect(prompt, `${vendor}/${mode} should not contain "${phrase}"`).not.toContain(phrase);
-        }
-        expect(prompt, `${vendor}/${mode} must state that review and extra process gates are opt-in`).toMatch(
-          /只在用户要求或项目自身规矩|仅在用户要求或项目规矩|按用户要求或项目自身规矩/u,
-        );
+      const pm = { ...projectContext().pm, vendor, persona: "" };
+      const prompt = systemPromptOf(projectContext({ pm, project }), cwd);
+      for (const phrase of forbidden) {
+        expect(prompt, `${vendor} should not contain "${phrase}"`).not.toContain(phrase);
       }
+      expect(prompt, `${vendor} must leave process to the project's rule files and memory`).toContain("产品不替项目定流程");
     }
   });
 
@@ -233,7 +224,7 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
     expect(WORKER_REPORT_FORMAT).not.toContain("方案、验收结论、截图、录屏");
 
     for (const vendor of AGENT_VENDORS) {
-      const prompt = buildWorkerSystemPrompt({ ...workerContext(), vendor }, cwd);
+      const prompt = systemPromptOf({ ...workerContext(), vendor }, cwd);
       expect(prompt, vendor).not.toContain("等别的 PR 合并");
       expect(prompt, vendor).not.toContain("方案、验收结论、截图、录屏");
       expect(prompt, vendor).not.toContain("或者建议改哪个记忆文件");
@@ -291,11 +282,11 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
 });
 
 describe("regression: unchanged platform guarantees (must pass before and after implementation)", () => {
-  it("R1: prompt-cache prefix stays byte-identical across Worker tasks and unchanged on PM persona/mode edits", () => {
+  it("R1: prompt-cache prefix stays byte-identical across Worker tasks and unchanged on PM memory edits", () => {
     const cwd = makeTempDir();
     for (const vendor of AGENT_VENDORS) {
-      const w1 = buildWorkerSystemPrompt({ ...workerContext(), vendor }, cwd);
-      const w2 = buildWorkerSystemPrompt(
+      const w1 = systemPromptOf({ ...workerContext(), vendor }, cwd);
+      const w2 = systemPromptOf(
         {
           ...workerContext({
             id: 77,
@@ -313,15 +304,15 @@ describe("regression: unchanged platform guarantees (must pass before and after 
       );
       expect(w2, vendor).toBe(w1);
 
-      const baseCtx = projectContext({ pm: { id: 1, name: "小林", mode: "manage_only", vendor, persona: "" } });
-      const editedCtx = projectContext({ pm: { id: 1, name: "小林", mode: "hands_on", vendor, persona: "自定义流程偏好" } });
+      const baseCtx = projectContext({ pm: { id: 1, name: "小林", vendor, persona: "" } });
+      const editedCtx = projectContext({ pm: { id: 1, name: "小林", vendor, persona: "自定义流程偏好" } });
       const fpBase = launchFingerprint({
-        prompt: buildFingerprintPrompt(baseCtx, cwd),
+        prompt: fingerprintPromptOf(baseCtx, cwd),
         settings: "",
         skills: taskGraphSkillCatalogEntry(),
       });
       const fpEdited = launchFingerprint({
-        prompt: buildFingerprintPrompt(editedCtx, cwd),
+        prompt: fingerprintPromptOf(editedCtx, cwd),
         settings: "",
         skills: taskGraphSkillCatalogEntry(),
       });
@@ -330,9 +321,7 @@ describe("regression: unchanged platform guarantees (must pass before and after 
 
     const note = personaUpdateNote({
       revision: 2,
-      vendor: "claude",
       persona: { text: "每次改动都先写方案。", bySelf: false },
-      mode: null,
     });
     expect(note).toContain("每次改动都先写方案。");
     expect(taskGraphSkillMarkdown()).toBe(taskGraphSkillMarkdown());
@@ -370,22 +359,16 @@ describe("regression: unchanged platform guarantees (must pass before and after 
     expect(REVIEW_CHECKLIST).toContain("PASS | FAIL");
   });
 
-  it("R3: core PM mechanics (role hierarchy, modes, hub ask cards, checklist rule, memory, no subagents) stay intact", () => {
+  it("R3: core PM mechanics (role hierarchy, hub ask cards, memory, no subagents) stay intact", () => {
     const cwd = makeTempDir();
     for (const vendor of AGENT_VENDORS) {
-      for (const mode of PM_MODES) {
-        const prompt = buildLaunchPrompt(
-          projectContext({ pm: { id: 1, name: "小林", mode, vendor, persona: "" } }),
-          cwd,
-        );
-        expect(prompt).toContain("总助（Router） → 你（项目经理） → Worker");
-        expect(prompt).toContain("# 进度清单");
-        expect(prompt).toContain("# 怎么记事情");
-        expect(prompt).toContain("`hub ask`");
-        expect(prompt).toContain("不用厂商自带的子代理");
-        expect(prompt).toContain("`hub models`");
-      }
-      const workerPrompt = buildWorkerSystemPrompt({ ...workerContext(), vendor }, cwd);
+      const prompt = systemPromptOf(projectContext({ pm: { id: 1, name: "小林", vendor, persona: "" } }), cwd);
+      expect(prompt).toContain("**总助（Router） → 项目经理 → Worker**");
+      expect(prompt).toContain("`hub ask ");
+      expect(prompt).toContain("`hub memory set ");
+      expect(prompt).toContain("不用厂商自带的子代理");
+      expect(prompt).toContain("`hub models ");
+      const workerPrompt = systemPromptOf({ ...workerContext(), vendor }, cwd);
       expect(workerPrompt).toContain("# 进度清单");
       expect(workerPrompt).toContain("不用厂商自带的子代理");
     }

@@ -73,6 +73,7 @@ import {
   createMultiVendorDriver,
   type ModelCatalogs,
 } from "./driver/index.ts";
+import { applyWin32DeniedRootAcl } from "./driver/write-scope.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
@@ -236,6 +237,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     uninstallProcessLedger?: () => void;
     stopFileCleanup?: () => void;
     stopWorkerRetention?: () => void;
+    cleanupSideChatRoot?: () => void;
     sleepInhibitor?: SleepInhibitor;
     selfReload?: SelfReloadController;
     unsubscribe: Unsubscribe[];
@@ -324,6 +326,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS }));
     if (db) await step("数据库", () => db.close());
     parts.uninstallProcessLedger?.();
+    parts.cleanupSideChatRoot?.();
     if (lock) await step("目录锁", () => lock.release());
   };
 
@@ -355,7 +358,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     prepareSentFilesDir(paths.sentFilesDir);
     const sentFilesDir = realpathSync.native(paths.sentFilesDir);
     parts.stopFileCleanup = startFileCleanup({ uploadsDir, sentFilesDir, setupLogsDir: paths.setupLogsDir, isWorkerOpen: (id) => db.get("SELECT 1 FROM workers WHERE id = ? AND status = 'open'", id) !== undefined }, log);
-    const sessionScope = createDaemonSessionScope({ ledgerFile: paths.sessionTmpFile, env, log });
+    const sessionScope = createDaemonSessionScope({ ledgerFile: paths.sessionTmpFile, sideChatMemoryLedgerFile: paths.sideChatMemoryFile, env, log });
     const dataDir = realpathSync.native(paths.home);
     const stateDir = realpathSync.native(paths.stateDir);
     const worktreesDir = realpathSync.native(paths.worktreesDir);
@@ -365,6 +368,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       mkdirSync(paths.syncBackupsDir, { recursive: true, mode: 0o700 });
       try {
         await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
+        sessionScope.sideChatMemory.ensureRoot({ lock: false });
+        await applyWin32DeniedRootAcl(stateDir, sessionScope.sideChatMemory.root, { env });
         hardenWin32PrivateDirAcl(stateDir, stateDir, { env });
         hardenWin32PrivateDirAcl(stateDir, paths.runDir, { env });
         hardenWin32PrivateDirAcl(stateDir, dirname(paths.syncBackupsDir), { env });
@@ -372,6 +377,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
       }
     }
+    sessionScope.sideChatMemory.ensureRoot();
+    parts.cleanupSideChatRoot = () => sessionScope.sideChatMemory.cleanupEmptyRoot();
     const providerSecrets = createManagedProviderSecrets(paths.providerSecretsFile, {
       log: (line) => log(`${LOG_PREFIX} ${line}`),
     });
@@ -483,6 +490,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       launchDir: paths.launchDir,
       dataDir,
       stateDir,
+      pmMemoryDir,
       worktreesDir,
       protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir),
       getLaunchContext: (sessionId) => ledger.getLaunchContext(sessionId),
@@ -494,9 +502,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       routerPurposeOf: routerTurnPurposes.of,
       capabilityPolicies: ledger,
       capabilityInventory,
-      sessionTmp: sessionScope.tmp, sessionTagNonce: sessionScope.tagNonce, parentSessionTag: sessionScope.parentTag,
+      sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, sessionTagNonce: sessionScope.tagNonce, parentSessionTag: sessionScope.parentTag,
     });
-    const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since), paths.launchDir);
+    const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since));
     const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, prepareLaunch, personaNote, pmMemoryDir, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
     const driver = createMultiVendorDriver({
       store: sessions,
@@ -544,7 +552,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.unsubscribe.push(driver.onEvent(createDriverQuotaObserver({ sessions, models, observedQuota })));
 
     await driver.cleanupStale();
-    void sessionScope.sweepStartupOrphans(db);
+    void sessionScope.sweepStartupOrphans(db).catch((err) => log(`${LOG_PREFIX} 启动清理临时目录失败：${err instanceof Error ? err.message : String(err)}`));
     const recovered = ledger.recoverAfterRestart();
     if (recovered.resentMessageIds.length + recovered.requeuedMessageIds.length > 0) {
       log(`${LOG_PREFIX} 重启恢复：重发 ${recovered.resentMessageIds.length} 条，补发排队中的 ${recovered.requeuedMessageIds.length} 条`);
@@ -559,7 +567,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const terminals = await startProjectTerminals(db, ledger, processLedger, sessionScope.tagNonce, log);
     parts.terminals = terminals;
     const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
-    const deps = { driver, ledger, sessions, tokens, setup, probeDiffNumstat, probePr, sessionTmp: sessionScope.tmp, reapSessionProcesses: sessionProcesses.reapSession };
+    const deps = { driver, ledger, sessions, tokens, setup, probeDiffNumstat, probePr, sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, reapSessionProcesses: sessionProcesses.reapSession };
     executor.register("session.start", createSessionStartHandler(deps));
     executor.register("session.send", createSessionSendHandler(deps));
     executor.register("session.end", createSessionEndHandler(deps));

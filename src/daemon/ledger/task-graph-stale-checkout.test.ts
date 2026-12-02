@@ -96,7 +96,7 @@ describe("review and fix steps start from the delivered commit", () => {
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "严谨", folder: repoDir });
+    const created = ledger.createPm({ name: "林经理", persona: "严谨", folder: repoDir });
     lin = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
   });
 
@@ -429,7 +429,7 @@ describe("an inherited worktree starts only after worktree.sync", () => {
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "严谨", folder: repoDir });
+    const created = ledger.createPm({ name: "林经理", persona: "严谨", folder: repoDir });
     lin = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
   });
 

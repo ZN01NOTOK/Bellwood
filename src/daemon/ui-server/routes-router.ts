@@ -2,10 +2,11 @@ import type { FastifyInstance } from "fastify";
 import {
   API_PATHS,
   LedgerRequestError,
+  toDeviceRouterDigestWire,
   type ArchiveAllReportsResponse,
   type CancelTaskGraphResponse,
   type DecideTaskNodeResponse,
-  type DeviceRouterDigest,
+  type DeviceRouterDigestWire,
   type PostRouterCommandResponse,
   type RecheckUserBlockerResponse,
   type ResolveRouterItemRequest,
@@ -50,8 +51,8 @@ const decisionOf = (raw: DecisionBody) => ({
 
 function registerRouterItemRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { opts, ledger } = c;
-  routes.get(API_PATHS.routerDigest, async (): Promise<DeviceRouterDigest> => {
-    return ledger.getRouterDigest();
+  routes.get(API_PATHS.routerDigest, async (): Promise<DeviceRouterDigestWire> => {
+    return toDeviceRouterDigestWire(ledger.getRouterDigest());
   });
 
   routes.get(API_PATHS.routerItems, async (req): Promise<RouterItemsPage> => {

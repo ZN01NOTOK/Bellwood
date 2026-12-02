@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   opendirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -17,14 +18,14 @@ import {
   LedgerRequestError,
   MAX_PERSONA_BYTES,
   PM_MEMORY_INDEX_FILE,
-  PM_MEMORY_MAX_BYTES,
+  PM_MEMORY_MAX_DEPTH,
   PM_MEMORY_MAX_DIR_SCAN,
-  PM_MEMORY_MAX_LINES,
   PM_MEMORY_MAX_SUBFILES,
   PM_MEMORY_MAX_SUBFILE_BYTES,
   PM_MEMORY_MAX_TOTAL_BYTES,
+  PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
   checkPmMemoryFileName,
-  pmMemoryLineCount,
+  isSecretFileName,
   utf8Bytes,
   type PmId,
   type PmMemoryFileDetail,
@@ -37,59 +38,6 @@ import {
   openRegularFileNoFollowSync,
   renameSyncWithWindowsRetry,
 } from "./platform/index.ts";
-
-export const PM_MEMORY_TRUNCATION_HINT =
-  "[提示：MEMORY.md 已超出 200 行或 25 KB 自动加载上限，此处已截断；请把具体专题拆到记忆目录同级的 <topic>.md 子文件按需查阅。]";
-
-function codePointUtf8Bytes(cp: number): number {
-  if (cp <= 0x7f) return 1;
-  if (cp <= 0x7ff) return 2;
-  if (cp <= 0xffff) return 3;
-  return 4;
-}
-
-export function truncatePmMemoryForPrompt(raw: string): { text: string; truncated: boolean } {
-  if (raw === "" || raw === PM_MEMORY_TRUNCATION_HINT) return { text: raw, truncated: false };
-  const lines = raw.split("\n");
-  const lineCount = pmMemoryLineCount(raw);
-  if (
-    raw.endsWith(`\n${PM_MEMORY_TRUNCATION_HINT}`) &&
-    lineCount <= PM_MEMORY_MAX_LINES + 1 &&
-    utf8Bytes(raw) <= PM_MEMORY_MAX_BYTES
-  ) {
-    return { text: raw, truncated: false };
-  }
-  const overLines = lineCount > PM_MEMORY_MAX_LINES;
-  if (!overLines && utf8Bytes(raw) <= PM_MEMORY_MAX_BYTES) {
-    return { text: raw, truncated: false };
-  }
-
-  const candidate = overLines ? lines.slice(0, PM_MEMORY_MAX_LINES).join("\n") : raw;
-  const suffix = `\n${PM_MEMORY_TRUNCATION_HINT}`;
-  const budgetBytes = Math.max(0, PM_MEMORY_MAX_BYTES - utf8Bytes(suffix));
-
-  if (utf8Bytes(candidate) <= budgetBytes) {
-    return {
-      text: candidate.length > 0 ? `${candidate}${suffix}` : PM_MEMORY_TRUNCATION_HINT,
-      truncated: true,
-    };
-  }
-
-  let usedBytes = 0;
-  let utf16End = 0;
-  for (const ch of candidate) {
-    const cp = ch.codePointAt(0)!;
-    const chBytes = codePointUtf8Bytes(cp);
-    if (usedBytes + chBytes > budgetBytes) break;
-    usedBytes += chBytes;
-    utf16End += ch.length;
-  }
-  const sliced = candidate.slice(0, utf16End);
-  return {
-    text: sliced.length > 0 ? `${sliced}${suffix}` : PM_MEMORY_TRUNCATION_HINT,
-    truncated: true,
-  };
-}
 
 function isMissingError(err: unknown): boolean {
   return (err as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -291,6 +239,155 @@ export function countPmMemoryFiles(pmMemoryDir: string, pmId: PmId): number | nu
   } catch {
     return null;
   }
+}
+
+function fileIdentityKey(st: { dev: bigint; ino: bigint }): string | null {
+  return st.ino !== 0n ? `${st.dev}:${st.ino}` : null;
+}
+
+function readFileForSnapshot(path: string, maxBytes: number): { bytes: Buffer; fileId: string | null } | null {
+  try {
+    const fd = openRegularFileNoFollowSync(path);
+    try {
+      const st = fstatSync(fd, { bigint: true });
+      // Reject hard links (nlink > 1) so files outside the PM memory boundary cannot leak into a snapshot.
+      if (!st.isFile() || st.nlink > 1n || st.size > BigInt(maxBytes)) return null;
+      const buf = readFileSync(fd);
+      return buf.length <= maxBytes ? { bytes: buf, fileId: fileIdentityKey(st) } : null;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function isSameFileIdentity(path: string, expectedId: string | null): boolean {
+  if (expectedId === null) return false;
+  try {
+    const st = lstatSync(path, { bigint: true });
+    return !st.isSymbolicLink() && fileIdentityKey(st) === expectedId;
+  } catch {
+    return false;
+  }
+}
+
+function prepareSnapshotTarget(target: string): void {
+  try {
+    const st = lstatSync(target);
+    if (!st.isSymbolicLink() && st.isDirectory()) {
+      // Empty children in place so a locked (0o100) parent directory never needs write access to recreate target.
+      for (const name of readdirSync(target)) {
+        rmSync(join(target, name), { recursive: true, force: true });
+      }
+      return;
+    }
+  } catch (err) {
+    if (!isMissingError(err)) throw err;
+  }
+  rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+}
+
+function writeExclusiveOrSkip(dest: string, bytes: Buffer): boolean {
+  try {
+    writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return false;
+    throw err;
+  }
+}
+
+function isSafeSubdir(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return !st.isSymbolicLink() && st.isDirectory() && normalizePathForComparison(realpathSync.native(path)) === normalizePathForComparison(path);
+  } catch {
+    return false;
+  }
+}
+
+function openDirOrNull(dirPath: string) {
+  try {
+    return opendirSync(dirPath);
+  } catch {
+    return null;
+  }
+}
+
+function readNextEntryOrNull(dir: ReturnType<typeof opendirSync>) {
+  try {
+    return dir.readSync();
+  } catch {
+    return null;
+  }
+}
+
+/** Replaces `target` with a copy of the PM memory tree for a seat that may only read it; symlinks, hard links, secret files, unreadable dirs, and anything past the depth, entry, or byte caps are skipped. */
+export function snapshotPmMemoryDir(pmMemoryDir: string, pmId: PmId, target: string): void {
+  prepareSnapshotTarget(target);
+  const realDir = resolveSafePmDir(pmMemoryDir, pmId, { create: false });
+  if (realDir === null) return;
+  let budget = PM_MEMORY_MAX_TOTAL_BYTES;
+  let remainingEntries = PM_MEMORY_SNAPSHOT_MAX_ENTRIES;
+  let indexCopied = false;
+  let indexFileId: string | null = null;
+  const indexRead = readFileForSnapshot(join(realDir, PM_MEMORY_INDEX_FILE), budget);
+  if (indexRead !== null && remainingEntries > 0) {
+    if (writeExclusiveOrSkip(join(target, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
+      budget -= indexRead.bytes.length;
+      remainingEntries--;
+      indexCopied = true;
+      indexFileId = indexRead.fileId;
+    }
+  }
+  const indexNameLower = PM_MEMORY_INDEX_FILE.toLowerCase();
+  const copyDir = (from: string, to: string, depth: number, createDest: boolean) => {
+    if (remainingEntries <= 0) return;
+    const dir = openDirOrNull(from);
+    if (dir === null) return;
+    if (createDest) {
+      try {
+        mkdirSync(to, { mode: 0o700 });
+      } catch (err) {
+        dir.closeSync();
+        if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return;
+        throw err;
+      }
+      remainingEntries--;
+    }
+    try {
+      for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remainingEntries > 0; scanned++) {
+        const entry = readNextEntryOrNull(dir);
+        if (entry === null) break;
+        const source = join(from, entry.name);
+        if (
+          depth === 1 &&
+          indexCopied &&
+          (entry.name === PM_MEMORY_INDEX_FILE ||
+            (entry.name.toLowerCase() === indexNameLower && isSameFileIdentity(source, indexFileId)))
+        ) {
+          continue;
+        }
+        if ((entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) || isSecretFileName(entry.name)) continue;
+        const dest = join(to, entry.name);
+        if (entry.isDirectory() && depth < PM_MEMORY_MAX_DEPTH && isSafeSubdir(source)) {
+          copyDir(source, dest, depth + 1, true);
+        } else if (entry.isFile()) {
+          const fileRead = readFileForSnapshot(source, budget);
+          if (fileRead === null) continue;
+          if (indexFileId !== null && fileRead.fileId === indexFileId) continue;
+          if (!writeExclusiveOrSkip(dest, fileRead.bytes)) continue;
+          remainingEntries--;
+          budget -= fileRead.bytes.length;
+        }
+      }
+    } finally {
+      dir.closeSync();
+    }
+  };
+  copyDir(realDir, target, 1, false);
 }
 
 export function listPmMemoryFiles(pmMemoryDir: string, pmId: PmId): PmMemoryFilesList {

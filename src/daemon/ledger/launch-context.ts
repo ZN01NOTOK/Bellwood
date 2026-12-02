@@ -1,7 +1,6 @@
-import type { PmMode, SessionId } from "../../shared/domain.ts";
+import type { SessionId } from "../../shared/domain.ts";
 import type { LaunchContext } from "../../shared/ledger.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
-import { truncatePmMemoryForPrompt } from "../pm-memory.ts";
 import { getAgentSession } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
@@ -22,7 +21,6 @@ export function createLedgerLaunchContext(db: Db, persona: LedgerPersona, projec
     reconcilePmMemoryIndex(session.pmId);
     const pm = pmRow(session.pmId)!;
     const project = activeProjectOf(pm.id);
-    const truncatedPersona = truncatePmMemoryForPrompt(pm.persona ?? "").text;
     return {
       sessionId,
       role: session.role,
@@ -30,9 +28,8 @@ export function createLedgerLaunchContext(db: Db, persona: LedgerPersona, projec
       pm: {
         id: pm.id,
         name: pm.name,
-        mode: pm.mode as PmMode,
         vendor: pm.vendor as AgentVendor,
-        persona: truncatedPersona,
+        persona: pm.persona ?? "",
         personaRevision: personaRevision(pm.id),
       },
       project: project === null ? null : projectCard(project),

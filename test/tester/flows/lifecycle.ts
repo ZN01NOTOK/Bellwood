@@ -2,17 +2,18 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { API_PATHS, ENV_RELAY_URL, type AccountStatusView, type StateSnapshot } from "../../../src/shared/index.ts";
+import { API_PATHS, ENV_RELAY_URL, type AccountStatusView, type CreatePmRequest, type StateSnapshot } from "../../../src/shared/index.ts";
 import { createInstanceClient } from "../instance-client.ts";
 import type { InstanceClient, RemoteInstanceConfig } from "../bench.ts";
 import { benchLayout, localDaemonEnv, spawnDaemon, stopDaemon } from "../local-instance.ts";
 import type { FlowContext, FlowRunner } from "../types.ts";
-import { ensureBenchPm, runner, scenarioPm, waitFor } from "./common.ts";
+import { ensureBenchPm, runner, scenarioPm, waitFor, type BenchPmSpec } from "./common.ts";
 import { remoteIsReachable } from "./mesh.ts";
 
 const SEED_WAIT_MS = 30_000;
 const PEER_BACK_MS = 30_000;
 const DEAD_RELAY = "http://127.0.0.1:9";
+const DROP_PM_MODES_MIGRATION = "0065_drop_pm_modes.sql";
 
 interface ConversationDigest {
   id: number;
@@ -85,8 +86,16 @@ async function bootOnce<T>(
   }
 }
 
-async function seedRelease(client: InstanceClient, signal: AbortSignal): Promise<ConversationDigest[]> {
-  const pm = await ensureBenchPm(client, scenarioPm("echo"));
+function releaseSeedPm(releaseDir: string): BenchPmSpec {
+  const spec = scenarioPm("echo");
+  if (existsSync(join(releaseDir, "migrations", DROP_PM_MODES_MIGRATION))) return spec;
+  // Releases before 0065_drop_pm_modes.sql reject POST /api/pms without a legacy mode field.
+  const request: CreatePmRequest & { mode: "manage_only" } = { ...spec.request, mode: "manage_only" };
+  return { ...spec, request };
+}
+
+async function seedRelease(client: InstanceClient, releaseDir: string, signal: AbortSignal): Promise<ConversationDigest[]> {
+  const pm = await ensureBenchPm(client, releaseSeedPm(releaseDir));
   const sent = await client.send(pm.conversationId, "Save this message before the upgrade.");
   await client.waitForReply(pm.conversationId, sent, SEED_WAIT_MS, signal);
   const before = conversationDigest(await client.state());
@@ -115,7 +124,7 @@ const upgradeFromRelease = runner(async (ctx, obs) => {
   const dataDir = join(root, "data");
   obs.evidence.push("upgrade.log");
   try {
-    const before = await bootOnce(ctx, releaseDir, root, (client) => seedRelease(client, ctx.signal));
+    const before = await bootOnce(ctx, releaseDir, root, (client) => seedRelease(client, releaseDir, ctx.signal));
     obs.json("before.json", before);
     const backupsBefore = new Set(backups(dataDir));
     ctx.signal.throwIfAborted();

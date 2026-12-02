@@ -16,7 +16,6 @@ import {
   MAX_VENDOR_SYNC_MCP_ITEMS,
   MAX_VENDOR_SYNC_SKILL_ITEMS,
   PM_CAPABILITY_PATCH_MAX_KEYS,
-  PM_MODES,
   PROVIDER_API_KEY_MAX_CHARS,
   PROVIDER_AUTH_INPUT_MAX_CHARS,
   ROUTER_COMMAND_MAX_CHARS,
@@ -39,7 +38,6 @@ import { workerPickSchema } from "../../shared/worker-pick-schema.ts";
 import { HttpError, MAX_CLIENT_ID_LENGTH, boundedBytesSchema, boundedCharsSchema, parseWithSchema } from "./http.ts";
 
 const nameSchema = z.string().refine((s) => normalizeName(s) !== null, "invalid name");
-const modeSchema = z.enum(PM_MODES);
 const vendorSchema = z.enum(AGENT_VENDORS);
 const optionalSettingSchema = (what: string) => boundedCharsSchema(MAX_MODEL_CHARS, what).nullable();
 
@@ -66,7 +64,8 @@ export function parsePmPinBody(body: unknown): PmPinRequest {
 const createPmBodySchema = z
   .object({
     name: nameSchema,
-    mode: modeSchema,
+    // Clients from before PM modes were removed (including the release fixture script) still send this; it is ignored.
+    mode: z.enum(["manage_only", "hands_on"]).optional(),
     persona: boundedBytesSchema(MAX_PERSONA_BYTES, "persona"),
     vendor: vendorSchema.optional(),
     defaultModel: optionalSettingSchema("defaultModel").optional(),
@@ -83,7 +82,6 @@ export function parseCreatePmBody(body: unknown): CreatePmRequest {
   const raw = parseWithSchema(createPmBodySchema, body);
   return {
     name: raw.name,
-    mode: raw.mode,
     persona: raw.persona,
     ...(raw.vendor !== undefined ? { vendor: raw.vendor } : {}),
     ...(raw.defaultModel !== undefined ? { defaultModel: raw.defaultModel } : {}),
@@ -118,7 +116,6 @@ export const putProjectSetupCommandBodySchema = z.object({ command: z.string().n
 const editPersonaBodySchema = z
   .object({
     text: boundedBytesSchema(MAX_PERSONA_BYTES, "text").optional(),
-    mode: modeSchema.optional(),
     vendor: vendorSchema.optional(),
     model: optionalSettingSchema("model").optional(),
     effort: optionalSettingSchema("effort").optional(),
@@ -126,15 +123,14 @@ const editPersonaBodySchema = z
   })
   .strict()
   .refine(
-    (v) => v.text !== undefined || v.mode !== undefined || v.vendor !== undefined || v.model !== undefined || v.effort !== undefined,
-    "one of text, mode, vendor, model, effort is required",
+    (v) => v.text !== undefined || v.vendor !== undefined || v.model !== undefined || v.effort !== undefined,
+    "one of text, vendor, model, effort is required",
   );
 
 export function parseEditPersonaBody(body: unknown): EditPersonaRequest {
   const raw = parseWithSchema(editPersonaBodySchema, body);
   return {
     ...(raw.text !== undefined ? { text: raw.text } : {}),
-    ...(raw.mode !== undefined ? { mode: raw.mode } : {}),
     ...(raw.vendor !== undefined ? { vendor: raw.vendor } : {}),
     ...(raw.model !== undefined ? { model: raw.model } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),

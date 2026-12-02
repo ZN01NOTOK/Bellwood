@@ -78,7 +78,7 @@ beforeEach(() => {
 
   const folder = join(root, "work", "app");
   mkdirSync(folder, { recursive: true });
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+  const a = ledger.createPm({ name: "小林", persona: "" });
   const realFolder = realpathSync.native(folder);
   const proj = ledger.hubCall(a.sessionId, "project.create", { folder: realFolder, name: "导出系统" }).data.project;
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId, projectId: proj.id, folder: realFolder };

@@ -23,26 +23,26 @@ const codexOnly = (vendor: AgentVendor): VendorAvailability => (vendor === "code
 
 describe("createPm without a vendor", () => {
   it("uses the first usable vendor on this computer (HTTP API, Router project-create, Feishu)", () => {
-    const { pm } = ledgerWith(codexOnly).createPm({ name: "No vendor", mode: "manage_only", persona: "" });
+    const { pm } = ledgerWith(codexOnly).createPm({ name: "No vendor", persona: "" });
     expect(pm.vendor).toBe("codex");
   });
 
   it("keeps the registry default when nothing is usable", () => {
-    const { pm } = ledgerWith(() => "not_installed").createPm({ name: "Nothing installed", mode: "manage_only", persona: "" });
+    const { pm } = ledgerWith(() => "not_installed").createPm({ name: "Nothing installed", persona: "" });
     expect(pm.vendor).toBe("claude");
   });
 });
 
 describe("createPm with a vendor", () => {
   it("keeps the vendor the caller named even when another vendor is the default", () => {
-    const { pm } = ledgerWith(codexOnly).createPm({ name: "Named", vendor: "kimi", mode: "manage_only", persona: "" });
+    const { pm } = ledgerWith(codexOnly).createPm({ name: "Named", vendor: "kimi", persona: "" });
     expect(pm.vendor).toBe("kimi");
   });
 });
 
 describe("entry points that create a PM without naming a vendor", () => {
   it("POST /api/pms without vendor reaches createPm with no vendor, so the shared rule decides", () => {
-    const body = parseCreatePmBody({ name: "From API", mode: "manage_only", persona: "" });
+    const body = parseCreatePmBody({ name: "From API", persona: "" });
     expect(body).not.toHaveProperty("vendor");
     const { pm } = ledgerWith(codexOnly).createPm(body);
     expect(pm.vendor).toBe("codex");

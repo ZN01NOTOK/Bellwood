@@ -581,10 +581,10 @@ describe("CompletedTab", () => {
 
 describe("InfoTab", () => {
   const TEST_SERVER = serverInfoFor("darwin");
-  const PM = makePm({ id: 3, name: "API Helper", mode: "manage_only", pinnedAt: 500 });
+  const PM = makePm({ id: 3, name: "API Helper", pinnedAt: 500 });
   const PROJECT = makeProject({ id: 10, pmId: 3, conversationId: 30, name: "payments-api", setupCommand: "pnpm install" });
   const FOLDERS = [makeFolder({ id: 1, projectId: 10, path: "/Users/me/code/payments-api", isMain: true })];
-  const PERSONA = makePersonaView({ pmId: 3, text: "Keep endpoints small.", memoryFileCount: 1, mode: "manage_only", vendor: "claude", model: "sonnet", effort: "high" });
+  const PERSONA = makePersonaView({ pmId: 3, text: "Keep endpoints small.", memoryFileCount: 1, vendor: "claude", model: "sonnet", effort: "high" });
 
   function makeInfoClient(overrides: Partial<HubClient> = {}): HubClient {
     return {
@@ -641,10 +641,10 @@ describe("InfoTab", () => {
 
     const modelBtn = await screen.findByRole("button", { name: /^Model\b/ });
     expect(modelBtn).toHaveTextContent("Sonnet High");
-    expect(screen.getByRole("button", { name: /^Mode\b/ })).toHaveTextContent("Orchestrate");
+    expect(screen.queryByRole("button", { name: /^Mode\b/ })).toBeNull();
     expect(screen.getByRole("button", { name: /^Folders\b/ })).toHaveTextContent("payments-api");
     expect(screen.getByRole("button", { name: /^Schedules\b/ })).toHaveTextContent("0");
-    expect(screen.getByRole("button", { name: /^Persona\b/ })).toHaveTextContent("Set");
+    expect(screen.getByRole("button", { name: /^Memory(?!\s+files)\b/ })).toHaveTextContent("Set");
     expect(await screen.findByRole("button", { name: /^Memory files\b/ })).toHaveTextContent("1");
     expect(client.fetchPmMemoryFiles).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /^Worktree setup\b/ })).toHaveTextContent("Configured");
@@ -669,25 +669,22 @@ describe("InfoTab", () => {
     const { rerenderInfo } = renderInfo({ onNavigate });
     await screen.findByRole("button", { name: /^Model\b/ });
 
-    for (const [label, expected] of [
-      ["Model", "model"],
-      ["Mode", "mode"],
-      ["Folders", "folders"],
-      ["Schedules", "schedules"],
-      ["Capabilities", "capabilities"],
-      ["Persona", "persona"],
-      ["Memory files", "memory"],
-      ["Worktree setup", "worktree"],
-      ["History", "history"],
+    for (const [pattern, expected] of [
+      [/^Model\b/, "model"],
+      [/^Folders\b/, "folders"],
+      [/^Schedules\b/, "schedules"],
+      [/^Capabilities\b/, "capabilities"],
+      [/^Memory(?!\s+files)\b/, "persona"],
+      [/^Memory files\b/, "memory"],
+      [/^Worktree setup\b/, "worktree"],
+      [/^History\b/, "history"],
     ] as const) {
-      await user.click(screen.getByRole("button", { name: new RegExp(`^${label}\\b`) }));
+      await user.click(screen.getByRole("button", { name: pattern }));
       expect(onNavigate).toHaveBeenLastCalledWith(expected);
     }
 
-    rerenderInfo({ page: "mode" });
-    expect(await screen.findByRole("radiogroup", { name: "Mode" })).toBeInTheDocument();
     rerenderInfo({ page: "persona" });
-    expect(await screen.findByRole("textbox", { name: "Persona" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Memory" })).toBeInTheDocument();
   });
 
   it("shows New session and a red Archive, and the archive status group for an archived PM", async () => {
@@ -722,11 +719,7 @@ describe("InfoTab", () => {
 
     const capsSpy = vi.spyOn(localClient, "fetchCapabilities").mockResolvedValue(makeCapabilitiesView({ kind: "pm", pmId: 3 }));
     rerenderInfo({ page: "persona", readOnly: true });
-    expect(await screen.findByRole("textbox", { name: "Persona" })).toBeDisabled();
-    rerenderInfo({ page: "mode", readOnly: true });
-    for (const radio of within(await screen.findByRole("radiogroup", { name: "Mode" })).getAllByRole("radio")) {
-      expect(radio).toBeDisabled();
-    }
+    expect(await screen.findByRole("textbox", { name: "Memory" })).toBeDisabled();
     capsSpy.mockRestore();
   });
 });

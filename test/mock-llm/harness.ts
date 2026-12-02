@@ -254,7 +254,6 @@ export async function startRealCliDaemon(options: RealCliDaemonOptions): Promise
 
     const created = await currentClient.createPm({
       name: `mock-${options.vendor}`,
-      mode: "manage_only",
       vendor: options.vendor,
       defaultModel: provisioned.model,
       persona: options.persona ?? "You are a concise test assistant.",

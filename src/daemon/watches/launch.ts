@@ -10,6 +10,7 @@ import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import { prepareOsSandboxForLaunch, scanSecretGlobs, wrapInReadonlyOsSandbox, type OsSandboxWrapOptions, type ReadonlySandboxInput } from "../driver/write-scope.ts";
 import { makeWatchOwnerTag, spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
+import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { credentialFreeEnv, outputTail, resolveSetupShell } from "../setup/setup.ts";
 import type { WatchRunJob, WatchRunResult } from "./runner.ts";
 
@@ -57,6 +58,7 @@ async function sandboxInput(options: WatchLaunchOptions, cwd: string, tmpDir: st
     secretPaths: [...new Set([...policy.secretPaths, ...(await scanSecretGlobs([cwd], policy.secretGlobs))])],
     secretGlobs: policy.secretGlobs,
     dataDirScope: dataDirReadScope({ dataDir }),
+    isolatedReadDir: { root: sideChatMemoryRootPath(options.stateDir, { platform: options.platform }) },
   };
 }
 
@@ -75,7 +77,9 @@ export async function watchSandboxLaunch(
   const input = await sandboxInput(options, job.cwd, tmpDir);
   const readonly = {
     secretPaths: input.secretPaths, secretGlobs: input.secretGlobs, connectors: { extraAllow: [], deny: [] },
-    stateDir: options.stateDir, protectedRoots: [...(input.protectedRoots ?? [])], ...(input.dataDirScope === undefined ? {} : { dataDirScope: input.dataDirScope }),
+    stateDir: options.stateDir, protectedRoots: [...(input.protectedRoots ?? [])],
+    ...(input.dataDirScope === undefined ? {} : { dataDirScope: input.dataDirScope }),
+    ...(input.isolatedReadDir === undefined ? {} : { isolatedReadDir: input.isolatedReadDir }),
   };
   await prepareOsSandboxForLaunch({ dataDir: options.dataDir, stateDir: options.stateDir, writeScope: null, readonly }, platform, { env });
   const shell = resolveSetupShell(job.command, env, undefined, platform);

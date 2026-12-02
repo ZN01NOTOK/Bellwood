@@ -209,9 +209,9 @@ async function runRoutingScenario(
   });
 
   try {
-    const pm1 = ledger.createPm({ name: "Route PM 1", mode: "manage_only", vendor: "claude", persona: "" });
+    const pm1 = ledger.createPm({ name: "Route PM 1", vendor: "claude", persona: "" });
     ledger.hubCall(pm1.sessionId, "project.create", { folder: proj1Dir, name: "eval-route-proj" });
-    const pm2 = ledger.createPm({ name: "Route PM 2", mode: "manage_only", vendor: "claude", persona: "" });
+    const pm2 = ledger.createPm({ name: "Route PM 2", vendor: "claude", persona: "" });
     ledger.hubCall(pm2.sessionId, "project.create", { folder: proj2Dir, name: "eval-other-proj" });
 
     const verbatimBody = "请检查构建脚本并原样保留 $HOME";
@@ -318,7 +318,7 @@ function runOrchestrationScenario(
     migrate(db);
     const ledger = createLedger(db, { pmHomeRoot: join(workDir, "pm-home"), dataHome: join(workDir, "data") });
     try {
-      const pm = ledger.createPm({ name: "Eval PM", mode: "manage_only", persona: "", folder: projDir });
+      const pm = ledger.createPm({ name: "Eval PM", persona: "", folder: projDir });
       const created = ledger.hubCall(pm.sessionId, "graph.create", {
         specJson: JSON.stringify({
           title: "Notice currency check",

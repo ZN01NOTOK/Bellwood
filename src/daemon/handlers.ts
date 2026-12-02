@@ -26,6 +26,7 @@ import {
 import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
+import type { SideChatMemoryStore } from "./side-chat-memory.ts";
 import type { SetupRunner } from "./setup/index.ts";
 
 
@@ -210,6 +211,7 @@ export function createSessionEndHandler(
     ledger: Pick<Ledger, "refreshSessionState"> & Partial<Pick<SqliteLedger, "trimEndedWorkerSteps">>;
     setup?: Pick<SetupRunner, "cancel">;
     sessionTmp?: Pick<SessionTmpStore, "remove">;
+    sideChatMemory?: Pick<SideChatMemoryStore, "remove">;
     reapSessionProcesses?: (sessionId: number) => Promise<unknown>;
   },
 ): ActionHandler<"session.end"> {
@@ -222,6 +224,9 @@ export function createSessionEndHandler(
     await deps.reapSessionProcesses?.(sessionId).catch(() => {});
     if (deps.sessionTmp !== undefined) {
       await deps.sessionTmp.remove(sessionId).catch(() => {});
+    }
+    if (deps.sideChatMemory !== undefined) {
+      await deps.sideChatMemory.remove(sessionId).catch(() => {});
     }
     deps.ledger.trimEndedWorkerSteps?.(sessionId);
     // The driver writes ended directly with no event, so push it for the UI.

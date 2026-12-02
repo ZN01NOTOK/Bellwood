@@ -8,7 +8,6 @@ import {
   ATTACHMENTS_MISSING_MESSAGE,
   ATTACHMENTS_TOO_MANY_MESSAGE,
   ConversationNotFoundError,
-  DEFAULT_PM_MODE,
   LedgerRequestError,
   AGENT_VENDORS,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -17,7 +16,6 @@ import {
   MESH_DIAL_TIMEOUT_MS,
   MESH_MAX_DEVICES_PER_ACCOUNT,
   MAX_TASK_BYTES,
-  PM_MODES,
   PRODUCT_NAME,
   ROUTER_ATTACHMENT_ID_MAX_CHARS,
   ROUTER_OP_CLIENT_ID_MAX_CHARS,
@@ -40,7 +38,6 @@ import {
   type HubCallContext,
   type MessageId,
   type PmId,
-  type PmMode,
   type ProjectId,
   type RouterCommandId,
   type WorkerId,
@@ -135,7 +132,8 @@ export const routerTargetOpSchema = z.discriminatedUnion("kind", [
       name: opNameSchema,
       pmName: opNameSchema,
       vendor: z.enum(AGENT_VENDORS).optional(),
-      mode: z.enum(PM_MODES).optional(),
+      // Peers from before PM modes were removed still send this; it is accepted and ignored.
+      mode: z.enum(["manage_only", "hands_on"]).optional(),
     })
     .strict(),
 ]);
@@ -467,7 +465,6 @@ export function createLocalTargetPort(options: LocalTargetPortOptions): RouterTa
               const pmName = op.pmName?.trim() || (op.name?.trim() ? `${op.name.trim()}负责人` : "项目经理");
               const created = ledger.createPm({
                 name: pmName,
-                mode: op.mode ?? DEFAULT_PM_MODE,
                 ...(op.vendor !== undefined ? { vendor: op.vendor as AgentVendor } : {}),
                 persona: "",
             });

@@ -2,7 +2,6 @@ import type {
   ConversationId,
   MessageId,
   PmId,
-  PmMode,
   ProjectId,
   RouterCommandId,
   RouterItemId,
@@ -194,7 +193,6 @@ export interface PmDigestActiveWorker {
 export interface PmDigestEntry {
   pmId: PmId;
   name: string;
-  mode: PmMode;
   vendor: AgentVendor;
   model: string | null;
   conversationId?: ConversationId;
@@ -292,6 +290,5 @@ export type RouterAgentDispatchInput =
       name?: string;
       pmName?: string;
       vendor?: AgentVendor;
-      mode?: PmMode;
     };
 

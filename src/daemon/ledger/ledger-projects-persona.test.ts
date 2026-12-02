@@ -69,8 +69,8 @@ beforeEach(() => {
   mkdirSync(work, { recursive: true });
   now = 1_000;
   ledger = createLedger(db, options());
-  const a = ledger.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯" });
-  const b = ledger.createPm({ name: "阿周", mode: "hands_on", persona: "阿周的习惯" });
+  const a = ledger.createPm({ name: "小林", persona: "小林的习惯" });
+  const b = ledger.createPm({ name: "阿周", persona: "阿周的习惯" });
   lin = { pmId: a.pm.id, conversationId: a.conversation.id, sessionId: a.sessionId };
   zhou = { pmId: b.pm.id, conversationId: b.conversation.id, sessionId: b.sessionId };
   changes = [];
@@ -134,8 +134,8 @@ function createFoo(dir = folder("foo"), caller: SessionId = lin.sessionId) {
 describe("createPm（M2）", () => {
   it("建项目经理：一个项目经理、一个私聊、一个带 pm_id 的会话、性格设定文件；推 pm.created、conversation.created、session.created", () => {
     now = 2_000;
-    const result = ledger.createPm({ name: "  老王 ", mode: "hands_on", persona: "老王的习惯", defaultModel: "" });
-    expect(result.pm).toMatchObject({ name: "老王", mode: "hands_on", defaultModel: null, personaFile: personaFilePath(personasDir, result.pm.id) });
+    const result = ledger.createPm({ name: "  老王 ", persona: "老王的习惯", defaultModel: "" });
+    expect(result.pm).toMatchObject({ name: "老王", defaultModel: null, personaFile: personaFilePath(personasDir, result.pm.id) });
     expect(sessionRow(result.sessionId)).toMatchObject({ pmId: result.pm.id, conversationId: result.conversation.id, generation: 1 });
     const file = personaFilePath(personasDir, result.pm.id);
     expect(readFileSync(file, "utf8")).toBe("老王的习惯");
@@ -150,25 +150,24 @@ describe("createPm（M2）", () => {
 
   it("同名项目经理：conflict，什么都没写、什么都没推", () => {
     const before = tableCounts();
-    expectLedgerError(() => ledger.createPm({ name: "小林", mode: "manage_only", persona: "" }), "conflict", /小林/);
+    expectLedgerError(() => ledger.createPm({ name: "小林", persona: "" }), "conflict", /小林/);
     expect(tableCounts()).toEqual(before);
     expect(changes).toEqual([]);
   });
 
-  it("名字不对、模式不对、性格设定太长、模型名太长：invalid，什么都没写", () => {
+  it("名字不对、记忆太长、模型名太长：invalid，什么都没写", () => {
     const before = tableCounts();
-    expectLedgerError(() => ledger.createPm({ name: "  ", mode: "manage_only", persona: "" }), "invalid");
-    expectLedgerError(() => ledger.createPm({ name: "a\nb", mode: "manage_only", persona: "" }), "invalid");
-    expectLedgerError(() => ledger.createPm({ name: "x", mode: "default" as never, persona: "" }), "invalid");
-    expectLedgerError(() => ledger.createPm({ name: "x", mode: "manage_only", persona: "长".repeat(MAX_PERSONA_BYTES) }), "invalid");
-    expectLedgerError(() => ledger.createPm({ name: "x", mode: "manage_only", persona: "", defaultModel: "m".repeat(101) }), "invalid");
+    expectLedgerError(() => ledger.createPm({ name: "  ", persona: "" }), "invalid");
+    expectLedgerError(() => ledger.createPm({ name: "a\nb", persona: "" }), "invalid");
+    expectLedgerError(() => ledger.createPm({ name: "x", persona: "长".repeat(MAX_PERSONA_BYTES) }), "invalid");
+    expectLedgerError(() => ledger.createPm({ name: "x", persona: "", defaultModel: "m".repeat(101) }), "invalid");
     expect(tableCounts()).toEqual(before);
   });
 
   it("建的时候选了主文件夹：同一个事务里建好项目，会话在主文件夹里跑，对话里一条“项目已建好”", () => {
     const dir = folder("wang");
     now = 2_500;
-    const result = ledger.createPm({ name: "老王", mode: "manage_only", persona: "", folder: join(work, "wang", "..", "wang") });
+    const result = ledger.createPm({ name: "老王", persona: "", folder: join(work, "wang", "..", "wang") });
     expect(result.project).toMatchObject({ name: "wang", status: "active", pmId: result.pm.id, conversationId: result.conversation.id });
     expect(sessionRow(result.sessionId)).toMatchObject({ cwd: dir, addDirs: [] });
     expect(messagesIn(result.conversation.id)).toEqual([
@@ -183,7 +182,7 @@ describe("createPm（M2）", () => {
       "message.created",
     ]);
     // 不选就没有项目，会话在自己的空目录里
-    const plain = ledger.createPm({ name: "老李", mode: "manage_only", persona: "" });
+    const plain = ledger.createPm({ name: "老李", persona: "" });
     expect(plain.project).toBeNull();
     expect(sessionRow(plain.sessionId).cwd).toBe(join(dataHome, "pm-home", String(plain.pm.id)));
   });
@@ -192,14 +191,14 @@ describe("createPm（M2）", () => {
     createFoo();
     changes = [];
     const before = tableCounts();
-    expectLedgerError(() => ledger.createPm({ name: "老王", mode: "manage_only", persona: "", folder: join(work, "nope") }), "invalid", /文件夹不存在/);
+    expectLedgerError(() => ledger.createPm({ name: "老王", persona: "", folder: join(work, "nope") }), "invalid", /文件夹不存在/);
     expect(tableCounts()).toEqual(before);
     expect(changes).toEqual([]);
   });
 
   it("选的文件夹已是别的项目经理的主文件夹：照样建好，各管各的项目（同一个文件夹可以有多个项目经理）", () => {
     const foo = createFoo();
-    const wang = ledger.createPm({ name: "老王", mode: "manage_only", persona: "", folder: foo.dir });
+    const wang = ledger.createPm({ name: "老王", persona: "", folder: foo.dir });
     expect(wang.project).toMatchObject({ name: "foo", pmId: wang.pm.id, status: "active" });
     expect(wang.project!.id).not.toBe(foo.project.id);
     expect(sessionRow(wang.sessionId).cwd).toBe(foo.dir);
@@ -253,10 +252,10 @@ describe("建项目（在项目经理的会话里一句话）", () => {
     const long = folder("长".repeat(MAX_NAME_CHARS + 10));
     expect(hub(lin.sessionId, "project.create", { folder: long }).data.project.name).toBe("长".repeat(MAX_NAME_CHARS));
     expect(hub(zhou.sessionId, "project.create", { folder: "/" }).data.project.name).toBe(DEFAULT_PROJECT_NAME);
-    const wang = ledger.createPm({ name: "老王", mode: "manage_only", persona: "", folder: folder("a\nb") });
+    const wang = ledger.createPm({ name: "老王", persona: "", folder: folder("a\nb") });
     expect(wang.project!.name).toBe(DEFAULT_PROJECT_NAME);
     // 建项目经理时选的主文件夹走同一条路
-    const li = ledger.createPm({ name: "老李", mode: "manage_only", persona: "", folder: folder("名".repeat(MAX_NAME_CHARS + 1)) });
+    const li = ledger.createPm({ name: "老李", persona: "", folder: folder("名".repeat(MAX_NAME_CHARS + 1)) });
     expect(li.project!.name).toBe("名".repeat(MAX_NAME_CHARS));
   });
 
@@ -314,7 +313,7 @@ describe("建项目（在项目经理的会话里一句话）", () => {
     expect(sessionRow(zhou.sessionId).cwd).toBe(foo.dir);
     expect(changes.map((c) => c.type)).toEqual(["project.created", "folders.updated", "message.created"]);
     // 改名后也照样（项目名不要求唯一，网页和 hub status 靠项目经理的名字分）
-    const named = ledger.createPm({ name: "老王", mode: "manage_only", persona: "", folder: foo.dir });
+    const named = ledger.createPm({ name: "老王", persona: "", folder: foo.dir });
     hub(named.sessionId, "project.setup", { command: "pnpm install" });
     const linStatus = hub(lin.sessionId, "status", {});
     const zhouStatus = hub(zhou.sessionId, "status", {});
@@ -424,10 +423,10 @@ describe("会话状态", () => {
 });
 
 describe("性格设定", () => {
-  it("改习惯：会话调 persona.edit（新正文、hands_on）→ 文件和模式变了、persona_changes 一行（actor pm）、对话里一条系统消息、推 pm.updated", () => {
+  it("改记忆：会话调 memory.set → 文件变了、persona_changes 一行（actor pm）、对话里一条系统消息、推 pm.updated", () => {
     now = 8_000;
     changes = [];
-    const result = hub(lin.sessionId, "persona.edit", { text: "以后回复都用列表", mode: "hands_on", reason: "用户要求" });
+    const result = hub(lin.sessionId, "memory.set", { text: "以后回复都用列表", reason: "用户要求" });
     const change = result.data.change!;
     expect(change).toMatchObject({
       pmId: lin.pmId,
@@ -435,46 +434,40 @@ describe("性格设定", () => {
       sessionId: lin.sessionId,
       textBefore: "小林的习惯",
       textAfter: "以后回复都用列表",
-      modeBefore: "manage_only",
-      modeAfter: "hands_on",
       reason: "用户要求",
       revertOf: null,
       createdAt: 8_000,
     });
     expect(readFileSync(personaFilePath(personasDir, lin.pmId), "utf8")).toBe("以后回复都用列表");
-    expect(db.get("SELECT persona, mode, persona_file_hash FROM pms WHERE id = ?", lin.pmId)).toEqual({
+    expect(db.get("SELECT persona, persona_file_hash FROM pms WHERE id = ?", lin.pmId)).toEqual({
       persona: "以后回复都用列表",
-      mode: "hands_on",
       persona_file_hash: contentHash("以后回复都用列表"),
     });
     const message = messagesIn(lin.conversationId).at(-1)!;
     expect(message).toMatchObject({ sender: "system", status: null, meta: { event: "persona.changed", pmId: lin.pmId, personaChangeId: change.id, revertOf: null } });
-    expect(message.text).toContain("改了自己的做事习惯");
+    expect(message.text).toContain("改了自己的记忆");
     expect(changes.map((c) => c.type)).toEqual(["pm.updated", "message.created"]);
-    const updated = changes[0]!;
-    expect(updated.type === "pm.updated" && updated.data.pm.mode).toBe("hands_on");
-    // 只改模式也行；什么都没变 → change null，不写不推
+    // 什么都没变 → change null，不写不推
     changes = [];
-    expect(hub(lin.sessionId, "persona.edit", { mode: "hands_on" }).data.change).toBeNull();
+    expect(hub(lin.sessionId, "memory.set", { text: "以后回复都用列表" }).data.change).toBeNull();
     expect(changes).toEqual([]);
-    const shown = hub(lin.sessionId, "persona.show", {} as never);
-    expect(shown.data).toEqual({ text: "以后回复都用列表", mode: "hands_on" });
+    const shown = hub(lin.sessionId, "memory.show", {} as never);
+    expect(shown.data).toEqual({ text: "以后回复都用列表" });
     expect(shown.text).toBe("以后回复都用列表");
-    // 性格设定为空时：persona.show 正常显示，data.text 是空串
-    const emptyPm = ledger.createPm({ name: "阿空", mode: "manage_only", persona: "" });
-    const emptyShown = hub(emptyPm.sessionId, "persona.show", {} as never);
-    expect(emptyShown.data).toEqual({ text: "", mode: "manage_only" });
+    // 记忆为空时：memory.show 正常显示，data.text 是空串
+    const emptyPm = ledger.createPm({ name: "阿空", persona: "" });
+    const emptyShown = hub(emptyPm.sessionId, "memory.show", {} as never);
+    expect(emptyShown.data).toEqual({ text: "" });
     expect(emptyShown.text).toBe("");
   });
 
-  it("界面改性格设定：系统消息发在项目经理的对话里；text、mode 都没给、太长 → invalid；不存在 → not_found；会话改别人的 → forbidden", () => {
+  it("界面改记忆：系统消息发在项目经理的对话里；什么都没给、太长 → invalid；不存在 → not_found；会话改别人的 → forbidden", () => {
     const result = ledger.editPersona(lin.pmId, { text: "新的" }, { kind: "user" });
-    expect(result.change).toMatchObject({ actor: "user", sessionId: null, modeBefore: "manage_only", modeAfter: "manage_only" });
-    expect(result.persona).toMatchObject({ pmId: lin.pmId, text: "新的", mode: "manage_only", revertableChangeId: result.change!.id });
+    expect(result.change).toMatchObject({ actor: "user", sessionId: null });
+    expect(result.persona).toMatchObject({ pmId: lin.pmId, text: "新的", revertableChangeId: result.change!.id });
     expect(messagesIn(lin.conversationId).at(-1)!.meta).toMatchObject({ event: "persona.changed", personaChangeId: result.change!.id });
     expectLedgerError(() => ledger.editPersona(lin.pmId, {}, { kind: "user" }), "invalid");
     expectLedgerError(() => ledger.editPersona(lin.pmId, { text: "长".repeat(MAX_PERSONA_BYTES) }, { kind: "user" }), "invalid");
-    expectLedgerError(() => ledger.editPersona(lin.pmId, { mode: "foo" as never }, { kind: "user" }), "invalid");
     expectLedgerError(() => ledger.editPersona(999, { text: "x" }, { kind: "user" }), "not_found");
     expectLedgerError(() => ledger.getPersona(999), "not_found");
     expectLedgerError(() => ledger.editPersona(zhou.pmId, { text: "x" }, { kind: "session", sessionId: lin.sessionId }), "forbidden");
@@ -482,11 +475,11 @@ describe("性格设定", () => {
 
   it("撤销：撤销最近一次恢复原样并多一条 revertOf 记录；再撤销更早的一次 → conflict；撤销本身也能撤销；不存在 → not_found", () => {
     const first = ledger.editPersona(lin.pmId, { text: "第一次" }, { kind: "user" }).change!;
-    const second = ledger.editPersona(lin.pmId, { text: "第二次", mode: "hands_on" }, { kind: "user" }).change!;
+    const second = ledger.editPersona(lin.pmId, { text: "第二次" }, { kind: "user" }).change!;
     changes = [];
     const reverted = ledger.revertPersonaChange(second.id);
-    expect(reverted.change).toMatchObject({ actor: "user", revertOf: second.id, textBefore: "第二次", textAfter: "第一次", modeAfter: "manage_only" });
-    expect(reverted.persona).toMatchObject({ text: "第一次", mode: "manage_only", revertableChangeId: reverted.change!.id });
+    expect(reverted.change).toMatchObject({ actor: "user", revertOf: second.id, textBefore: "第二次", textAfter: "第一次" });
+    expect(reverted.persona).toMatchObject({ text: "第一次", revertableChangeId: reverted.change!.id });
     expect(reverted.persona.changes.map((c) => c.id)).toEqual([reverted.change!.id, second.id, first.id]);
     expect(readFileSync(personaFilePath(personasDir, lin.pmId), "utf8")).toBe("第一次");
     expect(messagesIn(lin.conversationId).at(-1)!.meta).toMatchObject({ event: "persona.changed", revertOf: second.id });
@@ -538,9 +531,9 @@ describe("性格设定", () => {
     rmSync(personaFilePath(personasDir, zhou.pmId));
     // 正文 NULL 时读出来是空串
     expect(ledger.getPersona(zhou.pmId).text).toBe("");
-    const third = ledger.createPm({ name: "老王", mode: "manage_only", persona: "老王的" }).pm.id;
+    const third = ledger.createPm({ name: "老王", persona: "老王的" }).pm.id;
     rmSync(personaFilePath(personasDir, third));
-    const fourth = ledger.createPm({ name: "老李", mode: "manage_only", persona: "老李的" }).pm.id;
+    const fourth = ledger.createPm({ name: "老李", persona: "老李的" }).pm.id;
     db.run("UPDATE pms SET persona_file_hash = NULL WHERE id = ?", fourth);
     writeFileSync(personaFilePath(personasDir, fourth), "分不清谁改的");
     const result = ledger.syncPersonaFiles();
@@ -556,20 +549,20 @@ describe("性格设定", () => {
 
 describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => {
   it("建项目经理时选：pms、会话那一行都记下；不给就是 Claude Code、默认、默认", () => {
-    const made = ledger.createPm({ name: "阿明", mode: "manage_only", persona: "", vendor: "claude", defaultModel: "haiku", effort: "low" });
+    const made = ledger.createPm({ name: "阿明", persona: "", vendor: "claude", defaultModel: "haiku", effort: "low" });
     expect(made.pm).toMatchObject({ vendor: "claude", defaultModel: "haiku", effort: "low" });
     expect(sessionRow(made.sessionId)).toMatchObject({ vendor: "claude", model: "haiku", effort: "low" });
     expect(ledger.getPersona(made.pm.id)).toMatchObject({ vendor: "claude", model: "haiku", effort: "low" });
     expect(ledger.snapshot().pms.find((p) => p.id === lin.pmId)).toMatchObject({ vendor: "claude", defaultModel: null, effort: null });
     expect(sessionRow(lin.sessionId)).toMatchObject({ vendor: "claude", model: null, effort: null });
     // 空串当默认；完整模型名也行
-    const custom = ledger.createPm({ name: "阿亮", mode: "manage_only", persona: "", defaultModel: " claude-opus-5-5 ", effort: "" });
+    const custom = ledger.createPm({ name: "阿亮", persona: "", defaultModel: " claude-opus-5-5 ", effort: "" });
     expect(custom.pm).toMatchObject({ defaultModel: "claude-opus-5-5", effort: null });
   });
 
   it("建的时候值不对（厂商、模型名的字符和长度、思考程度）：invalid，原因来自清单，什么都没写", () => {
     const before = tableCounts();
-    const base = { name: "阿明", mode: "manage_only" as const, persona: "" };
+    const base = { name: "阿明", persona: "" };
     expectLedgerError(() => ledger.createPm({ ...base, vendor: "unknown" as never }), "invalid", /厂商/);
     expectLedgerError(() => ledger.createPm({ ...base, defaultModel: "claude opus" }), "invalid", /模型名只能用/);
     expectLedgerError(() => ledger.createPm({ ...base, defaultModel: "--resume" }), "invalid", /模型名只能用/);
@@ -591,8 +584,6 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
       effortAfter: "low",
       textBefore: "小林的习惯",
       textAfter: "小林的习惯",
-      modeBefore: "manage_only",
-      modeAfter: "manage_only",
     });
     expect(persona).toMatchObject({ vendor: "claude", model: "haiku", effort: "low", text: "小林的习惯", revertableChangeId: change!.id });
     expect(persona.changes[0]).toEqual(change);
@@ -681,7 +672,7 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
   });
 
   it("agy 老数据存的是完整 ID：资料页只改思考程度，存成 模型 + 新档位（不报冲突）；改了别的不动它", () => {
-    const agy = ledger.createPm({ name: "阿亮", mode: "manage_only", persona: "", vendor: "agy", defaultModel: "gemini-4-argon", effort: "high" });
+    const agy = ledger.createPm({ name: "阿亮", persona: "", vendor: "agy", defaultModel: "gemini-4-argon", effort: "high" });
     expect(agy.pm).toMatchObject({ vendor: "agy", defaultModel: "gemini-4-argon", effort: "high" });
     // 老库里存的是完整 ID
     db.run("UPDATE pms SET default_model = ?, effort = NULL WHERE id = ?", "gemini-4-argon-high", agy.pm.id);
@@ -698,17 +689,17 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
   });
 
   it("agy 只给完整 ID：拆成 模型 + 思考程度；完整 ID 加对不上的思考程度：invalid", () => {
-    const made = ledger.createPm({ name: "阿亮", mode: "manage_only", persona: "", vendor: "agy", defaultModel: "gemini-3.8-flash-low", effort: "" });
+    const made = ledger.createPm({ name: "阿亮", persona: "", vendor: "agy", defaultModel: "gemini-3.8-flash-low", effort: "" });
     expect(made.pm).toMatchObject({ vendor: "agy", defaultModel: "gemini-3.8-flash", effort: "low" });
     const { persona } = ledger.editPersona(made.pm.id, { model: "claude-opus-5-5-medium" }, { kind: "user" });
     expect(persona).toMatchObject({ vendor: "agy", model: "claude-opus-5-5", effort: "medium" });
     expectLedgerError(() => ledger.editPersona(made.pm.id, { model: "gemini-4-argon-low", effort: "high" }, { kind: "user" }), "invalid", /gemini-4-argon-low/);
   });
 
-  it("和性格设定、模式一起改：一条记录；系统消息里写模式和模型的变化", () => {
-    const { change } = ledger.editPersona(lin.pmId, { text: "新习惯", mode: "hands_on", model: "opus" }, { kind: "user" });
-    expect(change).toMatchObject({ textAfter: "新习惯", modeAfter: "hands_on", modelBefore: null, modelAfter: "opus" });
-    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的性格设定（模式：只管理 → 自己也干活，模型：默认 → Opus）");
+  it("和记忆正文一起改：一条记录；系统消息里写模型的变化", () => {
+    const { change } = ledger.editPersona(lin.pmId, { text: "新习惯", model: "opus" }, { kind: "user" });
+    expect(change).toMatchObject({ textAfter: "新习惯", modelBefore: null, modelAfter: "opus" });
+    expect(messagesIn(lin.conversationId).at(-1)!.text).toBe("你改了小林的记忆（模型：默认 → Opus）");
   });
 
   it("值不对：invalid，什么都没写；项目经理自己用 hub 改不了（forbidden）", () => {
@@ -850,15 +841,14 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
     expect(messagesIn(lin.conversationId).some((m) => (m.meta as { event?: string } | null)?.event === "session.renewed")).toBe(false);
   });
 
-  it("老库里不合规的模型名不锁死别的保存：改性格设定、工作方式、只改思考程度都行，模型不动；改模型时才查", () => {
+  it("老库里不合规的模型名不锁死别的保存：改记忆、只改思考程度都行，模型不动；改模型时才查", () => {
     // 0006 之前模型名只限长度
     db.run("UPDATE pms SET default_model = 'claude opus' WHERE id = ?", lin.pmId);
     db.run("UPDATE agent_sessions SET model = 'claude opus' WHERE id = ?", lin.sessionId);
     expect(ledger.editPersona(lin.pmId, { text: "新习惯" }, { kind: "user" }).persona).toMatchObject({ text: "新习惯", model: "claude opus" });
-    expect(ledger.editPersona(lin.pmId, { mode: "hands_on" }, { kind: "user" }).persona).toMatchObject({ mode: "hands_on", model: "claude opus" });
     expect(ledger.editPersona(lin.pmId, { effort: "low" }, { kind: "user" }).persona).toMatchObject({ effort: "low", model: "claude opus" });
-    // hub persona edit 也不受影响
-    expect(hub(lin.sessionId, "persona.edit", { text: "自己改的" }).data.change).toMatchObject({ textAfter: "自己改的", modelAfter: "claude opus" });
+    // hub memory set 也不受影响
+    expect(hub(lin.sessionId, "memory.set", { text: "自己改的" }).data.change).toMatchObject({ textAfter: "自己改的", modelAfter: "claude opus" });
     // 要改模型就得改成合规的
     expectLedgerError(() => ledger.editPersona(lin.pmId, { model: "claude sonnet" }, { kind: "user" }), "invalid", /模型名只能用/);
     expect(ledger.editPersona(lin.pmId, { model: "haiku" }, { kind: "user" }).persona).toMatchObject({ model: "haiku", effort: "low" });
@@ -919,7 +909,7 @@ describe("hubCall 其他命令", () => {
     const status = hub(lin.sessionId, "status", {} as never);
     expect(status.data).toEqual({
       role: "pm",
-      pm: { id: lin.pmId, name: "小林", mode: "manage_only" },
+      pm: { id: lin.pmId, name: "小林" },
       sessionId: lin.sessionId,
       conversationId: lin.conversationId,
       project: { id: foo.project.id, name: "foo", description: null, mainFolder: foo.dir, otherFolders: [extra] },
@@ -965,7 +955,7 @@ describe("hubCall 其他命令", () => {
     ).lastInsertRowid;
     expectLedgerError(() => hub(worker, "status", {} as never), "forbidden");
     const long = "习".repeat(HUB_CALL_FIELD_MAX_BYTES);
-    hub(lin.sessionId, "persona.edit", { text: long, reason: "用户要求" });
+    hub(lin.sessionId, "memory.set", { text: long, reason: "用户要求" });
     const args = JSON.parse(hubCalls().at(-1)!.args) as { text: string; reason: string };
     expect(args.reason).toBe("用户要求");
     expect(args.text).toBe(truncateField(long));
@@ -974,49 +964,47 @@ describe("hubCall 其他命令", () => {
   });
 });
 
-describe("personaUpdate（性格设定、模式改了不重启，驱动层下一条前面加说明）", () => {
+describe("personaUpdate（记忆改了不重启，驱动层下一条前面加说明）", () => {
   it("没改过：版本号 0，什么也没变；getLaunchContext 带上最新的版本号", () => {
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: 0, vendor: "claude", persona: null, mode: null });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: 0, persona: null });
     expect(ledger.getLaunchContext(lin.sessionId).pm.personaRevision).toBe(0);
     const { change } = ledger.editPersona(lin.pmId, { text: "新" }, { kind: "user" });
     expect(ledger.getLaunchContext(lin.sessionId).pm.personaRevision).toBe(change!.id);
   });
 
-  it("用户改了正文、模式：给现在的内容，bySelf 是 false；连改几次只看最新的；从最新的版本号再问什么也没变", () => {
+  it("用户改了正文：给现在的内容，bySelf 是 false；连改几次只看最新的；从最新的版本号再问什么也没变", () => {
     ledger.editPersona(lin.pmId, { text: "第一版" }, { kind: "user" });
-    const { change } = ledger.editPersona(lin.pmId, { text: "第二版", mode: "hands_on" }, { kind: "user" });
+    const { change } = ledger.editPersona(lin.pmId, { text: "第二版" }, { kind: "user" });
     expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({
       revision: change!.id,
-      vendor: "claude",
       persona: { text: "第二版", bySelf: false },
-      mode: { mode: "hands_on", bySelf: false },
     });
-    expect(ledger.personaUpdate(lin.sessionId, change!.id)).toEqual({ revision: change!.id, vendor: "claude", persona: null, mode: null });
+    expect(ledger.personaUpdate(lin.sessionId, change!.id)).toEqual({ revision: change!.id, persona: null });
   });
 
-  it("项目经理自己 hub persona edit 改的：bySelf 是 true；中间夹着用户改的就是 false", () => {
-    hub(lin.sessionId, "persona.edit", { text: "我记的" });
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "我记的", bySelf: true }, mode: null });
+  it("项目经理自己 hub memory set 改的：bySelf 是 true；中间夹着用户改的就是 false", () => {
+    hub(lin.sessionId, "memory.set", { text: "我记的" });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "我记的", bySelf: true } });
     ledger.editPersona(lin.pmId, { text: "用户改的" }, { kind: "user" });
-    hub(lin.sessionId, "persona.edit", { text: "我又记的" });
+    hub(lin.sessionId, "memory.set", { text: "我又记的" });
     expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "我又记的", bySelf: false } });
   });
 
   it("撤销：算一次修改，按内容比；改了又撤销回 agent 看到的那版，什么也没变（版本号照样前进）", () => {
     const first = ledger.editPersona(lin.pmId, { text: "新" }, { kind: "user" }).change!;
     const revert = ledger.revertPersonaChange(first.id).change!;
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: revert.id, vendor: "claude", persona: null, mode: null });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: revert.id, persona: null });
     expect(ledger.personaUpdate(lin.sessionId, first.id)).toMatchObject({ revision: revert.id, persona: { text: "小林的习惯", bySelf: false } });
   });
 
   it("只改了模型：内容都没变（会话那一行变了，驱动层按重启处理）", () => {
     const { change } = ledger.editPersona(lin.pmId, { model: "haiku" }, { kind: "user" });
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: change!.id, vendor: "claude", persona: null, mode: null });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: change!.id, persona: null });
   });
 
   it("只看这个项目经理自己的修改；不是项目经理的会话 → null", () => {
     ledger.editPersona(zhou.pmId, { text: "阿周新的" }, { kind: "user" });
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: 0, vendor: "claude", persona: null, mode: null });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toEqual({ revision: 0, persona: null });
     expect(ledger.personaUpdate(999, 0)).toBeNull();
   });
 });
@@ -1030,13 +1018,13 @@ describe("getLaunchContext", () => {
       sessionId: lin.sessionId,
       role: "pm",
       conversationId: lin.conversationId,
-      pm: { id: lin.pmId, name: "小林", mode: "manage_only", vendor: "claude", persona: "小林的习惯", personaRevision: 0 },
+      pm: { id: lin.pmId, name: "小林", vendor: "claude", persona: "小林的习惯", personaRevision: 0 },
       project: { id: foo.project.id, name: "foo", description: null, mainFolder: foo.dir, otherFolders: [extra] },
       worker: null,
     });
-    expect(ledger.getLaunchContext(zhou.sessionId)).toMatchObject({ pm: { name: "阿周", mode: "hands_on", vendor: "claude" }, project: null });
-    const agyPm = ledger.createPm({ name: "阿吉", mode: "manage_only", vendor: "agy", persona: "" });
-    expect(ledger.getLaunchContext(agyPm.sessionId).pm).toEqual({ id: agyPm.pm.id, name: "阿吉", mode: "manage_only", vendor: "agy", persona: "", personaRevision: 0 });
+    expect(ledger.getLaunchContext(zhou.sessionId)).toMatchObject({ pm: { name: "阿周", vendor: "claude" }, project: null });
+    const agyPm = ledger.createPm({ name: "阿吉", vendor: "agy", persona: "" });
+    expect(ledger.getLaunchContext(agyPm.sessionId).pm).toEqual({ id: agyPm.pm.id, name: "阿吉", vendor: "agy", persona: "", personaRevision: 0 });
     db.run("UPDATE pms SET persona = NULL WHERE id = ?", lin.pmId);
     expect(ledger.getLaunchContext(lin.sessionId).pm.persona).toBe("");
     expectLedgerError(() => ledger.getLaunchContext(999), "not_found");

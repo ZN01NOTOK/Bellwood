@@ -12,10 +12,9 @@ import { taskGraphSkillBody, taskGraphSkillCatalogEntry, taskGraphSkillMarkdown 
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import { runHub } from "../../hub/cli.ts";
 import { parseCommand } from "../../hub/parse.ts";
-import { buildFingerprintPrompt } from "../prompt.ts";
 import { openDatabase } from "../store/db.ts";
 import { migrate, type Db } from "../store/index.ts";
-import { projectContext } from "../test-helpers.ts";
+import { fingerprintPromptOf, projectContext } from "../test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
 import { createLedger, type SqliteLedger } from "./index.ts";
 import { formatUpdatedWaitingPmHint } from "./task-graphs/patch.ts";
@@ -84,7 +83,7 @@ function createPatchTestFixture(): PatchTestFixture {
   };
 
   let ledger = makeLedger(db);
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", folder: realFolder });
+  const created = ledger.createPm({ name: "小林", persona: "", folder: realFolder });
   const lin = {
     pmId: created.pm.id,
     conversationId: created.conversation.id,
@@ -569,8 +568,8 @@ describe("regression: unchanged graph.patch, slot, worker.start, and prompt-cach
     const skillEntry = taskGraphSkillCatalogEntry();
     for (const vendor of AGENT_VENDORS) {
       const ctx = projectContext({ pm: { ...projectContext().pm, vendor } });
-      const fp1 = launchFingerprint({ prompt: buildFingerprintPrompt(ctx, "/work/app"), settings: "", skills: skillEntry });
-      const fp2 = launchFingerprint({ prompt: buildFingerprintPrompt(ctx, "/work/app"), settings: "", skills: skillEntry });
+      const fp1 = launchFingerprint({ prompt: fingerprintPromptOf(ctx, "/work/app"), settings: "", skills: skillEntry });
+      const fp2 = launchFingerprint({ prompt: fingerprintPromptOf(ctx, "/work/app"), settings: "", skills: skillEntry });
       expect(fp1, vendor).toBe(fp2);
     }
   });

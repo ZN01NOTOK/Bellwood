@@ -134,6 +134,7 @@ export function startDaemonResources(options: DaemonResourcesOptions): DaemonRes
     worktrees,
     branches,
     sessionTmp: sessionScope.tmp,
+    sideChatMemory: sessionScope.sideChatMemory,
     processes,
     runDbRetention: async () => {
       const round = await runRetentionRound({

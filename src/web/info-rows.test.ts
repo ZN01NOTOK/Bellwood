@@ -6,7 +6,7 @@ import { makePersonaChange } from "./test-utils.ts";
 function baseInput(overrides: Partial<InfoRowsInput> = {}): InfoRowsInput {
   return {
     pm: { archivedAt: null },
-    persona: { text: "Keep changes small.", mode: "manage_only", changes: [makePersonaChange({ id: 1 }), makePersonaChange({ id: 2 })] },
+    persona: { text: "Keep changes small.", changes: [makePersonaChange({ id: 1 }), makePersonaChange({ id: 2 })] },
     modelText: "Opus 5.5 Max",
     folders: [{ path: "/Users/me/code/payments-api", isMain: true }],
     schedules: [{ id: 1 }, { id: 2 }],
@@ -19,21 +19,20 @@ function baseInput(overrides: Partial<InfoRowsInput> = {}): InfoRowsInput {
 }
 
 describe("infoRowsOf", () => {
-  it("returns Model, Mode, and Folders in the first group", () => {
+  it("returns Model and Folders in the first group", () => {
     const [first] = infoRowsOf(baseInput());
     expect(first).toEqual([
       { page: "model", label: "Model", value: "Opus 5.5 Max" },
-      { page: "mode", label: "Mode", value: "Orchestrate" },
       { page: "folders", label: "Folders", value: "payments-api" },
     ]);
   });
 
-  it("returns Schedules, Capabilities, Persona, Memory files, Worktree setup, and History in the second group", () => {
+  it("returns Schedules, Capabilities, Memory, Memory files, Worktree setup, and History in the second group", () => {
     const [, second] = infoRowsOf(baseInput());
     expect(second).toEqual([
       { page: "schedules", label: "Schedules", value: "2" },
       { page: "capabilities", label: "Capabilities", value: "12/14" },
-      { page: "persona", label: "Persona", value: "Set" },
+      { page: "persona", label: "Memory", value: "Set" },
       { page: "memory", label: "Memory files", value: "3" },
       { page: "worktree", label: "Worktree setup", value: "Configured" },
       { page: "history", label: "History", value: "2" },
@@ -72,10 +71,10 @@ describe("infoRowsOf", () => {
   });
 
   it("shows Set or Empty for the persona", () => {
-    const [, setRows] = infoRowsOf(baseInput({ persona: { text: "Rule 1", mode: "hands_on", changes: [] } }));
+    const [, setRows] = infoRowsOf(baseInput({ persona: { text: "Rule 1", changes: [] } }));
     expect(setRows!.find((r) => r.page === "persona")?.value).toBe("Set");
 
-    const [, emptyRows] = infoRowsOf(baseInput({ persona: { text: "   \n ", mode: "hands_on", changes: [] } }));
+    const [, emptyRows] = infoRowsOf(baseInput({ persona: { text: "   \n ", changes: [] } }));
     expect(emptyRows!.find((r) => r.page === "persona")?.value).toBe("Empty");
   });
 

@@ -126,8 +126,6 @@ function makePersonaChange(id = 1, pmId = 1): PersonaChange {
     sessionId: null,
     textBefore: "旧",
     textAfter: "新",
-    modeBefore: "manage_only",
-    modeAfter: "manage_only",
     vendorBefore: "claude",
     vendorAfter: "claude",
     modelBefore: null,
@@ -144,7 +142,6 @@ function makePersonaView(pmId: PmId, changes: PersonaChange[] = []): PersonaView
   return {
     pmId,
     text: "性格设定正文",
-    mode: "manage_only",
     vendor: "claude",
     model: null,
     effort: null,
@@ -298,7 +295,6 @@ export class FakeLedger {
       pm: {
         id: 7,
         name: input.name,
-        mode: input.mode,
         vendor: input.vendor ?? "claude",
         defaultModel: input.defaultModel ?? null,
         effort: input.effort ?? null,
@@ -408,7 +404,6 @@ export class FakeLedger {
     return {
       id: pmId,
       name: `pm-${pmId}`,
-      mode: "manage_only",
       vendor: "claude",
       defaultModel: null,
       effort: null,
@@ -453,7 +448,6 @@ export class FakeLedger {
     return {
       id: pmId,
       name: `pm-${pmId}`,
-      mode: "manage_only",
       vendor: "claude",
       defaultModel: null,
       effort: null,

@@ -364,7 +364,7 @@ function createHarness(options: {
     executor.wake();
   });
 
-  const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", vendor: "agy" });
+  const created = ledger.createPm({ name: "PM", persona: "", vendor: "agy" });
   executor.start();
 
   let seq = 0;
@@ -606,7 +606,7 @@ describe("handover vs driver startup concurrency races", () => {
     const home = mkdtempSync(join(tmpdir(), "agent-hub-owner-"));
     try {
       const ledger = createLedger(db, { pmHomeRoot: home });
-      const { pm, conversation, sessionId: s1 } = ledger.createPm({ name: "PM", mode: "manage_only", persona: "" });
+      const { pm, conversation, sessionId: s1 } = ledger.createPm({ name: "PM", persona: "" });
       const m = ledger.postUserMessage({ conversationId: conversation.id, clientId: "c1", text: "question" }).messageId;
 
       // Renew session while m is queued -> m moves to s2.
@@ -768,7 +768,7 @@ describe("handover vs driver startup concurrency races", () => {
     const home = mkdtempSync(join(tmpdir(), "agent-hub-requeue-"));
     try {
       const ledger = createLedger(db, { pmHomeRoot: home });
-      const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", vendor: "codex" });
+      const created = ledger.createPm({ name: "PM", persona: "", vendor: "codex" });
       const s1 = created.sessionId;
       const m1 = ledger.postUserMessage({ conversationId: created.conversation.id, clientId: "c1", text: "turn1" }).messageId;
       const m2 = ledger.postUserMessage({ conversationId: created.conversation.id, clientId: "c2", text: "midturn-missed" }).messageId;
@@ -826,7 +826,7 @@ describe("handover vs driver startup concurrency races", () => {
     const home = mkdtempSync(join(tmpdir(), "agent-hub-legacy-"));
     try {
       const ledger = createLedger(db, { pmHomeRoot: home });
-      const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", vendor: "agy" });
+      const created = ledger.createPm({ name: "PM", persona: "", vendor: "agy" });
       const s1 = created.sessionId;
       const mQueued = ledger.postUserMessage({ conversationId: created.conversation.id, clientId: "q1", text: "queued-legacy" }).messageId;
       const mDelivered = ledger.postUserMessage({ conversationId: created.conversation.id, clientId: "d1", text: "delivered-legacy" }).messageId;
@@ -883,7 +883,7 @@ describe("handover vs driver startup concurrency races", () => {
     try {
       let busy = true;
       const ledger = createLedger(db, { pmHomeRoot: home, isSessionBusy: () => busy });
-      const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", vendor: "agy" });
+      const created = ledger.createPm({ name: "PM", persona: "", vendor: "agy" });
       const s1 = created.sessionId;
       ledger.editPersona(created.pm.id, { vendor: "codex" }, { kind: "user" });
       expect(db.all("SELECT id FROM agent_sessions WHERE conversation_id = ?", created.conversation.id)).toHaveLength(1);
@@ -903,7 +903,7 @@ describe("handover vs driver startup concurrency races", () => {
     const home = mkdtempSync(join(tmpdir(), "agent-hub-drain-"));
     try {
       const ledger = createLedger(db, { pmHomeRoot: home, shareTmpDirs: [home] });
-      const created = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", vendor: "agy" });
+      const created = ledger.createPm({ name: "PM", persona: "", vendor: "agy" });
       const s1 = created.sessionId;
       const sample = join(home, "report.txt");
       writeFileSync(sample, "hello attachment", "utf8");

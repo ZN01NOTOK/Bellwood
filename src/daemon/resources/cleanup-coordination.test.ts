@@ -87,8 +87,8 @@ describe("same-repository cleanup and scan coordination", () => {
       worktreesDir,
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const pmA = ledger.createPm({ name: "PM-A", mode: "manage_only", persona: "", folder: repoA });
-    const pmB = ledger.createPm({ name: "PM-B", mode: "manage_only", persona: "", folder: repoB });
+    const pmA = ledger.createPm({ name: "PM-A", persona: "", folder: repoA });
+    const pmB = ledger.createPm({ name: "PM-B", persona: "", folder: repoB });
 
     const startedA = ledger.hubCall(
       pmA.sessionId,

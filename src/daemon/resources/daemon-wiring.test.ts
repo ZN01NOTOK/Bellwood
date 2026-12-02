@@ -111,8 +111,8 @@ describe("startDaemonResources", () => {
       worktreesDir: paths.worktreesDir,
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const gitPm = ledger.createPm({ name: "GitPM", mode: "manage_only", persona: "", folder: gitRepo });
-    const nonGitPm = ledger.createPm({ name: "NotesPM", mode: "manage_only", persona: "", folder: nonGitDir });
+    const gitPm = ledger.createPm({ name: "GitPM", persona: "", folder: gitRepo });
+    const nonGitPm = ledger.createPm({ name: "NotesPM", persona: "", folder: nonGitDir });
     const gitProjectId = gitPm.project!.id;
     const nonGitProjectId = nonGitPm.project!.id;
 

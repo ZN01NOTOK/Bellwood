@@ -73,7 +73,7 @@ try {
       const userSecret = `PLUM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       const modelSecret = `FIG-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       const { model, effort } = await modelFor(vendor);
-      const created = await client.createPm({ name: `技${vendor}`, mode: "hands_on", vendor, defaultModel: model, ...(effort ? { effort } : {}), persona: "回复极简。不要改自己的性格设定。" });
+      const created = await client.createPm({ name: `技${vendor}`, vendor, defaultModel: model, ...(effort ? { effort } : {}), persona: "回复极简。不要改自己的性格设定。" });
       const chat = created.conversationId;
       const cwd = query<{ cwd: string }>("SELECT cwd FROM agent_sessions WHERE conversation_id = ? ORDER BY generation LIMIT 1", chat)[0]!.cwd;
       writeSkill(cwd, "carry-user", userSecret);

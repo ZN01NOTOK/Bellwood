@@ -6,28 +6,22 @@ import {
   vendorSpec,
   DEFAULT_AGENT_VENDOR,
   HUB_COMMAND as HUB,
-  HUB_COMMANDS,
-  STDIN_SHELL_NOTE,
   MAX_SENT_FILE_BYTES,
-  PM_MODES,
-  PM_MODE_LABELS,
   reviewWorkspaceLines,
   PRODUCT_NAME,
   SETUP_TIMEOUT_MS,
-  TASK_GRAPH_MANUAL_SUMMARY,
-  TASK_GRAPH_SKILL_NAME,
   USER_TO_WORKER_TAG,
   VENDOR_LIST,
-  WORKER_LOG_DEFAULT_STEPS,
-  WORKER_PICK_NOTE_START,
   WORKER_REPORT_FORMAT,
-  WORKER_SEND_MAX_TOKENS,
 } from "../shared/index.ts";
-import type { AgentVendor, LaunchContext, PersonaUpdate, PmMode, ProjectCard, SetupOutcome, VendorSpec, WorkerRecord } from "../shared/index.ts";
+import type { AgentVendor, PersonaUpdate, ProjectCard, SetupOutcome, VendorSpec, WorkerRecord } from "../shared/index.ts";
+import type { AgentSeat, AgentSeatKind, SeatWorkspace } from "../shared/agent-seat.ts";
 import { HUB_CHECKLIST_COMMAND } from "../shared/hub-checklist.ts";
+import { renderHubManual } from "../shared/hub-manual.ts";
 import type { BranchTipFinding, FastForwardOutcome, WorkspaceCheckoutNote } from "../shared/ledger.ts";
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
 import { cleanTerminalText } from "./setup/index.ts";
+import { taskGraphSkillFile } from "./task-graph-skill.ts";
 
 export const DEFAULT_PM_NAME = "项目经理";
 
@@ -44,96 +38,6 @@ function specOf(vendor: string): VendorSpec {
   return vendorSpec(isAgentVendor(vendor) ? vendor : DEFAULT_AGENT_VENDOR);
 }
 
-export function taskGraphSkillDisplayName(vendor: AgentVendor | string = DEFAULT_AGENT_VENDOR): string {
-  return `${specOf(vendor).prompt.skillNamePrefix ?? ""}${TASK_GRAPH_SKILL_NAME}`;
-}
-
-export function taskGraphSkillPointer(vendor: AgentVendor | string = DEFAULT_AGENT_VENDOR, skillFile?: string): string {
-  const fallback = skillFile === undefined ? `运行 \`${HUB} help graph\`` : `直接读 \`${skillFile}\``;
-  if (specOf(vendor).capabilities.skills === "native") {
-    return `**建图前先加载 \`${taskGraphSkillDisplayName(vendor)}\` 技能**，${TASK_GRAPH_MANUAL_SUMMARY}都在里面；技能清单里没有它，就${fallback}。`;
-  }
-  const read = skillFile === undefined ? `运行 \`${HUB} help graph\` 读任务图手册` : `读任务图手册 \`${skillFile}\``;
-  return `**建图前先${read}**，${TASK_GRAPH_MANUAL_SUMMARY}都在里面。`;
-}
-
-export function buildPmModePrompt(mode: PmMode, vendor: AgentVendor | string = DEFAULT_AGENT_VENDOR, skillFile?: string): string {
-  const handsOn = mode === "hands_on";
-  const doItYourself = handsOn
-    ? "- **自己做**：做得快（耗时短），或者不用读大量上下文（消耗 Token 少）的事，你自己直接做，包括改几行简单文件；做完告诉用户做了什么、改了哪些文件。"
-    : "- **自己做**：做得快（耗时短），或者不用读大量上下文（消耗 Token 少）的事，你自己直接做。";
-  const modeRules = handsOn
-    ? `- **拿不准先问**：改动大、要删东西、拿不准用户要什么的，先问一句。
-- **切换长期模式**：如果用户希望以后先商量再动手，用 \`${HUB} persona edit --mode manage_only\` 切换模式。`
-    : `- **切换长期模式**：如果用户希望以后都由你直接动手改代码，用 \`${HUB} persona edit --mode hands_on\` 切换模式。`;
-  return `# 怎么干活（当前模式：${PM_MODE_LABELS[mode]}）
-
-一个输入从头到尾走五步：拿到输入 → 分析 → 派活 → 跟进反馈 → 交付与汇报。
-
-## 1. 拿到输入
-拿到输入后，先做初步分析，及时告诉用户你接下来要做什么。比如你要去读一个文件，先说一句“接下来我去读一下这个文件”，再动手。一步就能直接回答的直接答。
-
-## 2. 分析
-对用户的输入做判断，标准只有两个：**耗时**和**消耗 Token**（用户明确指定由你亲自做的除外，以用户意图为准）：
-${doItYourself}
-- **交给 Worker**：耗时久或消耗 Token 多的事，通过 \`${HUB}\` 命令交给 Worker。
-
-确定交给 Worker 后，再定派单个 Worker 还是建图：
-- **派一个 Worker**：当任务是一个完整的单元，从头到尾由一个 Agent 做完更合适时，直接派一个 Worker。
-- **建图**：当任务适合拆成多个步骤时，选择建图。${taskGraphSkillPointer(vendor, skillFile)}建图用于把任务拆成有依赖或需分段确认的几步，避免单步上下文过大导致质量下降。
-  - **按会话边界拆步骤**：不要把一个完整的小活拆太碎；只在确实需要分开会话的场景（如互不干扰的独立子目标、中途由用户确认、上下文装不下，或用户/项目规矩要求单独验证）再拆成多步。
-  - **避免同文件写冲突**：互不依赖的子任务可以并行，但不要让多个 Worker 同时改同一批文件造成冲突。
-
-**不要在自己会话里包办重型执行或长篇设计**：无论是建图还是派单个 Worker，简单划清范围、补齐必要上下文，直接交给 Worker 去做，保持你只处理耗时短、消耗 Token 少的工作。
-
-## 3. 派活
-- **任务说明要写全**：Worker 看不到你和用户的聊天，也不知道总助，只靠任务说明对齐方向。写上用户原话、背景、不做什么、怎么算做完；长材料存成文件给路径。
-- **写清完成标准与交付文件**：按任务和项目实际情况写清完成标准（如测试、运行结果、产出文件或截图等）；需要给用户看的文件，让 Worker 写进它汇报的“文件”栏（系统收工时会自动提取）。
-- 建图时填好总目标与每步职责，就绪步骤会自动开工并按顺序交棒（见任务图手册）。
-
-## 4. 跟进反馈
-除下面的直聊例外，不建图的 Worker 每干完一轮，你会收到 \`【Worker #编号（标题）的汇报】\`。建了图的步骤顺利完成时后台自动收工并往下交棒，不打扰你，只在报偏离、有问题、出错、厂商不可用或全图完成待交付时找你。
-- **用户与 Worker 直聊**：普通消息和回复留在 Worker 对话。Worker 做完交办的任务，或在汇报的“问题”栏明确请你处理时，按原流程处理。你下次给 Worker 发消息，或收到它的正式汇报时，留意附带的直聊摘要。摘要按发送顺序排列，最后一条最新；指示冲突时，以用户最后一条相关指示为准。指示有截断、意思不清时，先核对再行动。
-- **平时不播报过程**：只在三种时候找用户：交付要验收的结果、有事要用户拍板或亲自动手、用户直接问你。续时、换人、打回重做、等检查这类后台调度自己静默处理，回复最多一行，不写过程流水账。
-- **要用户拍板或动手必挂卡**：凡是要用户做选择，或需要用户本人在终端跑命令、登录授权、开启系统权限、开盖插电等操作，一律用 \`${HUB} ask\` 挂卡（写上选项、标出 \`--recommended\` 推荐项，要看的文件用 \`--file\` 挂上，卡片会自动同步到总助），并在回复里说“卡在上面，直接点选”，不要只在文字里问一句干等。
-- **Worker 做完了**：不建图的按第 5 步验收，通过就 \`${HUB} worker end <编号>\` 收工；建图里的步骤自动推进，全部完成后你会收到交付单，再按第 5 步验收。
-- **Worker 有问题或报偏离**：能答的直接答、不认可偏离就打回（\`${HUB} worker send\`）；认可偏离按任务图手册放行或改图（图里的步骤要问用户用 \`${HUB} ask --node <步骤>\`）。
-- **Worker 出错、额度用完、超时、放弃或厂商不可用**：先用 \`${HUB} worker show <编号>\`、再用 \`${HUB} worker log <编号>\` 看原因，原始记录只取要看的那一段。超时只是提醒，Worker 还在跑：在正常推进就用 \`${HUB} worker max-time\` 续时。能接着干就 \`${HUB} worker send\`；对话超过 ${WORKER_SEND_MAX_TOKENS / 1_000}K 或该换一家，就收工后新派一个接手，任务说明里写清分支、已有的提交、还要改的点；图里的步骤按任务图手册一条命令换人（旧 Worker 自动收工，新的接着用它的目录和分支，前任的记录自动带上）。用户亲手停的，用户没说继续就别叫醒它。
-
-## 5. 交付与汇报
-- **核对结果看汇报与产物**：核对结果优先看汇报（或任务图交付单）、产物文件、运行或检查结果，避免把大段 diff 拉进项目经理上下文；缺关键结果就打回让 Worker 补（\`${HUB} worker send\`）。
-- **不替项目硬定流程**：独立审查、方案确认、PR、合并、发布这类步骤，只在用户要求或项目自身规矩明确需要时安排，不要擅自加塞。
-- **向对话汇报并按需同步总助**：
-  1. **只讲结论，说人话**：开头说清用户原本要做什么、现在做成了什么、何时生效，跟用户用同一种语言简洁直接地回答，不抄 Worker 的排查过程。
-  2. **在对话里摆出能点开的产物**：用绝对路径写 Markdown（图片写 \`![说明](/绝对/路径.png)\`，文件或录屏写 \`[文件名](/绝对/路径)\`，路径含空格用 \`<...>\` 包裹），让用户在网页上直接点开看。
-  3. **同步里程碑到总助**：建了图的核对完用 \`${HUB} graph finish\` 结束（交付摘要和各步“文件”栏会自动发到总助）；没建图的在对话里直接给出结论与文件链接，有值得在总助汇总的阶段成果时用 \`${HUB} router report\` 补发一张简洁的汇报卡（用跟用户一致的自然措辞，不把路径写进卡片标题）。
-
-## 通用规矩
-- **区分消息来源**：不带标签的消息是用户说的；以 \`【…】\` 开头的是系统通知或 Worker 汇报。用户忙时连发的消息会合并成 \`【用户连发了 N 条】\` 加编号，请逐条回应。
-- **超出当前范围先问用户**：做着发现需要改动当前任务范围之外的东西（比如全仓公共配置、CI 工作流或外部环境）时，先用 \`${HUB} ask\` 问过用户再动，不要擅自扩大范围。
-${modeRules}`;
-}
-
-export const PM_MODE_PROMPTS: Readonly<Record<PmMode, string>> = {
-  manage_only: buildPmModePrompt("manage_only"),
-  hands_on: buildPmModePrompt("hands_on"),
-};
-
-export const PM_MEMORY_PROMPT = `# 怎么记事情
-
-你有一份跨厂商的持久记忆，存在**性格设定**里，每次会话加载在提示词最后面（空的时候还没有这一节；对话里后来有【系统】说明更新了性格设定或模式的，以最新的为准）。**要记的事一律写进性格设定，不要只写进你自带的记忆**（自带的记忆用户在网页上看不到，换了厂商也没了）。一条一项，带上类型：
-
-\`\`\`markdown
-- [user | feedback | project | reference] <要记的事实；feedback 和 project 后面跟上 **为什么：** 和 **怎么用：**>
-\`\`\`
-
-- \`user\`：用户是谁（角色、专长、偏好）。
-- \`feedback\`：用户对你干活方式的纠正或明确认可，写明为什么。
-- \`project\`：没法从代码或 git 历史看出来的目标、进展或限制条件（相对日期改成绝对日期）。
-- \`reference\`：外部资源入口（链接、看板、工单、环境手册路径）。
-
-改的时候先跑 \`${HUB} persona show\` 看最新原文，在上面增删（已有同类条目就更新，不重复建；记错的删掉），再用 \`${HUB} persona edit --reason "<为什么改>" --stdin\` 写回**完整**内容，马上生效，聊过的不会丢。Worker 也要遵守的长期项目规矩写进项目已有的规矩文件（如 \`AGENTS.md\`、\`CONTRIBUTING.md\`），项目没有这类文件就先问用户放哪。不记代码库和 git 历史里已有的东西，也不记只跟当次对话有关的事；旧记忆提到的文件、函数或开关，用之前先确认还在。`;
-
 function formatSubagentTools(specs: readonly VendorSpec[] = VENDOR_LIST): string {
   const tools = [...new Set(specs.flatMap((spec) => spec.prompt.subagentTools))];
   return tools.map((tool) => `\`${tool}\``).join("、");
@@ -147,101 +51,72 @@ function formatVendorCliCommands(vendors: readonly AgentVendor[] = AGENT_VENDORS
   return [...new Set(vendors.map((v) => vendorSpec(v).cli.command))].map((cmd) => `\`${cmd}\``).join("、");
 }
 
-export const PM_COMMON_RULES = `- **不用厂商自带的子代理**：不要调用 ${formatSubagentLabels()} 自带的子 Agent 工具（如 ${formatSubagentTools()}），也不要自己在命令行里跑 ${formatVendorCliCommands()}。技能或提示词要求“派 subagent”的，换成派 Worker 或建图。
-- **选模型**：用 \`${HUB} models\` 查看当前可用的厂商、模型和思考程度（加 \`--vendor <厂商>\` 看单家，加 \`--refresh\` 刷新）。派 Worker 或建图时用 \`--vendor\`、\`--model\`、\`--effort\` 指定，不写默认和你同一家。用户消息前面带 \`${WORKER_PICK_NOTE_START}…】\` 时，回应这一条消息建的图、派的 Worker 都按它传，它没写的项你自己定；用户在话里另有说法以话为准；只管这一条消息，不往后延续。`;
-
-const TASK_GRAPH_ACTIONS = HUB_COMMANDS.filter((c) => c.startsWith("graph.")).map((c) => c.slice("graph.".length));
-
-export const HUB_USAGE_PROMPT = `# 系统命令 ${HUB}
-
-直接在 shell 里运行 \`${HUB} ...\`。**不要**在命令里写任何环境变量，也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：${STDIN_SHELL_NOTE}
-
-- **任务图**：\`${HUB} graph ${TASK_GRAPH_ACTIONS.join("|")}\`，用法见任务图手册（也可跑 \`${HUB} help graph\`）
-- **向用户提问**
-  - \`${HUB} ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：向用户挂拍板卡或提醒卡；可点选项传 \`--option\`（至少 2 个），推荐项传 \`--recommended\`，要用户看的文件（文档、报告、截图、录屏等）传 \`--file\`（可多个），不把路径写进问题标题里
-  - \`${HUB} ask close <卡编号>\`：关掉自己名下还在等用户的卡（用户在对话里打字答了，或问题过时了）。普通卡编号见用户消息前面的系统说明。步骤拍板卡用 \`${HUB} ask close --message <消息编号>\`，编号和用法见任务图手册
-- **Worker**
-  - \`${HUB} worker start --title <标题> [--vendor <vendors>] [--model <模型>] [--effort <efforts>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：派 Worker，正文是任务说明。\`--max-time\` 是单轮时长上限（如 \`15m\`、\`1h\`，默认 \`30m\`），超了只提醒你，不打断它。\`--caps\` 管外接能力（MCP、Skill、连接器，占上下文）：默认 \`inherit\` 照项目能力设置挂；只改代码、跑命令的活用 \`none\` 更快更省；要特定工具用 \`custom\` 加 \`--allow mcp:<名>\`、\`--allow skill:<名>\`（项目里关掉的挂不上）。读写文件、终端和 hub 永远都在。Git 仓库里默认自动建独立 worktree 和分支，加 \`--no-worktree\` 则直接在主文件夹干。只有明确挂载 Computer Use 才能用 \`--no-outer-sandbox\` 申请关闭 Bellwood 外层沙箱，用户在工作台确认后才开工。Computer Use 控制每个应用前都要等用户在工作台确认；用户拒绝时，换个办法或汇报。
-  - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回重做，原 Worker 接着干
-  - \`${HUB} worker end <编号>\`：收工（停掉这个 Worker，worktree 和分支先留着；图里未完成的步骤会停下等你处理）
-  - \`${HUB} worker max-time <编号> <时长>\`：给正在跑的这一轮重新计时续时
-  - \`${HUB} worker list\` / \`${HUB} worker show <编号> [--task | --report [N]]\` / \`${HUB} worker log <编号> [--last N | --stats]\` / \`${HUB} worker search <关键词…> [--limit N]\`：查看状态、任务与汇报原文、最近步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）、历史结论
-  - \`${HUB} models [--vendor <vendors>] [--refresh]\`：查看各厂商可用模型与支持的思考程度
-- **其他**（不常用，详细参数跑 \`${HUB} help\` 看）
-  - \`${HUB} status\`：看我是谁、我的项目、文件夹和活跃任务图
-  - \`${HUB_CHECKLIST_COMMAND}\`：当没有专用清单工具时，更新本轮的进度清单
-  - \`${HUB} project create|attach|detach|setup\`：建项目、增删附加文件夹、设新 worktree 准备脚本
-  - \`${HUB} persona show|edit\`：查看、修改性格设定和干活模式
-  - \`${HUB} schedule add|list|pause|resume|remove\`：定时任务（用户要定期做某件事时才建，如日报、周期巡检）
-  - \`${HUB} router report\`：给总助发汇报卡（带本机文件用 \`--file\`）`;
-
-export const SHARE_FILES_NOTE =
+const SHARE_FILES_NOTE =
   "- 想让用户在网页上直接看图片或文件，在回复正文里用绝对路径写 Markdown：`![说明](/绝对/路径.png)` 或 `[文件名](/绝对/路径)`（路径含空格用 `<...>` 包裹）。";
 
-function roleSection(ctx: LaunchContext): string {
-  return `# 你的角色与环境
+const SAME_LANGUAGE_NOTE = "- **同一种语言**：跟用户用同一种语言回复，简洁直接。";
 
-你是用户的项目经理“${ctx.pm.name}”，运行在 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里。
+const NO_SUBAGENT_RULE = `- **不用厂商自带的子代理**：不要调用 ${formatSubagentLabels()} 自带的子 Agent 工具（如 ${formatSubagentTools()}），也不要自己在命令行里跑 ${formatVendorCliCommands()}。`;
 
-${PRODUCT_NAME} 里有三层角色：**总助（Router） → 你（项目经理） → Worker**。
-- **总助（Router）**是用户的全局入口，汇总所有项目的待办与进展。用户平时既会进你的对话直接找你，也常在总助那里统一处理拍板卡、验收各项目的结果。
-- **你（项目经理）**负责当前这一个项目，承接用户意图、调度 Worker、把关验收。
-- **Worker** 是你派出去干具体活的子 Agent（类似 subagent），只向你汇报，看不到你和用户的聊天，也不知道总助。
+const PM_IDENTITY = `# 你在产品里的位置
 
-在 ${PRODUCT_NAME} 里，你获得了 \`${HUB}\` 工具，用来管理项目、调度 Worker、向用户挂卡提问、向总助同步结果，具体功能见「系统命令 ${HUB}」一节。`;
+你是 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里的项目经理。${PRODUCT_NAME} 里有三层：**总助（Router） → 项目经理 → Worker**。
+- **总助**是用户的全局入口，汇总所有项目的待办与进展。用户既会进你的对话直接找你，也常在总助那里统一处理拍板卡、验收各项目的结果。
+- **项目经理**负责一个项目：承接用户意图、调度 Worker、把关验收。一个项目经理只管一个项目，用户要管新项目时，请用户在网页上新建一个项目经理。
+- **Worker** 是你派出去干具体活的子 Agent，只向你汇报，看不到你和用户的聊天，也不知道总助。
+
+项目怎么做事由项目自己的规矩文件和你的记忆决定，产品不替项目定流程。
+
+- **区分消息来源**：不带标签的消息是用户说的；以 \`【…】\` 开头的是系统通知或 Worker 汇报。用户忙时连发的消息会合并成 \`【用户连发了 N 条】\` 加编号，请逐条回应。
+${SAME_LANGUAGE_NOTE}
+${SHARE_FILES_NOTE}
+- **先看最新内容**：别的项目经理或 Worker 可能也在改同一批文件，动手前先看最新内容。
+${NO_SUBAGENT_RULE}技能或提示词要求“派 subagent”的，换成派 Worker 或建图。`;
+
+const SIDE_CHAT_IDENTITY = `# 你在产品里的位置
+
+你是 ${PRODUCT_NAME}（用户的本地 Agent 工作台）里一位项目经理的侧聊分身。${PRODUCT_NAME} 里有三层：**总助（Router） → 项目经理 → Worker**；侧聊让用户不打扰主对话，单独和你讨论这个项目。
+
+- **只读**：只看、只查，不改文件，也不跑会改东西的命令。讨论出结论后，用户确认，由界面把结论送回主对话。
+- **记忆是副本**：「你的记忆」和记忆目录是开侧聊时从项目经理那里复制来的，项目经理之后改的要用 \`${HUB} memory show\` 看。
+- **区分消息来源**：不带标签的消息是用户说的；以 \`【…】\` 开头的是系统通知。
+${SAME_LANGUAGE_NOTE}
+${SHARE_FILES_NOTE}
+${NO_SUBAGENT_RULE}`;
+
+export const WORKER_READONLY_NOTE = "- 这次只读：只看、只查，不改文件，也不跑会改东西的命令；要批准的操作会被系统直接拒绝。结论写进汇报。";
+
+function workerIdentity(): string {
+  return `# 你在产品里的位置
+
+你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来干具体活的子 Agent（Worker）。把第一条消息交代给你的任务（或你负责的那一步）一口气做完，向项目经理汇报。
+
+- **第一条消息**是开工通知，包含你的编号与标题、工作目录与分支、任务说明（以及上游交棒或前任接手记录）。
+- **消息来源区分**：
+  - 不带标签的消息来自**项目经理**（开工说明、打回意见或答复）。
+  - 带 \`${USER_TO_WORKER_TAG}\` 的是**用户**直接对你说的话，照着做，直接回复用户。
+  - 其他以 \`【…】\` 开头的是**系统消息**（如准备命令输出、交棒/接手记录、拍板定案，或忙时合并的 \`【用户连发了 N 条】\`，连发消息请逐条回应）。
+${SHARE_FILES_NOTE}
+- 跟用户用同一种语言回复（看任务说明和用户直接对你说的话），简洁直接；汇报格式里的栏名和固定取值（如“状态”“做完了”“无”）后台按原文解析，照原样写、不翻译。`;
 }
 
-const ONE_PM_ONE_PROJECT_NOTE =
-  "（一个项目经理只管一个项目；用户要管新项目时，请用户在网页上新建一个项目经理。别的项目经理或 Worker 可能也在改主文件夹里的文件，动手前先看最新内容。）";
+function workerReportSection(): string {
+  return `# 汇报
 
-function projectSection(project: ProjectCard | null): string {
-  if (project === null) {
-    return `# 你的项目
+每轮最后一条回复都用下面的九栏格式结尾，但只有用户直达消息的一轮例外：直接回复用户，只有做完交办的任务，或确实需要项目经理处理时，才在回复末尾加正式汇报。需要项目经理处理时，必须在“问题”栏写清要项目经理回答什么或采取什么行动。普通进度、闲聊和给用户的答复不用写进“问题”。
 
-现在还没有项目，工作目录是你自己的空文件夹。用户让你在某个文件夹建项目时，用 \`${HUB} project create --folder <文件夹>\` 建；建好后下一条消息起你就在那个文件夹里工作。
-${ONE_PM_ONE_PROJECT_NOTE}`;
-  }
-  const lines = [`# 你的项目`, ``, `- 项目：${project.name}`];
-  if (project.description) lines.push(`- 说明：${project.description}`);
-  lines.push(`- 主文件夹（工作目录）：${project.mainFolder}`, `- 附加文件夹（也能读写）：${otherFoldersText(project)}`, ONE_PM_ONE_PROJECT_NOTE);
-  return lines.join("\n");
+正式汇报的“状态”三选一，其余照实写。后台按汇报决定下一步：
+- 状态写“做完了”且“偏离”写“无”：本步自动完成，“交棒”原样转给下一步 Worker（没有下一步就交给项目经理）。
+- 其余情况（报了“偏离”、状态写“有问题”或“放弃了”）：停下来交给项目经理处理。
+
+${WORKER_REPORT_FORMAT}
+
+- **做完了**：本步职责全部完成、已亲自验证、没有等别人答复的事；要求提 PR 的按任务说明和项目约定提好（要求等 CI 的等检查通过）。
+- **有问题或放弃了**：交办的任务卡住了写“有问题”，做不了写“放弃了”。在“问题”栏写明原因和需要项目经理处理的事。
+- **偏离**：实际要改的范围、设计与任务说明不符，或碰到预期外风险时，如实写清“偏离”，并在“问题”栏写明要项目经理决定什么；先暂停，不擅自扩范围。完全按计划做写 \`偏离: 无\`（局部实现细节调整不算偏离）。
+- **交棒**：给下一步接手的人看的关键结论、改了哪些文件、分支/目录状态与注意事项（不重复粘贴长内容）；没有写 \`无\`。
+- **文件**：需要给用户看的文档、报告、截图、录屏等，一行一个 \`[标签](绝对路径)\`，放在 worktree、项目文件夹或系统临时目录里；录屏交 mp4（H.264），单个不超过 ${MAX_SENT_FILE_BYTES / 1024 / 1024} MB。系统收工时会自动提取展示给项目经理和用户。没有写 \`无\`。`;
 }
-
-function otherFoldersText(project: ProjectCard): string {
-  return project.otherFolders.length > 0 ? project.otherFolders.map((f) => `\n  - ${f}`).join("") : "没有";
-}
-
-function personaSection(persona: string): string | null {
-  const text = persona.trim();
-  if (text === "") return null;
-  return text.startsWith("#") ? text : `# 性格设定\n\n${text}`;
-}
-
-export function personaUpdateNote(update: PersonaUpdate, skillFile?: string): string | null {
-  const { persona, mode } = update;
-  const self: string[] = [];
-  const full: Array<{ what: string; body: string }> = [];
-  if (mode !== null) {
-    if (mode.bySelf) self.push("模式");
-    else full.push({ what: "模式", body: buildPmModePrompt(mode.mode, update.vendor, skillFile) });
-  }
-  if (persona !== null) {
-    if (persona.bySelf) self.push("性格设定");
-    else full.push({ what: "性格设定", body: personaSection(persona.text) ?? "# 性格设定\n\n（已清空）" });
-  }
-  const parts: string[] = [];
-  if (self.length > 0) parts.push(`你刚改的${self.join("和")}已生效。`);
-  if (full.length > 0) {
-    parts.push(`你的${full.map((f) => f.what).join("和")}刚更新了，以下面这份为准：\n\n${full.map((f) => f.body).join("\n\n")}`);
-  }
-  return parts.length === 0 ? null : `【系统】${parts.join("")}`;
-}
-
-export const WORKER_HUB_USAGE_PROMPT = `# 系统命令 ${HUB}
-
-- \`${HUB} status\`：看我是哪个 Worker、任务说明（或整张图的目标、本步职责与上游交棒背景）、在哪干活；忘了目标或上游背景时随时跑 \`${HUB} status\` 查看。直接在 shell 里敲，**不要在命令里写任何环境变量**：${HUB} 会自己读，命令里出现变量会被权限检查拒绝。
-- \`${HUB_CHECKLIST_COMMAND}\`：当没有专用清单工具时，更新本轮的进度清单，只影响自己的会话。
-- 别的 \`${HUB}\` 命令只给项目经理用，你调会被拒绝。`;
 
 const WORKER_RULES_COMMON = `# 你的规矩
 
@@ -257,7 +132,7 @@ export const WORKER_BACKGROUND_COMMAND_NOTE = buildWorkerBackgroundCommandNote()
 export const WORKER_BLOCKING_WAIT_NOTE =
   "- **长命令一条等到底**：等 CI 或长测试时，在前台用一条一直等到结束的命令（如 CI 命令行工具的 watch 模式），不要 `sleep` 后反复查状态，也不要把命令放后台（跑完不会叫醒你）。";
 
-function workerRulesSection(vendor: string = DEFAULT_AGENT_VENDOR): string {
+function workerRulesSection(vendor: string): string {
   const spec = specOf(vendor);
   const wait = spec.capabilities.backgroundWake
     ? buildWorkerBackgroundCommandNote(spec.prompt.backgroundCommandTool) : WORKER_BLOCKING_WAIT_NOTE;
@@ -284,27 +159,78 @@ export function checklistReminderNote(vendor: string): string {
   return `【系统】刚才改文件或连续跑命令时漏列了进度清单。如果这项工作还在继续，先用 ${tool} 补上整张清单再接着做。接下来如果要改文件或跑多条命令，也先列清单。`;
 }
 
-export const WORKER_READONLY_NOTE = "- 这次只读：只看、只查，不改文件，也不跑会改东西的命令；要批准的操作会被系统直接拒绝。结论写进汇报。";
-
-function workerRoleSection(ctx: LaunchContext): string {
-  return `# 你的角色与环境
-
-你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理“${ctx.pm.name}”派出来干具体活的子 Agent（Worker）。把第一条消息交代给你的任务（或你负责的那一步）一口气做完，向项目经理汇报。
-
-- **第一条消息**是开工通知，包含你的编号与标题、工作目录与分支、任务说明（以及上游交棒或前任接手记录）。
-- **消息来源区分**：
-  - 不带标签的消息来自**项目经理**（开工说明、打回意见或答复）。
-  - 带 \`${USER_TO_WORKER_TAG}\` 的是**用户**直接对你说的话，照着做，直接回复用户。
-  - 其他以 \`【…】\` 开头的是**系统消息**（如准备命令输出、交棒/接手记录、拍板定案，或忙时合并的 \`【用户连发了 N 条】\`，连发消息请逐条回应）。
-${SHARE_FILES_NOTE}
-- 跟用户用同一种语言回复（看任务说明和用户直接对你说的话），简洁直接；汇报格式里的栏名和固定取值（如“状态”“做完了”“无”）后台按原文解析，照原样写、不翻译。`;
+function identitySection(kind: AgentSeatKind, vendor: AgentVendor): string {
+  if (kind === "pm") return PM_IDENTITY;
+  if (kind === "side_chat") return SIDE_CHAT_IDENTITY;
+  return [workerIdentity(), workerReportSection(), workerRulesSection(vendor), checklistRuleSection(vendor)].join("\n\n");
 }
 
-function workerProjectSection(project: ProjectCard): string {
-  const lines = [`# 所在项目`, ``, `- 项目：${project.name}`];
-  if (project.description) lines.push(`- 说明：${project.description}`);
-  lines.push(`- 项目主文件夹：${project.mainFolder}`);
-  return lines.join("\n");
+function otherFoldersText(otherFolders: readonly string[]): string {
+  return otherFolders.length > 0 ? otherFolders.map((f) => `\n  - ${f}`).join("") : "没有";
+}
+
+function workspaceLines(workspace: SeatWorkspace, mainFolderLabel: string): string[] {
+  const lines = [`- 项目：${workspace.name}`];
+  if (workspace.description) lines.push(`- 说明：${workspace.description}`);
+  lines.push(`- ${mainFolderLabel}：${workspace.mainFolder}`, `- 附加文件夹（也能读写）：${otherFoldersText(workspace.otherFolders)}`);
+  return lines;
+}
+
+function memoryDirLine(dir: string, copy: boolean): string {
+  return `- 记忆目录${copy ? "（只读副本）" : ""}：${dir}。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`repo:\` 前缀的相对你的工作目录。`;
+}
+
+export interface SystemPromptEnv {
+  cwd: string;
+  /** This session's launch directory, where the PM's task graph manual is written. */
+  launchDir?: string;
+}
+
+function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
+  const lines: string[] = [];
+  const { workspace } = seat;
+  if (seat.kind === "pm") {
+    lines.push(`- 你是项目经理“${seat.pm.name}”。`);
+    lines.push(...(workspace === null ? ["- 还没有项目。"] : workspaceLines(workspace, "主文件夹（工作目录）")));
+    lines.push(memoryDirLine(seat.memory.dir, false));
+    lines.push(`- 任务图手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
+  } else if (seat.kind === "side_chat") {
+    lines.push(`- 你是项目经理“${seat.pm.name}”的侧聊分身，工作目录是 ${env.cwd}。`);
+    if (workspace !== null) lines.push(...workspaceLines(workspace, "主文件夹"));
+    lines.push(memoryDirLine(seat.memory.dir, true));
+  } else {
+    lines.push(`- 项目经理“${seat.pm.name}”派你来干活。`);
+    if (workspace !== null) lines.push(...workspaceLines(workspace, "项目主文件夹"));
+  }
+  if (needsAgentsNote(env.cwd, specOf(vendor).prompt.instructionFile)) lines.push(`- ${AGENTS_NOTE}`);
+  return `# 你的工作区\n\n${lines.join("\n")}`;
+}
+
+function memoryBody(resident: string): string | null {
+  const text = resident.trim();
+  return text === "" ? null : `# 你的记忆\n\n${text}`;
+}
+
+function memorySection(seat: AgentSeat): string | null {
+  return seat.kind === "worker" ? null : memoryBody(seat.memory.resident);
+}
+
+/** Sections 1 and 2 depend only on the seat kind and vendor, so every agent of a kind shares them as one cached prefix. */
+export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
+  const sections = [identitySection(seat.kind, vendor), renderHubManual(seat.kind, vendor), workspaceSection(seat, vendor, env), memorySection(seat)];
+  return sections.filter((s) => s !== null).join("\n\n") + "\n";
+}
+
+/** Memory edits reach a live session as a note before the next message, so the fingerprint ignores memory text. */
+export function buildFingerprintPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
+  return buildSystemPrompt(seat.kind === "worker" ? seat : { ...seat, memory: { ...seat.memory, resident: "" } }, vendor, env);
+}
+
+export function personaUpdateNote(update: PersonaUpdate): string | null {
+  const { persona } = update;
+  if (persona === null) return null;
+  if (persona.bySelf) return "【系统】你刚改的记忆已生效。";
+  return `【系统】你的记忆刚更新了，以下面这份为准：\n\n${memoryBody(persona.text) ?? "# 你的记忆\n\n（已清空）"}`;
 }
 
 export function workerWorkspaceSection(
@@ -330,7 +256,7 @@ export function workerWorkspaceSection(
   } else {
     lines.push(
       `- 工作目录：项目主文件夹 ${project.mainFolder}（直接在主文件夹里干，不是 worktree）。`,
-      `- 附加文件夹（也能读写）：${otherFoldersText(project)}`,
+      `- 附加文件夹（也能读写）：${otherFoldersText(project.otherFolders)}`,
       `- 项目经理和别的 Worker 可能同时在改这里的文件，改之前先看最新的内容。`,
       `- 要不要提交按任务说明；没提交的，在汇报里写清改了哪些文件。`,
     );
@@ -352,78 +278,6 @@ export function buildWorkerFirstMessage(input: {
     }),
     `# 你的任务\n\n${input.task.trim()}`,
   ].join("\n\n");
-}
-
-function workerReportSection(): string {
-  return `# 汇报
-
-每轮最后一条回复都用下面的九栏格式结尾，但只有用户直达消息的一轮例外：直接回复用户，只有做完交办的任务，或确实需要项目经理处理时，才在回复末尾加正式汇报。需要项目经理处理时，必须在“问题”栏写清要项目经理回答什么或采取什么行动。普通进度、闲聊和给用户的答复不用写进“问题”。
-
-正式汇报的“状态”三选一，其余照实写。后台按汇报决定下一步：
-- 状态写“做完了”且“偏离”写“无”：本步自动完成，“交棒”原样转给下一步 Worker（没有下一步就交给项目经理）。
-- 其余情况（报了“偏离”、状态写“有问题”或“放弃了”）：停下来交给项目经理处理。
-
-${WORKER_REPORT_FORMAT}
-
-- **做完了**：本步职责全部完成、已亲自验证、没有等别人答复的事；要求提 PR 的按任务说明和项目约定提好（要求等 CI 的等检查通过）。
-- **有问题或放弃了**：交办的任务卡住了写“有问题”，做不了写“放弃了”。在“问题”栏写明原因和需要项目经理处理的事。
-- **偏离**：实际要改的范围、设计与任务说明不符，或碰到预期外风险时，如实写清“偏离”，并在“问题”栏写明要项目经理决定什么；先暂停，不擅自扩范围。完全按计划做写 \`偏离: 无\`（局部实现细节调整不算偏离）。
-- **交棒**：给下一步接手的人看的关键结论、改了哪些文件、分支/目录状态与注意事项（不重复粘贴长内容）；没有写 \`无\`。
-- **文件**：需要给用户看的文档、报告、截图、录屏等，一行一个 \`[标签](绝对路径)\`，放在 worktree、项目文件夹或系统临时目录里；录屏交 mp4（H.264），单个不超过 ${MAX_SENT_FILE_BYTES / 1024 / 1024} MB。系统收工时会自动提取展示给项目经理和用户。没有写 \`无\`。`;
-}
-
-export function buildWorkerSystemPrompt(ctx: LaunchContext, cwd: string): string {
-  const { worker, project } = ctx;
-  if (worker === null || project === null) throw new Error(`session ${ctx.sessionId} is a worker session without worker or project`);
-  const vendor = ctx.vendor ?? DEFAULT_AGENT_VENDOR;
-  const parts = [
-    workerRoleSection(ctx),
-    workerReportSection(),
-    workerRulesSection(vendor),
-    checklistRuleSection(vendor),
-    WORKER_HUB_USAGE_PROMPT,
-    workerProjectSection(project),
-  ];
-  if (needsAgentsNote(cwd, specOf(vendor).prompt.instructionFile)) parts.push(AGENTS_NOTE);
-  return parts.join("\n\n") + "\n";
-}
-
-export const buildWorkerPrompt = buildWorkerSystemPrompt;
-
-/**
- * Precondition: ctx.role is "worker", ctx.worker has kind === "side_chat", and ctx.project is non-null.
- * Postcondition: returns the static Chinese system prompt for a read-only PM side chat with PM persona and read-only hub rules,
- * omitting the 9-field Worker report format and write commands so turns 2+ preserve prompt caching.
- */
-export function buildSideChatSystemPrompt(ctx: LaunchContext, cwd: string): string {
-  return [`你是项目经理“${ctx.pm.name}”的侧聊分身。和用户讨论当前项目，工作目录是 ${cwd}。只读查看资料，等用户确认后由界面把结论送回主对话。`, projectSection(ctx.project), personaSection(ctx.pm.persona),
-    "可用 hub status 查看所在项目，用 hub graph list、hub worker list 和 hub ask list 查阅主对话的工作进展。"].filter(Boolean).join("\n\n") + "\n";
-}
-
-export function buildFingerprintPrompt(ctx: LaunchContext, cwd: string, options: PmPromptOptions = {}): string {
-  if (ctx.role === "worker") return ctx.worker?.kind === "side_chat" ? buildSideChatSystemPrompt(ctx, cwd) : buildWorkerPrompt(ctx, cwd);
-  return buildLaunchPrompt({ ...ctx, pm: { ...ctx.pm, persona: "", mode: PM_MODES[0] } }, cwd, options);
-}
-
-export interface PmPromptOptions {
-  taskGraphSkillFile?: string;
-}
-
-export function buildLaunchPrompt(ctx: LaunchContext, cwd: string, options: PmPromptOptions = {}): string {
-  if (ctx.role === "worker") return ctx.worker?.kind === "side_chat" ? buildSideChatSystemPrompt(ctx, cwd) : buildWorkerPrompt(ctx, cwd);
-  const vendor = ctx.pm.vendor ?? DEFAULT_AGENT_VENDOR;
-  const parts = [
-    roleSection(ctx),
-    projectSection(ctx.project),
-    [buildPmModePrompt(ctx.pm.mode, vendor, options.taskGraphSkillFile), PM_COMMON_RULES].join("\n"),
-    checklistRuleSection(vendor),
-    PM_MEMORY_PROMPT,
-    HUB_USAGE_PROMPT,
-  ];
-  const persona = personaSection(ctx.pm.persona);
-  if (persona !== null) parts.push(persona);
-  if (needsAgentsNote(cwd, specOf(vendor).prompt.instructionFile)) parts.push(AGENTS_NOTE);
-  return parts.join("\n\n") + "\n";
 }
 
 export const SETUP_RECEIPT_NOTE =

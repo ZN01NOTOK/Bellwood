@@ -82,9 +82,9 @@ async function backToSettingsSummary(user: ReturnType<typeof userEvent.setup>, p
   await user.click(within(page).getByRole("button", { name: "Back to Info" }));
 }
 
-/** 性格设定那一组的“保存”（改了才有）。 */
+/** 记忆那一组的“保存”（改了才有）。 */
 function textSave(page: HTMLElement): HTMLElement | null {
-  return within(groupIn(page, "Persona")).queryByRole("button", { name: "Save" });
+  return within(groupIn(page, "Memory")).queryByRole("button", { name: "Save" });
 }
 
 /** 厂商下拉应列出的显示名：按名单顺序逐家取（以后接入新厂商不用改这里）。 */
@@ -155,19 +155,18 @@ describe("Sidebar", () => {
 });
 
 describe("New project manager", () => {
-  it("名字必填；模式默认选中“只管理”；提交发 POST /api/pms，成功后跳到它的私聊", async () => {
+  it("名字必填；没有模式选择器；提交发 POST /api/pms，成功后跳到它的私聊", async () => {
     const user = userEvent.setup();
     const ws = await boot();
     await user.click(screen.getByRole("button", { name: "New project manager" }));
     const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    expect(within(dialog).getByRole("combobox", { name: "Mode" })).toHaveTextContent("Orchestrate");
-    expect(within(dialog).getByRole("combobox", { name: "Mode" })).not.toHaveTextContent("Hands-on");
+    expect(within(dialog).queryByRole("combobox", { name: "Mode" })).toBeNull();
     // 名字空：不能提交
     expect(within(dialog).getByRole("button", { name: "Create" })).toBeDisabled();
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "  阿明 ");
     await user.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1));
-    expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({ name: "阿明", mode: "manage_only", vendor: "claude", persona: "" });
+    expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({ name: "阿明", vendor: "claude", persona: "" });
     // 服务端先把变化推过来，响应随后到
     push(ws, changeOf(11, "pm.created", { pm: makePm({ id: 50, name: "阿明" }) }));
     push(ws, changeOf(12, "conversation.created", { conversation: makeConvSnapshot([], { conversation: { id: 50, pmId: 50, title: "阿明" } }).conversation }));
@@ -267,14 +266,12 @@ describe("New project manager", () => {
     expect(screen.getByRole("region", { name: "阿明" })).toBeInTheDocument();
   });
 
-  it("选“自己也干活”、改性格设定、选模型和思考程度：请求体带上", async () => {
+  it("改记忆、选模型和思考程度：请求体带上", async () => {
     const user = userEvent.setup();
     await boot();
     await user.click(screen.getByRole("button", { name: "New project manager" }));
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "阿明");
-    await user.click(within(dialog).getByRole("combobox", { name: "Mode" }));
-    await user.click(await screen.findByRole("option", { name: /Hands-on/ }));
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
     // 打包的名单列出名单里的每一家厂商：显示厂商下拉（默认 Claude Code）；模型默认 / Fable / Opus / Sonnet / Haiku / 自定义；思考程度默认 / low～max
     const vendor = within(dialog).getByRole("combobox", { name: "Provider" });
@@ -288,14 +285,13 @@ describe("New project manager", () => {
     expect(effort).toHaveTextContent("Default");
     await pickOption(user, model, "Opus");
     await pickOption(user, effort, "High");
-    const persona = within(dialog).getByRole("textbox", { name: "Persona" });
-    expect(persona).toHaveValue("");
-    await user.type(persona, "话少");
+    const memory = within(dialog).getByRole("textbox", { name: "Memory" });
+    expect(memory).toHaveValue("");
+    await user.type(memory, "话少");
     await user.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({
       name: "阿明",
-      mode: "hands_on",
       vendor: "claude",
       defaultModel: "opus",
       effort: "high",
@@ -400,7 +396,6 @@ describe("New project manager", () => {
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/pms$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/pms$/)[0]?.body).toEqual({
       name: "阿明",
-      mode: "manage_only",
       vendor: "claude",
       persona: "",
       folder: "~/code/foo",
@@ -624,20 +619,18 @@ describe("资料页", () => {
     expect(within(panel).queryByRole("navigation", { name: "Folder path" })).toBeNull();
   });
 
-  it("点头像打开：头像和名字在上面，下面是项目名；工作方式、性格设定正文、项目和文件夹、修改记录", async () => {
+  it("点头像打开：头像和名字在上面，下面是项目名；记忆正文、项目和文件夹、修改记录，且没有模式行", async () => {
     const user = userEvent.setup();
     await boot();
     api.getPersona = () => ({
       status: 200,
-      body: makePersonaView({ pmId: 1, text: "说大白话", mode: "hands_on", changes: [oneChange], revertableChangeId: 5 }),
+      body: makePersonaView({ pmId: 1, text: "说大白话", changes: [oneChange], revertableChangeId: 5 }),
     });
     const page = await pmChat(user);
     expect(within(page).getByRole("heading", { level: 1, name: "小林" })).toBeInTheDocument();
     // 项目名只在头部出现一次
     expect(within(page).getByText("foo", { selector: "p" })).toBeInTheDocument();
-    await openSettingsPage(user, page, /^Mode(?:,|$)/);
-    expect(within(groupIn(page, "Mode")).getByRole("radio", { name: "Hands-on" })).toBeChecked();
-    await backToSettingsSummary(user, page);
+    expect(within(settingsPagesNav(page)).queryByRole("button", { name: /^Mode(?:,|$)/ })).toBeNull();
     await openSettingsPage(user, page, /^Folders/);
     // 文件夹一组：一个文件夹一行，名字 + 路径（悬停看全），主文件夹在前、标出来
     const folders = within(groupIn(page, "Folders")).getAllByRole("listitem");
@@ -668,10 +661,10 @@ describe("资料页", () => {
     const nav = await within(page).findByRole("navigation", { name: "Project manager settings pages" });
     const rowGroups = Array.from(nav.querySelectorAll<HTMLElement>("[data-info-group]"));
     expect(rowGroups.map((group) => within(group).getAllByRole("button").map((button) => button.getAttribute("aria-label")?.split(",")[0]))).toEqual([
-      ["Model", "Mode", "Folders"],
-      ["Schedules", "Capabilities", "Persona", "Memory files", "Worktree setup", "History"],
+      ["Model", "Folders"],
+      ["Schedules", "Capabilities", "Memory", "Memory files", "Worktree setup", "History"],
     ]);
-    for (const title of ["Model", "Mode", "Folders", "Schedules"]) {
+    for (const title of ["Model", "Folders", "Schedules"]) {
       await openSettingsPage(user, page, new RegExp(`^${title}(?:,|$)`));
       expect(within(page).getByRole("heading", { name: title })).toBeInTheDocument();
       expect(groupIn(page, title)).toBeInTheDocument();
@@ -679,12 +672,12 @@ describe("资料页", () => {
     }
     expect(within(page).queryByText("Agent")).not.toBeInTheDocument();
     expect(within(page).queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
-    await openSettingsPage(user, page, /^Persona/);
-    expect(groupIn(page, "Persona")).toHaveClass("info-sec");
-    expect(groupIn(page, "Persona").lastElementChild?.className).not.toContain("border-2");
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    expect(groupIn(page, "Memory")).toHaveClass("info-sec");
+    expect(groupIn(page, "Memory").lastElementChild?.className).not.toContain("border-2");
   });
 
-  it("性格设定：改了才出现“保存”，改回原样又没了；保存发 PUT 只带 text，存好后按钮没了，修改记录多一条", async () => {
+  it("记忆：改了才出现“保存”，改回原样又没了；保存发 PUT 只带 text，存好后按钮没了，修改记录多一条", async () => {
     const user = userEvent.setup();
     await boot();
     const first = makePersonaView({ pmId: 1, text: "旧", changes: [] });
@@ -703,9 +696,9 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^History/);
     expect(within(groupIn(page, "History")).getByText("No changes yet")).toBeInTheDocument();
     await backToSettingsSummary(user, page);
-    await openSettingsPage(user, page, /^Persona/);
-    const box = await within(page).findByRole("textbox", { name: "Persona" });
-    expect(box).toHaveAttribute("placeholder", "No persona yet");
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    const box = await within(page).findByRole("textbox", { name: "Memory" });
+    expect(box).toHaveAttribute("placeholder", "No memory yet");
     expect(box).toHaveClass("info-field");
     await waitFor(() => expect(box).toHaveValue("旧"));
     expect(textSave(page)).not.toBeInTheDocument();
@@ -726,48 +719,21 @@ describe("资料页", () => {
     expect(within(log).getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("性格设定保存失败（400）：在这一组里显示原因，输入的内容还在，可以再保存", async () => {
+  it("记忆保存失败（400）：在这一组里显示原因，输入的内容还在，可以再保存", async () => {
     const user = userEvent.setup();
     await boot();
-    api.putPersona = () => ({ status: 400, body: { error: "性格设定太长", code: "invalid" } });
+    api.putPersona = () => ({ status: 400, body: { error: "记忆太长", code: "invalid" } });
     const page = await pmChat(user);
-    await openSettingsPage(user, page, /^Persona/);
-    const box = await within(page).findByRole("textbox", { name: "Persona" });
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    const box = await within(page).findByRole("textbox", { name: "Memory" });
     await user.type(box, "加一句");
     await user.click(textSave(page)!);
-    expect(await within(groupIn(page, "Persona")).findByRole("alert")).toHaveTextContent("性格设定太长");
+    expect(await within(groupIn(page, "Memory")).findByRole("alert")).toHaveTextContent("记忆太长");
     expect(box).toHaveValue(`${makePersonaView().text}加一句`);
     expect(textSave(page)).toBeEnabled();
   });
 
-  it("工作方式：点了马上存（PUT 只带 mode），不用按保存", async () => {
-    const user = userEvent.setup();
-    await boot();
-    api.putPersona = (_id, body) => ({ status: 200, body: { changed: true, persona: makePersonaView({ pmId: 1, mode: body.mode ?? "manage_only" }) } });
-    const page = await pmChat(user);
-    await openSettingsPage(user, page, /^Mode(?:,|$)/);
-    await user.click(within(page).getByRole("radio", { name: "Hands-on" }));
-    expect(within(page).getByRole("radio", { name: "Hands-on" })).toBeChecked();
-    await waitFor(() => expect(api.callsTo("PUT", /persona$/)).toHaveLength(1));
-    expect(api.callsTo("PUT", /persona$/)[0]?.body).toEqual({ mode: "hands_on" });
-    expect(within(page).getByRole("radio", { name: "Hands-on" })).toBeChecked();
-  });
-
-  it("工作方式存失败：退回原来的选择，在这一组里显示原因", async () => {
-    const user = userEvent.setup();
-    await boot();
-    api.putPersona = () => ({ status: 409, body: { error: "有 Worker 在跑，不能改", code: "conflict" } });
-    const page = await pmChat(user);
-    await openSettingsPage(user, page, /^Mode(?:,|$)/);
-    await user.click(within(page).getByRole("radio", { name: "Hands-on" }));
-    expect(await within(groupIn(page, "Mode")).findByRole("alert")).toHaveTextContent("有 Worker 在跑，不能改");
-    expect(within(page).getByRole("radio", { name: "Orchestrate" })).toBeChecked();
-    await backToSettingsSummary(user, page);
-    await openSettingsPage(user, page, /^Model/);
-    expect(within(groupIn(page, "Model")).queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("撤销最近一次：发 revert，性格设定改回去，记录多一条；409 显示“只能撤销最近一次”", async () => {
+  it("撤销最近一次：发 revert，记忆改回去，记录多一条；409 显示“只能撤销最近一次”", async () => {
     const user = userEvent.setup();
     await boot();
     let view = makePersonaView({ pmId: 1, text: "新", changes: [oneChange], revertableChangeId: 5 });
@@ -792,19 +758,19 @@ describe("资料页", () => {
     await user.click(within(page).getByRole("button", { name: "Undo" }));
     expect(await within(page).findByRole("alert")).toHaveTextContent("Only the latest change can be undone");
     await backToSettingsSummary(user, page);
-    await openSettingsPage(user, page, /^Persona/);
-    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Persona" })).toHaveValue("旧"));
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("旧"));
   });
 
-  it("pm.updated：别处改了性格设定（比如项目经理自己改的），资料页重新拉", async () => {
+  it("pm.updated：别处改了记忆（比如项目经理自己改的），资料页重新拉", async () => {
     const user = userEvent.setup();
     const ws = await boot();
     const page = await pmChat(user);
-    await openSettingsPage(user, page, /^Persona/);
-    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Persona" })).toHaveValue(makePersonaView().text));
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue(makePersonaView().text));
     api.getPersona = () => ({ status: 200, body: makePersonaView({ pmId: 1, text: "别人改的", changes: [oneChange], revertableChangeId: 5 }) });
     push(ws, changeOf(11, "pm.updated", { pm: makePm({ id: 1, name: "小林" }) }));
-    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Persona" })).toHaveValue("别人改的"));
+    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("别人改的"));
     expect(api.callsTo("GET", /^\/api\/pms\/1\/persona$/)).toHaveLength(2);
   });
 
@@ -812,8 +778,8 @@ describe("资料页", () => {
     const user = userEvent.setup();
     const ws = await boot();
     const page = await pmChat(user);
-    await openSettingsPage(user, page, /^Persona/);
-    const box = await within(page).findByRole("textbox", { name: "Persona" });
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    const box = await within(page).findByRole("textbox", { name: "Memory" });
     await user.type(box, "我的");
     api.getPersona = () => ({ status: 200, body: makePersonaView({ pmId: 1, text: "别人改的" }) });
     push(ws, changeOf(11, "pm.updated", { pm: makePm({ id: 1, name: "小林" }) }));
@@ -829,8 +795,8 @@ describe("资料页", () => {
     expect(await within(page).findByRole("alert")).toBeInTheDocument();
     api.getPersona = () => ({ status: 200, body: makePersonaView({ pmId: 1, text: "好了" }) });
     await user.click(within(page).getByRole("button", { name: "Retry" }));
-    await openSettingsPage(user, page, /^Persona/);
-    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Persona" })).toHaveValue("好了"));
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("好了"));
   });
 
   it("请求挂住（连接静默断了）：超时后显示“请求超时”和重试，不一直 Loading；重试成功后显示正文", async () => {
@@ -844,8 +810,8 @@ describe("资料页", () => {
     expect(await within(page).findByRole("alert")).toHaveTextContent("请求超时");
     api.getPersona = () => ({ status: 200, body: makePersonaView({ pmId: 1, text: "好了" }) });
     await user.click(within(page).getByRole("button", { name: "Retry" }));
-    await openSettingsPage(user, page, /^Persona/);
-    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Persona" })).toHaveValue("好了"));
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    await waitFor(() => expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("好了"));
   });
 
   it("还没有项目：Folders 显示无文件夹、无 Worktree setup 入口；关掉回到原来的对话", async () => {
@@ -1164,8 +1130,8 @@ describe("资料页：Agent 一组（厂商、模型、思考程度）", () => {
     expect(combo(page, "Effort")).toHaveTextContent("Max");
     expect(modelSave(page)).not.toBeInTheDocument();
     await backToSettingsSummary(user, page);
-    await openSettingsPage(user, page, /^Mode(?:,|$)/);
-    expect(within(groupIn(page, "Mode")).queryByRole("alert")).not.toBeInTheDocument();
+    await openSettingsPage(user, page, /^Memory(?:,|$)/);
+    expect(within(groupIn(page, "Memory")).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("Custom: 选了之后多一行模型名（光标在里面），不发请求；没填或字符不对时 Save 禁用；填对后点 Save 或回车提交完整模型名", async () => {
@@ -1312,7 +1278,7 @@ describe("资料页：Agent 一组（厂商、模型、思考程度）", () => {
     await user.click(modelSave(page1)!);
     expect(await within(groupIn(page1, "Model")).findByRole("alert")).toBeInTheDocument();
     await backToSettingsSummary(user, page1);
-    expect(within(settingsPagesNav(page1)).getByRole("button", { name: /Persona/ })).toHaveTextContent("Set");
+    expect(within(settingsPagesNav(page1)).getByRole("button", { name: /^Memory(?:,|$)/ })).toHaveTextContent("Set");
 
     await user.click(inNav(/阿周/));
     await user.click(screen.getByRole("button", { name: "View 阿周's profile" }));
@@ -1811,7 +1777,7 @@ describe("弹窗：标题和底部按钮固定，只有中间滚动", () => {
     await user.click(within(dialog).getByRole("button", { name: "More settings" }));
     const body = dialog.querySelector<HTMLElement>("[data-slot=dialog-body]")!;
     expect(body).toHaveClass("overflow-y-auto");
-    expect(body).toContainElement(within(dialog).getByRole("textbox", { name: "Persona" }));
+    expect(body).toContainElement(within(dialog).getByRole("textbox", { name: "Memory" }));
     const create = within(dialog).getByRole("button", { name: "Create" });
     expect(body).not.toContainElement(create);
     expect(create.closest("[data-slot=dialog-footer]")).not.toBeNull();

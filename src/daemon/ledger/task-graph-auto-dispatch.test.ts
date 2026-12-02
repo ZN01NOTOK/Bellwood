@@ -26,7 +26,7 @@ import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import { scopeAllowsWrite, workerWriteScope } from "../../shared/write-scope.ts";
 import { addWorktree, resolveBranchTip } from "../git/index.ts";
 import { createWorktreeCreateHandler } from "../handlers.ts";
-import { buildLaunchPrompt } from "../prompt.ts";
+import { systemPromptOf } from "../test-helpers.ts";
 import { createSessionStore, migrate, type Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createResolveFolder } from "./files.ts";
@@ -132,7 +132,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     });
     ledger.onActionEnqueued((a) => enqueued.push(a));
 
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "严谨", folder: repoDir });
+    const created = ledger.createPm({ name: "林经理", persona: "严谨", folder: repoDir });
     lin = {
       pmId: created.pm.id,
       conversationId: created.conversation.id,
@@ -290,7 +290,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     expect(firstWorkerMessageOf(w1Id).text).toContain(w1Row.branch);
     expect(firstWorkerMessageOf(w1Id).text).toContain("修复总助时间流翻页游标乱序，补回归测试。");
     expect(firstWorkerMessageOf(w1Id).text).toContain("修好翻页游标比较逻辑并提 PR。");
-    expect(buildLaunchPrompt(ledger.getLaunchContext(workerSessionOf(w1Id).id), w1Row.worktree_path)).not.toContain(
+    expect(systemPromptOf(ledger.getLaunchContext(workerSessionOf(w1Id).id), w1Row.worktree_path)).not.toContain(
       "修好翻页游标比较逻辑并提 PR。",
     );
 
@@ -368,7 +368,7 @@ describe("编排简化第 5a 步：自动开工、同线续目录、多路交棒
     // 动态目标/职责/目录与上游交棒统一在第一条消息里各出现一次（静态系统提示词不重复带）
     expect(w2Row.task).toContain("重点核查游标边界与空页退化。");
     expect(w2Row.task).not.toContain(REVIEW_CHECKLIST);
-    const w2SysPrompt = buildLaunchPrompt(ledger.getLaunchContext(w2Sess.id), w2Row.worktree_path);
+    const w2SysPrompt = systemPromptOf(ledger.getLaunchContext(w2Sess.id), w2Row.worktree_path);
     expect(w2SysPrompt).not.toContain("重点核查游标边界与空页退化。");
     expect(w2FirstMsg.text).toContain("【系统：交棒】");
     expect(w2FirstMsg.text).toContain(`Worker #${w2Id}（补边界用例）`);

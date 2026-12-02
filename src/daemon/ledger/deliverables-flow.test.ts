@@ -65,7 +65,7 @@ describe("交付物", () => {
       models: { current: () => null, availability: () => "available" },
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const created = ledger.createPm({ name: "林经理", mode: "manage_only", persona: "", folder });
+    const created = ledger.createPm({ name: "林经理", persona: "", folder });
     lin = { pmId: created.pm.id, conversationId: created.conversation.id, sessionId: created.sessionId };
   });
 

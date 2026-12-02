@@ -24,7 +24,7 @@ async function inFreshSmoke(outcomes: Outcome[], name: string, fn: (smoke: Smoke
 
 /** 用界面接口建一个带主文件夹的项目经理，返回它的对话编号。 */
 async function pmWithFolder(smoke: Smoke, name: string, folder: string): Promise<number> {
-  const { conversationId } = await smoke.client.createPm({ name, mode: "hands_on", defaultModel: MODEL, persona: `${name}：简洁、直接。`, folder });
+  const { conversationId } = await smoke.client.createPm({ name, defaultModel: MODEL, persona: `${name}：简洁、直接。`, folder });
   return conversationId;
 }
 
@@ -91,13 +91,13 @@ export async function runM2(outcomes: Outcome[], only: (name: string) => boolean
       const chat = smoke.privateId;
       await smoke.ask(
         chat,
-        `以后你所有回复都用 Markdown 列表（每条以“- ”开头）。请用 ${hub} persona edit 记下来：先 ${hub} persona show 看原文，在原文基础上加这条要求，用 --stdin 和 heredoc 提交，理由写“用户要求用列表”。记好后回复“记好了”。`,
+        `以后你所有回复都用 Markdown 列表（每条以“- ”开头）。请用 ${hub} memory set 记下来：先 ${hub} memory show 看原文，在原文基础上加这条要求，用 --stdin 和 heredoc 提交，理由写“用户要求用列表”。记好后回复“记好了”。`,
       );
       const session = smoke.sessionRow();
       const edits = smoke.query<{ actor: string; text_after: string; text_before: string }>("SELECT actor, text_before, text_after FROM persona_changes");
       expect(edits.length === 1 && edits[0]!.actor === "pm", `persona_changes 不对：${JSON.stringify(edits.map((e) => e.actor))}`);
       expect(edits[0]!.text_after !== edits[0]!.text_before && edits[0]!.text_after.includes("列表"), "新性格设定里没有“列表”");
-      expect(hubCalls(smoke).some((c) => c.command === "persona.edit" && c.ok === 1), `hub_calls 里没有成功的 persona.edit：${JSON.stringify(hubCalls(smoke))}`);
+      expect(hubCalls(smoke).some((c) => c.command === "memory.set" && c.ok === 1), `hub_calls 里没有成功的 memory.set：${JSON.stringify(hubCalls(smoke))}`);
       const denials = smoke.permissionDenials(session.id);
       expect(denials.length === 0, `有调用被权限拦了：${denials.join(" | ")}`);
       const pidBefore = smoke.sessionRow().pid;
@@ -107,9 +107,9 @@ export async function runM2(outcomes: Outcome[], only: (name: string) => boolean
       expect(smoke.sessionRow().pid === pidBefore, `进程换了（${pidBefore} → ${smoke.sessionRow().pid}）：改性格设定不该重启`);
       const texts = smoke.writtenTexts(session.id);
       expect(!texts.some((t) => t.includes(RELAUNCH_NOTE)), "不该有 RELAUNCH_NOTE");
-      expect(texts.at(-1)!.includes("【系统】你刚改的性格设定已生效。"), `下一条前面没有“已生效”：${texts.at(-1)}`);
+      expect(texts.at(-1)!.includes("【系统】你刚改的记忆已生效。"), `下一条前面没有“已生效”：${texts.at(-1)}`);
       expect(looksLikeList(reply), `回复不是列表：${reply}`);
-      return "persona.edit 成功（actor: pm），没重启，下一条带“已生效”，回复是列表";
+      return "memory.set 成功（actor: pm），没重启，下一条带“已生效”，回复是列表";
     });
   }
 

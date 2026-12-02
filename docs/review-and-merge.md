@@ -43,7 +43,7 @@ The author runs these before handing off and the verifier runs them again for th
 
 ### Prompt-cache preservation
 
-When a change touches session prompts, vendor launch arguments, or tool and MCP definitions, compare before and after `TokenUsage.cacheRead` from real sessions for every affected vendor under comparable conditions (same vendor, same model, comparable session and warm-up), on the testbed if unavailable locally. Skip this check for other changes. A measured regression of `TokenUsage.cacheRead` fails the verdict and blocks merge. When an affected vendor cannot run either locally or on the testbed, the Project Manager asks the user with a decision card for that vendor; without explicit approval the verdict is `FAIL`, and an approval is recorded with the decision card ID and the user's exact quote in the PR body.
+When a change touches session prompts, vendor launch arguments, or tool and MCP definitions, compare before and after `TokenUsage.cacheRead` from real sessions for every affected vendor under comparable conditions (same vendor, same model, comparable session and warm-up), on the testbed if unavailable locally. Skip this check for other changes. A measured regression of `TokenUsage.cacheRead` fails the verdict and blocks merge. When a change shortens the stable prefix, a regression means a lower `hit(t)` on single-request turns or a higher `uncached(t)`, not a lower absolute `cacheRead`. When an affected vendor cannot run either locally or on the testbed, the Project Manager asks the user with a decision card for that vendor; without explicit approval the verdict is `FAIL`, and an approval is recorded with the decision card ID and the user's exact quote in the PR body.
 
 ### Updating tests and `REVIEW.md`
 

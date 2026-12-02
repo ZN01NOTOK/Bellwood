@@ -24,7 +24,7 @@ it.skipIf(process.platform === "win32")("recovers the PTY's detached child after
   mkdirSync(join(root, "sibling"));
   const db = openTestDb();
   const ledger = createLedger(db, { dataHome: join(root, "state"), pmHomeRoot: join(root, "pms"), personasDir: root });
-  const pm = ledger.createPm({ name: "Test", mode: "manage_only", persona: "Testing" });
+  const pm = ledger.createPm({ name: "Test", persona: "Testing" });
   ledger.hubCall(pm.sessionId, "project.create", { folder: project });
   const folder = db.get<{ id: number }>("SELECT id FROM project_folders WHERE is_main = 1")!;
   const nonce = randomUUID();

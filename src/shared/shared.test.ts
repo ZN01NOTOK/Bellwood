@@ -1,7 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ACTION_RETRY,
-  DEFAULT_PM_MODE,
   DRIVER_ERROR_CODES,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
@@ -14,8 +13,6 @@ import {
   MAX_NAME_CHARS,
   MAX_PERSONA_BYTES,
   PERSONA_ACTORS,
-  PM_MODES,
-  PM_MODE_LABELS,
   PROJECT_STATUSES,
   SYSTEM_EVENTS,
   SYSTEM_MESSAGE_PREFIX,
@@ -334,14 +331,6 @@ describe("M2：额度", () => {
 });
 
 describe("M2：枚举", () => {
-  it("两种模式，默认只管理", () => {
-    expect(PM_MODES).toEqual(["manage_only", "hands_on"]);
-    expect(DEFAULT_PM_MODE).toBe("manage_only");
-    expect(PM_MODE_LABELS.manage_only).toBe("只管理");
-    expect(PM_MODE_LABELS.hands_on).toBe("自己也干活");
-    expect(isOneOf(PM_MODES, "default")).toBe(false);
-  });
-
   it("项目状态、改性格设定的人", () => {
     expect(PROJECT_STATUSES).toEqual(["active", "archived", "deleted"]);
     expect(PERSONA_ACTORS).toEqual(["user", "pm", "file"]);
@@ -529,8 +518,8 @@ describe("M2：agent 接口", () => {
       "project.attach",
       "project.detach",
       "project.setup",
-      "persona.show",
-      "persona.edit",
+      "memory.show",
+      "memory.set",
       "worker.start",
       "worker.send",
       "worker.max-time",
@@ -834,8 +823,8 @@ describe("M3：hub 命令按角色放行", () => {
       "project.attach": ["pm"],
       "project.detach": ["pm"],
       "project.setup": ["pm"],
-      "persona.show": ["pm"],
-      "persona.edit": ["pm"],
+      "memory.show": ["pm"],
+      "memory.set": ["pm"],
       "worker.start": ["pm"],
       "worker.send": ["pm"],
       "worker.max-time": ["pm"],
@@ -872,7 +861,7 @@ describe("M3：hub 命令按角色放行", () => {
       "graph.finish": ["pm"],
     });
     expect(hubCommandAllowed("worker", "status")).toBe(true);
-    expect(hubCommandAllowed("worker", "persona.edit")).toBe(false);
+    expect(hubCommandAllowed("worker", "memory.set")).toBe(false);
     expect(hubCommandAllowed("worker", "worker.start")).toBe(false);
     expect(hubCommandAllowed("worker", "schedule.add")).toBe(false);
     expect(hubCommandAllowed("pm", "schedule.add")).toBe(true);
@@ -1052,7 +1041,7 @@ describe("Router 与任务图同源待决模型（decisions.ts & limits.ts）", 
 
   it("pendingDecisionsOf：汇聚 waiting_user 门禁与无 gateRef 的独立待决项，自动去重，且 WeakMap 保持引用稳定", () => {
     const snap: Parameters<typeof pendingDecisionsOf>[0] = {
-      pms: [{ id: 1, name: "小林", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 }],
+      pms: [{ id: 1, name: "小林", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 }],
       projects: [{ id: 2, name: "导出模块", description: null, status: "active", pmId: 1, conversationId: 1, setupCommand: null, createdAt: 1, updatedAt: 1 }],
       conversations: [
         {

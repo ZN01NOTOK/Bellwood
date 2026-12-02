@@ -7,7 +7,7 @@ import { isAgentVendor, type AgentVendor } from "../../shared/vendors.ts";
 import { ForkUnsupportedError, findForker, forkSourceOf } from "./forker.ts";
 import type { ForkerRegistry, SessionForker } from "./forker.ts";
 import { FORKERS } from "./forkers.ts";
-import { withPmMemoryAddDir } from "../driver/pm-memory-dirs.ts";
+import { withMemoryAddDirs } from "../driver/pm-memory-dirs.ts";
 
 export interface HandoverRunnerOptions {
   ledger: LedgerHandoverWork;
@@ -125,7 +125,7 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
     const { signal } = run.controller;
     let copy: { forker: SessionForker; handle: ForkHandle } | null = null;
     try {
-      const sessionWithMemory = withPmMemoryAddDir(job.session, options.pmMemoryDir);
+      const sessionWithMemory = withMemoryAddDirs(job.session, options.pmMemoryDir);
       const { vendor } = sessionWithMemory;
       const rawExe = isAgentVendor(vendor) ? executablePaths[vendor] : "";
       const resolvedExe = typeof rawExe === "function" ? rawExe() : rawExe;

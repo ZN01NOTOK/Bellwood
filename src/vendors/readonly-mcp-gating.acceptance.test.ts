@@ -156,7 +156,7 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
       sessionId: 11 as SessionId,
       conversationId: 1 as never,
       role: "worker",
-      pm: { id: 1 as never, name: "PM", mode: "hands_on", persona: "", personaRevision: 1 },
+      pm: { id: 1 as never, name: "PM", persona: "", personaRevision: 1 },
       project: { id: 1 as never, name: "proj", description: null, mainFolder: projectDir, otherFolders: [] },
       worker: { id: 2005 as never, title: "ro-mcp", readonly: true, branch: null, status: "running" } as never,
       ...overrides,

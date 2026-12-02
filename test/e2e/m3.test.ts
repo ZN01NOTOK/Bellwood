@@ -84,7 +84,7 @@ function repo(name: string): string {
 
 /** 带主文件夹的项目经理。 */
 async function pmWithProject(client: Client, dir: string) {
-  const { pmId, conversationId } = await client.createPm({ name: "小林", mode: "manage_only", persona: "小林的习惯", folder: dir });
+  const { pmId, conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯", folder: dir });
   const project = (await client.state()).projects.find((p) => p.pmId === pmId)!;
   return { pmId, conversationId, projectId: project.id };
 }
@@ -175,7 +175,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
           turns: [
             {
               steps: [
-                { bash: `${hub} persona edit --reason 试试 --stdin <<'EOF'\n我想改\nEOF` },
+                { bash: `${hub} memory set --reason 试试 --stdin <<'EOF'\n我想改\nEOF` },
                 { bash: `${hub} status` },
                 { bash: `printf 'hello\\n' >> README.md && ${commit("hello")}` },
                 { text: report("加好了") },
@@ -210,7 +210,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
     // 前三条是派活和 Worker 这一轮敲的；之后项目经理收到汇报还会打回
     expect(query<{ command: string; ok: number; error_code: string | null }>("SELECT command, ok, error_code FROM hub_calls ORDER BY id").slice(0, 3)).toEqual([
       { command: "worker.start", ok: 1, error_code: null },
-      { command: "persona.edit", ok: 0, error_code: "forbidden" },
+      { command: "memory.set", ok: 0, error_code: "forbidden" },
       { command: "status", ok: 1, error_code: null },
     ]);
 
@@ -301,7 +301,7 @@ describe("M3 端到端：Worker", { timeout: 40_000 }, () => {
         { defaultTurn: { steps: [{ bash: "printf 'note\\n' > notes.txt" }, { text: report("写好了") }] } },
       ),
     );
-    const b = await client.createPm({ name: "阿周", mode: "hands_on", persona: "阿周的习惯", folder: gitDir });
+    const b = await client.createPm({ name: "阿周", persona: "阿周的习惯", folder: gitDir });
     await client.post(b.conversationId, "派个 Worker 写笔记，就在主文件夹里");
     await waitLines(client, b.conversationId, "report", 1);
     const second = workerRows()[1]!;

@@ -76,7 +76,6 @@ function setupEnv() {
   });
   const created = ledger.createPm({
     name: "Lin",
-    mode: "manage_only",
     vendor: "claude",
     persona: "Concise",
     folder: mainDir,

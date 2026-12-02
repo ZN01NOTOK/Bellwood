@@ -188,6 +188,12 @@ export function codexReadonlyConfig(policy: ReadonlyPolicy): Record<string, unkn
     filesystem[scope.dataDir] = "none";
     for (const p of [...scope.readable, ...scope.connectable]) filesystem[p] = "read";
   }
+  if (policy.isolatedReadDir !== undefined) {
+    filesystem[policy.isolatedReadDir.root] = "none";
+    if (policy.isolatedReadDir.allow !== undefined) {
+      filesystem[policy.isolatedReadDir.allow] = "read";
+    }
+  }
   const config: Record<string, unknown> = {
     default_permissions: CODEX_READONLY_PROFILE,
     [`permissions.${CODEX_READONLY_PROFILE}.extends`]: ":read-only",

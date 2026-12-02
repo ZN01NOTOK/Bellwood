@@ -19,7 +19,7 @@ before(async () => {
   await page.goto(app.loginUrl);
   const response = await page.request.post(app.origin + "/api/pms", {
     headers: { origin: app.origin },
-    data: { name: "Terminal input", persona: "Test", mode: "manage_only", folder: app.sampleProjectDir },
+    data: { name: "Terminal input", persona: "Test", folder: app.sampleProjectDir },
   });
   assert.equal(response.ok(), true, await response.text());
   const { pmId } = await response.json();

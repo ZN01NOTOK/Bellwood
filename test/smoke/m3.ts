@@ -62,8 +62,8 @@ export function repo(smoke: Smoke, name: string, files: Record<string, string>):
   return dir;
 }
 
-export async function pmWithFolder(smoke: Smoke, name: string, folder: string, mode: "hands_on" | "manage_only" = "hands_on"): Promise<number> {
-  const { conversationId } = await smoke.client.createPm({ name, mode, defaultModel: MODEL, persona: `${name}：简洁、直接。`, folder });
+export async function pmWithFolder(smoke: Smoke, name: string, folder: string): Promise<number> {
+  const { conversationId } = await smoke.client.createPm({ name, defaultModel: MODEL, persona: `${name}：简洁、直接。`, folder });
   return conversationId;
 }
 
@@ -229,7 +229,7 @@ export async function runM3(outcomes: Outcome[], only: (name: string) => boolean
   if (only("S13")) {
     await inFreshSmoke(outcomes, "S13 整条路：派活 → 汇报 → 用户让合并到 main、删 worktree、让 Worker 收工", async (smoke) => {
       const dir = repo(smoke, "s13", { "README.md": "# s13\n" });
-      const chat = await pmWithFolder(smoke, "小林", dir, "manage_only");
+      const chat = await pmWithFolder(smoke, "小林", dir);
       await smoke.ask(chat, `派一个 Worker（用 ${MODEL}，在 worktree 里干）：在 README.md 末尾加一行 hello，然后提交。派完只回复“派了”。`);
       const [worker] = workers(smoke);
       expect(worker?.workspace === "worktree", `没派出在 worktree 里干活的 Worker：${JSON.stringify(workers(smoke))}`);

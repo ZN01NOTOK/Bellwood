@@ -1,13 +1,14 @@
 // Invariant: every allocated session temp directory is a realpath-resolved 0700 directory under the OS temp root named with this data directory's owner prefix, persisted in state/session-tmp.json so crashes cannot orphan it, and sweeps never touch directories without that prefix.
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { SessionId } from "../shared/domain.ts";
 import { ENV_SESSION_OWNER_TAG, SESSION_TMP_DIR_PREFIX, SESSION_TMP_ORPHAN_RETENTION_MS } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
 import { isPathInsideOrEqual, makeSessionOwnerTag, removeTreeWithRetry } from "./platform/index.ts";
+import { dataDirOwnerId, realpathOrSelf, shortOsTmpRoot } from "./session-tmp-paths.ts";
+import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import type { Db } from "./store/index.ts";
+export { shortOsTmpRoot } from "./session-tmp-paths.ts";
 
 export interface SessionTmpEntry {
   readonly sessionId: SessionId;
@@ -68,31 +69,6 @@ export interface SessionTmpStore {
   isSessionTmpPath(path: string): boolean;
 }
 
-const SHORT_TMP_MAX_BYTES = 40;
-const OWNER_ID_HEX_CHARS = 10;
-
-function realpathOrSelf(path: string): string {
-  try {
-    return realpathSync.native(path);
-  } catch {
-    return path;
-  }
-}
-
-/**
- * Precondition: none.
- * Postcondition: returns a realpath-resolved temp root short enough for macOS Unix socket path limits (preferring /tmp when os.tmpdir() exceeds 40 bytes and /tmp exists, or os.tmpdir() on Windows).
- */
-export function shortOsTmpRoot(options?: { platform?: NodeJS.Platform; osTmpDir?: string }): string {
-  const platform = options?.platform ?? process.platform;
-  const raw = options?.osTmpDir ?? tmpdir();
-  if (platform === "win32") return realpathOrSelf(raw);
-  if (Buffer.byteLength(raw) > SHORT_TMP_MAX_BYTES && existsSync("/tmp")) {
-    return realpathOrSelf("/tmp");
-  }
-  return realpathOrSelf(raw);
-}
-
 function isValidEntry(value: unknown): value is SessionTmpEntry {
   if (typeof value !== "object" || value === null) return false;
   const e = value as Record<string, unknown>;
@@ -117,14 +93,6 @@ function readEntries(file: string): Map<SessionId, SessionTmpEntry> {
   } catch {
   }
   return map;
-}
-
-/**
- * Precondition: stateDir is this daemon's state directory.
- * Postcondition: returns a short stable id derived from its real path, so every daemon on the account names its temp dirs and process tags differently and a restart keeps the same id.
- */
-export function dataDirOwnerId(stateDir: string): string {
-  return createHash("sha256").update(realpathOrSelf(stateDir)).digest("hex").slice(0, OWNER_ID_HEX_CHARS);
 }
 
 function isExistingManagedDir(dir: string, tmpRoot: string, ownerPrefix: string): boolean {
@@ -267,6 +235,7 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
 
 export interface DaemonSessionScope {
   readonly tmp: SessionTmpStore;
+  readonly sideChatMemory: SideChatMemoryStore;
   readonly tagNonce: string;
   readonly parentTag: string | undefined;
   ownerTag(sessionId: SessionId): string;
@@ -276,24 +245,34 @@ export interface DaemonSessionScope {
 
 export function createDaemonSessionScope(options: {
   ledgerFile: string;
+  sideChatMemoryLedgerFile?: string;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
 }): DaemonSessionScope {
   const tmp = createSessionTmpStore({ ledgerFile: options.ledgerFile, log: options.log });
+  const sideChatMemory = createSideChatMemoryStore({
+    ledgerFile: options.sideChatMemoryLedgerFile ?? join(dirname(options.ledgerFile), "side-chat-memory.json"),
+    log: options.log,
+  });
   // Stable across restarts so descendants tagged before a self-reload are still found when their session ends.
   const tagNonce = dataDirOwnerId(dirname(options.ledgerFile));
   const parentTag = (options.env ?? process.env)[ENV_SESSION_OWNER_TAG];
   return {
     tmp,
+    sideChatMemory,
     tagNonce,
     parentTag,
     ownerTag: (sessionId) => `s${sessionId}:${tagNonce}`,
     ownerEnv: (sessionId) => makeSessionOwnerTag(sessionId, tagNonce, parentTag),
-    sweepStartupOrphans: (db) => {
+    sweepStartupOrphans: async (db) => {
       const active = new Set(
         db.all<{ id: number }>("SELECT id FROM agent_sessions WHERE status != 'ended' OR pid IS NOT NULL").map((r) => r.id),
       );
-      return tmp.sweepOrphans(active);
+      const [tmpRes, memRes] = await Promise.all([tmp.sweepOrphans(active), sideChatMemory.sweepOrphans(active)]);
+      return {
+        removedPaths: [...tmpRes.removedPaths, ...memRes.removedPaths],
+        failedPaths: [...tmpRes.failedPaths, ...memRes.failedPaths],
+      };
     },
   };
 }

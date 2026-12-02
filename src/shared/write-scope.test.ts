@@ -61,6 +61,15 @@ describe("workerWriteScope", () => {
     expect(commandMayWriteOutsideScope("cd /d C:\\Users\\alice\\.agent-hub\\state && echo x > a.txt", winScope, ownWt, winHome)).toBe(true);
     expect(commandMayWriteOutsideScope(`cd /d ${ownWt}\\src && echo x > a.txt`, winScope, ownWt, winHome)).toBe(false);
   });
+
+  it("deniedRoots（如侧聊记忆副本根）永不可写，即使 cwd 落在其中也不放行", () => {
+    const scmemRoot = "/private/tmp/bw-scmem-1234567890";
+    const scoped = workerWriteScope({ role: "worker", dataDir, cwd, deniedRoots: [scmemRoot] })!;
+    expect(scoped.deniedRoots).toEqual([scmemRoot]);
+    expect(scopeAllowsWrite(scoped, `${scmemRoot}/deadbeef/MEMORY.md`, cwd, home)).toBe(false);
+    expect(scopeAllowsWrite(scoped, scmemRoot, cwd, home)).toBe(false);
+    expect(workerWriteScope({ role: "worker", dataDir, cwd: `${scmemRoot}/sub`, deniedRoots: [scmemRoot] })?.writableDirs).toEqual([]);
+  });
 });
 
 describe("workerWriteScope：数据目录读边界（readScope）", () => {

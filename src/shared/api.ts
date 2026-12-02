@@ -10,7 +10,6 @@ import type {
   PmId,
   PmMemoryFileDetail,
   PmMemoryFilesList,
-  PmMode,
   Project,
   ProjectFolder,
   ProjectFolderId,
@@ -265,7 +264,6 @@ export type ApiErrorCode = LedgerErrorCode | "device_offline" | "device_not_foun
 
 export interface CreatePmRequest {
   name: string;
-  mode: PmMode;
   vendor?: AgentVendor;
   defaultModel?: string | null;
   effort?: string | null;
@@ -283,7 +281,6 @@ export type PersonaResponse = PersonaView;
 
 export interface EditPersonaRequest {
   text?: string;
-  mode?: PmMode;
   vendor?: AgentVendor;
   model?: string | null;
   effort?: string | null;

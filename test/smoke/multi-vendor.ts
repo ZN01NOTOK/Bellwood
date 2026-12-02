@@ -70,7 +70,6 @@ try {
   const agyOk = await scenario(outcomes, "MV1 真 agy 项目经理：启动、init 更新会话 ID、跑 hub status 并回复落库", async () => {
     const created = await client.createPm({
       name: "阿吉",
-      mode: "hands_on",
       vendor: "agy",
       defaultModel: "gemini-3.8-flash",
       effort: "low",
@@ -118,7 +117,6 @@ try {
 
     const created = await client.createPm({
       name: "小科",
-      mode: "hands_on",
       vendor: "codex",
       defaultModel: codexModel,
       effort: "low",
@@ -158,7 +156,6 @@ try {
     const piModel = process.env.AGENT_HUB_PI_MODEL || "deepseek/deepseek-flash";
     const created = await client.createPm({
       name: "小派",
-      mode: "hands_on",
       vendor: "pi",
       defaultModel: piModel,
       effort: "low",
@@ -197,7 +194,6 @@ try {
   const deepseekOk = await scenario(outcomes, "MV4 真 deepseek 项目经理：dsh ACP 握手、跑 hub status 并回复落库", async () => {
     const created = await client.createPm({
       name: "小深",
-      mode: "hands_on",
       vendor: "deepseek",
       defaultModel: "deepseek-flash",
       effort: "low",
@@ -245,7 +241,6 @@ try {
 
     const created = await client.createPm({
       name: "小游",
-      mode: "hands_on",
       vendor: "cursor",
       defaultModel: cursorModel,
       effort: null,

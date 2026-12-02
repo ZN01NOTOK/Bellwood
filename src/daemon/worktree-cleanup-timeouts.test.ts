@@ -119,7 +119,7 @@ describe("background cleanup timeout defaults", () => {
       worktreesDir,
       resolveFolder: createResolveFolder({ dataHome, userHome: root }),
     });
-    const pm = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", folder: repo });
+    const pm = ledger.createPm({ name: "PM", persona: "", folder: repo });
 
     const spawn = async (title: string) => {
       const started = ledger.hubCall(

@@ -43,6 +43,7 @@ import type {
 } from "../../shared/resources.ts";
 import { normalizePathForComparison } from "../platform/index.ts";
 import type { SessionTmpStore } from "../session-tmp.ts";
+import type { SideChatMemoryStore } from "../side-chat-memory.ts";
 import type { Db } from "../store/index.ts";
 import { branchDecisionProjectId, type BranchCleanup } from "./branch-cleanup.ts";
 import type { ResourceDecisionsStore } from "./decisions.ts";
@@ -95,6 +96,7 @@ export interface ResourceInspectorDeps {
   readonly worktrees: WorktreeResourcePort;
   readonly branches: BranchCleanup;
   readonly sessionTmp: SessionTmpStore;
+  readonly sideChatMemory?: SideChatMemoryStore;
   readonly processes: ProcessResourcePort;
   readonly runDbRetention: () => Promise<{ rows: number; pages: number }>;
   readonly runFileCleanup: () => Promise<{ removedFiles: number }>;
@@ -340,11 +342,16 @@ async function scanDirectories(
 
 async function scanOrphanTempDirs(
   sessionTmp: SessionTmpStore,
+  sideChatMemory: SideChatMemoryStore | undefined,
   activeSessionIds: ReadonlySet<number>,
   signal: AbortSignal,
 ): Promise<HeldTempDirResource[]> {
   const held: HeldTempDirResource[] = [];
-  for (const entry of sessionTmp.listTracked()) {
+  const entries = [
+    ...sessionTmp.listTracked().map((entry) => ({ entry, prefix: "" })),
+    ...(sideChatMemory?.listTracked() ?? []).map((entry) => ({ entry, prefix: "scmem:" })),
+  ];
+  for (const { entry, prefix } of entries) {
     if (signal.aborted) break;
     if (activeSessionIds.has(entry.sessionId)) continue;
     if (!existsSync(entry.path)) continue;
@@ -356,7 +363,7 @@ async function scanOrphanTempDirs(
     const name = basename(entry.path);
     held.push({
       kind: "temp_dir",
-      targetKey: name,
+      targetKey: `${prefix}${name}`,
       reason: "orphaned_temp_dir",
       label: name,
       projectId: null,
@@ -439,7 +446,7 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
       scanDirectories(deps, signal),
       deps.worktrees.inspectHeldWorktrees(),
       deps.branches.inspect(),
-      scanOrphanTempDirs(deps.sessionTmp, activeSessions, signal),
+      scanOrphanTempDirs(deps.sessionTmp, deps.sideChatMemory, activeSessions, signal),
       deps.processes.listLeakedTaggedProcesses(),
     ]);
     assertOpen();
@@ -555,7 +562,11 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
           throw new LedgerRequestError("conflict", `Session ${target.sessionId} is still active`);
         }
         if (target.sessionId !== null) {
-          await deps.sessionTmp.remove(target.sessionId, closeController.signal);
+          if (target.targetKey.startsWith("scmem:")) {
+            await deps.sideChatMemory?.remove(target.sessionId, closeController.signal);
+          } else {
+            await deps.sessionTmp.remove(target.sessionId, closeController.signal);
+          }
           removedBytes = target.bytes ?? 0;
         }
       } else if (target.kind === "process") {
@@ -588,6 +599,9 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
     assertOpen();
     const active = deps.activeSessionIds();
     const tmpRes = await deps.sessionTmp.sweepOrphans(active, closeController.signal);
+    const memRes = deps.sideChatMemory
+      ? await deps.sideChatMemory.sweepOrphans(active, closeController.signal)
+      : { removedPaths: [], failedPaths: [] };
     assertOpen();
 
     const keptKeys = new Set(deps.decisions.list().map((row) => `${row.kind}:${row.targetKey}`));
@@ -603,7 +617,7 @@ export function createResourceInspector(deps: ResourceInspectorDeps): ResourceIn
       removedFiles: fileRes.removedFiles,
       removedWorktrees: Array.isArray(wtRes) ? wtRes.length : 0,
       removedBranches: brRes.deleted.length,
-      removedTempDirs: tmpRes.removedPaths.length,
+      removedTempDirs: tmpRes.removedPaths.length + memRes.removedPaths.length,
       reapedProcesses,
     };
   };

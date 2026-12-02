@@ -4,7 +4,6 @@ import type {
   MessageId,
   PersonaChange,
   PmId,
-  PmMode,
   Project,
   ProjectFolder,
   ProjectId,
@@ -50,8 +49,8 @@ export const HUB_COMMANDS = [
   "project.attach",
   "project.detach",
   "project.setup",
-  "persona.show",
-  "persona.edit",
+  "memory.show",
+  "memory.set",
   "worker.start",
   "worker.send",
   "worker.max-time",
@@ -96,8 +95,8 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "project.attach": ["pm"],
   "project.detach": ["pm"],
   "project.setup": ["pm"],
-  "persona.show": ["pm"],
-  "persona.edit": ["pm"],
+  "memory.show": ["pm"],
+  "memory.set": ["pm"],
   "worker.start": ["pm"],
   "worker.send": ["pm"],
   "worker.max-time": ["pm"],
@@ -170,8 +169,8 @@ export interface HubArgsMap {
   "project.attach": { folder: string };
   "project.detach": { folder: string };
   "project.setup": { command: string | null };
-  "persona.show": Record<string, never>;
-  "persona.edit": { text?: string; mode?: PmMode; reason?: string };
+  "memory.show": Record<string, never>;
+  "memory.set": { text: string; reason?: string };
   "worker.start": {
     title?: string;
     task?: string;
@@ -382,7 +381,7 @@ export interface PmActiveGraphSummary {
 
 interface PmHubStatus {
   role: "pm";
-  pm: { id: PmId; name: string; mode: PmMode };
+  pm: { id: PmId; name: string };
   sessionId: SessionId;
   conversationId: ConversationId;
   project: ProjectCard | null;
@@ -509,8 +508,8 @@ interface HubDataMap {
   "project.attach": { project: Project; folder: ProjectFolder };
   "project.detach": { project: Project; folder: ProjectFolder };
   "project.setup": { project: Project; setupCommand: string | null };
-  "persona.show": { text: string; mode: PmMode };
-  "persona.edit": { change: PersonaChange | null };
+  "memory.show": { text: string };
+  "memory.set": { change: PersonaChange | null };
   "worker.start": { worker: WorkerRecord };
   "worker.send": { worker: WorkerRecord; messageId: MessageId };
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };

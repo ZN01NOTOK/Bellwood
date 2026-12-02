@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import { osSandboxAvailable, win32MxcReadonlyAvailable } from "../driver/write-scope.ts";
+import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { createWatchCommandRunner, watchSandboxLaunch } from "./launch.ts";
 import type { WatchRunJob } from "./runner.ts";
 
@@ -50,6 +51,7 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     expect(profile).toContain(`(allow file-write* (subpath "${tmp}"))`);
     expect(profile).not.toContain(`(allow file-write* (subpath "${project}"))`);
     expect(profile).toContain(`(deny file-read* (subpath "${dataDir}"))`);
+    expect(profile).toContain(`(deny file-read* (subpath "${sideChatMemoryRootPath(join(dataDir, "state"))}"))`);
     expect(rest).toEqual(["/bin/sh", "-c", "gh pr checks 7"]);
   });
 

@@ -41,7 +41,7 @@ interface Seeded {
 
 /** 一个项目经理：ENDED 个收工的 Worker（各 3 条消息、汇报两行、一个结束的会话），LIVE 个在跑的；最早那个挂在一张活跃任务图上。 */
 function seed(): Seeded {
-  const { pm, conversation } = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+  const { pm, conversation } = ledger.createPm({ name: "小林", persona: "" });
   const projectId = Number(
     db.run("INSERT INTO projects (name, pm_id, conversation_id, created_at, updated_at) VALUES ('foo', ?, ?, ?, ?)", pm.id, conversation.id, at, at).lastInsertRowid,
   );

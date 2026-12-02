@@ -12,7 +12,7 @@ const user = (id: number, text: string, status: Message["status"]) => makeMessag
 /** Only the fields the verify steps read; the rest of the snapshot is irrelevant to them. */
 function snapshotWith(conversations: Array<{ id: number; messages: Message[] }>): StateSnapshot {
   return {
-    pms: [{ id: 1, name: "Bench PM", mode: "manage_only", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 }],
+    pms: [{ id: 1, name: "Bench PM", vendor: "claude", defaultModel: null, effort: null, personaFile: null, createdAt: 1 }],
     conversations: conversations.map(({ id, messages }) => ({ conversation: { id, kind: id === 1 ? "pm" : "assistant", pmId: id === 1 ? 1 : null, projectId: null, title: "c", createdAt: 1 }, messages, hasMore: false })),
   } as unknown as StateSnapshot;
 }

@@ -121,7 +121,6 @@ beforeEach(() => {
   mkdirSync(folderA, { recursive: true });
   const created = ledger.createPm({
     name: "小林",
-    mode: "manage_only",
     persona: "负责后端",
     folder: folderA,
   });
@@ -226,7 +225,6 @@ describe("RouterTargetPort：本机账本与跨设备隧道代理统一端口", 
       folder: newFolder,
       name: "网关服务",
       pmName: "阿凯",
-      mode: "hands_on",
     });
     expect(createdProj).toMatchObject({
       kind: "project.create",
@@ -335,7 +333,6 @@ describe("RouterTargetPort：本机账本与跨设备隧道代理统一端口", 
               {
                 pmId: 7,
                 name: "远端小林",
-                mode: "manage_only",
                 vendor: "claude",
                 model: null,
                 conversationId: 70,
@@ -517,7 +514,7 @@ describe("PeerTargetPort digest over a cold mesh link", () => {
         markDigestRequested();
         if (options.stallDigest) return;
         res.writeHead(200, { "content-type": "application/json" }).end(
-          JSON.stringify({ generatedAt: now, pms: [{ pmId: 7, name: "远端小林", mode: "manage_only", activity: "idle", pendingDecisionCount: 1 }] }),
+          JSON.stringify({ generatedAt: now, pms: [{ pmId: 7, name: "远端小林", activity: "idle", pendingDecisionCount: 1 }] }),
         );
         return;
       }
@@ -669,7 +666,7 @@ describe("PeerTargetPort runtime digest validation and response byte cap", () =>
         res.end(
           JSON.stringify({
             generatedAt: now,
-            pms: [{ pmId: 7, name: "远端小林", mode: "manage_only", activity: "idle", pendingDecisionCount: 0, activeWorkers: null }],
+            pms: [{ pmId: 7, name: "远端小林", activity: "idle", pendingDecisionCount: 0, activeWorkers: null }],
           }),
         );
       } else if (mode === "oversized") {

@@ -379,19 +379,27 @@ async function runPeers(plan: TrialPlan, client: Client, daemon: RunningDaemon, 
 const pmVendorOf = (plan: TrialPlan): AgentVendor => (plan.pm.mode === "real" ? plan.pm.vendor : "claude");
 
 /** Creates a PM on the scenario's project and writes the seeded memory through the same APIs a user would. */
-async function createScenarioPm(client: Client, plan: TrialPlan, repo: string, name: string): Promise<CreatePmResponse> {
+export async function createScenarioPm(client: Pick<Client, "postJson" | "putJson">, plan: TrialPlan, repo: string, name: string): Promise<CreatePmResponse> {
   const seed = plan.scenario.seed;
-  const created = await client.createPm({
+  const body = {
     name,
-    mode: "manage_only",
     vendor: pmVendorOf(plan),
     persona: seed?.memory ?? NEUTRAL_PERSONA,
     folder: repo,
     ...(plan.pm.mode === "real" ? { defaultModel: plan.pm.model, effort: plan.pm.effort } : {}),
-  });
+  };
+  let res = await client.postJson(API_PATHS.pms, body);
+  if (res.status === 400) {
+    const err = await res.text();
+    // Pre-PR-2 base daemons still require `mode` on POST /api/pms during `pnpm eval compare`.
+    if (!/\bmode\b/.test(err)) throw new Error(`POST /api/pms: 400 ${err}`);
+    res = await client.postJson(API_PATHS.pms, { ...body, mode: "manage_only" });
+  }
+  if (res.status !== 201) throw new Error(`POST /api/pms: ${res.status} ${await res.text()}`);
+  const created = (await res.json()) as CreatePmResponse;
   for (const file of seed?.files ?? []) {
-    const res = await client.putJson(API_PATHS.pmMemoryFile(created.pmId, file.name), { content: file.content });
-    if (!res.ok) throw new Error(`写记忆文件 ${file.name} 失败：${res.status} ${await res.text()}`);
+    const fileRes = await client.putJson(API_PATHS.pmMemoryFile(created.pmId, file.name), { content: file.content });
+    if (!fileRes.ok) throw new Error(`写记忆文件 ${file.name} 失败：${fileRes.status} ${await fileRes.text()}`);
   }
   return created;
 }

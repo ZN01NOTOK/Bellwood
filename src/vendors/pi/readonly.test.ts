@@ -31,7 +31,7 @@ import {
   type LaunchFiles,
 } from "../../shared/index.ts";
 import { preparePiLaunch } from "./launch.ts";
-import { piReadonlySandboxInput } from "./readonly.ts";
+import { piReadonlySandboxInput, preparePiReadonlyAgentDir } from "./readonly.ts";
 import { piSessionDirName, piSessionFiles, piTranscriptPath } from "./transcript.ts";
 
 const roots: string[] = [];
@@ -798,5 +798,37 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "auth.json"));
     expect(capturedSandbox!.secretPaths).toContain(realAuth);
     expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "models.json"));
+  });
+
+  it("blocks staging symlinks and PI_CODING_AGENT_SESSION_DIR targeting policy.isolatedReadDir.root", () => {
+    const root = makeTempRoot();
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "state");
+    const tmpDir = join(root, "tmp");
+    const isoRoot = join(root, "bw-scmem-owner");
+    const siblingSnapshot = join(isoRoot, "a".repeat(32));
+    const sourceAgentDir = join(homeDir, ".pi", "agent");
+    for (const d of [homeDir, stateDir, tmpDir, siblingSnapshot, sourceAgentDir]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(siblingSnapshot, "MEMORY.md"), "OTHER_PM_SECRET");
+    symlinkSync(join(siblingSnapshot, "MEMORY.md"), join(sourceAgentDir, "settings.json"));
+
+    const policy = buildReadonlyPolicy({
+      homeDir,
+      stateDir,
+      isolatedReadDir: { root: isoRoot },
+    });
+    const env = { PI_CODING_AGENT_SESSION_DIR: join(isoRoot, "sessions") };
+    const staged = preparePiReadonlyAgentDir({ homeDir, tmpDir, policy, env });
+    expect(existsSync(join(staged.agentDir, "settings.json"))).toBe(false);
+    expect(staged.sessionsDir).toBe(join(staged.agentDir, "sessions"));
+
+    const sandbox = piReadonlySandboxInput({
+      homeDir,
+      tmpDir,
+      policy,
+      env,
+      sessionsDir: join(isoRoot, "sessions"),
+    });
+    expect(sandbox.writableDirs).not.toContain(join(isoRoot, "sessions"));
   });
 });

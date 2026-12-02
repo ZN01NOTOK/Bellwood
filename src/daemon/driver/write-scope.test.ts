@@ -25,6 +25,7 @@ import {
   bwrapProbeArgs,
   dataDirDenyList,
   expandWritableFileGlobs,
+  isolatedReadDirDenyList,
   osSandboxAvailable,
   parseWslDrvfsMounts,
   prepareOsSandboxForLaunch,
@@ -1056,6 +1057,55 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
       expect(denied.filter((p) => isPathInsideOrEqual(p, allowed)), allowed).toEqual([]);
     }
   });
+
+  it("toolLayerReadScope 剔除本会话启动目录后 state/ 始终整体静默禁读；isolatedReadDir 在 Seatbelt、bwrap 与 MXC 扁平清单中仅放行本会话副本并隔离兄弟目录", () => {
+    const dataDir = fresh("side-chat");
+    const launch = join(dataDir, "state", "launch", "10");
+    const otherLaunch = join(dataDir, "state", "launch", "2");
+    mkdirSync(launch, { recursive: true });
+    mkdirSync(otherLaunch, { recursive: true });
+    const toolScope = toolLayerReadScope(dataDirReadScope({ dataDir, launchDir: launch }), launch);
+    const denied = dataDirDenyList(toolScope);
+    expect(denied).toContain(join(dataDir, "state"));
+    expect(denied.filter((p) => p.startsWith(join(dataDir, "state") + "/") || p.startsWith(join(dataDir, "state") + "\\"))).toEqual([]);
+
+    const isoRoot = join(root, "iso-scmem");
+    const own = join(isoRoot, "a".repeat(32));
+    const sibling = join(isoRoot, "b".repeat(32));
+    mkdirSync(own, { recursive: true });
+    mkdirSync(sibling, { recursive: true });
+
+    const seatbelt = readonlySeatbeltProfile({
+      tmpDir: join(root, "tmp"),
+      writableDirs: [],
+      writableFileRegexes: [],
+      secretPaths: [],
+      secretGlobs: [],
+      isolatedReadDir: { root: isoRoot, allow: own },
+    });
+    expect(seatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(isoRoot)}))`);
+    expect(seatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(own)}))`);
+    expect(seatbelt).not.toContain(JSON.stringify(sibling));
+
+    const bwrap = readonlyBwrapArgs(
+      { command: "pi", args: [] },
+      {
+        tmpDir: join(root, "tmp"),
+        writableDirs: [],
+        writableFileRegexes: [],
+        secretPaths: [],
+        secretGlobs: [],
+        isolatedReadDir: { root: isoRoot, allow: own },
+      },
+      { uid: 1000 },
+    );
+    expect(bwrap).toContain(isoRoot);
+    expect(bwrap).toContain(own);
+    expect(bwrap).not.toContain(sibling);
+
+    expect(isolatedReadDirDenyList({ root: isoRoot })).toEqual([isoRoot]);
+    expect(isolatedReadDirDenyList({ root: isoRoot, allow: own })).toEqual([sibling]);
+  });
 });
 
 // 真 sandbox-exec：只读 profile 下哪都写不了（含命令行三种写法、新建目录），临时目录、运行时目录能写，读照常，密钥读不了
@@ -1156,6 +1206,20 @@ describe.skipIf(process.platform === "win32")("prepareOsSandboxForLaunch（Windo
       `acl protect-root --state-dir ${stateDir} --path ${dataDir}`,
       `acl protect-root --state-dir ${stateDir} --path ${extra}`,
     ]);
+  });
+
+  it("普通 Worker 的 deniedRoots 存在时在 Windows 下同样加 protect-root 与 deny-read", async () => {
+    const dataDir = join(root, "home-denied");
+    const stateDir = join(dataDir, "state");
+    const own = join(dataDir, "worktrees", "1", "43");
+    const denied = join(root, "scmem-root");
+    for (const d of [own, stateDir, denied]) mkdirSync(d, { recursive: true });
+    const logFile = join(root, "denied.log");
+    const env = fakeHelper(logFile);
+    const writeScope = workerWriteScope({ role: "worker", dataDir, cwd: own, deniedRoots: [denied] })!;
+    await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope, readonly: undefined }, "win32", { env });
+    expect(calls(logFile)).toContain(`acl protect-root --state-dir ${stateDir} --path ${denied}`);
+    expect(calls(logFile)).toContain(`acl deny-read --state-dir ${stateDir} --path ${denied}`);
   });
 });
 

@@ -60,6 +60,7 @@ export async function buildAcpReadonlySandboxInput(
       secretGlobs: [...policy.secretGlobs],
       ...(readableFiles.length > 0 ? { readableFiles } : {}),
       ...(policy.dataDirScope ? { dataDirScope: policy.dataDirScope } : {}),
+      ...(policy.isolatedReadDir ? { isolatedReadDir: policy.isolatedReadDir } : {}),
     },
   };
 }

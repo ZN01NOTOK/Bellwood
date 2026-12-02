@@ -37,7 +37,7 @@ beforeEach(() => {
   db = openTestDb();
   const ctx = createLedgerContext(db, { now: () => T0 });
   retention = createDbTableRetention(ctx);
-  pmId = Number(db.run("INSERT INTO pms (name, mode, persona, vendor, created_at) VALUES ('PM', 'manage_only', '', 'claude', ?)", T0).lastInsertRowid);
+  pmId = Number(db.run("INSERT INTO pms (name, persona, vendor, created_at) VALUES ('PM', '', 'claude', ?)", T0).lastInsertRowid);
   pmConvId = Number(db.run("INSERT INTO conversations (kind, pm_id, title, created_at) VALUES ('pm', ?, 'PM', ?)", pmId, T0).lastInsertRowid);
   pmSessionId = Number(
     db.run(
@@ -277,8 +277,8 @@ describe("createDbTableRetention", () => {
     for (let i = 0; i < PERSONA_CHANGES_LIMIT + 10; i++) {
       const id = Number(
         db.run(
-          `INSERT INTO persona_changes (pm_id, actor, session_id, text_before, text_after, mode_before, mode_after, revert_of, created_at)
-           VALUES (?, 'user', ?, 'a', 'b', 'manage_only', 'manage_only', ?, ?)`,
+          `INSERT INTO persona_changes (pm_id, actor, session_id, text_before, text_after, revert_of, created_at)
+           VALUES (?, 'user', ?, 'a', 'b', ?, ?)`,
           pmId,
           pmSessionId,
           i === PERSONA_CHANGES_LIMIT + 5 ? firstId : null,

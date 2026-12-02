@@ -145,11 +145,10 @@ describe("hub cli", () => {
 
     it.each([
       [["status"], "status", {}],
-      [["persona", "show"], "persona.show", {}],
+      [["memory", "show"], "memory.show", {}],
       [["project", "attach", "/a/b"], "project.attach", { folder: "/a/b" }],
       [["project", "detach", "/a/b"], "project.detach", { folder: "/a/b" }],
-      [["persona", "edit", "--mode", "hands_on"], "persona.edit", { mode: "hands_on" }],
-      [["persona", "edit", "--text", "新设定", "--reason", "用户说的"], "persona.edit", { text: "新设定", reason: "用户说的" }],
+            [["memory", "set", "--text", "新设定", "--reason", "用户说的"], "memory.set", { text: "新设定", reason: "用户说的" }],
     ] as const)("hub %j → %s", async (argv, command, args) => {
       const r = await hub([...argv]);
       expect(r.code).toBe(0);
@@ -941,37 +940,37 @@ describe("hub cli", () => {
   });
 
   describe("long text via --stdin", () => {
-    it("delivers a 3 KB persona text with $, backticks and quotes unchanged", async () => {
+    it("delivers a 3 KB memory text with $, backticks and quotes unchanged", async () => {
       const line = "价格 $HUB_TOKEN `rm -rf /` \"双引号\" 'single' \\ $(whoami) ${x}\n";
       let text = "";
       while (Buffer.byteLength(text) < 3 * 1024) text += line;
-      const r = await hub(["persona", "edit", "--stdin"], { stdin: stdinOf(`${text}\n`) });
+      const r = await hub(["memory", "set", "--stdin"], { stdin: stdinOf(`${text}\n`) });
       expect(r.code).toBe(0);
       // 去掉末尾一个换行，其余原样
       expect(ledger.calls[0]?.args).toEqual({ text });
     });
 
     it("strips exactly one trailing newline", async () => {
-      await hub(["persona", "edit", "--stdin"], { stdin: stdinOf("a\n\n") });
+      await hub(["memory", "set", "--stdin"], { stdin: stdinOf("a\n\n") });
       expect(ledger.calls[0]?.args).toEqual({ text: "a\n" });
     });
 
     it("strips one trailing CRLF as well", async () => {
-      await hub(["persona", "edit", "--stdin"], { stdin: stdinOf("a\r\n") });
-      await hub(["persona", "edit", "--stdin"], { stdin: stdinOf("b\r\n\r\n") });
+      await hub(["memory", "set", "--stdin"], { stdin: stdinOf("a\r\n") });
+      await hub(["memory", "set", "--stdin"], { stdin: stdinOf("b\r\n\r\n") });
       expect(ledger.calls.map((c) => c.args)).toEqual([{ text: "a" }, { text: "b\r\n" }]);
     });
 
     it("invalid UTF-8 on stdin exits 2 without calling the daemon", async () => {
       const stdin = Readable.from([Buffer.from([0x61, 0xff, 0xfe, 0x62])]);
-      const r = await hub(["persona", "edit", "--stdin"], { stdin });
+      const r = await hub(["memory", "set", "--stdin"], { stdin });
       expect(r.code).toBe(HUB_EXIT.usage);
       expect(r.stderr).toContain("UTF-8");
       expect(ledger.calls).toHaveLength(0);
     });
 
     it("stdin that never sends anything exits 2 with a heredoc hint", async () => {
-      const r = await hub(["persona", "edit", "--stdin"], { stdin: new TrapStdin(), stdinIdleMs: 100 });
+      const r = await hub(["memory", "set", "--stdin"], { stdin: new TrapStdin(), stdinIdleMs: 100 });
       expect(r.code).toBe(HUB_EXIT.usage);
       expect(r.stderr).toContain("标准输入一直没有结束，记得把正文从标准输入喂给 --stdin：bash、zsh 用 heredoc");
       expect(ledger.calls).toHaveLength(0);
@@ -984,7 +983,7 @@ describe("hub cli", () => {
           yield Buffer.from(part, "utf8");
         }
       }
-      const r = await hub(["persona", "edit", "--stdin"], { stdin: Readable.from(slow()), stdinIdleMs: 150 });
+      const r = await hub(["memory", "set", "--stdin"], { stdin: Readable.from(slow()), stdinIdleMs: 150 });
       expect(r.code).toBe(0);
       expect(ledger.calls[0]?.args).toEqual({ text: "一二三四" });
     });
@@ -993,7 +992,7 @@ describe("hub cli", () => {
       const script = `import { runHub } from ${JSON.stringify(HUB_CLI)};
 process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env, cwd: process.cwd(), stdin: () => process.stdin,
   stdout: process.stdout, stderr: process.stderr, stdinIdleMs: 200 });`;
-      const child = spawn(process.execPath, ["--input-type=module", "-e", script, "persona", "edit", "--stdin"], {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script, "memory", "set", "--stdin"], {
         env: { ...process.env, ...env },
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -1015,22 +1014,22 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
       expect(ledger.calls).toHaveLength(0);
     });
 
-    it("persona edit --stdin together with --mode and --reason", async () => {
-      await hub(["persona", "edit", "--stdin", "--mode", "manage_only", "--reason", "r"], { stdin: stdinOf("全文") });
-      expect(ledger.calls[0]?.args).toEqual({ text: "全文", mode: "manage_only", reason: "r" });
+    it("memory set --stdin together with --reason", async () => {
+      await hub(["memory", "set", "--stdin", "--reason", "r"], { stdin: stdinOf("全文") });
+      expect(ledger.calls[0]?.args).toEqual({ text: "全文", reason: "r" });
     });
   });
 
   describe("does not read stdin without --stdin", () => {
-    it("persona edit with neither --stdin, --text nor --mode exits 2 at once (in-process)", async () => {
-      const r = await hub(["persona", "edit", "--reason", "r"]);
+    it("memory set with neither --stdin nor --text exits 2 at once (in-process)", async () => {
+      const r = await hub(["memory", "set", "--reason", "r"]);
       expect(r.code).toBe(HUB_EXIT.usage);
       expect(r.stderr).toMatch(/--stdin|--text/);
       expect(ledger.calls).toHaveLength(0);
     });
 
     it("a real hub process with stdin held open exits 2 without hanging", async () => {
-      const child = spawn(process.execPath, [HUB_MAIN, "persona", "edit", "--reason", "r"], {
+      const child = spawn(process.execPath, [HUB_MAIN, "memory", "set", "--reason", "r"], {
         env: { ...process.env, ...env },
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -1071,7 +1070,7 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
       [["project", "assign", "foo", "--to", "阿周", "--text", "交接"]],
       [["persona", "edit"]],
       [["persona", "edit", "--reason", "只有理由"]],
-      [["persona", "edit", "--mode", "boss"]],
+      [["memory", "set", "--mode", "hands_on", "--stdin"]],
       [["project", "create", "--name", "--folder", "/x"]],
     ])("hub %j", async (argv) => {
       const r = await hub([...argv]);
@@ -1080,16 +1079,26 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
       expect(ledger.calls).toHaveLength(0);
     });
 
+    it.each([
+      [["persona", "show"], `${cmd} memory show`],
+      [["persona", "edit", "--stdin"], `${cmd} memory set`],
+    ] as const)("the renamed hub %j points to its new name", async (argv, renamed) => {
+      const r = await hub([...argv]);
+      expect(r.code).toBe(HUB_EXIT.usage);
+      expect(r.stderr).toContain(`改名了，用 ${renamed}`);
+      expect(ledger.calls).toHaveLength(0);
+    });
+
     it("--stdin and --text together", async () => {
-      const r = await hub(["persona", "edit", "--stdin", "--text", "x"], { stdin: stdinOf("y") });
+      const r = await hub(["memory", "set", "--stdin", "--text", "x"], { stdin: stdinOf("y") });
       expect(r.code).toBe(HUB_EXIT.usage);
       expect(ledger.calls).toHaveLength(0);
     });
 
-    it("an empty persona text from --stdin or --text", async () => {
-      expect((await hub(["persona", "edit", "--stdin"], { stdin: stdinOf("\n") })).code).toBe(2);
-      expect((await hub(["persona", "edit", "--stdin"], { stdin: stdinOf("") })).code).toBe(2);
-      expect((await hub(["persona", "edit", "--text", ""])).code).toBe(2);
+    it("an empty memory text from --stdin or --text", async () => {
+      expect((await hub(["memory", "set", "--stdin"], { stdin: stdinOf("\n") })).code).toBe(2);
+      expect((await hub(["memory", "set", "--stdin"], { stdin: stdinOf("") })).code).toBe(2);
+      expect((await hub(["memory", "set", "--text", ""])).code).toBe(2);
       expect(ledger.calls).toHaveLength(0);
     });
 
@@ -1121,7 +1130,7 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
         [["status", "-x"], "不认识的参数 -x"],
         [["project", "create", "--name"], "--name 后面要跟一个值"],
         [["project", "create", "--name", "--folder", "/x"], "--name 后面要跟一个值"],
-        [["persona", "edit", "--stdin=1"], "--stdin 不带值"],
+        [["memory", "set", "--stdin=1"], "--stdin 不带值"],
       ];
       for (const [argv, expected] of cases) {
         const r = await hub(argv);
@@ -1135,7 +1144,7 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
     it("an unexpected exception becomes one Chinese line and exit 4 (not 2), no stack, no exception text", async () => {
       let stderr = "";
       const code = await runHubSafely({
-        argv: ["persona", "edit", "--stdin"],
+        argv: ["memory", "set", "--stdin"],
         env,
         cwd,
         stdin: () => {
@@ -1229,7 +1238,7 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
 
     it("stdin larger than the body limit is refused without reading it all", async () => {
       const huge = "x".repeat(2 * 1024 * 1024);
-      const r = await hub(["persona", "edit", "--stdin"], { stdin: stdinOf(huge) });
+      const r = await hub(["memory", "set", "--stdin"], { stdin: stdinOf(huge) });
       expect([HUB_EXIT.usage, HUB_EXIT.rejected]).toContain(r.code);
       expect(r.stderr).not.toBe("");
       expect(ledger.calls).toHaveLength(0);
@@ -1556,8 +1565,6 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
             "小张",
             "--vendor",
             "claude",
-            "--mode",
-            "hands_on",
           ],
           { env: routerEnv },
         );
@@ -1608,7 +1615,6 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
               name: "Demo",
               pmName: "小张",
               vendor: "claude",
-              mode: "hands_on",
             },
           },
         ]);

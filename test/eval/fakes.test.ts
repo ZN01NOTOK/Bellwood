@@ -19,7 +19,7 @@ import { readFacts } from "./facts.ts";
 import { needsRpcStdinPatch, patchRpcStdinLine, promptWithNonce, route, settingsWithoutOwnSandbox, type RouterConfig } from "./fakes/claude-router.ts";
 import { RECORD_ONLY_TOOLS, ROUTER, claudeEnvScript, isolationEnv, pmSandboxProfile, realGitPath, scrubbedEnvNames, writeShims } from "./isolation.ts";
 import { REPLAY_DIR, SCENARIOS, scenarioById } from "./scenarios.ts";
-import { overrunTurn, workerSessions, writeGhReplay, writeStubs, type TrialPlan } from "./trial.ts";
+import { createScenarioPm, overrunTurn, workerSessions, writeGhReplay, writeStubs, type TrialPlan } from "./trial.ts";
 import type { GhCall, RecordedCall, ScenarioId } from "./types.ts";
 import { supportsPromptNonce } from "./vendors.ts";
 
@@ -690,7 +690,7 @@ describe("readFacts：0025 task_graph_steps 新表读取", () => {
     const db = openDatabase(dbFile);
     migrate(db);
     const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
-    const pm = ledger.createPm({ name: "PM", mode: "manage_only", persona: "", folder: projDir });
+    const pm = ledger.createPm({ name: "PM", persona: "", folder: projDir });
     const { graph } = ledger.hubCall(pm.sessionId, "graph.create", {
       specJson: JSON.stringify({
         title: "测试事实读取",
@@ -725,5 +725,75 @@ describe("readFacts：0025 task_graph_steps 新表读取", () => {
       ["impl", "piece", "waiting"],
       ["ok-plan", "gate", "pending"],
     ]);
+  });
+});
+
+describe("createScenarioPm", () => {
+  const planFor = (seed?: TrialPlan["scenario"]["seed"]): TrialPlan => ({
+    scenario: { ...scenarioById("m1"), seed },
+    version: { label: "head", commit: "HEAD", daemonMain: "/daemon.ts" },
+    pm: { mode: "scripted", script: () => ({ defaultTurn: { steps: [{ text: "ok" }] } }) },
+    project: { kind: "synthetic" },
+    workRoot: "/tmp/w",
+    resultDir: "/tmp/r",
+    timings: { trialMs: 1_000, pollMs: 10, quietMs: 10 },
+  });
+
+  const jsonRes = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  it("posts without mode on head and falls back to mode=manage_only only for pre-PR-2 base daemons", async () => {
+    const headCalls: Array<{ path: string; body: unknown }> = [];
+    const created = await createScenarioPm(
+      {
+        postJson: async (path, body) => {
+          headCalls.push({ path, body });
+          return jsonRes(201, { pmId: 1, conversationId: 10, sessionId: 100 });
+        },
+        putJson: async () => jsonRes(200, {}),
+      },
+      planFor({ memory: "- [rule] keep short" }),
+      "/repo",
+      "小林",
+    );
+    expect(created.pmId).toBe(1);
+    expect(headCalls).toHaveLength(1);
+    expect(headCalls[0]!.body).not.toHaveProperty("mode");
+
+    const baseCalls: Array<{ path: string; body: unknown }> = [];
+    const basePuts: Array<{ path: string; body: unknown }> = [];
+    const legacy = await createScenarioPm(
+      {
+        postJson: async (path, body) => {
+          baseCalls.push({ path, body });
+          if (baseCalls.length === 1) return jsonRes(400, { error: 'mode: Invalid option: expected one of "manage_only"|"hands_on"' });
+          return jsonRes(201, { pmId: 2, conversationId: 20, sessionId: 200 });
+        },
+        putJson: async (path, body) => {
+          basePuts.push({ path, body });
+          return jsonRes(200, {});
+        },
+      },
+      planFor({ memory: "- [rule] keep short", files: [{ name: "notes.md", content: "# notes\n" }] }),
+      "/repo",
+      "小周",
+    );
+    expect(legacy.pmId).toBe(2);
+    expect(baseCalls).toHaveLength(2);
+    expect(baseCalls[0]!.body).not.toHaveProperty("mode");
+    expect(baseCalls[1]!.body).toMatchObject({ mode: "manage_only", name: "小周" });
+    expect(basePuts).toHaveLength(1);
+
+    await expect(
+      createScenarioPm(
+        {
+          postJson: async () => jsonRes(400, { error: "invalid name" }),
+          putJson: async () => jsonRes(200, {}),
+        },
+        planFor(),
+        "/repo",
+        "",
+      ),
+    ).rejects.toThrow(/POST \/api\/pms: 400.*invalid name/);
   });
 });

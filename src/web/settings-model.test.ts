@@ -13,7 +13,6 @@ import {
 import { createClient, localClient } from "./client.ts";
 import { ChoiceRows } from "./components/ChoiceRows.tsx";
 import { ComputersSection } from "./components/DeviceSettings.tsx";
-import { ModeRows } from "./components/ModeRows.tsx";
 import type { DeviceView } from "./devices.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import type { NotifySettings } from "./notify.ts";
@@ -1015,8 +1014,8 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
   });
 });
 
-describe("ChoiceRows、ModeRows 与 Button destructive", () => {
-  it("ChoiceRows renders single-line 30px Info rows and two-line rows with a consequence, ModeRows wraps it, and the destructive Button keeps the danger style", () => {
+describe("ChoiceRows 与 Button destructive", () => {
+  it("ChoiceRows renders single-line 30px Info rows and two-line rows with a consequence, and the destructive Button keeps the danger style", () => {
     const onPick = vi.fn();
     const { unmount } = render(
       createElement(ChoiceRows, {
@@ -1039,20 +1038,24 @@ describe("ChoiceRows、ModeRows 与 Button destructive", () => {
     expect(onPick).toHaveBeenCalledWith("sm");
     unmount();
 
-    const onMode = vi.fn();
-    const modeRender = render(
-      createElement(ModeRows, {
-        label: "Mode",
-        value: "manage_only",
-        onChange: onMode,
+    const onDescribed = vi.fn();
+    const describedRender = render(
+      createElement(ChoiceRows, {
+        label: "Policy",
+        value: "a",
+        onChange: onDescribed,
+        options: [
+          { value: "a", label: "Option A", detail: "Keeps the current setup" },
+          { value: "b", label: "Option B", detail: "Applies on the next run" },
+        ],
       }),
     );
-    const modeRadios = screen.getAllByRole("radio");
-    expect(modeRadios[0]!.className.split(/\s+/)).toContain("py-1.5");
-    expect(modeRadios[0]).toHaveAttribute("aria-describedby");
-    fireEvent.click(modeRadios[1]!);
-    expect(onMode).toHaveBeenCalled();
-    modeRender.unmount();
+    const describedRadios = screen.getAllByRole("radio");
+    expect(describedRadios[0]!.className.split(/\s+/)).toContain("py-1.5");
+    expect(describedRadios[0]).toHaveAttribute("aria-describedby");
+    fireEvent.click(describedRadios[1]!);
+    expect(onDescribed).toHaveBeenCalledWith("b");
+    describedRender.unmount();
 
     render(createElement(Button, { variant: "destructive" }, "Remove"));
     const btn = screen.getByRole("button", { name: "Remove" });

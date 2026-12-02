@@ -97,7 +97,7 @@ function fullDeliverables(r: number, n = DELIVERABLES_PER_CARD_MAX, worst = fals
  * 另加 500 条带满 4 个链接的满长简报（最新 60 条未读）和 15 张待拍板项。
  */
 function seedMonth(options: { full?: boolean; deliverables?: boolean | "worst"; blockers?: boolean } = {}): { pmConversation: number } {
-  const { pm, conversation } = ledger.createPm({ name: "小林", mode: "manage_only", persona: "" });
+  const { pm, conversation } = ledger.createPm({ name: "小林", persona: "" });
   const longText = "汇报全文，".repeat(200);
   db.exec("BEGIN");
   let at = 1_000;
@@ -423,7 +423,7 @@ describe("初始快照的上限（一个月的量）", () => {
     migrate(benchDb);
     const benchLedger = createLedger(benchDb, { now: () => NOW, pmHomeRoot: join(root, "bench-pm"), dataHome: root });
     try {
-      const { pm, conversation, sessionId: pmSessionId } = benchLedger.createPm({ name: "基准PM", mode: "manage_only", persona: "" });
+      const { pm, conversation, sessionId: pmSessionId } = benchLedger.createPm({ name: "基准PM", persona: "" });
       const projectId = Number(
         benchDb.run("INSERT INTO projects (name, pm_id, conversation_id, created_at, updated_at) VALUES ('bench', ?, ?, ?, ?)", pm.id, conversation.id, START, START).lastInsertRowid,
       );

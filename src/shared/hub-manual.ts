@@ -1,0 +1,177 @@
+import type { AgentSeatKind } from "./agent-seat.ts";
+import { HUB_CHECKLIST_COMMAND } from "./hub-checklist.ts";
+import { STDIN_SHELL_NOTE, type HubCommand } from "./hub.ts";
+import { WORKER_LOG_DEFAULT_STEPS, WORKER_SEND_MAX_TOKENS } from "./limits.ts";
+import { HUB_COMMAND as HUB } from "./names.ts";
+import { TASK_GRAPH_SKILL_NAME } from "./task-graph-skill.ts";
+import { vendorSpec, type AgentVendor } from "./vendors.ts";
+import { WORKER_PICK_NOTE_START } from "./worker.ts";
+
+// Invariant: the manual is the only command list an agent's system prompt carries; hub-manual.test.ts keeps each seat's entries equal to the commands that seat may call.
+
+export interface HubCapability {
+  readonly id: string;
+  readonly title: string;
+  readonly commands: readonly HubCommand[];
+  readonly seats: readonly AgentSeatKind[];
+  readonly usage: (vendor: AgentVendor) => string;
+  readonly what: string;
+  readonly when: string;
+  /** What the user and the Router see; omitted for read-only capabilities. */
+  readonly visible?: string;
+}
+
+function graphUsage(vendor: AgentVendor): string {
+  const spec = vendorSpec(vendor);
+  const read = spec.capabilities.skills === "native"
+    ? `建图前先加载 \`${spec.prompt.skillNamePrefix ?? ""}${TASK_GRAPH_SKILL_NAME}\` 技能；技能清单里没有它，就读「你的工作区」里的任务图手册`
+    : "建图前先读「你的工作区」里的任务图手册";
+  return `\`${HUB} graph create|show|list|patch|done|decide|skip|cancel|finish\`。${read}，里面有每条命令的写法。`;
+}
+
+export const HUB_MANUAL: readonly HubCapability[] = [
+  {
+    id: "worker",
+    title: "派 Worker",
+    commands: ["worker.start", "worker.send", "worker.end", "worker.max-time", "worker.list", "worker.show", "worker.log", "worker.search"],
+    seats: ["pm"],
+    usage: () => `
+  - \`${HUB} worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
+  - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
+  - \`${HUB} worker end <编号>\`：收工（worktree 和分支留着）；\`${HUB} worker max-time <编号> <时长>\`：给这一轮重新计时
+  - \`${HUB} worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）、历史结论`,
+    what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
+    when: `要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 ${WORKER_SEND_MAX_TOKENS / 1_000}K 就收工，新派一个接手。`,
+    visible: "工作台多一张 Worker 卡片；它每干完一轮你会收到 `【Worker #编号（标题）的汇报】`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。",
+  },
+  {
+    id: "graph",
+    title: "任务图",
+    commands: ["graph.create", "graph.show", "graph.list", "graph.patch", "graph.done", "graph.decide", "graph.skip", "graph.cancel", "graph.finish"],
+    seats: ["pm"],
+    usage: graphUsage,
+    what: "把一件事拆成有依赖的几步，每步一个 Worker；就绪的步骤自动开工，按顺序交棒。",
+    when: "要分几个会话做，步骤之间有依赖，或中途要用户确认时。",
+    visible: "工作台显示每步进度；顺利完成的步骤不打扰你，报偏离、有问题、出错或全图完成时才找你。`graph finish` 结束整张图，结果发到总助。",
+  },
+  {
+    id: "ask",
+    title: "向用户提问",
+    commands: ["ask", "ask.close"],
+    seats: ["pm"],
+    usage: () => `
+  - \`${HUB} ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
+  - \`${HUB} ask close <卡编号>\`：用户在对话里答了或问题过时了，关掉自己的卡`,
+    what: "向用户挂一张卡，用户在卡上点选。",
+    when: "要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。",
+    visible: "卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。",
+  },
+  {
+    id: "memory",
+    title: "记忆",
+    commands: ["memory.show", "memory.set"],
+    seats: ["pm"],
+    usage: () => `
+  - \`${HUB} memory show\`：输出记忆原文
+  - \`${HUB} memory set --reason "<为什么改>" --stdin\`：写回改完的**完整**记忆，马上生效，聊过的不会丢`,
+    what: "你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 `--reason`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。",
+    when: "用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 `show`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。",
+    visible: "资料页的 Memory，用户能看、改和撤销。",
+  },
+  {
+    id: "router",
+    title: "给总助发汇报卡",
+    commands: ["router.report"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\``,
+    what: "给总助发一张汇报卡。",
+    when: "没建图的活有值得在总助汇总的阶段成果时；建了图用 `graph finish`，会自动发。",
+    visible: "总助的汇报列表多一张卡。标题用自然的话，不写路径。",
+  },
+  {
+    id: "schedule",
+    title: "定时任务",
+    commands: ["schedule.add", "schedule.list", "schedule.pause", "schedule.resume", "schedule.remove"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} schedule add|list|pause|resume|remove\`，参数跑 \`${HUB} help schedule\` 看`,
+    what: "到点给你发一条消息，让你做一件事。",
+    when: "用户要定期做某件事（如日报、周期巡检）时才建。",
+    visible: "资料页的 Schedules 里列出。",
+  },
+  {
+    id: "project",
+    title: "项目与文件夹",
+    commands: ["project.create", "project.attach", "project.detach", "project.setup"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`${HUB} help project\` 看`,
+    what: "建项目、增删附加文件夹、设新 worktree 的准备命令。",
+    when: "还没有项目，用户让你在某个文件夹建项目时用 `create`，建好后下一条消息起你就在那里工作；用户要你多管一个文件夹时用 `attach`。",
+    visible: "资料页的 Folders 和 Worktree setup。",
+  },
+  {
+    id: "models",
+    title: "模型",
+    commands: ["models"],
+    seats: ["pm", "side_chat"],
+    usage: () => `\`${HUB} models [--vendor <厂商>] [--refresh]\``,
+    what: "查看可用的厂商、模型和思考程度。",
+    when: `派 Worker 或建图要用 \`--vendor\`、\`--model\`、\`--effort\` 时，不写默认和你同一家。用户消息前面带 \`${WORKER_PICK_NOTE_START}…】\` 时，回应这条消息派的 Worker、建的图都按它传，它没写的你自己定，只管这一条消息。`,
+  },
+  {
+    id: "progress",
+    title: "看主对话的进展",
+    commands: ["worker.list", "worker.show", "worker.log", "worker.search", "graph.list", "graph.show", "schedule.list", "memory.show"],
+    seats: ["side_chat"],
+    usage: () => `\`${HUB} worker list|show|log|search\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} memory show\``,
+    what: "查阅项目经理派的 Worker、任务图、定时任务和当前记忆。",
+    when: "用户问到主对话的工作进展时。",
+  },
+  {
+    id: "status",
+    title: "看自己",
+    commands: ["status"],
+    seats: ["pm", "side_chat"],
+    usage: () => `\`${HUB} status\``,
+    what: "看你是谁、项目、文件夹和活跃的任务图。",
+    when: "系统说设置刚更新过，或拿不准现在的项目和文件夹时。",
+  },
+  {
+    id: "worker-status",
+    title: "看自己",
+    commands: ["status"],
+    seats: ["worker"],
+    usage: () => `\`${HUB} status\``,
+    what: "看你是哪个 Worker、任务说明（或整张图的目标、本步职责与上游交棒）、在哪干活。",
+    when: "忘了目标或上游背景时。",
+  },
+  {
+    id: "checklist",
+    title: "进度清单",
+    commands: ["checklist"],
+    seats: ["pm", "side_chat", "worker"],
+    usage: () => `\`${HUB_CHECKLIST_COMMAND} set|start|done|cancel\``,
+    what: "更新本轮的进度清单，只影响自己的会话。",
+    when: "没有专用清单工具时。",
+    visible: "用户在对话里看到清单和每项进度。",
+  },
+];
+
+function manualIntro(seat: AgentSeatKind): string {
+  const base = `直接在 shell 里运行 \`${HUB} ...\`。**不要**在命令里写任何环境变量（${HUB} 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。`;
+  if (seat === "pm") return `${base}传正文一律用 \`--stdin\`，原样传、不让 shell 展开：${STDIN_SHELL_NOTE}`;
+  return `${base}别的 \`${HUB}\` 命令只给项目经理用，你调会被拒绝。`;
+}
+
+function renderCapability(capability: HubCapability, vendor: AgentVendor): string {
+  const lines = [`- **${capability.title}**：${capability.usage(vendor)}`, `  - 做什么：${capability.what}`, `  - 何时用：${capability.when}`];
+  if (capability.visible !== undefined) lines.push(`  - 用户看到：${capability.visible}`);
+  return lines.join("\n");
+}
+
+export function hubManualFor(seat: AgentSeatKind): readonly HubCapability[] {
+  return HUB_MANUAL.filter((capability) => capability.seats.includes(seat));
+}
+
+export function renderHubManual(seat: AgentSeatKind, vendor: AgentVendor): string {
+  return [`# ${HUB} 能力说明书`, manualIntro(seat), ...hubManualFor(seat).map((capability) => renderCapability(capability, vendor))].join("\n\n");
+}

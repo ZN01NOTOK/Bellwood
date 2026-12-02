@@ -20,7 +20,7 @@ let changes: Change[];
 
 function insertPm(name: string): PmId {
   const res = db.run(
-    "INSERT INTO pms (name, mode, vendor, persona, created_at) VALUES (?, 'manage_only', 'claude', '', ?)",
+    "INSERT INTO pms (name, vendor, persona, created_at) VALUES (?, 'claude', '', ?)",
     name,
     now,
   );
@@ -192,7 +192,7 @@ describe("createLedger 集成：createPm 继承或复制、getPmCapabilityPolicy
     const pmHomeRoot = join(dataHome, "pm-home");
     const ledger = createLedger(db, { now: () => now, pmHomeRoot });
     try {
-      const src = ledger.createPm({ name: "源经理", mode: "manage_only", persona: "", folder: projDir });
+      const src = ledger.createPm({ name: "源经理", persona: "", folder: projDir });
       expect(ledger.pmProjectMainFolder(src.pm.id)).toBe(realProjDir);
       expect(ledger.getPmCapabilityPolicy(src.pm.id)).toEqual({
         base: { skill: "all", mcp: "all", connector: "all" },
@@ -204,7 +204,6 @@ describe("createLedger 集成：createPm 继承或复制、getPmCapabilityPolicy
 
       const copied = ledger.createPm({
         name: "复制经理",
-        mode: "hands_on",
         persona: "",
         capabilities: { from: "pm", pmId: src.pm.id },
       });
@@ -216,7 +215,6 @@ describe("createLedger 集成：createPm 继承或复制、getPmCapabilityPolicy
 
       const inherit = ledger.createPm({
         name: "继承经理",
-        mode: "manage_only",
         persona: "",
         capabilities: { from: "default" },
       });
@@ -227,7 +225,6 @@ describe("createLedger 集成：createPm 继承或复制、getPmCapabilityPolicy
       expect(() =>
         ledger.createPm({
           name: "坏复制",
-          mode: "manage_only",
           persona: "",
           capabilities: { from: "pm", pmId: 999_999 },
         }),

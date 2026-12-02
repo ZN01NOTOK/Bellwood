@@ -82,7 +82,7 @@ const GRAPH_ROW: TaskGraphDbRow = {
 };
 
 function seedProject(db: Db): void {
-  db.run("INSERT INTO pms (id, name, mode, persona, vendor, created_at) VALUES (1, 'PM', 'manage_only', '', 'claude', 1000)");
+  db.run("INSERT INTO pms (id, name, persona, vendor, created_at) VALUES (1, 'PM', '', 'claude', 1000)");
   db.run("INSERT INTO conversations (id, kind, pm_id, title, created_at) VALUES (1, 'pm', 1, 'PM', 1000)");
   db.run("INSERT INTO projects (id, pm_id, conversation_id, name, created_at, updated_at) VALUES (1, 1, 1, 'Proj', 1000, 1000)");
 }

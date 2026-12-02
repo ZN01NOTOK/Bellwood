@@ -91,7 +91,7 @@ beforeEach(() => {
   main = join(root, "proj");
   mkdirSync(main, { recursive: true });
   ledger = createLedger(db, options());
-  const created = ledger.createPm({ name: "小林", mode: "manage_only", persona: "", folder: main });
+  const created = ledger.createPm({ name: "小林", persona: "", folder: main });
   pm = { conversationId: created.conversation.id, sessionId: created.sessionId };
   projectId = created.project!.id;
 });
@@ -176,7 +176,7 @@ describe("agent 文字消息入库时存副本", () => {
 
   it("默认放行 /tmp 和系统临时目录", async () => {
     const other = createLedger(openTestDb(), options({ shareTmpDirs: undefined }));
-    const created = other.createPm({ name: "阿周", mode: "manage_only", persona: "", folder: main });
+    const created = other.createPm({ name: "阿周", persona: "", folder: main });
     const tmp = file(join(root, "elsewhere", "t.png"));
     other.applyDriverEvent(created.sessionId, { type: "agent.text", uuid: "t", text: `![t](${tmp})`, at: 1 });
     await other.settleDriverEvents();

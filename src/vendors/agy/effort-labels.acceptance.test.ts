@@ -240,7 +240,6 @@ describe("New and changed behavior: Antigravity effort display labels", () => {
     try {
       const created = ledger.createPm({
         name: "Neon PM",
-        mode: "manage_only",
         persona: "",
         vendor: "agy",
         defaultModel: "gemini-4-neon",

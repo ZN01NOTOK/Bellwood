@@ -738,6 +738,14 @@ child.on("exit", (code, sig) => {
       subtype: "auth_required",
       message: "Internal error: Not logged in",
     });
+    expect(classifyCursorTurnError(new RequestError(-32603, "Internal error", { message: "403 Forbidden: account suspended" }))).toEqual({
+      subtype: "account_blocked",
+      message: "Internal error: 403 Forbidden: account suspended",
+    });
+    expect(classifyCursorTurnError(new RequestError(-32603, "Internal error", { message: "Failed to rebuild agent" }))).toEqual({
+      subtype: "session_poisoned",
+      message: "Internal error: Failed to rebuild agent",
+    });
 
     const loadFallbackAgent = writeNodeScript(
       join(dir, "cursor-load-32602"),

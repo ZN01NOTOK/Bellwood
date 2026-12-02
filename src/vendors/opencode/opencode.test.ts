@@ -16,9 +16,9 @@ import { VENDOR_LIST } from "../registry.ts";
 import { countOpenCodeAccounts, createOpenCodeCatalogSource, opencodeCatalogProbe, parseOpenCodeModelsText } from "./catalog.ts";
 import { collectOpenCodeCommands } from "./composer.ts";
 import opencodeDaemon from "./daemon.ts";
+import { classifyAcpTurnError } from "../_common/acp/index.ts";
 import {
   buildOpenCodeConfigOverride,
-  classifyOpenCodeTurnError,
   createOpenCodeDriver,
   matchesOpenCodeAcpCommand,
   openCodeMcpAction,
@@ -150,10 +150,12 @@ describe("opencode model and error mapping", () => {
     expect(matchesOpenCodeAcpCommand("/usr/bin/vim notes-about-opencode-acp.md", null, exe)).toBe(false);
   });
 
-  it("keeps ACP auth_required and classifies provider rate limits as quota", () => {
-    expect(classifyOpenCodeTurnError(new RequestError(-32000, "Authentication required")).subtype).toBe("auth_required");
-    expect(classifyOpenCodeTurnError(new Error("provider.rate-limit: Rate limit exceeded (429)")).subtype).toBe("quota_exceeded");
-    expect(classifyOpenCodeTurnError(new Error("boom")).subtype).toBe("error_during_execution");
+  it("keeps ACP auth_required and classifies provider rate limits, 403 blocks, and poisoned sessions", () => {
+    expect(classifyAcpTurnError("opencode", new RequestError(-32000, "Authentication required")).subtype).toBe("auth_required");
+    expect(classifyAcpTurnError("opencode", new Error("provider.rate-limit: Rate limit exceeded (429)")).subtype).toBe("quota_exceeded");
+    expect(classifyAcpTurnError("opencode", new Error("HTTP 403 PERMISSION_DENIED")).subtype).toBe("account_blocked");
+    expect(classifyAcpTurnError("opencode", new Error("INVALID_THINKING_SIGNATURE")).subtype).toBe("session_poisoned");
+    expect(classifyAcpTurnError("opencode", new Error("boom")).subtype).toBe("error_during_execution");
   });
 });
 

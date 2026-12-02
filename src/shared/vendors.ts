@@ -469,6 +469,7 @@ const COMMON_FAILURE_SIGNS: VendorFailureSigns["signs"] = [
   { kind: "start", pattern: /^(spawn_failed|start_timeout)\b/ },
   { kind: "quota", pattern: COMMON_QUOTA_PATTERN },
   { kind: "account_blocked", pattern: COMMON_ACCOUNT_BLOCKED_PATTERN },
+  { kind: "account_blocked", pattern: /^account_blocked\b/ },
   { kind: "auth", pattern: COMMON_AUTH_PATTERN },
   { kind: "auth", pattern: /^auth_failed\b/ },
   { kind: "busy", pattern: COMMON_BUSY_PATTERN },

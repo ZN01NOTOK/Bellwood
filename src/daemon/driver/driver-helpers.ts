@@ -301,6 +301,26 @@ export function formatStartupExitDetail(input: StartupExitDetailInput): string {
   return `${input.vendorLabel} exited before ${input.phase} (${how})${detail ? `: ${detail}` : ""}`;
 }
 
+const SESSION_POISONED_PATTERN =
+  /invalid_thinking_signature|invalid\s+[`"']?signature[`"']?\s+in\s+(?:a\s+)?[`"']?thinking[`"']?\s+block|corrupt(?:ed)?\s+thought\s+signature|invalid\s+thought\s+signature|failed\s+to\s+rebuild\s+agent|unknown\s+model\s+key\s+MODEL_PLACEHOLDER_/i;
+
+export function isSessionPoisonedMessage(message: string): boolean {
+  return SESSION_POISONED_PATTERN.test(message);
+}
+
+export function classifyTurnErrorMessage(
+  vendor: AgentVendor,
+  message: string,
+  fallbackSubtype: string,
+): { subtype: string; message: string } {
+  if (isSessionPoisonedMessage(message)) return { subtype: "session_poisoned", message };
+  const kind = vendorFailureOf(message, vendor)?.kind;
+  if (kind === "account_blocked") return { subtype: "account_blocked", message };
+  if (kind === "auth") return { subtype: "auth_required", message };
+  if (kind === "quota") return { subtype: "quota_exceeded", message };
+  return { subtype: fallbackSubtype, message };
+}
+
 export function classifyStartupDriverError(vendor: AgentVendor, detail: string): DriverError {
   if (isNestedMacOsSandboxError(detail)) return new DriverError("spawn_failed", detail, vendor);
   const kind = vendorFailureOf(detail, vendor)?.kind;
@@ -313,7 +333,7 @@ export function shouldRetireProcessAfterTurn(
   error: { subtype: string; message: string } | undefined,
 ): RetireReason | null {
   if (error === undefined) return null;
-  if (error.subtype === "session_poisoned") return "session_poisoned";
+  if (error.subtype === "session_poisoned" || isSessionPoisonedMessage(error.message)) return "session_poisoned";
   if (error.subtype === "account_blocked") return "account_blocked";
   if (error.subtype === "auth_required") return "auth";
   if (error.subtype === "quota_exceeded") return "quota";

@@ -5,12 +5,14 @@ import { createServer } from "node:net";
 import { arch, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
+import { readJsonLog } from "../../test/append-log.ts";
+import { writeExecutableNodeScript, wrapScriptAsPlatformCli } from "../../test/fake-cli-shim.ts";
+import { FAKE_CLAUDE } from "./driver/test-helpers.ts";
 import {
   buildSupervisorHarnessSwiftSource, MACOS_SUPERVISOR_TEST_TIMEOUT_MS, runTrackedSupervisorHarness, writeFastSupervisorContract,
 } from "../../test/macos-supervisor-harness.ts";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
-import { API_PATHS, DAEMON_LOG_MAX_BYTES, ENV_HOME, ENV_PORT, LOG_PREFIX, VENDOR_LIST } from "../shared/index.ts";
+import { API_PATHS, CREDENTIAL_REVISION_CACHE_TTL_MS, DAEMON_LOG_MAX_BYTES, ENV_HOME, ENV_PORT, LOG_PREFIX, VENDOR_LIST } from "../shared/index.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
 import { startDaemon, type RunningDaemon } from "./daemon.ts";
@@ -789,4 +791,156 @@ describe("守护进程启动失败：终端上的输出", () => {
     expect(result).toEqual({ code: 0, signal: null });
     expect(/stdio-errors-survived:(\d+),(\d+)/.exec(stdout)?.slice(1).map(Number)).toEqual([1, 1]);
   }, 20_000);
+
+  it("clears observedQuota and persisted session rateLimit and retires idle process on in-app and external credential change", async () => {
+    const scratch = join(dir, "cred-sync");
+    const projectDir = join(scratch, "project");
+    const claudeDir = join(userHome, ".claude");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(claudeDir, { recursive: true });
+    const credFile = join(claudeDir, ".credentials.json");
+    writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { expiresAt: 1000 } }), "utf8");
+
+    const scriptFile = join(scratch, "fake-claude-script.json");
+    const logFile = join(scratch, "fake-claude.log");
+    const futureReset = Math.floor(Date.now() / 1000) + 3600;
+    const writeFakeScript = (mode: "quota_fail" | "healthy") => {
+      writeFileSync(
+        scriptFile,
+        JSON.stringify({
+          defaultTurn:
+            mode === "quota_fail"
+              ? {
+                  rateLimit: {
+                    status: "rejected",
+                    resetsAt: futureReset,
+                    unifiedWindows: { five_hour: { utilization: 1, resetsAt: futureReset, status: "rejected" } },
+                  },
+                  result: { subtype: "error_during_execution", isError: true, result: "HTTP 429 rate_limit_error" },
+                }
+              : { rateLimit: false, steps: [{ text: "ok" }] },
+        }),
+        "utf8",
+      );
+    };
+    writeFakeScript("healthy");
+
+    const env = envOf("cred-sync-hub", "0");
+    env.AGENT_HUB_CLAUDE = wrapScriptAsPlatformCli(FAKE_CLAUDE, scratch, "fake-claude");
+    vi.stubEnv("FAKE_CLAUDE_SCRIPT", scriptFile);
+    vi.stubEnv("FAKE_CLAUDE_LOG", logFile);
+    vi.stubEnv("FAKE_CLAUDE_STATE", scratch);
+
+    const daemon = await startDaemon({ userHome, env, log: () => {} });
+    running.push(daemon);
+
+    const origin = new URL(daemon.url).origin;
+    const login = await fetch(daemon.url, { redirect: "manual" });
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+    const headers = { "content-type": "application/json", origin, cookie };
+
+    const createPm = async (name: string) => {
+      const res = await fetch(`${origin}${API_PATHS.pms}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name, persona: "Test PM", vendor: "claude", folder: projectDir }),
+      });
+      expect(res.status).toBe(201);
+      return (await res.json()) as { pmId: number; conversationId: number };
+    };
+    const healthyPm = await createPm("HealthyPM");
+    const limitedPm = await createPm("LimitedPM");
+
+    const getState = async () => {
+      const stateRes = await fetch(`${origin}${API_PATHS.state}`, { headers: { cookie } });
+      return (await stateRes.json()) as {
+        sessions: Array<{ pmId: number | null; status: string; rateLimit: { status: string } | null }>;
+        conversations: Array<{ conversation: { id: number }; messages: Array<{ id: number; status: string }> }>;
+      };
+    };
+    const getPmSession = async (pmId: number) => (await getState()).sessions.find((s) => s.pmId === pmId) ?? null;
+    const sendMsg = async (convId: number, clientId: string, text: string) => {
+      const res = await fetch(`${origin}${API_PATHS.messages(convId)}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ clientId, text }),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { messageId: number }).messageId;
+    };
+    const waitStatus = async (convId: number, msgId: number, expected: string) => {
+      await vi.waitFor(
+        async () => {
+          const state = await getState();
+          const conv = state.conversations.find((c) => c.conversation.id === convId);
+          expect(conv?.messages.find((m) => m.id === msgId)?.status).toBe(expected);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+    };
+    const pidForText = (needle: string) =>
+      readJsonLog<{ kind: string; pid: number; line?: string }>(logFile).find((e) => e.kind === "stdin" && e.line?.includes(needle))?.pid;
+
+    // HealthyPM starts warm on account A.
+    const healthyMsg1 = await sendMsg(healthyPm.conversationId, "h-1", "warm turn");
+    await waitStatus(healthyPm.conversationId, healthyMsg1, "replied");
+    expect((await getPmSession(healthyPm.pmId))?.status).toBe("running");
+    const pid1 = pidForText("warm turn");
+    expect(pid1).toBeTypeOf("number");
+
+    // LimitedPM hits quota failure -> persists rateLimit rejection.
+    writeFakeScript("quota_fail");
+    const limitedMsg1 = await sendMsg(limitedPm.conversationId, "l-1", "quota turn");
+    await waitStatus(limitedPm.conversationId, limitedMsg1, "failed");
+    expect((await getPmSession(limitedPm.pmId))?.rateLimit?.status).toBe("rejected");
+
+    // In-app API key save clears persisted rateLimit rejection and retires HealthyPM's idle PID.
+    writeFakeScript("healthy");
+    const keyRes = await fetch(`${origin}${API_PATHS.providerAuthApiKey("claude")}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ apiKey: "sk-ant-api03-test-switch-key" }),
+    });
+    expect(keyRes.status).toBe(200);
+
+    await vi.waitFor(
+      async () => {
+        expect((await getPmSession(healthyPm.pmId))?.status).toBe("idle");
+        expect((await getPmSession(limitedPm.pmId))?.rateLimit?.status).not.toBe("rejected");
+      },
+      { timeout: 5_000, interval: 50 },
+    );
+
+    // HealthyPM Turn 2 spawns a fresh PID and stays warm; LimitedPM triggers rejected rateLimit again.
+    const healthyMsg2 = await sendMsg(healthyPm.conversationId, "h-2", "after in-app switch");
+    await waitStatus(healthyPm.conversationId, healthyMsg2, "replied");
+    const pid2 = pidForText("after in-app switch");
+    expect(pid2).toBeTypeOf("number");
+    expect(pid2).not.toBe(pid1);
+
+    writeFakeScript("quota_fail");
+    const limitedMsg2 = await sendMsg(limitedPm.conversationId, "l-2", "quota turn 2");
+    await waitStatus(limitedPm.conversationId, limitedMsg2, "failed");
+    expect((await getPmSession(limitedPm.pmId))?.rateLimit?.status).toBe("rejected");
+
+    // External healthy switch modifies .credentials.json -> past the short coalescing cache TTL, HealthyPM Turn 3
+    // detects credentialRevision change on deliverNext, replaces PID without RELAUNCH_NOTE, and clears LimitedPM's rateLimit.
+    writeFakeScript("healthy");
+    writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { expiresAt: 2000, account: "b" } }), "utf8");
+    await new Promise((r) => setTimeout(r, CREDENTIAL_REVISION_CACHE_TTL_MS + 100));
+    const healthyMsg3 = await sendMsg(healthyPm.conversationId, "h-3", "after external switch");
+    await waitStatus(healthyPm.conversationId, healthyMsg3, "replied");
+
+    const pid3 = pidForText("after external switch");
+    expect(pid3).toBeTypeOf("number");
+    expect(pid3).not.toBe(pid2);
+    await vi.waitFor(
+      async () => {
+        expect((await getPmSession(limitedPm.pmId))?.rateLimit?.status).not.toBe("rejected");
+      },
+      { timeout: 5_000, interval: 50 },
+    );
+    const logLines = readFileSync(logFile, "utf8");
+    expect(logLines).not.toContain("你的设置（文件夹、管着的项目、模型或思考程度）刚更新过");
+  }, 30_000);
 });

@@ -19,6 +19,7 @@ import type { VendorComposerBase } from "../../daemon/vendors/types.ts";
 import { codexComposerBase } from "./composer.ts";
 import {
   NO_NOTES,
+  classifyTurnErrorMessage,
   closingExitReason,
   createBaseSessionState,
   entryParts,
@@ -318,7 +319,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
   }
 
   protected resumeFor(st: SessionState): boolean {
-    return this.store(st).hasCompletedTurn;
+    return st.resumeHint ?? this.store(st).hasCompletedTurn;
   }
 
   protected spawnIdleProcess(st: SessionState, resume: boolean): Promise<Proc> {
@@ -521,7 +522,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       interrupted: false,
       messageIds: batches.flatMap((b) => b.messageIds),
       durationMs: null,
-      error: { subtype: "turn_start_error", message: errMsg },
+      error: classifyTurnErrorMessage("codex", errMsg, "turn_start_error"),
       at,
     });
     this.resolveInterrupt(st);

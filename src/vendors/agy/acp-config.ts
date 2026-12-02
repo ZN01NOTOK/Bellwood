@@ -19,7 +19,6 @@ import {
 import {
   acpErrorDetail,
   createAcpDriver,
-  defaultClassifyAcpTurnError,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
   type AcpConfigOptionsConfig,
@@ -46,6 +45,7 @@ import {
 } from "./readonly.ts";
 import { AGY_RULES_WORKSPACE_DIR, agyRuleBudgetWarning } from "./rules.ts";
 import agySpec from "./spec.ts";
+import { classifyAgyStandaloneReply, createAgyPromptOutcomeWatch } from "./turn-outcome.ts";
 
 export interface AgyAcpDriverOptions extends Omit<AcpDriverOptions, "executablePath"> {
   executablePath?: string | (() => string);
@@ -350,30 +350,17 @@ function rejectPermission(context: AcpPermissionDecisionContext): RequestPermiss
   return rejected ? { outcome: "selected", optionId: rejected.optionId } : { outcome: "cancelled" };
 }
 
-const AGY_QUOTA_NOTICE = /^⚠️?\s*(?:Individual|Third-party)\s+quota reached\.[^\n]{0,240}\bResets in\s+(?:\d+\s*[dhms])(?:\s*\d+\s*[dhms])*\.?$/u;
-
-export function classifyAgyQuotaReply(standaloneReply: string): { subtype: "quota_exceeded"; message: string } | null {
-  if (!AGY_QUOTA_NOTICE.test(standaloneReply.trim())) return null;
-  return { subtype: "quota_exceeded", message: standaloneReply };
-}
-
-function classifyAgyTurnError(error: unknown): { subtype: string; message: string } {
-  const base = defaultClassifyAcpTurnError(error);
-  const sign = vendorFailureOf(base.message, "agy");
-  if (sign?.kind === "auth") return { subtype: "auth_required", message: base.message };
-  if (sign?.kind === "quota") return { subtype: "quota_exceeded", message: base.message };
-  return base;
-}
-
 /**
  * Precondition: error is any thrown value from an Antigravity ACP session continuation attempt.
- * Postcondition: returns true when error indicates a missing or unreadable saved Antigravity conversation (including default ACP session-not-found errors, "no conversation", and "failed to read session" in message or RequestError.data), and false for authentication, cancellation, or unrelated errors.
+ * Postcondition: returns true when error indicates a missing, unreadable, or cross-account poisoned Antigravity conversation, and false for authentication, account_blocked, cancellation, or unrelated errors.
  */
 export function isAgySessionNotFoundError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   if (code === -32000 || code === -32800) return false;
-  if (defaultIsAcpSessionNotFoundError(error)) return true;
   const detail = acpErrorDetail(error);
+  const failureKind = vendorFailureOf(detail, "agy")?.kind;
+  if (failureKind === "auth" || failureKind === "account_blocked") return false;
+  if (defaultIsAcpSessionNotFoundError(error)) return true;
   if (/\b(?:no conversation|failed to read session)\b/i.test(detail)) return true;
   return code === -32603 && /\bfailed to load session \S+: /i.test(detail) &&
     /: (?:file is not a database|database disk image is malformed|trajectory db is not initialized)$/i.test(detail);
@@ -475,10 +462,10 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       },
     },
     errors: {
-      classifyStandaloneReply: classifyAgyQuotaReply,
-      classifyTurnError: classifyAgyTurnError,
+      classifyStandaloneReply: classifyAgyStandaloneReply,
       isSessionNotFoundError: isAgySessionNotFoundError,
     },
+    watchPromptOutcome: createAgyPromptOutcomeWatch(effectiveHome(homedir())),
     staleProcess: {
       matchesCommand: matchesAgyAcpStaleProcess,
     },

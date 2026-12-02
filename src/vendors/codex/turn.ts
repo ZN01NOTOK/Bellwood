@@ -1,3 +1,4 @@
+import { classifyTurnErrorMessage } from "../../daemon/driver/base-driver.ts";
 import { untakenReleaseCause } from "../../daemon/driver/stop-untaken.ts";
 import { preservePositiveContext } from "../../daemon/driver/usage.ts";
 import {
@@ -99,7 +100,7 @@ export function onTurnCompleted(
       typeof turnErr?.message === "string" && turnErr.message !== ""
         ? turnErr.message
         : status;
-    event.error = { subtype: status, message: errMsg };
+    event.error = classifyTurnErrorMessage("codex", errMsg, status);
     exhaustedRateLimit = exhaustCodexRateLimitOnTurnError(row?.rateLimit ?? null, turnErr ?? errMsg);
     host.forgetWritten(st, settled);
   } else {

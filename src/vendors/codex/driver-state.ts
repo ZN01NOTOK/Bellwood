@@ -1,6 +1,7 @@
 import type { AppApprovalGate } from "../../shared/app-approval.ts";
 import type { CodexAppApprovalState } from "./app-approval.ts";
 import {
+  classifyStartupDriverError,
   formatStartupExitDetail,
   type BaseBatch,
   type BaseProc,
@@ -103,9 +104,9 @@ export function newBatch(
 }
 
 export function startupError(outcome: Extract<StartupOutcome, { kind: "failed" }>, startTimeoutMs: number): DriverError {
-  if (outcome.timedOut) return new DriverError("start_timeout", `no codex thread ready within ${startTimeoutMs} ms`);
-  return new DriverError(
-    "spawn_failed",
+  if (outcome.timedOut) return new DriverError("start_timeout", `no codex thread ready within ${startTimeoutMs} ms`, "codex");
+  return classifyStartupDriverError(
+    "codex",
     formatStartupExitDetail({
       vendorLabel: "codex",
       phase: "thread ready",

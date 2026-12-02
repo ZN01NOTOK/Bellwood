@@ -103,5 +103,10 @@ describe("describeFailure：错误分类", () => {
       kind: "unknown",
       text: "出错了",
     });
+    expect(describeFailure("account_blocked: Your organization does not have access to this model", { vendor: "claude" })).toEqual({
+      kind: "account_blocked",
+      text: "Claude 账号受限或无权限（403）",
+      raw: "account_blocked: Your organization does not have access to this model",
+    });
   });
 });

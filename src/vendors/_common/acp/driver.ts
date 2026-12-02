@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { methods, type AnyMessage, type ClientCapabilities } from "@agentclientprotocol/sdk/unstable";
 import {
   NO_NOTES,
+  classifyStartupDriverError,
   clearKillTimer,
   closingExitReason,
   createBaseSessionState,
@@ -77,7 +78,7 @@ function acpStartupFailure(vendor: AcpDriverConfig["vendor"], outcome: Extract<S
     stderr: outcome.stderr,
     errorMessage: outcome.errorMessage,
   });
-  return new DriverError("spawn_failed", detail, vendor);
+  return classifyStartupDriverError(vendor, detail);
 }
 
 

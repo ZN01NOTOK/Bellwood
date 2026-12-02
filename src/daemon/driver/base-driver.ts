@@ -67,7 +67,7 @@ import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordina
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
 import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
 
-export { NO_NOTES, classifyStartupDriverError, clearKillTimer, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
+export { NO_NOTES, classifyStartupDriverError, classifyTurnErrorMessage, clearKillTimer, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
 export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, ClosingReason, DriverHealthSnapshot, PendingBatchParts, PendingEntry, StartupOutcome } from "./driver-helpers.ts";
 
 export const USAGE_THROTTLE_MS = USAGE_PUSH_MS;
@@ -1117,10 +1117,14 @@ export abstract class BaseSessionDriver<
 
   protected emit(sessionId: SessionId, event: DriverEvent): void {
     if (event.type === "turn.ended" && !event.ok && !event.interrupted) {
-      const proc = this.sessions.get(sessionId)?.proc;
-      if (proc && !proc.closing) {
+      const st = this.sessions.get(sessionId);
+      const proc = st?.proc;
+      if (st && proc && !proc.closing) {
         const retire = shouldRetireProcessAfterTurn(this.vendor, event.error);
-        if (retire !== null) proc.retireReason = retire;
+        if (retire !== null) {
+          proc.retireReason = retire;
+          if (retire === "session_poisoned") st.resumeHint = false;
+        }
       }
     }
     for (const listener of [...this.#listeners]) {

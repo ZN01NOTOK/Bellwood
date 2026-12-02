@@ -514,6 +514,35 @@ describe("ActiveTab", () => {
     expect(document.body.querySelector("[data-sticky-hover-card]")).toBeNull();
   });
 
+  it("applies the computed narrow-panel cardW width inline on StickyHoverPopover so rendered width matches clamped placement", () => {
+    const g = makeGraph(10, "Narrow panel popover", [
+      makeNode({ key: "a", title: "Step A", status: "running", workerIds: [7], sortOrder: 0 }),
+    ]);
+    const { container } = render(
+      <aside className="work-panel">
+        <ActiveTab
+          work={activeWorkOf([g], [])}
+          workers={[]}
+          onOpenWorker={vi.fn()}
+          onOpenAsk={vi.fn()}
+          onExpandGraph={vi.fn()}
+        />
+      </aside>,
+    );
+    const panel = container.querySelector<HTMLElement>("aside.work-panel")!;
+    vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 0, 250, 700));
+    const note = screen.getByRole("button", { name: "Step A, running" });
+    vi.spyOn(note, "getBoundingClientRect").mockReturnValue(new DOMRect(790, 120, 48, 26));
+
+    fireEvent.pointerEnter(note, { pointerType: "mouse" });
+    const card = document.body.querySelector<HTMLElement>('[data-sticky-hover-card="a"]')!;
+    expect(card).not.toBeNull();
+    expect(card.style.width).toBe("226px");
+    const left = Number.parseFloat(card.style.left);
+    expect(left).toBeGreaterThanOrEqual(612);
+    expect(left + 226).toBeLessThanOrEqual(850 - 12);
+  });
+
   it("jumps straight to a live sandbox approval chat card without an inspector, and expands the pane when absent", () => {
     const onOpenAsk = vi.fn();
     const onExpandGraph = vi.fn();

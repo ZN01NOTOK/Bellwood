@@ -35,7 +35,7 @@ export const COMPLETED_WORK_MAX_PAGES = 8;
 // Expanded Task Graph folded sticky-note geometry in rem so cards scale across all four interface scales.
 export const GRAPH_FLOW_REM = {
   nodeW: 8.875,
-  nodeH: 3.125,
+  nodeH: 3.5,
   gapX: 1.25,
   gapY: 0.75,
   padX: 0.625,
@@ -46,6 +46,7 @@ export const GRAPH_FLOW_REM = {
 export const STICKY_FRONTIER_MAX_ROWS = 2;
 export const STICKY_COMPACT_DEFAULT_WIDTH_PX = 300;
 export const STICKY_POPOVER_WIDTH_PX = 264;
+export const STICKY_POPOVER_MIN_WIDTH_PX = 204;
 export const STICKY_POPOVER_PAD_PX = 12;
 export const STICKY_POPOVER_GAP_PX = 8;
 export const STICKY_POPOVER_TOP_GUARD_PX = 48;

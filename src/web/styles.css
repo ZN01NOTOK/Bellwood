@@ -2168,7 +2168,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .sticky-hover-card {
   position: fixed;
   z-index: 60;
-  width: 264px;
   max-width: calc(100vw - 16px);
   background: var(--background);
   border: 1px solid var(--border);
@@ -2274,7 +2273,7 @@ input[type="search"]::-webkit-search-cancel-button {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .sticky-wide-title {
   font-size: 0.75rem;

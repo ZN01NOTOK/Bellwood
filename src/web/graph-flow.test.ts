@@ -171,7 +171,7 @@ describe("wideStickyLayoutOf", () => {
     const compact = wideStickyLayoutOf(flow, 16);
     const xl = wideStickyLayoutOf(flow, 20.5);
     expect(compact.nodes[0]!.w).toBe(142);
-    expect(compact.nodes[0]!.h).toBe(50);
+    expect(compact.nodes[0]!.h).toBe(56);
     expect(xl.width).toBeGreaterThan(compact.width);
     expect(xl.height).toBeGreaterThan(compact.height);
     expect(xl.nodes[0]!.h).toBeGreaterThan(compact.nodes[0]!.h);

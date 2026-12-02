@@ -5,6 +5,7 @@ import type { TaskGraph, TaskNode, WorkerId } from "../../shared/index.ts";
 import type { FlowStep, PlacedDagNode } from "../graph-flow.ts";
 import {
   STICKY_POPOVER_GAP_PX,
+  STICKY_POPOVER_MIN_WIDTH_PX,
   STICKY_POPOVER_PAD_PX,
   STICKY_POPOVER_TOP_GUARD_PX,
   STICKY_POPOVER_WIDTH_PX,
@@ -332,7 +333,7 @@ export function StickyHoverPopover({
   accentStyle: React.CSSProperties;
 }): React.ReactElement | null {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
   const status = step.status;
   const detailLabel = node !== null ? stepStatusDetailLabelOf(node, graphStatus) : WORK_STATUS_META[status].detailLabel;
   const queueText = node !== null && graphStatus === "active" && node.status === "pending" ? slotQueueTextOf(node) : null;
@@ -343,12 +344,19 @@ export function StickyHoverPopover({
   const summary = node?.artifact?.summary?.trim() || queueText || "";
 
   useLayoutEffect(() => {
+    const cardEl = cardRef.current;
     const panel = panelElement ?? document.querySelector<HTMLElement>("aside.work-panel");
     const bounds = panel
       ? panel.getBoundingClientRect()
       : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight, width: window.innerWidth };
-    const cardW = Math.min(STICKY_POPOVER_WIDTH_PX, Math.max(204, bounds.width - STICKY_POPOVER_PAD_PX * 2));
-    const cardH = cardRef.current?.offsetHeight || 92;
+    const cardW = Math.round(
+      Math.min(
+        STICKY_POPOVER_WIDTH_PX,
+        Math.max(STICKY_POPOVER_MIN_WIDTH_PX, bounds.width - STICKY_POPOVER_PAD_PX * 2),
+      ),
+    );
+    if (cardEl !== null) cardEl.style.width = `${cardW}px`;
+    const cardH = cardEl?.offsetHeight || 92;
     const minLeft = Math.max(STICKY_POPOVER_GAP_PX, bounds.left + STICKY_POPOVER_PAD_PX);
     const maxLeft = Math.max(minLeft, Math.min(window.innerWidth - cardW - STICKY_POPOVER_GAP_PX, bounds.right - cardW - STICKY_POPOVER_PAD_PX));
     const left = Math.max(minLeft, Math.min(maxLeft, anchorRect.left + anchorRect.width / 2 - cardW / 2));
@@ -356,8 +364,8 @@ export function StickyHoverPopover({
     if (top < Math.max(STICKY_POPOVER_GAP_PX, bounds.top + STICKY_POPOVER_TOP_GUARD_PX)) {
       top = Math.min(window.innerHeight - cardH - STICKY_POPOVER_GAP_PX, anchorRect.bottom + STICKY_POPOVER_GAP_PX);
     }
-    setPos({ left: Math.round(left), top: Math.round(Math.max(STICKY_POPOVER_GAP_PX, top)) });
-  }, [anchorRect, panelElement]);
+    setPos({ left: Math.round(left), top: Math.round(Math.max(STICKY_POPOVER_GAP_PX, top)), width: cardW });
+  }, [anchorRect, panelElement, step.key, detailLabel, watchText, summary]);
 
   if (typeof document === "undefined") return null;
 
@@ -369,6 +377,7 @@ export function StickyHoverPopover({
       className="sticky-hover-card"
       style={{
         ...accentStyle,
+        width: pos?.width ?? STICKY_POPOVER_WIDTH_PX,
         left: pos?.left ?? -9999,
         top: pos?.top ?? -9999,
       }}

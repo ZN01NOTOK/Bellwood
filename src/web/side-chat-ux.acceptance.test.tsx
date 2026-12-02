@@ -85,32 +85,29 @@ describe("side chat UX web unchanged regression rules", () => {
 });
 
 describe("side chat UX web acceptance scenarios (pre-implementation failing)", () => {
-  it("U1: renders a visibly labeled Side chat header button with hover/focus explanation before clicking", () => {
+  it("U1: renders an icon-only resting Side chat header button with zero count numeral, zero hover tooltip popover, and expandable Side chat label", () => {
     const onStart = vi.fn();
     render(
       <SideChatHeaderButton
-        openCount={1}
         disabled={false}
-        pmName="Lin"
-        pmBusy
         active={false}
         onStartSideChat={onStart}
       />,
     );
-    const button = screen.getByRole("button", { name: /Side chat/i });
-    expect(button.textContent).toContain("Side chat");
-    expect(button.textContent).toContain("1");
+    const button = screen.getByRole("button", { name: "Side chat" });
+    expect(button).toHaveClass("side-chat-trigger");
+    expect(button).not.toHaveAttribute("title");
+    expect(button.textContent).toBe("Side chat");
+    expect(button.textContent).not.toMatch(/\d/);
     expect(button.textContent).not.toContain("\u00b7");
-    expect(within(button).getByText("Side chat")).toHaveClass("@max-[32rem]/chat:hidden");
+    expect(within(button).getByText("Side chat").parentElement).toHaveClass("side-chat-trigger-label");
 
     fireEvent.mouseEnter(button);
-    const tip = screen.getByRole("tooltip");
-    expect(tip.textContent).toMatch(/read-only/i);
-    expect(tip.textContent).toMatch(/interrupt/i);
+    expect(screen.queryByRole("tooltip")).toBeNull();
     expect(onStart).not.toHaveBeenCalled();
 
-    fireEvent.mouseLeave(button);
-    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(button);
+    expect(onStart).toHaveBeenCalledTimes(1);
   });
 
   it("U2/U3: renders SideChatDraftPane with client-only PM intro message and exits cleanly without sending", () => {

@@ -211,10 +211,40 @@ function provider(vendor: AgentVendor, patch: Partial<ProviderStatusItem> = {}):
     canInstall: !installed,
     canUpdate: installed,
     canSignOut: availability === "available",
-    authMethods: [
-      { id: "browser", kind: "browser_oauth", label: "Sign in with browser", manualInput: "code" },
-      { id: "api-key", kind: "api_key", label: "API key", placeholder: "sk-…" },
-    ],
+    authMethods:
+      vendor === "pi"
+        ? [
+            {
+              id: "api_key",
+              kind: "api_key",
+              label: "API key",
+              placeholder: "sk-…",
+              targets: [
+                { id: "deepseek", label: "DeepSeek", configured: true },
+                { id: "anthropic", label: "Anthropic", configured: true, supportsOauth: true },
+                { id: "openrouter", label: "OpenRouter", configured: true },
+              ],
+            },
+            { id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code_or_callback", targetIds: ["anthropic"] },
+          ]
+        : [
+            {
+              id: "browser",
+              kind: "browser_oauth",
+              label: "Browser",
+              ...(vendor === "claude"
+                ? {
+                    variants: [
+                      { id: "claudeai", label: "Claude Subscription" },
+                      { id: "console", label: "Anthropic Console" },
+                    ],
+                  }
+                : {}),
+              manualInput: "code",
+            },
+            { id: "api-key", kind: "api_key", label: "API key", placeholder: "sk-…" },
+          ],
+    ...(vendor === "pi" && availability === "available" ? { accountSummary: "3 model providers" } : {}),
     job: null,
     authFlow: null,
     ...patch,

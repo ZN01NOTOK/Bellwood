@@ -2138,7 +2138,7 @@ describe("CodexDriver 性格设定、模式改了不重启（下一条前面加�
     const t = personaHarness();
     const s = t.addSession();
     await turn(t, s.id, 1, "一", 1);
-    f!.selfEdit("我自己记的");
+    f!.selfEdit("- [rule] 我自己记的");
     await turn(t, s.id, 2, "二", 2);
     expect(inputs(t)[1]).toBe("【系统】你刚改的记忆已生效。\n\n二");
   });

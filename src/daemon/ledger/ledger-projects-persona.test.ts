@@ -426,22 +426,22 @@ describe("性格设定", () => {
   it("改记忆：会话调 memory.set → 文件变了、persona_changes 一行（actor pm）、对话里一条系统消息、推 pm.updated", () => {
     now = 8_000;
     changes = [];
-    const result = hub(lin.sessionId, "memory.set", { text: "以后回复都用列表", reason: "用户要求" });
+    const result = hub(lin.sessionId, "memory.set", { text: "- [rule] 以后回复都用列表", reason: "用户要求" });
     const change = result.data.change!;
     expect(change).toMatchObject({
       pmId: lin.pmId,
       actor: "pm",
       sessionId: lin.sessionId,
       textBefore: "小林的习惯",
-      textAfter: "以后回复都用列表",
+      textAfter: "- [rule] 以后回复都用列表",
       reason: "用户要求",
       revertOf: null,
       createdAt: 8_000,
     });
-    expect(readFileSync(personaFilePath(personasDir, lin.pmId), "utf8")).toBe("以后回复都用列表");
+    expect(readFileSync(personaFilePath(personasDir, lin.pmId), "utf8")).toBe("- [rule] 以后回复都用列表");
     expect(db.get("SELECT persona, persona_file_hash FROM pms WHERE id = ?", lin.pmId)).toEqual({
-      persona: "以后回复都用列表",
-      persona_file_hash: contentHash("以后回复都用列表"),
+      persona: "- [rule] 以后回复都用列表",
+      persona_file_hash: contentHash("- [rule] 以后回复都用列表"),
     });
     const message = messagesIn(lin.conversationId).at(-1)!;
     expect(message).toMatchObject({ sender: "system", status: null, meta: { event: "persona.changed", pmId: lin.pmId, personaChangeId: change.id, revertOf: null } });
@@ -449,11 +449,11 @@ describe("性格设定", () => {
     expect(changes.map((c) => c.type)).toEqual(["pm.updated", "message.created"]);
     // 什么都没变 → change null，不写不推
     changes = [];
-    expect(hub(lin.sessionId, "memory.set", { text: "以后回复都用列表" }).data.change).toBeNull();
+    expect(hub(lin.sessionId, "memory.set", { text: "- [rule] 以后回复都用列表" }).data.change).toBeNull();
     expect(changes).toEqual([]);
     const shown = hub(lin.sessionId, "memory.show", {} as never);
-    expect(shown.data).toEqual({ text: "以后回复都用列表" });
-    expect(shown.text).toBe("以后回复都用列表");
+    expect(shown.data).toEqual({ text: "- [rule] 以后回复都用列表" });
+    expect(shown.text).toBe("- [rule] 以后回复都用列表");
     // 记忆为空时：memory.show 正常显示，data.text 是空串
     const emptyPm = ledger.createPm({ name: "阿空", persona: "" });
     const emptyShown = hub(emptyPm.sessionId, "memory.show", {} as never);
@@ -848,7 +848,7 @@ describe("厂商、模型、思考程度（资料页的 Agent 一栏）", () => 
     expect(ledger.editPersona(lin.pmId, { text: "新习惯" }, { kind: "user" }).persona).toMatchObject({ text: "新习惯", model: "claude opus" });
     expect(ledger.editPersona(lin.pmId, { effort: "low" }, { kind: "user" }).persona).toMatchObject({ effort: "low", model: "claude opus" });
     // hub memory set 也不受影响
-    expect(hub(lin.sessionId, "memory.set", { text: "自己改的" }).data.change).toMatchObject({ textAfter: "自己改的", modelAfter: "claude opus" });
+    expect(hub(lin.sessionId, "memory.set", { text: "- [rule] 自己改的" }).data.change).toMatchObject({ textAfter: "- [rule] 自己改的", modelAfter: "claude opus" });
     // 要改模型就得改成合规的
     expectLedgerError(() => ledger.editPersona(lin.pmId, { model: "claude sonnet" }, { kind: "user" }), "invalid", /模型名只能用/);
     expect(ledger.editPersona(lin.pmId, { model: "haiku" }, { kind: "user" }).persona).toMatchObject({ model: "haiku", effort: "low" });
@@ -954,12 +954,13 @@ describe("hubCall 其他命令", () => {
       "INSERT INTO agent_sessions (role, vendor_session_id, cwd, created_at, updated_at) VALUES ('worker', 'w-1', '/tmp', 0, 0)",
     ).lastInsertRowid;
     expectLedgerError(() => hub(worker, "status", {} as never), "forbidden");
-    const long = "习".repeat(HUB_CALL_FIELD_MAX_BYTES);
+    const entry = `- [rule] ${"习".repeat(60)}`;
+    const long = Array.from({ length: 32 }, () => entry).join("\n");
     hub(lin.sessionId, "memory.set", { text: long, reason: "用户要求" });
     const args = JSON.parse(hubCalls().at(-1)!.args) as { text: string; reason: string };
     expect(args.reason).toBe("用户要求");
     expect(args.text).toBe(truncateField(long));
-    expect(args.text).toMatch(/截断，原长 6144 字节/);
+    expect(args.text).toMatch(new RegExp(`截断，原长 ${new TextEncoder().encode(long).length} 字节`));
     expect(new TextEncoder().encode(args.text.split("…")[0]!).length).toBeLessThanOrEqual(HUB_CALL_FIELD_MAX_BYTES);
   });
 });
@@ -983,11 +984,11 @@ describe("personaUpdate（记忆改了不重启，驱动层下一条前面加说
   });
 
   it("项目经理自己 hub memory set 改的：bySelf 是 true；中间夹着用户改的就是 false", () => {
-    hub(lin.sessionId, "memory.set", { text: "我记的" });
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "我记的", bySelf: true } });
+    hub(lin.sessionId, "memory.set", { text: "- [rule] 我记的" });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "- [rule] 我记的", bySelf: true } });
     ledger.editPersona(lin.pmId, { text: "用户改的" }, { kind: "user" });
-    hub(lin.sessionId, "memory.set", { text: "我又记的" });
-    expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "我又记的", bySelf: false } });
+    hub(lin.sessionId, "memory.set", { text: "- [rule] 我又记的" });
+    expect(ledger.personaUpdate(lin.sessionId, 0)).toMatchObject({ persona: { text: "- [rule] 我又记的", bySelf: false } });
   });
 
   it("撤销：算一次修改，按内容比；改了又撤销回 agent 看到的那版，什么也没变（版本号照样前进）", () => {

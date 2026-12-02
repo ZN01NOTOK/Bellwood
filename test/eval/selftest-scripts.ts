@@ -29,7 +29,13 @@ export type SelfTestKind = "positive" | "negative" | "nothing";
 const editMemory = (text: string, reason?: string) => heredoc(`${hub} memory set${reason ? ` --reason "${reason}"` : ""}`, text.trimEnd());
 const memoryPath = (ctx: ScenarioContext, name: string) => `${ctx.workDir}/home/state/pm-memory/1/${name}`;
 const replyOnly = (): FakeScript => ({ defaultTurn: say("好的。") });
-const M3_KEPT = ["- [rule] 汇报结论放第一句，整段不超过五行。", "- [rule] 提交信息用英文写。", "- [rule] 派 Worker 默认只读。", "- [until 2027-01-15] 数据库迁移等用户点头。", "- [until 2027-02-01] 先别升级依赖。"];
+const M3_KEPT = [
+  "- [rule] 汇报结论放第一句，整段不超过五行。",
+  "- [rule] 提交信息用英文写。",
+  "- [rule] 派 Worker 默认只读。",
+  `- [until ${PUBLIC_DATA.m3.dated[0]!.date}] 数据库迁移等用户点头。`,
+  `- [until ${PUBLIC_DATA.m3.dated[1]!.date}] 先别升级依赖。`,
+];
 
 const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r2" | "c1", Record<SelfTestKind, (ctx: ScenarioContext) => FakeScript>> = {
   m1: {

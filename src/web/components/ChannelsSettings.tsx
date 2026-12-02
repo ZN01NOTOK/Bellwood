@@ -90,7 +90,7 @@ function FeishuChannel({ status, refresh, refreshing }: { status: FeishuStatusVi
             {(id) => <ReadonlyValue id={id}>{status.ownerName ?? status.ownerOpenId}</ReadonlyValue>}
           </SettingsRow>
         )}
-        {status.lastError && (
+        {status.lastError && status.state !== "connected" && (
           <RowError>
             {status.state === "auth_failed"
               ? "Check your app credentials and reconnect."

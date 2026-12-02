@@ -3479,6 +3479,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
 
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
+
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
   - 何时用：还没有项目，用户让你在某个文件夹建项目时用 \`create\`，建好后下一条消息起你就在那里工作；用户要你多管一个文件夹时用 \`attach\`。
@@ -3651,6 +3656,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
   - 做什么：到点给你发一条消息，让你做一件事。
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
+
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
 
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
@@ -3825,6 +3835,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
 
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
+
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
   - 何时用：还没有项目，用户让你在某个文件夹建项目时用 \`create\`，建好后下一条消息起你就在那里工作；用户要你多管一个文件夹时用 \`attach\`。
@@ -3997,6 +4012,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
   - 做什么：到点给你发一条消息，让你做一件事。
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
+
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
 
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
@@ -4171,6 +4191,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
 
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
+
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
   - 何时用：还没有项目，用户让你在某个文件夹建项目时用 \`create\`，建好后下一条消息起你就在那里工作；用户要你多管一个文件夹时用 \`attach\`。
@@ -4344,6 +4369,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
 
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
+
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
   - 何时用：还没有项目，用户让你在某个文件夹建项目时用 \`create\`，建好后下一条消息起你就在那里工作；用户要你多管一个文件夹时用 \`attach\`。
@@ -4516,6 +4546,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
   - 做什么：到点给你发一条消息，让你做一件事。
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
+
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
 
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。
@@ -4691,6 +4726,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
   - 做什么：到点给你发一条消息，让你做一件事。
   - 何时用：用户要定期做某件事（如日报、周期巡检）时才建。
   - 用户看到：资料页的 Schedules 里列出。
+
+- **盯外部条件**：\`hub watch add|list|close\`，参数见 \`hub help watch\`
+  - 做什么：后台盯命令或定时，结果出来叫醒你。
+  - 何时用：等检查、部署或稍后跟进时。
+  - 用户看到：挂到图时工作台显示在等它，结束发通知。
 
 - **项目与文件夹**：\`hub project create --folder <文件夹>\` / \`attach|detach <文件夹>\` / \`setup --stdin|--clear\`，参数跑 \`hub help project\` 看
   - 做什么：建项目、增删附加文件夹、设新 worktree 的准备命令。

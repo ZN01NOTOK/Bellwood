@@ -25,6 +25,7 @@ export const ALWAYS_RUN_TESTS = [
   "src/direct-dependencies.test.ts",
   "src/docs-guard.test.ts",
   "src/hub-limits-guard.test.ts",
+  "src/hub/help-only-commands.test.ts",
   "src/hub/registry.test.ts",
   "src/no-middle-dot-separator.acceptance.test.ts",
   "src/prompt-portability.test.ts",

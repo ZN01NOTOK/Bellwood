@@ -1,7 +1,7 @@
 import type { HubArgs, WorkerStartQueuedResult } from "../../../shared/hub.ts";
 import { fail, type Pending } from "../context.ts";
 import { recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
-import { readyOutcomeOf, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, readyOutcomeOf, workerIdsOf } from "./rows.ts";
 import { admitStep, freeSlotsWithWaiters, queueStep, slotConflictOf, slotHolderOf, slotWaitersOf } from "./slots.ts";
 import { getGraphRow, getStepRow, isUserBlocked, pushSlimGraphIn, touchGraph } from "./store.ts";
 import { slotHeldText } from "./text.ts";
@@ -95,7 +95,7 @@ export function queueWorkerStartIn(g: TaskGraphCtx, p: Pending, target: WorkerBi
   if (reasons.length > 0) throw fail("conflict", slotHeldText(target.nodeKey, admission, { kind: "not_queued", reasons }));
   const t = g.now();
   if (node.status !== "pending") {
-    g.db.run("UPDATE task_graph_steps SET status = 'pending', waiting_for = NULL, updated_at = ? WHERE id = ?", t, node.id);
+    g.db.run("UPDATE task_graph_steps SET status = 'pending', waiting_for = NULL, artifact_json = ?, updated_at = ? WHERE id = ?", artifactWithoutWaitReason(node), t, node.id);
   }
   queueStep(g.db, node.id, t);
   touchGraph(g.db, target.graphId, t);

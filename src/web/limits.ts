@@ -20,6 +20,7 @@ export const SHELL_RAIL_REM = 4.5;
 export const SHELL_LIST_REM = { min: 11.5, default: 16.5, max: 25 } as const;
 export const SHELL_PANEL_REM = { min: 18, default: 28, max: 50 } as const;
 export const SHELL_CHAT_MIN_REM = 20;
+export const SHELL_EXPANDED_GRAPH_CHAT_REM = { min: 18, default: 22, max: 40 } as const;
 // The frame's 6px inset around the panels and the 4px gap before the side panel, in px like every line; the list and the
 // conversation sheet join with no gap. styles.css keeps the same values in --frame-inset and --shell-gap.
 export const SHELL_FRAME_PX = 6;
@@ -31,23 +32,28 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
-// Distinct step titles measured for the graph canvas; a month of graphs holds about 500.
-export const GRAPH_TEXT_WIDTH_CACHE_MAX = 2_000;
-// Work panel graph geometry in px, matching the decided prototype.
-export const WORK_GRAPH_PX = {
-  node: 26,
-  nodePadStart: 7,
-  nodePadEnd: 9,
-  iconGap: 6,
-  icon: 14,
-  border: 1,
-  parallelGap: 6,
-  line: 24,
-  fork: 28,
-  paperPadX: 14,
-  paperPadY: 12,
-  stroke: 1.35,
+// Task Graph Scheme B 2D canvas geometry in rem so cards and gaps scale across all four interface scales.
+export const GRAPH_FLOW_REM = {
+  nodeW: 9.25,
+  nodeWideW: 9.75,
+  nodeH: 4.5,
+  gapX: 1.5,
+  gapWideX: 1.875,
+  gapY: 0.875,
+  padX: 0.625,
+  padY: 0.5,
+  paperPadInline: 1.5,
+  compactCardMaxW: 18,
+  compactCardH: 2.75,
+  compactGapY: 1.25,
+  minimapH: 2.875,
+  minimapPad: 0.375,
+  portInset: 0.875,
+  portMaxStep: 0.875,
 } as const;
+export const GRAPH_SMALL_LINEAR_MAX_STEPS = 3;
+export const GRAPH_MINIMAP_MIN_LENS_PX = 18;
+export const GRAPH_EDGE_FADE_THRESHOLD_PX = 4;
 
 // Top-bar quick Router input and reply popover geometry and session cap.
 export const TOPBAR_ROUTER_POPOVER_TURNS_MAX = 20;

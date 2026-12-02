@@ -397,6 +397,7 @@ describe("审查步骤只查不修", () => {
     await reportTurn(wReview, report({ status: "有问题", summary: "游标越界", verdict: "FAIL", sha, questions: "复现：pnpm vitest run a.test.ts，第 2 页重复" }));
     const g = graphNow(graph.id);
     expect(g.nodes.map(stateOf)).toEqual(["done", "waiting:pm", "pending"]);
+    expect(g.nodes[1]!.waitReason).toBe("review_failed");
     expect(enqueued.some((a) => a.type === "review.verify")).toBe(false);
     expect(workerRow(wReview).status).toBe("open");
     const [msg] = pmTexts();
@@ -409,9 +410,11 @@ describe("审查步骤只查不修", () => {
     await reportTurn(wReview, report({ status: "有问题", summary: "Cursor error", verdict: "FAIL", sha, questions: "What next?" }));
     const review = graphNow(graph.id).nodes[1]!;
     expect(stateOf(review)).toBe("waiting:pm");
+    expect(review.waitReason).toBe("review_failed");
     ledger.hubCall(lin.sessionId, "graph.done", { graphId: graph.id, nodeKey: review.key, note: "Release approved" });
     const released = graphNow(graph.id);
     expect(released.nodes.map(stateOf)).toEqual(["done", "done", "running"]);
+    expect(released.nodes[1]!.waitReason).toBeUndefined();
     expect(workerRow(wReview).status).toBe("ended");
     expect(ledger.isWorkerCleanable(wReview)).toBe(true);
     expect(db.get("SELECT pm_note FROM task_graph_steps WHERE graph_id = ? AND node_key = ?", graph.id, review.key)).toEqual({ pm_note: "Release approved" });

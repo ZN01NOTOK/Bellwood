@@ -171,5 +171,7 @@ export function onWorkerTurnReportIn(
     }
     return cleanDoneIn(g, p, run, parsed.report);
   }
-  return brakeToPmIn(g, p, run, worker.id, { parsed, rawBody, forcedNote, reviewStop });
+  const waitReason = reviewStop !== null ? "review_failed" : "failed";
+  const brakeRun = { ...run, artifactJson: serializeArtifact(mergedArtifact, false, undefined, waitReason) };
+  return brakeToPmIn(g, p, brakeRun, worker.id, { parsed, rawBody, forcedNote, reviewStop });
 }

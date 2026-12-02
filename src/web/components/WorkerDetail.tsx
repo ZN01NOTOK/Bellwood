@@ -2,7 +2,7 @@ import { SideChatRenameForm } from "./SideChatRenameForm.tsx";
 import { useState } from "react";
 import type * as React from "react";
 import { isAgentVendor, type ModelCatalog, type SessionState } from "../../shared/index.ts";
-import { MINUTE_TICK_MS } from "../limits.ts";
+import { HEADER_ICON, MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
@@ -138,7 +138,7 @@ export function WorkerDetailHeader({
               aria-label="More worker actions"
               title="More worker actions"
             >
-              <MoreHorizontal className="size-4" aria-hidden="true" />
+              <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
             </Button>
           </PopoverTrigger>
           <PopoverContent {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">

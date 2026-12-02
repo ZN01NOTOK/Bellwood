@@ -4,20 +4,21 @@ import {
   type ArchivePmResponse,
   type CreatePmResponse,
   type EditPersonaResponse,
+  type MemoryFileResponse,
+  type MemoryOwner,
+  type MemoryTreeResponse,
   type PersonaResponse,
   type PickFolderResponse,
-  type PmId,
   type PmLookResponse,
   type PmPinResponse,
-  type PmMemoryFileResponse,
-  type PmMemoryFilesResponse,
-  type PutPmMemoryFileResponse,
+  type PutMemoryFileResponse,
   type RenewSessionResponse,
   type RetryMessageResponse,
   type TurnReplyView,
+  parseMemoryOwnerKey,
 } from "../../shared/index.ts";
 import type { UiCtx } from "./context.ts";
-import { fail, idParam, parseId, parseWithSchema } from "./http.ts";
+import { HttpError, fail, idParam, parseWithSchema } from "./http.ts";
 import {
   addScheduleBodySchema,
   parseCreatePmBody,
@@ -25,12 +26,19 @@ import {
   parsePmLookBody,
   parsePmPinBody,
   pickFolderBodySchema,
-  putPmMemoryFileBodySchema,
+  putMemoryFileBodySchema,
   setScheduleEnabledBodySchema,
 } from "./schemas.ts";
 
-type MemoryFileParams = { id?: unknown; "*"?: unknown };
-const memoryFileName = (params: MemoryFileParams) => (typeof params["*"] === "string" ? params["*"] : "");
+type MemoryFileParams = { ownerKey?: unknown; "*"?: unknown };
+const memoryFilePath = (params: MemoryFileParams) => (typeof params["*"] === "string" ? params["*"] : "");
+
+function parseOwnerKeyParam(raw: unknown): MemoryOwner {
+  if (typeof raw !== "string") throw new HttpError(400, "invalid memory owner");
+  const owner = parseMemoryOwnerKey(raw);
+  if (owner === null) throw new HttpError(400, "invalid memory owner");
+  return owner;
+}
 
 function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { ledger } = c;
@@ -68,24 +76,27 @@ function registerPersonaRoutes(routes: FastifyInstance, c: UiCtx): void {
 
 function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): void {
   const { ledger } = c;
-  routes.get("/api/pms/:id/memory-files", async (req): Promise<PmMemoryFilesResponse> => {
-    return ledger.listPmMemoryFiles(idParam(req.params, "pm id"));
+  routes.get("/api/memory/:ownerKey/files", async (req): Promise<MemoryTreeResponse> => {
+    const owner = parseOwnerKeyParam((req.params as MemoryFileParams).ownerKey);
+    const items = ledger.listMemoryTree(owner);
+    const totalBytes = items.reduce((sum, item) => (item.isDir ? sum : sum + item.bytes), 0);
+    return { items, totalBytes };
   });
 
-  routes.get("/api/pms/:id/memory-files/*", async (req): Promise<PmMemoryFileResponse> => {
+  routes.get("/api/memory/:ownerKey/files/*", async (req): Promise<MemoryFileResponse> => {
     const params = req.params as MemoryFileParams;
-    return ledger.getPmMemoryFile(parseId(params.id, "pm id"), memoryFileName(params));
+    return ledger.getMemoryFile(parseOwnerKeyParam(params.ownerKey), memoryFilePath(params));
   });
 
-  routes.put("/api/pms/:id/memory-files/*", async (req): Promise<PutPmMemoryFileResponse> => {
+  routes.put("/api/memory/:ownerKey/files/*", async (req): Promise<PutMemoryFileResponse> => {
     const params = req.params as MemoryFileParams;
-    const raw = parseWithSchema(putPmMemoryFileBodySchema, req.body);
-    return ledger.putPmMemoryFile(parseId(params.id, "pm id"), memoryFileName(params), raw.content);
+    const raw = parseWithSchema(putMemoryFileBodySchema, req.body);
+    return ledger.putMemoryFile(parseOwnerKeyParam(params.ownerKey), memoryFilePath(params), raw.content);
   });
 
-  routes.delete("/api/pms/:id/memory-files/*", async (req, reply) => {
+  routes.delete("/api/memory/:ownerKey/files/*", async (req, reply) => {
     const params = req.params as MemoryFileParams;
-    ledger.deletePmMemoryFile(parseId(params.id, "pm id"), memoryFileName(params));
+    ledger.deleteMemoryFile(parseOwnerKeyParam(params.ownerKey), memoryFilePath(params));
     return reply.code(204).send();
   });
 

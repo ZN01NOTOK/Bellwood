@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
-import { checkPmMemoryFileName, normalizeName, utf8Bytes } from "../../shared/domain.ts";
+import { normalizeName, utf8Bytes } from "../../shared/domain.ts";
 import type {
   AgentSessionRow,
   ConversationId,
@@ -9,8 +9,6 @@ import type {
   PersonaChangeId,
   Pm,
   PmId,
-  PmMemoryFileDetail,
-  PmMemoryFilesList,
   SessionId,
 } from "../../shared/domain.ts";
 import type {
@@ -166,11 +164,6 @@ function createPersonaMemoryFileAccessors(deps: {
     if (mode === "write") assertPmNotArchived(owner.pmId);
   };
 
-  const assertFlatPmFileName = (name: string): void => {
-    const err = checkPmMemoryFileName(name);
-    if (err !== null) throw fail("invalid", err);
-  };
-
   return {
     listMemoryTree(owner: MemoryOwner): MemoryTreeItem[] {
       assertMemoryOwner(owner, "read");
@@ -189,40 +182,6 @@ function createPersonaMemoryFileAccessors(deps: {
     deleteMemoryFile(owner: MemoryOwner, path: string): void {
       assertMemoryOwner(owner, "write");
       memoryStore.deleteFile(owner, path);
-      onMemoryChanged?.(owner);
-    },
-    listPmMemoryFiles(pmId: PmId): PmMemoryFilesList {
-      requirePm(pmId);
-      const files = memoryStore
-        .tree(pmOwner(pmId))
-        .filter((item) => !item.isDir && !item.path.includes("/") && checkPmMemoryFileName(item.path) === null)
-        .map((item) => ({ name: item.path, bytes: item.bytes, updatedAt: item.updatedAt ?? 0 }));
-      return { files, totalBytes: files.reduce((sum, f) => sum + f.bytes, 0) };
-    },
-    getPmMemoryFile(pmId: PmId, name: string): PmMemoryFileDetail {
-      requirePm(pmId);
-      assertFlatPmFileName(name);
-      const detail = memoryStore.readFile(pmOwner(pmId), name);
-      return { name: detail.path, content: detail.content, bytes: detail.bytes, updatedAt: detail.updatedAt };
-    },
-    putPmMemoryFile(pmId: PmId, name: string, content: string): { file: PmMemoryFileDetail; totalBytes: number } {
-      requirePm(pmId);
-      assertPmNotArchived(pmId);
-      assertFlatPmFileName(name);
-      const owner = pmOwner(pmId);
-      const written = memoryStore.writeFile(owner, name, content);
-      onMemoryChanged?.(owner);
-      return {
-        file: { name: written.file.path, content: written.file.content, bytes: written.file.bytes, updatedAt: written.file.updatedAt },
-        totalBytes: written.totalBytes,
-      };
-    },
-    deletePmMemoryFile(pmId: PmId, name: string): void {
-      requirePm(pmId);
-      assertPmNotArchived(pmId);
-      assertFlatPmFileName(name);
-      const owner = pmOwner(pmId);
-      memoryStore.deleteFile(owner, name);
       onMemoryChanged?.(owner);
     },
   };

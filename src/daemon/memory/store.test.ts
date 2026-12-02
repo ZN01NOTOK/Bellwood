@@ -28,7 +28,6 @@ import {
   PM_MEMORY_INDEX_FILE,
   PM_MEMORY_MAX_DIR_SCAN,
   PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
-  checkPmMemoryFileName,
   utf8Bytes,
   type MemoryOwner,
 } from "../../shared/index.ts";
@@ -196,14 +195,6 @@ describe("MemoryStore paths, owner keys, subdirectories, and bounds", () => {
     for (let i = 1; i <= MEMORY_MAX_FILES; i++) store.writeFile(countOwner, `t-${i}.md`, `v${i}`);
     expect(() => store.writeFile(countOwner, "t-51.md", "overflow")).toThrow(LedgerRequestError);
     expect(store.writeFile(countOwner, "t-50.md", "updated").file.content).toBe("updated");
-  });
-
-  it("checkPmMemoryFileName keeps flat .md validation for legacy callers", () => {
-    expect(checkPmMemoryFileName("architecture.md")).toBeNull();
-    expect(checkPmMemoryFileName("编码规范-v2.md")).toBeNull();
-    for (const bad of ["", "sub/topic.md", "../secret.md", ".hidden.md", "notes.txt", "MEMORY.md", "memory.md"]) {
-      expect(checkPmMemoryFileName(bad), JSON.stringify(bad)).not.toBeNull();
-    }
   });
 });
 

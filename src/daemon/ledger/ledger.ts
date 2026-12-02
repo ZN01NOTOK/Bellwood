@@ -618,7 +618,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
 
     getPersona: (pmId) => persona.getPersona(pmId),
     listMemoryTree: persona.listMemoryTree, getMemoryFile: persona.getMemoryFile, putMemoryFile: persona.putMemoryFile, deleteMemoryFile: persona.deleteMemoryFile,
-    listPmMemoryFiles: persona.listPmMemoryFiles, getPmMemoryFile: persona.getPmMemoryFile, putPmMemoryFile: persona.putPmMemoryFile, deletePmMemoryFile: persona.deletePmMemoryFile,
     ...capabilities,
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
     setPmLook: persona.setPmLook,

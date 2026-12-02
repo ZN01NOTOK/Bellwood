@@ -35,8 +35,6 @@ import type {
   PersonaChangeId,
   Pm,
   PmId,
-  PmMemoryFileDetail,
-  PmMemoryFilesList,
   Project,
   ProjectFolder,
   ProjectId,
@@ -304,14 +302,10 @@ export interface Ledger extends LedgerHandoverWork {
   onChange(listener: (change: Change) => void): Unsubscribe;
 
   getPersona(pmId: PmId): PersonaView;
-  listMemoryTree?(owner: MemoryOwner): MemoryTreeItem[];
-  getMemoryFile?(owner: MemoryOwner, path: string): MemoryFileDetail;
-  putMemoryFile?(owner: MemoryOwner, path: string, content: string): { file: MemoryFileDetail; totalBytes: number };
-  deleteMemoryFile?(owner: MemoryOwner, path: string): void;
-  listPmMemoryFiles(pmId: PmId): PmMemoryFilesList;
-  getPmMemoryFile(pmId: PmId, name: string): PmMemoryFileDetail;
-  putPmMemoryFile(pmId: PmId, name: string, content: string): { file: PmMemoryFileDetail; totalBytes: number };
-  deletePmMemoryFile(pmId: PmId, name: string): void;
+  listMemoryTree(owner: MemoryOwner): MemoryTreeItem[];
+  getMemoryFile(owner: MemoryOwner, path: string): MemoryFileDetail;
+  putMemoryFile(owner: MemoryOwner, path: string, content: string): { file: MemoryFileDetail; totalBytes: number };
+  deleteMemoryFile(owner: MemoryOwner, path: string): void;
   getPmCapabilityPolicy(pmId: PmId): CapabilityPolicy;
   getRouterCapabilityPolicy(): CapabilityPolicy;
   getCapabilities(scope: CapabilityScope): ScopeCapabilities;

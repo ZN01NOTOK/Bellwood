@@ -161,14 +161,18 @@ export const sessionToken = (req: FastifyRequest) => readCookie(req.headers.cook
 export const sessionCookie = (req: FastifyRequest, value: string, maxAgeSeconds: number) =>
   `${uiCookieName(req.headers.host)}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}`;
 
-export function startSession(c: UiCtx, req: FastifyRequest, reply: FastifyReply) {
+export async function startSession(c: UiCtx, req: FastifyRequest, reply: FastifyReply) {
   const previous = c.sessions.authenticate(sessionToken(req));
+  const closedIds: string[] = [];
   if (previous !== null) {
     c.sessions.revoke(previous.id);
-    void closeSessionResources(c, previous.id);
+    closedIds.push(previous.id);
   }
   const session = c.sessions.create({ userAgent: req.headers["user-agent"] ?? "", entry: (req.headers.host ?? "").toLowerCase() });
-  for (const id of session.evicted) void closeSessionResources(c, id);
+  closedIds.push(...session.evicted);
+  if (closedIds.length > 0) {
+    await Promise.all(closedIds.map((id) => closeSessionResources(c, id)));
+  }
   reply.header("set-cookie", sessionCookie(req, session.token, COOKIE_MAX_AGE_SECONDS)).header("referrer-policy", "no-referrer");
   return session;
 }

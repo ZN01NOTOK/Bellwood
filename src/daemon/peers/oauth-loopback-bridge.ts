@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { LRUCache } from "lru-cache";
 import {
   isAgentVendor,
+  MAX_REMOTE_OAUTH_BRIDGE_INVALIDATIONS,
   MAX_REMOTE_OAUTH_BRIDGES,
   PEER_CLIENT_SCOPE_HEADER,
   PEER_PROXY_HEADERS_TIMEOUT_MS,
@@ -49,20 +51,40 @@ export type RemoteOAuthForwardSubmit = (
   signal: AbortSignal,
 ) => Promise<{ ok: boolean; status: number }>;
 
+export type RemoteOAuthListenHost = (
+  host: "127.0.0.1" | "::1",
+  port: number,
+  onRequest: (req: IncomingMessage, res: ServerResponse) => void,
+) => Promise<{ server: Server } | { errorCode: string | undefined }>;
+
+export interface RemoteOAuthSyncToken {
+  readonly seq: number;
+}
+
 export interface RemoteOAuthBridgeOptions {
   peers: Pick<Peers, "target">;
   selfPort?: () => number | undefined;
+  isSessionActive?: (sessionId: string) => boolean;
   maxBridges?: number;
+  maxInvalidations?: number;
   forwardTimeoutMs?: number;
   now?: () => number;
   forwardSubmit?: RemoteOAuthForwardSubmit;
+  listenHost?: RemoteOAuthListenHost;
 }
 
 export interface RemoteOAuthLoopbackBridge {
-  syncFromProviderResponse(ctx: RemoteOAuthBridgeContext, route: ProviderProxyRoute, body: unknown): Promise<void>;
+  beginSync(): RemoteOAuthSyncToken;
+  syncFromProviderResponse(
+    ctx: RemoteOAuthBridgeContext,
+    route: ProviderProxyRoute,
+    body: unknown,
+    token?: RemoteOAuthSyncToken,
+  ): Promise<void>;
   releaseForVendor(deviceId: string, vendor: AgentVendor, clientScope: string): Promise<void>;
   releaseForSession(sessionId?: string): Promise<void>;
   releaseForDevice(deviceId: string): Promise<void>;
+  pruneUntrustedDevices(): Promise<void>;
   close(): Promise<void>;
   activeCount(): number;
 }
@@ -80,25 +102,44 @@ interface ActiveBridge {
   readonly flowId: string;
   readonly target: VerifiedLoopbackTarget;
   readonly expiresAt: number;
+  readonly boundSeq: number;
   readonly servers: Server[];
   readonly timer: NodeJS.Timeout;
   consumed: boolean;
 }
 
+interface TrackedForward {
+  readonly deviceId: string;
+  readonly sessionId: string;
+  readonly key: string;
+  readonly controller: AbortController;
+  promise: Promise<void>;
+}
+
+interface BoundedInvalidationMap {
+  record(key: string, seq: number): void;
+  invalidatedAfter(key: string, tokenSeq: number): boolean;
+  clear(): void;
+}
+
 interface BridgeState {
   readonly options: RemoteOAuthBridgeOptions;
   readonly maxBridges: number;
-  readonly maxRetiredFlows: number;
   readonly forwardTimeoutMs: number;
   readonly now: () => number;
   readonly forwardSubmit: RemoteOAuthForwardSubmit;
+  readonly listenHost: RemoteOAuthListenHost;
   readonly bridges: Map<string, ActiveBridge>;
-  readonly retiredFlows: Map<string, number>;
+  readonly retiredFlows: LRUCache<string, number>;
   readonly inFlightByKey: Map<string, Promise<void>>;
   readonly inFlightMeta: Map<string, { deviceId: string; sessionId: string; count: number }>;
-  readonly invalidationVersion: Map<string, number>;
+  epochSeq: number;
+  globalInvalidatedAt: number;
+  readonly sessionInvalidations: BoundedInvalidationMap;
+  readonly deviceInvalidations: BoundedInvalidationMap;
+  readonly vendorInvalidations: BoundedInvalidationMap;
   readonly bindingPorts: Set<number>;
-  readonly inFlightForwards: Set<Promise<void>>;
+  readonly inFlightForwards: Set<TrackedForward>;
   readonly closingServers: Set<Server>;
   readonly closingController: AbortController;
   closed: boolean;
@@ -213,7 +254,7 @@ function inspectIncomingRequest(req: IncomingMessage, target: VerifiedLoopbackTa
   };
 }
 
-function listenOnHost(
+export function listenLoopbackHost(
   host: "127.0.0.1" | "::1",
   port: number,
   onRequest: (req: IncomingMessage, res: ServerResponse) => void,
@@ -255,12 +296,13 @@ function closeServer(server: Server, forceConnections: boolean): Promise<void> {
 async function bindLoopbackServers(
   target: LoopbackCallbackTarget,
   onRequest: (req: IncomingMessage, res: ServerResponse) => void,
+  listenHost: RemoteOAuthListenHost,
 ): Promise<Server[] | null> {
-  const ipv4 = await listenOnHost("127.0.0.1", target.port, onRequest);
+  const ipv4 = await listenHost("127.0.0.1", target.port, onRequest);
   if (!("server" in ipv4)) return null;
   if (target.hostname !== "localhost") return [ipv4.server];
 
-  const ipv6 = await listenOnHost("::1", target.port, onRequest);
+  const ipv6 = await listenHost("::1", target.port, onRequest);
   if ("server" in ipv6) return [ipv4.server, ipv6.server];
   if (ipv6.errorCode !== undefined && IPV6_UNAVAILABLE_CODES.has(ipv6.errorCode)) {
     return [ipv4.server];
@@ -337,23 +379,69 @@ function sameTarget(a: VerifiedLoopbackTarget, b: VerifiedLoopbackTarget): boole
   );
 }
 
-function bumpInvalidation(state: BridgeState, key: string): number {
-  const next = (state.invalidationVersion.get(key) ?? 0) + 1;
-  state.invalidationVersion.set(key, next);
-  if (state.invalidationVersion.size > state.maxRetiredFlows) {
-    for (const k of state.invalidationVersion.keys()) {
-      if (!state.bridges.has(k) && !state.inFlightByKey.has(k) && !state.inFlightMeta.has(k)) {
-        state.invalidationVersion.delete(k);
-        if (state.invalidationVersion.size <= state.maxRetiredFlows) break;
-      }
-    }
-  }
-  return next;
+function createBoundedInvalidationMap(max: number): BoundedInvalidationMap {
+  let evictedFloor = 0;
+  const entries = new LRUCache<string, number>({
+    max,
+    dispose: (seq, _key, reason) => {
+      // Advance a fail-closed watermark on eviction so older in-flight tokens never survive past capacity.
+      if (reason === "evict" && seq > evictedFloor) evictedFloor = seq;
+    },
+  });
+  return {
+    record(key, seq) {
+      entries.set(key, seq);
+    },
+    invalidatedAfter(key, tokenSeq) {
+      return Math.max(entries.peek(key) ?? 0, evictedFloor) > tokenSeq;
+    },
+    clear() {
+      entries.clear();
+      evictedFloor = 0;
+    },
+  };
+}
+
+function isTokenInvalidated(
+  state: BridgeState,
+  tokenSeq: number,
+  sessionId: string,
+  deviceId: string,
+  key: string,
+): boolean {
+  return (
+    state.globalInvalidatedAt > tokenSeq ||
+    state.sessionInvalidations.invalidatedAfter(sessionId, tokenSeq) ||
+    state.deviceInvalidations.invalidatedAfter(deviceId, tokenSeq) ||
+    state.vendorInvalidations.invalidatedAfter(key, tokenSeq)
+  );
+}
+
+function isSessionActive(state: BridgeState, sessionId: string): boolean {
+  return state.options.isSessionActive === undefined ? true : state.options.isSessionActive(sessionId);
+}
+
+function isPeerTrusted(state: BridgeState, deviceId: string): boolean {
+  return state.options.peers.target(deviceId) !== null;
+}
+
+function isSyncAllowed(
+  state: BridgeState,
+  tokenSeq: number,
+  ctx: RemoteOAuthBridgeContext,
+  key: string,
+): boolean {
+  return (
+    !state.closed &&
+    !isTokenInvalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId, key) &&
+    isSessionActive(state, ctx.sessionId) &&
+    isPeerTrusted(state, ctx.deviceId)
+  );
 }
 
 function pruneRetiredFlows(state: BridgeState): void {
   const t = state.now();
-  for (const [k, exp] of state.retiredFlows) {
+  for (const [k, exp] of state.retiredFlows.entries()) {
     if (t >= exp) state.retiredFlows.delete(k);
   }
 }
@@ -361,20 +449,43 @@ function pruneRetiredFlows(state: BridgeState): void {
 function markFlowRetired(state: BridgeState, key: string, flowId: string, expiresAt: number): void {
   pruneRetiredFlows(state);
   const fk = flowKeyOf(key, flowId);
-  state.retiredFlows.delete(fk);
   const current = state.now();
   const boundedExpiry = Math.min(Math.max(expiresAt, current + RETIRED_FLOW_MIN_TTL_MS), current + PROVIDER_AUTH_FLOW_TIMEOUT_MS);
   state.retiredFlows.set(fk, boundedExpiry);
-  while (state.retiredFlows.size > state.maxRetiredFlows) {
-    const oldest = state.retiredFlows.keys().next().value;
-    if (oldest === undefined) break;
-    state.retiredFlows.delete(oldest);
-  }
 }
 
 function isFlowRetired(state: BridgeState, key: string, flowId: string): boolean {
-  pruneRetiredFlows(state);
-  return state.retiredFlows.has(flowKeyOf(key, flowId));
+  const fk = flowKeyOf(key, flowId);
+  const exp = state.retiredFlows.peek(fk);
+  if (exp === undefined) return false;
+  if (state.now() >= exp) {
+    state.retiredFlows.delete(fk);
+    return false;
+  }
+  return true;
+}
+
+function retireAndCloseBridgeSync(state: BridgeState, entry: ActiveBridge): void {
+  if (entry.consumed) return;
+  entry.consumed = true;
+  if (state.bridges.get(entry.key) === entry) state.bridges.delete(entry.key);
+  clearTimeout(entry.timer);
+  markFlowRetired(state, entry.key, entry.flowId, entry.expiresAt);
+  for (const s of entry.servers) {
+    state.closingServers.add(s);
+    s.once("close", () => state.closingServers.delete(s));
+    s.close();
+    s.closeIdleConnections?.();
+  }
+}
+
+function abortForwardsMatching(
+  state: BridgeState,
+  predicate: (fwd: Pick<TrackedForward, "deviceId" | "sessionId" | "key">) => boolean,
+): void {
+  for (const fwd of state.inFlightForwards) {
+    if (predicate(fwd)) fwd.controller.abort();
+  }
 }
 
 async function destroyBridgeEntry(state: BridgeState, entry: ActiveBridge, retire: boolean): Promise<void> {
@@ -407,8 +518,19 @@ function handleCallbackRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
-  if (entry.consumed || state.closed) {
+  if (
+    entry.consumed ||
+    state.closed ||
+    !isSessionActive(state, entry.sessionId) ||
+    isTokenInvalidated(state, entry.boundSeq, entry.sessionId, entry.deviceId, entry.key)
+  ) {
+    retireAndCloseBridgeSync(state, entry);
     sendBridgeResponse(res, 410, "text/plain; charset=utf-8", "Sign-in session is no longer active.");
+    return;
+  }
+  if (state.options.peers.target(entry.deviceId) === null) {
+    retireAndCloseBridgeSync(state, entry);
+    sendBridgeResponse(res, 502, "text/html; charset=utf-8", renderCallbackHtml(false));
     return;
   }
   const check = inspectIncomingRequest(req, entry.target);
@@ -422,25 +544,37 @@ function handleCallbackRequest(
   }
 
   // Consume synchronously before any await so concurrent retries cannot double-forward.
-  entry.consumed = true;
-  if (state.bridges.get(entry.key) === entry) state.bridges.delete(entry.key);
-  clearTimeout(entry.timer);
-  markFlowRetired(state, entry.key, entry.flowId, entry.expiresAt);
-  for (const s of entry.servers) {
-    state.closingServers.add(s);
-    s.once("close", () => state.closingServers.delete(s));
-    s.close();
-    s.closeIdleConnections?.();
-  }
+  retireAndCloseBridgeSync(state, entry);
 
-  const forwardTask = (async () => {
+  const forwardController = new AbortController();
+  const tracked: TrackedForward = {
+    deviceId: entry.deviceId,
+    sessionId: entry.sessionId,
+    key: entry.key,
+    controller: forwardController,
+    promise: Promise.resolve(),
+  };
+  tracked.promise = (async () => {
     try {
+      if (
+        state.closed ||
+        forwardController.signal.aborted ||
+        !isSessionActive(state, entry.sessionId) ||
+        isTokenInvalidated(state, entry.boundSeq, entry.sessionId, entry.deviceId, entry.key)
+      ) {
+        sendBridgeResponse(res, 410, "text/html; charset=utf-8", renderCallbackHtml(false));
+        return;
+      }
       const peerTarget = state.options.peers.target(entry.deviceId);
       if (peerTarget === null) {
         sendBridgeResponse(res, 502, "text/html; charset=utf-8", renderCallbackHtml(false));
         return;
       }
-      const signal = AbortSignal.any([state.closingController.signal, AbortSignal.timeout(state.forwardTimeoutMs)]);
+      const signal = AbortSignal.any([
+        state.closingController.signal,
+        forwardController.signal,
+        AbortSignal.timeout(state.forwardTimeoutMs),
+      ]);
       const result = await state.forwardSubmit(
         peerTarget,
         entry.vendor,
@@ -460,18 +594,18 @@ function handleCallbackRequest(
       for (const s of entry.servers) s.closeIdleConnections?.();
     }
   })().finally(() => {
-    state.inFlightForwards.delete(forwardTask);
+    state.inFlightForwards.delete(tracked);
   });
-  state.inFlightForwards.add(forwardTask);
+  state.inFlightForwards.add(tracked);
 }
 
 async function reconcileBridgeItem(
   state: BridgeState,
   ctx: RemoteOAuthBridgeContext,
   item: ProviderStatusItem,
+  tokenSeq: number,
 ): Promise<void> {
   const key = bridgeKeyOf(ctx.deviceId, item.vendor, ctx.clientScope);
-  const startInvalidation = state.invalidationVersion.get(key) ?? 0;
   const prevMeta = state.inFlightMeta.get(key);
   state.inFlightMeta.set(key, {
     deviceId: ctx.deviceId,
@@ -481,11 +615,17 @@ async function reconcileBridgeItem(
 
   try {
     await runSerialized(state, key, async () => {
-      if (state.closed || (state.invalidationVersion.get(key) ?? 0) !== startInvalidation) return;
+      if (state.closed || isTokenInvalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId, key)) return;
       await pruneExpiredBridges(state);
-      const existing = state.bridges.get(key);
-      const flow = item.authFlow;
+      if (state.closed || isTokenInvalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId, key)) return;
 
+      const existing = state.bridges.get(key);
+      if (!isSessionActive(state, ctx.sessionId) || !isPeerTrusted(state, ctx.deviceId)) {
+        if (existing !== undefined) await destroyBridgeEntry(state, existing, true);
+        return;
+      }
+
+      const flow = item.authFlow;
       if (flow === null || flow.ownedByOtherClient) {
         if (existing !== undefined) await destroyBridgeEntry(state, existing, true);
         return;
@@ -519,6 +659,7 @@ async function reconcileBridgeItem(
         await destroyBridgeEntry(state, existing, true);
       }
 
+      if (!isSyncAllowed(state, tokenSeq, ctx, key) || isFlowRetired(state, key, flow.flowId)) return;
       if (state.bridges.size + state.bindingPorts.size >= state.maxBridges) return;
       if (state.bindingPorts.has(target.port)) return;
       for (const other of state.bridges.values()) {
@@ -529,17 +670,24 @@ async function reconcileBridgeItem(
       let entryRef: ActiveBridge | null = null;
       let servers: Server[] | null;
       try {
-        servers = await bindLoopbackServers(target, (req, res) => {
-          if (entryRef !== null) handleCallbackRequest(state, entryRef, req, res);
-        });
+        servers = await bindLoopbackServers(
+          target,
+          (req, res) => {
+            if (entryRef === null) {
+              sendBridgeResponse(res, 503, "text/plain; charset=utf-8", "Sign-in bridge is initializing.");
+              return;
+            }
+            handleCallbackRequest(state, entryRef, req, res);
+          },
+          state.listenHost,
+        );
       } finally {
         state.bindingPorts.delete(target.port);
       }
       if (servers === null) return;
 
       if (
-        state.closed ||
-        (state.invalidationVersion.get(key) ?? 0) !== startInvalidation ||
+        !isSyncAllowed(state, tokenSeq, ctx, key) ||
         isFlowRetired(state, key, flow.flowId) ||
         state.bridges.size >= state.maxBridges
       ) {
@@ -562,6 +710,7 @@ async function reconcileBridgeItem(
         flowId: flow.flowId,
         target,
         expiresAt: localExpiresAt,
+        boundSeq: state.epochSeq,
         servers,
         timer,
         consumed: false,
@@ -589,7 +738,6 @@ async function releaseKeysMatching(
   for (const [key, meta] of state.inFlightMeta) {
     if (predicate(meta)) keys.add(key);
   }
-  for (const key of keys) bumpInvalidation(state, key);
   await Promise.all(
     [...keys].map((key) =>
       runSerialized(state, key, async () => {
@@ -600,20 +748,32 @@ async function releaseKeysMatching(
   );
 }
 
+async function releaseDevice(state: BridgeState, deviceId: string): Promise<void> {
+  state.deviceInvalidations.record(deviceId, ++state.epochSeq);
+  abortForwardsMatching(state, (fwd) => fwd.deviceId === deviceId);
+  await releaseKeysMatching(state, (meta) => meta.deviceId === deviceId);
+}
+
 export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOptions): RemoteOAuthLoopbackBridge {
   const maxBridges = options.maxBridges ?? MAX_REMOTE_OAUTH_BRIDGES;
+  const maxInvalidations = options.maxInvalidations ?? MAX_REMOTE_OAUTH_BRIDGE_INVALIDATIONS;
+  const maxRetiredFlows = Math.max(MAX_REMOTE_OAUTH_BRIDGES * 8, maxBridges * 8);
   const state: BridgeState = {
     options,
     maxBridges,
-    maxRetiredFlows: Math.max(MAX_REMOTE_OAUTH_BRIDGES * 8, maxBridges * 8),
     forwardTimeoutMs: options.forwardTimeoutMs ?? PEER_PROXY_HEADERS_TIMEOUT_MS,
     now: options.now ?? Date.now,
     forwardSubmit: options.forwardSubmit ?? defaultForwardSubmit,
+    listenHost: options.listenHost ?? listenLoopbackHost,
     bridges: new Map(),
-    retiredFlows: new Map(),
+    retiredFlows: new LRUCache<string, number>({ max: maxRetiredFlows }),
     inFlightByKey: new Map(),
     inFlightMeta: new Map(),
-    invalidationVersion: new Map(),
+    epochSeq: 0,
+    globalInvalidatedAt: 0,
+    sessionInvalidations: createBoundedInvalidationMap(maxInvalidations),
+    deviceInvalidations: createBoundedInvalidationMap(maxInvalidations),
+    vendorInvalidations: createBoundedInvalidationMap(maxInvalidations),
     bindingPorts: new Set(),
     inFlightForwards: new Set(),
     closingServers: new Set(),
@@ -622,14 +782,26 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
   };
 
   return {
-    async syncFromProviderResponse(ctx, route, body) {
+    beginSync() {
+      return { seq: state.epochSeq };
+    },
+
+    async syncFromProviderResponse(ctx, route, body, token) {
       if (state.closed) return;
+      const tokenSeq = token?.seq ?? state.epochSeq;
+      if (
+        state.globalInvalidatedAt > tokenSeq ||
+        state.sessionInvalidations.invalidatedAfter(ctx.sessionId, tokenSeq) ||
+        state.deviceInvalidations.invalidatedAfter(ctx.deviceId, tokenSeq)
+      ) {
+        return;
+      }
       const items = extractItems(route, body);
       if (items === null) return;
       const seenVendors = new Set<AgentVendor>();
       for (const item of items) {
         seenVendors.add(item.vendor);
-        await reconcileBridgeItem(state, ctx, item);
+        await reconcileBridgeItem(state, ctx, item, tokenSeq);
       }
       if (route.kind === "status_list") {
         const missing = [...state.bridges.values()].filter(
@@ -639,14 +811,20 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
             !seenVendors.has(entry.vendor),
         );
         await Promise.all(
-          missing.map((entry) => runSerialized(state, entry.key, () => destroyBridgeEntry(state, entry, true))),
+          missing.map((entry) =>
+            runSerialized(state, entry.key, async () => {
+              if (state.closed || isTokenInvalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId, entry.key)) return;
+              if (state.bridges.get(entry.key) === entry) await destroyBridgeEntry(state, entry, true);
+            }),
+          ),
         );
       }
     },
 
     async releaseForVendor(deviceId, vendor, clientScope) {
       const key = bridgeKeyOf(deviceId, vendor, clientScope);
-      bumpInvalidation(state, key);
+      state.vendorInvalidations.record(key, ++state.epochSeq);
+      abortForwardsMatching(state, (fwd) => fwd.key === key);
       await runSerialized(state, key, async () => {
         const entry = state.bridges.get(key);
         if (entry !== undefined) await destroyBridgeEntry(state, entry, true);
@@ -654,22 +832,39 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
     },
 
     async releaseForSession(sessionId) {
+      const seq = ++state.epochSeq;
+      if (sessionId === undefined) state.globalInvalidatedAt = seq;
+      else state.sessionInvalidations.record(sessionId, seq);
+      abortForwardsMatching(state, (fwd) => sessionId === undefined || fwd.sessionId === sessionId);
       await releaseKeysMatching(state, (meta) => sessionId === undefined || meta.sessionId === sessionId);
     },
 
     async releaseForDevice(deviceId) {
-      await releaseKeysMatching(state, (meta) => meta.deviceId === deviceId);
+      await releaseDevice(state, deviceId);
+    },
+
+    async pruneUntrustedDevices() {
+      const untrusted = new Set<string>();
+      for (const entry of state.bridges.values()) {
+        if (!isPeerTrusted(state, entry.deviceId)) untrusted.add(entry.deviceId);
+      }
+      for (const meta of state.inFlightMeta.values()) {
+        if (!isPeerTrusted(state, meta.deviceId)) untrusted.add(meta.deviceId);
+      }
+      for (const fwd of state.inFlightForwards) {
+        if (!isPeerTrusted(state, fwd.deviceId)) untrusted.add(fwd.deviceId);
+      }
+      await Promise.all([...untrusted].map((deviceId) => releaseDevice(state, deviceId)));
     },
 
     async close() {
       state.closed = true;
+      state.globalInvalidatedAt = ++state.epochSeq;
       state.closingController.abort();
-      for (const key of new Set([...state.bridges.keys(), ...state.inFlightMeta.keys(), ...state.invalidationVersion.keys()])) {
-        bumpInvalidation(state, key);
-      }
+      abortForwardsMatching(state, () => true);
       await Promise.all([
         ...[...state.inFlightByKey.values()].map((p) => p.catch(() => undefined)),
-        ...[...state.inFlightForwards.values()].map((p) => p.catch(() => undefined)),
+        ...[...state.inFlightForwards].map((fwd) => fwd.promise.catch(() => undefined)),
       ]);
       const remaining = [...state.bridges.values()];
       await Promise.all([
@@ -679,7 +874,9 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
       state.bridges.clear();
       state.retiredFlows.clear();
       state.inFlightMeta.clear();
-      state.invalidationVersion.clear();
+      state.sessionInvalidations.clear();
+      state.deviceInvalidations.clear();
+      state.vendorInvalidations.clear();
       state.bindingPorts.clear();
       state.closingServers.clear();
     },

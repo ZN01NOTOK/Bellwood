@@ -9,9 +9,12 @@ import {
   AGENT_VENDORS,
   API_PATHS,
   bundledModelCatalog,
+  MAX_BROWSER_SESSIONS,
+  MAX_REMOTE_OAUTH_BRIDGE_INVALIDATIONS,
   MAX_REMOTE_OAUTH_BRIDGES,
   PEER_CLIENT_SCOPE_HEADER,
   PEER_LOOPBACK_BRIDGE_HEADER,
+  uiCookieName,
   vendorSpec,
   type AgentVendor,
   type ProviderStatusItem,
@@ -30,6 +33,7 @@ import {
 } from "../provider-manager/index.ts";
 import {
   createRemoteOAuthLoopbackBridge,
+  listenLoopbackHost,
   parseProviderProxyRoute,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-bridge.ts";
@@ -1025,5 +1029,718 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     expect(seenHeaders[0]![PEER_LOOPBACK_BRIDGE_HEADER]).toBeUndefined();
     await expectPortClosed("127.0.0.1", callbackPort);
     await app.close();
+  });
+});
+
+interface Deferred<T = void> {
+  readonly promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function createDeferred<T = void>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+function waitingBrowserItem(vendor: AgentVendor, flowId: string, port: number, state: string, host: "127.0.0.1" | "localhost" = "127.0.0.1"): ProviderStatusItem {
+  return makeProviderItem({
+    vendor,
+    authFlow: {
+      flowId,
+      methodId: "browser",
+      phase: "waiting_browser",
+      authorizeUrl: makeLoopbackAuthorizeUrl(host, port, "/auth/callback", state),
+      verificationUrl: null,
+      userCode: null,
+      manualInput: "code_or_callback",
+      ownedByOtherClient: false,
+      error: null,
+      expiresAt: Date.now() + 60_000,
+    },
+  });
+}
+
+describe("In-flight proxy window invalidation and liveness races", () => {
+  it("Variant 4: refuses to bind a loopback port when peers.target(deviceId) is null", async () => {
+    const port = await allocateFreePort();
+    const deviceId = randomUUID();
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: () => null },
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+    });
+    openBridges.push(bridge);
+
+    await bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "aaaa1111bbbb2222cccc3333", sessionId: "sess-untrusted" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-untrusted", port, "st_untrusted"),
+    );
+
+    expect(bridge.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", port);
+  });
+
+  it("Variant 1: session revoke during in-flight auth/start prevents binding a loopback bridge", async () => {
+    const callbackPort = await allocateFreePort();
+    const relay = await startTestRelay();
+    const startEntered = createDeferred();
+    const releaseStart = createDeferred();
+    let forwardedSubmitCount = 0;
+
+    const up = await startTestMeshNode(relay, randomUUID(), {
+      handler: (req, res) => {
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+          startEntered.resolve();
+          void releaseStart.promise.then(() => {
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(waitingBrowserItem("agy", "f-v1", callbackPort, "st_v1")));
+          });
+          return;
+        }
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/submit") {
+          forwardedSubmitCount += 1;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", availability: "available" })));
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      },
+    });
+
+    const mac = await startTestDevice({ relay, name: "Mac" });
+    await loginNode(mac);
+    await loginNode(up);
+    await approveNode(mac, up);
+    await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+
+    const sessionsRes = await mac.browser(API_PATHS.browserSessions);
+    const sessionsBody = (await sessionsRes.json()) as { sessions: Array<{ id: string; current: boolean }> };
+    const currentId = sessionsBody.sessions.find((s) => s.current)!.id;
+
+    const startPromise = mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      body: { methodId: "browser", remoteHint: true },
+    });
+    await startEntered.promise;
+
+    const revokeRes = await mac.browser(`/api/sessions/${currentId}`, { method: "DELETE" });
+    expect(revokeRes.status).toBe(204);
+
+    releaseStart.resolve();
+    const startRes = await startPromise;
+    expect(startRes.status).toBe(200);
+
+    await expectPortClosed("127.0.0.1", callbackPort);
+    expect(forwardedSubmitCount).toBe(0);
+  });
+
+  it("Variant 2: logout-all, startSession replacement, and startSession eviction during in-flight auth/start prevent binding", async () => {
+    const portLogoutAll = await allocateFreePort();
+    const portReplace = await allocateFreePort();
+    const portEvict = await allocateFreePort();
+    const relay = await startTestRelay();
+
+    let nextPort = portLogoutAll;
+    let nextFlowId = "f-v2-logout-all";
+    let startEntered = createDeferred();
+    let releaseStart = createDeferred();
+
+    const up = await startTestMeshNode(relay, randomUUID(), {
+      handler: (req, res) => {
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+          const capturedPort = nextPort;
+          const capturedFlow = nextFlowId;
+          const gate = releaseStart.promise;
+          startEntered.resolve();
+          void gate.then(() => {
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(waitingBrowserItem("agy", capturedFlow, capturedPort, `st_${capturedFlow}`)));
+          });
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      },
+    });
+
+    const mac = await startTestDevice({ relay, name: "Mac" });
+    await loginNode(mac);
+    await loginNode(up);
+    await approveNode(mac, up);
+    await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+
+    // 2a: POST /api/auth/logout-all while auth/start is in flight.
+    const startLogoutAll = mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      body: { methodId: "browser", remoteHint: true },
+    });
+    await startEntered.promise;
+    const logoutAllRes = await mac.browser(API_PATHS.logoutAll, { method: "POST" });
+    expect(logoutAllRes.status).toBe(204);
+    releaseStart.resolve();
+    expect((await startLogoutAll).status).toBe(200);
+    await expectPortClosed("127.0.0.1", portLogoutAll);
+
+    // 2b: startSession replacing current cookie session while auth/start is in flight.
+    const { createBrowserSessions } = await import("../ui-server/sessions.ts");
+    const cookieName = uiCookieName(`127.0.0.1:${mac.port}`);
+    const sessStore = createBrowserSessions(mac.db);
+    const oldSession = sessStore.create({ userAgent: "replace-old", entry: `127.0.0.1:${mac.port}` });
+    const oldCookie = `${cookieName}=${oldSession.token}`;
+    // Obtain a fresh login link to trigger startSession via POST /api/auth without needing the rotated token.
+    const linkRes = await fetch(`${mac.url}${API_PATHS.loginLinks}`, {
+      method: "POST",
+      headers: { cookie: oldCookie, origin: mac.url },
+    });
+    expect(linkRes.status).toBe(201);
+    const linkCode = new URL(((await linkRes.json()) as { url: string }).url).hash.split("=")[1]!;
+
+    nextPort = portReplace;
+    nextFlowId = "f-v2-replace";
+    startEntered = createDeferred();
+    releaseStart = createDeferred();
+
+    const startReplace = fetch(`${mac.url}/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      headers: { cookie: oldCookie, origin: mac.url, "content-type": "application/json" },
+      body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+    });
+    await startEntered.promise;
+    const replaceRes = await fetch(`${mac.url}${API_PATHS.auth}`, {
+      method: "POST",
+      headers: { cookie: oldCookie, origin: mac.url, "content-type": "application/json" },
+      body: JSON.stringify({ link: linkCode }),
+    });
+    expect(replaceRes.status).toBe(204);
+    releaseStart.resolve();
+    expect((await startReplace).status).toBe(200);
+    await expectPortClosed("127.0.0.1", portReplace);
+
+    // 2c: startSession evicting oldest session at MAX_BROWSER_SESSIONS while its auth/start is in flight.
+    const victimSession = sessStore.create({ userAgent: "evict-victim", entry: `127.0.0.1:${mac.port}` });
+    const victimCookie = `${cookieName}=${victimSession.token}`;
+    // Fill remaining session slots up to MAX_BROWSER_SESSIONS so one more startSession evicts victimSession.
+    const existingCount = sessStore.list().length;
+    for (let i = existingCount; i < MAX_BROWSER_SESSIONS; i++) {
+      sessStore.create({ userAgent: `filler-${i}`, entry: `127.0.0.1:${mac.port}` });
+    }
+    // Ensure victimSession has the oldest last_seen_at / created_at (within SESSION_TOUCH_INTERVAL_MS so authenticate will not touch it).
+    const olderAt = Date.now() - 10_000;
+    mac.db.run("UPDATE browser_sessions SET created_at = ?, last_seen_at = ? WHERE id = ?", olderAt, olderAt, victimSession.id);
+    const evictLinkRes = await fetch(`${mac.url}${API_PATHS.loginLinks}`, {
+      method: "POST",
+      headers: { cookie: victimCookie, origin: mac.url },
+    });
+    expect(evictLinkRes.status).toBe(201);
+    const evictLinkCode = new URL(((await evictLinkRes.json()) as { url: string }).url).hash.split("=")[1]!;
+
+    nextPort = portEvict;
+    nextFlowId = "f-v2-evict";
+    startEntered = createDeferred();
+    releaseStart = createDeferred();
+
+    const startEvict = fetch(`${mac.url}/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      headers: { cookie: victimCookie, origin: mac.url, "content-type": "application/json" },
+      body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+    });
+    await startEntered.promise;
+    // Login without victimCookie so startSession creates a new session and evicts victimSession.
+    const evictAuthRes = await fetch(`${mac.url}${API_PATHS.auth}`, {
+      method: "POST",
+      headers: { origin: mac.url, "content-type": "application/json" },
+      body: JSON.stringify({ link: evictLinkCode }),
+    });
+    expect(evictAuthRes.status).toBe(204);
+    releaseStart.resolve();
+    expect((await startEvict).status).toBe(200);
+    await expectPortClosed("127.0.0.1", portEvict);
+
+    // 2d: An already-bound bridge owned by a replaced session is closed BEFORE POST /api/auth returns.
+    const portActiveReplace = await allocateFreePort();
+    const activeSession = sessStore.create({ userAgent: "active-replace", entry: `127.0.0.1:${mac.port}` });
+    const activeCookie = `${cookieName}=${activeSession.token}`;
+    const activeLinkRes = await fetch(`${mac.url}${API_PATHS.loginLinks}`, {
+      method: "POST",
+      headers: { cookie: activeCookie, origin: mac.url },
+    });
+    expect(activeLinkRes.status).toBe(201);
+    const activeLinkCode = new URL(((await activeLinkRes.json()) as { url: string }).url).hash.split("=")[1]!;
+
+    nextPort = portActiveReplace;
+    nextFlowId = "f-v2-active-replace";
+    startEntered = createDeferred();
+    releaseStart = createDeferred();
+    releaseStart.resolve();
+    const boundRes = await fetch(`${mac.url}/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      headers: { cookie: activeCookie, origin: mac.url, "content-type": "application/json" },
+      body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+    });
+    expect(boundRes.status).toBe(200);
+    expect((await sendRawLoopback("127.0.0.1", portActiveReplace, "/favicon.ico")).status).toBe(204);
+
+    const activeReplaceRes = await fetch(`${mac.url}${API_PATHS.auth}`, {
+      method: "POST",
+      headers: { cookie: activeCookie, origin: mac.url, "content-type": "application/json" },
+      body: JSON.stringify({ link: activeLinkCode }),
+    });
+    expect(activeReplaceRes.status).toBe(204);
+    await expectPortClosed("127.0.0.1", portActiveReplace);
+  });
+
+  it("Variant 3: slow GET /api/providers racing with cancel, logout, and api-key never binds a stale bridge, while a fresh start afterward still binds", async () => {
+    const relay = await startTestRelay();
+    let getEntered = createDeferred();
+    let releaseGet = createDeferred();
+    let getPort = 0;
+    let getFlowId = "";
+    let holdAction: { entered: Deferred; release: Deferred } | null = null;
+    let freshStartPort = 0;
+
+    const up = await startTestMeshNode(relay, randomUUID(), {
+      handler: (req, res) => {
+        if (req.method === "GET" && req.url === "/api/providers") {
+          const capturedPort = getPort;
+          const capturedFlow = getFlowId;
+          const gate = releaseGet.promise;
+          getEntered.resolve();
+          void gate.then(() => {
+            res.setHeader("content-type", "application/json");
+            res.end(
+              JSON.stringify({
+                platform: "linux",
+                gitInstalled: true,
+                canInstallGit: false,
+                gitJob: null,
+                providers: [waitingBrowserItem("agy", capturedFlow, capturedPort, `st_${capturedFlow}`)],
+              } satisfies ProvidersStatusResponse),
+            );
+          });
+          return;
+        }
+        if (req.method === "POST" && /^\/api\/providers\/agy\/auth\/(cancel|logout|api-key)$/.test(req.url ?? "")) {
+          const activeHold = holdAction;
+          if (activeHold !== null) {
+            activeHold.entered.resolve();
+            void activeHold.release.promise.then(() => {
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null })));
+            });
+            return;
+          }
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null })));
+          return;
+        }
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(waitingBrowserItem("agy", "f-fresh-after-logout", freshStartPort, "st_fresh")));
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      },
+    });
+
+    const mac = await startTestDevice({ relay, name: "Mac" });
+    await loginNode(mac);
+    await loginNode(up);
+    await approveNode(mac, up);
+    await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+
+    // 3a: Slow GET /api/providers starts BEFORE cancel / logout / api-key and resolves AFTER.
+    for (const action of ["cancel", "logout", "api-key"] as const) {
+      getPort = await allocateFreePort();
+      getFlowId = `f-v3-${action}`;
+      getEntered = createDeferred();
+      releaseGet = createDeferred();
+
+      const slowGet = mac.browser(`/d/${up.id}/api/providers`);
+      await getEntered.promise;
+
+      const body = action === "cancel" ? { flowId: getFlowId } : action === "api-key" ? { apiKey: "sk-test-123" } : {};
+      const actionRes = await mac.browser(`/d/${up.id}/api/providers/agy/auth/${action}`, { method: "POST", body });
+      expect(actionRes.status).toBe(200);
+
+      releaseGet.resolve();
+      expect((await slowGet).status).toBe(200);
+      await expectPortClosed("127.0.0.1", getPort);
+    }
+
+    // 3b: Slow GET /api/providers starts DURING an in-flight logout and returns AFTER logout finishes.
+    getPort = await allocateFreePort();
+    getFlowId = "f-v3-mid-logout";
+    getEntered = createDeferred();
+    releaseGet = createDeferred();
+    holdAction = { entered: createDeferred(), release: createDeferred() };
+
+    const slowLogout = mac.browser(`/d/${up.id}/api/providers/agy/auth/logout`, { method: "POST", body: {} });
+    await holdAction.entered.promise;
+
+    const midLogoutGet = mac.browser(`/d/${up.id}/api/providers`);
+    await getEntered.promise;
+
+    holdAction.release.resolve();
+    expect((await slowLogout).status).toBe(200);
+    holdAction = null;
+
+    releaseGet.resolve();
+    expect((await midLogoutGet).status).toBe(200);
+    await expectPortClosed("127.0.0.1", getPort);
+
+    // 3c: A fresh auth/start after logout still binds cleanly.
+    freshStartPort = await allocateFreePort();
+    const freshStartRes = await mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      body: { methodId: "browser", remoteHint: true },
+    });
+    expect(freshStartRes.status).toBe(200);
+    expect((await sendRawLoopback("127.0.0.1", freshStartPort, "/favicon.ico")).status).toBe(204);
+  });
+
+  it("Variant 4b: DELETE /api/devices/:id during in-flight auth/start prevents binding a loopback bridge", async () => {
+    const callbackPort = await allocateFreePort();
+    const relay = await startTestRelay();
+    const startEntered = createDeferred();
+    const releaseStart = createDeferred();
+
+    const up = await startTestMeshNode(relay, randomUUID(), {
+      handler: (req, res) => {
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+          startEntered.resolve();
+          void releaseStart.promise.then(() => {
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(waitingBrowserItem("agy", "f-v4-dev", callbackPort, "st_v4_dev")));
+          });
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      },
+    });
+
+    const mac = await startTestDevice({ relay, name: "Mac" });
+    await loginNode(mac);
+    await loginNode(up);
+    await approveNode(mac, up);
+    await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+
+    const startPromise = mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      body: { methodId: "browser", remoteHint: true },
+    });
+    await startEntered.promise;
+
+    const delRes = await mac.browser(`/api/devices/${up.id}`, { method: "DELETE" });
+    expect(delRes.status).toBe(204);
+
+    releaseStart.resolve();
+    await startPromise;
+    await expectPortClosed("127.0.0.1", callbackPort);
+  });
+
+  it("rechecks session and device liveness post-bind and before forwarding callbacks, and aborts in-flight forwards on release", async () => {
+    const deviceId = randomUUID();
+    let sessionAlive = true;
+    let peerTrusted = true;
+    const forwarded: string[] = [];
+
+    // 1. Post-bind liveness recheck: session becomes inactive during bindLoopbackServers -> sockets close immediately.
+    const postBindSessionPort = await allocateFreePort();
+    const bindEntered1 = createDeferred();
+    const releaseBind1 = createDeferred();
+    const bridge1 = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId && peerTrusted ? { name: "Tokyo", agent: {} as never } : null) },
+      isSessionActive: () => sessionAlive,
+      listenHost: async (host, port, onRequest) => {
+        const res = await listenLoopbackHost(host, port, onRequest);
+        bindEntered1.resolve();
+        await releaseBind1.promise;
+        return res;
+      },
+      forwardSubmit: async (_target, _vendor, _scope, body) => {
+        forwarded.push(body.flowId);
+        return { ok: true, status: 200 };
+      },
+    });
+    openBridges.push(bridge1);
+
+    const sync1 = bridge1.syncFromProviderResponse(
+      { deviceId, clientScope: "111100001111000011110001", sessionId: "sess-post-bind" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "f-post-sess", postBindSessionPort, "st_post_sess"),
+    );
+    await bindEntered1.promise;
+    sessionAlive = false;
+    releaseBind1.resolve();
+    await sync1;
+    expect(bridge1.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", postBindSessionPort);
+
+    // 2. Post-bind liveness recheck: peers.target becomes null during bindLoopbackServers -> sockets close immediately.
+    sessionAlive = true;
+    const postBindDevicePort = await allocateFreePort();
+    const bindEntered2 = createDeferred();
+    const releaseBind2 = createDeferred();
+    const bridge2 = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId && peerTrusted ? { name: "Tokyo", agent: {} as never } : null) },
+      isSessionActive: () => sessionAlive,
+      listenHost: async (host, port, onRequest) => {
+        const res = await listenLoopbackHost(host, port, onRequest);
+        bindEntered2.resolve();
+        await releaseBind2.promise;
+        return res;
+      },
+      forwardSubmit: async (_target, _vendor, _scope, body) => {
+        forwarded.push(body.flowId);
+        return { ok: true, status: 200 };
+      },
+    });
+    openBridges.push(bridge2);
+
+    const sync2 = bridge2.syncFromProviderResponse(
+      { deviceId, clientScope: "111100001111000011110002", sessionId: "sess-post-dev" },
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      waitingBrowserItem("claude", "f-post-dev", postBindDevicePort, "st_post_dev"),
+    );
+    await bindEntered2.promise;
+    peerTrusted = false;
+    releaseBind2.resolve();
+    await sync2;
+    expect(bridge2.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", postBindDevicePort);
+
+    // 3. handleCallbackRequest rechecks isSessionActive before forwarding over Mesh mTLS.
+    sessionAlive = true;
+    peerTrusted = true;
+    const cbSessPort = await allocateFreePort();
+    const cbDevPort = await allocateFreePort();
+    const cbAbortPort = await allocateFreePort();
+    const forwardStarted = createDeferred();
+    let forwardAborted = false;
+
+    const bridge3 = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId && peerTrusted ? { name: "Tokyo", agent: {} as never } : null) },
+      isSessionActive: () => sessionAlive,
+      forwardSubmit: async (_target, _vendor, _scope, body, signal) => {
+        forwarded.push(body.flowId);
+        if (body.flowId === "f-cb-abort") {
+          forwardStarted.resolve();
+          await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener(
+              "abort",
+              () => {
+                forwardAborted = true;
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+          });
+        }
+        return { ok: true, status: 200 };
+      },
+    });
+    openBridges.push(bridge3);
+
+    await bridge3.syncFromProviderResponse(
+      { deviceId, clientScope: "222200002222000022220001", sessionId: "sess-cb-dead" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "f-cb-sess", cbSessPort, "st_cb_sess"),
+    );
+    expect(bridge3.activeCount()).toBe(1);
+    sessionAlive = false;
+    const deadSessRes = await sendRawLoopback("127.0.0.1", cbSessPort, "/auth/callback?code=c1&state=st_cb_sess");
+    expect(deadSessRes.status).toBe(410);
+    expect(bridge3.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", cbSessPort);
+    expect(forwarded).toEqual([]);
+
+    // 4. handleCallbackRequest rechecks peers.target(deviceId) before forwarding over Mesh mTLS.
+    sessionAlive = true;
+    await bridge3.syncFromProviderResponse(
+      { deviceId, clientScope: "222200002222000022220002", sessionId: "sess-cb-dev" },
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      waitingBrowserItem("codex", "f-cb-dev", cbDevPort, "st_cb_dev"),
+    );
+    expect(bridge3.activeCount()).toBe(1);
+    peerTrusted = false;
+    const deadDevRes = await sendRawLoopback("127.0.0.1", cbDevPort, "/auth/callback?code=c2&state=st_cb_dev");
+    expect(deadDevRes.status).toBe(502);
+    expect(bridge3.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", cbDevPort);
+    expect(forwarded).toEqual([]);
+
+    // 5. releaseForSession aborts an already in-flight forwardSubmit for that session.
+    peerTrusted = true;
+    await bridge3.syncFromProviderResponse(
+      { deviceId, clientScope: "222200002222000022220003", sessionId: "sess-cb-abort" },
+      { kind: "auth_action", vendor: "deepseek", action: "start" },
+      waitingBrowserItem("deepseek", "f-cb-abort", cbAbortPort, "st_cb_abort"),
+    );
+    const reqPromise = sendRawLoopback("127.0.0.1", cbAbortPort, "/auth/callback?code=c3&state=st_cb_abort").catch(() => null);
+    await forwardStarted.promise;
+    await bridge3.releaseForSession("sess-cb-abort");
+    await reqPromise;
+    expect(forwardAborted).toBe(true);
+    await expectPortClosed("127.0.0.1", cbAbortPort);
+
+    // 6. pruneUntrustedDevices immediately closes bridges whose peers.target became null.
+    const prunePort = await allocateFreePort();
+    await bridge3.syncFromProviderResponse(
+      { deviceId, clientScope: "222200002222000022220004", sessionId: "sess-prune" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "f-prune", prunePort, "st_prune"),
+    );
+    expect(bridge3.activeCount()).toBe(1);
+    peerTrusted = false;
+    await bridge3.pruneUntrustedDevices();
+    expect(bridge3.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", prunePort);
+  });
+
+  it("enforces bounded invalidation epochs with fail-closed eviction floor while keeping fresh tokens valid", async () => {
+    expect(MAX_REMOTE_OAUTH_BRIDGE_INVALIDATIONS).toBe(256);
+    const deviceId = randomUUID();
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      maxInvalidations: 3,
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+    });
+    openBridges.push(bridge);
+
+    const staleToken = bridge.beginSync();
+    await bridge.releaseForSession("sess-evicted-target");
+    for (let i = 0; i < 5; i++) {
+      await bridge.releaseForSession(`sess-other-${i}`);
+    }
+
+    const rejectedPort = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "333300003333000033330001", sessionId: "sess-evicted-target" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "f-evicted-old", rejectedPort, "st_ev_old"),
+      staleToken,
+    );
+    expect(bridge.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", rejectedPort);
+
+    const freshToken = bridge.beginSync();
+    const freshPort = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "333300003333000033330002", sessionId: "sess-fresh-after-evict" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "f-fresh-after-evict", freshPort, "st_ev_fresh"),
+      freshToken,
+    );
+    expect(bridge.activeCount()).toBe(1);
+    expect((await sendRawLoopback("127.0.0.1", freshPort, "/favicon.ico")).status).toBe(204);
+  });
+
+  it("Nit 1: responds immediately with 503 when 127.0.0.1 is hit while dual-stack localhost bind awaits ::1", async () => {
+    const port = await allocateFreePort();
+    const deviceId = randomUUID();
+    const ipv6Entered = createDeferred();
+    const releaseIpv6 = createDeferred();
+    const forwarded: string[] = [];
+
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      listenHost: async (host, p, onRequest) => {
+        if (host === "::1") {
+          ipv6Entered.resolve();
+          await releaseIpv6.promise;
+        }
+        return listenLoopbackHost(host, p, onRequest);
+      },
+      forwardSubmit: async (_target, _vendor, _scope, body) => {
+        forwarded.push(body.input);
+        return { ok: true, status: 200 };
+      },
+    });
+    openBridges.push(bridge);
+
+    const syncPromise = bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "444400004444000044440001", sessionId: "sess-dual-503" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "f-dual-503", port, "st_dual_503", "localhost"),
+    );
+
+    await ipv6Entered.promise;
+    const earlyRes = await sendRawLoopback("127.0.0.1", port, "/auth/callback?code=early&state=st_dual_503", {
+      hostHeader: `localhost:${port}`,
+    });
+    expect(earlyRes.status).toBe(503);
+    expect(earlyRes.headers["cache-control"]).toBe("no-store");
+    expect(earlyRes.headers["referrer-policy"]).toBe("no-referrer");
+    expect(forwarded).toEqual([]);
+
+    releaseIpv6.resolve();
+    await syncPromise;
+    expect(bridge.activeCount()).toBe(1);
+
+    const finalRes = await sendRawLoopback("127.0.0.1", port, "/auth/callback?code=ok_after_bind&state=st_dual_503", {
+      hostHeader: `localhost:${port}`,
+    });
+    expect(finalRes.status).toBe(200);
+    expect(forwarded).toEqual([`http://localhost:${port}/auth/callback?code=ok_after_bind&state=st_dual_503`]);
+    expect(bridge.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", port);
+  });
+
+  it("Nit 2: pre-admission rejects concurrent binds above MAX_REMOTE_OAUTH_BRIDGES before calling listenHost", async () => {
+    const deviceId = randomUUID();
+    const totalRequests = MAX_REMOTE_OAUTH_BRIDGES + 4;
+    const ports: number[] = [];
+    for (let i = 0; i < totalRequests; i++) ports.push(await allocateFreePort());
+
+    const attemptedPorts: number[] = [];
+    const capReached = createDeferred();
+    const releaseBinds = createDeferred();
+
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      listenHost: async (host, port, onRequest) => {
+        const order = attemptedPorts.push(port);
+        if (order === MAX_REMOTE_OAUTH_BRIDGES) capReached.resolve();
+        if (order <= MAX_REMOTE_OAUTH_BRIDGES) await releaseBinds.promise;
+        return listenLoopbackHost(host, port, onRequest);
+      },
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+    });
+    openBridges.push(bridge);
+
+    const firstWave = ports.slice(0, MAX_REMOTE_OAUTH_BRIDGES).map((port, i) =>
+      bridge.syncFromProviderResponse(
+        { deviceId, clientScope: `55550000555500005555000${i}`, sessionId: `sess-cap-${i}` },
+        { kind: "auth_action", vendor: "agy", action: "start" },
+        waitingBrowserItem("agy", `f-pre-${i}`, port, `st_pre_${i}`),
+      ),
+    );
+    await capReached.promise;
+
+    // While all MAX_REMOTE_OAUTH_BRIDGES slots are mid-bind, overflow requests must be rejected pre-admission without calling listenHost.
+    const overflowWave = ports.slice(MAX_REMOTE_OAUTH_BRIDGES).map((port, idx) => {
+      const i = MAX_REMOTE_OAUTH_BRIDGES + idx;
+      return bridge.syncFromProviderResponse(
+        { deviceId, clientScope: `66660000666600006666000${idx}`, sessionId: `sess-over-${idx}` },
+        { kind: "auth_action", vendor: "agy", action: "start" },
+        waitingBrowserItem("agy", `f-pre-${i}`, port, `st_pre_${i}`),
+      );
+    });
+    await Promise.all(overflowWave);
+    expect(attemptedPorts).toHaveLength(MAX_REMOTE_OAUTH_BRIDGES);
+
+    releaseBinds.resolve();
+    await Promise.all(firstWave);
+    expect(bridge.activeCount()).toBe(MAX_REMOTE_OAUTH_BRIDGES);
+    expect(attemptedPorts).toHaveLength(MAX_REMOTE_OAUTH_BRIDGES);
+    for (const overflowPort of ports.slice(MAX_REMOTE_OAUTH_BRIDGES)) {
+      await expectPortClosed("127.0.0.1", overflowPort);
+    }
   });
 });

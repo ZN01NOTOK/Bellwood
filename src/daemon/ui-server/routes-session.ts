@@ -40,7 +40,7 @@ function registerLoginRoutes(routes: FastifyInstance, c: UiCtx): void {
     const { token, link } = req.query as { token?: unknown; link?: unknown };
     if (token === undefined && link === undefined) return reply.type("text/html; charset=utf-8").header("referrer-policy", "no-referrer").send(LOGIN_LINK_PAGE);
     if (token === undefined || link !== undefined || !tokenEquals(c.auth.expectedToken, token)) return fail(reply, "unauthorized");
-    startSession(c, req, reply);
+    await startSession(c, req, reply);
     return reply.redirect("/", 302);
   });
 
@@ -48,11 +48,11 @@ function registerLoginRoutes(routes: FastifyInstance, c: UiCtx): void {
     const body = (req.body ?? {}) as { link?: unknown; token?: unknown };
     if (body.token !== undefined && body.link === undefined) {
       if (!tokenEquals(c.auth.expectedToken, body.token)) return fail(reply, "unauthorized");
-      startSession(c, req, reply);
+      await startSession(c, req, reply);
       return reply.code(204).send();
     }
     if (!loginLinks.consume(body.link)) return fail(reply, "unauthorized");
-    startSession(c, req, reply);
+    await startSession(c, req, reply);
     return reply.code(204).send();
   });
 
@@ -128,6 +128,7 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
       clientScopeOf: (req) => createHash("sha256").update(clientOwnerKeyOf(c, req)).digest("hex").slice(0, 24),
       sameMachineOf: (req) => contextOf(c, req)?.rule.sameMachine === true,
       sessionOf: (req) => sessionOf(c, req),
+      isSessionActive: (sessionId) => c.sessions.isActive(sessionId),
       selfPortOf: () => listeningPort(c),
       onSessionClosed: (listener) => {
         c.sessionCloseListeners.add(listener);

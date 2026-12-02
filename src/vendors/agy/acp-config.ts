@@ -376,7 +376,13 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     for (const listener of listeners) listener(sessionId, event);
   };
 
-  const effectiveHome = (fallback: string): string => (homeDir !== undefined ? realpathOrSelf(homeDir) : fallback);
+  const envHome = (): string | undefined => {
+    const resolved = typeof rest.env === "function" ? rest.env() : rest.env;
+    const candidate = resolved?.HOME?.trim() || resolved?.USERPROFILE?.trim();
+    return candidate ? realpathOrSelf(candidate) : undefined;
+  };
+  const effectiveHome = (fallback: string): string =>
+    homeDir !== undefined ? realpathOrSelf(homeDir) : (envHome() ?? fallback);
 
   const prepareWorkspace = (ctx: AcpLaunchContext): string => {
     const target = join(dirname(ctx.files.promptFile), AGY_RULES_WORKSPACE_DIR);
@@ -465,7 +471,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       classifyStandaloneReply: classifyAgyStandaloneReply,
       isSessionNotFoundError: isAgySessionNotFoundError,
     },
-    watchPromptOutcome: createAgyPromptOutcomeWatch(effectiveHome(homedir())),
+    watchPromptOutcome: createAgyPromptOutcomeWatch(() => effectiveHome(homedir())),
     staleProcess: {
       matchesCommand: matchesAgyAcpStaleProcess,
     },

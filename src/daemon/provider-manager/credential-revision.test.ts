@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import type { AgentVendor } from "../../shared/index.ts";
+import { isAlive } from "../driver/process.ts";
+import { createProcessLedger, installProcessLedger, readLedgerFile } from "../process-ledger.ts";
+import { createObservedQuotaStore } from "../quota/observed-quota.ts";
+import { openTestDb } from "../store/test-helpers.ts";
 import {
   createCredentialRevisionReader,
   createVendorCredentialsCoordinator,
@@ -510,5 +515,226 @@ describe("createCredentialRevisionReader: vendor-specific anchor precision", () 
     coordinator.onVendorCredentialsChanged("agy", { refreshQuota: true, refreshModels: false });
     expect(invalidateDriverAuth).toHaveBeenCalledExactlyOnceWith("agy");
     expect(refreshQuota).toHaveBeenCalledExactlyOnceWith("agy");
+  });
+});
+
+describe("createCredentialRevisionReader: child tracking and close() draining", () => {
+  it("tracks real probe child processes in ProcessLedger while running and kills/drains all of them on close()", async () => {
+    const home = makeTempHome();
+    const ledgerFile = join(home, "child-processes.json");
+    const ledger = createProcessLedger({ file: ledgerFile, startTimeOf: async (pid) => `T-${pid}` });
+    const uninstall = installProcessLedger(ledger);
+    const pidFile1 = join(home, "probe-1.pid");
+    const pidFile2 = join(home, "probe-2.pid");
+    const hangScript = writeExecutableNodeScript(
+      join(home, "hang-cred-rev"),
+      `
+const fs = require("node:fs");
+process.on("SIGTERM", () => {});
+process.on("SIGINT", () => {});
+const target = fs.existsSync(${JSON.stringify(pidFile1)}) ? ${JSON.stringify(pidFile2)} : ${JSON.stringify(pidFile1)};
+fs.writeFileSync(target, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+    );
+
+    const runtime = makeFakeRuntime({ home, platform: "win32", installed: ["agy"] });
+    const reader = createCredentialRevisionReader({
+      runtime,
+      cacheTtlMs: 0,
+      commandTimeoutMs: 15_000,
+      findWinHelper: () => hangScript,
+    });
+
+    try {
+      // Launch both an initial read and a forced checkChanged so a superseded probe is also active.
+      const pending1 = reader.read("agy");
+      await expect.poll(() => existsSync(pidFile1), { timeout: 10_000 }).toBe(true);
+      const pending2 = reader.checkChanged("agy");
+      await expect.poll(() => existsSync(pidFile2), { timeout: 10_000 }).toBe(true);
+
+      const pid1 = Number(readFileSync(pidFile1, "utf8").trim());
+      const pid2 = Number(readFileSync(pidFile2, "utf8").trim());
+      expect(pid1).toBeGreaterThan(1);
+      expect(pid2).toBeGreaterThan(1);
+      expect(pid2).not.toBe(pid1);
+
+      await ledger.settled();
+      expect(ledger.size).toBe(2);
+      const tracked = readLedgerFile(ledgerFile);
+      expect(tracked).toHaveLength(2);
+      if (process.platform !== "win32") {
+        expect(tracked.map((e) => e.pid).sort((a, b) => a - b)).toEqual([pid1, pid2].sort((a, b) => a - b));
+      }
+      expect(tracked.every((e) => e.purpose === "probe:cred-rev:win32")).toBe(true);
+
+      await reader.close();
+      await Promise.all([pending1, pending2]);
+
+      expect(isAlive(pid1)).toBe(false);
+      expect(isAlive(pid2)).toBe(false);
+      for (const entry of tracked) expect(isAlive(entry.pid)).toBe(false);
+      expect(ledger.size).toBe(0);
+      expect(readLedgerFile(ledgerFile)).toEqual([]);
+
+      // Subsequent reads after close() return null without spawning new probes.
+      expect(await reader.read("agy")).toBeNull();
+      expect(await reader.checkChanged("agy")).toBe(false);
+    } finally {
+      await ledger.shutdown().catch(() => {});
+      uninstall();
+    }
+  }, 30_000);
+
+  it("propagates AbortSignal and purpose to darwin and linux probes and aborts sequential gdbus calls on close()", async () => {
+    const home = makeTempHome();
+    const kcDir = join(home, "Library", "Keychains");
+    mkdirSync(kcDir, { recursive: true });
+    writeAndBumpMtime(join(kcDir, "login.keychain-db"), "v1", 1_700_000_000);
+
+    // macOS: receives AbortSignal and purpose, and aborting mid-probe skips caching.
+    let releaseMac!: () => void;
+    let macSignal: AbortSignal | undefined;
+    let macPurpose: string | undefined;
+    const macExec = vi.fn<ExecCommandFn>(async (_file, _args, opts) => {
+      macSignal = opts.signal;
+      macPurpose = opts.purpose;
+      await new Promise<void>((r) => {
+        releaseMac = r;
+        opts.signal?.addEventListener("abort", () => r(), { once: true });
+      });
+      return { exitCode: null, stdout: "" };
+    });
+    const macReader = createCredentialRevisionReader({
+      runtime: makeFakeRuntime({ home, platform: "darwin", installed: ["agy"] }),
+      cacheTtlMs: 0,
+      execCommand: macExec,
+    });
+    const macRead = macReader.read("agy");
+    await expect.poll(() => macExec.mock.calls.length, { timeout: 5_000 }).toBe(1);
+    expect(macPurpose).toBe("probe:cred-rev:darwin");
+    expect(macSignal?.aborted).toBe(false);
+    await macReader.close();
+    releaseMac?.();
+    expect(macSignal?.aborted).toBe(true);
+    expect(await macRead).toBeNull();
+
+    // Linux: aborting during the first gdbus call prevents SearchItems and Modified calls from ever running.
+    const linuxCalls: Array<readonly string[]> = [];
+    let linuxPurpose: string | undefined;
+    const linuxExec = vi.fn<ExecCommandFn>(async (_file, args, opts) => {
+      linuxCalls.push(args);
+      linuxPurpose = opts.purpose;
+      if (args.includes("Locked")) {
+        await new Promise<void>((r) => {
+          opts.signal?.addEventListener("abort", () => r(), { once: true });
+        });
+        return { exitCode: 0, stdout: "(<false>,)\n" };
+      }
+      return { exitCode: 0, stdout: "" };
+    });
+    const linuxReader = createCredentialRevisionReader({
+      runtime: makeFakeRuntime({
+        home,
+        platform: "linux",
+        installed: ["agy"],
+        env: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" },
+      }),
+      cacheTtlMs: 0,
+      execCommand: linuxExec,
+    });
+    const linuxRead = linuxReader.read("agy");
+    await expect.poll(() => linuxCalls.length, { timeout: 5_000 }).toBe(1);
+    expect(linuxPurpose).toBe("probe:cred-rev:linux");
+    await linuxReader.close();
+    expect(await linuxRead).toBeNull();
+    expect(linuxCalls).toHaveLength(1);
+  });
+
+  it("stops touching SQLite/ledger/observedQuota callbacks once coordinator.close() runs or caller signal aborts", async () => {
+    const home = makeTempHome();
+    const db = openTestDb();
+    const observedQuota = createObservedQuotaStore({ db });
+    const runtime = makeFakeRuntime({ home, platform: "win32", installed: ["agy"] });
+
+    let lastWritten = "100";
+    const pendingResolvers: Array<() => void> = [];
+    let callCount = 0;
+    const execCommand = vi.fn<ExecCommandFn>(async (_file, _args, opts) => {
+      callCount += 1;
+      if (callCount >= 2) {
+        await new Promise<void>((resolve) => {
+          pendingResolvers.push(resolve);
+          opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ entries: [{ target: "gemini:antigravity", userName: "u", lastWritten }] }),
+      };
+    });
+
+    const revisions = createCredentialRevisionReader({
+      runtime,
+      cacheTtlMs: 0,
+      findWinHelper: () => "C:\\bin\\fusa-run.exe",
+      execCommand,
+    });
+    const invalidateDriverAuth = vi.fn();
+    const clearVendorRateLimits = vi.fn(() => {
+      db.get("SELECT 1 AS ok");
+    });
+    const clearObservedQuota = vi.fn((v: AgentVendor) => observedQuota.clearVendor(v));
+    const refreshQuota = vi.fn();
+    const refreshModels = vi.fn();
+
+    const coordinator = createVendorCredentialsCoordinator({
+      revisions,
+      installed: runtime.installed,
+      invalidateDriverAuth,
+      clearVendorRateLimits,
+      clearObservedQuota,
+      refreshQuota,
+      refreshModels,
+    });
+
+    try {
+      // Seed baseline revision so a subsequent change would otherwise fire callbacks.
+      expect(await revisions.read("agy")).not.toBeNull();
+
+      // Case 1: Caller AbortSignal aborts an in-flight syncExternalChanges before close().
+      lastWritten = "200";
+      const callerAbort = new AbortController();
+      const abortedSync = coordinator.syncExternalChanges("agy", { signal: callerAbort.signal });
+      await expect.poll(() => callCount, { timeout: 5_000 }).toBe(2);
+      callerAbort.abort();
+      expect(await abortedSync).toEqual([]);
+      expect(invalidateDriverAuth).not.toHaveBeenCalled();
+      expect(clearVendorRateLimits).not.toHaveBeenCalled();
+      expect(clearObservedQuota).not.toHaveBeenCalled();
+
+      // Case 2: coordinator.close() aborts in-flight syncExternalChanges and drains BEFORE db.close(); zero SQLite touches after.
+      lastWritten = "300";
+      const inflightSync = coordinator.syncExternalChanges("agy");
+      await expect.poll(() => callCount, { timeout: 5_000 }).toBe(3);
+
+      await coordinator.close();
+      db.close();
+      for (const resolve of pendingResolvers.splice(0)) resolve();
+      expect(await inflightSync).toEqual([]);
+
+      // Direct synchronous notifications after close() also never touch SQLite.
+      coordinator.onVendorCredentialsChanged("agy", { refreshQuota: true, refreshModels: true });
+      expect(invalidateDriverAuth).not.toHaveBeenCalled();
+      expect(clearVendorRateLimits).not.toHaveBeenCalled();
+      expect(clearObservedQuota).not.toHaveBeenCalled();
+      expect(refreshQuota).not.toHaveBeenCalled();
+      expect(refreshModels).not.toHaveBeenCalled();
+    } finally {
+      try {
+        db.close();
+      } catch {
+      }
+    }
   });
 });

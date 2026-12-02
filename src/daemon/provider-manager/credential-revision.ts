@@ -1,6 +1,5 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LRUCache } from "lru-cache";
@@ -20,6 +19,7 @@ import {
   type AgentVendor,
 } from "../../shared/index.ts";
 import { vendorConfigHome } from "../../shared/paths.ts";
+import { runShortSubcommand } from "../../vendors/_common/setup/file-helpers.ts";
 import { codexUsesKeyringStore } from "../../vendors/codex/catalog.ts";
 import { VENDOR_PATHS } from "../../vendors/paths-registry.ts";
 import type { VendorOsKeyringAnchor } from "../../vendors/types.ts";
@@ -31,24 +31,35 @@ export interface CommandResult {
   readonly stdout: string;
 }
 
+interface ExecCommandOptions {
+  readonly timeoutMs: number;
+  readonly windowsHide?: boolean;
+  readonly cwd?: string;
+  readonly env?: Record<string, string | undefined>;
+  readonly signal?: AbortSignal;
+  readonly purpose?: string;
+}
+
 export type ExecCommandFn = (
   file: string,
   args: readonly string[],
-  options: { timeoutMs: number; windowsHide?: boolean },
+  options: ExecCommandOptions,
 ) => Promise<CommandResult>;
 
 export interface CredentialRevisionReaderOptions {
   readonly runtime: Pick<VendorRuntimeResolver, "platform" | "userHome" | "secrets" | "resolveVendorEnv" | "installed">;
   readonly now?: () => number;
   readonly cacheTtlMs?: number;
+  readonly commandTimeoutMs?: number;
   readonly execCommand?: ExecCommandFn;
   readonly findWinHelper?: (env: Record<string, string | undefined>) => string | null;
 }
 
 export interface CredentialRevisionReader {
-  read(vendor: AgentVendor, options?: { readonly force?: boolean }): Promise<string | null>;
-  checkChanged(vendor: AgentVendor): Promise<boolean>;
+  read(vendor: AgentVendor, options?: { readonly force?: boolean; readonly signal?: AbortSignal }): Promise<string | null>;
+  checkChanged(vendor: AgentVendor, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   invalidate(vendor?: AgentVendor, options?: { readonly resetBaseline?: boolean }): void;
+  close(): Promise<void>;
 }
 
 interface ShortCacheEntry {
@@ -103,32 +114,36 @@ function statSignature(filePath: string): string | null {
   }
 }
 
-function defaultExecCommand(
+const PROBE_ENV_KEYS = ["HOME", "USERPROFILE", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "PATH"] as const;
+
+function probeProcessEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = { ...process.env };
+  for (const key of PROBE_ENV_KEYS) {
+    const val = env[key];
+    if (val !== undefined && val !== "") out[key] = val;
+  }
+  return out;
+}
+
+async function defaultExecCommand(
   file: string,
   args: readonly string[],
-  options: { timeoutMs: number; windowsHide?: boolean },
+  options: ExecCommandOptions,
 ): Promise<CommandResult> {
-  return new Promise((resolve) => {
-    execFile(
-      file,
-      [...args],
-      {
-        encoding: "utf8",
-        timeout: options.timeoutMs,
-        windowsHide: options.windowsHide ?? true,
-        maxBuffer: 256 * 1024,
-      },
-      (error, stdout) => {
-        if (!error) {
-          resolve({ exitCode: 0, stdout: typeof stdout === "string" ? stdout : "" });
-          return;
-        }
-        const rawCode = (error as { code?: unknown }).code;
-        const exitCode = typeof rawCode === "number" ? rawCode : null;
-        resolve({ exitCode, stdout: typeof stdout === "string" ? stdout : "" });
-      },
-    );
-  });
+  if (options.signal?.aborted) return { exitCode: null, stdout: "" };
+  const cwd = options.cwd && existsSync(options.cwd) ? options.cwd : process.cwd();
+  try {
+    const res = await runShortSubcommand(file, args, {
+      cwd,
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      timeoutMs: options.timeoutMs,
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      purpose: options.purpose ?? "probe:cred-rev",
+    });
+    return { exitCode: res.code, stdout: res.stdout };
+  } catch {
+    return { exitCode: null, stdout: "" };
+  }
 }
 
 function sha256Hex(parts: readonly string[]): string {
@@ -385,20 +400,29 @@ function shouldProbeOsAnchor(
 
 async function readWindowsCredAnchor(
   anchor: VendorOsKeyringAnchor,
+  userHome: string,
   env: Record<string, string | undefined>,
   execCommand: ExecCommandFn,
   findWinHelper: (e: Record<string, string | undefined>) => string | null,
   lastKnown: LRUCache<string, string>,
+  signal: AbortSignal,
+  timeoutMs: number,
 ): Promise<string> {
   if (!anchor.winTarget) return "win:skip";
+  if (signal.aborted) return "win:aborted";
   const helper = findWinHelper(env);
   if (helper === null) return "win:no-helper";
   const key = `win:${anchor.kind}:${anchor.winTarget}`;
   const flag = anchor.kind === "exact" ? "--exact" : "--suffix";
   const res = await execCommand(helper, ["cred-rev", flag, anchor.winTarget], {
-    timeoutMs: CREDENTIAL_REVISION_WIN_TIMEOUT_MS,
+    timeoutMs,
     windowsHide: true,
+    cwd: userHome,
+    env: probeProcessEnv(env),
+    signal,
+    purpose: "probe:cred-rev:win32",
   });
+  if (signal.aborted) return "win:aborted";
   if (res.exitCode !== 0) return lastKnown.get(key) ?? "win:error";
   try {
     const parsed = JSON.parse(res.stdout) as { entries?: unknown };
@@ -428,9 +452,12 @@ async function readMacosCredAnchor(
   execCommand: ExecCommandFn,
   keychainCache: LRUCache<string, MacKeychainCacheEntry>,
   lastKnown: LRUCache<string, string>,
+  signal: AbortSignal,
+  timeoutMs: number,
 ): Promise<{ readonly value: string; readonly unsettled: boolean }> {
   const service = resolveMacosServiceName(anchor, env);
   if (service === null) return { value: "macos:skip", unsettled: false };
+  if (signal.aborted) return { value: "macos:aborted", unsettled: false };
   const effectiveHome = env.HOME?.trim() || userHome;
   const keychainPath = joinByStyle(effectiveHome, MACOS_KEYCHAIN_REL);
   const dbSig = statSignature(keychainPath);
@@ -444,7 +471,14 @@ async function readMacosCredAnchor(
 
   // Never pass -w or -g: metadata-only lookup avoids triggering macOS Keychain authorization dialogs.
   const args = ["find-generic-password", "-s", service, ...(anchor.macosAccount ? ["-a", anchor.macosAccount] : [])];
-  const res = await execCommand(MACOS_SECURITY_BIN, args, { timeoutMs: CREDENTIAL_REVISION_MACOS_TIMEOUT_MS });
+  const res = await execCommand(MACOS_SECURITY_BIN, args, {
+    timeoutMs,
+    cwd: userHome,
+    env: probeProcessEnv(env),
+    signal,
+    purpose: "probe:cred-rev:darwin",
+  });
+  if (signal.aborted) return { value: "macos:aborted", unsettled: false };
   if (res.exitCode === 44) {
     keychainCache.set(cacheKey, { dbSig, value: "macos:not_found", unsettled: false });
     lastKnown.set(cacheKey, "macos:not_found");
@@ -463,13 +497,24 @@ async function readMacosCredAnchor(
 
 async function readLinuxCredAnchor(
   anchor: VendorOsKeyringAnchor,
+  userHome: string,
   env: Record<string, string | undefined>,
   execCommand: ExecCommandFn,
   lastKnown: LRUCache<string, string>,
+  signal: AbortSignal,
+  timeoutMs: number,
 ): Promise<string> {
   if (!anchor.linuxService) return "linux:skip";
+  if (signal.aborted) return "linux:aborted";
   if (!env.DBUS_SESSION_BUS_ADDRESS?.trim()) return "linux:no-dbus";
   const key = `linux:${anchor.linuxService}:${anchor.linuxUsername ?? ""}`;
+  const execOpts: ExecCommandOptions = {
+    timeoutMs,
+    cwd: userHome,
+    env: probeProcessEnv(env),
+    signal,
+    purpose: "probe:cred-rev:linux",
+  };
 
   const lockedRes = await execCommand(
     "gdbus",
@@ -485,8 +530,9 @@ async function readLinuxCredAnchor(
       "org.freedesktop.Secret.Collection",
       "Locked",
     ],
-    { timeoutMs: CREDENTIAL_REVISION_LINUX_TIMEOUT_MS },
+    execOpts,
   );
+  if (signal.aborted) return "linux:aborted";
   if (lockedRes.exitCode !== 0 || /\btrue\b/iu.test(lockedRes.stdout)) {
     return lastKnown.get(key) ?? "linux:locked";
   }
@@ -508,8 +554,9 @@ async function readLinuxCredAnchor(
       "org.freedesktop.Secret.Service.SearchItems",
       `{${dictEntries.join(", ")}}`,
     ],
-    { timeoutMs: CREDENTIAL_REVISION_LINUX_TIMEOUT_MS },
+    execOpts,
   );
+  if (signal.aborted) return "linux:aborted";
   if (searchRes.exitCode !== 0) return lastKnown.get(key) ?? "linux:error";
 
   const { unlocked, lockedCount } = parseLinuxSearchItemsOutput(searchRes.stdout);
@@ -521,6 +568,7 @@ async function readLinuxCredAnchor(
 
   const mods: string[] = [];
   for (const itemPath of unlocked) {
+    if (signal.aborted) return "linux:aborted";
     // Only read the non-secret Modified timestamp property; never invoke GetSecret.
     const modRes = await execCommand(
       "gdbus",
@@ -536,8 +584,9 @@ async function readLinuxCredAnchor(
         "org.freedesktop.Secret.Item",
         "Modified",
       ],
-      { timeoutMs: CREDENTIAL_REVISION_LINUX_TIMEOUT_MS },
+      execOpts,
     );
+    if (signal.aborted) return "linux:aborted";
     if (modRes.exitCode !== 0) return lastKnown.get(key) ?? "linux:error";
     const num = /\b(\d+)\b/u.exec(modRes.stdout)?.[1] ?? "0";
     mods.push(`${itemPath}:${num}`);
@@ -555,15 +604,21 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
   const execCommand = options.execCommand ?? defaultExecCommand;
   const findWinHelper = options.findWinHelper ?? ((env) => findWinHelperBinary("fusa-run.exe", { env }));
 
+  const closeController = new AbortController();
+  let closed = false;
+  let closePromise: Promise<void> | null = null;
+  const activeTasks = new Set<Promise<unknown>>();
+
   const shortCache = new LRUCache<AgentVendor, ShortCacheEntry>({ max: AGENT_VENDORS.length });
-  const inflight = new Map<AgentVendor, Promise<ShortCacheEntry>>();
+  const inflight = new Map<AgentVendor, Promise<ShortCacheEntry | null>>();
   const lastObserved = new Map<AgentVendor, string>();
   const claudeAccountCache = new LRUCache<string, StatMemoEntry>({ max: CREDENTIAL_REVISION_CACHE_MAX });
   const sqliteMetaCache = new LRUCache<string, StatMemoEntry>({ max: CREDENTIAL_REVISION_CACHE_MAX });
   const macKeychainCache = new LRUCache<string, MacKeychainCacheEntry>({ max: CREDENTIAL_REVISION_CACHE_MAX });
   const lastOsAnchorValue = new LRUCache<string, string>({ max: CREDENTIAL_REVISION_CACHE_MAX });
 
-  const compute = async (vendor: AgentVendor): Promise<ShortCacheEntry> => {
+  const compute = async (vendor: AgentVendor, signal: AbortSignal): Promise<ShortCacheEntry | null> => {
+    if (closed || signal.aborted) return null;
     const env = runtime.resolveVendorEnv(vendor);
     const anchors = vendorSpec(vendor).home.credentialAnchors;
     const parts: string[] = [
@@ -598,12 +653,24 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
     let unsettled = false;
     const configHome = vendorConfigHome(vendor, runtime.userHome, env);
     for (const osAnchor of anchors?.osKeyring ?? []) {
+      if (closed || signal.aborted) return null;
       if (!shouldProbeOsAnchor(osAnchor, runtime.platform, hasAnyFileCred, configHome)) {
         parts.push(`os:${osAnchor.kind}:skipped`);
         continue;
       }
       if (runtime.platform === "win32") {
-        parts.push(await readWindowsCredAnchor(osAnchor, env, execCommand, findWinHelper, lastOsAnchorValue));
+        parts.push(
+          await readWindowsCredAnchor(
+            osAnchor,
+            runtime.userHome,
+            env,
+            execCommand,
+            findWinHelper,
+            lastOsAnchorValue,
+            signal,
+            options.commandTimeoutMs ?? CREDENTIAL_REVISION_WIN_TIMEOUT_MS,
+          ),
+        );
       } else if (runtime.platform === "darwin") {
         const res = await readMacosCredAnchor(
           osAnchor,
@@ -613,14 +680,28 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
           execCommand,
           macKeychainCache,
           lastOsAnchorValue,
+          signal,
+          options.commandTimeoutMs ?? CREDENTIAL_REVISION_MACOS_TIMEOUT_MS,
         );
         if (res.unsettled) unsettled = true;
         parts.push(res.value);
       } else if (runtime.platform === "linux") {
-        parts.push(await readLinuxCredAnchor(osAnchor, env, execCommand, lastOsAnchorValue));
+        parts.push(
+          await readLinuxCredAnchor(
+            osAnchor,
+            runtime.userHome,
+            env,
+            execCommand,
+            lastOsAnchorValue,
+            signal,
+            options.commandTimeoutMs ?? CREDENTIAL_REVISION_LINUX_TIMEOUT_MS,
+          ),
+        );
       }
+      if (closed || signal.aborted) return null;
     }
 
+    if (closed || signal.aborted) return null;
     const value = sha256Hex(parts);
     const entry: ShortCacheEntry = {
       value,
@@ -632,20 +713,26 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
     return entry;
   };
 
-  const read = async (vendor: AgentVendor, opts?: { readonly force?: boolean }): Promise<string | null> => {
-    if (!opts?.force) {
+  const read: CredentialRevisionReader["read"] = async (vendor, opts) => {
+    if (closed || closeController.signal.aborted || opts?.signal?.aborted) return null;
+    const useShared = !opts?.force && opts?.signal === undefined;
+    if (useShared) {
       const cached = shortCache.get(vendor);
       if (cached !== undefined && !cached.unsettled && now() < cached.expiresAt) {
         return cached.value;
       }
       const pending = inflight.get(vendor);
-      if (pending !== undefined) return (await pending).value;
+      if (pending !== undefined) return (await pending)?.value ?? null;
     }
-    const task = compute(vendor).finally(() => {
+    const signal = opts?.signal ? AbortSignal.any([closeController.signal, opts.signal]) : closeController.signal;
+    const task = compute(vendor, signal).finally(() => {
+      activeTasks.delete(task);
       if (inflight.get(vendor) === task) inflight.delete(vendor);
     });
-    inflight.set(vendor, task);
+    activeTasks.add(task);
+    if (opts?.signal === undefined) inflight.set(vendor, task);
     const result = await task;
+    if (result === null || closed || signal.aborted) return null;
     if (result.value !== null && !lastObserved.has(vendor)) {
       lastObserved.set(vendor, result.value);
     }
@@ -654,10 +741,11 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
 
   return {
     read,
-    async checkChanged(vendor) {
+    async checkChanged(vendor, opts) {
+      if (closed || closeController.signal.aborted || opts?.signal?.aborted) return false;
       shortCache.delete(vendor);
-      const current = await read(vendor, { force: true });
-      if (current === null) return false;
+      const current = await read(vendor, { force: true, ...(opts?.signal ? { signal: opts.signal } : {}) });
+      if (current === null || closed || closeController.signal.aborted || opts?.signal?.aborted) return false;
       const prev = lastObserved.get(vendor);
       lastObserved.set(vendor, current);
       return prev !== undefined && prev !== current;
@@ -675,6 +763,17 @@ export function createCredentialRevisionReader(options: CredentialRevisionReader
       if (anchors?.claudeAccountFile) claudeAccountCache.clear();
       if (anchors?.sqliteAccountDb) sqliteMetaCache.clear();
       if (options?.resetBaseline) lastObserved.delete(vendor);
+    },
+    close() {
+      if (closePromise !== null) return closePromise;
+      closed = true;
+      closeController.abort();
+      closePromise = (async () => {
+        while (activeTasks.size > 0) {
+          await Promise.allSettled([...activeTasks]);
+        }
+      })();
+      return closePromise;
     },
   };
 }
@@ -694,19 +793,24 @@ export interface VendorCredentialsCoordinator {
     vendor: AgentVendor,
     options?: { readonly refreshQuota?: boolean; readonly refreshModels?: boolean; readonly preserveBaseline?: boolean },
   ): void;
-  syncExternalChanges(vendor?: AgentVendor): Promise<AgentVendor[]>;
+  syncExternalChanges(vendor?: AgentVendor, options?: { readonly signal?: AbortSignal }): Promise<AgentVendor[]>;
+  close(): Promise<void>;
 }
 
 export function createVendorCredentialsCoordinator(
   deps: VendorCredentialsCoordinatorDeps,
 ): VendorCredentialsCoordinator {
   const notifying = new Set<AgentVendor>();
+  const closeController = new AbortController();
+  const activeSyncs = new Set<Promise<unknown>>();
+  let closed = false;
+  let closePromise: Promise<void> | null = null;
 
   const onVendorCredentialsChanged: VendorCredentialsCoordinator["onVendorCredentialsChanged"] = (
     vendor,
     options = {},
   ) => {
-    if (notifying.has(vendor)) return;
+    if (closed || closeController.signal.aborted || notifying.has(vendor)) return;
     notifying.add(vendor);
     try {
       deps.revisions.invalidate(vendor, { resetBaseline: !options.preserveBaseline });
@@ -722,20 +826,44 @@ export function createVendorCredentialsCoordinator(
 
   return {
     onVendorCredentialsChanged,
-    async syncExternalChanges(vendor) {
-      const targets = (vendor !== undefined ? [vendor] : AGENT_VENDORS).filter(
-        (v) => deps.installed(v) && !notifying.has(v),
-      );
-      const changed: AgentVendor[] = [];
-      await Promise.all(
-        targets.map(async (v) => {
-          if (await deps.revisions.checkChanged(v)) {
-            changed.push(v);
-            onVendorCredentialsChanged(v, { refreshQuota: false, refreshModels: true, preserveBaseline: true });
-          }
-        }),
-      );
-      return changed;
+    async syncExternalChanges(vendor, opts) {
+      if (closed || closeController.signal.aborted || opts?.signal?.aborted) return [];
+      const signal = opts?.signal ? AbortSignal.any([closeController.signal, opts.signal]) : closeController.signal;
+      const task = (async (): Promise<AgentVendor[]> => {
+        const targets = (vendor !== undefined ? [vendor] : AGENT_VENDORS).filter(
+          (v) => deps.installed(v) && !notifying.has(v),
+        );
+        const changed: AgentVendor[] = [];
+        await Promise.all(
+          targets.map(async (v) => {
+            if (closed || signal.aborted) return;
+            if (await deps.revisions.checkChanged(v, { signal })) {
+              if (closed || signal.aborted) return;
+              changed.push(v);
+              onVendorCredentialsChanged(v, { refreshQuota: false, refreshModels: true, preserveBaseline: true });
+            }
+          }),
+        );
+        return changed;
+      })();
+      activeSyncs.add(task);
+      try {
+        return await task;
+      } finally {
+        activeSyncs.delete(task);
+      }
+    },
+    close() {
+      if (closePromise !== null) return closePromise;
+      closed = true;
+      closeController.abort();
+      closePromise = (async () => {
+        await deps.revisions.close();
+        while (activeSyncs.size > 0) {
+          await Promise.allSettled([...activeSyncs]);
+        }
+      })();
+      return closePromise;
     },
   };
 }

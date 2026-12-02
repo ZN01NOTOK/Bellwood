@@ -198,12 +198,12 @@ export function readAgyTrajectoryTurnError(
 
 // agy ACP can resolve a failed turn with end_turn after appending an error step (step_type = 17) to conversations/<id>.db.
 export function createAgyPromptOutcomeWatch(
-  homeDir: string,
+  homeDir: string | (() => string),
 ): NonNullable<AcpDriverConfig["watchPromptOutcome"]> {
-  const dataRoot = agyCliDataDir(homeDir);
   return ({ sessionId }): AcpPromptOutcomeCheck | null => {
     if (!safeId(sessionId)) return null;
-    const dbPath = agyDataPaths(dataRoot).conversationDb(sessionId);
+    const resolvedHome = typeof homeDir === "function" ? homeDir() : homeDir;
+    const dbPath = agyDataPaths(agyCliDataDir(resolvedHome)).conversationDb(sessionId);
     const baselineIdx = readMaxStepIdx(dbPath);
     return async () => readAgyTrajectoryTurnError(dbPath, baselineIdx);
   };

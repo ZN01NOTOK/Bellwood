@@ -1185,6 +1185,7 @@ describe("PR #501 round-1 review regression tests", () => {
       await driver.send(row.id, { messageIds: [3], source: "user", text: "poisoned silently" });
       await done3;
       await exit2;
+      expect(store.get(row.id)!.hasCompletedTurn).toBe(false);
 
       const done4 = waitForEventCount(driver, events, "turn.ended", 4);
       await driver.send(row.id, { messageIds: [4], source: "user", text: "recover" });
@@ -1228,6 +1229,51 @@ describe("PR #501 round-1 review regression tests", () => {
         code: "auth_failed",
         retryable: false,
       });
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("watchPromptOutcome resolves userHome from driver env.HOME when homeDir is omitted", async () => {
+    const root = tempDir("agy-env-home-watch-");
+    const customHome = join(root, "custom-home");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    for (const d of [customHome, projectDir, launchDir]) mkdirSync(d, { recursive: true });
+
+    const { env } = makeFakeAcpEnv(root, {
+      turns: [
+        {
+          textChunks: [],
+          appendAgySteps: [
+            {
+              dbDir: join(customHome, ".gemini", "antigravity-cli"),
+              stepType: 17,
+              errorDetails: "HTTP 403 PERMISSION_DENIED: VALIDATION_REQUIRED",
+            },
+          ],
+        },
+      ],
+    });
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 27 as SessionId, cwd: projectDir });
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      env: () => ({ HOME: customHome }),
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    try {
+      const done = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "check env home" });
+      await done;
+      const ended = events.find((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
+      expect(ended).toMatchObject({ ok: false, error: { subtype: "account_blocked" } });
     } finally {
       await driver.shutdown();
     }

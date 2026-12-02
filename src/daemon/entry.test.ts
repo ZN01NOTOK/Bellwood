@@ -943,4 +943,30 @@ describe("守护进程启动失败：终端上的输出", () => {
     const logLines = readFileSync(logFile, "utf8");
     expect(logLines).not.toContain("你的设置（文件夹、管着的项目、模型或思考程度）刚更新过");
   }, 30_000);
+
+  it("drains in-flight credential refresh on daemon.stop() without touching closed SQLite", async () => {
+    const claudeDir = join(userHome, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const credFile = join(claudeDir, ".credentials.json");
+    writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { expiresAt: 1000 } }), "utf8");
+
+    const env = envOf("cred-shutdown-hub", "0");
+    env.AGENT_HUB_CLAUDE = wrapScriptAsPlatformCli(FAKE_CLAUDE, dir, "fake-claude-shut");
+    const daemonLogs: string[] = [];
+    const daemon = await startDaemon({ userHome, env, log: (line) => daemonLogs.push(line) });
+    running.push(daemon);
+
+    const origin = new URL(daemon.url).origin;
+    const login = await fetch(daemon.url, { redirect: "manual" });
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+
+    // Mutate credentials and fire overlapping refresh requests immediately before shutdown.
+    writeFileSync(credFile, JSON.stringify({ claudeAiOauth: { expiresAt: 2000, swapped: true } }), "utf8");
+    const pendingQuota = fetch(`${origin}${API_PATHS.quota}?refresh=1`, { headers: { cookie } }).catch(() => null);
+    const pendingProviders = fetch(`${origin}${API_PATHS.providers}?refresh=1`, { headers: { cookie } }).catch(() => null);
+
+    await daemon.stop();
+    await Promise.allSettled([pendingQuota, pendingProviders]);
+    expect(daemonLogs.join("\n")).not.toMatch(/database is not open|ERR_SQLITE|关闭.*出错/i);
+  }, 20_000);
 });

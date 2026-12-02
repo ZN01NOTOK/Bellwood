@@ -179,10 +179,10 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
     // Preserve live cached catalogs when only probeState changes so a degraded re-probe cannot overwrite them.
     if (slot.fingerprint !== null && slot.fingerprint.inputs !== next?.inputs) {
       resetCatalog(slot, next);
-      options.onInputsChanged?.(slot.vendor);
+      if (!closed) options.onInputsChanged?.(slot.vendor);
     } else if (slot.fingerprint !== null && slot.fingerprint.probeState !== next?.probeState) {
       slot.fingerprint = next;
-      options.onProbeStateChanged?.(slot.vendor);
+      if (!closed) options.onProbeStateChanged?.(slot.vendor);
     }
     return true;
   };

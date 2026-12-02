@@ -193,13 +193,15 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
     snapshot: () => snapshotOf(closed ? [] : [...collectors.values()]),
     async requestRefresh(opts) {
       if (closed) return;
-      await runBeforeRefresh(opts?.vendor);
-      if (closed) return;
+      if (options?.onBeforeRefresh !== undefined) {
+        await runBeforeRefresh(opts?.vendor);
+        if (closed) return;
+      }
       await Promise.all(selected(opts?.vendor).map((c) => refreshOne(c, opts?.force === true)));
     },
     async getSnapshot(opts) {
       if (closed) return { response: { groups: [] }, probedAt: {} };
-      if (opts?.refresh === true) {
+      if (opts?.refresh === true && options?.onBeforeRefresh !== undefined) {
         await runBeforeRefresh(opts.vendor);
         if (closed) return { response: { groups: [] }, probedAt: {} };
       }

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import { startAgentApi, type RunningAgentApi } from "../../src/daemon/agent-api/
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { createSessionTokens } from "../../src/daemon/agent-api/tokens.ts";
 import { startDaemon, type RunningDaemon } from "../../src/daemon/daemon.ts";
-import { removeTreeWithRetry } from "../../src/daemon/platform/index.ts";
+import { removeTreeWithRetry, requireWinHelperBinary } from "../../src/daemon/platform/index.ts";
 import { DaemonAlreadyRunningError } from "../../src/daemon/store/index.ts";
 import { ENV_HOME, ENV_HUB_SOCK, ENV_HUB_TOKEN, ENV_PORT, VENDOR_LIST } from "../../src/shared/index.ts";
 import { isWindowsNamedPipe, resolveHubPaths } from "../../src/shared/paths.ts";
@@ -207,5 +207,55 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：命名管�
     const inspected = JSON.parse(helperOut) as { alive: boolean; creationTime?: string };
     expect(inspected.alive).toBe(true);
     expect(inspected.creationTime).toMatch(/^\d+$/);
+  });
+
+  it("裸 hub.exe 与损坏 hub.json 失败退出时输出结构化诊断（含 exe、错误类别与 Win32 OS 错误码），绝不泄漏 HUB_TOKEN 明文", { timeout: 30_000 }, async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-hub-diag-")));
+    cleanups.push(() => removeTreeWithRetry(dir));
+
+    const bareHubExe = join(dir, "hub.exe");
+    copyFileSync(requireWinHelperBinary("hub.exe"), bareHubExe);
+    const missingPipe = `\\\\.\\pipe\\fusa-missing-diag-${process.pid}`;
+    const canaryToken = "canary_secret_win_token_no_leak_42";
+
+    const missingCfg = await runChildAsync(bareHubExe, ["status"], {
+      env: {
+        ...process.env,
+        [ENV_HUB_SOCK]: missingPipe,
+        [ENV_HUB_TOKEN]: canaryToken,
+      },
+    });
+    expect(missingCfg.status).toBe(3);
+    expect(missingCfg.stderr).toContain(bareHubExe);
+    expect(missingCfg.stderr).toContain("NotFound");
+    expect(missingCfg.stderr).toContain("HUB_SOCK=present");
+    expect(missingCfg.stderr).toContain("HUB_TOKEN=present");
+    expect(missingCfg.stderr).toContain("stage=connect_named_pipe");
+    expect(missingCfg.stderr).toContain("os_error=2");
+    expect(missingCfg.stderr).not.toContain(canaryToken);
+
+    writeFileSync(join(dir, "hub.json"), "{broken-json", "utf8");
+    const envWithoutHub = { ...process.env };
+    delete envWithoutHub[ENV_HUB_SOCK];
+    delete envWithoutHub[ENV_HUB_TOKEN];
+    const brokenCfg = await runChildAsync(bareHubExe, ["status"], { env: envWithoutHub });
+    expect(brokenCfg.status).toBe(3);
+    expect(brokenCfg.stderr).toContain("ParseError");
+    expect(brokenCfg.stderr).toContain("HUB_SOCK=missing");
+    expect(brokenCfg.stderr).toContain("HUB_TOKEN=missing");
+    expect(brokenCfg.stderr).toContain("stage=env_check");
+
+    const invalidToken = "canary_bad token_99";
+    const badTokRes = await runChildAsync(bareHubExe, ["status"], {
+      env: {
+        ...process.env,
+        [ENV_HUB_SOCK]: missingPipe,
+        [ENV_HUB_TOKEN]: invalidToken,
+      },
+    });
+    expect(badTokRes.status).toBe(3);
+    expect(badTokRes.stderr).toContain("HUB_TOKEN=present");
+    expect(badTokRes.stderr).toContain("hub_token_invalid_chars");
+    expect(badTokRes.stderr).not.toContain("canary_bad");
   });
 });

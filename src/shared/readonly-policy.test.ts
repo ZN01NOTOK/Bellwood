@@ -80,6 +80,42 @@ describe("buildReadonlyPolicy：密钥清单", () => {
     expect(new Set(p.secretPaths).size).toBe(p.secretPaths.length);
   });
 
+  it("expands tilde overrides and matches Windows configHome env vars case-insensitively across all vendors", () => {
+    const posixPolicy = buildReadonlyPolicy({
+      homeDir: "/Users/u",
+      stateDir: "/s",
+      env: {
+        PI_CODING_AGENT_DIR: "~/custom-pi",
+        CODEX_HOME: "~/custom-codex",
+        KIMI_CODE_HOME: "~/custom-kimi",
+        DSH_HOME: "~/custom-dsh",
+      },
+    });
+    expect(posixPolicy.secretPaths).toContain("/Users/u/custom-pi/auth.json");
+    expect(posixPolicy.secretPaths).toContain("/Users/u/custom-pi/models.json");
+    expect(posixPolicy.secretPaths).toContain("/Users/u/custom-codex/auth.json");
+    expect(posixPolicy.secretPaths).toContain("/Users/u/custom-kimi/credentials");
+    expect(posixPolicy.secretPaths).toContain("/Users/u/custom-dsh/.credentials.yaml");
+    expect(posixPolicy.secretPaths.some((p) => p.includes("~"))).toBe(false);
+
+    const winPolicy = buildReadonlyPolicy({
+      homeDir: "C:\\Users\\alice",
+      stateDir: "C:\\Users\\alice\\.agent-hub\\state",
+      env: {
+        pi_coding_agent_dir: "D:\\pi-profile",
+        codex_home: "~\\custom-codex",
+        kimi_code_home: "~/custom-kimi",
+        dsh_home: "E:\\dsh-profile\\",
+      },
+    });
+    expect(winPolicy.secretPaths).toContain("D:\\pi-profile\\auth.json");
+    expect(winPolicy.secretPaths).toContain("D:\\pi-profile\\models.json");
+    expect(winPolicy.secretPaths).toContain("C:\\Users\\alice\\custom-codex\\auth.json");
+    expect(winPolicy.secretPaths).toContain("C:\\Users\\alice\\custom-kimi\\credentials");
+    expect(winPolicy.secretPaths).toContain("E:\\dsh-profile\\.credentials.yaml");
+    expect(winPolicy.secretPaths.some((p) => p.includes("~") || p.includes("/"))).toBe(false);
+  });
+
   it("hub.sqlite 和日志不在禁读里（排查要读：库里没有现行令牌，查证见 readonly-policy.ts）；通配含 .env 和私钥", () => {
     const p = policy();
     expect(p.secretPaths.some((x) => /hub\.sqlite|logs/.test(x))).toBe(false);

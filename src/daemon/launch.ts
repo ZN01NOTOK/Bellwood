@@ -265,6 +265,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         : buildReadonlyPolicy({
             homeDir,
             stateDir,
+            ...(options.env ? { env: options.env } : {}),
             ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: [dataDir, ...extraRoots] } : {}),
             dataDirScope,
             dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, sessionReadable.launchDir)),

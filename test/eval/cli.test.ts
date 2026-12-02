@@ -132,7 +132,6 @@ describe("pnpm eval unified CLI", { timeout: 180_000 }, () => {
         mkdirSync(projDir, { recursive: true });
         const created = ledger.createPm({
           name: `PM-${vendor}`,
-          mode: "manage_only",
           vendor,
           defaultModel: singleDefault.model,
           effort: singleDefault.effort,

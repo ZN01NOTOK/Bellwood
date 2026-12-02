@@ -186,8 +186,8 @@ describe("claude transcript tool_use.input hydration", () => {
     const db = openDatabase(dbFile);
     migrate(db);
     const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
-    const pm = ledger.createPm({ name: "PM", mode: "manage_only", vendor: "claude", persona: "", folder: projDir });
-    const peer = ledger.createPm({ name: "Peer", mode: "manage_only", vendor: "claude", persona: "", folder: projDir });
+    const pm = ledger.createPm({ name: "PM", vendor: "claude", persona: "", folder: projDir });
+    const peer = ledger.createPm({ name: "Peer", vendor: "claude", persona: "", folder: projDir });
 
     const t0 = Date.now() - 10_000;
     ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: t0, uuid: "u-pm-1", toolUseId: "toolu_recall", name: "Bash", input: { command: recallCmd } });
@@ -277,7 +277,7 @@ describe("claude transcript tool_use.input hydration", () => {
     const db = openDatabase(dbFile);
     migrate(db);
     const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
-    const pm = ledger.createPm({ name: "PM", mode: "manage_only", vendor: "claude", persona: "", folder: projDir });
+    const pm = ledger.createPm({ name: "PM", vendor: "claude", persona: "", folder: projDir });
     ledger.applyDriverEvent(pm.sessionId, { type: "agent.tool", at: 10, uuid: "u-1", toolUseId: "toolu_1", name: "Bash", input: { command: "ls -la" } });
     const pmRow = db.get<{ vendor_session_id: string; cwd: string }>("SELECT vendor_session_id, cwd FROM agent_sessions WHERE id = ?", pm.sessionId)!;
     ledger.close();

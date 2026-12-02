@@ -388,7 +388,7 @@ describe("M2 端到端（一个项目经理就是一个会话）", { timeout: 20
     await terminate(daemon);
   });
 
-  it("资料页改性格设定、撤销，项目经理自己 hub persona edit：都不重启（同一个进程），下一条前面带说明、只带一次；换模型 --resume 重启照样带", async () => {
+  it("资料页改记忆、撤销，项目经理自己 hub memory set：都不重启（同一个进程），下一条前面带说明、只带一次；换模型 --resume 重启照样带", async () => {
     env = makeEnv();
     env.setScript({ defaultTurn: quick("好的") });
     const { daemon, client } = await boot();

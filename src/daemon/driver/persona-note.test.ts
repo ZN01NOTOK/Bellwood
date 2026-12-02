@@ -278,7 +278,7 @@ describe("claude：性格设定、模式改了不重启", () => {
     expect(t.argvs()).toHaveLength(1);
   });
 
-  it("项目经理自己 hub persona edit 改的：只带一句已生效；之后用户再改，带完整内容", async () => {
+  it("项目经理自己 hub memory set 改的：只带一句已生效；之后用户再改，带完整内容", async () => {
     const { t, f } = harness();
     t.addSession();
     await turn(t, 1, "一", 1);

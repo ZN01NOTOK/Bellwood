@@ -122,7 +122,7 @@ export async function runResidentEfficiencyScenario(
     });
     await r1.text();
 
-    // Mid-session persona edit + Task Graph creation must append into Turn 2 user input, never mutate systemPrompt.
+    // Mid-session memory edit + Task Graph creation must append into Turn 2 user input, never mutate systemPrompt.
     ledger.editPersona(
       pm.pm.id,
       { text: "Prefer concise evidence-first replies.\n- Always attach verification evidence.", reason: "tier1 habit" },
@@ -356,7 +356,7 @@ export async function runFirstMessageEfficiencyScenario(
     await driver.send(pm.sessionId, { messageIds: [msg1.id], source: "user", text: d1.text, prefixes: d1.prefixes });
     await waitForTurnCount(1);
 
-    // Mid-session persona edit + Task Graph creation must append on Turn 2 without re-injecting <system_instructions>.
+    // Mid-session memory edit + Task Graph creation must append on Turn 2 without re-injecting <system_instructions>.
     ledger.editPersona(
       pm.pm.id,
       { text: "Initial first-message persona.\n- Always verify first_message channel.", reason: "tier1 first_message habit" },

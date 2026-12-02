@@ -548,7 +548,7 @@ function InfoDetailPage({
  * Postcondition: the summary shows the 44px avatar with no frame (hover shows a pencil badge; clicking opens the look
  * picker), the 16px name and the muted project name, the two row groups from infoRowsOf, and the `New session` and red
  * `Archive` text actions; an archived PM shows the existing archive status group instead of Archive. A page renders the
- * existing editor for that page (AgentRows, folders list, ScheduleGroup, CapabilitiesPanel, persona editor,
+ * existing editor for that page (AgentRows, folders list, ScheduleGroup, CapabilitiesPanel, memory editor,
  * PmMemoryFilesGroup, WorktreeSetupGroup, history list).
  */
 export function InfoTab({

@@ -2134,7 +2134,7 @@ describe("CodexDriver 性格设定、模式改了不重启（下一条前面加�
     expect(procs(t)).toHaveLength(1);
   });
 
-  it("项目经理自己 hub persona edit 改的：只带一句已生效", async () => {
+  it("项目经理自己 hub memory set 改的：只带一句已生效", async () => {
     const t = personaHarness();
     const s = t.addSession();
     await turn(t, s.id, 1, "一", 1);

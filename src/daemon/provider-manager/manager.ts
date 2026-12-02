@@ -130,6 +130,7 @@ export interface ProviderManagerOptions {
   now?: () => number;
   log?: (line: string) => void;
   onVendorChanged?: (vendor: AgentVendor) => void;
+  onRefresh?: () => Promise<void>;
 }
 
 export interface ProviderManager {
@@ -423,6 +424,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         if (refresh) {
           runtime.refreshSystemPath();
           versionCache.invalidate();
+          if (options.onRefresh !== undefined) await options.onRefresh().catch(() => undefined);
         }
         await Promise.all([
           models.list({ refresh }).catch(() => undefined),

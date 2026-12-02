@@ -27,6 +27,7 @@ import { claudeComposerBase } from "./composer.ts";
 import {
   BaseSessionDriver,
   NO_NOTES,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   type PendingEntry,
@@ -715,7 +716,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const batches = proc.initSeen || proc.closing === "interrupt" ? st.inFlight : [];
       st.inFlight = [];
       st.selfTurn = false;
-      const reason: SessionExitReason = proc.closing ?? "crash";
+      const reason: SessionExitReason = closingExitReason(proc.closing);
       const untaken = batches.filter((b) => b.midTurn && !b.started && proc.capabilities.has("msg_lifecycle_v1"));
       const taken = batches.filter((b) => !untaken.includes(b));
       if (taken.length > 0 && reason === "crash") {

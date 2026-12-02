@@ -1,5 +1,6 @@
 import { MACOS_NESTED_SANDBOX_MESSAGE, isNestedMacOsSandboxError } from "../../shared/errors.ts";
-import type { WrittenAgendaFooter } from "../../shared/driver.ts";
+import { DriverError, type SessionExitReason, type WrittenAgendaFooter } from "../../shared/driver.ts";
+import { vendorFailureOf, type AgentVendor } from "../../shared/vendors.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   RESEND_NOTE,
@@ -8,10 +9,13 @@ import {
   type LaunchCapabilityCheck,
   type MessageId,
   type MessageSource,
+  type SessionId,
 } from "../../shared/index.ts";
+import { BackgroundTasks } from "./background-tasks.ts";
 import { type PersonaNoteTaken } from "./persona-note.ts";
 import { mergeUserTexts } from "./protocol.ts";
 import { type PreambleTaken } from "./session-preamble.ts";
+import { TurnUsage } from "./usage.ts";
 
 export interface PendingEntry {
   messageIds: MessageId[];
@@ -40,7 +44,13 @@ export const NO_NOTES: BatchNotes = {
   preamble: null,
 };
 
-export type ClosingReason = "idle" | "interrupt" | "shutdown";
+export type ClosingReason = "idle" | "interrupt" | "shutdown" | "auth_refresh";
+export type RetireReason = "auth" | "account_blocked" | "quota" | "session_poisoned";
+
+export function closingExitReason(closing: ClosingReason | null, fallback: SessionExitReason = "crash"): SessionExitReason {
+  if (closing === null) return fallback;
+  return closing === "auth_refresh" ? "idle" : closing;
+}
 
 export type StartupOutcome<TConflict = string | null> =
   | { kind: "ok" }
@@ -89,12 +99,89 @@ export interface BaseProc<TOutcome = StartupOutcome> {
   initSeen: boolean;
   stderr: string;
   closing: ClosingReason | null;
+  retireReason: RetireReason | null;
+  authEpoch: number;
+  credentialRevision: string | null;
   startTimedOut: boolean;
   /** Escalation when the CLI ignores a closed stdin: SIGINT first, then SIGKILL. */
   killTimer: NodeJS.Timeout | null;
   ready: Promise<TOutcome>;
   resolveReady: (o: TOutcome) => void;
   exited: Promise<void>;
+}
+
+export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends BaseBatch> {
+  id: SessionId;
+  proc: TProc | null;
+  inFlight: TBatch[];
+  selfTurn: boolean;
+  background: BackgroundTasks;
+  turnInterrupted: boolean;
+  /** A user stop in progress still finishes as a stop even if shutdown arrives. */
+  stopRequested: boolean;
+  pending: PendingEntry[];
+  /** Removed when a turn errors or the process crashes so the message can be resent. */
+  written: Set<MessageId>;
+  personaSeen: number | null;
+  preambleTaken: boolean;
+  recoveryNote: boolean;
+  crashNote: boolean;
+  relaunchNote: string | null;
+  killedNote: string | null;
+  ended: boolean;
+  ending: Promise<void> | null;
+  settleWaiters: Array<() => void>;
+  /** Persist resume versus fresh only after a successful start, in case the chosen launch args were wrong. */
+  resumeHint: boolean | null;
+  starting: Promise<void> | null;
+  /** Active pump/deliverNext/runStartup calls, so handover sees in-progress delivery before stdin is written. */
+  deliveringCount: number;
+  startTimer: NodeJS.Timeout | null;
+  idleTimer: NodeJS.Timeout | null;
+  interruptTimer: NodeJS.Timeout | null;
+  interruptWaiters: Array<() => void>;
+  lastEventWrite: number;
+  turnUsage: TurnUsage;
+  usageLatest: import("../../shared/index.ts").TokenUsage | null;
+  usagePushedAt: number;
+  usageTimer: NodeJS.Timeout | null;
+}
+
+export function createBaseSessionState<TProc extends BaseProc<any>, TBatch extends BaseBatch>(
+  id: SessionId,
+): BaseSessionState<TProc, TBatch> {
+  return {
+    id,
+    proc: null,
+    inFlight: [],
+    selfTurn: false,
+    background: new BackgroundTasks(),
+    turnInterrupted: false,
+    stopRequested: false,
+    pending: [],
+    written: new Set(),
+    personaSeen: null,
+    preambleTaken: false,
+    recoveryNote: false,
+    crashNote: false,
+    relaunchNote: null,
+    killedNote: null,
+    ended: false,
+    ending: null,
+    settleWaiters: [],
+    resumeHint: null,
+    starting: null,
+    deliveringCount: 0,
+    startTimer: null,
+    idleTimer: null,
+    interruptTimer: null,
+    interruptWaiters: [],
+    lastEventWrite: 0,
+    turnUsage: new TurnUsage(),
+    usageLatest: null,
+    usagePushedAt: 0,
+    usageTimer: null,
+  };
 }
 
 export interface PendingBatchParts extends Pick<BaseBatch, "messageIds" | "source" | "riders" | "entries"> {
@@ -212,4 +299,24 @@ export function formatStartupExitDetail(input: StartupExitDetailInput): string {
   const detail = errMsg || stderr;
   const how = input.signal ? `signal ${input.signal}` : `exit code ${input.exitCode}`;
   return `${input.vendorLabel} exited before ${input.phase} (${how})${detail ? `: ${detail}` : ""}`;
+}
+
+export function classifyStartupDriverError(vendor: AgentVendor, detail: string): DriverError {
+  if (isNestedMacOsSandboxError(detail)) return new DriverError("spawn_failed", detail, vendor);
+  const kind = vendorFailureOf(detail, vendor)?.kind;
+  const code = kind === "auth" || kind === "account_blocked" ? "auth_failed" : "spawn_failed";
+  return new DriverError(code, detail, vendor);
+}
+
+export function shouldRetireProcessAfterTurn(
+  vendor: AgentVendor,
+  error: { subtype: string; message: string } | undefined,
+): RetireReason | null {
+  if (error === undefined) return null;
+  if (error.subtype === "session_poisoned") return "session_poisoned";
+  if (error.subtype === "account_blocked") return "account_blocked";
+  if (error.subtype === "auth_required") return "auth";
+  if (error.subtype === "quota_exceeded") return "quota";
+  const kind = vendorFailureOf(error.message, vendor)?.kind;
+  return kind === "auth" || kind === "account_blocked" || kind === "quota" ? kind : null;
 }

@@ -563,6 +563,7 @@ function hydrateRateLimitEntries(
 }
 
 function classifyTurnFailureKind(vendor: AgentVendor, errorMessage: string, subtype?: string): "quota" | "auth" | null {
+  if (subtype === "account_blocked") return null;
   if (subtype === "quota_exceeded") return "quota";
   if (subtype === "auth_required") return "auth";
   const kind = vendorFailureOf(errorMessage, vendor)?.kind ?? null;

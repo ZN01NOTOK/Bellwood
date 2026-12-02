@@ -50,12 +50,7 @@ import { createActionExecutor } from "./actions/index.ts";
 import { createProcessLedger, installProcessLedger, type ProcessLedger } from "./process-ledger.ts";
 import { createCommandCatalogs, type CommandCatalogs } from "./commands-catalog.ts";
 import { createComposerService } from "./composer.ts";
-import {
-  createManagedProviderSecrets,
-  createProviderManager,
-  createVendorRuntimeResolver,
-  type ProviderManager,
-} from "./provider-manager/index.ts";
+import { createCredentialRevisionReader, createManagedProviderSecrets, createProviderManager, createVendorCredentialsCoordinator, createVendorRuntimeResolver, type ProviderManager } from "./provider-manager/index.ts";
 import { createVendorSyncService } from "./vendor-sync/index.ts";
 import { createCapabilityInventory } from "./pm-capabilities/inventory.ts";
 import {
@@ -68,11 +63,7 @@ import {
 } from "./vendors/index.ts";
 import { createWorkspaceFiles } from "./workspace-files.ts";
 import { createSessionTokens, installHubShim, startAgentApi, type RunningAgentApi } from "./agent-api/index.ts";
-import {
-  createModelCatalogs,
-  createMultiVendorDriver,
-  type ModelCatalogs,
-} from "./driver/index.ts";
+import { createModelCatalogs, createMultiVendorDriver, type ModelCatalogs } from "./driver/index.ts";
 import { applyWin32DeniedRootAcl } from "./driver/write-scope.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
@@ -393,6 +384,15 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ) as Record<AgentVendor, () => string>;
     const observedQuota = createObservedQuotaStore({ db });
     observedQuota.hydrateFromRateLimits(loadPersistedSessionRateLimits(db));
+    const credentialRevisions = createCredentialRevisionReader({ runtime: vendorRuntime });
+    const credentials = createVendorCredentialsCoordinator({
+      revisions: credentialRevisions, installed: (v) => vendorRuntime.installed(v),
+      invalidateDriverAuth: (v) => parts.driver?.invalidateVendorAuth?.(v),
+      clearVendorRateLimits: (v) => { parts.ledger?.clearVendorRateLimitRejections?.(v); },
+      clearObservedQuota: (v) => observedQuota.clearVendor(v),
+      refreshQuota: (v) => { void parts.quota?.requestRefresh({ vendor: v, force: true }); },
+      refreshModels: (v) => { void parts.models?.list({ vendor: v, refresh: true }).catch(() => undefined); },
+    });
     const models = createModelCatalogs({
       sources: createVendorCatalogSources(
         Object.fromEntries(
@@ -408,17 +408,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           ]),
         ) as Record<AgentVendor, VendorCatalogSourceOptions>,
       ),
-      onInputsChanged: (vendor) => observedQuota.clearVendor(vendor),
-      onProbeStateChanged: (vendor) => observedQuota.clearVendorAuth(vendor),
+      onInputsChanged: (vendor) => credentials.onVendorCredentialsChanged(vendor),
+      onProbeStateChanged: (vendor) => { observedQuota.clearVendorAuth(vendor); credentialRevisions.invalidate(vendor); },
       log,
     });
     parts.models = models;
-    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => observedQuota.reconcileFetched(v, res, probedAt) });
+    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => observedQuota.reconcileFetched(v, res, probedAt), onBeforeRefresh: async (v) => { await credentials.syncExternalChanges(v); } });
     parts.quota = quota;
     const providerManager = createProviderManager({
-      runtime: vendorRuntime,
-      models,
-      onVendorChanged: (vendor) => { observedQuota.clearVendor(vendor); void quota.requestRefresh({ vendor, force: true }); },
+      runtime: vendorRuntime, models,
+      onVendorChanged: (vendor) => credentials.onVendorCredentialsChanged(vendor, { refreshQuota: true }),
+      onRefresh: async () => { await credentials.syncExternalChanges(); },
       log: (line) => log(`${LOG_PREFIX} ${line}`),
     });
     parts.providerManager = providerManager;
@@ -515,6 +515,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
             {
               executablePath: () => vendorRuntime.resolveExecutablePath(vendor),
               env: () => vendorRuntime.resolveManagedDriverEnv(vendor),
+              credentialRevision: () => credentialRevisions.read(vendor),
+              onCredentialChanged: () => credentials.onVendorCredentialsChanged(vendor, { refreshQuota: true, refreshModels: true }),
               ...launch,
               ...(vendorSpec(vendor).capabilities.explicitDefaultModel
                 ? {

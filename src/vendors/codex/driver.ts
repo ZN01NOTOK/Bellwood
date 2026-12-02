@@ -19,6 +19,7 @@ import type { VendorComposerBase } from "../../daemon/vendors/types.ts";
 import { codexComposerBase } from "./composer.ts";
 import {
   NO_NOTES,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   type PendingEntry,
@@ -581,7 +582,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       st.inFlight = [];
       st.selfTurn = false;
       st.activeTurnId = null;
-      const reason: SessionExitReason = proc.closing ?? "crash";
+      const reason: SessionExitReason = closingExitReason(proc.closing);
       const missed = batches.filter((b) => b.midTurn && !b.echoed);
       const taken = batches.filter((b) => !missed.includes(b));
       if (taken.length > 0 && reason === "crash") {

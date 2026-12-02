@@ -933,6 +933,69 @@ describe.skipIf(process.platform === "win32")("进程组", () => {
       expect(t.store.get(s.id)).toMatchObject({ pid: null, status: "ended" });
     });
   });
+
+  describe("健康外部换号（CredentialRevision）与忙闲隔离", () => {
+    it("第 1 轮成功后外部凭据版本变化：第 2 轮投递前关旧进程、起新 PID、不注入 RELAUNCH_NOTE 并触发 onCredentialChanged", async () => {
+      let rev = "acc-a";
+      const onCredentialChanged = vi.fn();
+      const t = harness({
+        driver: {
+          credentialRevision: async () => rev,
+          onCredentialChanged,
+        },
+        script: {
+          turns: [{ steps: [{ text: "ok-1" }] }, { steps: [{ text: "ok-2" }] }],
+        },
+      });
+      const s = t.addSession();
+
+      await t.driver.send(s.id, user(1, "hello from account a"));
+      await t.waitFor("turn.ended");
+      const pid1 = t.store.get(s.id)!.pid!;
+      expect(pid1).toBeGreaterThan(0);
+
+      rev = "acc-b";
+      await t.driver.send(s.id, user(2, "hello from account b"));
+      const turn2 = await t.waitFor("turn.ended", undefined, 2);
+      expect(turn2.ok).toBe(true);
+      const pid2 = t.store.get(s.id)!.pid!;
+      expect(pid2).toBeGreaterThan(0);
+      expect(pid2).not.toBe(pid1);
+      expect(onCredentialChanged).toHaveBeenCalledTimes(1);
+      expect(t.stdinTexts().some((txt) => txt.includes(RELAUNCH_NOTE))).toBe(false);
+    });
+
+    it("invalidateVendorAuth 立刻关闭空闲会话，不打断忙会话，忙会话跑完当前轮后立刻退休", async () => {
+      const t = harness({
+        driver: { idleCloseMs: 600_000 },
+        script: {
+          turns: [{ steps: [{ sleepMs: 300 }, { text: "done" }] }],
+        },
+      });
+      const busySession = t.addSession();
+      const idleSession = t.addSession();
+
+      // Let idleSession finish its turn so it sits warm and idle.
+      await t.driver.send(idleSession.id, user(1, "quick"));
+      await t.waitFor("turn.ended");
+      expect(t.driver.isRunning(idleSession.id)).toBe(true);
+
+      // Start busySession mid-turn, then invalidate claude auth.
+      await t.driver.send(busySession.id, user(2, "slow work"));
+      await t.waitFor("message.processing", (e) => e.messageIds.includes(2));
+
+      t.driver.invalidateVendorAuth("claude");
+      // Idle session exits immediately with reason "idle".
+      await t.waitFor("session.exited", (e) => e.reason === "idle", 1);
+      expect(t.driver.isRunning(idleSession.id)).toBe(false);
+
+      // Busy session finishes its turn cleanly, then retires immediately without waiting 10 min.
+      const busyEnd = await t.waitFor("turn.ended", (e) => e.messageIds.includes(2));
+      expect(busyEnd.ok).toBe(true);
+      await t.waitFor("session.exited", (e) => e.reason === "idle", 2);
+      expect(t.driver.isRunning(busySession.id)).toBe(false);
+    });
+  });
 });
 
 function psField(pid: number, field: string): Promise<string> {

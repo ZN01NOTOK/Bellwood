@@ -22,6 +22,7 @@ export interface ProviderQuotaSnapshot {
 
 export interface ProviderQuotaOptions {
   readonly onFetched?: (vendor: AgentVendor, response: QuotaResponse, probedAt: number) => void;
+  readonly onBeforeRefresh?: (vendor?: AgentVendor) => Promise<void> | void;
   readonly now?: () => number;
 }
 
@@ -171,10 +172,19 @@ export function createProviderQuota(runtime: VendorRuntimeResolver, options?: Pr
   return {
     snapshot: () => snapshotOf(closed ? [] : [...collectors.values()]),
     async requestRefresh(opts) {
+      if (closed) return;
+      if (options?.onBeforeRefresh !== undefined) {
+        await Promise.resolve(options.onBeforeRefresh(opts?.vendor)).catch(() => undefined);
+        if (closed) return;
+      }
       await Promise.all(selected(opts?.vendor).map((c) => refreshOne(c, opts?.force === true)));
     },
     async getSnapshot(opts) {
       if (closed) return { response: { groups: [] }, probedAt: {} };
+      if (opts?.refresh === true && options?.onBeforeRefresh !== undefined) {
+        await Promise.resolve(options.onBeforeRefresh(opts.vendor)).catch(() => undefined);
+        if (closed) return { response: { groups: [] }, probedAt: {} };
+      }
       const list = selected(opts?.vendor);
       const refreshed = Promise.all(list.map((c) => refreshOne(c, opts?.refresh === true)));
       const timeoutMs = opts?.timeoutMs;

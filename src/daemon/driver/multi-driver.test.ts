@@ -61,6 +61,7 @@ function makeFakeDriver(name: string) {
     isRunning: vi.fn((id: SessionId) => running.has(id)),
     queryCommands: vi.fn(async () => [{ name: `cmd-${name}`, description: "" }]),
     cleanupStale: vi.fn(async () => {}),
+    invalidateVendorAuth: vi.fn(),
     shutdown: vi.fn(async () => {
       running.clear();
     }),
@@ -195,5 +196,9 @@ describe("createMultiVendorDriver：多厂商驱动分发", () => {
     await multi.shutdown();
     expect(claude.shutdown).toHaveBeenCalledTimes(1);
     expect(agy.shutdown).toHaveBeenCalledTimes(1);
+
+    multi.invalidateVendorAuth?.("agy");
+    expect(agy.invalidateVendorAuth).toHaveBeenCalledExactlyOnceWith("agy");
+    expect(claude.invalidateVendorAuth).not.toHaveBeenCalled();
   });
 });

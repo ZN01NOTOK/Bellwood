@@ -63,9 +63,16 @@ console.log("Gemini Models\\tWeekly Limit Remaining\\t75%\\t${iso}");
     paths, userHome: home, baseEnv: env, secrets: createManagedProviderSecrets(paths.providerSecretsFile),
   });
   let now = Date.now();
-  const service = createProviderQuota(runtime, { now: () => now });
+  const beforeRefreshes: Array<string | undefined> = [];
+  const service = createProviderQuota(runtime, {
+    now: () => now,
+    onBeforeRefresh: async (vendor) => {
+      beforeRefreshes.push(vendor);
+    },
+  });
   try {
     await service.requestRefresh();
+    expect(beforeRefreshes).toEqual([undefined]);
     const { groups } = service.snapshot();
     expect(groups).toEqual(expect.arrayContaining([
       { id: "codex", vendor: "codex", windows: { seven_day: { utilization: 0, resetsAt: reset, status: "allowed" } } },

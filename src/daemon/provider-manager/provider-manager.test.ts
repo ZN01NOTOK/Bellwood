@@ -1271,7 +1271,8 @@ process.exit(1);
         ) as Parameters<typeof createVendorCatalogSources>[0],
       ),
     });
-    const manager = createProviderManager({ runtime, models });
+    const onRefresh = vi.fn(async () => {});
+    const manager = createProviderManager({ runtime, models, onRefresh });
 
     try {
       const started = await manager.startAuth("claude", { methodId: "browser", variantId: "claudeai" }, "session:1");
@@ -1300,7 +1301,9 @@ process.exit(1);
       expect(failedItem.accountSummary).toBeNull();
       expect(failedItem.canSignOut).toBe(false);
 
+      expect(onRefresh).not.toHaveBeenCalled();
       const refreshed = await manager.getStatus({ refresh: true, ownerKey: "session:1" });
+      expect(onRefresh).toHaveBeenCalledTimes(1);
       const claudeRefreshed = refreshed.providers.find((p) => p.vendor === "claude")!;
       expect(claudeRefreshed.availability).toBe("signed_out");
       expect(claudeRefreshed.accountSummary).toBeNull();

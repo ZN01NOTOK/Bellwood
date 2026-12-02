@@ -4,6 +4,7 @@ import { methods, type AnyMessage, type ClientCapabilities } from "@agentclientp
 import {
   NO_NOTES,
   clearKillTimer,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   errorMessage,
@@ -237,7 +238,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
   protected override closeStdin(st: AcpSessionState, proc: AcpProc, reason: ClosingReason): void {
     proc.closing = reason;
     if (
-      reason === "idle" &&
+      (reason === "idle" || reason === "auth_refresh") &&
       proc.initSeen &&
       proc.acpSessionId &&
       proc.initResponse?.agentCapabilities?.sessionCapabilities?.close &&
@@ -729,7 +730,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       st.selfTurn = false;
       st.turnInterrupted = false;
       const stopped = proc.closing === "interrupt" || st.stopRequested;
-      const reason: SessionExitReason = proc.closing ?? (stopped ? "interrupt" : "crash");
+      const reason: SessionExitReason = closingExitReason(proc.closing, stopped ? "interrupt" : "crash");
       st.stopRequested = false;
 
       if (batches.length > 0 && reason === "crash") {

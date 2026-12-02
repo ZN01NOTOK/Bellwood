@@ -472,7 +472,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
           command: "/bin/sh",
           args: [
             "-c",
-            'cat "$S1/MEMORY.md"; echo hack > "$S1/MEMORY.md" 2>/dev/null && echo WROTE_S1; cat "$S2/MEMORY.md" 2>/dev/null && echo READ_S2; cat "$ST/secret.txt" 2>/dev/null && echo READ_STATE',
+            'cat "$S1/MEMORY.md"; echo ""; echo hack > "$S1/MEMORY.md" 2>/dev/null && echo WROTE_S1; cat "$S2/MEMORY.md" 2>/dev/null && echo READ_S2; cat "$ST/secret.txt" 2>/dev/null && echo READ_STATE; echo RO_DONE',
           ],
         },
         {
@@ -491,7 +491,7 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
         stdio: ["ignore", "pipe", "pipe"],
         encoding: "utf8",
       });
-      expect(roOut.trim()).toBe("PM1_SNAPSHOT");
+      expect(roOut.trim().split("\n")).toEqual(["PM1_SNAPSHOT", "RO_DONE"]);
       expect(readFileSync(join(s1.path, "MEMORY.md"), "utf8")).toBe("PM1_SNAPSHOT");
     } finally {
       await store.sweepOrphans(new Set());

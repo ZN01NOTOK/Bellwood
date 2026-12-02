@@ -124,6 +124,15 @@ function assertSafeRoot(root: string): void {
   }
 }
 
+function isRealRootDir(root: string): boolean {
+  try {
+    const st = lstatSync(root);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function defaultLockRootListing(root: string, platform: NodeJS.Platform): void {
   if (platform === "win32") {
     if (process.platform !== "win32") return;
@@ -356,7 +365,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
       }
       persist();
 
-      if (!existsSync(root)) return { removedPaths, failedPaths };
+      if (!isRealRootDir(root)) return { removedPaths, failedPaths };
       const cutoff = now() - SESSION_TMP_ORPHAN_RETENTION_MS;
       const ownUid = process.getuid?.();
       let names: string[];
@@ -395,7 +404,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
     },
 
     cleanupEmptyRoot() {
-      if (entries.size > 0 || !existsSync(root)) return !existsSync(root);
+      if (entries.size > 0 || !isRealRootDir(root)) return !existsSync(root);
       const removed = tryRemoveEmptyRoot(root);
       if (removed) win32RootLocked = false;
       return removed;

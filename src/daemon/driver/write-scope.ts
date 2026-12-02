@@ -33,6 +33,7 @@ import {
   denyWin32WorkerReadAcl,
   ensureWin32ProtectedRootAcl,
   findWinHelperBinary,
+  isPathInsideOrEqual,
   loadManagedWorktreeRoots,
   normalizePathForComparison,
   probeWin32MxcSupport,
@@ -674,7 +675,7 @@ export function readonlyBwrapArgs(
       args.push("--perms", "0700", "--tmpfs", isoRoot);
       if (input.isolatedReadDir.allow !== undefined) {
         const isoAllow = real(input.isolatedReadDir.allow);
-        if (exists(isoAllow) && insideOrSame(isoAllow, isoRoot) && isoAllow !== isoRoot) {
+        if (exists(isoAllow) && isPathInsideOrEqual(isoRoot, isoAllow) && normalizePathForComparison(isoAllow) !== normalizePathForComparison(isoRoot)) {
           args.push("--ro-bind", isoAllow, isoAllow);
         }
       }

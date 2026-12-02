@@ -155,12 +155,14 @@ describe("SideChatMemoryStore", () => {
     }
   });
 
-  it("rejects a symlinked side-chat memory root", () => {
+  it("rejects a symlinked side-chat memory root and never follows it during sweepOrphans", async () => {
     const store = makeStore();
     const decoy = join(work, "decoy");
     mkdirSync(decoy, { recursive: true });
     symlinkSync(decoy, store.root);
     expect(() => store.allocate(1)).toThrow(/symlink/i);
+    await store.sweepOrphans(new Set());
+    expect(() => readdirSync(decoy)).not.toThrow();
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("relocks root against listing on the existing-entry fast path after an unclean restart", () => {

@@ -25,6 +25,7 @@ import { makeHarness, type Harness } from "./driver/test-helpers.ts";
 import { createSessionEndHandler } from "./handlers.ts";
 import { createLaunchPreparer } from "./launch.ts";
 import { isPathInsideOrEqual } from "./platform/index.ts";
+import { ensureRouterHomeDir, prepareRouterSandboxLaunch } from "./router/sandbox.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import { workerContext } from "./test-helpers.ts";
 
@@ -68,6 +69,7 @@ afterEach(async () => {
   activeHarness = undefined;
   registerWin32MxcReadonlyProvider(null);
   await sideChatMemory.sweepOrphans(new Set());
+  sideChatMemory.cleanupEmptyRoot();
   if (process.platform !== "win32" && existsSync(sideChatMemory.root)) {
     try {
       chmodSync(sideChatMemory.root, 0o700);
@@ -342,10 +344,10 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     const agyInput = agyReadonlySandboxInput({ homeDir, tmpDir: sc2.tmpDir!, policy: sc2.readonly! });
     for (const roInput of [piInput, agyInput]) {
       const seatbelt = readonlySeatbeltProfile(roInput);
-      expect(seatbelt).toContain(`(deny file-read* (subpath "${sideChatMemory.root}"))`);
-      expect(seatbelt).toContain(`(allow file-read-metadata (literal "${sideChatMemory.root}"))`);
-      expect(seatbelt).toContain(`(allow file-read* (subpath "${dir2}"))`);
-      expect(seatbelt).not.toContain(dir1);
+      expect(seatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(sideChatMemory.root)}))`);
+      expect(seatbelt).toContain(`(allow file-read-metadata (literal ${JSON.stringify(sideChatMemory.root)}))`);
+      expect(seatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(dir2)}))`);
+      expect(seatbelt).not.toContain(JSON.stringify(dir1));
 
       const bwrap = readonlyBwrapArgs({ command: "cli", args: [] }, roInput, { uid: 1000 });
       expect(bwrap).toContain("--tmpfs");
@@ -364,8 +366,8 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
 
     expect(normalRw.writeScope?.deniedRoots).toContain(sideChatMemory.root);
     const rwSeatbelt = seatbeltProfile(normalRw.writeScope!);
-    expect(rwSeatbelt).toContain(`(deny file-write* (subpath "${sideChatMemory.root}"))`);
-    expect(rwSeatbelt).toContain(`(deny file-read* (subpath "${sideChatMemory.root}"))`);
+    expect(rwSeatbelt).toContain(`(deny file-write* (subpath ${JSON.stringify(sideChatMemory.root)}))`);
+    expect(rwSeatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(sideChatMemory.root)}))`);
     const rwBwrap = bwrapArgs({ command: "cli", args: [] }, normalRw.writeScope!, { uid: 1000 });
     expect(rwBwrap).toContain("--tmpfs");
     expect(rwBwrap).toContain(sideChatMemory.root);
@@ -441,5 +443,59 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     });
     expect(existsSync(copyPath)).toBe(false);
     expect(restartedStore.get(88)).toBeNull();
+  });
+
+  it("ensures sideChatMemory.root exists before any side chat runs so normal workers and router mask it in bwrap and writeScope.deniedRoots", async () => {
+    expect(existsSync(sideChatMemory.root)).toBe(false);
+    const prepare = createLaunchPreparer({
+      launchDir,
+      dataDir,
+      stateDir,
+      pmMemoryDir,
+      homeDir,
+      worktreesDir,
+      osSandboxed: true,
+      workerPlatform: "linux",
+      getLaunchContext: (id) =>
+        workerContext({ readonly: id === 91, workspace: "main", branch: null, worktreePath: null }),
+      tokens: { issue: (id) => `tok-${id}` },
+      hubSock,
+      hubBinDir: join(dataDir, "run", "bin"),
+      sessionTmp: makeSessionTmp(),
+      sideChatMemory,
+      prepareOsSandbox: async () => {},
+    });
+
+    const rw = await prepare(sessionRow(90, "claude", 60));
+    const ro = await prepare(sessionRow(91, "pi", 61));
+
+    expect(existsSync(sideChatMemory.root)).toBe(true);
+    const rwBwrap = bwrapArgs({ command: "cli", args: [] }, rw.writeScope!, { uid: 1000 });
+    expect(rwBwrap).toContain(sideChatMemory.root);
+    const roInput = piReadonlySandboxInput({ homeDir, tmpDir: ro.tmpDir!, policy: ro.readonly! });
+    const roBwrap = readonlyBwrapArgs({ command: "cli", args: [] }, roInput, { uid: 1000 });
+    expect(roBwrap).toContain(sideChatMemory.root);
+
+    const routerHome = ensureRouterHomeDir(stateDir);
+    const routerSession: AgentSessionRow = {
+      ...sessionRow(92, "pi", 0),
+      role: "assistant",
+      cwd: routerHome,
+      conversationId: null,
+      workerId: null,
+    };
+    const routerFiles = prepareRouterSandboxLaunch(routerSession, {
+      launchDir,
+      dataDir,
+      stateDir,
+      homeDir,
+      osSandboxed: true,
+      tokens: { issue: () => "tok-92" },
+      hubSock,
+      hubBinDir: join(dataDir, "run", "bin"),
+      tmpDir: makeSessionTmp().allocate(92),
+      sideChatMemoryRoot: sideChatMemory.root,
+    });
+    expect(routerFiles.writeScope?.deniedRoots).toContain(sideChatMemory.root);
   });
 });

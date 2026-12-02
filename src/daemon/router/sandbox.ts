@@ -103,6 +103,7 @@ export function prepareRouterSandboxLaunch(
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const launchDir = realpathOr(dir);
   const dataDirScope = dataDirReadScope({ dataDir, launchDir, extraReadable: [routerHomeDir] });
+  const sideChatMemoryRoot = options.sideChatMemoryRoot ?? sideChatMemoryRootPath(stateDir);
   const readonlyPolicy = buildReadonlyPolicy({
     homeDir,
     stateDir,
@@ -111,7 +112,7 @@ export function prepareRouterSandboxLaunch(
       : {}),
     dataDirScope,
     dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, launchDir)),
-    isolatedReadDir: { root: options.sideChatMemoryRoot ?? sideChatMemoryRootPath(stateDir) },
+    isolatedReadDir: { root: sideChatMemoryRoot },
   });
   const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
   const nativeReadonly = vendor !== null && vendorSpec(vendor).capabilities.readonly === "settings";
@@ -146,6 +147,7 @@ export function prepareRouterSandboxLaunch(
         role: "worker",
         dataDir,
         ...(options.protectedRoots && options.protectedRoots.length > 0 ? { protectedRoots: options.protectedRoots } : {}),
+        deniedRoots: [sideChatMemoryRoot],
         cwd: routerHomeDir,
         launchDir,
       });

@@ -777,7 +777,10 @@ describe("prepareLaunch（M2、M3）", () => {
   describe("侧聊记忆副本、全厂商沙箱隔离与快照冻结（F1/F3/F4/M8/M9）", () => {
     const stores: SideChatMemoryStore[] = [];
     afterEach(async () => {
-      for (const store of stores.splice(0)) await store.sweepOrphans(new Set());
+      for (const store of stores.splice(0)) {
+        await store.sweepOrphans(new Set());
+        store.cleanupEmptyRoot();
+      }
     });
     const makeSideChatMemory = (stateDir: string) => {
       const store = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: `${dir}-session-tmp` });
@@ -917,8 +920,8 @@ describe("prepareLaunch（M2、M3）", () => {
           expect(bwrap).toContain(sideChatMemory.root);
           expect(bwrap).toContain(copyDir);
           const seatbelt = readonlySeatbeltProfile(piInput);
-          expect(seatbelt).toContain(`(deny file-read* (subpath "${sideChatMemory.root}"))`);
-          expect(seatbelt).toContain(`(allow file-read* (subpath "${copyDir}"))`);
+          expect(seatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(sideChatMemory.root)}))`);
+          expect(seatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(copyDir)}))`);
         }
       }
     });

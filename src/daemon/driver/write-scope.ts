@@ -9,6 +9,7 @@ import {
   DATA_DIR_READABLE_ENTRIES,
   DriverError,
   RUN_DIR_READABLE_ENTRIES,
+  SIDE_CHAT_MEMORY_DIR_PREFIX,
   prependMissingArgs,
   protectedRootsOf,
   secretGlobRegex,
@@ -22,6 +23,7 @@ import {
 export { secretGlobRegex } from "../../shared/index.ts";
 import { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
 export { dataDirDenyList, isolatedReadDirDenyList, toolLayerReadScope } from "./data-dir-deny.ts";
+import { withUnlockedWin32SideChatRoot } from "../side-chat-memory.ts";
 import {
   WIN32_KEEP_AWAKE_BIN,
   allowWin32WorkerReadAcl,
@@ -600,19 +602,6 @@ export function readonlyBwrapArgs(
 
   const masked = appendWslIsolationArgs(args, options);
   const boundary = input.dataDirScope === undefined ? { dataDir: null, bound: [] } : appendReadBoundaryArgs(args, input.dataDirScope, real, exists);
-  if (input.isolatedReadDir !== undefined) {
-    const isoRoot = real(input.isolatedReadDir.root);
-    if (exists(isoRoot)) {
-      args.push("--perms", "0700", "--tmpfs", isoRoot);
-      if (input.isolatedReadDir.allow !== undefined) {
-        const isoAllow = real(input.isolatedReadDir.allow);
-        if (exists(isoAllow) && insideOrSame(isoAllow, isoRoot) && isoAllow !== isoRoot) {
-          args.push("--ro-bind", isoAllow, isoAllow);
-        }
-      }
-      args.push("--remount-ro", isoRoot);
-    }
-  }
 
   const seenBind = new Set<string>(boundary.bound);
   for (const dir of [input.tmpDir, ...input.writableDirs]) {
@@ -628,6 +617,20 @@ export function readonlyBwrapArgs(
     if (seenBind.has(target) || !exists(target)) continue;
     seenBind.add(target);
     args.push("--bind", target, target);
+  }
+
+  if (input.isolatedReadDir !== undefined) {
+    const isoRoot = real(input.isolatedReadDir.root);
+    if (exists(isoRoot)) {
+      args.push("--perms", "0700", "--tmpfs", isoRoot);
+      if (input.isolatedReadDir.allow !== undefined) {
+        const isoAllow = real(input.isolatedReadDir.allow);
+        if (exists(isoAllow) && insideOrSame(isoAllow, isoRoot) && isoAllow !== isoRoot) {
+          args.push("--ro-bind", isoAllow, isoAllow);
+        }
+      }
+      args.push("--remount-ro", isoRoot);
+    }
   }
 
   const seenSecrets = new Set<string>((input.readableFiles ?? []).map(real));
@@ -909,8 +912,19 @@ export async function prepareOsSandboxForLaunch(
   if (writeScope === null) return;
   for (const denied of writeScope.deniedRoots ?? []) {
     if (!existsSync(denied)) continue;
-    await ensureWin32ProtectedRootAcl(stateDir, denied, { env: options?.env });
-    await denyWin32WorkerReadAcl(stateDir, denied, { env: options?.env });
+    const apply = async () => {
+      await ensureWin32ProtectedRootAcl(stateDir, denied, { env: options?.env });
+      await denyWin32WorkerReadAcl(stateDir, denied, { env: options?.env });
+    };
+    try {
+      await apply();
+    } catch (error) {
+      if (process.platform === "win32" && basename(denied).startsWith(SIDE_CHAT_MEMORY_DIR_PREFIX)) {
+        await withUnlockedWin32SideChatRoot(denied, apply);
+      } else {
+        throw error;
+      }
+    }
   }
   const workerId = inferWin32WorkerId(writeScope);
   for (const dir of writeScope.writableDirs) await allowWin32WorkerWorktreeAcl(stateDir, workerId, dir, { env: options?.env });

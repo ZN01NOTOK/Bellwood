@@ -20,7 +20,11 @@ export const AGY_RUNTIME_DIRS: readonly string[] = [
   "implicit",
 ];
 export function agyRuntimeDirs(cli: string, homeDir: string, policy?: ReadonlyPolicy): string[] {
-  const protectedRoots = [...(policy?.protectedRoots ?? []), ...(policy?.dataDirScope ? [policy.dataDirScope.dataDir] : [])];
+  const protectedRoots = [
+    ...(policy?.protectedRoots ?? []),
+    ...(policy?.dataDirScope ? [policy.dataDirScope.dataDir] : []),
+    ...(policy?.isolatedReadDir ? [policy.isolatedReadDir.root] : []),
+  ];
   return AGY_RUNTIME_DIRS.map(name => join(cli, name)).filter(dir => safeCachePath(dir, {
     homeDir, protectedRoots, secretPaths: policy?.secretPaths,
   }));

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SESSION_TMP_ORPHAN_RETENTION_MS } from "../shared/limits.ts";
+import { DriverError } from "../shared/index.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 
 let work: string;
@@ -24,6 +25,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const store of stores) {
     await store.sweepOrphans(new Set());
+    store.cleanupEmptyRoot();
     if (process.platform !== "win32" && existsSync(store.root)) {
       try {
         chmodSync(store.root, 0o700);
@@ -84,7 +86,7 @@ describe("SideChatMemoryStore", () => {
     expect(recovered.path).not.toBe(first.path);
   });
 
-  it("removes a session snapshot on exit and removes the root directory once empty", async () => {
+  it("removes a session snapshot on exit while keeping root mounted for active workers, and removes empty root on cleanupEmptyRoot", async () => {
     const store = makeStore();
     const a = store.allocate(1);
     const b = store.allocate(2);
@@ -95,10 +97,34 @@ describe("SideChatMemoryStore", () => {
     expect(existsSync(a.path)).toBe(false);
     expect(store.get(1)).toBeNull();
     expect(existsSync(b.path)).toBe(true);
+    expect(store.cleanupEmptyRoot()).toBe(false);
 
     expect(await store.remove(2)).toBe(true);
     expect(existsSync(b.path)).toBe(false);
+    expect(existsSync(store.root)).toBe(true);
+    expect(store.cleanupEmptyRoot()).toBe(true);
     expect(existsSync(store.root)).toBe(false);
+  });
+
+  it("ensureRoot creates a non-listable root before any side chat starts and fails closed when locking fails", () => {
+    const store = makeStore();
+    expect(existsSync(store.root)).toBe(false);
+    expect(store.ensureRoot()).toBe(store.root);
+    expect(existsSync(store.root)).toBe(true);
+    if (process.getuid?.() !== 0) {
+      expect(() => readdirSync(store.root)).toThrow();
+    }
+
+    const broken = createSideChatMemoryStore({
+      ledgerFile: join(stateDir, "broken-scmem.json"),
+      tmpRoot: join(work, "tmp-broken"),
+      lockListing: () => {
+        throw new Error("chmod denied");
+      },
+    });
+    stores.push(broken);
+    expect(() => broken.ensureRoot()).toThrow(DriverError);
+    expect(() => broken.allocate(1)).toThrow(DriverError);
   });
 
   it("sweeps ended tracked sessions and stale untracked snapshots while keeping active sessions intact", async () => {

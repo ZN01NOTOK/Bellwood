@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -34,6 +34,7 @@ import {
 import { resolveHubPaths } from "../../src/shared/paths.ts";
 import { createPiDriver } from "../../src/vendors/pi/driver.ts";
 import { writeFakePiBinary } from "../../src/vendors/pi/fixtures/fake-pi.ts";
+import { createSideChatMemoryStore } from "../../src/daemon/side-chat-memory.ts";
 import { writeDiagLog } from "./diag-helper.ts";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -460,5 +461,45 @@ writeFileSync(
 
     expect(events.some((e) => e.type === "driver.warning")).toBe(false);
     expect(fakePi.readLogs()).toEqual([]);
+  });
+
+  it("Windows 侧聊记忆根目录加防列目录 ACL 后，prepareOsSandboxForLaunch 可正常施加 FusaWorker 禁读禁写，普通 Worker 既列不出根目录也读/写不了副本", { timeout: 45_000 }, async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-win-scmem-")));
+    const dataDir = join(root, "agent-hub");
+    const stateDir = join(dataDir, "state");
+    const ownWt = join(dataDir, "worktrees", "1", "601");
+    const scmemTmp = join(root, "scmem-tmp");
+    for (const d of [stateDir, ownWt, scmemTmp]) mkdirSync(d, { recursive: true });
+    const store = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: scmemTmp });
+    cleanups.push(async () => {
+      await store.sweepOrphans(new Set());
+      store.cleanupEmptyRoot();
+      await removeTreeWithRetry(root);
+    });
+
+    const snap = store.allocate(101);
+    writeFileSync(join(snap.path, "MEMORY.md"), "PM1_WIN_SECRET");
+    expect(() => readdirSync(store.root)).toThrow();
+    expect(readFileSync(join(snap.path, "MEMORY.md"), "utf8")).toBe("PM1_WIN_SECRET");
+
+    const scope = workerWriteScope({ role: "worker", dataDir, deniedRoots: [store.root], cwd: ownWt })!;
+    await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: scope, readonly: undefined }, "win32");
+
+    const script = [
+      "const fs = require('node:fs');",
+      "const out = [];",
+      "try { fs.readdirSync(process.env.R); out.push('LISTED'); } catch { out.push('LIST_DENIED'); }",
+      "try { fs.readFileSync(process.env.F, 'utf8'); out.push('READ'); } catch { out.push('READ_DENIED'); }",
+      "try { fs.writeFileSync(process.env.F, 'HACK'); out.push('WROTE'); } catch { out.push('WRITE_DENIED'); }",
+      "console.log(out.join(','));",
+    ].join(" ");
+    const wrapped = spawnInWriteScope("claude", { command: process.execPath, args: ["-e", script] }, scope, undefined, undefined, "win32");
+    const res = await runChildAsync(wrapped.command, wrapped.args, {
+      cwd: ownWt,
+      env: { ...process.env, R: store.root, F: join(snap.path, "MEMORY.md") },
+    });
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout.trim()).toBe("LIST_DENIED,READ_DENIED,WRITE_DENIED");
+    expect(readFileSync(join(snap.path, "MEMORY.md"), "utf8")).toBe("PM1_WIN_SECRET");
   });
 });

@@ -1083,9 +1083,9 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
       secretGlobs: [],
       isolatedReadDir: { root: isoRoot, allow: own },
     });
-    expect(seatbelt).toContain(`(deny file-read* (subpath "${isoRoot}"))`);
-    expect(seatbelt).toContain(`(allow file-read* (subpath "${own}"))`);
-    expect(seatbelt).not.toContain(sibling);
+    expect(seatbelt).toContain(`(deny file-read* (subpath ${JSON.stringify(isoRoot)}))`);
+    expect(seatbelt).toContain(`(allow file-read* (subpath ${JSON.stringify(own)}))`);
+    expect(seatbelt).not.toContain(JSON.stringify(sibling));
 
     const bwrap = readonlyBwrapArgs(
       { command: "pi", args: [] },

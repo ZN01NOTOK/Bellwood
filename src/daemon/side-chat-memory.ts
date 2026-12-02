@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { SessionId } from "../shared/domain.ts";
+import { DriverError } from "../shared/index.ts";
 import { SESSION_TMP_ORPHAN_RETENTION_MS, SIDE_CHAT_MEMORY_DIR_PREFIX } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
 import { normalizePathForComparison, removeTreeWithRetry, renameSyncWithWindowsRetry } from "./platform/index.ts";
@@ -37,6 +38,7 @@ export interface SideChatMemoryStoreOptions {
   readonly now?: () => number;
   readonly log?: (line: string) => void;
   readonly platform?: NodeJS.Platform;
+  readonly lockListing?: (root: string) => void;
 }
 
 export interface SideChatMemorySweepResult {
@@ -46,10 +48,12 @@ export interface SideChatMemorySweepResult {
 
 export interface SideChatMemoryStore {
   readonly root: string;
+  ensureRoot(options?: { readonly lock?: boolean }): string;
   allocate(sessionId: SessionId): SideChatMemoryAllocation;
   get(sessionId: SessionId): string | null;
   remove(sessionId: SessionId, signal?: AbortSignal): Promise<boolean>;
   sweepOrphans(activeSessionIds: ReadonlySet<SessionId>, signal?: AbortSignal): Promise<SideChatMemorySweepResult>;
+  cleanupEmptyRoot(): boolean;
   listTracked(): SideChatMemoryEntry[];
 }
 
@@ -120,60 +124,87 @@ function assertSafeRoot(root: string): void {
   }
 }
 
-function lockRootListing(root: string, platform: NodeJS.Platform, log: (line: string) => void): void {
+function defaultLockRootListing(root: string, platform: NodeJS.Platform): void {
   if (platform === "win32") {
     if (process.platform !== "win32") return;
-    try {
-      // Non-inherited DENY ListDirectory (RD) blocks sibling discovery while Traverse allows opening known child paths.
-      execFileSync(icaclsBinary(), [root, "/deny", "*S-1-1-0:(RD)"], {
-        stdio: "ignore",
-        windowsHide: true,
-        timeout: WIN_ICACLS_TIMEOUT_MS,
-      });
-    } catch (error) {
-      log(`${LOG_PREFIX} 侧聊记忆根目录设置防列目录 ACL 失败（${root}）：${error instanceof Error ? error.message : String(error)}`);
-    }
+    // Non-inherited DENY ListDirectory (RD) blocks sibling discovery while Traverse allows opening known child paths.
+    execFileSync(icaclsBinary(), [root, "/deny", "*S-1-1-0:(RD)"], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: WIN_ICACLS_TIMEOUT_MS,
+    });
     return;
   }
+  // Mode 0o100 (d--x------) denies readdir and writes while keeping path traversal into known 128-bit child directories.
+  chmodSync(root, 0o100);
+}
+
+function lockRootOrThrow(root: string, lockFn: (dir: string) => void): void {
   try {
-    // Mode 0o100 (d--x------) denies readdir and writes while keeping path traversal into known 128-bit child directories.
-    chmodSync(root, 0o100);
-  } catch {
+    lockFn(root);
+  } catch (error) {
+    throw new DriverError(
+      "spawn_failed",
+      `侧聊记忆根目录防列目录锁定失败（${root}）：${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+function tryRelockRoot(root: string, lockFn: (dir: string) => void, log: (line: string) => void): boolean {
+  try {
+    lockFn(root);
+    return true;
+  } catch (error) {
+    log(`${LOG_PREFIX} 侧聊记忆根目录重新锁定失败（${root}）：${error instanceof Error ? error.message : String(error)}`);
+    return false;
   }
 }
 
 function setPosixRootMode(root: string, mode: number, platform: NodeJS.Platform): void {
   if (platform === "win32") return;
-  try {
-    chmodSync(root, mode);
-  } catch {
-  }
+  chmodSync(root, mode);
 }
 
 function unlockWin32RootListing(root: string, platform: NodeJS.Platform): void {
   if (platform !== "win32" || process.platform !== "win32") return;
+  execFileSync(icaclsBinary(), [root, "/remove:d", "*S-1-1-0"], {
+    stdio: "ignore",
+    windowsHide: true,
+    timeout: WIN_ICACLS_TIMEOUT_MS,
+  });
+}
+
+export async function withUnlockedWin32SideChatRoot<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+  if (process.platform !== "win32" || !basename(dir).startsWith(SIDE_CHAT_MEMORY_DIR_PREFIX)) {
+    return fn();
+  }
+  unlockWin32RootListing(dir, "win32");
   try {
-    execFileSync(icaclsBinary(), [root, "/remove:d", "*S-1-1-0"], {
-      stdio: "ignore",
-      windowsHide: true,
-      timeout: WIN_ICACLS_TIMEOUT_MS,
-    });
-  } catch {
+    return await fn();
+  } finally {
+    lockRootOrThrow(dir, (target) => defaultLockRootListing(target, "win32"));
   }
 }
 
-async function removeManagedChild(root: string, childPath: string, platform: NodeJS.Platform, log: (line: string) => void, signal?: AbortSignal): Promise<void> {
-  if (!existsSync(childPath)) return;
+async function removeManagedChild(
+  root: string,
+  childPath: string,
+  platform: NodeJS.Platform,
+  lockFn: (dir: string) => void,
+  log: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!existsSync(childPath)) return true;
   if (platform === "win32") {
     await removeTreeWithRetry(childPath, { signal });
-    return;
+    return true;
   }
   // Empty child contents first while root stays 0o100, then unlink the child dir under 0o300 without ever adding +r.
   let names: string[];
   try {
     names = readdirSync(childPath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return;
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
     throw err;
   }
   for (const name of names) {
@@ -187,20 +218,24 @@ async function removeManagedChild(root: string, childPath: string, platform: Nod
       await removeTreeWithRetry(childPath, { signal });
     }
   } finally {
-    lockRootListing(root, platform, log);
+    tryRelockRoot(root, lockFn, log);
   }
+  return true;
 }
 
-function tryRemoveEmptyRoot(root: string): void {
+function tryRemoveEmptyRoot(root: string): boolean {
   try {
     rmdirSync(root);
+    return true;
   } catch {
+    return !existsSync(root);
   }
 }
 
 export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): SideChatMemoryStore {
   const { ledgerFile, now = Date.now, log = () => {} } = options;
   const platform = options.platform ?? process.platform;
+  const lockFn = options.lockListing ?? ((dir: string) => defaultLockRootListing(dir, platform));
   const tmpRoot = realpathOrSelf(options.tmpRoot ?? shortOsTmpRoot({ platform }));
   const root = sideChatMemoryRootPath(dirname(ledgerFile), { tmpRoot, platform });
   const entries = readEntries(ledgerFile);
@@ -218,8 +253,30 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
     }
   };
 
+  const ensureRootLocked = (lock = true): string => {
+    assertSafeRoot(root);
+    mkdirSync(tmpRoot, { recursive: true });
+    if (!existsSync(root)) {
+      mkdirSync(root, { mode: platform === "win32" ? 0o700 : 0o300 });
+      win32RootLocked = false;
+    }
+    if (lock) {
+      if (platform !== "win32") {
+        lockRootOrThrow(root, lockFn);
+      } else if (!win32RootLocked) {
+        lockRootOrThrow(root, lockFn);
+        win32RootLocked = true;
+      }
+    }
+    return realpathSync.native(root);
+  };
+
   return {
     root,
+
+    ensureRoot(opts) {
+      return ensureRootLocked(opts?.lock !== false);
+    },
 
     allocate(sessionId) {
       if (!Number.isInteger(sessionId) || sessionId <= 0) {
@@ -228,18 +285,12 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
       assertSafeRoot(root);
       const existing = entries.get(sessionId);
       if (existing !== undefined && isExistingManagedDir(existing.path, root)) {
-        if (platform !== "win32") {
-          lockRootListing(root, platform, log);
-        } else if (!win32RootLocked) {
-          lockRootListing(root, platform, log);
-          win32RootLocked = true;
-        }
+        ensureRootLocked();
         return { path: existing.path, created: false };
       }
       mkdirSync(tmpRoot, { recursive: true });
-      const rootExisted = existsSync(root);
-      if (!rootExisted) {
-        mkdirSync(root, { mode: 0o700 });
+      if (!existsSync(root)) {
+        mkdirSync(root, { mode: platform === "win32" ? 0o700 : 0o300 });
         win32RootLocked = false;
       }
       const token = randomBytes(TOKEN_BYTES).toString("hex");
@@ -249,12 +300,12 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
         try {
           mkdirSync(created, { mode: 0o700 });
         } finally {
-          lockRootListing(root, platform, log);
+          lockRootOrThrow(root, lockFn);
         }
       } else {
         mkdirSync(created, { mode: 0o700 });
         if (!win32RootLocked) {
-          lockRootListing(root, platform, log);
+          lockRootOrThrow(root, lockFn);
           win32RootLocked = true;
         }
       }
@@ -275,13 +326,9 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
       const entry = entries.get(sessionId);
       if (entry === undefined) return false;
       try {
-        await removeManagedChild(root, entry.path, platform, log, signal);
+        await removeManagedChild(root, entry.path, platform, lockFn, log, signal);
         entries.delete(sessionId);
         persist();
-        if (entries.size === 0) {
-          tryRemoveEmptyRoot(root);
-          if (!existsSync(root)) win32RootLocked = false;
-        }
         return true;
       } catch (error) {
         log(`${LOG_PREFIX} 清理侧聊会话 ${sessionId} 记忆副本失败（${entry.path}）：${error instanceof Error ? error.message : String(error)}`);
@@ -300,7 +347,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
         }
         try {
           const existed = existsSync(entry.path);
-          if (existed) await removeManagedChild(root, entry.path, platform, log, signal);
+          if (existed) await removeManagedChild(root, entry.path, platform, lockFn, log, signal);
           entries.delete(sid);
           if (existed) removedPaths.push(entry.path);
         } catch {
@@ -313,15 +360,14 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
       const cutoff = now() - SESSION_TMP_ORPHAN_RETENTION_MS;
       const ownUid = process.getuid?.();
       let names: string[];
-      if (platform === "win32") unlockWin32RootListing(root, platform);
-      else setPosixRootMode(root, 0o700, platform);
       try {
+        if (platform === "win32") unlockWin32RootListing(root, platform);
+        else setPosixRootMode(root, 0o500, platform);
         names = readdirSync(root);
       } catch {
         return { removedPaths, failedPaths };
       } finally {
-        lockRootListing(root, platform, log);
-        if (platform === "win32") win32RootLocked = true;
+        win32RootLocked = tryRelockRoot(root, lockFn, log) && platform === "win32";
       }
 
       for (const name of names) {
@@ -338,18 +384,21 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
         if (ownUid !== undefined && st.uid !== ownUid) continue;
         if (st.mtimeMs > cutoff) continue;
         try {
-          await removeManagedChild(root, candidate, platform, log, signal);
+          await removeManagedChild(root, candidate, platform, lockFn, log, signal);
           removedPaths.push(candidate);
         } catch {
           failedPaths.push(candidate);
         }
       }
 
-      if (activePaths.size === 0) {
-        tryRemoveEmptyRoot(root);
-        if (!existsSync(root)) win32RootLocked = false;
-      }
       return { removedPaths, failedPaths };
+    },
+
+    cleanupEmptyRoot() {
+      if (entries.size > 0 || !existsSync(root)) return !existsSync(root);
+      const removed = tryRemoveEmptyRoot(root);
+      if (removed) win32RootLocked = false;
+      return removed;
     },
 
     listTracked() {

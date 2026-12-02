@@ -141,6 +141,7 @@ import {
   allowWin32WorkerWorktreeAcl,
   createSleepInhibitor,
   denyWin32WorkerPipeAccess,
+  denyWin32WorkerReadAcl,
   ensureProjectWorktreeBridge,
   ensureWin32ProtectedRootAcl,
   hardenWin32PrivateDirAcl,
@@ -236,6 +237,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     uninstallProcessLedger?: () => void;
     stopFileCleanup?: () => void;
     stopWorkerRetention?: () => void;
+    cleanupSideChatRoot?: () => void;
     sleepInhibitor?: SleepInhibitor;
     selfReload?: SelfReloadController;
     unsubscribe: Unsubscribe[];
@@ -324,6 +326,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS }));
     if (db) await step("数据库", () => db.close());
     parts.uninstallProcessLedger?.();
+    parts.cleanupSideChatRoot?.();
     if (lock) await step("目录锁", () => lock.release());
   };
 
@@ -365,6 +368,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       mkdirSync(paths.syncBackupsDir, { recursive: true, mode: 0o700 });
       try {
         await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
+        sessionScope.sideChatMemory.ensureRoot({ lock: false });
+        await ensureWin32ProtectedRootAcl(stateDir, sessionScope.sideChatMemory.root, { env });
+        await denyWin32WorkerReadAcl(stateDir, sessionScope.sideChatMemory.root, { env });
         hardenWin32PrivateDirAcl(stateDir, stateDir, { env });
         hardenWin32PrivateDirAcl(stateDir, paths.runDir, { env });
         hardenWin32PrivateDirAcl(stateDir, dirname(paths.syncBackupsDir), { env });
@@ -372,6 +378,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
       }
     }
+    sessionScope.sideChatMemory.ensureRoot();
+    parts.cleanupSideChatRoot = () => sessionScope.sideChatMemory.cleanupEmptyRoot();
     const providerSecrets = createManagedProviderSecrets(paths.providerSecretsFile, {
       log: (line) => log(`${LOG_PREFIX} ${line}`),
     });
@@ -545,7 +553,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.unsubscribe.push(driver.onEvent(createDriverQuotaObserver({ sessions, models, observedQuota })));
 
     await driver.cleanupStale();
-    void sessionScope.sweepStartupOrphans(db);
+    void sessionScope.sweepStartupOrphans(db).catch((err) => log(`${LOG_PREFIX} 启动清理临时目录失败：${err instanceof Error ? err.message : String(err)}`));
     const recovered = ledger.recoverAfterRestart();
     if (recovered.resentMessageIds.length + recovered.requeuedMessageIds.length > 0) {
       log(`${LOG_PREFIX} 重启恢复：重发 ${recovered.resentMessageIds.length} 条，补发排队中的 ${recovered.requeuedMessageIds.length} 条`);

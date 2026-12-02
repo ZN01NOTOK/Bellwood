@@ -83,7 +83,7 @@ export interface LaunchPreparerOptions {
   workerPlatform?: NodeJS.Platform;
   prepareOsSandbox?: (input: OsSandboxLaunchPrep) => Promise<void>;
   sessionTmp: Pick<SessionTmpStore, "allocate">;
-  sideChatMemory?: Pick<SideChatMemoryStore, "root" | "allocate" | "get">;
+  sideChatMemory?: Pick<SideChatMemoryStore, "root" | "ensureRoot" | "allocate" | "get">;
   sessionTagNonce?: string;
   parentSessionTag?: string;
 }
@@ -200,7 +200,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
   const prepareOsSandbox = options.prepareOsSandbox ?? ((input: OsSandboxLaunchPrep) => prepareOsSandboxForLaunch(input));
   const tagNonce = options.sessionTagNonce ?? randomBytes(6).toString("hex");
   let fallbackSideChatMemory: SideChatMemoryStore | undefined;
-  const resolveSideChatMemory = (): Pick<SideChatMemoryStore, "root" | "allocate" | "get"> => {
+  const resolveSideChatMemory = (): Pick<SideChatMemoryStore, "root" | "ensureRoot" | "allocate" | "get"> => {
     if (options.sideChatMemory !== undefined) return options.sideChatMemory;
     if (fallbackSideChatMemory === undefined) {
       fallbackSideChatMemory = createSideChatMemoryStore({ ledgerFile: join(realpathOr(stateDir), "side-chat-memory.json") });
@@ -212,6 +212,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const ownerTag = `s${session.id}:${tagNonce}`;
     const ownerEnv = makeSessionOwnerTag(session.id, tagNonce, options.parentSessionTag ?? process.env[ENV_SESSION_OWNER_TAG]);
     if (session.role === "assistant") {
+      options.sideChatMemory?.ensureRoot();
       const tmpDir = options.sessionTmp.allocate(session.id);
       return prepareRouterLaunch(options, session, {
         basePath,
@@ -246,6 +247,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
     }
     const sideChatMemory = resolveSideChatMemory();
+    if (role === "worker" && !isSideChat) options.sideChatMemory?.ensureRoot();
     // Side chats read a frozen snapshot outside <dataDir>/state so state/ remains one static denied directory.
     const sideChatAlloc = isSideChat ? sideChatMemory.allocate(session.id) : null;
     const sideChatMemoryDir = sideChatAlloc?.path;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HUB_HELP_ONLY_COMMANDS } from "../shared/hub.ts";
+import { renderHubManual } from "../shared/hub-manual.ts";
 import { UsageError } from "./args.ts";
 import { parseCommand } from "./parse.ts";
 import { HUB_USAGE } from "./usage.ts";
@@ -34,8 +35,10 @@ describe("hub watch", () => {
     expect(() => parse("watch", "add", "--until", "x")).toThrow(/--stdin/u);
   });
 
-  it("is documented in help only, so the system prompt does not change", () => {
-    for (const command of ["watch.add", "watch.list", "watch.close"] as const) expect(command in HUB_HELP_ONLY_COMMANDS).toBe(true);
+  it("is documented in HUB_MANUAL and hub help rather than help-only", () => {
+    for (const command of ["watch.add", "watch.list", "watch.close"] as const) expect(command in HUB_HELP_ONLY_COMMANDS).toBe(false);
+    expect(renderHubManual("pm", "claude")).toContain("hub watch add|list|close");
+    expect(renderHubManual("side_chat", "claude")).toContain("hub watch list");
     expect(HUB_USAGE).toContain("hub watch add");
   });
 });

@@ -1,16 +1,36 @@
 import type { CompletedWorkItem, TaskGraph, TaskNode } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
-// Invariant: every status icon in the work panel comes from one of these five values; nothing else picks icon colors.
+// Invariant: every status icon and status pill in the workbench comes from one of these seven values.
 
-export type WorkStatus = "done" | "running" | "waiting" | "pending" | "cancelled";
+export type WorkStatus = "done" | "running" | "waiting" | "waiting_pm" | "failed" | "pending" | "cancelled";
+
+export interface WorkStatusMeta {
+  readonly ariaLabel: string;
+  /** Compact English pill on step cards; null keeps routine states quiet. */
+  readonly pillLabel: string | null;
+  readonly detailLabel: string;
+  readonly minimapFill: string;
+}
+
+export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
+  done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapFill: "#5a8c6c" },
+  running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapFill: "#6e5d4e" },
+  waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapFill: "#c78828" },
+  waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapFill: "#998f84" },
+  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#c04d2b" },
+  pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapFill: "#d9d2c8" },
+  cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapFill: "#ccc5bb" },
+};
 
 export const WORK_STATUS_LABEL: Readonly<Record<WorkStatus, string>> = {
-  done: "done",
-  running: "running",
-  waiting: "waiting on you",
-  pending: "not started",
-  cancelled: "cancelled",
+  done: WORK_STATUS_META.done.ariaLabel,
+  running: WORK_STATUS_META.running.ariaLabel,
+  waiting: WORK_STATUS_META.waiting.ariaLabel,
+  waiting_pm: WORK_STATUS_META.waiting_pm.ariaLabel,
+  failed: WORK_STATUS_META.failed.ariaLabel,
+  pending: WORK_STATUS_META.pending.ariaLabel,
+  cancelled: WORK_STATUS_META.cancelled.ariaLabel,
 };
 
 export interface GraphProgress {
@@ -19,7 +39,11 @@ export interface GraphProgress {
 }
 
 export function nodeWorkStatusOf(
-  node: Pick<TaskNode, "status" | "waitingFor"> & { gateAskPending?: boolean },
+  node: Pick<TaskNode, "status" | "waitingFor"> & {
+    gateAskPending?: boolean;
+    waitReason?: TaskNode["waitReason"];
+    artifact?: Pick<NonNullable<TaskNode["artifact"]>, "reviewVerdict"> | null;
+  },
   graphStatus: TaskGraph["status"] = "active",
 ): WorkStatus {
   if (node.status === "cancelled" || graphStatus === "cancelled") return node.status === "done" ? "done" : "cancelled";
@@ -30,14 +54,41 @@ export function nodeWorkStatusOf(
     case "running":
       return "running";
     case "waiting":
-      return node.waitingFor === "user" ? "waiting" : "running";
+      if (node.waitingFor === "user") return "waiting";
+      if (node.waitReason === "review_failed" || node.waitReason === "failed") return "failed";
+      if (node.waitReason === undefined && node.artifact?.reviewVerdict === "FAIL") return "failed";
+      return "waiting_pm";
     case "pending":
       return "pending";
   }
 }
 
+export function stepStatusDetailLabelOf(
+  node: Pick<TaskNode, "status" | "waitingFor" | "skipped" | "waitReason" | "artifact" | "slot" | "slotQueue"> & {
+    gateAskPending?: boolean;
+  },
+  graphStatus: TaskGraph["status"] = "active",
+): string {
+  const status = nodeWorkStatusOf(node, graphStatus);
+  switch (status) {
+    case "done":
+      return node.skipped ? "Skipped" : "Done";
+    case "failed":
+      return node.waitReason === "review_failed" || (node.waitReason === undefined && node.artifact?.reviewVerdict === "FAIL")
+        ? "Review failed"
+        : "Failed";
+    case "waiting_pm":
+      return node.waitReason === "stopped" ? "Stopped" : "Waiting on PM";
+    case "pending":
+      return slotQueueTextOf(node) === null ? "Not started" : "Queued";
+    default:
+      return WORK_STATUS_META[status].detailLabel;
+  }
+}
+
 export function workerWorkStatusOf(worker: Pick<WorkerEntry, "ended" | "tone" | "activity">): WorkStatus {
   if (worker.ended) return "done";
+  if (worker.activity === "idle" && worker.tone === "danger") return "failed";
   if (worker.activity === "idle" && worker.tone === "warn") return "waiting";
   return "running";
 }

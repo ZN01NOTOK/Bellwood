@@ -138,7 +138,12 @@ export interface ProviderManager {
   update(vendor: AgentVendor, ownerKey: string): Promise<ProviderStatusItem>;
   cancelJob(vendor: AgentVendor, req: ProviderCancelJobRequest, ownerKey: string): Promise<ProviderStatusItem>;
   installGit(ownerKey: string): Promise<ProvidersStatusResponse>;
-  startAuth(vendor: AgentVendor, req: ProviderStartAuthRequest, ownerKey: string): Promise<ProviderStatusItem>;
+  startAuth(
+    vendor: AgentVendor,
+    req: ProviderStartAuthRequest,
+    ownerKey: string,
+    options?: { loopbackBridge?: boolean },
+  ): Promise<ProviderStatusItem>;
   submitAuth(vendor: AgentVendor, req: ProviderSubmitAuthRequest, ownerKey: string): Promise<ProviderStatusItem>;
   cancelAuth(vendor: AgentVendor, req: ProviderCancelAuthRequest, ownerKey: string): Promise<ProviderStatusItem>;
   saveApiKey(vendor: AgentVendor, req: ProviderSaveApiKeyRequest, ownerKey: string): Promise<ProviderStatusItem>;
@@ -572,7 +577,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       return this.getStatus({ ownerKey });
     },
 
-    async startAuth(vendor, req, ownerKey) {
+    async startAuth(vendor, req, ownerKey, startOptions) {
       assertOpen();
       const adapter = adapterOf(vendor);
       if (!adapter?.startAuthFlow) {
@@ -666,6 +671,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
               ...(req.variantId !== undefined ? { variantId: req.variantId } : {}),
               ...(req.targetId !== undefined ? { targetId: req.targetId } : {}),
               ...(req.remoteHint !== undefined ? { remoteHint: req.remoteHint } : {}),
+              ...(startOptions?.loopbackBridge !== undefined ? { loopbackBridge: startOptions.loopbackBridge } : {}),
             },
             hooks,
             controller.signal,

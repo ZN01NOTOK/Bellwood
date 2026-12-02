@@ -124,7 +124,7 @@ export const claudeSetupAdapter: VendorSetupAdapter = {
       purpose: "provider:auth:claude",
       hooks,
       signal,
-      captureBrowserUrl: input.remoteHint !== true,
+      captureBrowserUrl: input.remoteHint !== true || input.loopbackBridge === true,
     });
     // An API key env var would override the OAuth subscription identity.
     ctx.secrets.remove("claude", ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]);

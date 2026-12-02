@@ -17,6 +17,7 @@ import { parseFeishuInboundStateSnapshot, type FeishuInboundStateSnapshot } from
 import { FEISHU_INBOUND_CHECKPOINT_PLAINTEXT_MAX_BYTES } from "../../shared/limits.ts";
 import type { FeishuCardActionResponse } from "../feishu/transport.ts";
 import type { Mesh } from "../mesh/index.ts";
+import { createRemoteOAuthLoopbackBridge, parseProviderProxyRoute } from "./oauth-loopback-bridge.ts";
 import { proxyHttp, proxyWebSocket, splitProxyUrl, type ProxyContext, type ProxyTarget } from "./proxy.ts";
 import { PeerError, type Peers } from "./service.ts";
 
@@ -38,6 +39,10 @@ export interface PeerRoutesOptions {
   feishuPeer?: FeishuPeerRoutesPort;
   peerOf: (req: FastifyRequest) => DeviceId | undefined;
   clientScopeOf?: (req: FastifyRequest) => string | undefined;
+  sameMachineOf?: (req: FastifyRequest) => boolean;
+  sessionOf?: (req: FastifyRequest) => string | undefined;
+  selfPortOf?: () => number | undefined;
+  onSessionClosed?: (listener: (sessionId?: string) => Promise<void> | void) => () => void;
   trackSocket: (req: FastifyRequest, socket: WebSocket) => void;
   proxy?: Pick<ProxyContext, "pingMs" | "heartbeatMs">;
   onChange?: () => void;
@@ -95,6 +100,15 @@ function registerFeishuInboundStateRoutes(app: FastifyInstance, peer: FeishuPeer
 
 export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions): Promise<void> {
   const { peers, mesh } = opts;
+  const oauthBridge = createRemoteOAuthLoopbackBridge({
+    peers,
+    ...(opts.selfPortOf ? { selfPort: opts.selfPortOf } : {}),
+  });
+  const unsubscribeSessionClosed = opts.onSessionClosed?.((sessionId) => oauthBridge.releaseForSession(sessionId));
+  app.addHook("onClose", async () => {
+    unsubscribeSessionClosed?.();
+    await oauthBridge.close();
+  });
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof PeerError) return fail(reply, err);
     throw err;
@@ -114,7 +128,9 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
     return renamed;
   });
   app.delete("/api/devices/:id", async (req, reply) => {
-    await peers.remove(idParam(req));
+    const id = idParam(req);
+    await oauthBridge.releaseForDevice(id);
+    await peers.remove(id);
     opts.onChange?.();
     return reply.code(204).send();
   });
@@ -127,6 +143,7 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
       return mesh.status();
     });
     app.post(API_PATHS.accountLogout, async () => {
+      await oauthBridge.releaseForSession();
       await mesh.logout();
       opts.onChange?.();
       return mesh.status();
@@ -207,10 +224,10 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
     proxy.removeAllContentTypeParsers();
     proxy.addContentTypeParser("*", (_req, _payload, done) => done(null));
 
-    const resolve = (req: FastifyRequest): { target: ProxyTarget; rest: string } | null => {
+    const resolve = (req: FastifyRequest): { device: string; target: ProxyTarget; rest: string } | null => {
       const split = splitProxyUrl(req.url);
       const target = split === null ? null : peers.target(split.device);
-      return split === null || target === null ? null : { target, rest: split.rest };
+      return split === null || target === null ? null : { device: split.device, target, rest: split.rest };
     };
 
     // Check the device before upgrading; unknown devices get 404 without a WebSocket.
@@ -234,7 +251,43 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
       const resolved = resolve(req);
       if (resolved === null) return notFound(reply);
       const clientScope = opts.clientScopeOf?.(req);
-      return proxyHttp(req, reply, resolved.target, resolved.rest, { ...opts.proxy, ...(clientScope !== undefined ? { clientScope } : {}) });
+      const providerRoute = parseProviderProxyRoute(req.method, resolved.rest);
+      const sessionId = opts.sessionOf?.(req);
+      const bridgeEligible =
+        providerRoute !== null &&
+        opts.sameMachineOf?.(req) === true &&
+        sessionId !== undefined &&
+        clientScope !== undefined;
+
+      if (
+        bridgeEligible &&
+        providerRoute.kind === "auth_action" &&
+        (providerRoute.action === "cancel" || providerRoute.action === "logout" || providerRoute.action === "api-key")
+      ) {
+        await oauthBridge.releaseForVendor(resolved.device, providerRoute.vendor, clientScope);
+      }
+
+      const proxyCtx: ProxyContext = {
+        ...opts.proxy,
+        ...(clientScope !== undefined ? { clientScope } : {}),
+        ...(bridgeEligible && providerRoute.kind === "auth_action" && providerRoute.action === "start"
+          ? { loopbackBridge: true }
+          : {}),
+        ...(bridgeEligible
+          ? {
+              onJsonResponse: async (status, body) => {
+                if (status >= 200 && status < 300) {
+                  await oauthBridge.syncFromProviderResponse(
+                    { deviceId: resolved.device, clientScope, sessionId },
+                    providerRoute,
+                    body,
+                  );
+                }
+              },
+            }
+          : {}),
+      };
+      return proxyHttp(req, reply, resolved.target, resolved.rest, proxyCtx);
     });
   });
 }

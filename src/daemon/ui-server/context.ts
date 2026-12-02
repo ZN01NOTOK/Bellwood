@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import {
   PEER_CLIENT_SCOPE_HEADER,
+  PEER_LOOPBACK_BRIDGE_HEADER,
   SESSION_MAX_AGE_MS,
   serverInfoFor,
   uiCookieName,
@@ -43,6 +44,7 @@ export interface UiCtx {
   loginLinks: ReturnType<typeof createLoginLinks>;
   wsSenders: Set<(message: WsServerMessage) => void>;
   socketsBySession: Map<string, Set<ClosableSocket>>;
+  sessionCloseListeners: Set<(sessionId?: string) => Promise<void> | void>;
   contexts: WeakMap<IncomingMessage, RequestContext>;
   folderPicker: FolderPicker;
   desktopWindow: DesktopWindowBridge;
@@ -85,6 +87,7 @@ export function createUiCtx(opts: UiServerOptions): UiCtx {
     loginLinks,
     wsSenders: new Set(),
     socketsBySession: new Map(),
+    sessionCloseListeners: new Set(),
     contexts: new WeakMap(),
     folderPicker,
     desktopWindow,
@@ -101,6 +104,11 @@ export function closeSockets(c: UiCtx, sessionId?: string): void {
     for (const socket of sockets) socket.close(WS_CLOSE_UNAUTHORIZED, "unauthorized");
     c.socketsBySession.delete(id);
   }
+}
+
+export async function closeSessionResources(c: UiCtx, sessionId?: string): Promise<void> {
+  closeSockets(c, sessionId);
+  await Promise.all([...c.sessionCloseListeners].map((fn) => Promise.resolve(fn(sessionId)).catch(() => undefined)));
 }
 
 export const contextOf = (c: UiCtx, req: FastifyRequest) => c.contexts.get(req.raw);
@@ -124,6 +132,10 @@ export function clientOwnerKeyOf(c: UiCtx, req: FastifyRequest): string {
     return scope ? `peer:${identity.peer}:${scope}` : `peer:${identity.peer}`;
   }
   return "anonymous";
+}
+
+export function peerLoopbackBridgeEnabled(c: UiCtx, req: FastifyRequest): boolean {
+  return contextOf(c, req)?.identity.kind === "meshDevice" && req.headers[PEER_LOOPBACK_BRIDGE_HEADER] === "1";
 }
 
 export function trackSocket(c: UiCtx, req: FastifyRequest, socket: TrackedSocket): void {
@@ -153,10 +165,10 @@ export function startSession(c: UiCtx, req: FastifyRequest, reply: FastifyReply)
   const previous = c.sessions.authenticate(sessionToken(req));
   if (previous !== null) {
     c.sessions.revoke(previous.id);
-    closeSockets(c, previous.id);
+    void closeSessionResources(c, previous.id);
   }
   const session = c.sessions.create({ userAgent: req.headers["user-agent"] ?? "", entry: (req.headers.host ?? "").toLowerCase() });
-  for (const id of session.evicted) closeSockets(c, id);
+  for (const id of session.evicted) void closeSessionResources(c, id);
   reply.header("set-cookie", sessionCookie(req, session.token, COOKIE_MAX_AGE_SECONDS)).header("referrer-policy", "no-referrer");
   return session;
 }

@@ -632,18 +632,13 @@ export class DeviceHub {
     }
   };
 
-  dismissHealth = (entry: Pick<HealthEntry, "module" | "vendor" | "updatedAt">): Promise<void> => {
+  dismissHealth = (entry: Pick<HealthEntry, "module" | "vendor">): Promise<void> => {
     const vendor = normalizeHealthVendor(entry.module, entry.vendor);
     const key = healthEntryKey({ module: entry.module, vendor });
     const existing = this.dismissingHealth.get(key);
     if (existing !== undefined) return existing;
     const req = this.client
       .postDismissHealth({ module: entry.module, ...(vendor === null ? {} : { vendor }) })
-      .then(() => {
-        if (this.alive) {
-          this.dispatch({ type: "healthDismissed", module: entry.module, vendor, expectedUpdatedAt: entry.updatedAt });
-        }
-      })
       .finally(() => {
         if (this.dismissingHealth.get(key) === req) this.dismissingHealth.delete(key);
       });

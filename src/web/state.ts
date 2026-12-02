@@ -21,14 +21,12 @@ import {
   sessionOf,
   userMessageDedupeKey,
   workerEventOf,
-  type AgentVendor,
   type Attachment,
   type Change,
   type ConversationId,
   type ConversationSnapshot,
   type ConversationsLookup,
   type HealthEntry,
-  type HealthModule,
   type Message,
   type MessageId,
   type Pm,
@@ -154,8 +152,7 @@ export type HubAction =
   | { type: "lookupDone"; ids: readonly ConversationId[]; lookup: ConversationsLookup }
   | { type: "lookupFailed"; ids: readonly ConversationId[] }
   | { type: "retryStart"; messageId: MessageId }
-  | { type: "retryFailed"; messageId: MessageId }
-  | { type: "healthDismissed"; module: HealthModule; vendor: AgentVendor | null; expectedUpdatedAt: number };
+  | { type: "retryFailed"; messageId: MessageId };
 
 function withRewoundMeta(message: Message): Message {
   if (isRewoundMessage(message)) return message;
@@ -806,18 +803,6 @@ export function reducer(state: HubState, action: HubAction): HubState {
         sessions: clearConversationStreaming(state.sessions, action.conversationId),
         conversations: { ...state.conversations, [action.conversationId]: { ...view, messages } },
       };
-    }
-    case "healthDismissed": {
-      const key = healthEntryKey({ module: action.module, vendor: action.vendor });
-      let changed = false;
-      const health = state.health.map((entry) => {
-        if (healthEntryKey(entry) !== key) return entry;
-        // Preserve newer health.updated entries that arrived before the HTTP 204 resolved.
-        if (entry.updatedAt !== action.expectedUpdatedAt || (entry.consecutiveFailures === 0 && entry.lastError === null)) return entry;
-        changed = true;
-        return { ...entry, consecutiveFailures: 0, lastError: null };
-      });
-      return changed ? { ...state, health } : state;
     }
   }
 }

@@ -84,13 +84,15 @@ export const Notices = memo(function Notices({
         return (
           <div
             key={key}
-            className={cn(PILL, onDismissHealth !== undefined && "py-1.5 pr-2 pl-4")}
+            className={cn(PILL, "items-start", onDismissHealth !== undefined && "py-1.5 pr-2 pl-4")}
             role="alert"
             data-severity={severity}
           >
-            <div className="flex min-h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-              <TriangleAlert className={cn(ICON, severity === "error" ? "text-danger" : "text-warn-foreground")} aria-hidden="true" />
-              <span className="min-w-0 break-words" title={failure.raw}>
+            <span className="flex h-6 shrink-0 items-center" aria-hidden="true">
+              <TriangleAlert className={cn(ICON, severity === "error" ? "text-danger" : "text-warn-foreground")} />
+            </span>
+            <div className="flex min-h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-0.5 leading-5">
+              <span className="max-w-full min-w-0 break-words" title={failure.raw}>
                 {failure.text}
               </span>
               {fixable && (

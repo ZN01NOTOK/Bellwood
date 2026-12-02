@@ -13,20 +13,20 @@ export function WorkStatusIcon({ status, className }: { status: WorkStatus; clas
     >
       {status === "done" && (
         <>
-          <circle cx="8" cy="8" r="6.2" fill="#eef5f0" stroke="#4c8260" strokeWidth="1.25" />
-          <path d="M5.2 8.2 7.1 10.1 10.8 6.1" stroke="#2e7d4f" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="8" cy="8" r="6.2" fill="var(--sticky-done-bg)" stroke="var(--sticky-done-border)" strokeWidth="1.25" />
+          <path d="M5.2 8.2 7.1 10.1 10.8 6.1" stroke="var(--sticky-done-ink)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
       {status === "running" && (
         <>
-          <circle cx="8" cy="8" r="6.2" stroke="#3f3125" strokeWidth="1.35" />
-          <path d="M8 8 V3.6 A4.4 4.4 0 0 1 12.4 8 A4.4 4.4 0 0 1 8 12.4 Z" fill="#3f3125" />
+          <circle cx="8" cy="8" r="6.2" fill="var(--sticky-run-bg)" stroke="var(--sticky-run-border)" strokeWidth="1.35" />
+          <path d="M8 8 V3.6 A4.4 4.4 0 0 1 12.4 8 A4.4 4.4 0 0 1 8 12.4 Z" fill="var(--sticky-run-ink)" />
         </>
       )}
       {status === "waiting" && (
         <>
-          <circle cx="8" cy="8" r="6.2" fill="#fff4e0" stroke="#8a4b00" strokeWidth="1.35" />
-          <path d="M8 4.6 V8 L10.4 9.4" stroke="#8a4b00" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="8" cy="8" r="6.2" fill="var(--send)" stroke="var(--send-ink)" strokeWidth="1.35" />
+          <path d="M8 4.6 V8 L10.4 9.4" stroke="var(--send-ink)" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
       {status === "flagged" && (
@@ -51,9 +51,9 @@ export function WorkStatusIcon({ status, className }: { status: WorkStatus; clas
       )}
       {status === "failed" && (
         <>
-          <circle cx="8" cy="8" r="6.2" fill="#faf0eb" stroke="#be4a28" strokeWidth="1.3" />
-          <path d="M8 4.8 V8.5" stroke="#a83e1f" strokeWidth="1.55" strokeLinecap="round" />
-          <circle cx="8" cy="10.9" r="0.95" fill="#a83e1f" />
+          <circle cx="8" cy="8" r="6.2" fill="var(--sticky-failed-bg)" stroke="var(--sticky-failed-border)" strokeWidth="1.2" />
+          <path d="M8 4.8 V8.5" stroke="var(--sticky-failed-ink)" strokeWidth="1.55" strokeLinecap="round" />
+          <circle cx="8" cy="10.9" r="0.95" fill="var(--sticky-failed-ink)" />
         </>
       )}
       {status === "pending" && <circle cx="8" cy="8" r="5.5" stroke="#c7bfb4" strokeWidth="1.35" />}

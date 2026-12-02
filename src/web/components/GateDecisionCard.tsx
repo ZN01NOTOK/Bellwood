@@ -81,7 +81,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   return (
     <div
       data-testid="peel-gate-card"
-      className="overflow-hidden rounded-sm border border-select-line bg-open px-3.5 py-3 [contain:layout_style]"
+      className="overflow-hidden rounded-sm border border-chat-wait-line bg-chat-wait px-3.5 py-3 [contain:layout_style]"
     >
       {showQuestion && <p className="mb-1 text-minor font-medium wrap-anywhere text-foreground">{node.gateQuestion}</p>}
       <CardBody

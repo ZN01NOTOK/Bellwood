@@ -91,7 +91,14 @@ export const AskCard = memo(function AskCard({
   const listEndsCard = answered && !card.closed && !showUnsentDraft && err === null;
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-sm border border-border bg-background p-4" data-ask-card>
+    <div
+      className={cn(
+        "w-full min-w-0 overflow-hidden rounded-sm border p-4",
+        answered ? "border-border bg-background" : "border-chat-wait-line bg-chat-wait",
+      )}
+      data-ask-card
+      data-unanswered={!answered ? "true" : undefined}
+    >
       <div className="w-full min-w-0 text-body leading-relaxed font-medium text-foreground">
         <Markdown text={cardTitle} files={files} messageId={messageId} />
       </div>
@@ -127,7 +134,7 @@ export const AskCard = memo(function AskCard({
             );
           })}
           {answerNote !== undefined && (
-            <div data-ask-answer className="flex min-h-11 w-full items-start gap-3 bg-open px-4 py-2.5 leading-6">
+            <div data-ask-answer className="flex min-h-11 w-full items-start gap-3 bg-chat-chosen px-4 py-2.5 leading-6">
               <span className="flex h-6 w-4 shrink-0 items-center text-foreground">
                 <PencilLine className="size-pixel-sm" aria-hidden="true" />
               </span>

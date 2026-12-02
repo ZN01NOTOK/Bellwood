@@ -42,8 +42,8 @@ export function UserBlockerCard({
     <div
       data-testid="user-blocker-card"
       className={cn(
-        "border px-3.5 py-3",
-        answered ? "border-border bg-background" : "border-select-line bg-open",
+        "rounded-sm border px-3.5 py-3",
+        answered ? "border-border bg-background" : "border-chat-wait-line bg-chat-wait",
         className,
       )}
     >

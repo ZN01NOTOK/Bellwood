@@ -1,11 +1,9 @@
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import {
-  PROVIDER_LOGOUT_TIMEOUT_MS,
-  type ProviderAuthMethodDescriptor,
-} from "../../shared/index.ts";
+import type { ProviderAuthMethodDescriptor } from "../../shared/index.ts";
 import type { VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
-import { readBoundedJsonObject, runShortSubcommand } from "../_common/setup/file-helpers.ts";
+import { readBoundedJsonObject } from "../_common/setup/file-helpers.ts";
+import { runLogoutSubcommand } from "../_common/setup/logout.ts";
 import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
 
 const CLAUDE_POSIX_INSTALL_URL = "https://claude.ai/install.sh";
@@ -145,11 +143,14 @@ export const claudeSetupAdapter: VendorSetupAdapter = {
   async signOut(ctx) {
     ctx.secrets.remove("claude");
     if (!ctx.installed()) return;
-    await runShortSubcommand(ctx.executablePath(), ["auth", "logout"], {
+    await runLogoutSubcommand({
+      vendorLabel: "Claude Code",
+      program: ctx.executablePath(),
+      args: ["auth", "logout"],
       cwd: ctx.userHome,
       env: ctx.env(),
-      timeoutMs: PROVIDER_LOGOUT_TIMEOUT_MS,
       purpose: "provider:logout:claude",
-    }).catch(() => undefined);
+      hasRemainingCredentials: () => hasClaudeCredentialsFile(ctx),
+    });
   },
 };

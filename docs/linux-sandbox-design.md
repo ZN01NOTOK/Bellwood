@@ -67,7 +67,7 @@ bwrap --unshare-user --disable-userns --unshare-pid --proc /proc \
 
 Because `bwrap` cannot match path globs at open time, `scanSecretGlobs` scans `[cwd, ...addDirs]` once asynchronously via `fs.promises.opendir` before launch (skipping dependency and build trees in `SECRET_SCAN_SKIP_DIRS` such as `.git`, `node_modules`, `target`, `dist`, `build`, `.venv`, and `.codegraph`, as well as symlinked directories) and merges matched `.env`, `.pem`, `.key`, `id_rsa*`, and `id_ed25519*` files into `secretPaths`:
 
-- **Hard bounds**: At most 20,000 directory entries, 200 ms wall time, and 500 matched secret files (~2.5 ms measured on this repository).
+- **Hard bounds**: At most 20,000 directory entries, 3,000 ms wall time (`SECRET_SCAN_MAX_MS` in `src/shared/limits.ts`), and 500 matched secret files (~2.5 ms measured on this repository).
 - **Fail closed on cap or error**: Exceeding any cap or hitting a directory read error throws `DriverError("spawn_failed", ...)`. Unreadable directories (`EACCES` or `EPERM`) are masked as secret directories; transient `ENOENT` or `ENOTDIR` entries are skipped.
 
 ## Process tree, signals, and cleanup (`src/daemon/driver/process.ts`)

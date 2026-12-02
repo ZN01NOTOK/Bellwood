@@ -624,6 +624,93 @@ describe("子页", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^Providers/ })).toHaveTextContent("1 ready"));
     expect(screen.queryByTestId("providers-attention")).toBeNull();
   });
+
+  it("scanning in Vendor sync and navigating back to Providers does not hijack Providers into Vendor sync", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    api.providersStatus = () => ({
+      status: 200,
+      body: {
+        platform: "darwin",
+        gitInstalled: true,
+        canInstallGit: false,
+        gitJob: null,
+        providers: [
+          {
+            vendor: v0,
+            label: vendorLabel(v0),
+            installed: true,
+            version: "2.1.333",
+            availability: "available",
+            accountSummary: "alice@example.com",
+            canInstall: false,
+            canUpdate: true,
+            canSignOut: true,
+            authMethods: [],
+            job: null,
+            authFlow: null,
+          },
+        ],
+      },
+    });
+    let resolveDelayedScan: ((value: { status: number; body: VendorSyncPreviewResponse }) => void) | null = null;
+    const samplePreview: VendorSyncPreviewResponse = {
+      scannedAt: 1,
+      truncated: false,
+      mcpServers: [
+        {
+          key: "context7",
+          name: "context7",
+          transport: "stdio",
+          maskedTarget: "npx -y @upstash/context7-mcp",
+          maskedAuth: [],
+          usesMcpRemoteBridge: false,
+          vendors: [{ vendor: "claude", label: "Claude Code", status: "present" }],
+        },
+      ],
+      skills: [],
+      nonSyncable: [],
+    };
+    api.vendorSyncPreview = () => ({ status: 200, body: samplePreview });
+    api.install();
+
+    renderSettings("#/settings");
+    fireEvent.click(screen.getByRole("button", { name: /Vendor sync/ }));
+    expect(location.hash).toBe("#/settings/vendor-sync");
+    fireEvent.click(await screen.findByRole("button", { name: "Scan…" }));
+    expect(await screen.findByRole("region", { name: "MCP servers" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
+    expect(location.hash).toBe("#/settings/providers");
+
+    expect(await screen.findByTestId(`provider-row-${v0}`)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Providers" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Vendor sync" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("button", { name: /Vendor sync/ }));
+    expect(await screen.findByRole("region", { name: "MCP servers" })).toBeInTheDocument();
+
+    api.vendorSyncPreview = () =>
+      new Promise((resolve) => {
+        resolveDelayedScan = resolve;
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
+    expect(await screen.findByTestId(`provider-row-${v0}`)).toBeVisible();
+
+    await act(async () => {
+      resolveDelayedScan?.({ status: 200, body: { ...samplePreview, scannedAt: 2 } });
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Providers" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Vendor sync" })).toBeNull();
+  });
 });
 
 describe("Updates page", () => {

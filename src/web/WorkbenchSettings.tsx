@@ -37,14 +37,15 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
 function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...props }: SettingsProps & { mobile: boolean }) {
   const currentDevice = useClient().device ?? LOCAL_DEVICE;
   const vendorSyncPage = props.section === "vendor-sync";
+  const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
   const providers = useProvidersSetting({
     enabled: showProviders,
     devices: props.devices?.devices ?? null,
     defaultDeviceKey: vendorSyncPage ? currentDevice : defaultProviderDevice,
-    selectionPage: vendorSyncPage ? "vendor-sync" : "providers",
+    selectionPage,
   });
-  const vendor = useVendorSyncSetting(providers.targetClient);
+  const vendor = useVendorSyncSetting(providers.targetClient, selectionPage);
   return (
     <>
       {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}

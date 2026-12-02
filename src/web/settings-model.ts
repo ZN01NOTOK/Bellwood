@@ -543,12 +543,17 @@ function toggledSet(prev: ReadonlySet<string>, key: string, nextChecked: boolean
   return next;
 }
 
-interface VendorSyncSession {
-  readonly device: DeviceKey;
+export type VendorSyncEntry = "providers" | "vendor-sync";
+type VendorSyncScope = { readonly device: DeviceKey; readonly entry: VendorSyncEntry };
+
+interface VendorSyncSession extends VendorSyncScope {
   readonly preview: VendorSyncPreviewResponse;
   readonly checkedMcp: ReadonlySet<string>;
   readonly checkedSkills: ReadonlySet<string>;
 }
+
+const sameScope = (a: VendorSyncScope | null | undefined, device: DeviceKey, entry: VendorSyncEntry) =>
+  a !== null && a !== undefined && a.device === device && a.entry === entry;
 
 interface VendorSyncSummary {
   readonly device: DeviceKey;
@@ -588,7 +593,7 @@ function buildApplyRequest(session: VendorSyncSession): VendorSyncApplyRequest {
   };
 }
 
-export function useVendorSyncSetting(explicitClient?: HubClient) {
+export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSyncEntry = "providers") {
   const qc = useHubQueryClient();
   const contextClient = useClient();
   const client = explicitClient ?? contextClient;
@@ -597,7 +602,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const [summary, setSummary] = useState<VendorSyncSummary | null>(null);
   if (session !== null && session.device !== targetDevice) setSession(null);
   if (summary !== null && summary.device !== targetDevice) setSummary(null);
-  const current = session?.device === targetDevice ? session : null;
+  const current = sameScope(session, targetDevice, entry) ? session : null;
   const preview = current?.preview ?? null;
   const checkedMcp = current?.checkedMcp ?? EMPTY_STRING_SET;
   const checkedSkills = current?.checkedSkills ?? EMPTY_STRING_SET;
@@ -606,9 +611,9 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const applyMutation = useMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("apply", targetDevice),
-      mutationFn: (scanned: VendorSyncSession | null) => {
-        if (!scanned) throw new Error("No preview loaded");
-        return client.postVendorSyncApply(buildApplyRequest(scanned));
+      mutationFn: (vars: VendorSyncScope & { readonly session: VendorSyncSession | null }) => {
+        if (!vars.session) throw new Error("No preview loaded");
+        return client.postVendorSyncApply(buildApplyRequest(vars.session));
       },
     },
     qc,
@@ -617,7 +622,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const scanMutation = useMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("scan", targetDevice),
-      mutationFn: () => client.fetchVendorSyncPreview(),
+      mutationFn: (_scope: VendorSyncScope) => client.fetchVendorSyncPreview(),
     },
     qc,
   );
@@ -625,50 +630,55 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const { mutate: mutateApply, reset: resetApply } = applyMutation;
 
   const previewVendorSync = useCallback(() => {
-    const device = targetDevice;
-    mutateScan(undefined, {
+    const scope: VendorSyncScope = { device: targetDevice, entry };
+    mutateScan(scope, {
       onSuccess: (data) => {
         resetApply();
         setSession({
-          device,
+          ...scope,
           preview: data,
           checkedMcp: new Set(data.mcpServers.filter((item) => !item.hostBound).map((item) => item.key)),
           checkedSkills: new Set(data.skills.map((item) => item.key)),
         });
       },
     });
-  }, [mutateScan, resetApply, targetDevice]);
+  }, [entry, mutateScan, resetApply, targetDevice]);
 
   const applyVendorSync = useCallback(() => {
-    mutateApply(current, {
-      onSuccess: (result, scanned) => {
-        if (!scanned) return;
-        setSummary({ device: scanned.device, text: formatVendorSyncSummary(result) });
-        setSession((prev) => (prev?.preview === scanned.preview ? null : prev));
+    mutateApply(
+      { device: targetDevice, entry, session: current },
+      {
+        onSuccess: (result, vars) => {
+          if (!vars.session) return;
+          setSummary({ device: vars.session.device, text: formatVendorSyncSummary(result) });
+          setSession((prev) => (prev?.preview === vars.session?.preview ? null : prev));
+        },
       },
-    });
-  }, [current, mutateApply]);
+    );
+  }, [current, entry, mutateApply, targetDevice]);
 
-  const toggleMcp = useCallback((key: string, nextChecked: boolean) => {
-    setSession((prev) => (prev ? { ...prev, checkedMcp: toggledSet(prev.checkedMcp, key, nextChecked) } : prev));
-  }, []);
+  const toggleMcp = useCallback(
+    (key: string, nextChecked: boolean) =>
+      setSession((prev) => (sameScope(prev, targetDevice, entry) ? { ...prev!, checkedMcp: toggledSet(prev!.checkedMcp, key, nextChecked) } : prev)),
+    [entry, targetDevice],
+  );
+  const toggleSkill = useCallback(
+    (key: string, nextChecked: boolean) =>
+      setSession((prev) => (sameScope(prev, targetDevice, entry) ? { ...prev!, checkedSkills: toggledSet(prev!.checkedSkills, key, nextChecked) } : prev)),
+    [entry, targetDevice],
+  );
 
-  const toggleSkill = useCallback((key: string, nextChecked: boolean) => {
-    setSession((prev) => (prev ? { ...prev, checkedSkills: toggledSet(prev.checkedSkills, key, nextChecked) } : prev));
-  }, []);
-
+  const scanMatches = sameScope(scanMutation.variables, targetDevice, entry);
+  const applyMatches = sameScope(applyMutation.variables, targetDevice, entry);
+  const applying = applyMutation.isPending && applyMatches;
   const closePreview = useCallback(() => {
-    if (!applyMutation.isPending) setSession(null);
-  }, [applyMutation.isPending]);
+    if (!applying) setSession((prev) => (sameScope(prev, targetDevice, entry) ? null : prev));
+  }, [applying, entry, targetDevice]);
 
-  const scanError: ErrorLike | null = scanMutation.error ? errorText(scanMutation.error) : null;
-  const applyError: ErrorLike | null = applyMutation.error ? errorText(applyMutation.error) : null;
+  const scanError: ErrorLike | null = scanMatches && scanMutation.error ? errorText(scanMutation.error) : null;
+  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? errorText(applyMutation.error) : null;
   const hasSyncableItems = preview !== null && (preview.mcpServers.length > 0 || preview.skills.length > 0);
-  const isEmptyPreview =
-    preview !== null &&
-    preview.mcpServers.length === 0 &&
-    preview.skills.length === 0 &&
-    preview.nonSyncable.length === 0;
+  const isEmptyPreview = preview !== null && preview.mcpServers.length === 0 && preview.skills.length === 0 && preview.nonSyncable.length === 0;
 
   return {
     preview,
@@ -676,8 +686,8 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
     checkedSkills,
     lastSummary,
     summary: lastSummary ?? DEFAULT_VENDOR_SYNC_DETAIL,
-    scanning: scanMutation.isPending,
-    applying: applyMutation.isPending,
+    scanning: scanMutation.isPending && scanMatches,
+    applying,
     scanError,
     applyError,
     hasSyncableItems,

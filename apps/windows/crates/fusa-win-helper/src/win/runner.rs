@@ -295,18 +295,13 @@ fn resolve_ctrl_pipe_state_dir(spec: &RunSessionSpec<'_>) -> Option<PathBuf> {
     if let Some(dir) = spec.ctrl_state_dir {
         return Some(dir.to_path_buf());
     }
-    for env_dir in [
+    [
         std::env::var_os("AGENT_HUB_HOME").map(|h| PathBuf::from(h).join("state")),
         std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".agent-hub").join("state")),
     ]
     .into_iter()
     .flatten()
-    {
-        if sids_file_path(&env_dir).is_file() {
-            return Some(env_dir);
-        }
-    }
-    None
+    .find(|env_dir| sids_file_path(env_dir).is_file())
 }
 
 pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {

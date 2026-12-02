@@ -169,8 +169,10 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
                     return Err("cred-rev accepts only one of --exact or --suffix".to_string())
                 }
                 _ => {
-                    return Err("cred-rev requires non-empty --exact <target> or --suffix <suffix>"
-                        .to_string())
+                    return Err(
+                        "cred-rev requires non-empty --exact <target> or --suffix <suffix>"
+                            .to_string(),
+                    )
                 }
             };
             return Ok(FusaRunCommand::CredRev { query });
@@ -482,10 +484,9 @@ mod tests {
         );
         assert!(parse_fusa_run_args(&vec_s(&["cred-rev"])).is_err());
         assert!(parse_fusa_run_args(&vec_s(&["cred-rev", "--exact", ""])).is_err());
-        assert!(parse_fusa_run_args(&vec_s(&[
-            "cred-rev", "--exact", "a", "--suffix", "b"
-        ]))
-        .is_err());
+        assert!(
+            parse_fusa_run_args(&vec_s(&["cred-rev", "--exact", "a", "--suffix", "b"])).is_err()
+        );
         assert!(parse_fusa_run_args(&vec_s(&["cred-rev", "--bad", "a"])).is_err());
     }
 }

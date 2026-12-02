@@ -20,7 +20,7 @@ fn main() {
     #[cfg(windows)]
     {
         use fusa_win_helper::cli::FusaRunCommand;
-        use fusa_win_helper::win::{acl, awake, inspect, locks, probe, runner};
+        use fusa_win_helper::win::{acl, awake, cred, inspect, locks, probe, runner};
 
         let exit_code = match cmd {
             FusaRunCommand::Run {
@@ -182,6 +182,20 @@ fn main() {
                     }
                 }
             }
+            FusaRunCommand::CredRev { query } => match cred::query_cred_rev(&query) {
+                Ok(res) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&res)
+                            .unwrap_or_else(|_| r#"{"entries":[]}"#.to_string())
+                    );
+                    0
+                }
+                Err(err) => {
+                    eprintln!("fusa-run cred-rev failed: {err}");
+                    1
+                }
+            },
             FusaRunCommand::InternalProbeChild {
                 denied_file,
                 allowed_file,

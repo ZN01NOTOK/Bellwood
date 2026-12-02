@@ -93,6 +93,10 @@ export function createMultiVendorDriver(options: MultiVendorDriverOptions): Driv
       for (const driver of registeredDrivers()) driver.markEnding?.(sessionId);
     },
 
+    invalidateVendorAuth(vendor: AgentVendor): void {
+      drivers[vendor]?.invalidateVendorAuth?.(vendor);
+    },
+
     async queryCommands(sessionId: SessionId): Promise<ComposerCommand[] | null> {
       const row = store.get(sessionId);
       if (!row) return null;

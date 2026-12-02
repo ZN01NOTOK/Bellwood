@@ -3,11 +3,11 @@ import { CURSOR_UPDATE_TODOS_METHOD, cursorChecklistFromUpdateTodos, cursorToolN
 import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
-import { vendorFailureOf, type Driver, type DriverOptions } from "../../shared/index.ts";
+import type { Driver, DriverOptions } from "../../shared/index.ts";
 import {
   acpErrorDetail,
+  classifyAcpTurnError,
   createAcpDriver,
-  defaultClassifyAcpTurnError,
   defaultExtractAcpToolUse,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
@@ -70,13 +70,11 @@ export function classifyCursorStandaloneReply(
 }
 
 export function classifyCursorTurnError(error: unknown): { subtype: string; message: string } {
-  const detail = acpErrorDetail(error);
-  const sign = vendorFailureOf(detail, "cursor");
-  if (sign?.kind === "auth") return { subtype: "auth_required", message: detail };
-  if (sign?.kind === "quota" || CURSOR_UPGRADE_PLAN_RE.test(detail)) return { subtype: "quota_exceeded", message: detail };
-  if (defaultIsAcpSessionNotFoundError(error)) return { subtype: "session_not_found", message: detail };
-  const fallback = defaultClassifyAcpTurnError(error);
-  return { subtype: fallback.subtype, message: detail || fallback.message };
+  const base = classifyAcpTurnError("cursor", error);
+  if (base.subtype === "error_during_execution" || base.subtype.startsWith("rpc_")) {
+    if (CURSOR_UPGRADE_PLAN_RE.test(base.message)) return { subtype: "quota_exceeded", message: base.message };
+  }
+  return base;
 }
 
 // Decline cursor/ask_question and cursor/create_plan so the unattended child never blocks.

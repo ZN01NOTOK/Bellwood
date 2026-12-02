@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { methods, type AnyMessage, type ClientCapabilities } from "@agentclientprotocol/sdk/unstable";
 import {
   NO_NOTES,
+  classifyStartupDriverError,
   clearKillTimer,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   errorMessage,
@@ -76,7 +78,7 @@ function acpStartupFailure(vendor: AcpDriverConfig["vendor"], outcome: Extract<S
     stderr: outcome.stderr,
     errorMessage: outcome.errorMessage,
   });
-  return new DriverError("spawn_failed", detail, vendor);
+  return classifyStartupDriverError(vendor, detail);
 }
 
 
@@ -237,7 +239,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
   protected override closeStdin(st: AcpSessionState, proc: AcpProc, reason: ClosingReason): void {
     proc.closing = reason;
     if (
-      reason === "idle" &&
+      (reason === "idle" || reason === "auth_refresh") &&
       proc.initSeen &&
       proc.acpSessionId &&
       proc.initResponse?.agentCapabilities?.sessionCapabilities?.close &&
@@ -729,7 +731,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       st.selfTurn = false;
       st.turnInterrupted = false;
       const stopped = proc.closing === "interrupt" || st.stopRequested;
-      const reason: SessionExitReason = proc.closing ?? (stopped ? "interrupt" : "crash");
+      const reason: SessionExitReason = closingExitReason(proc.closing, stopped ? "interrupt" : "crash");
       st.stopRequested = false;
 
       if (batches.length > 0 && reason === "crash") {

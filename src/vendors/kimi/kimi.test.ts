@@ -121,6 +121,8 @@ describe("kimi turn outcome from wire.jsonl", () => {
     writeFileSync(wire, `${"x".repeat(100_000)}\n${failedTurn(3, "exceeded_current_quota_error")}`);
     expect(readKimiTurnEnded(wire, 0)).toEqual({ reason: "failed", error: { code: "exceeded_current_quota_error", message: "upstream limited" } });
     expect(classifyKimiTurnEnded({ reason: "failed", error: { code: "provider.auth_error" } })?.subtype).toBe("auth_required");
+    expect(classifyKimiTurnEnded({ reason: "failed", error: { code: "provider.error", message: "HTTP 403 PERMISSION_DENIED" } })?.subtype).toBe("account_blocked");
+    expect(classifyKimiTurnEnded({ reason: "failed", error: { code: "provider.error", message: "INVALID_THINKING_SIGNATURE" } })?.subtype).toBe("session_poisoned");
     expect(classifyKimiTurnEnded({ reason: "completed" })).toBeNull();
   });
 });

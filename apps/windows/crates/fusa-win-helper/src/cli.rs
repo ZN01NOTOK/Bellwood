@@ -12,6 +12,12 @@ pub enum SandboxMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CredRevQuery {
+    Exact(String),
+    Suffix(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FusaRunCommand {
     Run {
         sandbox: SandboxMode,
@@ -62,6 +68,9 @@ pub enum FusaRunCommand {
     },
     KeepAwake {
         parent_pid: u32,
+    },
+    CredRev {
+        query: CredRevQuery,
     },
     InternalProbeChild {
         denied_file: PathBuf,
@@ -141,6 +150,32 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
             let parent_pid =
                 parent_pid.ok_or_else(|| "keep-awake requires --parent <pid>".to_string())?;
             return Ok(FusaRunCommand::KeepAwake { parent_pid });
+        }
+        "cred-rev" => {
+            let mut exact: Option<String> = None;
+            let mut suffix: Option<String> = None;
+            let mut it = raw_args[1..].iter().map(String::as_str);
+            while let Some(arg) = it.next() {
+                match arg {
+                    "--exact" => exact = Some(next_val(&mut it, "--exact")?),
+                    "--suffix" => suffix = Some(next_val(&mut it, "--suffix")?),
+                    other => return Err(format!("unknown cred-rev option: {other}")),
+                }
+            }
+            let query = match (exact, suffix) {
+                (Some(t), None) if !t.is_empty() => CredRevQuery::Exact(t),
+                (None, Some(s)) if !s.is_empty() => CredRevQuery::Suffix(s),
+                (Some(_), Some(_)) => {
+                    return Err("cred-rev accepts only one of --exact or --suffix".to_string())
+                }
+                _ => {
+                    return Err(
+                        "cred-rev requires non-empty --exact <target> or --suffix <suffix>"
+                            .to_string(),
+                    )
+                }
+            };
+            return Ok(FusaRunCommand::CredRev { query });
         }
         "acl" => {
             let action = raw_args
@@ -429,5 +464,29 @@ mod tests {
         assert!(
             parse_fusa_run_args(&vec_s(&["acl", "deny-pipe", "--path", "\\\\.\\pipe\\x"])).is_err()
         );
+    }
+
+    #[test]
+    fn parses_cred_rev_subcommand() {
+        assert_eq!(
+            parse_fusa_run_args(&vec_s(&["cred-rev", "--exact", "gemini:antigravity"]))
+                .expect("cred-rev exact"),
+            FusaRunCommand::CredRev {
+                query: CredRevQuery::Exact("gemini:antigravity".to_string()),
+            }
+        );
+        assert_eq!(
+            parse_fusa_run_args(&vec_s(&["cred-rev", "--suffix", ".Codex Auth"]))
+                .expect("cred-rev suffix"),
+            FusaRunCommand::CredRev {
+                query: CredRevQuery::Suffix(".Codex Auth".to_string()),
+            }
+        );
+        assert!(parse_fusa_run_args(&vec_s(&["cred-rev"])).is_err());
+        assert!(parse_fusa_run_args(&vec_s(&["cred-rev", "--exact", ""])).is_err());
+        assert!(
+            parse_fusa_run_args(&vec_s(&["cred-rev", "--exact", "a", "--suffix", "b"])).is_err()
+        );
+        assert!(parse_fusa_run_args(&vec_s(&["cred-rev", "--bad", "a"])).is_err());
     }
 }

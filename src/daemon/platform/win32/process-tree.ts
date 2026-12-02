@@ -18,6 +18,16 @@ import { firstEnvKey } from "./windows-cmd-shim-resolution.ts";
 const childControlPipes = new WeakMap< object, string >();
 const liveFusaRunByPid = new Map<number, ChildProcess>();
 
+const FUSA_RUN_SUBCOMMANDS = new Set([
+  "probe",
+  "inspect",
+  "who-locks",
+  "keep-awake",
+  "cred-rev",
+  "acl",
+  "internal-probe-child",
+]);
+
 function isFusaRunBinary(program: string): boolean {
   const base = basename(program.replace(/\\/g, "/")).toLowerCase();
   return base === "fusa-run" || base === "fusa-run.exe";
@@ -78,6 +88,18 @@ export function spawnOwnedProcess(
 
   if (isFusaRunBinary(program)) {
     const sepIdx = args.indexOf("--");
+    // Direct fusa-run subcommands (such as cred-rev) do not accept --ctrl-pipe run-mode flags.
+    if (sepIdx < 0 && args.length > 0 && FUSA_RUN_SUBCOMMANDS.has(args[0]!)) {
+      const child = spawn(program, [...args], {
+        cwd: options.cwd,
+        env,
+        stdio: options.stdio ?? ["pipe", "pipe", "pipe"],
+        detached: false,
+        windowsHide: true,
+        shell: false,
+      });
+      return { child, detached: false };
+    }
     let finalArgs: string[];
     let spawnEnv = env;
     if (sepIdx >= 0 && args[sepIdx + 1] !== undefined) {

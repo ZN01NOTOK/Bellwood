@@ -469,15 +469,39 @@ describe("ACP session resume fallback acceptance tests (new behavior, fail befor
     expect(store.get(row.id)!.vendorSessionId).not.toBe(originalVendorSessionId);
   });
 
-  it("S2b (e2e): after non--32601 session/resume failure, session/load fails closed without session/new on auth (-32000), server error, or fallbackToNewOnFailure: false", async () => {
+  it("S2b (e2e): after non--32601 session/resume failure, session/load fails closed without session/new on auth (-32000), 403 account_blocked, server error, or fallbackToNewOnFailure: false", async () => {
     const cases: Array<{
       name: string;
-      loadError: { code: number; message: string };
+      loadError: { code: number; message: string; data?: unknown };
       fallbackToNewOnFailure?: boolean;
+      expectedCode: "auth_failed" | "spawn_failed";
+      expectedRetryable: boolean;
     }> = [
-      { name: "auth_required", loadError: { code: -32000, message: "Authentication required" } },
-      { name: "db_locked", loadError: { code: -32603, message: "database is locked" } },
-      { name: "fallback_disabled", loadError: { code: -32002, message: "Resource not found" }, fallbackToNewOnFailure: false },
+      {
+        name: "auth_required",
+        loadError: { code: -32000, message: "Authentication required" },
+        expectedCode: "auth_failed",
+        expectedRetryable: false,
+      },
+      {
+        name: "account_blocked_403",
+        loadError: { code: -32603, message: "Internal error", data: { message: "HTTP 403 PERMISSION_DENIED" } },
+        expectedCode: "auth_failed",
+        expectedRetryable: false,
+      },
+      {
+        name: "db_locked",
+        loadError: { code: -32603, message: "database is locked" },
+        expectedCode: "spawn_failed",
+        expectedRetryable: true,
+      },
+      {
+        name: "fallback_disabled",
+        loadError: { code: -32002, message: "Resource not found" },
+        fallbackToNewOnFailure: false,
+        expectedCode: "spawn_failed",
+        expectedRetryable: true,
+      },
     ];
 
     for (const c of cases) {
@@ -519,8 +543,9 @@ describe("ACP session resume fallback acceptance tests (new behavior, fail befor
       await expect(
         driver.send(row.id, { messageIds: [20], source: "user", text: "should fail closed" }),
         c.name,
-      ).rejects.toMatchObject({ code: "spawn_failed" });
+      ).rejects.toMatchObject({ code: c.expectedCode, retryable: c.expectedRetryable });
 
+      expect(store.get(row.id)!.vendorSessionId, c.name).toBe(SAVED_UUID);
       const logs = readJsonLog<FakeAcpLogEntry>(logFile);
       expect(logs.filter((e) => e.event === "session/resume"), c.name).toHaveLength(1);
       expect(logs.filter((e) => e.event === "session/load"), c.name).toHaveLength(1);
@@ -1099,5 +1124,63 @@ describe("agy 1.5.20 session database load failures", () => {
       .rejects.toBeInstanceOf(ForkUnsupportedError);
     expect(readJsonLog<FakeAcpLogEntry>(logFile).filter((entry) => entry.event === "session/load"))
       .toMatchObject([{ sessionId: SAVED_UUID }]);
+  });
+
+  it("blocks fallback on resume auth/403 errors while recovering cleanly to session/new on cross-account corruption", async () => {
+    expect(
+      decideAcpContinuationFallback({
+        stage: "resume",
+        error: new RequestError(-32603, "Internal error", { message: "403 PERMISSION_DENIED: account suspended" }),
+        lifecycle: liveLifecycle(),
+        supportsLoadSession: true,
+        fallbackToNewOnFailure: true,
+        isSessionNotFound: isAgySessionNotFoundError,
+      }),
+    ).toEqual({ kind: "fail", reason: "auth_required" });
+
+    expect(
+      decideAcpContinuationFallback({
+        stage: "resume",
+        error: new RequestError(-32603, "401 UNAUTHENTICATED"),
+        lifecycle: liveLifecycle(),
+        supportsLoadSession: true,
+        fallbackToNewOnFailure: true,
+        isSessionNotFound: isAgySessionNotFoundError,
+      }),
+    ).toEqual({ kind: "fail", reason: "auth_required" });
+
+    for (const msg of [
+      "Failed to rebuild agent: incompatible account history",
+      "INVALID_THINKING_SIGNATURE",
+      "Invalid signature in thinking block",
+      "unknown model key MODEL_PLACEHOLDER_M18",
+    ]) {
+      const root = tempDir("acp-cross-account-");
+      const { logFile, env } = makeFakeAcpEnv(root, {
+        resumeCapability: true,
+        loadSessionCapability: true,
+        knownSessions: [SAVED_UUID],
+        resumeError: { code: -32603, message: msg },
+        loadError: { code: -32603, message: msg },
+      });
+      const row = makeRow({ cwd: root });
+      const store = makeStore(row);
+      const driver = createAgyAcpDriver({
+        executablePath: wrapFakeAgent(root),
+        homeDir: root,
+        store,
+        prepareLaunch: async () => makeFiles(root, env),
+        log: () => {},
+      });
+      activeDrivers.push(driver);
+      const collector = createEventCollector(driver);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "continue" });
+      expect((await collector.waitForTurnEnd(1)).ok, msg).toBe(true);
+      expect(store.get(row.id)!.vendorSessionId, msg).not.toBe(SAVED_UUID);
+      const calls = readJsonLog<FakeAcpLogEntry>(logFile)
+        .map((e) => e.event)
+        .filter((e) => ["session/resume", "session/load", "session/new"].includes(e));
+      expect(calls, msg).toEqual(["session/resume", "session/load", "session/new"]);
+    }
   });
 });

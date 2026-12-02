@@ -23,11 +23,14 @@ import {
   BaseSessionDriver,
   NO_NOTES,
   USAGE_THROTTLE_MS,
+  classifyStartupDriverError,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   flatEntryText,
   formatStartupExitDetail,
   launchChanged,
+  shouldRetireProcessAfterTurn,
   takePendingBatch,
   within,
   type BaseBatch,
@@ -47,13 +50,16 @@ interface DummyBatch extends BaseBatch {
 type DummyProc = BaseProc;
 type DummyState = BaseSessionState<DummyProc, DummyBatch>;
 
-function fakeChild(): ChildProcessWithoutNullStreams {
+let fakePidSeq = 4242;
+
+function fakeChild(autoExitOnStdinEnd = false): ChildProcessWithoutNullStreams {
   const emitter = new EventEmitter();
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  return Object.assign(emitter, {
-    pid: 4242,
+  const pid = fakePidSeq++;
+  const child = Object.assign(emitter, {
+    pid,
     stdin,
     stdout,
     stderr,
@@ -67,11 +73,25 @@ function fakeChild(): ChildProcessWithoutNullStreams {
       return true;
     }),
   }) as unknown as ChildProcessWithoutNullStreams;
+  if (autoExitOnStdinEnd) {
+    stdin.once("finish", () => {
+      (emitter as unknown as { exitCode: number | null }).exitCode = 0;
+      stdout.end();
+      stderr.end();
+      emitter.emit("exit", 0, null);
+    });
+  }
+  return child;
 }
 
 class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
-  constructor(options: Omit<BaseDriverOptions, "composer">) {
-    super("claude", { ...options, composer: claudeComposerBase });
+  readonly writtenBatches: DummyBatch[] = [];
+  readonly autoExitOnStdinEnd: boolean;
+
+  constructor(options: Omit<BaseDriverOptions, "composer"> & { autoExitOnStdinEnd?: boolean }) {
+    const { autoExitOnStdinEnd = false, ...rest } = options;
+    super("claude", { ...rest, composer: claudeComposerBase });
+    this.autoExitOnStdinEnd = autoExitOnStdinEnd;
   }
 
   protected createSessionState(id: SessionId): DummyState {
@@ -107,6 +127,7 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   protected async startup(st: DummyState, batch: DummyBatch, existing: DummyProc | null): Promise<void> {
     const proc = existing ?? (await this.spawnIdleProcess(st, false));
     st.inFlight = [batch];
+    this.writtenBatches.push(batch);
     this.markDelivered(st, batch);
     this.markProcessing(st, batch, Date.now());
     void proc;
@@ -114,13 +135,13 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
 
   protected async writeBatch(st: DummyState, _proc: DummyProc, batch: DummyBatch): Promise<void> {
     st.inFlight.push(batch);
+    this.writtenBatches.push(batch);
     this.markDelivered(st, batch);
   }
 
   protected async spawnIdleProcess(st: DummyState, resume: boolean): Promise<DummyProc> {
-    const row = this.store(st);
-    const files: LaunchFiles = await this.opts.prepareLaunch(row);
-    const child = fakeChild();
+    const { row, files } = await this.resolveLaunchFiles(st, null);
+    const child = fakeChild(this.autoExitOnStdinEnd);
     const { baseProc, resolveExited } = this.createBaseProc(child, resume, row, files);
     baseProc.initSeen = true;
     baseProc.resolveReady({ kind: "ok" });
@@ -151,7 +172,7 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
     st.selfTurn = false;
     this.emit(st.id, {
       type: "session.exited",
-      reason: proc.closing ?? "crash",
+      reason: closingExitReason(proc.closing),
       exitCode: code,
       signal,
       hadResult: true,
@@ -211,6 +232,24 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   }
   exposeMarkHealthy(id: SessionId): void {
     this.markHealthy(id);
+  }
+  exposeFinishTurn(
+    id: SessionId,
+    outcome: { ok: boolean; interrupted?: boolean; error?: { subtype: string; message: string } },
+  ): void {
+    const st = this.state(id);
+    const proc = st.proc;
+    const batches = st.inFlight.splice(0);
+    this.emit(id, {
+      type: "turn.ended",
+      ok: outcome.ok,
+      interrupted: outcome.interrupted ?? false,
+      messageIds: batches.flatMap((b) => b.messageIds),
+      durationMs: 10,
+      ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+      at: Date.now(),
+    });
+    if (proc) this.afterTurn(st, proc);
   }
   exposeEmit(id: SessionId, event: DriverEvent): void {
     this.emit(id, event);
@@ -620,5 +659,179 @@ describe("BaseSessionDriver 公共状态机", () => {
         stderr: "unrelated os error",
       }),
     ).toBe("claude exited before system/init (exit code 71): unrelated os error");
+  });
+
+  it("classifyStartupDriverError, shouldRetireProcessAfterTurn, and closingExitReason classify auth/403 vs retryable errors", () => {
+    expect(closingExitReason("auth_refresh")).toBe("idle");
+    expect(closingExitReason(null)).toBe("crash");
+    expect(closingExitReason(null, "interrupt")).toBe("interrupt");
+
+    const auth401 = classifyStartupDriverError("agy", "agy exited before init: HTTP 401 unauthorized");
+    expect(auth401.code).toBe("auth_failed");
+    expect(auth401.retryable).toBe(false);
+
+    const blocked403 = classifyStartupDriverError("agy", "agy exited before init: 403 PERMISSION_DENIED");
+    expect(blocked403.code).toBe("auth_failed");
+    expect(blocked403.retryable).toBe(false);
+
+    const sandbox = classifyStartupDriverError("claude", "sandbox-exec: sandbox_apply: Operation not permitted");
+    expect(sandbox.code).toBe("spawn_failed");
+    expect(sandbox.retryable).toBe(true);
+
+    const bwrapPerm = classifyStartupDriverError("claude", "bwrap: setting up uid map: Permission denied");
+    expect(bwrapPerm.code).toBe("spawn_failed");
+    expect(bwrapPerm.retryable).toBe(true);
+
+    expect(shouldRetireProcessAfterTurn("agy", { subtype: "account_blocked", message: "403" })).toBe("account_blocked");
+    expect(shouldRetireProcessAfterTurn("agy", { subtype: "auth_required", message: "expired" })).toBe("auth");
+    expect(shouldRetireProcessAfterTurn("agy", { subtype: "quota_exceeded", message: "limit" })).toBe("quota");
+    expect(shouldRetireProcessAfterTurn("agy", { subtype: "session_poisoned", message: "invalid signature" })).toBe("session_poisoned");
+    expect(shouldRetireProcessAfterTurn("agy", { subtype: "error_during_execution", message: "HTTP 403 Forbidden" })).toBe("account_blocked");
+    expect(shouldRetireProcessAfterTurn("agy", { subtype: "error_during_execution", message: "529 Overloaded" })).toBeNull();
+  });
+
+  it("switches healthy idle process on credentialRevision change without RELAUNCH_NOTE and keeps steady-state warm reuse on tool 403", async () => {
+    const { store } = makeMemoryStore();
+    let rev = "rev-account-a";
+    const onCredentialChanged = vi.fn();
+    const events: DriverEvent[] = [];
+    const driver = new DummyDriver({
+      store,
+      autoExitOnStdinEnd: true,
+      prepareLaunch: dummyLaunchFiles,
+      credentialRevision: async () => rev,
+      onCredentialChanged,
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    // Turn 1 succeeds on account A and even sees a 403 inside a normal tool output without retiring.
+    await driver.send(1, { messageIds: [1], source: "user", text: "turn 1" });
+    const pid1 = driver.exposeState(1).proc!.child.pid;
+    driver.exposeEmit(1, {
+      type: "agent.tool_result",
+      toolUseIds: ["t1"],
+      outputs: { t1: "fatal: unable to access repo: The requested URL returned error: 403 Forbidden" },
+      at: Date.now(),
+    });
+    driver.exposeFinishTurn(1, { ok: true });
+    expect(driver.exposeState(1).proc?.child.pid).toBe(pid1);
+
+    // Steady-state Turn 2 (same credentialRevision) reuses the warm PID.
+    await driver.send(1, { messageIds: [2], source: "user", text: "turn 2" });
+    expect(driver.exposeState(1).proc?.child.pid).toBe(pid1);
+    driver.exposeFinishTurn(1, { ok: true });
+    expect(onCredentialChanged).not.toHaveBeenCalled();
+
+    // External healthy account switch changes credentialRevision -> Turn 3 retires old PID cleanly without RELAUNCH_NOTE.
+    rev = "rev-account-b";
+    await driver.send(1, { messageIds: [3], source: "user", text: "turn 3" });
+    const pid2 = driver.exposeState(1).proc!.child.pid;
+    expect(pid2).not.toBe(pid1);
+    expect(onCredentialChanged).toHaveBeenCalledTimes(1);
+    const turn3Batch = driver.writtenBatches.at(-1)!;
+    expect(turn3Batch.notes.relaunch).toBeNull();
+    expect(turn3Batch.prefixes.some((p) => p.includes(RELAUNCH_NOTE))).toBe(false);
+    expect(events).toContainEqual(expect.objectContaining({ type: "session.exited", reason: "idle" }));
+
+    driver.exposeFinishTurn(1, { ok: true });
+    await driver.shutdown();
+  });
+
+  it("isolates busy vs idle sessions on invalidateVendorAuth and retires failed turns immediately after turn or background tasks finish", async () => {
+    const { rows, store } = makeMemoryStore({ id: 1 });
+    rows.set(2, { ...rows.get(1)!, id: 2, vendorSessionId: "sess-2" });
+    const driver = new DummyDriver({
+      store,
+      autoExitOnStdinEnd: true,
+      idleCloseMs: 600_000,
+      prepareLaunch: dummyLaunchFiles,
+      credentialRevision: async () => "rev-1",
+    });
+
+    // Session 1 stays busy mid-turn; Session 2 finishes Turn 1 and sits idle.
+    await driver.send(1, { messageIds: [1], source: "user", text: "busy work" });
+    await driver.send(2, { messageIds: [2], source: "user", text: "idle work" });
+    const pid1 = driver.exposeState(1).proc!.child.pid;
+    const pid2 = driver.exposeState(2).proc!.child.pid;
+    driver.exposeFinishTurn(2, { ok: true });
+    expect(driver.isRunning(2)).toBe(true);
+
+    // Other vendor invalidation is ignored.
+    driver.invalidateVendorAuth("codex");
+    expect(driver.isRunning(2)).toBe(true);
+
+    // Target vendor invalidation closes idle Session 2 immediately, leaving busy Session 1 untouched.
+    const proc2Exited = driver.exposeState(2).proc!.exited;
+    driver.invalidateVendorAuth("claude");
+    await proc2Exited;
+    expect(driver.exposeState(2).proc).toBeNull();
+    expect(driver.exposeState(1).proc?.child.pid).toBe(pid1);
+
+    // When Session 1 finishes its turn, stale authEpoch retires it immediately instead of waiting 10 min.
+    const proc1Exited = driver.exposeState(1).proc!.exited;
+    driver.exposeFinishTurn(1, { ok: true });
+    await proc1Exited;
+    expect(driver.exposeState(1).proc).toBeNull();
+
+    // Next turn on Session 1 spawns a brand-new PID.
+    await driver.send(1, { messageIds: [3], source: "user", text: "after switch" });
+    const pid1Next = driver.exposeState(1).proc!.child.pid;
+    expect(pid1Next).not.toBe(pid1);
+    expect(pid1Next).not.toBe(pid2);
+
+    // Failure turn with active background task defers retirement until background tasks finish, then closes immediately.
+    driver.exposeBackgroundChanged(1, [{ task_id: "bg-1", description: "server", started_at: Date.now() }]);
+    driver.exposeFinishTurn(1, { ok: false, error: { subtype: "account_blocked", message: "HTTP 403 PERMISSION_DENIED" } });
+    expect(driver.exposeState(1).proc?.retireReason).toBe("account_blocked");
+    expect(driver.exposeState(1).proc?.closing).toBeNull();
+
+    const retiredExited = driver.exposeState(1).proc!.exited;
+    driver.exposeBackgroundChanged(1, []);
+    await retiredExited;
+    expect(driver.exposeState(1).proc).toBeNull();
+
+    await driver.shutdown();
+  });
+
+  it("rechecks authEpoch and retireReason after await prepareLaunch in deliverNext before reusing an idle process", async () => {
+    const { store } = makeMemoryStore();
+    let prepareCall = 0;
+    let enteredSecondPrepare!: () => void;
+    const secondPrepareEntered = new Promise<void>((r) => (enteredSecondPrepare = r));
+    let releaseSecondPrepare!: () => void;
+    const secondPrepareGate = new Promise<void>((r) => (releaseSecondPrepare = r));
+
+    const driver = new DummyDriver({
+      store,
+      autoExitOnStdinEnd: true,
+      prepareLaunch: async () => {
+        prepareCall += 1;
+        if (prepareCall === 2) {
+          enteredSecondPrepare();
+          await secondPrepareGate;
+        }
+        return dummyLaunchFiles();
+      },
+    });
+
+    await driver.send(1, { messageIds: [1], source: "user", text: "turn 1" });
+    const pid1 = driver.exposeState(1).proc!.child.pid;
+    driver.exposeFinishTurn(1, { ok: true });
+
+    // Start Turn 2; while deliverNext awaits prepareLaunch, invalidateVendorAuth bumps authEpoch.
+    const send2 = driver.send(1, { messageIds: [2], source: "user", text: "turn 2" });
+    await secondPrepareEntered;
+    driver.invalidateVendorAuth("claude");
+    releaseSecondPrepare();
+    await send2;
+
+    const pid2 = driver.exposeState(1).proc!.child.pid;
+    expect(pid2).not.toBe(pid1);
+    const turn2Batch = driver.writtenBatches.at(-1)!;
+    expect(turn2Batch.notes.relaunch).toBeNull();
+    expect(turn2Batch.prefixes.some((p) => p.includes(RELAUNCH_NOTE))).toBe(false);
+
+    driver.exposeFinishTurn(1, { ok: true });
+    await driver.shutdown();
   });
 });

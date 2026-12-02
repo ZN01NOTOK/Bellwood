@@ -116,6 +116,7 @@ const TEXT: Readonly<Record<FailureKind, (serviceName: string) => string>> = {
   missing: (name) => `找不到 ${name}`,
   start: (name) => name ? `${name} 没能启动` : "服务没能启动",
   auth: (name) => `${name} 未登录或鉴权失败`,
+  account_blocked: (name) => `${name} 账号受限或无权限（403）`,
   context: (name) => `${name} 上下文超长`,
 };
 

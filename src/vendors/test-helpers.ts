@@ -175,7 +175,15 @@ export function describeSpecContract(specFileOf: (id: string) => string): void {
     it("S5 readonlySecrets、catalogWatchPaths 都在 dirs 里面", () => {
       const { home } = spec;
       const inside = (p: string) => home.dirs.some((d) => p === d || p.startsWith(`${d}/`));
-      for (const p of [...home.readonlySecrets, ...home.catalogWatchPaths]) expect(inside(p), p).toBe(true);
+      const anchors = home.credentialAnchors;
+      const anchorPaths = [
+        ...(anchors?.files ?? []),
+        ...(anchors?.fileCreds ?? []),
+        ...(anchors?.dirs?.map((d) => d.rel) ?? []),
+        ...(anchors?.claudeAccountFile ? [anchors.claudeAccountFile] : []),
+        ...(anchors?.sqliteAccountDb ? [anchors.sqliteAccountDb.rel] : []),
+      ];
+      for (const p of [...home.readonlySecrets, ...home.catalogWatchPaths, ...anchorPaths]) expect(inside(p), p).toBe(true);
     });
 
     it("S6 隐藏名单的键不带命令开头、原因不空；压缩命令不在隐藏名单里", () => {

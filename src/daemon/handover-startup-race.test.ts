@@ -21,6 +21,7 @@ import { createActionExecutor, enqueueAction, getAction, listActions, setActionS
 import { createSessionTokens } from "./agent-api/tokens.ts";
 import {
   BaseSessionDriver,
+  closingExitReason,
   createBaseSessionState,
   type BaseBatch,
   type BaseDriverOptions,
@@ -283,7 +284,7 @@ class ControllableDriver extends BaseSessionDriver<TestProc, TestBatch, TestStat
     st.inFlight = [];
     this.emit(st.id, {
       type: "session.exited",
-      reason: proc.closing ?? "crash",
+      reason: closingExitReason(proc.closing),
       exitCode: code,
       signal,
       hadResult: batches.length === 0,

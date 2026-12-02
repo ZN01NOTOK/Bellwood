@@ -75,7 +75,7 @@ export type BackgroundTaskSpec = string | Record<string, unknown>;
 export interface FakeTurn {
   steps?: FakeStep[];
   /** 不给就是 success。 */
-  result?: { subtype?: string; isError?: boolean; result?: string };
+  result?: { subtype?: string; isError?: boolean; result?: string; apiErrorStatus?: number };
   /** result 里的 usage（这一轮的用量）；不给是 { input_tokens: 10, output_tokens: 5 }。 */
   usage?: Record<string, number>;
   /** 默认每轮在 result 前发一条 M0 记录里的 rate_limit_event；false 不发。 */
@@ -443,12 +443,21 @@ let turnSeq = 0;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function result(subtype: string, isError: boolean, text: string, startedAt: number, usage?: Record<string, number>, selfStarted = false): void {
+function result(
+  subtype: string,
+  isError: boolean,
+  text: string,
+  startedAt: number,
+  usage?: Record<string, number>,
+  selfStarted = false,
+  apiErrorStatus?: number,
+): void {
   emit({
     ...(selfStarted ? { origin: { kind: "task-notification", producer: "session-task" } } : {}),
     type: "result",
     subtype,
     is_error: isError,
+    ...(apiErrorStatus !== undefined ? { api_error_status: apiErrorStatus } : {}),
     duration_ms: Date.now() - startedAt,
     duration_api_ms: Date.now() - startedAt,
     num_turns: 1,
@@ -700,7 +709,7 @@ async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn
     });
   }
   const r = turn.result ?? {};
-  result(r.subtype ?? "success", r.isError ?? false, r.result ?? lastText, startedAt, turn.usage, content === null);
+  result(r.subtype ?? "success", r.isError ?? false, r.result ?? lastText, startedAt, turn.usage, content === null, r.apiErrorStatus);
   for (const uuid of turnCommands.splice(0)) emitLifecycle(uuid, "completed");
   for (const ev of turn.backgroundTasksAfter ?? []) setTimeout(() => emitBackgroundTasks(ev.tasks), ev.afterMs);
   const self = turn.selfTurn;

@@ -13,6 +13,8 @@ import {
   RESTART_RECOVERY_NOTE,
   START_TIMEOUT_MS,
 } from "../../shared/index.ts";
+import { createDriverQuotaObserver } from "../quota/driver-observer.ts";
+import { createObservedQuotaStore } from "../quota/observed-quota.ts";
 import { FAKE_CLAUDE, makeHarness, realSleep, slowTurn, type Harness } from "./test-helpers.ts";
 
 let h: Harness | undefined;
@@ -1299,6 +1301,117 @@ describe("token 用量", () => {
     await t.driver.send(s.id, user(1, "hi"));
     await t.waitFor("turn.ended");
     expect(seen).toEqual({ input: 1, cacheRead: 2, cacheWrite: 3, output: 4, context: 6 });
+  });
+});
+
+describe("鉴权失败、403 账号受限与跨账号签名损坏护栏", () => {
+  it("启动期 stderr 命中 401/403 时抛不可重试 DriverError(auth_failed)", async () => {
+    const t = harness();
+    for (const stderr of ["HTTP 401 Unauthorized: please sign in", "Error 403 PERMISSION_DENIED: account suspended"]) {
+      const bin = writeExecutableNodeScript(
+        join(t.dir, `auth-fail-${stderr.slice(0, 8).replace(/\W+/g, "")}`),
+        `process.stderr.write(${JSON.stringify(stderr + "\n")}); process.exit(1);\n`,
+      );
+      const t2 = makeHarness({ dir: t.dir, driver: { executablePath: bin } });
+      try {
+        const s = t2.addSession();
+        const err = await t2.driver.send(s.id, user(1, "hi")).catch((e: unknown) => e);
+        expect(err).toMatchObject({ code: "auth_failed", retryable: false });
+      } finally {
+        await t2.driver.shutdown();
+      }
+    }
+  });
+
+  it("result 带 api_error_status: 403 归 account_blocked 保留原文、立刻退休进程，且 driver-observer 不标 signed_out", async () => {
+    const rawMsg = "Your organization does not have access to this model";
+    const t = harness({
+      driver: { idleCloseMs: 600_000 },
+      script: {
+        defaultTurn: {
+          rateLimit: false,
+          result: { subtype: "error_during_execution", isError: true, result: rawMsg, apiErrorStatus: 403 },
+        },
+      },
+    });
+    const s = t.addSession();
+    const reported: Array<{ vendor: string; availability: string }> = [];
+    const observer = createDriverQuotaObserver({
+      sessions: t.store,
+      models: {
+        current: () => null,
+        report: (vendor, availability) => reported.push({ vendor, availability }),
+      },
+      observedQuota: createObservedQuotaStore(),
+    });
+    t.driver.onEvent(observer);
+
+    await t.driver.send(s.id, user(1, "hi"));
+    const ended = await t.waitFor("turn.ended");
+    await t.waitFor("session.exited");
+
+    expect(ended).toMatchObject({ ok: false, error: { subtype: "account_blocked", message: rawMsg } });
+    expect(t.store.get(s.id)!.pid).toBeNull();
+    expect(reported.some((r) => r.availability === "signed_out")).toBe(false);
+  });
+
+  it("result 命中跨账号 thinking 签名损坏时标 session_poisoned、退休进程并轮换 vendorSessionId，下轮 --session-id 干净续接", async () => {
+    const t = harness({
+      driver: { idleCloseMs: 600_000 },
+      script: {
+        turns: [
+          {
+            rateLimit: false,
+            result: {
+              subtype: "error_during_execution",
+              isError: true,
+              result: 'API Error: 400 Invalid `signature` in `thinking` block',
+            },
+          },
+          { rateLimit: false, steps: [{ text: "fresh ok" }] },
+        ],
+      },
+    });
+    const s = t.addSession();
+    const oldVendorSessionId = s.vendorSessionId;
+
+    await t.driver.send(s.id, user(1, "first"));
+    const ended1 = await t.waitFor("turn.ended");
+    await t.waitFor("session.exited");
+
+    expect(ended1).toMatchObject({ ok: false, error: { subtype: "session_poisoned" } });
+    const rotatedId = t.store.get(s.id)!.vendorSessionId;
+    expect(rotatedId).not.toBe(oldVendorSessionId);
+    expect(t.store.get(s.id)!.hasCompletedTurn).toBe(false);
+
+    await t.driver.send(s.id, user(2, "second"));
+    const ended2 = await t.waitFor("turn.ended", undefined, 2);
+    expect(ended2).toMatchObject({ ok: true });
+    const secondArgv = t.argvs()[1]!;
+    expect(secondArgv).toContain("--session-id");
+    expect(secondArgv[secondArgv.indexOf("--session-id") + 1]).toBe(rotatedId);
+    expect(secondArgv).not.toContain("--resume");
+  });
+
+  it("普通 Bash 工具返回 403 输出绝不误杀热进程", async () => {
+    const t = harness({
+      driver: { idleCloseMs: 600_000 },
+      script: {
+        turns: [
+          { rateLimit: false, steps: [{ bash: 'echo "fatal: Error 403 Forbidden" >&2; exit 1' }, { text: "push failed with 403" }] },
+          { rateLimit: false, steps: [{ text: "still warm" }] },
+        ],
+      },
+    });
+    const s = t.addSession();
+    await t.driver.send(s.id, user(1, "run push"));
+    expect((await t.waitFor("turn.ended")).ok).toBe(true);
+    const pid1 = t.store.get(s.id)!.pid;
+    expect(pid1).not.toBeNull();
+
+    await t.driver.send(s.id, user(2, "next"));
+    expect((await t.waitFor("turn.ended", undefined, 2)).ok).toBe(true);
+    expect(t.store.get(s.id)!.pid).toBe(pid1);
   });
 });
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";

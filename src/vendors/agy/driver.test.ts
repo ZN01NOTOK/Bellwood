@@ -1027,4 +1027,255 @@ describe("PR #501 round-1 review regression tests", () => {
       await driver.shutdown();
     }
   });
+
+  it("classifies anchored agy standalone auth/403/poisoned frames and retires immediately without misclassifying prose or tool 403", async () => {
+    const root = tempDir("agy-standalone-errors-");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(launchDir, { recursive: true });
+
+    const unauthNotice = "⚠ UNAUTHENTICATED (code 401): OAuth token expired";
+    const blockedNotice = "⚠ agent executor error: Error 403, Message: Your account is suspended, Status: PERMISSION_DENIED";
+    const poisonedNotice = "⚠ failed to construct executor: INVALID_THINKING_SIGNATURE";
+    const proseWith403 = "The command failed with Error 403 PERMISSION_DENIED when pushing.\nUpdate your git remote token.";
+    const { logFile, env } = makeFakeAcpEnv(root, {
+      globalTurnCounter: true,
+      turns: [
+        {
+          toolCalls: [{ toolCallId: "t-git", title: "git push", name: "run_command", kind: "execute", rawOutput: { output: "fatal: Error 403 Forbidden" } }],
+          textChunks: [proseWith403],
+        },
+        { textChunks: [unauthNotice] },
+        { textChunks: [blockedNotice] },
+        { textChunks: [poisonedNotice] },
+        { textChunks: ["recovered on new session"] },
+      ],
+    });
+
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 24 as SessionId, cwd: projectDir, model: "gemini-3.8-flash" });
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: root,
+      store,
+      idleCloseMs: 600_000,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    try {
+      const done1 = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "push code" });
+      await done1;
+      const firstPid = store.get(row.id)!.pid;
+      const firstSessionId = store.get(row.id)!.vendorSessionId;
+      expect(firstPid).not.toBeNull();
+
+      // Turn 2 reuses the warm PID (tool 403 and conversational Error 403 must not retire it), then hits UNAUTHENTICATED and retires immediately.
+      const done2 = waitForEventCount(driver, events, "turn.ended", 2);
+      const exit1 = waitForEventCount(driver, events, "session.exited", 1);
+      await driver.send(row.id, { messageIds: [2], source: "user", text: "unauth" });
+      await done2;
+      await exit1;
+      expect(store.get(row.id)!.pid).toBeNull();
+
+      // Turn 3 spawns a new process, hits 403 executor error, and retires immediately.
+      const done3 = waitForEventCount(driver, events, "turn.ended", 3);
+      const exit2 = waitForEventCount(driver, events, "session.exited", 2);
+      await driver.send(row.id, { messageIds: [3], source: "user", text: "blocked" });
+      await done3;
+      await exit2;
+      expect(store.get(row.id)!.pid).toBeNull();
+
+      // Turn 4 hits INVALID_THINKING_SIGNATURE (session_poisoned), retires immediately, and forces a fresh session on Turn 5.
+      const done4 = waitForEventCount(driver, events, "turn.ended", 4);
+      const exit3 = waitForEventCount(driver, events, "session.exited", 3);
+      await driver.send(row.id, { messageIds: [4], source: "user", text: "poisoned" });
+      await done4;
+      await exit3;
+
+      const done5 = waitForEventCount(driver, events, "turn.ended", 5);
+      await driver.send(row.id, { messageIds: [5], source: "user", text: "after poisoned" });
+      await done5;
+
+      const ended = events.filter((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
+      expect(ended[0]).toMatchObject({ ok: true });
+      expect(ended[1]).toMatchObject({ ok: false, error: { subtype: "auth_required", message: unauthNotice } });
+      expect(ended[2]).toMatchObject({ ok: false, error: { subtype: "account_blocked", message: blockedNotice } });
+      expect(ended[3]).toMatchObject({ ok: false, error: { subtype: "session_poisoned", message: poisonedNotice } });
+      expect(ended[4]).toMatchObject({ ok: true });
+
+      const prompts = readJsonLog<FakeAcpLogEntry>(logFile).filter((e) => e.event === "session/prompt");
+      expect(prompts[0]!.pid).toBe(firstPid);
+      expect(prompts[1]!.pid).toBe(firstPid);
+      expect(prompts[2]!.pid).not.toBe(firstPid);
+      expect(store.get(row.id)!.vendorSessionId).not.toBe(firstSessionId);
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("inspects agy trajectory sqlite ERROR_STEP_TYPE = 17 on end_turn and retires on 403/poisoned without failing on old or recovered steps", async () => {
+    const root = tempDir("agy-trajectory-error-");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    const agyDbDir = join(root, ".gemini", "antigravity-cli");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(launchDir, { recursive: true });
+
+    const { env } = makeFakeAcpEnv(root, {
+      globalTurnCounter: true,
+      turns: [
+        {
+          textChunks: [],
+          appendAgySteps: [
+            { dbDir: agyDbDir, stepType: 17, errorDetails: "Error 403 VALIDATION_REQUIRED: account blocked", protobuf: true },
+          ],
+        },
+        {
+          textChunks: ["healthy turn after prior error"],
+          appendAgySteps: [
+            { dbDir: agyDbDir, stepType: 17, errorDetails: "transient mid-turn error" },
+            { dbDir: agyDbDir, stepType: 3, stepPayload: "assistant recovered" },
+          ],
+        },
+        {
+          textChunks: [],
+          appendAgySteps: [
+            { dbDir: agyDbDir, stepType: 17, stepPayload: "INVALID_THINKING_SIGNATURE", protobuf: true },
+          ],
+        },
+        { textChunks: ["fresh session ok"] },
+      ],
+    });
+
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 25 as SessionId, cwd: projectDir, model: "gemini-3.8-flash" });
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: root,
+      store,
+      idleCloseMs: 600_000,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    try {
+      const done1 = waitForEventCount(driver, events, "turn.ended", 1);
+      const exit1 = waitForEventCount(driver, events, "session.exited", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "blocked silently" });
+      await done1;
+      await exit1;
+      const firstSessionId = store.get(row.id)!.vendorSessionId;
+
+      const done2 = waitForEventCount(driver, events, "turn.ended", 2);
+      await driver.send(row.id, { messageIds: [2], source: "user", text: "healthy" });
+      await done2;
+      expect(store.get(row.id)!.pid).not.toBeNull();
+
+      const done3 = waitForEventCount(driver, events, "turn.ended", 3);
+      const exit2 = waitForEventCount(driver, events, "session.exited", 2);
+      await driver.send(row.id, { messageIds: [3], source: "user", text: "poisoned silently" });
+      await done3;
+      await exit2;
+      expect(store.get(row.id)!.hasCompletedTurn).toBe(false);
+
+      const done4 = waitForEventCount(driver, events, "turn.ended", 4);
+      await driver.send(row.id, { messageIds: [4], source: "user", text: "recover" });
+      await done4;
+
+      const ended = events.filter((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
+      expect(ended[0]).toMatchObject({ ok: false, error: { subtype: "account_blocked" } });
+      expect(ended[0]!.error?.message).toContain("VALIDATION_REQUIRED");
+      expect(ended[1]).toMatchObject({ ok: true });
+      expect(ended[2]).toMatchObject({ ok: false, error: { subtype: "session_poisoned" } });
+      expect(ended[3]).toMatchObject({ ok: true });
+      expect(store.get(row.id)!.vendorSessionId).not.toBe(firstSessionId);
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("throws non-retryable DriverError(auth_failed) when agy startup fails with 403 PERMISSION_DENIED", async () => {
+    const root = tempDir("agy-startup-403-");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(launchDir, { recursive: true });
+
+    const { env } = makeFakeAcpEnv(root, {
+      newError: { code: -32603, message: "Internal error", data: { message: "Error 403 PERMISSION_DENIED: account banned" } },
+    });
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 26 as SessionId, cwd: projectDir });
+    store.add(row);
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: root,
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env }),
+      log: () => {},
+    });
+
+    try {
+      await expect(driver.send(row.id, { messageIds: [1], source: "user", text: "hi" })).rejects.toMatchObject({
+        code: "auth_failed",
+        retryable: false,
+      });
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("watchPromptOutcome resolves userHome from driver env.HOME when homeDir is omitted", async () => {
+    const root = tempDir("agy-env-home-watch-");
+    const customHome = join(root, "custom-home");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    for (const d of [customHome, projectDir, launchDir]) mkdirSync(d, { recursive: true });
+
+    const { env } = makeFakeAcpEnv(root, {
+      turns: [
+        {
+          textChunks: [],
+          appendAgySteps: [
+            {
+              dbDir: join(customHome, ".gemini", "antigravity-cli"),
+              stepType: 17,
+              errorDetails: "HTTP 403 PERMISSION_DENIED: VALIDATION_REQUIRED",
+            },
+          ],
+        },
+      ],
+    });
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 27 as SessionId, cwd: projectDir });
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      env: () => ({ HOME: customHome }),
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    try {
+      const done = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "check env home" });
+      await done;
+      const ended = events.find((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
+      expect(ended).toMatchObject({ ok: false, error: { subtype: "account_blocked" } });
+    } finally {
+      await driver.shutdown();
+    }
+  });
 });

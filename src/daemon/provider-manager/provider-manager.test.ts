@@ -1271,7 +1271,8 @@ process.exit(1);
         ) as Parameters<typeof createVendorCatalogSources>[0],
       ),
     });
-    const manager = createProviderManager({ runtime, models });
+    const onRefresh = vi.fn(async () => {});
+    const manager = createProviderManager({ runtime, models, onRefresh });
 
     try {
       const started = await manager.startAuth("claude", { methodId: "browser", variantId: "claudeai" }, "session:1");
@@ -1300,12 +1301,73 @@ process.exit(1);
       expect(failedItem.accountSummary).toBeNull();
       expect(failedItem.canSignOut).toBe(false);
 
+      expect(onRefresh).not.toHaveBeenCalled();
       const refreshed = await manager.getStatus({ refresh: true, ownerKey: "session:1" });
+      expect(onRefresh).toHaveBeenCalledTimes(1);
       const claudeRefreshed = refreshed.providers.find((p) => p.vendor === "claude")!;
       expect(claudeRefreshed.availability).toBe("signed_out");
       expect(claudeRefreshed.accountSummary).toBeNull();
       expect(claudeRefreshed.canSignOut).toBe(false);
       expect((await models.list({ vendor: "claude" }))[0]?.availability).toBe("signed_out");
+    } finally {
+      await manager.close();
+      await models.close();
+    }
+  });
+
+  it("aborts and drains in-flight onRefresh during close() and skips models.list afterwards", async () => {
+    const root = makeTempDir("fusa-pm-close-refresh-");
+    tempDirs.push(root);
+    const userHome = join(root, "home");
+    mkdirSync(userHome, { recursive: true });
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: userHome,
+      USERPROFILE: userHome,
+      AGENT_HUB_HOME: join(root, "hub"),
+      ...isolatedVendorPaths(userHome),
+    };
+    const paths = resolveHubPaths(env, userHome);
+    const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
+    const runtime = createVendorRuntimeResolver({ paths, userHome, baseEnv: env, secrets });
+    const models = createModelCatalogs({ sources: {} });
+    const listSpy = vi.spyOn(models, "list");
+
+    let enteredRefresh!: () => void;
+    const refreshEntered = new Promise<void>((r) => (enteredRefresh = r));
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((r) => (releaseRefresh = r));
+    let refreshSignal: AbortSignal | undefined;
+
+    const manager = createProviderManager({
+      runtime,
+      models,
+      onRefresh: async (signal?: AbortSignal) => {
+        refreshSignal = signal;
+        enteredRefresh();
+        await refreshGate;
+      },
+    });
+
+    try {
+      const statusPromise = manager.getStatus({ refresh: true, ownerKey: "session:1" });
+      await refreshEntered;
+      expect(refreshSignal).toBeDefined();
+      expect(refreshSignal?.aborted).toBe(false);
+
+      let closeSettled = false;
+      const closePromise = manager.close().then(() => {
+        closeSettled = true;
+      });
+      expect(refreshSignal?.aborted).toBe(true);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(closeSettled).toBe(false);
+
+      releaseRefresh();
+      await closePromise;
+      await statusPromise;
+      expect(closeSettled).toBe(true);
+      expect(listSpy).not.toHaveBeenCalled();
     } finally {
       await manager.close();
       await models.close();

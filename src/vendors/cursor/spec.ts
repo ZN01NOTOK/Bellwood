@@ -59,13 +59,26 @@ export default defineVendor({
   },
   home: {
     dirs: [".cursor", ".config/cursor"],
-    readonlySecrets: [".cursor/auth.json", ".config/cursor/auth.json"],
+    readonlySecrets: [".cursor/auth.json", ".cursor/auth.dpapi", ".config/cursor/auth.json"],
     catalogWatchPaths: [
       ".cursor/cli-config.json",
       ".cursor/auth.json",
+      ".cursor/auth.dpapi",
       ".config/cursor/auth.json",
     ],
     catalogProbeStatePaths: [".cursor/agent-cli-state.json"],
+    credentialAnchors: {
+      files: [
+        ".cursor/auth.json",
+        ".cursor/auth.dpapi",
+        ".config/cursor/auth.json",
+        ".cursor/cli-config.json",
+      ],
+      osKeyring: [
+        { kind: "exact", macosService: "cursor-access-token", mode: "always" },
+        { kind: "exact", macosService: "cursor-user", mode: "always" },
+      ],
+    },
   },
   models: {
     bundled: [

@@ -466,4 +466,54 @@ describe("执行器", () => {
     expect(deps.onActionFailed).not.toHaveBeenCalled();
     await executor.stop();
   });
+
+  it("fails immediately without backoff retries when DriverError.retryable is false", async () => {
+    const { conversation } = ledger.createPm({ name: "项目经理", persona: "" });
+    const { messageId } = ledger.postUserMessage({ conversationId: conversation.id, clientId: "c-auth", text: "hi" });
+    const handler = vi.fn(() => {
+      throw new DriverError("auth_failed", "HTTP 403 PERMISSION_DENIED", "agy");
+    });
+    const executor = createActionExecutor(db, deps);
+    executor.register("session.send", handler);
+    executor.start();
+
+    await flush();
+    expect(handler).toHaveBeenCalledTimes(1);
+    const [action] = db.all<{ id: number }>("SELECT id FROM actions");
+    expect(getAction(db, action!.id)).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      lastError: "auth_failed: HTTP 403 PERMISSION_DENIED",
+    });
+    expect(deps.onActionFailed).toHaveBeenCalledTimes(1);
+    expect(deps.reportHealth).toHaveBeenLastCalledWith("driver", "auth_failed: HTTP 403 PERMISSION_DENIED", "agy");
+    expect(ledger.getMessage(messageId)).toMatchObject({
+      status: "failed",
+      failureReason: "auth_failed: HTTP 403 PERMISSION_DENIED",
+    });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(handler).toHaveBeenCalledTimes(1);
+    await executor.stop();
+  });
+
+  it("keeps 3 backoff attempts for retryable spawn_failed errors", async () => {
+    const action = sendAction();
+    const handler = vi.fn(() => {
+      throw new DriverError("spawn_failed", "transient spawn error", "agy");
+    });
+    const executor = createActionExecutor(db, deps);
+    executor.register("session.send", handler);
+    executor.start();
+
+    await flush();
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(getAction(db, action.id)).toMatchObject({ status: "pending", attempts: 1 });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(handler).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(handler).toHaveBeenCalledTimes(3);
+    expect(getAction(db, action.id)).toMatchObject({ status: "failed", attempts: 3 });
+    await executor.stop();
+  });
 });

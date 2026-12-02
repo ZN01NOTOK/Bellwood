@@ -2,7 +2,7 @@ import { RequestError, methods } from "@agentclientprotocol/sdk/unstable";
 import { clearKillTimer } from "../../../daemon/driver/base-driver.ts";
 import type { AgentSessionPatch, DriverEvent } from "../../../shared/index.ts";
 import { ZERO_USAGE, type AcpBatch, type AcpDriverHost, type AcpProc, type AcpSessionState } from "./driver-state.ts";
-import { buildAcpPromptBlocks, defaultClassifyAcpTurnError, mergeAcpPromptUsage } from "./protocol.ts";
+import { buildAcpPromptBlocks, classifyAcpTurnError, mergeAcpPromptUsage } from "./protocol.ts";
 import { closeOpenTools, flushTextBuffer } from "./turn-stream.ts";
 
 interface AcpTurnOutcome {
@@ -94,7 +94,8 @@ export async function runAcpPromptTurn(
     }
 
     const classified =
-      host.config.errors?.classifyTurnError?.(err) ?? defaultClassifyAcpTurnError(err);
+      host.config.errors?.classifyTurnError?.(err) ??
+      classifyAcpTurnError(host.vendor, err, host.config.errors?.isSessionNotFoundError);
     finishAcpTurn(host, st, proc, batch, {
       ok: false,
       interrupted: false,
@@ -154,7 +155,13 @@ function finishAcpTurn(
     lastEventAt: outcome.at,
   };
   if (mergedUsage !== null) patch.usage = mergedUsage;
-  if (row?.hasCompletedTurn === false) patch.hasCompletedTurn = true;
+  if (outcome.error?.subtype === "session_poisoned") {
+    st.resumeHint = false;
+    st.hasConversation = false;
+    patch.hasCompletedTurn = false;
+  } else if (row?.hasCompletedTurn === false) {
+    patch.hasCompletedTurn = true;
+  }
   host.update(st, patch);
 
   host.clearTimer(st, "interruptTimer");

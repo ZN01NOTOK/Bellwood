@@ -18,6 +18,7 @@ import {
 } from "../../shared/index.ts";
 import {
   NO_NOTES,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   type PendingEntry,
@@ -688,7 +689,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
       const batches = proc.initSeen || proc.closing === "interrupt" ? st.inFlight : [];
       st.inFlight = [];
       st.selfTurn = false;
-      const reason: SessionExitReason = proc.closing ?? "crash";
+      const reason: SessionExitReason = closingExitReason(proc.closing);
       const untaken = batches.filter((b) => b.midTurn && !b.echoed);
       const taken = batches.filter((b) => !untaken.includes(b));
       if (taken.length > 0 && reason === "crash") {

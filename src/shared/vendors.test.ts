@@ -358,6 +358,11 @@ describe("VENDOR_FAILURE_SIGNS：错误特征匹配", () => {
       for (const sample of ["not logged in", "UNAUTHENTICATED", "Please sign in", "HTTP 401", "invalid_api_key"]) {
         expect(signs.auth.test(sample), `${vendor} auth: ${sample}`).toBe(true);
       }
+      for (const sample of ["403 PERMISSION_DENIED", "VALIDATION_REQUIRED", "HTTP 403 Forbidden", "account has been banned", "Account suspended"]) {
+        expect(signs.accountBlocked.test(sample), `${vendor} accountBlocked: ${sample}`).toBe(true);
+      }
+      expect(signs.accountBlocked.test("401 token revoked")).toBe(false);
+      expect(signs.accountBlocked.test("bwrap: setting up uid map: Permission denied")).toBe(false);
       for (const sample of ["quota exceeded", "rate_limit", "usage_limit_reached", "RESOURCE_EXHAUSTED"]) {
         expect(signs.quota.test(sample), `${vendor} quota: ${sample}`).toBe(true);
       }

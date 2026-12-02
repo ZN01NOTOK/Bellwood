@@ -178,7 +178,8 @@ export function createActionExecutor(db: Db, deps: ActionExecutorDeps, options: 
     const message = errorMessage(error);
     const attempts = row.attempts + 1;
     const policy = retry[row.type];
-    const exhausted = attempts >= policy.maxAttempts;
+    const nonRetryable = error instanceof DriverError && !error.retryable;
+    const exhausted = nonRetryable || attempts >= policy.maxAttempts;
     if (exhausted) {
       setActionStatus(db, row.id, { status: "failed", attempts, lastError: message }, t);
     } else {

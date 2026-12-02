@@ -27,15 +27,16 @@ import { claudeComposerBase } from "./composer.ts";
 import {
   BaseSessionDriver,
   NO_NOTES,
+  closingExitReason,
   createBaseSessionState,
   entryParts,
   type PendingEntry,
 } from "../../daemon/driver/base-driver.ts";
 import { ClaudeReadonlyGate } from "./readonly.ts";
 import {
+  classifyClaudeResultError,
   midTurnCapable,
   newBatch,
-  resultMessage,
   startupError,
   type Batch,
   type ClaudeStartupOutcome,
@@ -648,7 +649,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     };
     if (proc.closing === "shutdown" && (!ok || st.turnInterrupted)) event.shutdown = true;
     if (!ok) {
-      event.error = { subtype, message: resultMessage(obj, subtype) };
+      event.error = classifyClaudeResultError(obj, subtype);
       this.forgetWritten(st, batches);
     } else {
       this.markHealthy(st.id);
@@ -658,7 +659,14 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     const row = this.row(st);
     this.cancelUsagePush(st);
     const patch: AgentSessionPatch = { usage: st.turnUsage.finish(row?.usage ?? EMPTY_TOKEN_USAGE, obj.usage) };
-    if (row?.hasCompletedTurn === false) patch.hasCompletedTurn = true;
+    if (event.error?.subtype === "session_poisoned") {
+      // Rotate vendorSessionId so the next --session-id launch never collides with the poisoned transcript on disk.
+      st.resumeHint = false;
+      patch.vendorSessionId = randomUUID();
+      patch.hasCompletedTurn = false;
+    } else if (row?.hasCompletedTurn === false) {
+      patch.hasCompletedTurn = true;
+    }
     this.update(st, patch);
     this.clearTimer(st, "interruptTimer");
     this.emit(st.id, event);
@@ -715,7 +723,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const batches = proc.initSeen || proc.closing === "interrupt" ? st.inFlight : [];
       st.inFlight = [];
       st.selfTurn = false;
-      const reason: SessionExitReason = proc.closing ?? "crash";
+      const reason: SessionExitReason = closingExitReason(proc.closing);
       const untaken = batches.filter((b) => b.midTurn && !b.started && proc.capabilities.has("msg_lifecycle_v1"));
       const taken = batches.filter((b) => !untaken.includes(b));
       if (taken.length > 0 && reason === "crash") {

@@ -40,7 +40,8 @@ export function createDriverQuotaObserver(deps: DriverQuotaObserverDeps): (sessi
     observeDriverQuota(deps.observedQuota, vendor, event, { model });
     if (event.type === "turn.ended" && !event.ok && event.error && vendorStatusScope(vendor).auth === "vendor") {
       const isAuth =
-        event.error.subtype === "auth_required" || vendorFailureOf(event.error.message, vendor)?.kind === "auth";
+        event.error.subtype !== "account_blocked" &&
+        (event.error.subtype === "auth_required" || vendorFailureOf(event.error.message, vendor)?.kind === "auth");
       if (isAuth) deps.models.report(vendor, "signed_out");
     }
   };

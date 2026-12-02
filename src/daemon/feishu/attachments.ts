@@ -6,7 +6,7 @@ import { sentFilesOf } from "../../shared/sent-files.ts";
 import { resolveUpload } from "../uploads.ts";
 import { handleError } from "./api.ts";
 import type { FeishuAttachmentView } from "./cards.ts";
-import { isReady, type AttachmentScope, type AttachmentSlot, type FeishuContext, type HostCard, type UploadJob } from "./context.ts";
+import { clearLinkError, isReady, type AttachmentScope, type AttachmentSlot, type FeishuContext, type HostCard, type UploadJob } from "./context.ts";
 import { refreshHostCard } from "./decision-cards.ts";
 import { planFeishuFile, type FeishuFileService, type FeishuOutboundFile, type FeishuUploaded } from "./files.ts";
 import { enqueue, settleIdle } from "./lanes.ts";
@@ -58,15 +58,38 @@ function backoff(ctx: FeishuContext, attempt: number) {
 }
 
 async function uploadWithRetry(ctx: FeishuContext, service: FeishuFileService, file: FeishuOutboundFile): Promise<FeishuUploaded | null | undefined> {
-  for (let attempt = 0; ; attempt++) {
-    if (ctx.life.closed || !isReady(ctx)) return undefined;
-    try {
-      return await service.upload(file);
-    } catch (error) {
-      handleError(ctx, error);
+  let retrying = false;
+  try {
+    for (let attempt = 0; ; attempt++) {
       if (ctx.life.closed || !isReady(ctx)) return undefined;
-      if (isFeishuRejection(error) || error instanceof FeishuAuthError || attempt >= FEISHU_MEDIA_RETRY_MAX) return null;
-      await backoff(ctx, attempt);
+      try {
+        const uploaded = await service.upload(file);
+        if (retrying) {
+          retrying = false;
+          ctx.uploads.retrying--;
+          if (ctx.uploads.retrying === 0) {
+            const seq = ctx.uploads.retryErrorSeq;
+            ctx.uploads.retryErrorSeq = null;
+            if (seq !== null && !ctx.life.closed && isReady(ctx)) clearLinkError(ctx, seq);
+          }
+        }
+        return uploaded;
+      } catch (error) {
+        const seq = handleError(ctx, error);
+        if (ctx.life.closed || !isReady(ctx)) return undefined;
+        if (isFeishuRejection(error) || error instanceof FeishuAuthError || attempt >= FEISHU_MEDIA_RETRY_MAX) return null;
+        if (!retrying) {
+          retrying = true;
+          ctx.uploads.retrying++;
+        }
+        ctx.uploads.retryErrorSeq = seq;
+        await backoff(ctx, attempt);
+      }
+    }
+  } finally {
+    if (retrying) {
+      ctx.uploads.retrying--;
+      if (ctx.uploads.retrying === 0) ctx.uploads.retryErrorSeq = null;
     }
   }
 }

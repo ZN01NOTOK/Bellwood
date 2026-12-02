@@ -4,7 +4,7 @@ import { FEISHU_CONTROL_RETRY_MS } from "../../shared/limits.ts";
 import { handleError } from "./api.ts";
 import { ensureRouterChat, syncChats } from "./chat-sync.ts";
 import { ensureScopesChecked } from "./connection.ts";
-import { isReady, owner, type FeishuContext, type Lane, type LaneQueue, type LaneTask } from "./context.ts";
+import { clearLinkError, isReady, owner, recordLinkError, type FeishuContext, type Lane, type LaneQueue, type LaneTask } from "./context.ts";
 import { scheduleApprovalCardsSync } from "./mesh-approvals.ts";
 import { catchUp } from "./replay.ts";
 import { FeishuAuthError, isFeishuRejection } from "./transport.ts";
@@ -66,8 +66,12 @@ export function retrySyncLater(ctx: FeishuContext) {
 }
 
 async function runControl(ctx: FeishuContext, connection: boolean, sync: boolean, replaying: ReadonlySet<FeishuChatId>) {
+  const errorSeqBefore = ctx.link.lastErrorSeq;
   if (connection) await ensureScopesChecked(ctx);
-  if (owner(ctx) === null) return;
+  if (owner(ctx) === null) {
+    if (connection) clearLinkError(ctx, errorSeqBefore);
+    return;
+  }
   let syncSettled = true;
   if (sync) {
     try {
@@ -80,12 +84,14 @@ async function runControl(ctx: FeishuContext, connection: boolean, sync: boolean
       syncSettled = false;
     }
   }
+  let failed = new Set<FeishuChatId>();
   if (connection || replaying.size > 0) {
-    const failed = await catchUp(ctx, connection, replaying);
+    failed = await catchUp(ctx, connection, replaying);
     for (const chatId of failed) ctx.control.dirty.add(chatId);
     if (failed.size > 0) scheduleRetry(ctx);
   }
   if (!syncSettled) retrySyncLater(ctx);
+  if (syncSettled && failed.size === 0) clearLinkError(ctx, errorSeqBefore);
 }
 
 export function pumpControl(ctx: FeishuContext) {
@@ -119,10 +125,14 @@ async function drain(ctx: FeishuContext, queue: LaneQueue, name: FeishuChatId, l
   while (!queue.paused(name)) {
     const task = lane.tasks.shift();
     if (task === undefined) break;
+    const inboundErrorSeqBefore = queue === ctx.inbound ? ctx.link.inboundErrorSeq : null;
     try {
-      if (!ctx.life.closed && isReady(ctx)) await task.run();
+      if (!ctx.life.closed && isReady(ctx)) {
+        await task.run();
+        if (inboundErrorSeqBefore !== null && !ctx.life.closed && isReady(ctx)) clearLinkError(ctx, inboundErrorSeqBefore);
+      }
     } catch (error) {
-      handleError(ctx, error);
+      const seq = handleError(ctx, error);
       if (queue === ctx.outbound && isFeishuRejection(error)) {
         if (task.mark !== null && ctx.store.chatById(name) !== null) ctx.store.advanceWatermark(name, { messageId: task.mark }, ctx.now());
       } else if (queue === ctx.outbound) {
@@ -130,6 +140,8 @@ async function drain(ctx: FeishuContext, queue: LaneQueue, name: FeishuChatId, l
         lane.tasks.length = 0;
         ctx.control.dirty.add(name);
         scheduleRetry(ctx);
+      } else if (!isFeishuRejection(error) && !(error instanceof FeishuAuthError)) {
+        ctx.link.inboundErrorSeq = seq;
       }
     } finally {
       queue.count--;
@@ -192,6 +204,6 @@ export function enqueue(ctx: FeishuContext, chatId: FeishuChatId, run: () => Pro
     return;
   }
   if (admit(ctx, ctx.outbound, chatId, { key: opts.key ?? null, run, mark: opts.mark ?? null }) || preview) return;
-  if (isReady(ctx) && !ctx.life.closed) ctx.link.lastError = "飞书出站队列已满，正在从账本补发";
+  if (isReady(ctx) && !ctx.life.closed) recordLinkError(ctx, "飞书出站队列已满，正在从账本补发");
   markDirty(ctx, chatId);
 }

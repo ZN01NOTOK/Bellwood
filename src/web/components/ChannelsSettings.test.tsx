@@ -209,3 +209,29 @@ it("polls a pending registration until the scan connects", async () => {
   expect(await screen.findByText("Connected", {}, { timeout: FEISHU_SETUP_POLL_MS + 1_000 })).toBeVisible();
   expect(screen.queryByRole("img")).toBeNull();
 });
+
+it("hides connection error banner when connected while keeping connecting and auth_failed errors visible", async () => {
+  let current = {
+    ...app,
+    state: "connected",
+    ownerOpenId: "ou_owner",
+    ownerName: "Alex",
+    lastError: "连飞书时出了意外的错，详情已记进日志",
+  };
+  setup(() => Response.json(current));
+
+  await screen.findByText("Connected");
+  expect(screen.queryByText(/Feishu reported a connection error/)).toBeNull();
+  expect(screen.queryByText(/Check your app credentials/)).toBeNull();
+
+  current = { ...current, state: "connecting", lastError: "ws dropped" };
+  fireEvent.click(screen.getByText("Refresh"));
+  expect(await screen.findByText("Connecting…")).toBeVisible();
+  expect(screen.getByText(/Feishu reported a connection error/)).toBeVisible();
+
+  current = { ...current, state: "auth_failed", lastError: "飞书凭证失效（错误码 99991663）" };
+  fireEvent.click(screen.getByText("Refresh"));
+  expect(await screen.findByText("Authentication failed")).toBeVisible();
+  expect(screen.getByText(/Check your app credentials and reconnect/)).toBeVisible();
+  expect(screen.queryByText(/Feishu reported a connection error/)).toBeNull();
+});

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeviceId } from "../../shared/api.ts";
 import { askOf, type ConversationId, type Message, type PmId, type SessionId, type WorkerId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { FeishuCardId, FeishuChatId, FeishuMessageId } from "../../shared/feishu.ts";
@@ -35,6 +36,7 @@ import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
 import { createSessionStore } from "../store/index.ts";
 import { migrate } from "../store/migrate.ts";
+import type { CenterLease } from "../mesh/lease.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import { decodeFeishuActionValue } from "./cards.ts";
 import { feishuChatMarker } from "./chats.ts";
@@ -45,7 +47,7 @@ import { normalizeFeishuMessageEvent } from "./sdk.ts";
 import { FeishuSetupError } from "./setup.ts";
 import { createFeishuStore } from "./store.ts";
 import { createFakeFeishu, type FakeFeishu } from "./test-helpers.ts";
-import type { FeishuApiResult, FeishuMethod, FeishuRawEvent } from "./transport.ts";
+import { FeishuAuthError, type FeishuApiResult, type FeishuMethod, type FeishuRawEvent } from "./transport.ts";
 
 const OWNER = "ou_owner";
 const GUEST = "ou_guest";
@@ -1270,7 +1272,7 @@ describe("createFeishuService：流式、急停与卡片", () => {
     await settle();
     expect(fake.callsOf("card.update").some((call) => call.card.data.includes("只在新群定稿"))).toBe(true);
     expect(fake.sent.filter((entry) => entry.chatId === newChat)).toHaveLength(1);
-    expect(svc.setup.status().lastError).not.toContain("FOREIGN KEY");
+    expect(svc.setup.status().lastError).toBeNull();
   });
 
   it("定稿清掉续期计时器，已结束的停止按钮不能影响下一轮", async () => {
@@ -3923,5 +3925,541 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     if (!settled) fake.handlers!.onDisconnected("drain deadlocked lane before close");
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["先发的断网一", "再发的断网二", "最后发的实时三"]);
     expect(settled).toBe(true);
+  });
+});
+
+describe("createFeishuService：lastError 恢复清零与 auth_failed 保护", () => {
+  const makeFakeLease = (initialHolding: boolean) => {
+    let holding = initialHolding;
+    const listeners = new Set<(holder: DeviceId | null) => void>();
+    const selfId = DEVICE.id as DeviceId;
+    const peerId = "99999999-8888-7777-6666-555555555555" as DeviceId;
+    const lease: CenterLease = {
+      holding: () => holding,
+      holder: () => (holding ? selfId : peerId),
+      refresh: () => {},
+      onChange: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      close: async () => {},
+    };
+    return {
+      lease,
+      setHolding: (next: boolean) => {
+        holding = next;
+        for (const fn of listeners) fn(holding ? selfId : peerId);
+      },
+    };
+  };
+
+  it("WS 断线期间在途 HTTP 报错覆盖 lastError 后，重连成功清零 lastError", async () => {
+    await connect();
+    const originalCall = fake.call.bind(fake);
+    let reachedHttp!: () => void;
+    const httpEntered = new Promise<void>((resolve) => { reachedHttp = resolve; });
+    let rejectInflight!: (error: Error) => void;
+    const inflightGate = new Promise<never>((_, reject) => { rejectInflight = reject; });
+    let intercepted = false;
+    fake.call = async (method, args) => {
+      if (method === "chat.create" && !intercepted) {
+        intercepted = true;
+        reachedHttp();
+        return inflightGate;
+      }
+      return originalCall(method, args);
+    };
+
+    ledger.createPm({ name: "在途建群", persona: "" });
+    await httpEntered;
+
+    fake.handlers!.onDisconnected("ws network drop");
+    expect(svc.setup.status().lastError).toBe("ws network drop");
+
+    rejectInflight(new Error("socket hang up"));
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBe("ws network drop"));
+    expect(svc.setup.status().lastError).not.toBeNull();
+
+    fake.call = originalCall;
+    fake.handlers!.onConnected();
+    // Assert synchronously before runControl executes so removing onConnected's clear must fail.
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+    await settle();
+
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+  });
+
+  it("首次 startWs 失败后重连成功（downSince 为空），清零 lastError", async () => {
+    await connect();
+    await svc.close();
+
+    const originalStart = fake.start.bind(fake);
+    const originalCall = fake.call.bind(fake);
+    let attempts = 0;
+    fake.start = async (handlers) => {
+      attempts++;
+      if (attempts === 1) throw new Error("initial ws handshake timeout");
+      return originalStart(handlers);
+    };
+
+    svc = makeService();
+    await svc.start();
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBeNull());
+    expect(svc.setup.status().state).toBe("connecting");
+
+    let releaseScopes!: () => void;
+    const scopesGate = new Promise<void>((resolve) => { releaseScopes = resolve; });
+    fake.call = async (method, args) => {
+      if (method === "application.scopes") await scopesGate;
+      return originalCall(method, args);
+    };
+
+    try {
+      await svc.syncLeaseConnection();
+      // Assert before runControl finishes application.scopes so removing onConnected's clear must fail.
+      expect(svc.setup.status().state).toBe("connected");
+      expect(svc.setup.status().lastError).toBeNull();
+    } finally {
+      fake.call = originalCall;
+      releaseScopes();
+    }
+    await settle();
+
+    expect(svc.setup.status().lastError).toBeNull();
+  });
+
+  it("多设备 lease 切到 HTTP-only 模式时（含 WS 断线与 startWs 失败场景）清零 lastError", async () => {
+    const fakeLease = makeFakeLease(true);
+    svc = makeService({ lease: fakeLease.lease });
+    await connect();
+
+    fake.handlers!.onDisconnected("ws dropped before handoff");
+    expect(svc.setup.status().state).toBe("connecting");
+    expect(svc.setup.status().lastError).toBe("ws dropped before handoff");
+
+    const originalStop = fake.stop.bind(fake);
+    let enteredStop!: () => void;
+    const stopEntered = new Promise<void>((resolve) => { enteredStop = resolve; });
+    let releaseStop!: () => void;
+    const stopGate = new Promise<void>((resolve) => { releaseStop = resolve; });
+    fake.stop = async () => {
+      enteredStop();
+      await stopGate;
+      return originalStop();
+    };
+
+    fakeLease.setHolding(false);
+    const handoff = svc.syncLeaseConnection();
+    try {
+      await stopEntered;
+      // Assert while transport.stop() is still pending (before serveOverHttp and runControl run) so removing stopWs's clear must fail.
+      expect(svc.setup.status().lastError).toBeNull();
+    } finally {
+      fake.stop = originalStop;
+      releaseStop();
+    }
+    await handoff;
+    await settle();
+
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+
+    const originalStart = fake.start.bind(fake);
+    const originalCall = fake.call.bind(fake);
+    fake.start = async () => { throw new Error("ws failed on regain"); };
+    fakeLease.setHolding(true);
+    await svc.syncLeaseConnection();
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBeNull());
+    expect(svc.setup.status().state).toBe("connecting");
+
+    let releaseScopes!: () => void;
+    const scopesGate = new Promise<void>((resolve) => { releaseScopes = resolve; });
+    fake.call = async (method, args) => {
+      if (method === "application.scopes") await scopesGate;
+      return originalCall(method, args);
+    };
+
+    fake.start = originalStart;
+    fakeLease.setHolding(false);
+    try {
+      await svc.syncLeaseConnection();
+      // wsStarted was false so stopWs is skipped and runControl is blocked on scopes; removing serveOverHttp's clear must fail.
+      expect(svc.setup.status().state).toBe("connected");
+      expect(svc.setup.status().lastError).toBeNull();
+    } finally {
+      fake.call = originalCall;
+      releaseScopes();
+    }
+    await settle();
+
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+  });
+
+  it("runControl 瞬时重试、附件 uploadWithRetry 重试和 resync() 全成功后均清零 lastError", async () => {
+    await connect();
+
+    // 1) runControl transient retry recovery
+    fake.failNext["chat.create"] = new Error("transient chat create timeout");
+    const created = ledger.createPm({ name: "瞬时重试群", persona: "" });
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBeNull());
+    await vi.waitFor(() => expect(store().chatOfTarget({ kind: "pm", pmId: created.pm.id })).not.toBeNull(), {
+      timeout: FEISHU_CONTROL_RETRY_MS * 4,
+    });
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 2) uploadWithRetry transient retry recovery
+    const out = join(root, "retry-upload");
+    mkdirSync(out, { recursive: true });
+    const imgPath = join(out, "retry.png");
+    writeFileSync(imgPath, Buffer.from("89504e470d0a1a0a", "hex"));
+    let uploadAttempts = 0;
+    fake.beforeUpload = async () => {
+      uploadAttempts++;
+      if (uploadAttempts === 1) throw new Error("transient upload reset");
+    };
+    ev(lin.sessionId, { type: "agent.text", uuid: "upload-retry", text: `看图 [retry.png](${imgPath})`, at: Date.now() });
+    await vi.waitFor(() => expect(uploadAttempts).toBe(2), { timeout: FEISHU_CONTROL_RETRY_MS * 4 });
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+    fake.beforeUpload = null;
+
+    // 3) resync() clears stale non-auth error once all steps succeed
+    fake.failNext["message.create"] = { code: 230099, msg: "bad card payload", httpStatus: 400 };
+    ev(lin.sessionId, { type: "agent.text", uuid: "stale-reject", text: "触发一次业务拒收", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230099");
+
+    const after = await svc.setup.resync();
+    expect(after.state).toBe("connected");
+    expect(after.lastError).toBeNull();
+  });
+
+  it("auth_failed 状态下重连回调、切 HTTP-only 或 resync() 均不得误清 lastError", async () => {
+    const fakeLease = makeFakeLease(true);
+    svc = makeService({ lease: fakeLease.lease });
+    await connect();
+
+    const staleHandlers = fake.handlers!;
+    fake.failNext["chat.create"] = new FeishuAuthError(99991663, "token invalid");
+    ledger.createPm({ name: "触发凭证失效", persona: "" });
+    await settle();
+
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+
+    await expect(svc.setup.resync()).rejects.toThrow(FeishuSetupError);
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+
+    fakeLease.setHolding(false);
+    await svc.syncLeaseConnection();
+    await settle();
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+
+    staleHandlers.onConnected();
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+  });
+
+  it("lastErrorSeq 保护：runControl 与 resync() 本轮再遇同错误码（232018）不得误清本轮新错", async () => {
+    await connect();
+
+    // Seed lastError with 232018 from an earlier chat.update rejection
+    db.run("UPDATE pms SET name = '小林一' WHERE id = ?", lin.pmId);
+    fake.failNext["chat.update"] = { code: 232018, msg: "no permission to update chat", httpStatus: 400 };
+    ledger.editPersona(lin.pmId, { text: "seed" }, { kind: "user" });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("232018");
+
+    // 1) runControl encounters a NEW 232018 rejection (identical error text) in this round
+    db.run("UPDATE pms SET name = '阿周一' WHERE id = ?", zhou.pmId);
+    fake.failNext["chat.update"] = { code: 232018, msg: "no permission to update chat", httpStatus: 400 };
+    ledger.editPersona(zhou.pmId, { text: "sync-same-code" }, { kind: "user" });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("232018");
+
+    // 2) resync() encounters a NEW 232018 rejection (identical error text) in this round
+    db.run("UPDATE pms SET name = '阿周二' WHERE id = ?", zhou.pmId);
+    fake.failNext["chat.update"] = { code: 232018, msg: "no permission to update chat", httpStatus: 400 };
+    const mid = await svc.setup.resync();
+    expect(mid.lastError).toContain("232018");
+
+    // 3) Next clean resync() with no new error clears the stale 232018
+    const clean = await svc.setup.resync();
+    expect(clean.lastError).toBeNull();
+  });
+
+  function createLogWaiter() {
+    const logs: string[] = [];
+    const waiters: ((line: string) => void)[] = [];
+    return {
+      log: (line: string) => {
+        logs.push(line);
+        for (const fn of [...waiters]) fn(line);
+      },
+      wait: (needle: string) =>
+        logs.some((line) => line.includes(needle))
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              waiters.push((line) => {
+                if (line.includes(needle)) resolve();
+              });
+            }),
+    };
+  }
+
+  function createCallObserver() {
+    const originalCall = fake.call.bind(fake);
+    const waiters: ((method: FeishuMethod, args: Record<string, unknown>) => void)[] = [];
+    fake.call = async (method, args) => {
+      const res = await originalCall(method, args);
+      for (const fn of [...waiters]) fn(method, args);
+      return res;
+    };
+    return {
+      wait: (predicate: (method: FeishuMethod, args: Record<string, unknown>) => boolean) =>
+        new Promise<void>((resolve) => {
+          const check = (method: FeishuMethod, args: Record<string, unknown>) => {
+            if (!predicate(method, args)) return;
+            const idx = waiters.indexOf(check);
+            if (idx >= 0) waiters.splice(idx, 1);
+            resolve();
+          };
+          waiters.push(check);
+        }),
+      restore: () => {
+        fake.call = originalCall;
+      },
+    };
+  }
+
+  it("lastErrorSeq 保护：并发附件上传重试成功不得吞掉同文案的更新网络错误", async () => {
+    const logWaiter = createLogWaiter();
+    svc = makeService({ attachWaitMs: 0, log: logWaiter.log });
+    await connect();
+
+    const out = join(root, "concurrent-uploads-seq");
+    mkdirSync(out, { recursive: true });
+    const imgA = join(out, "a.png");
+    writeFileSync(imgA, Buffer.from("89504e470d0a1a0a", "hex"));
+
+    const calls = createCallObserver();
+    let uploadAttempts = 0;
+    fake.beforeUpload = async () => {
+      uploadAttempts++;
+      if (uploadAttempts === 1) throw new Error("upload A transient reset");
+    };
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const aHostSent = calls.wait((method, args) => method === "message.create" && args.receive_id === chatOf(lin.pmId));
+      const aFailed = logWaiter.wait("upload A transient reset");
+      ev(lin.sessionId, { type: "agent.text", uuid: "upload-a-seq", text: `图A [a.png](${imgA})`, at: Date.now() });
+      await Promise.all([aHostSent, aFailed]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(vi.getTimerCount()).toBe(1);
+      const errText = svc.setup.status().lastError;
+      expect(errText).not.toBeNull();
+
+      // Trigger a newer transient network error with identical user-facing text while upload A is in retry backoff.
+      running(zhou.sessionId);
+      ev(zhou.sessionId, { type: "turn.started", at: Date.now() });
+      fake.failNext["card.create"] = new Error("concurrent stream open reset");
+      const streamFailed = logWaiter.wait("concurrent stream open reset");
+      ev(zhou.sessionId, { type: "agent.text_delta", delta: "同文案更新网络错误", at: Date.now() });
+      await streamFailed;
+      expect(svc.setup.status().lastError).toBe(errText);
+
+      // Upload A retries and succeeds; its clearLinkError(seq) must not swallow the newer identical-text error.
+      const aCardUpdated = calls.wait(
+        (method, args) => method === "card.update" && imgKeysOf(String((args.card as { data?: string } | undefined)?.data ?? "")).length === 1,
+      );
+      await vi.advanceTimersByTimeAsync(FEISHU_CONTROL_RETRY_MS);
+      await aCardUpdated;
+      expect(uploadAttempts).toBe(2);
+      expect(svc.setup.status().lastError).toBe(errText);
+
+      // Once the newer stream error itself recovers, lastError clears.
+      ev(zhou.sessionId, { type: "agent.text", uuid: "stream-seq-recover", text: "流式恢复定稿", at: Date.now() });
+      await settle();
+      expect(svc.setup.status().lastError).toBeNull();
+    } finally {
+      fake.beforeUpload = null;
+      calls.restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { firstFail: "a" as const, secondFail: "b" as const },
+    { firstFail: "b" as const, secondFail: "a" as const },
+  ])("并发附件上传重试（先 $firstFail 后 $secondFail 报错）：先恢复的附件不得提前清零仍在重试的错误", async ({ firstFail }) => {
+    const logWaiter = createLogWaiter();
+    svc = makeService({ attachWaitMs: 0, log: logWaiter.log });
+    await connect();
+
+    const out = join(root, `concurrent-uploads-${firstFail}`);
+    mkdirSync(out, { recursive: true });
+    const imgA = join(out, "a.png");
+    const imgB = join(out, "b.png");
+    writeFileSync(imgA, Buffer.from("89504e470d0a1a0a", "hex"));
+    writeFileSync(imgB, Buffer.from("89504e470d0a1a0a", "hex"));
+
+    const calls = createCallObserver();
+    const attempts = new Map<string, number>();
+    let bSecondEntered!: () => void;
+    const waitBSecondEntered = new Promise<void>((resolve) => { bSecondEntered = resolve; });
+    let releaseSecondB!: () => void;
+    const gateSecondB = new Promise<void>((resolve) => { releaseSecondB = resolve; });
+
+    fake.beforeUpload = async (input) => {
+      const path = "path" in input ? input.path : "";
+      const key = path.endsWith("a.png") ? "a" : path.endsWith("b.png") ? "b" : "other";
+      const n = (attempts.get(key) ?? 0) + 1;
+      attempts.set(key, n);
+      if (key === "a" && n === 1) throw new Error("upload A transient reset");
+      if (key === "b" && n === 1) throw new Error("upload B transient reset");
+      if (key === "b" && n === 2) {
+        bSecondEntered();
+        await gateSecondB;
+      }
+    };
+
+    const triggerAndWaitFirstFail = async (which: "a" | "b") => {
+      const chatId = which === "a" ? chatOf(lin.pmId) : chatOf(zhou.pmId);
+      const needle = which === "a" ? "upload A transient reset" : "upload B transient reset";
+      const hostSent = calls.wait((method, args) => method === "message.create" && args.receive_id === chatId);
+      const failed = logWaiter.wait(needle);
+      if (which === "a") ev(lin.sessionId, { type: "agent.text", uuid: `upload-a-${firstFail}`, text: `图A [a.png](${imgA})`, at: Date.now() });
+      else ev(zhou.sessionId, { type: "agent.text", uuid: `upload-b-${firstFail}`, text: `图B [b.png](${imgB})`, at: Date.now() });
+      await Promise.all([hostSent, failed]);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const secondKey = firstFail === "a" ? "b" : "a";
+      await triggerAndWaitFirstFail(firstFail);
+      expect(vi.getTimerCount()).toBe(1);
+
+      await triggerAndWaitFirstFail(secondKey);
+      expect(vi.getTimerCount()).toBe(2);
+
+      // Advance backoff: upload A succeeds completely while upload B is still blocked on attempt 2.
+      const aCardUpdated = calls.wait(
+        (method, args) => method === "card.update" && imgKeysOf(String((args.card as { data?: string } | undefined)?.data ?? "")).length === 1,
+      );
+      await vi.advanceTimersByTimeAsync(FEISHU_CONTROL_RETRY_MS);
+      await Promise.all([aCardUpdated, waitBSecondEntered]);
+      expect(attempts.get("a")).toBe(2);
+      expect(attempts.get("b")).toBe(2);
+      expect(svc.setup.status().lastError).not.toBeNull();
+
+      releaseSecondB();
+      await settle();
+      expect(svc.setup.status().lastError).toBeNull();
+    } finally {
+      releaseSecondB();
+      fake.beforeUpload = null;
+      calls.restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("openStreamCard 瞬时失败经 finalizeSegment 或下次 openStreamCard 恢复后清零 lastError，同时守住 4xx 与 auth_failed 契约", async () => {
+    await connect();
+
+    // 1) openStreamCard transient failure -> recovered by finalizeSegment
+    running(lin.sessionId);
+    ev(lin.sessionId, { type: "turn.started", at: Date.now() });
+    fake.failNext["card.create"] = new Error("transient stream open hangup");
+    ev(lin.sessionId, { type: "agent.text_delta", delta: "流式开卡先抖一下", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).not.toBeNull();
+
+    ev(lin.sessionId, { type: "agent.text", uuid: "stream-open-recover-final", text: "最终定稿送达", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 2) openStreamCard transient failure -> recovered by next openStreamCard before segment_done
+    running(zhou.sessionId);
+    ev(zhou.sessionId, { type: "turn.started", at: Date.now() });
+    fake.failNext["card.create"] = new Error("transient stream open reset 2");
+    ev(zhou.sessionId, { type: "agent.text_delta", delta: "第一次开卡失败", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).not.toBeNull();
+
+    ev(zhou.sessionId, { type: "agent.text_delta", delta: "第二次开卡成功", at: Date.now() });
+    await vi.waitFor(() => expect(svc.setup.status().lastError).toBeNull());
+    await settle();
+
+    ev(zhou.sessionId, { type: "agent.text", uuid: "stream-open-recover-next", text: "第一次开卡失败第二次开卡成功", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 3) 4xx rejection in openStreamCard is NOT auto-cleared by finalizeSegment (4xx contract)
+    fake.failNext["card.create"] = { code: 230099, msg: "bad stream card", httpStatus: 400 };
+    ev(lin.sessionId, { type: "agent.text_delta", delta: "业务拒收开卡", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230099");
+
+    ev(lin.sessionId, { type: "agent.text", uuid: "stream-open-4xx-keep", text: "定稿送达但不清 4xx", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230099");
+    await svc.setup.resync();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 4) Transient openStreamCard failure followed by a new 4xx inside finalizeSegment keeps the new 4xx
+    fake.failNext["card.create"] = new Error("transient open before final 4xx");
+    ev(lin.sessionId, { type: "agent.text_delta", delta: "瞬时开卡失败", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).not.toBeNull();
+
+    fake.failNext["message.create"] = { code: 230098, msg: "bad final payload", httpStatus: 400 };
+    ev(lin.sessionId, { type: "agent.text", uuid: "stream-open-then-final-4xx", text: "定稿遇 4xx", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230098");
+    await svc.setup.resync();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 5) FeishuAuthError in openStreamCard enters auth_failed and never clears
+    fake.failNext["card.create"] = new FeishuAuthError(99991663, "token invalid on stream open");
+    ev(lin.sessionId, { type: "agent.text_delta", delta: "鉴权失败", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+  });
+
+  it("入站 drain 瞬时网络错误经后续成功入站任务恢复后清零 lastError，同时保留 4xx 拒收", async () => {
+    await connect();
+    const chat = chatOf(lin.pmId);
+
+    // 1) Transient network failure during inbound /群设置 (postPolicyCard)
+    fake.failNext["card.create"] = new Error("transient inbound policy card error");
+    say(chat, "/群设置");
+    await settle();
+    expect(svc.setup.status().lastError).not.toBeNull();
+
+    // Subsequent inbound task succeeds cleanly -> clears transient inbound error
+    say(chat, "/群设置");
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 2) 4xx rejection during inbound task stays until resync()
+    fake.failNext["card.create"] = { code: 230097, msg: "policy card rejected", httpStatus: 400 };
+    say(chat, "/群设置");
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230097");
+
+    say(chat, "正常入站消息不应清掉 4xx");
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230097");
+
+    await svc.setup.resync();
+    expect(svc.setup.status().lastError).toBeNull();
   });
 });

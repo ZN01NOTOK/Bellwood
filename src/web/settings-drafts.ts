@@ -2,6 +2,12 @@ import { useCallback, useMemo, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 
+export interface ProviderSheetTarget {
+  readonly deviceKey: DeviceKey;
+  readonly vendor: AgentVendor;
+  readonly mode?: ProviderSheet["mode"];
+}
+
 export type ProviderSheet =
   | {
       deviceKey: DeviceKey;
@@ -15,19 +21,38 @@ export type ProviderSheet =
       returnToAccount: boolean;
     };
 
+export function matchesProviderSheet(sheet: ProviderSheet | null, target: ProviderSheetTarget): boolean {
+  return (
+    sheet !== null &&
+    sheet.deviceKey === target.deviceKey &&
+    sheet.vendor === target.vendor &&
+    (target.mode === undefined || sheet.mode === target.mode)
+  );
+}
+
 export function useProviderSheet() {
   const [sheet, open] = useState<ProviderSheet | null>(null);
-  const setMode = useCallback((mode: ProviderSheet["mode"], returnToAccount = false) => {
+  const setMode = useCallback(
+    (mode: ProviderSheet["mode"], returnToAccount = false, target?: ProviderSheetTarget) => {
+      open((current) => {
+        if (current === null) return null;
+        if (target !== undefined && !matchesProviderSheet(current, target)) return current;
+        if (mode === "account") {
+          return current.mode === "account" ? current : { deviceKey: current.deviceKey, vendor: current.vendor, mode: "account" };
+        }
+        if (current.mode === "signin" && current.returnToAccount === returnToAccount) return current;
+        return { deviceKey: current.deviceKey, vendor: current.vendor, mode: "signin", returnToAccount };
+      });
+    },
+    [],
+  );
+  const close = useCallback((target?: ProviderSheetTarget) => {
     open((current) => {
       if (current === null) return null;
-      if (mode === "account") {
-        return current.mode === "account" ? current : { deviceKey: current.deviceKey, vendor: current.vendor, mode: "account" };
-      }
-      if (current.mode === "signin" && current.returnToAccount === returnToAccount) return current;
-      return { deviceKey: current.deviceKey, vendor: current.vendor, mode: "signin", returnToAccount };
+      if (target !== undefined && !matchesProviderSheet(current, target)) return current;
+      return null;
     });
   }, []);
-  const close = useCallback(() => open(null), []);
   return useMemo(() => ({ sheet, open, setMode, close }), [sheet, setMode, close]);
 }
 

@@ -399,11 +399,13 @@ export function ProviderSignInBody({
   item,
   model,
   mobile = false,
+  isActive,
   onDone,
 }: {
   item: ProviderStatusItem;
   model: ProvidersSettingModel;
   mobile?: boolean;
+  isActive?: () => boolean;
   onDone: () => void;
 }) {
   const selection = useAuthMethodSelection(item, model.isRemoteTarget);
@@ -472,6 +474,12 @@ export function ProviderSignInBody({
       });
       const nextFlow = updated?.authFlow ?? null;
       if (!nextFlow) return;
+      if (isActive !== undefined && !isActive()) {
+        if (isProviderAuthFlowActive(nextFlow.phase) && !nextFlow.ownedByOtherClient) {
+          void model.cancelAuth(item.vendor, { flowId: nextFlow.flowId }).catch(() => null);
+        }
+        return;
+      }
       watchedFlowIdRef.current = nextFlow.flowId;
       if (nextFlow.phase === "succeeded") {
         onDone();
@@ -701,10 +709,10 @@ export function ProviderAccountBody({
 
         {showCliVersionRow && (
           <div data-slot="settings-row">
-            <div className={cn(INFO_ROW, "h-7.5 justify-between gap-4")}>
-              <span className="shrink-0 text-minor text-foreground">CLI version</span>
-              {updateRunning ? (
-                <span className="flex min-w-0 items-center gap-3">
+            {updateRunning ? (
+              <div className={cn(INFO_ROW, "flex-wrap items-center gap-x-3 gap-y-1 py-1")}>
+                <span className="flex min-w-0 grow basis-60 items-center justify-between gap-3">
+                  <span className="shrink-0 text-minor text-foreground">CLI version</span>
                   <span
                     title={updateJob.progressLine ?? "Updating…"}
                     className="flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
@@ -712,32 +720,39 @@ export function ProviderAccountBody({
                     <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
                     <StatusShimmer className="min-w-0 truncate" text={updateJob.progressLine ?? "Updating…"} />
                   </span>
-                  <span className="info-actions shrink-0">
-                    {hasUpdateLog && (
-                      <InfoAction aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
-                        {logOpen ? "Hide log" : "Show log"}
-                      </InfoAction>
-                    )}
-                    <InfoAction
-                      disabled={model.busyKey === `cancel-job:${item.vendor}`}
-                      onClick={() => void model.cancelJob(item.vendor, { jobId: updateJob.jobId })}
-                    >
-                      Cancel
-                    </InfoAction>
-                  </span>
                 </span>
-              ) : (
+                <span className="info-actions ml-auto shrink-0">
+                  {hasUpdateLog && (
+                    <InfoAction aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
+                      {logOpen ? "Hide log" : "Show log"}
+                    </InfoAction>
+                  )}
+                  <InfoAction
+                    disabled={model.busyKey === `cancel-job:${item.vendor}`}
+                    onClick={() => void model.cancelJob(item.vendor, { jobId: updateJob.jobId })}
+                  >
+                    Cancel
+                  </InfoAction>
+                </span>
+              </div>
+            ) : (
+              <div className={cn(INFO_ROW, "h-7.5 justify-between gap-4")}>
+                <span className="shrink-0 text-minor text-foreground">CLI version</span>
                 <span className="flex min-w-0 items-center gap-3.5">
-                  {item.version && <span className="info-val shrink-0 text-minor tabular-nums">{item.version}</span>}
+                  {item.version && (
+                    <span title={item.version} className="info-val min-w-0 truncate text-minor tabular-nums">
+                      {item.version}
+                    </span>
+                  )}
                   {item.canUpdate && (
-                    <InfoAction disabled={busyAction !== null} onClick={() => void handleUpdate()}>
+                    <InfoAction className="shrink-0" disabled={busyAction !== null} onClick={() => void handleUpdate()}>
                       {busyAction === "update" && <Loader2 className="size-3.5" aria-hidden="true" />}
                       Update
                     </InfoAction>
                   )}
                 </span>
-              )}
-            </div>
+              </div>
+            )}
             {updateFailed && (
               <>
                 <RowError error={updateJob.error ? { text: "Update failed", raw: updateJob.error } : "Update failed"} />

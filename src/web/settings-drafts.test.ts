@@ -22,6 +22,27 @@ it("keeps one provider sheet in memory, with stable identity until the target or
   }
 });
 
+it("ignores target-scoped close and setMode calls when the sheet moved to another vendor, device, or mode", () => {
+  const { result } = renderHook(useProviderSheet);
+  act(() => result.current.open({ deviceKey: "tokyo", vendor: "codex", mode: "signin", returnToAccount: true }));
+  const opened = result.current.sheet;
+
+  act(() => result.current.close({ deviceKey: "tokyo", vendor: "claude" }));
+  act(() => result.current.close({ deviceKey: "", vendor: "codex" }));
+  act(() => result.current.close({ deviceKey: "tokyo", vendor: "codex", mode: "account" }));
+  expect(result.current.sheet).toBe(opened);
+
+  act(() => result.current.setMode("account", false, { deviceKey: "tokyo", vendor: "claude", mode: "signin" }));
+  act(() => result.current.setMode("account", false, { deviceKey: "", vendor: "codex", mode: "signin" }));
+  expect(result.current.sheet).toBe(opened);
+
+  act(() => result.current.setMode("account", false, { deviceKey: "tokyo", vendor: "codex", mode: "signin" }));
+  expect(result.current.sheet).toEqual({ deviceKey: "tokyo", vendor: "codex", mode: "account" });
+
+  act(() => result.current.close({ deviceKey: "tokyo", vendor: "codex", mode: "account" }));
+  expect(result.current.sheet).toBeNull();
+});
+
 it("replaces an earlier rename when another device starts editing, and clears it on finish", () => {
   const { result } = renderHook(useComputerRename);
   act(() => result.current.start("", "Mac"));

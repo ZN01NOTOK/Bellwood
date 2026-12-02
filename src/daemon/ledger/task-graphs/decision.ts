@@ -20,7 +20,7 @@ import { sandboxApprovalPendingForStep } from "../sandbox-approvals.ts";
 import { formatStepWaitingPmMessage } from "../task-graph-handoff.ts";
 import { stopQueuedDeliveryNotesIn, syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
 import { recomputeGraphProgressIn, wakePmForTurnedIn } from "./progress.ts";
-import { artifactWithoutCheckpoint, hasText, isStoredCheckpoint, readStoredArtifact, serializeArtifact, workerIdsOf } from "./rows.ts";
+import { artifactWithoutCheckpoint, artifactWithoutWaitReason, hasText, isStoredCheckpoint, readStoredArtifact, serializeArtifact, workerIdsOf } from "./rows.ts";
 import { buildGraphMaps, hasPendingStepAsk, isGraphAllSettled, loadGraph, publishGraphIn, stepPosition, touchGraph } from "./store.ts";
 import { formatCheckpointRejectionMessage, formatWorkerDecisionMessage, turnedListText } from "./text.ts";
 import { emptyProgress, type ProgressResult, type TaskGraphCtx, type TaskGraphDbRow, type TaskNodeDbRow } from "./types.ts";
@@ -185,7 +185,8 @@ function sendToWorkerIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionT
   });
   if (delivered === null) return null;
   g.db.run(
-    "UPDATE task_graph_steps SET status = 'running', waiting_for = NULL, decision_json = ?, updated_at = ? WHERE id = ?",
+    "UPDATE task_graph_steps SET status = 'running', waiting_for = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
+    artifactWithoutWaitReason(node),
     JSON.stringify(decisionFor(run, input.choice)),
     t,
     node.id,
@@ -199,7 +200,8 @@ function sendToWorkerIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionT
 function handBackToPmIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, questionText: string): DecisionResult {
   const { graphRow, node, input, t } = run;
   g.db.run(
-    "UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'pm', active_worker_id = NULL, decision_json = ?, updated_at = ? WHERE id = ?",
+    "UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'pm', active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
+    artifactWithoutWaitReason(node),
     JSON.stringify(decisionFor(run, input.choice)),
     t,
     node.id,
@@ -247,8 +249,9 @@ function settleStepIn(g: TaskGraphCtx, p: Pending, run: DecisionRun, upsDone: bo
   const wasAllSettled = isGraphAllSettled(g.db, graphRow.id);
   const nextStatus: TaskNodeStatus = !upsDone || hasText(node.brief) ? "pending" : "done";
   g.db.run(
-    "UPDATE task_graph_steps SET status = ?, waiting_for = NULL, active_worker_id = NULL, decision_json = ?, updated_at = ? WHERE id = ?",
+    "UPDATE task_graph_steps SET status = ?, waiting_for = NULL, active_worker_id = NULL, artifact_json = ?, decision_json = ?, updated_at = ? WHERE id = ?",
     nextStatus,
+    artifactWithoutWaitReason(node),
     JSON.stringify(decisionFor(run, input.choice)),
     t,
     node.id,

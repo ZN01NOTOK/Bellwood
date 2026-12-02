@@ -16,7 +16,7 @@ import {
   renderGraphStepTask,
 } from "../task-graph-handoff.ts";
 import { userBlockedPmNote } from "../user-blockers.ts";
-import { decisionOf, hasText, readyOutcomeOf, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, hasText, readyOutcomeOf, workerIdsOf } from "./rows.ts";
 import { admitStep, queueStep, unqueueSteps } from "./slots.ts";
 import { validateDagAndOrder } from "./spec.ts";
 import { buildGraphMaps, hasPendingStepAsk, touchGraph } from "./store.ts";
@@ -49,20 +49,25 @@ type StepPos = { index: number; total: number };
 type PmRow = NonNullable<ReturnType<LedgerPersona["pmRow"]>>;
 type DispatchPrep = { directUpstreams: ReturnType<typeof collectDirectUpstreams>; renderedTask: string };
 
-function setStepState(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, status: string, waitingFor: string | null): void {
+function setStepState(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, status: string, waitingFor: string | null, waitReason?: "failed"): void {
+  const artifactJson = waitReason !== undefined ? artifactWithWaitReason(node, waitReason) : artifactWithoutWaitReason(node, true);
   node.status = status;
   node.waiting_for = waitingFor;
-  g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, updated_at = ? WHERE id = ?", status, waitingFor, run.t, node.id);
+  node.artifact_json = artifactJson;
+  g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?", status, waitingFor, artifactJson, run.t, node.id);
 }
 
 function retractIfUpstreamReopened(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow): boolean {
   if (node.status !== "waiting" || node.active_worker_id !== null || workerIdsOf(node).length > 0 || node.decision_json !== null) {
     return false;
   }
+  const artifactJson = artifactWithoutWaitReason(node);
   node.status = "pending";
   node.waiting_for = null;
+  node.artifact_json = artifactJson;
   g.db.run(
-    "UPDATE task_graph_steps SET status = 'pending', waiting_for = NULL, updated_at = ? WHERE id = ?",
+    "UPDATE task_graph_steps SET status = 'pending', waiting_for = NULL, artifact_json = ?, updated_at = ? WHERE id = ?",
+    artifactJson,
     run.t,
     node.id,
   );
@@ -133,11 +138,13 @@ function markDispatched(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, 
   const prevIds = workerIdsOf(node);
   const nextIds = prevIds.includes(workerId) ? prevIds : [...prevIds, workerId];
   const sandboxPending = sandboxApprovalPendingForStep(g.db, node.id);
+  const artifactJson = artifactWithoutWaitReason(node);
   node.status = sandboxPending ? "waiting" : "running";
   node.waiting_for = sandboxPending ? "user" : null;
   node.skipped = 0;
   node.active_worker_id = workerId;
   node.worker_ids_json = JSON.stringify(nextIds);
+  node.artifact_json = artifactJson;
   g.db.run(
     `UPDATE task_graph_steps
         SET status = ?,
@@ -145,12 +152,14 @@ function markDispatched(g: TaskGraphCtx, run: ProgressRun, node: TaskNodeDbRow, 
             skipped = 0,
             active_worker_id = ?,
             worker_ids_json = ?,
+            artifact_json = ?,
             updated_at = ?
       WHERE id = ?`,
     node.status,
     node.waiting_for,
     workerId,
     node.worker_ids_json,
+    artifactJson,
     run.t,
     node.id,
   );
@@ -176,7 +185,7 @@ function onDispatchErrorIn(g: TaskGraphCtx, p: Pending, run: ProgressRun, node: 
     return;
   }
   const reason = error instanceof Error ? error.message : String(error);
-  setStepState(g, run, node, "waiting", "pm");
+  setStepState(g, run, node, "waiting", "pm", "failed");
   run.result.dispatchFailed.push({ key: node.node_key, title: node.title, index: pos.index, total: pos.total, reason });
   if (run.callerSession == null) {
     wakeGraphPmIn(g, p, graphRow, {

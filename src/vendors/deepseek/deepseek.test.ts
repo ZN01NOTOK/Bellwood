@@ -49,6 +49,7 @@ import {
   deepseekCatalogProbe,
   hasDeepSeekLocalCredentials,
 } from "./catalog.ts";
+import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/win32/mxc-readonly.ts";
 import deepseekDaemon from "./daemon.ts";
 import {
   DEEPSEEK_DEFAULT_PERSONA_PREFIX,
@@ -61,6 +62,7 @@ import {
   buildDeepSeekSystemPromptPatch,
   classifyDeepSeekTurnError,
   createDeepSeekDriver,
+  deepSeekReadonlyStateDirOf,
   ensureDeepSeekProfile,
   escapeDshPromptTemplate,
   isDeepSeekSessionNotFoundError,
@@ -877,15 +879,48 @@ rl.on("line", (line) => {
     expect(outcomes).toEqual({
       "tc-read": "allow-always",
       "tc-bash": "allow-always",
-      "tc-pwsh-write-list": "reject-once",
+      "tc-pwsh-write-list": "allow-always",
       "tc-write": "reject-once",
       "tc-todo": "reject-once",
       "tc-mcp-ro": "allow-always",
       "tc-mcp-unmarked": "reject-once",
     });
     expect(DEEPSEEK_WRITE_TOOL_NAMES).toEqual(
-      expect.arrayContaining(["write", "edit", "apply_patch", "todo_write", "create_goal", "pwsh"]),
+      expect.arrayContaining(["write", "edit", "apply_patch", "todo_write", "create_goal", "terminal_open"]),
     );
+    expect(DEEPSEEK_WRITE_TOOL_NAMES).not.toContain("pwsh");
+  });
+
+  it("V-02: dsh-readonly-state 放在独立 tmpDir（位于 <dataDir> 外），经 Windows MXC 策略过滤后仍保留在 readwritePaths", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-hub-dsh-mxc-")));
+    try {
+      const dataDir = join(root, "data");
+      const launchDir = join(dataDir, "state", "launch", "9");
+      const sessionTmp = join(root, "session-tmp-9");
+      mkdirSync(launchDir, { recursive: true });
+      mkdirSync(sessionTmp, { recursive: true });
+      const stateDir = deepSeekReadonlyStateDirOf({
+        promptFile: join(launchDir, "prompt.md"),
+        tmpDir: sessionTmp,
+        env: {},
+        fingerprint: "fp",
+      });
+      mkdirSync(stateDir, { recursive: true });
+      expect(stateDir).toBe(join(sessionTmp, "dsh-readonly-state"));
+
+      const policy = buildWin32MxcFilesystemPolicy(
+        {
+          tmpDir: sessionTmp,
+          protectedRoots: [dataDir],
+          writableDirs: [stateDir],
+          secretPaths: [],
+        },
+        { driveRoots: [root] },
+      );
+      expect(policy.readwritePaths).toContain(stateDir);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("ensureDeepSeekProfile：profile 没初始化时在沙箱外跑一次 dsh --profile acp --dump-config，已初始化不再跑", () => {

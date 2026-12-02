@@ -25,6 +25,7 @@ import { launchFingerprint } from "../../shared/launch.ts";
 import { removeSessionLaunchDir, sessionLaunchDir } from "../../shared/paths.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
 import { dataDirDenyList, osSandboxAvailable, toolLayerReadScope } from "../driver/write-scope.ts";
+import { normalizePathForComparison } from "../platform/index.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { buildCatalogSystemPrompt } from "../project-catalog/prompt.ts";
 import { buildRouterSystemPrompt } from "./prompt.ts";
@@ -50,7 +51,7 @@ export function assertRouterSessionSandbox(session: AgentSessionRow, routerHomeD
   if (session.role !== "assistant") {
     throw new Error(`Router sandbox requires role === "assistant", got "${session.role}"`);
   }
-  if (realpathOr(session.cwd) !== routerHomeDir) {
+  if (normalizePathForComparison(realpathOr(session.cwd)) !== normalizePathForComparison(routerHomeDir)) {
     throw new Error(`Router sandbox requires cwd === "${routerHomeDir}" (router-home), got "${session.cwd}"`);
   }
   if (session.addDirs.length > 0) {
@@ -67,6 +68,8 @@ export interface RouterSandboxLaunchOptions {
   stateDir: string;
   protectedRoots?: readonly string[];
   homeDir?: string;
+  env?: Record<string, string | undefined>;
+  platform?: NodeJS.Platform;
   osSandboxed?: boolean | (() => boolean);
   tokens: Pick<SessionTokens, "issue">;
   hubSock: string;
@@ -107,6 +110,7 @@ export function prepareRouterSandboxLaunch(
   const readonlyPolicy = buildReadonlyPolicy({
     homeDir,
     stateDir,
+    ...(options.env ? { env: options.env } : {}),
     ...(options.protectedRoots && options.protectedRoots.length > 0
       ? { protectedRoots: [dataDir, ...options.protectedRoots] }
       : {}),
@@ -126,6 +130,7 @@ export function prepareRouterSandboxLaunch(
           ...(dispatch ? { hubSock: options.hubSock } : {}),
           stateDir,
           osSandboxed,
+          platform: options.platform ?? process.platform,
           ...(capabilities === undefined ? {} : { capabilities }),
         })
       : undefined;

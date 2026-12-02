@@ -1,4 +1,10 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/win32/mxc-readonly.ts";
+import { claudeReadonlyReadableFiles } from "./driver.ts";
 import {
   DEFAULT_PERMISSION_MODE,
   FORK_DENY_ALL_HOOK,
@@ -44,10 +50,23 @@ describe("buildSessionSettings：Worker", () => {
     expect(worker).toEqual({ ...pm, permissions: { ...pm.permissions, deny: [stateDeny] }, autoMemoryEnabled: false });
   });
 
-  it("state/ 的拒绝规则：// 开头的绝对路径，结尾的 / 去掉，特殊字符转义", () => {
+  it("state/ 的拒绝规则：// 开头的绝对路径，结尾的 / 去掉，特殊字符转义，Windows 反斜杠归一化", () => {
     expect(stateDirDenyRule("/Users/u/.agent-hub/state")).toBe(stateDeny);
     expect(stateDirDenyRule("/Users/u/.agent-hub/state/")).toBe(stateDeny);
     expect(stateDirDenyRule("/Users/u/a[1]/state")).toBe("Edit(//Users/u/a\\[1\\]/state/**)");
+    expect(stateDirDenyRule("C:\\Users\\Alice\\.agent-hub\\state\\")).toBe("Edit(//C:/Users/Alice/.agent-hub/state/**)");
+    expect(stateDirDenyRule("C:\\Users\\a[1]\\.agent-hub\\state")).toBe("Edit(//C:/Users/a\\[1\\]/.agent-hub/state/**)");
+  });
+
+  it("V-08: win32 非只读设置清空 allowUnixSockets，不把命名管道填入 Unix socket 白名单", () => {
+    const winPm = buildSessionSettings({
+      role: "pm",
+      hubSock: "\\\\.\\pipe\\fusa-test-hub",
+      stateDir: "C:\\Users\\Alice\\.agent-hub\\state",
+      osSandboxed: false,
+      platform: "win32",
+    });
+    expect(winPm.sandbox).toEqual({ network: { allowUnixSockets: [] } });
   });
 
   it("包进 OS 沙箱的 Worker 关掉 claude 自带的沙箱（不能嵌套）；没包的、项目经理不写，照用户设置", () => {
@@ -113,10 +132,53 @@ describe("buildSessionSettings：只读（claude 用自带沙箱，翻译见 rea
     expect(b.permissions.allow).not.toContain("Bash(*)");
     expect((b.sandbox as { filesystem: { denyWrite: string[] } }).filesystem.denyWrite).toEqual(["/w/cwd", "/w/main"]);
   });
+  it("V-04 & V-03: Windows 只读权限规则归一化反斜杠，且 Windows MXC 只读沙箱通过 readableFiles 放行 Claude 自身凭据", () => {
+    const winPolicy = buildReadonlyPolicy({ homeDir: "C:\\Users\\Alice", stateDir: "C:\\Users\\Alice\\.agent-hub\\state" });
+    const { deny } = claudeReadonlyPermissions(winPolicy);
+    expect(deny).toContain("Read(//C:/Users/Alice/.claude.json)");
+    expect(deny).toContain("Read(//C:/Users/Alice/.claude/.credentials.json)");
+    expect(deny.some((rule) => rule.includes("\\\\"))).toBe(false);
+
+    const root = mkdtempSync(join(tmpdir(), "fusa-claude-ro-"));
+    try {
+      const home = join(root, "home");
+      const customCfg = join(root, "custom-claude");
+      const tmp = join(root, "tmp");
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      mkdirSync(join(home, ".codex"), { recursive: true });
+      mkdirSync(customCfg, { recursive: true });
+      mkdirSync(tmp, { recursive: true });
+      const claudeJson = join(home, ".claude.json");
+      const claudeCreds = join(home, ".claude", ".credentials.json");
+      const customCreds = join(customCfg, ".credentials.json");
+      const codexAuth = join(home, ".codex", "auth.json");
+      for (const f of [claudeJson, claudeCreds, customCreds, codexAuth]) writeFileSync(f, "{}");
+
+      const readableFiles = claudeReadonlyReadableFiles(home, { claude_config_dir: customCfg }, (p) => p);
+      expect(readableFiles).toEqual(expect.arrayContaining([claudeJson, claudeCreds, customCreds]));
+
+      const mxcPolicy = buildWin32MxcFilesystemPolicy(
+        {
+          tmpDir: tmp,
+          writableDirs: [],
+          secretPaths: [claudeJson, claudeCreds, customCreds, codexAuth],
+          readableFiles,
+        },
+        { driveRoots: [root] },
+      );
+      expect(mxcPolicy.deniedPaths).not.toContain(claudeJson);
+      expect(mxcPolicy.deniedPaths).not.toContain(claudeCreds);
+      expect(mxcPolicy.deniedPaths).not.toContain(customCreds);
+      expect(mxcPolicy.deniedPaths).toContain(codexAuth);
+      expect(mxcPolicy.readonlyPaths).toEqual(expect.arrayContaining([claudeJson, claudeCreds, customCreds]));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("buildForkSettings：复制出来写交接的那份", () => {
-  const pm = buildSessionSettings({ role: "pm", ...base });
+  const pm = buildSessionSettings({ role: "pm", ...base, platform: "darwin" });
 
   it("在项目经理的设置上：换成 dontAsk、加 Edit(//**) 拒绝、加拦所有工具的 PreToolUse 钩子、不许关钩子；别的照留", () => {
     expect(buildForkSettings(pm)).toEqual({
@@ -132,10 +194,14 @@ describe("buildForkSettings：复制出来写交接的那份", () => {
     expect(FORK_DENY_RULES).not.toContain("Bash(*)");
   });
 
-  it("钩子拦所有工具：matcher 是 *，命令退出码 2（claude 把 2 当拦下）", () => {
+  it("钩子拦所有工具：matcher 是 *，跨平台命令真实退出码 2 且 stderr 含中文拒绝文案", () => {
     expect(FORK_DENY_ALL_HOOK.matcher).toBe("*");
     expect(FORK_DENY_ALL_HOOK.hooks).toHaveLength(1);
-    expect(FORK_DENY_ALL_HOOK.hooks[0]!.command).toMatch(/exit 2$/);
+    const cmd = FORK_DENY_ALL_HOOK.hooks[0]!.command;
+    expect(cmd).toMatch(/process\.exit\(2\)/);
+    const res = spawnSync(cmd, { shell: true, encoding: "utf8" });
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("不能调用任何工具");
   });
 
   it("项目经理已有的拒绝规则、钩子保留，追加在后面", () => {

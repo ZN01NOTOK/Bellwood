@@ -25,6 +25,10 @@ import {
 import { installHubShim } from "../agent-api/shim.ts";
 import { buildChildEnv } from "../driver/protocol.ts";
 import { buildWindowsExplorerInvocation } from "../open-file.ts";
+import { resolveInteractiveShell } from "./pty.ts";
+import { buildWin32MxcRunnerConfig } from "./win32/mxc-readonly.ts";
+import { buildContainerEnv } from "./win32/mxc-runner.ts";
+import { createBrowserCaptureSession } from "../../vendors/_common/setup/browser-capture.ts";
 import { resolveSetupShell } from "../setup/setup.ts";
 import {
   FUSA_MANAGED_COPY_MARKER,
@@ -751,6 +755,38 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
       env: { AGENT_HUB_WIN_HELPERS: helpersDir },
     });
     expect(readFileSync(target, "utf8")).toBe("CUSTOM_ENV_HUB_EXE");
+  });
+
+  it("V-10: Windows env dedup, MXC ownSandboxOffArgs dedup, PTY case-insensitive env, and browser-capture applyEnv", () => {
+    const merged = buildContainerEnv({ Path: "C:\\Windows", HUB_SOCK: "\\\\.\\pipe\\old" }, { PATH: "C:\\Bin", hub_sock: "\\\\.\\pipe\\new" }, "win32");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "path")).toEqual(["PATH"]);
+    expect(merged.PATH).toBe("C:\\Bin");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "hub_sock")).toEqual(["hub_sock"]);
+
+    const mxcCfg = buildWin32MxcRunnerConfig(
+      { command: "C:\\bin\\codex.exe", args: ["--sandbox", "danger-full-access", "app-server"] },
+      { tmpDir: "C:\\tmp", writableDirs: [], secretPaths: [] },
+      { ownSandboxOffArgs: ["--sandbox", "danger-full-access"], driveRoots: ["C:\\"], exists: () => false },
+    );
+    expect(mxcCfg.args).toEqual(["--sandbox", "danger-full-access", "app-server"]);
+
+    const shell = resolveInteractiveShell(
+      { SYSTEMROOT: "D:\\Win", PROGRAMFILES: "D:\\Programs", COMSPEC: "D:\\Win\\System32\\cmd.exe" },
+      "win32",
+      (p) => p === "D:\\Programs\\PowerShell\\7\\pwsh.exe",
+    );
+    expect(shell.program).toBe("D:\\Programs\\PowerShell\\7\\pwsh.exe");
+
+    const capture = createBrowserCaptureSession({ onUrl: () => {}, platform: "win32" });
+    try {
+      const env = capture.applyEnv({ browser: "old-browser", node_options: "--max-old-space-size=2048" }, { fakeNodeTty: true });
+      expect(Object.keys(env).filter((k) => k.toLowerCase() === "browser")).toEqual(["BROWSER"]);
+      expect(Object.keys(env).filter((k) => k.toLowerCase() === "node_options")).toEqual(["NODE_OPTIONS"]);
+      expect(env.NODE_OPTIONS).toContain("--max-old-space-size=2048");
+      expect(env.NODE_OPTIONS).toContain("--require");
+    } finally {
+      capture.dispose();
+    }
   });
 });
 import { unified } from "unified";

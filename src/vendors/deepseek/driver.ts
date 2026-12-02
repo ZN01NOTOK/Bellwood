@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { basename, dirname, join } from "node:path";
 import { ENV_HUB_SESSION_GRANT, ENV_HUB_TOKEN, type AgentSessionRow, type Driver, type LaunchFiles } from "../../shared/index.ts";
 import { DEEPSEEK_PROFILE_INIT_TIMEOUT_MS } from "../../shared/limits.ts";
+import { mergeEnvCaseAware } from "../../shared/paths.ts";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import {
   classifyAcpTurnError,
@@ -44,6 +45,7 @@ const DEEPSEEK_SELF_CREDENTIAL_FILES: readonly string[] = [".credentials.yaml", 
 
 const READONLY_STATE_DIR = "dsh-readonly-state";
 
+// Shell tools (`bash` on POSIX, `pwsh` on Windows) stay allowed because read-only mode always requires the outer OS sandbox.
 export const DEEPSEEK_WRITE_TOOL_NAMES: readonly string[] = [
   "write",
   "edit",
@@ -58,7 +60,6 @@ export const DEEPSEEK_WRITE_TOOL_NAMES: readonly string[] = [
   "schedule_edit",
   "terminal_open",
   "terminal_send",
-  "pwsh",
 ];
 
 // --patch replaces the whole line config (applyPatches does not merge), so the default personaPrefix is copied here.
@@ -238,6 +239,11 @@ function launchDirOf(files: LaunchFiles): string {
   return dirname(files.settingsFile ?? files.promptFile);
 }
 
+// Keep read-only runtime state under tmpDir so Windows MXC never strips it for being inside <dataDir>.
+export function deepSeekReadonlyStateDirOf(files: LaunchFiles): string {
+  return join(files.tmpDir || launchDirOf(files), READONLY_STATE_DIR);
+}
+
 function readPromptFile(promptFile: string): string {
   try {
     return readFileSync(promptFile, "utf8");
@@ -339,30 +345,6 @@ export function matchesDeepSeekStaleProcess(
   return /\/launch\/(\d+)\//.exec(psArgs)?.[1] === String(row.id);
 }
 
-function mergeDeepSeekEnv(
-  base: NodeJS.ProcessEnv,
-  override: Readonly<Record<string, string | undefined>> | undefined,
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(base)) {
-    if (v !== undefined) out[k] = v;
-  }
-  if (!override) return out;
-  const caseInsensitive = platform === "win32";
-  for (const [k, v] of Object.entries(override)) {
-    if (caseInsensitive) {
-      const lower = k.toLowerCase();
-      for (const existing of Object.keys(out)) {
-        if (existing.toLowerCase() === lower && existing !== k) delete out[existing];
-      }
-    }
-    if (v === undefined) delete out[k];
-    else out[k] = v;
-  }
-  return out;
-}
-
 // dsh scrubs /KEY|PASSWORD|SECRET|TOKEN/i from child shells; mirror HUB_TOKEN only when present.
 export function buildDeepSeekLaunchEnv(filesEnv: Readonly<Record<string, string>>): Record<string, string> {
   const token = filesEnv[ENV_HUB_TOKEN];
@@ -371,7 +353,7 @@ export function buildDeepSeekLaunchEnv(filesEnv: Readonly<Record<string, string>
 
 export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
   const resolveEnv = (): NodeJS.ProcessEnv =>
-    mergeDeepSeekEnv(process.env, typeof options.env === "function" ? options.env() : options.env);
+    mergeEnvCaseAware(process.env, typeof options.env === "function" ? options.env() : options.env);
   // The sandbox compares real paths (/tmp -> /private/tmp).
   const dshHomeOf = (homeDir: string) => {
     const dshHome = resolveDeepSeekHome(homeDir, resolveEnv());
@@ -388,7 +370,7 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
       const launchDir = launchDirOf(ctx.files);
       const env = resolveEnv();
       ensureDeepSeekProfile(ctx.executablePath, resolveDeepSeekHome(undefined, env), env, launchDir);
-      const stateDir = join(launchDir, READONLY_STATE_DIR);
+      const stateDir = deepSeekReadonlyStateDirOf(ctx.files);
       mkdirSync(stateDir, { recursive: true, mode: 0o700 });
       const patchPath = join(launchDir, "dsh-readonly.patch.json");
       writeFileSync(patchPath, `${JSON.stringify(readonlyStatePatch(stateDir), null, 2)}\n`, "utf8");
@@ -430,7 +412,7 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
         const dshHome = dshHomeOf(homeDir);
         const dirs = DEEPSEEK_READONLY_RUNTIME_SUBDIRS.map((sub) => join(dshHome, sub));
         for (const dir of dirs) mkdirSync(dir, { recursive: true, mode: 0o700 });
-        return [...dirs, join(launchDirOf(launch.files), READONLY_STATE_DIR)];
+        return [...dirs, deepSeekReadonlyStateDirOf(launch.files)];
       },
       writableFileGlobs: (homeDir) => DEEPSEEK_READONLY_RUNTIME_FILES.map((f) => join(dshHomeOf(homeDir), f)),
       readableFiles: (homeDir) => DEEPSEEK_SELF_CREDENTIAL_FILES.map((f) => join(dshHomeOf(homeDir), f)),

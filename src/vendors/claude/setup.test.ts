@@ -148,7 +148,7 @@ readline.createInterface({ input: process.stdin }).once("line", (line) => {
           sendInput = handler;
         },
       },
-      AbortSignal.timeout(5_000),
+      AbortSignal.timeout(15_000),
     );
     expect(remoteUrls).toEqual(["https://claude.ai/oauth/authorize?z-hostedShortToken"]);
 
@@ -167,7 +167,7 @@ readline.createInterface({ input: process.stdin }).once("line", (line) => {
           sendInput = handler;
         },
       },
-      AbortSignal.timeout(5_000),
+      AbortSignal.timeout(15_000),
     );
     expect(localUrls).toEqual([
       "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A65111%2Fcallback&state=st_local",

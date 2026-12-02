@@ -759,7 +759,7 @@ describe("开新会话（资料页的按钮，ledger/handover.ts + daemon/handov
     const next = await c2.post(privateId, "接着来");
     await waitForStatus(c2, next, "replied", 20_000);
     expect(sessionsOf(await c2.state(), privateId).map((s) => s.generation)).toEqual([2]);
-    expect(generationStatus(privateId, 1)).toBe("ended");
+    await waitUntil("上一代会话结束", () => (generationStatus(privateId, 1) === "ended" ? true : undefined));
     const [first] = env.stdinTextsOf(lastProcOf(g2.sessionId).pid);
     expect(first).toContain("交接：暗号是 蓝鲸");
     expect(first!.endsWith("接着来")).toBe(true);

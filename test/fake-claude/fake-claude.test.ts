@@ -1,6 +1,6 @@
 // 假 claude 自己的行为（照 M0 实测），驱动层测试碰不到的那几条直接测。
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -280,5 +280,34 @@ describe("假 claude", () => {
     expect(texts(a.events)).toEqual(["第 0 轮"]);
     expect(texts(b.events)).toEqual(["第 0 轮"]);
     expect(texts(again.events)).toEqual(["第 1 轮"]);
+  });
+
+  it("persists the turn counter before logging stdin so killing on stdin never replays a turn", async () => {
+    await run(["--session-id", "orig-order"], [userLine("hi")]);
+    const stateDir = join(dir!, "blocked-state");
+    mkdirSync(join(stateDir, "fake-turns"), { recursive: true });
+    writeFileSync(join(stateDir, "fake-session-orig"), "orig");
+
+    const script = { turns: [{ steps: [{ text: "first" }] }, { steps: [{ text: "second" }] }] };
+    const forkLog = join(dir!, "fork-order.log");
+    const forkBlocked = await withScript(script, () =>
+      run(["-p", "--fork-session", "--session-id", "fork-blocked"], ["write handover"], 0, false, {
+        env: { FAKE_CLAUDE_STATE: stateDir, FAKE_CLAUDE_LOG: forkLog },
+      }),
+    );
+    expect(forkBlocked.code).not.toBe(0);
+    const forkEntries = readFileSync(forkLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string });
+    expect(forkEntries.some((e) => e.kind === "stdin")).toBe(false);
+
+    const streamLog = join(dir!, "stream-order.log");
+    const streamBlocked = await withScript(script, () =>
+      run(["--session-id", "stream-blocked"], [userLine("hello")], 0, false, {
+        env: { FAKE_CLAUDE_STATE: stateDir, FAKE_CLAUDE_LOG: streamLog },
+      }),
+    );
+    expect(streamBlocked.code).not.toBe(0);
+    const streamEntries = readFileSync(streamLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string });
+    expect(streamEntries.some((e) => e.kind === "stdin")).toBe(false);
+    expect(readdirSync(stateDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 });

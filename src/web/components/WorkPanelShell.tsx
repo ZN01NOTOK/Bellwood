@@ -157,6 +157,7 @@ interface WorkPanelShellProps {
   onBack: () => void;
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
+  onExpandedGraphChange?: (expanded: boolean) => void;
 }
 
 export function PmWorkPanel({
@@ -166,6 +167,7 @@ export function PmWorkPanel({
   onBack,
   onCloseMobile,
   onSwitchMobileTab,
+  onExpandedGraphChange,
   openFiles,
 }: WorkPanelShellProps) {
   const { navigate, current, route, hub } = model;
@@ -232,10 +234,10 @@ export function PmWorkPanel({
       graphs={c.railGraphs}
       workers={c.railWorkers}
       asks={c.railAsks}
-      look={c.look}
       onSelectTab={selectTab}
       onClose={closePanel}
       {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : { onExpand: keepPanelOpen })}
+      {...(onExpandedGraphChange !== undefined ? { onExpandedGraphChange } : {})}
       onOpenWorker={c.openWorkerConversation}
       onOpenAsk={openAsk}
       onNeedWorkers={c.ensureWorkers}

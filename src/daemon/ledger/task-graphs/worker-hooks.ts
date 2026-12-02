@@ -17,7 +17,7 @@ import { wakeGraphPmIn } from "../pm-notices.ts";
 import { stopQueuedDeliveryNotesIn } from "./delivery.ts";
 import { recomputeGraphProgressIn } from "./progress.ts";
 import { slotHeldText } from "./text.ts";
-import { artifactWithoutCheckpoint, decisionOf, toTaskNode, workerIdsOf } from "./rows.ts";
+import { artifactWithoutWaitReason, artifactWithWaitReason, decisionOf, toTaskNode, workerIdsOf } from "./rows.ts";
 import { assertSlotFreeForWorkerIn } from "./slot-queue.ts";
 import { slotConflictOf, stepSlotOf } from "./slots.ts";
 import { validateNodeKey } from "./spec.ts";
@@ -162,7 +162,7 @@ export function bindWorkerStartedIn(
     sandboxPending ? "user" : null,
     workerId,
     JSON.stringify(nextIds),
-    hasPendingStepAsk(g, node) ? node.artifact_json : artifactWithoutCheckpoint(node),
+    artifactWithoutWaitReason(node, hasPendingStepAsk(g, node)),
     agent?.vendor ?? null,
     setAgent,
     agent?.model ?? null,
@@ -199,6 +199,7 @@ export function onWorkerFailedIn(
       status: "waiting",
       waitingFor: "pm",
       activeWorkerId: opts.clearActiveWorker ? null : undefined,
+      artifactJson: artifactWithWaitReason(node, opts.stoppedByUser === true ? "stopped" : "failed"),
     },
     t,
   );
@@ -220,7 +221,7 @@ export function onWorkerUserBlockedIn(g: TaskGraphCtx, p: Pending, workerId: Wor
   const { node, graphRow } = found;
   const pos = stepPosition(g.db, graphRow.id, node.node_key);
   const t = g.now();
-  g.db.run("UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'user', updated_at = ? WHERE id = ?", t, node.id);
+  g.db.run("UPDATE task_graph_steps SET status = 'waiting', waiting_for = 'user', artifact_json = ?, updated_at = ? WHERE id = ?", artifactWithoutWaitReason(node), t, node.id);
   g.options.userBlockers?.blockStep(node.id, blocker.id);
   touchGraph(g.db, graphRow.id, t);
   pushSlimGraphIn(g, p, graphRow.id);
@@ -266,7 +267,7 @@ export function releaseUserBlockedStepsIn(g: TaskGraphCtx, p: Pending, blockerId
     }
     const [status, waitingFor] =
       row.active_worker_id === null ? ["pending", null] : row.worker_status === "open" && note === null ? ["running", null] : ["waiting", "pm"];
-    g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, updated_at = ? WHERE id = ?", status, waitingFor, t, row.id);
+    g.db.run("UPDATE task_graph_steps SET status = ?, waiting_for = ?, artifact_json = ?, updated_at = ? WHERE id = ?", status, waitingFor, artifactWithoutWaitReason(row), t, row.id);
     graphIds.add(row.graph_id);
   }
   for (const graphId of graphIds) {
@@ -308,7 +309,7 @@ function reopenDoneStepIn(g: TaskGraphCtx, p: Pending, workerId: WorkerId): void
     );
   }
   assertSlotFreeForWorkerIn(g, reopened, workerId);
-  g.db.run("UPDATE task_graph_steps SET status = 'running', active_worker_id = ?, updated_at = ? WHERE id = ?", workerId, g.now(), reopened.id);
+  g.db.run("UPDATE task_graph_steps SET status = 'running', active_worker_id = ?, artifact_json = ?, updated_at = ? WHERE id = ?", workerId, artifactWithoutWaitReason(reopened), g.now(), reopened.id);
   recomputeGraphProgressIn(g, p, graphRow);
   stopQueuedDeliveryNotesIn(g, p, graphRow.conversation_id, graphRow.id);
   pushSlimGraphIn(g, p, graphRow.id);
@@ -327,7 +328,7 @@ export function onWorkerResumedIn(g: TaskGraphCtx, p: Pending, workerId: WorkerI
   leaveStepIn(g.db, attnNode, {
     status: "running",
     waitingFor: null,
-    artifactJson: hasPendingStepAsk(g, attnNode) ? attnNode.artifact_json : artifactWithoutCheckpoint(attnNode),
+    artifactJson: artifactWithoutWaitReason(attnNode, hasPendingStepAsk(g, attnNode)),
   }, t);
   touchGraph(g.db, graphRow.id, t);
   pushSlimGraphIn(g, p, graphRow.id);

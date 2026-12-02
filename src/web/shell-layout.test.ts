@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { readRootRemPx } from "./shell-layout.ts";
+import { desktopPanePresentationOf, readRootRemPx } from "./shell-layout.ts";
 import { applyUiScale, UI_SCALE_ROOT_PX, UI_SCALES } from "./ui-scale.ts";
 
 describe("readRootRemPx", () => {
@@ -13,5 +13,28 @@ describe("readRootRemPx", () => {
       applyUiScale(scale);
       expect(readRootRemPx()).toBe(UI_SCALE_ROOT_PX[scale]);
     }
+  });
+});
+
+describe("desktopPanePresentationOf", () => {
+  it("collapses the project list behind its toggle while keeping live conversation beside an expanded task graph", () => {
+    expect(desktopPanePresentationOf("all-columns", true, false)).toEqual({
+      showListColumn: true,
+      showListToggle: false,
+      showChatColumn: true,
+      workPanelLayout: "side",
+    });
+    expect(desktopPanePresentationOf("all-columns", true, true)).toEqual({
+      showListColumn: false,
+      showListToggle: true,
+      showChatColumn: true,
+      workPanelLayout: "side",
+    });
+    expect(desktopPanePresentationOf("chat-panel", true, true)).toEqual({
+      showListColumn: false,
+      showListToggle: true,
+      showChatColumn: true,
+      workPanelLayout: "side",
+    });
   });
 });

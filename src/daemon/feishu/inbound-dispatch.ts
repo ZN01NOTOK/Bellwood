@@ -6,7 +6,7 @@ import { FEISHU_CONTROL_RETRY_MS, FEISHU_INBOUND_HANDOFF_RETRIES, MAX_UPLOAD_BYT
 import { sendText } from "./api.ts";
 import { applyChatGone, bindRouterChat } from "./chat-sync.ts";
 import { broadcastPeerApp } from "./connection.ts";
-import { displayOwner, isCenter, isReady, owner, type FeishuContext } from "./context.ts";
+import { displayOwner, isCenter, isReady, owner, recordLinkError, type FeishuContext } from "./context.ts";
 import { parseFeishuEvent, type FeishuInbound } from "./inbound.ts";
 import { admitInbound, requestControl } from "./lanes.ts";
 import { activeTarget, conversationOfPm } from "./projection.ts";
@@ -72,7 +72,7 @@ export function onRawEvent(ctx: FeishuContext, raw: FeishuRawEvent, queuedAt: nu
     }
   }
   ctx.directory.markAllStale();
-  ctx.link.lastError = "飞书入站队列已满，请重发未收到回复的消息";
+  recordLinkError(ctx, "飞书入站队列已满，请重发未收到回复的消息");
 }
 
 export async function handleInbound(ctx: FeishuContext, event: Exclude<FeishuInbound, { kind: "chat_gone" }>, queuedAt: number | null) {

@@ -21,7 +21,7 @@ import { dialogTabOf, sectionForDialogTab } from "./workbench-nav.ts";
 import { DeviceScope, FleetLooks } from "./device-scope.tsx";
 import { LOCAL_DEVICE, routeDeviceOf } from "./devices.ts";
 import { errorTitle } from "./format.ts";
-import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_EXPANDED_GRAPH_CHAT_REM, SHELL_LIST_REM, SHELL_PANEL_REM } from "./limits.ts";
 import { mobileBack } from "./mobile/back.ts";
 import { MobileShell } from "./mobile/MobileShell.tsx";
 import { TabBar, mobileTabOf, type MobileTab } from "./mobile/TabBar.tsx";
@@ -88,13 +88,18 @@ function DesktopWorkbench({
   panel,
   rename,
   panes,
-}: LayoutProps & { panes: DesktopPanePresentation }) {
+  expandedGraph,
+}: LayoutProps & { panes: DesktopPanePresentation; expandedGraph: boolean }) {
   const { widths, commit, reset } = usePaneWidths((s) => s);
   const meter = useMemo(() => quotaMeterOf(quota), [quota]);
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
   return (
-    <div data-shell="desktop" className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden">
+    <div
+      data-shell="desktop"
+      data-graph-expanded={expandedGraph ? "true" : undefined}
+      className="wood relative flex h-full w-full min-w-0 flex-col overflow-hidden"
+    >
       <SurfaceOutlet id="topbar" />
       <div className="flex min-h-0 min-w-0 flex-1">
         <AppRail
@@ -136,19 +141,34 @@ function DesktopWorkbench({
                   </Pane>
                   <PaneHandle seam="joint" label="Resize project list" onReset={() => reset("list")} />
                 </>}
-                <Pane key="chat" id="chat" minRem={panes.workPanelLayout === "sheet" ? 0 : SHELL_CHAT_MIN_REM} className="shell-sheet shell-sheet-joined">
+                <Pane
+                  key="chat"
+                  id="chat"
+                  defaultRem={expandedGraph ? SHELL_EXPANDED_GRAPH_CHAT_REM.default : undefined}
+                  minRem={panes.workPanelLayout === "sheet" ? 0 : expandedGraph ? SHELL_EXPANDED_GRAPH_CHAT_REM.min : SHELL_CHAT_MIN_REM}
+                  maxRem={expandedGraph ? SHELL_EXPANDED_GRAPH_CHAT_REM.max : undefined}
+                  className="shell-sheet shell-sheet-joined"
+                >
                   <SurfaceOutlet id={c.routerActive ? "router" : "conversation"} />
                 </Pane>
-                {panel !== null && <PaneHandle seam="gap" label="Resize side panel" onReset={() => reset("panel")} />}
+                {panel !== null && (
+                  <PaneHandle
+                    seam="gap"
+                    label="Resize side panel"
+                    onReset={() => {
+                      if (!expandedGraph) reset("panel");
+                    }}
+                  />
+                )}
                 {panel !== null && (
                   <Pane
                     key="panel"
                     id="panel"
                     className="shell-sheet"
-                    defaultRem={widths.panel}
+                    defaultRem={expandedGraph ? undefined : widths.panel}
                     minRem={SHELL_PANEL_REM.min}
-                    maxRem={SHELL_PANEL_REM.max}
-                    onCommit={(rem) => commit("panel", rem)}
+                    maxRem={expandedGraph ? undefined : SHELL_PANEL_REM.max}
+                    onCommit={expandedGraph ? undefined : (rem) => commit("panel", rem)}
                   >
                     <SurfaceOutlet id={panel} />
                   </Pane>
@@ -271,10 +291,15 @@ function Workbench({
   const filesPmId = filesRoute?.pmId ?? sideChat.filesPmId;
   const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
   const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
+  const [graphExpanded, setGraphExpanded] = useState(false);
+  useEffect(() => {
+    setGraphExpanded(false);
+  }, [current.key, c.activeId]);
+  const expandedGraph = graphExpanded && panel === "panel" && !mobile && !c.routerActive && sideChat.draft === null;
 
   const { remPx } = useDesktopShellFloor("chat-panel");
   const fit = useDesktopViewportFit(remPx);
-  const panes = desktopPanePresentationOf(fit, panel !== null);
+  const panes = desktopPanePresentationOf(fit, panel !== null, expandedGraph);
   useNativeWindowMinSizeSync(nativeWindowMinSizePx(remPx), { enabled: !mobile });
   const panelLayout = mobile ? "page" : panes.workPanelLayout;
   const [listOpen, setListOpen] = useState(false);
@@ -343,7 +368,7 @@ function Workbench({
         pmId={filesPmId} folders={activePmId === filesPmId ? c.active?.folders ?? [] : []} initialFolderId={filesVisit.folderId} onClose={closeFiles} /></Surface>}
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
-        : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} />}
+        : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} expandedGraph={expandedGraph} />}
       {canOpenList && <Dialog open={listOpen} onOpenChange={setListOpen}>
         <DialogContent workspace="drawer" title="Project list" onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -387,6 +412,7 @@ function Workbench({
           onCloseList: listOpen && canOpenList ? closeList : undefined,
           onBack: back,
           onCloseMobile: closeMobilePanel,
+          onExpandedGraphChange: setGraphExpanded,
           onSwitchMobileTab: (tab) => {
             c.setWorkTab(tab);
             keepPanelOpen.current = true;

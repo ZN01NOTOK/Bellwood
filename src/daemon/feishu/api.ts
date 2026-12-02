@@ -11,7 +11,7 @@ import {
 import { FEISHU_CARD_MAX_BYTES, FEISHU_CHAT_SENDS_PER_SECOND } from "../../shared/limits.ts";
 import type { FeishuCardJson } from "./cards.ts";
 import { syncTransport } from "./connection.ts";
-import { errorText, type FeishuContext } from "./context.ts";
+import { errorText, recordLinkError, type FeishuContext } from "./context.ts";
 import { FeishuSetupError } from "./setup.ts";
 import {
   FEISHU_CARD_TOO_LARGE_CODE,
@@ -40,15 +40,16 @@ function feishuErrorText(error: unknown): string {
   return "连飞书时出了意外的错，详情已记进日志";
 }
 
-export function handleError(ctx: FeishuContext, error: unknown) {
+export function handleError(ctx: FeishuContext, error: unknown): number {
   if (error instanceof FeishuAuthError) {
     ctx.link.authFailed = true;
     ctx.link.wsUp = false;
     ctx.options.lease?.refresh();
     void syncTransport(ctx);
   }
-  ctx.link.lastError = feishuErrorText(error);
+  const seq = recordLinkError(ctx, feishuErrorText(error));
   ctx.log(`飞书：${errorText(error)}`);
+  return seq;
 }
 
 export async function unlessRejected(ctx: FeishuContext, run: () => Promise<void>) {

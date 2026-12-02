@@ -95,7 +95,9 @@ interface LinkState {
   downSince: number | null;
   authFailed: boolean;
   lastError: string | null;
-  disconnectError: string | null;
+  lastErrorSeq: number;
+  streamOpenErrorSeq: number | null;
+  inboundErrorSeq: number | null;
   missing: string[];
   mentionOnly: boolean;
   scopesChecked: boolean;
@@ -145,6 +147,8 @@ interface UploadState {
   limit: LimitFunction;
   timers: Set<ReturnType<typeof setTimeout>>;
   inFlight: number;
+  retrying: number;
+  retryErrorSeq: number | null;
 }
 
 interface CatalogRefreshState {
@@ -239,7 +243,9 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
       downSince: null,
       authFailed: false,
       lastError: null,
-      disconnectError: null,
+      lastErrorSeq: 0,
+      streamOpenErrorSeq: null,
+      inboundErrorSeq: null,
       missing: [],
       mentionOnly: false,
       scopesChecked: false,
@@ -269,7 +275,7 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
     control,
     inbound: { lanes: new Map(), count: 0, limit: FEISHU_INBOUND_QUEUE_MAX, paused: (chatId) => catchUp.gateEpochs.has(chatId) },
     outbound: { lanes: new Map(), count: 0, limit: FEISHU_OUTBOUND_QUEUE_MAX, paused: () => control.active !== null },
-    uploads: { jobs: new LRUCache({ max: FEISHU_MEDIA_QUEUE_MAX }), limit: pLimit(FEISHU_UPLOAD_CONCURRENCY), timers: new Set(), inFlight: 0 },
+    uploads: { jobs: new LRUCache({ max: FEISHU_MEDIA_QUEUE_MAX }), limit: pLimit(FEISHU_UPLOAD_CONCURRENCY), timers: new Set(), inFlight: 0, retrying: 0, retryErrorSeq: null },
     streams: new Map(),
     activeTurns: new Set(),
     sendTimes: new LRUCache({ max: FEISHU_CHAT_CACHE_MAX }),
@@ -291,3 +297,18 @@ export const owner = (ctx: FeishuContext): FeishuOpenId | null => ctx.store.app(
 export const displayOwner = (ctx: FeishuContext) => ctx.app.ownerName ?? "主人";
 
 export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function recordLinkError(ctx: FeishuContext, error: string): number {
+  ctx.link.lastError = error;
+  ctx.link.streamOpenErrorSeq = null;
+  ctx.link.inboundErrorSeq = null;
+  return ++ctx.link.lastErrorSeq;
+}
+
+export function clearLinkError(ctx: FeishuContext, expectedSeq?: number) {
+  if (ctx.link.authFailed) return;
+  if (expectedSeq !== undefined && ctx.link.lastErrorSeq !== expectedSeq) return;
+  ctx.link.lastError = null;
+  ctx.link.streamOpenErrorSeq = null;
+  ctx.link.inboundErrorSeq = null;
+}

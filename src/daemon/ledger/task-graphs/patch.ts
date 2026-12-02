@@ -21,7 +21,7 @@ import { fail, type Pending } from "../context.ts";
 import { syncDeliveryNoteAfterProgressIn } from "./delivery.ts";
 import { markStepDoneIn } from "./lifecycle.ts";
 import { recomputeGraphProgressIn } from "./progress.ts";
-import { toTaskNode } from "./rows.ts";
+import { artifactWithoutWaitReason, toTaskNode } from "./rows.ts";
 import {
   assertReviewStepsHaveTarget,
   edgeSig,
@@ -269,7 +269,7 @@ function applySkips(g: TaskGraphCtx, rawSkip: readonly TaskNodeKey[], nodesByKey
     const cur = nodesByKey.get(sk);
     if (cur === undefined) throw fail("not_found", `要跳过的节点「${sk}」不存在`);
     if (isLocked(cur)) throw fail("conflict", `节点「${sk}」${statusOf(cur)}，无法跳过`);
-    g.db.run("UPDATE task_graph_steps SET status = 'done', waiting_for = NULL, skipped = 1, updated_at = ? WHERE id = ?", t, cur.id);
+    g.db.run("UPDATE task_graph_steps SET status = 'done', waiting_for = NULL, skipped = 1, artifact_json = ?, updated_at = ? WHERE id = ?", artifactWithoutWaitReason(cur), t, cur.id);
   }
 }
 

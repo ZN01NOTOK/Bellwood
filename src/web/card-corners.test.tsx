@@ -17,7 +17,7 @@ import { App } from "./App.tsx";
 import { CodeView } from "./components/CodeBlock.tsx";
 import { CardNoteForm } from "./components/Deliverables.tsx";
 import { RouterDecisionCard } from "./components/RouterDecisionCard.tsx";
-import { TaskGraphDialog } from "./components/TaskGraphDialog.tsx";
+import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import { resetQueryClient } from "./query-client.ts";
 import {
   FakeApi,
@@ -247,13 +247,13 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
 
   it("applies .card-reply-row on GateDecisionCard while preserving compact negative margins", () => {
     render(
-      <TaskGraphDialog
-        open
+      <TaskGraphExpandedPane
+        layout="side"
         graph={makeGateGraph()}
         workers={[]}
-        color={defaultLookOf(1).color}
-        onOpenChange={() => {}}
+        onReturn={() => {}}
         onOpenWorker={() => {}}
+        onOpenAsk={() => {}}
       />,
     );
     const card = screen.getByTestId("peel-gate-card");

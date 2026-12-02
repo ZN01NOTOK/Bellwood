@@ -104,8 +104,12 @@ export function desktopViewportFitOf(width: number, remPx: number): DesktopViewp
   return width >= desktopChatPanelMinWidthPx(remPx) ? "chat-panel" : "compact";
 }
 
-export function desktopPanePresentationOf(fit: DesktopViewportFit, panelOpen: boolean): DesktopPanePresentation {
-  const showListColumn = fit === "all-columns" || (fit === "chat-panel" && !panelOpen);
+export function desktopPanePresentationOf(
+  fit: DesktopViewportFit,
+  panelOpen: boolean,
+  graphExpanded = false,
+): DesktopPanePresentation {
+  const showListColumn = !graphExpanded && (fit === "all-columns" || (fit === "chat-panel" && !panelOpen));
   return {
     showListColumn,
     showListToggle: !showListColumn,

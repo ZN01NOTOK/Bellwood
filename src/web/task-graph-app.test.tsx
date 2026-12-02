@@ -8,7 +8,7 @@ import type { DeviceInfo, StateSnapshot, TaskGraph, TaskNode } from "../shared/i
 import { App } from "./App.tsx";
 import * as ActiveTabMod from "./components/ActiveTab.tsx";
 import { GraphSlotQueueRows } from "./components/GraphSlotQueueRows.tsx";
-import { TaskGraphDialog } from "./components/TaskGraphDialog.tsx";
+import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import {
   FakeApi,
   changeOf,
@@ -122,6 +122,7 @@ function plainSnapshot(name: string): StateSnapshot {
 }
 
 const sidePanel = () => screen.getByRole("complementary", { name: "Work panel" });
+const expandedPane = (title = "发布流水线") => screen.getByRole("complementary", { name: title });
 
 beforeEach(() => {
   localStorage.clear();
@@ -168,6 +169,9 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(within(workersSection).queryByRole("button", { name: /绑图的活/ })).toBeNull();
 
     await user.click(within(graphSection).getByRole("button", { name: /构建产物/ }));
+    const inspector = graphSection.querySelector<HTMLElement>('[data-step-inspector="build"]')!;
+    expect(inspector).not.toBeNull();
+    await user.click(within(inspector).getByRole("button", { name: "Worker #3" }));
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
   });
 
@@ -178,6 +182,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const panel = sidePanel();
     expect(panel).toHaveAttribute("data-layout", "sheet");
     await user.click(await within(panel).findByRole("button", { name: /确认上线/ }));
+    await user.click(await within(panel).findByRole("button", { name: "Show in chat" }));
     const chat = await screen.findByRole("main");
     await waitFor(() => expect(chat.querySelector('[data-message-id="99"]')).toHaveAttribute("data-highlighted", "true"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
@@ -204,7 +209,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(window.location.hash).toBe("#/c/1");
   });
 
-  it("opens the decision card ahead of a bound Worker, with the dialog as a fallback", async () => {
+  it("inspects a waiting step inline with both chat-card jump and inline decision card without a modal dialog", async () => {
     const user = userEvent.setup();
     const snapshot = graphSnapshot();
     const waiting = graph();
@@ -217,6 +222,9 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const { ws } = await bootSingle(snapshot);
     const step = await within(sidePanel()).findByRole("button", { name: /确认上线/ });
     await user.click(step);
+    const inspector = sidePanel().querySelector<HTMLElement>('[data-step-inspector="gate"]')!;
+    expect(within(inspector).getByTestId("peel-gate-card")).toBeInTheDocument();
+    await user.click(within(inspector).getByRole("button", { name: "Show in chat" }));
     const message = document.querySelector('[data-message-id="99"]');
     await waitFor(() => expect(message).toHaveAttribute("data-highlighted", "true"));
     expect(window.location.hash).toBe("#/c/1");
@@ -224,29 +232,41 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const closed = snapshot.conversations[0]?.messages.find((item) => item.id === 99);
     if (closed === undefined) throw new Error("Missing gate message");
     act(() => ws.push(messageChange(11, "message.updated", { ...closed, meta: { ...closed.meta, answered: true } })));
-    await user.click(step);
-    const dialog = await screen.findByRole("dialog", { name: waiting.title });
-    expect(within(dialog).getByTestId("peel-gate-card")).toBeInTheDocument();
-    expect(within(dialog).getByText("Waiting on you").closest("[data-decision-key]")).toHaveFocus();
+    expect(within(sidePanel()).getByTestId("peel-gate-card")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.location.hash).toBe("#/c/1");
     Element.prototype.scrollIntoView = original;
   });
 
-  it("updates an open graph and dismisses its cancel confirmation when another window cancels it", async () => {
+  it("expands into a non-modal split pane preserving live chat, collapses the list, and updates when another window cancels the graph", async () => {
     const user = userEvent.setup();
     const { ws } = await bootSingle(graphSnapshot());
     await user.click(within(sidePanel()).getByRole("button", { name: "Expand 发布流水线" }));
-    const dialog = await screen.findByRole("dialog", { name: "发布流水线" });
-    expect(within(dialog).getByText("Waiting on you")).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel graph" }));
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("main")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show project list" })).toBeInTheDocument();
+    expect(document.querySelector('[data-shell="desktop"]')).toHaveAttribute("data-graph-expanded", "true");
+    expect(within(pane).getByText("Waiting on you")).toBeInTheDocument();
+
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    composer.focus();
+    await user.keyboard("{Escape}");
+    expect(expandedPane("发布流水线")).toBe(pane);
+
+    await user.click(within(pane).getByRole("button", { name: "Cancel graph" }));
     expect(screen.getByRole("dialog", { name: "Cancel this task graph?" })).toBeInTheDocument();
     act(() => ws.push(changeOf(11, "task_graph.updated", { graph: { ...graph(), status: "cancelled", completedAt: 4_000 } })));
-    expect(await screen.findByRole("dialog", { name: "发布流水线" })).toBe(dialog);
-    expect(within(dialog).getAllByText("Cancelled").length).toBeGreaterThan(0);
-    expect(within(dialog).queryByText("Waiting on you")).not.toBeInTheDocument();
-    expect(dialog.querySelector('[data-step-key="gate"]')).toHaveAttribute("data-status", "cancelled");
-    expect(within(dialog).queryByRole("button", { name: "Cancel graph" })).not.toBeInTheDocument();
+    expect(await waitFor(() => expandedPane("发布流水线"))).toBe(pane);
+    expect(within(pane).getAllByText("Cancelled").length).toBeGreaterThan(0);
+    expect(within(pane).queryByText("Waiting on you")).not.toBeInTheDocument();
+    expect(pane.querySelector('[data-step-key="gate"]')).toHaveAttribute("data-status", "cancelled");
+    expect(within(pane).queryByRole("button", { name: "Cancel graph" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Cancel this task graph?" })).not.toBeInTheDocument();
+
+    await user.click(within(pane).getByRole("button", { name: "Return to side panel" }));
+    await waitFor(() => expect(sidePanel()).toBeInTheDocument());
+    expect(document.querySelector('[data-shell="desktop"]')).not.toHaveAttribute("data-graph-expanded");
   });
 
   it("refreshes the count and row after a standalone Worker ends while Completed is unmounted", async () => {
@@ -312,7 +332,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(location.hash).toBe("#/w/31");
   });
 
-  it("点右栏里等你拍板的步骤：对话滚到那张拍板卡并高亮，不发请求；点放大按钮打开弹窗才 POST /decide", async () => {
+  it("点右栏里等你拍板的步骤：展开内联详情并可跳到对话拍板卡，不发请求；点放大按钮在分栏里点选项才 POST /decide", async () => {
     const user = userEvent.setup();
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -321,6 +341,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     const { api } = await bootSingle(graphSnapshot());
     const step = await waitFor(() => within(sidePanel()).getByRole("button", { name: /确认上线/ }));
     await user.click(step);
+    await user.click(within(sidePanel()).getByRole("button", { name: "Show in chat" }));
     const target = document.querySelector('[data-message-id="99"]')!;
     await waitFor(() => expect(target).toHaveAttribute("data-highlighted", "true"));
     expect(scrolled).toEqual([target]);
@@ -328,7 +349,7 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");
 
     await user.click(within(sidePanel()).getByRole("button", { name: "Expand 发布流水线" }));
-    const card = within(await screen.findByRole("dialog", { name: "发布流水线" })).getByTestId("peel-gate-card");
+    const card = within(await waitFor(() => expandedPane("发布流水线"))).getByTestId("peel-gate-card");
     await user.click(within(card).getByRole("button", { name: /再等等/ }));
     await waitFor(() => expect(api.callsTo("POST", DECIDE_PATH)).toHaveLength(1));
     expect(api.callsTo("POST", DECIDE_PATH)[0]!.body).toMatchObject({ choice: "再等等" });
@@ -493,10 +514,10 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     expect(rejectBtn).toHaveAttribute("data-chosen");
     expect(passBtn).not.toHaveAttribute("data-chosen");
 
-    // 打开已取消的历史图全览弹窗：绝不渲染活体 GateDecisionCard 或 Waiting on you
+    // 打开已取消的历史图分栏：绝不渲染活体 GateDecisionCard 或 Waiting on you
     render(
-      <TaskGraphDialog
-        open
+      <TaskGraphExpandedPane
+        layout="side"
         graph={{
           ...checkpointGraph,
           id: 88,
@@ -505,25 +526,26 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
           completedAt: 3_000,
         }}
         workers={[]}
-        onOpenChange={() => {}}
+        onReturn={() => {}}
         onOpenWorker={() => {}}
+        onOpenAsk={() => {}}
       />,
     );
-    const histDialog = await screen.findByRole("dialog", { name: "已取消历史图" });
-    expect(within(histDialog).queryByTestId("peel-gate-card")).toBeNull();
-    expect(within(histDialog).queryByText("Waiting on you")).toBeNull();
+    const histPane = await waitFor(() => expandedPane("已取消历史图"));
+    expect(within(histPane).queryByTestId("peel-gate-card")).toBeNull();
+    expect(within(histPane).queryByText("Waiting on you")).toBeNull();
   });
 
-  it("Cancel graph 要二次确认：点一下只弹确认，Keep going 不发请求；确认后才 POST，成功后两层弹窗都关", async () => {
+  it("Cancel graph 要二次确认：点一下只弹确认，Keep going 不发请求；确认后才 POST，成功后退回常规侧栏", async () => {
     const user = userEvent.setup();
     const { api } = await bootSingle(graphSnapshot());
     const graphs = await waitFor(() => within(sidePanel()).getByRole("region", { name: "发布流水线" }));
     await user.click(within(graphs).getByRole("button", { name: "Expand 发布流水线" }));
-    const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    expect(zoom.querySelector("[data-step='running']")).toHaveTextContent("构建产物");
-    expect(zoom.querySelector("[data-slot='dialog-body']")?.className).not.toContain("-mx-6");
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    expect(pane.querySelector('[data-step-key="build"]')).toHaveTextContent("构建产物");
+    expect(screen.queryByRole("dialog")).toBeNull();
 
-    await user.click(within(zoom).getByRole("button", { name: "Cancel graph" }));
+    await user.click(within(pane).getByRole("button", { name: "Cancel graph" }));
     const confirm = await screen.findByRole("dialog", { name: "Cancel this task graph?" });
     expect(confirm).toHaveClass("max-w-110");
     expect(within(confirm).getByRole("button", { name: "Keep going" })).toHaveFocus();
@@ -531,25 +553,26 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
 
     await user.click(within(confirm).getByRole("button", { name: "Keep going" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Cancel this task graph?" })).toBeNull());
-    expect(screen.getByRole("dialog", { name: "发布流水线" })).toBeInTheDocument();
+    expect(expandedPane("发布流水线")).toBeInTheDocument();
     expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(0);
 
-    await user.click(within(screen.getByRole("dialog", { name: "发布流水线" })).getByRole("button", { name: "Cancel graph" }));
+    await user.click(within(expandedPane("发布流水线")).getByRole("button", { name: "Cancel graph" }));
     const again = await screen.findByRole("dialog", { name: "Cancel this task graph?" });
     await user.click(within(again).getByRole("button", { name: "Cancel graph" }));
     await waitFor(() => expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(sidePanel()).toBeInTheDocument());
   });
 
-  it("Cancel graph 失败：确认弹窗关掉，错误显示在全览弹窗顶部", async () => {
+  it("Cancel graph 失败：确认弹窗关掉，错误显示在分栏顶部", async () => {
     const user = userEvent.setup();
     const { api } = await bootSingle(graphSnapshot());
     api.cancelTaskGraph = () => ({ status: 409, body: { error: "任务图已经全部完成，无需取消", code: "conflict" } });
     await user.click(await waitFor(() => within(sidePanel()).getByRole("button", { name: "Expand 发布流水线" })));
-    const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    await user.click(within(zoom).getByRole("button", { name: "Cancel graph" }));
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    await user.click(within(pane).getByRole("button", { name: "Cancel graph" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Cancel this task graph?" })).getByRole("button", { name: "Cancel graph" }));
-    expect(await within(zoom).findByRole("alert")).toBeInTheDocument();
+    expect(await within(pane).findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Cancel this task graph?" })).toBeNull();
     expect(api.callsTo("POST", CANCEL_PATH)).toHaveLength(1);
   });
@@ -605,15 +628,15 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     expect(step).toBeInTheDocument();
     if (node.sandboxApproval !== undefined) {
       fireEvent.click(step);
-      const dialog = await screen.findByRole("dialog", { name: active.title });
-      const card = within(dialog).getByRole("article", { name: "Worker sandbox approval" });
+      const card = await within(panel).findByRole("article", { name: "Worker sandbox approval" });
       expect(card).toHaveTextContent(node.sandboxApproval.text);
       expect(within(card).getByRole("button", { name: "Approve this run" })).toBeEnabled();
-      expect(within(dialog).queryByTestId("peel-gate-card")).toBeNull();
+      expect(within(panel).queryByTestId("peel-gate-card")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
     }
   });
 
-  it("手机打开整页 WorkPanel，绑图 Worker 不重复列出；点步骤关闭面板并进入 Worker", async () => {
+  it("手机打开整页 WorkPanel，绑图 Worker 不重复列出；点步骤展开详情后进 Worker", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("coarse"),
       addEventListener() {},
@@ -629,6 +652,7 @@ describe("手机整页工作面板：同一份 ActiveTab", () => {
     expect(within(panel).queryByText(/门禁提问/)).toBeNull();
     expect(within(panel).queryByRole("button", { name: /绑图的活/ })).toBeNull();
     fireEvent.click(within(graphs).getByRole("button", { name: /构建产物/ }));
+    fireEvent.click(within(graphs).getByRole("button", { name: "Worker #3" }));
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
   });
@@ -712,36 +736,61 @@ function completedPageFor(title: string, outcome: "done" | "cancelled") {
 }
 
 describe("Slot queue text", () => {
-  it("wraps the full queue text in the dialog and the work panel instead of truncating the position", async () => {
+  it("wraps the full queue text in the expanded pane and the work panel instead of truncating the position", async () => {
     const holder = { graphId: 1, nodeKey: "review-real", workerId: 4 };
     const queued = { ...graph(), nodes: [makeNode({ key: "bench", title: "Real-environment review", slot: "real-env", slotQueue: { position: 3, holder } })] };
-    render(<TaskGraphDialog open graph={queued} workers={[]} onOpenChange={() => {}} onOpenWorker={() => {}} />);
-    const dialog = await screen.findByRole("dialog", { name: queued.title });
-    const text = within(dialog).getByText("Queued for real-env, behind #1 review-real and 2 more");
+    render(
+      <TaskGraphExpandedPane
+        layout="side"
+        graph={queued}
+        workers={[]}
+        onReturn={() => {}}
+        onOpenWorker={() => {}}
+        onOpenAsk={() => {}}
+      />,
+    );
+    const pane = await waitFor(() => expandedPane(queued.title));
+    const text = within(pane).getByText("Queued for real-env, behind #1 review-real and 2 more");
     expect(text.className).not.toMatch(/\btruncate\b/u);
     render(<GraphSlotQueueRows rows={graphSlotQueueOf(queued)} onOpenStep={() => {}} />);
-    const row = screen.getAllByText("Queued for real-env, behind #1 review-real and 2 more").find((el) => !dialog.contains(el))!;
+    const row = screen.getAllByText("Queued for real-env, behind #1 review-real and 2 more").find((el) => !pane.contains(el))!;
     expect(row.className).not.toMatch(/\btruncate\b/u);
   });
 });
 
 describe("Settling a card in task graph history", () => {
-  it("keeps a pending card open in TaskGraphDialog on a completed graph and sends askMessageId when decided", async () => {
+  it("keeps a pending card open in TaskGraphExpandedPane on a completed graph and sends askMessageId when decided", async () => {
     const user = userEvent.setup();
     const { pending, settled, message } = historyFixture("completed");
     const api = new FakeApi(makeSnapshot());
     api.install();
     const { rerender } = render(
-      <TaskGraphDialog open graph={pending} workers={[]} onOpenChange={() => {}} onOpenWorker={() => {}} />,
+      <TaskGraphExpandedPane
+        layout="side"
+        graph={pending}
+        workers={[]}
+        onReturn={() => {}}
+        onOpenWorker={() => {}}
+        onOpenAsk={() => {}}
+      />,
     );
-    const dialog = await screen.findByRole("dialog", { name: "Release history" });
-    expect(within(dialog).getByText("Waiting on you")).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "Keep" }));
+    const pane = await waitFor(() => expandedPane("Release history"));
+    expect(within(pane).getByText("Waiting on you")).toBeInTheDocument();
+    await user.click(within(pane).getByRole("button", { name: "Keep" }));
     await waitFor(() => expect(api.callsTo("POST", DECIDE_PATH)[0]?.body).toMatchObject({ askMessageId: message.id, choice: "Keep" }));
 
-    rerender(<TaskGraphDialog open graph={settled} workers={[]} onOpenChange={() => {}} onOpenWorker={() => {}} />);
-    expect(within(dialog).queryByText("Waiting on you")).toBeNull();
-    expect(within(dialog).queryByTestId("peel-gate-card")).toBeNull();
+    rerender(
+      <TaskGraphExpandedPane
+        layout="side"
+        graph={settled}
+        workers={[]}
+        onReturn={() => {}}
+        onOpenWorker={() => {}}
+        onOpenAsk={() => {}}
+      />,
+    );
+    expect(within(pane).queryByText("Waiting on you")).toBeNull();
+    expect(within(pane).queryByTestId("peel-gate-card")).toBeNull();
   });
 
   it("refreshes the Completed feed when a graph settles after an in-flight first read", async () => {
@@ -825,29 +874,30 @@ describe("跨设备：右栏的请求走当前设备的接口", () => {
     const { local, remote } = await bootFleet();
     const rail = await waitFor(sidePanel);
     await user.click(within(rail).getByRole("button", { name: "Expand 发布流水线" }));
-    const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    const card = within(zoom).getByTestId("peel-gate-card");
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    const card = within(pane).getByTestId("peel-gate-card");
     await user.click(within(card).getByRole("button", { name: /上线/ }));
     await waitFor(() => expect(remote.callsTo("POST", DECIDE_PATH)).toHaveLength(1));
     expect(local.callsTo("POST", DECIDE_PATH)).toHaveLength(0);
 
-    await user.click(within(zoom).getByRole("button", { name: "Cancel graph" }));
+    await user.click(within(pane).getByRole("button", { name: "Cancel graph" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Cancel this task graph?" })).getByRole("button", { name: "Cancel graph" }));
     await waitFor(() => expect(remote.callsTo("POST", CANCEL_PATH)).toHaveLength(1));
     expect(local.callsTo("POST", CANCEL_PATH)).toHaveLength(0);
   });
 
-  it("点东京任务图的节点：进东京那台的 Piece 对话（网址带设备）", async () => {
+  it("点东京任务图的节点：在详情里进东京那台的 Worker 对话（网址带设备）", async () => {
     const user = userEvent.setup();
     await bootFleet();
     const rail = await waitFor(sidePanel);
     await user.click(within(rail).getByRole("button", { name: /构建产物/ }));
+    await user.click(within(rail).getByRole("button", { name: "Worker #3" }));
     await waitFor(() => expect(window.location.hash).toBe(`#/d/${TOKYO}/w/30`));
   });
 });
 
 describe("Task Graph delivery row", () => {
-  it("shows delivery in the work panel and dialog until a new step is added", async () => {
+  it("shows delivery in the work panel and expanded split pane until a new step is added", async () => {
     const user = userEvent.setup();
     const { ws } = await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
@@ -872,13 +922,13 @@ describe("Task Graph delivery row", () => {
 
     expect(await within(rail).findByText("2/2 steps")).toBeInTheDocument();
     expect(within(rail).getByText("Awaiting delivery")).toBeInTheDocument();
+    expect(within(rail).getByText("Waiting for the PM")).toBeInTheDocument();
 
     await user.click(within(rail).getByRole("button", { name: "Expand 发布流水线" }));
-    const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    expect(within(zoom).getByText("2/2 steps")).toBeInTheDocument();
-    expect(within(zoom).getByText("Awaiting delivery")).toBeInTheDocument();
-    expect(within(rail).getByText("Waiting for the PM")).toBeInTheDocument();
-    expect(within(zoom).getByText("Waiting for the PM")).toBeInTheDocument();
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    expect(within(pane).getByText("2/2 steps")).toBeInTheDocument();
+    expect(within(pane).getByText("Awaiting delivery")).toBeInTheDocument();
+    expect(within(pane).getByText("Waiting for the PM")).toBeInTheDocument();
     act(() => ws.push({
       seq: 31,
       type: "task_graph.updated",
@@ -888,13 +938,11 @@ describe("Task Graph delivery row", () => {
         makeNode({ key: "review", title: "回归审查", status: "pending", sortOrder: 2 }),
       ] } },
     }));
-    expect(await within(zoom).findByText("2/3 steps")).toBeInTheDocument();
-    expect(within(rail).getByText("2/3 steps")).toBeInTheDocument();
-    expect(within(rail).queryByText("Waiting for the PM")).not.toBeInTheDocument();
-    expect(within(zoom).queryByText("Waiting for the PM")).not.toBeInTheDocument();
+    expect(await within(pane).findByText("2/3 steps")).toBeInTheDocument();
+    expect(within(pane).queryByText("Waiting for the PM")).not.toBeInTheDocument();
   });
 
-  it("names the watch the delivery waits for in the work panel and dialog", async () => {
+  it("names the watch the delivery waits for in the work panel and expanded split pane", async () => {
     const user = userEvent.setup();
     const { ws } = await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
@@ -908,29 +956,29 @@ describe("Task Graph delivery row", () => {
     }));
     expect(await within(rail).findByText("Waiting for #3: 检查通过后交付")).toBeInTheDocument();
     await user.click(within(rail).getByRole("button", { name: "Expand 发布流水线" }));
-    const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    expect(within(zoom).getByText("Waiting for #3: 检查通过后交付")).toHaveAttribute("title", "Waiting for #3: 检查通过后交付");
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    expect(within(pane).getByText("Waiting for #3: 检查通过后交付")).toHaveAttribute("title", "Waiting for #3: 检查通过后交付");
   });
 
-  it("任务图门禁卡草稿跨开关弹窗与对话 AskCard 共享；远端定案离开 waiting:user 后在节点上保留只读可复制未发草稿", async () => {
+  it("任务图门禁卡草稿跨开关分栏与对话 AskCard 共享；远端定案离开 waiting:user 后在节点上保留只读可复制未发草稿", async () => {
     const user = userEvent.setup();
     const { ws } = await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
 
     await user.click(within(rail).getByRole("button", { name: "Expand 发布流水线" }));
-    const zoom = await screen.findByRole("dialog", { name: "发布流水线" });
-    const gateCard = within(zoom).getByTestId("peel-gate-card");
+    const pane = await waitFor(() => expandedPane("发布流水线"));
+    const gateCard = within(pane).getByTestId("peel-gate-card");
     await user.type(within(gateCard).getByLabelText("Your reply"), "补充回滚方案");
 
-    // 关掉全览弹窗再打开，草稿仍在，且对话里同一门禁 AskCard 同步显示同一份草稿
+    // 退回侧栏再重新展开，草稿仍在，且对话里同一门禁 AskCard 同步显示同一份草稿
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "发布流水线" })).toBeNull());
+    await waitFor(() => expect(sidePanel()).toBeInTheDocument());
     const chatCard = document.querySelector<HTMLElement>('[data-message-id="99"] [data-ask-card]')!;
     expect((within(chatCard).getByLabelText("Your reply") as HTMLTextAreaElement).value).toBe("补充回滚方案");
 
-    await user.click(within(rail).getByRole("button", { name: "Expand 发布流水线" }));
-    const zoomReopened = await screen.findByRole("dialog", { name: "发布流水线" });
-    expect((within(within(zoomReopened).getByTestId("peel-gate-card")).getByLabelText("Your reply") as HTMLTextAreaElement).value).toBe("补充回滚方案");
+    await user.click(within(sidePanel()).getByRole("button", { name: "Expand 发布流水线" }));
+    const paneReopened = await waitFor(() => expandedPane("发布流水线"));
+    expect((within(within(paneReopened).getByTestId("peel-gate-card")).getByLabelText("Your reply") as HTMLTextAreaElement).value).toBe("补充回滚方案");
 
     // 远端定案离开 waiting:user（即使 gateAskMessageId 被清空，也靠活跃时记住的 key 保住未发草稿）
     act(() =>
@@ -959,7 +1007,7 @@ describe("Task Graph delivery row", () => {
     );
 
     const unsent = await waitFor(() => {
-      const el = zoomReopened.querySelector<HTMLElement>("[data-unsent-draft]");
+      const el = paneReopened.querySelector<HTMLElement>("[data-unsent-draft]");
       expect(el).not.toBeNull();
       return el!;
     });
@@ -968,6 +1016,6 @@ describe("Task Graph delivery row", () => {
     expect(within(unsent).getByRole("button", { name: "Copy" })).toBeInTheDocument();
 
     await user.click(within(unsent).getByRole("button", { name: "Dismiss" }));
-    expect(zoomReopened.querySelector("[data-unsent-draft]")).toBeNull();
+    expect(paneReopened.querySelector("[data-unsent-draft]")).toBeNull();
   });
 });

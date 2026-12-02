@@ -1,18 +1,23 @@
-import { memo, useCallback, useMemo } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey } from "../../shared/index.ts";
-import { partitionActiveWorkers } from "../side-chat-selectors.ts";
-import { cleanWorkerTitle } from "../format.ts";
+import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import { useClient } from "../device-scope.tsx";
+import { cleanWorkerTitle, errorText, type ErrorLike } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
-import type { WorkerEntry } from "../selectors.ts";
 import { HEADER_ICON } from "../limits.ts";
+import { useHubQueryClient } from "../query-client.ts";
+import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
+import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
-import { stepTargetOf, type ActiveWork } from "../work-panel-model.ts";
+import type { ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
+import { resolveBoundWorker } from "./GateDecisionCard.tsx";
+import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
 import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
-import { GraphCanvas } from "./GraphCanvas.tsx";
+import { GraphStepInspector } from "./GraphStepInspector.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ActiveTabProps {
@@ -25,6 +30,8 @@ export interface ActiveTabProps {
   onOpenAsk: (id: MessageId) => void;
   /** The expand icon on a graph section. */
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
+  /** Fetch bound Workers for a selected step if not yet in state. */
+  onNeedWorkers?: (ids: WorkerId[]) => void;
   /** Inline quick-close action for open side chats in the Active list. */
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
   /** Side-chat conversation IDs whose close request is currently in flight. */
@@ -38,6 +45,7 @@ const GraphSection = memo(function GraphSection({
   onOpenWorker,
   onOpenAsk,
   onExpandGraph,
+  onNeedWorkers,
 }: {
   graph: TaskGraph;
   workers: readonly WorkerEntry[];
@@ -45,33 +53,68 @@ const GraphSection = memo(function GraphSection({
   onOpenWorker: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
+  onNeedWorkers?: (ids: WorkerId[]) => void;
 }) {
+  const client = useClient();
+  const qc = useHubQueryClient();
+  const [selectedKey, setSelectedKey] = useState<TaskNodeKey | null>(null);
+  const [scrollToSelectedNonce, setScrollToSelectedNonce] = useState(0);
+  const [skipError, setSkipError] = useState<ErrorLike | null>(null);
+  const seenGateDraftKeysRef = useRef(new Map<string, string>());
+  const inFlightRef = useRef(false);
+
   const flow = useMemo(() => graphFlowOf(graph), [graph]);
+  const nodeByKey = useMemo(() => new Map(graph.nodes.map((n) => [n.key, n])), [graph.nodes]);
+  const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
   const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
   const slotQueue = graphSlotQueueOf(graph);
-  const targetByKey = useMemo(() => {
-    const map = new Map<TaskNodeKey, ReturnType<typeof stepTargetOf>>();
-    for (const node of graph.nodes) map.set(node.key, stepTargetOf(node, workers, asks, graph.id));
-    return map;
-  }, [graph.id, graph.nodes, workers, asks]);
+  const selectedNode = selectedKey === null ? null : (nodeByKey.get(selectedKey) ?? null);
 
-  const stepInteractive = useCallback((key: TaskNodeKey) => {
-    const target = targetByKey.get(key);
-    return target !== undefined && target.kind !== "none";
-  }, [targetByKey]);
+  useEffect(() => {
+    if (selectedKey !== null && !nodeByKey.has(selectedKey)) {
+      setSelectedKey(null);
+    }
+  }, [nodeByKey, selectedKey]);
 
-  const handleOpenStep = useCallback(
-    (key: TaskNodeKey) => {
-      const target = targetByKey.get(key);
-      if (target === undefined || target.kind === "none") return;
-      if (target.kind === "worker") onOpenWorker(target.conversationId);
-      else if (target.kind === "ask") onOpenAsk(target.messageId);
-      else onExpandGraph(graph, key);
+  useEffect(() => {
+    if (selectedNode === null || onNeedWorkers === undefined) return;
+    const { workerId, worker } = resolveBoundWorker(selectedNode, workerByKey);
+    if (workerId !== null && worker === null) onNeedWorkers([workerId]);
+  }, [selectedNode, workerByKey, onNeedWorkers]);
+
+  const skipMutation = useMutation(
+    {
+      mutationFn: async (nodeKey: string) => {
+        await client.postTaskGraphSkip(graph.id, nodeKey);
+      },
+      onMutate: () => setSkipError(null),
+      onError: (err) => setSkipError(errorText(err)),
+      onSettled: () => {
+        inFlightRef.current = false;
+      },
     },
-    [targetByKey, onOpenWorker, onOpenAsk, onExpandGraph, graph],
+    qc,
   );
 
-  const handleOpenQueued = useCallback((key: TaskNodeKey) => onExpandGraph(graph, key), [onExpandGraph, graph]);
+  const handleSelectStep = useCallback((key: TaskNodeKey) => {
+    setSkipError(null);
+    setSelectedKey((prev) => (prev === key ? null : key));
+  }, []);
+
+  const handleJumpToStep = useCallback((key: TaskNodeKey) => {
+    setSkipError(null);
+    setSelectedKey(key);
+    setScrollToSelectedNonce((n) => n + 1);
+  }, []);
+
+  const handleSkipStep = useCallback(
+    (key: TaskNodeKey) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      skipMutation.mutate(key);
+    },
+    [skipMutation],
+  );
 
   return (
     <section aria-label={graph.title} className="work-panel-section">
@@ -86,15 +129,37 @@ const GraphSection = memo(function GraphSection({
             type="button"
             aria-label={`Expand ${graph.title}`}
             title={`Expand ${graph.title}`}
-            onClick={() => onExpandGraph(graph)}
+            onClick={() => (selectedKey === null ? onExpandGraph(graph) : onExpandGraph(graph, selectedKey))}
             className="work-expand-btn touch-target"
           >
             <Maximize2 className="size-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
-      <GraphCanvas flow={flow} orientation="auto" paper onOpenStep={handleOpenStep} stepInteractive={stepInteractive} />
-      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleOpenQueued} />}
+      <GraphCanvas
+        flow={flow}
+        selectedKey={selectedKey}
+        scrollToSelectedNonce={scrollToSelectedNonce}
+        onSelectStep={handleSelectStep}
+      />
+      {selectedNode !== null && (
+        <GraphStepInspector
+          graph={graph}
+          node={selectedNode}
+          flow={flow}
+          workerByKey={workerByKey}
+          {...(asks !== undefined ? { asks } : {})}
+          seenGateDraftKeys={seenGateDraftKeysRef.current}
+          onClose={() => setSelectedKey(null)}
+          onJumpToStep={handleJumpToStep}
+          onOpenWorker={onOpenWorker}
+          onOpenAsk={onOpenAsk}
+          onSkipStep={handleSkipStep}
+          skipDisabled={skipMutation.isPending}
+          skipError={skipError}
+        />
+      )}
+      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleJumpToStep} />}
       {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
     </section>
   );
@@ -168,6 +233,7 @@ export const ActiveTab = memo(function ActiveTab({
   onOpenWorker,
   onOpenAsk,
   onExpandGraph,
+  onNeedWorkers,
   onCloseSideChat,
   closingSideChatIds,
 }: ActiveTabProps): React.ReactElement {
@@ -198,6 +264,7 @@ export const ActiveTab = memo(function ActiveTab({
           onOpenWorker={onOpenWorker}
           onOpenAsk={onOpenAsk}
           onExpandGraph={onExpandGraph}
+          {...(onNeedWorkers !== undefined ? { onNeedWorkers } : {})}
         />
       ))}
       <WorkerListSection

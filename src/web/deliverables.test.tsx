@@ -21,7 +21,7 @@ import { App } from "./App.tsx";
 import { createClient } from "./client.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { DeliverableFiles } from "./components/Deliverables.tsx";
-import { TaskGraphDialog } from "./components/TaskGraphDialog.tsx";
+import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { activeWorkOf } from "./work-panel-model.ts";
 import { resetQueryClient } from "./query-client.ts";
@@ -38,7 +38,6 @@ import {
   openFirstConversation,
 } from "./test-utils.ts";
 
-import { defaultLookOf } from "../shared/slimes.ts";
 const LOCAL_ID = "00000000-0000-4000-8000-000000000001";
 const TOKYO_ID = "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f";
 
@@ -215,9 +214,17 @@ async function bootApp(snapshot: StateSnapshot) {
   return api;
 }
 
-/** 拍板卡只在放大全览弹窗里画（右栏果皮轨里那一步只有一行）。 */
 const renderGateDialog = (graph: TaskGraph) =>
-  render(<TaskGraphDialog open graph={graph} workers={[]} color={defaultLookOf(1).color} onOpenChange={() => {}} onOpenWorker={() => {}} />);
+  render(
+    <TaskGraphExpandedPane
+      layout="side"
+      graph={graph}
+      workers={[]}
+      onReturn={() => {}}
+      onOpenWorker={() => {}}
+      onOpenAsk={() => {}}
+    />,
+  );
 
 const LONG_DETAILS = "**交棒要点**：\n" + "改了卡片的顺序，".repeat(40) + "\n\n提交 `22f68fed` · PR https://github.com/o/r/pull/333";
 const CHECKPOINT_TEXT = `**摘要**：做完了\n\n${LONG_DETAILS}`;
@@ -435,7 +442,7 @@ describe("各处入口", () => {
     expectBodyFileLinks(screen.getByTestId("peel-gate-card"), ["验收结论"]);
   });
 
-  it("ActiveTab 里等拍板的步骤只有一步：不列交付物、不出选项，点了交给 onOpenAsk", async () => {
+  it("ActiveTab 未点选步骤时保持紧凑不列交付物，点选后内联展开门禁卡并可通过 Show in chat 交给 onOpenAsk", async () => {
     const graph = gateGraph();
     const onOpenAsk = vi.fn();
     render(
@@ -448,11 +455,14 @@ describe("各处入口", () => {
         onExpandGraph={() => {}}
       />,
     );
-    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
-    expect(onOpenAsk).toHaveBeenCalledWith(77);
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
     expect(document.querySelector("[data-deliverables]")).toBeNull();
     expect(screen.queryByText(/做完了/)).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
+    expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show in chat" }));
+    expect(onOpenAsk).toHaveBeenCalledWith(77);
   });
 
   it("全览弹窗的门禁卡：长正文完整展示不折叠", () => {
@@ -482,7 +492,7 @@ describe("各处入口", () => {
     expect(within(card).getAllByText(longWord)[0]).toHaveClass("wrap-anywhere");
   });
 
-  it("全览弹窗：同一张图里一步等拍板带文件、一步挂着要你动手的提醒卡，各是各的卡", async () => {
+  it("展开分栏：同一张图里一步等拍板带文件、一步挂着要你动手的提醒卡，点选各自展示对应的卡", async () => {
     const graph = gateGraph();
     graph.nodes.push(
       makeNode({
@@ -496,14 +506,18 @@ describe("各处入口", () => {
       }),
     );
     renderGateDialog(graph);
-    const reminder = screen.getByTestId("user-blocker-card");
-    expect(within(reminder).getByRole("button", { name: "Done" })).toBeEnabled();
-    expect(reminder.querySelector("[data-deliverables]")).toBeNull();
     const gates = screen.getAllByTestId("peel-gate-card");
     expect(gates).toHaveLength(1);
     await user.click(within(gates[0]!.querySelector<HTMLElement>("[data-deliverables]")!).getByRole("button", { name: "方案" }));
-    // 预览窗叠在全览弹窗上面，底下那层被 Radix 标成 aria-hidden
-    await waitFor(() => expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(2));
+    // 非模态分栏本身不是弹窗，文件预览窗是唯一打开的弹窗
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "验收, waiting on you" }));
+    const reminder = screen.getByTestId("user-blocker-card");
+    expect(within(reminder).getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(reminder.querySelector("[data-deliverables]")).toBeNull();
   });
 
   describe("总助", () => {

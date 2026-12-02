@@ -1,15 +1,48 @@
+import { LRUCache } from "lru-cache";
 import { redactSecrets } from "../ledger/redact.ts";
 import type { Db } from "../store/db.ts";
-import { LRUCache } from "lru-cache";
 import type { QuotaResponse } from "../../shared/api.ts";
-import { isQuotaExhausted, truncateChars, type RateLimitInfo, type RateLimitWindow } from "../../shared/domain.ts";
+import { isQuotaExhausted, truncateChars, type RateLimitInfo } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
-import type { HubVendorQuota } from "../../shared/hub.ts";
-import { MAX_QUOTA_REASON_CHARS, OBSERVED_QUOTA_CACHE_MAX, OBSERVED_QUOTA_FALLBACK_TTL_MS } from "../../shared/limits.ts";
-import { QUOTA_WINDOWS, isAgentVendor, vendorFailureOf, type AgentVendor, type VendorAvailability } from "../../shared/vendors.ts";
+import type { HubBucketQuota, HubModelQuota, HubVendorQuota } from "../../shared/hub.ts";
+import {
+  MAX_QUOTA_REASON_CHARS,
+  OBSERVED_AUTH_FALLBACK_TTL_MS,
+  OBSERVED_QUOTA_CACHE_MAX,
+  OBSERVED_QUOTA_FALLBACK_TTL_MS,
+} from "../../shared/limits.ts";
+import {
+  QUOTA_WINDOWS,
+  WILDCARD_QUOTA_BUCKET,
+  fetchedGroupBucket,
+  isAgentVendor,
+  resolveQuotaBucket,
+  vendorFailureOf,
+  vendorSpec,
+  vendorStatusScope,
+  type AgentVendor,
+  type VendorAvailability,
+} from "../../shared/vendors.ts";
+import {
+  clearPersistedVendorRateLimits,
+  isRateLimitWindowConfirmedAllowed,
+  isRateLimitWindowExhausted,
+  isValidRateLimitWindow,
+  loadPersistedSessionRateLimits,
+  persistedObservedAt,
+  validRateLimitWindows,
+  type PersistedSessionRateLimit,
+} from "./persisted-rate-limits.ts";
+import { futureSeconds, parseQuotaResetAt } from "./reset-time.ts";
 
-export interface VendorQuotaObservation {
+export { loadPersistedSessionRateLimits, parseQuotaResetAt, type PersistedSessionRateLimit };
+
+export type BucketObservationKind = "limited" | "auth_failed";
+
+export interface BucketQuotaObservation {
   vendor: AgentVendor;
+  bucket: string;
+  kind: BucketObservationKind;
   source: "observed" | "fetched" | "rate_limit";
   resetsAt: number | null;
   observedAt: number;
@@ -21,185 +54,53 @@ export interface VendorQuotaObservation {
 
 export type QuotaReconcileOutcome = "recorded" | "cleared" | "unchanged";
 
-export interface PersistedSessionRateLimit {
-  readonly vendor: AgentVendor;
-  readonly rateLimit: RateLimitInfo;
-  readonly updatedAt: number;
-}
-
 export interface ObservedQuotaStoreOptions {
   now?: () => number;
   fallbackTtlMs?: number;
+  authFallbackTtlMs?: number;
   maxEntries?: number;
   db?: Db;
 }
 
+export interface ObserveRateLimitOptions {
+  readonly model?: string | null;
+  readonly at?: number;
+}
+
+export interface ObserveTurnErrorOptions {
+  readonly subtype?: string;
+  readonly model?: string | null;
+  readonly at?: number;
+}
+
+export interface ObserveTurnSuccessOptions {
+  readonly model?: string | null;
+}
+
+export interface ActiveBucketOptions {
+  readonly bucket?: string;
+  readonly at?: number;
+}
+
 export interface ObservedQuotaStore {
-  observeRateLimit(vendor: AgentVendor, info: RateLimitInfo, at?: number): void;
-  observeTurnError(vendor: AgentVendor, errorMessage: string, at?: number): VendorQuotaObservation | null;
-  observeTurnSuccess(vendor: AgentVendor): void;
-  /**
-   * Precondition: probedAt is the daemon timestamp when the upstream quota probe started.
-   * Postcondition: records an exhausted fetched window as source "fetched" (returning "recorded"), clears an active observation when probedAt > active.observedAt and all active fetched windows are non-exhausted (returning "cleared"), or leaves state unchanged (returning "unchanged").
-   */
+  observeRateLimit(vendor: AgentVendor, info: RateLimitInfo, options?: ObserveRateLimitOptions): void;
+  observeTurnError(vendor: AgentVendor, errorMessage: string, options?: ObserveTurnErrorOptions): BucketQuotaObservation | null;
+  observeTurnSuccess(vendor: AgentVendor, options?: ObserveTurnSuccessOptions): void;
   reconcileFetched(vendor: AgentVendor, fetched: QuotaResponse | null, probedAt: number, at?: number): QuotaReconcileOutcome;
-  /**
-   * Precondition: entries hold persisted session rate limits loaded at daemon startup with each session's updatedAt timestamp.
-   * Postcondition: seeds unexpired exhausted limits at their original observation times, falling back to updatedAt for legacy entries, and returns the count of hydrated vendors.
-   */
   hydrateFromRateLimits(entries: readonly PersistedSessionRateLimit[], at?: number): number;
   clearVendor(vendor: AgentVendor): void;
-  getActive(vendor: AgentVendor, at?: number): VendorQuotaObservation | null;
-  snapshot(at?: number): Partial<Record<AgentVendor, VendorQuotaObservation>>;
+  clearVendorAuth(vendor: AgentVendor): void;
+  getActiveBuckets(vendor: AgentVendor, at?: number): BucketQuotaObservation[];
+  getActive(vendor: AgentVendor, options?: ActiveBucketOptions): BucketQuotaObservation | null;
+  snapshot(at?: number): Partial<Record<AgentVendor, BucketQuotaObservation[]>>;
 }
 
-const futureSeconds = (seconds: number, nowMs: number): number | null =>
-  Number.isFinite(seconds) && seconds * 1000 > nowMs ? seconds : null;
-
-const MONTHS: Readonly<Record<string, number>> = {
-  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
-  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
-};
-
-function wallClockFormatter(timeZone: string | undefined): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
-}
-
-function zonedWallTimeToUtc(
-  year: number, month: number, day: number, hour: number, minute: number,
-  timeZone: string | undefined, nowMs: number,
-): number | null {
-  const formatter = wallClockFormatter(timeZone);
-  const partsOf = (at: number) => Object.fromEntries(formatter.formatToParts(at).map(({ type, value }) => [type, Number(value)]));
-  const desired = Date.UTC(year, month - 1, day, hour, minute);
-  let utc = desired;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const parts = partsOf(utc);
-    const wall = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!);
-    if (wall === desired) return futureSeconds(utc / 1000, nowMs);
-    utc += desired - wall;
-  }
-  return null;
-}
-
-function nextClockReset(clock: RegExpExecArray, timeZone: string | undefined, nowMs: number): number | null {
-  const hours = Number(clock[1]);
-  const minutes = Number(clock[2] ?? 0);
-  const meridiem = clock[3]?.toLowerCase();
-  if (minutes > 59 || (meridiem ? hours < 1 || hours > 12 : hours > 23)) return null;
-  const hour = meridiem ? hours % 12 + (meridiem === "pm" ? 12 : 0) : hours;
-  const formatter = wallClockFormatter(timeZone);
-  const partsOf = (at: number) => Object.fromEntries(formatter.formatToParts(at).map(({ type, value }) => [type, Number(value)]));
-  const local = partsOf(nowMs);
-  const midnight = Date.UTC(local.year!, local.month! - 1, local.day!);
-  for (let day = 0; day <= 1; day++) {
-    const desired = midnight + ((day * 24 + hour) * 60 + minutes) * 60_000;
-    let utc = desired;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const parts = partsOf(utc);
-      const wall = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour, parts.minute);
-      if (wall === desired) {
-        if (utc > nowMs) return utc / 1000;
-        break;
-      }
-      utc += desired - wall;
-    }
-  }
-  return null;
-}
-
-function parseCalendarReset(match: RegExpExecArray, fallbackTimeZone: string | undefined, nowMs: number): number | null {
-  const month = MONTHS[match[1]!.toLowerCase()];
-  if (month === undefined) return null;
-  const day = Number(match[2]);
-  const year = Number(match[3]);
-  const hours = Number(match[4]);
-  const minutes = Number(match[5] ?? 0);
-  const meridiem = match[6]?.toLowerCase();
-  if ((!match[5] && !meridiem) || minutes > 59 || (meridiem ? hours < 1 || hours > 12 : hours > 23)) return null;
-  const check = new Date(Date.UTC(year, month - 1, day));
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
-  const hour = meridiem ? hours % 12 + (meridiem === "pm" ? 12 : 0) : hours;
-  try {
-    return zonedWallTimeToUtc(year, month, day, hour, minutes, match[7] ?? fallbackTimeZone, nowMs);
-  } catch {
-    return null;
-  }
-}
-
-function parseResetTail(tail: string, nowMs: number, fallbackTimeZone?: string): number | null {
-  const reset = tail.replace(/^["']/, "").replace(/^at\s+/i, "");
-  const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)/i.exec(reset)?.[0];
-  if (iso) return futureSeconds(Date.parse(iso) / 1000, nowMs);
-  const epoch = /^(\d{13}|\d{10})(?!\d)/.exec(reset)?.[1];
-  if (epoch) return futureSeconds(Number(epoch) / (epoch.length === 13 ? 1000 : 1), nowMs);
-  const calendar = /^([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+(?:at\s+)?(\d{1,2})(?::(\d\d))?\s*(am|pm)?\b\s*(?:\(([^)]+)\))?/i.exec(reset);
-  if (calendar) return parseCalendarReset(calendar, fallbackTimeZone, nowMs);
-  const clock = /^(\d{1,2})(?::(\d\d))?\s*(am|pm)?\b\s*(?:\(([^)]+)\))?/i.exec(reset);
-  if (!clock || (!clock[2] && !clock[3])) return null;
-  try {
-    return nextClockReset(clock, clock[4] ?? fallbackTimeZone, nowMs);
-  } catch {
-    return null;
-  }
-}
-
-export function parseQuotaResetAt(errorMessage: string, nowMs: number, fallbackTimeZone?: string): number | null {
-  for (const pattern of [/\breset(?:s?[_ ]?at|s)?["']?\s*[:=]?\s*/i, /\btry again(?:\s+at|\s+after)?\s+/i]) {
-    const marker = pattern.exec(errorMessage);
-    if (marker === null) continue;
-    const parsed = parseResetTail(errorMessage.slice(marker.index + marker[0].length), nowMs, fallbackTimeZone);
-    if (parsed !== null) return parsed;
-  }
-  return null;
-}
-
-function isValidRateLimitWindow(value: unknown): value is RateLimitWindow {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const w = value as Record<string, unknown>;
-  return (
-    typeof w.utilization === "number" && Number.isFinite(w.utilization) &&
-    typeof w.resetsAt === "number" && Number.isFinite(w.resetsAt) &&
-    typeof w.status === "string"
-  );
-}
-
-function validRateLimitWindows(info: RateLimitInfo | null | undefined): Array<[string, RateLimitWindow]> {
-  if (info === null || info === undefined) return [];
-  const raw = info.windows as unknown;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
-  return Object.entries(raw as Record<string, unknown>).filter((entry): entry is [string, RateLimitWindow] =>
-    isValidRateLimitWindow(entry[1]),
-  );
-}
-
-// Persisted RateLimitInfo cleared by dropRateLimitRejection keeps utilization=1 with status="allowed"; respect explicit allowed status.
-function isRateLimitWindowExhausted(window: RateLimitWindow): boolean {
-  if (window.status === "rejected") return true;
-  if (window.status === "allowed" || window.status === "allowed_warning") return false;
-  return Number.isFinite(window.utilization) && window.utilization >= 1;
-}
-
-function isRateLimitWindowConfirmedAllowed(window: RateLimitWindow): boolean {
-  return window.status !== "rejected" && Number.isFinite(window.utilization) && window.utilization < 1;
-}
-
-function isObservationTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-
-function persistedObservedAt(observedAt: unknown, updatedAt: number): number {
-  return isObservationTime(observedAt) ? Math.min(observedAt, updatedAt) : updatedAt;
-}
+const bucketKey = (vendor: AgentVendor, bucket: string): string => `${vendor}\0${bucket}`;
 
 interface ActiveFetchedWindow {
   readonly id: string;
+  readonly bucket: string;
   readonly windowKey: string;
-  readonly scopedKey: string;
   readonly label: string;
   readonly utilization: number;
   readonly resetsAt: number | null;
@@ -209,13 +110,14 @@ interface ActiveFetchedWindow {
 function activeFetchedWindows(vendor: AgentVendor, fetched: QuotaResponse | null, at: number): ActiveFetchedWindow[] {
   return (fetched?.groups ?? []).filter((group) => group.vendor === vendor).flatMap(({ id, windows }) => {
     if (typeof windows !== "object" || windows === null || Array.isArray(windows)) return [];
+    const bucket = fetchedGroupBucket(vendor, id);
     return Object.entries(windows).flatMap(([key, window]) => {
       if (!isValidRateLimitWindow(window) || (window.resetsAt > 0 && window.resetsAt * 1000 <= at)) return [];
       const label = Object.entries(QUOTA_WINDOWS).find(([name]) => name === key)?.[1].short ?? key;
       return [{
         id: `${id}:${key}`,
+        bucket,
         windowKey: key,
-        scopedKey: id === vendor ? key : `${id}:${key}`,
         label,
         utilization: window.utilization,
         resetsAt: window.resetsAt > 0 ? window.resetsAt : null,
@@ -233,32 +135,68 @@ interface WindowLimitRecord {
 }
 
 interface UnscopedLimitRecord {
-  readonly source: VendorQuotaObservation["source"];
+  readonly source: BucketQuotaObservation["source"];
   readonly resetsAt: number | null;
   readonly observedAt: number;
   readonly expiresAt: number;
   readonly reason: string | null;
 }
 
-interface VendorLimitState {
-  windows: Map<string, WindowLimitRecord>;
-  unscoped: UnscopedLimitRecord | null;
+interface AuthFailureRecord {
+  readonly source: "observed";
+  readonly observedAt: number;
+  readonly expiresAt: number;
+  readonly reason: string | null;
 }
 
-function pruneVendorState(state: VendorLimitState, at: number): boolean {
+interface BucketLimitState {
+  readonly vendor: AgentVendor;
+  readonly bucket: string;
+  windows: Map<string, WindowLimitRecord>;
+  unscoped: UnscopedLimitRecord | null;
+  auth: AuthFailureRecord | null;
+}
+
+function pruneBucketState(state: BucketLimitState, at: number): boolean {
   for (const [key, rec] of state.windows) {
     if (rec.expiresAt <= at) state.windows.delete(key);
   }
-  if (state.unscoped !== null && state.unscoped.expiresAt <= at) {
-    state.unscoped = null;
-  }
-  return state.windows.size > 0 || state.unscoped !== null;
+  if (state.unscoped !== null && state.unscoped.expiresAt <= at) state.unscoped = null;
+  if (state.auth !== null && state.auth.expiresAt <= at) state.auth = null;
+  return state.windows.size > 0 || state.unscoped !== null || state.auth !== null;
 }
 
-function projectObservation(vendor: AgentVendor, state: VendorLimitState): VendorQuotaObservation {
-  const windowRecords = [...state.windows.values()];
-  const allRecords: Array<{ source: VendorQuotaObservation["source"]; resetsAt: number | null; observedAt: number; expiresAt: number }> = [
-    ...windowRecords,
+function maxWindowReset(windows: ReadonlyMap<string, WindowLimitRecord>): number | null {
+  let max: number | null = null;
+  for (const rec of windows.values()) {
+    if (rec.resetsAt !== null && (max === null || rec.resetsAt > max)) max = rec.resetsAt;
+  }
+  return max;
+}
+
+function latestQuotaObservedAt(state: BucketLimitState): number | null {
+  let latest = state.unscoped?.observedAt ?? null;
+  for (const rec of state.windows.values()) {
+    if (latest === null || rec.observedAt > latest) latest = rec.observedAt;
+  }
+  return latest;
+}
+
+function projectObservation(state: BucketLimitState): BucketQuotaObservation {
+  if (state.auth !== null) {
+    return {
+      vendor: state.vendor,
+      bucket: state.bucket,
+      kind: "auth_failed",
+      source: state.auth.source,
+      resetsAt: null,
+      observedAt: state.auth.observedAt,
+      expiresAt: state.auth.expiresAt,
+      reason: state.auth.reason,
+    };
+  }
+  const allRecords: Array<{ source: BucketQuotaObservation["source"]; resetsAt: number | null; observedAt: number; expiresAt: number }> = [
+    ...state.windows.values(),
     ...(state.unscoped === null ? [] : [state.unscoped]),
   ];
   let latest = allRecords[0]!;
@@ -268,7 +206,9 @@ function projectObservation(vendor: AgentVendor, state: VendorLimitState): Vendo
   const resets = allRecords.flatMap((rec) => (rec.resetsAt === null ? [] : [rec.resetsAt]));
   const rejectedWindows = [...state.windows.keys()];
   return {
-    vendor,
+    vendor: state.vendor,
+    bucket: state.bucket,
+    kind: "limited",
     source: latest.source,
     resetsAt: resets.length > 0 ? Math.max(...resets) : null,
     observedAt: Math.max(...allRecords.map((rec) => rec.observedAt)),
@@ -278,404 +218,540 @@ function projectObservation(vendor: AgentVendor, state: VendorLimitState): Vendo
   };
 }
 
-/**
- * Postcondition: merges observed and fetched quota for vendor; when fetchedProbedAt > observed.observedAt and fetched confirms every rejected window allowed (with no exhausted window), fetched supersedes the stale observed limit.
- */
-export function mergeVendorQuota(
-  vendor: AgentVendor, observed: VendorQuotaObservation | null, fetched: QuotaResponse | null, at = Date.now(), fetchedProbedAt?: number,
-): HubVendorQuota | undefined {
-  const windows = activeFetchedWindows(vendor, fetched, at);
-  const details = windows.map(({ id, label, utilization, resetsAt }) => ({ id, label, utilization, resetsAt }));
-  const exhausted = windows.filter((window) => window.exhausted);
+function mergeBucketEntry(
+  bucket: string,
+  obs: BucketQuotaObservation | null,
+  bWindows: readonly ActiveFetchedWindow[],
+  at: number,
+  fetchedProbedAt?: number,
+): HubBucketQuota | null {
+  const details = bWindows.map(({ id, label, utilization, resetsAt }) => ({ id, label, utilization, resetsAt }));
+  const exhausted = bWindows.filter((window) => window.exhausted);
   const confirmedAllowed = (key: string) =>
-    windows.some((w) => !w.exhausted && (w.scopedKey === key || w.windowKey === key)) &&
-    !exhausted.some((w) => w.scopedKey === key || w.windowKey === key);
+    bWindows.some((w) => !w.exhausted && w.windowKey === key) &&
+    !exhausted.some((w) => w.windowKey === key);
   const allRejectedConfirmed =
-    observed?.rejectedWindows === undefined ||
-    observed.rejectedWindows.length === 0 ||
-    observed.rejectedWindows.every(confirmedAllowed);
+    obs?.rejectedWindows === undefined ||
+    obs.rejectedWindows.length === 0 ||
+    obs.rejectedWindows.every(confirmedAllowed);
   const fetchedSupersedesObserved =
-    observed !== null &&
+    obs !== null &&
+    obs.kind !== "auth_failed" &&
     fetchedProbedAt !== undefined &&
-    fetchedProbedAt > observed.observedAt &&
-    windows.length > 0 &&
+    fetchedProbedAt > obs.observedAt &&
+    bWindows.length > 0 &&
     exhausted.length === 0 &&
     allRejectedConfirmed;
-  if (observed !== null && observed.expiresAt > at && !fetchedSupersedesObserved) {
-    const { source, resetsAt, observedAt, reason } = observed;
-    return { status: "limited", source, resetsAt, observedAt, reason, ...(details.length ? { windows: details } : {}) };
+  if (obs !== null && obs.expiresAt > at && !fetchedSupersedesObserved) {
+    return {
+      bucket,
+      status: obs.kind,
+      source: obs.source,
+      resetsAt: obs.resetsAt,
+      observedAt: obs.observedAt,
+      reason: obs.reason,
+      ...(details.length > 0 ? { windows: details } : {}),
+    };
   }
-  if (windows.length === 0) return undefined;
+  if (bWindows.length === 0) return null;
   const resetTimes = exhausted.flatMap((window) => (window.resetsAt === null ? [] : [window.resetsAt]));
   return {
-    status: exhausted.length > 0 ? "limited" : "ok", source: "fetched",
-    resetsAt: resetTimes.length ? Math.max(...resetTimes) : null, observedAt: fetchedProbedAt ?? at, reason: null, windows: details,
+    bucket,
+    status: exhausted.length > 0 ? "limited" : "ok",
+    source: "fetched",
+    resetsAt: resetTimes.length > 0 ? Math.max(...resetTimes) : null,
+    observedAt: fetchedProbedAt ?? at,
+    reason: null,
+    windows: details,
   };
+}
+
+function aggregateVendorStatus(vendor: AgentVendor, buckets: readonly HubBucketQuota[]): HubVendorQuota["status"] {
+  const unhealthy = buckets.filter((b) => b.status !== "ok");
+  if (unhealthy.length === 0) return "ok";
+  const wildcard = unhealthy.find((b) => b.bucket === WILDCARD_QUOTA_BUCKET);
+  if (wildcard !== undefined) return wildcard.status;
+  if (vendorStatusScope(vendor).quota === "groups") {
+    const declared = vendorSpec(vendor).quota?.fetched?.groups.map((g) => g.key) ?? [];
+    const healthy = buckets.filter((b) => b.status === "ok");
+    if (healthy.length === 0 && declared.length > 0 && declared.every((key) => unhealthy.some((u) => u.bucket === key))) {
+      const allAuth = unhealthy.every((u) => u.status === "auth_failed");
+      const allLimited = unhealthy.every((u) => u.status === "limited");
+      return allAuth ? "auth_failed" : allLimited ? "limited" : "partial";
+    }
+  }
+  return "partial";
+}
+
+export function mergeVendorQuota(
+  vendor: AgentVendor,
+  observed: readonly BucketQuotaObservation[] | null,
+  fetched: QuotaResponse | null,
+  at = Date.now(),
+  fetchedProbedAt?: number,
+): HubVendorQuota | undefined {
+  const windows = activeFetchedWindows(vendor, fetched, at);
+  const allDetails = windows.map(({ id, label, utilization, resetsAt }) => ({ id, label, utilization, resetsAt }));
+  const fetchedByBucket = new Map<string, ActiveFetchedWindow[]>();
+  for (const w of windows) {
+    const list = fetchedByBucket.get(w.bucket) ?? [];
+    list.push(w);
+    fetchedByBucket.set(w.bucket, list);
+  }
+  const observedByBucket = new Map<string, BucketQuotaObservation>();
+  for (const obs of observed ?? []) {
+    if (obs.expiresAt > at) observedByBucket.set(obs.bucket, obs);
+  }
+  const wildcardObs = observedByBucket.get(WILDCARD_QUOTA_BUCKET);
+  if (
+    wildcardObs !== undefined &&
+    wildcardObs.kind !== "auth_failed" &&
+    fetchedByBucket.size > 0 &&
+    !fetchedByBucket.has(WILDCARD_QUOTA_BUCKET) &&
+    fetchedProbedAt !== undefined &&
+    fetchedProbedAt > wildcardObs.observedAt
+  ) {
+    const rejectedCleared =
+      wildcardObs.rejectedWindows === undefined ||
+      wildcardObs.rejectedWindows.every(
+        (key) => windows.some((w) => !w.exhausted && w.windowKey === key) && !windows.some((w) => w.exhausted && w.windowKey === key),
+      );
+    if (rejectedCleared) observedByBucket.delete(WILDCARD_QUOTA_BUCKET);
+  }
+
+  const buckets: HubBucketQuota[] = [];
+  for (const bucket of new Set([...fetchedByBucket.keys(), ...observedByBucket.keys()])) {
+    const entry = mergeBucketEntry(bucket, observedByBucket.get(bucket) ?? null, fetchedByBucket.get(bucket) ?? [], at, fetchedProbedAt);
+    if (entry !== null) buckets.push(entry);
+  }
+  if (buckets.length === 0) return undefined;
+
+  const status = aggregateVendorStatus(vendor, buckets);
+  const unhealthy = buckets.filter((b) => b.status !== "ok");
+  if (unhealthy.length === 0) {
+    return {
+      status: "ok",
+      source: "fetched",
+      resetsAt: null,
+      observedAt: Math.max(...buckets.map((b) => b.observedAt)),
+      reason: null,
+      ...(allDetails.length > 0 ? { windows: allDetails } : {}),
+      buckets,
+    };
+  }
+  let latest = unhealthy[0]!;
+  for (const b of unhealthy.slice(1)) {
+    if (b.observedAt >= latest.observedAt) latest = b;
+  }
+  const resets = unhealthy.flatMap((b) => (b.resetsAt === null ? [] : [b.resetsAt]));
+  return {
+    status,
+    source: latest.source,
+    resetsAt: resets.length > 0 ? Math.max(...resets) : null,
+    observedAt: Math.max(...unhealthy.map((b) => b.observedAt)),
+    reason: latest.reason ?? unhealthy.find((b) => b.reason !== null)?.reason ?? null,
+    ...(allDetails.length > 0 ? { windows: allDetails } : {}),
+    buckets,
+  };
+}
+
+export function formatModelQuotaStatus(quota: HubModelQuota, nowMs: number): string | null {
+  if (quota.status === "auth_failed") {
+    return quota.reason === null ? "鉴权失败" : `鉴权失败（${quota.reason}）`;
+  }
+  if (quota.resetsAt !== null && quota.resetsAt * 1000 <= nowMs) return null;
+  if (quota.resetsAt !== null) return `限额已用完（重置：${new Date(quota.resetsAt * 1000).toISOString()}）`;
+  return quota.reason === null ? "限额已用完" : `限额已用完（${quota.reason}）`;
 }
 
 export function formatVendorQuotaStatus(availability: VendorAvailability, quota: HubVendorQuota | undefined, nowMs: number): string {
   if (availability === "signed_out") return "未登录";
   if (availability === "not_installed") return "未安装";
-  if (quota?.status !== "limited") return "可用";
+  if (quota === undefined || quota.status === "ok") return "可用";
+  if (quota.status === "partial") {
+    if (quota.buckets !== undefined) {
+      const anyActive = quota.buckets.some(
+        (b) => b.status === "auth_failed" || (b.status === "limited" && (b.resetsAt === null || b.resetsAt * 1000 > nowMs)),
+      );
+      if (!anyActive) return "可用";
+    }
+    return "部分受限";
+  }
+  if (quota.status === "auth_failed") {
+    return quota.reason === null ? "鉴权失败" : `鉴权失败（${quota.reason}）`;
+  }
   if (quota.resetsAt !== null && quota.resetsAt * 1000 <= nowMs) return "可用";
   if (quota.resetsAt !== null) return `限额已用完（重置：${new Date(quota.resetsAt * 1000).toISOString()}）`;
   return quota.reason === null ? "限额已用完" : `限额已用完（${quota.reason}）`;
 }
 
-export function createObservedQuotaStore({
-  now = Date.now, fallbackTtlMs = OBSERVED_QUOTA_FALLBACK_TTL_MS, maxEntries = OBSERVED_QUOTA_CACHE_MAX, db,
-}: ObservedQuotaStoreOptions = {}): ObservedQuotaStore {
-  const cache = new LRUCache<AgentVendor, VendorLimitState>({ max: maxEntries });
-  const clear = (vendor: AgentVendor) => { cache.delete(vendor); };
-  const activeStateOf = (vendor: AgentVendor, at: number): VendorLimitState | null => {
-    const state = cache.get(vendor);
-    if (state === undefined) return null;
-    if (pruneVendorState(state, at)) return state;
-    clear(vendor);
-    return null;
-  };
-  const ensureState = (vendor: AgentVendor, at: number): VendorLimitState =>
-    activeStateOf(vendor, at) ?? { windows: new Map(), unscoped: null };
-  const commitState = (vendor: AgentVendor, state: VendorLimitState): void => {
-    if (state.windows.size === 0 && state.unscoped === null) clear(vendor);
-    else cache.set(vendor, state);
-  };
-  const getActive = (vendor: AgentVendor, at = now()): VendorQuotaObservation | null => {
-    const state = activeStateOf(vendor, at);
-    return state === null ? null : projectObservation(vendor, state);
-  };
-  return {
-    observeRateLimit(vendor, info, at = now()) {
-      const state = ensureState(vendor, at);
-      const valid = validRateLimitWindows(info);
-      const activeWindows = valid.filter(([, w]) => w.resetsAt <= 0 || w.resetsAt * 1000 > at);
-      let sawExhaustedWindow = false;
-      const clearedWindows = new Set<string>();
-      for (const [key, w] of activeWindows) {
-        if (isRateLimitWindowExhausted(w)) {
-          sawExhaustedWindow = true;
-          const existing = state.windows.get(key);
-          if (existing !== undefined && existing.observedAt > at) continue;
-          const resetsAt = futureSeconds(w.resetsAt, at);
-          state.windows.set(key, {
-            source: "rate_limit",
-            resetsAt,
-            observedAt: at,
-            expiresAt: resetsAt === null ? at + fallbackTtlMs : resetsAt * 1000,
-          });
-        } else if (isRateLimitWindowConfirmedAllowed(w)) {
-          const existing = state.windows.get(key);
-          if (existing !== undefined && at > existing.observedAt) {
-            state.windows.delete(key);
-            clearedWindows.add(key);
-          }
-        }
-      }
-      if (sawExhaustedWindow) {
-        commitState(vendor, state);
-        if (db !== undefined && clearedWindows.size > 0) {
-          clearPersistedVendorRateLimits(db, vendor, { clearedWindows });
-        }
-        return;
-      }
-      if (!valid.some(([, w]) => isRateLimitWindowExhausted(w)) && isQuotaExhausted(info, at)) {
-        const resetsAt = info.resetsAt === null ? null : futureSeconds(info.resetsAt, at);
-        if (state.unscoped === null || at >= state.unscoped.observedAt) {
-          state.unscoped = {
-            source: "rate_limit",
-            reason: null,
-            resetsAt,
-            observedAt: at,
-            expiresAt: resetsAt === null ? at + fallbackTtlMs : resetsAt * 1000,
-          };
-        }
-        commitState(vendor, state);
-        if (db !== undefined && clearedWindows.size > 0) {
-          clearPersistedVendorRateLimits(db, vendor, { clearedWindows });
-        }
-        return;
-      }
-      let clearedUnscoped = false;
-      // Only clear an unscoped rejection when no specific rejected window remains active.
-      if (state.windows.size === 0 && state.unscoped !== null && at > state.unscoped.observedAt) {
-        state.unscoped = null;
-        clearedUnscoped = true;
-      }
-      commitState(vendor, state);
-      if (db !== undefined && (clearedWindows.size > 0 || clearedUnscoped)) {
-        clearPersistedVendorRateLimits(db, vendor, { clearedWindows, clearUnscoped: clearedUnscoped });
-      }
-    },
-    observeTurnError(vendor, errorMessage, at = now()) {
-      if (vendorFailureOf(errorMessage, vendor)?.kind !== "quota") return null;
-      const state = ensureState(vendor, at);
-      const inheritedReset = state.unscoped?.resetsAt ?? (state.windows.size > 0 ? projectObservation(vendor, state).resetsAt : null);
-      const reset = parseQuotaResetAt(errorMessage, at) ?? inheritedReset;
-      const reason = truncateChars(redactSecrets(errorMessage).trim().replace(/\s+/g, " "), MAX_QUOTA_REASON_CHARS);
-      state.unscoped = {
-        source: "observed",
-        reason,
-        resetsAt: reset,
+function applyRateLimitToBucket(
+  state: BucketLimitState,
+  info: RateLimitInfo,
+  at: number,
+  fallbackTtlMs: number,
+): { clearedWindows: Set<string>; clearedUnscoped: boolean } {
+  const valid = validRateLimitWindows(info);
+  const activeWindows = valid.filter(([, w]) => w.resetsAt <= 0 || w.resetsAt * 1000 > at);
+  let sawExhaustedWindow = false;
+  const clearedWindows = new Set<string>();
+  for (const [key, w] of activeWindows) {
+    if (isRateLimitWindowExhausted(w)) {
+      sawExhaustedWindow = true;
+      const existing = state.windows.get(key);
+      if (existing !== undefined && existing.observedAt > at) continue;
+      const resetsAt = futureSeconds(w.resetsAt, at);
+      state.windows.set(key, {
+        source: "rate_limit",
+        resetsAt,
         observedAt: at,
-        expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
-      };
-      commitState(vendor, state);
-      return projectObservation(vendor, state);
-    },
-    observeTurnSuccess(vendor) {
-      const hadActive = cache.has(vendor);
-      clear(vendor);
-      if (db !== undefined && hadActive) clearPersistedVendorRateLimits(db, vendor, { clearAll: true });
-    },
-    reconcileFetched(vendor: AgentVendor, fetched: QuotaResponse | null, probedAt: number, at = now()): QuotaReconcileOutcome {
-      const windows = activeFetchedWindows(vendor, fetched, at);
-      if (windows.length === 0) return "unchanged";
-      const existingState = activeStateOf(vendor, at);
-      const hadActive = existingState !== null;
-      const state: VendorLimitState = existingState ?? { windows: new Map(), unscoped: null };
-      const exhausted = windows.filter((window) => window.exhausted);
-      let recordedAny = false;
-      for (const w of exhausted) {
-        const existingWin = state.windows.get(w.scopedKey) ?? (w.scopedKey !== w.windowKey ? state.windows.get(w.windowKey) : undefined);
-        if (existingWin !== undefined && probedAt < existingWin.observedAt) continue;
-        if (existingWin === undefined && state.unscoped !== null && probedAt < state.unscoped.observedAt) continue;
-        if (w.scopedKey !== w.windowKey && state.windows.has(w.windowKey)) state.windows.delete(w.windowKey);
-        state.windows.set(w.scopedKey, {
-          source: "fetched",
-          resetsAt: w.resetsAt,
-          observedAt: probedAt,
-          expiresAt: w.resetsAt === null ? at + fallbackTtlMs : w.resetsAt * 1000,
-        });
-        recordedAny = true;
+        expiresAt: resetsAt === null ? at + fallbackTtlMs : resetsAt * 1000,
+      });
+    } else if (isRateLimitWindowConfirmedAllowed(w)) {
+      const existing = state.windows.get(key);
+      if (existing !== undefined && at > existing.observedAt) {
+        state.windows.delete(key);
+        clearedWindows.add(key);
       }
-      let clearedInMemory = false;
-      const confirmedAllowed = new Set<string>();
-      for (const w of windows) {
-        if (w.exhausted) continue;
-        const scoped = state.windows.get(w.scopedKey);
-        if (scoped !== undefined && probedAt > scoped.observedAt) {
-          state.windows.delete(w.scopedKey);
-          clearedInMemory = true;
-        }
-        if (!state.windows.has(w.scopedKey)) confirmedAllowed.add(w.scopedKey);
-        if (w.scopedKey !== w.windowKey) {
-          const unscopedWin = state.windows.get(w.windowKey);
-          const siblingExhausted = exhausted.some((ex) => ex.windowKey === w.windowKey);
-          if (unscopedWin !== undefined && !siblingExhausted && probedAt > unscopedWin.observedAt) {
-            state.windows.delete(w.windowKey);
-            clearedInMemory = true;
-          }
-          if (!siblingExhausted && !state.windows.has(w.windowKey)) confirmedAllowed.add(w.windowKey);
-        }
-      }
-      if (exhausted.length === 0 && state.windows.size === 0 && state.unscoped !== null && probedAt > state.unscoped.observedAt) {
-        state.unscoped = null;
-        clearedInMemory = true;
-      }
-      commitState(vendor, state);
-      const allClear = exhausted.length === 0 && state.windows.size === 0 && state.unscoped === null;
-      if (db !== undefined && (clearedInMemory || confirmedAllowed.size > 0 || allClear)) {
-        clearPersistedVendorRateLimits(db, vendor, {
-          clearedWindows: confirmedAllowed,
-          clearUnscoped: allClear,
-          ...(clearedInMemory ? {} : { beforeUpdatedAt: probedAt }),
-        });
-      }
-      if (state.windows.size === 0 && state.unscoped === null) return hadActive ? "cleared" : "unchanged";
-      return recordedAny ? "recorded" : "unchanged";
-    },
-    hydrateFromRateLimits(entries: readonly PersistedSessionRateLimit[], at = now()): number {
-      const latestAllowedByVendor = new Map<AgentVendor, Map<string, number>>();
-      for (const entry of entries) {
-        for (const [key, w] of validRateLimitWindows(entry.rateLimit)) {
-          if ((w.resetsAt > 0 && w.resetsAt * 1000 <= at) || !isRateLimitWindowConfirmedAllowed(w)) continue;
-          let byKey = latestAllowedByVendor.get(entry.vendor);
-          if (byKey === undefined) {
-            byKey = new Map();
-            latestAllowedByVendor.set(entry.vendor, byKey);
-          }
-          const prev = byKey.get(key) ?? -Infinity;
-          if (entry.updatedAt > prev) byKey.set(key, entry.updatedAt);
-        }
-      }
-      const hydrated = new Set<AgentVendor>();
-      for (const entry of entries) {
-        const exhaustedWindows = validRateLimitWindows(entry.rateLimit).filter(([, w]) => isRateLimitWindowExhausted(w));
-        if (exhaustedWindows.length > 0) {
-          const state = ensureState(entry.vendor, at);
-          const allowedMap = latestAllowedByVendor.get(entry.vendor);
-          let changed = false;
-          for (const [key, w] of exhaustedWindows) {
-            const observedAt = persistedObservedAt(w.observedAt, entry.updatedAt);
-            if ((allowedMap?.get(key) ?? -Infinity) > observedAt) continue;
-            const resetsAt = w.resetsAt > 0 ? w.resetsAt : null;
-            const expiresAt = resetsAt === null ? observedAt + fallbackTtlMs : resetsAt * 1000;
-            if (expiresAt <= at) continue;
-            const existing = state.windows.get(key);
-            if (existing !== undefined && existing.observedAt >= observedAt) continue;
-            state.windows.set(key, { source: "rate_limit", resetsAt, observedAt, expiresAt });
-            changed = true;
-          }
-          if (changed) {
-            commitState(entry.vendor, state);
-            hydrated.add(entry.vendor);
-          }
-          continue;
-        }
-        if (!isQuotaExhausted(entry.rateLimit, at)) continue;
-        const resetsAt = entry.rateLimit.resetsAt;
-        const observedAt = persistedObservedAt(entry.rateLimit.observedAt, entry.updatedAt);
-        const expiresAt = resetsAt === null ? observedAt + fallbackTtlMs : resetsAt * 1000;
-        if (expiresAt <= at) continue;
-        const state = ensureState(entry.vendor, at);
-        if (state.unscoped !== null && state.unscoped.observedAt >= observedAt) continue;
-        state.unscoped = { source: "rate_limit", reason: null, resetsAt, observedAt, expiresAt };
-        commitState(entry.vendor, state);
-        hydrated.add(entry.vendor);
-      }
-      return hydrated.size;
-    },
-    clearVendor(vendor) {
-      clear(vendor);
-      if (db !== undefined) clearPersistedVendorRateLimits(db, vendor, { clearAll: true });
-    },
-    getActive,
-    snapshot(at = now()) {
-      return Object.fromEntries(Array.from(cache.keys()).flatMap((vendor) => {
-        const observation = getActive(vendor, at);
-        return observation === null ? [] : [[vendor, observation]];
-      }));
-    },
-  };
-}
-
-export function observeDriverQuota(store: ObservedQuotaStore, vendor: AgentVendor, event: DriverEvent): void {
-  if (event.type === "rate_limit") store.observeRateLimit(vendor, event.info, event.at);
-  if (event.type !== "turn.ended") return;
-  if (event.ok && !event.interrupted) store.observeTurnSuccess(vendor);
-  else if (event.error) store.observeTurnError(vendor, event.error.message, event.at);
-}
-
-interface ClearPersistedRateLimitsSpec {
-  readonly clearAll?: boolean;
-  readonly clearedWindows?: ReadonlySet<string>;
-  readonly clearUnscoped?: boolean;
-  readonly beforeUpdatedAt?: number;
-}
-
-function clearPersistedRateLimitJson(
-  rawJson: string,
-  spec: ClearPersistedRateLimitsSpec,
-): { readonly changed: boolean; readonly next: RateLimitInfo | null } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch {
-    return { changed: false, next: null };
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { changed: false, next: null };
-  const obj = parsed as Record<string, unknown>;
-  if (typeof obj.status !== "string") return { changed: false, next: null };
-  if (typeof obj.windows !== "object" || obj.windows === null || Array.isArray(obj.windows)) {
-    return obj.status === "rejected" && (spec.clearAll === true || spec.clearUnscoped === true)
-      ? { changed: true, next: null }
-      : { changed: false, next: null };
-  }
-  const info = parsePersistedRateLimit(rawJson);
-  if (info === null) return { changed: false, next: null };
-  const nextWindows: Record<string, RateLimitWindow> = { ...info.windows };
-  let changed = false;
-  let clearedOwnedTopReset = false;
-  for (const [k, w] of Object.entries(info.windows)) {
-    if (!isRateLimitWindowExhausted(w)) continue;
-    if (spec.clearAll === true || spec.clearedWindows?.has(k) === true) {
-      if (w.resetsAt > 0 && w.resetsAt === info.resetsAt) clearedOwnedTopReset = true;
-      const { observedAt: _ignored, ...rest } = w;
-      nextWindows[k] = { ...rest, status: "allowed" };
-      changed = true;
     }
   }
-  const remainingExhausted = Object.values(nextWindows).filter(isRateLimitWindowExhausted);
-  if (remainingExhausted.length > 0) {
-    if (!changed) return { changed: false, next: null };
-    const resets = remainingExhausted.map((w) => w.resetsAt).filter((r) => Number.isFinite(r) && r > 0);
-    return {
-      changed: true,
-      next: {
-        ...info,
-        status: "rejected",
-        resetsAt: resets.length > 0 ? Math.max(...resets) : (clearedOwnedTopReset ? null : info.resetsAt),
-        windows: nextWindows,
-      },
-    };
+  if (sawExhaustedWindow) return { clearedWindows, clearedUnscoped: false };
+  if (!valid.some(([, w]) => isRateLimitWindowExhausted(w)) && isQuotaExhausted(info, at)) {
+    const resetsAt = info.resetsAt === null ? null : futureSeconds(info.resetsAt, at);
+    if (state.unscoped === null || at >= state.unscoped.observedAt) {
+      state.unscoped = {
+        source: "rate_limit",
+        reason: null,
+        resetsAt,
+        observedAt: at,
+        expiresAt: resetsAt === null ? at + fallbackTtlMs : resetsAt * 1000,
+      };
+    }
+    return { clearedWindows, clearedUnscoped: false };
   }
-  const clearTopLevel = changed || (info.status === "rejected" && (spec.clearAll === true || spec.clearUnscoped === true));
-  if (!clearTopLevel) return { changed: false, next: null };
-  return Object.keys(nextWindows).length === 0
-    ? { changed: true, next: null }
-    : { changed: true, next: { ...info, status: "allowed", windows: nextWindows } };
+  let clearedUnscoped = false;
+  if (state.windows.size === 0 && state.unscoped !== null && at > state.unscoped.observedAt) {
+    state.unscoped = null;
+    clearedUnscoped = true;
+  }
+  return { clearedWindows, clearedUnscoped };
 }
 
-function clearPersistedVendorRateLimits(db: Db, vendor: AgentVendor, spec: ClearPersistedRateLimitsSpec): number {
-  const rows =
-    spec.beforeUpdatedAt !== undefined
-      ? db.all<{ id: number; rate_limit: string }>(
-          "SELECT id, rate_limit FROM agent_sessions WHERE vendor = ? AND rate_limit IS NOT NULL AND updated_at < ?",
-          vendor,
-          spec.beforeUpdatedAt,
-        )
-      : db.all<{ id: number; rate_limit: string }>(
-          "SELECT id, rate_limit FROM agent_sessions WHERE vendor = ? AND rate_limit IS NOT NULL",
-          vendor,
-        );
-  let updated = 0;
-  for (const row of rows) {
-    const result = clearPersistedRateLimitJson(row.rate_limit, spec);
-    if (!result.changed) continue;
-    db.run(
-      "UPDATE agent_sessions SET rate_limit = ? WHERE id = ?",
-      result.next === null ? null : JSON.stringify(result.next),
-      row.id,
-    );
-    updated += 1;
+function reconcileBucketWindows(
+  state: BucketLimitState,
+  bucketWindows: readonly ActiveFetchedWindow[],
+  probedAt: number,
+  at: number,
+  fallbackTtlMs: number,
+): { recordedAny: boolean; clearedInMemory: boolean; confirmedAllowed: Set<string>; allQuotaClear: boolean } {
+  const exhausted = bucketWindows.filter((window) => window.exhausted);
+  let recordedAny = false;
+  for (const w of exhausted) {
+    const existingWin = state.windows.get(w.windowKey);
+    if (existingWin !== undefined && probedAt < existingWin.observedAt) continue;
+    if (existingWin === undefined && state.unscoped !== null && probedAt < state.unscoped.observedAt) continue;
+    state.windows.set(w.windowKey, {
+      source: "fetched",
+      resetsAt: w.resetsAt,
+      observedAt: probedAt,
+      expiresAt: w.resetsAt === null ? at + fallbackTtlMs : w.resetsAt * 1000,
+    });
+    recordedAny = true;
   }
-  return updated;
+  let clearedInMemory = false;
+  const confirmedAllowed = new Set<string>();
+  for (const w of bucketWindows) {
+    if (w.exhausted) continue;
+    const existing = state.windows.get(w.windowKey);
+    if (existing !== undefined && probedAt > existing.observedAt) {
+      state.windows.delete(w.windowKey);
+      clearedInMemory = true;
+    }
+    if (!state.windows.has(w.windowKey)) confirmedAllowed.add(w.windowKey);
+  }
+  if (exhausted.length === 0 && state.windows.size === 0 && state.unscoped !== null && probedAt > state.unscoped.observedAt) {
+    state.unscoped = null;
+    clearedInMemory = true;
+  }
+  const allQuotaClear = exhausted.length === 0 && state.windows.size === 0 && state.unscoped === null;
+  return { recordedAny, clearedInMemory, confirmedAllowed, allQuotaClear };
 }
 
-function parsePersistedRateLimit(rawJson: string): RateLimitInfo | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch {
+function reconcileWildcardFallback(
+  wildcard: BucketLimitState,
+  allWindows: readonly ActiveFetchedWindow[],
+  probedAt: number,
+): { clearedInMemory: boolean; confirmedAllowed: Set<string>; clearUnscoped: boolean } {
+  let clearedInMemory = false;
+  const confirmedAllowed = new Set<string>();
+  for (const [key, rec] of [...wildcard.windows.entries()]) {
+    const anyAllowed = allWindows.some((w) => !w.exhausted && w.windowKey === key);
+    const anyExhausted = allWindows.some((w) => w.exhausted && w.windowKey === key);
+    if (anyAllowed && !anyExhausted && probedAt > rec.observedAt) {
+      wildcard.windows.delete(key);
+      confirmedAllowed.add(key);
+      clearedInMemory = true;
+    }
+  }
+  let clearUnscoped = false;
+  if (wildcard.windows.size === 0 && wildcard.unscoped !== null && probedAt > wildcard.unscoped.observedAt) {
+    wildcard.unscoped = null;
+    clearUnscoped = true;
+    clearedInMemory = true;
+  }
+  return { clearedInMemory, confirmedAllowed, clearUnscoped };
+}
+
+function hydrateRateLimitEntries(
+  entries: readonly PersistedSessionRateLimit[],
+  at: number,
+  fallbackTtlMs: number,
+  ensureState: (vendor: AgentVendor, bucket: string, nowMs: number) => BucketLimitState,
+  commitState: (state: BucketLimitState) => void,
+): number {
+  const latestAllowedByBucket = new Map<string, Map<string, number>>();
+  for (const entry of entries) {
+    const key = bucketKey(entry.vendor, resolveQuotaBucket(entry.vendor, entry.model));
+    for (const [winKey, w] of validRateLimitWindows(entry.rateLimit)) {
+      if ((w.resetsAt > 0 && w.resetsAt * 1000 <= at) || !isRateLimitWindowConfirmedAllowed(w)) continue;
+      let byWin = latestAllowedByBucket.get(key);
+      if (byWin === undefined) {
+        byWin = new Map();
+        latestAllowedByBucket.set(key, byWin);
+      }
+      if (entry.updatedAt > (byWin.get(winKey) ?? -Infinity)) byWin.set(winKey, entry.updatedAt);
+    }
+  }
+  const hydrated = new Set<string>();
+  for (const entry of entries) {
+    const bucket = resolveQuotaBucket(entry.vendor, entry.model);
+    const key = bucketKey(entry.vendor, bucket);
+    const exhaustedWindows = validRateLimitWindows(entry.rateLimit).filter(([, w]) => isRateLimitWindowExhausted(w));
+    if (exhaustedWindows.length > 0) {
+      const state = ensureState(entry.vendor, bucket, at);
+      const allowedMap = latestAllowedByBucket.get(key);
+      let changed = false;
+      for (const [winKey, w] of exhaustedWindows) {
+        const observedAt = persistedObservedAt(w.observedAt, entry.updatedAt);
+        if ((allowedMap?.get(winKey) ?? -Infinity) > observedAt) continue;
+        const resetsAt = w.resetsAt > 0 ? w.resetsAt : null;
+        const expiresAt = resetsAt === null ? observedAt + fallbackTtlMs : resetsAt * 1000;
+        if (expiresAt <= at) continue;
+        const existing = state.windows.get(winKey);
+        if (existing !== undefined && existing.observedAt >= observedAt) continue;
+        state.windows.set(winKey, { source: "rate_limit", resetsAt, observedAt, expiresAt });
+        changed = true;
+      }
+      if (changed) {
+        commitState(state);
+        hydrated.add(key);
+      }
+      continue;
+    }
+    if (!isQuotaExhausted(entry.rateLimit, at)) continue;
+    const resetsAt = entry.rateLimit.resetsAt;
+    const observedAt = persistedObservedAt(entry.rateLimit.observedAt, entry.updatedAt);
+    const expiresAt = resetsAt === null ? observedAt + fallbackTtlMs : resetsAt * 1000;
+    if (expiresAt <= at) continue;
+    const state = ensureState(entry.vendor, bucket, at);
+    if (state.unscoped !== null && state.unscoped.observedAt >= observedAt) continue;
+    state.unscoped = { source: "rate_limit", reason: null, resetsAt, observedAt, expiresAt };
+    commitState(state);
+    hydrated.add(key);
+  }
+  return hydrated.size;
+}
+
+function classifyTurnFailureKind(vendor: AgentVendor, errorMessage: string, subtype?: string): "quota" | "auth" | null {
+  if (subtype === "quota_exceeded") return "quota";
+  if (subtype === "auth_required") return "auth";
+  const kind = vendorFailureOf(errorMessage, vendor)?.kind ?? null;
+  return kind === "quota" || kind === "auth" ? kind : null;
+}
+
+export function createObservedQuotaStore({
+  now = Date.now,
+  fallbackTtlMs = OBSERVED_QUOTA_FALLBACK_TTL_MS,
+  authFallbackTtlMs = OBSERVED_AUTH_FALLBACK_TTL_MS,
+  maxEntries = OBSERVED_QUOTA_CACHE_MAX,
+  db,
+}: ObservedQuotaStoreOptions = {}): ObservedQuotaStore {
+  const cache = new LRUCache<string, BucketLimitState>({ max: maxEntries });
+  const activeStateOf = (vendor: AgentVendor, bucket: string, at: number): BucketLimitState | null => {
+    const key = bucketKey(vendor, bucket);
+    const state = cache.get(key);
+    if (state === undefined) return null;
+    if (pruneBucketState(state, at)) return state;
+    cache.delete(key);
     return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const obj = parsed as Record<string, unknown>;
-  if (typeof obj.status !== "string") return null;
-  if (typeof obj.windows !== "object" || obj.windows === null || Array.isArray(obj.windows)) return null;
-  const windows: Record<string, RateLimitWindow> = {};
-  for (const [key, value] of Object.entries(obj.windows as Record<string, unknown>)) {
-    if (isValidRateLimitWindow(value)) windows[key] = value;
-  }
-  const resetsAt = typeof obj.resetsAt === "number" && Number.isFinite(obj.resetsAt) ? obj.resetsAt : null;
-  const observedAt = isObservationTime(obj.observedAt) ? obj.observedAt : undefined;
-  return { status: obj.status, resetsAt, windows, ...(observedAt === undefined ? {} : { observedAt }) };
+  };
+  const ensureState = (vendor: AgentVendor, bucket: string, at: number): BucketLimitState =>
+    activeStateOf(vendor, bucket, at) ?? { vendor, bucket, windows: new Map(), unscoped: null, auth: null };
+  const commitState = (state: BucketLimitState): void => {
+    const key = bucketKey(state.vendor, state.bucket);
+    if (state.windows.size === 0 && state.unscoped === null && state.auth === null) cache.delete(key);
+    else cache.set(key, state);
+  };
+  const vendorBucketsAt = (vendor: AgentVendor, at: number): BucketLimitState[] => {
+    const prefix = `${vendor}\0`;
+    const out: BucketLimitState[] = [];
+    for (const key of [...cache.keys()]) {
+      if (!key.startsWith(prefix)) continue;
+      const state = activeStateOf(vendor, key.slice(prefix.length), at);
+      if (state !== null) out.push(state);
+    }
+    return out;
+  };
+  const getActive = (vendor: AgentVendor, options: ActiveBucketOptions = {}): BucketQuotaObservation | null => {
+    const state = activeStateOf(vendor, options.bucket ?? WILDCARD_QUOTA_BUCKET, options.at ?? now());
+    return state === null ? null : projectObservation(state);
+  };
+  const getActiveBuckets = (vendor: AgentVendor, at = now()): BucketQuotaObservation[] =>
+    vendorBucketsAt(vendor, at).map(projectObservation);
+
+  return {
+    observeRateLimit(vendor, info, options = {}) {
+      const at = options.at ?? now();
+      const bucket = resolveQuotaBucket(vendor, options.model);
+      const state = ensureState(vendor, bucket, at);
+      if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
+      const { clearedWindows, clearedUnscoped } = applyRateLimitToBucket(state, info, at, fallbackTtlMs);
+      commitState(state);
+      if (db !== undefined && (clearedWindows.size > 0 || clearedUnscoped)) {
+        clearPersistedVendorRateLimits(db, vendor, { bucket, clearedWindows, clearUnscoped: clearedUnscoped });
+      }
+    },
+    observeTurnError(vendor, errorMessage, options = {}) {
+      const at = options.at ?? now();
+      const failureKind = classifyTurnFailureKind(vendor, errorMessage, options.subtype);
+      if (failureKind === null) return null;
+      const reason = truncateChars(redactSecrets(errorMessage).trim().replace(/\s+/g, " "), MAX_QUOTA_REASON_CHARS);
+      if (failureKind === "auth") {
+        if (vendorStatusScope(vendor).auth !== "bucket") return null;
+        const state = ensureState(vendor, resolveQuotaBucket(vendor, options.model, errorMessage), at);
+        const latestQuotaAt = latestQuotaObservedAt(state);
+        if ((state.auth !== null && at < state.auth.observedAt) || (latestQuotaAt !== null && at < latestQuotaAt)) {
+          return projectObservation(state);
+        }
+        state.auth = { source: "observed", observedAt: at, expiresAt: at + authFallbackTtlMs, reason };
+        commitState(state);
+        return projectObservation(state);
+      }
+      const state = ensureState(vendor, resolveQuotaBucket(vendor, options.model, errorMessage), at);
+      if (state.auth !== null && at >= state.auth.observedAt) state.auth = null;
+      const inheritedReset = state.unscoped?.resetsAt ?? maxWindowReset(state.windows);
+      const reset = parseQuotaResetAt(errorMessage, at) ?? inheritedReset;
+      if (state.unscoped === null || at >= state.unscoped.observedAt) {
+        state.unscoped = {
+          source: "observed",
+          reason,
+          resetsAt: reset,
+          observedAt: at,
+          expiresAt: reset === null ? at + fallbackTtlMs : reset * 1000,
+        };
+      }
+      commitState(state);
+      return projectObservation(state);
+    },
+    observeTurnSuccess(vendor, options = {}) {
+      const bucket = resolveQuotaBucket(vendor, options.model);
+      const key = bucketKey(vendor, bucket);
+      const hadActive = cache.has(key);
+      cache.delete(key);
+      if (db !== undefined && hadActive) clearPersistedVendorRateLimits(db, vendor, { bucket, clearAll: true });
+    },
+    reconcileFetched(vendor, fetched, probedAt, at = now()) {
+      const windows = activeFetchedWindows(vendor, fetched, at);
+      if (windows.length === 0) return "unchanged";
+      const hadActive = vendorBucketsAt(vendor, at).length > 0;
+      const windowsByBucket = new Map<string, ActiveFetchedWindow[]>();
+      for (const w of windows) {
+        const list = windowsByBucket.get(w.bucket) ?? [];
+        list.push(w);
+        windowsByBucket.set(w.bucket, list);
+      }
+      let recordedAny = false;
+      for (const [bucket, bucketWindows] of windowsByBucket) {
+        const state = ensureState(vendor, bucket, at);
+        const res = reconcileBucketWindows(state, bucketWindows, probedAt, at, fallbackTtlMs);
+        commitState(state);
+        if (res.recordedAny) recordedAny = true;
+        if (db !== undefined && (res.clearedInMemory || res.confirmedAllowed.size > 0 || res.allQuotaClear)) {
+          clearPersistedVendorRateLimits(db, vendor, {
+            bucket,
+            clearedWindows: res.confirmedAllowed,
+            clearUnscoped: res.allQuotaClear,
+            ...(res.clearedInMemory ? {} : { beforeUpdatedAt: probedAt }),
+          });
+        }
+      }
+      if (!windowsByBucket.has(WILDCARD_QUOTA_BUCKET)) {
+        const wildcard = activeStateOf(vendor, WILDCARD_QUOTA_BUCKET, at);
+        if (wildcard !== null) {
+          const res = reconcileWildcardFallback(wildcard, windows, probedAt);
+          commitState(wildcard);
+          if (db !== undefined && (res.clearedInMemory || res.confirmedAllowed.size > 0 || res.clearUnscoped)) {
+            clearPersistedVendorRateLimits(db, vendor, {
+              bucket: WILDCARD_QUOTA_BUCKET,
+              clearedWindows: res.confirmedAllowed,
+              clearUnscoped: res.clearUnscoped,
+              ...(res.clearedInMemory ? {} : { beforeUpdatedAt: probedAt }),
+            });
+          }
+        }
+      }
+      if (vendorBucketsAt(vendor, at).length === 0) return hadActive ? "cleared" : "unchanged";
+      return recordedAny ? "recorded" : "unchanged";
+    },
+    hydrateFromRateLimits(entries, at = now()) {
+      return hydrateRateLimitEntries(entries, at, fallbackTtlMs, ensureState, commitState);
+    },
+    clearVendor(vendor) {
+      const prefix = `${vendor}\0`;
+      for (const key of [...cache.keys()]) {
+        if (key.startsWith(prefix)) cache.delete(key);
+      }
+      if (db !== undefined) clearPersistedVendorRateLimits(db, vendor, { clearAll: true });
+    },
+    clearVendorAuth(vendor) {
+      const prefix = `${vendor}\0`;
+      for (const key of [...cache.keys()]) {
+        if (!key.startsWith(prefix)) continue;
+        const state = cache.get(key);
+        if (state === undefined || state.auth === null) continue;
+        state.auth = null;
+        commitState(state);
+      }
+    },
+    getActiveBuckets,
+    getActive,
+    snapshot(at = now()) {
+      const out: Partial<Record<AgentVendor, BucketQuotaObservation[]>> = {};
+      for (const key of [...cache.keys()]) {
+        const sep = key.indexOf("\0");
+        if (sep <= 0) continue;
+        const vendor = key.slice(0, sep);
+        if (!isAgentVendor(vendor)) continue;
+        const state = activeStateOf(vendor, key.slice(sep + 1), at);
+        if (state === null) continue;
+        const list = out[vendor] ?? [];
+        list.push(projectObservation(state));
+        out[vendor] = list;
+      }
+      return out;
+    },
+  };
 }
 
-export function loadPersistedSessionRateLimits(db: Db): PersistedSessionRateLimit[] {
-  const rows = db.all<{ vendor: string; rate_limit: string; updated_at: number }>(
-    `SELECT vendor, rate_limit, updated_at FROM (
-      SELECT vendor, rate_limit, updated_at,
-        ROW_NUMBER() OVER (PARTITION BY vendor ORDER BY updated_at DESC, id DESC) AS rn
-      FROM agent_sessions
-      WHERE rate_limit IS NOT NULL
-    ) WHERE rn <= 4`,
-  );
-  const out: PersistedSessionRateLimit[] = [];
-  for (const row of rows) {
-    if (!isAgentVendor(row.vendor)) continue;
-    const rateLimit = parsePersistedRateLimit(row.rate_limit);
-    if (rateLimit !== null) out.push({ vendor: row.vendor, rateLimit, updatedAt: row.updated_at });
-  }
-  return out;
+export function observeDriverQuota(
+  store: ObservedQuotaStore,
+  vendor: AgentVendor,
+  event: DriverEvent,
+  options?: { readonly model?: string | null },
+): void {
+  const model = options?.model;
+  if (event.type === "rate_limit") store.observeRateLimit(vendor, event.info, { model, at: event.at });
+  if (event.type !== "turn.ended") return;
+  if (event.ok && !event.interrupted) store.observeTurnSuccess(vendor, { model });
+  else if (event.error) store.observeTurnError(vendor, event.error.message, { subtype: event.error.subtype, model, at: event.at });
 }

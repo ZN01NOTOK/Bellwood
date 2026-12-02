@@ -75,6 +75,8 @@ export interface ModelCatalogsOptions {
   ensureUsableBudgetMs?: number;
   /** Called whenever a vendor's input fingerprint changes so sibling caches (such as observed quota) can invalidate. */
   onInputsChanged?: (vendor: AgentVendor) => void;
+  /** Called whenever only a vendor's probe-state fingerprint changes (such as pi auth.json) so bucket auth caches can clear. */
+  onProbeStateChanged?: (vendor: AgentVendor) => void;
 }
 
 export interface ModelCatalogs {
@@ -178,6 +180,9 @@ export function createModelCatalogs(options: ModelCatalogsOptions): ModelCatalog
     if (slot.fingerprint !== null && slot.fingerprint.inputs !== next?.inputs) {
       resetCatalog(slot, next);
       options.onInputsChanged?.(slot.vendor);
+    } else if (slot.fingerprint !== null && slot.fingerprint.probeState !== next?.probeState) {
+      slot.fingerprint = next;
+      options.onProbeStateChanged?.(slot.vendor);
     }
     return true;
   };

@@ -232,7 +232,7 @@ Seen in: #480, #505, #561
 
 Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`
 
-Check: Verify that launch arguments, capability and effort values, wire payloads, and error shapes match each targeted vendor's real CLI implementation (using shared helpers such as `checklistLaunchArgs` and per-vendor `checkEffort` instead of assuming one vendor's format). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
+Check: Verify that launch arguments, capability and effort values, wire payloads, and error shapes match each targeted vendor's real CLI implementation (using shared helpers such as `checklistLaunchArgs` and `checkEffort` parameterized by vendor instead of assuming one vendor's format). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
 
 Seen in: #386, #501, #504, #537, #572
 

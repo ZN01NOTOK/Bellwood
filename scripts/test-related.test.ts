@@ -15,6 +15,7 @@ function scansRepoSourceTree(text: string): boolean {
       /\bnew\s+URL\s*\(\s*["'`][^"'`]*(?:src|scripts|test)(?:\/|["'`])/.test(text));
   return (
     /execFileSync\s*\(\s*["']git["']\s*,\s*\[[^\]]*ls-files[^\]]*(?:src|scripts|test)/.test(text) ||
+    /execFileSync\s*\(\s*["']git["']\s*,\s*\[[^\]]*["']ls-files["'][^\]]*\][^)]*\bcwd\s*:\s*(?:REPO_ROOT|ROOT)\b/.test(text) ||
     /\bglob(?:Sync)?\s*\([^)]*(?:src|scripts|test)/.test(text) ||
     /readdir(?:Sync)?\s*\(\s*(?:["']src\b|["']scripts\b|["']test\b|join\s*\(\s*REPO_ROOT\s*,\s*["'](?:src|scripts|test)["']|srcDir)/.test(text) ||
     hasRecursiveReaddirSourceRoot
@@ -91,11 +92,10 @@ describe("scripts/test-related.ts", () => {
     const covered = new Set<string>([
       ...ALWAYS_RUN_TESTS,
       ...SCOPED_SOURCE_GUARDS.map((g) => g.testFile),
-      // Non-source scans: migrations/, REVIEW.md stamp glob sanity check, and the planning suites themselves.
+      // Non-source scans: migrations/ and the planning suites themselves.
       "scripts/fast-local-gate.acceptance.test.ts",
       "scripts/local-gate-web-component-tests.acceptance.test.ts",
       "scripts/test-related.test.ts",
-      "scripts/review-stamp-gate.test.ts",
       "src/daemon/store/store.test.ts",
       "test/migration.test.ts",
     ]);
@@ -248,18 +248,31 @@ process.exit(code);
       'const dir = resolve(__dirname, "../test");\nreaddirSync(dir);\n',
       'const dir = resolve(import.meta.dirname);\nreaddirSync(dir, { withFileTypes: true });\n',
       'const dir = join(import.meta.dirname, "..", "components");\nreaddirSync(dir);\n',
+      'execFileSync("git", ["ls-files", "-z"], { cwd: REPO_ROOT, encoding: "utf8" });\n',
     ]) {
       expect(scansRepoSourceTree(sourceGuardText), sourceGuardText).toBe(true);
     }
     for (const benignTestText of [
       'const dir = mkdtempSync(join(tmpdir(), "guard-"));\nreaddirSync(dir);\n',
       'const file = resolve(import.meta.dirname, "..", "src/foo.ts");\nreadFileSync(file, "utf8");\n',
+      'execFileSync("git", ["ls-files", "--cached"], { cwd: root, encoding: "utf8" });\n',
     ]) {
       expect(scansRepoSourceTree(benignTestText), benignTestText).toBe(false);
     }
   });
 
-  it("selects stick-to-bottom and App tests when scroll-follow modules change", async () => {
+  it("always selects scripts/review-stamp-gate.test.ts when tracked source files or REVIEW.md change", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    for (const source of ["src/daemon/git/relay-carry.ts", "src/daemon/ledger/loaded-skills.ts", "REVIEW.md"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("scripts/review-stamp-gate.test.ts");
+    }
+  });
+
+  it("selects all scroll-follow and virtual-list suites when scroll modules change", async () => {
     const projects = await loadVitestProjectSpecs(REPO_ROOT);
     const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
       .split("\0")
@@ -268,7 +281,14 @@ process.exit(code);
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/web/stick-to-bottom.test.tsx");
       expect(plan.testFiles, source).toContain("src/web/App.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/streaming-rendering.acceptance.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/message-list-virtual.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/router-workbench.test.tsx");
     }
+    const virtualPlan = selectFastLocalTests({ changedFiles: ["src/web/useVirtualRows.ts"], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+    expect(virtualPlan.testFiles).toContain("src/web/message-list-virtual.test.tsx");
+    expect(virtualPlan.testFiles).toContain("src/web/stick-to-bottom.test.tsx");
+    expect(virtualPlan.testFiles).toContain("src/web/App.test.tsx");
   });
 
 });

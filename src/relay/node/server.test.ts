@@ -9,7 +9,7 @@ import type { MeshIdentity } from "../../daemon/mesh/identity.ts";
 import { createRelayClient, registerWithRelay } from "../../daemon/mesh/relay-client.ts";
 import { signTrustStatement } from "../../daemon/mesh/trust.ts";
 import type { DeviceId } from "../../shared/api.ts";
-import { RELAY_CONCURRENT_SOCKETS_PER_IP, RELAY_REGISTER_PER_IP_PER_MINUTE } from "../../shared/limits.ts";
+import { RELAY_CHECKPOINT_PER_IP_PER_MINUTE, RELAY_CONCURRENT_SOCKETS_PER_IP, RELAY_REGISTER_PER_IP_PER_MINUTE } from "../../shared/limits.ts";
 import type { AccountId } from "../../shared/mesh.ts";
 import {
   RELAY_PATHS,
@@ -360,62 +360,125 @@ describe("startNodeRelay", () => {
     }
   });
 
-  it("ignores forwarded headers by default for register rate limits and WS concurrency, honoring them only when trustProxy is enabled", async () => {
-    const postSpoofed = (base: string, idx: number) =>
-      fetch(`${base}/v1/register`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-forwarded-for": `203.0.113.${idx + 1}`,
-          "cf-connecting-ip": `198.51.100.${idx + 1}`,
-        },
-        body: "{}",
-      });
-
-    const def = await start();
-    const defaultStatuses: number[] = [];
-    for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE; i++) {
-      defaultStatuses.push((await postSpoofed(def.base, i)).status);
-    }
-    expect(defaultStatuses.slice(0, RELAY_REGISTER_PER_IP_PER_MINUTE).every((s) => s === 400)).toBe(true);
-    expect(defaultStatuses[RELAY_REGISTER_PER_IP_PER_MINUTE]).toBe(429);
-
+  it("ignores forwarded headers by default across register, checkpoint, control, and channel routes, honoring them only when trustProxy is enabled", async () => {
+    const fixedNow = () => 1_700_000_000_000;
+    const spoofedHeaders = (idx: number) => ({
+      "x-forwarded-for": `203.0.113.${(idx % 250) + 1}`,
+      "cf-connecting-ip": `198.51.100.${(idx % 250) + 1}`,
+    });
     const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
     const accountAt = (i: number) => `acct_${Array.from({ length: 26 }, (_, k) => alphabet[(i + k) % 32]).join("")}` as AccountId;
+    const postSpoofedRegister = (base: string, idx: number) =>
+      fetch(`${base}${RELAY_PATHS.register}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...spoofedHeaders(idx) },
+        body: "{}",
+      });
+    const getSpoofedCheckpoint = (base: string, idx: number) =>
+      fetch(`${base}${RELAY_PATHS.leaseCheckpoint(accountAt(0), "feishu")}`, { headers: spoofedHeaders(idx) });
+    const attemptWs = (url: string, headers: Record<string, string>, waitMessage = false) =>
+      new Promise<{ kind: "open"; sock: WebSocket } | { kind: "rejected"; status: number }>((resolve, reject) => {
+        const sock = new WebSocket(url, { headers });
+        sock.once(waitMessage ? "message" : "open", () => resolve({ kind: "open", sock }));
+        sock.once("unexpected-response", (req, res) => {
+          req.destroy();
+          resolve({ kind: "rejected", status: res.statusCode ?? 0 });
+        });
+        sock.once("error", reject);
+      });
+
+    const defRelay = await startNodeRelay({
+      port: 0,
+      dbFile: join(tempDir(), "default-peer.sqlite"),
+      publicOrigin: "http://relay.test",
+      fetch: fakeGithub,
+      now: fixedNow,
+    });
+    running.push(defRelay);
+    const defBase = `http://127.0.0.1:${defRelay.port}`;
+    const defWs = `ws://127.0.0.1:${defRelay.port}`;
+
+    const a = await makeIdentity(DEVICE_A);
+    const b = await makeIdentity(DEVICE_B);
+    const { body } = await register(defBase, a, "tok_alice");
+    await register(defBase, b, "tok_alice");
+
     const sockets: WebSocket[] = [];
     try {
-      let rejectedStatus: number | null = null;
-      for (let i = 0; i <= RELAY_CONCURRENT_SOCKETS_PER_IP; i++) {
-        const sock = new WebSocket(def.ws + RELAY_PATHS.control(accountAt(i)), {
-          headers: { "x-forwarded-for": `203.0.113.${(i % 200) + 1}`, "cf-connecting-ip": `198.51.100.${(i % 200) + 1}` },
-        });
-        const result = await new Promise<"open" | number>((resolve, reject) => {
-          sock.once("open", () => resolve("open"));
-          sock.once("unexpected-response", (req, res) => {
-            req.destroy();
-            resolve(res.statusCode ?? 0);
-          });
-          sock.once("error", reject);
-        });
-        if (result === "open") sockets.push(sock);
-        else {
-          rejectedStatus = result;
-          break;
-        }
+      const ca = await login(defWs, a, body.accountId);
+      sockets.push(ca.client.socket);
+      ca.client.send({ type: "device.activate", id: DEVICE_B });
+      await ca.client.waitFor("devices", (f) => f.devices.every((d) => d.state === "active"));
+      const cb = await login(defWs, b, body.accountId);
+      sockets.push(cb.client.socket);
+
+      const channel = newRelayToken();
+      ca.client.send({ type: "dial", to: DEVICE_B, channel });
+      await cb.client.waitFor("incoming");
+      const endA = new WebSocket(`${defWs}${RELAY_PATHS.channel(body.accountId, channel)}?device=${DEVICE_A}&session=${ca.session}`, {
+        headers: spoofedHeaders(1),
+      });
+      const endB = new WebSocket(`${defWs}${RELAY_PATHS.channel(body.accountId, channel)}?device=${DEVICE_B}&session=${cb.session}`, {
+        headers: spoofedHeaders(2),
+      });
+      sockets.push(endA, endB);
+      await Promise.all([once(endA, "open"), once(endB, "open"), ca.client.waitFor("dial.connected")]);
+
+      const remaining = RELAY_CONCURRENT_SOCKETS_PER_IP - sockets.length;
+      for (let i = 0; i < remaining; i++) {
+        const res = await attemptWs(defWs + RELAY_PATHS.control(accountAt(i)), spoofedHeaders(i + 10), true);
+        expect(res.kind).toBe("open");
+        if (res.kind === "open") sockets.push(res.sock);
       }
       expect(sockets).toHaveLength(RELAY_CONCURRENT_SOCKETS_PER_IP);
-      expect(rejectedStatus).toBe(429);
+
+      const rejectedControl = await attemptWs(defWs + RELAY_PATHS.control(accountAt(200)), spoofedHeaders(200));
+      expect(rejectedControl).toEqual({ kind: "rejected", status: 429 });
+
+      const rejectedChannel = await attemptWs(
+        `${defWs}${RELAY_PATHS.channel(body.accountId, newRelayToken())}?device=${DEVICE_A}&session=${ca.session}`,
+        spoofedHeaders(201),
+      );
+      expect(rejectedChannel).toEqual({ kind: "rejected", status: 429 });
     } finally {
       for (const s of sockets) s.terminate();
     }
 
-    const trusted = await startNodeRelay({ port: 0, dbFile: join(tempDir(), "trusted.sqlite"), publicOrigin: "http://relay.test", trustProxy: true, fetch: fakeGithub });
-    running.push(trusted);
-    const trustedStatuses: number[] = [];
-    for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE; i++) {
-      trustedStatuses.push((await postSpoofed(`http://127.0.0.1:${trusted.port}`, i)).status);
+    const defRegisterStatuses: number[] = [];
+    for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE - 2; i++) {
+      defRegisterStatuses.push((await postSpoofedRegister(defBase, i)).status);
     }
-    expect(trustedStatuses.every((s) => s === 400)).toBe(true);
+    expect(defRegisterStatuses.slice(0, RELAY_REGISTER_PER_IP_PER_MINUTE - 2).every((s) => s === 400)).toBe(true);
+    expect(defRegisterStatuses.at(-1)).toBe(429);
+
+    const defCheckpointStatuses: number[] = [];
+    for (let i = 0; i <= RELAY_CHECKPOINT_PER_IP_PER_MINUTE; i++) {
+      defCheckpointStatuses.push((await getSpoofedCheckpoint(defBase, i)).status);
+    }
+    expect(defCheckpointStatuses.slice(0, RELAY_CHECKPOINT_PER_IP_PER_MINUTE).every((s) => s === 401)).toBe(true);
+    expect(defCheckpointStatuses[RELAY_CHECKPOINT_PER_IP_PER_MINUTE]).toBe(429);
+
+    const trusted = await startNodeRelay({
+      port: 0,
+      dbFile: join(tempDir(), "trusted.sqlite"),
+      publicOrigin: "http://relay.test",
+      trustProxy: true,
+      fetch: fakeGithub,
+      now: fixedNow,
+    });
+    running.push(trusted);
+    const trustedBase = `http://127.0.0.1:${trusted.port}`;
+    const trustedRegisterStatuses: number[] = [];
+    for (let i = 0; i <= RELAY_REGISTER_PER_IP_PER_MINUTE; i++) {
+      trustedRegisterStatuses.push((await postSpoofedRegister(trustedBase, i)).status);
+    }
+    expect(trustedRegisterStatuses.every((s) => s === 400)).toBe(true);
+
+    const trustedCheckpointStatuses: number[] = [];
+    for (let i = 0; i <= RELAY_CHECKPOINT_PER_IP_PER_MINUTE; i++) {
+      trustedCheckpointStatuses.push((await getSpoofedCheckpoint(trustedBase, i)).status);
+    }
+    expect(trustedCheckpointStatuses.every((s) => s === 401)).toBe(true);
   });
 });
 

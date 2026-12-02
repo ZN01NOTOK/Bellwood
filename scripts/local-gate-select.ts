@@ -96,7 +96,13 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/message-list-virtual.test.tsx",
-    include: ["src/web/components/Messages.tsx", "src/web/components/MessageList.tsx"],
+    include: [
+      "src/web/components/Messages.tsx",
+      "src/web/components/MessageList.tsx",
+      "src/web/stick-scroll.ts",
+      "src/web/useStickToBottom.ts",
+      "src/web/useVirtualRows.ts",
+    ],
   },
   {
     testFile: "src/web/turn-duration.test.tsx",
@@ -104,11 +110,19 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/stick-to-bottom.test.tsx",
+    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
+  },
+  {
+    testFile: "src/web/streaming-rendering.acceptance.test.tsx",
+    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
+  },
+  {
+    testFile: "src/web/router-workbench.test.tsx",
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
   },
   {
     testFile: "src/web/App.test.tsx",
-    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
+    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
   },
   {
     testFile: "src/web/charts.test.tsx",

@@ -86,6 +86,21 @@ export const WATCH_SECRET_HOME_PATHS: readonly string[] = READONLY_SECRET_HOME_P
 
 export const READONLY_SECRET_GLOBS: readonly string[] = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/id_ed25519*"];
 
+function escapeRegexChar(s: string): string {
+  return s.replace(/[.^$*+?()[\]{}|\\]/g, "\\$&");
+}
+
+export function secretGlobRegex(glob: string): string {
+  const tail = glob.replace(/^\*\*\//, "");
+  return `/${tail.split("*").map(escapeRegexChar).join("[^/]*")}$`;
+}
+
+const READONLY_SECRET_GLOB_MATCHERS = READONLY_SECRET_GLOBS.map((g) => new RegExp(secretGlobRegex(g), "i"));
+
+export function isSecretFileName(name: string): boolean {
+  return READONLY_SECRET_GLOB_MATCHERS.some((re) => re.test(`/${name}`));
+}
+
 const READONLY_CONNECTORS: Readonly<ReadonlyPolicy["connectors"]> = { extraAllow: [], deny: [] };
 
 export interface ReadonlyPolicyInput {

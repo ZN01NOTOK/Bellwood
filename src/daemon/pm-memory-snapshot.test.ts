@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PM_MEMORY_MAX_DEPTH } from "../shared/limits.ts";
+import { PM_MEMORY_MAX_DEPTH, PM_MEMORY_MAX_TOTAL_BYTES, PM_MEMORY_SNAPSHOT_MAX_ENTRIES } from "../shared/limits.ts";
 import { pmMemoryDirPath } from "../shared/paths.ts";
 import { snapshotPmMemoryDir } from "./pm-memory.ts";
 
@@ -61,5 +61,97 @@ describe("snapshotPmMemoryDir", () => {
   it("leaves an empty directory when the PM has no memory directory yet", () => {
     snapshotPmMemoryDir(memoryRoot, 9, target);
     expect(readdirSync(target)).toEqual([]);
+  });
+
+  it("caps total copied bytes at PM_MEMORY_MAX_TOTAL_BYTES", () => {
+    const dir = pmMemoryDirPath(memoryRoot, 3);
+    mkdirSync(dir, { recursive: true });
+    const chunk = "a".repeat(60 * 1024);
+    for (let i = 0; i < 20; i++) writeFileSync(join(dir, `f${String(i).padStart(2, "0")}.md`), chunk);
+
+    snapshotPmMemoryDir(memoryRoot, 3, target);
+
+    const copied = readdirSync(target);
+    const totalBytes = copied.reduce((sum, name) => sum + statSync(join(target, name)).size, 0);
+    expect(copied.length).toBeLessThan(20);
+    expect(totalBytes).toBeLessThanOrEqual(PM_MEMORY_MAX_TOTAL_BYTES);
+    expect(totalBytes).toBeGreaterThan(PM_MEMORY_MAX_TOTAL_BYTES - 60 * 1024);
+  });
+
+  it("skips hard links so files outside the PM memory boundary cannot leak into the snapshot", () => {
+    const dir = pmMemoryDirPath(memoryRoot, 3);
+    const otherDir = pmMemoryDirPath(memoryRoot, 4);
+    mkdirSync(join(dir, "nested"), { recursive: true });
+    mkdirSync(otherDir, { recursive: true });
+    writeFileSync(join(root, "ui-token"), "SECRET_UI_TOKEN");
+    writeFileSync(join(otherDir, "private.md"), "OTHER_PM_PRIVATE");
+    writeFileSync(join(dir, "MEMORY.md"), "- [rule] keep\n");
+    linkSync(join(root, "ui-token"), join(dir, "token-leak.md"));
+    linkSync(join(otherDir, "private.md"), join(dir, "nested", "pm4-leak.md"));
+
+    snapshotPmMemoryDir(memoryRoot, 3, target);
+
+    expect(existsSync(join(target, "MEMORY.md"))).toBe(true);
+    expect(existsSync(join(target, "token-leak.md"))).toBe(false);
+    expect(existsSync(join(target, "nested", "pm4-leak.md"))).toBe(false);
+  });
+
+  it("skips secret files matching readonly secret globs at any depth", () => {
+    const dir = pmMemoryDirPath(memoryRoot, 3);
+    mkdirSync(join(dir, "notes"), { recursive: true });
+    writeFileSync(join(dir, "MEMORY.md"), "- [index] notes/ok.md — safe\n");
+    writeFileSync(join(dir, "notes", "ok.md"), "SAFE_NOTE");
+    for (const rel of [".env", ".env.local", ".ENV", "id_rsa", "id_rsa.pub", "id_ed25519", "cert.pem", "private.key", join("notes", ".env"), join("notes", "id_rsa")]) {
+      writeFileSync(join(dir, rel), "SECRET_VALUE");
+    }
+
+    snapshotPmMemoryDir(memoryRoot, 3, target);
+
+    expect(readFileSync(join(target, "MEMORY.md"), "utf8")).toContain("safe");
+    expect(readFileSync(join(target, "notes", "ok.md"), "utf8")).toBe("SAFE_NOTE");
+    for (const rel of [".env", ".env.local", ".ENV", "id_rsa", "id_rsa.pub", "id_ed25519", "cert.pem", "private.key", join("notes", ".env"), join("notes", "id_rsa")]) {
+      expect(existsSync(join(target, rel)), rel).toBe(false);
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("skips unreadable subdirectories without throwing EACCES", () => {
+    const dir = pmMemoryDirPath(memoryRoot, 3);
+    const locked = join(dir, "locked-subdir");
+    mkdirSync(locked, { recursive: true });
+    writeFileSync(join(dir, "MEMORY.md"), "- [rule] keep\n");
+    chmodSync(locked, 0o000);
+    try {
+      expect(() => snapshotPmMemoryDir(memoryRoot, 3, target)).not.toThrow();
+      expect(readFileSync(join(target, "MEMORY.md"), "utf8")).toBe("- [rule] keep\n");
+      expect(existsSync(join(target, "locked-subdir"))).toBe(false);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  });
+
+  it("enforces a global entry cap on zero-byte file fan-out while still copying MEMORY.md", () => {
+    const dir = pmMemoryDirPath(memoryRoot, 3);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "MEMORY.md"), "- [rule] keep index\n");
+    for (let i = 0; i < 20; i++) {
+      for (let j = 0; j < 20; j++) {
+        const sub = join(dir, `a${i}`, `b${j}`);
+        mkdirSync(sub, { recursive: true });
+        for (let k = 0; k < 5; k++) writeFileSync(join(sub, `f${k}.md`), "");
+      }
+    }
+
+    snapshotPmMemoryDir(memoryRoot, 3, target);
+
+    let entries = 0;
+    const walk = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        entries++;
+        if (e.isDirectory()) walk(join(d, e.name));
+      }
+    };
+    walk(target);
+    expect(readFileSync(join(target, "MEMORY.md"), "utf8")).toBe("- [rule] keep index\n");
+    expect(entries).toBeLessThanOrEqual(PM_MEMORY_SNAPSHOT_MAX_ENTRIES);
   });
 });

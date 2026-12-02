@@ -1056,6 +1056,31 @@ describe("dataDirDenyList：列目录失败拒绝启动，已知敏感项不管�
       expect(denied.filter((p) => isPathInsideOrEqual(p, allowed)), allowed).toEqual([]);
     }
   });
+
+  it("侧聊工具层放行 state/launch/<session>/pm-memory 时：不禁读副本目录，同时禁读 state/pm-memory、库、令牌、其他会话启动目录与本会话 prompt.md/settings.json", () => {
+    const dataDir = fresh("side-chat");
+    const launch = join(dataDir, "state", "launch", "10");
+    const otherLaunch = join(dataDir, "state", "launch", "2");
+    const sideChatMemory = join(launch, "pm-memory");
+    mkdirSync(sideChatMemory, { recursive: true });
+    mkdirSync(otherLaunch, { recursive: true });
+    const baseScope = dataDirReadScope({ dataDir, launchDir: launch, extraReadable: [sideChatMemory] });
+    const toolScope = toolLayerReadScope(baseScope, launch, [sideChatMemory]);
+    const denied = dataDirDenyList(toolScope);
+    expect(denied.filter((p) => isPathInsideOrEqual(p, sideChatMemory))).toEqual([]);
+    for (const mustDeny of [
+      join(dataDir, "state", "pm-memory"),
+      join(dataDir, "state", "hub.sqlite"),
+      join(dataDir, "state", "hub.sqlite-wal"),
+      join(dataDir, "state", "ui-token"),
+      otherLaunch,
+      join(launch, "prompt.md"),
+      join(launch, "settings.json"),
+      join(launch, "bin"),
+    ]) {
+      expect(denied, mustDeny).toContain(mustDeny);
+    }
+  });
 });
 
 // 真 sandbox-exec：只读 profile 下哪都写不了（含命令行三种写法、新建目录），临时目录、运行时目录能写，读照常，密钥读不了

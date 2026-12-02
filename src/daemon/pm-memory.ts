@@ -22,7 +22,9 @@ import {
   PM_MEMORY_MAX_SUBFILES,
   PM_MEMORY_MAX_SUBFILE_BYTES,
   PM_MEMORY_MAX_TOTAL_BYTES,
+  PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
   checkPmMemoryFileName,
+  isSecretFileName,
   utf8Bytes,
   type PmId,
   type PmMemoryFileDetail,
@@ -243,7 +245,8 @@ function readBytesNoFollow(path: string, maxBytes: number): Buffer | null {
     const fd = openRegularFileNoFollowSync(path);
     try {
       const st = fstatSync(fd);
-      if (!st.isFile() || st.size > maxBytes) return null;
+      // Reject hard links (nlink > 1) so files outside the PM memory boundary cannot leak into a snapshot.
+      if (!st.isFile() || st.nlink > 1 || st.size > maxBytes) return null;
       const buf = readFileSync(fd);
       return buf.length <= maxBytes ? buf : null;
     } finally {
@@ -263,30 +266,69 @@ function isSafeSubdir(path: string): boolean {
   }
 }
 
-/** Replaces `target` with a copy of the PM memory tree for a seat that may only read it; symlinks and anything past the depth, scan, or byte caps are skipped. */
+function openDirOrNull(dirPath: string) {
+  try {
+    return opendirSync(dirPath);
+  } catch {
+    return null;
+  }
+}
+
+function readNextEntryOrNull(dir: ReturnType<typeof opendirSync>) {
+  try {
+    return dir.readSync();
+  } catch {
+    return null;
+  }
+}
+
+/** Replaces `target` with a copy of the PM memory tree for a seat that may only read it; symlinks, hard links, secret files, unreadable dirs, and anything past the depth, entry, or byte caps are skipped. */
 export function snapshotPmMemoryDir(pmMemoryDir: string, pmId: PmId, target: string): void {
   rmSync(target, { recursive: true, force: true });
   mkdirSync(target, { recursive: true, mode: 0o700 });
   const realDir = resolveSafePmDir(pmMemoryDir, pmId, { create: false });
   if (realDir === null) return;
   let budget = PM_MEMORY_MAX_TOTAL_BYTES;
-  const copyDir = (from: string, to: string, depth: number) => {
-    for (const entry of scanMemoryDir(from)) {
-      if (entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) continue;
-      const source = join(from, entry.name);
-      const dest = join(to, entry.name);
-      if (entry.isDirectory() && depth < PM_MEMORY_MAX_DEPTH && isSafeSubdir(source)) {
-        mkdirSync(dest, { mode: 0o700 });
-        copyDir(source, dest, depth + 1);
-      } else if (entry.isFile()) {
-        const bytes = readBytesNoFollow(source, budget);
-        if (bytes === null) continue;
-        writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
-        budget -= bytes.length;
+  let remainingEntries = PM_MEMORY_SNAPSHOT_MAX_ENTRIES;
+  let indexCopied = false;
+  const indexBytes = readBytesNoFollow(join(realDir, PM_MEMORY_INDEX_FILE), budget);
+  if (indexBytes !== null && remainingEntries > 0) {
+    writeFileSync(join(target, PM_MEMORY_INDEX_FILE), indexBytes, { mode: 0o600, flag: "wx" });
+    budget -= indexBytes.length;
+    remainingEntries--;
+    indexCopied = true;
+  }
+  const copyDir = (from: string, to: string, depth: number, createDest: boolean) => {
+    if (remainingEntries <= 0) return;
+    const dir = openDirOrNull(from);
+    if (dir === null) return;
+    if (createDest) {
+      remainingEntries--;
+      mkdirSync(to, { mode: 0o700 });
+    }
+    try {
+      for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remainingEntries > 0; scanned++) {
+        const entry = readNextEntryOrNull(dir);
+        if (entry === null) break;
+        if (depth === 1 && indexCopied && entry.name === PM_MEMORY_INDEX_FILE) continue;
+        if ((entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) || isSecretFileName(entry.name)) continue;
+        const source = join(from, entry.name);
+        const dest = join(to, entry.name);
+        if (entry.isDirectory() && depth < PM_MEMORY_MAX_DEPTH && isSafeSubdir(source)) {
+          copyDir(source, dest, depth + 1, true);
+        } else if (entry.isFile()) {
+          remainingEntries--;
+          const bytes = readBytesNoFollow(source, budget);
+          if (bytes === null) continue;
+          writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
+          budget -= bytes.length;
+        }
       }
+    } finally {
+      dir.closeSync();
     }
   };
-  copyDir(realDir, target, 1);
+  copyDir(realDir, target, 1, false);
 }
 
 export function listPmMemoryFiles(pmMemoryDir: string, pmId: PmId): PmMemoryFilesList {

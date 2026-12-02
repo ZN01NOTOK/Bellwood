@@ -2,10 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { opendir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { LOCAL_ERRORS } from "../../shared/errors.ts";
-import { DATA_DIR_DENY_LIST_MAX } from "../../shared/limits.ts";
-import { resolveHubPaths } from "../../shared/paths.ts";
 import {
   AGENT_VENDORS,
   DATA_DIR_READABLE_ENTRIES,
@@ -13,12 +11,16 @@ import {
   RUN_DIR_READABLE_ENTRIES,
   prependMissingArgs,
   protectedRootsOf,
+  secretGlobRegex,
   vendorSpec,
   type AgentVendor,
   type DataDirReadScope,
   type ReadonlyPolicy,
   type WriteScope,
 } from "../../shared/index.ts";
+export { secretGlobRegex } from "../../shared/index.ts";
+import { dataDirDenyList } from "./data-dir-deny.ts";
+export { dataDirDenyList, toolLayerReadScope } from "./data-dir-deny.ts";
 import {
   WIN32_KEEP_AWAKE_BIN,
   allowWin32WorkerReadAcl,
@@ -26,7 +28,6 @@ import {
   denyWin32WorkerReadAcl,
   ensureWin32ProtectedRootAcl,
   findWinHelperBinary,
-  isPathInsideOrEqual,
   loadManagedWorktreeRoots,
   normalizePathForComparison,
   probeWin32MxcSupport,
@@ -285,11 +286,6 @@ export function readonlySeatbeltDeviceRules(): string[] {
 
 function writableFileGlobRegex(glob: string): string {
   return `^${glob.split("*").map(escapeRegexChar).join("[^/]*")}$`;
-}
-
-export function secretGlobRegex(glob: string): string {
-  const tail = glob.replace(/^\*\*\//, "");
-  return `/${tail.split("*").map(escapeRegexChar).join("[^/]*")}$`;
 }
 
 export function readonlySeatbeltProfile(input: ReadonlySandboxInput): string {
@@ -753,69 +749,6 @@ export async function scanSecretGlobs(
   }
 
   return [...matched].sort();
-}
-
-const LEGACY_DATA_DIR_ENTRIES: readonly string[] = [join("run", "tunnel")];
-
-function knownDataDirPaths(dataDir: string): string[] {
-  const { home: _home, vendorPaths: _vendorPaths, ...layout } = resolveHubPaths({}, dataDir, { home: dataDir });
-  const db = layout.dbFile;
-  const inside = (p: string) => normalizePathForComparison(p) !== normalizePathForComparison(dataDir) && isPathInsideOrEqual(dataDir, p);
-  return [...Object.values(layout), `${db}-wal`, `${db}-shm`, `${db}-journal`, ...LEGACY_DATA_DIR_ENTRIES.map((rel) => join(dataDir, rel))].filter(inside);
-}
-
-/** Some layers cannot express "allow inside a denied dir" (claude Read rules, agy rules, MXC deniedPaths), so the read boundary is expanded into a flat deny list. */
-export function dataDirDenyList(scope: DataDirReadScope, listDir: (dir: string) => string[] = (dir) => readdirSync(dir)): string[] {
-  const allowed = [...scope.readable, ...scope.connectable];
-  const covered = (p: string) => allowed.some((a) => isPathInsideOrEqual(a, p));
-  const leadsTo = (p: string) => allowed.some((a) => a !== p && isPathInsideOrEqual(p, a));
-  const denied: string[] = [];
-  const seen = new Set<string>();
-  const deny = (p: string) => {
-    const key = normalizePathForComparison(p);
-    if (seen.has(key)) return;
-    seen.add(key);
-    denied.push(p);
-    if (denied.length > DATA_DIR_DENY_LIST_MAX) {
-      throw new DriverError("spawn_failed", `数据目录读边界展开后超过 ${DATA_DIR_DENY_LIST_MAX} 项（${scope.dataDir}），拒绝启动`);
-    }
-  };
-  const walk = (dir: string) => {
-    let names: string[];
-    try {
-      names = listDir(dir);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") return;
-      if (code === "ENOTDIR") return deny(dir);
-      throw new DriverError("spawn_failed", `数据目录读边界展开失败：列不出 ${dir}（${code ?? String(error)}），拒绝启动`);
-    }
-    for (const name of [...names].sort()) {
-      const child = join(dir, name);
-      if (covered(child)) continue;
-      if (leadsTo(child)) walk(child);
-      else deny(child);
-    }
-  };
-  walk(scope.dataDir);
-  for (const known of knownDataDirPaths(scope.dataDir)) {
-    let current = scope.dataDir;
-    for (const part of relative(scope.dataDir, known).split(sep)) {
-      current = join(current, part);
-      if (covered(current)) break;
-      if (!leadsTo(current)) {
-        deny(current);
-        break;
-      }
-    }
-  }
-  return denied.sort();
-}
-
-/** Tool-level layers drop this session's own launch dir from the deny list because the vendor must read it. */
-export function toolLayerReadScope(scope: DataDirReadScope, launchDir: string): DataDirReadScope {
-  const own = normalizePathForComparison(launchDir);
-  return { ...scope, readable: scope.readable.filter((p) => normalizePathForComparison(p) !== own) };
 }
 
 export interface OsSandboxBackend {

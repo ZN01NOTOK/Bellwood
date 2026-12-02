@@ -463,6 +463,7 @@ export const PM_MEMORY_SOFT_WARN_RATIO = 0.8;
 export const MAX_PM_MEMORY_FILE_NAME_CHARS = 80;
 export const PM_MEMORY_MAX_DIR_SCAN = 256;
 export const PM_MEMORY_MAX_DEPTH = 3;
+export const PM_MEMORY_SNAPSHOT_MAX_ENTRIES = 256;
 export const PM_MEMORY_HASH_CACHE_MAX = 512;
 
 export const MAX_VENDOR_SYNC_BACKUPS = 20;

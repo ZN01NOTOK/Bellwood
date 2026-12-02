@@ -218,17 +218,17 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
     }
   });
 
-  it("双向同步与撤销：资料页编辑、hub persona show/edit、PM 直接改磁盘 MEMORY.md、Undo 全部一致", () => {
+  it("双向同步与撤销：资料页编辑、hub memory show/set、PM 直接改磁盘 MEMORY.md、Undo 全部一致", () => {
     const { pm, sessionId } = ledger.createPm({ name: "阿青", persona: "初始设定" });
     const indexFile = pmMemoryIndexPath(pmMemoryDir, pm.id);
     expect(readFileSync(indexFile, "utf8")).toBe("初始设定");
 
-    // 1. hub persona.edit 同步写 MEMORY.md
+    // 1. hub memory.set 同步写 MEMORY.md
     ledger.hubCall(sessionId, "memory.set", { text: "PM 通过 hub 改的索引", reason: "整理索引" });
     expect(readFileSync(indexFile, "utf8")).toBe("PM 通过 hub 改的索引");
     expect(ledger.getPersona(pm.id).text).toBe("PM 通过 hub 改的索引");
 
-    // 2. PM 通过 addDirs 文件工具直接改磁盘 MEMORY.md -> hub persona.show 与 getPersona 感知并记入历史，支持 Undo！
+    // 2. PM 通过 addDirs 文件工具直接改磁盘 MEMORY.md -> hub memory.show 与 getPersona 感知并记入历史，支持 Undo！
     writeFileSync(indexFile, "PM 直接用 Edit 工具改的 MEMORY.md");
     const shown = ledger.hubCall(sessionId, "memory.show", {});
     expect(shown.data).toEqual({ text: "PM 直接用 Edit 工具改的 MEMORY.md" });
@@ -370,5 +370,19 @@ describe("平滑兼容迁移、双向同步、撤销与 HTTP 接口", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("侧聊首次构建 LaunchContext 前会先对齐磁盘 MEMORY.md，避免 prompt 记忆与副本分裂", () => {
+    const repo = join(root, "repo-side-chat");
+    mkdirSync(repo, { recursive: true });
+    const { pm, sessionId } = ledger.createPm({ name: "阿青", persona: "- [rule] old rule" });
+    ledger.hubCall(sessionId, "project.create", { folder: repo });
+    writeFileSync(pmMemoryIndexPath(pmMemoryDir, pm.id), "- [rule] new disk rule\n- [index] topic.md — details\n");
+    const sc = ledger.startSideChat({ pmId: pm.id, clientId: "sc-reconcile" });
+    const scSession = db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", sc.workerId)!;
+
+    const ctx = ledger.getLaunchContext(scSession.id);
+    expect(ctx.pm.persona).toBe("- [rule] new disk rule\n- [index] topic.md — details\n");
+    expect(ledger.hubCall(scSession.id, "memory.show", {}).text).toBe("- [rule] new disk rule\n- [index] topic.md — details\n");
   });
 });

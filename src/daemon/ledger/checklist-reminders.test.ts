@@ -34,6 +34,16 @@ it("never reminds a PM session, even after edits or multiple commands", () => {
   expect(reminders()).toEqual([]);
 });
 
+it("never reminds a side_chat session, even after multiple commands or edits", () => {
+  const sc = f.ledger.startSideChat({ pmId: f.pm.pm.id, clientId: "sc-checklist" });
+  const scSessionId = f.db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", sc.workerId)!.id;
+  emit({ type: "turn.started", at: f.now() }, scSessionId);
+  tool("Bash", "sc-cmd-1", scSessionId, { command: "hub worker list" });
+  tool("Bash", "sc-cmd-2", scSessionId, { command: "hub graph list" });
+  tool("Edit", "sc-edit", scSessionId);
+  expect(reminders()).toEqual([]);
+});
+
 it("queues a hidden reminder after a Worker edit, at most once per turn and once pending per session", () => {
   const { sessionId, conversationId: id } = startWorker();
   const changes: number[] = [];

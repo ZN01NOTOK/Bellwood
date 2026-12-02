@@ -3,6 +3,7 @@ import type { DriverEvent } from "../../shared/driver.ts";
 import { turnWatchStep, type TurnChecklistWatch } from "../../shared/turn-checklist.ts";
 import { checklistReminderNote } from "../prompt.ts";
 import type { LedgerContext, Pending } from "./context.ts";
+import { sideChatKindOfSession } from "./workers/kind.ts";
 
 export const CHECKLIST_REMINDER_SQL = `(sender = 'system' AND CASE WHEN json_valid(meta) THEN json_extract(meta, '$.event') IS '${CHECKLIST_REMINDER_EVENT}' ELSE 0 END)`;
 
@@ -12,6 +13,7 @@ export function createChecklistReminders({ db, now, enqueue }: Pick<LedgerContex
 
   const observe = (p: Pending, session: AgentSessionRow, event: DriverEvent): void => {
     if (session.role !== "worker" || session.conversationId === null || session.status === "ended") return;
+    if (sideChatKindOfSession(db, session.id) === "side_chat") return;
     const prev = watches.get(session.id) ?? null;
     const { watch, remind } = turnWatchStep(prev, event);
     if (watch !== prev) p.after.push(() => {

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import {
@@ -216,15 +216,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const realDir = realpathSync.native(dir);
     if (normalizePathForComparison(realDir) !== normalizePathForComparison(dir)) throw new Error("Unexpected symlink in session launch directory");
     const pmMemoryRoot = options.pmMemoryDir ?? join(stateDir, "pm-memory");
-    // A side chat's sandbox denies the data directory, so it reads a copy of the PM memory inside its own launch dir.
-    const sideChatMemoryDir = join(dir, "pm-memory");
-    if (ctx.worker?.kind === "side_chat") snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
-    const seat = agentSeatOf(ctx, ctx.worker?.kind === "side_chat" ? sideChatMemoryDir : pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
-    const promptVendor = launchVendorOf(ctx);
-    const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };
-    const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
-    const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
-    const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
+    const isSideChat = ctx.worker?.kind === "side_chat";
+    // A side chat's sandbox denies the data directory, so it reads a frozen copy of the PM memory inside its own launch dir.
+    const sideChatMemoryDir = join(realDir, "pm-memory");
+    const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     if (ctx.worker?.kind === "side_chat") {
       if (!vendor || !readonly || ctx.worker.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
@@ -232,6 +227,14 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
       if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
     }
+    const sideChatSnapshotReady = isSideChat && existsSync(promptFile) && existsSync(sideChatMemoryDir);
+    if (isSideChat && !sideChatSnapshotReady) snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
+    const seat = agentSeatOf(ctx, isSideChat ? sideChatMemoryDir : pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
+    const promptVendor = launchVendorOf(ctx);
+    const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };
+    const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
+    const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
+    const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const readCapabilities = agentCapabilityReader(options, vendor, ctx);
     const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};
     const readonlyPolicy =
@@ -242,7 +245,9 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
             stateDir,
             ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: [dataDir, ...extraRoots] } : {}),
             dataDirScope,
-            dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, sessionReadable.launchDir)),
+            dataDirDenied: dataDirDenyList(
+              toolLayerReadScope(dataDirScope, sessionReadable.launchDir, isSideChat ? [sideChatMemoryDir] : []),
+            ),
           });
     const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
     const readConnectors = async (caps?: SessionCapabilities, snapshot?: CapabilityInventory) => {
@@ -289,8 +294,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const baseSettings = settings !== undefined && capabilities !== undefined
       ? buildVendorFiles?.(vendorInput)?.settings
       : settings;
-    const promptFile = join(dir, "prompt.md");
-    writeFileSync(promptFile, prompt, { mode: 0o600 });
+    if (!sideChatSnapshotReady) writeFileSync(promptFile, prompt, { mode: 0o600 });
     let settingsFile: string | undefined;
     if (settings !== undefined) {
       settingsFile = join(dir, "settings.json");

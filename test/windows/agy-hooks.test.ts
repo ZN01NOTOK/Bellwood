@@ -16,19 +16,33 @@ afterEach(async () => {
   }
 });
 
+type WinHookShell = "cmd-shell" | "cmd-verbatim" | "pwsh";
+
 function runInWinShell(
-  shell: "cmd" | "pwsh",
+  shell: WinHookShell,
   command: string,
   stdin = "",
 ): { status: number | null; stdout: string; stderr: string } {
   const res =
-    shell === "cmd"
-      ? spawnSync("cmd.exe", ["/d", "/c", command], { input: stdin, encoding: "utf8", windowsHide: true })
-      : spawnSync("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+    shell === "cmd-shell"
+      ? spawnSync(command, {
+          shell: process.env.ComSpec || "cmd.exe",
           input: stdin,
           encoding: "utf8",
           windowsHide: true,
-        });
+        })
+      : shell === "cmd-verbatim"
+        ? spawnSync("cmd.exe", ["/d", "/c", command], {
+            input: stdin,
+            encoding: "utf8",
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+          })
+        : spawnSync("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+            input: stdin,
+            encoding: "utf8",
+            windowsHide: true,
+          });
   return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
@@ -79,7 +93,7 @@ describe.runIf(process.platform === "win32")("Windows real cmd.exe and pwsh hook
     const mcpDenyGroup = hooks["bellwood-mcp-deny"] as HookGroup;
     const mcpCallCmd = mcpDenyGroup.PreToolUse[1]!.hooks[0]!.command;
 
-    for (const shell of ["cmd", "pwsh"] as const) {
+    for (const shell of ["cmd-shell", "cmd-verbatim", "pwsh"] as const) {
       const sched = runInWinShell(shell, scheduleCmd);
       expect(sched.status, `${shell} schedule stderr=${sched.stderr}`).toBe(0);
       expect(JSON.parse(sched.stdout)).toMatchObject({ decision: "deny" });
@@ -124,7 +138,7 @@ describe.runIf(process.platform === "win32")("Windows real cmd.exe and pwsh hook
 
   it("executes Claude FORK_DENY_ALL_HOOK with exit code 2 and Chinese stderr under both cmd.exe /c and pwsh -Command", () => {
     const cmd = FORK_DENY_ALL_HOOK.hooks[0]!.command;
-    for (const shell of ["cmd", "pwsh"] as const) {
+    for (const shell of ["cmd-shell", "cmd-verbatim", "pwsh"] as const) {
       const res = runInWinShell(shell, cmd);
       expect(res.status, `${shell} fork hook stdout=${res.stdout} stderr=${res.stderr}`).toBe(2);
       expect(res.stderr).toContain("不能调用任何工具");

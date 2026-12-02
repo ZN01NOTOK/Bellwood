@@ -48,12 +48,23 @@ fn is_windows_named_pipe_absent(pipe_path: &str) -> bool {
 }
 
 fn normalize_path_key(path: &Path) -> String {
-    let raw = path.to_string_lossy().replace('/', "\\");
-    let trimmed = raw.trim().trim_matches('"').trim_end_matches('\\');
-    if cfg!(windows) {
-        trimmed.to_ascii_lowercase()
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy().replace('/', "\\");
+    let trimmed = raw.trim().trim_matches('"');
+    let without_verbatim = if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("unc\\") {
+            trimmed
+        } else {
+            rest
+        }
     } else {
-        trimmed.to_string()
+        trimmed
+    };
+    let clean = without_verbatim.trim_end_matches('\\');
+    if cfg!(windows) {
+        clean.to_ascii_lowercase()
+    } else {
+        clean.to_string()
     }
 }
 
@@ -469,5 +480,21 @@ mod tests {
             verify_hub_json_contents(r#"{"node":"","main":"C:\\main.ts","direct_pipe":true}"#)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn normalize_path_key_strips_verbatim_prefix_and_canonicalizes_existing_paths() {
+        assert_eq!(
+            normalize_path_key(Path::new(r"\\?\C:\Users\runneradmin\hub.exe")),
+            normalize_path_key(Path::new(r"C:\Users\runneradmin\hub.exe"))
+        );
+        assert!(
+            normalize_path_key(Path::new(r"\\?\UNC\server\share\hub.exe")).starts_with(r"\\?\")
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("hub.exe");
+        fs::write(&nested, b"stub").unwrap();
+        let dot_path = tmp.path().join(".").join("hub.exe");
+        assert_eq!(normalize_path_key(&nested), normalize_path_key(&dot_path));
     }
 }

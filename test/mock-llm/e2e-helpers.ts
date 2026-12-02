@@ -8,6 +8,7 @@ import {
   REPORT_START,
   type AgentVendor,
 } from "../../src/shared/index.ts";
+import { resolveSpawn } from "../../src/daemon/platform/index.ts";
 import {
   buildInitializeRequest,
   buildInitializedNotification,
@@ -128,11 +129,16 @@ export async function runCodexWorkspaceWriteTurn(options: {
   env: Record<string, string>;
   timeoutMs: number;
 }): Promise<void> {
-  const child = spawn(options.codexPath, ["app-server", "--listen", "stdio://"], {
+  const resolved = resolveSpawn({
+    program: options.codexPath,
+    args: ["app-server", "--listen", "stdio://"],
     cwd: options.cwd,
     env: options.env,
     stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
+  });
+  const child = spawn(resolved.file, resolved.args, {
+    ...resolved.options,
+    stdio: ["pipe", "pipe", "pipe"],
   });
 
   let stderr = "";

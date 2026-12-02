@@ -1,9 +1,11 @@
 // Invariant: isolated homes never overlap the user's real HOME, never inherit real vendor credentials, and blackhole non-loopback proxies.
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32, type PlatformPath } from "node:path";
 import { PARENT_SESSION_ENV } from "../../src/daemon/driver/protocol.ts";
 import { removeTreeWithRetry } from "../../src/daemon/platform/index.ts";
+import { SIDE_CHAT_MEMORY_DIR_PREFIX } from "../../src/shared/limits.ts";
 import { WORKER_ENV } from "../../src/vendors/claude/settings.ts";
 import { VENDOR_PATHS } from "../../src/vendors/paths-registry.ts";
 import { shortTmp } from "../e2e/harness.ts";
@@ -59,7 +61,7 @@ function resolveWithExistingAncestor(absPath: string, pathApi: PlatformPath): st
   }
   let canonicalBase = cursor;
   try {
-    canonicalBase = realpathSync(cursor);
+    canonicalBase = typeof realpathSync.native === "function" ? realpathSync.native(cursor) : realpathSync(cursor);
   } catch {
     canonicalBase = cursor;
   }
@@ -80,6 +82,48 @@ function isSameOrInside(parent: string, child: string, platform: NodeJS.Platform
   const rel = pathApi.relative(parent, child);
   if (rel === "") return true;
   return rel !== ".." && !rel.startsWith(`..${pathApi.sep}`) && !pathApi.isAbsolute(rel);
+}
+
+function isStrictlyInsideWin32UserTemp(candidate: string, real: string): boolean {
+  const userTemp = win32.join(real, "appdata", "local", "temp");
+  const rel = win32.relative(userTemp, candidate);
+  return rel !== "" && rel !== ".." && !rel.startsWith("..\\") && !win32.isAbsolute(rel);
+}
+
+function isWin32UserTempDir(
+  dirPath: string,
+  realHome = homedir(),
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== "win32") return false;
+  const candidate = canonicalizeForOverlapCheck(dirPath, platform);
+  const real = canonicalizeForOverlapCheck(realHome, platform);
+  return candidate === win32.join(real, "appdata", "local", "temp");
+}
+
+function unlockWin32SideChatRootsForCleanup(tmpDir: string): void {
+  if (process.platform !== "win32" || !existsSync(tmpDir)) return;
+  const sysRoot = process.env.SystemRoot;
+  const icacls = sysRoot && existsSync(join(sysRoot, "System32", "icacls.exe"))
+    ? join(sysRoot, "System32", "icacls.exe")
+    : "icacls";
+  let entries: string[];
+  try {
+    entries = readdirSync(tmpDir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!name.startsWith(SIDE_CHAT_MEMORY_DIR_PREFIX)) continue;
+    try {
+      execFileSync(icacls, [join(tmpDir, name), "/remove:d", "*S-1-1-0"], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 5_000,
+      });
+    } catch {
+    }
+  }
 }
 
 function isDeniedBaseEnv(key: string): boolean {
@@ -115,6 +159,7 @@ export function assertIsolatedHome(
   }
   const candidate = canonicalizeForOverlapCheck(candidateHome, platform);
   const real = canonicalizeForOverlapCheck(realHome, platform);
+  if (platform === "win32" && isStrictlyInsideWin32UserTemp(candidate, real)) return;
   if (isSameOrInside(real, candidate, platform) || isSameOrInside(candidate, real, platform)) {
     throw new Error(`Isolated home "${candidateHome}" overlaps real home "${realHome}"`);
   }
@@ -184,7 +229,9 @@ export function createIsolatedHome(options?: {
   realHome?: string;
 }): IsolatedHomeConfig {
   const baseRoot = options?.root ?? shortTmp();
-  assertIsolatedHome(baseRoot, options?.realHome);
+  if (!isWin32UserTempDir(baseRoot, options?.realHome)) {
+    assertIsolatedHome(baseRoot, options?.realHome);
+  }
   const rootDir = mkdtempSync(join(baseRoot, options?.prefix ?? "bw-m-"));
   const homeDir = join(rootDir, "h");
   const dataDir = join(rootDir, "d");
@@ -212,6 +259,7 @@ export function createIsolatedHome(options?: {
     workDir,
     env,
     cleanup() {
+      unlockWin32SideChatRootsForCleanup(join(homeDir, ".tmp"));
       return removeTreeWithRetry(rootDir);
     },
   };

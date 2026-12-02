@@ -87,6 +87,17 @@ describe("HOME isolation and egress safety", () => {
         platform: "win32",
       }),
     ).toThrow(/real home|isolated/i);
+
+    // Windows %TEMP% lives under AppData\Local\Temp: allow dedicated subdirectories inside it, but reject Temp itself.
+    expect(() =>
+      assertIsolatedHome("C:\\Users\\alice\\AppData\\Local\\Temp", "C:\\Users\\alice", "win32"),
+    ).toThrow(/real home|isolated/i);
+    expect(() =>
+      assertIsolatedHome("C:\\Users\\alice\\AppData\\Local\\Temp\\fusa-sup-e2e-1\\h", "C:\\Users\\alice", "win32"),
+    ).not.toThrow();
+    expect(() =>
+      assertIsolatedHome("C:\\Users\\alice\\AppData\\Roaming\\fusa-sup-e2e-1\\h", "C:\\Users\\alice", "win32"),
+    ).toThrow(/real home|isolated/i);
   });
 
   it("creates an isolated home outside real HOME with POSIX socket paths under 104 bytes and removes it on cleanup", async () => {

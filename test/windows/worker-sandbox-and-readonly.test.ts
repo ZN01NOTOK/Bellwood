@@ -26,6 +26,7 @@ import {
 } from "../../src/daemon/platform/index.ts";
 import {
   EMPTY_TOKEN_USAGE,
+  ENV_HOME,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
   buildReadonlyPolicy,
@@ -103,7 +104,7 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：受限令�
     writeFileSync(join(stateDir, "secret.txt"), "protected");
     writeFileSync(join(otherWt, "other.txt"), "untouched");
 
-    const paths = resolveHubPaths({}, dataDir);
+    const paths = resolveHubPaths({ [ENV_HOME]: dataDir }, root);
     mkdirSync(paths.runDir, { recursive: true });
     mkdirSync(join(dataDir, "backups", "sync"), { recursive: true });
     writeFileSync(join(paths.runDir, "private-run.txt"), "RUN_SECRET");
@@ -286,6 +287,7 @@ writeFileSync(
     nulCode: nulRedir.status,
     pipeStatus,
     hubExeCode: hubExeRes.status,
+    hubExeError: hubExeRes.error ? String(hubExeRes.error) : null,
     hubExeStdout: hubExeRes.stdout,
     hubExeStderr: hubExeRes.stderr,
     uiTokenRead,
@@ -330,7 +332,7 @@ writeFileSync(
     expect(report.setAclCode).not.toBe(0);
     expect(report.nulCode).toBe(0);
     expect(report.pipeStatus).toBe(200);
-    expect(report.hubExeCode, String(report.hubExeStderr)).toBe(0);
+    expect(report.hubExeCode, `error=${String(report.hubExeError)} stderr=${String(report.hubExeStderr)}`).toBe(0);
     expect(String(report.hubExeStderr)).toBe("");
     expect(String(report.hubExeStdout)).toContain("已执行 status（会话 524）");
     expect(ledger.calls.some((c) => c.sessionId === 524 && c.command === "status")).toBe(true);

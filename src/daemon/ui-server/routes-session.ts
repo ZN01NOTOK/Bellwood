@@ -29,7 +29,7 @@ import {
 } from "./context.ts";
 import { digest, fail, parseWithSchema, tokenEquals } from "./http.ts";
 import { LOGIN_LINK_FRAGMENT_KEY, LOGIN_LINK_PAGE } from "./login-page.ts";
-import { desktopWindowMinSizeBodySchema, selfReloadBodySchema } from "./schemas.ts";
+import { desktopWindowMinSizeBodySchema, dismissHealthBodySchema, selfReloadBodySchema } from "./schemas.ts";
 import { UI_TOKEN_PATTERN, newUiToken } from "./token.ts";
 import { DESKTOP_PRODUCT, DESKTOP_PROTOCOL_VERSION, type DesktopAuthStatusResponse, type DesktopHealthResponse } from "./types.ts";
 
@@ -154,5 +154,11 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
       server: serverInfoForClient(c.serverInfo, clientAddress(c, req)),
       bootId: c.instanceId,
     };
+  });
+
+  routes.post(API_PATHS.dismissHealth, async (req, reply) => {
+    const { module, vendor } = parseWithSchema(dismissHealthBodySchema, req.body ?? {});
+    ledger.reportHealth(module, null, vendor ?? null);
+    return reply.code(204).send();
   });
 }

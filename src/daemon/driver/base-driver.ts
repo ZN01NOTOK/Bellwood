@@ -666,6 +666,8 @@ export abstract class BaseSessionDriver<
     const suffix = this.opts.deliverySuffix?.(st.id, batch.messageIds, batch.notes.preamble?.note ?? undefined);
     if (suffix?.agenda === undefined) delete batch.agenda;
     else batch.agenda = { messageId, footer: suffix.agenda };
+    if (suffix?.memoryReminder === undefined || suffix.memoryReminder.length === 0) delete batch.memoryReminder;
+    else batch.memoryReminder = { messageId, owners: suffix.memoryReminder };
     return suffix?.text ?? "";
   }
 
@@ -682,6 +684,7 @@ export abstract class BaseSessionDriver<
       type: "message.delivered",
       messageIds: batch.messageIds,
       ...(batch.agenda !== undefined ? { agenda: batch.agenda } : {}),
+      ...(batch.memoryReminder !== undefined ? { memoryReminder: batch.memoryReminder } : {}),
       ...(batch.midTurn ? { midTurn: true as const } : {}),
       at: Date.now(),
     });

@@ -2,6 +2,7 @@ import type { Readable } from "node:stream";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
 import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, SELF_RELOAD_AGENT_PATH, hubPath } from "../shared/hub.ts";
 import { HUB_CLI_STDIN_IDLE_MS, HUB_CLI_TIMEOUT_MS } from "../shared/limits.ts";
+import { formatMemoryFindings, type MemoryFinding } from "../shared/memory-audit.ts";
 import { ROUTER_DISPATCH_AGENT_PATH } from "../shared/router.ts";
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
 import { validateSchedulePrompt } from "../shared/schedule.ts";
@@ -137,9 +138,17 @@ export async function runHub(io: HubIo): Promise<number> {
   } catch {
     response = null;
   }
-  const r = response as { ok?: unknown; text?: unknown; message?: unknown } | null;
+  const r = response as { ok?: unknown; text?: unknown; message?: unknown; data?: unknown } | null;
   if (r !== null && typeof r === "object" && r.ok === true && typeof r.text === "string") {
-    io.stdout.write(parsed.command === "memory.show" ? memoryStdout(r.text) : line(r.text));
+    if (parsed.command === "memory.show") {
+      io.stdout.write(memoryStdout(r.text));
+      const findings = (r.data as { findings?: readonly MemoryFinding[] } | undefined)?.findings;
+      if (Array.isArray(findings) && findings.length > 0) {
+        io.stderr.write(`记忆体检发现 ${findings.length} 项待整理：\n${formatMemoryFindings(findings, "zh")}\n`);
+      }
+    } else {
+      io.stdout.write(line(r.text));
+    }
     return HUB_EXIT.ok;
   }
   if (r !== null && typeof r === "object" && r.ok === false && typeof r.message === "string") {

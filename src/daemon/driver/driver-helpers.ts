@@ -1,5 +1,5 @@
 import { MACOS_NESTED_SANDBOX_MESSAGE, isNestedMacOsSandboxError } from "../../shared/errors.ts";
-import type { WrittenAgendaFooter } from "../../shared/driver.ts";
+import type { DeliveredMemoryReminderOwner, WrittenAgendaFooter } from "../../shared/driver.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   RESEND_NOTE,
@@ -68,6 +68,7 @@ export interface BaseBatch {
   notes: BatchNotes;
   includeDeliverySuffix?: true;
   agenda?: { messageId: MessageId; footer: WrittenAgendaFooter };
+  memoryReminder?: { messageId: MessageId; owners: readonly DeliveredMemoryReminderOwner[] };
   delivered: boolean;
   processing: boolean;
   midTurn?: boolean;

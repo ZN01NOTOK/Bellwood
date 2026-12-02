@@ -72,6 +72,8 @@ import type { WorkerPick } from "./worker.ts";
 import type { TurnReplyView } from "./turn-reply.ts";
 import type { HubFileArg } from "./deliverables.ts";
 import type { SentFile } from "./sent-files.ts";
+import type { MemoryFileDetail, MemoryOwner, MemoryTreeItem } from "./memory.ts";
+import type { MemoryFinding } from "./memory-audit.ts";
 
 export const LEDGER_ERROR_CODES = ["invalid", "not_found", "forbidden", "conflict", "git_failed"] as const;
 export type LedgerErrorCode = (typeof LEDGER_ERROR_CODES)[number];
@@ -156,6 +158,7 @@ export interface PersonaView {
   effort: string | null;
   switchingToVendor?: AgentVendor | null;
   memoryFileCount?: number | null;
+  findings?: readonly MemoryFinding[];
   changes: PersonaChange[];
   revertableChangeId: PersonaChangeId | null;
 }
@@ -301,6 +304,10 @@ export interface Ledger extends LedgerHandoverWork {
   onChange(listener: (change: Change) => void): Unsubscribe;
 
   getPersona(pmId: PmId): PersonaView;
+  listMemoryTree?(owner: MemoryOwner): MemoryTreeItem[];
+  getMemoryFile?(owner: MemoryOwner, path: string): MemoryFileDetail;
+  putMemoryFile?(owner: MemoryOwner, path: string, content: string): { file: MemoryFileDetail; totalBytes: number };
+  deleteMemoryFile?(owner: MemoryOwner, path: string): void;
   listPmMemoryFiles(pmId: PmId): PmMemoryFilesList;
   getPmMemoryFile(pmId: PmId, name: string): PmMemoryFileDetail;
   putPmMemoryFile(pmId: PmId, name: string, content: string): { file: PmMemoryFileDetail; totalBytes: number };

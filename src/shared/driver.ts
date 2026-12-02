@@ -1,4 +1,5 @@
 import type { AgendaFooter } from "./pm-agenda.ts";
+import type { MemoryOwnerKey } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
 import type { ChecklistUpdate } from "./checklist.ts";
 import type { AgentSessionRow, AgentStep, ApiRetryInfo, MessageId, RateLimitInfo, SessionId, Unsubscribe } from "./domain.ts";
@@ -88,15 +89,22 @@ export interface SessionStartedEvent extends DriverEventBase {
 
 export type WrittenAgendaFooter = Extract<AgendaFooter, { kind: "snapshot" | "delta" }>;
 
+export interface DeliveredMemoryReminderOwner {
+  readonly ownerKey: MemoryOwnerKey;
+  readonly digest: string;
+}
+
 export interface DeliverySuffix {
   text: string;
   agenda?: WrittenAgendaFooter;
+  memoryReminder?: readonly DeliveredMemoryReminderOwner[];
 }
 
 interface MessageDeliveredEvent extends DriverEventBase {
   type: "message.delivered";
   messageIds: MessageId[];
   agenda?: { messageId: MessageId; footer: WrittenAgendaFooter };
+  memoryReminder?: { messageId: MessageId; owners: readonly DeliveredMemoryReminderOwner[] };
   midTurn?: true;
 }
 

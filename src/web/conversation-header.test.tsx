@@ -104,22 +104,92 @@ describe("header line icons", () => {
   });
 });
 
+function stripCssComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+function extractAtRuleBodies(css: string, prelude: string): string[] {
+  const clean = stripCssComments(css);
+  const escaped = prelude.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  const matcher = new RegExp(`(?:^|[}{;\\s])${escaped}\\s*\\{`, "g");
+  const bodies: string[] = [];
+  for (const match of clean.matchAll(matcher)) {
+    const open = match.index + match[0].length - 1;
+    let depth = 0;
+    let quote: string | null = null;
+    for (let i = open; i < clean.length; i++) {
+      const ch = clean[i];
+      if (quote) {
+        if (ch === "\\") i++;
+        else if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "{") depth++;
+      else if (ch === "}" && --depth === 0) {
+        bodies.push(clean.slice(open + 1, i));
+        break;
+      }
+    }
+  }
+  return bodies;
+}
+
 describe("conversation header container query", () => {
   it("switches .chat-head to a two-row grid below 32rem of conversation width", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.chat-main\s*\{[^}]*container:\s*chat\s*\/\s*inline-size/);
-    const block = /@container chat \(max-width: 32rem\)\s*\{\s*\.chat-head\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(block).toMatch(/grid-template-areas:\s*"lead toggle"\s*"tools tools"/);
-    expect(css).toMatch(/\.chat-head-tools:empty\s*\{\s*display:\s*none/);
+    const clean = stripCssComments(css);
+    expect(clean).toMatch(/(?:^|[}{;\s])\.chat-main\s*\{[^}]*container:\s*chat\s*\/\s*inline-size/);
+    const compactBlocks = extractAtRuleBodies(css, "@container chat (max-width: 32rem)");
+    expect(
+      compactBlocks.some((body) =>
+        /(?:^|[}{;\s])\.chat-head(?![-\w])[^{}]*\{[^}]*grid-template-areas:\s*"lead toggle"\s*"tools tools"/.test(body),
+      ),
+    ).toBe(true);
+    expect(clean).toMatch(/(?:^|[}{;\s])\.chat-head-tools:empty\s*\{\s*display:\s*none/);
   });
 
   it("reveals the Side chat label on desktop hover and keyboard focus while staying collapsed on touch, ultra-narrow chat, and reduced motion", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*0fr;[^}]*opacity:\s*0;/s);
-    expect(css).toMatch(/@media \(hover: hover\) and \(pointer: fine\)\s*\{[\s\S]*?\.side-chat-trigger:hover:not\(:disabled\) \.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*1fr;/);
-    expect(css).toMatch(/\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*1fr;/);
-    expect(css).toMatch(/@container chat \(max-width: 14rem\)\s*\{[\s\S]*?grid-template-columns:\s*0fr;/);
-    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*0fr;/);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\.side-chat-trigger,\s*\.side-chat-trigger-label,[\s\S]*?transition:\s*none;/);
+    const clean = stripCssComments(css);
+    expect(clean).toMatch(/(?:^|[};]\s*)\.side-chat-trigger-label\s*\{[^}]*grid-template-columns:\s*0fr;[^}]*opacity:\s*0;/);
+    expect(clean).toMatch(
+      /(?:^|[}{;\s])\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*1fr;/,
+    );
+
+    const hoverBlocks = extractAtRuleBodies(css, "@media (hover: hover) and (pointer: fine)");
+    expect(
+      hoverBlocks.some((body) =>
+        /\.side-chat-trigger:hover:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*1fr;/.test(body),
+      ),
+    ).toBe(true);
+
+    const narrowChatBlocks = extractAtRuleBodies(css, "@container chat (max-width: 14rem)");
+    expect(
+      narrowChatBlocks.some(
+        (body) =>
+          /\.side-chat-trigger:hover:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*0fr;/.test(body) &&
+          /\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*0fr;/.test(body),
+      ),
+    ).toBe(true);
+
+    const coarseBlocks = extractAtRuleBodies(css, "@media (pointer: coarse)");
+    expect(
+      coarseBlocks.some((body) =>
+        /\.side-chat-trigger:focus-visible:not\(:disabled\) \.side-chat-trigger-label[^{}]*\{[^}]*grid-template-columns:\s*0fr;/.test(body),
+      ),
+    ).toBe(true);
+
+    const reducedMotionBlocks = extractAtRuleBodies(css, "@media (prefers-reduced-motion: reduce)");
+    expect(
+      reducedMotionBlocks.some((body) =>
+        /\.side-chat-trigger(?![-\w])[^{}]*\{[^}]*transition:\s*none;/.test(body),
+      ),
+    ).toBe(true);
+    expect(
+      reducedMotionBlocks.some((body) =>
+        /\.side-chat-trigger-label(?![-\w])[^{}]*\{[^}]*transition:\s*none;/.test(body),
+      ),
+    ).toBe(true);
   });
 });

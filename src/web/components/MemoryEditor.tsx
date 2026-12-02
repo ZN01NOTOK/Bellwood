@@ -1,13 +1,11 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
   MAX_PERSONA_BYTES,
-  MEMORY_FILE_MAX_BYTES,
   MEMORY_MAX_FILES,
   MEMORY_RULES,
   PM_MEMORY_SOFT_WARN_RATIO,
-  checkMemoryFilePath,
   formatMemoryBytes,
   localDayFromMs,
   memoryOwnerKey,
@@ -22,12 +20,9 @@ import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import {
-  commitMemoryFileDelete,
-  commitMemoryFileWrite,
   findingItemOf,
+  lineRangeInText,
   memoryAuditViewOf,
-  memoryFileGenId,
-  memoryFileQueryKey,
   memoryOwnerTreeLimit,
   memoryTreeGenId,
   memoryTreeNodesOf,
@@ -37,18 +32,18 @@ import {
   type MemoryTreeRow,
 } from "../memory-model.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
+import { DiscardConfirmDialog, useRegisterUnsaved } from "../unsaved-guard.tsx";
 import { useNow } from "../useNow.ts";
 import { Button } from "../ui/button.tsx";
-import { FileText, Folder, Loader2, TriangleAlert } from "../ui/icons.ts";
-import { Input, Textarea } from "../ui/input.tsx";
-import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
+import { Check, Loader2, TriangleAlert } from "../ui/icons.ts";
+import { Textarea } from "../ui/input.tsx";
+import { MemoryFileTree, NewMemoryFileForm } from "./MemoryFileTree.tsx";
+import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 const EMPTY_TREE: readonly MemoryTreeItem[] = [];
 const METER_BAR_COLORS = { normal: "bg-brand-ink", high: "bg-caution", over: "bg-danger" } as const;
 const METER_TEXT_COLORS = { normal: "text-muted-foreground", high: "text-warn-foreground", over: "text-danger" } as const;
-const DEPTH_INDENT = ["", "pl-4", "pl-8"] as const;
 const SOFT_FILE_COUNT = Math.ceil(MEMORY_MAX_FILES * PM_MEMORY_SOFT_WARN_RATIO);
-const SOFT_FILE_BYTES = Math.ceil(MEMORY_FILE_MAX_BYTES * PM_MEMORY_SOFT_WARN_RATIO);
 
 export interface MemoryEditorProps {
   owner: MemoryOwner;
@@ -60,26 +55,35 @@ export interface MemoryEditorProps {
   saving: boolean;
   saveError?: ErrorLike;
   onSave: (text: string) => void;
+  canUndo?: boolean;
+  undoing?: boolean;
+  undoError?: ErrorLike;
+  onUndo?: () => void;
   onFilesChanged?: () => void;
   today?: LocalDay;
 }
 
 const MemoryBudgetMeter = memo(function MemoryBudgetMeter({
   meter,
-  findingCount,
   blockingCount,
+  warningCount,
 }: {
   meter: MemoryMeter;
-  findingCount: number;
   blockingCount: number;
+  warningCount: number;
 }) {
   return (
     <div className="mb-2 grid gap-1.5">
-      <div className="flex items-baseline justify-between gap-2 text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
         <span className={cn("font-medium tabular-nums", METER_TEXT_COLORS[meter.tone])}>{meter.label}</span>
-        {findingCount > 0 && (
-          <span className={cn("shrink-0 font-medium tabular-nums", blockingCount > 0 ? "text-danger" : "text-warn-foreground")}>
-            {findingCount === 1 ? "1 issue" : `${findingCount} issues`}
+        {(blockingCount > 0 || warningCount > 0) && (
+          <span className="flex shrink-0 items-center gap-2 font-medium tabular-nums">
+            {blockingCount > 0 && <span className="text-danger">{`${blockingCount} blocking`}</span>}
+            {warningCount > 0 && (
+              <span className="text-warn-foreground">
+                {warningCount === 1 ? "1 warning" : `${warningCount} warnings`}
+              </span>
+            )}
           </span>
         )}
       </div>
@@ -103,357 +107,399 @@ const MemoryBudgetMeter = memo(function MemoryBudgetMeter({
 
 const MemoryFindingsList = memo(function MemoryFindingsList({
   items,
+  onSelectLine,
 }: {
   items: readonly MemoryFindingItem[];
+  onSelectLine: (line: number) => void;
 }) {
   if (items.length === 0) return null;
   return (
-    <ul aria-label="Memory findings" className="mt-2 grid grid-cols-1 gap-1.5">
-      {items.map((item) => (
-        <li key={item.key} className="flex items-start gap-2 text-xs leading-5">
-          <TriangleAlert
-            className={cn("mt-0.5 size-3.5 shrink-0", item.blocksAgentWrite ? "text-danger" : "text-warn-foreground")}
-          />
-          <span
-            className={cn(
-              "min-w-0 flex-1 break-words [overflow-wrap:anywhere]",
-              item.blocksAgentWrite ? "text-danger" : "text-warn-foreground",
-            )}
-          >
-            {item.text}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-});
-
-function EditMemoryFileRow({
-  owner,
-  path,
-  readOnly,
-  onClose,
-  onChanged,
-}: {
-  owner: MemoryOwner;
-  path: string;
-  readOnly: boolean;
-  onClose: () => void;
-  onChanged?: () => void;
-}) {
-  const client = useClient();
-  const qc = useHubQueryClient();
-  const detailKey = useMemo(() => memoryFileQueryKey(client.device, owner, path), [client.device, owner, path]);
-  const detailGenId = useMemo(() => memoryFileGenId(client.device, owner, path), [client.device, owner, path]);
-  const { data, isPending, error, refetch } = useQuery(
-    {
-      queryKey: detailKey,
-      queryFn: guardedQueryFn(qc, detailGenId, detailKey, () => client.fetchMemoryFile(owner, path)),
-      staleTime: 0,
-    },
-    qc,
-  );
-  const [draft, setDraft] = useState<string | null>(null);
-  const content = draft ?? data?.content ?? "";
-  const dirty = !readOnly && data !== undefined && content !== data.content;
-  const bytes = utf8Bytes(content);
-  const contentProblem = bytes > MEMORY_FILE_MAX_BYTES ? "File can be at most 64 KB" : null;
-  const nearLimit = contentProblem === null && bytes >= SOFT_FILE_BYTES;
-
-  const save = useMutation(
-    {
-      mutationFn: (nextContent: string) => client.putMemoryFile(owner, path, { content: nextContent }),
-      onSuccess: (res) => {
-        commitMemoryFileWrite(qc, client.device, owner, res.file, res.totalBytes);
-        setDraft(null);
-        onChanged?.();
-        onClose();
-      },
-    },
-    qc,
-  );
-
-  if (isPending) {
-    return (
-      <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-        <Loader2 className="size-3.5" />
-        Loading…
-      </div>
-    );
-  }
-  if (error && data === undefined) {
-    return (
-      <div className="flex items-center justify-between gap-2 py-1.5">
-        <RowError error={errorText(error)} />
-        <InfoAction onClick={() => void refetch()}>Retry</InfoAction>
-      </div>
-    );
-  }
-  return (
-    <div className="grid grid-cols-1 gap-2 py-2 pl-4">
-      <Textarea
-        aria-label={`${path} content`}
-        rows={6}
-        disabled={readOnly || save.isPending}
-        variant="bare"
-        className="max-h-72 font-mono"
-        value={content}
-        onChange={(e) => {
-          if (!readOnly) setDraft(e.target.value);
-        }}
-      />
-      {contentProblem !== null ? (
-        <RowError>{contentProblem}</RowError>
-      ) : nearLimit ? (
-        <p className="text-xs text-warn-foreground tabular-nums">
-          {formatMemoryBytes(bytes, "en")} of {formatMemoryBytes(MEMORY_FILE_MAX_BYTES, "en")}
-        </p>
-      ) : null}
-      {save.error && <RowError error={errorText(save.error)} />}
-      <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={save.isPending} onClick={onClose}>
-          {readOnly ? "Close" : "Cancel"}
-        </Button>
-        {!readOnly && (
-          <Button
-            type="button"
-            size="sm"
-            disabled={!dirty || contentProblem !== null || save.isPending}
-            onClick={() => save.mutate(content)}
-          >
-            {save.isPending && <Loader2 />}
-            Save
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function FileTreeItemRow({
-  owner,
-  row,
-  readOnly,
-  editing,
-  onToggleEdit,
-  onCloseEdit,
-  onChanged,
-}: {
-  owner: MemoryOwner;
-  row: MemoryTreeRow;
-  readOnly: boolean;
-  editing: boolean;
-  onToggleEdit: () => void;
-  onCloseEdit: () => void;
-  onChanged?: () => void;
-}) {
-  const client = useClient();
-  const qc = useHubQueryClient();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  const remove = useMutation(
-    {
-      mutationFn: () => client.deleteMemoryFile(owner, row.path),
-      onSuccess: () => {
-        commitMemoryFileDelete(qc, client.device, owner, row.path);
-        setConfirmDelete(false);
-        onCloseEdit();
-        onChanged?.();
-      },
-    },
-    qc,
-  );
-
-  const indent = DEPTH_INDENT[Math.min(row.depth, DEPTH_INDENT.length - 1)]!;
-  return (
-    <li className="py-0.5">
-      <div className={cn(INFO_ROW, "flex-wrap justify-between gap-x-3 gap-y-1")}>
-        <div className={cn("flex min-w-0 flex-1 items-center gap-2", indent)}>
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate font-mono text-minor text-foreground" title={row.path}>
-            {row.name}
-          </span>
-          {row.indexed ? (
-            <span className="shrink-0 rounded-xs bg-panel px-2 text-xs leading-5 font-medium text-muted-foreground">
-              indexed
-            </span>
-          ) : (
-            <span className="tool-badge shrink-0 px-2 text-xs leading-5 font-medium">not indexed</span>
-          )}
-        </div>
-        <div className="ml-auto flex shrink-0 items-center gap-3">
-          <span className="info-val text-xs tabular-nums">{formatMemoryBytes(row.bytes, "en")}</span>
-          {confirmDelete ? (
-            <>
-              <InfoAction disabled={remove.isPending} onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </InfoAction>
-              <InfoAction danger disabled={remove.isPending} onClick={() => remove.mutate()}>
-                {remove.isPending && <Loader2 className="size-3.5" />}
-                Delete
-              </InfoAction>
-            </>
-          ) : (
-            <>
-              <InfoAction
-                aria-label={readOnly ? `View ${row.path}` : `Edit ${row.path}`}
-                aria-expanded={editing}
-                onClick={onToggleEdit}
-              >
-                {editing ? "Close" : readOnly ? "View" : "Edit"}
-              </InfoAction>
-              {!readOnly && (
-                <InfoAction
-                  danger
-                  aria-label={`Delete ${row.path}`}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  Delete
-                </InfoAction>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      {remove.error && <RowError error={errorText(remove.error)} />}
-      {editing && (
-        <EditMemoryFileRow
-          owner={owner}
-          path={row.path}
-          readOnly={readOnly}
-          onClose={onCloseEdit}
-          {...(onChanged !== undefined ? { onChanged } : {})}
-        />
-      )}
-    </li>
-  );
-}
-
-const MemoryFileTreeList = memo(function MemoryFileTreeList({
-  owner,
-  rows,
-  readOnly,
-  editingPath,
-  onSelectEdit,
-  onChanged,
-}: {
-  owner: MemoryOwner;
-  rows: readonly MemoryTreeRow[];
-  readOnly: boolean;
-  editingPath: string | null;
-  onSelectEdit: (path: string | null) => void;
-  onChanged?: () => void;
-}) {
-  return (
-    <ul aria-label="Memory files">
-      {rows.map((row) => {
-        if (row.isDir) {
-          const indent = DEPTH_INDENT[Math.min(row.depth, DEPTH_INDENT.length - 1)]!;
+    <ul aria-label="Memory findings" className="mt-2 grid grid-cols-1 gap-1">
+      {items.map((item) => {
+        const tone = item.blocksAgentWrite ? "text-danger" : "text-warn-foreground";
+        if (item.line !== null) {
+          const line = item.line;
           return (
-            <li key={row.path} className={cn(INFO_ROW, "h-7.5 text-minor text-muted-foreground")}>
-              <div className={cn("flex min-w-0 flex-1 items-center gap-2", indent)}>
-                <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 truncate font-mono text-xs" title={row.path}>
-                  {row.name}
+            <li key={item.key}>
+              <button
+                type="button"
+                title={`Jump to line ${line}`}
+                onClick={() => onSelectLine(line)}
+                className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-sm px-1.5 py-0.5 text-left text-xs leading-5 transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+              >
+                <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
+                <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere] group-hover:underline", tone)}>
+                  {item.text}
                 </span>
-              </div>
+              </button>
             </li>
           );
         }
-        const editing = editingPath === row.path;
         return (
-          <FileTreeItemRow
-            key={row.path}
-            owner={owner}
-            row={row}
-            readOnly={readOnly}
-            editing={editing}
-            onToggleEdit={() => onSelectEdit(editing ? null : row.path)}
-            onCloseEdit={() => onSelectEdit(null)}
-            {...(onChanged !== undefined ? { onChanged } : {})}
-          />
+          <li key={item.key} className="flex items-start gap-2 py-0.5 text-xs leading-5">
+            <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
+            <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere]", tone)}>{item.text}</span>
+          </li>
         );
       })}
     </ul>
   );
 });
 
-function NewMemoryFileForm({
-  owner,
-  onClose,
-  onChanged,
+const ResidentMemoryActions = memo(function ResidentMemoryActions({
+  dirty,
+  tooLong,
+  saving,
+  showConfirm,
+  blockingCount,
+  saveFeedback,
+  canUndo,
+  undoing,
+  onCancelConfirm,
+  onConfirmSave,
+  onDiscard,
+  onSaveClick,
+  onUndoClick,
 }: {
-  owner: MemoryOwner;
-  onClose: () => void;
-  onChanged?: () => void;
+  dirty: boolean;
+  tooLong: boolean;
+  saving: boolean;
+  showConfirm: boolean;
+  blockingCount: number;
+  saveFeedback: "saved" | "undone" | null;
+  canUndo: boolean;
+  undoing: boolean;
+  onCancelConfirm: () => void;
+  onConfirmSave: () => void;
+  onDiscard: () => void;
+  onSaveClick: () => void;
+  onUndoClick: () => void;
 }) {
-  const client = useClient();
-  const qc = useHubQueryClient();
-  const [path, setPath] = useState("");
-  const [content, setContent] = useState("");
-  const pathProblem = path === "" ? null : checkMemoryFilePath(path);
-  const bytes = utf8Bytes(content);
-  const contentProblem = bytes > MEMORY_FILE_MAX_BYTES ? "File can be at most 64 KB" : null;
-  const canSave = path !== "" && pathProblem === null && contentProblem === null;
-
-  const create = useMutation(
-    {
-      mutationFn: () => client.putMemoryFile(owner, path, { content }),
-      onSuccess: (res) => {
-        commitMemoryFileWrite(qc, client.device, owner, res.file, res.totalBytes);
-        onChanged?.();
-        onClose();
-      },
-    },
-    qc,
-  );
-
-  return (
-    <form
-      className="grid grid-cols-1 gap-2 py-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (canSave && !create.isPending) create.mutate();
-      }}
-    >
-      <SettingsRow label="File path" error={pathProblem} wide>
-        {(id) => (
-          <Input
-            id={id}
-            placeholder="notes/topic.md"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            aria-invalid={pathProblem !== null}
-            disabled={create.isPending}
-            className="h-7.5 w-full font-mono text-minor"
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-          />
-        )}
-      </SettingsRow>
-      <Textarea
-        aria-label="Content"
-        placeholder="Markdown content"
-        rows={5}
-        disabled={create.isPending}
-        variant="bare"
-        className="max-h-60 font-mono"
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
-      />
-      {contentProblem !== null && <RowError>{contentProblem}</RowError>}
-      {create.error && <RowError error={errorText(create.error)} />}
-      <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" disabled={create.isPending} onClick={onClose}>
-          Cancel
+  if (showConfirm) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 py-1">
+        <span className="text-xs text-danger tabular-nums">
+          {blockingCount === 1
+            ? "1 blocking issue stops agent writes until fixed."
+            : `${blockingCount} blocking issues stop agent writes until fixed.`}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onCancelConfirm}>
+            Cancel
+          </Button>
+          <Button type="button" size="sm" disabled={saving} onClick={onConfirmSave}>
+            {saving && <Loader2 aria-hidden="true" />}
+            Save anyway
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (dirty) {
+    return (
+      <div className="mt-2 flex items-center justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onDiscard}>
+          Discard
         </Button>
-        <Button type="submit" size="sm" disabled={!canSave || create.isPending}>
-          {create.isPending && <Loader2 />}
+        <Button type="button" size="sm" disabled={tooLong || saving} onClick={onSaveClick}>
+          {saving && <Loader2 aria-hidden="true" />}
           Save
         </Button>
       </div>
-    </form>
+    );
+  }
+  if (saveFeedback === null) return null;
+  return (
+    <div role="status" className="mt-2 flex items-center justify-between gap-2 text-xs">
+      <span className="inline-flex items-center gap-1.5 font-medium text-success">
+        <Check className="size-3.5 shrink-0" aria-hidden="true" />
+        {saveFeedback === "undone" ? "Undone" : "Saved"}
+      </span>
+      {saveFeedback === "saved" && canUndo && (
+        <InfoAction disabled={undoing || saving} onClick={onUndoClick}>
+          {undoing ? "Undoing…" : "Undo"}
+        </InfoAction>
+      )}
+    </div>
+  );
+});
+
+function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
+  const [trackedOwnerKey, setTrackedOwnerKey] = useState(ownerKey);
+  const [editingPath, setEditingPath] = useState<string | null>(null);
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [fileDirty, setFileDirty] = useState(false);
+  const [newFormDirty, setNewFormDirty] = useState(false);
+  const [fileNotice, setFileNotice] = useState<string | null>(null);
+  const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
+
+  if (trackedOwnerKey !== ownerKey) {
+    setTrackedOwnerKey(ownerKey);
+    setEditingPath(null);
+    setConfirmDeletePath(null);
+    setCreating(false);
+    setFileDirty(false);
+    setNewFormDirty(false);
+    setFileNotice(null);
+    setPendingDiscard(null);
+  }
+
+  const editingPathRef = useRef(editingPath);
+  editingPathRef.current = editingPath;
+  const creatingRef = useRef(creating);
+  creatingRef.current = creating;
+  const fileDirtyRef = useRef(fileDirty);
+  fileDirtyRef.current = fileDirty;
+  const newFormDirtyRef = useRef(newFormDirty);
+  newFormDirtyRef.current = newFormDirty;
+
+  const guardLocal = useCallback((isDirty: boolean, action: () => void) => {
+    if (isDirty) setPendingDiscard(() => action);
+    else action();
+  }, []);
+
+  const selectEdit = useCallback((path: string) => {
+    setFileNotice(null);
+    const currentEdit = editingPathRef.current;
+    if (currentEdit === path) {
+      guardLocal(fileDirtyRef.current, () => {
+        setFileDirty(false);
+        setEditingPath(null);
+        setConfirmDeletePath(null);
+      });
+      return;
+    }
+    if (currentEdit !== null) {
+      guardLocal(fileDirtyRef.current, () => {
+        setFileDirty(false);
+        setEditingPath(path);
+        setConfirmDeletePath(null);
+      });
+      return;
+    }
+    if (creatingRef.current) {
+      guardLocal(newFormDirtyRef.current, () => {
+        setNewFormDirty(false);
+        setCreating(false);
+        setEditingPath(path);
+        setConfirmDeletePath(null);
+      });
+      return;
+    }
+    setConfirmDeletePath(null);
+    setEditingPath(path);
+  }, [guardLocal]);
+
+  const requestCloseEdit = useCallback(() => {
+    guardLocal(fileDirtyRef.current, () => {
+      setFileDirty(false);
+      setEditingPath(null);
+    });
+  }, [guardLocal]);
+
+  const closeEditImmediate = useCallback(() => {
+    setFileDirty(false);
+    setEditingPath(null);
+  }, []);
+
+  const requestNew = useCallback(() => {
+    setFileNotice(null);
+    guardLocal(fileDirtyRef.current, () => {
+      setFileDirty(false);
+      setEditingPath(null);
+      setConfirmDeletePath(null);
+      setCreating(true);
+    });
+  }, [guardLocal]);
+
+  const requestCloseNew = useCallback(() => {
+    guardLocal(newFormDirtyRef.current, () => {
+      setNewFormDirty(false);
+      setCreating(false);
+    });
+  }, [guardLocal]);
+
+  const closeNewImmediate = useCallback(() => {
+    setNewFormDirty(false);
+    setCreating(false);
+  }, []);
+
+  const openExisting = useCallback((path: string, hasContent: boolean) => {
+    guardLocal(hasContent, () => {
+      setNewFormDirty(false);
+      setCreating(false);
+      setConfirmDeletePath(null);
+      setEditingPath(path);
+    });
+  }, [guardLocal]);
+
+  const setConfirmDelete = useCallback((path: string | null) => {
+    setFileNotice(null);
+    setConfirmDeletePath(path);
+  }, []);
+
+  const markSaved = useCallback((path: string) => {
+    setFileNotice(`Saved ${path}`);
+  }, []);
+
+  const markDeleted = useCallback((path: string) => {
+    setConfirmDeletePath((current) => (current === path ? null : current));
+    if (editingPathRef.current === path) {
+      setFileDirty(false);
+      setEditingPath(null);
+    }
+    setFileNotice(null);
+  }, []);
+
+  const keepLocalDraft = useCallback(() => setPendingDiscard(null), []);
+  const confirmLocalDiscard = useCallback(() => {
+    const next = pendingDiscard;
+    setPendingDiscard(null);
+    next?.();
+  }, [pendingDiscard]);
+
+  return {
+    editingPath,
+    confirmDeletePath,
+    creating,
+    anyFileDirty: fileDirty || newFormDirty,
+    fileNotice,
+    pendingDiscard,
+    setFileDirty,
+    setNewFormDirty,
+    selectEdit,
+    requestCloseEdit,
+    closeEditImmediate,
+    requestNew,
+    requestCloseNew,
+    closeNewImmediate,
+    openExisting,
+    setConfirmDelete,
+    markSaved,
+    markDeleted,
+    onCreateConflict: onConflictRefetch,
+    keepLocalDraft,
+    confirmLocalDiscard,
+  };
+}
+
+type MemoryFileActions = ReturnType<typeof useMemoryFileActions>;
+
+function MemoryFilesSection({
+  owner,
+  readOnly,
+  treeRows,
+  fileCount,
+  totalBytes,
+  treeLimit,
+  treePending,
+  treeError,
+  hasTreeData,
+  files,
+  onRefetchTree,
+  onFilesChanged,
+}: {
+  owner: MemoryOwner;
+  readOnly: boolean;
+  treeRows: readonly MemoryTreeRow[];
+  fileCount: number;
+  totalBytes: number;
+  treeLimit: number;
+  treePending: boolean;
+  treeError: unknown;
+  hasTreeData: boolean;
+  files: MemoryFileActions;
+  onRefetchTree: () => void;
+  onFilesChanged?: () => void;
+}) {
+  const full = fileCount >= MEMORY_MAX_FILES;
+  const nearCount = fileCount >= SOFT_FILE_COUNT;
+  const nearTotal = totalBytes >= Math.ceil(treeLimit * PM_MEMORY_SOFT_WARN_RATIO);
+  return (
+    <>
+      <SettingsGroup
+        title="Memory files"
+        action={
+          !readOnly ? (
+            <div className="flex items-center gap-3">
+              {full && <span className="info-val text-minor tabular-nums">{`${MEMORY_MAX_FILES} max`}</span>}
+              <InfoAction disabled={full || files.creating} onClick={files.requestNew}>
+                New
+              </InfoAction>
+            </div>
+          ) : undefined
+        }
+      >
+        {files.fileNotice !== null && (
+          <div role="status" className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-success">
+            <Check className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate" title={files.fileNotice}>
+              {files.fileNotice}
+            </span>
+          </div>
+        )}
+        {nearCount && (
+          <p className="mb-1 text-xs text-warn-foreground tabular-nums">
+            {full
+              ? `${fileCount} of ${MEMORY_MAX_FILES} files stored`
+              : `${fileCount} files stored, approaching the ${MEMORY_MAX_FILES} file limit`}
+          </p>
+        )}
+        {nearTotal && (
+          <p className="mb-1 text-xs text-warn-foreground tabular-nums">
+            {formatMemoryBytes(totalBytes, "en")} of {formatMemoryBytes(treeLimit, "en")}
+          </p>
+        )}
+        {files.creating && !readOnly && (
+          <NewMemoryFileForm
+            owner={owner}
+            existingRows={treeRows}
+            onRequestClose={files.requestCloseNew}
+            onCloseImmediate={files.closeNewImmediate}
+            onOpenExisting={files.openExisting}
+            onDirtyChange={files.setNewFormDirty}
+            onSaved={files.markSaved}
+            onConflict={files.onCreateConflict}
+            {...(onFilesChanged !== undefined ? { onChanged: onFilesChanged } : {})}
+          />
+        )}
+        {treePending ? (
+          <div className="flex items-center gap-2 py-4 text-minor text-muted-foreground">
+            <Loader2 className="size-3.5" aria-hidden="true" />
+            Loading…
+          </div>
+        ) : treeError && !hasTreeData ? (
+          <div className="flex items-center justify-between gap-2 py-2">
+            <RowError error={errorText(treeError)} />
+            <InfoAction onClick={onRefetchTree}>Retry</InfoAction>
+          </div>
+        ) : treeRows.length === 0 ? (
+          !files.creating && <p className="py-4 text-center text-minor text-muted-foreground">No memory files</p>
+        ) : (
+          <MemoryFileTree
+            owner={owner}
+            rows={treeRows}
+            readOnly={readOnly}
+            editingPath={files.editingPath}
+            confirmDeletePath={files.confirmDeletePath}
+            onSelectEdit={files.selectEdit}
+            onRequestCloseEdit={files.requestCloseEdit}
+            onCloseEditImmediate={files.closeEditImmediate}
+            onConfirmDeleteChange={files.setConfirmDelete}
+            onDirtyChange={files.setFileDirty}
+            onSaved={files.markSaved}
+            onDeleted={files.markDeleted}
+            {...(onFilesChanged !== undefined ? { onChanged: onFilesChanged } : {})}
+          />
+        )}
+      </SettingsGroup>
+      <DiscardConfirmDialog
+        open={files.pendingDiscard !== null}
+        onKeep={files.keepLocalDraft}
+        onDiscard={files.confirmLocalDiscard}
+      />
+    </>
   );
 }
 
@@ -467,6 +513,10 @@ export function MemoryEditor({
   saving,
   saveError,
   onSave,
+  canUndo = false,
+  undoing = false,
+  undoError,
+  onUndo,
   onFilesChanged,
   today,
 }: MemoryEditorProps): React.ReactElement {
@@ -480,20 +530,46 @@ export function MemoryEditor({
   const [trackedSyncKey, setTrackedSyncKey] = useState(syncKey);
   const [draftText, setDraftText] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [editingPath, setEditingPath] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<"saved" | "undone" | null>(null);
+
+  const awaitingRef = useRef<"save" | "undo" | null>(null);
+  const prevSavingRef = useRef(saving);
+  const prevUndoingRef = useRef(undoing);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   if (trackedOwnerKey !== ownerKey) {
     setTrackedOwnerKey(ownerKey);
-    setEditingPath(null);
-    setCreating(false);
     setConfirming(false);
+    setSaveFeedback(null);
+    awaitingRef.current = null;
   }
   if (trackedSyncKey !== syncKey) {
     setTrackedSyncKey(syncKey);
     setDraftText(null);
     setConfirming(false);
+    if (awaitingRef.current === "save") {
+      setSaveFeedback("saved");
+      awaitingRef.current = null;
+    } else if (awaitingRef.current === "undo") {
+      setSaveFeedback("undone");
+      awaitingRef.current = null;
+    } else {
+      setSaveFeedback(null);
+    }
   }
+
+  useEffect(() => {
+    if (prevSavingRef.current && !saving) {
+      if (saveError === undefined && awaitingRef.current === "save") setSaveFeedback("saved");
+      awaitingRef.current = null;
+    }
+    if (prevUndoingRef.current && !undoing) {
+      if (undoError === undefined && awaitingRef.current === "undo") setSaveFeedback("undone");
+      awaitingRef.current = null;
+    }
+    prevSavingRef.current = saving;
+    prevUndoingRef.current = undoing;
+  }, [saving, saveError, undoing, undoError]);
 
   const ownerKind = owner.kind;
   const ownerId = owner.kind === "pm" ? owner.pmId : owner.roleId;
@@ -520,9 +596,15 @@ export function MemoryEditor({
     }
   }, [rev, refetchTree]);
 
+  const handleCreateConflict = useCallback(() => {
+    void refetchTree();
+  }, [refetchTree]);
+  const files = useMemoryFileActions(ownerKey, handleCreateConflict);
+
   const text = readOnly ? savedText : (draftText ?? savedText);
   const dirty = !readOnly && text !== savedText;
   const tooLong = utf8Bytes(text) > MAX_PERSONA_BYTES;
+  useRegisterUnsaved(dirty || files.anyFileDirty);
 
   const treeItems = treeData?.items ?? EMPTY_TREE;
   const auditView = memoryAuditViewOf(owner.kind, text, treeData !== undefined ? treeItems : null, activeDay);
@@ -535,149 +617,120 @@ export function MemoryEditor({
       ...initialTreeFindings.map((f, idx) => findingItemOf(f, auditView.items.length + idx)),
     ];
   }, [auditView.items, dirty, initialFindings, treeData]);
+  const warningCount = findings.length - auditView.blockingCount;
 
   const treeRows = memoryTreeNodesOf(treeItems, text);
   const fileCount = useMemo(() => treeItems.reduce((n, item) => (item.isDir ? n : n + 1), 0), [treeItems]);
   const totalBytes = treeData?.totalBytes ?? 0;
   const treeLimit = memoryOwnerTreeLimit(owner);
-  const softTotalBytes = Math.ceil(treeLimit * PM_MEMORY_SOFT_WARN_RATIO);
-  const full = fileCount >= MEMORY_MAX_FILES;
-  const nearCount = fileCount >= SOFT_FILE_COUNT;
-  const nearTotal = totalBytes >= softTotalBytes;
   const showConfirm = confirming && dirty && !tooLong && auditView.blockingCount > 0;
+
+  const textRef = useRef(text);
+  textRef.current = text;
+
+  const commitSave = useCallback((nextText: string) => {
+    awaitingRef.current = "save";
+    setSaveFeedback(null);
+    setConfirming(false);
+    onSave(nextText);
+  }, [onSave]);
+
+  const jumpToLine = useCallback((line: number) => {
+    const ta = textareaRef.current;
+    if (ta === null) return;
+    const current = textRef.current;
+    const { start, end } = lineRangeInText(current, line);
+    ta.focus();
+    ta.setSelectionRange(start, end);
+    if (ta.scrollHeight > ta.clientHeight) {
+      const ratio = current.length > 0 ? start / current.length : 0;
+      ta.scrollTop = Math.max(0, Math.round(ratio * ta.scrollHeight - ta.clientHeight / 3));
+    }
+    ta.scrollIntoView?.({ block: "nearest" });
+  }, []);
+
+  const handleCancelConfirm = useCallback(() => setConfirming(false), []);
+  const handleConfirmSave = useCallback(() => commitSave(textRef.current), [commitSave]);
+  const handleDiscardResident = useCallback(() => {
+    setDraftText(null);
+    setConfirming(false);
+    setSaveFeedback(null);
+  }, []);
+  const blockingCountRef = useRef(auditView.blockingCount);
+  blockingCountRef.current = auditView.blockingCount;
+  const handleSaveClick = useCallback(() => {
+    if (blockingCountRef.current > 0) setConfirming(true);
+    else commitSave(textRef.current);
+  }, [commitSave]);
+  const handleUndoClick = useCallback(() => {
+    awaitingRef.current = "undo";
+    onUndo?.();
+  }, [onUndo]);
 
   return (
     <>
       <SettingsGroup label="Memory">
         <MemoryBudgetMeter
           meter={auditView.meter}
-          findingCount={findings.length}
           blockingCount={auditView.blockingCount}
+          warningCount={warningCount}
         />
         <Textarea
+          ref={textareaRef}
           aria-label="Memory"
           placeholder="No memory yet"
-          rows={1}
+          rows={8}
           disabled={readOnly}
-          variant="bare"
-          className={cn("max-h-[60vh] min-h-0", text !== "" && "font-mono")}
+          className="min-h-40 max-h-[55vh] font-mono text-minor placeholder:font-sans"
           value={text}
           onChange={(e) => {
             if (!readOnly) {
               setDraftText(e.target.value);
               setConfirming(false);
+              setSaveFeedback(null);
             }
+          }}
+          onKeyDown={(e) => {
+            if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") return;
+            e.preventDefault();
+            if (readOnly || !dirty || tooLong || saving) return;
+            handleSaveClick();
           }}
         />
         {tooLong ? <RowError>Memory is too long</RowError> : saveError !== undefined && <RowError error={saveError} />}
-        {showConfirm ? (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 py-1">
-            <span className="text-xs text-danger tabular-nums">
-              {auditView.blockingCount === 1
-                ? "1 issue will block agent writes until fixed."
-                : `${auditView.blockingCount} issues will block agent writes until fixed.`}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setConfirming(false)}>
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving}
-                onClick={() => {
-                  setConfirming(false);
-                  onSave(text);
-                }}
-              >
-                {saving && <Loader2 />}
-                Save anyway
-              </Button>
-            </div>
-          </div>
-        ) : dirty ? (
-          <div className="mt-2 flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={tooLong || saving}
-              onClick={() => {
-                if (auditView.blockingCount > 0) setConfirming(true);
-                else onSave(text);
-              }}
-            >
-              {saving && <Loader2 />}
-              Save
-            </Button>
-          </div>
-        ) : null}
-        <MemoryFindingsList items={findings} />
+        {undoError !== undefined && <RowError error={undoError} />}
+        <ResidentMemoryActions
+          dirty={dirty}
+          tooLong={tooLong}
+          saving={saving}
+          showConfirm={showConfirm}
+          blockingCount={auditView.blockingCount}
+          saveFeedback={saveFeedback}
+          canUndo={canUndo && onUndo !== undefined}
+          undoing={undoing}
+          onCancelConfirm={handleCancelConfirm}
+          onConfirmSave={handleConfirmSave}
+          onDiscard={handleDiscardResident}
+          onSaveClick={handleSaveClick}
+          onUndoClick={handleUndoClick}
+        />
+        <MemoryFindingsList items={findings} onSelectLine={jumpToLine} />
       </SettingsGroup>
 
-      <SettingsGroup
-        title="Memory files"
-        action={
-          !readOnly ? (
-            <div className="flex items-center gap-3">
-              {full && <span className="info-val text-minor tabular-nums">{`${MEMORY_MAX_FILES} max`}</span>}
-              <InfoAction
-                disabled={full || creating}
-                onClick={() => {
-                  setEditingPath(null);
-                  setCreating(true);
-                }}
-              >
-                New
-              </InfoAction>
-            </div>
-          ) : undefined
-        }
-      >
-        {nearCount && (
-          <p className="mb-1 text-xs text-warn-foreground tabular-nums">
-            {full
-              ? `${fileCount} of ${MEMORY_MAX_FILES} files stored`
-              : `${fileCount} files stored, approaching the ${MEMORY_MAX_FILES} file limit`}
-          </p>
-        )}
-        {nearTotal && (
-          <p className="mb-1 text-xs text-warn-foreground tabular-nums">
-            {formatMemoryBytes(totalBytes, "en")} of {formatMemoryBytes(treeLimit, "en")}
-          </p>
-        )}
-        {creating && !readOnly && (
-          <NewMemoryFileForm
-            owner={stableOwner}
-            onClose={() => setCreating(false)}
-            {...(onFilesChanged !== undefined ? { onChanged: onFilesChanged } : {})}
-          />
-        )}
-        {treePending ? (
-          <div className="flex items-center gap-2 py-4 text-minor text-muted-foreground">
-            <Loader2 className="size-3.5" />
-            Loading…
-          </div>
-        ) : treeError && treeData === undefined ? (
-          <div className="flex items-center justify-between gap-2 py-2">
-            <RowError error={errorText(treeError)} />
-            <InfoAction onClick={() => void refetchTree()}>Retry</InfoAction>
-          </div>
-        ) : treeRows.length === 0 ? (
-          !creating && <p className="py-4 text-center text-minor text-muted-foreground">No memory files</p>
-        ) : (
-          <MemoryFileTreeList
-            owner={stableOwner}
-            rows={treeRows}
-            readOnly={readOnly}
-            editingPath={editingPath}
-            onSelectEdit={(next) => {
-              setCreating(false);
-              setEditingPath(next);
-            }}
-            {...(onFilesChanged !== undefined ? { onChanged: onFilesChanged } : {})}
-          />
-        )}
-      </SettingsGroup>
+      <MemoryFilesSection
+        owner={stableOwner}
+        readOnly={readOnly}
+        treeRows={treeRows}
+        fileCount={fileCount}
+        totalBytes={totalBytes}
+        treeLimit={treeLimit}
+        treePending={treePending}
+        treeError={treeError}
+        hasTreeData={treeData !== undefined}
+        files={files}
+        onRefetchTree={handleCreateConflict}
+        {...(onFilesChanged !== undefined ? { onFilesChanged } : {})}
+      />
     </>
   );
 }

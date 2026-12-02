@@ -79,6 +79,9 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
       return item ? { status: 200, body: item } : { status: 404, body: { code: "not_found", error: "not found" } };
     };
     api.putMemoryFile = (_owner, path, body) => {
+      if (body.createOnly && store.has(path)) {
+        return { status: 409, body: { code: "conflict", error: `File already exists: ${path}` } };
+      }
       const detail: MemoryFileDetail = {
         path,
         content: body.content,
@@ -139,10 +142,33 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(store.get("notes/conventions.md")?.content).toBe("# Conventions\nUse strict TypeScript");
 
     await user.click(within(memoryGroup).getByRole("button", { name: "Delete architecture.md" }));
+    expect(within(memoryGroup).getByText(/Referenced by MEMORY\.md/)).toBeInTheDocument();
     expect(within(memoryGroup).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    await user.click(within(memoryGroup).getByRole("button", { name: "Delete" }));
+    await user.click(within(memoryGroup).getByRole("button", { name: "Delete file" }));
     await waitFor(() => expect(within(memoryGroup).queryByText("architecture.md")).not.toBeInTheDocument());
     expect(store.has("architecture.md")).toBe(false);
+  });
+
+  it("prompts before discarding unsaved Memory edits on Back and Close work panel", async () => {
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    const { user, page, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const box = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(box, "\n- [[rule] Unsaved edit");
+
+    await user.click(within(page).getByRole("button", { name: "Back to Info" }));
+    const backDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(backDialog).getByRole("button", { name: "Keep editing" }));
+    expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+
+    await user.click(within(page).getByRole("button", { name: "Close work panel" }));
+    const closeDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(closeDialog).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).not.toBeInTheDocument());
   });
 
   it("shows soft cap warning and disables New at 50 memory files", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
   DEFAULT_AGENT_VENDOR,
@@ -437,6 +437,14 @@ function InfoDetailPage({
   const agent = useAgentEditor(pm.id, persona, onUpdate, aliveRef);
   const text = usePersonaText({ pmId: pm.id, persona, onUpdate, aliveRef, onReverted: () => {} });
   const memoryOwner = useMemo<MemoryOwner>(() => ({ kind: "pm", pmId: pm.id }), [pm.id]);
+  const handleFilesChanged = useCallback(() => {
+    void invalidatePersona(qc, client.device, pm.id);
+  }, [qc, client.device, pm.id]);
+  const revertableId = persona.revertableChangeId;
+  const { revert: revertPersona } = text;
+  const handleUndo = useCallback(() => {
+    if (revertableId !== null) revertPersona(revertableId);
+  }, [revertableId, revertPersona]);
   const locked = readOnly || pm.archivedAt != null;
 
   if (page === "model") {
@@ -490,11 +498,13 @@ function InfoDetailPage({
         readOnly={locked}
         saving={text.busy === "text"}
         onSave={text.save}
-        onFilesChanged={() => {
-          void invalidatePersona(qc, client.device, pm.id);
-        }}
+        canUndo={!locked && revertableId !== null}
+        undoing={text.busy === "revert"}
+        onUndo={handleUndo}
+        onFilesChanged={handleFilesChanged}
         {...(persona.findings !== undefined ? { initialFindings: persona.findings } : {})}
         {...(text.textError !== undefined ? { saveError: text.textError } : {})}
+        {...(text.revertError !== undefined ? { undoError: text.revertError } : {})}
       />
     );
   }

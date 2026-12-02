@@ -699,7 +699,8 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^Memory(?:,|$)/);
     const box = await within(page).findByRole("textbox", { name: "Memory" });
     expect(box).toHaveAttribute("placeholder", "No memory yet");
-    expect(box).toHaveClass("info-field");
+    expect(box).toHaveClass("border-border-strong");
+    expect(box).not.toHaveClass("info-field");
     await waitFor(() => expect(box).toHaveValue("- [rule] 旧"));
     expect(textSave(page)).not.toBeInTheDocument();
     await user.type(box, "了");

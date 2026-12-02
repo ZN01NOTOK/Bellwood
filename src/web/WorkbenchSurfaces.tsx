@@ -19,6 +19,7 @@ import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
 import { Surface } from "./shell-surfaces.tsx";
 import { surfaceSetOf } from "./surface-set.ts";
+import { useUnsavedGuard } from "./unsaved-guard.tsx";
 import type { WorkPanelTab } from "./work-panel-model.ts";
 import { Loader2 } from "./ui/icons.ts";
 
@@ -121,8 +122,18 @@ function ConversationPane({
   onManageCurrentProviders: () => void;
 }) {
   const { state, hub, current } = model;
-  const actions = useMemo(() => ({ ...c.actions, onOpenWorker: sideChat.openFromConversation }),
-    [c.actions, sideChat.openFromConversation]);
+  const { guard } = useUnsavedGuard();
+  const { openFromConversation, open: openSideChat } = sideChat;
+  const { openProfile: openPmProfile } = c;
+  const actions = useMemo(() => ({
+    ...c.actions,
+    onOpenWorker: (id: number) => guard(() => openFromConversation(id)),
+  }), [c.actions, openFromConversation, guard]);
+  const openSideChatDraft = useCallback(() => guard(() => openSideChat()), [guard, openSideChat]);
+  const openProfile = useCallback(
+    (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
+    [guard, openPmProfile],
+  );
   if (state.phase !== "ready") return <DeviceWaiting connecting={current.status === "connecting"} name={current.info.name} />;
   if (c.active && c.view) {
     return (
@@ -131,7 +142,7 @@ function ConversationPane({
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
-        onSideChatDraft={sideChat.open}
+        onSideChatDraft={openSideChatDraft}
         sideChatActive={sideChat.draft !== null}
         onSideChatSend={sideChat.send}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
@@ -154,7 +165,7 @@ function ConversationPane({
         actions={actions}
         focus={c.focus}
         onFocusDone={c.clearFocus}
-        onOpenProfile={c.openProfile}
+        onOpenProfile={openProfile}
         onManageProviders={onManageCurrentProviders}
         link={c.link}
       />

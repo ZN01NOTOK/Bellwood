@@ -8,6 +8,7 @@ import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type
 import type { useShellModel } from "../shell-model.ts";
 import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
+import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { workerWorkStatusOf } from "../work-status.ts";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
@@ -171,36 +172,41 @@ export function PmWorkPanel({
   openFiles,
 }: WorkPanelShellProps) {
   const { navigate, current, route, hub } = model;
+  const { guard } = useUnsavedGuard();
   const mobile = layout === "page";
   const pm = c.profile;
   const pmId = pm?.id ?? c.active?.pm?.id ?? null;
 
   function closePanel() {
-    if (mobile) {
-      if (pm === null) onCloseMobile();
-      else onBack();
-      return;
-    }
-    c.toggleRail(false);
-    if (route?.view === "conversation") return;
-    if (c.active === null) c.routerSummary.onSelect();
-    else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+    guard(() => {
+      if (mobile) {
+        if (pm === null) onCloseMobile();
+        else onBack();
+        return;
+      }
+      c.toggleRail(false);
+      if (route?.view === "conversation") return;
+      if (c.active === null) c.routerSummary.onSelect();
+      else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+    });
   }
 
   function selectTab(next: WorkPanelTab) {
-    if (next === "info") {
-      if (pmId !== null && pm === null) c.openProfile(pmId);
-    } else if (mobile && pm !== null) {
-      onSwitchMobileTab(next);
-    } else {
-      c.setWorkTab(next);
-      if (!mobile) {
-        c.toggleRail(true);
-        if (route?.view !== "conversation" && c.active !== null) {
-          navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+    guard(() => {
+      if (next === "info") {
+        if (pmId !== null && pm === null) c.openProfile(pmId);
+      } else if (mobile && pm !== null) {
+        onSwitchMobileTab(next);
+      } else {
+        c.setWorkTab(next);
+        if (!mobile) {
+          c.toggleRail(true);
+          if (route?.view !== "conversation" && c.active !== null) {
+            navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+          }
         }
       }
-    }
+    });
   }
 
   const { openAsk: focusAsk, toggleRail } = c;
@@ -219,7 +225,7 @@ export function PmWorkPanel({
       <WorkPanelDetailHeader
         title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}
         backLabel="Back to Info"
-        onBack={() => c.openProfile(pm.id)}
+        onBack={() => guard(() => c.openProfile(pm.id))}
         {...(mobile ? {} : { onClose: closePanel })}
       />
     ),

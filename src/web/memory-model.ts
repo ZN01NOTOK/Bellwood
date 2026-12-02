@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { LRUCache } from "lru-cache";
 import {
+  MEMORY_HEADING_MAX_BYTES,
   MEMORY_PM_TREE_MAX_BYTES,
   MEMORY_RESIDENT_MAX_BYTES,
   MEMORY_ROLE_TREE_MAX_BYTES,
@@ -8,7 +9,6 @@ import {
   PM_MEMORY_SOFT_WARN_RATIO,
   auditMemory,
   formatMemoryBytes,
-  formatMemoryFinding,
   isMemoryFileIndexed,
   memoryOwnerKey,
   type LocalDay,
@@ -37,6 +37,7 @@ export interface MemoryFindingItem {
   readonly key: string;
   readonly finding: MemoryFinding;
   readonly text: string;
+  readonly line: number | null;
   readonly blocksAgentWrite: boolean;
 }
 
@@ -44,8 +45,14 @@ export interface MemoryAuditView {
   readonly audit: MemoryAudit;
   readonly meter: MemoryMeter;
   readonly blockingCount: number;
+  readonly warningCount: number;
   readonly items: readonly MemoryFindingItem[];
 }
+
+export type MemoryFileCollision =
+  | { readonly kind: "file"; readonly path: string }
+  | { readonly kind: "folder"; readonly path: string }
+  | { readonly kind: "parent_file"; readonly path: string };
 
 export interface MemoryTreeRow {
   readonly path: string;
@@ -94,12 +101,71 @@ export function memoryMeterOf(bytes: number, limit = MEMORY_RESIDENT_MAX_BYTES):
   };
 }
 
+export function formatWebMemoryFinding(finding: MemoryFinding): string {
+  switch (finding.kind) {
+    case "resident_over_budget":
+      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit`;
+    case "loose_text":
+      return `Line ${finding.line}: put text in a tagged item or shorten headings to ${MEMORY_HEADING_MAX_BYTES} B`;
+    case "entry_too_long":
+      return `Line ${finding.line}: ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); shorten or move detail to a memory file`;
+    case "entry_untagged":
+      return `Line ${finding.line}: start with [rule], [index], or [until YYYY-MM-DD]`;
+    case "until_bad_date":
+      return `Line ${finding.line}: invalid date [until ${finding.raw}]; use YYYY-MM-DD`;
+    case "until_too_far":
+      return `Line ${finding.line}: [until ${finding.day}] is over ${finding.limit} days away; shorten or use [rule]`;
+    case "until_expired":
+      return `Line ${finding.line}: [until ${finding.day}] expired; update the date or remove it`;
+    case "file_not_indexed":
+      return `${finding.path} is not indexed; add an [index] line or delete it`;
+    case "file_too_large":
+      return `${finding.path} is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); split or trim it`;
+    case "tree_over_budget":
+      return `Memory files total ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); trim or remove stale files`;
+    case "tree_over_count":
+      return `Memory folder has ${finding.count} files (limit ${finding.limit}); merge or remove unused files`;
+  }
+}
+
+export function lineRangeInText(text: string, line: number): { start: number; end: number } {
+  if (line <= 1) {
+    const nl = text.indexOf("\n");
+    return { start: 0, end: nl === -1 ? text.length : nl };
+  }
+  let current = 1;
+  let pos = 0;
+  while (current < line && pos < text.length) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) return { start: text.length, end: text.length };
+    pos = nl + 1;
+    current++;
+  }
+  const nl = text.indexOf("\n", pos);
+  return { start: pos, end: nl === -1 ? text.length : nl };
+}
+
+export function memoryFilePathCollision(path: string, rows: readonly MemoryTreeRow[]): MemoryFileCollision | null {
+  if (path === "") return null;
+  for (const row of rows) {
+    if (!row.isDir && row.path === path) return { kind: "file", path: row.path };
+  }
+  for (const row of rows) {
+    if (row.isDir && row.path === path) return { kind: "folder", path: row.path };
+    if (row.path.startsWith(`${path}/`)) return { kind: "folder", path };
+    if (!row.isDir && path.startsWith(`${row.path}/`)) return { kind: "parent_file", path: row.path };
+  }
+  return null;
+}
+
 export function findingItemOf(finding: MemoryFinding, index: number): MemoryFindingItem {
-  const suffix = "line" in finding ? String(finding.line) : "path" in finding ? finding.path : String(index);
+  const line = "line" in finding ? finding.line : null;
+  const suffix = line !== null ? String(line) : "path" in finding ? finding.path : String(index);
   return {
     key: `${finding.kind}:${suffix}:${index}`,
     finding,
-    text: formatMemoryFinding(finding, "en"),
+    text: formatWebMemoryFinding(finding),
+    line,
     blocksAgentWrite: MEMORY_RULES[finding.kind].blocksAgentWrite,
   };
 }
@@ -120,6 +186,7 @@ function buildAuditView(
     audit,
     meter: memoryMeterOf(audit.residentBytes, MEMORY_RESIDENT_MAX_BYTES),
     blockingCount,
+    warningCount: items.length - blockingCount,
     items,
   };
 }

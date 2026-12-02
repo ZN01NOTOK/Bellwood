@@ -236,13 +236,17 @@ export function usePersonaText({
       ? "Only the latest change can be undone"
       : errorText(revertMutation.error)
     : undefined;
+  const { mutate: mutateText } = textMutation;
+  const { mutate: mutateRevert } = revertMutation;
+  const save = useCallback((nextText: string) => mutateText(nextText), [mutateText]);
+  const revert = useCallback((changeId: number) => mutateRevert(changeId), [mutateRevert]);
   return {
     savedText: persona.text,
     syncKey: `${persona.pmId}:${syncSeq}`,
     busy,
     textError,
     revertError,
-    save: (nextText: string) => textMutation.mutate(nextText),
-    revert: (changeId: number) => revertMutation.mutate(changeId),
+    save,
+    revert,
   };
 }

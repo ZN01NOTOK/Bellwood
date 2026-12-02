@@ -40,6 +40,7 @@ import { Dialog, DialogContent } from "./ui/dialog.tsx";
 import { ArrowLeft, Folder, PanelLeftOpen } from "./ui/icons.ts";
 import { Pane, PaneGroup, PaneHandle } from "./ui/resizable.tsx";
 import { useUpdateReminder } from "./update-model.ts";
+import { UnsavedGuardProvider, useUnsavedGuard } from "./unsaved-guard.tsx";
 import { useAutoHideScrollbars } from "./useAutoHideScrollbars.ts";
 
 const SIGN_IN_ON_COMPUTER = "On a computer, open the sign-in link printed in the terminal at startup";
@@ -91,6 +92,16 @@ function DesktopWorkbench({
   expandedGraph,
 }: LayoutProps & { panes: DesktopPanePresentation; expandedGraph: boolean }) {
   const { widths, commit, reset } = usePaneWidths((s) => s);
+  const { guard } = useUnsavedGuard();
+  const { selectComputer } = c;
+  const guardedRouter = useMemo(
+    () => ({ ...c.routerSummary, onSelect: () => guard(c.routerSummary.onSelect) }),
+    [c.routerSummary, guard],
+  );
+  const guardedSelectComputer = useCallback(
+    (key: Parameters<typeof selectComputer>[0]) => guard(() => selectComputer(key)),
+    [selectComputer, guard],
+  );
   const meter = useMemo(() => quotaMeterOf(quota), [quota]);
   const settings = navigation.nav.settings;
   const tab = dialogTabOf(settings?.section, c.deviceSettings !== null);
@@ -103,14 +114,14 @@ function DesktopWorkbench({
       <SurfaceOutlet id="topbar" />
       <div className="flex min-h-0 min-w-0 flex-1">
         <AppRail
-          router={c.routerSummary}
+          router={guardedRouter}
           computers={c.railComputers}
           selectedComputer={c.routerActive ? null : current.key}
           meter={meter}
           quota={quota}
           quotaFetchable={state.server.currentQuota === true || c.quotaFetchable}
           quotaReady={state.phase === "ready"}
-          onSelectComputer={c.selectComputer}
+          onSelectComputer={guardedSelectComputer}
           onOpenSettings={() => c.openSettingsSection("scale")}
           settingsOpen={settings !== null}
           onOpenUpdates={() => c.openSettingsSection("updates")}
@@ -243,6 +254,7 @@ function Workbench({
   openCurrentProviders: () => void;
 }) {
   const { route, current, state, replace, navigate } = model;
+  const { guard } = useUnsavedGuard();
   const rename = useComputerRename();
   const settings = model.navigation.nav.settings;
   const computersOpen = c.deviceSettings !== null && settings !== null && (settings.section === undefined || settings.section === "computers");
@@ -273,10 +285,12 @@ function Workbench({
   const activePmId = c.active?.pm?.archivedAt == null ? c.active?.pm?.id : undefined;
   const openFiles = useCallback((folderId?: number) => {
     if (activePmId === undefined) return;
-    closePreview();
-    setFilesVisit(visit => ({ key: visit.key + 1, folderId: folderId ?? null }));
-    navigate({ view: "files", pmId: activePmId, ...routeDeviceOf(current.key) });
-  }, [activePmId, closePreview, navigate, current.key]);
+    guard(() => {
+      closePreview();
+      setFilesVisit(visit => ({ key: visit.key + 1, folderId: folderId ?? null }));
+      navigate({ view: "files", pmId: activePmId, ...routeDeviceOf(current.key) });
+    });
+  }, [activePmId, guard, closePreview, navigate, current.key]);
   const closeFiles = useCallback(() => {
     c.toggleRail(false);
     if (c.activeId !== null) navigate({ view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) });
@@ -308,17 +322,21 @@ function Workbench({
   useEffect(() => { setListOpen(false); }, [canOpenList, current.key, route, settings]);
   const closeList = useCallback(() => setListOpen(false), []);
   const selectFromList = useCallback<ShellContent["select"]>((ref) => {
-    setListOpen(false);
-    c.select(ref);
-  }, [c.select]);
+    guard(() => {
+      setListOpen(false);
+      c.select(ref);
+    });
+  }, [guard, c.select]);
 
   const back = useCallback(() => {
-    mobileBack(
-      route?.view !== "conversation" && c.activeId !== null
-        ? { view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) } : null,
-      replace,
-    );
-  }, [route?.view, c.activeId, current.key, replace]);
+    guard(() => {
+      mobileBack(
+        route?.view !== "conversation" && c.activeId !== null
+          ? { view: "conversation", id: c.activeId, ...routeDeviceOf(current.key) } : null,
+        replace,
+      );
+    });
+  }, [guard, route?.view, c.activeId, current.key, replace]);
 
   const { draft: sideDraft, discard } = sideChat;
   const toggleWorkPanel = useCallback(() => {
@@ -333,14 +351,16 @@ function Workbench({
     }
     if (route?.view === "files") closeFiles();
     else if (mobile) {
-      setDrawerOpen((open) => !open);
+      guard(() => setDrawerOpen((open) => !open));
     } else if (c.activeId !== null && desktopPanel && (route?.view === "worker" || route?.view === "profile")) {
-      c.toggleRail(false);
-      c.select({ device: current.key, id: c.activeId });
+      guard(() => {
+        c.toggleRail(false);
+        c.select({ device: current.key, id: c.activeId! });
+      });
     } else {
-      c.toggleRail();
+      guard(() => c.toggleRail());
     }
-  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, guard, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>
@@ -460,14 +480,16 @@ export function App() {
         <ModelCatalogProvider>
           <CapabilityProjects pms={model.local.state.pms}>
             <div className="relative flex h-full">
-              <Workbench
-                model={model}
-                content={content}
-                mobile={mobile}
-                quota={quota}
-                openLocalProviders={openLocalProviders}
-                openCurrentProviders={openCurrentProviders}
-              />
+              <UnsavedGuardProvider>
+                <Workbench
+                  model={model}
+                  content={content}
+                  mobile={mobile}
+                  quota={quota}
+                  openLocalProviders={openLocalProviders}
+                  openCurrentProviders={openCurrentProviders}
+                />
+              </UnsavedGuardProvider>
               <NewPmDialog
                 open={content.creating}
                 devices={content.newPmDevices}

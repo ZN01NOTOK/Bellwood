@@ -116,11 +116,13 @@ describe("MemoryEditor", () => {
     await user.type(box, "\n\nLoose paragraph outside an entry");
 
     const findingsList = screen.getByRole("list", { name: "Memory findings" });
-    expect(findingsList).toHaveTextContent(/Line 3 is text outside an entry/);
+    expect(findingsList).toHaveTextContent(/Line 3: put text in a tagged item/);
+    expect(findingsList.textContent).not.toContain("--reason");
+    expect(findingsList.textContent).not.toContain("legacy mapping");
 
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByText(/1 issue will block agent writes until fixed/)).toBeInTheDocument();
+    expect(screen.getByText(/1 blocking issue stops agent writes until fixed/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onSave).not.toHaveBeenCalled();
@@ -145,7 +147,7 @@ describe("MemoryEditor", () => {
     expect(screen.queryByRole("button", { name: "New" })).toBeNull();
   });
 
-  it("renders nested subdirectories with not indexed -> indexed badge transitions when an [index] line is added", async () => {
+  it("hides redundant indexed chips on clean files, shows not indexed on unindexed files, and clears it once indexed", async () => {
     const user = userEvent.setup();
     const items: MemoryTreeItem[] = [
       { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
@@ -162,14 +164,151 @@ describe("MemoryEditor", () => {
     expect(within(filesRegion).getByText("a")).toBeInTheDocument();
     expect(within(filesRegion).getByText("b.md")).toBeInTheDocument();
     expect(within(filesRegion).getByText("not indexed")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent("File notes/a/b.md is not indexed");
+    expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent("notes/a/b.md is not indexed");
 
     const box = screen.getByRole("textbox", { name: "Memory" });
     await user.type(box, "\n- [[index] notes/a/b.md: deep notes");
 
-    await waitFor(() => expect(within(filesRegion).getByText("indexed")).toBeInTheDocument());
-    expect(within(filesRegion).queryByText("not indexed")).toBeNull();
+    await waitFor(() => expect(within(filesRegion).queryByText("not indexed")).toBeNull());
+    expect(within(filesRegion).queryByText("indexed")).toBeNull();
     expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
+  });
+
+  it("separates blocking and warning counts, avoids CLI jargon, and jumps to the line when clicking a finding", async () => {
+    const user = userEvent.setup();
+    const longRule = `- [rule] ${"very long rule detail ".repeat(20)}`;
+    const resident = [
+      "# Memory",
+      "- [rule] Keep replies concise.",
+      "- Missing tag line",
+      longRule,
+    ].join("\n");
+    const items: MemoryTreeItem[] = [{ path: "notes/orphan.md", bytes: 120, isDir: false, updatedAt: 1_000 }];
+    renderEditor(
+      { savedText: resident },
+      { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 120 }) },
+    );
+
+    expect(await screen.findByText("2 blocking")).toBeInTheDocument();
+    expect(screen.getByText("1 warning")).toBeInTheDocument();
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    expect(findingsList.textContent).not.toContain("--reason");
+    expect(findingsList.textContent).not.toContain("legacy mapping");
+
+    const line3Btn = within(findingsList).getByRole("button", { name: /Line 3:/ });
+    await user.click(line3Btn);
+    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box);
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("- Missing tag line");
+  });
+
+  it("supports Discard, inline Saved + Undo feedback, and Cmd/Ctrl+S on resident memory", async () => {
+    const user = userEvent.setup();
+    let saved = "- [rule] Initial rule";
+    const onSave = vi.fn();
+    const onUndo = vi.fn();
+    const { rerenderEditor } = renderEditor({
+      savedText: saved,
+      syncKey: "1:0",
+      onSave,
+      canUndo: true,
+      onUndo,
+    });
+
+    const box = screen.getByRole("textbox", { name: "Memory" });
+    expect(box).toHaveClass("border-border-strong");
+    expect(box).not.toHaveClass("info-field");
+
+    await user.type(box, " extra");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(box).toHaveValue("- [rule] Initial rule");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+
+    await user.type(box, " v2");
+    await user.keyboard("{Control>}s{/Control}");
+    expect(onSave).toHaveBeenCalledWith("- [rule] Initial rule v2");
+
+    saved = "- [rule] Initial rule v2";
+    rerenderEditor({ savedText: saved, syncKey: "1:1", saving: false, onSave, canUndo: true, onUndo });
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    rerenderEditor({ savedText: "- [rule] Initial rule", syncKey: "1:2", undoing: false, onSave, canUndo: false, onUndo });
+    expect(screen.getByRole("status")).toHaveTextContent("Undone");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("blocks duplicate New paths with Open file shortcut, sends createOnly: true, enforces single delete confirm, and warns on indexed deletes", async () => {
+    const user = userEvent.setup();
+    const items: MemoryTreeItem[] = [
+      { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "notes/guide.md", bytes: 128, isDir: false, updatedAt: 1_000 },
+      { path: "notes/orphan.md", bytes: 64, isDir: false, updatedAt: 1_000 },
+    ];
+    const putMemoryFile = vi.fn().mockResolvedValue({
+      file: { path: "notes/fresh.md", content: "# Fresh", bytes: 7, updatedAt: 2_000 },
+      totalBytes: 199,
+    });
+    const fetchMemoryFile = vi.fn().mockImplementation(async (_owner, path: string) => ({
+      path,
+      content: `# ${path}`,
+      bytes: path.length + 2,
+      updatedAt: 1_000,
+    }));
+    renderEditor(
+      { savedText: "- [index] notes/guide.md: main guide" },
+      {
+        fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 192 }),
+        fetchMemoryFile,
+        putMemoryFile,
+      },
+    );
+
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText("guide.md");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete notes/guide.md" }));
+    expect(within(filesRegion).getByText(/Referenced by MEMORY\.md/)).toBeInTheDocument();
+    expect(within(filesRegion).getAllByRole("button", { name: "Delete file" })).toHaveLength(1);
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete notes/orphan.md" }));
+    expect(within(filesRegion).queryByText(/Referenced by MEMORY\.md/)).toBeNull();
+    expect(within(filesRegion).getAllByRole("button", { name: "Delete file" })).toHaveLength(1);
+    await user.click(within(filesRegion).getByRole("button", { name: "Cancel" }));
+
+    await user.click(within(filesRegion).getByRole("button", { name: "New" }));
+    const contentBox = within(filesRegion).getByRole("textbox", { name: "Content" });
+    expect(contentBox).toHaveClass("border-border-strong");
+    expect(contentBox).not.toHaveClass("info-field");
+
+    const pathInput = within(filesRegion).getByLabelText("File path");
+    await user.type(pathInput, "notes/guide.md");
+    expect(within(filesRegion).getByRole("alert")).toHaveTextContent("File already exists");
+    expect(within(filesRegion).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Open file" }));
+    expect(await within(filesRegion).findByRole("textbox", { name: "notes/guide.md content" })).toHaveValue("# notes/guide.md");
+
+    const guideEditor = within(filesRegion).getByRole("textbox", { name: "notes/guide.md content" });
+    await user.type(guideEditor, "\nunsaved line");
+    await user.click(within(filesRegion).getByRole("button", { name: "Edit notes/orphan.md" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(within(filesRegion).getByRole("textbox", { name: "notes/guide.md content" })).toHaveValue("# notes/guide.md\nunsaved line");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Edit notes/orphan.md" }));
+    const dialog2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog2).getByRole("button", { name: "Discard" }));
+    expect(await within(filesRegion).findByRole("textbox", { name: "notes/orphan.md content" })).toHaveValue("# notes/orphan.md");
+    await user.click(within(filesRegion).getByRole("button", { name: "Cancel" }));
+
+    await user.click(within(filesRegion).getByRole("button", { name: "New" }));
+    await user.type(within(filesRegion).getByLabelText("File path"), "notes/fresh.md");
+    await user.type(within(filesRegion).getByRole("textbox", { name: "Content" }), "# Fresh");
+    await user.click(within(filesRegion).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putMemoryFile).toHaveBeenCalledWith(PM_OWNER, "notes/fresh.md", { content: "# Fresh", createOnly: true }));
+    expect(await within(filesRegion).findByRole("status")).toHaveTextContent("Saved notes/fresh.md");
   });
 
   it("keeps selector references stable across unchanged inputs", () => {

@@ -91,7 +91,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function finishWorkerTurn(workerId: number, statusText: "做完了" | "有问题" | "放弃了", summary = "已完成", commit = "abc1234") {
+function finishWorkerTurn(
+  workerId: number,
+  statusText: "做完了" | "有问题" | "放弃了",
+  summary = "已完成",
+  commit = "abc1234",
+  opts: { deviation?: string; rawText?: string } = {},
+) {
   const workerSession = db.get<{ id: number; conversation_id: number }>(
     "SELECT id, conversation_id FROM agent_sessions WHERE worker_id = ? ORDER BY generation DESC LIMIT 1",
     workerId,
@@ -105,7 +111,9 @@ function finishWorkerTurn(workerId: number, statusText: "做完了" | "有问题
   ledger.applyDriverEvent(workerSession.id, {
     type: "agent.text",
     uuid: `u-${workerId}-${++now}`,
-    text: `本轮说明\n\n${REPORT_START}\n状态: ${statusText}\n摘要: ${summary}\n提交: ${commit}\n测试: vitest 绿\n问题: 无\n${REPORT_END}`,
+    text:
+      opts.rawText ??
+      `本轮说明\n\n${REPORT_START}\n状态: ${statusText}\n摘要: ${summary}\n提交: ${commit}\n测试: vitest 绿\n偏离: ${opts.deviation ?? "无"}\n问题: 无\n${REPORT_END}`,
     at: now,
   });
   ledger.applyDriverEvent(workerSession.id, {
@@ -1271,7 +1279,7 @@ describe("TaskNode.waitReason lifecycle", () => {
     });
   }
 
-  it("distinguishes failed, review_failed, stopped, and normal waiting_pm and clears waitReason on resume or skip", () => {
+  it("distinguishes flagged, failed, stopped, and normal waiting_pm and clears waitReason on resume or skip", () => {
     const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
       specJson: JSON.stringify({
         title: "Wait reason coverage",
@@ -1287,7 +1295,20 @@ describe("TaskNode.waitReason lifecycle", () => {
     expect(nodeOf("impl").waitReason).toBeUndefined();
 
     const w1 = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 1", task: "Do impl", node: "impl", noWorktree: true }).data.worker;
-    finishWorkerTurn(w1.id, "有问题", "Build failed");
+    finishWorkerTurn(w1.id, "有问题", "Needs PM scope call");
+    expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "flagged" });
+
+    const w1Dev = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 1b", task: "Do impl with deviation", node: "impl", noWorktree: true }).data.worker;
+    expect(nodeOf("impl").waitReason).toBeUndefined();
+    finishWorkerTurn(w1Dev.id, "做完了", "Used alternative API", "abc1234", { deviation: "Switched to async endpoint" });
+    expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "flagged" });
+
+    const w1GiveUp = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 1c", task: "Give up", node: "impl", noWorktree: true }).data.worker;
+    finishWorkerTurn(w1GiveUp.id, "放弃了", "Cannot access required service");
+    expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
+
+    const w1BadFmt = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 1d", task: "Unformatted reply", node: "impl", noWorktree: true }).data.worker;
+    finishWorkerTurn(w1BadFmt.id, "做完了", "ignored", "abc1234", { rawText: "plain reply without report block" });
     expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
 
     const w2 = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 2", task: "Retry impl", node: "impl", noWorktree: true }).data.worker;
@@ -1310,11 +1331,54 @@ describe("TaskNode.waitReason lifecycle", () => {
 
     const wRev = ledger.hubCall(lin.sessionId, "worker.start", { title: "Review 1", task: "Review impl", node: "review", noWorktree: true }).data.worker;
     finishWorkerTurn(wRev.id, "有问题", "Found blocker");
-    expect(nodeOf("review")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
+    expect(nodeOf("review")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "flagged" });
 
     ledger.hubCall(lin.sessionId, "worker.end", { workerId: wRev.id });
     ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "review", reason: "Superseded" });
     expect(nodeOf("review")).toMatchObject({ status: "done", skipped: true });
     expect(nodeOf("review").waitReason).toBeUndefined();
+  });
+
+  it("marks forced background-interrupted turns as failed even when the draft report said problem", () => {
+    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "Forced stop test", nodes: [{ key: "impl", title: "Run build" }] }),
+    }).data;
+    const w = ledger.hubCall(lin.sessionId, "worker.start", { title: "Build worker", task: "Run build", node: "impl", noWorktree: true }).data.worker;
+    const workerSession = db.get<{ id: number; conversation_id: number }>(
+      "SELECT id, conversation_id FROM agent_sessions WHERE worker_id = ? ORDER BY generation DESC LIMIT 1",
+      w.id,
+    )!;
+    const msg = db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+      workerSession.conversation_id,
+    )!;
+    ledger.applyDriverEvent(workerSession.id, { type: "message.delivered", messageIds: [msg.id], at: now });
+    ledger.applyDriverEvent(workerSession.id, { type: "message.processing", messageIds: [msg.id], at: now });
+    ledger.applyDriverEvent(workerSession.id, {
+      type: "agent.text",
+      uuid: `u-bg-${++now}`,
+      text: `${REPORT_START}\n状态: 有问题\n摘要: 等待后台任务\n提交: 无\n测试: 未完\n偏离: 无\n问题: 无\n${REPORT_END}`,
+      at: now,
+    });
+    ledger.applyDriverEvent(workerSession.id, { type: "background.changed", count: 1, at: now });
+    ledger.applyDriverEvent(workerSession.id, {
+      type: "turn.ended",
+      ok: true,
+      interrupted: false,
+      messageIds: [msg.id],
+      durationMs: 50,
+      at: now,
+    });
+    ledger.applyDriverEvent(workerSession.id, {
+      type: "session.exited",
+      reason: "idle",
+      exitCode: 0,
+      signal: null,
+      hadResult: true,
+      messageIds: [],
+      at: ++now,
+    });
+    const node = ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).data.graph.nodes[0]!;
+    expect(node).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
   });
 });

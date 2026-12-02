@@ -15,7 +15,7 @@ import { buildChildEnv } from "./protocol.ts";
 import { buildMcpProbeEnv, prepareNpxLauncher } from "./sandbox-runtime.ts";
 import { parseMcpToolsListResult } from "./mcp-tools-list.ts";
 import { killChildAndWait } from "./process.ts";
-import { scanSecretGlobs, wrapInReadonlyOsSandbox, type ReadonlySandboxInput } from "./write-scope.ts";
+import { readonlySandboxNeedsSecretScan, scanSecretGlobs, wrapInReadonlyOsSandbox, type ReadonlySandboxInput } from "./write-scope.ts";
 
 type Message = { jsonrpc: "2.0"; id?: number; method: string; params?: object };
 type Exchange = (msg: Message) => Promise<unknown>;
@@ -179,7 +179,7 @@ async function sandboxedNpmCache(server: StdioServer, input: ReadonlyMcpAnnotati
 async function stdioProbe(server: StdioServer, input: ReadonlyMcpAnnotationProbeInput, signal: AbortSignal, temp: string) {
   const { policy } = input;
   const cwd = input.cwd ?? input.homeDir;
-  const scanned = process.platform === "linux" || process.platform === "win32" ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
+  const scanned = readonlySandboxNeedsSecretScan(process.platform) ? await scanSecretGlobs([cwd], policy.secretGlobs) : [];
   const sandbox = probeSandbox(policy, temp, scanned);
   const npx = isNpxCommand(server.command);
   // Vendor launchers can reorder or collapse names that differ only in case before the service starts.

@@ -17,6 +17,7 @@ import {
   SECRET_SCAN_MAX_ENTRIES,
   SECRET_SCAN_MAX_MATCHES,
   SECRET_SCAN_MAX_MS,
+  SecretScanError,
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
   WRITE_SCOPE_ENFORCERS,
   WSL_ISOLATED_DIRS,
@@ -30,6 +31,7 @@ import {
   parseWslDrvfsMounts,
   prepareOsSandboxForLaunch,
   readonlyBwrapArgs,
+  readonlySandboxNeedsSecretScan,
   readonlySeatbeltDeviceRules,
   readonlySeatbeltProfile,
   registerWin32MxcReadonlyProvider,
@@ -47,6 +49,9 @@ import {
 } from "./write-scope.ts";
 import {
   ENV_WIN_HELPERS,
+  SECRET_SCAN_MAX_ENTRIES as LIMITS_SECRET_SCAN_MAX_ENTRIES,
+  SECRET_SCAN_MAX_MATCHES as LIMITS_SECRET_SCAN_MAX_MATCHES,
+  SECRET_SCAN_MAX_MS as LIMITS_SECRET_SCAN_MAX_MS,
   WIN_MXC_NEGATIVE_CACHE_TTL_MS,
   WIN_MXC_POSITIVE_CACHE_TTL_MS,
 } from "../../shared/limits.ts";
@@ -913,34 +918,62 @@ describe("scanSecretGlobs（只读通配扫描与硬上限 fail-closed）", () =
     }
   });
 
-  it("硬上限常量与超限 fail-closed：目录项超 20,000、耗时超 200ms、命中超 500 均立即抛 DriverError(spawn_failed)", async () => {
-    expect(SECRET_SCAN_MAX_ENTRIES).toBe(20_000);
-    expect(SECRET_SCAN_MAX_MS).toBe(200);
-    expect(SECRET_SCAN_MAX_MATCHES).toBe(500);
+  it("硬上限常量与超限 fail-closed：目录项超上限、耗时超上限、命中超上限均立即抛 DriverError(spawn_failed)", async () => {
+    expect(SECRET_SCAN_MAX_ENTRIES).toBe(LIMITS_SECRET_SCAN_MAX_ENTRIES);
+    expect(SECRET_SCAN_MAX_MS).toBe(LIMITS_SECRET_SCAN_MAX_MS);
+    expect(SECRET_SCAN_MAX_MATCHES).toBe(LIMITS_SECRET_SCAN_MAX_MATCHES);
+    expect(SECRET_SCAN_MAX_MS).toBeGreaterThanOrEqual(2_000);
+    expect(readonlySandboxNeedsSecretScan("darwin")).toBe(false);
+    expect(readonlySandboxNeedsSecretScan("linux")).toBe(true);
+    expect(readonlySandboxNeedsSecretScan("win32")).toBe(true);
 
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "ah-secret-limits-")));
     try {
       for (let i = 0; i < 6; i++) writeFileSync(join(dir, `.env.part${i}`), "SECRET=1");
 
-      // 1) 目录项超限
-      await expect(scanSecretGlobs([dir], ["**/.env.*"], { maxEntries: 3 })).rejects.toThrowError(DriverError);
-      await expect(scanSecretGlobs([dir], ["**/.env.*"], { maxEntries: 3 })).rejects.toThrow(/超出目录项上限（超过 3 项/);
+      const entriesErr = await scanSecretGlobs([dir], ["**/.env.*"], { maxEntries: 3 }).catch((e) => e);
+      expect(entriesErr).toBeInstanceOf(DriverError);
+      expect(entriesErr).toBeInstanceOf(SecretScanError);
+      expect((entriesErr as SecretScanError).scanReason).toBe("max_entries");
+      expect((entriesErr as Error).message).toMatch(/超出目录项上限（超过 3 项/);
 
-      // 2) 敏感文件命中数超限
-      await expect(scanSecretGlobs([dir], ["**/.env.*"], { maxMatches: 4 })).rejects.toThrowError(DriverError);
-      await expect(scanSecretGlobs([dir], ["**/.env.*"], { maxMatches: 4 })).rejects.toThrow(/超出命中数量上限（超过 4 个/);
+      const matchesErr = await scanSecretGlobs([dir], ["**/.env.*"], { maxMatches: 4 }).catch((e) => e);
+      expect(matchesErr).toBeInstanceOf(DriverError);
+      expect(matchesErr).toBeInstanceOf(SecretScanError);
+      expect((matchesErr as SecretScanError).scanReason).toBe("max_matches");
+      expect((matchesErr as Error).message).toMatch(/超出命中数量上限（超过 4 个/);
 
-      // 3) 扫描耗时超限
       let clock = 1_000;
-      await expect(
-        scanSecretGlobs([dir], ["**/.env.*"], {
-          maxMs: 200,
-          now: () => {
-            clock += 150;
-            return clock;
-          },
-        }),
-      ).rejects.toThrow(/耗时超限（超过 200 ms/);
+      const timeoutErr = await scanSecretGlobs([dir], ["**/.env.*"], {
+        maxMs: 200,
+        now: () => {
+          clock += 150;
+          return clock;
+        },
+      }).catch((e) => e);
+      expect(timeoutErr).toBeInstanceOf(DriverError);
+      expect(timeoutErr).toBeInstanceOf(SecretScanError);
+      expect((timeoutErr as SecretScanError).scanReason).toBe("timeout");
+      expect((timeoutErr as Error).message).toMatch(/耗时超限（超过 200 ms/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("并发遍历多子目录时，命中超限立即中止其他目录且返回首个 SecretScanError", async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "ah-secret-conc-")));
+    try {
+      for (let i = 0; i < 6; i++) {
+        const sub = join(dir, `sub-${i}`);
+        mkdirSync(sub);
+        writeFileSync(join(sub, ".env"), `S=${i}`);
+      }
+      const found = await scanSecretGlobs([dir], ["**/.env"], { concurrency: 4 });
+      expect(found).toHaveLength(6);
+
+      const err = await scanSecretGlobs([dir], ["**/.env"], { concurrency: 4, maxMatches: 2 }).catch((e) => e);
+      expect(err).toBeInstanceOf(SecretScanError);
+      expect((err as SecretScanError).scanReason).toBe("max_matches");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -972,7 +1005,11 @@ describe("scanSecretGlobs：逐项列目录、列不出的目录", () => {
         const openDir = async () => {
           throw Object.assign(new Error(code), { code });
         };
-        await expect(scanSecretGlobs([dir], ["**/.env"], { openDir })).rejects.toThrowError(DriverError);
+        const err = await scanSecretGlobs([dir], ["**/.env"], { openDir }).catch((e) => e);
+        expect(err).toBeInstanceOf(DriverError);
+        expect(err).toBeInstanceOf(SecretScanError);
+        expect((err as SecretScanError).scanReason).toBe("io_error");
+        expect((err as SecretScanError).errnoCode).toBe(code);
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

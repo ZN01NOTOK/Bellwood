@@ -1,6 +1,7 @@
 import { SideChatDraftPanel } from "./components/SideChatDraftPane.tsx";
 import type { SideChatNavigation } from "./use-side-chat.ts";
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
+import type { HealthEntry } from "../shared/index.ts";
 import { CapabilitiesSettings } from "./components/CapabilitiesSettings.tsx";
 import { AccountSettings } from "./components/AccountSettings.tsx";
 import { Conversation } from "./components/Conversation.tsx";
@@ -171,8 +172,12 @@ function useNotices(model: ShellModel, c: ShellContent, id: number | null, onMan
   const health = failingHealthForConversation(model.state, id);
   const { reconnecting, offline } = c;
   const { listFailed } = model.fleet;
-  return useMemo(() => <Notices {...{ health, reconnecting, offline, listFailed, onManageProviders }} />,
-    [health, reconnecting, offline, listFailed, onManageProviders]);
+  const readOnly = isReadOnly(model.current.status);
+  const onDismissHealth = useCallback((entry: HealthEntry) => model.hub.dismissHealth(entry), [model.hub]);
+  return useMemo(
+    () => <Notices {...{ health, reconnecting, offline, readOnly, listFailed, onManageProviders, onDismissHealth }} />,
+    [health, reconnecting, offline, readOnly, listFailed, onManageProviders, onDismissHealth],
+  );
 }
 
 export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {

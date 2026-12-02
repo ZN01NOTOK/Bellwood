@@ -33,6 +33,7 @@ import type {
   ConversationSnapshot,
   CreatePmRequest,
   CancelTaskGraphRequest,
+  DismissHealthRequest,
   CancelTaskGraphResponse,
   DecideTaskNodeRequest,
   PickFolderRequest,
@@ -616,6 +617,9 @@ export class FakeApi {
     status: 200,
     body: { archivedIds: [], updatedAt: Date.now() },
   });
+  dismissHealth: (body: DismissHealthRequest, device: string | null) => Reply | Promise<Reply> = () => ({
+    status: 204,
+  });
   /** PUT /api/router/settings。 */
   putRouterSettings: (body: UpdateRouterSettingsRequest) => Reply | Promise<Reply> = (body) => ({
     status: 200,
@@ -1040,6 +1044,11 @@ export class FakeApi {
     }
     this.calls.push({ method, path: url.pathname, query: url.searchParams, body });
     if (method === "GET" && url.pathname === "/api/state") return jsonResponse(await this.state());
+    const dismissHealthMatch = /^(?:\/d\/([^/]+))?\/api\/state\/health\/dismiss$/.exec(url.pathname);
+    if (dismissHealthMatch && method === "POST") {
+      const device = dismissHealthMatch[1] ? decodeURIComponent(dismissHealthMatch[1]) : null;
+      return jsonResponse(await this.dismissHealth(body, device));
+    }
     if (method === "GET" && url.pathname === "/api/models") return jsonResponse(await this.models());
     if (method === "GET" && url.pathname === "/api/quota") return jsonResponse(await this.quota());
     if (method === "GET" && url.pathname === API_PATHS.update) return jsonResponse(await this.update());

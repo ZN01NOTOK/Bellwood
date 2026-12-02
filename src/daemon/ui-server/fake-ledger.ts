@@ -12,8 +12,10 @@ import {
   deliveryParts,
   emptyRouterSlice,
   findRewindableMessage,
+  healthEntryKey,
   LedgerRequestError,
   MESSAGE_PAGE_SIZE,
+  normalizeHealthVendor,
   userMessageDedupeKey,
   type AgentVendor,
   type ArchiveAllReportsResponse,
@@ -34,6 +36,8 @@ import {
   type DeviceRouterDigest,
   type EditPersonaInput,
   type EditPersonaResult,
+  type HealthEntry,
+  type HealthModule,
   type Ledger,
   type LedgerActor,
   type Message,
@@ -175,6 +179,7 @@ export class FakeLedger {
   readonly unarchived: PmId[] = [];
   readonly lookCalls: Array<{ pmId: PmId; look: PmLookSetting }> = [];
   readonly pinCalls: Array<{ pmId: PmId; pinned: boolean }> = [];
+  readonly healthCalls: Array<{ module: HealthModule; error: string | null; vendor: AgentVendor | null }> = [];
   nextPinTimestamp = 1_000;
   readonly capabilityReads: CapabilityScope[] = [];
   readonly capabilityPatches: Array<{ scope: CapabilityScope; patch: CapabilitiesPatch }> = [];
@@ -672,7 +677,32 @@ export class FakeLedger {
       shareHubFiles: unused("shareHubFiles"),
       onActionFailed: unused("onActionFailed"),
       stopMessage: unused("stopMessage"),
-      reportHealth: unused("reportHealth"),
+      reportHealth: (module, error, vendor) => {
+        this.check();
+        const normalized = normalizeHealthVendor(module, vendor);
+        this.healthCalls.push({ module, error, vendor: normalized });
+        const key = healthEntryKey({ module, vendor: normalized });
+        const idx = this.snapshotValue.health.findIndex((entry) => healthEntryKey(entry) === key);
+        if (error === null) {
+          const existing = idx === -1 ? undefined : this.snapshotValue.health[idx];
+          if (existing === undefined || (existing.consecutiveFailures === 0 && existing.lastError === null)) return;
+          const cleared: HealthEntry = { ...existing, consecutiveFailures: 0, lastError: null, updatedAt: this.seq + 1 };
+          this.snapshotValue.health[idx] = cleared;
+          this.emitChange("health.updated", { health: cleared });
+          return;
+        }
+        const prev = idx === -1 ? undefined : this.snapshotValue.health[idx];
+        const next: HealthEntry = {
+          module,
+          ...(normalized === null ? {} : { vendor: normalized }),
+          consecutiveFailures: (prev?.consecutiveFailures ?? 0) + 1,
+          lastError: error,
+          updatedAt: this.seq + 1,
+        };
+        if (idx === -1) this.snapshotValue.health.push(next);
+        else this.snapshotValue.health[idx] = next;
+        this.emitChange("health.updated", { health: next });
+      },
       getPersona: (p) => this.getPersona(p),
       editPersona: (p, i, a) => this.editPersona(p, i, a),
       revertPersonaChange: (c) => this.revertPersonaChange(c),

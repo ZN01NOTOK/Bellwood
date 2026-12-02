@@ -9,6 +9,7 @@ import {
   vendorLabel,
   type BrowserSessionInfo,
   type DeviceInfo,
+  type ProviderStatusItem,
   type ProvidersStatusResponse,
   type UpdateStatus,
   type VendorSyncPreviewResponse,
@@ -710,6 +711,161 @@ describe("子页", () => {
     });
     expect(screen.getByRole("heading", { level: 1, name: "Providers" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Vendor sync" })).toBeNull();
+  });
+
+  it("renders non-overlapping mobile Providers headers across root, Account, direct Sign in, and Switch account", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const v1 = AGENT_VENDORS[1]!;
+    api.providersStatus = () => ({
+      status: 200,
+      body: {
+        platform: "darwin",
+        gitInstalled: true,
+        canInstallGit: false,
+        gitJob: null,
+        providers: [
+          {
+            vendor: v0,
+            label: "GitHub Copilot",
+            installed: true,
+            version: "1.0.0",
+            availability: "available",
+            accountSummary: "octocat@github.com",
+            canInstall: false,
+            canUpdate: true,
+            canSignOut: true,
+            authMethods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "none" }],
+            job: null,
+            authFlow: null,
+          },
+          {
+            vendor: v1,
+            label: "GitHub Copilot Enterprise",
+            installed: true,
+            version: "1.0.0",
+            availability: "signed_out",
+            accountSummary: null,
+            canInstall: false,
+            canUpdate: false,
+            canSignOut: false,
+            authMethods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "none" }],
+            job: null,
+            authFlow: null,
+          },
+        ],
+      },
+    });
+    api.install();
+
+    renderSettings("#/settings/providers");
+    await screen.findByTestId(`provider-row-${v0}`);
+
+    const rootHeader = screen.getByRole("heading", { level: 1, name: "Providers" }).closest("header")!;
+    expect(rootHeader.className).toContain("grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]");
+    const rootBack = within(rootHeader).getByRole("button", { name: "Settings" });
+    expect(rootBack.parentElement!.className).toContain("max-w-full");
+    expect(rootBack.className).toContain("min-w-0");
+
+    fireEvent.click(within(screen.getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    const accountTitle = await screen.findByRole("heading", { level: 1, name: "GitHub Copilot" });
+    const accountHeader = accountTitle.closest("header")!;
+    expect(accountHeader.className).not.toContain("grid-cols-[1fr_minmax(0,auto)_1fr]");
+    expect(accountHeader.className).toContain("flex");
+    expect(accountTitle.className).toContain("min-w-0");
+    expect(accountTitle.className).toContain("truncate");
+    const accountBack = within(accountHeader).getByRole("button", { name: "Providers" });
+    expect(accountBack.className).toContain("min-w-0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch account" }));
+    const switchTitle = await screen.findByRole("heading", { level: 1, name: "Sign in" });
+    const switchHeader = switchTitle.closest("header")!;
+    expect(switchHeader.className).toContain("flex");
+    expect(switchTitle.className).toContain("shrink-0");
+    const switchBack = within(switchHeader).getByRole("button", { name: "GitHub Copilot" });
+    expect(switchBack.className).toContain("min-w-0");
+    expect(switchBack.className).toContain("shrink");
+
+    fireEvent.click(switchBack);
+    fireEvent.click(await screen.findByRole("button", { name: "Providers" }));
+    fireEvent.click(within(screen.getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const directTitle = await screen.findByRole("heading", { level: 1, name: "Sign in to GitHub Copilot Enterprise" });
+    const directHeader = directTitle.closest("header")!;
+    expect(directHeader.className).toContain("flex");
+    expect(directTitle.className).toContain("min-w-0");
+    expect(directTitle.className).toContain("flex-1");
+    expect(directTitle.className).toContain("truncate");
+    expect(within(directHeader).getByRole("button", { name: "Providers" }).className).toContain("min-w-0");
+  });
+
+  it("cancels in-flight mobile OAuth start without opening the browser after leaving Providers", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const baseItem: ProviderStatusItem = {
+      vendor: v0,
+      label: vendorLabel(v0),
+      installed: true,
+      version: "1.0.0",
+      availability: "signed_out",
+      accountSummary: null,
+      canInstall: false,
+      canUpdate: false,
+      canSignOut: false,
+      authMethods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "none" }],
+      job: null,
+      authFlow: null,
+    };
+    api.providersStatus = () => ({
+      status: 200,
+      body: { platform: "darwin", gitInstalled: true, canInstallGit: false, gitJob: null, providers: [baseItem] },
+    });
+    let resolveStart!: (res: { status: number; body: ProviderStatusItem }) => void;
+    api.providerAuthStart = () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      });
+    api.providerAuthCancel = () => ({ status: 200, body: baseItem });
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    renderSettings("#/settings");
+    fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
+    fireEvent.click(within(await screen.findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Sign in/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+
+    act(() => {
+      history.replaceState(null, "", "/#/settings");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible());
+
+    await act(async () => {
+      resolveStart({
+        status: 200,
+        body: {
+          ...baseItem,
+          authFlow: {
+            flowId: "flow-mobile-leave",
+            methodId: "browser",
+            phase: "waiting_browser",
+            authorizeUrl: "https://example.test/mobile-leave",
+            verificationUrl: null,
+            userCode: null,
+            manualInput: "none",
+            ownedByOtherClient: false,
+            error: null,
+            expiresAt: Date.now() + 300_000,
+          },
+        },
+      });
+    });
+
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toContainEqual({
+        flowId: "flow-mobile-leave",
+      }),
+    );
   });
 });
 

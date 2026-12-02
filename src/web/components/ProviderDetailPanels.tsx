@@ -410,6 +410,11 @@ export function ProviderSignInBody({
 }) {
   const selection = useAuthMethodSelection(item, model.isRemoteTarget);
   const { targets, targetId, selectedMethod, variantId } = selection;
+  const activeSelectionRef = useRef<{ methodId: string | null; targetId: string | undefined }>({
+    methodId: selectedMethod?.id ?? null,
+    targetId,
+  });
+  activeSelectionRef.current = { methodId: selectedMethod?.id ?? null, targetId };
   const { watchedFlowIdRef, autoOpenedFlowRef } = useAuthFlowWatcher(item, onDone);
   const [apiKey, setApiKey] = useState("");
   const [manualInput, setManualInput] = useState("");
@@ -465,16 +470,21 @@ export function ProviderSignInBody({
 
   const handleStartInteractive = async () => {
     if (!selectedMethod || selectedMethod.kind === "api_key" || submitting) return;
+    const startedMethodId = selectedMethod.id;
+    const startedTargetId = targetId;
     await runSubmit(async () => {
       const updated = await model.startAuth(item.vendor, {
-        methodId: selectedMethod.id,
+        methodId: startedMethodId,
         ...(selectedMethod.kind === "browser_oauth" && variantId !== undefined ? { variantId } : {}),
-        ...(targetId !== undefined ? { targetId } : {}),
+        ...(startedTargetId !== undefined ? { targetId: startedTargetId } : {}),
         remoteHint: model.isRemoteTarget,
       });
       const nextFlow = updated?.authFlow ?? null;
       if (!nextFlow) return;
-      if (isActive !== undefined && !isActive()) {
+      const selectionChanged =
+        activeSelectionRef.current.methodId !== startedMethodId ||
+        activeSelectionRef.current.targetId !== startedTargetId;
+      if (selectionChanged || (isActive !== undefined && !isActive())) {
         if (isProviderAuthFlowActive(nextFlow.phase) && !nextFlow.ownedByOtherClient) {
           void model.cancelAuth(item.vendor, { flowId: nextFlow.flowId }).catch(() => null);
         }

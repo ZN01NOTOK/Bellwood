@@ -16,6 +16,7 @@ export function SettingsDialogFixture({ defaultProviderDevice = LOCAL_DEVICE, ..
       <SettingsDialog {...props} bodies={settingsBodies} rename={rename} />
       <WorkbenchSettings
         mobile={false}
+        open={props.open}
         section={props.section === "providers" ? "providers" : undefined}
         notify={props.notify}
         devices={props.devices ?? null}

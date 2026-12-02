@@ -1,6 +1,6 @@
-import { memo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
-import { ProvidersSettings } from "./components/ProvidersSettings.tsx";
+import { ProvidersSettings, type ProvidersHostSession } from "./components/ProvidersSettings.tsx";
 import type { SettingsBodies } from "./components/SettingsDialog.tsx";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
@@ -8,7 +8,7 @@ import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/Mobi
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
 import { useServerInfo } from "./server-info.tsx";
-import { useProvidersSetting, useVendorSyncSetting } from "./settings-model.ts";
+import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
 
 export const settingsBodies = {
@@ -34,6 +34,47 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
   return open ? <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} /> : null;
 });
 
+function ProvidersSurface({
+  mobile,
+  model,
+  vendor,
+  onBack,
+  onClose,
+}: {
+  mobile: boolean;
+  model: ProvidersSettingModel;
+  vendor: VendorSyncModel;
+  onBack?: () => void;
+  onClose?: () => void;
+}) {
+  const mountedRef = useRef(true);
+  const cancelRef = useRef<(() => void) | null>(null);
+  const session = useMemo<ProvidersHostSession>(
+    () => ({
+      isMounted: () => mountedRef.current,
+      registerCancel: (cancel) => {
+        cancelRef.current = cancel;
+      },
+    }),
+    [],
+  );
+
+  // Lives outside Surface's Activity so layout switches keep active auth flows while leaving Providers cancels them.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelRef.current?.();
+    };
+  }, []);
+
+  return (
+    <Surface id="settings:providers">
+      <ProvidersSettings mobile={mobile} model={model} vendor={vendor} session={session} onBack={onBack} onClose={onClose} />
+    </Surface>
+  );
+}
+
 function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...props }: SettingsProps & { mobile: boolean }) {
   const currentDevice = useClient().device ?? LOCAL_DEVICE;
   const vendorSyncPage = props.section === "vendor-sync";
@@ -50,9 +91,7 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...
     <>
       {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
       {showProviders && (
-        <Surface id="settings:providers">
-          <ProvidersSettings mobile={mobile} model={providers} vendor={vendor} onBack={props.onBack} onClose={onClose} />
-        </Surface>
+        <ProvidersSurface mobile={mobile} model={providers} vendor={vendor} onBack={props.onBack} onClose={onClose} />
       )}
       {mobile && (
         <Surface id="settings:mobile">

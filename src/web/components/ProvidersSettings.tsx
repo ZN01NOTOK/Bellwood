@@ -396,22 +396,62 @@ function DesktopProvidersHeader({
 function MobileProvidersHeader({
   backLabel,
   title,
+  drilled,
+  preserveTitle = false,
   onBack,
 }: {
   backLabel: string;
   title: string;
+  drilled: boolean;
+  preserveTitle?: boolean;
   onBack?: () => void;
 }) {
+  if (!drilled) {
+    return (
+      <header className="grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-1 border-b border-border px-2">
+        <div className="min-w-0 max-w-full justify-self-start">
+          <Button
+            type="button"
+            variant="ghost"
+            title={backLabel}
+            className="min-w-0 max-w-full gap-0.5 px-1.5 text-body font-normal"
+            onClick={onBack ?? (() => {})}
+          >
+            <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
+            <span className="truncate">{backLabel}</span>
+          </Button>
+        </div>
+        <h1 title={title} className="min-w-0 truncate text-center text-title font-semibold">
+          {title}
+        </h1>
+        <div aria-hidden="true" />
+      </header>
+    );
+  }
   return (
-    <header className="grid h-14 shrink-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-1 border-b border-border px-2">
-      <div className="min-w-0 justify-self-start">
-        <Button variant="ghost" className="max-w-full shrink-0 gap-0.5 px-1.5 text-body font-normal" onClick={onBack ?? (() => {})}>
-          <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
-          <span className="truncate">{backLabel}</span>
-        </Button>
-      </div>
-      <h1 className="min-w-0 truncate text-center text-title font-semibold">{title}</h1>
-      <div aria-hidden="true" />
+    <header className="flex h-14 min-w-0 shrink-0 items-center gap-1.5 border-b border-border pr-4 pl-2">
+      <Button
+        type="button"
+        variant="ghost"
+        title={backLabel}
+        className={cn(
+          "min-w-0 shrink gap-0.5 px-1.5 text-body font-normal text-muted-foreground hover:text-foreground",
+          !preserveTitle && "max-w-[44%]",
+        )}
+        onClick={onBack ?? (() => {})}
+      >
+        <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
+        <span className="truncate">{backLabel}</span>
+      </Button>
+      <h1
+        title={title}
+        className={cn(
+          "min-w-0 truncate text-title font-semibold",
+          preserveTitle ? "shrink-0 whitespace-nowrap" : "flex-1",
+        )}
+      >
+        {title}
+      </h1>
     </header>
   );
 }
@@ -463,11 +503,17 @@ function SplitDetailHeader({
   );
 }
 
+export interface ProvidersHostSession {
+  isMounted: () => boolean;
+  registerCancel: (cancel: (() => void) | null) => void;
+}
+
 function useOwnedAuthCancellation(
   inSignIn: boolean,
   sheetItem: ProviderStatusItem | undefined,
   deviceKey: string,
   cancelAuth: ProvidersSettingModel["cancelAuth"],
+  session?: ProvidersHostSession,
 ): () => void {
   const activeRef = useRef<{ vendor: AgentVendor; flowId: string; cancel: ProvidersSettingModel["cancelAuth"] } | null>(null);
   const prevDeviceKeyRef = useRef(deviceKey);
@@ -483,7 +529,10 @@ function useOwnedAuthCancellation(
   const flowId = inSignIn && flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient ? flow.flowId : null;
   const vendor = flowId !== null && sheetItem !== undefined ? sheetItem.vendor : null;
 
-  // Never cancel inside an unmount effect: Surface wraps ProvidersSettings in React Activity during layout switches.
+  useEffect(() => {
+    session?.registerCancel(cancel);
+  }, [cancel, session]);
+
   useEffect(() => {
     if (prevDeviceKeyRef.current !== deviceKey) {
       prevDeviceKeyRef.current = deviceKey;
@@ -632,12 +681,14 @@ export function ProvidersSettings({
   mobile,
   model,
   vendor,
+  session,
   onBack,
   onClose,
 }: {
   mobile: boolean;
   model: ProvidersSettingModel;
   vendor: VendorSyncModel;
+  session?: ProvidersHostSession;
   onBack?: () => void;
   onClose?: () => void;
 }) {
@@ -666,7 +717,13 @@ export function ProvidersSettings({
       ? model.status?.providers.find((provider) => provider.vendor === sheet.vendor)
       : undefined;
 
-  const cancelActiveSignInIfOwned = useOwnedAuthCancellation(sheet?.mode === "signin", sheetItem, model.deviceKey, model.cancelAuth);
+  const cancelActiveSignInIfOwned = useOwnedAuthCancellation(
+    sheet?.mode === "signin",
+    sheetItem,
+    model.deviceKey,
+    model.cancelAuth,
+    session,
+  );
 
   // Open Vendor sync detail automatically when a new scan preview arrives (including across a viewport resize).
   useEffect(() => {
@@ -708,11 +765,12 @@ export function ProvidersSettings({
         vendor.closePreview();
       } else {
         cancelActiveSignInIfOwned();
+        currentSheetRef.current = { sheet: null, deviceKey: model.deviceKey };
         pendingRestoreFocusRef.current = restoreFocus;
         close();
       }
     },
-    [activeDetail, cancelActiveSignInIfOwned, close, vendor],
+    [activeDetail, cancelActiveSignInIfOwned, close, model.deviceKey, vendor],
   );
 
   const stepBack = useCallback(
@@ -720,12 +778,16 @@ export function ProvidersSettings({
       if (activeDetail === null) return;
       if (activeDetail.kind === "signin" && activeDetail.returnToAccount) {
         cancelActiveSignInIfOwned();
+        currentSheetRef.current = {
+          sheet: { mode: "account", vendor: activeDetail.item.vendor, deviceKey: model.deviceKey },
+          deviceKey: model.deviceKey,
+        };
         setMode("account");
         return;
       }
       closeDetail(restoreFocus);
     },
-    [activeDetail, cancelActiveSignInIfOwned, closeDetail, setMode],
+    [activeDetail, cancelActiveSignInIfOwned, closeDetail, model.deviceKey, setMode],
   );
 
   const openProvider = (targetVendor: AgentVendor, mode: "account" | "signin") => {
@@ -736,11 +798,12 @@ export function ProvidersSettings({
     }
     if (vendor.preview !== null && !vendor.applying) vendor.closePreview();
     lastTriggerRef.current = { kind: "provider", vendor: targetVendor };
-    open(
+    const nextSheet: ProviderSheet =
       mode === "account"
         ? { mode: "account", vendor: targetVendor, deviceKey: model.deviceKey }
-        : { mode: "signin", vendor: targetVendor, deviceKey: model.deviceKey, returnToAccount: false },
-    );
+        : { mode: "signin", vendor: targetVendor, deviceKey: model.deviceKey, returnToAccount: false };
+    currentSheetRef.current = { sheet: nextSheet, deviceKey: model.deviceKey };
+    open(nextSheet);
   };
 
   const handleVendorSyncTrigger = () => {
@@ -751,6 +814,8 @@ export function ProvidersSettings({
   const handleCloseSettings = onClose
     ? () => {
         cancelActiveSignInIfOwned();
+        currentSheetRef.current = { sheet: null, deviceKey: model.deviceKey };
+        close();
         onClose();
       }
     : undefined;
@@ -784,6 +849,7 @@ export function ProvidersSettings({
 
   const completeSignIn = useCallback(
     (target: ProviderSheetTarget, returnToAccount: boolean) => {
+      if (session !== undefined && !session.isMounted()) return;
       const live = currentSheetRef.current;
       const expected: ProviderSheetTarget = { ...target, mode: "signin" };
       if (!matchesProviderSheet(live.sheet, expected)) return;
@@ -796,11 +862,12 @@ export function ProvidersSettings({
       }
       close(expected);
     },
-    [close, setMode],
+    [close, session, setMode],
   );
 
   const completeAccountClose = useCallback(
     (target: ProviderSheetTarget) => {
+      if (session !== undefined && !session.isMounted()) return;
       const live = currentSheetRef.current;
       const expected: ProviderSheetTarget = { ...target, mode: "account" };
       if (!matchesProviderSheet(live.sheet, expected)) return;
@@ -809,7 +876,7 @@ export function ProvidersSettings({
       }
       close(expected);
     },
-    [close],
+    [close, session],
   );
 
   const drillActive = !split && activeDetail !== null;
@@ -832,6 +899,8 @@ export function ProvidersSettings({
         <MobileProvidersHeader
           backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
           title={drillActive && labels ? labels.drillTitle : "Providers"}
+          drilled={drillActive}
+          preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
           onBack={drillActive ? () => stepBack(true) : onBack}
         />
       ) : (
@@ -879,6 +948,7 @@ export function ProvidersSettings({
             model={model}
             vendor={vendor}
             isSignInActive={(target) =>
+              (session?.isMounted() ?? true) &&
               currentSheetRef.current.deviceKey === target.deviceKey &&
               matchesProviderSheet(currentSheetRef.current.sheet, target)
             }

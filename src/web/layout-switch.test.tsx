@@ -503,6 +503,75 @@ describe("layout switch acceptance", () => {
     if (method === "Browser") await waitFor(() => expect(cancels()).toHaveLength(1));
   });
 
+  it("keeps an in-flight OAuth start alive across desktop/mobile layout switches without cancelling", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    let resolveStart!: (response: { status: number; body: ProviderStatusItem }) => void;
+    let startedItem: ProviderStatusItem | undefined;
+    const { api, resize } = boot("#/settings/providers", {}, (backend) => {
+      const get = backend.providersStatus;
+      backend.providerAuthStart = (vendor, body) =>
+        new Promise((resolve) => {
+          resolveStart = resolve;
+          startedItem = {
+            vendor,
+            label: "Claude Code",
+            installed: true,
+            version: "2.1.0",
+            availability: "signed_out",
+            accountSummary: null,
+            canInstall: false,
+            canUpdate: false,
+            canSignOut: false,
+            authMethods: [
+              { id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code_or_callback" },
+              { id: "api_key", kind: "api_key", label: "API key", placeholder: "sk-ant-..." },
+            ],
+            job: null,
+            authFlow: {
+              flowId: "flow-resize-inflight",
+              methodId: body.methodId,
+              phase: "waiting_browser",
+              authorizeUrl: "https://example.test/oauth-after-resize",
+              verificationUrl: null,
+              userCode: null,
+              manualInput: "code_or_callback",
+              ownedByOtherClient: false,
+              error: null,
+              expiresAt: Date.now() + 300_000,
+            },
+          };
+        });
+      backend.providersStatus = async (options) => {
+        const response = await get(options);
+        const body = response.body as ProvidersStatusResponse;
+        return {
+          ...response,
+          body: {
+            ...body,
+            providers: body.providers.map((item) => (item.vendor === startedItem?.vendor ? startedItem : item)),
+          },
+        };
+      };
+    });
+    const user = userEvent.setup();
+    const row = await screen.findByTestId("provider-row-claude");
+    await user.click(within(row).getByRole("button", { name: "Account for Claude Code" }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await user.click(await screen.findByRole("button", { name: "Continue in browser" }));
+
+    for (const width of [ONE_COLUMN_PX, DESKTOP_PX, ONE_COLUMN_PX]) {
+      resize(width);
+      expect(await screen.findByRole("region", { name: "Sign in to Claude Code" })).toBeVisible();
+    }
+
+    await act(async () => {
+      resolveStart({ status: 200, body: startedItem! });
+    });
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith("https://example.test/oauth-after-resize", "_blank", "noopener,noreferrer");
+    expect(await screen.findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/)).toHaveLength(0);
+  });
+
   it.each(["providers", "vendor-sync"])("keeps the Vendor sync scan and selection from %s until apply", async (section) => {
     const hash = `#/settings/${section}`;
     const fromMobile = section === "vendor-sync";

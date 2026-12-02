@@ -163,6 +163,8 @@ function clearQueuesAndCaches(ctx: FeishuContext) {
   ctx.uploads.timers.clear();
   ctx.uploads.jobs.clear();
   ctx.uploads.limit.clearQueue();
+  ctx.uploads.retrying = 0;
+  ctx.uploads.retryErrorSeq = null;
   for (const queue of [ctx.inbound, ctx.outbound]) {
     for (const lane of queue.lanes.values()) {
       queue.count -= lane.tasks.length;

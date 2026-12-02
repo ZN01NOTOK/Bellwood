@@ -147,6 +147,8 @@ interface UploadState {
   limit: LimitFunction;
   timers: Set<ReturnType<typeof setTimeout>>;
   inFlight: number;
+  retrying: number;
+  retryErrorSeq: number | null;
 }
 
 interface CatalogRefreshState {
@@ -273,7 +275,7 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
     control,
     inbound: { lanes: new Map(), count: 0, limit: FEISHU_INBOUND_QUEUE_MAX, paused: (chatId) => catchUp.gateEpochs.has(chatId) },
     outbound: { lanes: new Map(), count: 0, limit: FEISHU_OUTBOUND_QUEUE_MAX, paused: () => control.active !== null },
-    uploads: { jobs: new LRUCache({ max: FEISHU_MEDIA_QUEUE_MAX }), limit: pLimit(FEISHU_UPLOAD_CONCURRENCY), timers: new Set(), inFlight: 0 },
+    uploads: { jobs: new LRUCache({ max: FEISHU_MEDIA_QUEUE_MAX }), limit: pLimit(FEISHU_UPLOAD_CONCURRENCY), timers: new Set(), inFlight: 0, retrying: 0, retryErrorSeq: null },
     streams: new Map(),
     activeTurns: new Set(),
     sendTimes: new LRUCache({ max: FEISHU_CHAT_CACHE_MAX }),

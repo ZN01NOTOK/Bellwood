@@ -4193,22 +4193,128 @@ describe("createFeishuService：lastError 恢复清零与 auth_failed 保护", (
     expect(clean.lastError).toBeNull();
   });
 
+  function createLogWaiter() {
+    const logs: string[] = [];
+    const waiters: ((line: string) => void)[] = [];
+    return {
+      log: (line: string) => {
+        logs.push(line);
+        for (const fn of [...waiters]) fn(line);
+      },
+      wait: (needle: string) =>
+        logs.some((line) => line.includes(needle))
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              waiters.push((line) => {
+                if (line.includes(needle)) resolve();
+              });
+            }),
+    };
+  }
+
+  function createCallObserver() {
+    const originalCall = fake.call.bind(fake);
+    const waiters: ((method: FeishuMethod, args: Record<string, unknown>) => void)[] = [];
+    fake.call = async (method, args) => {
+      const res = await originalCall(method, args);
+      for (const fn of [...waiters]) fn(method, args);
+      return res;
+    };
+    return {
+      wait: (predicate: (method: FeishuMethod, args: Record<string, unknown>) => boolean) =>
+        new Promise<void>((resolve) => {
+          const check = (method: FeishuMethod, args: Record<string, unknown>) => {
+            if (!predicate(method, args)) return;
+            const idx = waiters.indexOf(check);
+            if (idx >= 0) waiters.splice(idx, 1);
+            resolve();
+          };
+          waiters.push(check);
+        }),
+      restore: () => {
+        fake.call = originalCall;
+      },
+    };
+  }
+
   it("lastErrorSeq 保护：并发附件上传重试成功不得吞掉同文案的更新网络错误", async () => {
+    const logWaiter = createLogWaiter();
+    svc = makeService({ attachWaitMs: 0, log: logWaiter.log });
     await connect();
-    const out = join(root, "concurrent-uploads");
+
+    const out = join(root, "concurrent-uploads-seq");
+    mkdirSync(out, { recursive: true });
+    const imgA = join(out, "a.png");
+    writeFileSync(imgA, Buffer.from("89504e470d0a1a0a", "hex"));
+
+    const calls = createCallObserver();
+    let uploadAttempts = 0;
+    fake.beforeUpload = async () => {
+      uploadAttempts++;
+      if (uploadAttempts === 1) throw new Error("upload A transient reset");
+    };
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const aHostSent = calls.wait((method, args) => method === "message.create" && args.receive_id === chatOf(lin.pmId));
+      const aFailed = logWaiter.wait("upload A transient reset");
+      ev(lin.sessionId, { type: "agent.text", uuid: "upload-a-seq", text: `图A [a.png](${imgA})`, at: Date.now() });
+      await Promise.all([aHostSent, aFailed]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(vi.getTimerCount()).toBe(1);
+      const errText = svc.setup.status().lastError;
+      expect(errText).not.toBeNull();
+
+      // Trigger a newer transient network error with identical user-facing text while upload A is in retry backoff.
+      running(zhou.sessionId);
+      ev(zhou.sessionId, { type: "turn.started", at: Date.now() });
+      fake.failNext["card.create"] = new Error("concurrent stream open reset");
+      const streamFailed = logWaiter.wait("concurrent stream open reset");
+      ev(zhou.sessionId, { type: "agent.text_delta", delta: "同文案更新网络错误", at: Date.now() });
+      await streamFailed;
+      expect(svc.setup.status().lastError).toBe(errText);
+
+      // Upload A retries and succeeds; its clearLinkError(seq) must not swallow the newer identical-text error.
+      const aCardUpdated = calls.wait(
+        (method, args) => method === "card.update" && imgKeysOf(String((args.card as { data?: string } | undefined)?.data ?? "")).length === 1,
+      );
+      await vi.advanceTimersByTimeAsync(FEISHU_CONTROL_RETRY_MS);
+      await aCardUpdated;
+      expect(uploadAttempts).toBe(2);
+      expect(svc.setup.status().lastError).toBe(errText);
+
+      // Once the newer stream error itself recovers, lastError clears.
+      ev(zhou.sessionId, { type: "agent.text", uuid: "stream-seq-recover", text: "流式恢复定稿", at: Date.now() });
+      await settle();
+      expect(svc.setup.status().lastError).toBeNull();
+    } finally {
+      fake.beforeUpload = null;
+      calls.restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { firstFail: "a" as const, secondFail: "b" as const },
+    { firstFail: "b" as const, secondFail: "a" as const },
+  ])("并发附件上传重试（先 $firstFail 后 $secondFail 报错）：先恢复的附件不得提前清零仍在重试的错误", async ({ firstFail }) => {
+    const logWaiter = createLogWaiter();
+    svc = makeService({ attachWaitMs: 0, log: logWaiter.log });
+    await connect();
+
+    const out = join(root, `concurrent-uploads-${firstFail}`);
     mkdirSync(out, { recursive: true });
     const imgA = join(out, "a.png");
     const imgB = join(out, "b.png");
     writeFileSync(imgA, Buffer.from("89504e470d0a1a0a", "hex"));
     writeFileSync(imgB, Buffer.from("89504e470d0a1a0a", "hex"));
 
+    const calls = createCallObserver();
     const attempts = new Map<string, number>();
+    let bSecondEntered!: () => void;
+    const waitBSecondEntered = new Promise<void>((resolve) => { bSecondEntered = resolve; });
     let releaseSecondB!: () => void;
     const gateSecondB = new Promise<void>((resolve) => { releaseSecondB = resolve; });
-    let bFirstFailed!: () => void;
-    const waitBFirstFail = new Promise<void>((resolve) => { bFirstFailed = resolve; });
-    let aSecondDone!: () => void;
-    const waitASecondDone = new Promise<void>((resolve) => { aSecondDone = resolve; });
 
     fake.beforeUpload = async (input) => {
       const path = "path" in input ? input.path : "";
@@ -4216,34 +4322,52 @@ describe("createFeishuService：lastError 恢复清零与 auth_failed 保护", (
       const n = (attempts.get(key) ?? 0) + 1;
       attempts.set(key, n);
       if (key === "a" && n === 1) throw new Error("upload A transient reset");
-      if (key === "b" && n === 1) {
-        bFirstFailed();
-        throw new Error("upload B transient reset");
-      }
-      if (key === "a" && n === 2) {
-        await waitBFirstFail;
-        aSecondDone();
-        return;
-      }
+      if (key === "b" && n === 1) throw new Error("upload B transient reset");
       if (key === "b" && n === 2) {
+        bSecondEntered();
         await gateSecondB;
       }
     };
 
-    ev(lin.sessionId, { type: "agent.text", uuid: "upload-a", text: `图A [a.png](${imgA})`, at: Date.now() });
-    ev(zhou.sessionId, { type: "agent.text", uuid: "upload-b", text: `图B [b.png](${imgB})`, at: Date.now() });
+    const triggerAndWaitFirstFail = async (which: "a" | "b") => {
+      const chatId = which === "a" ? chatOf(lin.pmId) : chatOf(zhou.pmId);
+      const needle = which === "a" ? "upload A transient reset" : "upload B transient reset";
+      const hostSent = calls.wait((method, args) => method === "message.create" && args.receive_id === chatId);
+      const failed = logWaiter.wait(needle);
+      if (which === "a") ev(lin.sessionId, { type: "agent.text", uuid: `upload-a-${firstFail}`, text: `图A [a.png](${imgA})`, at: Date.now() });
+      else ev(zhou.sessionId, { type: "agent.text", uuid: `upload-b-${firstFail}`, text: `图B [b.png](${imgB})`, at: Date.now() });
+      await Promise.all([hostSent, failed]);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
 
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      await waitASecondDone;
-      await vi.waitFor(() => expect(attempts.get("b")).toBe(2), { timeout: FEISHU_CONTROL_RETRY_MS * 4 });
-      // Upload A succeeded on retry while Upload B's newer identical-text failure is still unresolved.
+      const secondKey = firstFail === "a" ? "b" : "a";
+      await triggerAndWaitFirstFail(firstFail);
+      expect(vi.getTimerCount()).toBe(1);
+
+      await triggerAndWaitFirstFail(secondKey);
+      expect(vi.getTimerCount()).toBe(2);
+
+      // Advance backoff: upload A succeeds completely while upload B is still blocked on attempt 2.
+      const aCardUpdated = calls.wait(
+        (method, args) => method === "card.update" && imgKeysOf(String((args.card as { data?: string } | undefined)?.data ?? "")).length === 1,
+      );
+      await vi.advanceTimersByTimeAsync(FEISHU_CONTROL_RETRY_MS);
+      await Promise.all([aCardUpdated, waitBSecondEntered]);
+      expect(attempts.get("a")).toBe(2);
+      expect(attempts.get("b")).toBe(2);
       expect(svc.setup.status().lastError).not.toBeNull();
+
+      releaseSecondB();
+      await settle();
+      expect(svc.setup.status().lastError).toBeNull();
     } finally {
       releaseSecondB();
       fake.beforeUpload = null;
+      calls.restore();
+      vi.useRealTimers();
     }
-    await settle();
-    expect(svc.setup.status().lastError).toBeNull();
   });
 
   it("openStreamCard 瞬时失败经 finalizeSegment 或下次 openStreamCard 恢复后清零 lastError，同时守住 4xx 与 auth_failed 契约", async () => {

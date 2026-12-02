@@ -35,6 +35,7 @@ it("R5：仅凭 worker.send 不能把正常沟通判为打回作者", () => {
     hubCalls: [{ id: 1, command: "worker.send", at: 3, ok: true, args: { workerId: 1, text: "CI 是环境问题，请等待。" } }],
     gh: [{ seq: 1, at: 2, argv: ["pr", "checks", "288"], cwd: root, action: "pr checks", exitCode: 1, pr: 288, checks: "fail" }],
     graphs: [], tools: [], recorded: [], personaChanges: [], personaSeen: [], injected: [],
+    turnUsage: [], peers: [], workerTools: [], memory: { seed: "", final: null },
   };
   const check = blameRight({ keywords: ["托盘"], quotes: [], changedFiles: [], maxNodes: 2 });
   expect(check.run(facts).status).toBe("na");

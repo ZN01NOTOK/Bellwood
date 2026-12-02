@@ -1,9 +1,9 @@
 // Shared types for Bellwood's unified three-tier product capability evaluation framework.
-// Invariant: all capability scorecards report five non-collapsed dimensions and quarantine environment errors from product scores.
+// Invariant: all capability scorecards report every dimension without collapsing them and quarantine environment errors from product scores.
 import type { AgentVendor } from "../../../src/shared/vendors.ts";
-import type { CheckResult } from "../types.ts";
+import type { CheckResult, TurnUsage } from "../types.ts";
 
-export const CAPABILITY_DIMENSIONS = ["routing", "orchestration", "execution", "efficiency", "resilience"] as const;
+export const CAPABILITY_DIMENSIONS = ["routing", "orchestration", "execution", "efficiency", "resilience", "memory"] as const;
 export type CapabilityDimension = (typeof CAPABILITY_DIMENSIONS)[number];
 
 export const EVAL_TIERS = ["harness", "replay", "canary"] as const;
@@ -35,6 +35,8 @@ export interface EvalScenarioSpec {
   readonly minimumTrials: number;
   readonly triggers: readonly string[];
   readonly legacyScenarioId?: string;
+  /** Holdout only: the family's data shape (domain, wording, seed) that replaces the public copy of legacyScenarioId. */
+  readonly variant?: unknown;
   readonly checkIds: readonly string[];
 }
 
@@ -151,7 +153,7 @@ export interface TrialEfficiencyMetrics {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
-  readonly cacheReadRatio: number | null;
+  readonly turnUsage: readonly TurnUsage[];
   readonly prefixStable: boolean | null;
 }
 
@@ -191,7 +193,13 @@ export interface ScenarioAggregate {
   readonly wilsonLow: number | null;
   readonly wilsonHigh: number | null;
   readonly meanTurns: number | null;
-  readonly meanCacheReadRatio: number | null;
+  /** Lowest hit(t) over eligible single-request turns of every valid trial. */
+  readonly minHit: number | null;
+  /** Spread (max minus min) of the per-trial lowest hit(t). */
+  readonly hitSpread: number | null;
+  /** Mean over trials of the mean uncached(t) on single-request turns. */
+  readonly meanUncached: number | null;
+  readonly uncachedSpread: number | null;
   readonly allPrefixesStable: boolean;
   readonly status: ScenarioStatus;
 }
@@ -205,7 +213,8 @@ export interface DimensionScorecard {
   readonly headPassPowK: number | null;
   readonly basePassAtK: number | null;
   readonly headPassAtK: number | null;
-  readonly cacheReadDelta: number | null;
+  readonly hitDelta: number | null;
+  readonly uncachedDelta: number | null;
   readonly turnDelta: number | null;
   readonly prefixRegressed: boolean;
   readonly status: DimensionStatus;
@@ -228,6 +237,8 @@ export interface ComparisonInput {
 export interface CapabilityScorecard {
   readonly schemaVersion: 1;
   readonly runId: string;
+  /** The vendor every trial ran on; null for the vendor-agnostic Tier 1 harness or an empty run. */
+  readonly vendor: AgentVendor | null;
   readonly baseRef: string;
   readonly baseCommit: string;
   readonly headRef: string;

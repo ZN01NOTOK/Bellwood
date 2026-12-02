@@ -155,10 +155,13 @@ export async function setChatPolicy(ctx: FeishuContext, input: FeishuChatPolicyR
 
 async function resync(ctx: FeishuContext): Promise<FeishuStatusView> {
   if (ctx.link.transport === null || !isReady(ctx)) throw new FeishuSetupError("飞书没连上");
+  const errorBefore = ctx.link.lastError;
   ctx.directory.markAllStale();
   await checkScopes(ctx);
   await ensureRouterChat(ctx);
-  if (!(await syncChats(ctx))) retrySyncLater(ctx);
+  const settled = await syncChats(ctx);
+  if (!settled) retrySyncLater(ctx);
+  else if (!ctx.link.authFailed && ctx.link.lastError === errorBefore) ctx.link.lastError = null;
   return status(ctx);
 }
 

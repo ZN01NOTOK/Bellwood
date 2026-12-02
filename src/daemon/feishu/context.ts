@@ -95,7 +95,6 @@ interface LinkState {
   downSince: number | null;
   authFailed: boolean;
   lastError: string | null;
-  disconnectError: string | null;
   missing: string[];
   mentionOnly: boolean;
   scopesChecked: boolean;
@@ -239,7 +238,6 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
       downSince: null,
       authFailed: false,
       lastError: null,
-      disconnectError: null,
       missing: [],
       mentionOnly: false,
       scopesChecked: false,

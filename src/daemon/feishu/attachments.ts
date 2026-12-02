@@ -58,12 +58,16 @@ function backoff(ctx: FeishuContext, attempt: number) {
 }
 
 async function uploadWithRetry(ctx: FeishuContext, service: FeishuFileService, file: FeishuOutboundFile): Promise<FeishuUploaded | null | undefined> {
+  let retryError: string | null = null;
   for (let attempt = 0; ; attempt++) {
     if (ctx.life.closed || !isReady(ctx)) return undefined;
     try {
-      return await service.upload(file);
+      const uploaded = await service.upload(file);
+      if (retryError !== null && !ctx.link.authFailed && ctx.link.lastError === retryError) ctx.link.lastError = null;
+      return uploaded;
     } catch (error) {
       handleError(ctx, error);
+      retryError = ctx.link.lastError;
       if (ctx.life.closed || !isReady(ctx)) return undefined;
       if (isFeishuRejection(error) || error instanceof FeishuAuthError || attempt >= FEISHU_MEDIA_RETRY_MAX) return null;
       await backoff(ctx, attempt);

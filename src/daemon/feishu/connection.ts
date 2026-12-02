@@ -91,7 +91,6 @@ async function teardownTransport(ctx: FeishuContext) {
   link.wsUp = false;
   link.httpServing = false;
   link.downSince = null;
-  link.disconnectError = null;
   link.scopesChecked = false;
   link.scopesInflight = null;
   ctx.approvalCards.clear();
@@ -130,10 +129,9 @@ function onConnected(ctx: FeishuContext) {
   if (link.downSince !== null) {
     catchUp.hadLiveSession = true;
     ctx.log(`飞书：长连接已重连，断了 ${Math.round((ctx.now() - link.downSince) / 1000)} 秒`);
-    if (link.disconnectError !== null && link.lastError === link.disconnectError) link.lastError = null;
   }
   link.downSince = null;
-  link.disconnectError = null;
+  if (!link.authFailed) link.lastError = null;
   link.wsUp = true;
   link.scopesChecked = false;
   ctx.directory.markAllStale();
@@ -157,7 +155,7 @@ function onDisconnected(ctx: FeishuContext, reason: string) {
     ctx.log(`飞书：长连接断了：${reason}`);
   }
   link.wsUp = false;
-  link.lastError = link.disconnectError = reason;
+  link.lastError = reason;
   stopInboundSession(ctx);
 }
 
@@ -185,7 +183,7 @@ async function stopWs(ctx: FeishuContext, transport: FeishuTransport) {
   link.wsStarted = false;
   link.wsUp = false;
   link.downSince = null;
-  link.disconnectError = null;
+  if (!link.authFailed) link.lastError = null;
   link.scopesChecked = false;
   ctx.approvalCards.clear();
   stopInboundSession(ctx);
@@ -197,6 +195,7 @@ async function stopWs(ctx: FeishuContext, transport: FeishuTransport) {
 function serveOverHttp(ctx: FeishuContext) {
   if (ctx.link.httpServing) return;
   ctx.link.httpServing = true;
+  if (!ctx.link.authFailed) ctx.link.lastError = null;
   ctx.directory.markAllStale();
   requestControl(ctx, "connection");
 }

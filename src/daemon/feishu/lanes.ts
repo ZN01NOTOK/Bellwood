@@ -66,8 +66,12 @@ export function retrySyncLater(ctx: FeishuContext) {
 }
 
 async function runControl(ctx: FeishuContext, connection: boolean, sync: boolean, replaying: ReadonlySet<FeishuChatId>) {
+  const errorBefore = ctx.link.lastError;
   if (connection) await ensureScopesChecked(ctx);
-  if (owner(ctx) === null) return;
+  if (owner(ctx) === null) {
+    if (connection && !ctx.link.authFailed && ctx.link.lastError === errorBefore) ctx.link.lastError = null;
+    return;
+  }
   let syncSettled = true;
   if (sync) {
     try {
@@ -80,12 +84,14 @@ async function runControl(ctx: FeishuContext, connection: boolean, sync: boolean
       syncSettled = false;
     }
   }
+  let failed = new Set<FeishuChatId>();
   if (connection || replaying.size > 0) {
-    const failed = await catchUp(ctx, connection, replaying);
+    failed = await catchUp(ctx, connection, replaying);
     for (const chatId of failed) ctx.control.dirty.add(chatId);
     if (failed.size > 0) scheduleRetry(ctx);
   }
   if (!syncSettled) retrySyncLater(ctx);
+  if (syncSettled && failed.size === 0 && !ctx.link.authFailed && ctx.link.lastError === errorBefore) ctx.link.lastError = null;
 }
 
 export function pumpControl(ctx: FeishuContext) {

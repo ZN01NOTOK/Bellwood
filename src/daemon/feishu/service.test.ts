@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeviceId } from "../../shared/api.ts";
 import { askOf, type ConversationId, type Message, type PmId, type SessionId, type WorkerId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { FeishuCardId, FeishuChatId, FeishuMessageId } from "../../shared/feishu.ts";
@@ -35,6 +36,7 @@ import { openDatabase } from "../store/db.ts";
 import type { Db } from "../store/index.ts";
 import { createSessionStore } from "../store/index.ts";
 import { migrate } from "../store/migrate.ts";
+import type { CenterLease } from "../mesh/lease.ts";
 import { LedgerRequestError } from "../../shared/ledger.ts";
 import { decodeFeishuActionValue } from "./cards.ts";
 import { feishuChatMarker } from "./chats.ts";
@@ -45,7 +47,7 @@ import { normalizeFeishuMessageEvent } from "./sdk.ts";
 import { FeishuSetupError } from "./setup.ts";
 import { createFeishuStore } from "./store.ts";
 import { createFakeFeishu, type FakeFeishu } from "./test-helpers.ts";
-import type { FeishuApiResult, FeishuMethod, FeishuRawEvent } from "./transport.ts";
+import { FeishuAuthError, type FeishuApiResult, type FeishuMethod, type FeishuRawEvent } from "./transport.ts";
 
 const OWNER = "ou_owner";
 const GUEST = "ou_guest";
@@ -1270,7 +1272,7 @@ describe("createFeishuService：流式、急停与卡片", () => {
     await settle();
     expect(fake.callsOf("card.update").some((call) => call.card.data.includes("只在新群定稿"))).toBe(true);
     expect(fake.sent.filter((entry) => entry.chatId === newChat)).toHaveLength(1);
-    expect(svc.setup.status().lastError).not.toContain("FOREIGN KEY");
+    expect(svc.setup.status().lastError).toBeNull();
   });
 
   it("定稿清掉续期计时器，已结束的停止按钮不能影响下一轮", async () => {
@@ -3923,5 +3925,189 @@ describe("createFeishuService：启动与断线重连入站主动补拉（Inboun
     if (!settled) fake.handlers!.onDisconnected("drain deadlocked lane before close");
     expect(userMessages(lin.conversationId).map((m) => m.text)).toEqual(["先发的断网一", "再发的断网二", "最后发的实时三"]);
     expect(settled).toBe(true);
+  });
+});
+
+describe("createFeishuService：lastError 恢复清零与 auth_failed 保护", () => {
+  const makeFakeLease = (initialHolding: boolean) => {
+    let holding = initialHolding;
+    const listeners = new Set<(holder: DeviceId | null) => void>();
+    const selfId = DEVICE.id as DeviceId;
+    const peerId = "99999999-8888-7777-6666-555555555555" as DeviceId;
+    const lease: CenterLease = {
+      holding: () => holding,
+      holder: () => (holding ? selfId : peerId),
+      refresh: () => {},
+      onChange: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      close: async () => {},
+    };
+    return {
+      lease,
+      setHolding: (next: boolean) => {
+        holding = next;
+        for (const fn of listeners) fn(holding ? selfId : peerId);
+      },
+    };
+  };
+
+  it("WS 断线期间在途 HTTP 报错覆盖 lastError 后，重连成功清零 lastError", async () => {
+    await connect();
+    const originalCall = fake.call.bind(fake);
+    let reachedHttp!: () => void;
+    const httpEntered = new Promise<void>((resolve) => { reachedHttp = resolve; });
+    let rejectInflight!: (error: Error) => void;
+    const inflightGate = new Promise<never>((_, reject) => { rejectInflight = reject; });
+    let intercepted = false;
+    fake.call = async (method, args) => {
+      if (method === "chat.create" && !intercepted) {
+        intercepted = true;
+        reachedHttp();
+        return inflightGate;
+      }
+      return originalCall(method, args);
+    };
+
+    ledger.createPm({ name: "在途建群", persona: "" });
+    await httpEntered;
+
+    fake.handlers!.onDisconnected("ws network drop");
+    expect(svc.setup.status().lastError).toBe("ws network drop");
+
+    rejectInflight(new Error("socket hang up"));
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBe("ws network drop"));
+    expect(svc.setup.status().lastError).not.toBeNull();
+
+    fake.call = originalCall;
+    fake.handlers!.onConnected();
+    await settle();
+
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+  });
+
+  it("首次 startWs 失败后重连成功（downSince 为空），清零 lastError", async () => {
+    await connect();
+    await svc.close();
+
+    const originalStart = fake.start.bind(fake);
+    let attempts = 0;
+    fake.start = async (handlers) => {
+      attempts++;
+      if (attempts === 1) throw new Error("initial ws handshake timeout");
+      return originalStart(handlers);
+    };
+
+    svc = makeService();
+    await svc.start();
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBeNull());
+    expect(svc.setup.status().state).toBe("connecting");
+
+    await svc.syncLeaseConnection();
+    await vi.waitFor(() => expect(svc.setup.status().state).toBe("connected"));
+    await settle();
+
+    expect(svc.setup.status().lastError).toBeNull();
+  });
+
+  it("多设备 lease 切到 HTTP-only 模式时（含 WS 断线与 startWs 失败场景）清零 lastError", async () => {
+    const fakeLease = makeFakeLease(true);
+    svc = makeService({ lease: fakeLease.lease });
+    await connect();
+
+    fake.handlers!.onDisconnected("ws dropped before handoff");
+    expect(svc.setup.status().state).toBe("connecting");
+    expect(svc.setup.status().lastError).toBe("ws dropped before handoff");
+
+    fakeLease.setHolding(false);
+    await svc.syncLeaseConnection();
+    await settle();
+
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+
+    const originalStart = fake.start.bind(fake);
+    fake.start = async () => { throw new Error("ws failed on regain"); };
+    fakeLease.setHolding(true);
+    await svc.syncLeaseConnection();
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBeNull());
+    expect(svc.setup.status().state).toBe("connecting");
+
+    fake.start = originalStart;
+    fakeLease.setHolding(false);
+    await svc.syncLeaseConnection();
+    await settle();
+
+    expect(svc.setup.status().state).toBe("connected");
+    expect(svc.setup.status().lastError).toBeNull();
+  });
+
+  it("runControl 瞬时重试、附件 uploadWithRetry 重试和 resync() 全成功后均清零 lastError", async () => {
+    await connect();
+
+    // 1) runControl transient retry recovery
+    fake.failNext["chat.create"] = new Error("transient chat create timeout");
+    const created = ledger.createPm({ name: "瞬时重试群", persona: "" });
+    await vi.waitFor(() => expect(svc.setup.status().lastError).not.toBeNull());
+    await vi.waitFor(() => expect(store().chatOfTarget({ kind: "pm", pmId: created.pm.id })).not.toBeNull(), {
+      timeout: FEISHU_CONTROL_RETRY_MS * 4,
+    });
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+
+    // 2) uploadWithRetry transient retry recovery
+    const out = join(root, "retry-upload");
+    mkdirSync(out, { recursive: true });
+    const imgPath = join(out, "retry.png");
+    writeFileSync(imgPath, Buffer.from("89504e470d0a1a0a", "hex"));
+    let uploadAttempts = 0;
+    fake.beforeUpload = async () => {
+      uploadAttempts++;
+      if (uploadAttempts === 1) throw new Error("transient upload reset");
+    };
+    ev(lin.sessionId, { type: "agent.text", uuid: "upload-retry", text: `看图 [retry.png](${imgPath})`, at: Date.now() });
+    await vi.waitFor(() => expect(uploadAttempts).toBe(2), { timeout: FEISHU_CONTROL_RETRY_MS * 4 });
+    await settle();
+    expect(svc.setup.status().lastError).toBeNull();
+    fake.beforeUpload = null;
+
+    // 3) resync() clears stale non-auth error once all steps succeed
+    fake.failNext["message.create"] = { code: 230099, msg: "bad card payload", httpStatus: 400 };
+    ev(lin.sessionId, { type: "agent.text", uuid: "stale-reject", text: "触发一次业务拒收", at: Date.now() });
+    await settle();
+    expect(svc.setup.status().lastError).toContain("230099");
+
+    const after = await svc.setup.resync();
+    expect(after.state).toBe("connected");
+    expect(after.lastError).toBeNull();
+  });
+
+  it("auth_failed 状态下重连回调、切 HTTP-only 或 resync() 均不得误清 lastError", async () => {
+    const fakeLease = makeFakeLease(true);
+    svc = makeService({ lease: fakeLease.lease });
+    await connect();
+
+    const staleHandlers = fake.handlers!;
+    fake.failNext["chat.create"] = new FeishuAuthError(99991663, "token invalid");
+    ledger.createPm({ name: "触发凭证失效", persona: "" });
+    await settle();
+
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+
+    await expect(svc.setup.resync()).rejects.toThrow(FeishuSetupError);
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+
+    fakeLease.setHolding(false);
+    await svc.syncLeaseConnection();
+    await settle();
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
+
+    staleHandlers.onConnected();
+    expect(svc.setup.status().state).toBe("auth_failed");
+    expect(svc.setup.status().lastError).toContain("凭证失效");
   });
 });

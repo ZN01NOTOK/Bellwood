@@ -441,7 +441,7 @@ describe(".github/workflows", () => {
     const prPaths = win.on.pull_request?.paths ?? [];
     const pushPaths = win.on.push?.paths ?? [];
     const stampGlobs = parseStampPaths(readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8"));
-    for (const name of ["sandbox-runtime", "npx-cache", "npx-launch"]) {
+    for (const name of ["sandbox-runtime", "npx-cache", "npx-launch", "npm-config", "npm-cache-query"]) {
       const file = `src/daemon/driver/${name}.ts`;
       for (const paths of [prPaths, pushPaths, stampGlobs]) expect(matchStampPaths([file], paths)).toContain(file);
     }

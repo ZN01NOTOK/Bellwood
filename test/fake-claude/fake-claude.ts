@@ -31,7 +31,7 @@
 // - 参数里有 --fork-session（后台写交接复制那份）：标准输入是纯文本提示词，关掉后当一条用户消息跑一轮，回完退出。
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -328,7 +328,14 @@ function nextTurnIndex(): number {
       ? join(stateDir, "fake-turns")
       : join(stateDir, `fake-turns-${sessionScriptIndex ?? role}-${createHash("sha256").update(sessionId).digest("hex").slice(0, 16)}`);
   const n = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
-  writeFileSync(file, String(n + 1));
+  const tmp = `${file}.${myPid}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmp, String(n + 1));
+  try {
+    renameSync(tmp, file);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
   return n;
 }
 
@@ -493,8 +500,16 @@ function assistant(
 let currentTurnStartedAt = 0;
 let heldOnce = false;
 
+function selectTurn(content: UserContent[] | null, selfTurn?: FakeTurn): FakeTurn {
+  if (selfTurn !== undefined) return selfTurn;
+  const inputTurn = content === null ? undefined : script.inputTurns?.find(
+    ({ textPrefix }) => content.some((block) => block?.type === "text" && typeof block.text === "string" && block.text.startsWith(textPrefix)),
+  )?.turn;
+  return inputTurn ?? script.turns?.[nextTurnIndex()] ?? script.defaultTurn ?? { steps: [{ text: "ok" }] };
+}
+
 /** content 为 null：claude 自己开的一轮（selfTurn），turn 是它的剧本；不回显、不数轮数。uuids：开这一轮的消息（command_lifecycle 用）。 */
-async function runTurn(content: UserContent[] | null, selfTurn?: FakeTurn, uuids: string[] = []): Promise<void> {
+async function runTurn(content: UserContent[] | null, preselectedTurn?: FakeTurn, uuids: string[] = []): Promise<void> {
   busy = true;
   const seq = ++turnSeq;
   turnCommands = [...uuids];
@@ -502,10 +517,7 @@ async function runTurn(content: UserContent[] | null, selfTurn?: FakeTurn, uuids
   for (const uuid of uuids) emitLifecycle(uuid, "started");
   const aborted = () => seq !== turnSeq;
   const startedAt = (currentTurnStartedAt = Date.now());
-  const inputTurn = content === null ? undefined : script.inputTurns?.find(
-    ({ textPrefix }) => content.some((block) => block?.type === "text" && typeof block.text === "string" && block.text.startsWith(textPrefix)),
-  )?.turn;
-  const turn = selfTurn ?? inputTurn ?? script.turns?.[nextTurnIndex()] ?? script.defaultTurn ?? { steps: [{ text: "ok" }] };
+  const turn = selectTurn(content, preselectedTurn);
   if (newSessionId !== undefined) createSession(newSessionId);
   if (content === null) {
     emit({ type: "system", subtype: "task_notification", status: "completed", session_id: sessionId, uuid: randomUUID() });
@@ -768,11 +780,11 @@ function onLine(line: string): void {
     rawPromptLines.push(line);
     return;
   }
-  log({ kind: "stdin", pid: myPid, line });
   let obj: unknown;
   try {
     obj = JSON.parse(line);
   } catch {
+    log({ kind: "stdin", pid: myPid, line });
     badInput(`Error parsing streaming input line (type=unknown, ${line.length} chars): SyntaxError`);
   }
   const msg = obj as {
@@ -783,8 +795,12 @@ function onLine(line: string): void {
     message?: { role?: unknown; content?: unknown };
   };
   // 驱动回我们发的控制请求（can_use_tool 的 allow/deny）：日志里记了就够，不是用户消息
-  if (msg.type === "control_response") return;
+  if (msg.type === "control_response") {
+    log({ kind: "stdin", pid: myPid, line });
+    return;
+  }
   if (msg.type === "control_request") {
+    log({ kind: "stdin", pid: myPid, line });
     if (script.ignoreControl) return;
     if (msg.request?.subtype === "get_usage") {
       const reply = () =>
@@ -838,18 +854,29 @@ function onLine(line: string): void {
     else handle();
     return;
   }
-  if (msg.message?.role !== "user") badInput(`Error: Expected message role 'user', got '${String(msg.message?.role)}'`);
+  if (msg.message?.role !== "user") {
+    log({ kind: "stdin", pid: myPid, line });
+    badInput(`Error: Expected message role 'user', got '${String(msg.message?.role)}'`);
+  }
   const raw = msg.message.content;
   const content: UserContent[] =
     typeof raw === "string" ? [{ type: "text", text: raw }] : Array.isArray(raw) ? (raw as UserContent[]) : [];
-  if (script.noInit) return;
+  if (script.noInit) {
+    log({ kind: "stdin", pid: myPid, line });
+    return;
+  }
   const uuid = typeof msg.uuid === "string" && msg.uuid !== "" ? msg.uuid : undefined;
-  emitLifecycle(uuid, "queued");
   if (busy || (script.holdQueuedAfterInit && turnSeq === 1 && inbox.length === 0 && !heldOnce)) {
+    log({ kind: "stdin", pid: myPid, line });
+    emitLifecycle(uuid, "queued");
     if (!busy) heldOnce = true;
     inbox.push({ content, ...(uuid === undefined ? {} : { uuid }) });
   } else {
-    void runTurn(content, undefined, uuid === undefined ? [] : [uuid]);
+    // Advance the persisted turn counter before logging stdin so callers that kill on stdin never replay this turn.
+    const turn = selectTurn(content);
+    log({ kind: "stdin", pid: myPid, line });
+    emitLifecycle(uuid, "queued");
+    void runTurn(content, turn, uuid === undefined ? [] : [uuid]);
   }
 }
 
@@ -878,8 +905,9 @@ rl.on("close", () => {
   stdinClosed = true;
   if (rawPromptMode) {
     const content: UserContent[] = [{ type: "text", text: rawPromptLines.join("\n") }];
+    const turn = selectTurn(content);
     log({ kind: "stdin", pid: myPid, line: JSON.stringify({ type: "user", message: { role: "user", content } }) });
-    void runTurn(content);
+    void runTurn(content, turn);
     return;
   }
   if (!busy) exit(0);

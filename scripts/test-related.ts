@@ -17,6 +17,7 @@ import { REPO_ROOT } from "./stage-runtime-common.ts";
 export const ALWAYS_RUN_TESTS = [
   "scripts/ci-friction.test.ts",
   "scripts/ci-workflows.test.ts",
+  "scripts/review-stamp-gate.test.ts",
   "scripts/verification-matrix.test.ts",
   "src/code-hygiene.test.ts",
   "src/daemon/platform/executable-write-guard.test.ts",

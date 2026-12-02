@@ -55,7 +55,7 @@ describe("M6 端到端：定时任务", { timeout: 60_000 }, () => {
     env.setScript(script);
     const first = await env.start();
     const client = await Client.login(first);
-    const { conversationId } = await client.createPm({ name: "小林", persona: "小林的习惯" });
+    const { conversationId } = await client.createPm({ name: "小林", persona: "- [rule] 小林的习惯" });
     await waitForStatus(client, await client.post(conversationId, "每 15 分钟汇报一次"), "replied");
 
     // 建好了：表里一行、对话里一条给人看的系统消息、快照里有、hub list 能看到

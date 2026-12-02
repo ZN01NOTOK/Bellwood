@@ -140,10 +140,10 @@ function encodeDirName(cwd) {
   return "--" + cwd.replace(/^[/\\]+/, "").replace(/[/\\:]/g, "-") + "--";
 }
 
-function resolveSessionsRoot() {
+function resolveSessionDir(cwd) {
   if (process.env.PI_CODING_AGENT_SESSION_DIR) return process.env.PI_CODING_AGENT_SESSION_DIR;
   const cfg = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
-  return path.join(cfg, "sessions");
+  return path.join(cfg, "sessions", encodeDirName(cwd));
 }
 
 const explicitSessionPath = argValue("--session");
@@ -156,7 +156,7 @@ if (explicitSessionPath) {
 
 let sessionFile = explicitSessionPath;
 if (!sessionFile) {
-  const dir = path.join(resolveSessionsRoot(), encodeDirName(process.cwd()));
+  const dir = resolveSessionDir(process.cwd());
   sessionFile = path.join(dir, "2026-11-11T00-00-00-000Z_" + sessionId + ".jsonl");
 }
 

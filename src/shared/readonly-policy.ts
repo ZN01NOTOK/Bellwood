@@ -100,18 +100,54 @@ export interface ReadonlyPolicyInput {
   env?: Readonly<Record<string, string | undefined>>;
 }
 
+function isWindowsStylePath(p: string): boolean {
+  return /^[A-Za-z]:/.test(p) || (p.includes("\\") && !p.includes("/"));
+}
+
 function joinPath(base: string, rel: string): string {
   const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
-  return `${base.replace(/[\\/]+$/, "")}${sep}${rel.replace(/\//g, sep)}`;
+  return `${base.replace(/[\\/]+$/, "")}${sep}${rel.replace(/[\\/]/g, sep)}`;
+}
+
+function readOverrideEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  key: string,
+  caseInsensitive: boolean,
+): string | undefined {
+  const direct = env[key];
+  if (typeof direct === "string" && direct.trim() !== "") return direct.trim();
+  if (!caseInsensitive) return undefined;
+  const lower = key.toLowerCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower && typeof v === "string" && v.trim() !== "") return v.trim();
+  }
+  return undefined;
+}
+
+function expandTildeBase(raw: string, homeDir: string): string {
+  if (raw === "~") return homeDir;
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    return joinPath(homeDir, raw.slice(2));
+  }
+  return raw;
 }
 
 // A vendor home override (CODEX_HOME, KIMI_CODE_HOME, ...) moves that vendor's secrets out of the default home.
-function overriddenHomeSecretPaths(env: Readonly<Record<string, string | undefined>>, homeSecrets: readonly string[]): string[] {
+function overriddenHomeSecretPaths(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+  homeSecrets: readonly string[],
+): string[] {
+  const caseInsensitive = process.platform === "win32" || isWindowsStylePath(homeDir);
   return VENDOR_LIST.flatMap(({ home }) => {
-    const base = home.configHome && env[home.configHome.env]?.trim();
-    if (!home.configHome || !base) return [];
+    if (!home.configHome) return [];
+    const rawBase = readOverrideEnv(env, home.configHome.env, caseInsensitive);
+    if (!rawBase) return [];
+    const base = expandTildeBase(rawBase, homeDir);
     const prefix = `${home.configHome.rel}/`;
-    return home.readonlySecrets.filter((rel) => rel.startsWith(prefix) && homeSecrets.includes(rel)).map((rel) => joinPath(base, rel.slice(prefix.length)));
+    return home.readonlySecrets
+      .filter((rel) => rel.startsWith(prefix) && homeSecrets.includes(rel))
+      .map((rel) => joinPath(base, rel.slice(prefix.length)));
   });
 }
 
@@ -121,7 +157,7 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
     secretPaths: [
       ...new Set([
         ...homeSecrets.map((p) => joinPath(input.homeDir, p)),
-        ...overriddenHomeSecretPaths(input.env ?? process.env, homeSecrets),
+        ...overriddenHomeSecretPaths(input.homeDir, input.env ?? process.env, homeSecrets),
       ]),
     ],
     secretGlobs: [...READONLY_SECRET_GLOBS],

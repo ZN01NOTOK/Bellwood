@@ -560,11 +560,16 @@ describe("PiDriver：常驻 RPC 驱动协议与生命周期", () => {
     expect(argvEntry.argv).toContain("--no-approve");
     expect(argvEntry.argv).not.toContain("--approve");
     expect(capturedInput).not.toBeNull();
-    // Pi 自己的 auth.json / models.json 允许只读打开（不可写），别家的敏感路径仍在禁读列表
-    expect(capturedInput!.secretPaths).not.toContain(join(h.dir, ".pi", "agent", "auth.json"));
+    // Real user auth.json/models.json stay denied inside the sandbox; pi reads staged copies in private tmpDir.
+    expect(capturedInput!.secretPaths).toContain(join(h.dir, ".pi", "agent", "auth.json"));
     expect(capturedInput!.secretPaths).toContain(join(h.dir, ".ssh"));
     const privateTmp = argvEntry.envSnapshot?.TMPDIR;
     expect(privateTmp).toContain(join("tmp", String(row.id)));
+    expect(argvEntry.envSnapshot?.PI_CODING_AGENT_DIR?.startsWith(`${privateTmp}`)).toBe(true);
+    expect(argvEntry.envSnapshot?.PI_CODING_AGENT_SESSION_DIR).toBeUndefined();
+    expect(realpathSync(join(argvEntry.envSnapshot!.PI_CODING_AGENT_DIR!, "sessions"))).toBe(
+      join(h.dir, ".pi", "agent", "sessions"),
+    );
 
     // 结束会话后 driver 内存不残留会话（私有 TMPDIR 生命周期归 SessionTmpStore 管理）
     await h.driver.end(row.id);

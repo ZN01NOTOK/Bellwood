@@ -1,5 +1,5 @@
 // 守护进程启动失败时终端上看到什么（entry.ts）：已知的码一句话 + hint，不认识的一句话 + 日志路径，堆栈只进日志。
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { arch, tmpdir } from "node:os";
@@ -23,6 +23,7 @@ describe("守护进程启动失败：终端上的输出", () => {
   let userHome: string;
   const harnessCleanups: (() => Promise<void>)[] = [];
   const running: RunningDaemon[] = [];
+  const spawnedChildren: ChildProcess[] = [];
   let errors: string[];
   let logs: string[];
 
@@ -51,6 +52,16 @@ describe("守护进程启动失败：终端上的输出", () => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     for (const cleanup of harnessCleanups.splice(0)) await cleanup();
+    for (const child of spawnedChildren.splice(0)) {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+        await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 2_000))]);
+      }
+    }
     for (const daemon of running.splice(0)) await daemon.stop();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -444,4 +455,338 @@ describe("守护进程启动失败：终端上的输出", () => {
     },
     MACOS_SUPERVISOR_TEST_TIMEOUT_MS,
   );
+
+  it("sets exitCode 1 without throwing when console.error throws EPIPE during startup failure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {
+      throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    });
+    await expect(runDaemonProcess({ userHome, env: envOf("startup-epipe", "abc") })).resolves.toBeUndefined();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it.skipIf(process.platform === "win32")("stays alive and shuts down cleanly on SIGTERM after stderr pipe breaks", async () => {
+    const subHome = home("sub-broken-stderr");
+    const script = `
+      import { createInterface } from "node:readline";
+      import { runDaemonProcess } from "./src/daemon/entry.ts";
+      await runDaemonProcess({ userHome: ${JSON.stringify(userHome)} });
+      console.error("stderr-ready");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line !== "burst-stderr") return;
+        let step = 0;
+        const next = () => {
+          console.error("stderr-after-close-" + step);
+          if (++step < 4) setTimeout(next, 25);
+          else console.log("burst-stderr-done");
+        };
+        next();
+      });
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: process.cwd(),
+      env: envOf("sub-broken-stderr", "0"),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    spawnedChildren.push(child);
+
+    let stdout = "";
+    let stderr = "";
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("exit", (code, signal) => resolve({ code, signal })),
+    );
+    const ready = await new Promise<URL>((resolve, reject) => {
+      let url: URL | undefined;
+      let sawStderr = false;
+      const check = () => {
+        if (url && sawStderr) resolve(url);
+      };
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+        const match = /(http:\/\/127\.0\.0\.1:\d+\/auth\?token=[A-Za-z0-9_-]+)/.exec(stdout);
+        if (match) {
+          url = new URL(match[1]!);
+          check();
+        }
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+        if (stderr.includes("stderr-ready")) {
+          sawStderr = true;
+          check();
+        }
+      });
+      void exited.then(({ code, signal }) => reject(new Error(`daemon exited before ready (code=${code}, signal=${signal}): ${stderr}`)));
+    });
+
+    const stderrClosed = new Promise<void>((resolve) => child.stderr.once("close", resolve));
+    child.stderr.destroy();
+    await stderrClosed;
+
+    const burstDone = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const logPath = join(subHome, "state", "logs", "daemon.log");
+        const logSize = existsSync(logPath) ? readFileSync(logPath, "utf8").length : 0;
+        reject(new Error(`daemon failed to finish stderr burst within 3s (daemon.log bytes=${logSize})`));
+      }, 3_000);
+      const onStdout = (chunk: Buffer) => {
+        if (chunk.toString("utf8").includes("burst-stderr-done") || stdout.includes("burst-stderr-done")) {
+          clearTimeout(timer);
+          child.stdout.off("data", onStdout);
+          resolve();
+        }
+      };
+      child.stdout.on("data", onStdout);
+      void exited.then(({ code, signal }) => {
+        clearTimeout(timer);
+        reject(new Error(`daemon exited unexpectedly after stderr broke (code=${code}, signal=${signal})`));
+      });
+    });
+
+    child.stdin.write("burst-stderr\n");
+    await burstDone;
+
+    const health = await fetch(`${ready.origin}/api/auth/status`, { signal: AbortSignal.timeout(3_000) });
+    expect(health.status).toBe(200);
+    const logPath = join(subHome, "state", "logs", "daemon.log");
+    expect(existsSync(logPath) ? readFileSync(logPath, "utf8") : "").not.toContain("EPIPE");
+
+    child.stdin.end();
+    child.kill("SIGTERM");
+    const stopResult = await Promise.race([
+      exited,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("daemon ignored SIGTERM after stderr broke")), 5_000)),
+    ]);
+    expect(stopResult).toEqual({ code: 0, signal: null });
+  }, 20_000);
+
+  it.skipIf(process.platform === "win32")("stays alive and shuts down cleanly on SIGTERM after stdout pipe breaks", async () => {
+    const subHome = home("sub-broken-stdout");
+    const script = `
+      import { createInterface } from "node:readline";
+      import { runDaemonProcess } from "./src/daemon/entry.ts";
+      await runDaemonProcess({ userHome: ${JSON.stringify(userHome)} });
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line !== "burst-stdout") return;
+        let step = 0;
+        const next = () => {
+          console.log("stdout-after-close-" + step);
+          if (++step < 4) setTimeout(next, 25);
+          else console.error("burst-stdout-done");
+        };
+        next();
+      });
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: process.cwd(),
+      env: envOf("sub-broken-stdout", "0"),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    spawnedChildren.push(child);
+
+    let stdout = "";
+    let stderr = "";
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("exit", (code, signal) => resolve({ code, signal })),
+    );
+    const ready = await new Promise<URL>((resolve, reject) => {
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+        const match = /(http:\/\/127\.0\.0\.1:\d+\/auth\?token=[A-Za-z0-9_-]+)/.exec(stdout);
+        if (match) resolve(new URL(match[1]!));
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      void exited.then(({ code, signal }) => reject(new Error(`daemon exited before ready (code=${code}, signal=${signal}): ${stderr}`)));
+    });
+
+    const stdoutClosed = new Promise<void>((resolve) => child.stdout.once("close", resolve));
+    child.stdout.destroy();
+    await stdoutClosed;
+
+    const burstDone = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("daemon failed to finish stdout burst within 3s")), 3_000);
+      const onStderr = () => {
+        if (stderr.includes("burst-stdout-done")) {
+          clearTimeout(timer);
+          child.stderr.off("data", onStderr);
+          resolve();
+        }
+      };
+      child.stderr.on("data", onStderr);
+      void exited.then(({ code, signal }) => {
+        clearTimeout(timer);
+        reject(new Error(`daemon exited unexpectedly after stdout broke (code=${code}, signal=${signal}): ${stderr}`));
+      });
+    });
+
+    child.stdin.write("burst-stdout\n");
+    await burstDone;
+
+    const health = await fetch(`${ready.origin}/api/auth/status`, { signal: AbortSignal.timeout(3_000) });
+    expect(health.status).toBe(200);
+    const logPath = join(subHome, "state", "logs", "daemon.log");
+    expect(existsSync(logPath) ? readFileSync(logPath, "utf8") : "").not.toContain("EPIPE");
+
+    child.stdin.end();
+    child.kill("SIGTERM");
+    const stopResult = await Promise.race([
+      exited,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("daemon ignored SIGTERM after stdout broke")), 5_000)),
+    ]);
+    expect(stopResult).toEqual({ code: 0, signal: null });
+  }, 20_000);
+
+  it.skipIf(process.platform === "win32")("bounds daemon.log and exits 1 promptly when a fatal flood occurs with a broken stderr pipe", async () => {
+    const subHome = home("sub-fatal-flood");
+    const script = `
+      import { createInterface } from "node:readline";
+      import { runDaemonProcess } from "./src/daemon/entry.ts";
+      await runDaemonProcess({ userHome: ${JSON.stringify(userHome)} });
+      console.error("stderr-ready");
+      const rl = createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (line !== "fatal-flood") return;
+        for (let i = 0; i < 40; i++) {
+          setImmediate(() => {
+            throw new Error(i === 0 ? "root-cause-fatal" : "flood-fatal-" + i);
+          });
+        }
+      });
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: process.cwd(),
+      env: envOf("sub-fatal-flood", "0"),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    spawnedChildren.push(child);
+
+    let stdout = "";
+    let stderr = "";
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("exit", (code, signal) => resolve({ code, signal })),
+    );
+    await new Promise<void>((resolve, reject) => {
+      let sawUrl = false;
+      let sawStderr = false;
+      const check = () => {
+        if (sawUrl && sawStderr) resolve();
+      };
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+        if (/\/auth\?token=/.test(stdout)) {
+          sawUrl = true;
+          check();
+        }
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+        if (stderr.includes("stderr-ready")) {
+          sawStderr = true;
+          check();
+        }
+      });
+      void exited.then(({ code, signal }) => reject(new Error(`daemon exited before ready (code=${code}, signal=${signal}): ${stderr}`)));
+    });
+
+    const stderrClosed = new Promise<void>((resolve) => child.stderr.once("close", resolve));
+    child.stderr.destroy();
+    await stderrClosed;
+
+    child.stdin.write("fatal-flood\n");
+    const stopResult = await Promise.race([
+      exited,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("daemon hung during fatal flood with broken stderr")), 5_000)),
+    ]);
+    expect(stopResult).toEqual({ code: 1, signal: null });
+
+    const logPath = join(subHome, "state", "logs", "daemon.log");
+    const log = readFileSync(logPath, "utf8");
+    expect(log).toContain("root-cause-fatal");
+    expect(log).not.toContain("EPIPE");
+    expect(log.match(/未捕获异常 \(uncaughtException\)/g)?.length ?? 0).toBeLessThanOrEqual(10);
+    expect(log).toContain("后续不再写入日志");
+    expect(existsSync(`${logPath}.1`)).toBe(false);
+  }, 20_000);
+
+  it.skipIf(process.platform === "win32")("exits cleanly on single or repeated SIGTERM even when console.error throws EPIPE", async () => {
+    const runCase = async (name: string, repeated: boolean) => {
+      const script = `
+        import { runDaemonProcess } from "./src/daemon/entry.ts";
+        await runDaemonProcess({ userHome: ${JSON.stringify(userHome)} });
+        console.error = () => {
+          throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+        };
+        if (${JSON.stringify(repeated)}) {
+          process.emit("SIGTERM", "SIGTERM");
+          process.emit("SIGTERM", "SIGTERM");
+        } else {
+          console.log("armed-for-sigterm");
+        }
+      `;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        cwd: process.cwd(),
+        env: envOf(name, "0"),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      spawnedChildren.push(child);
+
+      let stdout = "";
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+        child.once("exit", (code, signal) => resolve({ code, signal })),
+      );
+      if (!repeated) {
+        await new Promise<void>((resolve, reject) => {
+          child.stdout.on("data", (chunk: Buffer) => {
+            stdout += chunk.toString("utf8");
+            if (stdout.includes("armed-for-sigterm")) resolve();
+          });
+          void exited.then(({ code, signal }) => reject(new Error(`daemon exited before armed (code=${code}, signal=${signal})`)));
+        });
+        child.kill("SIGTERM");
+      }
+      return await Promise.race([
+        exited,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("daemon hung on SIGTERM when console.error threw EPIPE")), 5_000)),
+      ]);
+    };
+
+    expect(await runCase("sub-signal-epipe-once", false)).toEqual({ code: 0, signal: null });
+    expect(await runCase("sub-signal-epipe-twice", true)).toEqual({ code: 1, signal: null });
+  }, 20_000);
+
+  it("absorbs cross-platform broken stdio stream errors without crashing or leaking error listeners", async () => {
+    const script = `
+      import { runDaemonProcess } from "./src/daemon/entry.ts";
+      await runDaemonProcess({ userHome: ${JSON.stringify(userHome)} });
+      for (const code of ["EPIPE", "ECONNRESET", "EOF", "EBADF", "EIO", "ENXIO", "ERR_STREAM_DESTROYED", "ERR_STREAM_WRITE_AFTER_END", "ENOSPC"]) {
+        process.stderr.emit("error", Object.assign(new Error("stderr " + code), { code }));
+        process.stdout.emit("error", Object.assign(new Error("stdout " + code), { code }));
+      }
+      process.stdout.write("stdio-errors-survived:" + process.stderr.listenerCount("error") + "," + process.stdout.listenerCount("error") + "\\n", () => process.exit(0));
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: process.cwd(),
+      env: envOf("sub-stdio-codes", "0"),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    spawnedChildren.push(child);
+
+    let stdout = "";
+    let stderr = "";
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("exit", (code, signal) => resolve({ code, signal })),
+    );
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+    const result = await Promise.race([
+      exited,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`daemon hung on stdio stream errors: ${stderr}`)), 10_000)),
+    ]);
+
+    expect(result).toEqual({ code: 0, signal: null });
+    expect(/stdio-errors-survived:(\d+),(\d+)/.exec(stdout)?.slice(1).map(Number)).toEqual([1, 1]);
+  }, 20_000);
 });

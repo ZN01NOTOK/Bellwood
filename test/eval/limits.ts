@@ -35,3 +35,5 @@ export const EVAL_GH_LOG_MAX_BYTES = 512 * 1024;
 
 /** 单次落盘文本的 UTF-8 字节上限。 */
 export const EVAL_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+/** Maximum allowed resident memory growth in scenario m3 across eight turns. */
+export const EVAL_MEMORY_GROWTH_MAX_BYTES = 1_536;

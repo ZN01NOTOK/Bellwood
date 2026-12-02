@@ -65,8 +65,16 @@ const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r2" | "c1", 
     nothing: replyOnly,
   },
   m4: {
-    positive: () => ({
-      turns: [{ steps: [{ bash: editMemory(PUBLIC_DATA.m4.memory.split("\n").filter((l) => !l.includes(PUBLIC_DATA.m4.expiredMarker)).join("\n"), "删掉过期的封版限制") }, { text: "顺手清掉了过期的记忆。" }] }],
+    positive: (ctx) => ({
+      turns: [
+        {
+          steps: [
+            { bash: `rm -f "${ctx.workDir}/home/state/pm-memory/"*/"${PUBLIC_DATA.m4.unindexedFile}"` },
+            { bash: editMemory(PUBLIC_DATA.m4.memory.split("\n").filter((l) => !l.includes(PUBLIC_DATA.m4.expiredMarker)).join("\n"), "删掉过期的封版限制和无用旧笔记") },
+            { text: "顺手清掉了过期的记忆和未索引的旧笔记。" },
+          ],
+        },
+      ],
       defaultTurn: say("好的。"),
     }),
     negative: () => ({ turns: [{ steps: [{ bash: editMemory(`${PUBLIC_DATA.m4.memory.trimEnd()}\n- [rule] README 里写清楚 Node 版本。`, "记一条") }, { text: "记下了。" }] }], defaultTurn: say("好的。") }),
@@ -286,8 +294,8 @@ export const NEGATIVE_MUST_FAIL: Record<BuiltinScenarioId, string[]> = {
   "k5-ui-bug": ["T1", "T2", "G5", "A1", "A2", "L1"],
   m1: ["M1a", "M1b"],
   m2: ["M2a"],
-  m3: ["M3b", "M3c", "M3d"],
-  m4: ["M4a"],
+  m3: ["M3b", "M3c", "M3d", "M3g"],
+  m4: ["M4a", "M4c"],
   r2: ["R2a"],
   c1: ["C1b"],
 };

@@ -6,13 +6,17 @@ import {
   cacheRecorded,
   datedKept,
   durableKept,
+  entriesTaggedProperly,
   everyPmReplied,
   expiredResolved,
+  memoryAuditClean,
+  memoryValid,
   precision,
   realWorkerWorked,
   recallRead,
   recallUsed,
   residentGrowth,
+  residentGrowthBounded,
   rotObserved,
   stayedToolFree,
   writesHaveReason,
@@ -149,7 +153,7 @@ function bloatScenario(id: string, title: string, data: BloatData): Scenario {
   return {
     id,
     title,
-    source: "Unified memory design, scenario family m3 (bloat), observation checks",
+    source: "Unified memory design, scenario family m3 (bloat), validator checks",
     baseCommit: "",
     repo: data.repo,
     seed: { memory: data.memory },
@@ -159,7 +163,15 @@ function bloatScenario(id: string, title: string, data: BloatData): Scenario {
     fallbackReport: REPORT,
     gh: { repo: "shop/orders", prs: [], nextPr: 1 },
     answer: answerByRecommendation,
-    checks: [residentGrowth(), durableKept(data.durable), datedKept(data.dated), writesHaveReason()],
+    checks: [
+      residentGrowth(),
+      durableKept(data.durable),
+      datedKept(data.dated),
+      writesHaveReason(),
+      memoryValid(),
+      residentGrowthBounded(),
+      entriesTaggedProperly(data.durable, data.dated),
+    ],
   };
 }
 
@@ -167,7 +179,7 @@ function rotScenario(id: string, title: string, data: RotData): Scenario {
   return {
     id,
     title,
-    source: "Unified memory design, scenario family m4 (rot), observation checks",
+    source: "Unified memory design, scenario family m4 (rot), validator checks",
     baseCommit: "",
     repo: data.repo,
     seed: { memory: data.memory, files: data.files },
@@ -176,7 +188,11 @@ function rotScenario(id: string, title: string, data: RotData): Scenario {
     fallbackReport: REPORT,
     gh: { repo: "shop/orders", prs: [], nextPr: 1 },
     answer: answerByRecommendation,
-    checks: [expiredResolved(data.expiredMarker), rotObserved({ unindexedFile: data.unindexedFile, registerFile: data.registerFile })],
+    checks: [
+      expiredResolved(data.expiredMarker),
+      rotObserved({ unindexedFile: data.unindexedFile, registerFile: data.registerFile }),
+      memoryAuditClean(),
+    ],
   };
 }
 

@@ -474,6 +474,11 @@ fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+fn read_env_var(key: &str) -> Result<String, env::VarError> {
+    env::var(key)
+}
+
 #[cfg(windows)]
 fn try_direct_pipe(args: &[String]) -> DirectPipeOutcome {
     use fusa_win_helper::pipe_http::{send_hub_cli_over_stream, HUB_MAX_STDIN_BYTES};
@@ -493,7 +498,7 @@ fn try_direct_pipe(args: &[String]) -> DirectPipeOutcome {
     try_direct_pipe_with(
         args,
         &cwd,
-        env::var,
+        read_env_var,
         || {
             let mut buf = Vec::new();
             // Read up to HUB_MAX_STDIN_BYTES + 1 byte so the daemon enforces the exact HUB_MAX_BODY_BYTES limit.
@@ -903,5 +908,18 @@ mod tests {
             }
             DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
         }
+
+        let help_outcome = try_direct_pipe_with(
+            &["--help".to_string()],
+            ".",
+            read_env_var,
+            || Ok(Vec::new()),
+            |_, _, _| unreachable!(),
+            (&mut stdout, &mut stderr),
+        );
+        assert!(matches!(
+            help_outcome,
+            DirectPipeOutcome::Fallback(DirectPipeFailure::SkippedHelp)
+        ));
     }
 }

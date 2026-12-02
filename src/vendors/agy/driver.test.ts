@@ -974,4 +974,50 @@ describe("PR #501 round-1 review regression tests", () => {
       await driver.shutdown();
     }
   });
+
+  it("classifies standalone Third-party quota reached notice with multi-day reset as quota_exceeded and ignores conversational text", async () => {
+    const root = tempDir("agy-quota-notice-");
+    const projectDir = join(root, "proj");
+    const launchDir = join(root, "launch");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(launchDir, { recursive: true });
+
+    const notice = "⚠️ Third-party quota reached. Please switch to Gemini models or wait for quota reset. Resets in 1d4h20m.";
+    const conversational = `The user saw: ${notice}\nLet us switch to Gemini.`;
+    const { env } = makeFakeAcpEnv(root, {
+      turns: [
+        { textChunks: [notice] },
+        { textChunks: [conversational] },
+      ],
+    });
+
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 23 as SessionId, cwd: projectDir, model: "claude-opus-5-5" });
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: root,
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    try {
+      const firstDone = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "hi" });
+      await firstDone;
+
+      const secondDone = waitForEventCount(driver, events, "turn.ended", 2);
+      await driver.send(row.id, { messageIds: [2], source: "user", text: "explain" });
+      await secondDone;
+
+      const ended = events.filter((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
+      expect(ended[0]).toMatchObject({ ok: false, error: { subtype: "quota_exceeded", message: notice } });
+      expect(ended[1]).toMatchObject({ ok: true });
+    } finally {
+      await driver.shutdown();
+    }
+  });
 });

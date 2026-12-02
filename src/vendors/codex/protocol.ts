@@ -57,6 +57,8 @@ export interface CodexPluginMcp {
   disabled: ReadonlySet<string>;
 }
 
+export type CodexThreadSandbox = "workspace-write" | "danger-full-access";
+
 export interface CodexLaunchConfig {
   pluginMcp: CodexPluginMcp | null;
   /** Top-level `mcp_servers` names from `config/read` on the same process and cwd; null until read. */
@@ -64,6 +66,7 @@ export interface CodexLaunchConfig {
   developerInstructions: string;
   readonly: boolean;
   readonlyPolicy: ReadonlyPolicy | null;
+  sandbox: CodexThreadSandbox | null;
   config: Record<string, unknown>;
   skillRoots: string[];
 }
@@ -71,6 +74,7 @@ export interface CodexLaunchConfig {
 const CODEX_READONLY_PROFILE = "hub_readonly";
 
 export type CodexSandboxPolicy =
+  | { type: "dangerFullAccess" }
   | { type: "workspaceWrite"; networkAccess: true; writableRoots: string[] }
   | { type: "externalSandbox"; networkAccess: "enabled" };
 
@@ -124,6 +128,7 @@ export function readCodexLaunchConfig(files: LaunchFiles): CodexLaunchConfig {
     developerInstructions,
     readonly,
     readonlyPolicy: files.readonly ?? null,
+    sandbox: readonly ? null : files.writeScope === undefined ? "danger-full-access" : "workspace-write",
     config,
     skillRoots: files.skillsDir ? [files.skillsDir] : [],
   };
@@ -277,7 +282,7 @@ export function buildThreadStartRequest(
       cwd: session.cwd,
       model: session.model ?? undefined,
       developerInstructions: launch.developerInstructions,
-      sandbox: launch.readonly ? undefined : "workspace-write",
+      sandbox: launch.readonly ? undefined : (launch.sandbox ?? undefined),
       approvalPolicy: "on-request",
       config: threadConfig(launch),
     },
@@ -298,14 +303,14 @@ export function buildThreadResumeRequest(
       cwd: session.cwd,
       model: session.model ?? undefined,
       developerInstructions: launch.developerInstructions,
-      sandbox: launch.readonly ? undefined : "workspace-write",
+      sandbox: launch.readonly ? undefined : (launch.sandbox ?? undefined),
       approvalPolicy: "on-request",
       config: threadConfig(launch),
     },
   });
 }
 
-// externalSandbox stops codex from nesting its own sandbox-exec inside the OS sandbox.
+// externalSandbox stops codex from nesting its own sandbox-exec inside the OS sandbox; unrestricted PM sessions use dangerFullAccess.
 export function buildSandboxPolicy(
   session: Pick<AgentSessionRow, "cwd" | "addDirs">,
   readonly: boolean,
@@ -314,11 +319,12 @@ export function buildSandboxPolicy(
 ): CodexSandboxPolicy | null {
   if (readonly) return null;
   if (osSandboxed) return { type: "externalSandbox", networkAccess: "enabled" };
+  if (writeScope === null) return { type: "dangerFullAccess" };
   const roots = [session.cwd, ...session.addDirs];
   return {
     type: "workspaceWrite",
     networkAccess: true,
-    writableRoots: writeScope === null ? roots : roots.filter((dir) => scopeAllowsWrite(writeScope, dir)),
+    writableRoots: roots.filter((dir) => scopeAllowsWrite(writeScope, dir)),
   };
 }
 

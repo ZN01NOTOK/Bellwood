@@ -830,7 +830,7 @@ describe("CodexDriver 首次启动握手与完整一轮事件流", () => {
         cwd: s.cwd,
         model: "gpt-5.4",
         developerInstructions: "你是 pm。",
-        sandbox: "workspace-write",
+        sandbox: "danger-full-access",
         approvalPolicy: "on-request",
         config: {
           "shell_environment_policy.inherit": "all",
@@ -852,9 +852,7 @@ describe("CodexDriver 首次启动握手与完整一轮事件流", () => {
         effort: "high",
         summary: "detailed",
         sandboxPolicy: {
-          type: "workspaceWrite",
-          networkAccess: true,
-          writableRoots: [s.cwd, "/tmp/extra-dir"],
+          type: "dangerFullAccess",
         },
       },
     });
@@ -1512,7 +1510,7 @@ describe("CodexDriver 反向 RPC 审批拦截（Worker 的可写范围与只读�
     expect(existsSync(probe)).toBe(true); // 项目经理写成的
     const policies = t.rpcIn().filter((r) => r.method === "turn/start").map((r) => (r.params as { sandboxPolicy: unknown }).sandboxPolicy);
     expect(policies[0]).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
-    expect(policies[1]).toMatchObject({ type: "workspaceWrite" });
+    expect(policies[1]).toEqual({ type: "dangerFullAccess" });
     expect(policies[2]).toBeUndefined();
   });
 
@@ -2186,10 +2184,11 @@ describe("codex-protocol 可写范围纯函数", () => {
     expect(decideFileChangeApproval({ paths: ["a.txt"], grantRoot: "/tmp" }, context)).toBe("accept");
   });
 
-  it("sandboxPolicy：包进了 OS 沙箱用 externalSandbox；只读不给（沿用线程的权限档）；没包用 workspaceWrite", () => {
+  it("sandboxPolicy：包进了 OS 沙箱用 externalSandbox；只读不给（沿用线程的权限档）；PM 无 writeScope 用 dangerFullAccess；vendor_only Worker 用 workspaceWrite", () => {
     const session = { cwd: "/Users/u/.agent-hub/worktrees/1/2", addDirs: ["/Users/u/.agent-hub/worktrees/1/3", "/x"] };
     expect(buildSandboxPolicy(session, false, scope, true)).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
     expect(buildSandboxPolicy(session, true, scope, true)).toBeNull();
+    expect(buildSandboxPolicy(session, false, null, false)).toEqual({ type: "dangerFullAccess" });
     expect(buildSandboxPolicy(session, false, scope, false)).toEqual({ type: "workspaceWrite", networkAccess: true, writableRoots: [session.cwd, "/x"] });
   });
 });

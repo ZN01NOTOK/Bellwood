@@ -128,7 +128,7 @@ describe("8 家厂商统一挂载 PM 专属 pm-memory addDirs 与 Worker 隔离"
       buildAgyAcpAdditionalDirs({ row: session, files: dummyFiles, resume: false, executablePath: "agy" }, "/launch/agy-rules"),
     ).toContain(pmDir);
     const codexSandbox = buildSandboxPolicy(session, false, null, false);
-    expect(codexSandbox).toMatchObject({ type: "workspaceWrite", writableRoots: [cwd, pmDir] });
+    expect(codexSandbox).toEqual({ type: "dangerFullAccess" });
     const piSkillDir = join(pmDir, ".agents", "skills");
     mkdirSync(piSkillDir, { recursive: true });
     expect(buildPiArgs({ row: session, files: { promptFile: "/p.md" }, sessionId: "pm-1" })).toContain(piSkillDir);

@@ -38,12 +38,13 @@ export function extractDeviceCodeFromOutput(
   const cleaned = stripAnsi(raw);
   const url = extractAuthorizeUrlFromOutput(cleaned);
   if (!url) return null;
+  const textWithoutUrls = cleaned.replace(/https?:\/\/[^\s"'<>)\]]+/giu, " ");
   const codePatterns = [
     /(?:enter\s+code|one-time\s+code|device\s+code|user\s+code|code)\s*[:\-]?\s*\b([A-Z0-9]{3,8}(?:-[A-Z0-9]{3,8})+)\b/iu,
     /\b([A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4,6})\b/u,
   ];
   for (const re of codePatterns) {
-    const m = re.exec(cleaned);
+    const m = re.exec(textWithoutUrls);
     if (m && m[1]) {
       return { verificationUrl: url, userCode: m[1].trim() };
     }

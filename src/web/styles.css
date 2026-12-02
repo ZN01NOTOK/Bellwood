@@ -66,6 +66,10 @@
   --color-caution: var(--caution);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-flagged: var(--sticky-flagged-border);
+  --color-chat-wait: var(--chat-wait-bg);
+  --color-chat-wait-line: var(--chat-wait-border);
+  --color-chat-chosen: var(--chat-chosen-bg);
   --color-success: var(--success);
   --color-status-active: var(--status-active);
   --color-slot-bg: var(--slot-bg);
@@ -223,16 +227,56 @@ html[data-ui-scale="xl"] {
   --checklist-muted-text: #736b63;
   --graph-paper: #f8f6f2;
   --graph-paper-bar: #f3efe8;
-  --graph-done-bg: #eef5f0;
-  --graph-done-ink: #2e7d4f;
-  --graph-running-bg: #f0ebe3;
-  --graph-running-ink: #3f3125;
-  --graph-waiting-bg: #fff4e0;
-  --graph-waiting-ink: #8a4b00;
-  --graph-pm-bg: #f2ede5;
-  --graph-pm-ink: #544b43;
-  --graph-failed-bg: #faf0eb;
-  --graph-failed-ink: #a83e1f;
+  --sticky-done-bg: color-mix(in srgb, var(--send) 40%, #ffffff);
+  --sticky-done-flap: color-mix(in srgb, var(--send-press) 60%, #ffffff);
+  --sticky-done-border: color-mix(in srgb, var(--send-ink) 20%, color-mix(in srgb, var(--send) 40%, #ffffff));
+  --sticky-done-ink: color-mix(in srgb, var(--send-ink) 92%, #ffffff);
+  --sticky-run-bg: var(--send);
+  --sticky-run-flap: var(--send-press);
+  --sticky-run-border: color-mix(in srgb, var(--send-ink) 28%, var(--send));
+  --sticky-run-ink: var(--send-ink);
+  --sticky-wait-bg: var(--send-press);
+  --sticky-wait-flap: color-mix(in srgb, var(--send-ink) 45%, var(--send-press));
+  --sticky-wait-border: color-mix(in srgb, var(--send-ink) 74%, var(--send-press));
+  --sticky-wait-ink: var(--send-ink);
+  --chat-wait-bg: color-mix(in srgb, var(--send) 20%, #ffffff);
+  --chat-wait-border: color-mix(in srgb, var(--send-ink) 30%, var(--send-press));
+  --chat-chosen-bg: color-mix(in srgb, var(--send) 34%, #ffffff);
+  --sticky-flagged-bg: #ffffff;
+  --sticky-flagged-flap: #b6cfe0;
+  --sticky-flagged-border: #3b5d74;
+  --sticky-flagged-ink: #214055;
+  --sticky-flagged-pill-bg: #eaf2f7;
+  --sticky-flagged-pill-border: #b2cad9;
+  --sticky-flagged-pill-ink: #214055;
+  --sticky-pm-bg: #ebe6de;
+  --sticky-pm-flap: #d5cdc1;
+  --sticky-pm-border: #c4bbb0;
+  --sticky-pm-ink: #544b43;
+  --sticky-failed-bg: #b43d26;
+  --sticky-failed-flap: #7e2514;
+  --sticky-failed-border: #8c2a17;
+  --sticky-failed-ink: #ffffff;
+  --sticky-failed-pill-bg: #b43d26;
+  --sticky-failed-pill-ink: #ffffff;
+  --sticky-pending-bg: #faf8f4;
+  --sticky-pending-flap: #eae4da;
+  --sticky-pending-border: #d5cdc0;
+  --sticky-cancelled-bg: #f5f2ec;
+  --sticky-cancelled-flap: #e4ded4;
+  --sticky-cancelled-border: #bdb4a6;
+  --sticky-cancelled-ink: #8b8278;
+  --graph-done-bg: var(--sticky-done-bg);
+  --graph-done-ink: var(--sticky-done-ink);
+  --graph-running-bg: var(--sticky-run-bg);
+  --graph-running-ink: var(--sticky-run-ink);
+  --graph-waiting-bg: var(--send);
+  --graph-waiting-ink: var(--send-ink);
+  --graph-waiting-border: color-mix(in srgb, var(--send-ink) 28%, transparent);
+  --graph-pm-bg: var(--sticky-pm-bg);
+  --graph-pm-ink: var(--sticky-pm-ink);
+  --graph-failed-bg: var(--sticky-failed-pill-bg);
+  --graph-failed-ink: var(--sticky-failed-pill-ink);
   --graph-pending-bg: #efeae2;
   --graph-pending-ink: #6f6862;
   --graph-cancelled-bg: #efeae2;
@@ -249,6 +293,32 @@ html[data-ui-scale="xl"] {
   --bottom-inset: max(var(--safe-bottom), var(--kb-inset));
 
   color-scheme: light;
+}
+
+/* Custom properties inherit computed values, so re-evaluate --send mixes on AccentScope and portals that forward --send*. */
+[style*="--send"] {
+  --sticky-done-bg: color-mix(in srgb, var(--send) 40%, #ffffff);
+  --sticky-done-flap: color-mix(in srgb, var(--send-press) 60%, #ffffff);
+  --sticky-done-border: color-mix(in srgb, var(--send-ink) 20%, color-mix(in srgb, var(--send) 40%, #ffffff));
+  --sticky-done-ink: color-mix(in srgb, var(--send-ink) 92%, #ffffff);
+  --sticky-run-bg: var(--send);
+  --sticky-run-flap: var(--send-press);
+  --sticky-run-border: color-mix(in srgb, var(--send-ink) 28%, var(--send));
+  --sticky-run-ink: var(--send-ink);
+  --sticky-wait-bg: var(--send-press);
+  --sticky-wait-flap: color-mix(in srgb, var(--send-ink) 45%, var(--send-press));
+  --sticky-wait-border: color-mix(in srgb, var(--send-ink) 74%, var(--send-press));
+  --sticky-wait-ink: var(--send-ink);
+  --chat-wait-bg: color-mix(in srgb, var(--send) 20%, #ffffff);
+  --chat-wait-border: color-mix(in srgb, var(--send-ink) 30%, var(--send-press));
+  --chat-chosen-bg: color-mix(in srgb, var(--send) 34%, #ffffff);
+  --graph-done-bg: var(--sticky-done-bg);
+  --graph-done-ink: var(--sticky-done-ink);
+  --graph-running-bg: var(--sticky-run-bg);
+  --graph-running-ink: var(--sticky-run-ink);
+  --graph-waiting-bg: var(--send);
+  --graph-waiting-ink: var(--send-ink);
+  --graph-waiting-border: color-mix(in srgb, var(--send-ink) 28%, transparent);
 }
 
 html,
@@ -2035,6 +2105,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .work-dag-node[data-status="running"],
 .work-dag-node[data-status="waiting"],
+.work-dag-node[data-status="flagged"],
 .work-dag-node[data-status="waiting_pm"],
 .work-dag-node[data-status="failed"] {
   color: var(--foreground);
@@ -2093,6 +2164,12 @@ input[type="search"]::-webkit-search-cancel-button {
 .work-status-pill[data-status="waiting"] {
   background: var(--graph-waiting-bg);
   color: var(--graph-waiting-ink);
+  box-shadow: inset 0 0 0 1px var(--graph-waiting-border);
+}
+.work-status-pill[data-status="flagged"] {
+  background: var(--sticky-flagged-pill-bg);
+  color: var(--sticky-flagged-pill-ink);
+  box-shadow: inset 0 0 0 1px var(--sticky-flagged-pill-border);
 }
 .work-status-pill[data-status="waiting_pm"] {
   background: var(--graph-pm-bg);

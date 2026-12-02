@@ -119,7 +119,7 @@ const causalCache = new WeakMap<GraphFlow, Map<TaskNodeKey, CausalSets>>();
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-const FRONTIER_PRIORITY: readonly WorkStatus[] = ["failed", "waiting", "running", "waiting_pm", "pending"];
+const FRONTIER_PRIORITY: readonly WorkStatus[] = ["failed", "waiting", "flagged", "running", "waiting_pm", "pending"];
 const ACTIVE_FRONTIER_STATUSES: ReadonlySet<WorkStatus> = new Set(FRONTIER_PRIORITY);
 
 function buildFlow(orderedRaw: readonly RawStep[], rawEdges: readonly TaskEdge[]): GraphFlow {
@@ -268,12 +268,19 @@ export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): Edge
     return { tone: "cancelled", color: "#cfc7bc", width: 1.2, dash: "2 3", minimapDash: "2 2" };
   }
   if (
-    (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
+    (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "flagged" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
     toStatus === "pending"
   ) {
     return { tone: "unsatisfied", color: "#a3988c", width: 1.4, dash: "4 3", minimapDash: "2.5 2" };
   }
-  if (fromStatus === "running" || toStatus === "running" || toStatus === "failed" || toStatus === "waiting") {
+  if (
+    fromStatus === "running" ||
+    toStatus === "running" ||
+    toStatus === "failed" ||
+    toStatus === "waiting" ||
+    fromStatus === "flagged" ||
+    toStatus === "flagged"
+  ) {
     return { tone: "active", color: "#524234", width: 1.5, dash: "", minimapDash: "" };
   }
   if (fromStatus === "done" && toStatus === "done") {

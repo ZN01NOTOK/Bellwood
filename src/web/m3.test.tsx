@@ -190,13 +190,13 @@ describe("那一行", () => {
     );
     const buttons = within(log()).getAllByRole("button");
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "修 X, Problem, 缺一个 key",
+      "修 X, Flagged, 缺一个 key",
       "修 X, Gave up, 做不了",
       "修 X, 我改完了",
       "修 X, Error, 被停止了",
       "修 X, Error, 目录被占用",
     ]);
-    expect(buttons.map((b) => b.closest("[data-worker-report]")?.getAttribute("data-tone"))).toEqual(["warn", "danger", "neutral", "danger", "danger"]);
+    expect(buttons.map((b) => b.closest("[data-worker-report]")?.getAttribute("data-tone"))).toEqual(["flagged", "danger", "neutral", "danger", "danger"]);
     for (const button of buttons) expect(button).toHaveTextContent(/^修 X/);
     expect(within(log()).queryByText(/Ended/)).not.toBeInTheDocument();
   });
@@ -208,10 +208,10 @@ describe("那一行", () => {
     push(ws, messageChange(11, "message.created", makeWorkerLine({ id: 4, conversationId: 1, line: { event: "ended" } })));
     expect(reports()).toHaveLength(1);
     push(ws, messageChange(12, "message.created", makeWorkerLine({ id: 5, conversationId: 1, line: { event: "report", status: "problem", summary: "缺一个 key" } })));
-    expect(within(log()).getByRole("button", { name: "修 X, Problem, 缺一个 key" })).toBeInTheDocument();
+    expect(within(log()).getByRole("button", { name: "修 X, Flagged, 缺一个 key" })).toBeInTheDocument();
     expect(reports()).toHaveLength(2);
     expect(navRow(/小林/)).toHaveAccessibleName("小林");
-    expect(within(nav()).queryByText(/修 X|Ended|Problem/)).not.toBeInTheDocument();
+    expect(within(nav()).queryByText(/修 X|Ended|Flagged/)).not.toBeInTheDocument();
   });
 
   it("meta 不认识（事件名没见过）：当普通的系统提示显示原文，不崩", async () => {

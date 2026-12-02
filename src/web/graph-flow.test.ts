@@ -149,6 +149,8 @@ describe("edgeVisualOf", () => {
     expect(edgeVisualOf("done", "failed")).toMatchObject({ tone: "active", dash: "" });
     expect(edgeVisualOf("failed", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
     expect(edgeVisualOf("waiting", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
+    expect(edgeVisualOf("done", "flagged")).toMatchObject({ tone: "active", dash: "" });
+    expect(edgeVisualOf("flagged", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
     expect(edgeVisualOf("waiting_pm", "pending")).toMatchObject({ tone: "unsatisfied", dash: "4 3" });
     expect(edgeVisualOf("running", "pending")).toMatchObject({ tone: "active", dash: "" });
     expect(edgeVisualOf("done", "cancelled")).toMatchObject({ tone: "cancelled", dash: "2 3" });

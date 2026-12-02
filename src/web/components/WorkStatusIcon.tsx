@@ -29,6 +29,20 @@ export function WorkStatusIcon({ status, className }: { status: WorkStatus; clas
           <path d="M8 4.6 V8 L10.4 9.4" stroke="#8a4b00" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
+      {status === "flagged" && (
+        <>
+          <circle cx="8" cy="8" r="6.2" fill="var(--sticky-flagged-pill-bg)" stroke="var(--sticky-flagged-border)" strokeWidth="1.3" />
+          <path d="M5.6 11.4 V4.5" stroke="var(--sticky-flagged-ink)" strokeWidth="1.4" strokeLinecap="round" />
+          <path
+            d="M5.6 4.7 L11.1 6.7 L5.6 8.7 Z"
+            fill="var(--sticky-flagged-border)"
+            fillOpacity="0.24"
+            stroke="var(--sticky-flagged-ink)"
+            strokeWidth="1.25"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
       {status === "waiting_pm" && (
         <>
           <circle cx="8" cy="8" r="6.2" fill="#f2ede5" stroke="#7a7066" strokeWidth="1.3" />

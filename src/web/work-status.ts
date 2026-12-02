@@ -1,9 +1,9 @@
 import type { CompletedWorkItem, TaskGraph, TaskNode } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
-// Invariant: every status icon and status pill in the workbench comes from one of these seven values.
+// Invariant: every status icon and status pill in the workbench comes from one of these eight values.
 
-export type WorkStatus = "done" | "running" | "waiting" | "waiting_pm" | "failed" | "pending" | "cancelled";
+export type WorkStatus = "done" | "running" | "waiting" | "flagged" | "waiting_pm" | "failed" | "pending" | "cancelled";
 
 export interface WorkStatusMeta {
   readonly ariaLabel: string;
@@ -17,8 +17,9 @@ export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
   done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done", minimapFill: "#5a8c6c" },
   running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working", minimapFill: "#6e5d4e" },
   waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you", minimapFill: "#c78828" },
+  flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM", minimapFill: "#3b5d74" },
   waiting_pm: { ariaLabel: "waiting on PM", pillLabel: "PM", detailLabel: "Waiting on PM", minimapFill: "#998f84" },
-  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#c04d2b" },
+  failed: { ariaLabel: "failed", pillLabel: "Failed", detailLabel: "Failed", minimapFill: "#b43d26" },
   pending: { ariaLabel: "not started", pillLabel: null, detailLabel: "Not started", minimapFill: "#d9d2c8" },
   cancelled: { ariaLabel: "cancelled", pillLabel: "Cancelled", detailLabel: "Cancelled", minimapFill: "#ccc5bb" },
 };
@@ -27,6 +28,7 @@ export const WORK_STATUS_LABEL: Readonly<Record<WorkStatus, string>> = {
   done: WORK_STATUS_META.done.ariaLabel,
   running: WORK_STATUS_META.running.ariaLabel,
   waiting: WORK_STATUS_META.waiting.ariaLabel,
+  flagged: WORK_STATUS_META.flagged.ariaLabel,
   waiting_pm: WORK_STATUS_META.waiting_pm.ariaLabel,
   failed: WORK_STATUS_META.failed.ariaLabel,
   pending: WORK_STATUS_META.pending.ariaLabel,
@@ -55,6 +57,7 @@ export function nodeWorkStatusOf(
       return "running";
     case "waiting":
       if (node.waitingFor === "user") return "waiting";
+      if (node.waitReason === "flagged") return "flagged";
       if (node.waitReason === "review_failed" || node.waitReason === "failed") return "failed";
       if (node.waitReason === undefined && node.artifact?.reviewVerdict === "FAIL") return "failed";
       return "waiting_pm";
@@ -89,7 +92,7 @@ export function stepStatusDetailLabelOf(
 export function workerWorkStatusOf(worker: Pick<WorkerEntry, "ended" | "tone" | "activity">): WorkStatus {
   if (worker.ended) return "done";
   if (worker.activity === "idle" && worker.tone === "danger") return "failed";
-  if (worker.activity === "idle" && worker.tone === "warn") return "waiting";
+  if (worker.activity === "idle" && worker.tone === "flagged") return "flagged";
   return "running";
 }
 

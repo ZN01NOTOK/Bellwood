@@ -171,3 +171,174 @@ describe("zone palette and contrast (styles.css, docs/ui-standard.md sections 2.
     for (const file of sources) expect(readFileSync(`src/web/${file}`, "utf8"), file).not.toContain("text-caution");
   });
 });
+
+function parseCssCustomProps(blockBody: string): Record<string, string> {
+  const props: Record<string, string> = {};
+  for (const match of blockBody.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    props[match[1]!] = match[2]!.trim();
+  }
+  return props;
+}
+
+function splitTopLevelArgs(input: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth -= 1;
+    else if (ch === "," && depth === 0) {
+      parts.push(input.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(input.slice(start).trim());
+  return parts;
+}
+
+function resolveCssHex(expr: string, vars: Readonly<Record<string, string>>, seen = new Set<string>()): string {
+  const trimmed = expr.trim();
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
+  const varMatch = /^var\((--[a-z0-9-]+)\)$/.exec(trimmed);
+  if (varMatch !== null) {
+    const name = varMatch[1]!;
+    if (seen.has(name)) throw new Error(`Cyclic CSS var: ${name}`);
+    const target = vars[name];
+    if (target === undefined) throw new Error(`Missing CSS var: ${name}`);
+    const nextSeen = new Set(seen);
+    nextSeen.add(name);
+    return resolveCssHex(target, vars, nextSeen);
+  }
+  if (trimmed.startsWith("color-mix(") && trimmed.endsWith(")")) {
+    const args = splitTopLevelArgs(trimmed.slice("color-mix(".length, -1));
+    if (args.length !== 3 || args[0] !== "in srgb") {
+      throw new Error(`Unsupported color-mix syntax: ${trimmed}`);
+    }
+    const pctMatch = /^(.+?)\s+([0-9.]+)%$/.exec(args[1]!);
+    if (pctMatch === null) throw new Error(`Missing percentage in color-mix: ${trimmed}`);
+    const hexA = resolveCssHex(pctMatch[1]!, vars, seen);
+    const hexB = resolveCssHex(args[2]!, vars, seen);
+    return mix(hexA, Number(pctMatch[2]), hexB);
+  }
+  throw new Error(`Unsupported CSS color expression: ${trimmed}`);
+}
+
+describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colors + Router)", () => {
+  const css = readFileSync("src/web/styles.css", "utf8");
+  const rootMatch = /\n:root \{([\s\S]*?)\n\}/.exec(css);
+  const scopedMatch = /\n\[style\*="--send"\] \{([\s\S]*?)\n\}/.exec(css);
+  const rootVars = parseCssCustomProps(rootMatch?.[1] ?? "");
+  const scopedVars = parseCssCustomProps(scopedMatch?.[1] ?? "");
+
+  const DERIVED_SEND_TOKENS = [
+    "--sticky-done-bg",
+    "--sticky-done-flap",
+    "--sticky-done-border",
+    "--sticky-done-ink",
+    "--sticky-run-bg",
+    "--sticky-run-flap",
+    "--sticky-run-border",
+    "--sticky-run-ink",
+    "--sticky-wait-bg",
+    "--sticky-wait-flap",
+    "--sticky-wait-border",
+    "--sticky-wait-ink",
+    "--chat-wait-bg",
+    "--chat-wait-border",
+    "--chat-chosen-bg",
+    "--graph-done-bg",
+    "--graph-done-ink",
+    "--graph-running-bg",
+    "--graph-running-ink",
+    "--graph-waiting-bg",
+    "--graph-waiting-ink",
+    "--graph-waiting-border",
+  ] as const;
+
+  const ALL_25_PALETTES = [
+    ...JELLY_COLOR_IDS.map((id) => [id, sendColorsOf(id)] as const),
+    ["router", ROUTER_SEND_COLORS] as const,
+  ];
+
+  it("re-declares every --send-derived token inside [style*='--send'] so AccentScope and portals override :root", () => {
+    expect(rootMatch).not.toBeNull();
+    expect(scopedMatch).not.toBeNull();
+    for (const prop of DERIVED_SEND_TOKENS) {
+      expect(rootVars[prop], `:root ${prop}`).toBeDefined();
+      expect(scopedVars[prop], `[style*="--send"] ${prop}`).toBe(rootVars[prop]);
+    }
+    for (const themeProp of ["--color-flagged", "--color-chat-wait", "--color-chat-wait-line", "--color-chat-chosen"]) {
+      expect(css, themeProp).toContain(`${themeProp}:`);
+    }
+  });
+
+  it("keeps static semantic tokens (flagged, waiting_pm, failed) high-contrast and ensures flagged stays non-red", () => {
+    const hex = (prop: string) => resolveCssHex(`var(${prop})`, rootVars);
+    const paper = hex("--graph-paper");
+    const bg = hex("--background");
+    const flaggedBorder = hex("--sticky-flagged-border");
+    const flaggedInk = hex("--sticky-flagged-ink");
+
+    expect(contrastRatio(flaggedInk, hex("--sticky-flagged-bg"))).toBeGreaterThanOrEqual(7.0);
+    expect(contrastRatio(hex("--sticky-flagged-pill-ink"), hex("--sticky-flagged-pill-bg"))).toBeGreaterThanOrEqual(7.0);
+    expect(contrastRatio(flaggedBorder, paper)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(flaggedBorder, bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-pm-ink"), hex("--sticky-pm-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-failed-ink"), hex("--sticky-failed-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-failed-pill-ink"), hex("--sticky-failed-pill-bg"))).toBeGreaterThanOrEqual(4.5);
+
+    const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
+    const [fbR, , fbB] = rgb(flaggedBorder);
+    const [fiR, , fiB] = rgb(flaggedInk);
+    expect(fbB).toBeGreaterThan(fbR);
+    expect(fiB).toBeGreaterThan(fiR);
+    expect(flaggedBorder).not.toBe(hex("--sticky-failed-bg"));
+  });
+
+  it.each(ALL_25_PALETTES)(
+    "%s: passes WCAG contrast and failed-red separation across sticky notes, pills, and chat waiting cards",
+    (_id, send) => {
+      const vars: Record<string, string> = {
+        ...rootVars,
+        ...scopedVars,
+        "--send": send.rest,
+        "--send-hover": send.hover,
+        "--send-press": send.press,
+        "--send-ink": send.ink,
+      };
+      const hex = (prop: string) => resolveCssHex(`var(${prop})`, vars);
+
+      const paper = hex("--graph-paper");
+      const fg = hex("--foreground");
+      const muted = hex("--muted-foreground");
+      const failedBg = hex("--sticky-failed-bg");
+
+      const doneBg = hex("--sticky-done-bg");
+      const doneInk = hex("--sticky-done-ink");
+      const runBg = hex("--sticky-run-bg");
+      const runInk = hex("--sticky-run-ink");
+      const waitBg = hex("--sticky-wait-bg");
+      const waitFlap = hex("--sticky-wait-flap");
+      const waitBorder = hex("--sticky-wait-border");
+      const waitInk = hex("--sticky-wait-ink");
+      const chatWaitBg = hex("--chat-wait-bg");
+      const chatChosenBg = hex("--chat-chosen-bg");
+
+      expect(contrastRatio(doneInk, doneBg)).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(runInk, runBg)).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(waitInk, waitBg)).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(waitFlap, waitBg)).toBeGreaterThanOrEqual(2.1);
+      expect(contrastRatio(fg, chatWaitBg)).toBeGreaterThanOrEqual(10.0);
+      expect(contrastRatio(muted, chatWaitBg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(fg, chatChosenBg)).toBeGreaterThanOrEqual(10.0);
+      expect(contrastRatio(runBg, failedBg)).toBeGreaterThanOrEqual(3.0);
+      expect(contrastRatio(waitBg, failedBg)).toBeGreaterThanOrEqual(2.6);
+      expect(contrastRatio(waitBorder, paper)).toBeGreaterThanOrEqual(5.5);
+
+      expect(contrastRatio(hex("--graph-done-ink"), hex("--graph-done-bg"))).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(hex("--graph-running-ink"), hex("--graph-running-bg"))).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(hex("--graph-waiting-ink"), hex("--graph-waiting-bg"))).toBeGreaterThanOrEqual(7.0);
+    },
+  );
+});

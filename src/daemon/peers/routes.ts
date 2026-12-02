@@ -39,7 +39,10 @@ export interface PeerRoutesOptions {
   mesh?: Pick<
     Mesh,
     "status" | "startLogin" | "cancelLogin" | "logout" | "beginApproval" | "answerApproval" | "setCenterPriority" | "trustStatements" | "receiveTrustStatements" | "leaseSnapshot"
-  >;
+  > & {
+    trust?: Pick<Mesh["trust"], "onChange">;
+    onChange?: Mesh["onChange"];
+  };
   feishuPeer?: FeishuPeerRoutesPort;
   peerOf: (req: FastifyRequest) => DeviceId | undefined;
   clientScopeOf?: (req: FastifyRequest) => string | undefined;
@@ -143,13 +146,17 @@ async function proxyDeviceHttpRequest(
     }
   }
 
-  const syncToken = bridgeEligible ? oauthBridge.beginSync() : undefined;
+  const isVendorStartAction =
+    bridgeEligible && providerRoute.kind === "auth_action" && providerRoute.action === "start";
+  const syncToken = isVendorStartAction
+    ? oauthBridge.beginVendorStart(resolved.device, providerRoute.vendor, clientScope)
+    : bridgeEligible
+      ? oauthBridge.beginSync()
+      : undefined;
   const proxyCtx: ProxyContext = {
     ...opts.proxy,
     ...(clientScope !== undefined ? { clientScope } : {}),
-    ...(bridgeEligible && providerRoute.kind === "auth_action" && providerRoute.action === "start"
-      ? { loopbackBridge: true }
-      : {}),
+    ...(isVendorStartAction ? { loopbackBridge: true } : {}),
     ...(bridgeEligible && syncToken !== undefined
       ? {
           onJsonResponse: async (status, body) => {
@@ -176,8 +183,18 @@ export async function peerRoutes(app: FastifyInstance, opts: PeerRoutesOptions):
     ...(opts.isSessionActive ? { isSessionActive: opts.isSessionActive } : {}),
   });
   const unsubscribeSessionClosed = opts.onSessionClosed?.((sessionId) => oauthBridge.releaseForSession(sessionId));
+  const pruneUntrusted = () => {
+    void oauthBridge.pruneUntrustedDevices().catch(() => undefined);
+  };
+  const unsubscribeTrustChanged =
+    typeof mesh?.trust?.onChange === "function"
+      ? mesh.trust.onChange(pruneUntrusted)
+      : typeof mesh?.onChange === "function"
+        ? mesh.onChange(pruneUntrusted)
+        : undefined;
   app.addHook("onClose", async () => {
     unsubscribeSessionClosed?.();
+    unsubscribeTrustChanged?.();
     await oauthBridge.close();
   });
   app.setErrorHandler((err, _req, reply) => {

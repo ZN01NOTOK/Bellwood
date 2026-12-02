@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request as httpRequest, type Server } from "node:http";
+import { Agent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +37,7 @@ import {
   parseProviderProxyRoute,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-bridge.ts";
+import { peerRoutes, type PeerRoutesOptions } from "./routes.ts";
 import { startTestDevice } from "./test-helpers.ts";
 
 const openServers: Server[] = [];
@@ -153,6 +154,19 @@ async function waitForAsync(check: () => Promise<boolean>, timeoutMs = 5_000): P
 
 async function expectPortClosed(host: "127.0.0.1" | "::1", port: number): Promise<void> {
   await expect(sendRawLoopback(host, port, "/")).rejects.toThrow();
+}
+
+function canBindPort(host: "127.0.0.1" | "::1", port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.once("error", () => {
+      probe.close();
+      resolve(false);
+    });
+    probe.listen(host === "::1" ? { host, port, ipv6Only: true } : { host, port }, () => {
+      probe.close(() => resolve(true));
+    });
+  });
 }
 
 function makeProviderItem(overrides: Partial<ProviderStatusItem> = {}): ProviderStatusItem {
@@ -1007,7 +1021,6 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     await waitFor(() => entry.mesh.trust.list().length === 2, 10_000);
 
     const Fastify = (await import("fastify")).default;
-    const { peerRoutes } = await import("./routes.ts");
     const app = Fastify();
     await app.register(peerRoutes, {
       peers: entry.peers,
@@ -1639,6 +1652,29 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     );
     expect(bridge.activeCount()).toBe(1);
     expect((await sendRawLoopback("127.0.0.1", freshPort, "/favicon.ico")).status).toBe(204);
+
+    const staleStartToken = bridge.beginVendorStart(deviceId, "claude", "333300003333000033330010");
+    for (let i = 0; i < 5; i++) {
+      bridge.beginVendorStart(deviceId, "claude", `33330000333300003333002${i}`);
+    }
+    const evictedStartPort = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "333300003333000033330010", sessionId: "sess-evict-order" },
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      waitingBrowserItem("claude", "f-evict-order-old", evictedStartPort, "st_eo_old"),
+      staleStartToken,
+    );
+    await expectPortClosed("127.0.0.1", evictedStartPort);
+
+    const freshStartToken = bridge.beginVendorStart(deviceId, "claude", "333300003333000033330010");
+    const freshStartPort = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      { deviceId, clientScope: "333300003333000033330010", sessionId: "sess-evict-order" },
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      waitingBrowserItem("claude", "f-evict-order-fresh", freshStartPort, "st_eo_fresh"),
+      freshStartToken,
+    );
+    expect((await sendRawLoopback("127.0.0.1", freshStartPort, "/favicon.ico")).status).toBe(204);
   });
 
   it("Nit 1: responds immediately with 503 when 127.0.0.1 is hit while dual-stack localhost bind awaits ::1", async () => {
@@ -1741,6 +1777,767 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     expect(attemptedPorts).toHaveLength(MAX_REMOTE_OAUTH_BRIDGES);
     for (const overflowPort of ports.slice(MAX_REMOTE_OAUTH_BRIDGES)) {
       await expectPortClosed("127.0.0.1", overflowPort);
+    }
+  });
+});
+
+function providersListPayload(providers: ProviderStatusItem[]): ProvidersStatusResponse {
+  return {
+    platform: "linux",
+    gitInstalled: true,
+    canInstallGit: false,
+    gitJob: null,
+    providers,
+  };
+}
+
+async function startPeerRoutesHarness(options: {
+  deviceId: string;
+  onUpstream: (req: IncomingMessage, res: ServerResponse) => void;
+  isTrusted?: () => boolean;
+  mesh?: PeerRoutesOptions["mesh"];
+}) {
+  const upstream = createServer(options.onUpstream);
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+  const upPort = (upstream.address() as AddressInfo).port;
+
+  const agent = new Agent({ keepAlive: false });
+  const origCreateConnection = (agent as unknown as { createConnection: Function }).createConnection;
+  (agent as unknown as { createConnection: Function }).createConnection = (
+    opts: Record<string, unknown>,
+    cb?: unknown,
+  ) => origCreateConnection.call(agent, { ...opts, host: "127.0.0.1", port: upPort }, cb);
+
+  const Fastify = (await import("fastify")).default;
+  const app = Fastify({ logger: false });
+  await app.register(peerRoutes, {
+    peers: {
+      selfId: randomUUID() as never,
+      list: () => [],
+      target: (id) =>
+        id === options.deviceId && (options.isTrusted ? options.isTrusted() : true)
+          ? { name: "Tokyo", agent }
+          : null,
+      renameSelf: () => {
+        throw new Error("unused");
+      },
+      receiveRenamed: () => {},
+      rename: async () => {
+        throw new Error("unused");
+      },
+      remove: async () => {},
+      close: () => {},
+    },
+    ...(options.mesh ? { mesh: options.mesh } : {}),
+    peerOf: () => undefined,
+    clientScopeOf: () => "111122223333444455556666",
+    sameMachineOf: () => true,
+    sessionOf: () => "sess-mac-1",
+    isSessionActive: () => true,
+    trackSocket: () => {},
+  });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const appPort = (app.server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${appPort}`;
+
+  const close = async () => {
+    await app.close();
+    agent.destroy();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  };
+
+  return { app, baseUrl, close };
+}
+
+describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", () => {
+  it("keeps newly bound bridges alive across stale GET null, ownedByOtherClient, missing vendor, starting, retired F_old, unretired F_old, and terminal F_old", async () => {
+    const deviceId = randomUUID();
+    const ctx = { deviceId, clientScope: "aaaa1111bbbb2222cccc3333", sessionId: "sess-sym" };
+    const forwarded: Array<{ vendor: string; flowId: string; input: string }> = [];
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      forwardSubmit: async (_target, vendor, _scope, body) => {
+        forwarded.push({ vendor, flowId: body.flowId, input: body.input });
+        return { ok: true, status: 200 };
+      },
+    });
+    openBridges.push(bridge);
+
+    const portA1 = await allocateFreePort();
+    const slowGetA1 = bridge.beginSync();
+    const startA1 = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-A1", portA1, "st_A1"),
+      startA1,
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([makeProviderItem({ vendor: "agy", authFlow: null })]),
+      slowGetA1,
+    );
+    expect(bridge.activeCount()).toBe(1);
+    const cbA1 = await sendRawLoopback("127.0.0.1", portA1, "/auth/callback?code=cA1&state=st_A1");
+    expect(cbA1.status).toBe(200);
+    expect(forwarded.at(-1)?.flowId).toBe("flow-A1");
+
+    const portA2 = await allocateFreePort();
+    const slowGetA2 = bridge.beginSync();
+    const startA2 = bridge.beginSync();
+    const itemA2 = waitingBrowserItem("agy", "flow-A2", portA2, "st_A2");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemA2, startA2);
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([
+        makeProviderItem({
+          vendor: "agy",
+          authFlow: { ...itemA2.authFlow!, flowId: "flow-other", ownedByOtherClient: true, authorizeUrl: null },
+        }),
+      ]),
+      slowGetA2,
+    );
+    expect((await sendRawLoopback("127.0.0.1", portA2, "/auth/callback?code=cA2&state=st_A2")).status).toBe(200);
+
+    const portA3 = await allocateFreePort();
+    const slowGetA3 = bridge.beginSync();
+    const startA3 = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-A3", portA3, "st_A3"),
+      startA3,
+    );
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([]), slowGetA3);
+    expect(bridge.activeCount()).toBe(1);
+    expect((await sendRawLoopback("127.0.0.1", portA3, "/favicon.ico")).status).toBe(204);
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([]), bridge.beginSync());
+    expect(bridge.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", portA3);
+
+    const portB = await allocateFreePort();
+    const slowGetB = bridge.beginSync();
+    const startB = bridge.beginSync();
+    const itemB = waitingBrowserItem("agy", "flow-B", portB, "st_B");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemB, startB);
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([makeProviderItem({ vendor: "agy", authFlow: { ...itemB.authFlow!, phase: "starting", authorizeUrl: null } })]),
+      slowGetB,
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([makeProviderItem({ vendor: "agy", authFlow: { ...itemB.authFlow!, phase: "starting", authorizeUrl: null } })]),
+      bridge.beginSync(),
+    );
+    expect(bridge.activeCount()).toBe(1);
+    expect((await sendRawLoopback("127.0.0.1", portB, "/auth/callback?code=cB&state=st_B")).status).toBe(200);
+
+    const portB3Old = await allocateFreePort();
+    const portB3New = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-B3-old", portB3Old, "st_B3_old"),
+      bridge.beginSync(),
+    );
+    const itemB3New = waitingBrowserItem("agy", "flow-B3-new", portB3New, "st_B3_new");
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeProviderItem({ vendor: "agy", authFlow: { ...itemB3New.authFlow!, phase: "starting", authorizeUrl: null } }),
+      bridge.beginSync(),
+    );
+    await expectPortClosed("127.0.0.1", portB3Old);
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([itemB3New]), bridge.beginSync());
+    expect((await sendRawLoopback("127.0.0.1", portB3New, "/auth/callback?code=cB3&state=st_B3_new")).status).toBe(200);
+
+    const portCOld = await allocateFreePort();
+    const portCNew = await allocateFreePort();
+    const itemCOld = waitingBrowserItem("agy", "flow-C-old", portCOld, "st_C_old");
+    const itemCNew = waitingBrowserItem("agy", "flow-C-new", portCNew, "st_C_new");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemCOld, bridge.beginSync());
+    const slowGetC = bridge.beginSync();
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemCNew, bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([itemCOld]), slowGetC);
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([itemCOld]), bridge.beginSync());
+    expect(bridge.activeCount()).toBe(1);
+    await expectPortClosed("127.0.0.1", portCOld);
+    expect((await sendRawLoopback("127.0.0.1", portCNew, "/auth/callback?code=cC&state=st_C_new")).status).toBe(200);
+
+    const portC2Old = await allocateFreePort();
+    const portC2New = await allocateFreePort();
+    const slowGetC2 = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-C2-new", portC2New, "st_C2_new"),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([waitingBrowserItem("agy", "flow-C2-unseen-old", portC2Old, "st_C2_old")]),
+      slowGetC2,
+    );
+    await expectPortClosed("127.0.0.1", portC2Old);
+    expect((await sendRawLoopback("127.0.0.1", portC2New, "/auth/callback?code=cC2&state=st_C2_new")).status).toBe(200);
+
+    const portD = await allocateFreePort();
+    const slowGetD = bridge.beginSync();
+    const itemD = waitingBrowserItem("agy", "flow-D-new", portD, "st_D_new");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemD, bridge.beginSync());
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([
+        makeProviderItem({
+          vendor: "agy",
+          authFlow: { ...itemD.authFlow!, flowId: "flow-D-old", phase: "failed", authorizeUrl: null, error: "old error" },
+        }),
+      ]),
+      slowGetD,
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([
+        makeProviderItem({
+          vendor: "agy",
+          authFlow: { ...itemD.authFlow!, flowId: "flow-D-expired", phase: "waiting_browser", expiresAt: Date.now() - 10_000 },
+        }),
+      ]),
+      bridge.beginSync(),
+    );
+    expect(bridge.activeCount()).toBe(1);
+    expect((await sendRawLoopback("127.0.0.1", portD, "/favicon.ico")).status).toBe(204);
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([makeProviderItem({ vendor: "agy", authFlow: { ...itemD.authFlow!, phase: "succeeded", authorizeUrl: null } })]),
+      slowGetD,
+    );
+    expect(bridge.activeCount()).toBe(0);
+    await expectPortClosed("127.0.0.1", portD);
+  });
+
+  it("orders old POST auth/start #1 vs newer #2, protects POST auth/submit races, validates single-object vendor match, and isolates vendors in status_list", async () => {
+    const deviceId = randomUUID();
+    const ctx = { deviceId, clientScope: "bbbb1111cccc2222dddd3333", sessionId: "sess-sym-2" };
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+    });
+    openBridges.push(bridge);
+
+    const portE1 = await allocateFreePort();
+    const portE2 = await allocateFreePort();
+    const start1Token = bridge.beginSync();
+    const start2Token = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-E2", portE2, "st_E2"),
+      start2Token,
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-E1", portE1, "st_E1"),
+      start1Token,
+    );
+    await expectPortClosed("127.0.0.1", portE1);
+    expect((await sendRawLoopback("127.0.0.1", portE2, "/auth/callback?code=cE2&state=st_E2")).status).toBe(200);
+
+    const portE3 = await allocateFreePort();
+    const portE4 = await allocateFreePort();
+    const t3 = bridge.beginSync();
+    const t4 = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-E3", portE3, "st_E3"),
+      t3,
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-E4", portE4, "st_E4"),
+      t4,
+    );
+    await expectPortClosed("127.0.0.1", portE3);
+    expect((await sendRawLoopback("127.0.0.1", portE4, "/auth/callback?code=cE4&state=st_E4")).status).toBe(200);
+
+    const portF1 = await allocateFreePort();
+    const itemF1 = waitingBrowserItem("agy", "flow-F1", portF1, "st_F1");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemF1, bridge.beginSync());
+    const slowGetF1 = bridge.beginSync();
+    const submitF1 = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "submit" },
+      makeProviderItem({ vendor: "agy", authFlow: { ...itemF1.authFlow!, phase: "verifying", authorizeUrl: null } }),
+      submitF1,
+    );
+    await expectPortClosed("127.0.0.1", portF1);
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([itemF1]), slowGetF1);
+    await expectPortClosed("127.0.0.1", portF1);
+
+    const portF2 = await allocateFreePort();
+    const slowSubmitF2 = bridge.beginSync();
+    const startF2 = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-F2-new", portF2, "st_F2_new"),
+      startF2,
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "submit" },
+      makeProviderItem({ vendor: "agy", authFlow: null }),
+      slowSubmitF2,
+    );
+    expect((await sendRawLoopback("127.0.0.1", portF2, "/auth/callback?code=cF2&state=st_F2_new")).status).toBe(200);
+
+    const portAgy = await allocateFreePort();
+    const portClaude = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      waitingBrowserItem("claude", "flow-claude-keep", portClaude, "st_cl_keep"),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeProviderItem({ vendor: "claude", authFlow: null }),
+      bridge.beginSync(),
+    );
+    expect((await sendRawLoopback("127.0.0.1", portClaude, "/favicon.ico")).status).toBe(204);
+    await bridge.releaseForVendor(deviceId, "claude", ctx.clientScope);
+
+    const slowListMulti = bridge.beginSync();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      waitingBrowserItem("agy", "flow-agy-multi", portAgy, "st_agy_m"),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "status_list" },
+      providersListPayload([
+        makeProviderItem({ vendor: "agy", authFlow: null }),
+        waitingBrowserItem("claude", "flow-claude-multi", portClaude, "st_cl_m"),
+      ]),
+      slowListMulti,
+    );
+    expect((await sendRawLoopback("127.0.0.1", portAgy, "/auth/callback?code=cAgyM&state=st_agy_m")).status).toBe(200);
+    expect((await sendRawLoopback("127.0.0.1", portClaude, "/auth/callback?code=cClM&state=st_cl_m")).status).toBe(200);
+  });
+
+  it("peerRoutes E2E: slow GET (before and during auth/start) and stale old POST auth/start #1 never destroy the new bridge", async () => {
+    const deviceId = randomUUID();
+    let getEntered = createDeferred();
+    let releaseGet = createDeferred();
+    let holdGet = false;
+    let delayedGetPayload: ProvidersStatusResponse = providersListPayload([]);
+    let currentFlow: ProviderStatusItem["authFlow"] = null;
+    let startHold: { entered: Deferred; release: Deferred; flow: NonNullable<ProviderStatusItem["authFlow"]> } | null = null;
+    const submittedFlows: string[] = [];
+
+    const harness = await startPeerRoutesHarness({
+      deviceId,
+      onUpstream(req, res) {
+        if (req.method === "GET" && req.url === "/api/providers") {
+          if (holdGet) {
+            holdGet = false;
+            const payload = delayedGetPayload;
+            const gate = releaseGet.promise;
+            getEntered.resolve();
+            void gate.then(() => {
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(payload));
+            });
+            return;
+          }
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(providersListPayload([makeProviderItem({ vendor: "agy", authFlow: currentFlow })])));
+          return;
+        }
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+          const activeHold = startHold;
+          if (activeHold !== null) {
+            startHold = null;
+            activeHold.entered.resolve();
+            void activeHold.release.promise.then(() => {
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: activeHold.flow })));
+            });
+            return;
+          }
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: currentFlow })));
+          return;
+        }
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/submit") {
+          const chunks: Buffer[] = [];
+          req.on("data", (c: Buffer) => chunks.push(c));
+          req.on("end", () => {
+            const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { flowId: string };
+            submittedFlows.push(body.flowId);
+            currentFlow = null;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null })));
+          });
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      },
+    });
+
+    try {
+      const staleVariants: Array<{
+        name: string;
+        buildPayload: (newFlow: NonNullable<ProviderStatusItem["authFlow"]>) => ProvidersStatusResponse;
+      }> = [
+        { name: "null", buildPayload: () => providersListPayload([makeProviderItem({ vendor: "agy", authFlow: null })]) },
+        {
+          name: "starting",
+          buildPayload: (f) =>
+            providersListPayload([makeProviderItem({ vendor: "agy", authFlow: { ...f, phase: "starting", authorizeUrl: null } })]),
+        },
+        {
+          name: "failed-old",
+          buildPayload: (f) =>
+            providersListPayload([
+              makeProviderItem({ vendor: "agy", authFlow: { ...f, flowId: `${f.flowId}-old`, phase: "failed", authorizeUrl: null } }),
+            ]),
+        },
+        { name: "missing-vendor", buildPayload: () => providersListPayload([]) },
+      ];
+
+      for (const variant of staleVariants) {
+        const port = await allocateFreePort();
+        const flowId = `e2e-${variant.name}`;
+        const newFlow = waitingBrowserItem("agy", flowId, port, `st_${variant.name}`).authFlow!;
+        getEntered = createDeferred();
+        releaseGet = createDeferred();
+        holdGet = true;
+        delayedGetPayload = variant.buildPayload(newFlow);
+
+        const slowGet = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers`);
+        await getEntered.promise;
+
+        currentFlow = newFlow;
+        const startRes = await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+        });
+        expect(startRes.status).toBe(200);
+        expect((await sendRawLoopback("127.0.0.1", port, "/favicon.ico")).status).toBe(204);
+
+        releaseGet.resolve();
+        expect((await slowGet).status).toBe(200);
+        expect((await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers`)).status).toBe(200);
+
+        const cbRes = await sendRawLoopback("127.0.0.1", port, `/auth/callback?code=ok_${variant.name}&state=st_${variant.name}`);
+        expect(cbRes.status).toBe(200);
+        expect(submittedFlows.at(-1)).toBe(flowId);
+      }
+
+      const portMid = await allocateFreePort();
+      const flowMid = waitingBrowserItem("agy", "e2e-mid-get", portMid, "st_mid").authFlow!;
+      const startMidEntered = createDeferred();
+      const releaseStartMid = createDeferred();
+      startHold = { entered: startMidEntered, release: releaseStartMid, flow: flowMid };
+
+      const startMidPromise = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      await startMidEntered.promise;
+
+      getEntered = createDeferred();
+      releaseGet = createDeferred();
+      holdGet = true;
+      delayedGetPayload = providersListPayload([makeProviderItem({ vendor: "agy", authFlow: null })]);
+      const midGetPromise = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers`);
+      await getEntered.promise;
+
+      currentFlow = flowMid;
+      releaseStartMid.resolve();
+      expect((await startMidPromise).status).toBe(200);
+      releaseGet.resolve();
+      expect((await midGetPromise).status).toBe(200);
+      expect((await sendRawLoopback("127.0.0.1", portMid, "/auth/callback?code=mid&state=st_mid")).status).toBe(200);
+      expect(submittedFlows.at(-1)).toBe("e2e-mid-get");
+
+      const portOld1 = await allocateFreePort();
+      const portNew2 = await allocateFreePort();
+      const flowOld1 = waitingBrowserItem("agy", "e2e-start-1", portOld1, "st_s1").authFlow!;
+      const flowNew2 = waitingBrowserItem("agy", "e2e-start-2", portNew2, "st_s2").authFlow!;
+      const start1Entered = createDeferred();
+      const releaseStart1 = createDeferred();
+      startHold = { entered: start1Entered, release: releaseStart1, flow: flowOld1 };
+
+      const start1Promise = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      await start1Entered.promise;
+
+      currentFlow = flowNew2;
+      const start2Res = await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      expect(start2Res.status).toBe(200);
+
+      releaseStart1.resolve();
+      expect((await start1Promise).status).toBe(200);
+      await expectPortClosed("127.0.0.1", portOld1);
+      expect((await sendRawLoopback("127.0.0.1", portNew2, "/auth/callback?code=s2&state=st_s2")).status).toBe(200);
+      expect(submittedFlows.at(-1)).toBe("e2e-start-2");
+
+      const portOld1b = await allocateFreePort();
+      const portNew2b = await allocateFreePort();
+      const flowOld1b = waitingBrowserItem("agy", "e2e-start-1b", portOld1b, "st_s1b").authFlow!;
+      const flowNew2b = waitingBrowserItem("agy", "e2e-start-2b", portNew2b, "st_s2b").authFlow!;
+      const s1bEntered = createDeferred();
+      const s1bRelease = createDeferred();
+      const s2bEntered = createDeferred();
+      const s2bRelease = createDeferred();
+      startHold = { entered: s1bEntered, release: s1bRelease, flow: flowOld1b };
+
+      const s1bPromise = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      await s1bEntered.promise;
+
+      startHold = { entered: s2bEntered, release: s2bRelease, flow: flowNew2b };
+      const s2bPromise = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      await s2bEntered.promise;
+
+      s1bRelease.resolve();
+      expect((await s1bPromise).status).toBe(200);
+      await expectPortClosed("127.0.0.1", portOld1b);
+
+      s2bRelease.resolve();
+      expect((await s2bPromise).status).toBe(200);
+      expect((await sendRawLoopback("127.0.0.1", portNew2b, "/auth/callback?code=s2b&state=st_s2b")).status).toBe(200);
+      expect(submittedFlows.at(-1)).toBe("e2e-start-2b");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("peerRoutes E2E: 400 auth/submit keeps active bridge open and slow auth/submit for F_old never kills newer F_new", async () => {
+    const deviceId = randomUUID();
+    const port1 = await allocateFreePort();
+    const port2 = await allocateFreePort();
+    const flow1 = waitingBrowserItem("agy", "sub-f1", port1, "st_sub1").authFlow!;
+    const flow2 = waitingBrowserItem("agy", "sub-f2", port2, "st_sub2").authFlow!;
+    let currentFlow: ProviderStatusItem["authFlow"] = flow1;
+    let submitMode: "bad400" | "holdOld" | "ok" = "bad400";
+    const oldSubmitEntered = createDeferred();
+    const releaseOldSubmit = createDeferred();
+    const submittedFlows: string[] = [];
+
+    const harness = await startPeerRoutesHarness({
+      deviceId,
+      onUpstream(req, res) {
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: currentFlow })));
+          return;
+        }
+        if (req.method === "POST" && req.url === "/api/providers/agy/auth/submit") {
+          const chunks: Buffer[] = [];
+          req.on("data", (c: Buffer) => chunks.push(c));
+          req.on("end", () => {
+            const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { flowId: string };
+            if (submitMode === "bad400") {
+              res.statusCode = 400;
+              res.setHeader("content-type", "application/json");
+              res.end(JSON.stringify({ error: "invalid code" }));
+              return;
+            }
+            if (submitMode === "holdOld") {
+              submitMode = "ok";
+              oldSubmitEntered.resolve();
+              void releaseOldSubmit.promise.then(() => {
+                res.setHeader("content-type", "application/json");
+                res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: { ...flow1, phase: "cancelled", authorizeUrl: null } })));
+              });
+              return;
+            }
+            submittedFlows.push(body.flowId);
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null })));
+          });
+          return;
+        }
+        res.statusCode = 404;
+        res.end();
+      },
+    });
+
+    try {
+      expect(
+        (
+          await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+          })
+        ).status,
+      ).toBe(200);
+      expect((await sendRawLoopback("127.0.0.1", port1, "/favicon.ico")).status).toBe(204);
+
+      const badSubmitRes = await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ flowId: "sub-f1", input: "wrong" }),
+      });
+      expect(badSubmitRes.status).toBe(400);
+      expect((await sendRawLoopback("127.0.0.1", port1, "/favicon.ico")).status).toBe(204);
+
+      submitMode = "holdOld";
+      const slowOldSubmit = fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ flowId: "sub-f1", input: "stale" }),
+      });
+      await oldSubmitEntered.promise;
+
+      currentFlow = flow2;
+      expect(
+        (
+          await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+          })
+        ).status,
+      ).toBe(200);
+      await expectPortClosed("127.0.0.1", port1);
+
+      releaseOldSubmit.resolve();
+      expect((await slowOldSubmit).status).toBe(200);
+      expect((await sendRawLoopback("127.0.0.1", port2, "/auth/callback?code=ok_sub2&state=st_sub2")).status).toBe(200);
+      expect(submittedFlows).toEqual(["sub-f2"]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("proactively prunes bridges when mesh.trust.onChange removes a device and unsubscribes on app close", async () => {
+    const portMesh = await allocateFreePort();
+    const remotePm = createFakeRemoteProviderManager({
+      authorizeHost: "127.0.0.1",
+      authorizePort: portMesh,
+      authorizePath: "/auth/callback",
+      state: "st_trust_prune",
+      vendor: "agy",
+    });
+    const relay = await startTestRelay();
+    const mac = await startTestDevice({ relay, name: "Mac" });
+    const tokyo = await startTestDevice({
+      relay,
+      name: "Tokyo",
+      serverOptions: { providers: remotePm.manager },
+    });
+    await loginNode(mac);
+    await loginNode(tokyo);
+    await approveNode(mac, tokyo);
+    await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+
+    const startRes = await mac.browser(`/d/${tokyo.id}/api/providers/agy/auth/start`, {
+      method: "POST",
+      body: { methodId: "browser", remoteHint: true },
+    });
+    expect(startRes.status).toBe(200);
+    expect((await sendRawLoopback("127.0.0.1", portMesh, "/favicon.ico")).status).toBe(204);
+
+    mac.mesh.trust.remove(tokyo.id);
+    await waitForAsync(() => canBindPort("127.0.0.1", portMesh), 3_000);
+    await expectPortClosed("127.0.0.1", portMesh);
+    await remotePm.manager.close();
+
+    for (const mode of ["trust", "mesh"] as const) {
+      const deviceId = randomUUID();
+      const port = await allocateFreePort();
+      let trusted = true;
+      const listeners = new Set<() => void>();
+      const register = (fn: () => void) => {
+        listeners.add(fn);
+        return () => {
+          listeners.delete(fn);
+        };
+      };
+      const baseMesh: NonNullable<PeerRoutesOptions["mesh"]> = {
+        status: () => ({ state: "signed_out", lastError: null }),
+        startLogin: async () => ({ state: "signed_out", lastError: null }),
+        cancelLogin: () => {},
+        logout: async () => ({ remoteRevokePending: false }),
+        beginApproval: async () => ({ state: "signed_out", lastError: null }),
+        answerApproval: async () => ({ state: "signed_out", lastError: null }),
+        setCenterPriority: async () => {},
+        trustStatements: () => [],
+        receiveTrustStatements: () => {},
+        leaseSnapshot: () => ({ relayConnected: false, holders: {} }),
+      };
+      const meshMock: NonNullable<PeerRoutesOptions["mesh"]> =
+        mode === "trust" ? { ...baseMesh, trust: { onChange: register } } : { ...baseMesh, onChange: register };
+
+      const harness = await startPeerRoutesHarness({
+        deviceId,
+        isTrusted: () => trusted,
+        mesh: meshMock,
+        onUpstream(req, res) {
+          if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify(waitingBrowserItem("agy", `f-unsub-${mode}`, port, `st_unsub_${mode}`)));
+            return;
+          }
+          res.statusCode = 404;
+          res.end();
+        },
+      });
+
+      expect(listeners.size).toBe(1);
+      const res = await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      expect(res.status).toBe(200);
+      expect((await sendRawLoopback("127.0.0.1", port, "/favicon.ico")).status).toBe(204);
+
+      trusted = false;
+      for (const fn of listeners) fn();
+      await waitForAsync(() => canBindPort("127.0.0.1", port), 3_000);
+      await expectPortClosed("127.0.0.1", port);
+
+      await harness.close();
+      expect(listeners.size).toBe(0);
     }
   });
 });

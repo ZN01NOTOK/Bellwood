@@ -234,6 +234,7 @@ export const EXECUTOR_STOP_GRACE_MS = 3_000;
 export const SHUTDOWN_TOTAL_MS = 30_000;
 export const FATAL_SHUTDOWN_MS = 15_000;
 export const DAEMON_LOG_MAX_BYTES = 2 * 1024 * 1024;
+export const FATAL_ERROR_LOG_MAX = 10;
 export const AGENT_API_CLOSE_MS = 3_000;
 export const LEDGER_SETTLE_ON_SHUTDOWN_MS = 5_000;
 export const MAX_PENDING_DRIVER_EVENTS_PER_SESSION = 1_000;

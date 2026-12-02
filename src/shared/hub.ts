@@ -143,9 +143,6 @@ export const HUB_HELP_ONLY_COMMANDS = {
   "ask.show": `看全文：${HUB_COMMAND} ask show <编号>`,
   "schedule.show": `看全文和最近几次结果：${HUB_COMMAND} schedule show <编号>`,
   "schedule.edit": `原地修改：${HUB_COMMAND} schedule edit <编号> [--name <名>] [--daily HH:MM | --every 30m|2h] [--stdin]`,
-  "watch.add": `要等外部条件（比如检查通过）再动手，用 ${HUB_COMMAND} watch add 让后台盯着，结果出来叫醒你（用法见 ${HUB_COMMAND} help）。`,
-  "watch.list": `看在盯的条件：${HUB_COMMAND} watch list`,
-  "watch.close": `不用再盯了：${HUB_COMMAND} watch close <编号>`,
 } as const satisfies Partial<Record<HubCommand, string>>;
 
 export type HubHelpOnlyCommand = keyof typeof HUB_HELP_ONLY_COMMANDS;

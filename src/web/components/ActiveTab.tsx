@@ -5,6 +5,7 @@ import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import type { WorkerEntry } from "../selectors.ts";
+import { HEADER_ICON } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
 import { stepTargetOf, type ActiveWork } from "../work-panel-model.ts";
@@ -99,6 +100,67 @@ const GraphSection = memo(function GraphSection({
   );
 });
 
+function WorkerListSection({
+  label,
+  entries,
+  onOpenWorker,
+  onCloseSideChat,
+  closingSideChatIds,
+}: {
+  label: "Side chats" | "Workers";
+  entries: readonly WorkerEntry[];
+  onOpenWorker: (id: ConversationId) => void;
+  onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
+  closingSideChatIds?: ReadonlySet<ConversationId>;
+}): React.ReactElement | null {
+  if (entries.length === 0) return null;
+  return (
+    <section aria-label={label} className="work-panel-section work-panel-section-workers">
+      <div className="work-section-heading mb-2 flex items-center justify-between text-xs font-medium">
+        <span>{label}</span>
+        <span className="tabular-nums">{entries.length}</span>
+      </div>
+      <ul>
+        {entries.map((worker) => {
+          const title = cleanWorkerTitle(worker.title);
+          const status = workerWorkStatusOf(worker);
+          const closable = worker.workerKind === "side_chat" && onCloseSideChat !== undefined;
+          return (
+            <li key={worker.conversationId} className={closable ? "work-worker-item" : "flex min-w-0 items-center"}>
+              <button
+                type="button"
+                aria-label={`${title}, ${WORK_STATUS_LABEL[status]}`}
+                title={worker.title}
+                onClick={() => onOpenWorker(worker.conversationId)}
+                className="work-worker-row h-6.5 min-w-0 flex-1 pointer-coarse:min-h-11"
+              >
+                <WorkStatusIcon status={status} />
+                <span className="min-w-0 flex-1 truncate text-left text-minor font-medium" title={worker.title}>
+                  {title}
+                </span>
+                <ChevronRight className="work-row-chevron size-3.5 shrink-0" aria-hidden="true" />
+              </button>
+              {closable && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6.5 shrink-0 pointer-coarse:size-11"
+                  title="Close side chat"
+                  aria-label={`Close side chat ${title}`}
+                  disabled={closingSideChatIds?.has(worker.conversationId)}
+                  onClick={() => void onCloseSideChat(worker.conversationId)}
+                >
+                  <X {...HEADER_ICON} aria-hidden="true" />
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export const ActiveTab = memo(function ActiveTab({
   work,
   workers,
@@ -120,6 +182,13 @@ export const ActiveTab = memo(function ActiveTab({
 
   return (
     <div className="right-rail-scroll work-panel-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain [contain:layout_style]">
+      <WorkerListSection
+        label="Side chats"
+        entries={sideChats}
+        onOpenWorker={onOpenWorker}
+        onCloseSideChat={onCloseSideChat}
+        closingSideChatIds={closingSideChatIds}
+      />
       {work.graphs.map((graph) => (
         <GraphSection
           key={graph.id}
@@ -131,42 +200,11 @@ export const ActiveTab = memo(function ActiveTab({
           onExpandGraph={onExpandGraph}
         />
       ))}
-      {([["Side chats", sideChats], ["Workers", taskWorkers]] as const).map(([label, entries]) => entries.length > 0 && (
-        <section key={label} aria-label={label} className="work-panel-section work-panel-section-workers">
-          <div className="work-section-heading mb-2 flex items-center justify-between text-xs font-medium">
-            <span>{label}</span>
-            <span className="tabular-nums">{entries.length}</span>
-          </div>
-          <ul>
-            {entries.map((worker) => {
-              const title = cleanWorkerTitle(worker.title);
-              const status = workerWorkStatusOf(worker);
-              return (
-                <li key={worker.conversationId} className="flex min-w-0 items-center">
-                  <button
-                    type="button"
-                    aria-label={`${title}, ${WORK_STATUS_LABEL[status]}`}
-                    title={worker.title}
-                    onClick={() => onOpenWorker(worker.conversationId)}
-                    className="work-worker-row h-6.5 min-w-0 flex-1 pointer-coarse:min-h-11"
-                  >
-                    <WorkStatusIcon status={status} />
-                    <span className="min-w-0 flex-1 truncate text-left text-minor font-medium" title={worker.title}>
-                      {title}
-                    </span>
-                    <ChevronRight className="work-row-chevron size-3.5 shrink-0" aria-hidden="true" />
-                  </button>
-                  {worker.workerKind === "side_chat" && onCloseSideChat && (
-                    <Button variant="ghost" size="icon-sm" className="shrink-0 pointer-coarse:size-11" title="Close side chat"
-                      aria-label={`Close side chat ${title}`} disabled={closingSideChatIds?.has(worker.conversationId)}
-                      onClick={() => void onCloseSideChat(worker.conversationId)}><X className="size-3.5" /></Button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+      <WorkerListSection
+        label="Workers"
+        entries={taskWorkers}
+        onOpenWorker={onOpenWorker}
+      />
     </div>
   );
 });

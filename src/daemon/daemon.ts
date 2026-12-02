@@ -32,8 +32,6 @@ import {
   type Driver,
   type Unsubscribe,
   AGENT_VENDORS,
-  isAgentVendor,
-  vendorFailureOf,
   vendorSpec,
   type AgentVendor,
 } from "../shared/index.ts";
@@ -77,7 +75,8 @@ import {
 } from "./driver/index.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
-import { createObservedQuotaStore, loadPersistedSessionRateLimits, observeDriverQuota } from "./quota/observed-quota.ts";
+import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
+import { createObservedQuotaStore, loadPersistedSessionRateLimits } from "./quota/observed-quota.ts";
 import { createProviderQuota } from "./quota/provider-quota.ts";
 import { vendorTranscriptPath } from "./driver/transcript.ts";
 import type { LedgerOptions } from "./ledger/ledger.ts";
@@ -403,6 +402,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         ) as Record<AgentVendor, VendorCatalogSourceOptions>,
       ),
       onInputsChanged: (vendor) => observedQuota.clearVendor(vendor),
+      onProbeStateChanged: (vendor) => observedQuota.clearVendorAuth(vendor),
       log,
     });
     parts.models = models;
@@ -542,17 +542,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         if (session) commands.update(session, event.commands);
       }),
     );
-    parts.unsubscribe.push(
-      driver.onEvent((sessionId, event) => {
-        const vendor = sessions.get(sessionId)?.vendor;
-        if (!isAgentVendor(vendor)) return;
-        observeDriverQuota(observedQuota, vendor, event);
-        if (event.type === "session.started") models.report(vendor, "available");
-        else if (event.type === "turn.ended" && !event.ok && event.error && vendorFailureOf(event.error.message, vendor)?.kind === "auth") {
-          models.report(vendor, "signed_out");
-        }
-      }),
-    );
+    parts.unsubscribe.push(driver.onEvent(createDriverQuotaObserver({ sessions, models, observedQuota })));
 
     await driver.cleanupStale();
     void sessionScope.sweepStartupOrphans(db);

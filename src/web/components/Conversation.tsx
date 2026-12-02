@@ -203,7 +203,7 @@ export const Conversation = memo(function Conversation({
           )}
         </div>
         <div className={mobile ? "ml-auto flex shrink-0 items-center gap-2" : "chat-head-tools"}>
-          {sideChatPm !== null && <SideChatHeaderButton openCount={openSideChats} pmName={entry.name} active={sideChatActive} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={onSideChatDraft} />}
+          {sideChatPm !== null && <SideChatHeaderButton active={sideChatActive} disabled={!!link?.readOnly || !!link?.waiting} busy={busy} onStartSideChat={onSideChatDraft} />}
           <ConversationTerminalSlot slot="trigger" />
           {toolbar}
         </div>

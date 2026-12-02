@@ -98,18 +98,20 @@ function resolveStartTask(args: StartArgs, bindTarget: WorkerBindTarget | undefi
   const stepHasBrief = bindTarget !== undefined && bindTarget.brief !== null && bindTarget.brief.trim() !== "";
   const explicitTitle = typeof args.title === "string" ? args.title.trim() : "";
   assertHubLimit("worker.title", explicitTitle);
-  const title = explicitTitle !== "" ? normalizeName(explicitTitle, HUB_LIMITS["worker.title"].max)
-    : normalizeWorkerTitle(latest?.title ?? bindTarget?.nodeTitle ?? "");
+  const fallbackTitle = stepHasBrief && bindTarget !== undefined ? bindTarget.nodeTitle : (latest?.title ?? bindTarget?.nodeTitle ?? "");
+  const title = explicitTitle !== ""
+    ? normalizeName(explicitTitle, HUB_LIMITS["worker.title"].max)
+    : normalizeWorkerTitle(fallbackTitle);
   if (title === null) throw fail("invalid", "Worker 的标题不能是空的，也不能带换行等控制字符");
-  if (takeover !== null && takeover.originalTask !== null) {
-    const pmNote = pmNoteOf(args);
-    const task = pmNote === null ? takeover.originalTask : `${takeover.originalTask.trimEnd()}\n\n## 项目经理的补充（换人接手时）\n\n${pmNote.trim()}`;
-    assertHubLimit("worker.task", task);
-    return { title, task, pmNote, stepHasBrief };
-  }
   if (stepHasBrief && bindTarget !== undefined) {
     const pmNote = pmNoteOf(args);
     const task = graphStepTask(bindTarget, bindTarget.brief!, pmNote);
+    assertHubLimit("worker.task", task);
+    return { title, task, pmNote, stepHasBrief };
+  }
+  if (takeover !== null && takeover.originalTask !== null) {
+    const pmNote = pmNoteOf(args);
+    const task = pmNote === null ? takeover.originalTask : `${takeover.originalTask.trimEnd()}\n\n## 项目经理的补充（换人接手时）\n\n${pmNote.trim()}`;
     assertHubLimit("worker.task", task);
     return { title, task, pmNote, stepHasBrief };
   }
@@ -126,7 +128,7 @@ function resolveStartAgent(w: WorkersCtx, caller: PmCaller, args: StartArgs, bin
     assertAgentVendor(bindTarget.vendor);
     checkTargetVendorUsable(w, vendor);
   }
-  const reuseStepModel = bindTarget !== undefined && args.vendor === undefined && bindTarget.vendor === vendor;
+  const reuseStepModel = bindTarget !== undefined && args.vendor === undefined;
   const givenModel = typeof args.model === "string" ? args.model.trim() || null : reuseStepModel ? bindTarget.model : null;
   if (givenModel !== null) assertHubLimit("worker.model", givenModel);
   const givenEffort = args.effort === undefined && reuseStepModel ? bindTarget.effort ?? undefined : args.effort;
@@ -147,6 +149,12 @@ function resolveStartCapabilities(args: StartArgs, bindTarget: WorkerBindTarget 
   return caps;
 }
 
+function inheritsUpstreamWorktree(w: WorkersCtx, bindTarget: WorkerBindTarget | undefined, candidate: WorkerDbRow | null): boolean {
+  if (bindTarget?.base !== "main" || candidate === null || candidate.worktree_path === null) return false;
+  const ownerId = w.db.get<{ id: number }>("SELECT min(id) AS id FROM workers WHERE worktree_path = ?", candidate.worktree_path)?.id;
+  return ownerId !== undefined && !bindTarget.workerIds.includes(ownerId);
+}
+
 function resolveStartWorkspace(
   w: WorkersCtx,
   project: ProjectDbRow,
@@ -160,7 +168,8 @@ function resolveStartWorkspace(
   if (reviewPlan !== null && args.noWorktree === true) {
     throw fail("invalid", `审查步骤只能在 detached 检出被审分支 ${reviewPlan.branch} 的独立审查目录里干活，不能用 --no-worktree`);
   }
-  const inherit = reviewPlan === null ? (takeover?.inherit ?? null) : null;
+  const candidateInherit = takeover?.inherit ?? null;
+  const inherit = reviewPlan === null && !inheritsUpstreamWorktree(w, bindTarget, candidateInherit) ? candidateInherit : null;
   const upstreamInherit =
     args.noWorktree !== true && inherit === null && bindTarget?.workspacePlan.kind === "inherit" ? bindTarget.workspacePlan : null;
   const effectiveInherit =
@@ -228,6 +237,9 @@ function takeoverWorkspaceNote(
   }
   if (bindTarget.workspacePlan.kind === "fork") {
     return `前任没有还能接手的工作目录（已清理或没建成），你在新开的 worktree ${worker.worktree_path}（分支 ${worker.branch}）里，从上游分支 ${bindTarget.workspacePlan.baseBranch} 最新提交开始。${branchNote}`;
+  }
+  if (bindTarget.base === "main" && takeover.inherit !== null) {
+    return `本步已改为从主干新开分支（base: main），不接手上游的工作目录，你在新开的 worktree ${worker.worktree_path}（分支 ${worker.branch}）里，从主文件夹最后一次提交开始。${branchNote}`;
   }
   return `前任没有还能接手的工作目录（已清理或没建成），你在新开的 worktree ${worker.worktree_path}（分支 ${worker.branch}）里，从主文件夹最后一次提交开始。${branchNote}`;
 }

@@ -380,6 +380,26 @@ describe("ActiveTab", () => {
     expect(onExpandGraph).not.toHaveBeenCalled();
   });
 
+  it("places Side chats at the very top of Active above active graphs and standalone Workers", () => {
+    const g = makeGraph(1, "Ship release", [makeNode({ key: "a", title: "Build", status: "running", sortOrder: 0 })]);
+    const workers = [
+      makeWorker({ conversationId: 201, workerId: 201, workerKind: "side_chat", title: "Check deploy timing", activity: "working" }),
+      makeWorker({ conversationId: 202, workerId: 202, workerKind: "task", title: "Fix flaky test", activity: "working" }),
+    ];
+    const { container } = render(
+      <ActiveTab
+        work={activeWorkOf([g], workers)}
+        workers={workers}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+        onCloseSideChat={vi.fn()}
+      />,
+    );
+    const sections = Array.from(container.querySelectorAll("section[aria-label]"), (el) => el.getAttribute("aria-label"));
+    expect(sections).toEqual(["Side chats", "Ship release", "Workers"]);
+  });
+
   it("shows the empty state when nothing is running", () => {
     render(
       <ActiveTab

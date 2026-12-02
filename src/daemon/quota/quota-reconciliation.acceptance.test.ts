@@ -137,13 +137,13 @@ rl.on("line", (line) => {
     await pending;
     expect(service.snapshot().vendors).toEqual([{ vendor: "codex", fetchedAt: NOW, refreshing: false, lastAttempt: { at: NOW, outcome: "ok" } }]);
     expect(fetchedEvents).toEqual([{ vendor: "codex", probedAt: NOW, used: 1 }]);
-    expect(observed.getActive("codex", now)).toMatchObject({ vendor: "codex", source: "fetched" });
+    expect(observed.getActive("codex", { at: now })).toMatchObject({ vendor: "codex", source: "fetched" });
 
     writeFileSync(account, JSON.stringify({ used: 0 }));
     now += QUOTA_REFRESH_MIN_INTERVAL_MS;
     await service.requestRefresh();
     expect(fetchedEvents.at(-1)).toEqual({ vendor: "codex", probedAt: NOW + 2_500 + QUOTA_REFRESH_MIN_INTERVAL_MS, used: 0 });
-    expect(observed.getActive("codex", now)).toBeNull();
+    expect(observed.getActive("codex", { at: now })).toBeNull();
   });
 });
 
@@ -152,25 +152,25 @@ describe("ObservedQuotaStore reconciliation and real rate-limit protection (new 
     "clears stale observed and rate_limit entries for %s once a probe started strictly after observedAt confirms all windows allowed",
     (vendor) => {
       const store = createObservedQuotaStore({ now: () => NOW });
-      store.observeRateLimit(vendor, { status: "rejected", resetsAt: FUTURE_RESET_SEC, windows: {} }, NOW);
-      store.observeTurnError(vendor, CODEX_LIMIT_ERROR, NOW);
-      expect(store.getActive(vendor, NOW + 1_000)).not.toBeNull();
+      store.observeRateLimit(vendor, { status: "rejected", resetsAt: FUTURE_RESET_SEC, windows: {} }, { at: NOW });
+      store.observeTurnError(vendor, CODEX_LIMIT_ERROR, { at: NOW });
+      expect(store.getActiveBuckets(vendor, NOW + 1_000)).not.toHaveLength(0);
 
       // Stale or raced probe that started at or before observedAt must NOT clear the active limit.
       const staleSame: QuotaReconcileOutcome = store.reconcileFetched(vendor, allowedResponse(vendor), NOW, NOW + 1_000);
       const staleOlder: QuotaReconcileOutcome = store.reconcileFetched(vendor, allowedResponse(vendor), NOW - 500, NOW + 1_000);
       expect(staleSame).toBe("unchanged");
       expect(staleOlder).toBe("unchanged");
-      expect(store.getActive(vendor, NOW + 1_000)).not.toBeNull();
+      expect(store.getActiveBuckets(vendor, NOW + 1_000)).not.toHaveLength(0);
 
       // Empty or exhausted newer fetch must NOT clear the active limit; exhausted fetch refreshes recorded state.
       expect(store.reconcileFetched(vendor, { groups: [] }, NOW + 5_000, NOW + 5_500)).toBe("unchanged");
       expect(store.reconcileFetched(vendor, rejectedResponse(vendor), NOW + 5_000, NOW + 5_500)).toBe("recorded");
-      expect(store.getActive(vendor, NOW + 5_500)).not.toBeNull();
+      expect(store.getActiveBuckets(vendor, NOW + 5_500)).not.toHaveLength(0);
 
       // Newer probe started strictly after observedAt with all windows allowed clears the stale lockout immediately.
       expect(store.reconcileFetched(vendor, allowedResponse(vendor), NOW + 6_000, NOW + 6_500)).toBe("cleared");
-      expect(store.getActive(vendor, NOW + 6_500)).toBeNull();
+      expect(store.getActiveBuckets(vendor, NOW + 6_500)).toEqual([]);
     },
   );
 
@@ -179,14 +179,14 @@ describe("ObservedQuotaStore reconciliation and real rate-limit protection (new 
     expect(store.reconcileFetched("claude", rejectedResponse("claude", FUTURE_RESET_SEC), NOW, NOW)).toBe("recorded");
 
     const afterFreshExpiry = NOW + QUOTA_REFRESH_MIN_INTERVAL_MS + 5_000;
-    const cached = store.getActive("claude", afterFreshExpiry);
-    expect(cached).toMatchObject({ vendor: "claude", source: "fetched", resetsAt: FUTURE_RESET_SEC });
+    const cached = store.getActiveBuckets("claude", afterFreshExpiry);
+    expect(cached[0]).toMatchObject({ vendor: "claude", source: "fetched", resetsAt: FUTURE_RESET_SEC });
     const merged = mergeVendorQuota("claude", cached, null, afterFreshExpiry);
     expect(merged).toMatchObject({ status: "limited", source: "fetched", resetsAt: FUTURE_RESET_SEC });
     expect(formatVendorQuotaStatus("available", merged, afterFreshExpiry)).toContain("限额已用完（重置：");
 
     expect(store.reconcileFetched("claude", allowedResponse("claude"), afterFreshExpiry + 1_000, afterFreshExpiry + 1_500)).toBe("cleared");
-    expect(store.getActive("claude", afterFreshExpiry + 1_500)).toBeNull();
+    expect(store.getActiveBuckets("claude", afterFreshExpiry + 1_500)).toEqual([]);
   });
 
   it("observeRateLimit records exhausted windows even when top-level status is allowed and ignores stale allowed events", () => {
@@ -198,13 +198,13 @@ describe("ObservedQuotaStore reconciliation and real rate-limit protection (new 
         five_hour: { utilization: 1, resetsAt: FUTURE_RESET_SEC, status: "rejected" },
         seven_day: { utilization: 0.2, resetsAt: FUTURE_RESET_SEC, status: "allowed" },
       },
-    }, NOW);
-    expect(store.getActive("claude", NOW + 1_000)).toMatchObject({ vendor: "claude", resetsAt: FUTURE_RESET_SEC });
+    }, { at: NOW });
+    expect(store.getActive("claude", { at: NOW + 1_000 })).toMatchObject({ vendor: "claude", resetsAt: FUTURE_RESET_SEC });
 
-    store.observeTurnError("codex", CODEX_LIMIT_ERROR, NOW + 2_000);
-    store.observeRateLimit("codex", { status: "allowed", resetsAt: FUTURE_RESET_SEC, windows: {} }, NOW + 2_000);
-    store.observeRateLimit("codex", { status: "allowed", resetsAt: FUTURE_RESET_SEC, windows: {} }, NOW + 1_500);
-    expect(store.getActive("codex", NOW + 2_500)).not.toBeNull();
+    store.observeTurnError("codex", CODEX_LIMIT_ERROR, { at: NOW + 2_000 });
+    store.observeRateLimit("codex", { status: "allowed", resetsAt: FUTURE_RESET_SEC, windows: {} }, { at: NOW + 2_000 });
+    store.observeRateLimit("codex", { status: "allowed", resetsAt: FUTURE_RESET_SEC, windows: {} }, { at: NOW + 1_500 });
+    expect(store.getActive("codex", { at: NOW + 2_500 })).not.toBeNull();
   });
 
   it("hydrateFromRateLimits restores unexpired session limits on restart and lets startup quota fetch clear reset vendors", () => {
@@ -237,20 +237,20 @@ describe("ObservedQuotaStore reconciliation and real rate-limit protection (new 
     ];
 
     expect(store.hydrateFromRateLimits(persisted, NOW)).toBe(2);
-    expect(store.getActive("codex", NOW)).toMatchObject({ observedAt: NOW - 60_000, resetsAt: FUTURE_RESET_SEC });
-    expect(store.getActive("claude", NOW)).toMatchObject({ observedAt: NOW - 30_000, resetsAt: FUTURE_RESET_SEC });
-    expect(store.getActive("agy", NOW)).toBeNull();
-    expect(store.getActive("cursor", NOW)).toBeNull();
+    expect(store.getActive("codex", { at: NOW })).toMatchObject({ observedAt: NOW - 60_000, resetsAt: FUTURE_RESET_SEC });
+    expect(store.getActive("claude", { at: NOW })).toMatchObject({ observedAt: NOW - 30_000, resetsAt: FUTURE_RESET_SEC });
+    expect(store.getActiveBuckets("agy", NOW)).toEqual([]);
+    expect(store.getActiveBuckets("cursor", NOW)).toEqual([]);
 
     // Startup quota fetch (probedAt = NOW > session.updatedAt) immediately clears Codex if it reset during downtime.
     expect(store.reconcileFetched("codex", allowedResponse("codex"), NOW, NOW + 500)).toBe("cleared");
-    expect(store.getActive("codex", NOW + 500)).toBeNull();
-    expect(store.getActive("claude", NOW + 500)).not.toBeNull();
+    expect(store.getActive("codex", { at: NOW + 500 })).toBeNull();
+    expect(store.getActive("claude", { at: NOW + 500 })).not.toBeNull();
   });
 
   it("mergeVendorQuota respects fetchedProbedAt ordering against observedAt", () => {
     const store = createObservedQuotaStore({ now: () => NOW });
-    const observed = store.observeTurnError("codex", CODEX_LIMIT_ERROR, NOW)!;
+    const observed = [store.observeTurnError("codex", CODEX_LIMIT_ERROR, { at: NOW })!];
     const allowed = allowedResponse("codex");
 
     // Pre-error cached fetched quota must keep status "limited".
@@ -268,7 +268,7 @@ describe("ObservedQuotaStore reconciliation and real rate-limit protection (new 
     for (let round = 0; round < 300; round++) {
       const vendor = AGENT_VENDORS[round % AGENT_VENDORS.length]!;
       now += 1_000;
-      store.observeTurnError(vendor, "HTTP 429: quota exceeded", now);
+      store.observeTurnError(vendor, "HTTP 429: quota exceeded", { at: now });
       if (vendor === "codex" || vendor === "claude" || vendor === "agy") {
         now += 500;
         store.reconcileFetched(vendor, allowedResponse(vendor, now / 1000 + 3600), now, now);
@@ -665,8 +665,8 @@ rl.on("line", (line) => {
 describe("Quota regression checks (unchanged existing rules)", () => {
   it("keeps real active rate-limit protection when no newer allowed fetched quota exists", () => {
     const store = createObservedQuotaStore({ now: () => NOW });
-    store.observeTurnError("codex", CODEX_LIMIT_ERROR, NOW);
-    const merged = mergeVendorQuota("codex", store.getActive("codex", NOW + 1_000), null, NOW + 1_000);
+    store.observeTurnError("codex", CODEX_LIMIT_ERROR, { at: NOW });
+    const merged = mergeVendorQuota("codex", store.getActiveBuckets("codex", NOW + 1_000), null, NOW + 1_000);
     expect(merged?.status).toBe("limited");
     expect(formatVendorQuotaStatus("available", merged, NOW + 1_000)).toContain("限额已用完");
     expect(formatVendorQuotaStatus("signed_out", merged, NOW + 1_000)).toBe("未登录");
@@ -676,7 +676,7 @@ describe("Quota regression checks (unchanged existing rules)", () => {
   it("ignores non-quota turn errors and clears on turn success", () => {
     const store = createObservedQuotaStore({ now: () => NOW });
     expect(store.observeTurnError("codex", "ECONNRESET")).toBeNull();
-    store.observeTurnError("codex", "HTTP 429: rate limit exceeded", NOW);
+    store.observeTurnError("codex", "HTTP 429: rate limit exceeded", { at: NOW });
     expect(store.getActive("codex")).not.toBeNull();
     store.observeTurnSuccess("codex");
     expect(store.getActive("codex")).toBeNull();

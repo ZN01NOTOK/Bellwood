@@ -4,7 +4,14 @@ import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "n
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
-import { DAEMON_LOG_MAX_BYTES, FATAL_SHUTDOWN_MS, LOG_PREFIX, PRODUCT_NAME, SHUTDOWN_TOTAL_MS } from "../shared/index.ts";
+import {
+  DAEMON_LOG_MAX_BYTES,
+  FATAL_ERROR_LOG_MAX,
+  FATAL_SHUTDOWN_MS,
+  LOG_PREFIX,
+  PRODUCT_NAME,
+  SHUTDOWN_TOTAL_MS,
+} from "../shared/index.ts";
 import { resolveHubPaths, type HubPaths } from "../shared/paths.ts";
 import { startDaemon, type DaemonOptions, type RunningDaemon } from "./daemon.ts";
 import {
@@ -17,6 +24,43 @@ import { StartupError } from "./startup-error.ts";
 import { DaemonAlreadyRunningError } from "./store/index.ts";
 
 const DAEMON_LOG_FILE = "daemon.log";
+
+const BROKEN_STDIO_ERROR_CODES = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "EOF",
+  "EBADF",
+  "EIO",
+  "ENXIO",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END",
+]);
+
+function isBrokenStdioError(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && BROKEN_STDIO_ERROR_CODES.has(code);
+}
+
+const guardedStdioStreams = new WeakMap<object, Set<(error: unknown) => void>>();
+
+function guardStdioStream(
+  stream: Pick<NodeJS.WriteStream, "on">,
+  onError: (error: unknown) => void,
+): () => void {
+  let subscribers = guardedStdioStreams.get(stream);
+  if (subscribers === undefined) {
+    subscribers = new Set();
+    // Attach one error listener per process stdio stream so async write EPIPE cannot escalate into uncaughtException.
+    stream.on("error", (error: unknown) => {
+      for (const notify of subscribers!) notify(error);
+    });
+    guardedStdioStreams.set(stream, subscribers);
+  }
+  subscribers.add(onError);
+  return () => {
+    subscribers.delete(onError);
+  };
+}
 
 interface ReloadContract {
   reloadExitCode: number;
@@ -47,7 +91,8 @@ function writeDaemonLog(heading: string, error: unknown, paths: HubPaths): strin
   try {
     mkdirSync(paths.logsDir, { recursive: true });
     rotateIfTooBig(file);
-    appendFileSync(file, `${new Date().toISOString()} ${LOG_PREFIX} ${heading}：\n${inspect(error, { depth: 6 })}\n`);
+    const body = typeof error === "string" ? error : inspect(error, { depth: 6 });
+    appendFileSync(file, `${new Date().toISOString()} ${LOG_PREFIX} ${heading}：\n${body}\n`);
     return file;
   } catch {
     return null;
@@ -96,14 +141,41 @@ export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
   let daemon: RunningDaemon | undefined;
   let stopping = false;
   let fatalSummary: string | undefined; // The fatal line is printed last because the Mac app uses the final stderr line as the crash reason.
+  let stderrBroken = false;
+  let stdoutBroken = false;
+  const unsubscribeStderr = guardStdioStream(process.stderr, (error) => {
+    if (isBrokenStdioError(error)) stderrBroken = true;
+  });
+  const unsubscribeStdout = guardStdioStream(process.stdout, (error) => {
+    if (isBrokenStdioError(error)) stdoutBroken = true;
+  });
+  const safeStderr = (line: string) => {
+    if (stderrBroken) return;
+    try {
+      console.error(line);
+    } catch (error) {
+      if (isBrokenStdioError(error)) stderrBroken = true;
+    }
+  };
+  const safeStdout = (line: string) => {
+    if (stdoutBroken) return;
+    try {
+      console.log(line);
+    } catch (error) {
+      if (isBrokenStdioError(error)) stdoutBroken = true;
+    }
+  };
 
   const stopThenExit = (limitMs: number, reload = false) => {
     stopping = true;
-    void stopWithinLimit(() => daemon!.stop(), limitMs, (line) => console.error(line)).then((code) => {
-      if (fatalSummary !== undefined) console.error(fatalSummary);
-      else if (code === 0) console.error(`${LOG_PREFIX} ${reload ? "已关闭，交给外壳热重启。" : "已关闭。"}`);
-      // A self-reload exits with the reload code even if shutdown fails, so the supervisor restarts immediately instead of treating it as a crash.
-      process.exit(fatalSummary !== undefined ? 1 : reload ? DESKTOP_CONTRACT.reloadExitCode : code);
+    void stopWithinLimit(() => daemon!.stop(), limitMs, safeStderr).then((code) => {
+      try {
+        if (fatalSummary !== undefined) safeStderr(fatalSummary);
+        else if (code === 0) safeStderr(`${LOG_PREFIX} ${reload ? "已关闭，交给外壳热重启。" : "已关闭。"}`);
+      } finally {
+        // A self-reload exits with the reload code even if shutdown fails, so the supervisor restarts immediately instead of treating it as a crash.
+        process.exit(fatalSummary !== undefined ? 1 : reload ? DESKTOP_CONTRACT.reloadExitCode : code);
+      }
     });
   };
   const launchEnv = options.env ?? process.env;
@@ -130,19 +202,37 @@ export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
       : undefined;
   const onSelfReload = () => {
     if (stopping) return;
-    console.error(`${LOG_PREFIX} 正在关闭并热重启……`);
+    safeStderr(`${LOG_PREFIX} 正在关闭并热重启……`);
     stopThenExit(SHUTDOWN_TOTAL_MS, true);
   };
+  let fatalReports = 0;
+  let inFatalReport = false;
   const handleFatal = (error: unknown, origin: FatalErrorOrigin) => {
     fatalSummary ??= `${LOG_PREFIX} 因 ${origin} 退出：${summarizeError(error)}`;
-    try {
-      reportFatalError(error, origin, paths);
-    } catch {
-      // A broken stderr (EPIPE) must not block exit.
+    if (!inFatalReport) {
+      inFatalReport = true;
+      try {
+        if (fatalReports < FATAL_ERROR_LOG_MAX) {
+          fatalReports++;
+          reportFatalError(error, origin, paths, safeStderr);
+        } else if (fatalReports === FATAL_ERROR_LOG_MAX) {
+          fatalReports++;
+          const notice = `关机期间重复致命错误已超过 ${FATAL_ERROR_LOG_MAX} 条，后续不再写入日志。`;
+          writeDaemonLog("致命错误日志已截断", notice, paths);
+          safeStderr(`${LOG_PREFIX} ${notice}`);
+        }
+      } catch {
+        // Fatal reporting failures must not block bounded shutdown or exit.
+      } finally {
+        inFatalReport = false;
+      }
     }
     if (stopping) return; // Let the bounded shutdown finish instead of exiting mid-way and leaving child processes.
-    if (daemon === undefined) process.exit(1);
-    console.error(`${LOG_PREFIX} 先正常关机再退出（最多 ${FATAL_SHUTDOWN_MS / 1000} 秒）。`);
+    if (daemon === undefined) {
+      safeStderr(fatalSummary);
+      process.exit(1);
+    }
+    safeStderr(`${LOG_PREFIX} 先正常关机再退出（最多 ${FATAL_SHUTDOWN_MS / 1000} 秒）。`);
     stopThenExit(FATAL_SHUTDOWN_MS);
   };
   const onUncaughtException = (error: unknown) => handleFatal(error, "uncaughtException");
@@ -154,20 +244,21 @@ export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
   const onSignal = (signal: NodeJS.Signals) => {
     signals++;
     if (signals > 1) {
-      console.error(`${LOG_PREFIX} 又收到 ${signal}，不等了，直接退出。`);
+      safeStderr(`${LOG_PREFIX} 又收到 ${signal}，不等了，直接退出。`);
       process.exit(1);
     }
     if (stopping) {
-      console.error(`${LOG_PREFIX} 收到 ${signal}，已经在关机了，等它关完。`);
+      safeStderr(`${LOG_PREFIX} 收到 ${signal}，已经在关机了，等它关完。`);
       return;
     }
-    console.error(`${LOG_PREFIX} 收到 ${signal}，正在关闭……`);
+    safeStderr(`${LOG_PREFIX} 收到 ${signal}，正在关闭……`);
     stopThenExit(SHUTDOWN_TOTAL_MS);
   };
 
   try {
     daemon = await startDaemon({
       ...options,
+      ...(options.log === undefined ? { log: safeStderr } : {}),
       ...(supervised && options.onSelfReload === undefined ? { onSelfReload } : {}),
       ...(options.onExternalShutdown === undefined ? { onExternalShutdown: () => onSignal("SIGTERM") } : {}),
       desktopWindow: options.desktopWindow ?? createDesktopWindowBridge({ dialogUrl, bridgeToken: dialogToken }),
@@ -176,13 +267,15 @@ export async function runDaemonProcess(options: DaemonOptions): Promise<void> {
   } catch (error) {
     process.off("uncaughtException", onUncaughtException);
     process.off("unhandledRejection", onUnhandledRejection);
-    reportStartupFailure(error, paths);
+    reportStartupFailure(error, paths, safeStderr);
+    unsubscribeStderr();
+    unsubscribeStdout();
     process.exitCode = 1;
     return;
   }
   // Callers treat the login link as readiness and may signal right away; without a listener Node's default action kills the process.
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  console.log(`${PRODUCT_NAME} 已启动，数据目录 ${daemon.paths.home}`);
-  console.log(`在浏览器里打开：${daemon.url}`);
+  safeStdout(`${PRODUCT_NAME} 已启动，数据目录 ${daemon.paths.home}`);
+  safeStdout(`在浏览器里打开：${daemon.url}`);
 }

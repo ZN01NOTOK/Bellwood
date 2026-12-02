@@ -893,5 +893,39 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     expect(await waitForExit(sleeperPid, 5_000)).toBe(true);
     expect(isAlive(sleeperPid)).toBe(false);
   });
+
+  it("classifies standalone Cursor plan/quota notices as quota_exceeded, ignores multi-line prose, and maps RPC upgrade errors", async () => {
+    expect(
+      classifyCursorTurnError(new RequestError(-32603, "Internal error", { message: "Upgrade your plan to continue" })),
+    ).toEqual({
+      subtype: "quota_exceeded",
+      message: "Internal error: Upgrade your plan to continue",
+    });
+
+    const notice = "Upgrade your plan to continue.";
+    const limitNotice = "You've hit your monthly usage limit.";
+    const prose = "The error message says:\nUpgrade your plan to continue.\nTry another model.";
+    const h = setupHarness({
+      script: {
+        turns: [
+          { textChunks: [notice] },
+          { textChunks: [limitNotice] },
+          { textChunks: [prose] },
+        ],
+      },
+    });
+
+    await h.driver.send(1, { messageIds: [1], source: "user", text: "first" });
+    const first = await h.waitForTurnEnd(1);
+    expect(first).toMatchObject({ ok: false, error: { subtype: "quota_exceeded", message: notice } });
+
+    await h.driver.send(1, { messageIds: [2], source: "user", text: "second" });
+    const second = await h.waitForTurnEnd(2);
+    expect(second).toMatchObject({ ok: false, error: { subtype: "quota_exceeded", message: limitNotice } });
+
+    await h.driver.send(1, { messageIds: [3], source: "user", text: "third" });
+    const third = await h.waitForTurnEnd(3);
+    expect(third).toMatchObject({ ok: true });
+  });
 });
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";

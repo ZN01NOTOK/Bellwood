@@ -2,6 +2,7 @@ import type {
   Conversation,
   ConversationId,
   HealthEntry,
+  HealthModule,
   Message,
   MessageId,
   PersonaChangeId,
@@ -52,6 +53,7 @@ import type { TurnSummary } from "./turn.ts";
 export const API_PATHS = {
   auth: "/auth",
   state: "/api/state",
+  dismissHealth: "/api/state/health/dismiss",
   messages: (conversationId: ConversationId) => `/api/conversations/${conversationId}/messages`,
   conversationsLookup: (q: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>
     `/api/conversations/lookup?ids=${(q.ids ?? []).join(",")}&workerIds=${(q.workerIds ?? []).join(",")}`,
@@ -242,6 +244,11 @@ export interface PostMessageRequest {
   text: string;
   attachmentIds?: string[];
   workerPick?: WorkerPick;
+}
+
+export interface DismissHealthRequest {
+  module: HealthModule;
+  vendor?: AgentVendor | null;
 }
 
 export interface PostMessageResponse {

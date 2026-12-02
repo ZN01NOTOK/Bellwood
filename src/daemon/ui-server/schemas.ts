@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AGENT_VENDORS,
   ATTACHMENTS_TOO_MANY_MESSAGE,
+  HEALTH_MODULES,
   LedgerRequestError,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_DECISION_CHOICE_CHARS,
@@ -156,6 +157,13 @@ export function parsePostBody(body: unknown): { clientId: string; text: string; 
 }
 
 export const emptyObjectBodySchema = z.object({}).strict();
+export const dismissHealthBodySchema = z
+  .object({
+    module: z.enum(HEALTH_MODULES),
+    vendor: vendorSchema.nullable().optional(),
+  })
+  .strict()
+  .refine((v) => v.module === "driver" || v.vendor == null, "vendor is only allowed for driver health");
 export const addScheduleBodySchema = z
   .object({
     name: z.unknown().optional(),

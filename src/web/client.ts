@@ -29,6 +29,7 @@ import {
   type DeviceId,
   type DeviceInfo,
   type DevicesResponse,
+  type DismissHealthRequest,
   type AccountStatusView,
   type AnswerApprovalRequest,
   type SetCenterPriorityRequest,
@@ -270,6 +271,7 @@ export function createClient(device: DeviceId | null) {
     searchProjectFiles: (pmId: PmId, folderId: ProjectFolderId | null, query: string, signal: AbortSignal) =>
       request<ProjectFileSearchResponse>(at(API_PATHS.pmFilesSearch(pmId, folderId, query)), { signal }),
     fetchState: (signal?: AbortSignal) => request<StateSnapshot>(at(API_PATHS.state), signal ? { signal } : undefined, SLOW_API_REQUEST_TIMEOUT_MS),
+    postDismissHealth: (body: DismissHealthRequest) => postJson<void>(at(API_PATHS.dismissHealth), body),
     fetchOlderMessages: (conversationId: ConversationId, before: MessageId) =>
       request<MessagesPage>(`${at(API_PATHS.messages(conversationId))}?before=${before}`),
     fetchConversationsLookup: (query: { ids?: readonly ConversationId[]; workerIds?: readonly WorkerId[] }) =>

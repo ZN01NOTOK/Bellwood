@@ -127,7 +127,7 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
 
     render(
       <>
-        <SideChatHeaderButton openCount={1} disabled={false} onStartSideChat={onStart} />
+        <SideChatHeaderButton disabled={false} onStartSideChat={onStart} />
         <BusyDraftSideChatButton visible onMoveDraftToSideChat={onMove} />
         <SideChatReturnPanel
           pmName="Lin"
@@ -138,7 +138,7 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
         />
       </>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Side chat (1 open)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Side chat" }));
     expect(onStart).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).toBeNull();
   });

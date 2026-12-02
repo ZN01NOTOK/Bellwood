@@ -1,17 +1,16 @@
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import {
-  PROVIDER_LOGOUT_TIMEOUT_MS,
-  type ProviderAuthMethodDescriptor,
-  type ProviderAuthTarget,
+import type {
+  ProviderAuthMethodDescriptor,
+  ProviderAuthTarget,
 } from "../../shared/index.ts";
 import { vendorConfigHome } from "../../shared/paths.ts";
 import type { VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
 import {
   readBoundedJsonObject,
-  runShortSubcommand,
   writePrivateFileAtomic,
 } from "../_common/setup/file-helpers.ts";
+import { runLogoutSubcommand } from "../_common/setup/logout.ts";
 import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
 
 const PI_POSIX_INSTALL_URL = "https://pi.dev/install.sh";
@@ -239,19 +238,38 @@ export const piSetupAdapter: VendorSetupAdapter = {
     const authPath = resolvePiAuthJsonPath(ctx);
     if (input?.targetId) {
       const providerId = normalizeTargetId(input.targetId);
-      if (existsSync(authPath)) {
+      const removeFromAuthFile = () => {
+        if (!existsSync(authPath)) return;
         const current = readPiAuthMap(authPath);
+        if (!(providerId in current)) return;
         delete current[providerId];
         writePrivateFileAtomic(authPath, `${JSON.stringify(current, null, 2)}\n`, ctx.platform);
-      }
+      };
       if (ctx.installed()) {
-        await runShortSubcommand(ctx.executablePath(), ["auth", "logout", providerId], {
-          cwd: ctx.userHome,
-          env: ctx.env(),
-          timeoutMs: PROVIDER_LOGOUT_TIMEOUT_MS,
-          purpose: `provider:logout:pi:${providerId}`,
-        }).catch(() => undefined);
+        let cliError: Error | null = null;
+        try {
+          await runLogoutSubcommand({
+            vendorLabel: "Pi",
+            program: ctx.executablePath(),
+            args: ["auth", "logout", providerId],
+            cwd: ctx.userHome,
+            env: ctx.env(),
+            purpose: `provider:logout:pi:${providerId}`,
+            hasRemainingCredentials: () => providerId in readPiAuthMap(authPath),
+            ignoreNonZero: (detail) => /\bunknown provider\b/iu.test(detail),
+          });
+        } catch (err) {
+          cliError = err instanceof Error ? err : new Error(String(err));
+        }
+        removeFromAuthFile();
+        if (cliError !== null) {
+          if (providerId in readPiAuthMap(authPath) || !/\bunknown provider\b/iu.test(cliError.message)) {
+            throw cliError;
+          }
+        }
+        return;
       }
+      removeFromAuthFile();
       return;
     }
 

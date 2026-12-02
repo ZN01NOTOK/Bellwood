@@ -6,6 +6,7 @@ import {
   type ProviderJobSnapshot,
   type ProviderStatusItem,
 } from "../../shared/index.ts";
+import { ApiError } from "../client.ts";
 import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import {
@@ -31,6 +32,28 @@ import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./Se
 import { StatusShimmer } from "./StatusShimmer.tsx";
 import { useProviderSheet } from "../settings-drafts.ts";
 import { ProviderSheetChrome } from "./ProviderSheetChrome.tsx";
+
+const TRANSPORT_OR_AUTH_CODES = new Set([
+  "network",
+  "timeout",
+  "device_offline",
+  "unauthorized",
+  "forbidden_origin",
+  "forbidden_host",
+]);
+const CODE_ONLY_ERROR_RE = /^[a-z_]+$/;
+
+function providerActionError(err: unknown): ErrorLike {
+  if (
+    err instanceof ApiError &&
+    err.raw.trim() !== "" &&
+    !CODE_ONLY_ERROR_RE.test(err.raw) &&
+    (err.code === null || !TRANSPORT_OR_AUTH_CODES.has(err.code))
+  ) {
+    return err.raw;
+  }
+  return errorText(err);
+}
 
 function openExternalBrowserPage(url: string): void {
   try {
@@ -815,7 +838,7 @@ export function ProviderAccountBody({
         onClose();
       }
     } catch (err) {
-      setError(errorText(err));
+      setError(providerActionError(err));
     } finally {
       setBusyAction(null);
     }
@@ -825,10 +848,14 @@ export function ProviderAccountBody({
     setBusyAction("signout");
     setError(null);
     try {
-      await model.logout(item.vendor);
+      const updated = await model.logout(item.vendor);
+      if (updated && updated.installed && updated.canSignOut) {
+        setError(`${item.label} is still signed in. Check CLI credentials or environment variables.`);
+        return;
+      }
       onClose();
     } catch (err) {
-      setError(errorText(err));
+      setError(providerActionError(err));
     } finally {
       setBusyAction(null);
     }

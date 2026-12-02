@@ -2,6 +2,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderAuthMethodDescriptor, ProviderAuthTarget } from "../../shared/index.ts";
 import type { VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
+import { formatLogoutFailure, isEnoentError } from "../_common/setup/logout.ts";
 import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
 import { hasKimiOAuthCredentials } from "./catalog.ts";
 import { KIMI_MAX_CREDENTIAL_ENTRIES } from "./limits.ts";
@@ -39,12 +40,15 @@ function removeKimiOAuthCredentials(kimiHome: string): void {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true }).slice(0, KIMI_MAX_CREDENTIAL_ENTRIES);
-  } catch {
-    return;
+  } catch (err) {
+    if (isEnoentError(err)) return;
+    throw new Error(formatLogoutFailure("Kimi Code", err instanceof Error ? err.message : String(err)));
   }
   // Only the managed Kimi Code login; MCP OAuth tokens live in credentials/mcp/.
   for (const entry of entries) {
-    if (entry.isFile() && entry.name.startsWith("kimi-code") && entry.name.endsWith(".json")) rmSync(join(dir, entry.name), { force: true });
+    if (entry.isFile() && entry.name.startsWith("kimi-code") && entry.name.endsWith(".json")) {
+      rmSync(join(dir, entry.name), { force: true });
+    }
   }
 }
 

@@ -54,8 +54,8 @@ import { BoundedJobLogBuffer, redactProviderLog } from "./redact.ts";
 import type { VendorRuntimeResolver } from "./runtime-resolver.ts";
 
 export class ProviderRequestError extends Error {
-  readonly statusCode: 400 | 403 | 404 | 409;
-  constructor(statusCode: 400 | 403 | 404 | 409, message: string) {
+  readonly statusCode: 400 | 403 | 404 | 409 | 500;
+  constructor(statusCode: 400 | 403 | 404 | 409 | 500, message: string) {
     super(message);
     this.name = "ProviderRequestError";
     this.statusCode = statusCode;
@@ -209,6 +209,33 @@ function snapshotOfAuthFlow(
     error: flow.error,
     expiresAt: flow.expiresAt,
   };
+}
+
+function isLogoutTargetStillConfigured(item: ProviderStatusItem, targetId: string): boolean {
+  for (const method of item.authMethods) {
+    if (method.kind === "api_key" && method.targets) {
+      const target = method.targets.find((t) => t.id === targetId);
+      if (target) return target.configured;
+    }
+  }
+  return false;
+}
+
+function assertSignedOutAfterRefresh(vendor: AgentVendor, item: ProviderStatusItem, targetId: string | undefined): void {
+  if (!item.installed) return;
+  const label = vendorSpec(vendor).label;
+  if (targetId === undefined) {
+    if (item.canSignOut) {
+      throw new ProviderRequestError(
+        500,
+        `${label} is still signed in after sign-out; check CLI credentials or environment variables`,
+      );
+    }
+    return;
+  }
+  if (isLogoutTargetStillConfigured(item, targetId)) {
+    throw new ProviderRequestError(500, `${label} credentials for ${targetId} are still configured after sign-out`);
+  }
 }
 
 export function createProviderManager(options: ProviderManagerOptions): ProviderManager {
@@ -769,13 +796,23 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         }
         await abortAndWaitAuthFlow(slot);
       }
-      await adapter.signOut(
-        buildSetupContext(vendor),
-        req.targetId !== undefined ? { targetId: req.targetId } : undefined,
-      );
+      try {
+        await adapter.signOut(
+          buildSetupContext(vendor),
+          req.targetId !== undefined ? { targetId: req.targetId } : undefined,
+        );
+      } catch (err) {
+        slot.authFlow = null;
+        await refreshVendorAfterChange(vendor, false).catch(() => undefined);
+        const msg = redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 240);
+        log(`[providers] ${vendor} sign-out failed: ${msg}`);
+        throw new ProviderRequestError(500, msg || `${vendorSpec(vendor).label} sign-out failed`);
+      }
       slot.authFlow = null;
       await refreshVendorAfterChange(vendor, false);
-      return buildVendorItem(vendor, ownerKey);
+      const item = await buildVendorItem(vendor, ownerKey);
+      assertSignedOutAfterRefresh(vendor, item, req.targetId);
+      return item;
     },
 
     async close() {

@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
+import { CLAUDE_CONFIG_STATE_DIRS, claudeEnvScript, claudeShimProbeArgs, DEFAULT_ROOT_NAME, isolationEnv, WORK_DIR_PREFIX, claudeScratchRules, mainRepoRoot, pmSandboxInput, pmSandboxProfile, preflight, readDenyProbes, realOr, SANDBOX_EXEC, SHIM_NAMES, writeShims } from "./isolation.ts";
 import { boundedText, markActive } from "./lifecycle.ts";
 import { pruneFailedWork, pruneRuns } from "./report.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
@@ -30,10 +30,10 @@ it("git common-dir 定位真主仓库，依赖 realpath 在禁读后豁免", () 
 });
 it("活跃旧运行和现场不被淘汰，释放后正常删除", () => {
   const runs = join(root, "runs"); const work = join(root, "w");
-  const run = join(runs, "20000101-000000-000-abcdef"); const trial = join(work, "ah-eval-active");
+  const run = join(runs, "20000101-000000-000-abcdef"); const trial = join(work, WORK_DIR_PREFIX + "active");
   mkdirSync(run, { recursive: true }); mkdirSync(trial, { recursive: true });
   const release = markActive(run); const releaseTrial = markActive(trial);
-  for (let i = 0; i < 15; i++) mkdirSync(join(work, "ah-eval-" + i));
+  for (let i = 0; i < 15; i++) mkdirSync(join(work, WORK_DIR_PREFIX + i));
   expect(pruneRuns(runs, Date.now() + 100 * 86400000)).toEqual([]);
   pruneFailedWork(work); expect(existsSync(trial)).toBe(true);
   release(); releaseTrial(); expect(pruneRuns(runs, Date.now() + 100 * 86400000)).toContain(run);
@@ -311,18 +311,19 @@ for (const sandboxed of [false, true]) {
   }, 30_000);
 }
 
-it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测跳过（不因 ENOENT 误拦），真账本、~/.ssh、HANDOVER.md、真仓库仍必探", () => {
+it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测跳过（不因 ENOENT 误拦），真账本、~/.ssh、package.json、真仓库仍必探且不引用 HANDOVER.md", () => {
   const home = join(root, "old-home");
-  const oldCheckout = join(root, "old-checkout"); // 像 9b87864^1：还没有 test/eval/replay
+  const oldCheckout = join(root, "old-checkout"); // 像 9b87864^1：还没有 test/eval
   mkdirSync(oldCheckout, { recursive: true });
   execFileSync("git", ["-C", oldCheckout, "init", "-q"]);
   const input = pmSandboxInput(oldCheckout, { HOME: home });
-  const replay = join(oldCheckout, "test/eval/replay");
+  const replay = join(oldCheckout, "test/eval");
   expect(input.readDenied).toContain(replay);
-  const probes = readDenyProbes({ ...input, readDenied: [...(input.readDenied ?? []), join(input.home, ".agent-hub-eval/runs")] });
+  const probes = readDenyProbes({ ...input, readDenied: [...(input.readDenied ?? []), join(input.home, DEFAULT_ROOT_NAME, "runs")] });
   const byPath = new Map(probes.map((p) => [p.path, p.skip]));
   expect(byPath.get(replay)).toBe(true);
-  for (const required of [join(input.home, ".agent-hub"), join(input.home, ".ssh"), join(input.mainRepo ?? input.realRepo, "HANDOVER.md"), input.realRepo]) {
+  expect(probes.some((p) => p.path.endsWith("HANDOVER.md"))).toBe(false);
+  for (const required of [join(input.home, ".agent-hub"), join(input.home, ".ssh"), join(input.mainRepo ?? input.realRepo, "package.json"), input.realRepo]) {
     expect(byPath.get(required), required).toBe(false);
   }
   // 被测目录有 replay（新提交）时照常严查
@@ -332,4 +333,202 @@ it("旧提交的被测目录没有 test/eval/replay：这条可选禁读探测�
   const profile = pmSandboxProfile({ ...input, readDenied: [join(root, "never-created/test/eval/replay")] });
   expect(profile).toContain(`(subpath "${join(root, "never-created/test/eval/replay")}")`);
   if (canCompile) expect(compileSbpl(profile).status).toBe(0);
+});
+
+it("allows non-claude vendor state dirs while keeping credentials and config read-only", () => {
+  const home = join(root, "vendor-home");
+  const profile = pmSandboxProfile({
+    home,
+    realRepo: join(root, "source"),
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [4317],
+    vendorStateDirs: [join(home, ".codex")],
+    vendorReadonlyFiles: [join(home, ".codex/auth.json"), join(home, ".codex/config.toml")],
+  });
+  const allowIdx = profile.indexOf(`(subpath "${join(home, ".codex")}")`);
+  const denyAuthIdx = profile.indexOf(`(subpath "${join(home, ".codex/auth.json")}")`);
+  const denyCfgIdx = profile.indexOf(`(subpath "${join(home, ".codex/config.toml")}")`);
+  expect(allowIdx).toBeGreaterThan(-1);
+  expect(denyAuthIdx).toBeGreaterThan(allowIdx);
+  expect(denyCfgIdx).toBeGreaterThan(allowIdx);
+  if (canCompile) expect(compileSbpl(profile).status).toBe(0);
+});
+
+it("grants least-privilege /dev/ptmx and com.apple.sandbox.pty slave access without broad /dev/tty writes", () => {
+  const home = join(root, "pty-home");
+  const profile = pmSandboxProfile({
+    home,
+    realRepo: join(root, "source"),
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [4317],
+  });
+  const lines = profile.split("\n");
+  const denyWriteIdx = lines.indexOf("(deny file-write*)");
+  const allowPseudoTtyIdx = lines.indexOf("(allow pseudo-tty)");
+  const deviceWriteIdx = lines.findIndex((l) => l.startsWith("(allow file-write-data ") && l.includes('(literal "/dev/ptmx")') && l.includes('(literal "/dev/tty")'));
+  const denySlaveIdx = lines.indexOf('(deny file-read-data (regex #"^/dev/ttys[0-9]+$"))');
+  const allowOwnSlaveIdx = lines.indexOf('(allow file-read-data file-write-data (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))');
+
+  expect(profile).not.toContain('(regex #"^/dev/tty")');
+  expect(denyWriteIdx).toBeGreaterThan(-1);
+  expect(allowPseudoTtyIdx).toBeGreaterThan(denyWriteIdx);
+  expect(deviceWriteIdx).toBeGreaterThan(denyWriteIdx);
+  expect(denySlaveIdx).toBeGreaterThan(deviceWriteIdx);
+  expect(allowOwnSlaveIdx).toBeGreaterThan(denySlaveIdx);
+  if (canCompile) expect(compileSbpl(profile).status).toBe(0);
+});
+
+it.skipIf(!available)("real macOS sandbox reproduces EPERM without /dev/ptmx and allocates PTYs under pmSandboxProfile and preflight", () => {
+  const dir = mkdtempSync(join(root, "pty-live-"));
+  const home = realOr(join(dir, "home"));
+  const repo = realOr(join(dir, "repo"));
+  const work = realOr(join(dir, "work"));
+  for (const d of [join(home, ".agent-hub"), join(home, ".ssh"), repo, work]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(repo, "package.json"), "{}\n");
+
+  const legacyProfile = [
+    "(version 1)",
+    "(allow default)",
+    "(deny file-write*)",
+    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (regex #"^/dev/tty") (regex #"^/dev/fd/"))',
+  ].join("\n");
+  const legacyProbe = spawnSync(
+    SANDBOX_EXEC,
+    ["-p", legacyProfile, "python3", "-I", "-c", "import errno, os\ntry:\n fd=os.open('/dev/ptmx', os.O_RDWR|os.O_NOCTTY); os.close(fd); print('ALLOW')\nexcept OSError as e:\n print('EPERM=' + str(e.errno == errno.EPERM))"],
+    { encoding: "utf8" },
+  );
+  expect(legacyProbe.status).toBe(0);
+  expect(legacyProbe.stdout.trim()).toBe("EPERM=True");
+
+  const input = {
+    home,
+    realRepo: repo,
+    mainRepo: repo,
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [],
+    writableDirs: [work],
+    projectDirs: [work],
+  };
+  const profile = pmSandboxProfile(input);
+  const openPty = spawnSync(
+    SANDBOX_EXEC,
+    ["-p", profile, "python3", "-I", "-c", "import os, pty\nm, s = pty.openpty()\ntry:\n os.write(s, b'ok')\n assert os.read(m, 2) == b'ok'\n print('PTY_OK')\nfinally:\n os.close(s); os.close(m)"],
+    { encoding: "utf8" },
+  );
+  expect({ status: openPty.status, stdout: openPty.stdout.trim(), stderr: openPty.stderr }).toEqual({ status: 0, stdout: "PTY_OK", stderr: "" });
+
+  const profileFile = join(dir, "pm-sandbox.sb");
+  writeFileSync(profileFile, profile);
+  const check = preflight(profileFile, input, { probeDir: work, evalPid: process.pid, vendor: "agy", cli: process.execPath });
+  expect(check.ok, check.lines.join("\n")).toBe(true);
+  expect(check.lines.some((l) => l.startsWith("✓") && l.includes("PTY"))).toBe(true);
+});
+
+it("exports TMPDIR, TEMP, TMP, and TMPPREFIX in claudeEnvScript and isolationEnv without banned eval names", () => {
+  const dir = mkdtempSync(join(root, "zsh-env-"));
+  const binDir = join(dir, "bin");
+  const tmpDir = join(dir, "tmp");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(tmpDir, { recursive: true });
+
+  const script = claudeEnvScript(binDir, [], tmpDir);
+  expect(script).toContain(`export TMPDIR='${tmpDir}'`);
+  expect(script).toContain(`export TEMP='${tmpDir}'`);
+  expect(script).toContain(`export TMP='${tmpDir}'`);
+  expect(script).toContain(`export TMPPREFIX='${join(tmpDir, "zsh")}'`);
+  expect(script).not.toContain("__eval_shim");
+  expect(claudeEnvScript("/w/ah-ws-1/bin", [], "/w/ah-ws-1/tmp")).not.toMatch(/\beval/i);
+
+  const env = isolationEnv({
+    workDir: dir,
+    binDir,
+    ghDir: join(dir, "gh"),
+    recordFile: join(dir, "rec.jsonl"),
+    originBare: join(dir, "origin.git"),
+    repo: "o/r",
+    routerConfig: { mode: "scripted", node: "/n", fakeClaude: "/f", settingsDir: dir },
+    jq: null,
+  });
+  expect(env.TMPDIR).toBe(tmpDir);
+  expect(env.TEMP).toBe(tmpDir);
+  expect(env.TMP).toBe(tmpDir);
+  expect(env.TMPPREFIX).toBe(join(tmpDir, "zsh"));
+  expect(readFileSync(env.CLAUDE_ENV_FILE!, "utf8")).toBe(script);
+
+  if (existsSync("/bin/zsh")) {
+    const envFile = env.CLAUDE_ENV_FILE!;
+    const snapshot = join(dir, "snap.sh");
+    writeFileSync(snapshot, "export TMPDIR='/nonexistent/tmp'\nexport TMPPREFIX='/nonexistent/zsh'\n");
+    const r = spawnSync(
+      "/bin/zsh",
+      ["-fc", `. '${snapshot}'\n. '${envFile}'\nout=$(cat <<'EOF'\nok\nEOF\n)\nprintf '%s|%s|%s' "$TMPDIR" "$TMPPREFIX" "$out"`],
+      { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: dir } },
+    );
+    expect({ status: r.status, stderr: r.stderr, stdout: r.stdout }).toEqual({
+      status: 0,
+      stderr: "",
+      stdout: `${tmpDir}|${join(tmpDir, "zsh")}|ok`,
+    });
+  }
+});
+
+it.skipIf(!available || !existsSync("/bin/zsh"))("real macOS sandbox fails zsh heredoc without TMPPREFIX and succeeds with TMPPREFIX and preflight", () => {
+  const dir = mkdtempSync(join(root, "zsh-live-"));
+  const home = realOr(join(dir, "home"));
+  const repo = realOr(join(dir, "repo"));
+  const work = realOr(join(dir, "work"));
+  const workTmp = join(work, "tmp");
+  for (const d of [join(home, ".agent-hub"), join(home, ".ssh"), repo, workTmp]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(repo, "package.json"), "{}\n");
+
+  const input = {
+    home,
+    realRepo: repo,
+    mainRepo: repo,
+    realDataDirs: [join(home, ".agent-hub")],
+    claudeConfigDir: join(home, ".claude"),
+    denyExec: [],
+    daemonPorts: [],
+    writableDirs: [work],
+    projectDirs: [work],
+  };
+  const profile = pmSandboxProfile(input);
+  const heredocScript = "cat <<'EOF'\nok\nEOF\n";
+
+  const withoutPrefix = spawnSync(SANDBOX_EXEC, ["-p", profile, "/bin/zsh", "-fc", heredocScript], {
+    encoding: "utf8",
+    env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workTmp },
+  });
+  expect(withoutPrefix.status).not.toBe(0);
+
+  const withPrefix = spawnSync(SANDBOX_EXEC, ["-p", profile, "/bin/zsh", "-fc", heredocScript], {
+    encoding: "utf8",
+    env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: workTmp, TEMP: workTmp, TMP: workTmp, TMPPREFIX: join(workTmp, "zsh") },
+  });
+  expect({ status: withPrefix.status, stdout: withPrefix.stdout.trim(), stderr: withPrefix.stderr }).toEqual({
+    status: 0,
+    stdout: "ok",
+    stderr: "",
+  });
+
+  const profileFile = join(dir, "pm-sandbox.sb");
+  writeFileSync(profileFile, profile);
+  const check = preflight(profileFile, input, { probeDir: work, evalPid: process.pid, vendor: "agy", cli: process.execPath });
+  expect(check.ok, check.lines.join("\n")).toBe(true);
+  expect(check.lines.some((l) => l.startsWith("✓") && l.includes("zsh"))).toBe(true);
+});
+
+it("disables host MCP servers and hooks in claudeShimProbeArgs", () => {
+  const args = claudeShimProbeArgs({ model: "claude-haiku-4-5", prompt: "probe" });
+  expect(args).toContain("--strict-mcp-config");
+  expect(args).toContain("--no-session-persistence");
+  const settingsIdx = args.indexOf("--settings");
+  expect(settingsIdx).toBeGreaterThan(-1);
+  expect(JSON.parse(args[settingsIdx + 1]!)).toEqual({ sandbox: { enabled: false }, disableAllHooks: true });
 });

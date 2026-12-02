@@ -40,6 +40,7 @@ function makeScorecard(runId: string): CapabilityScorecard {
   return {
     schemaVersion: 1,
     runId,
+    vendor: "claude",
     baseRef: "main",
     baseCommit: "11111111",
     headRef: "head",
@@ -58,7 +59,8 @@ function makeScorecard(runId: string): CapabilityScorecard {
       headPassPowK: 1,
       basePassAtK: 1,
       headPassAtK: 1,
-      cacheReadDelta: 0.01,
+      hitDelta: 0,
+      uncachedDelta: -120,
       turnDelta: 0,
       prefixRegressed: false,
       status: "pass",
@@ -71,8 +73,8 @@ function makeScorecard(runId: string): CapabilityScorecard {
   };
 }
 
-describe("unified five-dimension scenario catalog and holdout loader", () => {
-  it("covers all five dimensions, wraps every legacy orchestration scenario, and selects by changed paths", () => {
+describe("unified scenario catalog and holdout loader", () => {
+  it("covers every dimension, wraps every legacy orchestration scenario, and selects by changed paths", () => {
     const catalog: readonly EvalScenarioSpec[] = listProductEvalScenarios();
     for (const dimension of CAPABILITY_DIMENSIONS) {
       expect(catalog.some((s) => s.dimension === dimension)).toBe(true);
@@ -194,7 +196,7 @@ describe("scale-safe one-month fact extraction", () => {
 });
 
 describe("baseline history ledger, restart recovery, and non-collapsed report rendering", () => {
-  it("recovers from a torn trailing JSONL line, upgrades v0 entries, prunes to maxRuns, and renders five dimensions", () => {
+  it("recovers from a torn trailing JSONL line, upgrades v0 entries, prunes to maxRuns, and renders every dimension", () => {
     const ledgerFile = join(tempRoot, "baseline.jsonl");
     const e1: BaselineEntry = {
       schemaVersion: 1,
@@ -241,5 +243,47 @@ describe("baseline history ledger, restart recovery, and non-collapsed report re
       expect(md).toContain(dimension);
     }
     expect(md).not.toMatch(/total score/i);
+  });
+});
+
+describe("legacy ledger rows from the cache share gate", () => {
+  it("reads a row carrying cacheReadDelta and meanCacheReadRatio, fills the per-turn fields, and renders it", () => {
+    const ledgerFile = join(tempRoot, "baseline-legacy-cache.jsonl");
+    const legacyScorecard = {
+      ...makeScorecard("20261130-000000"),
+      vendor: undefined,
+      dimensions: CAPABILITY_DIMENSIONS.filter((d) => d !== "memory").map((dimension) => ({
+        dimension,
+        suite: "regression",
+        basePassPowK: 1,
+        headPassPowK: 1,
+        basePassAtK: 1,
+        headPassAtK: 1,
+        cacheReadDelta: -0.08,
+        turnDelta: 0,
+        prefixRegressed: false,
+        status: "pass",
+        reasons: [],
+      })),
+      scenarioAggregates: [
+        {
+          scenarioId: "s3a-tray",
+          base: { scenarioId: "s3a-tray", dimension: "orchestration", suite: "regression", split: "public", nTotal: 3, nValid: 3, nPassed: 3, nEnvError: 0, envErrorRate: 0, k: 3, passAtK: 1, passPowK: 1, wilsonLow: 0.4, wilsonHigh: 1, meanTurns: 3, meanCacheReadRatio: 0.85, cacheReadRatio: 0.85, allPrefixesStable: true, status: "pass" },
+          head: null,
+        },
+      ],
+    };
+    writeFileSync(ledgerFile, `${JSON.stringify({ schemaVersion: 1, recordedAt: "2026-11-30T00:00:00.000Z", scorecard: legacyScorecard })}\n`);
+
+    const read = readBaselineLedger(ledgerFile);
+    expect(read.entries).toHaveLength(1);
+    expect(read.skippedMalformedLines).toBe(0);
+    const scorecard = read.entries[0]!.scorecard;
+    expect(scorecard.vendor).toBe("claude");
+    expect(scorecard.dimensions.every((d) => d.hitDelta === null && d.uncachedDelta === null)).toBe(true);
+    expect(scorecard.scenarioAggregates[0]?.base?.minHit).toBeNull();
+    const md = renderCapabilityReport(scorecard, { format: "markdown" });
+    expect(md).toContain("| orchestration |");
+    expect(md).not.toContain("cacheRead");
   });
 });

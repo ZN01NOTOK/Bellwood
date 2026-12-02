@@ -221,14 +221,14 @@ export async function probeRealClaudeCli(workDir: string): Promise<RealCliProbeO
     const sessionId = "11111111-2222-4333-8444-555555555555";
     const t1 = await runChildAsync(
       binaryPath,
-      ["-p", "--output-format", "json", "--session-id", sessionId, "--model", "claude-sonnet-4-5", "hello one"],
+      ["-p", "--output-format", "json", "--strict-mcp-config", "--session-id", sessionId, "--model", "claude-sonnet-4-5", "hello one"],
       { cwd: scratchRepo, env, timeoutMs: 30_000 },
     );
     const afterT1 = server.requests();
     if (t1.status === 0 && afterT1.length >= 1) {
       const t2 = await runChildAsync(
         binaryPath,
-        ["-p", "--output-format", "json", "--resume", sessionId, "--model", "claude-sonnet-4-5", "hello two"],
+        ["-p", "--output-format", "json", "--strict-mcp-config", "--resume", sessionId, "--model", "claude-sonnet-4-5", "hello two"],
         { cwd: scratchRepo, env, timeoutMs: 30_000 },
       );
       const allReqs = server.requests();

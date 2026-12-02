@@ -59,7 +59,7 @@ function makeEfficiencyOutcome(
       outputTokens: 20,
       cacheReadTokens: 80,
       cacheWriteTokens: 80,
-      cacheReadRatio: 0.8,
+      turnUsage: [],
       prefixStable,
     },
     promptSha256: null,

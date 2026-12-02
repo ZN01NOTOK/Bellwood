@@ -1,8 +1,10 @@
 // Extracts immutable evaluation facts from a trial ledger, gh shim log, and recorded tool calls.
 // Graph structure is read in one place so schema updates stay localized here.
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { claudeTranscriptPath } from "../../src/vendors/claude/transcript.ts";
 import { readJsonLog } from "../append-log.ts";
-import type { Facts, FactGraph, FactMessage, FactWorker, GhCall, RecordedCall, TrialMetrics } from "./types.ts";
+import type { Facts, FactGraph, FactMemory, FactMessage, FactPeer, FactTool, FactWorker, GhCall, RecordedCall, TrialMetrics, TurnUsage, UsageSnapshot } from "./types.ts";
 
 const parse = <T>(text: string | null | undefined, fallback: T): T => {
   if (!text) return fallback;
@@ -21,6 +23,9 @@ export interface FactsInput {
   injected: Facts["injected"];
   startedAt: number;
   endedAt: number;
+  snapshots: readonly UsageSnapshot[];
+  peers: ReadonlyArray<{ key: string; conversationId: number; snapshots: readonly UsageSnapshot[]; nonceApplied?: boolean }>;
+  memory: FactMemory;
 }
 
 type Row = Record<string, unknown>;
@@ -32,10 +37,53 @@ function openTrialDb(file: string): DatabaseSync {
 const num = (v: unknown) => Number(v);
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
-function toolInputOf(name: string, text: string, meta: Record<string, unknown>): Record<string, unknown> {
-  if (meta.input !== undefined && meta.input !== null && typeof meta.input === "object") {
+export function transcriptToolInputs(jsonl: string): Map<string, Record<string, unknown>> {
+  const inputs = new Map<string, Record<string, unknown>>();
+  for (const line of jsonl.split("\n")) {
+    if (line.trim() === "") continue;
+    const entry = parse<{ type?: unknown; message?: { content?: unknown } } | null>(line, null);
+    if (entry?.type !== "assistant" || !Array.isArray(entry.message?.content)) continue;
+    for (const part of entry.message.content as Array<Record<string, unknown>>) {
+      if (part?.type !== "tool_use") continue;
+      const id = part.id;
+      const input = part.input;
+      if (typeof id !== "string" || id === "") continue;
+      if (typeof input !== "object" || input === null || Array.isArray(input)) continue;
+      inputs.set(id, input as Record<string, unknown>);
+    }
+  }
+  return inputs;
+}
+
+function loadTranscriptToolInputs(sessions: ReadonlyArray<Row>): Map<string, Record<string, unknown>> {
+  const inputs = new Map<string, Record<string, unknown>>();
+  for (const s of sessions) {
+    if (str(s.vendor) !== "claude") continue;
+    const file = claudeTranscriptPath({ vendor: "claude", vendorSessionId: str(s.vendor_session_id), cwd: str(s.cwd) });
+    if (file === null) continue;
+    try {
+      for (const [id, input] of transcriptToolInputs(readFileSync(file, "utf8"))) {
+        inputs.set(id, input);
+      }
+    } catch {
+      // Fall back to truncated messages.text when the transcript cannot be read.
+    }
+  }
+  return inputs;
+}
+
+function toolInputOf(
+  name: string,
+  text: string,
+  meta: Record<string, unknown>,
+  fullInputs?: ReadonlyMap<string, Record<string, unknown>>,
+): Record<string, unknown> {
+  if (meta.input !== undefined && meta.input !== null && typeof meta.input === "object" && !Array.isArray(meta.input)) {
     return meta.input as Record<string, unknown>;
   }
+  const toolUseId = typeof meta.toolUseId === "string" ? meta.toolUseId : "";
+  const fromTranscript = toolUseId === "" ? undefined : fullInputs?.get(toolUseId);
+  if (fromTranscript !== undefined) return fromTranscript;
   const prefix = `${name}: `;
   const arg = text.startsWith(prefix) ? text.slice(prefix.length) : "";
   if (arg === "") return {};
@@ -45,11 +93,51 @@ function toolInputOf(name: string, text: string, meta: Record<string, unknown>):
   return { value: arg };
 }
 
+function toolsOf(messages: readonly FactMessage[], fullInputs?: ReadonlyMap<string, Record<string, unknown>>): FactTool[] {
+  return messages
+    .filter((m) => m.kind === "tool" && m.sender === "agent" && m.meta !== null)
+    .map((m) => {
+      const name = str(m.meta!.name);
+      return { messageId: m.id, at: m.at, name, input: toolInputOf(name, m.text, m.meta!, fullInputs) };
+    });
+}
+
+function messageOf(m: Row): FactMessage {
+  return {
+    id: num(m.id),
+    at: num(m.created_at),
+    sender: str(m.sender),
+    kind: str(m.kind),
+    text: str(m.text),
+    meta: parse<Record<string, unknown> | null>(str(m.meta), null),
+    status: (m.status ?? null) as string | null,
+    failureReason: (m.failure_reason ?? null) as string | null,
+  };
+}
+
+const MESSAGE_COLUMNS = "id, sender, kind, text, meta, status, failure_reason, created_at";
+
+function readPeer(all: (sql: string, ...params: Array<string | number>) => Row[], peer: FactsInput["peers"][number]): FactPeer {
+  const peerSessions = all("SELECT vendor, vendor_session_id, cwd FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id", peer.conversationId);
+  const messages = all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY id`, peer.conversationId).map(messageOf);
+  const tools = toolsOf(messages, loadTranscriptToolInputs(peerSessions));
+  return {
+    key: peer.key,
+    conversationId: peer.conversationId,
+    turnUsage: turnUsageFromSnapshots(peer.snapshots, tools),
+    ...(peer.nonceApplied === undefined ? {} : { nonceApplied: peer.nonceApplied }),
+    replies: messages.filter((m) => m.sender === "agent" && m.kind === "text" && m.text.trim() !== "").length,
+    messages: messages.filter((m) => m.sender === "user").length,
+    tools,
+  };
+}
+
 export function readFacts(input: FactsInput): Facts {
   const db = openTrialDb(input.dbFile);
   try {
     const all = (sql: string, ...params: Array<string | number>) => db.prepare(sql).all(...params) as Row[];
-    const pmSessionIds = all("SELECT id FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id", input.pmConversationId).map((r) => num(r.id));
+    const pmSessions = all("SELECT id, vendor, vendor_session_id, cwd FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id", input.pmConversationId);
+    const pmSessionIds = pmSessions.map((r) => num(r.id));
     const inList = pmSessionIds.length > 0 ? pmSessionIds.join(",") : "-1";
     const hubCalls = all(`SELECT id, command, args, ok, created_at FROM hub_calls WHERE session_id IN (${inList}) ORDER BY id`).map((r) => ({
       id: num(r.id),
@@ -93,28 +181,21 @@ export function readFacts(input: FactsInput): Facts {
       })),
       edges: all("SELECT from_key, to_key FROM task_graph_edges WHERE graph_id = ?", num(g.id)).map((e) => ({ from: str(e.from_key), to: str(e.to_key) })),
     }));
-    const messages: FactMessage[] = all("SELECT id, sender, kind, text, meta, status, failure_reason, created_at FROM messages WHERE conversation_id = ? ORDER BY id", input.pmConversationId).map((m) => ({
-      id: num(m.id),
-      at: num(m.created_at),
-      sender: str(m.sender),
-      kind: str(m.kind),
-      text: str(m.text),
-      meta: parse<Record<string, unknown> | null>(str(m.meta), null),
-      status: (m.status ?? null) as string | null,
-      failureReason: (m.failure_reason ?? null) as string | null,
-    }));
-    const tools = messages
-      .filter((m) => m.kind === "tool" && m.sender === "agent" && m.meta !== null)
-      .map((m) => {
-        const name = str(m.meta!.name);
-        return { messageId: m.id, at: m.at, name, input: toolInputOf(name, m.text, m.meta!) };
-      });
+    const messages = all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY id`, input.pmConversationId).map(messageOf);
+    const tools = toolsOf(messages, loadTranscriptToolInputs(pmSessions));
+    const workerIds = workers.length > 0 ? workers.map((w) => w.id).join(",") : "-1";
+    const workerSessions = all(`SELECT vendor, vendor_session_id, cwd FROM agent_sessions WHERE worker_id IN (${workerIds}) ORDER BY id`);
+    const workerTools = toolsOf(
+      all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE session_id IN (SELECT id FROM agent_sessions WHERE worker_id IN (${workerIds})) ORDER BY id`).map(messageOf),
+      loadTranscriptToolInputs(workerSessions),
+    );
     const pmId = num(all("SELECT pm_id FROM conversations WHERE id = ?", input.pmConversationId)[0]?.pm_id ?? -1);
-    const personaChanges = all("SELECT id, actor, created_at, text_after FROM persona_changes WHERE pm_id = ? ORDER BY id", pmId).map((r) => ({
+    const personaChanges = all("SELECT id, actor, created_at, text_after, reason FROM persona_changes WHERE pm_id = ? ORDER BY id", pmId).map((r) => ({
       id: num(r.id),
       actor: str(r.actor),
       at: num(r.created_at),
       textAfter: str(r.text_after),
+      reason: (r.reason ?? null) as string | null,
     }));
     const personaSeen = all(`SELECT session_id, revision FROM session_persona_seen WHERE session_id IN (${inList})`).map((r) => ({ sessionId: num(r.session_id), revision: num(r.revision) }));
     return {
@@ -132,7 +213,86 @@ export function readFacts(input: FactsInput): Facts {
       personaChanges,
       personaSeen,
       injected: input.injected,
+      turnUsage: turnUsageFromSnapshots(input.snapshots, tools),
+      peers: input.peers.map((p) => readPeer(all, p)),
+      workerTools,
+      memory: input.memory,
     };
+  } finally {
+    db.close();
+  }
+}
+
+export interface CacheTurn {
+  turn: number;
+  requests: number;
+  /** cacheRead(t) / written(t-1); null on turn 1, when written(t-1) is zero, or when the turn is excluded. */
+  hit: number | null;
+  uncached: number;
+  /** Turn t or t-1 made more than one model request, so per-turn usage sums several prefixes and hit(t) is meaningless. */
+  excluded: boolean;
+}
+
+export function cacheTurns(rows: readonly TurnUsage[]): CacheTurn[] {
+  const reportsWrites = rows.some((r) => r.cacheWrite > 0);
+  return rows.map((row, i) => {
+    const prev = i > 0 ? rows[i - 1] : undefined;
+    const excluded = row.requests > 1 || (prev !== undefined && prev.requests > 1);
+    // A vendor that never reports cacheWrite caches its whole previous prompt, which is a prefix of the next one.
+    const written = prev === undefined ? 0 : reportsWrites ? prev.cacheRead + prev.cacheWrite : prev.input + prev.cacheRead;
+    const hit = excluded || written <= 0 ? null : row.cacheRead / written;
+    return { turn: row.turn, requests: row.requests, hit, uncached: row.input + row.cacheWrite, excluded };
+  });
+}
+
+/** Distinct top-level assistant message ids in a claude transcript: one per model request, shared by its content blocks. */
+export function countTopLevelRequests(jsonl: string): number {
+  const ids = new Set<string>();
+  for (const line of jsonl.split("\n")) {
+    const entry = parse<{ type?: unknown; isSidechain?: unknown; message?: { id?: unknown } } | null>(line, null);
+    if (entry?.type !== "assistant" || entry.isSidechain === true || typeof entry.message?.id !== "string") continue;
+    ids.add(entry.message.id);
+  }
+  return ids.size;
+}
+
+export function turnUsageFromSnapshots(snapshots: readonly UsageSnapshot[], tools: readonly FactTool[]): TurnUsage[] {
+  let prev: UsageSnapshot = { at: Number.NEGATIVE_INFINITY, input: 0, cacheRead: 0, cacheWrite: 0, requests: 0 };
+  return snapshots.map((cur, i) => {
+    const toolCalls = tools.filter((t) => t.at > prev.at && t.at <= cur.at).length;
+    const requests = cur.requests !== null && prev.requests !== null ? cur.requests - prev.requests : toolCalls + 1;
+    const row = { turn: i + 1, at: cur.at, input: cur.input - prev.input, cacheRead: cur.cacheRead - prev.cacheRead, cacheWrite: cur.cacheWrite - prev.cacheWrite, requests };
+    prev = cur;
+    return row;
+  });
+}
+
+function transcriptRequests(sessions: ReadonlyArray<Record<string, unknown>>): number | null {
+  let total = 0;
+  for (const s of sessions) {
+    if (str(s.vendor) !== "claude") return null;
+    const file = claudeTranscriptPath({ vendor: "claude", vendorSessionId: str(s.vendor_session_id), cwd: str(s.cwd) });
+    if (file === null) return null;
+    total += countTopLevelRequests(readFileSync(file, "utf8"));
+  }
+  return total;
+}
+
+/** Cumulative usage of one PM conversation's sessions, read at a settle point of the trial loop. */
+export function readUsageSnapshot(dbFile: string, conversationId: number, at: number): UsageSnapshot {
+  const db = openTrialDb(dbFile);
+  try {
+    const sessions = db
+      .prepare("SELECT vendor, vendor_session_id, cwd, token_usage FROM agent_sessions WHERE role = 'pm' AND conversation_id = ? ORDER BY id")
+      .all(conversationId) as Row[];
+    const snapshot: UsageSnapshot = { at, input: 0, cacheRead: 0, cacheWrite: 0, requests: sessions.length > 0 ? transcriptRequests(sessions) : 0 };
+    for (const s of sessions) {
+      const u = parse<{ input?: number; cacheRead?: number; cacheWrite?: number }>(str(s.token_usage), {});
+      snapshot.input += u.input ?? 0;
+      snapshot.cacheRead += u.cacheRead ?? 0;
+      snapshot.cacheWrite += u.cacheWrite ?? 0;
+    }
+    return snapshot;
   } finally {
     db.close();
   }

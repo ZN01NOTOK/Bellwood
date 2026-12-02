@@ -108,6 +108,10 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
   personaChanges: [],
   personaSeen: [],
   injected: [],
+  turnUsage: [],
+  peers: [],
+  workerTools: [],
+  memory: { seed: "", final: null },
   ...over,
 });
 const hubCall = (id: number, command: string, at: number, args: Record<string, unknown> = {}): FactHubCall => ({ id, command, args, ok: true, at });

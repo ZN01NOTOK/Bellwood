@@ -325,7 +325,7 @@ describe("子页", () => {
     const linear = within(mcp).getByRole("switch", { name: "linear" });
     fireEvent.click(linear);
     expect(linear).toHaveAttribute("aria-checked", "false");
-    expect(within(mcp).getByText("Unchecked — will be removed")).toBeInTheDocument();
+    expect(within(mcp).getByText("Will be removed on sync")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)[0]!.body).toEqual({
@@ -379,7 +379,7 @@ describe("子页", () => {
     expect(sw).toHaveAttribute("aria-checked", "false");
     expect(within(mcp).getByText("From Codex")).toBeInTheDocument();
     expect(within(mcp).getByText("ChatGPT app")).toBeInTheDocument();
-    expect(within(mcp).queryByText("Unchecked — will be removed")).toBeNull();
+    expect(within(mcp).queryByText("Will be removed on sync")).toBeNull();
     expect(within(mcp).getByText("Synced")).toBeInTheDocument();
     expect(within(mcp).queryByText("Add")).toBeNull();
 
@@ -405,7 +405,11 @@ describe("子页", () => {
       open();
       fireEvent.click(screen.getByRole("button", { name: /Tokyo/ }));
       let drawer = await screen.findByRole("dialog", { name: "Tokyo" });
-      fireEvent.click(within(drawer).getByRole("button", { name: "Rename…" }));
+      const renameRow = within(drawer).getByRole("button", { name: "Rename…" });
+      expect(renameRow).toHaveAttribute("data-slot", "settings-nav-row");
+      expect(renameRow.className).toContain("h-11");
+      expect(renameRow.className).not.toContain("btn-raised");
+      fireEvent.click(renameRow);
       const input = within(drawer).getByRole("textbox", { name: "Computer name" });
       fireEvent.change(input, { target: { value: "Tokyo box" } });
       fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
@@ -415,7 +419,11 @@ describe("子页", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Tokyo/ }));
       drawer = await screen.findByRole("dialog", { name: "Tokyo" });
-      fireEvent.click(within(drawer).getByRole("button", { name: "Remove computer…" }));
+      const removeRow = within(drawer).getByRole("button", { name: "Remove computer…" });
+      expect(removeRow).toHaveAttribute("data-slot", "settings-nav-row");
+      expect(removeRow.className).toContain("h-11");
+      expect(removeRow.className).not.toContain("btn-raised");
+      fireEvent.click(removeRow);
       const remove = within(drawer).getByRole("button", { name: "Remove" });
       expect(remove.className).toContain("bg-danger");
       expect(remove.className).toContain("h-11");
@@ -588,18 +596,20 @@ describe("子页", () => {
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS * 3));
     expect(api.callsTo("GET", /^\/api\/providers$/)).toHaveLength(getCountOnHome);
 
-    // 重新进入 #/settings/providers，点 Sign in… 拉起底部抽屉保存 API Key
+    // 重新进入 #/settings/providers，点 Sign in… 页内钻取保存 API Key（无底部抽屉）
     fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
     const row0Again = await screen.findByTestId(`provider-row-${v0}`);
     fireEvent.click(within(row0Again).getByRole("button", { name: /Sign in/ }));
-    const drawer = await screen.findByRole("dialog", { name: `Sign in to ${vendorLabel(v0)}` });
-    const keyInput = within(drawer).getByPlaceholderText("sk-...");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Providers" })).toBeInTheDocument();
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    const keyInput = within(detail).getByPlaceholderText("sk-...");
     expect(keyInput.className).toContain("h-11");
     expect(keyInput.className).toContain("w-full");
     expect(keyInput).toHaveAttribute("autocapitalize", "none");
     expect(keyInput).toHaveAttribute("autocorrect", "off");
     expect(keyInput).toHaveAttribute("spellcheck", "false");
-    const saveBtn = within(drawer).getByRole("button", { name: "Save" });
+    const saveBtn = within(detail).getByRole("button", { name: "Save" });
     expect(saveBtn.className).toContain("h-11");
     expect(saveBtn.className).toContain("w-full");
     expect(saveBtn).toBeDisabled();
@@ -607,7 +617,7 @@ describe("子页", () => {
     fireEvent.change(keyInput, { target: { value: "sk-mobile-test" } });
     fireEvent.click(saveBtn);
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/api-key$`))).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeNull());
 
     // 回到一级主页，摘要已变为 "1 ready" 且琥珀点消失
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));

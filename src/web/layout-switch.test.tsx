@@ -479,7 +479,7 @@ describe("layout switch acceptance", () => {
     const user = userEvent.setup();
     const row = await screen.findByTestId("provider-row-claude");
     await user.click(within(row).getByRole("button", { name: "Account for Claude Code" }));
-    await user.click(await screen.findByRole("button", { name: /Sign in with another account/ }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
     let input: HTMLElement;
     const value = "draft entered for test";
     if (method === "API key") {
@@ -490,16 +490,16 @@ describe("layout switch acceptance", () => {
       input = await screen.findByPlaceholderText("Paste code or redirect URL…");
     }
     await user.type(input, value);
-    for (const width of ROUND_TRIPS) {
+    for (const width of [ONE_COLUMN_PX, DESKTOP_PX, 1280, ONE_COLUMN_PX, 1280]) {
       resize(width);
-      const sheet = await screen.findByRole("dialog", { name: "Sign in to Claude Code" });
+      const sheet = await screen.findByRole("region", { name: "Sign in to Claude Code" });
       expect(within(sheet).getByRole("tab", { name: method })).toHaveAttribute("aria-selected", "true");
       expect(sheet).toContainElement(input);
       expect(input).toHaveValue(value);
     }
     const cancels = () => api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/);
     expect(cancels()).toHaveLength(0);
-    await user.click(within(screen.getByRole("dialog", { name: "Sign in to Claude Code" })).getByRole("button", { name: "Close" }));
+    await user.click(within(screen.getByRole("region", { name: "Sign in to Claude Code" })).getByRole("button", { name: "Done" }));
     if (method === "Browser") await waitFor(() => expect(cancels()).toHaveLength(1));
   });
 

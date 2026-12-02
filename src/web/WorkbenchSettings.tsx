@@ -2,7 +2,6 @@ import { memo } from "react";
 import { ChannelsSettings } from "./components/ChannelsSettings.tsx";
 import { ProvidersSettings } from "./components/ProvidersSettings.tsx";
 import type { SettingsBodies } from "./components/SettingsDialog.tsx";
-import { VendorSyncSettings } from "./components/VendorSyncSettings.tsx";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, type DeviceKey } from "./devices.ts";
 import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/MobileSettings.tsx";
@@ -20,7 +19,7 @@ export const settingsBodies = {
   providers: <SurfaceOutlet id="settings:providers" />,
 } satisfies SettingsBodies;
 
-type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & { defaultProviderDevice: DeviceKey };
+type SettingsProps = Omit<MobileSettingsProps, "bodies" | "vendor"> & { defaultProviderDevice: DeviceKey; onClose?: () => void };
 
 export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open = true, quotaReady = false, ...props }: SettingsProps & {
   mobile: boolean;
@@ -35,7 +34,7 @@ export const WorkbenchSettings = memo(function WorkbenchSettings({ mobile, open 
   return open ? <WorkbenchSettingsSurfaces {...props} mobile={mobile} quota={mobile && current ? rows : props.quota} /> : null;
 });
 
-function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, ...props }: SettingsProps & { mobile: boolean }) {
+function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...props }: SettingsProps & { mobile: boolean }) {
   const currentDevice = useClient().device ?? LOCAL_DEVICE;
   const vendorSyncPage = props.section === "vendor-sync";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
@@ -51,7 +50,7 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, ...props }: 
       {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
       {showProviders && (
         <Surface id="settings:providers">
-          <ProvidersSettings mobile={mobile} model={providers} vendorSync={<VendorSyncSettings vendor={vendor} showScan={!mobile} />} />
+          <ProvidersSettings mobile={mobile} model={providers} vendor={vendor} onBack={props.onBack} onClose={onClose} />
         </Surface>
       )}
       {mobile && (

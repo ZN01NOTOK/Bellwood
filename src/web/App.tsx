@@ -390,6 +390,7 @@ function Workbench({
             defaultProviderDevice={c.defaultProviderDevice}
             onOpen={c.openSettingsSection}
             onBack={model.navigation.settingsBack}
+            onClose={model.navigation.closeSettings}
             rename={rename}
           />
         </FleetLooks>

@@ -23,6 +23,7 @@ export function SettingsDialogFixture({ defaultProviderDevice = LOCAL_DEVICE, ..
         rename={rename}
         onOpen={() => {}}
         onBack={() => {}}
+        onClose={() => props.onOpenChange(false)}
       />
       {props.section === "capabilities" && <Surface id="settings:capabilities"><CapabilitiesSettings /></Surface>}
       {props.section === "resources" && <Surface id="settings:resources"><ResourcesSettings /></Surface>}

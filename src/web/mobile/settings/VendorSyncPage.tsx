@@ -23,7 +23,7 @@ function VendorBadges({ badges }: { badges: readonly VendorSyncVendorBadge[] }) 
   );
 }
 
-const Removed = () => <span className="text-xs text-danger">Unchecked — will be removed</span>;
+const Removed = () => <span className="text-xs text-danger">Will be removed on sync</span>;
 
 export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
   const { preview, checkedMcp, checkedSkills, summary, scanning, applying, scanError, isEmptyPreview, previewVendorSync, toggleMcp, toggleSkill } = vendor;

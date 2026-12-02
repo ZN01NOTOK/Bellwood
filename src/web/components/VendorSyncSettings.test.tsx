@@ -86,27 +86,30 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     const scanBtn = screen.getByRole("button", { name: "Scan…" });
     await user.click(scanBtn);
 
-    const dialog = await screen.findByRole("dialog", { name: "Sync preview" });
-    expect(within(dialog).getByText("context7")).toBeVisible();
-    expect(within(dialog).getByText("linear_sse")).toBeVisible();
-    expect(within(dialog).getByText("code-review")).toBeVisible();
-    expect(within(dialog).getByText("slack")).toBeVisible();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeVisible();
+    expect(within(detail).getByText("context7")).toBeVisible();
+    expect(within(detail).getByText("linear_sse")).toBeVisible();
+    expect(within(detail).getByText("code-review")).toBeVisible();
+    expect(within(detail).getByText("slack")).toBeVisible();
     expect(
-      within(dialog).getByText("Bound to provider cloud account; OAuth credentials cannot be synced across providers"),
+      within(detail).getByText("Bound to provider cloud account; OAuth credentials cannot be synced across providers"),
     ).toBeVisible();
 
-    // 严守 ui-standard.md：预览弹窗文本中无任何 "·" 拼接符
-    expect(dialog.textContent).not.toContain("·");
+    // 严守 ui-standard.md：预览详情中无任何 "·" 拼接符与长破折号
+    expect(detail.textContent).not.toContain("·");
+    expect(detail.textContent).not.toContain("—");
 
     // 取消勾选 linear_sse（主动全局删除）
-    const linearSwitch = within(dialog).getByRole("switch", { name: "linear_sse" });
+    const linearSwitch = within(detail).getByRole("switch", { name: "linear_sse" });
     expect(linearSwitch).toHaveAttribute("aria-checked", "true");
     await user.click(linearSwitch);
     expect(linearSwitch).toHaveAttribute("aria-checked", "false");
-    expect(within(dialog).getByText("Unchecked — will be removed")).toBeVisible();
+    expect(within(detail).getByText("Will be removed on sync")).toBeVisible();
 
     // 点击 Sync 提交
-    await user.click(within(dialog).getByRole("button", { name: "Sync" }));
+    await user.click(within(detail).getByRole("button", { name: "Sync" }));
 
     const applyCalls = api.callsTo("POST", /\/api\/vendor-sync\/apply$/);
     expect(applyCalls).toHaveLength(1);
@@ -127,9 +130,9 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     const { unmount } = render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
 
     await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const emptyDialog = await screen.findByRole("dialog", { name: "Sync preview" });
-    expect(within(emptyDialog).getByText("No MCP servers, skills, or cloud connectors found")).toBeVisible();
-    expect(within(emptyDialog).getByRole("button", { name: "Sync" })).toBeDisabled();
+    const emptyDetail = await screen.findByRole("region", { name: "Vendor sync" });
+    expect(within(emptyDetail).getByText("No MCP servers, skills, or cloud connectors found")).toBeVisible();
+    expect(within(emptyDetail).getByRole("button", { name: "Sync" })).toBeDisabled();
     unmount();
 
     api.vendorSyncPreview = () => ({ status: 200, body: samplePreview });
@@ -137,17 +140,17 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
 
     await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Sync preview" });
-    const skillSwitch = within(dialog).getByRole("switch", { name: "code-review" });
+    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+    const skillSwitch = within(detail).getByRole("switch", { name: "code-review" });
     await user.click(skillSwitch);
     expect(skillSwitch).toHaveAttribute("aria-checked", "false");
 
-    await user.click(within(dialog).getByRole("button", { name: "Sync" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("磁盘空间不足，回滚完成");
+    await user.click(within(detail).getByRole("button", { name: "Sync" }));
+    expect(await within(detail).findByRole("alert")).toHaveTextContent("磁盘空间不足，回滚完成");
     expect(skillSwitch).toHaveAttribute("aria-checked", "false");
   });
 
-  it("别家应用自带的 MCP 默认关着、展示来源与原因、不显示 Unchecked — will be removed 且未勾选时不显示 Add 徽章，手动打开后才显示 Add", async () => {
+  it("别家应用自带的 MCP 默认关着、展示来源与原因、不显示移除提示且未勾选时不显示 Add 徽章，手动打开后才显示 Add", async () => {
     const user = userEvent.setup();
     api.vendorSyncPreview = () => ({
       status: 200,
@@ -181,20 +184,20 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
 
     render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
     await user.click(screen.getByRole("button", { name: "Scan…" }));
-    const dialog = await screen.findByRole("dialog", { name: "Sync preview" });
+    const detail = await screen.findByRole("region", { name: "Vendor sync" });
 
-    const sw = within(dialog).getByRole("switch", { name: "node_repl" });
+    const sw = within(detail).getByRole("switch", { name: "node_repl" });
     expect(sw).toHaveAttribute("aria-checked", "false");
-    expect(within(dialog).getByText("From Codex")).toBeVisible();
-    expect(within(dialog).getByText("ChatGPT app")).toBeVisible();
-    expect(within(dialog).queryByText("Unchecked — will be removed")).toBeNull();
+    expect(within(detail).getByText("From Codex")).toBeVisible();
+    expect(within(detail).getByText("ChatGPT app")).toBeVisible();
+    expect(within(detail).queryByText("Will be removed on sync")).toBeNull();
     // 未勾选时只显示已持有的 Codex Synced，不显示误导性的 Claude Code Add
-    expect(within(dialog).getByText("Synced")).toBeVisible();
-    expect(within(dialog).queryByText("Add")).toBeNull();
+    expect(within(detail).getByText("Synced")).toBeVisible();
+    expect(within(detail).queryByText("Add")).toBeNull();
 
     // 手动打开开关后显示 Claude Code Add
     await user.click(sw);
     expect(sw).toHaveAttribute("aria-checked", "true");
-    expect(within(dialog).getByText("Add")).toBeVisible();
+    expect(within(detail).getByText("Add")).toBeVisible();
   });
 });

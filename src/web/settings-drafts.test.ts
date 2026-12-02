@@ -10,8 +10,10 @@ it("keeps one provider sheet in memory, with stable identity until the target or
     const sheet = result.current.sheet;
     rerender();
     expect(result.current.sheet).toBe(sheet);
-    act(() => result.current.setMode("signin"));
-    expect(result.current.sheet).toEqual({ ...sheet, mode: "signin" });
+    act(() => result.current.setMode("signin", true));
+    expect(result.current.sheet).toEqual({ deviceKey: "", vendor: "claude", mode: "signin", returnToAccount: true });
+    act(() => result.current.setMode("account"));
+    expect(result.current.sheet).toEqual({ deviceKey: "", vendor: "claude", mode: "account" });
     act(() => result.current.close());
     expect(result.current.sheet).toBeNull();
     expect(storage).not.toHaveBeenCalled();

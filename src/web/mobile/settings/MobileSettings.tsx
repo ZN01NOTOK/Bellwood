@@ -53,6 +53,7 @@ interface SubpageContext {
 
 interface SubpageSpec {
   title: string;
+  bare?: boolean;
   render: (ctx: SubpageContext) => ReactNode;
   footer?: (ctx: SubpageContext) => ReactNode;
 }
@@ -73,6 +74,7 @@ const SUBPAGES: Record<SettingsSection, SubpageSpec> = {
   updates: { title: "Updates", render: () => <UpdateSettings titled={false} /> },
   providers: {
     title: "Providers",
+    bare: true,
     render: (ctx) => ctx.bodies.providers,
   },
   "vendor-sync": {
@@ -246,9 +248,13 @@ export const MobileSettings = memo(function MobileSettings({
         <SettingsHome notify={notify} devices={devices} quota={quota} vendorSynced={vendor.lastSummary !== null} onOpen={onOpen} />
       </Activity>
       {spec !== null && (
-        <SettingsPage key={section} title={spec.title} onBack={onBack} footer={spec.footer?.(ctx)}>
-          {spec.render(ctx)}
-        </SettingsPage>
+        spec.bare ? (
+          spec.render(ctx)
+        ) : (
+          <SettingsPage key={section} title={spec.title} onBack={onBack} footer={spec.footer?.(ctx)}>
+            {spec.render(ctx)}
+          </SettingsPage>
+        )
       )}
     </div>
   );

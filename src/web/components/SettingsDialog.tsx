@@ -110,6 +110,10 @@ export function SettingsDialog({
       <DialogContent
         title="Settings"
         workspace="page"
+        onEscapeKeyDown={(event) => {
+          const esc = new CustomEvent("settings-escape", { cancelable: true });
+          if (!document.dispatchEvent(esc)) event.preventDefault();
+        }}
         onPointerDownOutside={(event) => {
           // A surface is hosted outside the dialog's React tree, but its outlet is inside the dialog.
           const target = event.detail.originalEvent.target;
@@ -147,17 +151,23 @@ export function SettingsDialog({
           </div>
           {sections.map(({ id, label }) => (
             <TabsContent key={id} value={id} tabIndex={-1} className="shell-sheet shell-sheet-joined flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none max-[719px]:rounded-none">
-              <header data-window-drag className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-5">
-                <h2 className="min-w-0 flex-1 truncate text-title font-semibold">{label}</h2>
-                <DialogClose asChild>
-                  <Button variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close">
-                    <X aria-hidden="true" />
-                  </Button>
-                </DialogClose>
-              </header>
-              <div className="dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 pt-2 pb-6">
-                <div className="info-list mx-auto grid max-w-160 grid-cols-1 content-start">{content[id]}</div>
-              </div>
+              {id === "providers" ? (
+                content[id]
+              ) : (
+                <>
+                  <header data-window-drag className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-5">
+                    <h2 className="min-w-0 flex-1 truncate text-title font-semibold">{label}</h2>
+                    <DialogClose asChild>
+                      <Button variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close">
+                        <X aria-hidden="true" />
+                      </Button>
+                    </DialogClose>
+                  </header>
+                  <div className="dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 pt-2 pb-6">
+                    <div className="info-list mx-auto grid max-w-160 grid-cols-1 content-start">{content[id]}</div>
+                  </div>
+                </>
+              )}
             </TabsContent>
           ))}
         </Tabs>

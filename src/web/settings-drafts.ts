@@ -2,16 +2,30 @@ import { useCallback, useMemo, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 
-interface ProviderSheet {
-  deviceKey: DeviceKey;
-  vendor: AgentVendor;
-  mode: "signin" | "account";
-}
+export type ProviderSheet =
+  | {
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "account";
+    }
+  | {
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "signin";
+      returnToAccount: boolean;
+    };
 
 export function useProviderSheet() {
   const [sheet, open] = useState<ProviderSheet | null>(null);
-  const setMode = useCallback((mode: ProviderSheet["mode"]) => {
-    open((current) => current === null || current.mode === mode ? current : { ...current, mode });
+  const setMode = useCallback((mode: ProviderSheet["mode"], returnToAccount = false) => {
+    open((current) => {
+      if (current === null) return null;
+      if (mode === "account") {
+        return current.mode === "account" ? current : { deviceKey: current.deviceKey, vendor: current.vendor, mode: "account" };
+      }
+      if (current.mode === "signin" && current.returnToAccount === returnToAccount) return current;
+      return { deviceKey: current.deviceKey, vendor: current.vendor, mode: "signin", returnToAccount };
+    });
   }, []);
   const close = useCallback(() => open(null), []);
   return useMemo(() => ({ sheet, open, setMode, close }), [sheet, setMode, close]);

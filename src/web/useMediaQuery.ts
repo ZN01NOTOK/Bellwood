@@ -17,3 +17,4 @@ export function useMediaQuery(query: string): boolean {
 }
 
 export const MOBILE_SHELL_QUERY = "(pointer: coarse) and (max-width: 599px), (pointer: coarse) and (max-height: 599px)";
+export const PROVIDERS_DRILLDOWN_QUERY = "(max-width: 1039px)";

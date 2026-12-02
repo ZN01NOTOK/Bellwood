@@ -11,12 +11,15 @@ import {
   MAX_MESSAGE_BYTES,
   MAX_REWOUND_PENDING_KEYS,
   findRewindableMessage,
+  healthEntryKey,
   isWorkerEndLine,
+  normalizeHealthVendor,
   workerEventOf,
   type Attachment,
   type Change,
   type ConversationId,
   type DeviceInfo,
+  type HealthEntry,
   type MessageId,
   type PostMessageRequest,
   type PmId,
@@ -94,6 +97,7 @@ export class DeviceHub {
   private readonly rewindBarriers = new Map<ConversationId, number>();
   private readonly taskGraphListeners = new Set<(graph: TaskGraph) => void>();
   private readonly stopRequests = new Map<ConversationId, Promise<StopConversationResponse | void>>();
+  private readonly dismissingHealth = new Map<string, Promise<void>>();
   private alive = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private offlineTimer: ReturnType<typeof setTimeout> | undefined;
@@ -269,6 +273,7 @@ export class DeviceHub {
     this.loading = null;
     this.inFlightPosts.clear();
     this.stopRequests.clear();
+    this.dismissingHealth.clear();
     this.taskGraphListeners.clear();
     this.rewindBarriers.clear();
     this.offUnauthorized?.();
@@ -625,6 +630,25 @@ export class DeviceHub {
     } finally {
       this.olderInFlight.delete(conversationId);
     }
+  };
+
+  dismissHealth = (entry: Pick<HealthEntry, "module" | "vendor" | "updatedAt">): Promise<void> => {
+    const vendor = normalizeHealthVendor(entry.module, entry.vendor);
+    const key = healthEntryKey({ module: entry.module, vendor });
+    const existing = this.dismissingHealth.get(key);
+    if (existing !== undefined) return existing;
+    const req = this.client
+      .postDismissHealth({ module: entry.module, ...(vendor === null ? {} : { vendor }) })
+      .then(() => {
+        if (this.alive) {
+          this.dispatch({ type: "healthDismissed", module: entry.module, vendor, expectedUpdatedAt: entry.updatedAt });
+        }
+      })
+      .finally(() => {
+        if (this.dismissingHealth.get(key) === req) this.dismissingHealth.delete(key);
+      });
+    this.dismissingHealth.set(key, req);
+    return req;
   };
 }
 

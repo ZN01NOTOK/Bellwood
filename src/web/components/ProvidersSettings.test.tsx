@@ -628,4 +628,46 @@ describe("桌面端 Settings → Providers", () => {
     expect(within(row).getByText("Not signed in")).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: `Account for ${vendorLabel(vendor)}` })).toBeInTheDocument();
   });
+
+  it("keeps the account dialog open and displays the readable error when sign-out fails", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
+    api.providerAuthLogout = () => ({
+      status: 500,
+      body: { code: "internal", error: "Antigravity sign-out failed: Method not found" },
+    });
+    api.install();
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    const v0 = AGENT_VENDORS[0]!;
+    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    const accountDialog = await screen.findByRole("dialog", { name: vendorLabel(v0) });
+    await user.click(within(accountDialog).getByRole("button", { name: "Sign out" }));
+
+    const alert = await within(accountDialog).findByRole("alert");
+    expect(alert).toHaveTextContent("Antigravity sign-out failed: Method not found");
+    expect(screen.getByRole("dialog", { name: vendorLabel(v0) })).toBeVisible();
+  });
+
+  it("keeps the account dialog open with an error if sign-out returns a provider that is still signed in", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const mixed = makeMixedProviders();
+    const v0 = AGENT_VENDORS[0]!;
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.providerAuthLogout = () => ({ status: 200, body: mixed.providers[0]! });
+    api.install();
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    const accountDialog = await screen.findByRole("dialog", { name: vendorLabel(v0) });
+    await user.click(within(accountDialog).getByRole("button", { name: "Sign out" }));
+
+    const alert = await within(accountDialog).findByRole("alert");
+    expect(alert).toHaveTextContent(/still signed in/i);
+    expect(screen.getByRole("dialog", { name: vendorLabel(v0) })).toBeVisible();
+  });
 });

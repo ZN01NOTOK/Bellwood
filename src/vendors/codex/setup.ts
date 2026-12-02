@@ -14,6 +14,7 @@ import { vendorConfigHome } from "../../shared/paths.ts";
 import type { VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
 import { createBrowserCaptureSession } from "../_common/setup/browser-capture.ts";
 import { readBoundedJsonObject, runShortSubcommand } from "../_common/setup/file-helpers.ts";
+import { runLogoutSubcommand } from "../_common/setup/logout.ts";
 
 const CODEX_POSIX_INSTALL_URL = "https://chatgpt.com/codex/install.sh";
 const CODEX_NPM_PACKAGE = "@openai/codex";
@@ -402,11 +403,14 @@ export const codexSetupAdapter: VendorSetupAdapter = {
   async signOut(ctx) {
     ctx.secrets.remove("codex");
     if (!ctx.installed()) return;
-    await runShortSubcommand(ctx.executablePath(), ["logout"], {
+    await runLogoutSubcommand({
+      vendorLabel: "Codex",
+      program: ctx.executablePath(),
+      args: ["logout"],
       cwd: ctx.userHome,
       env: ctx.env(),
-      timeoutMs: PROVIDER_LOGOUT_TIMEOUT_MS,
       purpose: "provider:logout:codex",
-    }).catch(() => undefined);
+      hasRemainingCredentials: () => inspectCodexAuthFile(ctx).hasFileCreds,
+    });
   },
 };

@@ -1,11 +1,9 @@
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import {
-  PROVIDER_LOGOUT_TIMEOUT_MS,
-  type ProviderAuthMethodDescriptor,
-} from "../../shared/index.ts";
+import type { ProviderAuthMethodDescriptor } from "../../shared/index.ts";
 import type { VendorSetupAdapter, VendorSetupContext } from "../daemon-types.ts";
-import { readBoundedJsonObject, runShortSubcommand } from "../_common/setup/file-helpers.ts";
+import { readBoundedJsonObject } from "../_common/setup/file-helpers.ts";
+import { runLogoutSubcommand } from "../_common/setup/logout.ts";
 import { runCliAuthFlowProcess } from "../_common/setup/spawn-auth-process.ts";
 
 const CURSOR_POSIX_INSTALL_URL = "https://cursor.com/install";
@@ -133,11 +131,14 @@ export const cursorSetupAdapter: VendorSetupAdapter = {
   async signOut(ctx) {
     ctx.secrets.remove("cursor");
     if (!ctx.installed()) return;
-    await runShortSubcommand(ctx.executablePath(), ["logout"], {
+    await runLogoutSubcommand({
+      vendorLabel: "Cursor",
+      program: ctx.executablePath(),
+      args: ["logout"],
       cwd: ctx.userHome,
       env: { ...ctx.env(), ...extraCursorStoreEnv(ctx) },
-      timeoutMs: PROVIDER_LOGOUT_TIMEOUT_MS,
       purpose: "provider:logout:cursor",
-    }).catch(() => undefined);
+      hasRemainingCredentials: () => hasCursorAuthFile(ctx.userHome),
+    });
   },
 };

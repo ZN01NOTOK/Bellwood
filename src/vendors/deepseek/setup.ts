@@ -258,7 +258,9 @@ async function postDeepSeekPlatformJson(
 function cleanDotEnvApiKey(dotEnvPath: string, platform: string): void {
   if (!existsSync(dotEnvPath)) return;
   const raw = readBoundedTextFile(dotEnvPath);
-  if (raw === null) return;
+  if (raw === null) {
+    throw new Error("DeepSeek sign-out failed: could not read .env");
+  }
   const kept = raw
     .split(/\r?\n/u)
     .filter((line) => !/^\s*(?:export\s+)?DEEPSEEK_API_KEY\s*=/u.test(line));
@@ -502,9 +504,14 @@ export const deepseekSetupAdapter: VendorSetupAdapter = {
   },
 
   async signOut(ctx) {
+    ctx.secrets.remove("deepseek");
     const credPath = resolveDeepSeekCredentialsPath(ctx);
     if (existsSync(credPath)) {
-      const doc = parseDeepSeekCredentialsYaml(readBoundedTextFile(credPath));
+      const raw = readBoundedTextFile(credPath);
+      if (raw === null) {
+        throw new Error("DeepSeek sign-out failed: could not read .credentials.yaml");
+      }
+      const doc = parseDeepSeekCredentialsYaml(raw);
       delete doc.refs.DEEPSEEK_API_KEY;
       delete doc.records[ACCOUNT_RECORD_KEY];
       delete doc.records[DEVICE_RECORD_KEY];

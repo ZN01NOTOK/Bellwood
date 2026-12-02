@@ -39,4 +39,15 @@ describe("stopWithinLimit：关机总上限", () => {
     await stopWithinLimit(async () => {}, 30_000, vi.fn());
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("returns 1 without rejecting when the logger throws on timeout or stop failure", async () => {
+    const throwingLog = () => {
+      throw Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    };
+    const timedOut = stopWithinLimit(() => new Promise<void>(() => {}), 5_000, throwingLog);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await timedOut).toBe(1);
+
+    expect(await stopWithinLimit(() => Promise.reject(new Error("stop-boom")), 5_000, throwingLog)).toBe(1);
+  });
 });

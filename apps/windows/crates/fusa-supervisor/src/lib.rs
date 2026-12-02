@@ -8,7 +8,7 @@ pub mod supervisor;
 
 pub use contract::{DesktopContract, EMBEDDED_DESKTOP_CONTRACT_JSON};
 pub use env_path::{
-    build_refreshed_path_env, expand_windows_env_vars, merge_path_entries,
+    build_refreshed_path_env, child_path_prepend_dirs, expand_windows_env_vars, merge_path_entries,
     refresh_current_process_path,
 };
 pub use error::SupervisorError;
@@ -268,6 +268,7 @@ mod tests {
         });
         assert!(rt.verify_runtime_integrity().is_ok());
         assert!(rt.verify_runtime_integrity().is_ok());
+        assert_eq!(child_path_prepend_dirs(&node_exe), vec![node_dir]);
 
         fs::write(&node_exe, b"tampered-node-binary-content").unwrap();
         let err = rt.verify_runtime_integrity().unwrap_err();
@@ -777,7 +778,12 @@ const bootCount = existsSync(bootFile) ? Number(readFileSync(bootFile, "utf8")) 
 writeFileSync(bootFile, String(bootCount));
 writeFileSync(
   join(home, "state", `dialog-env-${bootCount}.json`),
-  JSON.stringify({ dialogUrl, dialogToken }),
+  JSON.stringify({
+    dialogUrl,
+    dialogToken,
+    path: process.env.PATH ?? process.env.Path ?? "",
+    winHelpers: process.env.AGENT_HUB_WIN_HELPERS ?? "",
+  }),
 );
 
 const uiToken = "test_ui_token_0123456789abcdef";
@@ -847,12 +853,13 @@ adminServer.listen(adminEndpoint, () => {
         drop(free_listener);
 
         let contract = DesktopContract::embedded().unwrap();
+        let node_dir = node_bin.parent().unwrap().to_path_buf();
         let rt = NativeDaemonRuntime::new(NativeRuntimeConfig {
             app_data_dir: tmp.path().join("app-data"),
             hub_home_dir: hub_home.clone(),
             node_exe_path: node_bin,
             daemon_root_dir: daemon_dir,
-            win_helpers_dir: bin_dir,
+            win_helpers_dir: bin_dir.clone(),
             manifest_path: None,
             extra_envs: vec![
                 (
@@ -913,6 +920,31 @@ adminServer.listen(adminEndpoint, () => {
             .unwrap();
             assert_eq!(env_json["dialogUrl"], "http://127.0.0.1:59123/pick-folder");
             assert_eq!(env_json["dialogToken"], "dlg_cross_gen_token_abc123");
+            assert_eq!(
+                env_json["winHelpers"].as_str().unwrap(),
+                bin_dir.to_string_lossy().as_ref()
+            );
+            let child_path = env_json["path"].as_str().unwrap();
+            let path_entries: Vec<PathBuf> = std::env::split_paths(child_path).collect();
+            let norm = |p: &Path| {
+                let s = p.to_string_lossy().replace('/', "\\");
+                let trimmed = s.trim_end_matches('\\');
+                if cfg!(windows) {
+                    trimmed.to_ascii_lowercase()
+                } else {
+                    trimmed.to_string()
+                }
+            };
+            assert!(
+                !path_entries.iter().any(|p| norm(p) == norm(&bin_dir)),
+                "daemon PATH must not expose win_helpers_dir ({}), got PATH={child_path}",
+                bin_dir.display()
+            );
+            assert!(
+                path_entries.iter().any(|p| norm(p) == norm(&node_dir)),
+                "daemon PATH must keep node dir ({}), got PATH={child_path}",
+                node_dir.display()
+            );
         }
 
         let stop_started = Instant::now();

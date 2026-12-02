@@ -11,7 +11,7 @@ use fusa_win_helper::pipe_http::{format_http_post, read_http_response};
 use serde::{Deserialize, Serialize};
 
 use crate::contract::DesktopContract;
-use crate::env_path::build_refreshed_path_env;
+use crate::env_path::{build_refreshed_path_env, child_path_prepend_dirs};
 use crate::error::SupervisorError;
 use crate::log::{RotatingLogWriter, StderrTailCollector};
 #[cfg(windows)]
@@ -441,10 +441,7 @@ impl DaemonRuntime for NativeDaemonRuntime {
         stderr_tail: Arc<Mutex<StderrTailCollector>>,
         on_process_exit: Box<dyn FnOnce(Option<i32>) + Send + 'static>,
     ) -> Result<Box<dyn OwnedProcessHandle>, SupervisorError> {
-        let mut prepend_dirs = vec![self.config.win_helpers_dir.clone()];
-        if let Some(node_dir) = self.config.node_exe_path.parent() {
-            prepend_dirs.push(node_dir.to_path_buf());
-        }
+        let prepend_dirs = child_path_prepend_dirs(&self.config.node_exe_path);
         let refreshed_path = build_refreshed_path_env(&prepend_dirs);
 
         let entry_script = self
@@ -664,7 +661,7 @@ impl DaemonRuntime for NativeDaemonRuntime {
                         .status()
                         .map(|s| s.success())
                         .unwrap_or(false);
-                    return Ok(ok);
+                    Ok(ok)
                 }
                 #[cfg(not(unix))]
                 {

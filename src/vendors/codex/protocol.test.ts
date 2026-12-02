@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { TurnUsage } from "../../daemon/driver/usage.ts";
 import { EMPTY_TOKEN_USAGE } from "../../shared/index.ts";
 import { buildReadonlyPolicy } from "../../shared/readonly-policy.ts";
-import { dataDirReadScope } from "../../shared/write-scope.ts";
+import { dataDirReadScope, workerWriteScope } from "../../shared/write-scope.ts";
 import {
+  buildSandboxPolicy,
   buildThreadResumeRequest,
   buildThreadStartRequest,
   buildTurnStartRequest,
@@ -185,32 +186,48 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
   });
 });
 
-describe("只读 Worker 的线程和轮次请求不带 sandbox / sandboxPolicy（codex-cli 0.169.0 实测：带了就换成内置 read-only，权限档的读边界失效）", () => {
-  const session = { cwd: "/Users/u/.agent-hub/worktrees/1/2", model: null, vendorSessionId: "t1", addDirs: [], effort: null };
-  const launch = (readonly: boolean) => ({
-    pluginMcp: null,
-    configuredMcp: null,
-    developerInstructions: "",
-    readonly,
-    readonlyPolicy: readonly ? policy() : null,
-    config: readonly ? codexReadonlyConfig(policy()) : {},
-    skillRoots: [],
-  });
+describe("线程和轮次沙箱策略：PM 用 danger-full-access/dangerFullAccess，带 writeScope 的 Worker 保留 workspace-write/workspaceWrite，OS 沙箱用 externalSandbox，只读不传（codex-cli 0.169.0 实测：带了就换成内置 read-only，权限档的读边界失效）", () => {
+  const session = { cwd: "/Users/u/.agent-hub/worktrees/1/2", model: null, vendorSessionId: "t1", addDirs: ["/Users/u/.agent-hub/state", "/tmp/ext"], effort: null };
+  const scope = workerWriteScope({ role: "worker", dataDir: "/Users/u/.agent-hub", cwd: session.cwd })!;
+  const launch = (mode: "readonly" | "pm" | "worker") => {
+    const base = { promptFile: "/nonexistent", env: {}, fingerprint: `fp-${mode}` };
+    if (mode === "readonly") return readCodexLaunchConfig({ ...base, readonly: policy(), tmpDir: "/tmp/ro" });
+    return readCodexLaunchConfig(mode === "worker" ? { ...base, writeScope: scope } : base);
+  };
   const params = (line: string) => (JSON.parse(line) as { params: Record<string, unknown> }).params;
 
-  it("thread/start、thread/resume：只读不传 sandbox，靠 config 的 default_permissions；普通 Worker 照旧 workspace-write", () => {
+  it("thread/start、thread/resume：只读不传 sandbox；PM 用 danger-full-access；带 writeScope 的 Worker 保留 workspace-write", () => {
     for (const build of [buildThreadStartRequest, buildThreadResumeRequest]) {
-      const ro = params(build(1, session, launch(true)));
+      const ro = params(build(1, session, launch("readonly")));
       expect(ro).not.toHaveProperty("sandbox");
       expect((ro.config as Record<string, unknown>)["default_permissions"]).toBe("hub_readonly");
-      expect(params(build(1, session, launch(false))).sandbox).toBe("workspace-write");
+      expect(params(build(1, session, launch("pm"))).sandbox).toBe("danger-full-access");
+      expect(params(build(1, session, launch("worker"))).sandbox).toBe("workspace-write");
     }
   });
 
-  it("turn/start：只读不传 sandboxPolicy（沿用线程的权限档）；普通 Worker 照旧带", () => {
-    const turn = (readonly: boolean) => params(buildTurnStartRequest(1, { threadId: "t1", combinedText: "hi", session, readonly, osSandboxed: true }));
-    expect(turn(true)).not.toHaveProperty("sandboxPolicy");
-    expect(turn(false).sandboxPolicy).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
+  it("turn/start 与 buildSandboxPolicy：只读不传；OS 沙箱用 externalSandbox；PM 用 dangerFullAccess；vendor_only Worker 保留 workspaceWrite 且过滤受保护目录", () => {
+    const turn = (opts: { readonly: boolean; writeScope?: typeof scope | null; osSandboxed?: boolean }) =>
+      params(buildTurnStartRequest(1, { threadId: "t1", combinedText: "hi", session, ...opts }));
+    expect(turn({ readonly: true, writeScope: scope, osSandboxed: true })).not.toHaveProperty("sandboxPolicy");
+    expect(turn({ readonly: false, writeScope: scope, osSandboxed: true }).sandboxPolicy).toEqual({
+      type: "externalSandbox",
+      networkAccess: "enabled",
+    });
+    expect(turn({ readonly: false, writeScope: null, osSandboxed: false }).sandboxPolicy).toEqual({
+      type: "dangerFullAccess",
+    });
+    expect(turn({ readonly: false, writeScope: scope, osSandboxed: false }).sandboxPolicy).toEqual({
+      type: "workspaceWrite",
+      networkAccess: true,
+      writableRoots: [session.cwd, "/tmp/ext"],
+    });
+    expect(buildSandboxPolicy(session, false, null, false)).toEqual({ type: "dangerFullAccess" });
+    expect(buildSandboxPolicy(session, false, scope, false)).toEqual({
+      type: "workspaceWrite",
+      networkAccess: true,
+      writableRoots: [session.cwd, "/tmp/ext"],
+    });
   });
 });
 

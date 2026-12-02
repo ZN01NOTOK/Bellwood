@@ -291,7 +291,7 @@ function useAuthMethodSelection(item: ProviderStatusItem, isRemoteTarget: boolea
   return { targets, targetId, setTargetId, visibleMethods, methodId, setMethodId, selectedMethod, variantId, setVariantId };
 }
 
-function useAuthFlowWatcher(item: ProviderStatusItem, isRemoteTarget: boolean, onDone: () => void) {
+function useAuthFlowWatcher(item: ProviderStatusItem, onDone: () => void) {
   const watchedFlowIdRef = useRef<string | null>(
     item.authFlow && isProviderAuthFlowActive(item.authFlow.phase) && !item.authFlow.ownedByOtherClient
       ? item.authFlow.flowId
@@ -305,11 +305,11 @@ function useAuthFlowWatcher(item: ProviderStatusItem, isRemoteTarget: boolean, o
       onDone();
       return;
     }
-    if (!isRemoteTarget && flow.phase === "waiting_browser" && flow.authorizeUrl && autoOpenedFlowRef.current !== flow.flowId) {
+    if (flow.phase === "waiting_browser" && flow.authorizeUrl && autoOpenedFlowRef.current !== flow.flowId) {
       autoOpenedFlowRef.current = flow.flowId;
       openExternalBrowserPage(flow.authorizeUrl);
     }
-  }, [item.authFlow, isRemoteTarget, onDone]);
+  }, [item.authFlow, onDone]);
   return { watchedFlowIdRef, autoOpenedFlowRef };
 }
 
@@ -338,7 +338,7 @@ export function ProviderSignInBody({
 }) {
   const selection = useAuthMethodSelection(item, model.isRemoteTarget);
   const { targets, targetId, selectedMethod, variantId } = selection;
-  const { watchedFlowIdRef, autoOpenedFlowRef } = useAuthFlowWatcher(item, model.isRemoteTarget, onDone);
+  const { watchedFlowIdRef, autoOpenedFlowRef } = useAuthFlowWatcher(item, onDone);
   const [apiKey, setApiKey] = useState("");
   const [manualInput, setManualInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -407,7 +407,7 @@ export function ProviderSignInBody({
         onDone();
         return;
       }
-      if (!model.isRemoteTarget && nextFlow.authorizeUrl) {
+      if (nextFlow.phase === "waiting_browser" && nextFlow.authorizeUrl) {
         autoOpenedFlowRef.current = nextFlow.flowId;
         openExternalBrowserPage(nextFlow.authorizeUrl);
       }
@@ -443,8 +443,13 @@ export function ProviderSignInBody({
     onStart: () => void handleStartInteractive(),
   };
 
+  const isDeviceCodeActive =
+    activeFlow !== null &&
+    (activeFlow.phase === "waiting_device_code" || (activeFlow.userCode !== null && activeFlow.authorizeUrl === null));
   const variants = selectedMethod?.kind === "browser_oauth" && (selectedMethod.variants?.length ?? 0) > 1 ? selectedMethod.variants! : null;
-  const oauthPanel = (
+  const oauthPanel = isDeviceCodeActive ? (
+    <DeviceCodePanel {...panel} codeCopy={codeCopy} />
+  ) : (
     <BrowserOAuthPanel
       {...panel}
       remote={model.isRemoteTarget}

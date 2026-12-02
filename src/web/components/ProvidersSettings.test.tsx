@@ -670,4 +670,175 @@ describe("桌面端 Settings → Providers", () => {
     expect(alert).toHaveTextContent(/still signed in/i);
     expect(screen.getByRole("dialog", { name: vendorLabel(v0) })).toBeVisible();
   });
+
+  it("auto-opens the authorize page once in remote mode when clicking Open sign-in page, including when the URL arrives via poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v1 = AGENT_VENDORS[1]!;
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.providerAuthStart = (vendor, body) => {
+      const updated: ProviderStatusItem = {
+        ...mixed.providers.find((p) => p.vendor === vendor)!,
+        authFlow: {
+          flowId: "flow-remote-1",
+          methodId: body.methodId,
+          phase: "waiting_browser",
+          authorizeUrl: "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
+          verificationUrl: null,
+          userCode: null,
+          manualInput: "code_or_callback",
+          ownedByOtherClient: false,
+          error: null,
+          expiresAt: Date.now() + 300_000,
+        },
+      };
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === vendor ? updated : p)) };
+      return { status: 200, body: updated };
+    };
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)],
+      onChanged: vi.fn(),
+    };
+    render(
+      <SettingsDialogFixture
+        open
+        section="providers"
+        defaultProviderDevice={TOKYO_ID}
+        onOpenChange={() => {}}
+        notify={notify}
+        devices={devices}
+      />,
+    );
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await waitFor(() => expect(api.callsTo("GET", new RegExp(`^/d/${TOKYO_ID}/api/providers$`))).toHaveLength(1));
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const dialog = await screen.findByRole("dialog", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(dialog).getByRole("button", { name: "Open sign-in page" }));
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(
+      "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    openSpy.mockClear();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+
+    mixed = makeMixedProviders();
+    api.providerAuthStart = (vendor, body) => {
+      const starting: ProviderStatusItem = {
+        ...mixed.providers.find((p) => p.vendor === vendor)!,
+        authFlow: {
+          flowId: "flow-remote-2",
+          methodId: body.methodId,
+          phase: "starting",
+          authorizeUrl: null,
+          verificationUrl: null,
+          userCode: null,
+          manualInput: "code_or_callback",
+          ownedByOtherClient: false,
+          error: null,
+          expiresAt: Date.now() + 300_000,
+        },
+      };
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === vendor ? starting : p)) };
+      return { status: 200, body: starting };
+    };
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const dialog2 = await screen.findByRole("dialog", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(dialog2).getByRole("button", { name: "Open sign-in page" }));
+    expect(openSpy).not.toHaveBeenCalled();
+
+    mixed = {
+      ...mixed,
+      providers: mixed.providers.map((p) =>
+        p.vendor === v1
+          ? {
+              ...p,
+              authFlow: {
+                ...p.authFlow!,
+                phase: "waiting_browser",
+                authorizeUrl: "https://claude.ai/oauth/authorize?z-polled",
+              },
+            }
+          : p,
+      ),
+    };
+    await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS + 50));
+    await waitFor(() =>
+      expect(openSpy).toHaveBeenCalledExactlyOnceWith(
+        "https://claude.ai/oauth/authorize?z-polled",
+        "_blank",
+        "noopener,noreferrer",
+      ),
+    );
+  });
+
+  it("renders DeviceCodePanel when a browser_oauth flow transitions to waiting_device_code", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v3 = AGENT_VENDORS[3]!;
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.providerAuthStart = (vendor, body) => {
+      const updated: ProviderStatusItem = {
+        ...mixed.providers.find((p) => p.vendor === vendor)!,
+        authFlow: {
+          flowId: "flow-pi-device",
+          methodId: body.methodId,
+          phase: "waiting_device_code",
+          authorizeUrl: null,
+          verificationUrl: "https://auth.openai.com/codex/device",
+          userCode: "EXI1-C76YA",
+          manualInput: "code_or_callback",
+          ownedByOtherClient: false,
+          error: null,
+          expiresAt: Date.now() + 300_000,
+        },
+      };
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === vendor ? updated : p)) };
+      return { status: 200, body: updated };
+    };
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)],
+      onChanged: vi.fn(),
+    };
+    render(
+      <SettingsDialogFixture
+        open
+        section="providers"
+        defaultProviderDevice={TOKYO_ID}
+        onOpenChange={() => {}}
+        notify={notify}
+        devices={devices}
+      />,
+    );
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await waitFor(() => expect(api.callsTo("GET", new RegExp(`^/d/${TOKYO_ID}/api/providers$`))).toHaveLength(1));
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Sign in/ }));
+    const dialog = await screen.findByRole("dialog", { name: `Sign in to ${vendorLabel(v3)}` });
+
+    await user.click(within(dialog).getByRole("combobox", { name: "Model provider" }));
+    await user.click(await screen.findByRole("option", { name: "OpenAI Codex (Configured)" }));
+    const methods = within(dialog).getByRole("tablist", { name: "Sign-in method" });
+    await user.click(within(methods).getByRole("tab", { name: "Browser" }));
+    await user.click(within(dialog).getByRole("button", { name: "Open sign-in page" }));
+
+    expect(await within(dialog).findByTestId("device-user-code")).toHaveTextContent("EXI1-C76YA");
+    expect(within(dialog).getByRole("button", { name: "Copy code" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Open verification page" })).toBeVisible();
+    expect(within(dialog).queryByPlaceholderText("Paste code or redirect URL…")).toBeNull();
+    expect(openSpy).not.toHaveBeenCalled();
+  });
 });

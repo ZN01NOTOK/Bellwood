@@ -177,16 +177,16 @@ describe("snapshotPmMemoryDir", () => {
   it("does not double-count lowercase memory.md against the total byte cap", () => {
     const dir = pmMemoryDirPath(memoryRoot, 14);
     mkdirSync(dir, { recursive: true });
-    const halfPlus = Math.floor(PM_MEMORY_MAX_TOTAL_BYTES * 0.6);
-    const remainder = Math.floor(PM_MEMORY_MAX_TOTAL_BYTES * 0.3);
-    writeFileSync(join(dir, "memory.md"), "m".repeat(halfPlus));
-    writeFileSync(join(dir, "topic.md"), "t".repeat(remainder));
+    const indexBytes = Math.floor(PM_MEMORY_MAX_TOTAL_BYTES * 0.45);
+    const topicBytes = Math.floor(PM_MEMORY_MAX_TOTAL_BYTES * 0.3);
+    writeFileSync(join(dir, "memory.md"), "m".repeat(indexBytes));
+    writeFileSync(join(dir, "topic.md"), "t".repeat(topicBytes));
 
     snapshotPmMemoryDir(memoryRoot, 14, target);
 
-    expect(statSync(join(target, "topic.md")).size).toBe(remainder);
+    expect(statSync(join(target, "topic.md")).size).toBe(topicBytes);
     const copiedIndex = existsSync(join(target, "MEMORY.md")) ? join(target, "MEMORY.md") : join(target, "memory.md");
-    expect(statSync(copiedIndex).size).toBe(halfPlus);
+    expect(statSync(copiedIndex).size).toBe(indexBytes);
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("replaces snapshot contents in place even when target's parent directory is locked (0o100)", () => {

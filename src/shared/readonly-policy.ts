@@ -64,6 +64,11 @@ export interface ReadonlyConnectorCapabilitiesInput {
   readonly deny?: readonly string[];
 }
 
+export interface IsolatedReadDir {
+  readonly root: string;
+  readonly allow?: string;
+}
+
 export interface ReadonlyPolicy {
   secretPaths: string[];
   secretGlobs: string[];
@@ -72,6 +77,7 @@ export interface ReadonlyPolicy {
   protectedRoots?: string[];
   dataDirScope?: DataDirReadScope;
   dataDirDenied?: string[];
+  isolatedReadDir?: IsolatedReadDir;
 }
 
 export const READONLY_SECRET_HOME_PATHS: readonly string[] = [
@@ -112,6 +118,7 @@ export interface ReadonlyPolicyInput {
   connectors?: Partial<ReadonlyPolicy["connectors"]>;
   dataDirScope?: DataDirReadScope;
   dataDirDenied?: readonly string[];
+  isolatedReadDir?: IsolatedReadDir;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -153,6 +160,14 @@ export function buildReadonlyPolicy(input: ReadonlyPolicyInput): ReadonlyPolicy 
       ? {}
       : { dataDirScope: { ...input.dataDirScope, readable: [...input.dataDirScope.readable], connectable: [...input.dataDirScope.connectable] } }),
     ...(input.dataDirDenied === undefined ? {} : { dataDirDenied: [...input.dataDirDenied] }),
+    ...(input.isolatedReadDir === undefined
+      ? {}
+      : {
+          isolatedReadDir: {
+            root: input.isolatedReadDir.root,
+            ...(input.isolatedReadDir.allow === undefined ? {} : { allow: input.isolatedReadDir.allow }),
+          },
+        }),
   };
 }
 

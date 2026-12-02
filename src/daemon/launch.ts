@@ -55,6 +55,7 @@ import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote } from "./
 import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
 import { makeSessionOwnerTag, writeExecutableFileAtomicSync } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
+import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import { prepareRouterSandboxLaunch } from "./router/sandbox.ts";
 import type { RouterTurnPurpose } from "./router/single-turn.ts";
 
@@ -82,6 +83,7 @@ export interface LaunchPreparerOptions {
   workerPlatform?: NodeJS.Platform;
   prepareOsSandbox?: (input: OsSandboxLaunchPrep) => Promise<void>;
   sessionTmp: Pick<SessionTmpStore, "allocate">;
+  sideChatMemory?: Pick<SideChatMemoryStore, "root" | "allocate" | "get">;
   sessionTagNonce?: string;
   parentSessionTag?: string;
 }
@@ -157,6 +159,7 @@ async function prepareRouterLaunch(
     homeDir: string;
     prepareOsSandbox: (input: OsSandboxLaunchPrep) => Promise<void>;
     tmpDir: string;
+    sideChatMemoryRoot: string;
     ownerTag: string;
     ownerEnv: string;
   },
@@ -177,6 +180,7 @@ async function prepareRouterLaunch(
     vendorAvailability: options.vendorAvailability?.(),
     purpose: options.routerPurposeOf?.(session.id) ?? "dispatch",
     tmpDir: env.tmpDir,
+    sideChatMemoryRoot: env.sideChatMemoryRoot,
     ownerTag: env.ownerTag,
     ownerEnv: env.ownerEnv,
     ...(capabilities === undefined ? {} : { capabilities }),
@@ -195,13 +199,29 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
   const homeDir = realpathOr(options.homeDir ?? homedir());
   const prepareOsSandbox = options.prepareOsSandbox ?? ((input: OsSandboxLaunchPrep) => prepareOsSandboxForLaunch(input));
   const tagNonce = options.sessionTagNonce ?? randomBytes(6).toString("hex");
+  let fallbackSideChatMemory: SideChatMemoryStore | undefined;
+  const resolveSideChatMemory = (): Pick<SideChatMemoryStore, "root" | "allocate" | "get"> => {
+    if (options.sideChatMemory !== undefined) return options.sideChatMemory;
+    if (fallbackSideChatMemory === undefined) {
+      fallbackSideChatMemory = createSideChatMemoryStore({ ledgerFile: join(realpathOr(stateDir), "side-chat-memory.json") });
+    }
+    return fallbackSideChatMemory;
+  };
   return async (session) => {
     const basePath = resolveBasePath();
     const ownerTag = `s${session.id}:${tagNonce}`;
     const ownerEnv = makeSessionOwnerTag(session.id, tagNonce, options.parentSessionTag ?? process.env[ENV_SESSION_OWNER_TAG]);
     if (session.role === "assistant") {
       const tmpDir = options.sessionTmp.allocate(session.id);
-      return prepareRouterLaunch(options, session, { basePath, homeDir, prepareOsSandbox, tmpDir, ownerTag, ownerEnv });
+      return prepareRouterLaunch(options, session, {
+        basePath,
+        homeDir,
+        prepareOsSandbox,
+        tmpDir,
+        sideChatMemoryRoot: resolveSideChatMemory().root,
+        ownerTag,
+        ownerEnv,
+      });
     }
     const osSandboxed = typeof options.osSandboxed === "function" ? options.osSandboxed() : (options.osSandboxed ?? osSandboxAvailable());
     const ctx = getLaunchContext(session.id);
@@ -217,19 +237,21 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     if (normalizePathForComparison(realDir) !== normalizePathForComparison(dir)) throw new Error("Unexpected symlink in session launch directory");
     const pmMemoryRoot = options.pmMemoryDir ?? join(stateDir, "pm-memory");
     const isSideChat = ctx.worker?.kind === "side_chat";
-    // A side chat's sandbox denies the data directory, so it reads a frozen copy of the PM memory inside its own launch dir.
-    const sideChatMemoryDir = join(realDir, "pm-memory");
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
-    if (ctx.worker?.kind === "side_chat") {
+    if (isSideChat) {
       if (!vendor || !readonly || ctx.worker.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
       const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
         readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
       if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
     }
-    const sideChatSnapshotReady = isSideChat && existsSync(promptFile) && existsSync(sideChatMemoryDir);
-    if (isSideChat && !sideChatSnapshotReady) snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
-    const seat = agentSeatOf(ctx, isSideChat ? sideChatMemoryDir : pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
+    const sideChatMemory = resolveSideChatMemory();
+    // Side chats read a frozen snapshot outside <dataDir>/state so state/ remains one static denied directory.
+    const sideChatAlloc = isSideChat ? sideChatMemory.allocate(session.id) : null;
+    const sideChatMemoryDir = sideChatAlloc?.path;
+    const sideChatSnapshotReady = sideChatAlloc !== null && !sideChatAlloc.created && existsSync(promptFile);
+    if (sideChatMemoryDir !== undefined && !sideChatSnapshotReady) snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
+    const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
     const promptVendor = launchVendorOf(ctx);
     const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };
     const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
@@ -245,9 +267,11 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
             stateDir,
             ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: [dataDir, ...extraRoots] } : {}),
             dataDirScope,
-            dataDirDenied: dataDirDenyList(
-              toolLayerReadScope(dataDirScope, sessionReadable.launchDir, isSideChat ? [sideChatMemoryDir] : []),
-            ),
+            dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, sessionReadable.launchDir)),
+            isolatedReadDir:
+              sideChatMemoryDir === undefined
+                ? { root: sideChatMemory.root }
+                : { root: sideChatMemory.root, allow: sideChatMemoryDir },
           });
     const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
     const readConnectors = async (caps?: SessionCapabilities, snapshot?: CapabilityInventory) => {
@@ -318,6 +342,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           role,
           dataDir,
           ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: extraRoots } : {}),
+          deniedRoots: [sideChatMemory.root],
           cwd: session.cwd,
           addDirs: sessionReadable.extraReadable,
           launchDir: sessionReadable.launchDir,
@@ -330,7 +355,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     let runtimeEnv: Readonly<Record<string, string>> = {};
     if (launchBinDir && tmpDir) {
       const bounds = {
-        protectedRoots: [dataDir, ...extraRoots ?? []],
+        protectedRoots: [dataDir, sideChatMemory.root, ...extraRoots ?? []],
         secretPaths: (readonlyPolicy ?? buildReadonlyPolicy({ homeDir, stateDir, env })).secretPaths,
       };
       runtimeEnv = prepareSandboxRuntime({ mode: readonly ? "worker_readonly" : "worker_normal", platform, tmpDir,

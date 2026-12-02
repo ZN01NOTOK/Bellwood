@@ -26,6 +26,7 @@ export interface HubPaths {
   lockFile: string;
   childProcessesFile: string;
   sessionTmpFile: string;
+  sideChatMemoryFile: string;
   uiTokenFile: string;
   providerSecretsFile: string;
   feishuSecretsFile: string;
@@ -104,6 +105,7 @@ export function resolveHubPaths(
     lockFile: joinForBase(stateDir, "lock"),
     childProcessesFile: joinForBase(stateDir, "child-processes.json"),
     sessionTmpFile: joinForBase(stateDir, "session-tmp.json"),
+    sideChatMemoryFile: joinForBase(stateDir, "side-chat-memory.json"),
     uiTokenFile: joinForBase(stateDir, "ui-token"),
     providerSecretsFile: joinForBase(stateDir, "provider-secrets.json"),
     feishuSecretsFile: joinForBase(stateDir, "feishu-secrets.json"),

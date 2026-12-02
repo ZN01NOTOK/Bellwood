@@ -29,6 +29,7 @@ import { isPathInsideOrEqual } from "./platform/index.ts";
 import { piReadonlySandboxInput } from "../vendors/pi/readonly.ts";
 import { projectWorktreesDir } from "../shared/paths.ts";
 import { createLaunchPreparer } from "./launch.ts";
+import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import { taskGraphSkillFile } from "./task-graph-skill.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
 import { buildFingerprintPrompt, buildSystemPrompt } from "./prompt.ts";
@@ -774,6 +775,15 @@ describe("prepareLaunch（M2、M3）", () => {
   });
 
   describe("侧聊记忆副本、全厂商沙箱隔离与快照冻结（F1/F3/F4/M8/M9）", () => {
+    const stores: SideChatMemoryStore[] = [];
+    afterEach(async () => {
+      for (const store of stores.splice(0)) await store.sweepOrphans(new Set());
+    });
+    const makeSideChatMemory = (stateDir: string) => {
+      const store = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: `${dir}-session-tmp` });
+      stores.push(store);
+      return store;
+    };
     const sideChatContext = (vendor: AgentSessionRow["vendor"], persona: string): LaunchContext => ({
       ...workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null }),
       pm: { id: 1, name: "林", persona },
@@ -781,7 +791,7 @@ describe("prepareLaunch（M2、M3）", () => {
       vendor: vendor as LaunchContext["vendor"],
     });
 
-    it("Claude 侧聊在 POSIX 与 Windows 下都放行 state/launch/<session>/pm-memory 副本，同时禁读 state/pm-memory、库、其他会话与自身 prompt.md/settings.json", async () => {
+    it("Claude 侧聊在 POSIX 与 Windows 下将副本迁出 state/，整目录静态禁读 state/ 同时允许只读自身副本并禁止写入副本", async () => {
       const stateDir = join(dir, "state");
       const pmMemoryDir = join(stateDir, "pm-memory");
       const repo = join(dir, "repo");
@@ -791,6 +801,7 @@ describe("prepareLaunch（M2、M3）", () => {
       writeFileSync(join(pmMemoryDir, "1", "MEMORY.md"), "- [index] notes/release.md — 发版说明\n");
       writeFileSync(join(pmMemoryDir, "1", "notes", "release.md"), "RELEASE_NOTES");
       writeFileSync(join(pmMemoryDir, "1", ".env"), "SECRET_KEY=1");
+      const sideChatMemory = makeSideChatMemory(stateDir);
 
       registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
       try {
@@ -799,6 +810,7 @@ describe("prepareLaunch（M2、M3）", () => {
           contexts.set(sid, sideChatContext("claude", "- [index] notes/release.md — 发版说明"));
           const prepare = createLaunchPreparer({
             sessionTmp,
+            sideChatMemory,
             launchDir,
             dataDir: dir,
             stateDir,
@@ -815,7 +827,9 @@ describe("prepareLaunch（M2、M3）", () => {
             prepareOsSandbox: async () => {},
           });
           const files = await prepare({ ...row(sid, repo, "worker"), vendor: "claude" });
-          const copyDir = join(launchDir, String(sid), "pm-memory");
+          const copyDir = sideChatMemory.get(sid)!;
+          expect(copyDir, platform).toBeTruthy();
+          expect(isPathInsideOrEqual(stateDir, copyDir), platform).toBe(false);
           const prompt = readFileSync(files.promptFile, "utf8");
           expect(readFileSync(join(copyDir, "notes", "release.md"), "utf8"), platform).toBe("RELEASE_NOTES");
           expect(existsSync(join(copyDir, ".env")), platform).toBe(false);
@@ -823,16 +837,8 @@ describe("prepareLaunch（M2、M3）", () => {
           expect(prompt, platform).not.toContain(join(pmMemoryDir, "1"));
 
           const denied = files.readonly!.dataDirDenied ?? [];
+          expect(denied, platform).toContain(stateDir);
           expect(denied.filter((p) => isPathInsideOrEqual(p, copyDir)), platform).toEqual([]);
-          for (const secret of [
-            pmMemoryDir,
-            join(stateDir, "hub.sqlite"),
-            join(launchDir, "1"),
-            join(launchDir, String(sid), "prompt.md"),
-            join(launchDir, String(sid), "settings.json"),
-          ]) {
-            expect(denied, `${platform}:${secret}`).toContain(secret);
-          }
 
           const settings = JSON.parse(readFileSync(files.settingsFile!, "utf8"));
           const winSettings = buildSessionSettings({
@@ -843,13 +849,12 @@ describe("prepareLaunch（M2、M3）", () => {
             osSandboxed: true,
             platform: "win32",
           });
-          expect(settings.permissions.deny.some((r: string) => r === `Read(/${stateDir})` || r === `Read(/${stateDir}/**)`), platform).toBe(false);
-          expect((winSettings.permissions.deny ?? []).some((r: string) => r === `Read(/${stateDir})` || r === `Read(/${stateDir}/**)`), platform).toBe(false);
+          expect(settings.permissions.deny, platform).toContain(`Read(/${stateDir}/**)`);
+          expect(winSettings.permissions.deny ?? [], platform).toContain(`Read(/${stateDir}/**)`);
           if (platform !== "win32") {
+            expect(settings.sandbox.filesystem.denyRead, platform).toContain(stateDir);
             expect(settings.sandbox.filesystem.denyRead.some((p: string) => isPathInsideOrEqual(p, copyDir)), platform).toBe(false);
-            expect(settings.sandbox.filesystem.denyRead, platform).toContain(pmMemoryDir);
-            expect(settings.sandbox.filesystem.denyRead, platform).toContain(join(launchDir, String(sid), "prompt.md"));
-            expect(settings.sandbox.filesystem.denyRead, platform).toContain(join(launchDir, String(sid), "settings.json"));
+            expect(settings.sandbox.filesystem.denyWrite.some((p: string) => isPathInsideOrEqual(p, copyDir)), platform).toBe(true);
           }
         }
       } finally {
@@ -857,7 +862,7 @@ describe("prepareLaunch（M2、M3）", () => {
       }
     });
 
-    it("全 8 家厂商侧聊均可读取自身 pm-memory 副本、不泄露敏感文件、且不暴露 live state/pm-memory", async () => {
+    it("全 8 家厂商侧聊均可读取自身独立 pm-memory 副本、不泄露敏感文件、且静态禁读整个 state/", async () => {
       const stateDir = join(dir, "state");
       const pmMemoryDir = join(stateDir, "pm-memory");
       const repo = join(dir, "repo");
@@ -867,6 +872,7 @@ describe("prepareLaunch（M2、M3）", () => {
       writeFileSync(join(pmMemoryDir, "1", "topic.md"), "TOPIC_BODY");
       writeFileSync(join(pmMemoryDir, "1", ".env"), "API_KEY=secret");
       writeFileSync(join(pmMemoryDir, "1", "id_rsa"), "PRIVATE_KEY");
+      const sideChatMemory = makeSideChatMemory(stateDir);
 
       let sid = 30;
       for (const vendor of AGENT_VENDORS) {
@@ -874,6 +880,7 @@ describe("prepareLaunch（M2、M3）", () => {
         contexts.set(sid, sideChatContext(vendor, "- [index] topic.md — 专题"));
         const prepare = createLaunchPreparer({
           sessionTmp,
+          sideChatMemory,
           launchDir,
           dataDir: dir,
           stateDir,
@@ -890,24 +897,28 @@ describe("prepareLaunch（M2、M3）", () => {
           prepareOsSandbox: async () => {},
         });
         const files = await prepare({ ...row(sid, repo, "worker"), vendor });
-        const copyDir = join(launchDir, String(sid), "pm-memory");
+        const copyDir = sideChatMemory.get(sid)!;
+        expect(isPathInsideOrEqual(stateDir, copyDir), vendor).toBe(false);
         expect(readFileSync(join(copyDir, "topic.md"), "utf8"), vendor).toBe("TOPIC_BODY");
         expect(existsSync(join(copyDir, ".env")), vendor).toBe(false);
         expect(existsSync(join(copyDir, "id_rsa")), vendor).toBe(false);
-        expect(files.readonly!.dataDirScope!.readable.some((p) => isPathInsideOrEqual(p, copyDir)), vendor).toBe(true);
+        expect(files.readonly!.isolatedReadDir, vendor).toEqual({ root: sideChatMemory.root, allow: copyDir });
         expect((files.readonly!.dataDirDenied ?? []).filter((p) => isPathInsideOrEqual(p, copyDir)), vendor).toEqual([]);
-        expect(files.readonly!.dataDirDenied, vendor).toContain(pmMemoryDir);
+        expect(files.readonly!.dataDirDenied, vendor).toContain(stateDir);
         if (vendor === "codex") {
           const fs = codexReadonlyConfig(files.readonly!)["permissions.hub_readonly.filesystem"] as Record<string, string>;
           expect(fs[dir]).toBe("none");
-          expect(fs[join(launchDir, String(sid))]).toBe("read");
+          expect(fs[sideChatMemory.root]).toBe("none");
+          expect(fs[copyDir]).toBe("read");
         }
         if (vendor === "pi") {
           const piInput = piReadonlySandboxInput({ homeDir: "/Users/u", tmpDir: files.tmpDir!, policy: files.readonly! });
           const bwrap = readonlyBwrapArgs({ command: "pi", args: [] }, piInput, { uid: 1000 });
-          expect(bwrap).toContain(join(launchDir, String(sid)));
+          expect(bwrap).toContain(sideChatMemory.root);
+          expect(bwrap).toContain(copyDir);
           const seatbelt = readonlySeatbeltProfile(piInput);
-          expect(seatbelt).toContain(join(launchDir, String(sid)));
+          expect(seatbelt).toContain(`(deny file-read* (subpath "${sideChatMemory.root}"))`);
+          expect(seatbelt).toContain(`(allow file-read* (subpath "${copyDir}"))`);
         }
       }
     });
@@ -920,10 +931,12 @@ describe("prepareLaunch（M2、M3）", () => {
       mkdirSync(repo, { recursive: true });
       writeFileSync(join(pmMemoryDir, "1", "MEMORY.md"), "- [rule] V1_MEMORY\n- [index] notes.md — 笔记\n");
       writeFileSync(join(pmMemoryDir, "1", "notes.md"), "NOTES_V1");
+      const sideChatMemory = makeSideChatMemory(stateDir);
 
       let currentPersona = "- [rule] V1_MEMORY\n- [index] notes.md — 笔记";
       const prepare = createLaunchPreparer({
         sessionTmp,
+        sideChatMemory,
         launchDir,
         dataDir: dir,
         stateDir,
@@ -942,6 +955,7 @@ describe("prepareLaunch（M2、M3）", () => {
 
       const session = { ...row(45, repo, "worker"), vendor: "agy" as const };
       const first = await prepare(session);
+      const copy45 = sideChatMemory.get(45)!;
       const promptT1 = readFileSync(first.promptFile, "utf8");
       const agyWs1 = writeAgyPromptRules(first.promptFile)!;
       const ruleT1 = readFileSync(join(agyWs1, ".agents", "rules", "fusa-01.md"), "utf8");
@@ -955,9 +969,10 @@ describe("prepareLaunch（M2、M3）", () => {
       const agyWs2 = writeAgyPromptRules(second.promptFile)!;
       const ruleT2 = readFileSync(join(agyWs2, ".agents", "rules", "fusa-01.md"), "utf8");
 
+      expect(sideChatMemory.get(45)).toBe(copy45);
       expect(second.fingerprint).toBe(first.fingerprint);
-      expect(readFileSync(join(launchDir, "45", "pm-memory", "notes.md"), "utf8")).toBe("NOTES_V1");
-      expect(readFileSync(join(launchDir, "45", "pm-memory", "MEMORY.md"), "utf8")).toContain("V1_MEMORY");
+      expect(readFileSync(join(copy45, "notes.md"), "utf8")).toBe("NOTES_V1");
+      expect(readFileSync(join(copy45, "MEMORY.md"), "utf8")).toContain("V1_MEMORY");
       expect(promptT2).toBe(promptT1);
       expect(promptT2).not.toContain("V2_AFTER_OPEN");
       expect(ruleT2).toBe(ruleT1);
@@ -966,6 +981,7 @@ describe("prepareLaunch（M2、M3）", () => {
       let emptyPersona = "";
       const prepareEmpty = createLaunchPreparer({
         sessionTmp,
+        sideChatMemory,
         launchDir,
         dataDir: dir,
         stateDir,
@@ -982,14 +998,16 @@ describe("prepareLaunch（M2、M3）", () => {
         prepareOsSandbox: async () => {},
       });
       const c1 = await prepareEmpty(claudeSession);
+      const copy46 = sideChatMemory.get(46)!;
       const cPrompt1 = readFileSync(c1.promptFile, "utf8");
       emptyPersona = "- [rule] added after open";
       mkdirSync(join(pmMemoryDir, "2"), { recursive: true });
       writeFileSync(join(pmMemoryDir, "2", "late.md"), "LATE");
       const c2 = await prepareEmpty(claudeSession);
+      expect(sideChatMemory.get(46)).toBe(copy46);
       expect(c2.fingerprint).toBe(c1.fingerprint);
       expect(readFileSync(c2.promptFile, "utf8")).toBe(cPrompt1);
-      expect(existsSync(join(launchDir, "46", "pm-memory", "late.md"))).toBe(false);
+      expect(existsSync(join(copy46, "late.md"))).toBe(false);
     });
   });
 });

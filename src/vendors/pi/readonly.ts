@@ -64,5 +64,6 @@ export function piReadonlySandboxInput(input: {
     secretPaths: input.policy.secretPaths.map(real).filter((p) => !selfReadable.has(cmpKey(p))),
     secretGlobs: [...input.policy.secretGlobs],
     ...(input.policy.dataDirScope ? { dataDirScope: input.policy.dataDirScope } : {}),
+    ...(input.policy.isolatedReadDir ? { isolatedReadDir: input.policy.isolatedReadDir } : {}),
   };
 }

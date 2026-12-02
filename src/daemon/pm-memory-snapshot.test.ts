@@ -154,4 +154,41 @@ describe("snapshotPmMemoryDir", () => {
     expect(readFileSync(join(target, "MEMORY.md"), "utf8")).toBe("- [rule] keep index\n");
     expect(entries).toBeLessThanOrEqual(PM_MEMORY_SNAPSHOT_MAX_ENTRIES);
   });
+
+  it("handles lowercase memory.md and mixed-case Memory.md without EEXIST on case-insensitive filesystems", () => {
+    for (const [pmId, fileName, content] of [
+      [11, "memory.md", "- [rule] lowercase index\n"],
+      [12, "Memory.md", "- [rule] mixed case index\n"],
+    ] as const) {
+      const dir = pmMemoryDirPath(memoryRoot, pmId);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, fileName), content);
+      writeFileSync(join(dir, "topic.md"), "TOPIC_OK");
+
+      expect(() => snapshotPmMemoryDir(memoryRoot, pmId, target), fileName).not.toThrow();
+      const copied = existsSync(join(target, "MEMORY.md"))
+        ? readFileSync(join(target, "MEMORY.md"), "utf8")
+        : readFileSync(join(target, fileName), "utf8");
+      expect(copied, fileName).toBe(content);
+      expect(readFileSync(join(target, "topic.md"), "utf8"), fileName).toBe("TOPIC_OK");
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("replaces snapshot contents in place even when target's parent directory is locked (0o100)", () => {
+    const dir = pmMemoryDirPath(memoryRoot, 13);
+    const lockedParent = join(root, "locked-parent");
+    const lockedTarget = join(lockedParent, "a".repeat(32));
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(lockedTarget, { recursive: true });
+    writeFileSync(join(lockedTarget, "stale.md"), "OLD");
+    writeFileSync(join(dir, "MEMORY.md"), "- [rule] fresh\n");
+    chmodSync(lockedParent, 0o100);
+    try {
+      expect(() => snapshotPmMemoryDir(memoryRoot, 13, lockedTarget)).not.toThrow();
+      expect(readdirSync(lockedTarget)).toEqual(["MEMORY.md"]);
+      expect(readFileSync(join(lockedTarget, "MEMORY.md"), "utf8")).toBe("- [rule] fresh\n");
+    } finally {
+      chmodSync(lockedParent, 0o700);
+    }
+  });
 });

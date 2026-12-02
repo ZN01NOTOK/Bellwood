@@ -388,6 +388,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         ],
         secretGlobs: [...files.readonly.secretGlobs],
         ...(files.readonly.dataDirScope ? { dataDirScope: files.readonly.dataDirScope } : {}),
+        ...(files.readonly.isolatedReadDir ? { isolatedReadDir: files.readonly.isolatedReadDir } : {}),
       };
       const wrap = this.#readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
       const exePath = this.#resolveClaudePath();

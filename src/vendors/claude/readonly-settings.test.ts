@@ -99,4 +99,20 @@ describe("claudeReadonlySandbox", () => {
     sandbox.filesystem.denyWrite.push("/x");
     expect(claudeReadonlySandbox(policy(), { denyWrite: ["/w/cwd"], hubSock: "/s" }).filesystem.denyWrite).toEqual(["/w/cwd"]);
   });
+
+  it("isolatedReadDir：无 allow 时禁读且禁写根目录；有 allow 时放行读根目录（靠 0o100 与随机名隔离）但仍禁写根目录", () => {
+    const isoRoot = "/private/tmp/bw-scmem-1234567890";
+    const own = `${isoRoot}/${"a".repeat(32)}`;
+    const noAllowPolicy = { ...policy(), isolatedReadDir: { root: isoRoot } };
+    expect(claudeReadonlyPermissions(noAllowPolicy).deny).toContain(`Read(/${isoRoot}/**)`);
+    const noAllowSb = claudeReadonlySandbox(noAllowPolicy, { denyWrite: ["/w/cwd"] });
+    expect(noAllowSb.filesystem.denyRead).toContain(isoRoot);
+    expect(noAllowSb.filesystem.denyWrite).toContain(isoRoot);
+
+    const allowPolicy = { ...policy(), isolatedReadDir: { root: isoRoot, allow: own } };
+    expect(claudeReadonlyPermissions(allowPolicy).deny).not.toContain(`Read(/${isoRoot}/**)`);
+    const allowSb = claudeReadonlySandbox(allowPolicy, { denyWrite: ["/w/cwd"] });
+    expect(allowSb.filesystem.denyRead).not.toContain(isoRoot);
+    expect(allowSb.filesystem.denyWrite).toContain(isoRoot);
+  });
 });

@@ -19,7 +19,11 @@ function connectorDenyRule(rule: string): string | null {
 
 export function claudeReadonlyPermissions(policy: ReadonlyPolicy): { allow: string[]; deny: string[] } {
   const deny: string[] = [...CLAUDE_READONLY_DENY_TOOLS];
-  for (const path of [...policy.secretPaths, ...(policy.dataDirDenied ?? [])]) deny.push(`Read(${absoluteRulePath(path)})`, `Read(${absoluteRulePath(path)}/**)`);
+  const isolatedDenied =
+    policy.isolatedReadDir !== undefined && policy.isolatedReadDir.allow === undefined ? [policy.isolatedReadDir.root] : [];
+  for (const path of [...policy.secretPaths, ...(policy.dataDirDenied ?? []), ...isolatedDenied]) {
+    deny.push(`Read(${absoluteRulePath(path)})`, `Read(${absoluteRulePath(path)}/**)`);
+  }
   for (const glob of policy.secretGlobs) deny.push(`Read(//${glob})`);
   for (const rule of policy.connectors.deny) {
     const denyRule = connectorDenyRule(rule);
@@ -45,6 +49,12 @@ export interface ClaudeReadonlySandbox {
 
 // Use denyRead only: allowRead overrides it. Rooted /**/ globs match; bare **/ ones do not.
 export function claudeReadonlySandbox(policy: ReadonlyPolicy, input: ClaudeReadonlySandboxInput): ClaudeReadonlySandbox {
+  const isolatedDenied =
+    policy.isolatedReadDir !== undefined && policy.isolatedReadDir.allow === undefined ? [policy.isolatedReadDir.root] : [];
+  const isolatedDenyWrite =
+    policy.isolatedReadDir !== undefined && !input.denyWrite.includes(policy.isolatedReadDir.root)
+      ? [policy.isolatedReadDir.root]
+      : [];
   return {
     enabled: true,
     failIfUnavailable: true,
@@ -52,8 +62,13 @@ export function claudeReadonlySandbox(policy: ReadonlyPolicy, input: ClaudeReado
     autoAllowBashIfSandboxed: true,
     enableWeakerNetworkIsolation: true,
     filesystem: {
-      denyWrite: [...input.denyWrite],
-      denyRead: [...policy.secretPaths, ...(policy.dataDirDenied ?? []), ...policy.secretGlobs.map((glob) => (glob.startsWith("**/") ? `/${glob}` : glob))],
+      denyWrite: [...input.denyWrite, ...isolatedDenyWrite],
+      denyRead: [
+        ...policy.secretPaths,
+        ...(policy.dataDirDenied ?? []),
+        ...isolatedDenied,
+        ...policy.secretGlobs.map((glob) => (glob.startsWith("**/") ? `/${glob}` : glob)),
+      ],
     },
     network: { allowedDomains: ["*"], allowUnixSockets: input.hubSock === undefined ? [] : [input.hubSock] },
   };

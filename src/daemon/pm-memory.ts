@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   opendirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -240,20 +241,61 @@ export function countPmMemoryFiles(pmMemoryDir: string, pmId: PmId): number | nu
   }
 }
 
-function readBytesNoFollow(path: string, maxBytes: number): Buffer | null {
+function fileIdentityKey(st: { dev: bigint; ino: bigint }): string | null {
+  return st.ino !== 0n ? `${st.dev}:${st.ino}` : null;
+}
+
+function readFileForSnapshot(path: string, maxBytes: number): { bytes: Buffer; fileId: string | null } | null {
   try {
     const fd = openRegularFileNoFollowSync(path);
     try {
-      const st = fstatSync(fd);
+      const st = fstatSync(fd, { bigint: true });
       // Reject hard links (nlink > 1) so files outside the PM memory boundary cannot leak into a snapshot.
-      if (!st.isFile() || st.nlink > 1 || st.size > maxBytes) return null;
+      if (!st.isFile() || st.nlink > 1n || st.size > BigInt(maxBytes)) return null;
       const buf = readFileSync(fd);
-      return buf.length <= maxBytes ? buf : null;
+      return buf.length <= maxBytes ? { bytes: buf, fileId: fileIdentityKey(st) } : null;
     } finally {
       closeSync(fd);
     }
   } catch {
     return null;
+  }
+}
+
+function isSameFileIdentity(path: string, expectedId: string | null): boolean {
+  if (expectedId === null) return false;
+  try {
+    const st = lstatSync(path, { bigint: true });
+    return !st.isSymbolicLink() && fileIdentityKey(st) === expectedId;
+  } catch {
+    return false;
+  }
+}
+
+function prepareSnapshotTarget(target: string): void {
+  try {
+    const st = lstatSync(target);
+    if (!st.isSymbolicLink() && st.isDirectory()) {
+      // Empty children in place so a locked (0o100) parent directory never needs write access to recreate target.
+      for (const name of readdirSync(target)) {
+        rmSync(join(target, name), { recursive: true, force: true });
+      }
+      return;
+    }
+  } catch (err) {
+    if (!isMissingError(err)) throw err;
+  }
+  rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+}
+
+function writeExclusiveOrSkip(dest: string, bytes: Buffer): boolean {
+  try {
+    writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return false;
+    throw err;
   }
 }
 
@@ -284,44 +326,61 @@ function readNextEntryOrNull(dir: ReturnType<typeof opendirSync>) {
 
 /** Replaces `target` with a copy of the PM memory tree for a seat that may only read it; symlinks, hard links, secret files, unreadable dirs, and anything past the depth, entry, or byte caps are skipped. */
 export function snapshotPmMemoryDir(pmMemoryDir: string, pmId: PmId, target: string): void {
-  rmSync(target, { recursive: true, force: true });
-  mkdirSync(target, { recursive: true, mode: 0o700 });
+  prepareSnapshotTarget(target);
   const realDir = resolveSafePmDir(pmMemoryDir, pmId, { create: false });
   if (realDir === null) return;
   let budget = PM_MEMORY_MAX_TOTAL_BYTES;
   let remainingEntries = PM_MEMORY_SNAPSHOT_MAX_ENTRIES;
   let indexCopied = false;
-  const indexBytes = readBytesNoFollow(join(realDir, PM_MEMORY_INDEX_FILE), budget);
-  if (indexBytes !== null && remainingEntries > 0) {
-    writeFileSync(join(target, PM_MEMORY_INDEX_FILE), indexBytes, { mode: 0o600, flag: "wx" });
-    budget -= indexBytes.length;
-    remainingEntries--;
-    indexCopied = true;
+  let indexFileId: string | null = null;
+  const indexRead = readFileForSnapshot(join(realDir, PM_MEMORY_INDEX_FILE), budget);
+  if (indexRead !== null && remainingEntries > 0) {
+    if (writeExclusiveOrSkip(join(target, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
+      budget -= indexRead.bytes.length;
+      remainingEntries--;
+      indexCopied = true;
+      indexFileId = indexRead.fileId;
+    }
   }
+  const indexNameLower = PM_MEMORY_INDEX_FILE.toLowerCase();
   const copyDir = (from: string, to: string, depth: number, createDest: boolean) => {
     if (remainingEntries <= 0) return;
     const dir = openDirOrNull(from);
     if (dir === null) return;
     if (createDest) {
+      try {
+        mkdirSync(to, { mode: 0o700 });
+      } catch (err) {
+        dir.closeSync();
+        if ((err as NodeJS.ErrnoException)?.code === "EEXIST") return;
+        throw err;
+      }
       remainingEntries--;
-      mkdirSync(to, { mode: 0o700 });
     }
     try {
       for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remainingEntries > 0; scanned++) {
         const entry = readNextEntryOrNull(dir);
         if (entry === null) break;
-        if (depth === 1 && indexCopied && entry.name === PM_MEMORY_INDEX_FILE) continue;
-        if ((entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) || isSecretFileName(entry.name)) continue;
         const source = join(from, entry.name);
+        if (
+          depth === 1 &&
+          indexCopied &&
+          (entry.name === PM_MEMORY_INDEX_FILE ||
+            (entry.name.toLowerCase() === indexNameLower && isSameFileIdentity(source, indexFileId)))
+        ) {
+          continue;
+        }
+        if ((entry.name.startsWith(".pm-mem-") && entry.name.endsWith(".tmp")) || isSecretFileName(entry.name)) continue;
         const dest = join(to, entry.name);
         if (entry.isDirectory() && depth < PM_MEMORY_MAX_DEPTH && isSafeSubdir(source)) {
           copyDir(source, dest, depth + 1, true);
         } else if (entry.isFile()) {
+          const fileRead = readFileForSnapshot(source, budget);
+          if (fileRead === null) continue;
+          if (indexFileId !== null && fileRead.fileId === indexFileId) continue;
+          if (!writeExclusiveOrSkip(dest, fileRead.bytes)) continue;
           remainingEntries--;
-          const bytes = readBytesNoFollow(source, budget);
-          if (bytes === null) continue;
-          writeFileSync(dest, bytes, { mode: 0o600, flag: "wx" });
-          budget -= bytes.length;
+          budget -= fileRead.bytes.length;
         }
       }
     } finally {

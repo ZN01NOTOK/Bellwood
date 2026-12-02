@@ -38,6 +38,7 @@ import {
   MESH_MAX_DEVICES_PER_ACCOUNT,
   PERSONA_CHANGES_LIMIT,
   PM_MEMORY_MAX_TOTAL_BYTES,
+  PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
   PM_TOOL_MESSAGES_MAX_PER_CONV,
   PM_TOOL_MESSAGE_RETENTION_DAYS,
   CHECKLIST_REMINDER_RETENTION_DAYS,
@@ -377,6 +378,9 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
   pathEntry("sessionTmpFile", "data_dir", "bounded_config", "src/daemon/session-tmp.ts", "src/daemon/session-tmp.ts", "overwrite", [
     limit("SESSION_TMP_ORPHAN_RETENTION_MS", SESSION_TMP_ORPHAN_RETENTION_MS, "ms"),
   ]),
+  pathEntry("sideChatMemoryFile", "data_dir", "bounded_config", "src/daemon/side-chat-memory.ts", "src/daemon/side-chat-memory.ts", "overwrite", [
+    limit("SESSION_TMP_ORPHAN_RETENTION_MS", SESSION_TMP_ORPHAN_RETENTION_MS, "ms"),
+  ]),
   pathEntry("uiTokenFile", "data_dir", "bounded_config", "src/daemon/ui-server/token.ts", "src/daemon/ui-server/token.ts", "overwrite"),
   pathEntry("providerSecretsFile", "data_dir", "bounded_config", "src/daemon/provider-manager/secrets.ts", "src/daemon/provider-manager/secrets.ts", "overwrite", [
     limit("PROVIDER_SECRETS_FILE_MAX_BYTES", PROVIDER_SECRETS_FILE_MAX_BYTES, "bytes"),
@@ -478,6 +482,20 @@ const RUNTIME_RESOURCE_ENTRIES: readonly ResourceRegistryEntry[] = [
     cleanupMode: "automatic",
     limits: [
       limit("SESSION_TMP_ORPHAN_RETENTION_MS", SESSION_TMP_ORPHAN_RETENTION_MS, "ms"),
+    ],
+  },
+  {
+    id: "temp_dir:side_chat_memory_dirs",
+    kind: "temp_dir",
+    target: "side_chat_memory_dirs",
+    growth: "growing",
+    owner: "src/daemon/side-chat-memory.ts",
+    cleaner: "src/daemon/side-chat-memory.ts",
+    cleanupMode: "automatic",
+    limits: [
+      limit("SESSION_TMP_ORPHAN_RETENTION_MS", SESSION_TMP_ORPHAN_RETENTION_MS, "ms"),
+      limit("PM_MEMORY_MAX_TOTAL_BYTES", PM_MEMORY_MAX_TOTAL_BYTES, "bytes"),
+      limit("PM_MEMORY_SNAPSHOT_MAX_ENTRIES", PM_MEMORY_SNAPSHOT_MAX_ENTRIES, "entries"),
     ],
   },
   {

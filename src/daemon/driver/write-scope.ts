@@ -15,12 +15,13 @@ import {
   vendorSpec,
   type AgentVendor,
   type DataDirReadScope,
+  type IsolatedReadDir,
   type ReadonlyPolicy,
   type WriteScope,
 } from "../../shared/index.ts";
 export { secretGlobRegex } from "../../shared/index.ts";
-import { dataDirDenyList } from "./data-dir-deny.ts";
-export { dataDirDenyList, toolLayerReadScope } from "./data-dir-deny.ts";
+import { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
+export { dataDirDenyList, isolatedReadDirDenyList, toolLayerReadScope } from "./data-dir-deny.ts";
 import {
   WIN32_KEEP_AWAKE_BIN,
   allowWin32WorkerReadAcl,
@@ -94,11 +95,15 @@ const defaultWin32MxcProvider: Win32MxcReadonlyProvider = {
       {
         tmpDir: input.tmpDir,
         stateDir: inferStateDirFromReadonlyInput(input, options),
-        protectedRoots: input.protectedRoots,
+        protectedRoots: [...(input.protectedRoots ?? []), ...(input.isolatedReadDir ? [input.isolatedReadDir.root] : [])],
         writableDirs: input.writableDirs,
         writableFilePaths: expand(input.writableFileGlobs ?? []),
         // MXC deniedPaths cannot express "allow inside a denied dir", so the read boundary is expanded into a flat list.
-        secretPaths: [...input.secretPaths, ...(input.dataDirScope ? dataDirDenyList(input.dataDirScope) : [])],
+        secretPaths: [
+          ...input.secretPaths,
+          ...(input.dataDirScope ? dataDirDenyList(input.dataDirScope) : []),
+          ...(input.isolatedReadDir ? isolatedReadDirDenyList(input.isolatedReadDir, real) : []),
+        ],
         readableFiles: input.readableFiles,
       },
       {
@@ -257,6 +262,10 @@ export function seatbeltProfile(scope: WriteScope): string {
     ...protectedRootsOf(scope).map((root) => `(deny file-write* (subpath ${sbplString(root)}))`),
     ...scope.writableDirs.map((dir) => `(allow file-write* (subpath ${sbplString(dir)}))`),
     ...seatbeltReadBoundary(scope.readScope),
+    ...(scope.deniedRoots ?? []).flatMap((root) => [
+      `(deny file-write* (subpath ${sbplString(root)}))`,
+      `(deny file-read* (subpath ${sbplString(root)}))`,
+    ]),
   ].join("\n");
 }
 
@@ -272,6 +281,7 @@ export interface ReadonlySandboxInput {
   /** Credentials the vendor itself must read at startup override secretPaths and secretGlobs. */
   readableFiles?: string[];
   dataDirScope?: DataDirReadScope;
+  isolatedReadDir?: IsolatedReadDir;
 }
 
 export function readonlySeatbeltDeviceRules(): string[] {
@@ -288,6 +298,15 @@ function writableFileGlobRegex(glob: string): string {
   return `^${glob.split("*").map(escapeRegexChar).join("[^/]*")}$`;
 }
 
+function seatbeltIsolatedReadBoundary(iso: IsolatedReadDir): string[] {
+  return [
+    `(deny file-read* (subpath ${sbplString(iso.root)}))`,
+    ...(iso.allow === undefined
+      ? []
+      : [`(allow file-read-metadata (literal ${sbplString(iso.root)}))`, `(allow file-read* (subpath ${sbplString(iso.allow)}))`]),
+  ];
+}
+
 export function readonlySeatbeltProfile(input: ReadonlySandboxInput): string {
   const fileRegexes =
     input.writableFileRegexes.length > 0
@@ -301,6 +320,7 @@ export function readonlySeatbeltProfile(input: ReadonlySandboxInput): string {
     ...[input.tmpDir, ...input.writableDirs].map((dir) => `(allow file-write* (subpath ${sbplString(dir)}))`),
     ...fileRegexes.map((re) => `(allow file-write* (regex ${sbplRegex(re)}))`),
     ...(input.dataDirScope === undefined ? [] : seatbeltReadBoundary(input.dataDirScope)),
+    ...(input.isolatedReadDir === undefined ? [] : seatbeltIsolatedReadBoundary(input.isolatedReadDir)),
     ...input.secretPaths.map((p) => `(deny file-read* (subpath ${sbplString(p)}))`),
     ...input.secretGlobs.map((g) => `(deny file-read* (regex ${sbplRegex(secretGlobRegex(g))}))`),
     ...(input.readableFiles ?? []).map((f) => `(allow file-read* (literal ${sbplString(f)}))`),
@@ -538,6 +558,11 @@ export function bwrapArgs(
     args.push("--bind", target, target);
   }
   remaskNestedWslDirs(args, masked, [...bound, ...seenWritable]);
+  for (const rawDenied of scope.deniedRoots ?? []) {
+    const target = real(rawDenied);
+    if (!exists(target)) continue;
+    args.push("--perms", "0700", "--tmpfs", target, "--remount-ro", target);
+  }
   if (boundary.dataDir !== null) args.push("--remount-ro", boundary.dataDir);
 
   args.push("--", base.command, ...prependMissingArgs(ownSandboxOffArgs, base.args));
@@ -575,6 +600,19 @@ export function readonlyBwrapArgs(
 
   const masked = appendWslIsolationArgs(args, options);
   const boundary = input.dataDirScope === undefined ? { dataDir: null, bound: [] } : appendReadBoundaryArgs(args, input.dataDirScope, real, exists);
+  if (input.isolatedReadDir !== undefined) {
+    const isoRoot = real(input.isolatedReadDir.root);
+    if (exists(isoRoot)) {
+      args.push("--perms", "0700", "--tmpfs", isoRoot);
+      if (input.isolatedReadDir.allow !== undefined) {
+        const isoAllow = real(input.isolatedReadDir.allow);
+        if (exists(isoAllow) && insideOrSame(isoAllow, isoRoot) && isoAllow !== isoRoot) {
+          args.push("--ro-bind", isoAllow, isoAllow);
+        }
+      }
+      args.push("--remount-ro", isoRoot);
+    }
+  }
 
   const seenBind = new Set<string>(boundary.bound);
   for (const dir of [input.tmpDir, ...input.writableDirs]) {
@@ -869,6 +907,11 @@ export async function prepareOsSandboxForLaunch(
     }
   }
   if (writeScope === null) return;
+  for (const denied of writeScope.deniedRoots ?? []) {
+    if (!existsSync(denied)) continue;
+    await ensureWin32ProtectedRootAcl(stateDir, denied, { env: options?.env });
+    await denyWin32WorkerReadAcl(stateDir, denied, { env: options?.env });
+  }
   const workerId = inferWin32WorkerId(writeScope);
   for (const dir of writeScope.writableDirs) await allowWin32WorkerWorktreeAcl(stateDir, workerId, dir, { env: options?.env });
 }

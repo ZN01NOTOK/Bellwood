@@ -27,6 +27,7 @@ export interface SpawnCliAuthFlowOptions {
   fakeNodeTty?: boolean;
   expectDeviceCode?: boolean;
   interceptSystemOpeners?: boolean;
+  captureBrowserUrl?: boolean;
 }
 
 interface AuthOutputWatcher {
@@ -152,6 +153,7 @@ export async function runCliAuthFlowProcess(options: SpawnCliAuthFlowOptions): P
     fakeNodeTty = false,
     expectDeviceCode = false,
     interceptSystemOpeners = true,
+    captureBrowserUrl = true,
   } = options;
 
   if (signal.aborted) {
@@ -162,7 +164,7 @@ export async function runCliAuthFlowProcess(options: SpawnCliAuthFlowOptions): P
   const capture = createBrowserCaptureSession({
     platform,
     onUrl: (url) => {
-      if (!expectDeviceCode) watcher.emitUrl(url);
+      if (!expectDeviceCode && captureBrowserUrl) watcher.emitUrl(url);
     },
   });
 

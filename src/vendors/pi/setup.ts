@@ -29,7 +29,7 @@ export const PI_BUILTIN_SUB_PROVIDERS: readonly PiSubProviderPreset[] = [
   { id: "anthropic", label: "Anthropic", supportsOauth: true },
   { id: "openai-codex", label: "OpenAI Codex", supportsOauth: true },
   { id: "openai", label: "OpenAI", supportsOauth: false },
-  { id: "google", label: "Google Gemini", supportsOauth: true },
+  { id: "google", label: "Google Gemini", supportsOauth: false },
   { id: "openrouter", label: "OpenRouter", supportsOauth: true },
   { id: "github-copilot", label: "GitHub Copilot", supportsOauth: true },
   { id: "xai", label: "xAI", supportsOauth: true },

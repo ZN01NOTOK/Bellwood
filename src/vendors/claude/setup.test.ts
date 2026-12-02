@@ -2,8 +2,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import type { VendorAvailability } from "../../shared/index.ts";
 import type { ManagedProviderSecrets, VendorSetupContext } from "../daemon-types.ts";
+import { extractDeviceCodeFromOutput } from "../_common/setup/browser-capture.ts";
 import { claudeSetupAdapter } from "./setup.ts";
 
 let dir: string;
@@ -105,5 +107,86 @@ describe("claudeSetupAdapter.inspectAuth", () => {
     );
     expect(oauthToken.accountSummary).toBe("Token configured");
     expect(oauthToken.canSignOut).toBe(true);
+  });
+});
+
+describe("claudeSetupAdapter.startAuthFlow", () => {
+  it("ignores $BROWSER localhost URL in remoteHint mode and reliably emits the stdout hosted short URL", async () => {
+    const fakeClaude = writeExecutableNodeScript(
+      join(dir, "claude"),
+      `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const readline = require("node:readline");
+const loopbackUrl = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A65111%2Fcallback&state=st_local";
+if (process.env.BROWSER) {
+  spawnSync(process.env.BROWSER, [loopbackUrl], { stdio: "ignore" });
+}
+setTimeout(() => {
+  process.stdout.write("Opening browser to sign in…\\nIf the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?z-hostedShortToken\\nPaste code here if prompted > ");
+}, 60);
+readline.createInterface({ input: process.stdin }).once("line", (line) => {
+  process.exit(line.trim() === "code#state" ? 0 : 1);
+});
+`,
+    );
+
+    const baseCtx = makeCtx({ availability: "signed_out", env: { PATH: process.env.PATH } });
+    const ctx: VendorSetupContext = { ...baseCtx, executablePath: () => fakeClaude };
+
+    const remoteUrls: string[] = [];
+    let sendInput: ((input: string) => void | Promise<void>) | null = null;
+    await claudeSetupAdapter.startAuthFlow!(
+      ctx,
+      { methodId: "browser", variantId: "claudeai", remoteHint: true },
+      {
+        onAuthorizeUrl: (url) => {
+          remoteUrls.push(url);
+          void sendInput?.("code#state");
+        },
+        onDeviceCode: () => {},
+        onUserInput: (handler) => {
+          sendInput = handler;
+        },
+      },
+      AbortSignal.timeout(5_000),
+    );
+    expect(remoteUrls).toEqual(["https://claude.ai/oauth/authorize?z-hostedShortToken"]);
+
+    const localUrls: string[] = [];
+    sendInput = null;
+    await claudeSetupAdapter.startAuthFlow!(
+      ctx,
+      { methodId: "browser", variantId: "claudeai", remoteHint: false },
+      {
+        onAuthorizeUrl: (url) => {
+          localUrls.push(url);
+          void sendInput?.("code#state");
+        },
+        onDeviceCode: () => {},
+        onUserInput: (handler) => {
+          sendInput = handler;
+        },
+      },
+      AbortSignal.timeout(5_000),
+    );
+    expect(localUrls).toEqual([
+      "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A65111%2Fcallback&state=st_local",
+    ]);
+  });
+
+  it("does not misclassify PKCE or state substrings inside OAuth URLs as device codes", () => {
+    expect(
+      extractDeviceCodeFromOutput(
+        "Open this link:\n  https://accounts.google.com/o/oauth2/auth?code_challenge=abc-K7M2-P4R9Q&state=ABCD-EFGH1\nPaste code:\n",
+      ),
+    ).toBeNull();
+    expect(
+      extractDeviceCodeFromOutput(
+        "Open https://auth.openai.com/codex/device and enter code: EXI1-C76YA\nWaiting...\n",
+      ),
+    ).toEqual({
+      verificationUrl: "https://auth.openai.com/codex/device",
+      userCode: "EXI1-C76YA",
+    });
   });
 });

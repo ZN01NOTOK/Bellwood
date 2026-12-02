@@ -32,6 +32,7 @@ import {
 } from "../../shared/index.ts";
 import { preparePiLaunch } from "./launch.ts";
 import { piReadonlySandboxInput } from "./readonly.ts";
+import { piSessionDirName, piSessionFiles, piTranscriptPath } from "./transcript.ts";
 
 const roots: string[] = [];
 
@@ -157,7 +158,21 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(stagedDir).toBeDefined();
     expect(stagedDir!.startsWith(`${tmpDir}${process.platform === "win32" ? "\\" : "/"}`)).toBe(true);
     expect(stagedDir).not.toBe(sourceAgentDir);
-    expect(prepared.childEnv.PI_CODING_AGENT_SESSION_DIR).toBe(sourceSessionsDir);
+    // Keep PI_CODING_AGENT_SESSION_DIR unset unless explicitly configured so pi writes into sessions/--<encoded-cwd>--/.
+    expect(prepared.childEnv.PI_CODING_AGENT_SESSION_DIR).toBeUndefined();
+    const stagedSessions = join(stagedDir!, "sessions");
+    expect(lstatSync(stagedSessions).isSymbolicLink()).toBe(true);
+    expect(realpathSync(stagedSessions)).toBe(sourceSessionsDir);
+    const perCwdDir = join(stagedSessions, piSessionDirName(cwd));
+    mkdirSync(perCwdDir, { recursive: true });
+    const transcriptFile = join(perCwdDir, `2026-12-02T00-00-00-000Z_${prepared.sessionId}.jsonl`);
+    writeFileSync(transcriptFile, '{"type":"session","version":3}\n');
+    expect(piTranscriptPath({ vendor: "pi", cwd, vendorSessionId: prepared.sessionId }, { home: homeDir, env: {} })).toBe(
+      join(sourceSessionsDir, piSessionDirName(cwd), `2026-12-02T00-00-00-000Z_${prepared.sessionId}.jsonl`),
+    );
+    expect(piSessionFiles({ vendor: "pi", cwd, vendorSessionId: prepared.sessionId }, { home: homeDir, env: {} })).toEqual([
+      join(sourceSessionsDir, piSessionDirName(cwd), `2026-12-02T00-00-00-000Z_${prepared.sessionId}.jsonl`),
+    ]);
 
     // Staged files are regular copies (not symlinks) so proper-lockfile locks inside private tmpDir.
     for (const [name, expected] of [
@@ -276,6 +291,152 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(readFileSync(stagedAuth, "utf8")).toContain("dotfile-key");
     expect(capturedSandbox!.writableDirs).not.toContain(dotfilesDir);
     expect(capturedSandbox!.writableDirs).not.toContain(customAgentDir);
+    expect(capturedSandbox!.secretPaths).toContain(join(customAgentDir, "auth.json"));
+    expect(capturedSandbox!.secretPaths).toContain(realAuth);
+    expect(capturedSandbox!.secretPaths).toContain(join(customAgentDir, "models.json"));
+    expect(capturedSandbox!.secretPaths.some((p) => p.includes("~"))).toBe(false);
+  });
+
+  it("blocks PI_CODING_AGENT_SESSION_DIR from making custom configDir, config subdirs, cwd, or addDirs writable", async () => {
+    const root = makeTempRoot();
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "state");
+    const cwd = join(root, "repo");
+    const extraDir = join(root, "extra-repo");
+    const linkToCwd = join(root, "link-to-repo");
+    const customAgentDir = join(homeDir, "custom-pi");
+    const customExtDir = join(customAgentDir, "extensions");
+    const tmpDir = join(root, "tmp");
+    for (const d of [homeDir, stateDir, cwd, extraDir, customAgentDir, customExtDir, tmpDir]) {
+      mkdirSync(d, { recursive: true });
+    }
+    symlinkSync(cwd, linkToCwd, process.platform === "win32" ? "junction" : "dir");
+    writeFileSync(join(customAgentDir, "auth.json"), '{"magpie":{"type":"api_key","key":"k"}}', { mode: 0o600 });
+
+    const unsafeTargets = [
+      { label: "custom configDir via tilde", sessionDir: "~/custom-pi", forbiddenWritable: customAgentDir },
+      { label: "custom configDir subdir", sessionDir: "~/custom-pi/extensions", forbiddenWritable: customExtDir },
+      { label: "row.cwd", sessionDir: cwd, forbiddenWritable: cwd },
+      { label: "row.cwd subdir", sessionDir: join(cwd, "sub"), forbiddenWritable: join(cwd, "sub") },
+      { label: "symlinked row.cwd missing subdir", sessionDir: join(linkToCwd, "created-via-link"), forbiddenWritable: join(cwd, "created-via-link") },
+      { label: "row.addDirs", sessionDir: extraDir, forbiddenWritable: extraDir },
+    ];
+
+    for (const tc of unsafeTargets) {
+      let capturedSandbox: ReadonlySandboxInput | null = null;
+      const row = { ...makeRow(cwd), addDirs: [extraDir] };
+      const prepared = await preparePiLaunch(
+        row,
+        makeReadonlyFiles({
+          homeDir,
+          stateDir,
+          tmpDir,
+          cwd,
+          env: {
+            PI_CODING_AGENT_DIR: "~/custom-pi",
+            PI_CODING_AGENT_SESSION_DIR: tc.sessionDir,
+          },
+        }),
+        false,
+        {
+          exePath: "/usr/local/bin/pi",
+          homeDir,
+          writeScopeSpawn: undefined,
+          readonlySpawn: (base, input) => {
+            capturedSandbox = input;
+            return { ...base, osSandboxed: true };
+          },
+          log: undefined,
+          sessionLabel: `test-unsafe-${tc.label}`,
+        },
+      );
+      const stagedDir = prepared.childEnv.PI_CODING_AGENT_DIR!;
+      expect(prepared.childEnv.PI_CODING_AGENT_SESSION_DIR, tc.label).toBe(join(stagedDir, "sessions"));
+      expect(capturedSandbox!.writableDirs, tc.label).not.toContain(tc.forbiddenWritable);
+      expect(capturedSandbox!.writableDirs, tc.label).not.toContain(customAgentDir);
+    }
+    expect(existsSync(join(cwd, "created-via-link"))).toBe(false);
+  });
+
+  it("forwards explicit safe PI_CODING_AGENT_SESSION_DIR (including tilde) and discovers flat transcripts", async () => {
+    const root = makeTempRoot();
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "state");
+    const cwd = join(root, "repo");
+    const tmpDir = join(root, "tmp");
+    const safeSessions = join(homeDir, "my-pi-sessions");
+    for (const d of [homeDir, stateDir, cwd, tmpDir, safeSessions]) mkdirSync(d, { recursive: true });
+
+    let capturedSandbox: ReadonlySandboxInput | null = null;
+    const prepared = await preparePiLaunch(
+      makeRow(cwd),
+      makeReadonlyFiles({
+        homeDir,
+        stateDir,
+        tmpDir,
+        cwd,
+        env: { PI_CODING_AGENT_SESSION_DIR: "~/my-pi-sessions" },
+      }),
+      false,
+      {
+        exePath: "/usr/local/bin/pi",
+        homeDir,
+        writeScopeSpawn: undefined,
+        readonlySpawn: (base, input) => {
+          capturedSandbox = input;
+          return { ...base, osSandboxed: true };
+        },
+        log: undefined,
+        sessionLabel: "test-explicit-safe-sessions",
+      },
+    );
+
+    expect(prepared.childEnv.PI_CODING_AGENT_SESSION_DIR).toBe(safeSessions);
+    expect(capturedSandbox!.writableDirs).toContain(safeSessions);
+    const flatFile = join(safeSessions, `2026-12-02T03-14-47-072Z_${prepared.sessionId}.jsonl`);
+    writeFileSync(flatFile, '{"type":"session","version":3}\n');
+    expect(
+      piTranscriptPath(
+        { vendor: "pi", cwd, vendorSessionId: prepared.sessionId },
+        { home: homeDir, env: { PI_CODING_AGENT_SESSION_DIR: "~/my-pi-sessions" } },
+      ),
+    ).toBe(flatFile);
+  });
+
+  it("refuses to stage symlinks into tilde-overridden vendor homes (e.g. CODEX_HOME=~/custom-codex)", async () => {
+    const root = makeTempRoot();
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "state");
+    const cwd = join(root, "repo");
+    const tmpDir = join(root, "tmp");
+    const sourceAgentDir = join(homeDir, ".pi", "agent");
+    const customCodex = join(homeDir, "custom-codex");
+    for (const d of [homeDir, stateDir, cwd, tmpDir, sourceAgentDir, customCodex]) mkdirSync(d, { recursive: true });
+
+    writeFileSync(join(customCodex, "auth.json"), '{"codex":"tilde-secret"}');
+    symlinkSync(join(customCodex, "auth.json"), join(sourceAgentDir, "auth.json"));
+
+    const prepared = await preparePiLaunch(
+      makeRow(cwd),
+      makeReadonlyFiles({
+        homeDir,
+        stateDir,
+        tmpDir,
+        cwd,
+        env: { CODEX_HOME: "~/custom-codex" },
+      }),
+      false,
+      {
+        exePath: "/usr/local/bin/pi",
+        homeDir,
+        writeScopeSpawn: undefined,
+        readonlySpawn: (base) => ({ ...base, osSandboxed: true }),
+        log: undefined,
+        sessionLabel: "test-codex-tilde-escape",
+      },
+    );
+
+    expect(existsSync(join(prepared.childEnv.PI_CODING_AGENT_DIR!, "auth.json"))).toBe(false);
   });
 
   it("refuses to stage symlinks escaping into secretPaths, secretGlobs, or stateDir", async () => {
@@ -435,6 +596,46 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     expect(mxc.deniedPaths).toContain(customAuth);
   });
 
+  it("denies real auth.json/models.json for Windows lowercase pi_coding_agent_dir even when policy env was empty", () => {
+    const homeDir = "C:\\Users\\alice";
+    const stateDir = "C:\\Users\\alice\\.agent-hub\\state";
+    const tmpDir = "C:\\Users\\alice\\AppData\\Local\\Temp\\bw-ro-2";
+    const customAgent = "D:\\pi-profile";
+    const customSessions = win32.join(customAgent, "sessions");
+    const customAuth = win32.join(customAgent, "auth.json");
+    const customModels = win32.join(customAgent, "models.json");
+    const policy = buildReadonlyPolicy({ homeDir, stateDir, env: {} });
+
+    const input = piReadonlySandboxInput({
+      homeDir,
+      tmpDir,
+      policy,
+      env: { pi_coding_agent_dir: customAgent },
+      realpath: (p) => p,
+    });
+
+    expect(input.writableDirs).toContain(customSessions);
+    expect(input.secretPaths).toContain(customAuth);
+    expect(input.secretPaths).toContain(customModels);
+
+    const mxc = buildWin32MxcFilesystemPolicy(
+      {
+        tmpDir: input.tmpDir,
+        stateDir,
+        writableDirs: input.writableDirs,
+        secretPaths: input.secretPaths,
+      },
+      {
+        driveRoots: ["C:\\", "D:\\"],
+        exists: (p) => [tmpDir, customSessions, customAuth, customModels].includes(p),
+        realpath: (p) => p,
+      },
+    );
+    expect(mxc.readwritePaths).not.toContain(customAgent);
+    expect(mxc.deniedPaths).toContain(customAuth);
+    expect(mxc.deniedPaths).toContain(customModels);
+  });
+
   it("produces macOS Seatbelt and Linux bwrap readonly rules keeping real ~/.pi/agent read-only and secret-denied", () => {
     const homeDir = "/Users/alice";
     const stateDir = "/Users/alice/.agent-hub/state";
@@ -481,6 +682,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     });
     chmodSync(sourceAgentDir, 0o500);
     try {
+      let capturedSandbox: ReadonlySandboxInput | null = null;
       const prepared = await preparePiLaunch(
         makeRow(cwd),
         makeReadonlyFiles({ homeDir, stateDir, tmpDir, cwd }),
@@ -489,14 +691,20 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
           exePath: "/usr/local/bin/pi",
           homeDir,
           writeScopeSpawn: undefined,
-          readonlySpawn: (base) => ({ ...base, osSandboxed: true }),
+          readonlySpawn: (base, input) => {
+            capturedSandbox = input;
+            return { ...base, osSandboxed: true };
+          },
           log: undefined,
           sessionLabel: "test-ro-source",
         },
       );
       const stagedDir = prepared.childEnv.PI_CODING_AGENT_DIR!;
       expect(stagedDir.startsWith(`${tmpDir}/`)).toBe(true);
-      expect(prepared.childEnv.PI_CODING_AGENT_SESSION_DIR).toBe(join(stagedDir, "sessions"));
+      expect(prepared.childEnv.PI_CODING_AGENT_SESSION_DIR).toBeUndefined();
+      expect(existsSync(join(stagedDir, "sessions"))).toBe(false);
+      expect(capturedSandbox!.writableDirs).not.toContain(sourceAgentDir);
+      expect(capturedSandbox!.writableDirs).not.toContain(join(sourceAgentDir, "sessions"));
       mkdirSync(join(stagedDir, "auth.json.lock"));
       rmSync(join(stagedDir, "auth.json.lock"), { recursive: true });
     } finally {
@@ -504,7 +712,7 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     }
   });
 
-  it("respects PI_CODING_AGENT_DIR inherited via process/driver env when files.env does not set it", async () => {
+  it("respects PI_CODING_AGENT_DIR inherited via process/driver env when files.env does not set it and denies its secrets", async () => {
     const root = makeTempRoot();
     const homeDir = join(root, "home");
     const stateDir = join(root, "state");
@@ -512,13 +720,16 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
     const tmpDir = join(root, "tmp");
     const hostAgentDir = join(root, "host-pi-agent");
     for (const d of [homeDir, stateDir, cwd, tmpDir, hostAgentDir]) mkdirSync(d, { recursive: true });
-    writeFileSync(join(hostAgentDir, "auth.json"), JSON.stringify({ magpie: { type: "api_key", key: "from-host-env" } }), {
+    const hostAuth = join(hostAgentDir, "auth.json");
+    const hostModels = join(hostAgentDir, "models.json");
+    writeFileSync(hostAuth, JSON.stringify({ magpie: { type: "api_key", key: "from-host-env" } }), {
       mode: 0o600,
     });
 
     const prev = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = hostAgentDir;
     try {
+      let capturedSandbox: ReadonlySandboxInput | null = null;
       const prepared = await preparePiLaunch(
         makeRow(cwd),
         makeReadonlyFiles({ homeDir, stateDir, tmpDir, cwd, env: {} }),
@@ -527,16 +738,65 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
           exePath: "/usr/local/bin/pi",
           homeDir,
           writeScopeSpawn: undefined,
-          readonlySpawn: (base) => ({ ...base, osSandboxed: true }),
+          readonlySpawn: (base, input) => {
+            capturedSandbox = input;
+            return { ...base, osSandboxed: true };
+          },
           log: undefined,
           sessionLabel: "test-host-env",
         },
       );
       const stagedDir = prepared.childEnv.PI_CODING_AGENT_DIR!;
       expect(readFileSync(join(stagedDir, "auth.json"), "utf8")).toContain("from-host-env");
+      expect(capturedSandbox!.secretPaths).toContain(hostAuth);
+      expect(capturedSandbox!.secretPaths).toContain(hostModels);
+      expect(capturedSandbox!.writableDirs).not.toContain(hostAgentDir);
     } finally {
       if (prev === undefined) delete process.env.PI_CODING_AGENT_DIR;
       else process.env.PI_CODING_AGENT_DIR = prev;
     }
+  });
+
+  it("denies custom PI_CODING_AGENT_DIR secrets and symlink targets from driver baseEnv and blocks settings->auth symlink", async () => {
+    const root = makeTempRoot();
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "state");
+    const cwd = join(root, "repo");
+    const tmpDir = join(root, "tmp");
+    const driverAgentDir = join(root, "driver-pi-agent");
+    const dotfilesDir = join(root, "dotfiles");
+    for (const d of [homeDir, stateDir, cwd, tmpDir, driverAgentDir, dotfilesDir]) mkdirSync(d, { recursive: true });
+    const realAuth = join(dotfilesDir, "driver-auth.json");
+    writeFileSync(realAuth, JSON.stringify({ magpie: { type: "api_key", key: "from-driver-base-env" } }), {
+      mode: 0o600,
+    });
+    symlinkSync(realAuth, join(driverAgentDir, "auth.json"));
+    symlinkSync(join(driverAgentDir, "auth.json"), join(driverAgentDir, "settings.json"));
+
+    let capturedSandbox: ReadonlySandboxInput | null = null;
+    const prepared = await preparePiLaunch(
+      makeRow(cwd),
+      makeReadonlyFiles({ homeDir, stateDir, tmpDir, cwd, env: {} }),
+      false,
+      {
+        exePath: "/usr/local/bin/pi",
+        homeDir,
+        baseEnv: { PI_CODING_AGENT_DIR: driverAgentDir },
+        writeScopeSpawn: undefined,
+        readonlySpawn: (base, input) => {
+          capturedSandbox = input;
+          return { ...base, osSandboxed: true };
+        },
+        log: undefined,
+        sessionLabel: "test-driver-base-env",
+      },
+    );
+
+    const stagedDir = prepared.childEnv.PI_CODING_AGENT_DIR!;
+    expect(readFileSync(join(stagedDir, "auth.json"), "utf8")).toContain("from-driver-base-env");
+    expect(existsSync(join(stagedDir, "settings.json"))).toBe(false);
+    expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "auth.json"));
+    expect(capturedSandbox!.secretPaths).toContain(realAuth);
+    expect(capturedSandbox!.secretPaths).toContain(join(driverAgentDir, "models.json"));
   });
 });

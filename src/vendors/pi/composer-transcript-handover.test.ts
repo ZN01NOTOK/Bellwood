@@ -114,6 +114,41 @@ describe("Pi 会话记录路径与凭据环境变量（transcript.ts & paths.ts�
     expect(piSessionFiles({ vendor: "pi", cwd: root, vendorSessionId: "../evil" }, { env })).toEqual([]);
   });
 
+  it("piTranscriptPath & piSessionFiles: finds flat session files for explicit PI_CODING_AGENT_SESSION_DIR and expands tilde", () => {
+    const root = makeTempDir();
+    const home = join(root, "home");
+    const flatSessions = join(home, "custom-sessions");
+    const customAgentSessions = join(home, "custom-pi", "sessions");
+    const cwd = join(root, "repo");
+    const encodedDir = join(customAgentSessions, piSessionDirName(cwd));
+    mkdirSync(flatSessions, { recursive: true });
+    mkdirSync(encodedDir, { recursive: true });
+    mkdirSync(cwd, { recursive: true });
+
+    const olderFlat = join(flatSessions, "2026-12-01T01-00-00-000Z_flat-sess.jsonl");
+    const newerFlat = join(flatSessions, "2026-12-02T01-00-00-000Z_flat-sess.jsonl");
+    writeFileSync(olderFlat, "{}\n");
+    writeFileSync(newerFlat, "{}\n");
+
+    const explicitEnv = { PI_CODING_AGENT_SESSION_DIR: "~/custom-sessions" };
+    expect(piSessionsRoot({ home, env: explicitEnv })).toBe(flatSessions);
+    expect(piTranscriptPath({ vendor: "pi", cwd, vendorSessionId: "flat-sess" }, { home, env: explicitEnv })).toBe(
+      newerFlat,
+    );
+    expect(piSessionFiles({ vendor: "pi", cwd, vendorSessionId: "flat-sess" }, { home, env: explicitEnv })).toEqual([
+      newerFlat,
+      olderFlat,
+    ]);
+
+    const nestedFile = join(encodedDir, "2026-12-02T02-00-00-000Z_tilde-agent-sess.jsonl");
+    writeFileSync(nestedFile, "{}\n");
+    const agentEnv = { PI_CODING_AGENT_DIR: "~/custom-pi" };
+    expect(piSessionsRoot({ home, env: agentEnv })).toBe(customAgentSessions);
+    expect(piTranscriptPath({ vendor: "pi", cwd, vendorSessionId: "tilde-agent-sess" }, { home, env: agentEnv })).toBe(
+      nestedFile,
+    );
+  });
+
   it("paths.ts：按名字精确列模型商密钥（含 DEEPSEEK_API_KEY），不用宽前缀误杀 *_BASE_URL 和通用工程凭据", () => {
     const cred = piPaths.credentialEnv!;
     const denied = (name: string) =>

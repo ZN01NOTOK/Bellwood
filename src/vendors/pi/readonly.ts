@@ -9,6 +9,7 @@ import {
   readSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { posix, win32, type PlatformPath } from "node:path";
@@ -21,6 +22,7 @@ import {
 import {
   createDirectoryLinkOrManagedCopySync,
   isPathInsideOrEqual,
+  isUncNetworkPath,
   normalizePathForComparison,
   openRegularFileNoFollowSync,
 } from "../../daemon/platform/index.ts";
@@ -62,6 +64,23 @@ function realpathOrSelf(path: string): string {
   }
 }
 
+function realpathWithMissingTail(target: string, pathLib: PlatformPath): string {
+  const tail: string[] = [];
+  let cur = target;
+  for (let depth = 0; depth < 32; depth++) {
+    try {
+      const resolved = realpathSync(cur);
+      return tail.length === 0 ? resolved : pathLib.join(resolved, ...tail.reverse());
+    } catch {
+      const parent = pathLib.dirname(cur);
+      if (parent === cur) return target;
+      tail.push(pathLib.basename(cur));
+      cur = parent;
+    }
+  }
+  return target;
+}
+
 function expandTilde(raw: string, homeDir: string, pathLib: PlatformPath): string {
   const trimmed = raw.trim();
   if (trimmed === "~") return homeDir;
@@ -71,10 +90,15 @@ function expandTilde(raw: string, homeDir: string, pathLib: PlatformPath): strin
   return trimmed;
 }
 
-function readEnvValue(env: Readonly<Record<string, string | undefined>> | undefined, key: string): string | undefined {
+function readEnvValue(
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  key: string,
+  caseInsensitive: boolean,
+): string | undefined {
   if (!env) return undefined;
   const direct = env[key];
   if (typeof direct === "string" && direct.trim() !== "") return direct.trim();
+  if (!caseInsensitive) return undefined;
   const lower = key.toLowerCase();
   for (const [k, v] of Object.entries(env)) {
     if (k.toLowerCase() === lower && typeof v === "string" && v.trim() !== "") return v.trim();
@@ -88,7 +112,8 @@ export function resolvePiConfigDir(
   platform?: NodeJS.Platform,
 ): string {
   const pathLib = pathLibFor(homeDir, platform);
-  const override = readEnvValue(env, "PI_CODING_AGENT_DIR");
+  const caseInsensitive = isWinPathStyle(homeDir, platform);
+  const override = readEnvValue(env, "PI_CODING_AGENT_DIR", caseInsensitive);
   if (override !== undefined) return trimSlash(expandTilde(override, trimSlash(homeDir), pathLib));
   return pathLib.join(trimSlash(homeDir), ".pi", "agent");
 }
@@ -100,31 +125,87 @@ function resolvePiSessionsDir(
   platform?: NodeJS.Platform,
 ): string {
   const pathLib = pathLibFor(configDir, platform);
-  const override = readEnvValue(env, "PI_CODING_AGENT_SESSION_DIR");
+  const caseInsensitive = isWinPathStyle(homeDir, platform);
+  const override = readEnvValue(env, "PI_CODING_AGENT_SESSION_DIR", caseInsensitive);
   if (override !== undefined) return trimSlash(expandTilde(override, trimSlash(homeDir), pathLib));
   return pathLib.join(trimSlash(configDir), "sessions");
 }
 
-function protectedWriteBoundaries(policy: ReadonlyPolicy, real: (p: string) => string): string[] {
-  return [
-    ...(policy.protectedRoots ?? []),
-    ...(policy.dataDirScope ? [policy.dataDirScope.dataDir] : []),
-    ...(policy.stateDir ? [policy.stateDir] : []),
-    ...policy.secretPaths,
-  ].map(real);
+function piConfigCredentialPaths(
+  configDir: string,
+  pathLib: PlatformPath,
+  real: (p: string) => string,
+  includeResolvedTarget: boolean,
+): string[] {
+  const paths: string[] = [];
+  for (const file of PI_READONLY_CREDENTIAL_FILES) {
+    const raw = pathLib.join(configDir, file);
+    paths.push(raw);
+    if (includeResolvedTarget) {
+      const resolved = real(raw);
+      if (resolved !== raw) paths.push(resolved);
+    }
+  }
+  return paths;
 }
 
-function isSafeWritableSessionDir(
-  dir: string,
-  policy: ReadonlyPolicy,
-  real: (p: string) => string,
-  platform?: NodeJS.Platform,
-): boolean {
-  const pathLib = pathLibFor(dir, platform);
+interface SessionDirBoundaryContext {
+  policy: ReadonlyPolicy;
+  configDirs: readonly string[];
+  blockedWriteDirs: readonly string[];
+  extraSecretPaths: readonly string[];
+  real: (p: string) => string;
+  platform?: NodeJS.Platform;
+}
+
+function protectedWriteBoundaries(ctx: SessionDirBoundaryContext): string[] {
+  return [
+    ...(ctx.policy.protectedRoots ?? []),
+    ...(ctx.policy.dataDirScope ? [ctx.policy.dataDirScope.dataDir] : []),
+    ...(ctx.policy.stateDir ? [ctx.policy.stateDir] : []),
+    ...ctx.policy.secretPaths,
+    ...ctx.extraSecretPaths,
+    ...ctx.blockedWriteDirs,
+  ]
+    .filter((p) => p.trim() !== "")
+    .map((p) => trimSlash(ctx.real(p)));
+}
+
+function isSafeWritableSessionDir(dir: string, ctx: SessionDirBoundaryContext): boolean {
+  const pathLib = pathLibFor(dir, ctx.platform);
   if (!pathLib.isAbsolute(dir) || pathLib.parse(dir).root === dir) return false;
-  const normalized = trimSlash(real(dir));
-  const boundaries = protectedWriteBoundaries(policy, real);
-  return !boundaries.some((b) => isPathInsideOrEqual(b, normalized) || isPathInsideOrEqual(normalized, b));
+  const normalized = trimSlash(ctx.real(dir));
+  if (!pathLib.isAbsolute(normalized) || pathLib.parse(normalized).root === normalized) return false;
+
+  const boundaries = protectedWriteBoundaries(ctx);
+  if (boundaries.some((b) => isPathInsideOrEqual(b, normalized) || isPathInsideOrEqual(normalized, b))) {
+    return false;
+  }
+
+  for (const cfgDir of ctx.configDirs) {
+    const normalizedCfg = trimSlash(ctx.real(cfgDir));
+    if (isPathInsideOrEqual(normalized, normalizedCfg)) return false;
+    if (isPathInsideOrEqual(normalizedCfg, normalized)) {
+      const allowedSessionsSubdir = trimSlash(pathLib.join(normalizedCfg, "sessions"));
+      if (!isPathInsideOrEqual(allowedSessionsSubdir, normalized)) return false;
+    }
+  }
+  return true;
+}
+
+// Never fall back to cpSync for sessions: copying history wastes disk and splits writes from the real directory.
+function linkDirectoryWithoutCopySync(targetDir: string, linkPath: string, platform: NodeJS.Platform): boolean {
+  try {
+    if (platform === "win32") {
+      if (isUncNetworkPath(targetDir)) return false;
+      symlinkSync(targetDir, linkPath, "junction");
+      return true;
+    }
+    symlinkSync(targetDir, linkPath, "dir");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function canonicalEntryPath(p: string): string {
@@ -188,6 +269,7 @@ function readBoundedRegularFileSync(realTarget: string, platform?: NodeJS.Platfo
 export interface StagedPiReadonlyAgentDir {
   agentDir: string;
   sessionsDir: string;
+  sessionDirEnv?: string;
 }
 
 export function preparePiReadonlyAgentDir(input: {
@@ -195,6 +277,7 @@ export function preparePiReadonlyAgentDir(input: {
   tmpDir: string;
   policy: ReadonlyPolicy;
   env?: Readonly<Record<string, string | undefined>>;
+  blockedWriteDirs?: readonly string[];
   platform?: NodeJS.Platform;
 }): StagedPiReadonlyAgentDir {
   const platform = input.platform ?? process.platform;
@@ -213,6 +296,11 @@ export function preparePiReadonlyAgentDir(input: {
   const home = trimSlash(realpathOrSelf(input.homeDir));
   const defaultConfigDir = trimSlash(realpathOrSelf(pathLib.join(home, ".pi", "agent")));
   const sourceConfigDir = trimSlash(realpathOrSelf(resolvePiConfigDir(home, input.env, platform)));
+  const configCredEntryPaths = piConfigCredentialPaths(sourceConfigDir, pathLib, realpathOrSelf, false);
+  const stagePolicy: ReadonlyPolicy = {
+    ...input.policy,
+    secretPaths: [...new Set([...input.policy.secretPaths, ...configCredEntryPaths])],
+  };
 
   const stageFile = (fileName: string, allowSelfSecret: boolean) => {
     const srcPath = pathLib.join(sourceConfigDir, fileName);
@@ -228,7 +316,7 @@ export function preparePiReadonlyAgentDir(input: {
           normalizePathForComparison(canonicalEntryPath(pathLib.join(defaultConfigDir, fileName))),
         ])
       : new Set<string>();
-    if (isBlockedStageTarget(realTarget, input.policy, excluded)) return;
+    if (isBlockedStageTarget(realTarget, stagePolicy, excluded)) return;
     const content = readBoundedRegularFileSync(realTarget, platform);
     if (content === null) return;
     writeFileSync(pathLib.join(stagedDir, fileName), content, { mode: 0o600 });
@@ -247,7 +335,7 @@ export function preparePiReadonlyAgentDir(input: {
     } catch {
       continue;
     }
-    if (isBlockedStageTarget(realTarget, input.policy, noSelfExclusions)) continue;
+    if (isBlockedStageTarget(realTarget, stagePolicy, noSelfExclusions)) continue;
     try {
       createDirectoryLinkOrManagedCopySync(realTarget, pathLib.join(stagedDir, dirName), { platform });
     } catch {
@@ -255,23 +343,48 @@ export function preparePiReadonlyAgentDir(input: {
   }
 
   const fallbackSessionsDir = pathLib.join(stagedDir, "sessions");
-  const candidateSessionsDir = resolvePiSessionsDir(home, sourceConfigDir, input.env, platform);
-  let sessionsDir = fallbackSessionsDir;
-  if (isSafeWritableSessionDir(candidateSessionsDir, input.policy, realpathOrSelf, platform)) {
-    const realCandidate = trimSlash(realpathOrSelf(candidateSessionsDir));
-    if (existsSync(realCandidate) && statSync(realCandidate).isDirectory()) {
-      sessionsDir = realCandidate;
-    } else if (existsSync(sourceConfigDir)) {
-      try {
-        mkdirSync(realCandidate, { recursive: true, mode: 0o700 });
-        sessionsDir = trimSlash(realpathOrSelf(realCandidate));
-      } catch {
-        sessionsDir = fallbackSessionsDir;
-      }
+  const caseInsensitive = isWinPathStyle(home, platform);
+  const explicitSessionDirRaw = readEnvValue(input.env, "PI_CODING_AGENT_SESSION_DIR", caseInsensitive);
+  const resolveReal = (p: string) => realpathWithMissingTail(p, pathLib);
+  const boundaryCtx: SessionDirBoundaryContext = {
+    policy: input.policy,
+    configDirs: [sourceConfigDir, defaultConfigDir],
+    blockedWriteDirs: input.blockedWriteDirs ?? [],
+    extraSecretPaths: piConfigCredentialPaths(sourceConfigDir, pathLib, realpathOrSelf, true),
+    real: resolveReal,
+    platform,
+  };
+
+  const resolveWritableSessionsDir = (candidate: string, canCreateMissing: boolean): string | null => {
+    if (!isSafeWritableSessionDir(candidate, boundaryCtx)) return null;
+    const realCandidate = trimSlash(resolveReal(candidate));
+    if (!isSafeWritableSessionDir(realCandidate, boundaryCtx)) return null;
+    if (existsSync(realCandidate)) {
+      return statSync(realCandidate).isDirectory() ? realCandidate : null;
     }
+    if (!canCreateMissing) return null;
+    try {
+      mkdirSync(realCandidate, { recursive: true, mode: 0o700 });
+      const createdReal = trimSlash(realpathOrSelf(realCandidate));
+      return isSafeWritableSessionDir(createdReal, boundaryCtx) ? createdReal : null;
+    } catch {
+      return null;
+    }
+  };
+
+  if (explicitSessionDirRaw === undefined) {
+    const candidate = pathLib.join(sourceConfigDir, "sessions");
+    const resolved = resolveWritableSessionsDir(candidate, existsSync(sourceConfigDir));
+    if (resolved !== null && linkDirectoryWithoutCopySync(resolved, fallbackSessionsDir, platform)) {
+      return { agentDir: stagedDir, sessionsDir: resolved };
+    }
+    return { agentDir: stagedDir, sessionsDir: fallbackSessionsDir };
   }
 
-  return { agentDir: stagedDir, sessionsDir };
+  const explicitCandidate = trimSlash(expandTilde(explicitSessionDirRaw, home, pathLib));
+  const resolvedExplicit = resolveWritableSessionsDir(explicitCandidate, true);
+  const sessionsDir = resolvedExplicit ?? fallbackSessionsDir;
+  return { agentDir: stagedDir, sessionsDir, sessionDirEnv: sessionsDir };
 }
 
 export function piReadonlySandboxInput(input: {
@@ -280,29 +393,45 @@ export function piReadonlySandboxInput(input: {
   policy: ReadonlyPolicy;
   env?: Readonly<Record<string, string | undefined>>;
   sessionsDir?: string;
+  blockedWriteDirs?: readonly string[];
   realpath?: (p: string) => string;
 }): ReadonlySandboxInput {
-  const real = input.realpath ?? realpathOrSelf;
   const inferredPlatform: NodeJS.Platform = isWinPathStyle(input.homeDir) ? "win32" : process.platform;
+  const real = input.realpath ?? ((p: string) => realpathWithMissingTail(p, pathLibFor(p, inferredPlatform)));
   const home = trimSlash(real(input.homeDir));
+  const pathLib = pathLibFor(home, inferredPlatform);
+  const defaultConfigDir = trimSlash(real(pathLib.join(home, ".pi", "agent")));
   const configDir = trimSlash(real(resolvePiConfigDir(home, input.env, inferredPlatform)));
+  const configSecretPaths = piConfigCredentialPaths(configDir, pathLibFor(configDir, inferredPlatform), real, true);
+  const realTmpDir = trimSlash(real(input.tmpDir));
   const sessionsCandidate = trimSlash(
     real(input.sessionsDir ?? resolvePiSessionsDir(home, configDir, input.env, inferredPlatform)),
   );
 
+  const boundaryCtx: SessionDirBoundaryContext = {
+    policy: input.policy,
+    configDirs: [configDir, defaultConfigDir],
+    blockedWriteDirs: input.blockedWriteDirs ?? [],
+    extraSecretPaths: configSecretPaths,
+    real,
+    platform: inferredPlatform,
+  };
+
   const writableDirs = [
-    ...(isSafeWritableSessionDir(sessionsCandidate, input.policy, real, inferredPlatform) ? [sessionsCandidate] : []),
+    ...(!isPathInsideOrEqual(realTmpDir, sessionsCandidate) && isSafeWritableSessionDir(sessionsCandidate, boundaryCtx)
+      ? [sessionsCandidate]
+      : []),
     ...writableStandardCaches(home, input.policy, inferredPlatform),
   ];
 
   return {
-    tmpDir: real(input.tmpDir),
+    tmpDir: realTmpDir,
     ...(input.policy.stateDir ? { stateDir: input.policy.stateDir } : {}),
     ...(input.policy.protectedRoots ? { protectedRoots: input.policy.protectedRoots } : {}),
     writableDirs: [...new Set(writableDirs)],
     writableFileGlobs: [],
     writableFileRegexes: [],
-    secretPaths: input.policy.secretPaths.map(real),
+    secretPaths: [...new Set([...input.policy.secretPaths.map(real), ...configSecretPaths])],
     secretGlobs: [...input.policy.secretGlobs],
     ...(input.policy.dataDirScope ? { dataDirScope: input.policy.dataDirScope } : {}),
   };

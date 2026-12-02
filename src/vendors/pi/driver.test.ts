@@ -566,7 +566,10 @@ describe("PiDriver：常驻 RPC 驱动协议与生命周期", () => {
     const privateTmp = argvEntry.envSnapshot?.TMPDIR;
     expect(privateTmp).toContain(join("tmp", String(row.id)));
     expect(argvEntry.envSnapshot?.PI_CODING_AGENT_DIR?.startsWith(`${privateTmp}`)).toBe(true);
-    expect(argvEntry.envSnapshot?.PI_CODING_AGENT_SESSION_DIR).toBe(join(h.dir, ".pi", "agent", "sessions"));
+    expect(argvEntry.envSnapshot?.PI_CODING_AGENT_SESSION_DIR).toBeUndefined();
+    expect(realpathSync(join(argvEntry.envSnapshot!.PI_CODING_AGENT_DIR!, "sessions"))).toBe(
+      join(h.dir, ".pi", "agent", "sessions"),
+    );
 
     // 结束会话后 driver 内存不残留会话（私有 TMPDIR 生命周期归 SessionTmpStore 管理）
     await h.driver.end(row.id);

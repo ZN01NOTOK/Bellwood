@@ -39,7 +39,7 @@ export interface PiLaunch {
   childEnv: Record<string, string>;
 }
 
-function mergeEnv(
+export function mergeEnv(
   base: Readonly<Record<string, string | undefined>>,
   override: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
@@ -53,6 +53,24 @@ function mergeEnv(
     merged[key] = value;
   }
   return merged;
+}
+
+function deleteEnvValue(env: Record<string, string>, key: string): void {
+  if (process.platform === "win32") {
+    const lower = key.toLowerCase();
+    for (const existing of Object.keys(env)) {
+      if (existing.toLowerCase() === lower) delete env[existing];
+    }
+    return;
+  }
+  delete env[key];
+}
+
+function setEnvValue(env: Record<string, string>, key: string, value: string): void {
+  if (process.platform === "win32") {
+    deleteEnvValue(env, key);
+  }
+  env[key] = value;
 }
 
 async function withScannedSecrets(row: AgentSessionRow, files: LaunchFiles): Promise<ReadonlyPolicy | undefined> {
@@ -109,11 +127,13 @@ export async function preparePiLaunch(
   const home = realpathSync(deps.homeDir ?? homedir());
   const wrap = deps.readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input));
   const privateTmp = realpathSync(effectiveFiles.tmpDir);
+  const blockedWriteDirs = [row.cwd, ...row.addDirs];
   const staged = preparePiReadonlyAgentDir({
     homeDir: home,
     tmpDir: privateTmp,
     policy: readonlyPolicy,
     env: mergedEnv,
+    blockedWriteDirs,
   });
   const launch = wrap(
     { command: deps.exePath, args },
@@ -123,23 +143,29 @@ export async function preparePiLaunch(
       policy: readonlyPolicy,
       env: mergedEnv,
       sessionsDir: staged.sessionsDir,
+      blockedWriteDirs,
     }),
   );
   if (!launch.osSandboxed) {
     rmSync(staged.agentDir, { recursive: true, force: true });
     throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage());
   }
+  setEnvValue(childEnv, "PI_CODING_AGENT_DIR", staged.agentDir);
+  if (staged.sessionDirEnv !== undefined) {
+    setEnvValue(childEnv, "PI_CODING_AGENT_SESSION_DIR", staged.sessionDirEnv);
+  } else {
+    deleteEnvValue(childEnv, "PI_CODING_AGENT_SESSION_DIR");
+  }
+  setEnvValue(childEnv, "TMPDIR", privateTmp);
+  if (process.platform === "win32") {
+    setEnvValue(childEnv, "TEMP", privateTmp);
+    setEnvValue(childEnv, "TMP", privateTmp);
+  }
   return {
     sessionId,
     effectiveFiles,
     launch,
     tmpDir: privateTmp,
-    childEnv: {
-      ...childEnv,
-      PI_CODING_AGENT_DIR: staged.agentDir,
-      PI_CODING_AGENT_SESSION_DIR: staged.sessionsDir,
-      TMPDIR: privateTmp,
-      ...(process.platform === "win32" ? { TEMP: privateTmp, TMP: privateTmp } : {}),
-    },
+    childEnv,
   };
 }

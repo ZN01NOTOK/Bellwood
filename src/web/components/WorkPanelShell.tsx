@@ -126,7 +126,14 @@ export function WorkerHeaderSlot({
   );
 }
 
-function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: () => void, openFiles: (id?: number) => void) {
+function renderInfoTab(
+  model: ShellModel,
+  c: ShellContent,
+  pm: Pm,
+  onArchived: () => void,
+  openFiles: (id?: number) => void,
+  guard: (action: () => void) => void,
+) {
   const { state, current } = model;
   const entry = c.profileEntry;
   return (
@@ -140,7 +147,7 @@ function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: (
       renewing={entry !== undefined && isRenewing(state, entry.id)}
       page={c.profilePage}
       readOnly={isReadOnly(current.status)}
-      onNavigate={(page) => c.openProfile(pm.id, page ?? undefined)}
+      onNavigate={(page) => guard(() => c.openProfile(pm.id, page ?? undefined))}
       onBrowseFolder={openFiles}
       onArchived={onArchived}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
@@ -209,18 +216,22 @@ export function PmWorkPanel({
     });
   }
 
-  const { openAsk: focusAsk, toggleRail } = c;
+  const { openAsk: focusAsk, openWorkerConversation, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
     if (layout === "page") onCloseMobile();
     if (layout === "sheet") toggleRail(false);
     focusAsk(id);
   }, [layout, onCloseMobile, toggleRail, focusAsk]);
+  const openWorker = useCallback(
+    (id: number) => guard(() => openWorkerConversation(id)),
+    [guard, openWorkerConversation],
+  );
   const keepPanelOpen = useCallback(() => toggleRail(true), [toggleRail]);
 
   const page = c.profilePage;
   const info = pm === null ? undefined : {
     label: `${pm.name}'s settings`,
-    body: renderInfoTab(model, c, pm, closePanel, openFiles),
+    body: renderInfoTab(model, c, pm, closePanel, openFiles, guard),
     detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
         title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}
@@ -244,7 +255,7 @@ export function PmWorkPanel({
       onClose={closePanel}
       {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : { onExpand: keepPanelOpen })}
       {...(onExpandedGraphChange !== undefined ? { onExpandedGraphChange } : {})}
-      onOpenWorker={c.openWorkerConversation}
+      onOpenWorker={openWorker}
       onOpenAsk={openAsk}
       onNeedWorkers={c.ensureWorkers}
       subscribeTaskGraphs={hub.subscribeTaskGraphs}

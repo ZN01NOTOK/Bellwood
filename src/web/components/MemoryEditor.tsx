@@ -470,9 +470,9 @@ function MemoryFilesSection({
             Loading…
           </div>
         ) : treeError && !hasTreeData ? (
-          <div className="flex items-center justify-between gap-2 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
             <RowError error={errorText(treeError)} />
-            <InfoAction onClick={onRefetchTree}>Retry</InfoAction>
+            <InfoAction className="shrink-0" onClick={onRefetchTree}>Retry</InfoAction>
           </div>
         ) : treeRows.length === 0 ? (
           !files.creating && <p className="py-4 text-center text-minor text-muted-foreground">No memory files</p>
@@ -528,48 +528,55 @@ export function MemoryEditor({
   const ownerKey = memoryOwnerKey(owner);
   const [trackedOwnerKey, setTrackedOwnerKey] = useState(ownerKey);
   const [trackedSyncKey, setTrackedSyncKey] = useState(syncKey);
+  const [trackedSaving, setTrackedSaving] = useState(saving);
+  const [trackedUndoing, setTrackedUndoing] = useState(undoing);
   const [draftText, setDraftText] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [awaiting, setAwaiting] = useState<"save" | "undo" | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<"saved" | "undone" | null>(null);
 
-  const awaitingRef = useRef<"save" | "undo" | null>(null);
-  const prevSavingRef = useRef(saving);
-  const prevUndoingRef = useRef(undoing);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  let nextAwaiting = awaiting;
   if (trackedOwnerKey !== ownerKey) {
     setTrackedOwnerKey(ownerKey);
     setConfirming(false);
     setSaveFeedback(null);
-    awaitingRef.current = null;
+    nextAwaiting = null;
+    if (awaiting !== null) setAwaiting(null);
   }
   if (trackedSyncKey !== syncKey) {
     setTrackedSyncKey(syncKey);
     setDraftText(null);
     setConfirming(false);
-    if (awaitingRef.current === "save") {
+    if (nextAwaiting === "save") {
       setSaveFeedback("saved");
-      awaitingRef.current = null;
-    } else if (awaitingRef.current === "undo") {
+      nextAwaiting = null;
+      setAwaiting(null);
+    } else if (nextAwaiting === "undo") {
       setSaveFeedback("undone");
-      awaitingRef.current = null;
+      nextAwaiting = null;
+      setAwaiting(null);
     } else {
       setSaveFeedback(null);
     }
   }
-
-  useEffect(() => {
-    if (prevSavingRef.current && !saving) {
-      if (saveError === undefined && awaitingRef.current === "save") setSaveFeedback("saved");
-      awaitingRef.current = null;
+  if (trackedSaving !== saving) {
+    setTrackedSaving(saving);
+    if (trackedSaving && !saving && nextAwaiting === "save") {
+      if (saveError === undefined) setSaveFeedback("saved");
+      nextAwaiting = null;
+      setAwaiting(null);
     }
-    if (prevUndoingRef.current && !undoing) {
-      if (undoError === undefined && awaitingRef.current === "undo") setSaveFeedback("undone");
-      awaitingRef.current = null;
+  }
+  if (trackedUndoing !== undoing) {
+    setTrackedUndoing(undoing);
+    if (trackedUndoing && !undoing && nextAwaiting === "undo") {
+      if (undoError === undefined) setSaveFeedback("undone");
+      nextAwaiting = null;
+      setAwaiting(null);
     }
-    prevSavingRef.current = saving;
-    prevUndoingRef.current = undoing;
-  }, [saving, saveError, undoing, undoError]);
+  }
 
   const ownerKind = owner.kind;
   const ownerId = owner.kind === "pm" ? owner.pmId : owner.roleId;
@@ -629,7 +636,7 @@ export function MemoryEditor({
   textRef.current = text;
 
   const commitSave = useCallback((nextText: string) => {
-    awaitingRef.current = "save";
+    setAwaiting("save");
     setSaveFeedback(null);
     setConfirming(false);
     onSave(nextText);
@@ -663,7 +670,7 @@ export function MemoryEditor({
     else commitSave(textRef.current);
   }, [commitSave]);
   const handleUndoClick = useCallback(() => {
-    awaitingRef.current = "undo";
+    setAwaiting("undo");
     onUndo?.();
   }, [onUndo]);
 

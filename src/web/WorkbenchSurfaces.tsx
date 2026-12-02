@@ -194,6 +194,7 @@ function useNotices(model: ShellModel, c: ShellContent, id: number | null, onMan
 
 export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
   const { current, fleet, navigation, state } = model;
+  const { guard } = useUnsavedGuard();
   const { nav } = navigation;
   const routerNotices = useNotices(model, c, null, onManageCurrentProviders);
   const pmNotices = useNotices(model, c, c.activeId, onManageCurrentProviders);
@@ -212,12 +213,22 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     [nav, conversationKey, panelKey, workerKey, fleet.managed],
   );
   const color = c.active?.look.color ?? null;
-  const { openSettingsSection } = c;
+  const { openSettingsSection, selectComputer, openDeviceConversation, openDeviceWorker } = c;
+  const routerOnSelect = c.routerSummary.onSelect;
+  const guardedExpand = useCallback(() => guard(routerOnSelect), [guard, routerOnSelect]);
+  const guardedOpenDeviceConversation = useCallback<ShellContent["openDeviceConversation"]>(
+    (deviceKey, conversationId) => guard(() => openDeviceConversation(deviceKey, conversationId)),
+    [guard, openDeviceConversation],
+  );
+  const guardedOpenDeviceWorker = useCallback<ShellContent["openDeviceWorker"]>(
+    (deviceKey, conversationId) => guard(() => openDeviceWorker(deviceKey, conversationId)),
+    [guard, openDeviceWorker],
+  );
   const listSwitcher = useMemo(() => ({
     computers: c.railComputers,
-    onSelectComputer: c.selectComputer,
+    onSelectComputer: (key: Parameters<typeof selectComputer>[0]) => guard(() => selectComputer(key)),
     onManageComputers: () => openSettingsSection("computers"),
-  }), [c.railComputers, c.selectComputer, openSettingsSection]);
+  }), [c.railComputers, guard, selectComputer, openSettingsSection]);
   return (
     <>
       <Surface id="topbar">
@@ -230,9 +241,9 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           routerDraft={c.drafts.of(ROUTER_DRAFT_KEY)}
           clientForDevice={c.clientForDevice}
           storeForDevice={c.storeForDevice}
-          onExpand={c.routerSummary.onSelect}
-          onOpenConversation={c.openDeviceConversation}
-          onOpenWorker={c.openDeviceWorker}
+          onExpand={guardedExpand}
+          onOpenConversation={guardedOpenDeviceConversation}
+          onOpenWorker={guardedOpenDeviceWorker}
         />
       </Surface>
       <Surface id="list">
@@ -262,8 +273,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
             staging={c.staging.of(ROUTER_DRAFT_KEY)}
             clientForDevice={c.clientForDevice}
             storeForDevice={c.storeForDevice}
-            onOpenConversation={c.openDeviceConversation}
-            onOpenWorker={c.openDeviceWorker}
+            onOpenConversation={guardedOpenDeviceConversation}
+            onOpenWorker={guardedOpenDeviceWorker}
             onManageProviders={onManageLocalProviders}
           />
         </Surface>

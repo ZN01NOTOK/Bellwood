@@ -102,9 +102,9 @@ function EditMemoryFileRow({
   }
   if (error && data === undefined) {
     return (
-      <div className="flex items-center justify-between gap-2 py-1.5 pl-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 pl-4">
         <RowError error={errorText(error)} />
-        <InfoAction onClick={() => void refetch()}>Retry</InfoAction>
+        <InfoAction className="shrink-0" onClick={() => void refetch()}>Retry</InfoAction>
       </div>
     );
   }
@@ -246,8 +246,13 @@ function FileTreeItemRow({
         )}
       </div>
       {confirmingDelete && (
-        <div className="mt-1 mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-1 pl-5">
-          <span className={cn("min-w-0 flex-1 text-xs leading-5", row.indexed ? "text-danger" : "text-muted-foreground")}>
+        <div className="mt-1 mb-1.5 grid grid-cols-1 gap-2 py-1 pl-5">
+          <p
+            className={cn(
+              "min-w-0 text-xs leading-5 break-words [overflow-wrap:anywhere]",
+              row.indexed ? "text-danger" : "text-muted-foreground",
+            )}
+          >
             {row.indexed ? (
               "Referenced by MEMORY.md. Deleting breaks that [index] link."
             ) : (
@@ -255,8 +260,8 @@ function FileTreeItemRow({
                 Delete <span className="font-mono text-foreground">{row.name}</span>?
               </>
             )}
-          </span>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          </p>
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <Button type="button" variant="ghost" size="sm" disabled={remove.isPending} onClick={onCancelDelete}>
               Cancel
             </Button>

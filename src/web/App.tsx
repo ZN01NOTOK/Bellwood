@@ -205,14 +205,15 @@ function DesktopWorkbench({
 
 function MobileWorkbench({ model, content: c, panel }: Omit<LayoutProps, "quota" | "rename">) {
   const { route, navigation, replace } = model;
+  const { guard } = useUnsavedGuard();
   const settings = navigation.nav.settings;
   const tab = panel === "preview" ? null : settings === null ? mobileTabOf(route) : settings.section === undefined ? "settings" : null;
   const updateWaiting = useUpdateReminder() !== null;
   const resources = useResourcesAttention();
 
   const selectTab = (next: MobileTab) => {
-    if (next === "projects") replace(null);
-    else if (next === "router") c.routerSummary.onSelect();
+    if (next === "projects") guard(() => replace(null));
+    else if (next === "router") guard(c.routerSummary.onSelect);
     else c.openSettings();
   };
 
@@ -381,6 +382,12 @@ function Workbench({
     <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} />
   ), [c.activeId, panelOpen, c.railAttention, c.look, toggleWorkPanel]);
 
+  const { setCreating, created } = c;
+  const handleCreatedPm = useCallback((device: string, conversationId: number) => {
+    setCreating(false);
+    guard(() => created(device, conversationId));
+  }, [setCreating, created, guard]);
+
   return (
     <FilePreviewHostProvider value={host}><SurfaceScope>
       {activePreview && <Surface id="preview"><WorkPanelFilePreview preview={activePreview} layout={panelLayout} onBack={activePreview.returnLabel ? closePreview : undefined} onClose={closePreview} /></Surface>}
@@ -389,6 +396,14 @@ function Workbench({
       {mobile
         ? <MobileWorkbench model={model} content={c} panel={panel} />
         : <DesktopWorkbench model={model} content={c} quota={quota} panel={panel} rename={rename} panes={panes} expandedGraph={expandedGraph} />}
+      <NewPmDialog
+        open={c.creating}
+        devices={c.newPmDevices}
+        defaultDevice={current.key}
+        onOpenChange={c.setCreating}
+        onCreated={handleCreatedPm}
+        onManageProviders={c.openManageProviders}
+      />
       {canOpenList && <Dialog open={listOpen} onOpenChange={setListOpen}>
         <DialogContent workspace="drawer" title="Project list" onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -490,14 +505,6 @@ export function App() {
                   openCurrentProviders={openCurrentProviders}
                 />
               </UnsavedGuardProvider>
-              <NewPmDialog
-                open={content.creating}
-                devices={content.newPmDevices}
-                defaultDevice={current.key}
-                onOpenChange={content.setCreating}
-                onCreated={content.created}
-                onManageProviders={content.openManageProviders}
-              />
               {content.firstRunCheck !== null && (
                 <FirstRunProviderCheck client={content.firstRunCheck.client} onDone={content.firstRunCheck.onDone} />
               )}

@@ -45,6 +45,8 @@ export function DiscardConfirmDialog({
 
 export function UnsavedGuardProvider({ children }: { children: React.ReactNode }): React.ReactElement {
   const checkersRef = useRef(new Set<() => boolean>());
+  // Re-entrant guard calls inside an already-confirmed discard transition must not prompt a second time.
+  const bypassingRef = useRef(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
   const register = useCallback((isDirty: () => boolean) => {
@@ -55,10 +57,12 @@ export function UnsavedGuardProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const guard = useCallback((action: () => void) => {
-    for (const check of checkersRef.current) {
-      if (check()) {
-        setPendingAction(() => action);
-        return;
+    if (!bypassingRef.current) {
+      for (const check of checkersRef.current) {
+        if (check()) {
+          setPendingAction(() => action);
+          return;
+        }
       }
     }
     action();
@@ -70,7 +74,13 @@ export function UnsavedGuardProvider({ children }: { children: React.ReactNode }
   const confirmDiscard = useCallback(() => {
     const next = pendingAction;
     setPendingAction(null);
-    next?.();
+    if (next === null) return;
+    bypassingRef.current = true;
+    try {
+      next();
+    } finally {
+      bypassingRef.current = false;
+    }
   }, [pendingAction]);
 
   return (

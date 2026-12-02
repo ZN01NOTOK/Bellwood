@@ -8,11 +8,11 @@ import {
   type SessionModeState,
   type SystemPrompt,
 } from "@agentclientprotocol/sdk/unstable";
-import { errorMessage } from "../../../daemon/driver/base-driver.ts";
 import { personaSeenAtStart } from "../../../daemon/driver/persona-note.ts";
-import { PRODUCT_NAME, type AgentSessionRow } from "../../../shared/index.ts";
+import { PRODUCT_NAME, vendorFailureOf, type AgentSessionRow } from "../../../shared/index.ts";
 import type { AcpDriverHost, AcpProc, AcpSessionState, AcpSystemPromptInjection } from "./driver-state.ts";
 import {
+  acpErrorDetail,
   activeModelFromConfigOptions,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
@@ -76,6 +76,8 @@ export function decideAcpContinuationFallback(input: AcpContinuationFallbackInpu
   if (!(error instanceof RequestError)) return { kind: "fail", reason: "non_rpc_error" };
   if (error.code === -32800) return { kind: "fail", reason: "cancelled" };
   if (error.code === -32000) return { kind: "fail", reason: "auth_required" };
+  const failureKind = vendorFailureOf(acpErrorDetail(error))?.kind;
+  if (failureKind === "auth" || failureKind === "account_blocked") return { kind: "fail", reason: "auth_required" };
   if (input.stage === "resume" && input.supportsLoadSession) return { kind: "load_session", reason: error.message };
   if (input.fallbackToNewOnFailure && (error.code === -32601 || input.isSessionNotFound(error))) {
     return { kind: "new_session", reason: error.message };
@@ -481,13 +483,18 @@ function failHandshake(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, 
     proc.resolveReady({ kind: "closed", reason: "interrupt" });
     return;
   }
+  const rawDetail = acpErrorDetail(error);
+  const detail =
+    error instanceof RequestError && error.code === -32000 && !/auth/i.test(rawDetail)
+      ? `auth_required: ${rawDetail}`
+      : rawDetail;
   proc.resolveReady({
     kind: "failed",
     exitCode: proc.child.exitCode,
     signal: proc.child.signalCode,
     stderr: proc.stderr,
     timedOut: proc.startTimedOut,
-    errorMessage: errorMessage(error),
+    errorMessage: detail,
   });
   if (!proc.child.stdin.destroyed && !proc.child.stdin.writableEnded) {
     proc.child.stdin.end();

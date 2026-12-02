@@ -429,9 +429,12 @@ describe("M2：动作", () => {
     expect(ACTION_RETRY["session.end"]).toEqual(ACTION_RETRY["session.start"]);
   });
 
-  it("会话已结束：不可重试的驱动层错误", () => {
+  it("会话已结束与鉴权失败：不可重试的驱动层错误", () => {
     expect(DRIVER_ERROR_CODES).toContain("session_ended");
+    expect(DRIVER_ERROR_CODES).toContain("auth_failed");
+    expect(RETRYABLE_DRIVER_ERRORS).not.toContain("auth_failed");
     expect(new DriverError("session_ended", "session 3").retryable).toBe(false);
+    expect(new DriverError("auth_failed", "HTTP 403 PERMISSION_DENIED", "agy").retryable).toBe(false);
   });
 
   it("LaunchFiles 带每次启动的环境变量和指纹", () => {

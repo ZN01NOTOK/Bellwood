@@ -20,6 +20,19 @@ export default defineVendor({
     readonlySecrets: [".claude.json", ".claude/.credentials.json"],
     catalogWatchPaths: [".claude/.credentials.json", ".claude/settings.json"],
     catalogProbeStatePaths: [".claude.json"],
+    credentialAnchors: {
+      claudeConfigDirEnv: "CLAUDE_CONFIG_DIR",
+      files: [".claude/.credentials.json", ".claude/settings.json"],
+      claudeAccountFile: ".claude.json",
+      osKeyring: [
+        {
+          kind: "exact",
+          macosService: "Claude Code-credentials",
+          macosServiceHashEnv: "CLAUDE_CONFIG_DIR",
+          mode: "always",
+        },
+      ],
+    },
   },
   models: {
     bundled: [

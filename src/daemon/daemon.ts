@@ -6,34 +6,14 @@ import { dirname, join } from "node:path";
 import { homedir, hostname } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
-  AGENT_API_CLOSE_MS,
-  LEDGER_SETTLE_ON_SHUTDOWN_MS,
-  API_PATHS,
-  DEFAULT_UI_PORT,
-  ENV_DB_SHARED_ACCESS,
-  ENV_DEFAULT_MODEL,
-  ENV_GITHUB_CLIENT_ID,
-  ENV_PORT,
-  ENV_RELAY_URL,
-  EXECUTOR_STOP_GRACE_MS,
-  FEISHU_CONTROL_RETRY_MS,
-  HANDOVER_STOP_GRACE_MS,
-  LedgerRequestError,
-  MAX_VENDOR_SYNC_PROJECT_FOLDERS,
-  MESH_DEFAULT_RELAY_URL,
-  MESH_GITHUB_CLIENT_ID,
-  PM_AGENDA_REMINDER_TICK_MS,
-  PM_ARCHIVE_CLEANUP_INTERVAL_MS,
-  PROBE_SHUTDOWN_DRAIN_MS,
-  PROCESS_LEDGER_SHUTDOWN_WAIT_MS,
-  SCHEDULER_TICK_MS,
-  AUTO_RENEW_TICK_MS,
-  type ActionExecutor,
-  type Driver,
-  type Unsubscribe,
-  AGENT_VENDORS,
-  vendorSpec,
-  type AgentVendor,
+  AGENT_API_CLOSE_MS, AGENT_VENDORS, API_PATHS, AUTO_RENEW_TICK_MS, DEFAULT_UI_PORT,
+  ENV_DB_SHARED_ACCESS, ENV_DEFAULT_MODEL, ENV_GITHUB_CLIENT_ID, ENV_PORT, ENV_RELAY_URL,
+  EXECUTOR_STOP_GRACE_MS, FEISHU_CONTROL_RETRY_MS, HANDOVER_STOP_GRACE_MS,
+  LEDGER_SETTLE_ON_SHUTDOWN_MS, LedgerRequestError, MAX_VENDOR_SYNC_PROJECT_FOLDERS,
+  MESH_DEFAULT_RELAY_URL, MESH_GITHUB_CLIENT_ID, PM_AGENDA_REMINDER_TICK_MS,
+  PM_ARCHIVE_CLEANUP_INTERVAL_MS, PROBE_SHUTDOWN_DRAIN_MS, PROCESS_LEDGER_SHUTDOWN_WAIT_MS,
+  SCHEDULER_TICK_MS, vendorSpec,
+  type ActionExecutor, type AgentVendor, type Driver, type Unsubscribe,
 } from "../shared/index.ts";
 import type { HubPaths } from "../shared/paths.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
@@ -50,12 +30,7 @@ import { createActionExecutor } from "./actions/index.ts";
 import { createProcessLedger, installProcessLedger, type ProcessLedger } from "./process-ledger.ts";
 import { createCommandCatalogs, type CommandCatalogs } from "./commands-catalog.ts";
 import { createComposerService } from "./composer.ts";
-import {
-  createManagedProviderSecrets,
-  createProviderManager,
-  createVendorRuntimeResolver,
-  type ProviderManager,
-} from "./provider-manager/index.ts";
+import { createCredentialRevisionReader, createManagedProviderSecrets, createProviderManager, createVendorCredentialsCoordinator, createVendorRuntimeResolver, type ProviderManager, type VendorCredentialsCoordinator } from "./provider-manager/index.ts";
 import { createVendorSyncService } from "./vendor-sync/index.ts";
 import { createCapabilityInventory } from "./pm-capabilities/inventory.ts";
 import {
@@ -68,11 +43,7 @@ import {
 } from "./vendors/index.ts";
 import { createWorkspaceFiles } from "./workspace-files.ts";
 import { createSessionTokens, installHubShim, startAgentApi, type RunningAgentApi } from "./agent-api/index.ts";
-import {
-  createModelCatalogs,
-  createMultiVendorDriver,
-  type ModelCatalogs,
-} from "./driver/index.ts";
+import { createModelCatalogs, createMultiVendorDriver, type ModelCatalogs } from "./driver/index.ts";
 import { applyWin32DeniedRootAcl } from "./driver/write-scope.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
@@ -242,6 +213,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     selfReload?: SelfReloadController;
     unsubscribe: Unsubscribe[];
     quota?: ReturnType<typeof createProviderQuota>;
+    credentials?: VendorCredentialsCoordinator;
   } = { unsubscribe: [] };
   const step = async (what: string, fn: () => unknown) => {
     try {
@@ -256,6 +228,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const { scheduler, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
     const closingReload = parts.selfReload ? step("热重启", () => within(parts.selfReload!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     const closingQuota = parts.quota ? step("额度探测", () => within(parts.quota!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
+    const closingCredentials = parts.credentials ? step("凭据版本检测", () => within(parts.credentials!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     await step("只读 MCP 探测", () => readonlyMcpCatalog.close());
     if (scheduler) clearInterval(scheduler);
     parts.agendaReminders?.stop();
@@ -323,6 +296,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     for (const off of parts.unsubscribe.splice(0)) off();
     if (closingReload) await closingReload;
     if (closingQuota) await closingQuota;
+    if (closingCredentials) await closingCredentials;
     if (parts.processLedger) await step("子进程记录", () => parts.processLedger!.shutdown({ timeoutMs: PROCESS_LEDGER_SHUTDOWN_WAIT_MS }));
     if (db) await step("数据库", () => db.close());
     parts.uninstallProcessLedger?.();
@@ -393,6 +367,15 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ) as Record<AgentVendor, () => string>;
     const observedQuota = createObservedQuotaStore({ db });
     observedQuota.hydrateFromRateLimits(loadPersistedSessionRateLimits(db));
+    const credentialRevisions = createCredentialRevisionReader({ runtime: vendorRuntime });
+    const credentials = parts.credentials = createVendorCredentialsCoordinator({
+      revisions: credentialRevisions, installed: (v) => !closing && vendorRuntime.installed(v),
+      invalidateDriverAuth: (v) => { if (!closing) parts.driver?.invalidateVendorAuth?.(v); },
+      clearVendorRateLimits: (v) => { if (!closing) parts.ledger?.clearVendorRateLimitRejections?.(v); },
+      clearObservedQuota: (v) => { if (!closing) observedQuota.clearVendor(v); },
+      refreshQuota: (v) => { if (!closing) void parts.quota?.requestRefresh({ vendor: v, force: true }).catch((err: unknown) => log(`${LOG_PREFIX} 刷新 ${v} 额度出错：${err instanceof Error ? err.message : String(err)}`)); },
+      refreshModels: (v) => { if (!closing) void parts.models?.list({ vendor: v, refresh: true }).catch((err: unknown) => log(`${LOG_PREFIX} 刷新 ${v} 模型名单出错：${err instanceof Error ? err.message : String(err)}`)); },
+    });
     const models = createModelCatalogs({
       sources: createVendorCatalogSources(
         Object.fromEntries(
@@ -408,17 +391,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
           ]),
         ) as Record<AgentVendor, VendorCatalogSourceOptions>,
       ),
-      onInputsChanged: (vendor) => observedQuota.clearVendor(vendor),
-      onProbeStateChanged: (vendor) => observedQuota.clearVendorAuth(vendor),
+      onInputsChanged: (vendor) => { if (!closing) credentials.onVendorCredentialsChanged(vendor); },
+      onProbeStateChanged: (vendor) => { if (!closing) { observedQuota.clearVendorAuth(vendor); credentialRevisions.invalidate(vendor); } },
       log,
     });
     parts.models = models;
-    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => observedQuota.reconcileFetched(v, res, probedAt) });
+    const quota = createProviderQuota(vendorRuntime, { onFetched: (v, res, probedAt) => { if (!closing) observedQuota.reconcileFetched(v, res, probedAt); }, onBeforeRefresh: async (v, signal) => { if (!closing && !signal.aborted) await credentials.syncExternalChanges(v, { signal }); } });
     parts.quota = quota;
     const providerManager = createProviderManager({
-      runtime: vendorRuntime,
-      models,
-      onVendorChanged: (vendor) => { observedQuota.clearVendor(vendor); void quota.requestRefresh({ vendor, force: true }); },
+      runtime: vendorRuntime, models,
+      onVendorChanged: (vendor) => { if (!closing) credentials.onVendorCredentialsChanged(vendor, { refreshQuota: true }); },
+      onRefresh: async (signal) => { if (!closing && !signal.aborted) await credentials.syncExternalChanges(undefined, { signal }); },
       log: (line) => log(`${LOG_PREFIX} ${line}`),
     });
     parts.providerManager = providerManager;
@@ -515,6 +498,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
             {
               executablePath: () => vendorRuntime.resolveExecutablePath(vendor),
               env: () => vendorRuntime.resolveManagedDriverEnv(vendor),
+              homeDir: options.userHome,
+              credentialRevision: () => (closing ? Promise.resolve(null) : credentialRevisions.read(vendor)),
+              onCredentialChanged: () => { if (!closing) credentials.onVendorCredentialsChanged(vendor, { refreshQuota: true, refreshModels: true }); },
               ...launch,
               ...(vendorSpec(vendor).capabilities.explicitDefaultModel
                 ? {
@@ -1027,7 +1013,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       ...(options.folderPicker ? { folderPicker: options.folderPicker } : {}),
     });
 
-    void quota.requestRefresh();
+    void quota.requestRefresh().catch((err: unknown) => log(`${LOG_PREFIX} 启动刷新额度出错：${err instanceof Error ? err.message : String(err)}`));
     let stopping: Promise<void> | undefined;
     return {
       paths,

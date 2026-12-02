@@ -44,7 +44,7 @@ import {
   type Unsubscribe,
 } from "../../shared/index.ts";
 import type { VendorComposerBase } from "../vendors/types.ts";
-import { BackgroundTasks, idleDelayMs } from "./background-tasks.ts";
+import { idleDelayMs } from "./background-tasks.ts";
 import { withMemoryAddDirs } from "./pm-memory-dirs.ts";
 import { personaSeenFromRow, takePersonaNote, type PersonaNoteTaken } from "./persona-note.ts";
 import {
@@ -65,50 +65,12 @@ import { trackChild } from "../process-ledger.ts";
 import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
 import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordination.ts";
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
-import { TurnUsage } from "./usage.ts";
-import { clearKillTimer, errorMessage, launchChanged, takePendingBatch, within, type BaseBatch, type BaseProc, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
+import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
 
-export { NO_NOTES, clearKillTimer, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, launchChanged, takePendingBatch, within } from "./driver-helpers.ts";
-export type { BaseBatch, BaseProc, BatchNotes, ClosingReason, DriverHealthSnapshot, PendingBatchParts, PendingEntry, StartupOutcome } from "./driver-helpers.ts";
+export { NO_NOTES, classifyStartupDriverError, classifyTurnErrorMessage, clearKillTimer, closingExitReason, createBaseSessionState, entryParts, errorMessage, flatEntryText, formatStartupExitDetail, isSessionPoisonedMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within } from "./driver-helpers.ts";
+export type { BaseBatch, BaseProc, BaseSessionState, BatchNotes, ClosingReason, DriverHealthSnapshot, PendingBatchParts, PendingEntry, StartupOutcome } from "./driver-helpers.ts";
 
 export const USAGE_THROTTLE_MS = USAGE_PUSH_MS;
-
-export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends BaseBatch> {
-  id: SessionId;
-  proc: TProc | null;
-  inFlight: TBatch[];
-  selfTurn: boolean;
-  background: BackgroundTasks;
-  turnInterrupted: boolean;
-  /** A user stop in progress still finishes as a stop even if shutdown arrives. */
-  stopRequested: boolean;
-  pending: PendingEntry[];
-  /** Removed when a turn errors or the process crashes so the message can be resent. */
-  written: Set<MessageId>;
-  personaSeen: number | null;
-  preambleTaken: boolean;
-  recoveryNote: boolean;
-  crashNote: boolean;
-  relaunchNote: string | null;
-  killedNote: string | null;
-  ended: boolean;
-  ending: Promise<void> | null;
-  settleWaiters: Array<() => void>;
-  /** Persist resume versus fresh only after a successful start, in case the chosen launch args were wrong. */
-  resumeHint: boolean | null;
-  starting: Promise<void> | null;
-  /** Active pump/deliverNext/runStartup calls, so handover sees in-progress delivery before stdin is written. */
-  deliveringCount: number;
-  startTimer: NodeJS.Timeout | null;
-  idleTimer: NodeJS.Timeout | null;
-  interruptTimer: NodeJS.Timeout | null;
-  interruptWaiters: Array<() => void>;
-  lastEventWrite: number;
-  turnUsage: TurnUsage;
-  usageLatest: TokenUsage | null;
-  usagePushedAt: number;
-  usageTimer: NodeJS.Timeout | null;
-}
 
 export type BaseDriverOptions = Omit<DriverOptions, "executablePath"> & {
   composer: VendorComposerBase;
@@ -118,43 +80,6 @@ export type ResolvedBaseDriverOptions = Required<
   Pick<DriverOptions, "idleCloseMs" | "backgroundHoldMaxMs" | "interruptGraceMs" | "interruptPostAckGraceMs" | "startTimeoutMs" | "shutdownGraceMs" | "commandsTimeoutMs" | "log">
 > &
   Omit<BaseDriverOptions, "composer">;
-
-export function createBaseSessionState<TProc extends BaseProc<any>, TBatch extends BaseBatch>(
-  id: SessionId,
-): BaseSessionState<TProc, TBatch> {
-  return {
-    id,
-    proc: null,
-    inFlight: [],
-    selfTurn: false,
-    background: new BackgroundTasks(),
-    turnInterrupted: false,
-    stopRequested: false,
-    pending: [],
-    written: new Set(),
-    personaSeen: null,
-    preambleTaken: false,
-    recoveryNote: false,
-    crashNote: false,
-    relaunchNote: null,
-    killedNote: null,
-    ended: false,
-    ending: null,
-    settleWaiters: [],
-    resumeHint: null,
-    starting: null,
-    deliveringCount: 0,
-    startTimer: null,
-    idleTimer: null,
-    interruptTimer: null,
-    interruptWaiters: [],
-    lastEventWrite: 0,
-    turnUsage: new TurnUsage(),
-    usageLatest: null,
-    usagePushedAt: 0,
-    usageTimer: null,
-  };
-}
 
 export abstract class BaseSessionDriver<
   TProc extends BaseProc<any>,
@@ -168,6 +93,8 @@ export abstract class BaseSessionDriver<
   protected readonly sessions = new Map<SessionId, TState>();
   readonly #listeners = new Set<DriverEventListener>();
   readonly #health = new Map<SessionId, DriverHealthSnapshot>();
+  #authEpoch = 0;
+  readonly #pendingLaunchAuth = new Map<SessionId, { authEpoch: number; credentialRevision: string | null }>();
   protected shuttingDown = false;
   protected requestSeq = 0;
   /** Listener errors raised while reporting a listener error go to stderr only, to avoid infinite recursion. */
@@ -257,7 +184,22 @@ export abstract class BaseSessionDriver<
     st.crashNote = false;
     st.relaunchNote = null;
     st.killedNote = null;
+    this.#pendingLaunchAuth.delete(st.id);
     this.clearTimer(st, "idleTimer");
+  }
+
+  invalidateAuth(): void {
+    this.#authEpoch++;
+    for (const st of this.sessions.values()) {
+      const proc = st.proc;
+      if (!proc || proc.closing || this.busy(st) || st.starting !== null || st.deliveringCount > 0 || st.background.active) continue;
+      this.clearTimer(st, "idleTimer");
+      this.closeStdin(st, proc, "auth_refresh");
+    }
+  }
+
+  invalidateVendorAuth(vendor: AgentVendor): void {
+    if (vendor === this.vendor) this.invalidateAuth();
   }
 
   async start(sessionId: SessionId): Promise<void> {
@@ -283,7 +225,11 @@ export abstract class BaseSessionDriver<
       const promise: Promise<void> = this.spawnIdleProcess(st, this.resumeFor(st))
         .then((p) => {
           this.abortIfStopped(st, p);
-          this.armIdle(st, p);
+          if (!p.closing && !this.busy(st) && !this.hasPendingTurn(st) && !st.background.active && (p.retireReason !== null || p.authEpoch !== this.#authEpoch)) {
+            this.closeStdin(st, p, "auth_refresh");
+          } else {
+            this.armIdle(st, p);
+          }
         })
         .finally(() => {
           if (st.starting === promise) st.starting = null;
@@ -345,7 +291,7 @@ export abstract class BaseSessionDriver<
         signalChild(proc.child, "SIGINT");
         continue;
       }
-      const wasIdle = proc.closing === "idle" || (!this.busy(st) && proc.initSeen);
+      const wasIdle = proc.closing === "idle" || proc.closing === "auth_refresh" || (!this.busy(st) && proc.initSeen);
       proc.closing = "shutdown";
       if (wasIdle) proc.child.stdin.end();
       else signalChild(proc.child, "SIGINT");
@@ -596,10 +542,48 @@ export abstract class BaseSessionDriver<
     }
   }
 
+  async #readCredentialRevision(): Promise<string | null> {
+    if (this.opts.credentialRevision === undefined) return null;
+    try { return await this.opts.credentialRevision(); } catch { return null; }
+  }
+
+  async #relaunchForDelivery(
+    st: TState,
+    proc: TProc,
+    opts: { reason: ClosingReason; files: LaunchFiles | null; relaunchNote?: string; killNote?: boolean; onClosed?: () => void },
+  ): Promise<void> {
+    if (opts.killNote && st.background.active) st.killedNote = backgroundTasksKilledNote("relaunch", st.background.descriptions());
+    this.closeStdin(st, proc, opts.reason);
+    opts.onClosed?.();
+    await proc.exited;
+    this.assertRunning();
+    if (st.ended) return;
+    if (opts.relaunchNote !== undefined) st.relaunchNote = opts.relaunchNote;
+    const batch = this.takeBatch(st);
+    if (batch) await this.startup(st, batch, null, opts.files);
+  }
+
   protected deliverNext(st: TState, proc: TProc): Promise<void> {
     st.deliveringCount++;
     const run = async () => {
       this.clearTimer(st, "idleTimer");
+      let revChanged = false;
+      let authStale = proc.retireReason !== null || proc.authEpoch !== this.#authEpoch;
+      if (!authStale && proc.credentialRevision !== null) {
+        const currentRev = await this.#readCredentialRevision();
+        revChanged = currentRev !== null && currentRev !== proc.credentialRevision;
+        authStale = revChanged;
+      }
+      this.assertRunning();
+      if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
+      if (authStale || proc.retireReason !== null || proc.authEpoch !== this.#authEpoch) {
+        return this.#relaunchForDelivery(st, proc, {
+          reason: "auth_refresh",
+          files: null,
+          killNote: true,
+          ...(revChanged ? { onClosed: () => { this.invalidateAuth(); try { this.opts.onCredentialChanged?.(); } catch {} } } : {}),
+        });
+      }
       let files: LaunchFiles | null = null;
       try {
         files = await this.opts.prepareLaunch(this.store(st));
@@ -610,30 +594,26 @@ export abstract class BaseSessionDriver<
       }
       this.assertRunning();
       if (st.ended || st.proc !== proc || proc.closing || this.busy(st)) return;
+      if (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch) {
+        return this.#relaunchForDelivery(st, proc, {
+          reason: "auth_refresh",
+          files: null,
+          killNote: true,
+        });
+      }
       if (proc.outerSandbox === "vendor_only" && files?.outerSandbox !== "vendor_only") {
-        this.closeStdin(st, proc, "idle");
-        await proc.exited;
-        this.assertRunning();
-        if (st.ended) return;
-        const batch = this.takeBatch(st);
-        if (batch) await this.startup(st, batch, null, files);
-        return;
+        return this.#relaunchForDelivery(st, proc, { reason: "idle", files });
       }
       const row = files ? this.row(st) : null;
       const settingsChanged = files !== null && row !== null && launchChanged(proc.launched, row, files.fingerprint);
       const capabilitiesChanged = files?.capabilityCheck?.fingerprint !== proc.capabilityCheck?.fingerprint;
       if (files && row && (settingsChanged || (capabilitiesChanged && !st.background.active))) {
-        if (st.background.active) {
-          st.killedNote = backgroundTasksKilledNote("relaunch", st.background.descriptions());
-        }
-        this.closeStdin(st, proc, "idle");
-        await proc.exited;
-        this.assertRunning();
-        if (st.ended) return;
-        st.relaunchNote = settingsChanged ? RELAUNCH_NOTE : CAPABILITY_RELAUNCH_NOTE;
-        const batch = this.takeBatch(st);
-        if (batch) await this.startup(st, batch, null, files);
-        return;
+        return this.#relaunchForDelivery(st, proc, {
+          reason: "idle",
+          files,
+          killNote: true,
+          relaunchNote: settingsChanged ? RELAUNCH_NOTE : CAPABILITY_RELAUNCH_NOTE,
+        });
       }
       const batch = this.takeBatch(st);
       if (!batch) return this.armIdle(st, proc);
@@ -729,7 +709,10 @@ export abstract class BaseSessionDriver<
   protected afterTurn(st: TState, proc: TProc): void {
     if (st.proc !== proc || proc.closing || this.shuttingDown || st.ended || this.busy(st)) return;
     if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
-    else this.armIdle(st, proc);
+    else if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {
+      this.clearTimer(st, "idleTimer");
+      this.closeStdin(st, proc, "auth_refresh");
+    } else this.armIdle(st, proc);
   }
 
   protected busy(st: TState): boolean {
@@ -757,7 +740,12 @@ export abstract class BaseSessionDriver<
     if (!st.background.replace(rawTasks, at)) return;
     this.emit(st.id, { type: "background.changed", count: st.background.count, tasks: st.background.snapshot(), at });
     if (st.background.active === wasActive || st.idleTimer === null) return;
-    if (!proc.closing && !this.busy(st) && !st.ended) this.armIdle(st, proc);
+    if (!proc.closing && !this.busy(st) && !st.ended) {
+      if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {
+        this.clearTimer(st, "idleTimer");
+        this.closeStdin(st, proc, "auth_refresh");
+      } else this.armIdle(st, proc);
+    }
   }
 
   protected stopIdleBackgroundTasks(st: TState, proc: TProc): Promise<void> | null {
@@ -847,6 +835,11 @@ export abstract class BaseSessionDriver<
     if (!existsSync(row.cwd)) {
       throw new DriverError("spawn_failed", `working directory does not exist: ${row.cwd}`, this.vendor);
     }
+    const authEpoch = this.#authEpoch;
+    const credentialRevision = await this.#readCredentialRevision();
+    this.assertRunning();
+    this.assertNotEnded(st);
+    this.#pendingLaunchAuth.set(st.id, { authEpoch, credentialRevision });
     return { row, files };
   }
 
@@ -901,6 +894,8 @@ export abstract class BaseSessionDriver<
   ): { baseProc: BaseProc<TOutcome>; resolveExited: () => void } {
     let resolveReady!: (o: TOutcome) => void;
     let resolveExited!: () => void;
+    const launchAuth = this.#pendingLaunchAuth.get(row.id);
+    this.#pendingLaunchAuth.delete(row.id);
     const baseProc: BaseProc<TOutcome> = {
       child,
       resume,
@@ -918,6 +913,9 @@ export abstract class BaseSessionDriver<
       initSeen: false,
       stderr: "",
       closing: null,
+      retireReason: null,
+      authEpoch: launchAuth?.authEpoch ?? this.#authEpoch,
+      credentialRevision: launchAuth?.credentialRevision ?? null,
       startTimedOut: false,
       killTimer: null,
       ready: new Promise((resolve) => (resolveReady = resolve)),
@@ -1129,6 +1127,17 @@ export abstract class BaseSessionDriver<
   }
 
   protected emit(sessionId: SessionId, event: DriverEvent): void {
+    if (event.type === "turn.ended" && !event.ok && !event.interrupted) {
+      const st = this.sessions.get(sessionId);
+      const proc = st?.proc;
+      if (st && proc && !proc.closing) {
+        const retire = shouldRetireProcessAfterTurn(this.vendor, event.error);
+        if (retire !== null) {
+          proc.retireReason = retire;
+          if (retire === "session_poisoned") st.resumeHint = false;
+        }
+      }
+    }
     for (const listener of [...this.#listeners]) {
       try {
         listener(sessionId, event);

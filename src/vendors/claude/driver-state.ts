@@ -1,6 +1,9 @@
 import type { ClaudeChecklistState } from "./checklist.ts";
 import {
+  classifyStartupDriverError,
+  classifyTurnErrorMessage,
   formatStartupExitDetail,
+  isSessionPoisonedMessage,
   type BaseBatch,
   type BaseProc,
   type BaseSessionState,
@@ -39,10 +42,21 @@ export interface SessionState extends BaseSessionState<Proc, Batch> {
   commandQueries: Map<string, (commands: ComposerCommand[] | null) => void>;
 }
 
-export function resultMessage(obj: Record<string, unknown>, subtype: string): string {
+function resultMessage(obj: Record<string, unknown>, subtype: string): string {
   if (typeof obj.result === "string" && obj.result !== "") return obj.result;
   if (Array.isArray(obj.errors) && obj.errors.length > 0) return obj.errors.map(String).join("; ");
   return subtype;
+}
+
+export function classifyClaudeResultError(
+  obj: Record<string, unknown>,
+  rawSubtype: string,
+): { subtype: string; message: string } {
+  const message = resultMessage(obj, rawSubtype);
+  if (isSessionPoisonedMessage(message)) return { subtype: "session_poisoned", message };
+  if (obj.api_error_status === 403) return { subtype: "account_blocked", message };
+  if (obj.api_error_status === 401) return { subtype: "auth_required", message };
+  return classifyTurnErrorMessage("claude", message, rawSubtype);
 }
 
 export function startupError(
@@ -50,17 +64,18 @@ export function startupError(
   startTimeoutMs: number,
   retried: boolean,
 ): DriverError {
-  if (outcome.timedOut) return new DriverError("start_timeout", `no system/init within ${startTimeoutMs} ms`);
+  if (outcome.timedOut) return new DriverError("start_timeout", `no system/init within ${startTimeoutMs} ms`, "claude");
   const how = outcome.signal ? `signal ${outcome.signal}` : `exit code ${outcome.exitCode}`;
   const stderr = outcome.stderr.trim();
   if (outcome.conflict) {
     return new DriverError(
       "start_args_conflict",
       `${retried ? "after switching --session-id/--resume: " : ""}${stderr || how}`,
+      "claude",
     );
   }
-  return new DriverError(
-    "spawn_failed",
+  return classifyStartupDriverError(
+    "claude",
     formatStartupExitDetail({
       vendorLabel: "claude",
       phase: "system/init",

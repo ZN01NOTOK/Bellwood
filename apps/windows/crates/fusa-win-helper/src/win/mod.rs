@@ -1,5 +1,6 @@
 pub mod acl;
 pub mod awake;
+pub mod cred;
 pub mod inspect;
 pub mod job;
 pub mod locks;

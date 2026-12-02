@@ -5,8 +5,8 @@ import type { AgentSessionRow, Driver, LaunchFiles } from "../../shared/index.ts
 import { DEEPSEEK_PROFILE_INIT_TIMEOUT_MS } from "../../shared/limits.ts";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import {
+  classifyAcpTurnError,
   createAcpDriver,
-  defaultClassifyAcpTurnError,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
   type AcpDriverConfig,
@@ -202,19 +202,27 @@ export function resolveDeepSeekEffortOptionValue(
   return lower ? lower.value : null;
 }
 
-const ALREADY_QUOTA_RE = /quota[_ ]?exceeded|rate[_ ]?limit|usage[_ ]?limit(?:_reached)?|resource_exhausted|\b429\b|credit balance|quota/i;
-const ALREADY_AUTH_RE = /not logged in|unauthenticated|sign in|\b401\b|invalid_api_key/i;
 const DEEPSEEK_BALANCE_RE = /insufficient[_ ]balance|\b402\b[\s:.-]*(?:insufficient|payment|balance)?|\bbalance\b[^.\n]*\binsufficient\b/i;
 const DEEPSEEK_AUTH_RE =
   /\bno api key\b|\bmissing api key\b|\bDEEPSEEK_API_KEY\b|authentication[_ ]?(?:fails|failed|error)|account_token_invalid|account_sign_in_required|\bunauthorized\b/i;
 
 export function classifyDeepSeekTurnError(error: unknown): { subtype: string; message: string } {
-  const base = defaultClassifyAcpTurnError(error);
+  const base = classifyAcpTurnError("deepseek", error, isDeepSeekSessionNotFoundError);
+  if (
+    base.subtype === "quota_exceeded" ||
+    base.subtype === "auth_required" ||
+    base.subtype === "account_blocked" ||
+    base.subtype === "session_poisoned" ||
+    base.subtype === "session_not_found" ||
+    base.subtype === "cancelled"
+  ) {
+    return base;
+  }
   const msg = base.message;
-  if (DEEPSEEK_BALANCE_RE.test(msg) && !ALREADY_QUOTA_RE.test(msg)) {
+  if (DEEPSEEK_BALANCE_RE.test(msg)) {
     return { subtype: "quota_exceeded", message: `${msg} (quota_exceeded)` };
   }
-  if (DEEPSEEK_AUTH_RE.test(msg) && !ALREADY_AUTH_RE.test(msg)) {
+  if (DEEPSEEK_AUTH_RE.test(msg)) {
     return { subtype: "auth_required", message: `${msg} (invalid_api_key)` };
   }
   return base;

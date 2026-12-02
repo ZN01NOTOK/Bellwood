@@ -130,6 +130,7 @@ export interface ProviderManagerOptions {
   now?: () => number;
   log?: (line: string) => void;
   onVendorChanged?: (vendor: AgentVendor) => void;
+  onRefresh?: (signal: AbortSignal) => Promise<void>;
 }
 
 export interface ProviderManager {
@@ -242,6 +243,21 @@ function assertSignedOutAfterRefresh(vendor: AgentVendor, item: ProviderStatusIt
   }
 }
 
+async function runTrackedRefresh(
+  active: Set<Promise<void>>,
+  fn: ((signal: AbortSignal) => Promise<void>) | undefined,
+  signal: AbortSignal,
+): Promise<void> {
+  if (fn === undefined || signal.aborted) return;
+  const task = Promise.resolve().then(() => fn(signal)).catch(() => undefined);
+  active.add(task);
+  try {
+    await task;
+  } finally {
+    active.delete(task);
+  }
+}
+
 function isLoopbackUrlInput(input: string): boolean {
   if (!/^https?:\/\//iu.test(input)) return false;
   try {
@@ -260,11 +276,11 @@ function shouldForwardAsLoopback(
   if (manualInput === "callback_url") return true;
   return manualInput === "code_or_callback" && loopbackContract !== null && isLoopbackUrlInput(trimmed);
 }
-
 export function createProviderManager(options: ProviderManagerOptions): ProviderManager {
   const { runtime, models } = options;
   const versionCache = options.versionCache ?? createVendorVersionCache();
   const statusController = new AbortController();
+  const activeRefreshes = new Set<Promise<void>>();
   const recipeRunner = options.recipeRunner ?? DEFAULT_RECIPE_RUNNER;
   const forwardLoopback = options.forwardLoopback ?? forwardValidatedLoopbackCallback;
   const execPath = options.execPath ?? process.execPath;
@@ -474,11 +490,11 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         if (refresh) {
           runtime.refreshSystemPath();
           versionCache.invalidate();
+          await runTrackedRefresh(activeRefreshes, options.onRefresh, statusController.signal);
         }
-        await Promise.all([
-          models.list({ refresh }).catch(() => undefined),
-          ...AGENT_VENDORS.map(probeVersion),
-        ]);
+        if (!closed) {
+          await Promise.all([models.list({ refresh }).catch(() => undefined), ...AGENT_VENDORS.map(probeVersion)]);
+        }
       }
 
       const providers = await Promise.all(
@@ -838,7 +854,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (closed) return closing;
       closed = true;
       statusController.abort();
-      const pending: Promise<unknown>[] = [versionCache.waitForIdle()];
+      const pending: Promise<unknown>[] = [versionCache.waitForIdle(), ...activeRefreshes];
       if (gitJob?.phase === "running") {
         gitJob.cancelledByUser = true;
         gitJob.controller.abort();

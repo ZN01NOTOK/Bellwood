@@ -23,6 +23,19 @@ export default defineVendor({
     catalogWatchPaths: [".codex/auth.json", ".codex/.credentials.json", ".codex/config.toml"],
     catalogProbeStatePaths: [".codex/models_cache.json", ".codex/version.json"],
     configHome: { rel: ".codex", env: "CODEX_HOME" },
+    credentialAnchors: {
+      fileCreds: [".codex/auth.json"],
+      files: [".codex/.credentials.json", ".codex/config.toml"],
+      osKeyring: [
+        {
+          kind: "suffix",
+          winTarget: ".Codex Auth",
+          macosService: "Codex Auth",
+          linuxService: "Codex Auth",
+          mode: "codex_keyring_mode",
+        },
+      ],
+    },
   },
   models: {
     bundled: [

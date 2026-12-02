@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
 import {
   PROTOCOL_VERSION,
@@ -56,12 +57,15 @@ export interface FakeAcpTurnScript {
   sleepMs?: number;
   spawnChildPidFile?: string;
   crashExitCode?: number;
-  throwRpcError?: { code: number; message: string };
+  throwRpcError?: { code: number; message: string; data?: unknown };
+  appendAgySteps?: Array<{ dbDir: string; stepType: number; errorDetails?: string; stepPayload?: string; protobuf?: boolean }>;
   stopReason?: StopReason;
   usage?: Usage;
 }
 
 export interface FakeAcpScript {
+  globalTurnCounter?: boolean;
+  newError?: { code: number; message: string; data?: unknown };
   loadSessionCapability?: boolean;
   resumeCapability?: boolean;
   closeCapability?: boolean;
@@ -156,10 +160,11 @@ function saveSession(sessionId: string, data: Record<string, unknown>): void {
 }
 
 function nextTurnIndex(sessionId: string): number {
-  const f = sessionStateFile(`turns-${sessionId}`);
+  const key = script.globalTurnCounter ? "global" : sessionId;
+  const f = sessionStateFile(`turns-${key}`);
   if (!f) {
-    const cur = inMemoryTurnCounts.get(sessionId) ?? 0;
-    inMemoryTurnCounts.set(sessionId, cur + 1);
+    const cur = inMemoryTurnCounts.get(key) ?? 0;
+    inMemoryTurnCounts.set(key, cur + 1);
     return cur;
   }
   let cur = 0;
@@ -169,10 +174,60 @@ function nextTurnIndex(sessionId: string): number {
     }
     writeFileSync(f, String(cur + 1), "utf8");
   } catch {
-    cur = inMemoryTurnCounts.get(sessionId) ?? 0;
-    inMemoryTurnCounts.set(sessionId, cur + 1);
+    cur = inMemoryTurnCounts.get(key) ?? 0;
+    inMemoryTurnCounts.set(key, cur + 1);
   }
   return cur;
+}
+
+function encodeLengthDelimitedField(fieldNumber: number, payload: Buffer): Buffer {
+  const tag = (fieldNumber << 3) | 2;
+  const out: number[] = [];
+  let n = tag;
+  while (n >= 0x80) {
+    out.push((n & 0x7f) | 0x80);
+    n >>>= 7;
+  }
+  out.push(n);
+  let len = payload.length;
+  while (len >= 0x80) {
+    out.push((len & 0x7f) | 0x80);
+    len >>>= 7;
+  }
+  out.push(len);
+  return Buffer.concat([Buffer.from(out), payload]);
+}
+
+function appendFakeAgySteps(
+  sessionId: string,
+  steps: NonNullable<FakeAcpTurnScript["appendAgySteps"]>,
+): void {
+  for (const step of steps) {
+    const convDir = join(step.dbDir, "conversations");
+    mkdirSync(convDir, { recursive: true });
+    const db = new DatabaseSync(join(convDir, `${sessionId}.db`));
+    try {
+      db.exec(
+        "CREATE TABLE IF NOT EXISTS steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, error_details blob, step_payload blob)",
+      );
+      const row = db.prepare("SELECT COALESCE(MAX(idx), -1) AS max_idx FROM steps").get() as { max_idx?: number } | undefined;
+      const nextIdx = (row?.max_idx ?? -1) + 1;
+      const encode = (text: string | undefined): Buffer | null => {
+        if (text === undefined) return null;
+        if (!step.protobuf) return Buffer.from(text, "utf8");
+        const inner = Buffer.concat([Buffer.from([0x08, 0x00]), encodeLengthDelimitedField(2, Buffer.from(text, "utf8"))]);
+        return encodeLengthDelimitedField(1, inner);
+      };
+      db.prepare("INSERT INTO steps (idx, step_type, status, error_details, step_payload) VALUES (?, ?, 0, ?, ?)").run(
+        nextIdx,
+        step.stepType,
+        encode(step.errorDetails),
+        encode(step.stepPayload),
+      );
+    } finally {
+      db.close();
+    }
+  }
 }
 
 const inMemoryTurnCounts = new Map<string, number>();
@@ -446,7 +501,7 @@ async function endScriptedTurn(
   }
 
   if (turnScript.throwRpcError) {
-    throw new RequestError(turnScript.throwRpcError.code, turnScript.throwRpcError.message);
+    throw new RequestError(turnScript.throwRpcError.code, turnScript.throwRpcError.message, turnScript.throwRpcError.data);
   }
 
   return {
@@ -493,6 +548,9 @@ const app = agent({ name: "fake-acp-agent" })
   .onRequest(methods.agent.session.new, async (ctx) => {
     if (script.requireAuth && !authenticated) {
       throw new RequestError(-32000, "Authentication required before session/new");
+    }
+    if (script.newError) {
+      throw new RequestError(script.newError.code, script.newError.message, script.newError.data);
     }
     if (script.hangOnNew) {
       writeLog({ event: "new_pending" });
@@ -701,6 +759,9 @@ const app = agent({ name: "fake-acp-agent" })
         await playToolCall(ctx.client, sessionId, tool);
       }
       await playReply(ctx.client, sessionId, turnScript);
+      if (turnScript.appendAgySteps && turnScript.appendAgySteps.length > 0) {
+        appendFakeAgySteps(sessionId, turnScript.appendAgySteps);
+      }
       const result = await endScriptedTurn(turnScript, cancelCtrl);
       if (result.stopReason === "cancelled" && turnScript.postCancelToolUpdate) {
         const lateTool = turnScript.postCancelToolUpdate;

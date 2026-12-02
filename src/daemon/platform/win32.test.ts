@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,7 @@ import {
   resolveSpawn,
   resolveWindowsCmdShim,
   selectWorktreeRootForProject,
+  spawnOwnedProcess,
   writeFileAtomicSyncWithRetry,
 } from "./index.ts";
 
@@ -654,6 +655,31 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
       { kind: "absolute", path: "C:\\Users\\u\\.agent-hub\\uploads\\a.png" },
       { kind: "absolute", path: "C:\\Users\\u\\.ssh\\id_rsa" },
     ]);
+  });
+
+  it.skipIf(process.platform === "win32")("spawnOwnedProcess passes fusa-run.exe direct subcommands (cred-rev) without --ctrl-pipe", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fusa-run-subcmd-"));
+    try {
+      const fakeFusaRun = join(dir, "fusa-run.exe");
+      writeFileSync(fakeFusaRun, `#!/bin/sh\nprintf '%s\\n' "$@"\n`, { mode: 0o755 });
+      chmodSync(fakeFusaRun, 0o755);
+
+      const spawned = spawnOwnedProcess(fakeFusaRun, ["cred-rev", "--exact", "gemini:antigravity"], {
+        cwd: dir,
+        platform: "win32",
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      expect(spawned.detached).toBe(false);
+      expect(spawned.ctrlPipe).toBeUndefined();
+      let stdout = "";
+      spawned.child.stdout.setEncoding("utf8");
+      spawned.child.stdout.on("data", (c: string) => (stdout += c));
+      const code = await new Promise<number | null>((resolve) => spawned.child.once("close", (c) => resolve(c)));
+      expect(code).toBe(0);
+      expect(stdout.trim().split(/\r?\n/)).toEqual(["cred-rev", "--exact", "gemini:antigravity"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 import { unified } from "unified";

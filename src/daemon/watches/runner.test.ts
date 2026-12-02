@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemEventOf, type Message } from "../../shared/domain.ts";
 import type { HubArgs } from "../../shared/hub.ts";
-import { WATCHES_RUNNING_MAX } from "../../shared/limits.ts";
+import { WATCH_POLL_ERROR_BACKOFF_MAX_MS, WATCH_POLL_TRANSIENT_ERROR_MAX, WATCHES_RUNNING_MAX } from "../../shared/limits.ts";
 import { createPmFrictionFixture, type PmFrictionFixture } from "../ledger/pm-friction-fixture.ts";
 import { createWatchRunner, type WatchRunJob, type WatchRunResult, type WatchRunner } from "./runner.ts";
 
@@ -34,11 +34,13 @@ describe("S5: the watch runner", () => {
   let f: PmFrictionFixture;
   let runner: WatchRunner;
   let script: ReturnType<typeof scriptedRuns>;
+  let logs: string[];
 
   beforeEach(() => {
     f = createPmFrictionFixture();
     script = scriptedRuns();
-    runner = createWatchRunner({ ledger: f.ledger, run: script.run, tickMs: 0 });
+    logs = [];
+    runner = createWatchRunner({ ledger: f.ledger, run: script.run, tickMs: 0, log: (line) => logs.push(line) });
     runner.start();
   });
 
@@ -198,6 +200,84 @@ describe("S5: the watch runner", () => {
     await new Promise((resolve) => setImmediate(resolve));
     runner.tick();
     expect(script.runs).toHaveLength(WATCHES_RUNNING_MAX + 1);
+  });
+
+  it("poll watch backs off on transient launch errors, recovers when a later run launches, and fails after consecutive cap", async () => {
+    add({ until: "check-ready", everyMs: 20_000, body: "检查通过后交付" });
+
+    runner.tick();
+    expect(script.runs).toHaveLength(1);
+    script.runs[0]!.finish({ kind: "error", reason: "scan timed out", outputTail: "", retryable: true });
+    await runner.idle();
+    expect(watchNotices(f)).toEqual([]);
+    expect(f.ledger.watches.watching()).toHaveLength(1);
+
+    f.clock.now += 19_999;
+    runner.tick();
+    expect(script.runs).toHaveLength(1);
+    f.clock.now += 1;
+    runner.tick();
+    expect(script.runs).toHaveLength(2);
+
+    script.runs[1]!.finish({ kind: "error", reason: "scan timed out again", outputTail: "", retryable: true });
+    await runner.idle();
+    expect(watchNotices(f)).toEqual([]);
+
+    f.clock.now += 39_999;
+    runner.tick();
+    expect(script.runs).toHaveLength(2);
+    f.clock.now += 1;
+    runner.tick();
+    expect(script.runs).toHaveLength(3);
+
+    script.runs[2]!.finish({ kind: "exited", exitCode: 1, outputTail: "still pending" });
+    await runner.idle();
+    f.clock.now += 20_000;
+
+    for (let i = 0; i < WATCH_POLL_TRANSIENT_ERROR_MAX; i++) {
+      runner.tick();
+      expect(script.runs).toHaveLength(4 + i);
+      script.runs.at(-1)!.finish({ kind: "error", reason: `transient #${i + 1}`, outputTail: "", retryable: true });
+      await runner.idle();
+      if (i + 1 < WATCH_POLL_TRANSIENT_ERROR_MAX) {
+        expect(watchNotices(f)).toEqual([]);
+        f.clock.now += Math.min(20_000 * 2 ** i, WATCH_POLL_ERROR_BACKOFF_MAX_MS);
+      }
+    }
+    expect(f.ledger.watches.watching()).toEqual([]);
+    expect(watchNotices(f).map((m) => m.text)).toEqual([expect.stringContaining(`transient #${WATCH_POLL_TRANSIENT_ERROR_MAX}`)]);
+    expect(logs.some((line) => line.includes("transient error (1/5)"))).toBe(true);
+  });
+
+  it("poll watch backoff never shrinks below everyMs when everyMs exceeds the backoff cap", async () => {
+    const everyMs = WATCH_POLL_ERROR_BACKOFF_MAX_MS + MINUTE;
+    add({ until: "check-slow", everyMs, body: "慢轮询不缩间隔" });
+    runner.tick();
+    script.runs[0]!.finish({ kind: "error", reason: "transient", outputTail: "", retryable: true });
+    await runner.idle();
+    f.clock.now += everyMs - 1;
+    runner.tick();
+    expect(script.runs).toHaveLength(1);
+    f.clock.now += 1;
+    runner.tick();
+    expect(script.runs).toHaveLength(2);
+  });
+
+  it("permanent poll errors and retryable once-watch errors still fail immediately", async () => {
+    add({ until: "check-ready", everyMs: 20_000, body: "沙箱不可用立即报" });
+    runner.tick();
+    script.runs[0]!.finish({ kind: "error", reason: "no sandbox", outputTail: "" });
+    await runner.idle();
+    expect(f.ledger.watches.watching()).toEqual([]);
+    expect(watchNotices(f).map((m) => m.text)).toEqual([expect.stringContaining("no sandbox")]);
+
+    add({ until: "wait-once", body: "单次命令失败立即报" });
+    runner.tick();
+    script.runs[1]!.finish({ kind: "error", reason: "transient once error", outputTail: "", retryable: true });
+    await runner.idle();
+    expect(f.ledger.watches.watching()).toEqual([]);
+    expect(watchNotices(f)).toHaveLength(2);
+    expect(watchNotices(f)[1]!.text).toContain("transient once error");
   });
 
   it("shutdown: a run that ends after close never touches the ledger", async () => {

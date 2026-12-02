@@ -259,3 +259,38 @@ it("preserves a live catalog across probeState-only changes when the re-probe de
   await expect.poll(() => catalogs.current("codex")?.defaultModelId).toBe("gpt-6.2-astra");
   expect(query).toHaveBeenCalledTimes(4);
 });
+
+it("never invokes onInputsChanged or onProbeStateChanged after close() starts", async () => {
+  const source = catalogFile("codex");
+  writeFileSync(source.file, "config-v1");
+  let now = 1_000_000;
+  const started = gate();
+  const reply = gate();
+  const onInputsChanged = vi.fn();
+  const onProbeStateChanged = vi.fn();
+  const query = vi.fn(async () => {
+    started.open();
+    await reply.wait;
+    return "model-v1";
+  });
+  const catalogs = createModelCatalogs({
+    sources: { codex: { ...source, query } },
+    now: () => now,
+    onInputsChanged,
+    onProbeStateChanged,
+  });
+
+  const listing = catalogs.list({ vendor: "codex" });
+  await started.wait;
+  writeFileSync(source.file, "config-v2-changed-during-probe");
+  const closing = catalogs.close();
+  reply.open();
+  await closing;
+  await listing;
+
+  now += MODEL_CATALOG_FINGERPRINT_COOLDOWN_MS;
+  await catalogs.list({ vendor: "codex", refresh: true });
+  await catalogs.ensureUsable("codex");
+  expect(onInputsChanged).not.toHaveBeenCalled();
+  expect(onProbeStateChanged).not.toHaveBeenCalled();
+});

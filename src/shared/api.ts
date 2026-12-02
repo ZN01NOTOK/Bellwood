@@ -320,6 +320,7 @@ export type MemoryFileResponse = MemoryFileDetail;
 
 export interface PutMemoryFileRequest {
   content: string;
+  createOnly?: boolean;
 }
 
 export interface PutMemoryFileResponse {

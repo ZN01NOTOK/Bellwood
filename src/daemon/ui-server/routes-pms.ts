@@ -91,7 +91,12 @@ function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): voi
   routes.put("/api/memory/:ownerKey/files/*", async (req): Promise<PutMemoryFileResponse> => {
     const params = req.params as MemoryFileParams;
     const raw = parseWithSchema(putMemoryFileBodySchema, req.body);
-    return ledger.putMemoryFile(parseOwnerKeyParam(params.ownerKey), memoryFilePath(params), raw.content);
+    return ledger.putMemoryFile(
+      parseOwnerKeyParam(params.ownerKey),
+      memoryFilePath(params),
+      raw.content,
+      raw.createOnly ? { createOnly: true } : undefined,
+    );
   });
 
   routes.delete("/api/memory/:ownerKey/files/*", async (req, reply) => {

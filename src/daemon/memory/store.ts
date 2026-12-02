@@ -79,6 +79,10 @@ export interface ReconcileMemoryIndexResult {
   readonly quarantined?: string;
 }
 
+export interface WriteMemoryFileOptions {
+  readonly createOnly?: boolean;
+}
+
 export interface MemoryStore {
   ownerDirPath(owner: MemoryOwner): string;
   ensureDir(owner: MemoryOwner): string;
@@ -91,7 +95,12 @@ export interface MemoryStore {
   tree(owner: MemoryOwner): MemoryTreeItem[];
   countFiles(owner: MemoryOwner): number | null;
   readFile(owner: MemoryOwner, relPath: string): MemoryFileDetail;
-  writeFile(owner: MemoryOwner, relPath: string, content: string): { file: MemoryFileDetail; totalBytes: number };
+  writeFile(
+    owner: MemoryOwner,
+    relPath: string,
+    content: string,
+    options?: WriteMemoryFileOptions,
+  ): { file: MemoryFileDetail; totalBytes: number };
   deleteFile(owner: MemoryOwner, relPath: string): void;
   materializeSnapshot(owner: MemoryOwner, target: string): void;
 }
@@ -167,12 +176,17 @@ function assertValidFilePath(relPath: string): string[] {
 
 function resolveSafeParentDir(realOwnerDir: string, parentSegments: readonly string[], opts: { create: boolean }): string | null {
   let current = realOwnerDir;
-  for (const seg of parentSegments) {
+  for (let i = 0; i < parentSegments.length; i++) {
+    const seg = parentSegments[i]!;
     const next = join(current, seg);
     try {
       const st = lstatSync(next);
-      if (st.isSymbolicLink() || !st.isDirectory()) {
+      if (st.isSymbolicLink()) {
         throw new LedgerRequestError("invalid", "Memory subdirectory cannot be a symlink");
+      }
+      if (!st.isDirectory()) {
+        if (!opts.create) return null;
+        throw new LedgerRequestError("conflict", `A file already exists at ${parentSegments.slice(0, i + 1).join("/")}`);
       }
     } catch (err) {
       if (err instanceof LedgerRequestError) throw err;
@@ -193,7 +207,7 @@ function readRegularFileNoFollow(target: string, maxBytes: number): { text: stri
   const fd = openRegularFileNoFollowSync(target);
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) throw new LedgerRequestError("invalid", "Memory file cannot be a symlink");
+    if (!st.isFile()) throw new LedgerRequestError("invalid", "Memory path is not a regular file");
     if (st.size > maxBytes) return { oversize: true };
     const text = readFileSync(fd, "utf8");
     if (utf8Bytes(text) > maxBytes) return { oversize: true };
@@ -203,12 +217,20 @@ function readRegularFileNoFollow(target: string, maxBytes: number): { text: stri
   }
 }
 
-function atomicWriteRegularFile(realDir: string, fileName: string, content: string): void {
-  const target = join(realDir, fileName);
+function assertWritableTarget(target: string, relPath: string, createOnly: boolean): void {
   try {
     const st = lstatSync(target);
-    if (st.isSymbolicLink() || !st.isFile()) {
+    if (st.isSymbolicLink()) {
       throw new LedgerRequestError("invalid", "Memory file cannot be a symlink");
+    }
+    if (st.isDirectory()) {
+      throw new LedgerRequestError("conflict", `A folder already exists at ${relPath}`);
+    }
+    if (!st.isFile()) {
+      throw new LedgerRequestError("invalid", "Memory path is not a regular file");
+    }
+    if (createOnly) {
+      throw new LedgerRequestError("conflict", `File already exists: ${relPath}`);
     }
     if (normalizePathForComparison(realpathSync.native(target)) !== normalizePathForComparison(target)) {
       throw new LedgerRequestError("invalid", "Memory file escaped memory directory");
@@ -217,20 +239,38 @@ function atomicWriteRegularFile(realDir: string, fileName: string, content: stri
     if (err instanceof LedgerRequestError) throw err;
     if (!isMissingError(err)) throw err;
   }
+}
+
+function atomicWriteRegularFile(
+  realDir: string,
+  fileName: string,
+  content: string,
+  options: { createOnly?: boolean; relPath?: string } = {},
+): void {
+  const relPath = options.relPath ?? fileName;
+  const createOnly = options.createOnly === true;
+  const target = join(realDir, fileName);
+  assertWritableTarget(target, relPath, createOnly);
+
+  if (createOnly) {
+    // Exclusive create prevents overwriting a concurrently created file or case-folding sibling.
+    try {
+      writeFileSync(target, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+        assertWritableTarget(target, relPath, true);
+        throw new LedgerRequestError("conflict", `File already exists: ${relPath}`);
+      }
+      throw err;
+    }
+  }
 
   const tmp = join(realDir, `.pm-mem-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    // Re-check before rename in case the target became a symlink in the meantime.
-    try {
-      const stAfter = lstatSync(target);
-      if (stAfter.isSymbolicLink() || !stAfter.isFile()) {
-        throw new LedgerRequestError("invalid", "Memory file cannot be a symlink");
-      }
-    } catch (err) {
-      if (err instanceof LedgerRequestError) throw err;
-      if (!isMissingError(err)) throw err;
-    }
+    // Re-check before rename in case the target became a symlink or folder in the meantime.
+    assertWritableTarget(target, relPath, false);
     renameSyncWithWindowsRetry(tmp, target);
   } catch (err) {
     rmSync(tmp, { force: true });
@@ -460,8 +500,14 @@ export function readMemoryFile(roots: MemoryStoreRoots, owner: MemoryOwner, relP
   let content = "";
   try {
     const st = lstatSync(target);
-    if (st.isSymbolicLink() || !st.isFile()) {
+    if (st.isSymbolicLink()) {
       throw new LedgerRequestError("invalid", "Memory file cannot be a symlink");
+    }
+    if (st.isDirectory()) {
+      throw new LedgerRequestError("invalid", `Memory path is a folder, not a file: ${relPath}`);
+    }
+    if (!st.isFile()) {
+      throw new LedgerRequestError("invalid", "Memory path is not a regular file");
     }
     if (normalizePathForComparison(realpathSync.native(target)) !== normalizePathForComparison(target)) {
       throw new LedgerRequestError("invalid", "Memory file escaped memory directory");
@@ -488,6 +534,7 @@ export function writeMemoryFile(
   owner: MemoryOwner,
   relPath: string,
   content: string,
+  options?: WriteMemoryFileOptions,
 ): { file: MemoryFileDetail; totalBytes: number } {
   const segments = assertValidFilePath(relPath);
   const bytes = utf8Bytes(content);
@@ -496,8 +543,21 @@ export function writeMemoryFile(
   }
 
   const realDir = resolveSafeOwnerDir(roots, owner, { create: true })!;
-  const files = scanTreeInRealDir(realDir).filter((item) => !item.isDir);
+  const allItems = scanTreeInRealDir(realDir);
+  const files = allItems.filter((item) => !item.isDir);
+  if (allItems.some((item) => item.isDir && item.path === relPath)) {
+    throw new LedgerRequestError("conflict", `A folder already exists at ${relPath}`);
+  }
+  for (let i = 0; i < segments.length - 1; i++) {
+    const prefix = segments.slice(0, i + 1).join("/");
+    if (files.some((f) => f.path === prefix)) {
+      throw new LedgerRequestError("conflict", `A file already exists at ${prefix}`);
+    }
+  }
   const existing = files.find((f) => f.path === relPath);
+  if (options?.createOnly && existing !== undefined) {
+    throw new LedgerRequestError("conflict", `File already exists: ${relPath}`);
+  }
   if (!existing && files.length >= MEMORY_MAX_FILES) {
     throw new LedgerRequestError("conflict", `At most ${MEMORY_MAX_FILES} memory files per owner`);
   }
@@ -511,7 +571,7 @@ export function writeMemoryFile(
 
   const parentDir = resolveSafeParentDir(realDir, segments.slice(0, -1), { create: true })!;
   const fileName = segments.at(-1)!;
-  atomicWriteRegularFile(parentDir, fileName, content);
+  atomicWriteRegularFile(parentDir, fileName, content, { createOnly: options?.createOnly === true, relPath });
   const st = statSync(join(parentDir, fileName));
   return {
     file: { path: relPath, content, bytes, updatedAt: Math.trunc(st.mtimeMs) },
@@ -528,8 +588,14 @@ export function deleteMemoryFile(roots: MemoryStoreRoots, owner: MemoryOwner, re
   const target = join(parentDir, segments.at(-1)!);
   try {
     const st = lstatSync(target);
-    if (st.isSymbolicLink() || !st.isFile()) {
+    if (st.isSymbolicLink()) {
       throw new LedgerRequestError("invalid", "Memory file cannot be a symlink");
+    }
+    if (st.isDirectory()) {
+      throw new LedgerRequestError("invalid", `Memory path is a folder, not a file: ${relPath}`);
+    }
+    if (!st.isFile()) {
+      throw new LedgerRequestError("invalid", "Memory path is not a regular file");
     }
     if (normalizePathForComparison(realpathSync.native(target)) !== normalizePathForComparison(target)) {
       throw new LedgerRequestError("invalid", "Memory file escaped memory directory");
@@ -701,7 +767,7 @@ export function createMemoryStore(roots: MemoryStoreRoots): MemoryStore {
     tree: (owner) => memoryTree(roots, owner),
     countFiles: (owner) => countMemoryFiles(roots, owner),
     readFile: (owner, relPath) => readMemoryFile(roots, owner, relPath),
-    writeFile: (owner, relPath, content) => writeMemoryFile(roots, owner, relPath, content),
+    writeFile: (owner, relPath, content, options) => writeMemoryFile(roots, owner, relPath, content, options),
     deleteFile: (owner, relPath) => deleteMemoryFile(roots, owner, relPath),
     materializeSnapshot: (owner, target) => materializeMemorySnapshot(roots, owner, target),
   };

@@ -721,8 +721,11 @@ export class FakeLedger {
         if (!found) throw new LedgerRequestError("not_found", `Memory file not found: ${path}`);
         return found;
       },
-      putMemoryFile: (owner, path, content) => {
+      putMemoryFile: (owner, path, content, options) => {
         this.check();
+        if (options?.createOnly && this.memoryFiles.has(path)) {
+          throw new LedgerRequestError("conflict", `File already exists: ${path}`);
+        }
         this.memoryFileWrites.push({ owner, path, content });
         const bytes = Buffer.byteLength(content, "utf8");
         const file: MemoryFileDetail = { path, content, bytes, updatedAt: 1_000 };

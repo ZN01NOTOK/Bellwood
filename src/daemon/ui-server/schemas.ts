@@ -173,7 +173,7 @@ export const addScheduleBodySchema = z
   })
   .strict();
 export const setScheduleEnabledBodySchema = z.object({ enabled: z.boolean() }).strict();
-export const putMemoryFileBodySchema = z.object({ content: z.string() }).strict();
+export const putMemoryFileBodySchema = z.object({ content: z.string(), createOnly: z.boolean().optional() }).strict();
 export const pickFolderBodySchema = z.object({ startDir: boundedBytesSchema(MAX_PATH_BYTES, "startDir").optional() }).strict();
 export const desktopWindowMinSizeBodySchema = z
   .object({

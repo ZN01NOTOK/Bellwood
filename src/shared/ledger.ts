@@ -304,7 +304,12 @@ export interface Ledger extends LedgerHandoverWork {
   getPersona(pmId: PmId): PersonaView;
   listMemoryTree(owner: MemoryOwner): MemoryTreeItem[];
   getMemoryFile(owner: MemoryOwner, path: string): MemoryFileDetail;
-  putMemoryFile(owner: MemoryOwner, path: string, content: string): { file: MemoryFileDetail; totalBytes: number };
+  putMemoryFile(
+    owner: MemoryOwner,
+    path: string,
+    content: string,
+    options?: { readonly createOnly?: boolean },
+  ): { file: MemoryFileDetail; totalBytes: number };
   deleteMemoryFile(owner: MemoryOwner, path: string): void;
   getPmCapabilityPolicy(pmId: PmId): CapabilityPolicy;
   getRouterCapabilityPolicy(): CapabilityPolicy;

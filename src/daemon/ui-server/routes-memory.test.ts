@@ -125,4 +125,41 @@ describe("HTTP /api/memory/:ownerKey/files routes", () => {
     });
     expect(archivedWrite.statusCode).toBe(409);
   });
+
+  it("blocks duplicate creation with HTTP 409 when createOnly is true and reports folder/file path collisions cleanly", async () => {
+    const { pm } = ledger.createPm({ name: "Collision PM", persona: "- [rule] ok" });
+    const owner: MemoryOwner = { kind: "pm", pmId: pm.id };
+
+    const created = await app.inject({
+      method: "PUT",
+      url: API_PATHS.memoryFile(owner, "notes/topic.md"),
+      headers: headers(),
+      payload: { content: "# Original", createOnly: true },
+    });
+    expect(created.statusCode).toBe(200);
+
+    const dup = await app.inject({
+      method: "PUT",
+      url: API_PATHS.memoryFile(owner, "notes/topic.md"),
+      headers: headers(),
+      payload: { content: "# Overwrite", createOnly: true },
+    });
+    expect(dup.statusCode).toBe(409);
+
+    const stillOriginal = await app.inject({
+      method: "GET",
+      url: API_PATHS.memoryFile(owner, "notes/topic.md"),
+      headers: headers(),
+    });
+    expect(stillOriginal.json().content).toBe("# Original");
+
+    const folderCollision = await app.inject({
+      method: "PUT",
+      url: API_PATHS.memoryFile(owner, "notes"),
+      headers: headers(),
+      payload: { content: "conflict", createOnly: true },
+    });
+    expect(folderCollision.statusCode).toBe(409);
+    expect(JSON.stringify(folderCollision.json())).not.toMatch(/symlink/i);
+  });
 });

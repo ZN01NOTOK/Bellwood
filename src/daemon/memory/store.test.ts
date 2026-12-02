@@ -196,6 +196,52 @@ describe("MemoryStore paths, owner keys, subdirectories, and bounds", () => {
     expect(() => store.writeFile(countOwner, "t-51.md", "overflow")).toThrow(LedgerRequestError);
     expect(store.writeFile(countOwner, "t-50.md", "updated").file.content).toBe("updated");
   });
+
+  it("enforces createOnly conflicts and reports accurate folder/file collision messages instead of symlink errors", () => {
+    const owner: MemoryOwner = { kind: "pm", pmId: 6 };
+    store.writeFile(owner, "notes/topic.md", "ORIGINAL", { createOnly: true });
+    expect(() => store.writeFile(owner, "notes/topic.md", "OVERWRITE", { createOnly: true })).toThrow(LedgerRequestError);
+    try {
+      store.writeFile(owner, "notes/topic.md", "OVERWRITE", { createOnly: true });
+    } catch (err) {
+      expect(err).toBeInstanceOf(LedgerRequestError);
+      expect((err as LedgerRequestError).code).toBe("conflict");
+      expect((err as LedgerRequestError).message).toMatch(/already exists/i);
+    }
+    expect(store.readFile(owner, "notes/topic.md").content).toBe("ORIGINAL");
+
+    try {
+      store.writeFile(owner, "notes", "not a folder");
+      expect.unreachable("should reject file at existing folder path");
+    } catch (err) {
+      expect(err).toBeInstanceOf(LedgerRequestError);
+      expect((err as LedgerRequestError).code).toBe("conflict");
+      expect((err as LedgerRequestError).message).toMatch(/folder/i);
+      expect((err as LedgerRequestError).message).not.toMatch(/symlink/i);
+    }
+
+    store.writeFile(owner, "plain", "just a file");
+    try {
+      store.writeFile(owner, "plain/child.md", "nested under file");
+      expect.unreachable("should reject nested path under existing file");
+    } catch (err) {
+      expect(err).toBeInstanceOf(LedgerRequestError);
+      expect((err as LedgerRequestError).code).toBe("conflict");
+      expect((err as LedgerRequestError).message).toMatch(/file already exists/i);
+      expect((err as LedgerRequestError).message).not.toMatch(/symlink/i);
+    }
+
+    for (const action of [() => store.readFile(owner, "notes"), () => store.deleteFile(owner, "notes")]) {
+      try {
+        action();
+        expect.unreachable("should reject folder as file");
+      } catch (err) {
+        expect(err).toBeInstanceOf(LedgerRequestError);
+        expect((err as LedgerRequestError).message).toMatch(/folder/i);
+        expect((err as LedgerRequestError).message).not.toMatch(/symlink/i);
+      }
+    }
+  });
 });
 
 describe("materializeMemorySnapshot", () => {

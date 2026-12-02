@@ -173,9 +173,14 @@ function createPersonaMemoryFileAccessors(deps: {
       assertMemoryOwner(owner, "read");
       return memoryStore.readFile(owner, path);
     },
-    putMemoryFile(owner: MemoryOwner, path: string, content: string): { file: MemoryFileDetail; totalBytes: number } {
+    putMemoryFile(
+      owner: MemoryOwner,
+      path: string,
+      content: string,
+      options?: { readonly createOnly?: boolean },
+    ): { file: MemoryFileDetail; totalBytes: number } {
       assertMemoryOwner(owner, "write");
-      const written = memoryStore.writeFile(owner, path, content);
+      const written = memoryStore.writeFile(owner, path, content, options);
       onMemoryChanged?.(owner);
       return written;
     },

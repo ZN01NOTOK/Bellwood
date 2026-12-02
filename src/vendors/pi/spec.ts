@@ -81,6 +81,7 @@ export default defineVendor({
     flags: { model: "--model", effort: "--thinking" },
     shortName: formatPiShortModel,
   },
+  statusScope: { quota: "provider_prefix", auth: "bucket" },
   composer: {
     commandPrefix: "/",
     compactCommand: "compact",

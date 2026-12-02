@@ -65,12 +65,19 @@ export default defineVendor({
     fetched: {
       args: ["-p", "/usage"],
       groups: [
-        { key: "gemini", name: "Gemini", match: "Gemini Models" },
-        { key: "claude_gpt", name: "Claude and GPT", match: "Claude and GPT models" },
+        { key: "gemini", name: "Gemini", match: "Gemini Models", modelPattern: /^gemini(?:\b|-)/i },
+        {
+          key: "claude_gpt",
+          name: "Claude and GPT",
+          match: "Claude and GPT models",
+          modelPattern: /^(?:claude|gpt)(?:\b|-)/i,
+          errorPattern: /\bthird-party quota reached\b/i,
+        },
       ],
       windows: { "Five Hour Limit Remaining": "five_hour", "Weekly Limit Remaining": "seven_day" },
     },
   },
+  statusScope: { quota: "groups", auth: "vendor" },
   composer: {
     commandPrefix: "/",
     compactCommand: "compact",

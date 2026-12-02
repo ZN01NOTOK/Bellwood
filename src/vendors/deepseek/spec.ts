@@ -69,6 +69,7 @@ export default defineVendor({
       return null;
     },
   },
+  statusScope: { quota: "provider_prefix", auth: "bucket", defaultBucket: "deepseek-official" },
   composer: {
     commandPrefix: "/",
     compactCommand: "compact",

@@ -23,14 +23,15 @@ import { spawnOwnedProcess } from "../../daemon/platform/index.ts";
 import { trackChild } from "../../daemon/process-ledger.ts";
 import type { VendorCatalogProbe, VendorCatalogSourceOptions } from "../../daemon/vendors/types.ts";
 import { CURSOR_PROBE_MAX_STDOUT_BYTES } from "./limits.ts";
+import { cursorModelFamily } from "./spec.ts";
+
+export { cursorModelFamily };
 
 // cursor-agent models pads some lines with \u200b.
 const ANSI_ESCAPE_RE = /\x1B\[[0-?]*[ -/]*[@-~]/gu;
 const ZERO_WIDTH_RE = /[\u200B-\u200D\uFEFF]/gu;
 const TRAILING_MARKER_RE = /\s*\((?:current|default)(?:,\s*(?:current|default))*\)\s*$/iu;
-const VARIANT_SUFFIX_RE = /-(?:fast|thinking|extra-high|xhigh|high|medium|low|max|minimal|none)$/iu;
 const LABEL_VARIANT_RE = /\s+(?:fast|thinking|extra high|xhigh|high|medium|low|max|minimal|none)$/iu;
-const LEGACY_CLAUDE_RE = /^claude-(\d+)(?:\.(\d+))?-(opus|sonnet|haiku|fable)$/u;
 
 export const CURSOR_AUTO_MODEL = "auto";
 
@@ -55,14 +56,6 @@ function stripTrailing(text: string, re: RegExp): string {
   let out = text;
   for (let next = out.replace(re, ""); next !== out && next !== ""; next = out.replace(re, "")) out = next;
   return out;
-}
-
-export function cursorModelFamily(modelId: string): string {
-  const base = stripTrailing(modelId.trim().toLowerCase().replace(/^cursor-/u, ""), VARIANT_SUFFIX_RE);
-  const legacy = LEGACY_CLAUDE_RE.exec(base);
-  if (!legacy) return base;
-  const [, major, minor, family] = legacy;
-  return minor ? `claude-${family}-${major}-${minor}` : `claude-${family}-${major}`;
 }
 
 // The CLI lists about 275 tier and Fast IDs, but ACP accepts one preset per family.

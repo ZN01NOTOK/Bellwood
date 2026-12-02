@@ -726,7 +726,10 @@ describe("InfoTab", () => {
       ...createClient(null),
       fetchPersona: vi.fn().mockResolvedValue(PERSONA),
       fetchCapabilities: vi.fn().mockResolvedValue(makeCapabilitiesView({ kind: "pm", pmId: 3 })),
-      fetchPmMemoryFiles: vi.fn().mockResolvedValue({ files: [{ name: "notes.md", sizeBytes: 120, updatedAt: 1 }], totalBytes: 120 }),
+      fetchMemoryTree: vi.fn().mockResolvedValue({
+        items: [{ path: "notes.md", bytes: 120, isDir: false, updatedAt: 1 }],
+        totalBytes: 120,
+      }),
       ...overrides,
     };
   }
@@ -779,9 +782,9 @@ describe("InfoTab", () => {
     expect(screen.queryByRole("button", { name: /^Mode\b/ })).toBeNull();
     expect(screen.getByRole("button", { name: /^Folders\b/ })).toHaveTextContent("payments-api");
     expect(screen.getByRole("button", { name: /^Schedules\b/ })).toHaveTextContent("0");
-    expect(screen.getByRole("button", { name: /^Memory(?!\s+files)\b/ })).toHaveTextContent("Set");
-    expect(await screen.findByRole("button", { name: /^Memory files\b/ })).toHaveTextContent("1");
-    expect(client.fetchPmMemoryFiles).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Memory\b/ })).toHaveTextContent("21 B, 1 file");
+    expect(screen.queryByRole("button", { name: /^Memory files\b/ })).toBeNull();
+    expect(client.fetchMemoryTree).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /^Worktree setup\b/ })).toHaveTextContent("Configured");
     expect(screen.getByRole("button", { name: /^History\b/ })).toBeInTheDocument();
   });
@@ -809,8 +812,7 @@ describe("InfoTab", () => {
       [/^Folders\b/, "folders"],
       [/^Schedules\b/, "schedules"],
       [/^Capabilities\b/, "capabilities"],
-      [/^Memory(?!\s+files)\b/, "persona"],
-      [/^Memory files\b/, "memory"],
+      [/^Memory\b/, "memory"],
       [/^Worktree setup\b/, "worktree"],
       [/^History\b/, "history"],
     ] as const) {

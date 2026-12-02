@@ -256,7 +256,7 @@ export const SCREEN_INVENTORY: readonly ScreenSpec[] = [
   s("profile.lower", "Info 页：头像悬停铅笔与底部操作", D, "normal", "standard", "#/pm/1 悬停头像"),
   s("profile.capabilities", "Info 子页：Capabilities 钻取页", DM, "normal", "standard", "#/pm/1 点 Capabilities"),
   s("profile.schedule-form", "Info 子页：新建定时任务表单和校验错误", D, "error", "standard", "点 Schedules 再点 New，名字填超长", "定时任务子页"),
-  s("profile.memory-open", "Info 子页：记忆文件钻取子页与编辑态", D, "normal", "stress", "补丁 memory-files，点开 Memory files，点一个文件的编辑", "记忆文件子页"),
+  s("profile.memory-open", "Info 子页：记忆与记忆文件钻取子页与编辑态", D, "normal", "stress", "补丁 memory-files，点开 Memory，点一个文件的编辑", "记忆文件子页"),
   s("profile.history", "Info 子页：修改记录钻取子页", D, "normal", "standard", "点开 History", "修改记录子页"),
   s("profile.folders", "Info sub-page: Folders", D, "normal", "standard", "Open Info, click Folders"),
   s("profile.history-hover", "Info sub-page: hovered Undo text action in History", D, "normal", "standard", "Open History, hover Undo", "修改记录子页"),
@@ -530,7 +530,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "profile.capabilities": [...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Capabilities"]` }, { waitFor: 'role=button[name="Back to Info"]' }],
   // 名字要超过 40 个字（MAX_SCHEDULE_NAME_CHARS）才会出校验提示
   "profile.schedule-form": [...openProfile("阿青"), { click: `${profileScope("阿青")} >> role=button[name^="Schedules"]` }, { click: btn("New", 'role=region[name="Schedules"]') }, { type: { into: 'role=region[name="Schedules"] >> role=textbox >> nth=0', text: "一个特别特别长的定时任务名字用来测试表单校验会不会提示太长了再长一点再长一点再长一点" } }, { crop: 'role=region[name="Schedules"]' }],
-  "profile.memory-open": [{ patch: "memory-files" }, ...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Memory files"]` }, { click: 'role=button[name="Edit conventions.md"]' }, { waitFor: 'role=region[name="Memory files"] >> role=textbox' }, { crop: 'role=region[name="Memory files"]' }],
+  "profile.memory-open": [{ patch: "memory-files" }, ...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Memory"]` }, { click: 'role=button[name="Edit conventions.md"]' }, { waitFor: 'role=region[name="Memory files"] >> role=textbox' }, { crop: 'role=region[name="Memory files"]' }],
   "profile.history": [...openProfile("阿青"), { click: 'role=button[name^="History"]' }, { crop: 'role=region[name="History"]' }],
   "profile.folders": [...openProfile("小林"), { click: `${profileScope("小林")} >> role=button[name^="Folders"]` }, { waitFor: 'role=button[name="Back to Info"]' }],
   "profile.history-hover": [...openProfile("阿青"), { click: 'role=button[name^="History"]' }, { hover: 'role=region[name="History"] >> role=button[name="Undo"]' }, { crop: 'role=region[name="History"]' }],

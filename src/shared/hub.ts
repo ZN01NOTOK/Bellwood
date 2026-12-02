@@ -444,10 +444,30 @@ export interface WorkerPr {
 
 export type WorkerPrProbeResult = WorkerPr | { unavailable: string } | null;
 
-interface HubModelEntry {
+export interface HubModelQuota {
+  status: "limited" | "auth_failed";
+  source: "observed" | "fetched" | "rate_limit";
+  bucket: string;
+  resetsAt: number | null;
+  observedAt: number;
+  reason: string | null;
+}
+
+export interface HubBucketQuota {
+  bucket: string;
+  status: "ok" | "limited" | "auth_failed";
+  source: "observed" | "fetched" | "rate_limit";
+  resetsAt: number | null;
+  observedAt: number;
+  reason: string | null;
+  windows?: readonly HubVendorQuotaWindow[];
+}
+
+export interface HubModelEntry {
   id: string;
   label: string;
   efforts: string[];
+  quota?: HubModelQuota;
 }
 
 export interface HubVendorQuotaWindow {
@@ -458,12 +478,13 @@ export interface HubVendorQuotaWindow {
 }
 
 export interface HubVendorQuota {
-  status: "ok" | "limited";
+  status: "ok" | "partial" | "limited" | "auth_failed";
   source: "observed" | "fetched" | "rate_limit";
   resetsAt: number | null;
   observedAt: number;
   reason: string | null;
   windows?: readonly HubVendorQuotaWindow[];
+  buckets?: readonly HubBucketQuota[];
 }
 
 export interface HubVendorModels {

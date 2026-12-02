@@ -3,6 +3,25 @@ import { blockedCommands, capitalize, defineVendor } from "../types.ts";
 
 // Cursor ACP only selects model families; effort and Fast are family presets.
 const EFFORTS: readonly string[] = ["medium"];
+const VARIANT_SUFFIX_RE = /-(?:fast|thinking|extra-high|xhigh|high|medium|low|max|minimal|none)$/iu;
+const LEGACY_CLAUDE_RE = /^claude-(\d+)(?:\.(\d+))?-(opus|sonnet|haiku|fable)$/u;
+
+export function cursorModelFamily(modelId: string): string {
+  let base = modelId.trim().toLowerCase().replace(/^cursor-/u, "");
+  for (let next = base.replace(VARIANT_SUFFIX_RE, ""); next !== base && next !== ""; next = base.replace(VARIANT_SUFFIX_RE, "")) {
+    base = next;
+  }
+  const legacy = LEGACY_CLAUDE_RE.exec(base);
+  if (!legacy) return base;
+  const [, major, minor, family] = legacy;
+  return minor ? `claude-${family}-${major}-${minor}` : `claude-${family}-${major}`;
+}
+
+function normalizeCursorBucketModel(model: string): string {
+  const bare = model.replace(/\[.*\]$/u, "").trim();
+  if (bare === "" || bare.toLowerCase() === "default" || bare.toLowerCase() === "auto") return "auto";
+  return cursorModelFamily(bare);
+}
 
 const SESSION_BLOCKED = `会话由 ${PRODUCT_NAME} 管，这里不能用这个命令；项目经理要开新会话，请点右上角“开新会话”按钮`;
 const MODEL_BLOCKED = "换模型请在资料页改（Worker 的由项目经理派活时定）";
@@ -66,6 +85,7 @@ export default defineVendor({
     routerDefault: { model: "gemini-3.8-flash", effort: "medium" },
     shortName: shortCursorModelName,
   },
+  statusScope: { quota: "model", auth: "vendor", defaultBucket: "auto", normalizeBucketModel: normalizeCursorBucketModel },
   composer: {
     commandPrefix: "/",
     compactCommand: "compact",

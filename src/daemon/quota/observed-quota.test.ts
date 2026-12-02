@@ -45,10 +45,10 @@ describe("bounded observed quota", () => {
     const usage = createObservedQuotaStore({ now: () => NOW });
     usage.observeTurnError("claude", CLAUDE_ERROR);
     usage.observeTurnError("codex", "Quota exceeded");
-    expect(usage.getActive("claude", CHINA_RESET * 1000 - 1)).not.toBeNull();
-    expect(usage.getActive("claude", CHINA_RESET * 1000)).toBeNull();
-    expect(usage.getActive("codex", NOW + OBSERVED_QUOTA_FALLBACK_TTL_MS - 1)).not.toBeNull();
-    expect(usage.getActive("codex", NOW + OBSERVED_QUOTA_FALLBACK_TTL_MS)).toBeNull();
+    expect(usage.getActive("claude", { at: CHINA_RESET * 1000 - 1 })).not.toBeNull();
+    expect(usage.getActive("claude", { at: CHINA_RESET * 1000 })).toBeNull();
+    expect(usage.getActive("codex", { at: NOW + OBSERVED_QUOTA_FALLBACK_TTL_MS - 1 })).not.toBeNull();
+    expect(usage.getActive("codex", { at: NOW + OBSERVED_QUOTA_FALLBACK_TTL_MS })).toBeNull();
     expect(usage.snapshot()).toEqual({});
   });
 
@@ -60,7 +60,7 @@ describe("bounded observed quota", () => {
     observeDriverQuota(usage, "claude", { type: "turn.ended", messageIds: [], at: NOW, ok: true, interrupted: false, durationMs: 1 });
     expect(usage.getActive("claude")).toBeNull();
     usage.observeRateLimit("claude", reject);
-    usage.observeRateLimit("claude", { ...reject, status: "allowed" }, NOW + 1);
+    usage.observeRateLimit("claude", { ...reject, status: "allowed" }, { at: NOW + 1 });
     expect(usage.getActive("claude")).toBeNull();
     usage.observeRateLimit("claude", reject);
     usage.clearVendor("claude");
@@ -135,7 +135,7 @@ describe("hub models quota inventory", () => {
     expect(loaded[0]).toMatchObject({ vendor: "claude", updatedAt: NOW - 10_000 });
     const store = createObservedQuotaStore({ now: () => NOW });
     expect(store.hydrateFromRateLimits(loaded, NOW)).toBe(1);
-    expect(store.getActive("claude", NOW)).toMatchObject({ vendor: "claude", resetsAt: CHINA_RESET, observedAt: NOW - 10_000 });
+    expect(store.getActive("claude", { at: NOW })).toMatchObject({ vendor: "claude", resetsAt: CHINA_RESET, observedAt: NOW - 10_000 });
   });
 
   it("does not re-judge a session cleared by dropRateLimitRejection as exhausted after restart", () => {
@@ -151,7 +151,7 @@ describe("hub models quota inventory", () => {
     const loaded = loadPersistedSessionRateLimits(f.db);
     const store = createObservedQuotaStore({ now: () => NOW });
     expect(store.hydrateFromRateLimits(loaded, NOW)).toBe(0);
-    expect(store.getActive("claude", NOW)).toBeNull();
+    expect(store.getActive("claude", { at: NOW })).toBeNull();
   });
 
   it("clears window-level rejected status in dropRateLimitRejection even when top-level status is allowed", () => {
@@ -167,7 +167,7 @@ describe("hub models quota inventory", () => {
     const loaded = loadPersistedSessionRateLimits(f.db);
     const store = createObservedQuotaStore({ now: () => NOW });
     expect(store.hydrateFromRateLimits(loaded, NOW)).toBe(0);
-    expect(store.getActive("claude", NOW)).toBeNull();
+    expect(store.getActive("claude", { at: NOW })).toBeNull();
   });
 
   it("filters null and malformed entries inside persisted rate_limit.windows without throwing on startup", () => {
@@ -196,8 +196,8 @@ describe("hub models quota inventory", () => {
     const loaded = loadPersistedSessionRateLimits(f.db);
     const store = createObservedQuotaStore({ now: () => NOW });
     expect(() => store.hydrateFromRateLimits(loaded, NOW)).not.toThrow();
-    expect(store.getActive("claude", NOW)).toMatchObject({ vendor: "claude", resetsAt: CHINA_RESET });
-    expect(store.getActive("codex", NOW)).toBeNull();
+    expect(store.getActive("claude", { at: NOW })).toMatchObject({ vendor: "claude", resetsAt: CHINA_RESET });
+    expect(store.getActive("codex", { at: NOW })).toBeNull();
   });
 
   it("clears legacy dirty rate_limit with status rejected and windows null without throwing TypeError", () => {
@@ -252,7 +252,7 @@ describe("hub models quota inventory", () => {
     // Simulate daemon restart and reload from SQLite.
     const restarted = createObservedQuotaStore({ now: () => t + 1_000, db: f.db });
     expect(restarted.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), t + 1_000)).toBe(1);
-    expect(restarted.getActive("codex", t + 1_000)).toMatchObject({
+    expect(restarted.getActive("codex", { at: t + 1_000 })).toMatchObject({
       vendor: "codex",
       resetsAt: SEVEN_DAY_RESET,
       rejectedWindows: ["seven_day"],
@@ -294,7 +294,7 @@ describe("hub models quota inventory", () => {
 
     const store = createObservedQuotaStore({ now: () => t, db: f.db });
     expect(store.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), t)).toBe(1);
-    expect(store.getActive("codex", t)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    expect(store.getActive("codex", { at: t })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
 
     // Stale probe started before observation must NOT clear memory or SQLite.
     const allAllowed: QuotaResponse = {
@@ -312,7 +312,7 @@ describe("hub models quota inventory", () => {
     expect(store.reconcileFetched("codex", allAllowed, NOW, t + 1_000)).toBe("unchanged");
     const afterStaleRestart = createObservedQuotaStore({ now: () => t + 1_500, db: f.db });
     expect(afterStaleRestart.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), t + 1_500)).toBe(1);
-    expect(afterStaleRestart.getActive("codex", t + 1_500)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    expect(afterStaleRestart.getActive("codex", { at: t + 1_500 })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
 
     // Partial probe confirming only 5h allowed clears 5h in SQLite while keeping 7d across restart.
     const only5hAllowed: QuotaResponse = {
@@ -321,7 +321,7 @@ describe("hub models quota inventory", () => {
     expect(store.reconcileFetched("codex", only5hAllowed, t + 2_000, t + 2_500)).toBe("unchanged");
     const afterPartialRestart = createObservedQuotaStore({ now: () => t + 3_000, db: f.db });
     expect(afterPartialRestart.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), t + 3_000)).toBe(1);
-    expect(afterPartialRestart.getActive("codex", t + 3_000)).toMatchObject({
+    expect(afterPartialRestart.getActive("codex", { at: t + 3_000 })).toMatchObject({
       resetsAt: SEVEN_DAY_RESET,
       rejectedWindows: ["seven_day"],
     });
@@ -331,12 +331,12 @@ describe("hub models quota inventory", () => {
     t += 4_500;
     sessions.update(sessionIds[5]!, { pid: null, status: "ended" });
     expect(store.reconcileFetched("codex", allAllowed, probeStartedAt, t + 500)).toBe("cleared");
-    expect(store.getActive("codex", t + 500)).toBeNull();
+    expect(store.getActive("codex", { at: t + 500 })).toBeNull();
 
     // Restart with empty startup probe must NOT resurrect the cleared rejection.
     const restarted = createObservedQuotaStore({ now: () => t + 10_000, db: f.db });
     expect(restarted.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), t + 10_000)).toBe(0);
-    expect(restarted.getActive("codex", t + 10_000)).toBeNull();
+    expect(restarted.getActive("codex", { at: t + 10_000 })).toBeNull();
   });
 
   it("persists clearVendor and observeTurnSuccess so credential switches or succeeding turns do not resurrect old rejections", () => {
@@ -411,7 +411,7 @@ describe("hub models quota inventory", () => {
     const beforeOriginalExpiry = t + 1_000;
     const restartedEarly = createObservedQuotaStore({ now: () => beforeOriginalExpiry, db: f.db });
     expect(restartedEarly.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), beforeOriginalExpiry)).toBe(1);
-    expect(restartedEarly.getActive("codex", beforeOriginalExpiry)).toMatchObject({
+    expect(restartedEarly.getActive("codex", { at: beforeOriginalExpiry })).toMatchObject({
       vendor: "codex",
       resetsAt: null,
       observedAt: t0,
@@ -423,7 +423,7 @@ describe("hub models quota inventory", () => {
     const afterOriginalExpiry = t0 + OBSERVED_QUOTA_FALLBACK_TTL_MS + 1_000;
     const restartedLate = createObservedQuotaStore({ now: () => afterOriginalExpiry, db: f.db });
     expect(restartedLate.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), afterOriginalExpiry)).toBe(0);
-    expect(restartedLate.getActive("codex", afterOriginalExpiry)).toBeNull();
+    expect(restartedLate.getActive("codex", { at: afterOriginalExpiry })).toBeNull();
 
     // Case 2: non-rateLimit row update (e.g. session exit) at t0 + 10m must NOT extend fallback TTL either.
     const s2 = insertCodex("codex-notimestamp-exit", t0);
@@ -439,7 +439,7 @@ describe("hub models quota inventory", () => {
     sessions.update(s2, { pid: null, status: "ended" });
     const afterExitRestart = createObservedQuotaStore({ now: () => afterOriginalExpiry, db: f.db });
     expect(afterExitRestart.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), afterOriginalExpiry)).toBe(0);
-    expect(afterExitRestart.getActive("codex", afterOriginalExpiry)).toBeNull();
+    expect(afterExitRestart.getActive("codex", { at: afterOriginalExpiry })).toBeNull();
 
     // Case 3: legacy SQLite row without window.observedAt still preserves prevUpdatedAt (t0) on carry-over.
     const s3 = insertCodex("codex-legacy-row", t0);
@@ -466,7 +466,7 @@ describe("hub models quota inventory", () => {
     });
     const afterLegacyRestart = createObservedQuotaStore({ now: () => afterOriginalExpiry, db: f.db });
     expect(afterLegacyRestart.hydrateFromRateLimits(loadPersistedSessionRateLimits(f.db), afterOriginalExpiry)).toBe(0);
-    expect(afterLegacyRestart.getActive("codex", afterOriginalExpiry)).toBeNull();
+    expect(afterLegacyRestart.getActive("codex", { at: afterOriginalExpiry })).toBeNull();
   });
 
   it("does not borrow a rejected 5h window's reset to revive an expired 7d rejection on restart", () => {
@@ -490,9 +490,9 @@ describe("hub models quota inventory", () => {
     expect(restarted.getActive("claude")).toMatchObject({ rejectedWindows: ["five_hour"], resetsAt: CHINA_RESET });
 
     const live = createObservedQuotaStore();
-    live.observeRateLimit("claude", row.rateLimit!, NOW);
-    expect(live.getActive("claude", expiry - 1)?.rejectedWindows).toEqual(["five_hour", "seven_day"]);
-    expect(live.getActive("claude", expiry)?.rejectedWindows).toEqual(["five_hour"]);
+    live.observeRateLimit("claude", row.rateLimit!, { at: NOW });
+    expect(live.getActive("claude", { at: expiry - 1 })?.rejectedWindows).toEqual(["five_hour", "seven_day"]);
+    expect(live.getActive("claude", { at: expiry })?.rejectedWindows).toEqual(["five_hour"]);
 
     const partial = sessions.update(f.pm.sessionId, { rateLimit: { status: "allowed", resetsAt: null, windows: {} } });
     expect(Object.keys(partial.rateLimit!.windows)).toEqual(["five_hour"]);
@@ -540,23 +540,23 @@ describe("multi-window rate-limit preservation", () => {
         five_hour: { utilization: 1, resetsAt: FIVE_HOUR_RESET, status: "rejected" },
         seven_day: { utilization: 1, resetsAt: SEVEN_DAY_RESET, status: "rejected" },
       },
-    }, NOW);
+    }, { at: NOW });
 
     // Empty probe must not clear 7d.
     expect(store.reconcileFetched("codex", { groups: [] }, NOW + 1_000, NOW + 1_000)).toBe("unchanged");
-    expect(store.getActive("codex", NOW + 1_000)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    expect(store.getActive("codex", { at: NOW + 1_000 })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
 
     // Windowless allowed rate_limit must not clear specific rejected windows.
-    store.observeRateLimit("codex", { status: "allowed", resetsAt: null, windows: {} }, NOW + 2_000);
-    expect(store.getActive("codex", NOW + 2_000)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    store.observeRateLimit("codex", { status: "allowed", resetsAt: null, windows: {} }, { at: NOW + 2_000 });
+    expect(store.getActive("codex", { at: NOW + 2_000 })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
 
     // Fetched probe reporting ONLY 5h allowed (omitting 7d) must NOT clear 7d, and mergeVendorQuota must stay limited.
     const only5hAllowed: QuotaResponse = {
       groups: [{ vendor: "codex", id: "codex", windows: { five_hour: { utilization: 0, resetsAt: FIVE_HOUR_RESET, status: "allowed" } } }],
     };
     expect(store.reconcileFetched("codex", only5hAllowed, NOW + 3_000, NOW + 3_000)).toBe("unchanged");
-    const activeAfter5h = store.getActive("codex", NOW + 3_000);
-    expect(activeAfter5h).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    const activeAfter5h = store.getActiveBuckets("codex", NOW + 3_000);
+    expect(activeAfter5h[0]).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
     expect(mergeVendorQuota("codex", activeAfter5h, only5hAllowed, NOW + 3_500, NOW + 3_000)).toMatchObject({ status: "limited", resetsAt: SEVEN_DAY_RESET });
 
     // 5h allowed rate_limit event must NOT clear 7d.
@@ -564,19 +564,19 @@ describe("multi-window rate-limit preservation", () => {
       status: "allowed",
       resetsAt: FIVE_HOUR_RESET,
       windows: { five_hour: { utilization: 0, resetsAt: FIVE_HOUR_RESET, status: "allowed" } },
-    }, NOW + 4_000);
-    expect(store.getActive("codex", NOW + 4_000)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    }, { at: NOW + 4_000 });
+    expect(store.getActive("codex", { at: NOW + 4_000 })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
 
     // Even after 5h expires by wall clock, 7d stays active until SEVEN_DAY_RESET.
     const after5hExpired = FIVE_HOUR_RESET * 1000 + 1_000;
-    expect(store.getActive("codex", after5hExpired)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    expect(store.getActive("codex", { at: after5hExpired })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
 
     // Only once 7d itself is confirmed allowed does the vendor clear.
     const sevenDayAllowed: QuotaResponse = {
       groups: [{ vendor: "codex", id: "codex", windows: { seven_day: { utilization: 0, resetsAt: SEVEN_DAY_RESET, status: "allowed" } } }],
     };
     expect(store.reconcileFetched("codex", sevenDayAllowed, after5hExpired + 1_000, after5hExpired + 1_000)).toBe("cleared");
-    expect(store.getActive("codex", after5hExpired + 1_000)).toBeNull();
+    expect(store.getActive("codex", { at: after5hExpired + 1_000 })).toBeNull();
   });
 
   it("keeps 7d active when 5h expires first after reconcileFetched recorded both exhausted windows", () => {
@@ -593,6 +593,6 @@ describe("multi-window rate-limit preservation", () => {
     };
     expect(store.reconcileFetched("claude", bothExhausted, NOW, NOW)).toBe("recorded");
     const after5hExpired = FIVE_HOUR_RESET * 1000 + 1_000;
-    expect(store.getActive("claude", after5hExpired)).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
+    expect(store.getActive("claude", { at: after5hExpired })).toMatchObject({ resetsAt: SEVEN_DAY_RESET });
   });
 });

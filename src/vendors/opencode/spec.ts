@@ -69,6 +69,7 @@ export default defineVendor({
     routerDefault: { model: "opencode/big-pickle", effort: "default" },
     shortName: shortOpenCodeModelName,
   },
+  statusScope: { quota: "provider_prefix", auth: "bucket" },
   composer: {
     commandPrefix: "/",
     compactCommand: "compact",

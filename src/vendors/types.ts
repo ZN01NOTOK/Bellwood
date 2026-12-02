@@ -4,8 +4,15 @@ import type { QuotaWindowKey } from "../shared/vendors.ts";
 
 export interface FetchedQuotaSpec {
   args: readonly string[];
-  groups: readonly { key: string; name: string; match: string }[];
+  groups: readonly { key: string; name: string; match: string; modelPattern?: RegExp; errorPattern?: RegExp }[];
   windows: Readonly<Record<string, QuotaWindowKey>>;
+}
+
+export interface VendorStatusScopeSpec {
+  quota: "vendor" | "groups" | "provider_prefix" | "model";
+  auth: "vendor" | "bucket";
+  defaultBucket?: string;
+  normalizeBucketModel?: (model: string) => string;
 }
 
 interface ComposerSpec {
@@ -101,6 +108,7 @@ export interface VendorSpec<Id extends string = string> {
   };
   models: VendorModelsSpec;
   quota?: { name: string; windows: readonly QuotaWindowKey[]; warningStatus?: string; fetched?: FetchedQuotaSpec };
+  statusScope?: VendorStatusScopeSpec;
   composer: ComposerSpec;
   prompt: {
     subagentTools: readonly string[];

@@ -33,9 +33,11 @@ import {
   WIN32_KEEP_AWAKE_BIN,
   WindowsCmdLineBreakError,
   WindowsPowerShellScriptUnsupportedError,
+  allowWin32NamedPipeUserAccess,
   buildWindowsCmdShimCommandLine,
   createDirectoryLinkOrManagedCopySync,
   createSleepInhibitor,
+  hardenWin32PrivateDirAcl,
   isCrossPlatformAbsolutePath,
   isPathInsideOrEqual,
   isPathStrictlyInside,
@@ -274,6 +276,11 @@ describe("Windows 路径比较键、IPC 命名管道与 6 家厂商路径解析"
 
     // 跨语言（TS <-> Rust fusa-supervisor）100% 对齐的固定 <hash12> 对拍向量（盘符大小写、正反斜杠、末尾斜杠、空格与中文）
     expect(dataDirPipeHash("C:\\Users\\Alice\\.agent-hub")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\C:\\Users\\Alice\\.agent-hub")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\c:\\users\\alice\\.agent-hub\\")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\UNC\\server\\share\\.agent-hub")).not.toBe(
+      dataDirPipeHash("UNC\\server\\share\\.agent-hub"),
+    );
     expect(dataDirPipeHash("c:\\users\\alice\\.agent-hub\\")).toBe("6e74bd83902c");
     expect(dataDirPipeHash("C:/Users/Alice/.agent-hub///")).toBe("6e74bd83902c");
     expect(dataDirPipeHash("D:\\Fusa Data\\hub-home\\")).toBe("f80e5ce8634e");
@@ -680,6 +687,70 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("hardenWin32PrivateDirAcl and allowWin32NamedPipeUserAccess surface real helper stderr via onError", () => {
+    const dir = makeTempDir("fusa-acl-err-");
+    const missingErrors: string[] = [];
+    expect(
+      hardenWin32PrivateDirAcl(dir, dir, {
+        env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        onError: (msg) => missingErrors.push(msg),
+      }),
+    ).toBe(false);
+    expect(missingErrors[0]).toContain("fusa-run.exe not found");
+
+    const pipeErrors: string[] = [];
+    expect(
+      allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
+        env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        onError: (msg) => pipeErrors.push(msg),
+      }),
+    ).toBe(false);
+    expect(pipeErrors[0]).toContain("fusa-run.exe not found");
+
+    if (process.platform !== "win32") {
+      const helperDir = join(dir, "helpers");
+      mkdirSync(helperDir, { recursive: true });
+      const failingHelper = join(helperDir, "fusa-run.exe");
+      writeFileSync(failingHelper, "#!/bin/sh\necho 'WIN32_ACL_ACCESS_DENIED_SENTINEL' >&2\nexit 5\n", { mode: 0o755 });
+      chmodSync(failingHelper, 0o755);
+
+      const stderrErrors: string[] = [];
+      expect(
+        hardenWin32PrivateDirAcl(dir, dir, {
+          env: { AGENT_HUB_WIN_HELPERS: helperDir },
+          onError: (msg) => stderrErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(stderrErrors[0]).toContain("WIN32_ACL_ACCESS_DENIED_SENTINEL");
+      expect(stderrErrors[0]).toContain("exit=5");
+
+      const pipeStderrErrors: string[] = [];
+      expect(
+        allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
+          env: { AGENT_HUB_WIN_HELPERS: helperDir },
+          onError: (msg) => pipeStderrErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(pipeStderrErrors[0]).toContain("WIN32_ACL_ACCESS_DENIED_SENTINEL");
+      expect(pipeStderrErrors[0]).toContain("exit=5");
+    }
+  });
+
+  it("installHubShim('win32') honors custom env AGENT_HUB_WIN_HELPERS", () => {
+    const dir = makeTempDir("fusa-shim-env-");
+    const helpersDir = join(dir, "helpers");
+    const binDir = join(dir, "run", "bin");
+    mkdirSync(helpersDir, { recursive: true });
+    writeFileSync(join(helpersDir, "hub.exe"), "CUSTOM_ENV_HUB_EXE");
+
+    const target = installHubShim({
+      binDir,
+      platform: "win32",
+      env: { AGENT_HUB_WIN_HELPERS: helpersDir },
+    });
+    expect(readFileSync(target, "utf8")).toBe("CUSTOM_ENV_HUB_EXE");
   });
 });
 import { unified } from "unified";

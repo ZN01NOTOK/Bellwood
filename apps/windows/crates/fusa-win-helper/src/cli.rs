@@ -21,6 +21,7 @@ pub enum CredRevQuery {
 pub enum FusaRunCommand {
     Run {
         sandbox: SandboxMode,
+        ctrl_state_dir: Option<PathBuf>,
         terminal: bool,
         ctrl_pipe: Option<String>,
         cwd: Option<PathBuf>,
@@ -285,24 +286,28 @@ pub fn parse_fusa_run_args(raw_args: &[String]) -> Result<FusaRunCommand, String
         }
     }
 
-    let sandbox = match sandbox_kind.as_str() {
-        "none" => SandboxMode::None,
+    let (sandbox, ctrl_state_dir) = match sandbox_kind.as_str() {
+        "none" => (SandboxMode::None, state_dir),
         "worker" => {
             let state_dir = state_dir
                 .ok_or_else(|| "--sandbox worker requires --state-dir <dir>".to_string())?;
             let worker_id =
                 worker_id.ok_or_else(|| "--sandbox worker requires --worker <id>".to_string())?;
-            SandboxMode::Worker {
-                state_dir,
-                worker_id,
-                reader,
-            }
+            (
+                SandboxMode::Worker {
+                    state_dir,
+                    worker_id,
+                    reader,
+                },
+                None,
+            )
         }
         other => return Err(format!("unsupported --sandbox mode: {other}")),
     };
 
     Ok(FusaRunCommand::Run {
         sandbox,
+        ctrl_state_dir,
         terminal,
         ctrl_pipe,
         cwd,
@@ -347,6 +352,7 @@ mod tests {
                     worker_id: "524".to_string(),
                     reader: Some("7".to_string()),
                 },
+                ctrl_state_dir: None,
                 terminal: false,
                 ctrl_pipe: Some("\\\\.\\pipe\\fusa-ctrl-1".to_string()),
                 cwd: None,

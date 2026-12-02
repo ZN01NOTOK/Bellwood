@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -198,7 +199,7 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
       expect(hubCalls.some((r) => r.command === "status" && r.ok === 1 && r.error_code === null)).toBe(true);
       expect(hubCalls.some((r) => r.command === "memory.show" && r.ok === 1 && r.error_code === null)).toBe(true);
 
-      // Restricted-token Worker inside real daemon's hardened run\ PROTECTED_DACL: hub.exe succeeds while state\ui-token and admin pipe are denied.
+      // Restricted-token Worker inside real daemon's hardened run\ PROTECTED_DACL: hub.exe succeeds while state\ui-token, admin pipe, and sibling ctrl_pipe are denied.
       const stateDir = join(hubHomeDir, "state");
       const workerWt = join(hubHomeDir, "worktrees", String(pm.pmId), "901");
       mkdirSync(workerWt, { recursive: true });
@@ -208,6 +209,56 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
         "win32",
         { env: { ...process.env, AGENT_HUB_WIN_HELPERS: winHelpersDir! } },
       );
+
+      // W-04: spawn a sibling sandboxed Worker with its own --ctrl-pipe and verify Worker 901 cannot connect or kill it.
+      const siblingCtrlPipe = `\\\\.\\pipe\\fusa-ctrl-e2e-${process.pid}-902`;
+      const siblingWt = join(hubHomeDir, "worktrees", String(pm.pmId), "902");
+      mkdirSync(siblingWt, { recursive: true });
+      const siblingScope = workerWriteScope({ role: "worker", dataDir: hubHomeDir, cwd: siblingWt })!;
+      await prepareOsSandboxForLaunch(
+        { dataDir: hubHomeDir, stateDir, writeScope: siblingScope, readonly: undefined },
+        "win32",
+        { env: { ...process.env, AGENT_HUB_WIN_HELPERS: winHelpersDir! } },
+      );
+      const siblingChild = spawn(
+        join(winHelpersDir!, "fusa-run.exe"),
+        [
+          "--sandbox",
+          "worker",
+          "--state-dir",
+          stateDir,
+          "--worker",
+          "902",
+          "--ctrl-pipe",
+          siblingCtrlPipe,
+          "--",
+          process.execPath,
+          "-e",
+          "process.stdout.write('SIBLING_READY\\n'); setInterval(() => {}, 1000);",
+        ],
+        { cwd: siblingWt, env: pmEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+      );
+      let siblingOut = "";
+      let siblingErr = "";
+      let siblingExited = false;
+      siblingChild.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        siblingOut += chunk;
+      });
+      siblingChild.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        siblingErr += chunk;
+      });
+      siblingChild.once("exit", () => {
+        siblingExited = true;
+      });
+      cleanups.push(() => {
+        if (!siblingExited) siblingChild.kill("SIGKILL");
+      });
+      await waitUntil(
+        `sibling worker ready (stderr=${siblingErr})`,
+        () => (siblingOut.includes("SIBLING_READY") ? true : undefined),
+        10_000,
+      );
+
       const probeScript = join(workDir, "sup-worker-probe.mjs");
       const probeReport = join(workDir, "sup-worker-report.json");
       writeFileSync(
@@ -225,12 +276,18 @@ const adminPipe = await new Promise((resolve) => {
   s.on("connect", () => { s.destroy(); resolve("connected"); });
   s.on("error", (e) => resolve(e.code || "err"));
 });
+const siblingCtrl = await new Promise((resolve) => {
+  const s = connect(${JSON.stringify(siblingCtrlPipe)});
+  s.on("connect", () => { s.end("kill\\n"); resolve("connected"); });
+  s.on("error", (e) => resolve(e.code || "err"));
+});
 writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
   hubStatus: hubRes.status,
   hubStdout: hubRes.stdout,
   hubStderr: hubRes.stderr,
   uiTokenRead,
   adminPipe,
+  siblingCtrl,
 }));
 `,
       );
@@ -254,11 +311,24 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
         hubStderr: string;
         uiTokenRead: string;
         adminPipe: string;
+        siblingCtrl: string;
       };
       expect(report.hubStatus, report.hubStderr).toBe(0);
       expect(report.hubStdout).toContain("你是项目经理“sup-pm”");
       expect(report.uiTokenRead).not.toBe("read");
       expect(report.adminPipe).not.toBe("connected");
+      expect(report.siblingCtrl).not.toBe("connected");
+      expect(siblingExited, "restricted-token Worker 901 must not kill sibling Worker 902").toBe(false);
+
+      // Unrestricted daemon process can still connect to ctrl_pipe and terminate the sibling Worker.
+      await new Promise<void>((resolve, reject) => {
+        const s = connect(siblingCtrlPipe);
+        s.once("error", reject);
+        s.once("connect", () => {
+          s.end("kill\n", () => resolve());
+        });
+      });
+      await waitUntil("sibling worker terminated by unrestricted ctrl_pipe kill", () => (siblingExited ? true : undefined), 5_000);
 
       // NC-1 negative control: polluting PATH with win_helpers_dir ahead of run\bin resolves bare hub.exe and fails loudly (exit 3) instead of succeeding.
       const pollutedEnv = {

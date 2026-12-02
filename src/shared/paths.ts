@@ -75,8 +75,18 @@ function expandHome(raw: string, userHome: string): string {
   return raw;
 }
 
+function stripWin32VerbatimPrefix(input: string): string {
+  if (input.startsWith("\\\\?\\") && !input.slice(4, 8).toLowerCase().startsWith("unc\\")) {
+    return input.slice(4);
+  }
+  if (input.startsWith("//?/") && !input.slice(4, 8).toLowerCase().startsWith("unc/")) {
+    return input.slice(4);
+  }
+  return input;
+}
+
 export function dataDirPipeHash(home: string): string {
-  const normalized = home.normalize("NFC").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const normalized = stripWin32VerbatimPrefix(home.normalize("NFC")).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return createHash("sha256").update(normalized).digest("hex").slice(0, 12);
 }
 

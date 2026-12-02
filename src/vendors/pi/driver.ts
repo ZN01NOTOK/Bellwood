@@ -67,7 +67,7 @@ import {
   parsePiSessionStats,
   piOfSession,
 } from "./protocol.ts";
-import { preparePiLaunch } from "./launch.ts";
+import { mergeEnv, preparePiLaunch } from "./launch.ts";
 import { finalizeTurn, requestTurnStatsAndFinalize } from "./turn.ts";
 
 export interface PiDriverOptions extends Omit<DriverOptions, "executablePath"> {
@@ -413,9 +413,11 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
   async #spawn(st: SessionState, resume: boolean, prepared: LaunchFiles | null): Promise<Proc> {
     const { row, files } = await this.resolveLaunchFiles(st, prepared);
     const exePath = this.#resolvePiPath();
+    const resolvedDriverEnv = typeof this.opts.env === "function" ? this.opts.env() : this.opts.env;
     const { sessionId, effectiveFiles, launch, tmpDir, childEnv } = await preparePiLaunch(row, files, resume, {
       exePath,
       homeDir: this.#homeDir,
+      baseEnv: mergeEnv(process.env, resolvedDriverEnv ?? {}),
       writeScopeSpawn: this.#writeScopeSpawn,
       readonlySpawn: this.#readonlySpawn,
       log: this.opts.log,

@@ -63,6 +63,9 @@ export default defineVendor({
     catalogWatchPaths: [".pi/agent/models.json", ".pi/agent/settings.json"],
     catalogProbeStatePaths: [".pi/agent/auth.json", ".pi/agent/models-store.json"],
     configHome: { rel: ".pi/agent", env: "PI_CODING_AGENT_DIR" },
+    credentialAnchors: {
+      files: [".pi/agent/auth.json", ".pi/agent/models.json", ".pi/agent/settings.json"],
+    },
   },
   models: {
     bundled: [

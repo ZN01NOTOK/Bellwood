@@ -27,6 +27,21 @@ export default defineVendor({
     dirs: [".gemini"],
     readonlySecrets: [".gemini/oauth_creds.json", ".gemini/mcp-oauth-tokens.json"],
     catalogWatchPaths: [`${AGY_CLI_HOME_REL}/settings.json`, `${AGY_CLI_HOME_REL}/antigravity-oauth-token`, ".gemini/oauth_creds.json"],
+    credentialAnchors: {
+      fileCreds: [`${AGY_CLI_HOME_REL}/antigravity-oauth-token`, ".gemini/oauth_creds.json"],
+      files: [`${AGY_CLI_HOME_REL}/settings.json`],
+      osKeyring: [
+        {
+          kind: "exact",
+          winTarget: "gemini:antigravity",
+          macosService: "gemini",
+          macosAccount: "antigravity",
+          linuxService: "gemini",
+          linuxUsername: "antigravity",
+          mode: "when_no_file_creds",
+        },
+      ],
+    },
   },
   models: {
     bundled: [

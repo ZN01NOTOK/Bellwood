@@ -468,11 +468,15 @@ function codexCredentialsStore(codexHome: string): CodexCredentialsStoreResult {
 }
 
 // auth.json may be absent when cli_auth_credentials_store is keyring or auto, or when config.toml cannot be verified.
+export function codexUsesKeyringStore(codexHome: string): boolean {
+  const store = codexCredentialsStore(codexHome);
+  return store.kind === "unverified" || store.store === "keyring" || store.store === "auto";
+}
+
 export function codexAuthFileAvailability(env: NodeJS.ProcessEnv, homeDir: string): VendorAvailability {
   const codexHome = vendorConfigHome("codex", homeDir, env)!;
   if (existsSync(join(codexHome, "auth.json"))) return "available";
-  const store = codexCredentialsStore(codexHome);
-  return store.kind === "unverified" || store.store === "keyring" || store.store === "auto" ? "unknown" : "signed_out";
+  return codexUsesKeyringStore(codexHome) ? "unknown" : "signed_out";
 }
 
 export function createCodexCatalogSource(options: VendorCatalogSourceOptions): VendorCatalogSource {

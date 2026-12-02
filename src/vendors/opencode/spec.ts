@@ -51,6 +51,17 @@ export default defineVendor({
       `${OPENCODE_CONFIG_REL}/opencode.jsonc`,
       `${OPENCODE_DATA_REL}/auth.json`,
     ],
+    credentialAnchors: {
+      files: [
+        `${OPENCODE_DATA_REL}/auth.json`,
+        `${OPENCODE_CONFIG_REL}/opencode.json`,
+        `${OPENCODE_CONFIG_REL}/opencode.jsonc`,
+      ],
+      sqliteAccountDb: {
+        rel: `${OPENCODE_DATA_REL}/opencode.db`,
+        tables: ["credential", "account", "control_account"],
+      },
+    },
   },
   models: {
     // big-pickle is OpenCode's own default and is free without an OpenCode Zen key.

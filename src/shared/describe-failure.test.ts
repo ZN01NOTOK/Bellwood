@@ -66,4 +66,42 @@ describe("describeFailure：错误分类", () => {
       });
     }
   });
+
+  it("classifies 403/account_blocked and auth errors ahead of busy even when api_error or 5xx text appears", () => {
+    for (const raw of [
+      "API Error: 403 PERMISSION_DENIED",
+      'API Error: 403 {"type":"api_error","error":{"type":"permission_error"}}',
+      "VALIDATION_REQUIRED: account verification needed",
+      "Your account has been banned",
+      "Account suspended by administrator",
+      "auth_failed: HTTP 403 Forbidden",
+    ]) {
+      expect(describeFailure(raw, { vendor: "agy" }), raw).toEqual({
+        kind: "account_blocked",
+        text: "Antigravity 账号受限或无权限（403）",
+        raw,
+      });
+    }
+    expect(describeFailure("HTTP 403 PERMISSION_DENIED")).toEqual({
+      kind: "account_blocked",
+      text: "账号受限或无权限（403）",
+      raw: "HTTP 403 PERMISSION_DENIED",
+    });
+    expect(describeFailure('API Error: 401 {"type":"api_error"}', { vendor: "claude" })).toMatchObject({
+      kind: "auth",
+      text: "Claude 未登录或鉴权失败",
+    });
+    expect(describeFailure("auth_failed: credentials expired", { vendor: "codex" })).toMatchObject({
+      kind: "auth",
+      text: "Codex 未登录或鉴权失败",
+    });
+    expect(describeFailure("401 token revoked", { vendor: "agy" })).toMatchObject({
+      kind: "auth",
+      text: "Antigravity 未登录或鉴权失败",
+    });
+    expect(describeFailure("bwrap: setting up uid map: Permission denied", { vendor: "claude" })).toMatchObject({
+      kind: "unknown",
+      text: "出错了",
+    });
+  });
 });

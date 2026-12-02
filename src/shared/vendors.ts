@@ -453,11 +453,14 @@ export interface VendorFailureSigns {
   serviceName: string;
   signs: readonly { kind: FailureKind; pattern: RegExp }[];
   auth: RegExp;
+  accountBlocked: RegExp;
   quota: RegExp;
   context: RegExp;
 }
 
 const COMMON_AUTH_PATTERN = /not logged in|unauthenticated|authentication required|auth[_ ]?required|sign in|to log in|\b401\b|invalid_api_key/i;
+const COMMON_ACCOUNT_BLOCKED_PATTERN =
+  /\b403\b|permission_denied|permission_error|validation[_ ]?required|\bforbidden\b|account\s+(?:is\s+|has\s+been\s+)?(?:banned|suspended|disabled|blocked|restricted|terminated|locked|deactivated|revoked)|\b(?:banned|suspended)\b|(?:account|access|user)\s+(?:disabled|revoked)/i;
 const COMMON_QUOTA_PATTERN = /quota[_ ]?exceeded|rate[_ ]?limit|usage[_ ]?limit(?:_reached)?|usage[_ ]?cap|resource_exhausted|\b429\b|credit balance|out of extra usage|quota|\b(?:hit|reached)\s+(?:your|the)\s+limit\b|\b(?:session|weekly|daily|monthly|\d+[ -](?:hour|day|week)) limit\b/i;
 const COMMON_CONTEXT_PATTERN = /context_length_exceeded|context window|prompt is too long/i;
 const COMMON_BUSY_PATTERN = /\b529\b|overloaded|api_error|\b5\d\d\b|internal server error|service unavailable/i;
@@ -465,8 +468,10 @@ const COMMON_BUSY_PATTERN = /\b529\b|overloaded|api_error|\b5\d\d\b|internal ser
 const COMMON_FAILURE_SIGNS: VendorFailureSigns["signs"] = [
   { kind: "start", pattern: /^(spawn_failed|start_timeout)\b/ },
   { kind: "quota", pattern: COMMON_QUOTA_PATTERN },
-  { kind: "busy", pattern: COMMON_BUSY_PATTERN },
+  { kind: "account_blocked", pattern: COMMON_ACCOUNT_BLOCKED_PATTERN },
   { kind: "auth", pattern: COMMON_AUTH_PATTERN },
+  { kind: "auth", pattern: /^auth_failed\b/ },
+  { kind: "busy", pattern: COMMON_BUSY_PATTERN },
   { kind: "context", pattern: COMMON_CONTEXT_PATTERN },
 ];
 
@@ -474,6 +479,7 @@ function failureSignsOf(spec: VendorSpec): VendorFailureSigns {
   return {
     serviceName: spec.failure.serviceName,
     auth: COMMON_AUTH_PATTERN,
+    accountBlocked: COMMON_ACCOUNT_BLOCKED_PATTERN,
     quota: COMMON_QUOTA_PATTERN,
     context: COMMON_CONTEXT_PATTERN,
     signs: [

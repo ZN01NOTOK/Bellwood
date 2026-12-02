@@ -1525,6 +1525,7 @@ exports[`迁移前快照：agentLaunchArgs > pi：模型 × 思考程度各组�
 exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
 {
   "agy": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1543,12 +1544,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1557,6 +1566,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "claude": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1575,12 +1585,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1589,6 +1607,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "codex": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1607,12 +1626,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1621,6 +1648,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "cursor": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1639,12 +1667,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1653,6 +1689,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "deepseek": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1671,12 +1708,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1685,6 +1730,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "kimi": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1703,12 +1749,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1717,6 +1771,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "opencode": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1735,12 +1790,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1749,6 +1812,7 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
     ],
   },
   "pi": {
+    "accountBlocked": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
     "auth": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
     "context": /context_length_exceeded\\|context window\\|prompt is too long/i,
     "quota": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
@@ -1767,12 +1831,20 @@ exports[`迁移前快照：声明表 > VENDOR_FAILURE_SIGNS 1`] = `
         "pattern": /quota\\[_ \\]\\?exceeded\\|rate\\[_ \\]\\?limit\\|usage\\[_ \\]\\?limit\\(\\?:_reached\\)\\?\\|usage\\[_ \\]\\?cap\\|resource_exhausted\\|\\\\b429\\\\b\\|credit balance\\|out of extra usage\\|quota\\|\\\\b\\(\\?:hit\\|reached\\)\\\\s\\+\\(\\?:your\\|the\\)\\\\s\\+limit\\\\b\\|\\\\b\\(\\?:session\\|weekly\\|daily\\|monthly\\|\\\\d\\+\\[ -\\]\\(\\?:hour\\|day\\|week\\)\\) limit\\\\b/i,
       },
       {
-        "kind": "busy",
-        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
+        "kind": "account_blocked",
+        "pattern": /\\\\b403\\\\b\\|permission_denied\\|permission_error\\|validation\\[_ \\]\\?required\\|\\\\bforbidden\\\\b\\|account\\\\s\\+\\(\\?:is\\\\s\\+\\|has\\\\s\\+been\\\\s\\+\\)\\?\\(\\?:banned\\|suspended\\|disabled\\|blocked\\|restricted\\|terminated\\|locked\\|deactivated\\|revoked\\)\\|\\\\b\\(\\?:banned\\|suspended\\)\\\\b\\|\\(\\?:account\\|access\\|user\\)\\\\s\\+\\(\\?:disabled\\|revoked\\)/i,
       },
       {
         "kind": "auth",
         "pattern": /not logged in\\|unauthenticated\\|authentication required\\|auth\\[_ \\]\\?required\\|sign in\\|to log in\\|\\\\b401\\\\b\\|invalid_api_key/i,
+      },
+      {
+        "kind": "auth",
+        "pattern": /\\^auth_failed\\\\b/,
+      },
+      {
+        "kind": "busy",
+        "pattern": /\\\\b529\\\\b\\|overloaded\\|api_error\\|\\\\b5\\\\d\\\\d\\\\b\\|internal server error\\|service unavailable/i,
       },
       {
         "kind": "context",
@@ -1989,6 +2061,7 @@ exports[`迁移前快照：声明表 > VENDOR_HOME_PATHS 1`] = `
     "catalogWatchPaths": [
       ".cursor/cli-config.json",
       ".cursor/auth.json",
+      ".cursor/auth.dpapi",
       ".config/cursor/auth.json",
     ],
     "dirs": [
@@ -1997,6 +2070,7 @@ exports[`迁移前快照：声明表 > VENDOR_HOME_PATHS 1`] = `
     ],
     "readonlySecrets": [
       ".cursor/auth.json",
+      ".cursor/auth.dpapi",
       ".config/cursor/auth.json",
     ],
   },

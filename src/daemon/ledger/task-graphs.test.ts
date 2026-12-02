@@ -1244,3 +1244,77 @@ describe("防漏读任务图手册（docs/orchestration-skill-design.md 第 7 �
     expect(status.endsWith(`\n${note}`)).toBe(true);
   });
 });
+
+describe("TaskNode.waitReason lifecycle", () => {
+  function failWorkerTurn(workerId: number, interrupted: boolean) {
+    const workerSession = db.get<{ id: number; conversation_id: number }>(
+      "SELECT id, conversation_id FROM agent_sessions WHERE worker_id = ? ORDER BY generation DESC LIMIT 1",
+      workerId,
+    )!;
+    const msg = db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+      workerSession.conversation_id,
+    )!;
+    ledger.applyDriverEvent(workerSession.id, { type: "message.delivered", messageIds: [msg.id], at: now });
+    ledger.applyDriverEvent(workerSession.id, { type: "message.processing", messageIds: [msg.id], at: now });
+    ledger.applyDriverEvent(workerSession.id, {
+      type: "turn.ended",
+      ok: false,
+      interrupted,
+      error: {
+        subtype: interrupted ? "interrupted" : "runtime_error",
+        message: interrupted ? "stopped by user" : "process exited with code 1",
+      },
+      messageIds: [msg.id],
+      durationMs: 25,
+      at: ++now,
+    });
+  }
+
+  it("distinguishes failed, review_failed, stopped, and normal waiting_pm and clears waitReason on resume or skip", () => {
+    const { graph } = ledger.hubCall(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({
+        title: "Wait reason coverage",
+        nodes: [
+          { key: "impl", title: "Implement feature" },
+          { key: "review", title: "Review feature", deps: ["impl"] },
+        ],
+      }),
+    }).data;
+    const nodeOf = (key: string) =>
+      ledger.hubCall(lin.sessionId, "graph.show", { graphId: graph.id }).data.graph.nodes.find((n) => n.key === key)!;
+
+    expect(nodeOf("impl").waitReason).toBeUndefined();
+
+    const w1 = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 1", task: "Do impl", node: "impl", noWorktree: true }).data.worker;
+    finishWorkerTurn(w1.id, "有问题", "Build failed");
+    expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
+
+    const w2 = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 2", task: "Retry impl", node: "impl", noWorktree: true }).data.worker;
+    expect(nodeOf("impl")).toMatchObject({ status: "running", waitingFor: null });
+    expect(nodeOf("impl").waitReason).toBeUndefined();
+
+    failWorkerTurn(w2.id, true);
+    expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "stopped" });
+
+    const w3 = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 3", task: "Retry impl again", node: "impl", noWorktree: true }).data.worker;
+    failWorkerTurn(w3.id, false);
+    expect(nodeOf("impl")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
+
+    const w4 = ledger.hubCall(lin.sessionId, "worker.start", { title: "Try 4", task: "Finish impl", node: "impl", noWorktree: true }).data.worker;
+    finishWorkerTurn(w4.id, "做完了", "All tests green");
+    expect(nodeOf("impl")).toMatchObject({ status: "done", waitingFor: null });
+    expect(nodeOf("impl").waitReason).toBeUndefined();
+    expect(nodeOf("review")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+    expect(nodeOf("review").waitReason).toBeUndefined();
+
+    const wRev = ledger.hubCall(lin.sessionId, "worker.start", { title: "Review 1", task: "Review impl", node: "review", noWorktree: true }).data.worker;
+    finishWorkerTurn(wRev.id, "有问题", "Found blocker");
+    expect(nodeOf("review")).toMatchObject({ status: "waiting", waitingFor: "pm", waitReason: "failed" });
+
+    ledger.hubCall(lin.sessionId, "worker.end", { workerId: wRev.id });
+    ledger.hubCall(lin.sessionId, "graph.skip", { graphId: graph.id, nodeKey: "review", reason: "Superseded" });
+    expect(nodeOf("review")).toMatchObject({ status: "done", skipped: true });
+    expect(nodeOf("review").waitReason).toBeUndefined();
+  });
+});

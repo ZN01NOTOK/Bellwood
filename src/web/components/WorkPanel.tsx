@@ -15,7 +15,7 @@ import { useClient } from "../device-scope.tsx";
 import { ActiveTab } from "./ActiveTab.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CompletedTab } from "./CompletedTab.tsx";
-import { TaskGraphDialog } from "./TaskGraphDialog.tsx";
+import { TaskGraphExpandedPane } from "./TaskGraphExpandedPane.tsx";
 
 export interface WorkPanelHeaderProps {
   activeCount: number;
@@ -186,7 +186,6 @@ export function WorkPanelTabsSheet({
   graphs,
   workers,
   asks,
-  look,
   onSelectTab,
   onClose,
   onBack,
@@ -195,6 +194,7 @@ export function WorkPanelTabsSheet({
   onOpenAsk,
   onNeedWorkers,
   onExpand,
+  onExpandedGraphChange,
   subscribeTaskGraphs,
   readOnly,
   info,
@@ -205,7 +205,6 @@ export function WorkPanelTabsSheet({
   graphs: readonly TaskGraph[];
   workers: readonly WorkerEntry[];
   asks?: readonly Message[];
-  look: SlimeLook;
   onSelectTab: (tab: WorkPanelTab) => void;
   onClose: () => void;
   onBack?: () => void;
@@ -214,6 +213,7 @@ export function WorkPanelTabsSheet({
   onOpenAsk: (id: MessageId) => void;
   onNeedWorkers: (ids: WorkerId[]) => void;
   onExpand?: () => void;
+  onExpandedGraphChange?: (expanded: boolean) => void;
   subscribeTaskGraphs: (listener: (graph: TaskGraph) => void) => () => void;
   readOnly?: boolean;
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
@@ -238,30 +238,53 @@ export function WorkPanelTabsSheet({
   }, [client]);
   const activeWork = useMemo(() => activeWorkOf(graphs, workers), [graphs, workers]);
   const completedQuery = useCompletedWork(pmId, info?.detailHeader === undefined);
-  const [zoomed, setZoomed] = useState<{ id: TaskGraphId; title: string; terminal: TaskGraph | null; decisionKey?: TaskNodeKey } | null>(null);
-  const expandGraph = useCallback((graph: TaskGraph, decisionKey?: TaskNodeKey) => {
+  const [expanded, setExpanded] = useState<{ id: TaskGraphId; title: string; terminal: TaskGraph | null; stepKey?: TaskNodeKey } | null>(null);
+  const expandGraph = useCallback((graph: TaskGraph, stepKey?: TaskNodeKey) => {
     onExpand?.();
-    setZoomed({ id: graph.id, title: graph.title, terminal: null, ...(decisionKey !== undefined ? { decisionKey } : {}) });
+    setExpanded({ id: graph.id, title: graph.title, terminal: null, ...(stepKey !== undefined ? { stepKey } : {}) });
   }, [onExpand]);
+  const returnToTabs = useCallback(() => setExpanded(null), []);
+  useEffect(() => {
+    if (tab !== "active") setExpanded(null);
+  }, [tab]);
+  useEffect(() => {
+    onExpandedGraphChange?.(expanded !== null);
+  }, [expanded, onExpandedGraphChange]);
+  useEffect(() => () => {
+    onExpandedGraphChange?.(false);
+  }, [onExpandedGraphChange]);
   useEffect(() => subscribeTaskGraphs((graph) => {
-    setZoomed((current) => current?.id === graph.id
+    setExpanded((current) => current?.id === graph.id
       ? { ...current, terminal: graph.status === "active" ? null : graph }
       : current);
   }), [subscribeTaskGraphs]);
-  const zoomedGraph = zoomed === null ? null : graphs.find((g) => g.id === zoomed.id) ?? zoomed.terminal;
-  const dismissedGraph = zoomedGraph === null ? zoomed : null;
+  const expandedGraph = expanded === null ? null : graphs.find((g) => g.id === expanded.id) ?? expanded.terminal;
+  const dismissedGraph = expandedGraph === null ? expanded : null;
   const outcome = dismissedGraph === null ? undefined : completedQuery.days
     .flatMap((day) => day.items)
     .find((item) => item.kind === "graph" && item.graphId === dismissedGraph.id)?.outcome;
-  const closeDialog = (open: boolean) => {
-    if (!open) setZoomed(null);
-  };
   useEffect(() => {
-    if (zoomedGraph === null) return;
+    if (expandedGraph === null) return;
     const have = workersByWorkerId(workers);
-    const missing = [...boundWorkerIdsOf([zoomedGraph])].filter((id) => !have.has(id));
+    const missing = [...boundWorkerIdsOf([expandedGraph])].filter((id) => !have.has(id));
     if (missing.length > 0) onNeedWorkers(missing);
-  }, [zoomedGraph, workers, onNeedWorkers]);
+  }, [expandedGraph, workers, onNeedWorkers]);
+
+  if (expanded !== null) {
+    return (
+      <TaskGraphExpandedPane
+        layout={layout}
+        graph={expandedGraph}
+        workers={workers}
+        {...(asks !== undefined ? { asks } : {})}
+        initialStepKey={expanded.stepKey}
+        terminal={dismissedGraph === null ? undefined : { title: dismissedGraph.title, outcome }}
+        onReturn={returnToTabs}
+        onOpenWorker={onOpenWorker}
+        onOpenAsk={onOpenAsk}
+      />
+    );
+  }
 
   const infoDetail = info?.detailHeader !== undefined;
   const header = info?.detailHeader ?? (
@@ -275,49 +298,36 @@ export function WorkPanelTabsSheet({
   );
 
   return (
-    <>
-      <WorkPanel
-        layout={layout}
-        label={info?.label ?? "Work panel"}
-        header={header}
-        tabs={{ value: tab, onSelect: onSelectTab }}
-      >
-        <TabsContent value="active" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
-          {closeError && <div role="alert" className="px-3 py-2 text-minor text-danger">{closeError}</div>}
-          <ActiveTab
-            onCloseSideChat={readOnly ? undefined : closeSideChat}
-            closingSideChatIds={closing}
-            work={activeWork}
-            workers={workers}
-            {...(asks !== undefined ? { asks } : {})}
-            onOpenWorker={onOpenWorker}
-            onOpenAsk={onOpenAsk}
-            onExpandGraph={expandGraph}
-          />
-        </TabsContent>
-        <TabsContent value="completed" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
-          <CompletedTab query={completedQuery} onOpenWorker={onOpenWorker} />
-        </TabsContent>
-        <TabsContent
-          value="info"
-          className="min-h-0 flex-1 flex-col data-[state=active]:flex"
-          {...(infoDetail && { role: "presentation", "aria-labelledby": undefined, tabIndex: undefined })}
-        >
-          {info?.body}
-        </TabsContent>
-      </WorkPanel>
-      {zoomed !== null && (
-        <TaskGraphDialog
-          graph={zoomedGraph}
-          open
-          onOpenChange={closeDialog}
+    <WorkPanel
+      layout={layout}
+      label={info?.label ?? "Work panel"}
+      header={header}
+      tabs={{ value: tab, onSelect: onSelectTab }}
+    >
+      <TabsContent value="active" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
+        {closeError && <div role="alert" className="px-3 py-2 text-minor text-danger">{closeError}</div>}
+        <ActiveTab
+          onCloseSideChat={readOnly ? undefined : closeSideChat}
+          closingSideChatIds={closing}
+          work={activeWork}
           workers={workers}
-          color={look.color}
+          {...(asks !== undefined ? { asks } : {})}
           onOpenWorker={onOpenWorker}
-          decisionKey={zoomed.decisionKey}
-          terminal={dismissedGraph === null ? undefined : { title: dismissedGraph.title, outcome }}
+          onOpenAsk={onOpenAsk}
+          onExpandGraph={expandGraph}
+          onNeedWorkers={onNeedWorkers}
         />
-      )}
-    </>
+      </TabsContent>
+      <TabsContent value="completed" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
+        <CompletedTab query={completedQuery} onOpenWorker={onOpenWorker} />
+      </TabsContent>
+      <TabsContent
+        value="info"
+        className="min-h-0 flex-1 flex-col data-[state=active]:flex"
+        {...(infoDetail && { role: "presentation", "aria-labelledby": undefined, tabIndex: undefined })}
+      >
+        {info?.body}
+      </TabsContent>
+    </WorkPanel>
   );
 }

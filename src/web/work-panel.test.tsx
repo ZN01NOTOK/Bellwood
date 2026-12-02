@@ -252,9 +252,9 @@ describe("ActiveTab", () => {
     expect(onExpand).toHaveBeenCalledWith(g1);
   });
 
-  it("switches a graph to the vertical list when its canvas does not fit and back when it does", () => {
+  it("auto-hides the Overview minimap for 3-step linear graphs and toggles it on overflow for multi-branch DAGs", () => {
     let resizeCb: ResizeObserverCallback | null = null;
-    let boxWidth = 700;
+    let boxWidth = 300;
     class MockRO {
       constructor(cb: ResizeObserverCallback) {
         resizeCb = cb;
@@ -266,9 +266,9 @@ describe("ActiveTab", () => {
     vi.stubGlobal("ResizeObserver", MockRO);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => boxWidth);
 
-    const g = makeGraph(
+    const smallLinear = makeGraph(
       1,
-      "Wide workflow",
+      "Small workflow",
       [
         makeNode({ key: "a", title: "Step One Alpha", status: "done", sortOrder: 0 }),
         makeNode({ key: "b", title: "Step Two Beta", status: "running", sortOrder: 1 }),
@@ -277,6 +277,88 @@ describe("ActiveTab", () => {
       [
         { fromKey: "a", toKey: "b" },
         { fromKey: "b", toKey: "c" },
+      ],
+    );
+    const { container, unmount } = render(
+      <ActiveTab
+        work={activeWorkOf([smallLinear], [])}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    const smallCanvas = container.querySelector("[data-graph-canvas]") as HTMLElement;
+    expect(smallCanvas).toHaveAttribute("data-graph-layout", "compact-linear");
+    expect(smallCanvas).toHaveAttribute("data-minimap-hidden", "true");
+    expect(container.querySelector("[data-minimap-bar]")).toBeNull();
+
+    boxWidth = 760;
+    act(() => {
+      resizeCb?.([{ target: smallCanvas, contentRect: { width: 760 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    expect(smallCanvas).toHaveAttribute("data-graph-layout", "horizontal");
+    expect(smallCanvas).toHaveAttribute("data-minimap-hidden", "true");
+    unmount();
+
+    boxWidth = 300;
+    const branching = makeGraph(
+      2,
+      "Multi-branch workflow",
+      [
+        makeNode({ key: "a", title: "Root", status: "done", sortOrder: 0 }),
+        makeNode({ key: "b", title: "Branch One", status: "running", sortOrder: 1 }),
+        makeNode({ key: "c", title: "Branch Two", status: "waiting", waitingFor: "pm", waitReason: "review_failed", sortOrder: 2 }),
+        makeNode({ key: "d", title: "Merge", status: "pending", sortOrder: 3 }),
+      ],
+      [
+        { fromKey: "a", toKey: "b" },
+        { fromKey: "a", toKey: "c" },
+        { fromKey: "b", toKey: "d" },
+        { fromKey: "c", toKey: "d" },
+      ],
+    );
+    const view2 = render(
+      <ActiveTab
+        work={activeWorkOf([branching], [])}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    const dagCanvas = view2.container.querySelector("[data-graph-canvas]") as HTMLElement;
+    expect(dagCanvas).toHaveAttribute("data-graph-layout", "horizontal");
+    expect(dagCanvas).toHaveAttribute("data-minimap-hidden", "false");
+    expect(view2.container.querySelector("[data-minimap-bar]")).not.toBeNull();
+
+    boxWidth = 900;
+    act(() => {
+      resizeCb?.([{ target: dagCanvas, contentRect: { width: 900 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+    });
+    expect(dagCanvas).toHaveAttribute("data-graph-layout", "horizontal");
+    expect(dagCanvas).toHaveAttribute("data-minimap-hidden", "true");
+    expect(view2.container.querySelector("[data-minimap-bar]")).toBeNull();
+  });
+
+  it("renders restrained P1 status pills only on non-routine states and keeps done/pending quiet", () => {
+    const g = makeGraph(
+      3,
+      "Seven states",
+      [
+        makeNode({ key: "s1", title: "Finished", status: "done", sortOrder: 0 }),
+        makeNode({ key: "s2", title: "Active work", status: "running", sortOrder: 1 }),
+        makeNode({ key: "s3", title: "Need reply", status: "waiting", waitingFor: "user", sortOrder: 2 }),
+        makeNode({ key: "s4", title: "PM check", status: "waiting", waitingFor: "pm", sortOrder: 3 }),
+        makeNode({ key: "s5", title: "Review stop", status: "waiting", waitingFor: "pm", waitReason: "review_failed", sortOrder: 4 }),
+        makeNode({ key: "s6", title: "Not started", status: "pending", sortOrder: 5 }),
+      ],
+      [
+        { fromKey: "s1", toKey: "s2" },
+        { fromKey: "s2", toKey: "s3" },
+        { fromKey: "s2", toKey: "s4" },
+        { fromKey: "s2", toKey: "s5" },
+        { fromKey: "s5", toKey: "s6" },
       ],
     );
     const { container } = render(
@@ -288,20 +370,14 @@ describe("ActiveTab", () => {
         onExpandGraph={vi.fn()}
       />,
     );
-    const canvas = container.querySelector("[data-graph-canvas]") as HTMLElement;
-    expect(canvas).toHaveAttribute("data-orientation", "horizontal");
-
-    boxWidth = 260;
-    act(() => {
-      resizeCb?.([{ target: canvas, contentRect: { width: 260 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
-    });
-    expect(canvas).toHaveAttribute("data-orientation", "vertical");
-
-    boxWidth = 720;
-    act(() => {
-      resizeCb?.([{ target: canvas, contentRect: { width: 720 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
-    });
-    expect(canvas).toHaveAttribute("data-orientation", "horizontal");
+    const card = (key: string) => container.querySelector<HTMLElement>(`[data-step-key="${key}"]`)!;
+    expect(card("s1").querySelector(".work-status-pill")).toBeNull();
+    expect(card("s6").querySelector(".work-status-pill")).toBeNull();
+    expect(card("s2").querySelector(".work-status-pill")).toHaveTextContent("Working");
+    expect(card("s3").querySelector(".work-status-pill")).toHaveTextContent("You");
+    expect(card("s4").querySelector(".work-status-pill")).toHaveTextContent("PM");
+    expect(card("s5").querySelector(".work-status-pill")).toHaveTextContent("Failed");
+    expect(container.innerHTML.toLowerCase()).not.toContain("#d92d20");
   });
 
   it("lists standalone Workers under Workers as 26px rows", () => {
@@ -325,7 +401,7 @@ describe("ActiveTab", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(10);
   });
 
-  it("opens the Worker of a step, or the ask card of a step waiting on the user", () => {
+  it("selects a step inline to inspect causal links, open its Worker, or jump to its chat ask card", () => {
     const onOpenWorker = vi.fn();
     const onOpenAsk = vi.fn();
     const workers = [makeWorker({ conversationId: 501, workerId: 5, title: "Impl" })];
@@ -338,7 +414,7 @@ describe("ActiveTab", () => {
       ],
       [{ fromKey: "impl", toKey: "gate" }],
     );
-    render(
+    const { container } = render(
       <ActiveTab
         work={activeWorkOf([g], workers)}
         workers={workers}
@@ -349,12 +425,21 @@ describe("ActiveTab", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Implement, running" }));
+    const implInspector = container.querySelector<HTMLElement>('[data-step-inspector="impl"]')!;
+    expect(implInspector).not.toBeNull();
+    fireEvent.click(within(implInspector).getByRole("button", { name: "Worker #5" }));
     expect(onOpenWorker).toHaveBeenCalledWith(501);
+
     fireEvent.click(screen.getByRole("button", { name: "Choose strategy, waiting on you" }));
-    expect(onOpenAsk).toHaveBeenCalledWith(88);
+    expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(88);
+    const gateInspector = container.querySelector<HTMLElement>('[data-step-inspector="gate"]')!;
+    expect(gateInspector).not.toBeNull();
+    expect(within(gateInspector).queryByTestId("peel-gate-card")).toBeNull();
+    fireEvent.click(within(gateInspector).getByRole("button", { name: "Show in chat" }));
+    expect(onOpenAsk).toHaveBeenCalledTimes(2);
   });
 
-  it("opens a sandbox approval chat card even when the graph step has an old gate", () => {
+  it("jumps straight to a live sandbox approval chat card without duplicating it, and falls back inline when absent", () => {
     const onOpenAsk = vi.fn();
     const onExpandGraph = vi.fn();
     const graph = makeGraph(7, "Desktop check", [makeNode({
@@ -362,7 +447,7 @@ describe("ActiveTab", () => {
       gateAskMessageId: 99, gateAskPending: false,
       sandboxApproval: { id: 8, text: "Inspect Calculator in this run." },
     })]);
-    render(
+    const { container, rerender } = render(
       <ActiveTab
         work={activeWorkOf([graph], [])}
         workers={[]}
@@ -378,6 +463,56 @@ describe("ActiveTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Inspect Calculator, waiting on you" }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(11);
     expect(onExpandGraph).not.toHaveBeenCalled();
+    const inspector = container.querySelector<HTMLElement>('[data-step-inspector="inspect"]')!;
+    expect(within(inspector).queryByRole("article", { name: "Worker sandbox approval" })).toBeNull();
+    fireEvent.click(within(inspector).getByRole("button", { name: "Show in chat" }));
+    expect(onOpenAsk).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <ActiveTab
+        work={activeWorkOf([graph], [])}
+        workers={[]}
+        asks={[makeMessage({ id: 99, meta: { needsUser: true } })]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={onOpenAsk}
+        onExpandGraph={onExpandGraph}
+      />,
+    );
+    expect(within(inspector).getByRole("article", { name: "Worker sandbox approval" })).toBeInTheDocument();
+  });
+
+  it("subtracts 1.5rem inline paper padding at XL scale so compact 3-step canvases stay symmetric", () => {
+    const prevFontSize = document.documentElement.style.fontSize;
+    document.documentElement.style.fontSize = "20.5px";
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 300);
+    const smallLinear = makeGraph(
+      8,
+      "Compact XL",
+      [
+        makeNode({ key: "a", title: "Step One", status: "done", sortOrder: 0 }),
+        makeNode({ key: "b", title: "Step Two", status: "running", sortOrder: 1 }),
+        makeNode({ key: "c", title: "Step Three", status: "pending", sortOrder: 2 }),
+      ],
+      [
+        { fromKey: "a", toKey: "b" },
+        { fromKey: "b", toKey: "c" },
+      ],
+    );
+    try {
+      const { container } = render(
+        <ActiveTab
+          work={activeWorkOf([smallLinear], [])}
+          workers={[]}
+          onOpenWorker={vi.fn()}
+          onOpenAsk={vi.fn()}
+          onExpandGraph={vi.fn()}
+        />,
+      );
+      const canvas = container.querySelector<HTMLElement>(".work-dag-canvas")!;
+      expect(canvas.style.width).toBe(`${300 - Math.round(1.5 * 20.5)}px`);
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize;
+    }
   });
 
   it("places Side chats at the very top of Active above active graphs and standalone Workers", () => {

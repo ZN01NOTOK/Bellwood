@@ -130,26 +130,21 @@ export function recentWorkerStatusView(worker: WorkerRoleRecentWorker): RecentWo
   const cached = workerStatusCache.get(worker);
   if (cached !== undefined) return cached;
   let result: RecentWorkerStatusView;
-  if (worker.status === "running") {
-    result = { iconStatus: "running", stateText: "Working", stateTone: "neutral" };
-  } else if (worker.status === "waiting") {
-    result = { iconStatus: "waiting", stateText: "Waiting", stateTone: "warn" };
-  } else if (worker.status === "failed" || worker.reportStatus === "gave_up") {
-    result = {
-      iconStatus: "failed",
-      stateText: worker.reportStatus === "gave_up" ? "Gave up" : "Failed",
-      stateTone: "danger",
-    };
+  if (worker.reportStatus === "gave_up") {
+    result = { iconStatus: "failed", stateText: "Gave up", stateTone: "danger" };
   } else if (worker.reportStatus === "problem") {
     result = { iconStatus: "waiting_pm", stateText: "Problem", stateTone: "warn" };
+  } else if (worker.status === "open") {
+    result =
+      worker.reportStatus === "done"
+        ? { iconStatus: "done", stateText: "Reported", stateTone: "success" }
+        : { iconStatus: "running", stateText: "Working", stateTone: "neutral" };
   } else if (worker.reportStatus === "done") {
     result = { iconStatus: "done", stateText: "Done", stateTone: "success" };
-  } else if (worker.status === "stopped") {
-    result = { iconStatus: "cancelled", stateText: "Stopped", stateTone: "neutral" };
   } else {
     result = {
       iconStatus: "done",
-      stateText: worker.reportStatus === "unformatted" ? "Reported" : "Done",
+      stateText: worker.reportStatus === "unformatted" ? "Reported" : "Ended",
       stateTone: "neutral",
     };
   }

@@ -104,7 +104,7 @@ describe("WorkerRolesRow", () => {
       workerId: 100 + idx,
       conversationId: 200 + idx,
       title: `Review PR #${idx + 1}`,
-      status: idx === 0 ? ("running" as const) : ("ended" as const),
+      status: idx === 0 ? ("open" as const) : ("ended" as const),
       reportStatus: idx === 0 ? null : idx === 1 ? ("problem" as const) : ("done" as const),
       roleRevision: 2,
       createdAt: Date.now() - 60_000,

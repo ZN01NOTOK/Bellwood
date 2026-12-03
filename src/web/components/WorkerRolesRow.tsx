@@ -45,12 +45,6 @@ import { TimeAgo } from "./TimeAgo.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_ROLES: readonly WorkerRoleView[] = [];
-const WORKER_STATE_COLORS = {
-  neutral: "text-muted-foreground",
-  warn: "text-warn-foreground",
-  danger: "text-danger",
-  success: "text-success",
-} as const;
 
 export interface WorkerRolesRowProps {
   projectId: ProjectId;
@@ -222,9 +216,11 @@ function RecentWorkersSection({
                 <span className="min-w-0 flex-1 truncate text-minor text-foreground" title={worker.title}>
                   {worker.title}
                 </span>
-                <span className="ml-auto flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
+                <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums">
                   {view.stateText !== null && (
-                    <span className={cn("font-medium", WORKER_STATE_COLORS[view.stateTone])}>{view.stateText}</span>
+                    <span className="work-status-pill" data-status={view.iconStatus}>
+                      {view.stateText}
+                    </span>
                   )}
                   {worker.roleRevision !== null && (
                     <span className="text-muted-foreground">{`r${worker.roleRevision}`}</span>

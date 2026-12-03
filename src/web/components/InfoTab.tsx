@@ -533,6 +533,7 @@ function InfoDetailPage({
         owner={memoryOwner}
         readOnly={locked}
         rev={rev}
+        titled={false}
         onSaved={handleFilesChanged}
       />
     );

@@ -1440,7 +1440,7 @@ it("keeps Worker role partition, metadata, and recent-Worker status views refere
   const workerStatus = recentWorkerStatusView(recent);
   expect(recentWorkerStatusView(recent)).toBe(workerStatus);
   expect(workerStatus).toEqual({ iconStatus: "done", stateText: "Done", stateTone: "success" });
-  expect(recentWorkerStatusView({ ...recent, status: "running", reportStatus: null })).toEqual({
+  expect(recentWorkerStatusView({ ...recent, status: "open", reportStatus: null })).toEqual({
     iconStatus: "running",
     stateText: "Working",
     stateTone: "neutral",

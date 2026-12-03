@@ -32,6 +32,7 @@ export interface MemoryEnvEditorProps {
   readOnly: boolean;
   rev?: number;
   title?: string;
+  titled?: boolean;
   onSaved?: (count: number) => void;
 }
 
@@ -132,6 +133,7 @@ export function MemoryEnvEditor({
   readOnly,
   rev = 0,
   title = "Environment",
+  titled = true,
   onSaved,
 }: MemoryEnvEditorProps): React.ReactElement {
   const client = useClient();
@@ -253,7 +255,7 @@ export function MemoryEnvEditor({
 
   return (
     <SettingsGroup
-      title={title}
+      {...(titled ? { title } : {})}
       label={title}
       action={
         canAdd ? (

@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import type { DeviceId, MeshApprovalView, MeshDeviceView, RelayConnectionState } from "../../shared/index.ts";
 import { platformLabel } from "../devices.ts";
 import { movePriority, useAccount } from "../settings-model.ts";
+import type { RelayDraftApi } from "../settings-drafts.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { PlatformIcon } from "./DeviceBadges.tsx";
@@ -57,15 +58,21 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
   );
 }
 
-function SignInRow({ account, lastError }: { account: Account; lastError: string | null }) {
-  const [relayUrl, setRelayUrl] = useState("");
-  const [custom, setCustom] = useState(false);
+function SignInRow({ account, lastError, draft }: { account: Account; lastError: string | null; draft?: RelayDraftApi }) {
+  const [localUrl, setLocalUrl] = useState("");
+  const [localCustom, setLocalCustom] = useState(false);
+  const custom = draft ? draft.open : localCustom;
+  const setCustom = draft ? draft.setOpen : setLocalCustom;
+  const relayUrl = draft ? draft.url : localUrl;
+  const setRelayUrl = draft ? draft.setUrl : setLocalUrl;
   const relayInputId = useId();
   const signInError = account.error ?? lastError;
 
   const submitSignIn = () => {
     if (account.busy !== null) return;
-    void account.signIn(custom && relayUrl.trim() !== "" ? relayUrl.trim() : undefined);
+    void account.signIn(custom && relayUrl.trim() !== "" ? relayUrl.trim() : undefined).then((ok) => {
+      if (ok) draft?.reset();
+    });
   };
 
   return (
@@ -78,7 +85,7 @@ function SignInRow({ account, lastError }: { account: Account; lastError: string
       <SettingsRow label="GitHub" error={!custom ? signInError : null}>
         {() => (
           <span className="info-actions justify-end py-0.5 pointer-coarse:gap-y-2.5">
-            <InfoAction aria-expanded={custom} onClick={() => setCustom((v) => !v)}>
+            <InfoAction aria-expanded={custom} onClick={() => setCustom(!custom)}>
               {custom ? "Default relay" : "Relay…"}
             </InfoAction>
             {!custom && (
@@ -175,7 +182,7 @@ function PriorityGroup({
   );
 }
 
-export function AccountSettings() {
+export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
   const account = useAccount();
   const { status } = account;
   if (status === null) {
@@ -188,7 +195,7 @@ export function AccountSettings() {
   if (status.state === "signed_out") {
     return (
       <SettingsGroup title="Account">
-        <SignInRow account={account} lastError={status.lastError} />
+        <SignInRow account={account} lastError={status.lastError} draft={draft} />
       </SettingsGroup>
     );
   }

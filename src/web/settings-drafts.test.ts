@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { matchesProviderSheet, useComputerRename, useProviderSheet } from "./settings-drafts.ts";
+import { matchesProviderSheet, useComputerRename, useProviderSheet, useRelayDraft } from "./settings-drafts.ts";
 
 it("keeps one provider sheet in memory, with stable identity until the target or mode changes", () => {
   const storage = vi.spyOn(Storage.prototype, "setItem");
@@ -107,4 +107,17 @@ it("replaces an earlier rename when another device starts editing, and clears it
   act(() => result.current.finish());
   act(() => result.current.setName("Ignored"));
   expect(result.current.rename).toBeNull();
+});
+
+it("keeps custom relay open state and URL draft in memory until reset", () => {
+  const { result } = renderHook(useRelayDraft);
+  expect(result.current.open).toBe(false);
+  expect(result.current.url).toBe("");
+  act(() => result.current.setOpen(true));
+  act(() => result.current.setUrl("https://relay.studio.test"));
+  expect(result.current.open).toBe(true);
+  expect(result.current.url).toBe("https://relay.studio.test");
+  act(() => result.current.reset());
+  expect(result.current.open).toBe(false);
+  expect(result.current.url).toBe("");
 });

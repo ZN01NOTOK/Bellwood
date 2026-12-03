@@ -103,6 +103,8 @@ export function useProviderSheet() {
   return useMemo(() => ({ sheet, getCurrent, open, setMode, close }), [sheet, getCurrent, open, setMode, close]);
 }
 
+export type ProviderSheetApi = ReturnType<typeof useProviderSheet>;
+
 interface ComputerRename {
   deviceKey: DeviceKey;
   name: string;
@@ -119,3 +121,15 @@ export function useComputerRename() {
 }
 
 export type ComputerRenameApi = ReturnType<typeof useComputerRename>;
+
+export function useRelayDraft() {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const reset = useCallback(() => {
+    setOpen(false);
+    setUrl("");
+  }, []);
+  return useMemo(() => ({ open, url, setOpen, setUrl, reset }), [open, url, reset]);
+}
+
+export type RelayDraftApi = ReturnType<typeof useRelayDraft>;

@@ -1,5 +1,5 @@
 import { ChevronRight, Loader2 } from "../ui/icons.ts";
-import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/utils.ts";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
 import type { VendorSyncModel } from "../settings-model.ts";
@@ -53,15 +53,31 @@ function VendorSyncItemRow({
   details: ReactNode;
 }) {
   const detailId = useId();
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const prevExpandedRef = useRef(expanded);
+
+  useEffect(() => {
+    const justExpanded = expanded && !prevExpandedRef.current;
+    prevExpandedRef.current = expanded;
+    if (!justExpanded) return;
+    const el = rowRef.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [expanded]);
+
   return (
-    <div data-slot="settings-row" className="py-1.5">
-      <div className="flex items-start gap-3">
+    <div ref={rowRef} data-slot="settings-row" className="py-1">
+      <div
+        data-expanded={expanded || undefined}
+        className="vendor-sync-row-head -mx-2 flex items-start gap-3 rounded-sm px-2 py-1 transition-colors pointer-coarse:py-1.5"
+      >
         <button
           type="button"
           aria-expanded={expanded}
           aria-controls={detailId}
           onClick={onToggleExpand}
-          className="group -ml-2 flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-sm px-2 py-0.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:py-1"
+          className="group flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-2"
         >
           <span className="flex min-h-5.5 min-w-0 items-center gap-1.5">
             <span title={label} className="truncate text-minor font-medium text-foreground">
@@ -76,12 +92,12 @@ function VendorSyncItemRow({
             {conclusion.text}
           </span>
         </button>
-        <div className="mt-0.5 flex h-5.5 shrink-0 items-center pointer-coarse:mt-1">
+        <div className="flex h-5.5 shrink-0 items-center">
           <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
         </div>
       </div>
       {expanded && (
-        <div id={detailId} className="mt-1.5 grid grid-cols-1 gap-2 rounded-sm bg-panel px-3 py-2.5 text-xs">
+        <div id={detailId} className="-mx-2 mt-1.5 grid min-w-0 grid-cols-1 gap-2 rounded-sm bg-panel px-3 py-2.5 text-xs">
           {details}
         </div>
       )}
@@ -192,19 +208,19 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 onCheckedChange={(on) => toggleMcp(item.key, on)}
                 details={
                   <>
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span className="shrink-0 font-medium text-foreground">{item.transport}</span>
-                      <span className="font-mono text-muted-foreground break-words [overflow-wrap:anywhere]">
+                      <span className="min-w-0 max-w-full font-mono text-muted-foreground [overflow-wrap:anywhere]">
                         {item.maskedTarget}
                       </span>
                     </div>
                     {item.maskedAuth.length > 0 && (
-                      <div className="font-mono text-muted-foreground break-words [overflow-wrap:anywhere]">
+                      <div className="min-w-0 font-mono text-muted-foreground [overflow-wrap:anywhere]">
                         {item.maskedAuth.join(", ")}
                       </div>
                     )}
                     {item.hostBound && (
-                      <div className="grid grid-cols-1 gap-0.5 text-muted-foreground">
+                      <div className="grid min-w-0 grid-cols-1 gap-0.5 text-muted-foreground [overflow-wrap:anywhere]">
                         {hostBoundOrigin && <span className="font-medium text-foreground">{hostBoundOrigin}</span>}
                         <span>{item.hostBound.reason}</span>
                       </div>
@@ -235,11 +251,11 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 onCheckedChange={(on) => toggleSkill(item.key, on)}
                 details={
                   <>
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <span className="shrink-0 font-medium text-foreground">
                         {item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")}
                       </span>
-                      <span className="font-mono text-muted-foreground break-words [overflow-wrap:anywhere]">
+                      <span className="min-w-0 max-w-full font-mono text-muted-foreground [overflow-wrap:anywhere]">
                         {item.sourcePath}
                       </span>
                     </div>
@@ -302,6 +318,7 @@ export function useVendorSyncConfirm(
   }, [confirming, onRegisterEscape]);
 
   const requestSync = () => {
+    if (!vendor.hasPendingChanges) return;
     if (removals.total > 0) {
       setConfirmState({
         preview: vendor.preview,
@@ -324,6 +341,32 @@ export function useVendorSyncConfirm(
   return { removals, confirming, requestSync, confirmSync, cancelConfirm };
 }
 
+export function VendorSyncConfirmActions({
+  applying,
+  mobile,
+  onCancel,
+  onConfirm,
+}: {
+  applying: boolean;
+  mobile: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const size = mobile ? "default" : "sm";
+  const buttonClass = mobile ? "h-11" : undefined;
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      <Button type="button" variant="ghost" size={size} className={buttonClass} disabled={applying} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button type="button" variant="destructive" size={size} className={buttonClass} disabled={applying} onClick={onConfirm}>
+        {applying && <Loader2 aria-hidden="true" />}
+        Remove & sync
+      </Button>
+    </div>
+  );
+}
+
 export function VendorSyncDetailFooter({
   vendor,
   mobile,
@@ -333,25 +376,21 @@ export function VendorSyncDetailFooter({
   mobile: boolean;
   onRegisterEscape?: (handler: (() => boolean) | null) => void;
 }) {
-  const { applying, applyError, hasSyncableItems } = vendor;
+  const { applying, applyError, hasPendingChanges } = vendor;
   const { removals, confirming, requestSync, confirmSync, cancelConfirm } = useVendorSyncConfirm(vendor, onRegisterEscape);
   if (mobile) {
     return (
       <div className="grid shrink-0 grid-cols-1 gap-2 border-t border-border px-4 pt-3 pb-[calc(var(--bottom-inset)+0.75rem)]">
         {applyError !== null && <RowError error={applyError} />}
         {confirming ? (
-          <>
+          <div className="grid grid-cols-1 gap-2">
             <p className="text-center text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</p>
-            <Button type="button" variant="destructive" className={DRAWER_BUTTON} disabled={applying} onClick={confirmSync}>
-              {applying && <Loader2 aria-hidden="true" />}
-              Remove & sync
-            </Button>
-            <Button type="button" variant="outline" className={DRAWER_BUTTON} disabled={applying} onClick={cancelConfirm}>
-              Cancel
-            </Button>
-          </>
+            <div className="flex items-center justify-end gap-2">
+              <VendorSyncConfirmActions applying={applying} mobile onCancel={cancelConfirm} onConfirm={confirmSync} />
+            </div>
+          </div>
         ) : (
-          <Button type="button" className={DRAWER_BUTTON} disabled={applying || !hasSyncableItems} onClick={requestSync}>
+          <Button type="button" className={DRAWER_BUTTON} disabled={applying || !hasPendingChanges} onClick={requestSync}>
             {applying && <Loader2 aria-hidden="true" />}
             Sync
           </Button>
@@ -360,7 +399,7 @@ export function VendorSyncDetailFooter({
     );
   }
   return (
-    <div className="shrink-0 border-t border-[#efeae2] px-5 py-2.5">
+    <div className="shrink-0 border-t border-[#efeae2] px-5 py-2.5 max-[719px]:px-4">
       <div className="mx-auto max-w-160">
         {applyError !== null && (
           <div className="pb-2">
@@ -370,19 +409,11 @@ export function VendorSyncDetailFooter({
         {confirming ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</span>
-            <div className="ml-auto flex items-center gap-2">
-              <Button type="button" variant="destructive" size="sm" disabled={applying} onClick={confirmSync}>
-                {applying && <Loader2 aria-hidden="true" />}
-                Remove & sync
-              </Button>
-              <Button type="button" variant="ghost" size="sm" disabled={applying} onClick={cancelConfirm}>
-                Cancel
-              </Button>
-            </div>
+            <VendorSyncConfirmActions applying={applying} mobile={false} onCancel={cancelConfirm} onConfirm={confirmSync} />
           </div>
         ) : (
           <div className="flex items-center justify-end gap-2">
-            <Button type="button" size="sm" disabled={applying || !hasSyncableItems} onClick={requestSync}>
+            <Button type="button" size="sm" disabled={applying || !hasPendingChanges} onClick={requestSync}>
               {applying && <Loader2 aria-hidden="true" />}
               Sync
             </Button>

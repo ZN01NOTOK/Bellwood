@@ -197,7 +197,7 @@ export function SettingsDialog({
                 content[id]
               ) : (
                 <>
-                  <header data-window-drag className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-5">
+                  <header data-window-drag className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-5 max-[719px]:pl-4">
                     <h2 className="min-w-0 flex-1 truncate text-title font-semibold">{label}</h2>
                     <DialogClose asChild>
                       <Button variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close">
@@ -205,7 +205,7 @@ export function SettingsDialog({
                       </Button>
                     </DialogClose>
                   </header>
-                  <div className="dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 pt-2 pb-6">
+                  <div className="dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 pt-2 pb-6 max-[719px]:px-4">
                     <div className="info-list mx-auto grid max-w-160 grid-cols-1 content-start">{content[id]}</div>
                   </div>
                 </>

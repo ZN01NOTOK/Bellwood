@@ -2038,13 +2038,183 @@ describe("桌面端 Settings → Providers", () => {
     fireEvent.mouseUp(document.body);
 
     const providersAgain = await screen.findByRole("tabpanel", { name: "Providers" });
-    expect(within(providersAgain).queryByRole("region", { name: "Vendor sync" })).toBeNull();
+    expect(within(providersAgain).getByRole("region", { name: "Vendor sync" })).toBeVisible();
+
+    fireEvent.click(providersTab);
+    await waitFor(() => expect(within(providersAgain).queryByRole("region", { name: "Vendor sync" })).toBeNull());
     expect(await within(providersAgain).findByTestId(`provider-row-${v1}`)).toBeVisible();
 
     await user.click(within(within(providersAgain).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
     expect(await within(providersAgain).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
     fireEvent.click(providersTab);
     await waitFor(() => expect(within(providersAgain).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+  });
+
+  it("blind-r2 P1-5: preserves open Provider detail, Vendor sync scan/toggles, Computers rename and custom Relay across Settings tab switches, and clears them when Settings closes", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
+    api.account = () => ({ status: 200, body: { state: "signed_out", lastError: null } });
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: {
+        scannedAt: 1,
+        truncated: false,
+        mcpServers: [
+          {
+            key: "github",
+            name: "github",
+            transport: "stdio",
+            maskedTarget: "npx -y @modelcontextprotocol/server-github",
+            maskedAuth: [],
+            usesMcpRemoteBridge: false,
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "present" },
+              { vendor: "codex", label: "Codex", status: "will_add" },
+            ],
+          },
+        ],
+        skills: [],
+        nonSyncable: [],
+      },
+    });
+    api.install();
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo)],
+      onChanged: vi.fn(),
+    };
+
+    let setDialogOpen!: (open: boolean) => void;
+    function StatefulSettings() {
+      const [open, setOpen] = useState(true);
+      const [section, setSection] = useState<SettingsDialogSection>("providers");
+      setDialogOpen = setOpen;
+      return (
+        <SettingsDialogFixture
+          open={open}
+          section={section}
+          onSectionChange={setSection}
+          onOpenChange={setOpen}
+          notify={notify}
+          devices={devices}
+        />
+      );
+    }
+
+    render(<StatefulSettings />);
+    const providersPanel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(providersPanel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    expect(await within(providersPanel).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    const computersPanel = await screen.findByRole("tabpanel", { name: "Computers" });
+    await user.click(await within(computersPanel).findByRole("button", { name: "Relay…" }));
+    await user.type(within(computersPanel).getByLabelText("Relay URL"), "https://relay.draft.test");
+    await user.click(within(computersPanel).getByRole("button", { name: `Rename ${macInfo.name}` }));
+    const renameInput = within(computersPanel).getByRole("textbox", { name: "Device name" });
+    await user.clear(renameInput);
+    await user.type(renameInput, "Studio MacBook");
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const providersBack = await screen.findByRole("tabpanel", { name: "Providers" });
+    expect(await within(providersBack).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+
+    await user.click(within(providersBack).getByRole("button", { name: "Scan…" }));
+    const syncDetail = await within(providersBack).findByRole("region", { name: "Vendor sync" });
+    const ghSwitch = within(syncDetail).getByRole("switch", { name: "github" });
+    await user.click(ghSwitch);
+    expect(ghSwitch).toHaveAttribute("aria-checked", "false");
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    const computersBack = await screen.findByRole("tabpanel", { name: "Computers" });
+    expect(within(computersBack).getByRole("textbox", { name: "Device name" })).toHaveValue("Studio MacBook");
+    expect(within(computersBack).getByLabelText("Relay URL")).toHaveValue("https://relay.draft.test");
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const providersWithSync = await screen.findByRole("tabpanel", { name: "Providers" });
+    const syncDetailBack = await within(providersWithSync).findByRole("region", { name: "Vendor sync" });
+    expect(within(syncDetailBack).getByRole("switch", { name: "github" })).toHaveAttribute("aria-checked", "false");
+
+    act(() => setDialogOpen(false));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+    act(() => setDialogOpen(true));
+
+    const providersFresh = await screen.findByRole("tabpanel", { name: "Providers" });
+    expect(within(providersFresh).queryByRole("region", { name: "Vendor sync" })).toBeNull();
+    expect(within(providersFresh).queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    const computersFresh = await screen.findByRole("tabpanel", { name: "Computers" });
+    expect(within(computersFresh).queryByRole("textbox", { name: "Device name" })).toBeNull();
+    expect(within(computersFresh).queryByLabelText("Relay URL")).toBeNull();
+  });
+
+  it("blind-r2 P1-4: drill header hides redundant breadcrumb via class, sign-in method tabs never truncate, Computers rename wraps, and Provider rows support narrow stacking", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v2 = AGENT_VENDORS[2]!;
+    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
+    api.install();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-providers-sheet")) {
+        return { width: 300, height: 700, top: 0, left: 0, bottom: 700, right: 300, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo)],
+      onChanged: vi.fn(),
+    };
+
+    function StatefulSettings() {
+      const [section, setSection] = useState<SettingsDialogSection>("providers");
+      return (
+        <SettingsDialogFixture
+          open
+          section={section}
+          onSectionChange={setSection}
+          onOpenChange={() => {}}
+          notify={notify}
+          devices={devices}
+        />
+      );
+    }
+
+    render(<StatefulSettings />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    const row = await within(panel).findByTestId(`provider-row-${v2}`);
+    const rowTrigger = within(row).getByRole("button", { name: /Sign in/ });
+    expect(rowTrigger.className.split(/\s+/)).toContain("provider-item-row");
+    expect(rowTrigger.querySelector(".provider-item-lead")).not.toBeNull();
+    expect(rowTrigger.querySelector(".provider-item-val")).not.toBeNull();
+    expect(rowTrigger.querySelector(".provider-item-end")).not.toBeNull();
+
+    await user.click(rowTrigger);
+    const header = panel.querySelector("header") as HTMLElement;
+    expect(header.className.split(/\s+/)).toContain("providers-header");
+    const backBtn = within(header).getByRole("button", { name: "Providers" });
+    expect(backBtn).toHaveAttribute("aria-label", "Providers");
+    expect(header.querySelectorAll(".providers-header-crumb")).toHaveLength(2);
+
+    const methods = within(panel).getByRole("tablist", { name: "Sign-in method" });
+    for (const tab of within(methods).getAllByRole("tab")) {
+      expect(tab.className.split(/\s+/)).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
+      expect(tab.querySelector(".truncate")).toBeNull();
+    }
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    const computersPanel = await screen.findByRole("tabpanel", { name: "Computers" });
+    await user.click(within(computersPanel).getByRole("button", { name: `Rename ${macInfo.name}` }));
+    const renameInput = within(computersPanel).getByRole("textbox", { name: "Device name" });
+    const renameRow = renameInput.parentElement as HTMLElement;
+    expect(renameRow.className.split(/\s+/)).toContain("flex-wrap");
+    expect(renameInput.className.split(/\s+/)).toEqual(expect.arrayContaining(["basis-48", "grow", "min-w-0", "max-w-full"]));
+    const cancelBtn = within(renameRow).getByRole("button", { name: "Cancel" });
+    const saveBtn = within(renameRow).getByRole("button", { name: "Save" });
+    expect(cancelBtn.compareDocumentPosition(saveBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("P1-6: surfaces specific English 400 API-key errors and English unknown-computer error without Chinese fallback", async () => {

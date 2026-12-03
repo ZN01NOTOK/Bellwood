@@ -494,6 +494,7 @@ export function useCachedBrowserSessionsSummary(): BrowserSessionsSummary {
   }, [data]);
 }
 
+import { hasVendorSyncChanges } from "./vendor-sync-view.ts";
 export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
 
 export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string {
@@ -657,6 +658,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
   const scanError: ErrorLike | null = scanMatches && scanMutation.error ? webErrorText(scanMutation.error) : null;
   const applyError: ErrorLike | null = applyMatches && applyMutation.error ? webErrorText(applyMutation.error) : null;
   const hasSyncableItems = preview !== null && (preview.mcpServers.length > 0 || preview.skills.length > 0);
+  const hasPendingChanges = hasVendorSyncChanges(preview, checkedMcp, checkedSkills);
   const isEmptyPreview = preview !== null && preview.mcpServers.length === 0 && preview.skills.length === 0 && preview.nonSyncable.length === 0;
 
   return {
@@ -669,6 +671,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     scanError,
     applyError,
     hasSyncableItems,
+    hasPendingChanges,
     isEmptyPreview,
     previewVendorSync,
     applyVendorSync,

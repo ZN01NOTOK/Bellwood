@@ -641,7 +641,16 @@ describe("layout switch acceptance", () => {
       scannedAt: 1,
       truncated: false,
       mcpServers: [],
-      skills: ["review-helper", "release-notes"].map((name) => ({ key: `global:${name}`, name, scope: "global", sourcePath: `/skills/${name}`, vendors: [] })),
+      skills: ["review-helper", "release-notes"].map((name) => ({
+        key: `global:${name}`,
+        name,
+        scope: "global",
+        sourcePath: `/skills/${name}`,
+        vendors: [
+          { vendor: "codex", label: "Codex", status: "native" },
+          { vendor: "claude", label: "Claude Code", status: "will_link" },
+        ],
+      })),
       nonSyncable: [],
     };
     let finishScan = () => {};
@@ -693,6 +702,36 @@ describe("layout switch acceptance", () => {
       const name = width === ONE_COLUMN_PX ? "Computer name" : "Device name";
       expect(await screen.findByRole("textbox", { name })).toHaveValue("Test Mac");
     }
+  });
+
+  it("preserves Computers rename and Relay drafts across desktop Settings tab switches and clears them on close", async () => {
+    boot("#/settings/computers", {}, (api) => {
+      withComputers(api);
+      api.account = () => ({ status: 200, body: { state: "signed_out", lastError: null } });
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Relay…" }));
+    await user.type(screen.getByLabelText("Relay URL"), "https://relay.app.test");
+    await user.click(screen.getByRole("button", { name: `Rename ${LOCAL.name}` }));
+    const input = screen.getByRole("textbox", { name: "Device name" });
+    await user.clear(input);
+    await user.type(input, "Office Mac");
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Providers" })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("textbox", { name: "Device name" })).toHaveValue("Office Mac");
+    expect(screen.getByLabelText("Relay URL")).toHaveValue("https://relay.app.test");
+
+    const computersPanel = screen.getByRole("tabpanel", { name: "Computers" });
+    await user.click(within(computersPanel).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Computers" }));
+    expect(screen.queryByRole("textbox", { name: "Device name" })).toBeNull();
+    expect(screen.queryByLabelText("Relay URL")).toBeNull();
   });
 });
 

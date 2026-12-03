@@ -22,13 +22,13 @@ function RenameRow({ device, draft, onDone }: { device: DeviceView; draft: { nam
         });
       }}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           aria-label="Device name"
           value={name}
           autoFocus
           autoComplete="off"
-          className="h-7.5 min-w-0 flex-1 text-minor"
+          className="h-7.5 basis-48 grow min-w-0 max-w-full text-minor"
           aria-invalid={problem !== null}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
@@ -38,13 +38,15 @@ function RenameRow({ device, draft, onDone }: { device: DeviceView; draft: { nam
             }
           }}
         />
-        <Button type="button" variant="ghost" size="sm" className="h-7.5" onClick={() => onDone(false)}>
-          Cancel
-        </Button>
-        <Button type="submit" size="sm" className="h-7.5" disabled={clean === null || busy}>
-          {busy && <Loader2 aria-hidden="true" />}
-          Save
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button type="button" variant="ghost" size="sm" className="h-7.5" onClick={() => onDone(false)}>
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" className="h-7.5" disabled={clean === null || busy}>
+            {busy && <Loader2 aria-hidden="true" />}
+            Save
+          </Button>
+        </div>
       </div>
       {(problem ?? error) && <RowError error={problem ?? error ?? undefined} />}
     </form>

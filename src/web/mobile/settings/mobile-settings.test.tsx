@@ -330,7 +330,11 @@ describe("子页", () => {
     expect(linear).toHaveAttribute("aria-checked", "false");
     expect(within(mcp).getByText("Remove on sync")).toHaveClass("text-danger");
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove & sync" }));
+    const mobileCancel = screen.getByRole("button", { name: "Cancel" });
+    const mobileConfirm = screen.getByRole("button", { name: "Remove & sync" });
+    expect(mobileCancel.compareDocumentPosition(mobileConfirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mobileCancel.className.split(/\s+/)).not.toContain("btn-raised");
+    fireEvent.click(mobileConfirm);
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)[0]!.body).toEqual({
       selectedMcpKeys: ["context7"],
@@ -392,6 +396,9 @@ describe("子页", () => {
     expect(sw).toHaveAttribute("aria-checked", "true");
     expect(within(mcp).getByText("Add to Claude Code")).toBeInTheDocument();
     expect(within(mcp).getByText("Add")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
+    fireEvent.click(sw);
+    expect(screen.getByRole("button", { name: "Sync" })).toBeDisabled();
   });
 
   describe("电脑", () => {
@@ -1015,7 +1022,8 @@ describe("Updates page", () => {
     expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line"]));
     expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
-    expect(confirmBtn.compareDocumentPosition(cancelBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
 
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));

@@ -7,6 +7,7 @@ import { cn } from "../lib/utils.ts";
 import {
   matchesProviderSheet,
   useProviderSheet,
+  type ProviderSheetApi,
   type ProviderSheetTarget,
 } from "../settings-drafts.ts";
 import {
@@ -121,7 +122,7 @@ function ProviderItemRow({
   const opens = item.installed && !jobRunning ? (canOpenAccount ? "account" : "signin") : null;
   const value = jobRunning ? null : !item.installed ? "Not installed" : authenticated ? (item.accountSummary ?? "Signed in") : "Not signed in";
   const lead = (
-    <>
+    <span className="provider-item-lead flex min-w-0 items-center gap-2">
       <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
       <span title={item.label} className="max-w-40 shrink-0 truncate text-minor text-foreground">
         {item.label}
@@ -131,10 +132,10 @@ function ProviderItemRow({
           {item.version}
         </span>
       )}
-    </>
+    </span>
   );
   const valueText = value !== null && (
-    <AccountSummaryValue text={value} className="ml-auto max-w-44 shrink tabular-nums" />
+    <AccountSummaryValue text={value} className="provider-item-val ml-auto max-w-44 shrink tabular-nums" />
   );
 
   return (
@@ -146,12 +147,12 @@ function ProviderItemRow({
           aria-label={opens === "account" ? `Account for ${item.label}` : `Sign in to ${item.label}`}
           aria-current={selected ? "true" : undefined}
           data-selected={selected || undefined}
-          className={cn(INFO_ROW, "h-7.5")}
+          className={cn(INFO_ROW, "provider-item-row h-7.5")}
           onClick={opens === "account" ? onOpenAccount : onOpenSignIn}
         >
           {lead}
           {valueText}
-          <ChevronRight className="info-chevron size-3.5 shrink-0" aria-hidden="true" />
+          <ChevronRight className="provider-item-end info-chevron size-3.5 shrink-0" aria-hidden="true" />
         </button>
       ) : jobRunning ? (
         <div data-selected={selected || undefined} className={cn(INFO_ROW, "flex-wrap items-center gap-x-3 gap-y-1 py-1")}>
@@ -180,10 +181,10 @@ function ProviderItemRow({
           </span>
         </div>
       ) : (
-        <div data-selected={selected || undefined} className={cn(INFO_ROW, "h-7.5")}>
+        <div data-selected={selected || undefined} className={cn(INFO_ROW, "provider-item-row h-7.5")}>
           {lead}
           {valueText}
-          <span className="info-actions shrink-0">
+          <span className="provider-item-end info-actions shrink-0">
             {hasLog && (
               <InfoAction aria-label={`${logOpen ? "Hide log" : "Show log"} for ${item.label}`} aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
                 {logOpen ? "Hide log" : "Show log"}
@@ -368,20 +369,24 @@ function DesktopProvidersHeader({
 }) {
   const drilled = drillBackLabel !== null && drillTitle !== null;
   return (
-    <header data-window-drag className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3", drilled ? "pl-3" : "pl-5")}>
+    <header
+      data-window-drag
+      className={cn("providers-header flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3", drilled ? "pl-2" : "pl-5 max-[719px]:pl-4")}
+    >
       {drilled ? (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <button
             type="button"
             data-no-drag
+            aria-label={drillBackLabel}
             title={drillBackLabel}
-            className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-1.5 px-2 py-1"
+            className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-1.5 px-1.5 py-1"
             onClick={onDrillBack}
           >
             <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{drillBackLabel}</span>
+            <span className="providers-header-crumb truncate">{drillBackLabel}</span>
           </button>
-          <span aria-hidden="true" className="shrink-0 text-minor text-muted-foreground/50">
+          <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-muted-foreground/50">
             /
           </span>
           <h2
@@ -662,7 +667,7 @@ function ProvidersDetailPane({
           "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
           mobile
             ? cn("px-4 pt-2", activeDetail.kind === "vendor-sync" ? "pb-6" : "pb-[calc(var(--bottom-inset)+2rem)]")
-            : "dialog-body-fade px-5 pt-2 pb-6",
+            : "dialog-body-fade px-5 pt-2 pb-6 max-[719px]:px-4",
         )}
       >
         <div className={cn("info-list grid grid-cols-1 content-start", !split && !mobile && "mx-auto max-w-160")}>
@@ -748,6 +753,7 @@ export function ProvidersSettings({
   mobile,
   model,
   vendor,
+  sheet: externalSheet,
   session,
   onBack,
   onClose,
@@ -755,13 +761,15 @@ export function ProvidersSettings({
   mobile: boolean;
   model: ProvidersSettingModel;
   vendor: VendorSyncModel;
+  sheet?: ProviderSheetApi;
   session?: ProvidersHostSession;
   onBack?: () => void;
   onClose?: () => void;
 }) {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const split = useProvidersSheetSplit(sheetRef, mobile);
-  const { sheet, getCurrent: getCurrentSheet, open, close, setMode } = useProviderSheet();
+  const localSheet = useProviderSheet();
+  const { sheet, getCurrent: getCurrentSheet, open, close, setMode } = externalSheet ?? localSheet;
   const deviceKeyRef = useRef<DeviceKey>(model.deviceKey);
   deviceKeyRef.current = model.deviceKey;
   const childEscapeRef = useRef<(() => boolean) | null>(null);
@@ -832,10 +840,12 @@ export function ProvidersSettings({
       if (activeDetail === null) return;
       if (activeDetail.kind === "vendor-sync") {
         if (vendor.applying) return;
+        lastTriggerRef.current = { kind: "vendor-sync" };
         pendingRestoreFocusRef.current = restoreFocus;
         vendor.closePreview();
       } else {
         cancelActiveSignInIfOwned();
+        lastTriggerRef.current = { kind: "provider", vendor: activeDetail.item.vendor };
         pendingRestoreFocusRef.current = restoreFocus;
         close();
       }
@@ -975,7 +985,7 @@ export function ProvidersSettings({
         <div
           className={cn(
             "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "dialog-body-fade px-5 pt-2 pb-6",
+            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "dialog-body-fade px-5 pt-2 pb-6 max-[719px]:px-4",
             drillActive && "hidden",
           )}
         >

@@ -1,6 +1,6 @@
 import { Loader2 } from "../../ui/icons.ts";
 import { RowError, SettingsGroup } from "../../components/SettingsList.tsx";
-import { VendorSyncDetailBody, useVendorSyncConfirm } from "../../components/VendorSyncSettings.tsx";
+import { VendorSyncConfirmActions, VendorSyncDetailBody, useVendorSyncConfirm } from "../../components/VendorSyncSettings.tsx";
 import type { VendorSyncModel } from "../../settings-model.ts";
 import { formatVendorSyncRemovalConfirm } from "../../vendor-sync-view.ts";
 import { Button } from "../../ui/button.tsx";
@@ -34,16 +34,12 @@ export function VendorSyncFooter({ vendor }: { vendor: VendorSyncModel }) {
       {confirming ? (
         <div className="grid grid-cols-1 gap-2">
           <p className="text-center text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</p>
-          <Button type="button" variant="destructive" className={DRAWER_BUTTON} disabled={vendor.applying} onClick={confirmSync}>
-            {vendor.applying && <Loader2 aria-hidden="true" />}
-            Remove & sync
-          </Button>
-          <Button type="button" variant="outline" className={DRAWER_BUTTON} disabled={vendor.applying} onClick={cancelConfirm}>
-            Cancel
-          </Button>
+          <div className="flex items-center justify-end gap-2">
+            <VendorSyncConfirmActions applying={vendor.applying} mobile onCancel={cancelConfirm} onConfirm={confirmSync} />
+          </div>
         </div>
       ) : (
-        <Button type="button" className={DRAWER_BUTTON} disabled={vendor.applying || !vendor.hasSyncableItems} onClick={requestSync}>
+        <Button type="button" className={DRAWER_BUTTON} disabled={vendor.applying || !vendor.hasPendingChanges} onClick={requestSync}>
           {vendor.applying && <Loader2 aria-hidden="true" />}
           Sync
         </Button>

@@ -8,6 +8,7 @@ import { MobileSettings, type MobileSettingsProps } from "./mobile/settings/Mobi
 import { useHubQueryClient } from "./query-client.ts";
 import { useFetchedQuota } from "./quota.ts";
 import { useServerInfo } from "./server-info.tsx";
+import { useProviderSheet, type ProviderSheetApi } from "./settings-drafts.ts";
 import { useProvidersSetting, useVendorSyncSetting, type ProvidersSettingModel, type VendorSyncModel } from "./settings-model.ts";
 import { Surface, SurfaceOutlet } from "./shell-surfaces.tsx";
 
@@ -38,12 +39,14 @@ function ProvidersSurface({
   mobile,
   model,
   vendor,
+  sheet,
   onBack,
   onClose,
 }: {
   mobile: boolean;
   model: ProvidersSettingModel;
   vendor: VendorSyncModel;
+  sheet: ProviderSheetApi;
   onBack?: () => void;
   onClose?: () => void;
 }) {
@@ -70,7 +73,7 @@ function ProvidersSurface({
 
   return (
     <Surface id="settings:providers">
-      <ProvidersSettings mobile={mobile} model={model} vendor={vendor} session={session} onBack={onBack} onClose={onClose} />
+      <ProvidersSettings mobile={mobile} model={model} vendor={vendor} sheet={sheet} session={session} onBack={onBack} onClose={onClose} />
     </Surface>
   );
 }
@@ -80,6 +83,7 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...
   const vendorSyncPage = props.section === "vendor-sync";
   const selectionPage = vendorSyncPage ? "vendor-sync" : "providers";
   const showProviders = props.section === "providers" || (!mobile && vendorSyncPage);
+  const providerSheet = useProviderSheet();
   const providers = useProvidersSetting({
     enabled: showProviders,
     devices: props.devices?.devices ?? null,
@@ -89,21 +93,24 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...
   const vendor = useVendorSyncSetting(providers.targetClient, selectionPage);
   const closePreviewRef = useRef(vendor.closePreview);
   closePreviewRef.current = vendor.closePreview;
-  const wasOnProvidersRef = useRef(showProviders && !vendorSyncPage);
+  const wasMobileVendorSyncRef = useRef(mobile && vendorSyncPage);
 
   useEffect(() => {
-    const onProviders = showProviders && !vendorSyncPage;
-    if (wasOnProvidersRef.current && !onProviders && !vendorSyncPage) {
+    if (mobile && !showProviders) {
+      providerSheet.close();
+    }
+    const onMobileVendorSync = mobile && vendorSyncPage;
+    if (wasMobileVendorSyncRef.current && !onMobileVendorSync && mobile) {
       closePreviewRef.current();
     }
-    wasOnProvidersRef.current = onProviders;
-  }, [showProviders, vendorSyncPage]);
+    wasMobileVendorSyncRef.current = onMobileVendorSync;
+  }, [mobile, providerSheet, showProviders, vendorSyncPage]);
 
   return (
     <>
       {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}
       {showProviders && (
-        <ProvidersSurface mobile={mobile} model={providers} vendor={vendor} onBack={props.onBack} onClose={onClose} />
+        <ProvidersSurface mobile={mobile} model={providers} vendor={vendor} sheet={providerSheet} onBack={props.onBack} onClose={onClose} />
       )}
       {mobile && (
         <Surface id="settings:mobile">

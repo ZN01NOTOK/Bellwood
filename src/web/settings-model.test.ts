@@ -45,6 +45,7 @@ import {
 } from "./settings-model.ts";
 import {
   formatVendorSyncRemovalConfirm,
+  hasVendorSyncChanges,
   mcpSyncConclusion,
   mcpSyncDisplayBadges,
   skillSyncConclusion,
@@ -1021,6 +1022,67 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(badgesOff1).toEqual([{ vendor: "codex", label: "Codex", status: "present" }]);
     expect(badgesOff1).toBe(badgesOff2);
     expect(visibleMcpVendorBadges(hostItem, true)).toBe(hostItem.vendors);
+  });
+
+  it("hasVendorSyncChanges returns false when every item is already synced or non-destructive no-op, and true for adds or removals", () => {
+    expect(hasVendorSyncChanges(null, new Set(), new Set())).toBe(false);
+    const allSynced: VendorSyncPreviewResponse = {
+      scannedAt: 1,
+      truncated: false,
+      mcpServers: [
+        {
+          key: "gh",
+          name: "gh",
+          transport: "stdio",
+          maskedTarget: "npx gh",
+          maskedAuth: [],
+          usesMcpRemoteBridge: false,
+          vendors: [
+            { vendor: "claude", label: "Claude Code", status: "present" },
+            { vendor: "codex", label: "Codex", status: "kept" },
+          ],
+        },
+        {
+          key: "host",
+          name: "host",
+          transport: "stdio",
+          maskedTarget: "/Applications/ChatGPT.app/node",
+          maskedAuth: [],
+          usesMcpRemoteBridge: false,
+          hostBound: { app: "ChatGPT", sources: [{ vendor: "codex", label: "Codex" }], reason: "Host app" },
+          vendors: [
+            { vendor: "codex", label: "Codex", status: "present" },
+            { vendor: "claude", label: "Claude Code", status: "will_add" },
+          ],
+        },
+      ],
+      skills: [
+        {
+          key: "global:s1",
+          name: "s1",
+          scope: "global",
+          sourcePath: "/skills/s1",
+          vendors: [
+            { vendor: "codex", label: "Codex", status: "native" },
+            { vendor: "claude", label: "Claude Code", status: "symlink" },
+            { vendor: "cursor", label: "Cursor", status: "conflict" },
+          ],
+        },
+      ],
+      nonSyncable: [
+        { key: "c:1", name: "slack", vendor: "claude", vendorLabel: "Claude Code", kind: "cloud_connector", reason: "OAuth" },
+      ],
+    };
+    expect(hasVendorSyncChanges(allSynced, new Set(["gh"]), new Set(["global:s1"]))).toBe(false);
+    expect(hasVendorSyncChanges(allSynced, new Set(), new Set(["global:s1"]))).toBe(true);
+    expect(hasVendorSyncChanges(allSynced, new Set(["gh", "host"]), new Set(["global:s1"]))).toBe(true);
+    expect(hasVendorSyncChanges(allSynced, new Set(["gh"]), new Set())).toBe(true);
+    const nativeOnlySkill: VendorSyncPreviewResponse = {
+      ...allSynced,
+      mcpServers: [],
+      skills: [{ ...allSynced.skills[0]!, vendors: [{ vendor: "codex", label: "Codex", status: "native" }] }],
+    };
+    expect(hasVendorSyncChanges(nativeOnlySkill, new Set(), new Set())).toBe(false);
   });
 });
 

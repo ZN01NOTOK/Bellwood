@@ -207,6 +207,29 @@ export function vendorSyncRemovalSummary(
   return { mcpCount, skillCount, total: mcpCount + skillCount };
 }
 
+export function hasVendorSyncChanges(
+  preview: VendorSyncPreviewResponse | null,
+  checkedMcp: ReadonlySet<string>,
+  checkedSkills: ReadonlySet<string>,
+): boolean {
+  if (preview === null) return false;
+  for (const item of preview.mcpServers) {
+    if (checkedMcp.has(item.key)) {
+      if (item.vendors.some((v) => v.status === "will_add" || v.status === "mcp_remote")) return true;
+    } else if (!item.hostBound) {
+      return true;
+    }
+  }
+  for (const item of preview.skills) {
+    if (checkedSkills.has(item.key)) {
+      if (item.vendors.some((v) => v.status === "will_link")) return true;
+    } else if (skillWillBeRemovedOnSync(item)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function formatVendorSyncRemovalConfirm(summary: VendorSyncRemovalSummary): string {
   const parts: string[] = [];
   if (summary.mcpCount > 0) {

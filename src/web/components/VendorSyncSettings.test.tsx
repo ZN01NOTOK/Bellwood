@@ -292,7 +292,9 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
     const confirmBtn = within(detail).getByRole("button", { name: "Remove & sync" });
     const cancelBtn = within(detail).getByRole("button", { name: "Cancel" });
-    expect(confirmBtn.compareDocumentPosition(cancelBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
+    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line"]));
 
     await user.click(cancelBtn);
     expect(within(detail).queryByRole("button", { name: "Remove & sync" })).toBeNull();
@@ -301,5 +303,114 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     await user.click(within(detail).getByRole("button", { name: "Sync" }));
     await user.click(within(detail).getByRole("button", { name: "Remove & sync" }));
     expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(1);
+  });
+
+  it("blind-r2: wraps long URL/stdio/skill targets inside card bounds, disables Sync when all synced, aligns expanded highlight full-width, and scrolls into view", async () => {
+    const user = userEvent.setup();
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: {
+        scannedAt: 1_700_000_000_000,
+        truncated: false,
+        hostBoundConfirmSupported: true,
+        mcpServers: [
+          {
+            key: "datadog",
+            name: "enterprise-observability-datadog",
+            transport: "http",
+            maskedTarget: "https://mcp.datadoghq.example.com/http/workspace/prod-us-east-1",
+            maskedAuth: ["DD-API-KEY=••••"],
+            usesMcpRemoteBridge: false,
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "present" },
+              { vendor: "codex", label: "Codex", status: "kept" },
+            ],
+          },
+          {
+            key: "node_repl",
+            name: "node_repl",
+            transport: "stdio",
+            maskedTarget: "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl",
+            maskedAuth: [],
+            usesMcpRemoteBridge: false,
+            hostBound: {
+              app: "ChatGPT",
+              sources: [{ vendor: "codex", label: "Codex" }],
+              reason: "Runs from inside the ChatGPT app and may not work without it",
+            },
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "will_add" },
+              { vendor: "codex", label: "Codex", status: "present" },
+            ],
+          },
+        ],
+        skills: [
+          {
+            key: "global:shared-deploy-helper",
+            name: "shared-deploy-helper",
+            scope: "global",
+            sourcePath: "/tmp/bw-b-1eLWbB/home/.agents/skills/shared-deploy-helper",
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "symlink" },
+              { vendor: "codex", label: "Codex", status: "native" },
+            ],
+          },
+        ],
+        nonSyncable: [],
+      },
+    });
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    await user.click(screen.getByRole("button", { name: "Scan…" }));
+    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+
+    const syncBtn = within(detail).getByRole("button", { name: "Sync" });
+    expect(syncBtn).toBeDisabled();
+
+    const datadogSwitch = within(detail).getByRole("switch", { name: "enterprise-observability-datadog" });
+    await user.click(datadogSwitch);
+    expect(syncBtn).toBeEnabled();
+    await user.click(datadogSwitch);
+    expect(syncBtn).toBeDisabled();
+
+    const hostBoundSwitch = within(detail).getByRole("switch", { name: "node_repl" });
+    await user.click(hostBoundSwitch);
+    expect(syncBtn).toBeEnabled();
+    await user.click(hostBoundSwitch);
+    expect(syncBtn).toBeDisabled();
+
+    const datadogRow = datadogSwitch.closest("[data-slot='settings-row']") as HTMLElement;
+    const datadogTrigger = within(datadogRow).getByRole("button", { name: /enterprise-observability-datadog/ });
+    scrollSpy.mockClear();
+    await user.click(datadogTrigger);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy).toHaveBeenCalledWith(expect.objectContaining({ block: "nearest" }));
+
+    const rowHead = datadogRow.firstElementChild as HTMLElement;
+    expect(rowHead).toHaveAttribute("data-expanded", "true");
+    expect(rowHead).toContainElement(datadogTrigger);
+    expect(rowHead).toContainElement(datadogSwitch);
+    expect(rowHead.className.split(/\s+/)).toContain("-mx-2");
+
+    const detailCard = document.getElementById(datadogTrigger.getAttribute("aria-controls") ?? "") as HTMLElement;
+    expect(detailCard).not.toBeNull();
+    expect(detailCard.className.split(/\s+/)).toEqual(expect.arrayContaining(["-mx-2", "min-w-0"]));
+
+    const urlSpan = within(detailCard).getByText("https://mcp.datadoghq.example.com/http/workspace/prod-us-east-1");
+    expect(urlSpan.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "max-w-full", "[overflow-wrap:anywhere]"]));
+    expect(urlSpan.className.split(/\s+/)).not.toContain("break-words");
+    expect(urlSpan.className.split(/\s+/)).not.toContain("break-all");
+
+    const skillTrigger = within(detail).getByRole("button", { name: /shared-deploy-helper/ });
+    await user.click(skillTrigger);
+    const skillPath = within(detail).getByText("/tmp/bw-b-1eLWbB/home/.agents/skills/shared-deploy-helper");
+    expect(skillPath.className.split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "max-w-full", "[overflow-wrap:anywhere]"]));
+    expect(skillPath.className.split(/\s+/)).not.toContain("break-words");
+
+    scrollSpy.mockClear();
+    await user.click(datadogTrigger);
+    expect(rowHead).not.toHaveAttribute("data-expanded");
+    expect(scrollSpy).not.toHaveBeenCalled();
   });
 });

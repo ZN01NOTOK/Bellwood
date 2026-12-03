@@ -6,12 +6,14 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { prepareOsSandboxForLaunch, spawnInWriteScope } from "../../src/daemon/driver/write-scope.ts";
 import { mergePathPrependedEnv } from "../../src/daemon/platform/index.ts";
+import { LOCAL_ERRORS } from "../../src/shared/errors.ts";
 import {
   ENV_DB_SHARED_ACCESS,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
   ENV_MESH_PORT,
   ENV_RELAY_URL,
+  HUB_EXIT,
   VENDOR_LIST,
   workerWriteScope,
 } from "../../src/shared/index.ts";
@@ -49,6 +51,23 @@ function normalizeWinPathEntry(raw: string): string {
     ? resolved.slice(4)
     : resolved;
   return stripped.replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
+}
+
+function overlayEnvCaseInsensitive(
+  base: Record<string, string>,
+  overrides: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = { ...base };
+  for (const [key, value] of Object.entries(overrides)) {
+    const lower = key.toLowerCase();
+    for (const existing of Object.keys(out)) {
+      if (existing.toLowerCase() === lower && existing !== key) {
+        delete out[existing];
+      }
+    }
+    out[key] = value;
+  }
+  return out;
 }
 
 function runChildAsync(
@@ -187,6 +206,7 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
       });
 
       const pmEnv = envEntry.env;
+      const pmExecEnv = overlayEnvCaseInsensitive(isolatedEnv, pmEnv);
       const pmPath = pmEnv.PATH ?? pmEnv.Path ?? "";
       const pathEntries = pmPath.split(";").filter(Boolean).map(normalizeWinPathEntry);
       const normHelpers = normalizeWinPathEntry(winHelpersDir!);
@@ -198,23 +218,23 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
       );
       expect(pathEntries, `Daemon/PM PATH must include hubBinDir (${paths.hubBinDir}): ${pmPath}`).toContain(normHubBin);
 
-      const whereHub = await runChildAsync("where.exe", ["hub"], { env: pmEnv });
+      const whereHub = await runChildAsync("where.exe", ["hub"], { cwd: workDir, env: pmExecEnv });
       expect(whereHub.status, whereHub.stderr).toBe(0);
       const whereFirst = whereHub.stdout.split(/\r?\n/u).find((l) => l.trim() !== "") ?? "";
       expect(normalizeWinPathEntry(whereFirst)).toBe(normalizeWinPathEntry(hubExe));
 
-      const statusRes = await runChildAsync(hubExe, ["status"], { env: pmEnv });
+      const statusRes = await runChildAsync(hubExe, ["status"], { env: pmExecEnv });
       expect(statusRes.status, statusRes.stderr).toBe(0);
       expect(statusRes.stdout).toContain("你是项目经理“sup-pm”");
       expect(statusRes.stderr).toBe("");
 
       const memSetRes = await runChildAsync(hubExe, ["memory", "set", "--stdin"], {
-        env: pmEnv,
+        env: pmExecEnv,
         input: "WIN_SUP_MEMORY_UPDATED\n",
       });
       expect(memSetRes.status, memSetRes.stderr).toBe(0);
 
-      const memShowRes = await runChildAsync(hubExe, ["memory", "show"], { env: pmEnv });
+      const memShowRes = await runChildAsync(hubExe, ["memory", "show"], { env: pmExecEnv });
       expect(memShowRes.status, memShowRes.stderr).toBe(0);
       expect(memShowRes.stdout).toContain("WIN_SUP_MEMORY_UPDATED");
 
@@ -259,7 +279,7 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
           "-e",
           "process.stdout.write('SIBLING_READY\\n'); setInterval(() => {}, 1000);",
         ],
-        { cwd: siblingWt, env: pmEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+        { cwd: siblingWt, env: pmExecEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
       );
       let siblingOut = "";
       let siblingErr = "";
@@ -277,8 +297,13 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
         if (!siblingExited) siblingChild.kill("SIGKILL");
       });
       await waitUntil(
-        `sibling worker ready (stderr=${siblingErr})`,
-        () => (siblingOut.includes("SIBLING_READY") ? true : undefined),
+        "sibling worker ready",
+        () => {
+          if (siblingExited && !siblingOut.includes("SIBLING_READY")) {
+            throw new Error(`sibling worker exited before ready: ${siblingErr}`);
+          }
+          return siblingOut.includes("SIBLING_READY") ? true : undefined;
+        },
         10_000,
       );
 
@@ -321,11 +346,11 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
         undefined,
         "worker 901",
         "win32",
-        { stateDir },
+        { stateDir, env: { ...process.env, AGENT_HUB_WIN_HELPERS: winHelpersDir! } },
       );
       const workerProbe = await runChildAsync(wrapped.command, wrapped.args, {
         cwd: workerWt,
-        env: { ...pmEnv, AGENT_HUB_WIN_HELPERS: winHelpersDir! },
+        env: pmExecEnv,
       });
       expect(workerProbe.status, workerProbe.stderr).toBe(0);
       const report = JSON.parse(readFileSync(probeReport, "utf8")) as {
@@ -354,18 +379,22 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
       await waitUntil("sibling worker terminated by unrestricted ctrl_pipe kill", () => (siblingExited ? true : undefined), 5_000);
 
       // NC-1 negative control: polluting PATH with win_helpers_dir ahead of run\bin resolves bare hub.exe and fails loudly (exit 3) instead of succeeding.
+      const nc1Canary = "canary_sup_nc1_tok_never_leak_666";
       const pollutedEnv = {
-        ...mergePathPrependedEnv(pmEnv, winHelpersDir!, undefined, "win32"),
+        ...mergePathPrependedEnv(pmExecEnv, winHelpersDir!, undefined, "win32"),
         [ENV_HUB_SOCK]: `\\\\.\\pipe\\fusa-nc1-missing-${process.pid}`,
+        [ENV_HUB_TOKEN]: nc1Canary,
       };
-      const pollutedWhere = await runChildAsync("where.exe", ["hub"], { env: pollutedEnv });
-      expect(pollutedWhere.status).toBe(0);
+      const pollutedWhere = await runChildAsync("where.exe", ["hub"], { cwd: workDir, env: pollutedEnv });
+      expect(pollutedWhere.status, pollutedWhere.stderr).toBe(0);
       const pollutedFirst = pollutedWhere.stdout.split(/\r?\n/u).find((l) => l.trim() !== "") ?? "";
       expect(normalizeWinPathEntry(pollutedFirst)).toBe(normalizeWinPathEntry(join(winHelpersDir!, "hub.exe")));
       const bareRes = await runChildAsync(join(winHelpersDir!, "hub.exe"), ["status"], { env: pollutedEnv });
-      expect(bareRes.status).toBe(3);
+      expect(bareRes.status, bareRes.stderr).toBe(3);
       expect(bareRes.stderr).toContain("NotFound");
+      expect(bareRes.stderr).toContain("stage=connect_named_pipe");
       expect(bareRes.stderr).toContain("os_error=2");
+      expect(bareRes.stderr).not.toContain(nc1Canary);
       expect(() =>
         expectHubToolSucceeded(
           [
@@ -388,7 +417,7 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
       // NC-4 negative control: bad HUB_TOKEN and missing HUB_SOCK return real diagnostics and never leak secret tokens.
       const badTokenCanary = "canary_sup_bad_tok_never_leak_777";
       const badTokRes = await runChildAsync(hubExe, ["status"], {
-        env: { ...pmEnv, [ENV_HUB_TOKEN]: badTokenCanary },
+        env: { ...pmExecEnv, [ENV_HUB_TOKEN]: badTokenCanary },
       });
       expect(badTokRes.status).not.toBe(0);
       expect(`${badTokRes.stdout}\n${badTokRes.stderr}`).not.toContain(badTokenCanary);
@@ -396,15 +425,14 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
       const missingPipeCanary = "canary_sup_pipe_tok_never_leak_888";
       const missingPipeRes = await runChildAsync(hubExe, ["status"], {
         env: {
-          ...pmEnv,
+          ...pmExecEnv,
           [ENV_HUB_SOCK]: `\\\\.\\pipe\\fusa-nc4-missing-${process.pid}`,
           [ENV_HUB_TOKEN]: missingPipeCanary,
         },
       });
-      expect(missingPipeRes.status).toBe(3);
-      expect(missingPipeRes.stderr).toContain("stage=connect_named_pipe");
-      expect(missingPipeRes.stderr).toContain("os_error=2");
-      expect(missingPipeRes.stderr).not.toContain(missingPipeCanary);
+      expect(missingPipeRes.status, missingPipeRes.stderr).toBe(HUB_EXIT.unreachable);
+      expect(missingPipeRes.stderr).toContain(LOCAL_ERRORS.network.text);
+      expect(`${missingPipeRes.stdout}\n${missingPipeRes.stderr}`).not.toContain(missingPipeCanary);
 
       // NC-5 negative control: wrong bearer token on admin pipe returns 401 and leaves daemon alive.
       await expect(

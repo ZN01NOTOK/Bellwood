@@ -108,16 +108,17 @@ describe("W5 组装 + 端到端", () => {
     const pmId = state.pms[0]!.id;
     const [launch] = env.procsOf(state.sessions[0]!.sessionId);
     expect(launch!.cwd).toBe(realpathSync(join(env.home, "pm-home", String(pmId))));
+    const launchDir = realpathSync.native(join(env.home, "state", "launch", String(state.sessions[0]!.sessionId)));
     const argv = launch!.argv;
     const promptFile = argv[argv.indexOf("--append-system-prompt-file") + 1]!;
-    expect(promptFile).toBe(join(env.home, "state", "launch", String(state.sessions[0]!.sessionId), "prompt.md"));
+    expect(promptFile).toBe(join(launchDir, "prompt.md"));
     const prompt = readFileSync(promptFile, "utf8");
     expect(prompt).toContain(`- 你是项目经理“${DEFAULT_PM_NAME}”。`);
     // The workspace section names this session's task graph manual written by launch.ts.
-    const skillFile = join(env.home, "state", "launch", String(state.sessions[0]!.sessionId), "skills", "fusa-task-graph", "SKILL.md");
+    const skillFile = join(launchDir, "skills", "fusa-task-graph", "SKILL.md");
     expect(prompt).toContain(`- 任务图手册：${skillFile}`);
     expect(readFileSync(skillFile, "utf8")).toBe(taskGraphSkillMarkdown());
-    expect(argv[argv.indexOf("--plugin-dir") + 1]).toBe(join(env.home, "state", "launch", String(state.sessions[0]!.sessionId), "claude-plugin"));
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toBe(join(launchDir, "claude-plugin"));
     expect(prompt).toContain(renderHubManual("pm", "claude"));
     expect(prompt).not.toContain("# 你的记忆");
     // pm-home 里没有 CLAUDE.md：不加“先读 AGENTS.md”

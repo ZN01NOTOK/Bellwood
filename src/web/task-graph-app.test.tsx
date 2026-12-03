@@ -1182,4 +1182,123 @@ describe("P0-1 & P1-3: ended Worker entry across all 4 graph surfaces + back con
     await user.click(within(restoredPanel).getByRole("button", { name: "Back to conversation" }));
     expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
   });
+
+  it("cancels pending uncached Worker lookup when the panel hides or the user opens another Worker via chat ThreadCard", async () => {
+    const user = userEvent.setup();
+    const lookupGate = deferred();
+    const pendingGraph: TaskGraph = {
+      ...graph(),
+      id: 77,
+      title: "Deferred lookup graph",
+      nodes: [
+        makeNode({ key: "late", title: "Deferred worker step", status: "waiting", waitingFor: "pm", workerIds: [101], sortOrder: 0 }),
+      ],
+      edges: [],
+    };
+    const snap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })],
+      conversations: [
+        makeConvSnapshot(
+          [
+            makeUserMessage({ id: 1, conversationId: 1, text: "Check workers", createdAt: 5_000 }),
+            makeWorkerLine({ id: 11, createdAt: 6_000, line: { workerId: 4, workerConversationId: 31, title: "Chat worker", event: "report", status: "done", summary: "Ready for review" } }),
+          ],
+          { conversation: { id: 1, pmId: 1, title: "小林" } },
+        ),
+        makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 31, title: "Chat worker" }) }),
+      ],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1 })],
+      activeTaskGraphs: [pendingGraph],
+    });
+    await bootSingle(snap, (api) => {
+      api.lookup = async () => {
+        await lookupGate.promise;
+        return {
+          status: 200,
+          body: {
+            conversations: [
+              makeConvSnapshot([], {
+                workerId: 101,
+                workerEnded: true,
+                hasMore: true,
+                conversation: makeWorkerConversation({ id: 1010, title: "Deferred worker" }),
+              }),
+            ],
+            sessions: [],
+          },
+        };
+      };
+    });
+
+    const rail = await waitFor(sidePanel);
+    await user.click(within(rail).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    await user.click(within(rail).getByRole("button", { name: "Close work panel" }));
+    expect(screen.queryByRole("complementary", { name: "Work panel" })).toBeNull();
+
+    await act(async () => { lookupGate.resolve(); });
+    await user.click(screen.getByRole("button", { name: "Show work panel" }));
+    await waitFor(sidePanel);
+    expect(window.location.hash).toBe("#/c/1");
+  });
+
+  it("cancels pending uncached Worker lookup when navigating into another Worker via chat ThreadCard", async () => {
+    const user = userEvent.setup();
+    const lookupGate = deferred();
+    const pendingGraph: TaskGraph = {
+      ...graph(),
+      id: 78,
+      title: "ThreadCard race graph",
+      nodes: [
+        makeNode({ key: "late", title: "Deferred worker step", status: "waiting", waitingFor: "pm", workerIds: [101], sortOrder: 0 }),
+      ],
+      edges: [],
+    };
+    const snap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })],
+      conversations: [
+        makeConvSnapshot(
+          [
+            makeUserMessage({ id: 1, conversationId: 1, text: "Check workers", createdAt: 5_000 }),
+            makeWorkerLine({ id: 11, createdAt: 6_000, line: { workerId: 4, workerConversationId: 31, title: "Chat worker", event: "report", status: "done", summary: "Ready for review" } }),
+          ],
+          { conversation: { id: 1, pmId: 1, title: "小林" } },
+        ),
+        makeConvSnapshot([], { conversation: makeWorkerConversation({ id: 31, title: "Chat worker" }) }),
+      ],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1 })],
+      activeTaskGraphs: [pendingGraph],
+    });
+    await bootSingle(snap, (api) => {
+      api.lookup = async () => {
+        await lookupGate.promise;
+        return {
+          status: 200,
+          body: {
+            conversations: [
+              makeConvSnapshot([], {
+                workerId: 101,
+                workerEnded: true,
+                hasMore: true,
+                conversation: makeWorkerConversation({ id: 1010, title: "Deferred worker" }),
+              }),
+            ],
+            sessions: [],
+          },
+        };
+      };
+    });
+
+    const rail = await waitFor(sidePanel);
+    await user.click(within(rail).getByRole("button", { name: "Deferred worker step, waiting on PM" }));
+    await user.click(within(screen.getByRole("main")).getByRole("button", { name: /Chat worker/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#/w/31"));
+
+    await act(async () => { lookupGate.resolve(); });
+    expect(window.location.hash).toBe("#/w/31");
+    await user.click(screen.getByRole("button", { name: "Back to 小林" }));
+    await waitFor(sidePanel);
+    expect(window.location.hash).toBe("#/c/1");
+  });
 });

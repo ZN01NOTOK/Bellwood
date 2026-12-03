@@ -305,14 +305,14 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
     for (const [name, value] of [...Object.entries(rootVars), ...Object.entries(scopedVars)]) {
       if (!/^--(sticky|graph|chat-wait)-/.test(name)) continue;
       expect(value, `${name} must not mix with transparent`).not.toMatch(/\btransparent\b/i);
-      expect(value, `${name} must not use alpha rgb/rgba`).not.toMatch(/rgba?\([^)]*\//i);
+      expect(value, `${name} must not use alpha rgb/rgba/hsl/hsla`).not.toMatch(/(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\//i);
     }
     expect(css).not.toContain("data-dimmed");
     expect(css).not.toContain(".work-inspector");
     expect(css).not.toContain(".work-jump-chip");
     expect(css).not.toMatch(/\.sticky-[^{]*\{[^}]*\bopacity\s*:\s*0?\.\d+/);
-    expect(css).not.toMatch(/\.sticky-(?:note|wide|frontier)[^{]*\{[^}]*rgb\([^)]*\//);
-    expect(css).not.toMatch(/\[data-testid="peel-gate-card"\]\s+\.card-reply-row\s*\{[^}]*rgb\([^)]*\//);
+    expect(css).not.toMatch(/\.sticky-(?:note|wide|frontier)[^{]*\{[^}]*(?:(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\/)/i);
+    expect(css).not.toMatch(/\[data-testid="peel-gate-card"\]\s+\.card-reply-row\s*\{[^}]*(?:(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\/)/i);
 
     for (const file of [
       "src/web/components/StickyNoteParts.tsx",

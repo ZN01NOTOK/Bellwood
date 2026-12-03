@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
+import { Activity } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -96,6 +97,7 @@ function makeWorker(overrides: Partial<WorkerEntry> & { conversationId: number }
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -621,6 +623,331 @@ describe("ActiveTab", () => {
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
     expect(screen.queryByText("Depends on")).toBeNull();
     expect(screen.getByRole("button", { name: "Skip Deploy release" })).toBeInTheDocument();
+  });
+
+  it("shows only the latest 4/5-digit Worker ID inline plus an earlier-Workers popover and requires two-click inline Skip confirmation across all skippable variants", async () => {
+    const onOpenWorker = vi.fn();
+    const onNeedWorkers = vi.fn();
+    const postTaskGraphSkip = vi.fn().mockResolvedValue({});
+    const client = { ...localClient, postTaskGraphSkip };
+    const flaggedNode = makeNode({
+      key: "audit",
+      title: "Audit contrast",
+      status: "waiting",
+      waitingFor: "pm",
+      waitReason: "flagged",
+      workerIds: [2507, 2535, 2549],
+      sortOrder: 0,
+    });
+    const failedNode = makeNode({
+      key: "retry",
+      title: "Verify matrix",
+      status: "waiting",
+      waitingFor: "pm",
+      waitReason: "review_failed",
+      workerIds: [12001, 12002, 12003, 12004, 12005],
+      sortOrder: 1,
+    });
+    const pmNode = makeNode({
+      key: "pm_idle",
+      title: "Wait PM decision",
+      status: "waiting",
+      waitingFor: "pm",
+      workerIds: [2511],
+      sortOrder: 2,
+    });
+    const pendingNode = makeNode({
+      key: "ship",
+      title: "Ship release",
+      status: "pending",
+      sortOrder: 3,
+    });
+    const g = makeGraph(
+      31,
+      "Multi-worker skip safety",
+      [flaggedNode, failedNode, pmNode, pendingNode],
+      [
+        { fromKey: "audit", toKey: "retry" },
+        { fromKey: "retry", toKey: "pm_idle" },
+        { fromKey: "pm_idle", toKey: "ship" },
+      ],
+    );
+    const workers = [
+      makeWorker({ conversationId: 9549, workerId: 2549, title: "Latest audit", ended: true }),
+      makeWorker({ conversationId: 9507, workerId: 2507, title: "First audit", ended: true }),
+      makeWorker({ conversationId: 19005, workerId: 12005, title: "Latest verify", ended: true }),
+      makeWorker({ conversationId: 9511, workerId: 2511, title: "Idle pm worker", ended: true }),
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <DeviceScope client={client} server={serverInfoFor("darwin")}>
+          <TaskGraphExpandedPane
+            layout="side"
+            graph={g}
+            workers={workers}
+            onReturn={vi.fn()}
+            onOpenWorker={onOpenWorker}
+            onOpenAsk={vi.fn()}
+            onNeedWorkers={onNeedWorkers}
+          />
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+
+    const auditCard = container.querySelector<HTMLElement>('[data-step-key="audit"]')!;
+    const retryCard = container.querySelector<HTMLElement>('[data-step-key="retry"]')!;
+    const pmCard = container.querySelector<HTMLElement>('[data-step-key="pm_idle"]')!;
+
+    expect(within(auditCard).getByRole("button", { name: "Open Worker #2549" })).toBeInTheDocument();
+    expect(within(auditCard).queryByRole("button", { name: "Open Worker #2507" })).toBeNull();
+    expect(within(auditCard).queryByRole("button", { name: "Open Worker #2535" })).toBeNull();
+    expect(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" })).toHaveTextContent("+2");
+
+    expect(within(retryCard).getByRole("button", { name: "Open Worker #12005" })).toBeInTheDocument();
+    expect(within(retryCard).getByRole("button", { name: "Show 4 earlier Workers" })).toHaveTextContent("+4");
+
+    expect(within(pmCard).getByRole("button", { name: "Open Worker #2511" })).toBeInTheDocument();
+    expect(within(pmCard).queryByRole("button", { name: /earlier Worker/ })).toBeNull();
+
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" }));
+    expect(onOpenWorker).not.toHaveBeenCalled();
+    const olderBtn = await screen.findByRole("button", { name: "Open Worker #2507" });
+    expect(screen.getByRole("button", { name: "Open Worker #2535" })).toBeInTheDocument();
+    fireEvent.click(olderBtn);
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(9507);
+
+    const skipBtn = within(auditCard).getByRole("button", { name: "Skip Audit contrast" });
+    fireEvent.click(skipBtn);
+    expect(postTaskGraphSkip).not.toHaveBeenCalled();
+    expect(onOpenWorker).toHaveBeenCalledTimes(1);
+    const confirmBtn = within(auditCard).getByRole("button", { name: "Confirm skip Audit contrast" });
+    expect(confirmBtn).toHaveTextContent("Skip?");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(within(auditCard).getByRole("button", { name: "Skip Audit contrast" })).toHaveTextContent("Skip");
+    expect(postTaskGraphSkip).not.toHaveBeenCalled();
+
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Skip Audit contrast" }));
+    expect(within(auditCard).getByRole("button", { name: "Confirm skip Audit contrast" })).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    expect(within(auditCard).getByRole("button", { name: "Skip Audit contrast" })).toBeInTheDocument();
+
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Skip Audit contrast" }));
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Confirm skip Audit contrast" }));
+    await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(31, "audit"));
+
+    fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="ship"]')!);
+    fireEvent.click(within(container.querySelector<HTMLElement>('[data-step-key="ship"]')!).getByRole("button", { name: "Skip Ship release" }));
+    expect(postTaskGraphSkip).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(container.querySelector<HTMLElement>('[data-step-key="ship"]')!).getByRole("button", { name: "Confirm skip Ship release" }));
+    await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(31, "ship"));
+  });
+
+  it("keeps 16-layer mobile compact SVG coordinate space aligned with sticky nodes without preserveAspectRatio='none'", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("coarse"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const nodes = Array.from({ length: 16 }, (_, idx) =>
+      makeNode({ key: `s${idx}`, title: `Step ${idx + 1}`, status: idx < 10 ? "done" : "pending", sortOrder: idx }),
+    );
+    const edges = Array.from({ length: 15 }, (_, idx) => ({ fromKey: `s${idx}`, toKey: `s${idx + 1}` }));
+    const g = makeGraph(32, "Deep mobile chain", nodes, edges);
+    const { container } = render(
+      <ActiveTab
+        work={activeWorkOf([g], [])}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    const svg = container.querySelector<SVGSVGElement>(".sticky-svg")!;
+    const stage = container.querySelector<HTMLElement>(".sticky-stage")!;
+    expect(svg).not.toBeNull();
+    expect(svg.getAttribute("preserveAspectRatio")).not.toBe("none");
+    expect(svg.getAttribute("width")).toBe(String(Number.parseFloat(stage.style.width)));
+    expect(svg.getAttribute("height")).toBe(String(Number.parseFloat(stage.style.height)));
+    vi.unstubAllGlobals();
+  });
+
+  it("clears pending uncached Worker navigation on <Activity mode='hidden'>, route change, and empty lookup across ActiveTab, CompletedTab, and TaskGraphExpandedPane", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const activeGraph = makeGraph(41, "Pending active", [
+      makeNode({ key: "s1", title: "Step 101", status: "waiting", waitingFor: "pm", workerIds: [101], sortOrder: 0 }),
+    ]);
+    const completedItem: CompletedWorkItem = {
+      kind: "graph",
+      graphId: 42,
+      title: "Pending completed",
+      outcome: "done",
+      finishedAt: Date.now(),
+      prUrl: null,
+      steps: [{ key: "c1", title: "Done 101", skipped: false, done: true, workerIds: [101] }],
+      edges: [],
+    };
+    const completedDays = completedDaysOf([{ items: [completedItem], total: 1, next: null }]);
+    const loaded101 = makeWorker({ conversationId: 1010, workerId: 101, title: "Loaded 101", ended: true });
+
+    for (const surface of ["active", "completed", "expanded"] as const) {
+      {
+        window.history.replaceState(null, "", "/#/c/1");
+        const onOpenWorker = vi.fn();
+        let resolveLookup!: () => void;
+        const onNeedWorkers = vi.fn(() => new Promise<void>((r) => { resolveLookup = r; }));
+        const renderTree = (mode: "visible" | "hidden", workers: readonly WorkerEntry[]) => (
+          <QueryClientProvider client={qc}>
+            <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
+              <Activity mode={mode}>
+                {surface === "active" ? (
+                  <ActiveTab
+                    work={activeWorkOf([activeGraph], workers)}
+                    workers={workers}
+                    onOpenWorker={onOpenWorker}
+                    onOpenAsk={vi.fn()}
+                    onExpandGraph={vi.fn()}
+                    onNeedWorkers={onNeedWorkers}
+                  />
+                ) : surface === "completed" ? (
+                  <CompletedTab
+                    query={{ status: "ready", days: completedDays, total: 1, hasMore: false, loadingMore: false, error: null, loadMore: vi.fn(), retry: vi.fn() }}
+                    workers={workers}
+                    onOpenWorker={onOpenWorker}
+                    onExpandGraph={vi.fn()}
+                    onNeedWorkers={onNeedWorkers}
+                  />
+                ) : (
+                  <TaskGraphExpandedPane
+                    layout="side"
+                    graph={activeGraph}
+                    workers={workers}
+                    onReturn={vi.fn()}
+                    onOpenWorker={onOpenWorker}
+                    onOpenAsk={vi.fn()}
+                    onNeedWorkers={onNeedWorkers}
+                  />
+                )}
+              </Activity>
+            </DeviceScope>
+          </QueryClientProvider>
+        );
+        const view = render(renderTree("visible", []));
+        if (surface === "completed") {
+          fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
+        }
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-step-key="c1"]' : '[data-step-key="s1"]')!);
+        expect(onNeedWorkers).toHaveBeenCalledWith([101]);
+
+        view.rerender(renderTree("hidden", []));
+        await act(async () => { resolveLookup(); });
+        view.rerender(renderTree("visible", [loaded101]));
+        expect(onOpenWorker, `${surface}: hidden Activity must not hijack on reopen`).not.toHaveBeenCalled();
+        view.unmount();
+      }
+
+      {
+        window.history.replaceState(null, "", "/#/c/1");
+        const onOpenWorker = vi.fn();
+        let resolveLookup!: () => void;
+        const onNeedWorkers = vi.fn(() => new Promise<void>((r) => { resolveLookup = r; }));
+        const renderTree = (workers: readonly WorkerEntry[]) => (
+          <QueryClientProvider client={qc}>
+            <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
+              {surface === "active" ? (
+                <ActiveTab
+                  work={activeWorkOf([activeGraph], workers)}
+                  workers={workers}
+                  onOpenWorker={onOpenWorker}
+                  onOpenAsk={vi.fn()}
+                  onExpandGraph={vi.fn()}
+                  onNeedWorkers={onNeedWorkers}
+                />
+              ) : surface === "completed" ? (
+                <CompletedTab
+                  query={{ status: "ready", days: completedDays, total: 1, hasMore: false, loadingMore: false, error: null, loadMore: vi.fn(), retry: vi.fn() }}
+                  workers={workers}
+                  onOpenWorker={onOpenWorker}
+                  onExpandGraph={vi.fn()}
+                  onNeedWorkers={onNeedWorkers}
+                />
+              ) : (
+                <TaskGraphExpandedPane
+                  layout="side"
+                  graph={activeGraph}
+                  workers={workers}
+                  onReturn={vi.fn()}
+                  onOpenWorker={onOpenWorker}
+                  onOpenAsk={vi.fn()}
+                  onNeedWorkers={onNeedWorkers}
+                />
+              )}
+            </DeviceScope>
+          </QueryClientProvider>
+        );
+        const view = render(renderTree([]));
+        if (surface === "completed") {
+          fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
+        }
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-step-key="c1"]' : '[data-step-key="s1"]')!);
+        window.history.pushState(null, "", "/#/w/2020");
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        await act(async () => { resolveLookup(); });
+        view.rerender(renderTree([loaded101]));
+        expect(onOpenWorker, `${surface}: route change must cancel pending navigation`).not.toHaveBeenCalled();
+        view.unmount();
+      }
+
+      {
+        window.history.replaceState(null, "", "/#/c/1");
+        const onOpenWorker = vi.fn();
+        let resolveLookup!: () => void;
+        const onNeedWorkers = vi.fn(() => new Promise<void>((r) => { resolveLookup = r; }));
+        const renderTree = (workers: readonly WorkerEntry[]) => (
+          <QueryClientProvider client={qc}>
+            <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
+              {surface === "active" ? (
+                <ActiveTab
+                  work={activeWorkOf([activeGraph], workers)}
+                  workers={workers}
+                  onOpenWorker={onOpenWorker}
+                  onOpenAsk={vi.fn()}
+                  onExpandGraph={vi.fn()}
+                  onNeedWorkers={onNeedWorkers}
+                />
+              ) : surface === "completed" ? (
+                <CompletedTab
+                  query={{ status: "ready", days: completedDays, total: 1, hasMore: false, loadingMore: false, error: null, loadMore: vi.fn(), retry: vi.fn() }}
+                  workers={workers}
+                  onOpenWorker={onOpenWorker}
+                  onExpandGraph={vi.fn()}
+                  onNeedWorkers={onNeedWorkers}
+                />
+              ) : (
+                <TaskGraphExpandedPane
+                  layout="side"
+                  graph={activeGraph}
+                  workers={workers}
+                  onReturn={vi.fn()}
+                  onOpenWorker={onOpenWorker}
+                  onOpenAsk={vi.fn()}
+                  onNeedWorkers={onNeedWorkers}
+                />
+              )}
+            </DeviceScope>
+          </QueryClientProvider>
+        );
+        const view = render(renderTree([]));
+        if (surface === "completed") {
+          fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
+        }
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-step-key="c1"]' : '[data-step-key="s1"]')!);
+        await act(async () => { resolveLookup(); });
+        view.rerender(renderTree([loaded101]));
+        expect(onOpenWorker, `${surface}: unmatched lookup must clear pending state`).not.toHaveBeenCalled();
+        view.unmount();
+      }
+    }
   });
 
   it("renders GateDecisionCard options with A/B letters and inline Recommended badge matching AskCard", () => {

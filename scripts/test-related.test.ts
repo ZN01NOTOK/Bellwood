@@ -351,4 +351,23 @@ process.exit(code);
     expect(unrelatedPlan.testFiles).not.toContain("src/web/work-panel.test.tsx");
   });
 
+  it("selects layout-switch.test.tsx when RouterWorkbench.tsx or RouterStream.tsx changes, and task-graph suites when usePendingWorkerNavigation.ts changes", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    for (const source of ["src/web/components/RouterWorkbench.tsx", "src/web/components/RouterStream.tsx"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/web/layout-switch.test.tsx");
+    }
+    const navPlan = selectFastLocalTests({
+      changedFiles: ["src/web/usePendingWorkerNavigation.ts"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(navPlan.testFiles).toContain("src/web/task-graph-app.test.tsx");
+    expect(navPlan.testFiles).toContain("src/web/work-panel.test.tsx");
+  });
+
 });

@@ -245,6 +245,21 @@ describe("layout switch acceptance", () => {
     }
   });
 
+  it("keeps the Router timeline container and turn row DOM nodes mounted across desktop and mobile switches", async () => {
+    const { resize } = boot("#/router");
+    const user = userEvent.setup();
+    const input = await screen.findByPlaceholderText(/^Tell Router/);
+    await user.type(input, "Keep stream mounted{Enter}");
+    const log = await screen.findByRole("log", { name: "Router timeline" });
+    const row = await screen.findByText("Keep stream mounted");
+
+    for (const width of ROUND_TRIPS) {
+      resize(width);
+      expect(screen.getByRole("log", { name: "Router timeline" })).toBe(log);
+      expect(screen.getByText("Keep stream mounted")).toBe(row);
+    }
+  });
+
   it.each([
     ["worktree", "Worktree setup", "pnpm prepare"],
     ["capabilities", "Search capabilities", "sample skill"],

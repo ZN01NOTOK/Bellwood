@@ -25,6 +25,7 @@ fn main() {
         let exit_code = match cmd {
             FusaRunCommand::Run {
                 sandbox,
+                ctrl_state_dir,
                 terminal,
                 ctrl_pipe,
                 cwd,
@@ -33,6 +34,7 @@ fn main() {
                 args,
             } => match runner::run_session(runner::RunSessionSpec {
                 sandbox: &sandbox,
+                ctrl_state_dir: ctrl_state_dir.as_deref(),
                 terminal,
                 ctrl_pipe: ctrl_pipe.as_deref(),
                 cwd: cwd.as_deref(),

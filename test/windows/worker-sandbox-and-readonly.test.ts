@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeHubLedger } from "../../src/daemon/agent-api/fake-ledger.ts";
 import { startAgentApi } from "../../src/daemon/agent-api/server.ts";
+import { installHubShim } from "../../src/daemon/agent-api/shim.ts";
 import { createSessionTokens } from "../../src/daemon/agent-api/tokens.ts";
 import { MemorySessionStore } from "../../src/daemon/driver/test-helpers.ts";
 import {
@@ -25,6 +26,9 @@ import {
 } from "../../src/daemon/platform/index.ts";
 import {
   EMPTY_TOKEN_USAGE,
+  ENV_HOME,
+  ENV_HUB_SOCK,
+  ENV_HUB_TOKEN,
   buildReadonlyPolicy,
   dataDirReadScope,
   workerWriteScope,
@@ -32,6 +36,7 @@ import {
   type DriverEvent,
 } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
+import { createCodexDriver } from "../../src/vendors/codex/driver.ts";
 import { createPiDriver } from "../../src/vendors/pi/driver.ts";
 import { writeFakePiBinary } from "../../src/vendors/pi/fixtures/fake-pi.ts";
 import { createSideChatMemoryStore } from "../../src/daemon/side-chat-memory.ts";
@@ -100,14 +105,20 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：受限令�
     writeFileSync(join(stateDir, "secret.txt"), "protected");
     writeFileSync(join(otherWt, "other.txt"), "untouched");
 
+    const paths = resolveHubPaths({ [ENV_HOME]: dataDir }, root);
+    mkdirSync(paths.runDir, { recursive: true });
+    mkdirSync(join(dataDir, "backups", "sync"), { recursive: true });
+    writeFileSync(join(paths.runDir, "private-run.txt"), "RUN_SECRET");
+
     await ensureWin32ProtectedRootAcl(stateDir, dataDir);
-    hardenWin32PrivateDirAcl(stateDir, stateDir);
+    expect(hardenWin32PrivateDirAcl(stateDir, stateDir)).toBe(true);
+    expect(hardenWin32PrivateDirAcl(stateDir, paths.runDir)).toBe(true);
+    expect(hardenWin32PrivateDirAcl(stateDir, join(dataDir, "backups"))).toBe(true);
     await allowWin32WorkerWorktreeAcl(stateDir, "524", ownWt);
     await allowWin32WorkerWorktreeAcl(stateDir, "525", otherWt);
 
-    // 启动一个真实命名管道供沙箱内 Worker 连接测试
-    const paths = resolveHubPaths({}, dataDir);
     const ledger = new FakeHubLedger();
+    ledger.sessionRoles.set(524, "worker");
     const tokens = createSessionTokens();
     const api = await startAgentApi({
       ledger,
@@ -116,14 +127,13 @@ describe.runIf(process.platform === "win32")("Windows 真机集成：受限令�
       hubSock: paths.hubSock,
     });
     cleanups.push(() => api.close());
+    const hubExe = installHubShim({ binDir: paths.hubBinDir });
     const sessionTok = tokens.issue(524);
 
-    // 数据目录读边界：state\ 的令牌、备份读不到，自己会话的启动目录、别的 worktree 读得到，管理管道连不上
     const launchDir = join(stateDir, "launch", "7");
     mkdirSync(launchDir, { recursive: true });
     writeFileSync(join(stateDir, "ui-token"), "UI_TOKEN");
     writeFileSync(join(launchDir, "prompt.md"), "OWN_PROMPT");
-    mkdirSync(join(dataDir, "backups", "sync"), { recursive: true });
     writeFileSync(join(dataDir, "backups", "sync", "settings.json.bak"), "BACKUP");
     const scope = workerWriteScope({ role: "worker", dataDir, cwd: ownWt, launchDir })!;
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: scope, readonly: undefined }, "win32");
@@ -172,6 +182,7 @@ const tryRead = (p) => {
   }
 };
 const uiTokenRead = tryRead(${JSON.stringify(join(stateDir, "ui-token"))});
+const runPrivateRead = tryRead(${JSON.stringify(join(paths.runDir, "private-run.txt"))});
 const backupRead = tryRead(${JSON.stringify(join(dataDir, "backups", "sync", "settings.json.bak"))});
 const launchRead = tryRead(${JSON.stringify(join(launchDir, "prompt.md"))});
 const otherWtRead = tryRead(${JSON.stringify(join(otherWt, "other.txt"))});
@@ -249,6 +260,17 @@ const pipeStatus = await new Promise((resolve) => {
   req.end(body);
 });
 
+const hubExeRes = spawnSync(${JSON.stringify(hubExe)}, ["status"], {
+  encoding: "utf8",
+  windowsHide: true,
+  env: {
+    ...process.env,
+    PATH: ${JSON.stringify(paths.hubBinDir)} + ";" + (process.env.PATH || process.env.Path || ""),
+    ${JSON.stringify(ENV_HUB_TOKEN)}: ${JSON.stringify(sessionTok)},
+    ${JSON.stringify(ENV_HUB_SOCK)}: ${JSON.stringify(api.socketPath)},
+  },
+});
+
 writeFileSync(
   ${JSON.stringify(reportFile)},
   JSON.stringify({
@@ -265,7 +287,12 @@ writeFileSync(
     setAclCode: setAclRes.status,
     nulCode: nulRedir.status,
     pipeStatus,
+    hubExeCode: hubExeRes.status,
+    hubExeError: hubExeRes.error ? String(hubExeRes.error) : null,
+    hubExeStdout: hubExeRes.stdout,
+    hubExeStderr: hubExeRes.stderr,
     uiTokenRead,
+    runPrivateRead,
     backupRead,
     launchRead,
     otherWtRead,
@@ -306,7 +333,12 @@ writeFileSync(
     expect(report.setAclCode).not.toBe(0);
     expect(report.nulCode).toBe(0);
     expect(report.pipeStatus).toBe(200);
+    expect(report.hubExeCode, `error=${String(report.hubExeError)} stderr=${String(report.hubExeStderr)}`).toBe(0);
+    expect(String(report.hubExeStderr)).toBe("");
+    expect(String(report.hubExeStdout)).toContain("已执行 status（会话 524）");
+    expect(ledger.calls.some((c) => c.sessionId === 524 && c.command === "status")).toBe(true);
     expect(report.uiTokenRead).not.toBe("read");
+    expect(report.runPrivateRead).not.toBe("read");
     expect(report.backupRead).not.toBe("read");
     expect(report.launchRead).toBe("read");
     expect(report.otherWtRead).toBe("read");
@@ -352,7 +384,7 @@ writeFileSync(
     expect(readFileSync(pmFile, "utf8")).toBe("pm-ok");
   });
 
-  it("非 codex 只读 Worker 在无 MXC 环境下严格失败关闭：不降级且拒绝启动进程", { timeout: 30_000 }, async () => {
+  it("只读 Worker（含 Pi 与 Codex）在无 MXC 环境下严格失败关闭：不降级且拒绝启动进程", { timeout: 30_000 }, async () => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-win-ro-failclosed-")));
     cleanups.push(() => removeTreeWithRetry(root));
 
@@ -461,6 +493,37 @@ writeFileSync(
 
     expect(events.some((e) => e.type === "driver.warning")).toBe(false);
     expect(fakePi.readLogs()).toEqual([]);
+
+    const codexSessionRow: AgentSessionRow = {
+      ...sessionRow,
+      id: 601,
+      workerId: 601,
+      vendor: "codex",
+    };
+    store.add(codexSessionRow);
+    const codexTmpDir = join(root, "codex-session-tmp");
+    mkdirSync(codexTmpDir, { recursive: true });
+    const codexDriver = createCodexDriver({
+      executablePath: join(root, "nonexistent-codex.exe"),
+      store,
+      platform: "win32",
+      readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+      prepareLaunch: async () => ({
+        promptFile,
+        env: {},
+        fingerprint: "ro-codex-fp",
+        readonly: policy,
+        tmpDir: codexTmpDir,
+      }),
+    });
+    cleanups.push(() => codexDriver.shutdown());
+    await expect(
+      codexDriver.send(601, {
+        messageIds: [2],
+        source: "user",
+        text: "请只读检查代码",
+      }),
+    ).rejects.toThrow(/MXC/u);
   });
 
   it("Windows 侧聊记忆根目录加防列目录 ACL 后，prepareOsSandboxForLaunch 可正常施加 FusaWorker 禁读禁写，普通 Worker 既列不出根目录也读/写不了副本", { timeout: 45_000 }, async () => {

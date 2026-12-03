@@ -29,7 +29,7 @@
       "cliKind": "real",
       "modelBackend": "mock_llm",
       "workflowOrCommand": ".github/workflows/windows.yml",
-      "scope": "Real codex and pi CLIs inside fusa-run.exe against loopback mock LLM, plus core unit and sandbox integration tests."
+      "scope": "Real codex, pi, claude, and deepseek CLIs via fusa-supervisor and fusa-run.exe against loopback mock LLM, plus fusa-supervisor/fusa-win-helper Rust tests, core unit tests, and Windows ACL/sandbox integration tests."
     },
     {
       "id": "nightly-real-cli",

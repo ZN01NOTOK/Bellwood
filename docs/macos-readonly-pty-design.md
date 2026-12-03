@@ -94,7 +94,7 @@ All eight vendors in `src/shared/vendors.ts` are covered through one unified rea
 | `agy`, `deepseek`, `cursor`, `opencode`, `kimi` | `"os_sandbox"` | `AcpSessionDriver.#wrapLaunch` -> `wrapInReadonlyOsSandbox` -> `readonlySeatbeltProfile` -> `readonlySeatbeltDeviceRules()` | `wrapInReadonlyOsSandbox` -> `readonlyBwrapArgs` (`--dev-bind /dev /dev`) | `wrapInReadonlyOsSandbox` -> `wrapReadonlyWithWin32Mxc` (ConPTY, fail-closed without MXC) |
 | `pi` | `"os_sandbox"` | `src/vendors/pi/launch.ts` -> `wrapInReadonlyOsSandbox` -> `readonlySeatbeltProfile` -> `readonlySeatbeltDeviceRules()` | `wrapInReadonlyOsSandbox` -> `readonlyBwrapArgs` | `wrapInReadonlyOsSandbox` -> `wrapReadonlyWithWin32Mxc` |
 | `claude` | `"settings"` | Native Claude Code sandbox (`src/vendors/claude/readonly-settings.ts`) | Native Claude Code sandbox | `wrapInReadonlyOsSandbox` -> `wrapReadonlyWithWin32Mxc` |
-| `codex` | `"driver"` | Native Codex read-only profile (`src/vendors/codex/protocol.ts`) | Native Codex read-only profile | Native Codex read-only profile |
+| `codex` | `"driver"` | Native Codex read-only profile (`src/vendors/codex/protocol.ts`) | Native Codex read-only profile | `wrapInReadonlyOsSandbox` -> `wrapReadonlyWithWin32Mxc` |
 
 - **Non-vendor consumers.** Router sessions (`src/daemon/router/sandbox.ts`), watch commands (`src/daemon/watches/launch.ts`), and stdio MCP annotation probes (`src/daemon/driver/mcp-probe.ts`) also call `wrapInReadonlyOsSandbox` and inherit the fix automatically.
 - **Platform abstraction (`src/daemon/platform/index.ts`).** Platform-specific Windows MXC and helper execution remain isolated under `src/daemon/platform/win32/`, while `src/daemon/driver/write-scope.ts` selects the backend from `OS_SANDBOX_BACKENDS`.

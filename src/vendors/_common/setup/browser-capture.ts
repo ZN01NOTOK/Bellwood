@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, posix, win32 } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import { PROVIDER_AUTH_URL_MAX_CHARS } from "../../../shared/index.ts";
+import { envValueCaseInsensitive, mergeEnvCaseAware } from "../../../shared/paths.ts";
 import { writeExecutableFileAtomicSync } from "../../../daemon/platform/index.ts";
 
 const ANSI_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))/gu;
@@ -175,27 +176,27 @@ export function createBrowserCaptureSession(options: {
 
   return {
     applyEnv(baseEnv, envOpts) {
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(baseEnv)) {
-        if (v !== undefined) out[k] = v;
-      }
-      out.BROWSER = browserLauncherPath;
-      out.FUSA_CAPTURE_NODE = execPath;
-      out.FUSA_CAPTURE_SCRIPT = captureScriptFile;
-      out.FUSA_CAPTURE_OUT = capturedFile;
-      out.FUSA_CAPTURE_MAX_CHARS = String(PROVIDER_AUTH_URL_MAX_CHARS);
+      const overrides: Record<string, string> = {
+        BROWSER: browserLauncherPath,
+        FUSA_CAPTURE_NODE: execPath,
+        FUSA_CAPTURE_SCRIPT: captureScriptFile,
+        FUSA_CAPTURE_OUT: capturedFile,
+        FUSA_CAPTURE_MAX_CHARS: String(PROVIDER_AUTH_URL_MAX_CHARS),
+      };
 
       if (envOpts?.interceptSystemOpeners !== false && platform !== "win32") {
-        const sep = platform === "win32" ? win32.delimiter : posix.delimiter || delimiter;
-        const currentPath = out.PATH ?? "";
-        out.PATH = currentPath ? `${openersDir}${sep}${currentPath}` : openersDir;
+        const sep = posix.delimiter || delimiter;
+        const currentPath = baseEnv.PATH ?? "";
+        overrides.PATH = currentPath ? `${openersDir}${sep}${currentPath}` : openersDir;
       }
       if (envOpts?.fakeNodeTty) {
         const quotedShim = ttyShimFile.includes(" ") ? `"${ttyShimFile}"` : ttyShimFile;
-        const existingOpts = out.NODE_OPTIONS?.trim() ?? "";
-        out.NODE_OPTIONS = existingOpts ? `${existingOpts} --require ${quotedShim}` : `--require ${quotedShim}`;
+        const rawNodeOpts =
+          platform === "win32" ? envValueCaseInsensitive(baseEnv, "NODE_OPTIONS") : baseEnv.NODE_OPTIONS;
+        const existingOpts = rawNodeOpts?.trim() ?? "";
+        overrides.NODE_OPTIONS = existingOpts ? `${existingOpts} --require ${quotedShim}` : `--require ${quotedShim}`;
       }
-      return out;
+      return mergeEnvCaseAware(baseEnv, overrides, platform === "win32" ? "win32" : "darwin");
     },
     pollOnce,
     dispose() {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LedgerRequestError, SELF_RELOAD_DRAIN_MAX_MS, SELF_RELOAD_QUIET_MS, SELF_RELOAD_RECHECK_MS } from "../shared/index.ts";
 import { formatClock } from "./ledger/worker-activity.ts";
-import { createBusySessions, createSelfReload, createStagedWebBuild, describeSelfReload, type BuildOutcome, type SelfReloadOptions } from "./self-reload.ts";
+import { createBusySessions, createSelfReload, createStagedWebBuild, describeSelfReload, quoteStagedBuildArg, type BuildOutcome, type SelfReloadOptions } from "./self-reload.ts";
 
 /** 可控的“全库忙不忙”和账本变化。 */
 function harness(overrides: Partial<SelfReloadOptions> = {}) {
@@ -489,5 +489,20 @@ if (process.argv.includes("FAIL")) { console.error("boom"); process.exit(1); }`,
     expect(readFileSync(join(root, "dist", "web", "index.html"), "utf8")).toBe("old");
     expect(readdirSync(join(root, "dist"))).toEqual(["web"]);
     expect(make()!.recover()).toBeNull();
+  });
+
+  it("quoteStagedBuildArg matches cmd.exe, PowerShell, and POSIX shell quoting rules", () => {
+    expect(quoteStagedBuildArg("C:\\Users\\Alice Smith\\dist\\.web-reload-next", "C:\\Windows\\System32\\cmd.exe", "win32")).toBe(
+      '"C:\\Users\\Alice Smith\\dist\\.web-reload-next"',
+    );
+    expect(quoteStagedBuildArg("C:\\Users\\O'Brien\\dist\\.web-reload-next", "C:\\Program Files\\PowerShell\\7\\pwsh.exe", "win32")).toBe(
+      "'C:\\Users\\O''Brien\\dist\\.web-reload-next'",
+    );
+    expect(quoteStagedBuildArg("C:\\Users\\O'Brien\\dist\\.web-reload-next", "C:\\Program Files\\Git\\bin\\bash.exe", "win32")).toBe(
+      "'C:\\Users\\O'\\''Brien\\dist\\.web-reload-next'",
+    );
+    expect(quoteStagedBuildArg("/tmp/o'brien/.web-reload-next", "/bin/sh", "darwin")).toBe(
+      "'/tmp/o'\\''brien/.web-reload-next'",
+    );
   });
 });

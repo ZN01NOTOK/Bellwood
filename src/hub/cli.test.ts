@@ -11,6 +11,7 @@ import {
   AGENT_VENDORS,
   ALL_EFFORTS,
   ASK_BODY_MAX_CHARS,
+  ENV_HUB_SESSION_GRANT,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
   HUB_COMMAND,
@@ -1122,6 +1123,43 @@ process.exitCode = await runHub({ argv: process.argv.slice(1), env: process.env,
       expect(r.status).toBe(HUB_EXIT.usage);
       expect(r.stderr).not.toMatch(/\n\s+at /);
       expect(r.stderr).not.toContain("bad\ntoken");
+    });
+
+    it("falls back to HUB_SESSION_GRANT only when HUB_TOKEN is missing or empty, and keeps strict HUB_TOKEN priority", async () => {
+      const missingToken = await hub(["status"], {
+        env: { ...env, [ENV_HUB_TOKEN]: undefined, [ENV_HUB_SESSION_GRANT]: token },
+      });
+      expect(missingToken.code).toBe(HUB_EXIT.ok);
+
+      const emptyToken = await hub(["status"], {
+        env: { ...env, [ENV_HUB_TOKEN]: "", [ENV_HUB_SESSION_GRANT]: token },
+      });
+      expect(emptyToken.code).toBe(HUB_EXIT.ok);
+
+      const otherSessionToken = tokens.issue(999);
+      const tokenWins = await hub(["status"], {
+        env: { ...env, [ENV_HUB_TOKEN]: token, [ENV_HUB_SESSION_GRANT]: otherSessionToken },
+      });
+      expect(tokenWins.code).toBe(HUB_EXIT.ok);
+      expect(ledger.calls.at(-1)?.sessionId).toBe(42);
+
+      const callsBeforeBad = ledger.calls.length;
+      const illegalPrimaryNoFallback = await hub(["status"], {
+        env: { ...env, [ENV_HUB_TOKEN]: "bad\ntoken", [ENV_HUB_SESSION_GRANT]: token },
+      });
+      expect(illegalPrimaryNoFallback.code).toBe(HUB_EXIT.usage);
+      expect(illegalPrimaryNoFallback.stderr).toContain(ENV_HUB_TOKEN);
+      expect(illegalPrimaryNoFallback.stderr).not.toContain("bad\ntoken");
+      expect(ledger.calls).toHaveLength(callsBeforeBad);
+
+      const illegalGrant = await hub(["status"], {
+        env: { ...env, [ENV_HUB_TOKEN]: undefined, [ENV_HUB_SESSION_GRANT]: "bad grant\nvalue" },
+      });
+      expect(illegalGrant.code).toBe(HUB_EXIT.usage);
+      expect(illegalGrant.stderr).toContain(ENV_HUB_SESSION_GRANT);
+      expect(illegalGrant.stderr).not.toContain("bad grant");
+      expect(illegalGrant.stderr).not.toMatch(/\n\s+at /);
+      expect(ledger.calls).toHaveLength(callsBeforeBad);
     });
 
     it("不认识的参数、缺值、布尔参数带值：中文，不带 node 的英文原文", async () => {

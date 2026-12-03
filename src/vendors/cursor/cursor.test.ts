@@ -411,6 +411,7 @@ describe("cursor driver：ACP 常驻会话、阻塞扩展拦截、session/load �
     executablePath?: string;
     row?: Partial<AgentSessionRow>;
     readonlyWorker?: boolean;
+    readonlySecretPaths?: string[];
     readonlySpawn?: AcpDriverOptions["readonlySpawn"];
   } = {}) {
     const cwd = join(dir, "workspace");
@@ -494,7 +495,7 @@ child.on("exit", (code, sig) => {
       return {
         ...base,
         readonly: {
-          secretPaths: [join(homeDir, ".cursor", "auth.json")],
+          secretPaths: options.readonlySecretPaths ?? [join(homeDir, ".cursor", "auth.json")],
           secretGlobs: ["**/.env"],
           connectors: { extraAllow: [], deny: [] },
           dataDirScope: dataDirReadScope({ dataDir: join(dir, "data"), launchDir: join(dir, "data", "state", "launch", "1") }),
@@ -934,6 +935,47 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     await h.driver.send(1, { messageIds: [3], source: "user", text: "third" });
     const third = await h.waitForTurnEnd(3);
     expect(third).toMatchObject({ ok: true });
+  });
+
+  it("V-06: read-only Cursor sandbox allows reading its own auth.json/auth.dpapi while keeping other vendors' secrets denied", async () => {
+    const prevHome = process.env.HOME;
+    const fakeHome = join(dir, "cursor-home");
+    mkdirSync(join(fakeHome, ".cursor"), { recursive: true });
+    mkdirSync(join(fakeHome, ".config", "cursor"), { recursive: true });
+    mkdirSync(join(fakeHome, ".codex"), { recursive: true });
+    const ownAuth = join(fakeHome, ".cursor", "auth.json");
+    const ownDpapi = join(fakeHome, ".cursor", "auth.dpapi");
+    const ownConfigAuth = join(fakeHome, ".config", "cursor", "auth.json");
+    const otherSecret = join(fakeHome, ".codex", "auth.json");
+    for (const f of [ownAuth, ownDpapi, ownConfigAuth, otherSecret]) writeFileSync(f, "{}");
+
+    process.env.HOME = fakeHome;
+    try {
+      let captured: ReadonlySandboxInput | null = null;
+      const h = setupHarness({
+        readonlyWorker: true,
+        readonlySecretPaths: [ownAuth, ownDpapi, ownConfigAuth, otherSecret],
+        script: { turns: [{ textChunks: ["ok"] }] },
+        readonlySpawn: (base, input) => {
+          captured = input;
+          return { ...base, osSandboxed: true };
+        },
+      });
+      await h.driver.send(1, { messageIds: [1], source: "user", text: "inspect" });
+      await h.waitForTurnEnd(1);
+
+      expect(captured).not.toBeNull();
+      expect(captured!.readableFiles).toEqual(
+        expect.arrayContaining([realpathSync.native(ownAuth), realpathSync.native(ownDpapi), realpathSync.native(ownConfigAuth)]),
+      );
+      expect(captured!.secretPaths).not.toContain(realpathSync.native(ownAuth));
+      expect(captured!.secretPaths).not.toContain(realpathSync.native(ownDpapi));
+      expect(captured!.secretPaths).not.toContain(realpathSync.native(ownConfigAuth));
+      expect(captured!.secretPaths).toContain(realpathSync.native(otherSecret));
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+    }
   });
 });
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";

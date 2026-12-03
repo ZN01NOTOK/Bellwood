@@ -1,7 +1,7 @@
 import type { AgentSessionRow, SessionId, TokenUsage } from "../../shared/domain.ts";
 import type { LaunchFiles } from "../../shared/driver.ts";
 import type { ForkHandle, ForkerKind } from "../../shared/handover.ts";
-import { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
+import { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
 import { isAgentVendor } from "../../shared/vendors.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
 
@@ -44,7 +44,7 @@ export function findForker(registry: ForkerRegistry, vendor: string, id: string)
 }
 
 export function withoutHubEnv(launch: LaunchFiles): LaunchFiles {
-  const { [ENV_HUB_TOKEN]: _token, [ENV_HUB_SOCK]: _sock, ...env } = launch.env;
+  const { [ENV_HUB_TOKEN]: _token, [ENV_HUB_SESSION_GRANT]: _grant, [ENV_HUB_SOCK]: _sock, ...env } = launch.env;
   return { ...launch, env };
 }
 

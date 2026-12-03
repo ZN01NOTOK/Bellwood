@@ -220,6 +220,7 @@ export interface AcpTrackedToolCall {
 export interface AcpDriverConfig {
   vendor: AgentVendor;
   launchArgs: readonly string[] | ((context: AcpLaunchContext) => readonly string[]);
+  launchEnv?: (context: AcpLaunchContext) => Record<string, string>;
   clientInfo?: Implementation;
   clientCapabilities?: ClientCapabilities;
   authenticate?: AcpAuthConfig;

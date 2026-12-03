@@ -172,6 +172,8 @@ async function prepareRouterLaunch(
     stateDir,
     protectedRoots: options.protectedRoots?.(),
     homeDir: env.homeDir,
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.workerPlatform ? { platform: options.workerPlatform } : {}),
     osSandboxed: options.osSandboxed,
     tokens: options.tokens,
     hubSock: options.hubSock,
@@ -197,7 +199,9 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       ? options.basePath()
       : (options.basePath ?? process.env.PATH ?? process.env.Path ?? "");
   const homeDir = realpathOr(options.homeDir ?? homedir());
-  const prepareOsSandbox = options.prepareOsSandbox ?? ((input: OsSandboxLaunchPrep) => prepareOsSandboxForLaunch(input));
+  const prepareOsSandbox =
+    options.prepareOsSandbox ??
+    ((input: OsSandboxLaunchPrep) => prepareOsSandboxForLaunch(input, undefined, { env: options.env }));
   const tagNonce = options.sessionTagNonce ?? randomBytes(6).toString("hex");
   let fallbackSideChatMemory: SideChatMemoryStore | undefined;
   const resolveSideChatMemory = (): Pick<SideChatMemoryStore, "root" | "ensureRoot" | "allocate" | "get"> => {
@@ -315,6 +319,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       hubSock,
       stateDir,
       osSandboxed: outerSandbox === "enforced" && osSandboxed,
+      platform: options.workerPlatform ?? process.platform,
     };
     const vendorFiles = buildVendorFiles?.({ ...vendorInput, capabilities });
     const settings = vendorFiles?.settings;

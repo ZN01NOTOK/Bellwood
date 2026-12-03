@@ -524,7 +524,7 @@ describe("new behavior: verification matrix and packaged Feishu quick start (exp
     expect(existsSync(mdPath), "docs/verification-matrix.md must exist").toBe(true);
 
     const workflowVendors = readWorkflowRealCliVendors(join(REPO_ROOT, ".github", "workflows"));
-    expect(workflowVendors["windows.yml"]).toEqual(["codex", "pi"]);
+    expect(workflowVendors["windows.yml"]).toEqual(["claude", "codex", "deepseek", "pi"]);
     expect(workflowVendors["nightly.yml"]).toEqual(["claude", "codex", "deepseek", "pi"]);
 
     const matrix = parseVerificationMatrix(JSON.parse(readFileSync(jsonPath, "utf8")) as unknown);
@@ -581,10 +581,10 @@ describe("regression: unchanged Feishu runtime, Settings UI, and CI workflow fac
     const windowsWf = parseYaml(readFileSync(join(REPO_ROOT, ".github", "workflows", "windows.yml"), "utf8")) as {
       jobs: Record<string, { steps?: Array<{ env?: Record<string, string> }> }>;
     };
-    const winEnv = (windowsWf.jobs["windows-helper-and-integration"]?.steps ?? [])
+    const winEnv = (windowsWf.jobs["windows-real-cli-mock-llm"]?.steps ?? [])
       .map((s) => s.env?.["BELLWOOD_REQUIRE_REAL_CLI"])
       .find(Boolean);
-    expect(winEnv).toBe("codex,pi");
+    expect(winEnv).toBe("codex,pi,claude,deepseek");
 
     const nightlyWf = parseYaml(readFileSync(join(REPO_ROOT, ".github", "workflows", "nightly.yml"), "utf8")) as {
       jobs: Record<string, { steps?: Array<{ env?: Record<string, string> }> }>;
@@ -649,7 +649,7 @@ describe("regression: review blocker fixes (commit-bound runs, strict live_servi
     expect(wfPlatforms["check.yml"]).toEqual(["linux"]);
     expect(wfPlatforms["macos.yml"]).toEqual(["macos"]);
     const wfRealCliPlatforms = readWorkflowRealCliPlatforms(join(REPO_ROOT, ".github", "workflows"));
-    expect(wfRealCliPlatforms["windows.yml"]).toEqual({ windows: ["codex", "pi"] });
+    expect(wfRealCliPlatforms["windows.yml"]).toEqual({ windows: ["claude", "codex", "deepseek", "pi"] });
     expect(wfRealCliPlatforms["nightly.yml"]).toEqual({ linux: ["claude", "codex", "deepseek", "pi"] });
 
     const base = buildValidMatrix();

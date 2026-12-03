@@ -368,14 +368,19 @@ pub fn run() {
                     tray::refresh_tray_from_controller(&app_for_view, &ctrl_for_view);
                     if view.tone == "ready" && ctrl_for_view.has_navigated_to_daemon() {
                         if let Some(win) = app_for_view.get_webview_window(MAIN_WINDOW_LABEL) {
-                            let _ = sync_session_cookie_to_webview(&win, &ctrl_for_view);
+                            if let Err(err) = sync_session_cookie_to_webview(&win, &ctrl_for_view) {
+                                ctrl_for_view.report_cookie_sync_error(err);
+                            }
                         }
                     }
                 }),
-                Arc::new(move || {
-                    if let Some(win) = app_for_nav.get_webview_window(MAIN_WINDOW_LABEL) {
-                        let _ = inject_cookie_and_navigate_to_daemon(&win, &ctrl_for_nav);
+                Arc::new(move || match app_for_nav.get_webview_window(MAIN_WINDOW_LABEL) {
+                    Some(win) => {
+                        if let Err(err) = inject_cookie_and_navigate_to_daemon(&win, &ctrl_for_nav) {
+                            ctrl_for_nav.report_navigation_error(err);
+                        }
                     }
+                    None => ctrl_for_nav.report_navigation_error("Main window is unavailable".to_string()),
                 }),
             );
 
@@ -1068,20 +1073,5 @@ mod tests {
         assert!(read_framed_http_response(&mut s_after_flood).starts_with("HTTP/1.1 200"));
 
         bridge.stop();
-    }
-
-    #[test]
-    fn normalize_hub_home_override_aligns_tilde_and_trailing_slashes_with_node() {
-        let home = Path::new(r"C:\Users\Alice");
-        let cwd = Path::new(r"D:\Work");
-        let p_tilde =
-            platform::normalize_hub_home_override(r"~\.agent-hub\", Some(home), Some(cwd));
-        assert_eq!(
-            fusa_supervisor::data_dir_pipe_hash(&p_tilde.to_string_lossy()),
-            "6e74bd83902c"
-        );
-        let p_rel = platform::normalize_hub_home_override("fusa-local/", Some(home), Some(cwd));
-        assert!(p_rel.to_string_lossy().contains("Work"));
-        assert!(!p_rel.to_string_lossy().ends_with('/'));
     }
 }

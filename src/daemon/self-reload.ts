@@ -1,5 +1,5 @@
 // Waits for the whole daemon to go idle, then restarts via the supervisor's reload exit code. After SELF_RELOAD_DRAIN_MAX_MS it only waits for turns that would not be replayed after restart.
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   LedgerRequestError,
@@ -15,7 +15,8 @@ import {
 import type { SelfReloadState, SelfReloadStatus } from "../shared/api.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
 import { formatClock } from "./ledger/worker-activity.ts";
-import { runSetupCommand } from "./setup/setup.ts";
+import { renameSyncWithWindowsRetry } from "./platform/index.ts";
+import { resolveSetupShell, runSetupCommand } from "./setup/setup.ts";
 
 export type BuildOutcome = { ok: true } | { ok: false; reason: string };
 
@@ -336,7 +337,22 @@ export function createBusySessions(): BusySessions {
   };
 }
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+export function quoteStagedBuildArg(
+  value: string,
+  shellProgram: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32") {
+    const lower = basename(shellProgram.replace(/\\/g, "/")).toLowerCase();
+    if (lower === "cmd" || lower === "cmd.exe") {
+      return `"${value.replaceAll('"', '""')}"`;
+    }
+    if (lower === "pwsh" || lower === "pwsh.exe" || lower === "powershell" || lower === "powershell.exe") {
+      return `'${value.replaceAll("'", "''")}'`;
+    }
+  }
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
 
 export interface StagedWebBuildOptions {
   repoDir: string;
@@ -372,7 +388,8 @@ export function createStagedWebBuild(options: StagedWebBuildOptions): StagedWebB
   const staging = join(parent, `.${basename(options.staticDir)}-reload-next`);
   const ready = join(parent, `.${basename(options.staticDir)}-reload-ready`);
   const previous = join(parent, `.${basename(options.staticDir)}-reload-prev`);
-  const command = `${options.command ?? "pnpm build"} --outDir ${shellQuote(staging)} --emptyOutDir`;
+  const resolvedShell = resolveSetupShell("", options.baseEnv ?? process.env);
+  const command = `${options.command ?? "pnpm build"} --outDir ${quoteStagedBuildArg(staging, resolvedShell.program)} --emptyOutDir`;
   const log = options.log ?? ((line) => console.error(line));
   const entryExists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
   const removeDir = (path: string) => rmSync(path, { recursive: true, force: true });
@@ -381,12 +398,12 @@ export function createStagedWebBuild(options: StagedWebBuildOptions): StagedWebB
     const hadCurrent = entryExists(options.staticDir);
     if (hadCurrent) {
       removeDir(previous);
-      renameSync(options.staticDir, previous);
+      renameSyncWithWindowsRetry(options.staticDir, previous);
     }
     try {
-      renameSync(ready, options.staticDir);
+      renameSyncWithWindowsRetry(ready, options.staticDir);
     } catch (error) {
-      if (hadCurrent) renameSync(previous, options.staticDir);
+      if (hadCurrent) renameSyncWithWindowsRetry(previous, options.staticDir);
       throw error;
     }
     removeDir(previous);
@@ -402,7 +419,7 @@ export function createStagedWebBuild(options: StagedWebBuildOptions): StagedWebB
   };
   const recoverAtStartup = (): string | null => {
     // A crash between the two renames in apply() leaves the live build only under `previous`.
-    if (!entryExists(options.staticDir) && entryExists(previous)) renameSync(previous, options.staticDir);
+    if (!entryExists(options.staticDir) && entryExists(previous)) renameSyncWithWindowsRetry(previous, options.staticDir);
     if (entryExists(ready)) {
       if (readyIsStale()) {
         removeDir(ready);
@@ -433,7 +450,7 @@ export function createStagedWebBuild(options: StagedWebBuildOptions): StagedWebB
       });
       const aborted = outcome.kind === "stopped" || signal.aborted;
       if (outcome.kind === "ok" && !aborted && existsSync(join(staging, "index.html"))) {
-        renameSync(staging, ready);
+        renameSyncWithWindowsRetry(staging, ready);
         return { ok: true };
       }
       if (!aborted) removeDir(staging);

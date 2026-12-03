@@ -284,6 +284,25 @@ impl DesktopController {
         self.navigated_to_daemon.load(Ordering::SeqCst)
     }
 
+    pub fn report_navigation_error(&self, detail: String) {
+        self.reset_navigation_flag();
+        self.supervisor
+            .log_event(&format!("Desktop navigation failed: {detail}"));
+        self.set_view(BootstrapViewModel {
+            tone: "error".to_string(),
+            title: "Unable to open workbench".to_string(),
+            detail: String::new(),
+            error: Some(detail),
+            can_retry: true,
+            can_open_logs: true,
+        });
+    }
+
+    pub fn report_cookie_sync_error(&self, detail: String) {
+        self.supervisor
+            .log_event(&format!("Desktop session cookie sync failed: {detail}"));
+    }
+
     pub fn spawn_bootstrap_workflow(self: &Arc<Self>) {
         if self
             .workflow_running
@@ -388,5 +407,39 @@ process.stdout.write(`${JSON.stringify(summary)}\n`);
             "preflight PATH must not expose win_helpers_dir ({}), got PATH={child_path}",
             bin_dir.display()
         );
+    }
+
+    #[test]
+    fn report_navigation_error_resets_flag_and_exposes_retry_button() {
+        let tmp = TempDir::new().unwrap();
+        let cfg = NativeRuntimeConfig {
+            app_data_dir: tmp.path().join("app"),
+            hub_home_dir: tmp.path().join("hub"),
+            node_exe_path: tmp.path().join("node.exe"),
+            daemon_root_dir: tmp.path().join("daemon"),
+            win_helpers_dir: tmp.path().join("bin"),
+            manifest_path: None,
+            extra_envs: Vec::new(),
+        };
+        let ctrl = DesktopController::new(cfg).unwrap();
+        let emitted = Arc::new(Mutex::new(Vec::<BootstrapViewModel>::new()));
+        let emitted_clone = Arc::clone(&emitted);
+        ctrl.set_callbacks(
+            Arc::new(move |view| emitted_clone.lock().unwrap().push(view)),
+            Arc::new(|| {}),
+        );
+
+        ctrl.trigger_navigate_to_workspace();
+        assert!(ctrl.has_navigated_to_daemon());
+
+        ctrl.report_navigation_error("WebView2 set_cookie failed".to_string());
+        assert!(!ctrl.has_navigated_to_daemon());
+        let view = ctrl.current_view();
+        assert_eq!(view.tone, "error");
+        assert!(view.can_retry);
+        assert_eq!(view.error.as_deref(), Some("WebView2 set_cookie failed"));
+        assert_eq!(emitted.lock().unwrap().last(), Some(&view));
+        let log = fs::read_to_string(ctrl.supervisor.host_log_path()).unwrap_or_default();
+        assert!(log.contains("WebView2 set_cookie failed"));
     }
 }

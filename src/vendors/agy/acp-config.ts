@@ -35,7 +35,7 @@ import { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 export { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
 import { agyComposerBase } from "./composer.ts";
-import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace } from "./launch-workspace.ts";
+import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace, writeAgyHookScript } from "./launch-workspace.ts";
 import { agyHomePaths } from "./paths.ts";
 import {
   AGY_READABLE_SECRET_HOME_PATHS,
@@ -44,7 +44,7 @@ import {
   AGY_RUNTIME_FILES_LEGACY,
 } from "./readonly.ts";
 import { AGY_RULES_WORKSPACE_DIR, agyRuleBudgetWarning } from "./rules.ts";
-import agySpec from "./spec.ts";
+import agySpec, { AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 import { classifyAgyStandaloneReply, createAgyPromptOutcomeWatch } from "./turn-outcome.ts";
 
 export interface AgyAcpDriverOptions extends Omit<AcpDriverOptions, "executablePath"> {
@@ -56,6 +56,7 @@ export interface AgyWorkspaceHooksOptions {
   readonly: boolean;
   readonlyPolicy?: ReadonlyPolicy;
   readonlyPlanPath?: string;
+  hooksDir?: string;
   capabilities?: SessionCapabilities;
   platform?: NodeJS.Platform;
 }
@@ -105,18 +106,35 @@ function dirComparisonKey(dir: string): string {
 
 function nodeEvalHookCommand(script: string, platform: NodeJS.Platform = process.platform): string {
   const execPath = process.execPath;
-  if (platform === "win32") return `"${execPath}" -e "${script}"`;
+  if (platform === "win32") {
+    const b64 = Buffer.from(script, "utf8").toString("base64");
+    return `node -e "new Function(Buffer.from('${b64}','base64').toString('utf8'))()"`;
+  }
   return `'${execPath.replaceAll("'", "'\\''")}' -e '${script.replaceAll("'", "'\\''")}'`;
 }
 
-function mcpCallGuardCommand(servers: readonly string[], platform: NodeJS.Platform = process.platform): string {
-  const cfgB64 = Buffer.from(
-    JSON.stringify({
-      servers,
-      reply: { decision: "deny", reason: "This MCP server is disabled for this session." },
-    }),
-    "utf8",
-  ).toString("base64");
+function mcpCallGuardCommand(
+  servers: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  hooksDir?: string,
+): string {
+  const cfg = {
+    servers,
+    reply: { decision: "deny", reason: "This MCP server is disabled for this session." },
+  };
+  if (hooksDir !== undefined) {
+    const source = [
+      'import { readFileSync } from "node:fs";',
+      `const c = ${JSON.stringify(cfg)};`,
+      'let d = {}; try { d = JSON.parse(readFileSync(0, "utf8") || "{}"); } catch {}',
+      'const i = (d.toolCall && d.toolCall.args) || d.tool_input || d.input || d.parameters || {};',
+      'const s = String(i.ServerName || i.serverName || i.server || "").trim();',
+      'if (c.servers.includes(s)) process.stdout.write(`${JSON.stringify(c.reply)}\\n`);',
+      "",
+    ].join("\n");
+    return writeAgyHookScript(hooksDir, "guard-mcp-call.mjs", source, platform);
+  }
+  const cfgB64 = Buffer.from(JSON.stringify(cfg), "utf8").toString("base64");
   const script =
     `const c=JSON.parse(Buffer.from('${cfgB64}','base64').toString('utf8'));` +
     `let d={};try{d=JSON.parse(require('fs').readFileSync(0,'utf8')||'{}')}catch{}` +
@@ -126,7 +144,24 @@ function mcpCallGuardCommand(servers: readonly string[], platform: NodeJS.Platfo
   return nodeEvalHookCommand(script, platform);
 }
 
-function readonlyMcpGuardCommand(path: string | undefined, platform: NodeJS.Platform): string {
+function readonlyMcpGuardCommand(
+  path: string | undefined,
+  platform: NodeJS.Platform,
+  hooksDir?: string,
+): string {
+  if (hooksDir !== undefined) {
+    const source = [
+      'import { readFileSync } from "node:fs";',
+      'import { createRequire } from "node:module";',
+      `const p = ${JSON.stringify(path ?? "")};`,
+      "const require = createRequire(import.meta.url);",
+      "let ok = false;",
+      'try { ok = require(`${p}.cjs`)(JSON.parse(readFileSync(p, "utf8")), JSON.parse(readFileSync(0, "utf8"))); } catch {}',
+      'if (!ok) process.stdout.write(`${JSON.stringify({ decision: "deny", reason: "Read-only MCP policy denied this call." })}\\n`);',
+      "",
+    ].join("\n");
+    return writeAgyHookScript(hooksDir, "guard-readonly-mcp.mjs", source, platform);
+  }
   const encoded = Buffer.from(path ?? "").toString("base64");
   const script =
     `const p=Buffer.from('${encoded}','base64').toString('utf8'),fs=require('fs');` +
@@ -161,7 +196,8 @@ export function agyAdditionalDirs(cwd: string, dirs: readonly string[]): string[
 
 export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Record<string, unknown> {
   const platform = options.platform ?? process.platform;
-  const hooks: Record<string, unknown> = { ...defaultAgyScheduleHooks(platform) };
+  const hooksDir = options.hooksDir;
+  const hooks: Record<string, unknown> = { ...defaultAgyScheduleHooks(platform, hooksDir) };
 
   const deniedServers = [...new Set((options.capabilities?.deny.mcp ?? []).map((s) => s.trim()).filter(Boolean))].sort();
 
@@ -174,7 +210,11 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
           hooks: [
             {
               type: "command",
-              command: denyHookCommand("Read-only workers cannot modify files or spawn subagents.", platform),
+              command: denyHookCommand(
+                "Read-only workers cannot modify files or spawn subagents.",
+                platform,
+                hooksDir ? { hooksDir, fileName: "deny-readonly.mjs" } : undefined,
+              ),
             },
           ],
         },
@@ -183,7 +223,7 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
           hooks: [
             {
               type: "command",
-              command: readonlyMcpGuardCommand(options.readonlyPlanPath, platform),
+              command: readonlyMcpGuardCommand(options.readonlyPlanPath, platform, hooksDir),
             },
           ],
         },
@@ -204,13 +244,17 @@ export function buildAgyWorkspaceHooks(options: AgyWorkspaceHooksOptions): Recor
           hooks: [
             {
               type: "command",
-              command: denyHookCommand("This MCP server is disabled for this session.", platform),
+              command: denyHookCommand(
+                "This MCP server is disabled for this session.",
+                platform,
+                hooksDir ? { hooksDir, fileName: "deny-mcp-server.mjs" } : undefined,
+              ),
             },
           ],
         },
         {
           matcher: "^call_mcp_tool$",
-          hooks: [{ type: "command", command: mcpCallGuardCommand(deniedServers, platform) }],
+          hooks: [{ type: "command", command: mcpCallGuardCommand(deniedServers, platform, hooksDir) }],
         },
       ],
     };
@@ -388,6 +432,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     const target = join(dirname(ctx.files.promptFile), AGY_RULES_WORKSPACE_DIR);
     const hooks = buildAgyWorkspaceHooks({
       readonlyPlanPath: ctx.files.readonly ? join(target, ".agents", "bellwood-readonly-mcp.json") : undefined,
+      hooksDir: join(target, ".agents", "hooks"),
       readonly: ctx.files.readonly !== undefined,
       readonlyPolicy: ctx.files.readonly,
       capabilities: ctx.files.capabilities,
@@ -462,9 +507,13 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
         ];
       },
       readableFiles: (resolvedHome) => {
-        if (process.platform !== "darwin") return [];
         const resolved = effectiveHome(resolvedHome);
-        return AGY_READABLE_SECRET_HOME_PATHS.map((rel) => join(resolved, rel));
+        return [
+          ...AGY_OAUTH_CREDENTIAL_RELS.map((rel) => join(resolved, rel)),
+          ...(process.platform === "darwin"
+            ? AGY_READABLE_SECRET_HOME_PATHS.map((rel) => join(resolved, rel))
+            : []),
+        ];
       },
     },
     errors: {

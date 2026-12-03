@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,7 @@ import {
 } from "../../shared/limits.ts";
 import type { CanonicalMcpServer } from "../../vendors/daemon-types.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
-import { spawnOwnedProcess } from "../platform/index.ts";
+import { removeTreeWithRetry, spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import type { McpListedTool, ReadonlyMcpAnnotationProbeInput } from "./mcp-annotations.ts";
 import { ambiguousEnv, isNpxCommand } from "./npx-cache.ts";
@@ -227,6 +227,6 @@ export async function probeMcpServer(server: CanonicalMcpServer, input: Readonly
   try {
     return await stdioProbe(server, input, signal, temp);
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    await removeTreeWithRetry(temp, { repairPosixPermissions: true });
   }
 }

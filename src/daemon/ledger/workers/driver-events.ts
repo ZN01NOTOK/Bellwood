@@ -76,7 +76,7 @@ function onTurnOutcome(
 ): void {
   const worker = workerRow(w, workerId);
   if (worker === null) return;
-  if (worker.status === "ended" || session.status === "ended") {
+  if (worker.status === "ended") {
     clearEndedSessionIn(w, p, session);
     return;
   }
@@ -152,7 +152,7 @@ export function settleTurn(
 ): void {
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   const worker = workerRow(w, session.workerId);
-  if (worker === null || worker.status === "ended" || session.status === "ended") {
+  if (worker === null || worker.status === "ended") {
     clearEndedSessionIn(w, p, session);
     return;
   }
@@ -169,7 +169,7 @@ export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessio
   const conversationId = session.conversationId;
   const worker = workerRow(w, workerId);
   if (worker === null) return;
-  if (worker.status === "ended" || session.status === "ended") {
+  if (worker.status === "ended") {
     clearEndedSessionIn(w, p, session);
     return;
   }

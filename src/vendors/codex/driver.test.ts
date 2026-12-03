@@ -20,6 +20,8 @@ import {
   type SessionId,
   type SessionStore,
 } from "../../shared/index.ts";
+import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/win32/mxc-readonly.ts";
+import type { ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
 import { createCodexDriver, type CodexDriver, type CodexDriverOptions } from "./driver.ts";
 import { buildSandboxPolicy, decideFileChangeApproval, extractFileChangePaths } from "./protocol.ts";
 import { makePersonaFixture, type PersonaFixture } from "../../daemon/driver/persona-fixture.ts";
@@ -666,7 +668,8 @@ function makeCodexHarness(
       FAKE_CODEX_SCRIPT: scriptFile,
       ...(options.probeInDataDir ? { FAKE_CODEX_PROBE: join(dataDir, options.probeInDataDir) } : {}),
     },
-    // 默认在协议单测里模拟不包外层进程沙箱（测 codex 自己的沙箱参数与审批逻辑），免得受宿主/嵌套沙箱影响；真包沙箱的用例传 writeScopeSpawn: undefined
+    // 默认在协议单测里模拟 macOS 且不包外层进程沙箱（测 codex 自己的沙箱参数与审批逻辑），免得受宿主/嵌套沙箱影响；真包沙箱的用例显式覆写
+    platform: "darwin",
     writeScopeSpawn: (base) => ({ ...base, osSandboxed: false }),
     ...options.driver,
   });
@@ -2184,12 +2187,232 @@ describe("codex-protocol 可写范围纯函数", () => {
     expect(decideFileChangeApproval({ paths: ["a.txt"], grantRoot: "/tmp" }, context)).toBe("accept");
   });
 
-  it("sandboxPolicy：包进了 OS 沙箱用 externalSandbox；只读不给（沿用线程的权限档）；PM 无 writeScope 用 dangerFullAccess；vendor_only Worker 用 workspaceWrite", () => {
+  it("sandboxPolicy：包进了 OS 沙箱（含 Windows MXC 只读）用 externalSandbox；原生只读不给（沿用线程的权限档）；PM 无 writeScope 用 dangerFullAccess；vendor_only Worker 用 workspaceWrite", () => {
     const session = { cwd: "/Users/u/.agent-hub/worktrees/1/2", addDirs: ["/Users/u/.agent-hub/worktrees/1/3", "/x"] };
     expect(buildSandboxPolicy(session, false, scope, true)).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
-    expect(buildSandboxPolicy(session, true, scope, true)).toBeNull();
+    expect(buildSandboxPolicy(session, true, scope, true)).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
+    expect(buildSandboxPolicy(session, true, scope, false)).toBeNull();
     expect(buildSandboxPolicy(session, false, null, false)).toEqual({ type: "dangerFullAccess" });
     expect(buildSandboxPolicy(session, false, scope, false)).toEqual({ type: "workspaceWrite", networkAccess: true, writableRoots: [session.cwd, "/x"] });
+  });
+});
+
+describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
+  it("fails closed on win32 without MXC without spawning codex and without suggesting codex", async () => {
+    const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: false }));
+    const t = makeCodexHarness({
+      driver: {
+        platform: "win32",
+        readonlySpawn,
+      } as Partial<CodexDriverOptions>,
+    });
+    const s = t.addSession({ role: "worker", pmId: null, workerId: 21 });
+    t.setReadonly(s.id, true);
+
+    await expect(t.driver.send(s.id, user(1, "只读审查"))).rejects.toThrow(/MXC/u);
+    try {
+      await t.driver.send(s.id, user(2, "再试一次"));
+    } catch (err) {
+      expect(String(err)).not.toMatch(/codex/iu);
+    }
+    expect(readonlySpawn).toHaveBeenCalled();
+    expect(t.log()).toEqual([]);
+  });
+
+  it("wraps win32 read-only codex in MXC with own-credential readableFiles only, externalSandbox turn policy, MCP gating, and bridged HUB_SOCK", async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-codex-win-mxc-")));
+    try {
+      const home = join(root, "home");
+      const customCodexHome = join(root, "custom-codex");
+      const dataDir = join(root, "agent-hub");
+      const stateDir = join(dataDir, "state");
+      const workDir = join(root, "repo");
+      const tmpRo = join(root, "ro-tmp");
+      for (const d of [join(home, ".codex"), join(home, ".ssh"), join(home, ".claude"), customCodexHome, stateDir, workDir, tmpRo]) {
+        mkdirSync(d, { recursive: true });
+      }
+      const codexAuth = join(home, ".codex", "auth.json");
+      const codexCreds = join(home, ".codex", ".credentials.json");
+      const customAuth = join(customCodexHome, "auth.json");
+      const customCreds = join(customCodexHome, ".credentials.json");
+      const sshKey = join(home, ".ssh", "id_rsa");
+      const claudeCreds = join(home, ".claude", ".credentials.json");
+      const uiToken = join(stateDir, "ui-token");
+      const repoEnv = join(workDir, ".env");
+      for (const f of [codexAuth, codexCreds, customAuth, customCreds, sshKey, claudeCreds, uiToken, repoEnv]) {
+        writeFileSync(f, "secret");
+      }
+
+      let capturedInput: ReadonlySandboxInput | null = null;
+      const readonlySpawn = vi.fn((base: { command: string; args: string[] }, input: ReadonlySandboxInput) => {
+        capturedInput = input;
+        return { ...base, osSandboxed: true, readonlyMode: "mxc" as const };
+      });
+      const promptFile = join(root, "prompt.md");
+      writeFileSync(promptFile, "你是只读 Worker");
+      const policy = buildReadonlyPolicy({
+        homeDir: home,
+        stateDir,
+        env: { codex_home: customCodexHome },
+        protectedRoots: [dataDir],
+        connectors: { deny: ["jenkins/build", "amplitude/*"], extraAllow: ["slack/read_note"] },
+      });
+      const fakeLogPath = join(root, "fake-codex.log");
+      const fakeScriptPath = join(root, "script.json");
+      writeFileSync(
+        fakeScriptPath,
+        JSON.stringify({
+          turns: [
+            {
+              serverRequests: [
+                { id: 901, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "del a.txt" } },
+                { id: 902, method: "item/fileChange/requestApproval", params: { itemId: "f1", paths: [join(workDir, "a.txt")] } },
+              ],
+              messageDeltas: ["mxc-readonly-ok"],
+            },
+          ],
+        } satisfies FakeCodexScript),
+      );
+      const fakeCodexBin = writeExecutableNodeScript(join(root, "fake-codex"), FAKE_CODEX_SOURCE);
+      const store = new MemorySessionStore();
+      const s = {
+        id: 77,
+        conversationId: 77,
+        role: "worker" as const,
+        pmId: null,
+        workerId: 77,
+        vendor: "codex" as const,
+        vendorSessionId: "",
+        model: null,
+        effort: null,
+        cwd: workDir,
+        addDirs: [],
+        status: "idle" as const,
+        pid: null,
+        hasCompletedTurn: false,
+        generation: 1,
+        usage: { ...EMPTY_TOKEN_USAGE },
+        lastEventAt: null,
+        rateLimit: null,
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      store.add(s);
+      const driver = createCodexDriver({
+        executablePath: fakeCodexBin,
+        store,
+        platform: "win32",
+        homeDir: home,
+        readonlySpawn,
+        env: {
+          FAKE_CODEX_LOG: fakeLogPath,
+          FAKE_CODEX_SCRIPT: fakeScriptPath,
+          codex_home: customCodexHome,
+        },
+        prepareLaunch: async () => ({
+          promptFile,
+          env: {
+            HUB_TOKEN: "tok-win-ro",
+            HUB_SOCK: "\\\\.\\pipe\\fusa-hub-win-ro",
+          },
+          fingerprint: "fp-win-ro",
+          readonly: policy,
+          tmpDir: tmpRo,
+        }),
+      } as CodexDriverOptions);
+      try {
+        const done = new Promise<void>((resolve) => {
+          driver.onEvent((_id, ev) => {
+            if (ev.type === "turn.ended") resolve();
+          });
+        });
+        await expect(driver.send(s.id, user(1, "检查"))).resolves.toEqual({ kind: "written" });
+        await done;
+
+        expect(readonlySpawn).toHaveBeenCalledTimes(1);
+        expect(capturedInput).not.toBeNull();
+        expect(capturedInput!.readableFiles).toEqual(
+          expect.arrayContaining([codexAuth, codexCreds, customAuth, customCreds]),
+        );
+        expect(capturedInput!.readableFiles).not.toContain(sshKey);
+        expect(capturedInput!.readableFiles).not.toContain(claudeCreds);
+        expect(capturedInput!.readableFiles).not.toContain(uiToken);
+        expect(capturedInput!.secretPaths).toContain(join(home, ".ssh"));
+        expect(capturedInput!.secretPaths).toContain(claudeCreds);
+        expect(capturedInput!.secretPaths).toContain(repoEnv);
+        expect(capturedInput!.secretPaths).not.toContain(codexAuth);
+        expect(capturedInput!.secretPaths).not.toContain(customAuth);
+
+        const mxcPolicy = buildWin32MxcFilesystemPolicy(
+          {
+            tmpDir: capturedInput!.tmpDir,
+            stateDir: capturedInput!.stateDir,
+            protectedRoots: capturedInput!.protectedRoots,
+            writableDirs: capturedInput!.writableDirs,
+            secretPaths: capturedInput!.secretPaths,
+            readableFiles: capturedInput!.readableFiles,
+          },
+          { driveRoots: [root] },
+        );
+        expect(mxcPolicy.deniedPaths).toContain(join(home, ".ssh"));
+        expect(mxcPolicy.deniedPaths).toContain(claudeCreds);
+        expect(mxcPolicy.deniedPaths).toContain(repoEnv);
+        expect(mxcPolicy.deniedPaths).not.toContain(codexAuth);
+        expect(mxcPolicy.deniedPaths).not.toContain(customAuth);
+        expect(mxcPolicy.readonlyPaths).toEqual(expect.arrayContaining([codexAuth, codexCreds, customAuth, customCreds]));
+        expect(mxcPolicy.readwritePaths).toContain(tmpRo);
+        expect(mxcPolicy.readwritePaths).toContain(join(home, ".codex"));
+        expect(mxcPolicy.readwritePaths).toContain(customCodexHome);
+        expect(mxcPolicy.readwritePaths).not.toContain(dataDir);
+        expect(mxcPolicy.readwritePaths).not.toContain(stateDir);
+
+        const rpcs = readJsonLog<FakeCodexLogEntry>(fakeLogPath)
+          .filter((e) => e.kind === "rpc_in")
+          .map((e) => e.msg!);
+        const threadStart = rpcs.find((r) => r.method === "thread/start")!;
+        const threadParams = threadStart.params as { sandbox?: string; config: Record<string, unknown> };
+        expect(threadParams.sandbox).toBe("danger-full-access");
+        expect(threadParams.config["default_permissions"]).toBeUndefined();
+        expect(Object.keys(threadParams.config).some((k) => k.startsWith("permissions.hub_readonly."))).toBe(false);
+        expect(threadParams.config["mcp_servers.amplitude.enabled"]).toBe(false);
+        expect(threadParams.config["mcp_servers.jenkins.disabled_tools"]).toEqual(["build"]);
+        expect(threadParams.config["mcp_servers.slack.tools.read_note.approval_mode"]).toBe("approve");
+        const setEnv = threadParams.config["shell_environment_policy.set"] as Record<string, string>;
+        expect(setEnv.HUB_TOKEN).toBe("tok-win-ro");
+        expect(setEnv.HUB_SOCK).toBeUndefined();
+
+        const turnStart = rpcs.find((r) => r.method === "turn/start")!;
+        expect((turnStart.params as { sandboxPolicy?: unknown }).sandboxPolicy).toEqual({
+          type: "externalSandbox",
+          networkAccess: "enabled",
+        });
+
+        expect(rpcs.find((r) => r.id === 901 && r.method === undefined)?.result).toEqual({ decision: "decline" });
+        expect(rpcs.find((r) => r.id === 902 && r.method === undefined)?.result).toEqual({ decision: "decline" });
+      } finally {
+        await driver.shutdown();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["darwin", "linux"] as const)("keeps native hub_readonly profile untouched on %s without calling outer readonlySpawn", async (platform) => {
+    const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: true }));
+    const t = makeCodexHarness({
+      driver: { platform, readonlySpawn } as Partial<CodexDriverOptions>,
+    });
+    const s = t.addSession({ role: "worker", pmId: null, workerId: 22 });
+    t.setReadonly(s.id, true);
+    await expect(t.driver.send(s.id, user(1, "原生只读"))).resolves.toEqual({ kind: "written" });
+    await t.waitFor("turn.ended");
+
+    expect(readonlySpawn).not.toHaveBeenCalled();
+    const start = t.rpcIn().find((r) => r.method === "thread/start")!;
+    expect(start.params).not.toHaveProperty("sandbox");
+    expect((start.params as { config: Record<string, unknown> }).config["default_permissions"]).toBe("hub_readonly");
+    const turn = t.rpcIn().find((r) => r.method === "turn/start")!;
+    expect(turn.params).not.toHaveProperty("sandboxPolicy");
   });
 });
 

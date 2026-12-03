@@ -184,6 +184,49 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
     expect(ro.config["default_permissions"]).toBe("hub_readonly");
     expect(ro.config["shell_environment_policy.inherit"]).toBe("all");
   });
+
+  it("outerReadonlySandbox=true (win32 MXC)：去掉内层 hub_readonly 文件系统档、保留 MCP 门控、线程设 danger-full-access 并保留桥接后的 HUB_SOCK", () => {
+    const p = policy({ extraAllow: ["slack/post_note"], deny: ["jenkins/build", "amplitude/*"] });
+    const cfg = codexReadonlyConfig(p, { outerReadonlySandbox: true } as never);
+    expect(cfg["default_permissions"]).toBeUndefined();
+    expect(Object.keys(cfg).some((k) => k.startsWith("permissions.hub_readonly."))).toBe(false);
+    expect(cfg["mcp_servers.slack.tools.post_note.approval_mode"]).toBe("approve");
+    expect(cfg["mcp_servers.jenkins.disabled_tools"]).toEqual(["build"]);
+    expect(cfg["mcp_servers.amplitude.enabled"]).toBe(false);
+
+    const launch = readCodexLaunchConfig(
+      {
+        promptFile: "/nonexistent",
+        env: {
+          HUB_TOKEN: "tok-1",
+          HUB_SOCK: "\\\\.\\pipe\\fusa-hub-test",
+          TMPDIR: "C:\\tmp\\ro",
+        },
+        fingerprint: "fp-win-ro",
+        readonly: p,
+        tmpDir: "C:\\tmp\\ro",
+      },
+      { outerReadonlySandbox: true } as never,
+    );
+    expect(launch.readonly).toBe(true);
+    expect(launch.readonlyPolicy).toBe(p);
+    expect(launch.sandbox).toBe("danger-full-access");
+    expect(launch.config["default_permissions"]).toBeUndefined();
+    expect(launch.config["mcp_servers.amplitude.enabled"]).toBe(false);
+    expect(launch.config["shell_environment_policy.set"]).toEqual({
+      HUB_TOKEN: "tok-1",
+      TMPDIR: "C:\\tmp\\ro",
+    });
+
+    for (const build of [buildThreadStartRequest, buildThreadResumeRequest]) {
+      const req = JSON.parse(build(1, { vendorSessionId: "t1", cwd: "C:\\repo", model: null }, launch)) as {
+        params: { sandbox?: string; config: Record<string, unknown> };
+      };
+      expect(req.params.sandbox).toBe("danger-full-access");
+      expect(req.params.config["default_permissions"]).toBeUndefined();
+      expect(req.params.config["mcp_servers.amplitude.enabled"]).toBe(false);
+    }
+  });
 });
 
 describe("线程和轮次沙箱策略：PM 用 danger-full-access/dangerFullAccess，带 writeScope 的 Worker 保留 workspace-write/workspaceWrite，OS 沙箱用 externalSandbox，只读不传（codex-cli 0.169.0 实测：带了就换成内置 read-only，权限档的读边界失效）", () => {
@@ -206,10 +249,14 @@ describe("线程和轮次沙箱策略：PM 用 danger-full-access/dangerFullAcce
     }
   });
 
-  it("turn/start 与 buildSandboxPolicy：只读不传；OS 沙箱用 externalSandbox；PM 用 dangerFullAccess；vendor_only Worker 保留 workspaceWrite 且过滤受保护目录", () => {
+  it("turn/start 与 buildSandboxPolicy：外层 OS 沙箱（含 Windows MXC 只读）用 externalSandbox；原生只读不传；PM 用 dangerFullAccess；vendor_only Worker 保留 workspaceWrite 且过滤受保护目录", () => {
     const turn = (opts: { readonly: boolean; writeScope?: typeof scope | null; osSandboxed?: boolean }) =>
       params(buildTurnStartRequest(1, { threadId: "t1", combinedText: "hi", session, ...opts }));
-    expect(turn({ readonly: true, writeScope: scope, osSandboxed: true })).not.toHaveProperty("sandboxPolicy");
+    expect(turn({ readonly: true, writeScope: scope, osSandboxed: false })).not.toHaveProperty("sandboxPolicy");
+    expect(turn({ readonly: true, writeScope: scope, osSandboxed: true }).sandboxPolicy).toEqual({
+      type: "externalSandbox",
+      networkAccess: "enabled",
+    });
     expect(turn({ readonly: false, writeScope: scope, osSandboxed: true }).sandboxPolicy).toEqual({
       type: "externalSandbox",
       networkAccess: "enabled",
@@ -221,6 +268,11 @@ describe("线程和轮次沙箱策略：PM 用 danger-full-access/dangerFullAcce
       type: "workspaceWrite",
       networkAccess: true,
       writableRoots: [session.cwd, "/tmp/ext"],
+    });
+    expect(buildSandboxPolicy(session, true, scope, false)).toBeNull();
+    expect(buildSandboxPolicy(session, true, scope, true)).toEqual({
+      type: "externalSandbox",
+      networkAccess: "enabled",
     });
     expect(buildSandboxPolicy(session, false, null, false)).toEqual({ type: "dangerFullAccess" });
     expect(buildSandboxPolicy(session, false, scope, false)).toEqual({

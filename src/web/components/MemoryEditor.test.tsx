@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -530,6 +530,8 @@ describe("MemoryEditor", () => {
 
     await user.type(box, "\n- extra untagged");
     expect(within(findingsList).getByRole("button", { name: /Missing leading tags/ })).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(findingsList).getByRole("button", { name: /Text outside entries/ }));
+    expect(within(findingsList).getByRole("button", { name: /Text outside entries/ })).toHaveAttribute("aria-expanded", "true");
 
     rerenderEditor({
       owner: { kind: "role", roleId: 9 },
@@ -541,6 +543,134 @@ describe("MemoryEditor", () => {
       name: /Missing leading tags/,
     });
     expect(resetTrigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("resets an expanded category when editing or sync clears it to zero while preserving other active expanded categories", async () => {
+    const user = userEvent.setup();
+    const initial = ["- untagged one", "- untagged two", "", "Loose one", "", "Loose two"].join("\n");
+    const { rerenderEditor } = renderEditor({ savedText: initial, syncKey: "1:0" });
+
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    await user.click(within(findingsList).getByRole("button", { name: /Missing leading tags/ }));
+    await user.click(within(findingsList).getByRole("button", { name: /Text outside entries/ }));
+    expect(within(findingsList).getByRole("button", { name: /Missing leading tags/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(findingsList).getByRole("button", { name: /Text outside entries/ })).toHaveAttribute("aria-expanded", "true");
+
+    const box = screen.getByRole("textbox", { name: "Memory" });
+    fireEvent.change(box, { target: { value: "Loose one\n\nLoose two" } });
+    const afterClearList = screen.getByRole("list", { name: "Memory findings" });
+    expect(within(afterClearList).queryByRole("button", { name: /Missing leading tags/ })).toBeNull();
+    expect(within(afterClearList).getByRole("button", { name: /Text outside entries/ })).toHaveAttribute("aria-expanded", "true");
+
+    await user.type(box, "\n- untagged again 1\n- untagged again 2");
+    const afterReappearList = screen.getByRole("list", { name: "Memory findings" });
+    expect(within(afterReappearList).getByRole("button", { name: /Missing leading tags/ })).toHaveAttribute("aria-expanded", "false");
+    expect(within(afterReappearList).getByRole("button", { name: /Text outside entries/ })).toHaveAttribute("aria-expanded", "true");
+
+    rerenderEditor({ savedText: "- [rule] Clean after sync", syncKey: "1:1" });
+    expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
+
+    rerenderEditor({ savedText: "Loose one\n\nLoose two", syncKey: "1:2" });
+    expect(within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Text outside entries/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("resets an expanded category when Discard clears it to zero", async () => {
+    const user = userEvent.setup();
+    renderEditor({ savedText: "- [rule] Keep replies short.", syncKey: "1:0" });
+
+    const box = screen.getByRole("textbox", { name: "Memory" });
+    await user.type(box, "\n- untagged draft 1\n- untagged draft 2");
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    await user.click(within(findingsList).getByRole("button", { name: /Missing leading tags/ }));
+    expect(within(findingsList).getByRole("button", { name: /Missing leading tags/ })).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
+
+    await user.type(box, "\n- untagged draft 1\n- untagged draft 2");
+    expect(within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Missing leading tags/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+
+  it("keeps expanded tree categories while treeData loads, then resets them once file deletes or index edits clear the category", async () => {
+    const user = userEvent.setup();
+    const initialItems: MemoryTreeItem[] = [
+      { path: "notes/a.md", bytes: 60, isDir: false, updatedAt: 1_000 },
+      { path: "notes/b.md", bytes: 60, isDir: false, updatedAt: 1_000 },
+    ];
+    const reloadedItems: MemoryTreeItem[] = [
+      { path: "notes/c.md", bytes: 60, isDir: false, updatedAt: 2_000 },
+      { path: "notes/d.md", bytes: 60, isDir: false, updatedAt: 2_000 },
+    ];
+    let resolveInitialTree!: (res: { items: MemoryTreeItem[]; totalBytes: number }) => void;
+    const pendingTree = new Promise<{ items: MemoryTreeItem[]; totalBytes: number }>((resolve) => {
+      resolveInitialTree = resolve;
+    });
+    const fetchMemoryTree = vi
+      .fn()
+      .mockReturnValueOnce(pendingTree)
+      .mockResolvedValue({ items: reloadedItems, totalBytes: 120 });
+
+    const { rerenderEditor } = renderEditor(
+      {
+        savedText: "- [rule] Keep notes concise.",
+        rev: 1,
+        initialFindings: [
+          { kind: "file_not_indexed", path: "notes/a.md" },
+          { kind: "file_not_indexed", path: "notes/b.md" },
+        ],
+      },
+      { fetchMemoryTree },
+    );
+
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    await user.click(within(findingsList).getByRole("button", { name: /Unindexed memory files/ }));
+    expect(within(findingsList).getByRole("button", { name: /Unindexed memory files/ })).toHaveAttribute("aria-expanded", "true");
+
+    const box = screen.getByRole("textbox", { name: "Memory" });
+    await user.type(box, "\n- [[rule] Local draft before tree arrives");
+    expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
+
+    resolveInitialTree({ items: initialItems, totalBytes: 120 });
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText("a.md");
+    expect(within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Unindexed memory files/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete notes/a.md" }));
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete file" }));
+    await waitFor(() => expect(within(filesRegion).queryByText("a.md")).toBeNull());
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete notes/b.md" }));
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete file" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull());
+
+    rerenderEditor({ savedText: "- [rule] Keep notes concise.", rev: 2, syncKey: "1:1", initialFindings: [] });
+    await within(filesRegion).findByText("c.md");
+    const afterDeleteTrigger = within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", {
+      name: /Unindexed memory files/,
+    });
+    expect(afterDeleteTrigger).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(afterDeleteTrigger);
+    expect(afterDeleteTrigger).toHaveAttribute("aria-expanded", "true");
+    await user.type(box, "\n- [[index] notes/c.md: read c\n- [[index] notes/d.md: read d");
+    expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(discardDialog).getByRole("button", { name: "Discard" }));
+    expect(
+      within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", { name: /Unindexed memory files/ }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
 
   it("prunes empty shell folders from tree rows, collapses inline edit on delete without stacked Cancel buttons, and keeps New touch-sized", async () => {

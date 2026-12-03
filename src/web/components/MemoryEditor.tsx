@@ -43,9 +43,34 @@ import { MemoryFileTree, NewMemoryFileForm } from "./MemoryFileTree.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 const EMPTY_TREE: readonly MemoryTreeItem[] = [];
+const EMPTY_EXPANDED_KINDS: ReadonlySet<MemoryFindingKind> = new Set();
 const METER_BAR_COLORS = { normal: "bg-brand-ink", high: "bg-caution", over: "bg-danger" } as const;
 const METER_TEXT_COLORS = { normal: "text-muted-foreground", high: "text-warn-foreground", over: "text-danger" } as const;
 const SOFT_FILE_COUNT = Math.ceil(MEMORY_MAX_FILES * PM_MEMORY_SOFT_WARN_RATIO);
+
+function pruneExpandedKinds(
+  expandedKinds: ReadonlySet<MemoryFindingKind>,
+  findingGroups: readonly MemoryFindingGroupView[],
+  hasTreeData: boolean,
+): ReadonlySet<MemoryFindingKind> {
+  if (expandedKinds.size === 0) return expandedKinds;
+  const activeKinds = new Set(findingGroups.map((group) => group.kind));
+  let changed = false;
+  for (const kind of expandedKinds) {
+    if (!activeKinds.has(kind) && (MEMORY_RULES[kind].scope !== "tree" || hasTreeData)) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return expandedKinds;
+  const next = new Set<MemoryFindingKind>();
+  for (const kind of expandedKinds) {
+    if (activeKinds.has(kind) || (MEMORY_RULES[kind].scope === "tree" && !hasTreeData)) {
+      next.add(kind);
+    }
+  }
+  return next.size === 0 ? EMPTY_EXPANDED_KINDS : next;
+}
 
 export interface MemoryEditorProps {
   owner: MemoryOwner;
@@ -167,12 +192,12 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
                 {group.hint !== null && (
                   <p className="mb-1 text-xs leading-5 text-muted-foreground">{group.hint}</p>
                 )}
-                <ul aria-label={group.label} className="grid max-h-48 grid-cols-1 gap-0.5 overflow-y-auto pr-1">
+                <ul aria-label={group.label} className="-mx-1.5 grid max-h-48 grid-cols-1 gap-0.5 overflow-y-auto pr-1">
                   {group.items.map((item) => {
                     if (item.line !== null) {
                       const line = item.line;
                       return (
-                        <li key={item.key}>
+                        <li key={item.key} className="min-w-0">
                           <button
                             type="button"
                             title={`Jump to line ${line}`}
@@ -189,7 +214,7 @@ const MemoryFindingsList = memo(function MemoryFindingsList({
                     return (
                       <li
                         key={item.key}
-                        className="px-1.5 py-0.5 text-xs leading-5 text-foreground tabular-nums break-words [overflow-wrap:anywhere]"
+                        className="min-w-0 px-1.5 py-0.5 text-xs leading-5 text-foreground tabular-nums break-words [overflow-wrap:anywhere]"
                       >
                         {item.label}
                       </li>
@@ -603,21 +628,23 @@ export function MemoryEditor({
   const [awaiting, setAwaiting] = useState<"save" | "undo" | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<"saved" | "undone" | null>(null);
   const [pendingDiscard, setPendingDiscard] = useState<{ source: LocalDiscardSource; run: () => void } | null>(null);
-  const [expandedKinds, setExpandedKinds] = useState<ReadonlySet<MemoryFindingKind>>(() => new Set());
+  const [expandedKinds, setExpandedKinds] = useState<ReadonlySet<MemoryFindingKind>>(EMPTY_EXPANDED_KINDS);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const ownerSwitched = trackedOwnerKey !== ownerKey;
+  const syncSwitched = trackedSyncKey !== syncKey;
   let nextAwaiting = awaiting;
-  if (trackedOwnerKey !== ownerKey) {
+  if (ownerSwitched) {
     setTrackedOwnerKey(ownerKey);
     setConfirming(false);
     setSaveFeedback(null);
     setPendingDiscard(null);
-    setExpandedKinds(new Set());
+    if (expandedKinds.size > 0) setExpandedKinds(EMPTY_EXPANDED_KINDS);
     nextAwaiting = null;
     if (awaiting !== null) setAwaiting(null);
   }
-  if (trackedSyncKey !== syncKey) {
+  if (syncSwitched) {
     setTrackedSyncKey(syncKey);
     setDraftText(null);
     setConfirming(false);
@@ -691,7 +718,7 @@ export function MemoryEditor({
   }, [pendingDiscard]);
   const files = useMemoryFileActions(ownerKey, handleCreateConflict, guardLocal);
 
-  const text = readOnly ? savedText : (draftText ?? savedText);
+  const text = readOnly || syncSwitched ? savedText : (draftText ?? savedText);
   const dirty = !readOnly && text !== savedText;
   const tooLong = utf8Bytes(text) > MAX_PERSONA_BYTES;
   useRegisterUnsaved(dirty || files.anyFileDirty);
@@ -711,6 +738,13 @@ export function MemoryEditor({
       warningCount: auditView.warningCount + initialTreeFindings.length,
     };
   }, [auditView, dirty, initialFindings, text, treeData]);
+
+  const activeExpandedKinds = ownerSwitched
+    ? EMPTY_EXPANDED_KINDS
+    : pruneExpandedKinds(expandedKinds, findingGroups, treeData !== undefined);
+  if (!ownerSwitched && activeExpandedKinds !== expandedKinds) {
+    setExpandedKinds(activeExpandedKinds);
+  }
 
   const treeRows = memoryTreeNodesOf(treeItems, text);
   const fileCount = useMemo(() => treeItems.reduce((n, item) => (item.isDir ? n : n + 1), 0), [treeItems]);
@@ -748,7 +782,7 @@ export function MemoryEditor({
       const next = new Set(prev);
       if (open) next.add(kind);
       else next.delete(kind);
-      return next;
+      return next.size === 0 ? EMPTY_EXPANDED_KINDS : next;
     });
   }, []);
 
@@ -821,7 +855,7 @@ export function MemoryEditor({
         />
         <MemoryFindingsList
           groups={findingGroups}
-          expandedKinds={expandedKinds}
+          expandedKinds={activeExpandedKinds}
           onToggleKind={toggleFindingKind}
           onSelectLine={jumpToLine}
         />

@@ -371,7 +371,7 @@ export const RouterStream = memo(function RouterStream({
   pendingTurns,
   hasDecisions,
   top,
-  resetScrollKey,
+  resetScrollToken,
   clientForDevice,
   storeForDevice,
   retries,
@@ -385,7 +385,7 @@ export const RouterStream = memo(function RouterStream({
   pendingTurns: readonly RouterTurnEntry[];
   hasDecisions: boolean;
   top?: ReactNode;
-  resetScrollKey?: string | null;
+  resetScrollToken?: number;
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
   retries: RouterRetries;
@@ -647,24 +647,26 @@ export const RouterStream = memo(function RouterStream({
     : "empty";
   const headKey = entries[0]?.key ?? "empty";
 
+  const topRef = useRef<HTMLDivElement>(null);
   const { ref, contentRef, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     ownCount,
     headKey,
     startAtTop: hasDecisions,
+    topRegionRef: hasDecisions ? topRef : undefined,
     canLoadOlder: !hasDecisions && hasMore && !anyFetching && !anyError,
     onLoadOlder: handleLoadEarlier,
   });
 
-  const prevResetScrollKeyRef = useRef<string | null | undefined>(resetScrollKey);
+  const prevResetScrollTokenRef = useRef(resetScrollToken ?? 0);
   useEffect(() => {
-    const prev = prevResetScrollKeyRef.current;
-    prevResetScrollKeyRef.current = resetScrollKey;
-    if (resetScrollKey == null || resetScrollKey === prev) return;
-    disengage();
+    const token = resetScrollToken ?? 0;
+    if (token === prevResetScrollTokenRef.current) return;
+    prevResetScrollTokenRef.current = token;
     const el = ref.current;
     if (el !== null) el.scrollTop = 0;
-  }, [resetScrollKey, disengage, ref]);
+    disengage();
+  }, [resetScrollToken, disengage, ref]);
 
   const empty = !hasDecisions && entries.length === 0 && !hasMore;
   const enterItemAt = (index: number): EnterItem => ({ key: entries[index]!.key, turn: false });
@@ -739,7 +741,11 @@ export const RouterStream = memo(function RouterStream({
         onScroll={onScroll}
         className="right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
       >
-        {top}
+        {top != null && (
+          <div ref={topRef} className="w-full shrink-0">
+            {top}
+          </div>
+        )}
         <div
           role="log"
           aria-label="Router timeline"

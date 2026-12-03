@@ -333,6 +333,7 @@ function useRouterDecisions(
   const [hiddenDecisionTokens, setHiddenDecisionTokens] = useState<Readonly<Record<string, string>>>({});
   const [decisionErrors, setDecisionErrors] = useState<Readonly<Record<string, ErrorLike>>>({});
   const [selectedDecisionKey, setSelectedDecisionKey] = useState<string | null>(null);
+  const [scrollResetToken, setScrollResetToken] = useState(0);
   const [closedDraft, setClosedDraft] = useState<ClosedRouterDraft | null>(null);
   const [trackedExpanded, setTrackedExpanded] = useState<FleetDecisionEntry | null>(null);
   const decisionsRef = useRef(decisions);
@@ -425,8 +426,9 @@ function useRouterDecisions(
     (key: string) => {
       setClosedDraft(null);
       setSelectedDecisionKey(key);
+      setScrollResetToken((n) => n + 1);
     },
-    [setClosedDraft, setSelectedDecisionKey],
+    [],
   );
 
   const handleDismissClosedDraft = useCallback(() => {
@@ -479,6 +481,7 @@ function useRouterDecisions(
     closedDraft: activeClosedDraft,
     decisionErrors,
     selectedDecisionKey,
+    scrollResetToken,
     handleNoteFocus,
     handleNoteChange,
     handleSelectKey,
@@ -538,6 +541,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     closedDraft,
     decisionErrors,
     selectedDecisionKey,
+    scrollResetToken,
     handleNoteFocus,
     handleNoteChange,
     handleSelectKey,
@@ -718,7 +722,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           pendingTurns={commands.pendingTurns}
           hasDecisions={hasDecisions}
           top={routerTop}
-          resetScrollKey={selectedDecisionKey}
+          resetScrollToken={scrollResetToken}
           clientForDevice={clientForDevice}
           storeForDevice={storeForDevice}
           retries={commands.retries}

@@ -119,26 +119,31 @@ function useAuthMethodSelection(item: ProviderStatusItem, isRemoteTarget: boolea
   return { targets, targetId, setTargetId, visibleMethods, methodId, setMethodId, selectedMethod, variantId, setVariantId };
 }
 
-function useAuthFlowWatcher(item: ProviderStatusItem, onDone: () => void) {
+function useAuthFlowWatcher(item: ProviderStatusItem, model: ProvidersSettingModel, onDone: () => void) {
   const watchedFlowIdRef = useRef<string | null>(
-    item.authFlow && isProviderAuthFlowActive(item.authFlow.phase) && !item.authFlow.ownedByOtherClient
+    item.authFlow &&
+      isProviderAuthFlowActive(item.authFlow.phase) &&
+      !item.authFlow.ownedByOtherClient &&
+      !model.isAuthFlowCancelled(item.vendor, item.authFlow.flowId)
       ? item.authFlow.flowId
       : null,
   );
-  const autoOpenedFlowRef = useRef<string | null>(null);
   useEffect(() => {
     const flow = item.authFlow;
     if (!flow || watchedFlowIdRef.current !== flow.flowId) return;
+    if (model.isAuthFlowCancelled(item.vendor, flow.flowId)) {
+      watchedFlowIdRef.current = null;
+      return;
+    }
     if (flow.phase === "succeeded") {
       onDone();
       return;
     }
-    if (flow.phase === "waiting_browser" && flow.authorizeUrl && autoOpenedFlowRef.current !== flow.flowId) {
-      autoOpenedFlowRef.current = flow.flowId;
+    if (flow.phase === "waiting_browser" && flow.authorizeUrl && model.claimAuthFlowAutoOpen(item.vendor, flow.flowId)) {
       openExternalBrowserPage(flow.authorizeUrl);
     }
-  }, [item.authFlow, onDone]);
-  return { watchedFlowIdRef, autoOpenedFlowRef };
+  }, [item.authFlow, item.vendor, model, onDone]);
+  return { watchedFlowIdRef };
 }
 
 type SignInMethod = NonNullable<ReturnType<typeof useAuthMethodSelection>["selectedMethod"]>;
@@ -415,7 +420,7 @@ export function ProviderSignInBody({
     targetId,
   });
   activeSelectionRef.current = { methodId: selectedMethod?.id ?? null, targetId };
-  const { watchedFlowIdRef, autoOpenedFlowRef } = useAuthFlowWatcher(item, onDone);
+  const { watchedFlowIdRef } = useAuthFlowWatcher(item, model, onDone);
   const [apiKey, setApiKey] = useState("");
   const [manualInput, setManualInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -503,8 +508,7 @@ export function ProviderSignInBody({
         onDone();
         return;
       }
-      if (nextFlow.phase === "waiting_browser" && nextFlow.authorizeUrl) {
-        autoOpenedFlowRef.current = nextFlow.flowId;
+      if (nextFlow.phase === "waiting_browser" && nextFlow.authorizeUrl && model.claimAuthFlowAutoOpen(item.vendor, nextFlow.flowId)) {
         openExternalBrowserPage(nextFlow.authorizeUrl);
       }
     });

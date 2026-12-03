@@ -29,8 +29,15 @@ export const queryClient: QueryClient = createHubQueryClient();
 export const ACCOUNT_QUERY_KEY = ["account"] as const;
 const ACCOUNT_GENERATION_ID = "account";
 
+const resetListeners = new Set<() => void>();
+
+export function onResetQueryClient(fn: () => void): void {
+  resetListeners.add(fn);
+}
+
 export function resetQueryClient(): void {
   queryClient.clear();
+  for (const fn of resetListeners) fn();
 }
 
 export function useHubQueryClient(): QueryClient {

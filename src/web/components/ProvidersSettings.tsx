@@ -777,7 +777,6 @@ export function ProvidersSettings({
   const syncTriggerRef = useRef<HTMLButtonElement | null>(null);
   const lastTriggerRef = useRef<{ kind: "provider"; vendor: AgentVendor } | { kind: "vendor-sync" } | null>(null);
   const pendingRestoreFocusRef = useRef(false);
-  const prevPreviewRef = useRef(vendor.preview);
 
   const registerRowButton = useCallback((v: AgentVendor, el: HTMLButtonElement | null) => {
     if (el === null) rowButtonsRef.current.delete(v);
@@ -803,16 +802,6 @@ export function ProvidersSettings({
       close(current);
     }
   }, [close, getCurrentSheet, model.deviceKey]);
-
-  // Open Vendor sync detail automatically when a new scan preview arrives (including across a viewport resize).
-  useEffect(() => {
-    if (vendor.preview !== null && vendor.preview !== prevPreviewRef.current) {
-      cancelActiveSignInIfOwned();
-      close();
-      lastTriggerRef.current = { kind: "vendor-sync" };
-    }
-    prevPreviewRef.current = vendor.preview;
-  }, [cancelActiveSignInIfOwned, close, vendor.preview]);
 
   const activeDetail = useMemo<ActiveDetail | null>(
     () =>
@@ -928,6 +917,7 @@ export function ProvidersSettings({
         setMode("account", false, expected);
         return;
       }
+      lastTriggerRef.current = { kind: "provider", vendor: target.vendor };
       pendingRestoreFocusRef.current = true;
       close(expected);
     },
@@ -940,6 +930,7 @@ export function ProvidersSettings({
       if (deviceKeyRef.current !== target.deviceKey) return;
       const expected: ProviderSheetTarget = { ...target, mode: "account" };
       if (!matchesProviderSheet(getCurrentSheet(), expected)) return;
+      lastTriggerRef.current = { kind: "provider", vendor: target.vendor };
       pendingRestoreFocusRef.current = true;
       close(expected);
     },

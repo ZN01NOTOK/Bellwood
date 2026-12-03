@@ -1,10 +1,10 @@
 // Invariant: every allocated session temp directory is a realpath-resolved 0700 directory under the OS temp root named with this data directory's owner prefix, persisted in state/session-tmp.json so crashes cannot orphan it, and sweeps never touch directories without that prefix.
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { SessionId } from "../shared/domain.ts";
 import { ENV_SESSION_OWNER_TAG, SESSION_TMP_DIR_PREFIX, SESSION_TMP_ORPHAN_RETENTION_MS } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
-import { isPathInsideOrEqual, makeSessionOwnerTag, normalizePathForComparison, removeTreeWithRetry } from "./platform/index.ts";
+import { isDirectCanonicalChildPath, isPathInsideOrEqual, makeSessionOwnerTag, normalizePathForComparison, removeTreeWithRetry } from "./platform/index.ts";
 import { dataDirOwnerId, realpathOrSelf, shortOsTmpRoot } from "./session-tmp-paths.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import type { Db } from "./store/index.ts";
@@ -95,17 +95,14 @@ function readEntries(file: string): Map<SessionId, SessionTmpEntry> {
   return map;
 }
 
-function isManagedDirPath(dir: string, tmpRoot: string, ownerPrefix: string): boolean {
-  if (!isPathInsideOrEqual(tmpRoot, dir) || dir === tmpRoot) return false;
-  if (normalizePathForComparison(dirname(dir)) !== normalizePathForComparison(tmpRoot)) return false;
-  return basename(dir).startsWith(ownerPrefix);
-}
-
 function isExistingManagedDir(dir: string, tmpRoot: string, ownerPrefix: string): boolean {
-  if (!isManagedDirPath(dir, tmpRoot, ownerPrefix)) return false;
+  const realTmpRoot = realpathOrSelf(tmpRoot);
+  if (!isDirectCanonicalChildPath(dir, realTmpRoot, (name) => name.startsWith(ownerPrefix))) return false;
   try {
     const st = lstatSync(dir);
-    return !st.isSymbolicLink() && st.isDirectory();
+    const ownUid = process.getuid?.();
+    if (st.isSymbolicLink() || !st.isDirectory() || (ownUid !== undefined && st.uid !== ownUid)) return false;
+    return normalizePathForComparison(realpathSync.native(dir)) === normalizePathForComparison(join(realTmpRoot, basename(dir)));
   } catch {
     return false;
   }
@@ -117,7 +114,8 @@ async function removeManagedSessionDir(
   ownerPrefix: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  if (!isManagedDirPath(dir, tmpRoot, ownerPrefix)) {
+  const realTmpRoot = realpathOrSelf(tmpRoot);
+  if (!isDirectCanonicalChildPath(dir, realTmpRoot, (name) => name.startsWith(ownerPrefix))) {
     throw new Error(`Refusing to remove unmanaged session temp path: ${dir}`);
   }
   let st;
@@ -129,6 +127,16 @@ async function removeManagedSessionDir(
   }
   const ownUid = process.getuid?.();
   if (st.isSymbolicLink() || !st.isDirectory() || (ownUid !== undefined && st.uid !== ownUid)) {
+    throw new Error(`Refusing to remove non-owned or symlinked session temp path: ${dir}`);
+  }
+  let realDir: string;
+  try {
+    realDir = realpathSync.native(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+    throw error;
+  }
+  if (normalizePathForComparison(realDir) !== normalizePathForComparison(join(realTmpRoot, basename(dir)))) {
     throw new Error(`Refusing to remove non-owned or symlinked session temp path: ${dir}`);
   }
   await removeTreeWithRetry(dir, { signal, repairPosixPermissions: true });

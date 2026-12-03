@@ -18,7 +18,7 @@ import type { SessionId } from "../shared/domain.ts";
 import { DriverError } from "../shared/index.ts";
 import { SESSION_TMP_ORPHAN_RETENTION_MS, SIDE_CHAT_MEMORY_DIR_PREFIX } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
-import { normalizePathForComparison, removeTreeWithRetry, renameSyncWithWindowsRetry } from "./platform/index.ts";
+import { isDirectCanonicalChildPath, normalizePathForComparison, removeTreeWithRetry, renameSyncWithWindowsRetry } from "./platform/index.ts";
 import { dataDirOwnerId, realpathOrSelf, shortOsTmpRoot } from "./session-tmp-paths.ts";
 
 export interface SideChatMemoryEntry {
@@ -92,13 +92,16 @@ function readEntries(file: string): Map<SessionId, SideChatMemoryEntry> {
   return map;
 }
 
-function isExistingManagedDir(dir: string, root: string): boolean {
-  if (normalizePathForComparison(dirname(dir)) !== normalizePathForComparison(realpathOrSelf(root))) return false;
-  if (!TOKEN_DIR_NAME.test(basename(dir))) return false;
+function isExistingManagedDir(dir: string, root: string, platform: NodeJS.Platform): boolean {
+  const realRoot = realpathOrSelf(root);
+  if (!isDirectCanonicalChildPath(dir, realRoot, (name) => TOKEN_DIR_NAME.test(name))) return false;
   try {
     const st = lstatSync(dir);
-    if (st.isSymbolicLink() || !st.isDirectory()) return false;
-    return normalizePathForComparison(realpathSync.native(dir)) === normalizePathForComparison(dir);
+    const ownUid = process.getuid?.();
+    if (st.isSymbolicLink() || !st.isDirectory() || (platform !== "win32" && ownUid !== undefined && st.uid !== ownUid)) {
+      return false;
+    }
+    return normalizePathForComparison(realpathSync.native(dir)) === normalizePathForComparison(join(realRoot, basename(dir)));
   } catch {
     return false;
   }
@@ -204,21 +207,29 @@ async function removeManagedChild(
   signal?: AbortSignal,
 ): Promise<boolean> {
   assertSafeRoot(root);
-  if (
-    normalizePathForComparison(dirname(childPath)) !== normalizePathForComparison(realpathOrSelf(root)) ||
-    !TOKEN_DIR_NAME.test(basename(childPath))
-  ) {
+  const realRoot = realpathOrSelf(root);
+  if (!isDirectCanonicalChildPath(childPath, realRoot, (name) => TOKEN_DIR_NAME.test(name))) {
     throw new Error(`Refusing to remove unmanaged side-chat memory path: ${childPath}`);
   }
   let st;
   try {
     st = lstatSync(childPath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return false;
     throw err;
   }
   const ownUid = process.getuid?.();
   if (st.isSymbolicLink() || !st.isDirectory() || (platform !== "win32" && ownUid !== undefined && st.uid !== ownUid)) {
+    throw new Error(`Refusing to remove non-owned or symlinked side-chat memory path: ${childPath}`);
+  }
+  let realChild: string;
+  try {
+    realChild = realpathSync.native(childPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+    throw err;
+  }
+  if (normalizePathForComparison(realChild) !== normalizePathForComparison(join(realRoot, basename(childPath)))) {
     throw new Error(`Refusing to remove non-owned or symlinked side-chat memory path: ${childPath}`);
   }
   if (platform === "win32") {
@@ -230,7 +241,7 @@ async function removeManagedChild(
     try {
       chmodSync(childPath, (st.mode & 0o777) | 0o700);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return false;
       throw err;
     }
   }
@@ -238,7 +249,7 @@ async function removeManagedChild(
   try {
     names = readdirSync(childPath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return false;
     throw err;
   }
   for (const name of names) {
@@ -318,7 +329,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
       }
       assertSafeRoot(root);
       const existing = entries.get(sessionId);
-      if (existing !== undefined && isExistingManagedDir(existing.path, root)) {
+      if (existing !== undefined && isExistingManagedDir(existing.path, root, platform)) {
         ensureRootLocked();
         return { path: existing.path, created: false };
       }
@@ -380,8 +391,7 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
           continue;
         }
         try {
-          const existed = existsSync(entry.path);
-          if (existed) await removeManagedChild(root, entry.path, platform, lockFn, log, signal);
+          const existed = await removeManagedChild(root, entry.path, platform, lockFn, log, signal);
           entries.delete(sid);
           if (existed) removedPaths.push(entry.path);
         } catch {
@@ -418,8 +428,8 @@ export function createSideChatMemoryStore(options: SideChatMemoryStoreOptions): 
         if (ownUid !== undefined && st.uid !== ownUid) continue;
         if (st.mtimeMs > cutoff) continue;
         try {
-          await removeManagedChild(root, candidate, platform, lockFn, log, signal);
-          removedPaths.push(candidate);
+          const existed = await removeManagedChild(root, candidate, platform, lockFn, log, signal);
+          if (existed) removedPaths.push(candidate);
         } catch {
           failedPaths.push(candidate);
         }

@@ -362,13 +362,84 @@ function isPosixPermissionError(error: unknown): boolean {
   return code === "EACCES" || code === "EPERM";
 }
 
+export function isDirectCanonicalChildPath(
+  candidatePath: string,
+  parentRoot: string,
+  isAllowedName: (name: string) => boolean,
+): boolean {
+  if (candidatePath === "" || /[\\/]+$/.test(candidatePath)) return false;
+  if (/(?:^|[\\/])\.\.?(?:$|[\\/])/.test(candidatePath)) return false;
+  const bodyAfterPrefix = candidatePath.replace(/^(?:\\\\\?\\UNC\\|\\\\\?\\|\\\\|\/\/)/i, "");
+  if (/[\\/]{2,}/.test(bodyAfterPrefix)) return false;
+  const base = basename(candidatePath);
+  if (base === "" || base === "." || base === ".." || /[\\/]/.test(base) || !isAllowedName(base)) return false;
+  const parent = dirname(candidatePath);
+  if (normalizePathForComparison(parent) !== normalizePathForComparison(parentRoot)) return false;
+  return normalizePathForComparison(candidatePath) === normalizePathForComparison(join(parentRoot, base));
+}
+
+function stripPosixTrailingSlashes(targetPath: string): string {
+  if (targetPath === "") return "";
+  if (/^\/+$/.test(targetPath)) return "/";
+  return targetPath.replace(/\/+$/, "");
+}
+
+function hasTrailingDotSegment(strippedPath: string): boolean {
+  return strippedPath === "." || strippedPath === ".." || /\/\.\.?$/.test(strippedPath);
+}
+
+function resolveSafePosixRemovePath(targetPath: string): string {
+  const stripped = stripPosixTrailingSlashes(targetPath);
+  if (stripped === "" || stripped === "/") return stripped;
+  if (hasTrailingDotSegment(stripped)) {
+    let anchor = stripped;
+    while (hasTrailingDotSegment(anchor)) {
+      anchor = stripPosixTrailingSlashes(anchor.replace(/(?:^|\/)\.\.?$/, ""));
+    }
+    if (anchor !== "" && anchor !== "/") {
+      try {
+        if (lstatSync(anchor).isSymbolicLink()) {
+          throw createEloopError(targetPath, "refusing to follow symlink via dot path segment");
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "ELOOP") throw err;
+      }
+    }
+    const err = new Error(`refusing to remove dot path: ${targetPath}`) as NodeJS.ErrnoException;
+    err.code = "EINVAL";
+    throw err;
+  }
+  // POSIX lstat/rm dereference a leaf symlink when a trailing slash is present.
+  if (stripped !== targetPath) {
+    let st;
+    try {
+      st = lstatSync(stripped);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return stripped;
+      throw err;
+    }
+    if (st.isSymbolicLink()) {
+      throw createEloopError(targetPath, "refusing to follow symlink via trailing slash");
+    }
+    if (!st.isDirectory()) {
+      const err = new Error(`not a directory: ${targetPath}`) as NodeJS.ErrnoException;
+      err.code = "ENOTDIR";
+      throw err;
+    }
+  }
+  return stripped;
+}
+
 function repairPosixDirectoryPermissions(targetPath: string, signal?: AbortSignal): void {
   const ownUid = process.getuid?.();
   if (ownUid === undefined) return;
-  const stack: string[] = [targetPath];
+  const rootTarget = stripPosixTrailingSlashes(targetPath);
+  if (rootTarget === "" || hasTrailingDotSegment(rootTarget)) return;
+  const stack: string[] = [rootTarget];
   while (stack.length > 0) {
     signal?.throwIfAborted();
-    const cur = stack.pop()!;
+    const cur = stripPosixTrailingSlashes(stack.pop()!);
+    if (cur === "" || hasTrailingDotSegment(cur)) continue;
     let st;
     try {
       st = lstatSync(cur);
@@ -412,7 +483,10 @@ export async function removeTreeWithRetry(
   const platform = options?.platform ?? process.platform;
   const rmFn = options?.rm ?? nodeAsyncRm;
   const passDelays = platform === "win32" ? (options?.passDelaysMs ?? WIN_REMOVE_PASS_DELAYS_MS) : [];
-  const effectivePath = toWin32NamespacedPath(targetPath, platform);
+  const effectivePath =
+    platform === "win32"
+      ? toWin32NamespacedPath(targetPath, platform)
+      : resolveSafePosixRemovePath(targetPath);
   let repairedPosix = false;
 
   for (let attempt = 0; ; attempt += 1) {

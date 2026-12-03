@@ -10,12 +10,14 @@ import {
   EMPTY_TOKEN_USAGE,
   buildReadonlyConnectorPolicy,
   buildReadonlyPolicy,
+  dataDirReadScope,
   workerWriteScope,
   RELAUNCH_NOTE,
   type AgentSessionPatch,
   type AgentSessionRow,
   type DriverEvent,
   type LaunchFiles,
+  type ReadonlyPolicy,
   type SessionCapabilities,
   type SessionId,
   type SessionStore,
@@ -584,7 +586,7 @@ interface CodexTestHarness {
   log(): FakeCodexLogEntry[];
   rpcIn(): Array<Record<string, unknown>>;
   addSession(patch?: Partial<AgentSessionRow>): AgentSessionRow;
-  setReadonly(sessionId: SessionId, readonly: boolean): void;
+  setReadonly(sessionId: SessionId, readonly: boolean | ReadonlyPolicy): void;
   cleanup(): Promise<void>;
 }
 
@@ -624,7 +626,7 @@ function makeCodexHarness(
   const fakeCodexBin = writeExecutableNodeScript(join(dir, "fake-codex"), FAKE_CODEX_SOURCE);
 
   const store = new MemorySessionStore();
-  const readonlyMap = new Map<SessionId, boolean>();
+  const readonlyMap = new Map<SessionId, boolean | ReadonlyPolicy>();
 
   const driver = createCodexDriver({
     executablePath: fakeCodexBin,
@@ -662,7 +664,11 @@ function makeCodexHarness(
       const tmpDir = join(dir, "session-tmp", String(session.id));
       mkdirSync(tmpDir, { recursive: true });
       const connectors = options.capabilities && buildReadonlyConnectorPolicy({ workerMode: "none", capabilities: options.capabilities });
-      return { ...files, readonly: buildReadonlyPolicy({ homeDir: "/Users/u", stateDir, ...(connectors && { connectors }) }), tmpDir };
+      const policy =
+        typeof readonly === "object"
+          ? readonly
+          : buildReadonlyPolicy({ homeDir: "/Users/u", stateDir, ...(connectors && { connectors }) });
+      return { ...files, readonly: policy, tmpDir };
     },
     env: {
       FAKE_CODEX_LOG: logFile,
@@ -2414,18 +2420,42 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
 
   it.each(["darwin", "linux"] as const)("keeps native hub_readonly profile untouched on %s without calling outer readonlySpawn", async (platform) => {
     const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: true }));
+    const dataDir = "/tmp/codex-ro-driver-data";
+    const dataDirScope = dataDirReadScope({ dataDir, launchDir: `${dataDir}/state/launch/22` });
+    const dataDirDenied = [`${dataDir}/state`, `${dataDir}/run/admin.sock`];
+    const isoRoot = "/tmp/bw-scmem-driver22";
+    const isoAllow = `${isoRoot}/0123456789abcdef0123456789abcdef`;
     const t = makeCodexHarness({
       driver: { platform, readonlySpawn },
     });
     const s = t.addSession({ role: "worker", pmId: null, workerId: 22 });
-    t.setReadonly(s.id, true);
+    t.setReadonly(s.id, {
+      ...buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: `${dataDir}/state` }),
+      dataDirScope,
+      dataDirDenied,
+      isolatedReadDir: { root: isoRoot, allow: isoAllow },
+    });
     await expect(t.driver.send(s.id, user(1, "原生只读"))).resolves.toEqual({ kind: "written" });
     await t.waitFor("turn.ended");
 
     expect(readonlySpawn).not.toHaveBeenCalled();
     const start = t.rpcIn().find((r) => r.method === "thread/start")!;
     expect(start.params).not.toHaveProperty("sandbox");
-    expect((start.params as { config: Record<string, unknown> }).config["default_permissions"]).toBe("hub_readonly");
+    const config = (start.params as { config: Record<string, unknown> }).config;
+    expect(config["default_permissions"]).toBe("hub_readonly");
+    const fs = config["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    if (platform === "linux") {
+      expect(fs[dataDir]).toBeUndefined();
+      expect(fs[`${dataDir}/state`]).toBe("none");
+      expect(fs[`${dataDir}/run/admin.sock`]).toBe("none");
+      expect(fs[isoRoot]).toBeUndefined();
+      expect(fs[isoAllow]).toBeUndefined();
+    } else {
+      expect(fs[dataDir]).toBe("none");
+      expect(fs[`${dataDir}/run/bin`]).toBe("read");
+      expect(fs[isoRoot]).toBe("none");
+      expect(fs[isoAllow]).toBe("read");
+    }
     const turn = t.rpcIn().find((r) => r.method === "turn/start")!;
     expect(turn.params).not.toHaveProperty("sandboxPolicy");
   });

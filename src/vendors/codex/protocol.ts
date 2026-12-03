@@ -116,6 +116,7 @@ export function buildInitializedNotification(): string {
 
 export interface CodexReadonlyConfigOptions {
   outerReadonlySandbox?: boolean;
+  platform?: NodeJS.Platform;
 }
 
 export function readCodexLaunchConfig(
@@ -139,7 +140,15 @@ export function readCodexLaunchConfig(
       config["shell_environment_policy.set"] = shellEnv;
     }
   }
-  if (files.readonly !== undefined) Object.assign(config, codexReadonlyConfig(files.readonly, { outerReadonlySandbox }));
+  if (files.readonly !== undefined) {
+    Object.assign(
+      config,
+      codexReadonlyConfig(files.readonly, {
+        outerReadonlySandbox,
+        ...(options?.platform === undefined ? {} : { platform: options.platform }),
+      }),
+    );
+  }
   return {
     pluginMcp: files.readonly === undefined ? null : referencedPluginMcp(config, files.readonly, files.capabilities),
     configuredMcp: null,
@@ -210,16 +219,24 @@ export function codexReadonlyConfig(
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {};
   if (!options?.outerReadonlySandbox) {
+    const flatDeny = (options?.platform ?? process.platform) === "linux";
     const filesystem: Record<string, "none" | "read"> = Object.fromEntries(policy.secretPaths.map((p) => [p, "none"]));
     const scope = policy.dataDirScope;
     if (scope !== undefined) {
-      filesystem[scope.dataDir] = "none";
-      for (const p of [...scope.readable, ...scope.connectable]) filesystem[p] = "read";
+      // Codex Linux bwrap drops nested "read" carveouts under a "none" parent, so emit flat denied entries instead.
+      if (flatDeny && policy.dataDirDenied !== undefined) {
+        for (const p of policy.dataDirDenied) filesystem[p] = "none";
+      } else {
+        filesystem[scope.dataDir] = "none";
+        for (const p of [...scope.readable, ...scope.connectable]) filesystem[p] = "read";
+      }
     }
     if (policy.isolatedReadDir !== undefined) {
-      filesystem[policy.isolatedReadDir.root] = "none";
-      if (policy.isolatedReadDir.allow !== undefined) {
-        filesystem[policy.isolatedReadDir.allow] = "read";
+      if (!flatDeny || policy.isolatedReadDir.allow === undefined) {
+        filesystem[policy.isolatedReadDir.root] = "none";
+        if (!flatDeny && policy.isolatedReadDir.allow !== undefined) {
+          filesystem[policy.isolatedReadDir.allow] = "read";
+        }
       }
     }
     config.default_permissions = CODEX_READONLY_PROFILE;

@@ -335,10 +335,18 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
       expect(() => readdirSync(sideChatMemory.root)).toThrow();
     }
 
-    const codexFs = codexReadonlyConfig(sc1.readonly!)["permissions.hub_readonly.filesystem"] as Record<string, string>;
-    expect(codexFs[sideChatMemory.root]).toBe("none");
-    expect(codexFs[dir1]).toBe("read");
-    expect(codexFs[dir2]).toBeUndefined();
+    const codexDarwinFs = codexReadonlyConfig(sc1.readonly!, { platform: "darwin" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(codexDarwinFs[sideChatMemory.root]).toBe("none");
+    expect(codexDarwinFs[dir1]).toBe("read");
+    expect(codexDarwinFs[dir2]).toBeUndefined();
+
+    const codexLinuxFs = codexReadonlyConfig(sc1.readonly!, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(codexLinuxFs[dataDir]).toBeUndefined();
+    expect(codexLinuxFs[stateDir]).toBe("none");
+    expect(codexLinuxFs[sideChatMemory.root]).toBeUndefined();
+    expect(codexLinuxFs[dir1]).toBeUndefined();
+    const codexLinuxNormalRoFs = codexReadonlyConfig(normalRo.readonly!, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(codexLinuxNormalRoFs[sideChatMemory.root]).toBe("none");
 
     const piInput = piReadonlySandboxInput({ homeDir, tmpDir: sc2.tmpDir!, policy: sc2.readonly! });
     const agyInput = agyReadonlySandboxInput({ homeDir, tmpDir: sc2.tmpDir!, policy: sc2.readonly! });

@@ -10,10 +10,11 @@ import {
   type StateSnapshot,
   type VendorSyncPreviewResponse,
 } from "../shared/index.ts";
-import { createClient, localClient } from "./client.ts";
+import { ApiError, createClient, localClient } from "./client.ts";
 import { ChoiceRows } from "./components/ChoiceRows.tsx";
 import { ComputersSection } from "./components/DeviceSettings.tsx";
 import type { DeviceView } from "./devices.ts";
+import { splitAccountSummaryParts, webErrorText } from "./format.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import type { NotifySettings } from "./notify.ts";
 import { resetQueryClient } from "./query-client.ts";
@@ -23,6 +24,7 @@ import {
   NOTIFY_BLOCKED,
   SESSIONS_POLL_MS,
   defaultProviderAuthMethodId,
+  defaultProviderAuthTargetId,
   describeComputersSummary,
   movePriority,
   describeNotifySummary,
@@ -41,6 +43,15 @@ import {
   visibleAuthMethodsForTarget,
   visibleMcpVendorBadges,
 } from "./settings-model.ts";
+import {
+  formatVendorSyncRemovalConfirm,
+  hasVendorSyncChanges,
+  mcpSyncConclusion,
+  mcpSyncDisplayBadges,
+  skillSyncConclusion,
+  skillSyncDisplayBadges,
+  vendorSyncRemovalSummary,
+} from "./vendor-sync-view.ts";
 import { useShellModel } from "./shell-model.ts";
 import { initialState } from "./state.ts";
 import {
@@ -1012,6 +1023,67 @@ describe("useVendorSyncSetting：别家应用自带的 MCP", () => {
     expect(badgesOff1).toBe(badgesOff2);
     expect(visibleMcpVendorBadges(hostItem, true)).toBe(hostItem.vendors);
   });
+
+  it("hasVendorSyncChanges returns false when every item is already synced or non-destructive no-op, and true for adds or removals", () => {
+    expect(hasVendorSyncChanges(null, new Set(), new Set())).toBe(false);
+    const allSynced: VendorSyncPreviewResponse = {
+      scannedAt: 1,
+      truncated: false,
+      mcpServers: [
+        {
+          key: "gh",
+          name: "gh",
+          transport: "stdio",
+          maskedTarget: "npx gh",
+          maskedAuth: [],
+          usesMcpRemoteBridge: false,
+          vendors: [
+            { vendor: "claude", label: "Claude Code", status: "present" },
+            { vendor: "codex", label: "Codex", status: "kept" },
+          ],
+        },
+        {
+          key: "host",
+          name: "host",
+          transport: "stdio",
+          maskedTarget: "/Applications/ChatGPT.app/node",
+          maskedAuth: [],
+          usesMcpRemoteBridge: false,
+          hostBound: { app: "ChatGPT", sources: [{ vendor: "codex", label: "Codex" }], reason: "Host app" },
+          vendors: [
+            { vendor: "codex", label: "Codex", status: "present" },
+            { vendor: "claude", label: "Claude Code", status: "will_add" },
+          ],
+        },
+      ],
+      skills: [
+        {
+          key: "global:s1",
+          name: "s1",
+          scope: "global",
+          sourcePath: "/skills/s1",
+          vendors: [
+            { vendor: "codex", label: "Codex", status: "native" },
+            { vendor: "claude", label: "Claude Code", status: "symlink" },
+            { vendor: "cursor", label: "Cursor", status: "conflict" },
+          ],
+        },
+      ],
+      nonSyncable: [
+        { key: "c:1", name: "slack", vendor: "claude", vendorLabel: "Claude Code", kind: "cloud_connector", reason: "OAuth" },
+      ],
+    };
+    expect(hasVendorSyncChanges(allSynced, new Set(["gh"]), new Set(["global:s1"]))).toBe(false);
+    expect(hasVendorSyncChanges(allSynced, new Set(), new Set(["global:s1"]))).toBe(true);
+    expect(hasVendorSyncChanges(allSynced, new Set(["gh", "host"]), new Set(["global:s1"]))).toBe(true);
+    expect(hasVendorSyncChanges(allSynced, new Set(["gh"]), new Set())).toBe(true);
+    const nativeOnlySkill: VendorSyncPreviewResponse = {
+      ...allSynced,
+      mcpServers: [],
+      skills: [{ ...allSynced.skills[0]!, vendors: [{ vendor: "codex", label: "Codex", status: "native" }] }],
+    };
+    expect(hasVendorSyncChanges(nativeOnlySkill, new Set(), new Set())).toBe(false);
+  });
 });
 
 describe("ChoiceRows 与 Button destructive", () => {
@@ -1059,9 +1131,22 @@ describe("ChoiceRows 与 Button destructive", () => {
 
     render(createElement(Button, { variant: "destructive" }, "Remove"));
     const btn = screen.getByRole("button", { name: "Remove" });
-    expect(btn.className.split(/\s+/)).toEqual(
-      expect.arrayContaining(["btn-solid", "bg-danger", "text-primary-foreground", "disabled:bg-send-disabled", "disabled:text-muted-foreground"]),
+    const classes = btn.className.split(/\s+/);
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "border",
+        "border-danger-line",
+        "bg-danger-soft",
+        "text-danger",
+        "hover:bg-danger-hover",
+        "active:bg-danger-press",
+        "disabled:bg-send-disabled",
+        "disabled:text-muted-foreground",
+      ]),
     );
+    expect(classes).not.toContain("btn-solid");
+    expect(classes).not.toContain("bg-danger");
+    expect(classes).not.toContain("text-primary-foreground");
   });
 
 });
@@ -1225,5 +1310,141 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
       "browser",
       "device_code",
     ]);
+    expect(
+      defaultProviderAuthTargetId([
+        { id: "a", label: "A", configured: true },
+        { id: "b", label: "B", configured: false },
+        { id: "c", label: "C", configured: false },
+      ]),
+    ).toBe("b");
+    expect(
+      defaultProviderAuthTargetId([
+        { id: "a", label: "A", configured: true },
+        { id: "b", label: "B", configured: true },
+      ]),
+    ).toBe("a");
+    expect(defaultProviderAuthTargetId(null)).toBeUndefined();
+  });
+
+  it("vendor-sync-view caches display badges stably by WeakMap and summarizes removals accurately", () => {
+    const mcp = {
+      key: "filesystem",
+      name: "filesystem",
+      transport: "stdio" as const,
+      maskedTarget: "npx -y @mcp/fs",
+      maskedAuth: [],
+      usesMcpRemoteBridge: false,
+      vendors: [
+        { vendor: "claude" as const, label: "Claude Code", status: "will_add" as const },
+        { vendor: "codex" as const, label: "Codex", status: "present" as const },
+        { vendor: "cursor" as const, label: "Cursor", status: "kept" as const },
+      ],
+    };
+    const skill = {
+      key: "global:review",
+      name: "review",
+      scope: "global" as const,
+      sourcePath: "~/.agents/skills/review",
+      vendors: [
+        { vendor: "claude" as const, label: "Claude Code", status: "symlink" as const },
+        { vendor: "agy" as const, label: "Antigravity", status: "will_link" as const },
+        { vendor: "codex" as const, label: "Codex", status: "native" as const },
+      ],
+    };
+    expect(mcpSyncDisplayBadges(mcp, true)).toBe(mcpSyncDisplayBadges(mcp, true));
+    expect(mcpSyncDisplayBadges(mcp, false)).toBe(mcpSyncDisplayBadges(mcp, false));
+    expect(mcpSyncDisplayBadges(mcp, false)).toEqual([
+      { vendor: "codex", label: "Codex", statusText: "Remove", tone: "danger" },
+      { vendor: "cursor", label: "Cursor", statusText: "Remove", tone: "danger" },
+    ]);
+    expect(skillSyncDisplayBadges(skill, true)).toBe(skillSyncDisplayBadges(skill, true));
+    expect(skillSyncDisplayBadges(skill, false)).toBe(skillSyncDisplayBadges(skill, false));
+    expect(skillSyncDisplayBadges(skill, false)).toEqual([
+      { vendor: "claude", label: "Claude Code", statusText: "Remove", tone: "danger" },
+      { vendor: "codex", label: "Codex", statusText: "Native", tone: "neutral" },
+    ]);
+
+    const preview: VendorSyncPreviewResponse = {
+      scannedAt: 1,
+      truncated: false,
+      mcpServers: [mcp],
+      skills: [skill],
+      nonSyncable: [],
+    };
+    const both = vendorSyncRemovalSummary(preview, new Set(), new Set());
+    expect(both).toEqual({ mcpCount: 1, skillCount: 1, total: 2 });
+    expect(formatVendorSyncRemovalConfirm(both)).toBe("Remove 1 MCP server and 1 skill from provider configs?");
+    const onlyMcp = vendorSyncRemovalSummary(preview, new Set(), new Set(["global:review"]));
+    expect(formatVendorSyncRemovalConfirm(onlyMcp)).toBe("Remove 1 MCP server from provider configs?");
+
+    expect(mcpSyncConclusion(mcp, true)).toBe(mcpSyncConclusion(mcp, true));
+    expect(mcpSyncConclusion(mcp, true)).toEqual({ text: "Add to Claude Code", tone: "muted" });
+    expect(mcpSyncConclusion(mcp, false)).toBe(mcpSyncConclusion(mcp, false));
+    expect(mcpSyncConclusion(mcp, false)).toEqual({ text: "Remove from Codex, Cursor", tone: "danger" });
+
+    const manyMcp = {
+      ...mcp,
+      vendors: [
+        { vendor: "claude" as const, label: "Claude Code", status: "will_add" as const },
+        { vendor: "agy" as const, label: "Antigravity", status: "will_add" as const },
+        { vendor: "cursor" as const, label: "Cursor", status: "will_add" as const },
+        { vendor: "codex" as const, label: "Codex", status: "present" as const },
+        { vendor: "pi" as const, label: "Pi", status: "present" as const },
+        { vendor: "deepseek" as const, label: "DeepSeek", status: "kept" as const },
+      ],
+    };
+    expect(mcpSyncConclusion(manyMcp, true)).toEqual({ text: "Add to 3 providers", tone: "muted" });
+    expect(mcpSyncConclusion(manyMcp, false)).toEqual({ text: "Remove from 3 providers", tone: "danger" });
+
+    const syncedMcp = { ...mcp, vendors: [{ vendor: "codex" as const, label: "Codex", status: "present" as const }] };
+    expect(mcpSyncConclusion(syncedMcp, true)).toEqual({ text: "All synced", tone: "muted" });
+
+    const hostMcp = {
+      ...mcp,
+      hostBound: {
+        app: "ChatGPT",
+        sources: [{ vendor: "codex" as const, label: "Codex" }],
+        reason: "Runs from inside the ChatGPT app",
+      },
+    };
+    expect(mcpSyncConclusion(hostMcp, false)).toEqual({ text: "Not synced (ChatGPT app)", tone: "muted" });
+    expect(mcpSyncConclusion(hostMcp, true)).toEqual({ text: "Add to Claude Code", tone: "muted" });
+
+    expect(skillSyncConclusion(skill, true)).toBe(skillSyncConclusion(skill, true));
+    expect(skillSyncConclusion(skill, true)).toEqual({ text: "Add to Antigravity", tone: "muted" });
+    expect(skillSyncConclusion(skill, false)).toBe(skillSyncConclusion(skill, false));
+    expect(skillSyncConclusion(skill, false)).toEqual({ text: "Remove from Claude Code", tone: "danger" });
+
+    const nonRemovableSkill = {
+      ...skill,
+      vendors: [{ vendor: "codex" as const, label: "Codex", status: "native" as const }],
+    };
+    expect(skillSyncConclusion(nonRemovableSkill, true)).toEqual({ text: "All synced", tone: "muted" });
+    expect(skillSyncConclusion(nonRemovableSkill, false)).toEqual({ text: "Not synced", tone: "muted" });
+  });
+
+  it("webErrorText formats English API errors without Chinese fallbacks and splitAccountSummaryParts removes U+00B7", () => {
+    expect(webErrorText(new ApiError(400, { code: null, text: "出错了（400）", raw: "Invalid API key" }))).toEqual({
+      text: "Invalid API key",
+      raw: "Invalid API key",
+    });
+    expect(webErrorText(new ApiError(400, { code: "invalid", text: "请求内容不对", raw: "Key too short" }))).toEqual({
+      text: "Key too short",
+      raw: "Key too short",
+    });
+    expect(webErrorText(new ApiError(404, { code: "device_not_found", text: "没有这台设备", hint: "到设备页刷新设备清单", raw: "没有这台设备" })).text).toBe(
+      "Computer not found. Refresh the list in Computers",
+    );
+    expect(webErrorText(new ApiError(502, { code: null, text: "出错了（502）", raw: "那台设备连不上" })).text).toBe(
+      "Can't reach this computer. Check that it's powered on and online",
+    );
+    expect(webErrorText(new ApiError(502, { code: null, text: "出错了（502）", raw: "<html>Bad Gateway</html>" })).text).toBe(
+      "Request failed (502)",
+    );
+    expect(splitAccountSummaryParts("alex.chen@acme-studio.dev \u00b7 Max")).toEqual([
+      "alex.chen@acme-studio.dev",
+      "Max",
+    ]);
+    expect(splitAccountSummaryParts("alice@example.com")).toEqual(["alice@example.com"]);
   });
 });

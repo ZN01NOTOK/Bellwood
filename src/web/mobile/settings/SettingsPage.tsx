@@ -6,12 +6,14 @@ import { Button } from "../../ui/button.tsx";
 export function SettingsPage({
   title,
   home = false,
+  action,
   onBack,
   footer,
   children,
 }: {
   title: string;
   home?: boolean;
+  action?: ReactNode;
   onBack?: () => void;
   footer?: ReactNode;
   children: ReactNode;
@@ -39,7 +41,7 @@ export function SettingsPage({
               <BackToSettings onClick={onBack ?? (() => {})} />
             </div>
             <h1 className="min-w-0 truncate text-center text-title font-semibold">{title}</h1>
-            <div aria-hidden="true" />
+            <div className="justify-self-end pr-2">{action}</div>
           </>
         )}
       </header>

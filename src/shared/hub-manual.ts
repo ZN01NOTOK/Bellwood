@@ -62,7 +62,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   - \`${HUB} ask [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\`：挂拍板卡或提醒卡，可点选项至少 2 个，要看的文件用 \`--file\`
   - \`${HUB} ask close <卡编号>\`：用户在对话里答了或问题过时了，关掉自己的卡`,
     what: "向用户挂一张卡，用户在卡上点选。",
-    when: "要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。",
+    when: `要用户做选择，或要用户本人动手（在终端跑命令、登录授权、开系统权限）时。必须用 \`${HUB} ask\` 挂卡，不要只在文字里问。`,
     visible: "卡片显示在对话里，没回答时右栏和总助也会列出。回复里说一句“卡在上面，直接点选”。",
   },
   {
@@ -158,7 +158,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     id: "worker-status",
     title: "看自己",
     commands: ["status"],
-    seats: ["worker"],
+    seats: ["worker", "worker_readonly"],
     usage: () => `\`${HUB} status\``,
     what: "看你是哪个 Worker、任务说明（或整张图的目标、本步职责与上游交棒）、在哪干活。",
     when: "忘了目标或上游背景时。",
@@ -167,7 +167,7 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     id: "checklist",
     title: "进度清单",
     commands: ["checklist"],
-    seats: ["pm", "side_chat", "worker"],
+    seats: ["pm", "side_chat", "worker", "worker_readonly"],
     usage: () => `\`${HUB_CHECKLIST_COMMAND} set|start|done|cancel\``,
     what: "更新本轮的进度清单，只影响自己的会话。",
     when: "没有专用清单工具时。",

@@ -6,7 +6,8 @@ import type { RoleCatalogLine } from "./worker-roles.ts";
 
 // Invariant: a seat is what the system prompt reads. Kind decides the shared sections; workspace and memory are per-seat attributes, never part of the identity.
 
-export type AgentSeatKind = "pm" | "side_chat" | "worker";
+export const AGENT_SEAT_KINDS = ["pm", "side_chat", "worker", "worker_readonly"] as const;
+export type AgentSeatKind = (typeof AGENT_SEAT_KINDS)[number];
 
 export interface SeatPm {
   readonly id: PmId;
@@ -41,7 +42,8 @@ export type AgentSeat =
       readonly roles?: readonly RoleCatalogLine[];
     }
   | { readonly kind: "side_chat"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly memory: SeatMemory }
-  | { readonly kind: "worker"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null };
+  | { readonly kind: "worker"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null }
+  | { readonly kind: "worker_readonly"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null };
 
 export function seatWorkspaceOf(project: ProjectCard | null): SeatWorkspace | null {
   if (project === null) return null;
@@ -59,6 +61,7 @@ export function agentSeatOf(
   const memory = { dir: memoryDir, resident: ctx.pm.persona };
   if (ctx.role === "pm") return { kind: "pm", pm, workspace, memory, roles: ctx.roles ?? [] };
   if (ctx.worker?.kind === "side_chat") return { kind: "side_chat", pm, workspace, memory };
+  if (ctx.worker?.readonly) return { kind: "worker_readonly", pm, workspace, role };
   return { kind: "worker", pm, workspace, role };
 }
 

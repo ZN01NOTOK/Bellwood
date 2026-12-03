@@ -263,29 +263,30 @@ async function providerSignIn(ctx: CaseContext, method: "API key" | "Browser") {
   await page.addInitScript(() => { (globalThis as unknown as BrowserGlobals).open = () => null; });
   await open("#/settings/providers");
   await page.getByTestId("provider-row-claude").getByRole("button", { name: /Sign in/ }).click();
-  const dialog = page.getByRole("dialog", { name: "Sign in to Claude Code" });
+  const detail = page.getByRole("region", { name: "Sign in to Claude Code" });
   let input: Locator;
   if (method === "API key") {
-    await dialog.getByRole("radio", { name: method }).click();
-    input = dialog.getByLabel("API key", { exact: true });
+    await detail.getByRole("tab", { name: method }).click();
+    input = detail.getByLabel("API key", { exact: true });
   } else {
-    await dialog.getByRole("button", { name: "Continue in browser" }).click();
-    input = dialog.getByPlaceholder("Paste code or redirect URL…");
+    await detail.getByRole("button", { name: "Continue in browser" }).click();
+    input = detail.getByPlaceholder("Paste code or redirect URL…");
   }
   await input.fill("temporary-test-credential");
   const same = await remember(input);
   await rounds(async () => {
     assert.equal(await input.inputValue(), "temporary-test-credential");
-    assert.equal(await dialog.getByRole("radio", { name: method }).getAttribute("aria-checked"), "true");
+    assert.equal(await detail.getByRole("tab", { name: method }).getAttribute("aria-selected"), "true");
     await same();
   });
   const cancellations = () => requests.filter((x) => x.path.endsWith("/auth/cancel"));
   assert.equal(cancellations().length, 0);
-  if (await dialog.isVisible()) {
+  if (await detail.isVisible()) {
     const cancelled = method === "Browser"
       ? page.waitForRequest((request) => request.url().endsWith("/auth/cancel"))
       : undefined;
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    const dismiss = detail.getByRole("button", { name: "Done", exact: true }).or(page.getByRole("button", { name: "Providers", exact: true }));
+    await dismiss.first().click();
     await cancelled;
   }
   assert.equal(cancellations().length, method === "Browser" ? 1 : 0);

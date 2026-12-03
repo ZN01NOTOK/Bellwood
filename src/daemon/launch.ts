@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, parse, sep } from "node:path";
 import {
   DriverError,
   ENV_HUB_SOCK,
@@ -16,9 +16,11 @@ import {
   dataDirReadScope,
   isAgentVendor,
   mcpPluginOwners,
+  protectedRootsOf,
   resolveOuterSandboxLaunchMode,
   resolveSessionCapabilities,
   reviewPushGuardEnv,
+  scopeAllowsWrite,
   taskGraphSkillCatalogEntry,
   vendorSpec,
   workerCapabilityPolicy,
@@ -39,10 +41,13 @@ import type {
   SessionRole,
   SessionTokens,
   VendorAvailabilityMap,
+  WorkerOuterSandboxMode,
+  WriteBounds,
+  WriteScope,
 } from "../shared/index.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
-import { normalizePathForComparison } from "./platform/win32/path-key.ts";
+import { isPathInsideOrEqual, normalizePathForComparison, stripExtendedLengthPrefix } from "./platform/win32/path-key.ts";
 import { prepareSandboxRuntime, replacedEnv, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
 import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
@@ -52,7 +57,15 @@ import { materializeMemorySnapshot, readPinnedMemorySnapshot } from "./memory/st
 import type { MemoryEnvStore } from "./memory/env-store.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
 import { agentSeatOf, launchVendorOf, type SeatRole } from "../shared/agent-seat.ts";
-import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote } from "./prompt.ts";
+import {
+  buildFingerprintPrompt,
+  buildSystemPrompt,
+  deriveCapabilitiesBoundary,
+  deriveSandboxBoundary,
+  personaUpdateNote,
+  type RuntimeEnvironmentBoundary,
+  type SystemPromptEnv,
+} from "./prompt.ts";
 import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
 import { makeSessionOwnerTag, writeExecutableFileAtomicSync } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
@@ -93,12 +106,134 @@ export interface LaunchPreparerOptions {
   parentSessionTag?: string;
 }
 
-function realpathOr(path: string): string {
+const MAX_SYMLINK_HOPS = 40;
+const MAX_PATH_SEGMENTS = 1024;
+const WORKER_DENIED_DATA_SUBDIRS = ["run", "backups", "pm-home", "pm-notes", "sent-files"] as const;
+
+interface ResolvedPath {
+  path: string;
+  unresolvable: boolean;
+}
+
+function expandLeadingHome(rawPath: string, homeDir?: string): string {
+  if (!homeDir) return rawPath;
+  if (rawPath === "~") return homeDir;
+  if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) return join(homeDir, rawPath.slice(2));
+  return rawPath;
+}
+
+function splitPath(rawPath: string): { root: string; segments: string[] } {
+  const clean = stripExtendedLengthPrefix(rawPath);
+  const root = parse(clean).root;
+  const sepRe = process.platform === "win32" ? /[\\/]+/ : /\/+/;
+  const segments = clean.slice(root.length).split(sepRe).filter((s) => s.length > 0);
+  return { root, segments };
+}
+
+function resolveCanonicalPath(
+  rawPath: string,
+  options?: { baseDir?: string; homeDir?: string },
+): ResolvedPath {
+  const trimmed = rawPath.trim();
+  if (trimmed === "") return { path: rawPath, unresolvable: false };
+  const expanded = stripExtendedLengthPrefix(expandLeadingHome(trimmed, options?.homeDir));
+  const anchored =
+    !isAbsolute(expanded) && options?.baseDir
+      ? `${stripExtendedLengthPrefix(options.baseDir).replace(/[\\/]+$/, "")}${sep}${expanded}`
+      : expanded;
   try {
-    return realpathSync(path);
-  } catch {
-    return path;
+    return { path: realpathSync(anchored), unresolvable: false };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") return { path: rawPath, unresolvable: true };
   }
+  const { root, segments } = splitPath(anchored);
+  let current = root;
+  const stack = segments.reverse();
+  let hops = 0;
+  let missingDepth = 0;
+  while (stack.length > 0) {
+    const seg = stack.pop()!;
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (missingDepth > 0) {
+        current = dirname(current);
+        missingDepth--;
+      } else {
+        current = current === "" ? ".." : dirname(current);
+      }
+      continue;
+    }
+    if (missingDepth > 0) {
+      current = current === "" ? seg : join(current, seg);
+      missingDepth++;
+      continue;
+    }
+    const candidate = current === "" ? seg : join(current, seg);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(candidate);
+    } catch {
+      if (current !== "") {
+        try {
+          current = realpathSync(current);
+        } catch {
+        }
+      }
+      current = current === "" ? seg : join(current, seg);
+      missingDepth = 1;
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      hops++;
+      if (hops > MAX_SYMLINK_HOPS) return { path: rawPath, unresolvable: true };
+      let linkTarget: string;
+      try {
+        linkTarget = stripExtendedLengthPrefix(readlinkSync(candidate));
+      } catch {
+        return { path: rawPath, unresolvable: true };
+      }
+      const target = splitPath(linkTarget);
+      if (target.segments.length + stack.length > MAX_PATH_SEGMENTS) return { path: rawPath, unresolvable: true };
+      if (target.root !== "") {
+        // Drive-root-relative Windows symlink targets (\foo) stay on the current drive.
+        current =
+          process.platform === "win32" && /^[\\/]$/.test(target.root) && /^[A-Za-z]:[\\/]/.test(current)
+            ? parse(current).root
+            : target.root;
+      }
+      for (let i = target.segments.length - 1; i >= 0; i--) stack.push(target.segments[i]!);
+      continue;
+    }
+    current = candidate;
+  }
+  if (missingDepth === 0 && current !== "") {
+    try {
+      current = realpathSync(current);
+    } catch {
+    }
+  }
+  return { path: current || rawPath, unresolvable: false };
+}
+
+function realpathOr(path: string): string {
+  return resolveCanonicalPath(path).path;
+}
+
+// External addDirs must never punch read holes into <dataDir>/state or internal data subdirs.
+function workerExtraReadable(cwd: string, dataDir: string, stateDir: string, homeDir: string): string[] {
+  const resolved = resolveCanonicalPath(cwd, { homeDir });
+  if (resolved.unresolvable) return [];
+  const realDataDir = realpathOr(dataDir);
+  const realStateDir = realpathOr(stateDir);
+  const blockedRoots = [
+    stateDir,
+    realStateDir,
+    ...WORKER_DENIED_DATA_SUBDIRS.flatMap((sub) => [join(dataDir, sub), join(realDataDir, sub)]),
+  ];
+  if (blockedRoots.some((root) => isPathInsideOrEqual(root, cwd) || isPathInsideOrEqual(root, resolved.path))) {
+    return [];
+  }
+  return [resolved.path];
 }
 
 function sessionRole(ctx: LaunchContext): SessionRole {
@@ -245,6 +380,91 @@ async function prepareRouterLaunch(
   return files;
 }
 
+function canonicalWriteBounds(scope: WriteScope, homeDir?: string): WriteBounds {
+  const expandList = (list: readonly string[] | undefined): string[] => {
+    if (!list || list.length === 0) return [];
+    const out: string[] = [];
+    for (const item of list) {
+      out.push(item);
+      const real = resolveCanonicalPath(item, { homeDir }).path;
+      if (real !== item) out.push(real);
+    }
+    return out;
+  };
+  return {
+    dataDir: resolveCanonicalPath(scope.dataDir, { homeDir }).path,
+    protectedRoots: expandList(protectedRootsOf(scope)),
+    ...(scope.deniedRoots && scope.deniedRoots.length > 0 ? { deniedRoots: expandList(scope.deniedRoots) } : {}),
+    writableDirs: expandList(scope.writableDirs),
+  };
+}
+
+function effectiveWritableAddDirs(
+  session: Pick<AgentSessionRow, "cwd" | "addDirs">,
+  writeScope: WriteScope | null,
+  review: boolean,
+  homeDir?: string,
+): string[] {
+  if (review) return [];
+  const resolvedCwd = resolveCanonicalPath(session.cwd, { homeDir });
+  const seen = new Set<string>([
+    normalizePathForComparison(session.cwd),
+    normalizePathForComparison(resolvedCwd.path),
+  ]);
+  const bounds = writeScope === null ? null : canonicalWriteBounds(writeScope, homeDir);
+  const dirs: string[] = [];
+  for (const dir of session.addDirs) {
+    if (dir.trim() === "") continue;
+    const resolved = resolveCanonicalPath(dir, { baseDir: session.cwd, homeDir });
+    if (resolved.unresolvable) continue;
+    const key = normalizePathForComparison(resolved.path);
+    if (seen.has(key)) continue;
+    if (
+      writeScope !== null &&
+      bounds !== null &&
+      !(
+        scopeAllowsWrite(writeScope, dir, session.cwd, homeDir) &&
+        scopeAllowsWrite(bounds, resolved.path, resolvedCwd.path, homeDir)
+      )
+    ) {
+      continue;
+    }
+    seen.add(key);
+    dirs.push(dir);
+  }
+  return dirs;
+}
+
+function deriveLaunchRuntimeBoundary(input: {
+  ctx: LaunchContext;
+  session: Pick<AgentSessionRow, "cwd" | "addDirs">;
+  vendor: AgentVendor;
+  platform: NodeJS.Platform;
+  osSandboxed: boolean;
+  readonlyKernelSandboxed: boolean;
+  outerSandbox: WorkerOuterSandboxMode;
+  writeScope: WriteScope | null;
+  homeDir?: string;
+  projectPolicy?: CapabilityPolicy;
+}): RuntimeEnvironmentBoundary {
+  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir, projectPolicy } = input;
+  const readonly = ctx.worker?.readonly === true;
+  const review = ctx.worker?.review !== undefined;
+  const sandbox = deriveSandboxBoundary({ vendor, platform, readonly, osSandboxed, readonlyKernelSandboxed, outerSandbox });
+  const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy);
+  if (ctx.worker?.kind === "side_chat") return { sandbox, capabilities };
+  return {
+    workspace: {
+      kind: ctx.worker?.workspace === "worktree" ? (review ? "review" : "worktree") : "main",
+      cwd: session.cwd,
+      mainFolder: ctx.project?.mainFolder ?? null,
+      writableAddDirs: readonly ? [] : effectiveWritableAddDirs(session, writeScope, review, homeDir),
+    },
+    sandbox,
+    capabilities,
+  };
+}
+
 /** Launch files are rewritten on every start so they always match the current settings. */
 export function createLaunchPreparer(options: LaunchPreparerOptions): (session: AgentSessionRow) => Promise<LaunchFiles> {
   const { launchDir, dataDir, stateDir, worktreesDir, getLaunchContext, tokens, hubSock, hubBinDir } = options;
@@ -283,6 +503,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       });
     }
     const osSandboxed = typeof options.osSandboxed === "function" ? options.osSandboxed() : (options.osSandboxed ?? osSandboxAvailable());
+    const platform = options.workerPlatform ?? process.platform;
     const ctx = getLaunchContext(session.id);
     const role = sessionRole(ctx);
     if (ctx.project !== null) mkdirSync(projectWorktreesDir(worktreesDir, ctx.project.id), { recursive: true });
@@ -299,10 +520,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const isSideChat = ctx.worker?.kind === "side_chat";
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
+    const readonlyKernelSandboxed = readonly ? kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) : false;
     if (isSideChat) {
       if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
-      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
-        readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
+      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform, osSandboxed, readonlyKernelSandboxed });
       if (!sandbox.ok) throw new DriverError(sandbox.code, sandbox.message, vendor);
     }
     const sideChatMemory = resolveSideChatMemory();
@@ -324,9 +545,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     if (role === "worker" && isolatedMemoryDir === undefined) options.sideChatMemory?.ensureRoot();
     const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id), roleSnapshot?.seatRole ?? null);
     const promptVendor = launchVendorOf(ctx);
-    const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };
-    const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
-    const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
+    const sessionReadable = { launchDir: realDir, extraReadable: workerExtraReadable(session.cwd, dataDir, stateDir, homeDir) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const readCapabilities = agentCapabilityReader(options, vendor, ctx);
     const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};
@@ -369,7 +588,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       if (approval === null) return "enforced";
       if (vendor === null || latest.worker === null || approval.workerId !== latest.worker.id) throw new DriverError("spawn_failed", "沙箱批准与 Worker 不匹配");
       const mode = resolveOuterSandboxLaunchMode({
-        vendor, platform: options.workerPlatform ?? process.platform, workerStatus: latest.worker.status,
+        vendor, platform, workerStatus: latest.worker.status,
         readonly: latest.worker.readonly, approval, sessionCapabilities: caps, inventory: scanned,
       });
       if (mode.mode === "block") throw new DriverError("spawn_failed", mode.reason);
@@ -384,14 +603,13 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       hubSock,
       stateDir,
       osSandboxed: outerSandbox === "enforced" && osSandboxed,
-      platform: options.workerPlatform ?? process.platform,
+      platform,
     };
     const vendorFiles = buildVendorFiles?.({ ...vendorInput, capabilities });
     const settings = vendorFiles?.settings;
     const baseSettings = settings !== undefined && capabilities !== undefined
       ? buildVendorFiles?.(vendorInput)?.settings
       : settings;
-    if (!sideChatSnapshotReady) writeFileSync(promptFile, prompt, { mode: 0o600 });
     let settingsFile: string | undefined;
     if (settings !== undefined) {
       settingsFile = join(dir, "settings.json");
@@ -421,9 +639,18 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           addDirs: sessionReadable.extraReadable,
           launchDir: sessionReadable.launchDir,
         });
+    const promptEnv: SystemPromptEnv = role === "pm"
+      ? { cwd: session.cwd, launchDir: dir }
+      : {
+          cwd: session.cwd,
+          runtime: deriveLaunchRuntimeBoundary({
+            ctx, session, vendor: vendor ?? promptVendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir,
+            projectPolicy: options.capabilityPolicies?.getPmCapabilityPolicy(ctx.pm.id),
+          }),
+        };
+    if (!sideChatSnapshotReady) writeFileSync(promptFile, buildSystemPrompt(seat, promptVendor, promptEnv), { mode: 0o600 });
     if (outerSandbox === "enforced") await prepareOsSandbox({ dataDir, stateDir, writeScope, readonly: readonlyPolicy });
     const env = options.env ?? process.env;
-    const platform = options.workerPlatform ?? process.platform;
     const hasOuterSandbox = vendorInput.osSandboxed && (!readonly || (vendor && vendorNeedsOuterReadonlySandbox(vendor, platform)));
     const launchBinDir = tmpDir && hasOuterSandbox ? join(dir, "bin") : undefined;
     let runtimeEnv: Readonly<Record<string, string>> = {};

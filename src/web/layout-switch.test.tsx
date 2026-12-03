@@ -482,7 +482,7 @@ describe("layout switch acceptance", () => {
     const user = userEvent.setup();
     const row = await screen.findByTestId("provider-row-claude");
     await user.click(within(row).getByRole("button", { name: "Account for Claude Code" }));
-    await user.click(await screen.findByRole("button", { name: /Sign in with another account/ }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
     let input: HTMLElement;
     const value = "draft entered for test";
     if (method === "API key") {
@@ -493,17 +493,147 @@ describe("layout switch acceptance", () => {
       input = await screen.findByPlaceholderText("Paste code or redirect URL…");
     }
     await user.type(input, value);
-    for (const width of ROUND_TRIPS) {
+    for (const width of [ONE_COLUMN_PX, DESKTOP_PX, 1280, ONE_COLUMN_PX, 1280]) {
       resize(width);
-      const sheet = await screen.findByRole("dialog", { name: "Sign in to Claude Code" });
+      const sheet = await screen.findByRole("region", { name: "Sign in to Claude Code" });
       expect(within(sheet).getByRole("tab", { name: method })).toHaveAttribute("aria-selected", "true");
       expect(sheet).toContainElement(input);
       expect(input).toHaveValue(value);
     }
     const cancels = () => api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/);
     expect(cancels()).toHaveLength(0);
-    await user.click(within(screen.getByRole("dialog", { name: "Sign in to Claude Code" })).getByRole("button", { name: "Close" }));
+    await user.click(within(screen.getByRole("region", { name: "Sign in to Claude Code" })).getByRole("button", { name: "Done" }));
     if (method === "Browser") await waitFor(() => expect(cancels()).toHaveLength(1));
+  });
+
+  it("keeps an in-flight OAuth start alive across desktop/mobile layout switches without cancelling", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    let resolveStart!: (response: { status: number; body: ProviderStatusItem }) => void;
+    let startedItem: ProviderStatusItem | undefined;
+    const { api, resize } = boot("#/settings/providers", {}, (backend) => {
+      const get = backend.providersStatus;
+      backend.providerAuthStart = (vendor, body) =>
+        new Promise((resolve) => {
+          resolveStart = resolve;
+          startedItem = {
+            vendor,
+            label: "Claude Code",
+            installed: true,
+            version: "2.1.0",
+            availability: "signed_out",
+            accountSummary: null,
+            canInstall: false,
+            canUpdate: false,
+            canSignOut: false,
+            authMethods: [
+              { id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code_or_callback" },
+              { id: "api_key", kind: "api_key", label: "API key", placeholder: "sk-ant-..." },
+            ],
+            job: null,
+            authFlow: {
+              flowId: "flow-resize-inflight",
+              methodId: body.methodId,
+              phase: "waiting_browser",
+              authorizeUrl: "https://example.test/oauth-after-resize",
+              verificationUrl: null,
+              userCode: null,
+              manualInput: "code_or_callback",
+              ownedByOtherClient: false,
+              error: null,
+              expiresAt: Date.now() + 300_000,
+            },
+          };
+        });
+      backend.providersStatus = async (options) => {
+        const response = await get(options);
+        const body = response.body as ProvidersStatusResponse;
+        return {
+          ...response,
+          body: {
+            ...body,
+            providers: body.providers.map((item) => (item.vendor === startedItem?.vendor ? startedItem : item)),
+          },
+        };
+      };
+    });
+    const user = userEvent.setup();
+    const row = await screen.findByTestId("provider-row-claude");
+    await user.click(within(row).getByRole("button", { name: "Account for Claude Code" }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await user.click(await screen.findByRole("button", { name: "Continue in browser" }));
+
+    for (const width of [ONE_COLUMN_PX, DESKTOP_PX, ONE_COLUMN_PX]) {
+      resize(width);
+      expect(await screen.findByRole("region", { name: "Sign in to Claude Code" })).toBeVisible();
+    }
+
+    await act(async () => {
+      resolveStart({ status: 200, body: startedItem! });
+    });
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith("https://example.test/oauth-after-resize", "_blank", "noopener,noreferrer");
+    expect(await screen.findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/)).toHaveLength(0);
+  });
+
+  it("cancels an abandoned in-flight OAuth start after resizing, stepping back, reopening Switch account, and switching to API key", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    let resolveStart!: (response: { status: number; body: ProviderStatusItem }) => void;
+    let startedItem: ProviderStatusItem | undefined;
+    const { api, resize } = boot("#/settings/providers", {}, (backend) => {
+      backend.providerAuthStart = (vendor, body) =>
+        new Promise((resolve) => {
+          resolveStart = resolve;
+          startedItem = {
+            vendor,
+            label: "Claude Code",
+            installed: true,
+            version: "2.1.0",
+            availability: "available",
+            accountSummary: "alice@example.com",
+            canInstall: false,
+            canUpdate: false,
+            canSignOut: true,
+            authMethods: [
+              { id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code_or_callback" },
+              { id: "api_key", kind: "api_key", label: "API key", placeholder: "sk-ant-..." },
+            ],
+            job: null,
+            authFlow: {
+              flowId: "flow-resize-reopen-stale",
+              methodId: body.methodId,
+              phase: "waiting_browser",
+              authorizeUrl: "https://example.test/oauth-stale-after-resize-reopen",
+              verificationUrl: null,
+              userCode: null,
+              manualInput: "code_or_callback",
+              ownedByOtherClient: false,
+              error: null,
+              expiresAt: Date.now() + 300_000,
+            },
+          };
+        });
+    });
+    const user = userEvent.setup();
+    const row = await screen.findByTestId("provider-row-claude");
+    await user.click(within(row).getByRole("button", { name: "Account for Claude Code" }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await user.click(await screen.findByRole("button", { name: "Continue in browser" }));
+
+    resize(ONE_COLUMN_PX);
+    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
+    await user.click(await screen.findByRole("button", { name: "Switch account" }));
+    await user.click(await screen.findByRole("tab", { name: "API key" }));
+    resize(DESKTOP_PX);
+
+    await act(async () => {
+      resolveStart({ status: 200, body: startedItem! });
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.callsTo("POST", /\/api\/providers\/claude\/auth\/cancel$/).map((call) => call.body)).toContainEqual({
+        flowId: "flow-resize-reopen-stale",
+      }),
+    );
   });
 
   it.each(["providers", "vendor-sync"])("keeps the Vendor sync scan and selection from %s until apply", async (section) => {
@@ -514,7 +644,16 @@ describe("layout switch acceptance", () => {
       scannedAt: 1,
       truncated: false,
       mcpServers: [],
-      skills: ["review-helper", "release-notes"].map((name) => ({ key: `global:${name}`, name, scope: "global", sourcePath: `/skills/${name}`, vendors: [] })),
+      skills: ["review-helper", "release-notes"].map((name) => ({
+        key: `global:${name}`,
+        name,
+        scope: "global",
+        sourcePath: `/skills/${name}`,
+        vendors: [
+          { vendor: "codex", label: "Codex", status: "native" },
+          { vendor: "claude", label: "Claude Code", status: "will_link" },
+        ],
+      })),
       nonSyncable: [],
     };
     let finishScan = () => {};
@@ -566,6 +705,36 @@ describe("layout switch acceptance", () => {
       const name = width === ONE_COLUMN_PX ? "Computer name" : "Device name";
       expect(await screen.findByRole("textbox", { name })).toHaveValue("Test Mac");
     }
+  });
+
+  it("preserves Computers rename and Relay drafts across desktop Settings tab switches and clears them on close", async () => {
+    boot("#/settings/computers", {}, (api) => {
+      withComputers(api);
+      api.account = () => ({ status: 200, body: { state: "signed_out", lastError: null } });
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Relay…" }));
+    await user.type(screen.getByLabelText("Relay URL"), "https://relay.app.test");
+    await user.click(screen.getByRole("button", { name: `Rename ${LOCAL.name}` }));
+    const input = screen.getByRole("textbox", { name: "Device name" });
+    await user.clear(input);
+    await user.type(input, "Office Mac");
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Providers" })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("textbox", { name: "Device name" })).toHaveValue("Office Mac");
+    expect(screen.getByLabelText("Relay URL")).toHaveValue("https://relay.app.test");
+
+    const computersPanel = screen.getByRole("tabpanel", { name: "Computers" });
+    await user.click(within(computersPanel).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Computers" }));
+    expect(screen.queryByRole("textbox", { name: "Device name" })).toBeNull();
+    expect(screen.queryByLabelText("Relay URL")).toBeNull();
   });
 });
 

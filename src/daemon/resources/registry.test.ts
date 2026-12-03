@@ -406,10 +406,11 @@ function runtimeReexportSpecifiers(stmt: AstNode): { spec: string; names: string
   if (!spec) return null;
   if (stmt.type === "ExportAllDeclaration") return { spec, names: "*" };
   if (stmt.type !== "ExportNamedDeclaration") return null;
-  const names = ((stmt.specifiers as AstNode[] | undefined) ?? [])
-    .filter((item) => item.exportKind !== "type" && isAstNode(item.local))
-    .map((item) => (item.local.name ?? item.local.value) as string)
-    .filter(Boolean);
+  const names = ((stmt.specifiers as AstNode[] | undefined) ?? []).flatMap((item) => {
+    if (item.exportKind === "type" || !isAstNode(item.local)) return [];
+    const local = (item.local.name ?? item.local.value) as string | undefined;
+    return local ? [local] : [];
+  });
   return names.length > 0 ? { spec, names } : null;
 }
 

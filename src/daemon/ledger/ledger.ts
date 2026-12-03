@@ -2,6 +2,7 @@ import { createPmDelivery } from "./pm-delivery.ts";
 import { enqueueDueAgendaReminders } from "./pm-agenda-reminders.ts";
 import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit, syncRoleMemoryAudit } from "./memory-audit-loop.ts";
 import { createMemoryStore, type MemoryStore } from "../memory/store.ts";
+import { createMemoryEnvStore, type MemoryEnvStore } from "../memory/env-store.ts";
 import { isChecklistToolCall } from "./checklist.ts";
 import { createChecklistReminders } from "./checklist-reminders.ts";
 import type { WorktreeBranchProbe } from "../git/worktree-branch.ts";
@@ -132,6 +133,9 @@ export interface LedgerOptions {
   personasDir?: string;
   pmMemoryDir?: string;
   roleMemoryDir?: string;
+  pmEnvDir?: string;
+  roleEnvDir?: string;
+  memoryEnv?: MemoryEnvStore;
   dataHome?: string;
   worktreesDir?: string;
   extraWorktreeRoots?: () => readonly string[];
@@ -158,6 +162,8 @@ function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: st
     personasDir: options.personasDir,
     pmMemoryDir: options.pmMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "pm-memory") : undefined),
     roleMemoryDir: options.roleMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "role-memory") : undefined),
+    pmEnvDir: options.pmEnvDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "pm-env") : undefined),
+    roleEnvDir: options.roleEnvDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "role-env") : undefined),
     pmMemoryFallbackDir: join(options.pmHomeRoot, ".pm-memory"),
     worktreesDir: options.worktreesDir ?? join(dataHome, "worktrees"),
     extraWorktreeRoots: options.extraWorktreeRoots,
@@ -425,6 +431,14 @@ function buildMemoryStore(files: LedgerFiles): MemoryStore {
   });
 }
 
+function buildMemoryEnvStore(files: LedgerFiles, existing?: MemoryEnvStore): MemoryEnvStore {
+  if (existing !== undefined) return existing;
+  return createMemoryEnvStore({
+    pmEnvDir: files.pmEnvDir ?? join(files.pmHomeRoot, ".pm-env"),
+    ...(files.roleEnvDir !== undefined ? { roleEnvDir: files.roleEnvDir } : {}),
+  });
+}
+
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   installSlotAdmission(db);
   installWatchLinkClose(db);
@@ -484,6 +498,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });
   const closing = new AbortController();
   const memoryStore = buildMemoryStore(files);
+  const memoryEnv = buildMemoryEnvStore(files, options.memoryEnv);
   const onMemoryChanged = createMemoryChangedSync(db, memoryStore, ctx.now, closing);
   const persona = createLedgerPersona(ctx, sessions, messages, files, {
     switchVendorIn: (p, conversationId, agent) => handover.switchVendorIn(p, conversationId, agent),
@@ -493,8 +508,9 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     pauseSchedulesIn: (p, pmId) => schedules.pauseAllForPmIn(p, pmId),
     onMemoryChanged,
     assertRoleMemoryAccess: (roleId, mode) => workerRoles.assertRoleMemoryAccess(roleId, mode),
-  }, memoryStore);
-  const workerRoles = createLedgerWorkerRoles(ctx, messages, persona, memoryStore, { onMemoryChanged });
+    onPurgeOwners: (pmId, roleIds) => { memoryEnv.deleteOwner({ kind: "pm", pmId }); for (const roleId of roleIds) memoryEnv.deleteOwner({ kind: "role", roleId }); },
+  }, memoryStore, memoryEnv);
+  const workerRoles = createLedgerWorkerRoles(ctx, messages, persona, memoryStore, { onMemoryChanged, listEnvKeys: memoryEnv.listKeys });
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
   );
@@ -741,7 +757,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
 
     getPersona: (pmId) => persona.getPersona(pmId),
     ...workerRoles.api,
-    listMemoryTree: persona.listMemoryTree, getMemoryFile: persona.getMemoryFile, putMemoryFile: persona.putMemoryFile, deleteMemoryFile: persona.deleteMemoryFile,
+    ...persona.memoryApi,
     ...capabilities,
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
     setPmLook: persona.setPmLook, ...createLedgerPmPins(ctx, persona),

@@ -830,7 +830,7 @@ export abstract class BaseSessionDriver<
         files = await this.opts.prepareLaunch(row);
       } catch (error) {
         if (error instanceof DriverError && (error.code === "session_ended" || isSandboxDriverErrorCode(error.code))) throw error;
-        throw new DriverError("spawn_failed", `prepareLaunch failed: ${errorMessage(error)}`, this.vendor);
+        throw new DriverError("spawn_failed", this.redactText(`prepareLaunch failed: ${errorMessage(error)}`), this.vendor);
       }
       row = this.store(st);
     }
@@ -943,7 +943,7 @@ export abstract class BaseSessionDriver<
     child.stdin.on("error", () => {});
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => {
-      proc.stderr = (proc.stderr + chunk).slice(-STDERR_TAIL_CHARS);
+      proc.stderr = this.redactText((proc.stderr + chunk).slice(-STDERR_TAIL_CHARS));
     });
     // Split on \n manually because node:readline also breaks on U+2028 and U+2029, which may appear inside JSON strings.
     let buffered = "";
@@ -1014,16 +1014,21 @@ export abstract class BaseSessionDriver<
     return at;
   }
 
+  protected redactText(text: string): string {
+    return this.opts.redact ? this.opts.redact(text) : text;
+  }
+
   protected reportError(
     sessionId: SessionId,
     code: DriverErrorCode,
     message: string,
     messageIds?: MessageId[],
   ): void {
+    const cleanMessage = this.redactText(message);
     const event: Extract<DriverEvent, { type: "driver.error" }> = {
       type: "driver.error",
       code,
-      message,
+      message: cleanMessage,
       ...(messageIds !== undefined ? { messageIds } : {}),
       at: Date.now(),
     };
@@ -1041,11 +1046,11 @@ export abstract class BaseSessionDriver<
   }
 
   protected log(line: string): void {
-    this.opts.log(line);
+    this.opts.log(this.redactText(line));
   }
 
   protected logSession(sessionId: SessionId, detail: string): void {
-    this.opts.log(`[driver] session ${sessionId}: ${detail}`);
+    this.opts.log(`[driver] session ${sessionId}: ${this.redactText(detail)}`);
   }
 
   protected resolveInterrupt(st: TState): void {

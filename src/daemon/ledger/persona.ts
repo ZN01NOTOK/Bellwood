@@ -29,6 +29,7 @@ import {
 } from "../../shared/limits.ts";
 import {
   localDayFromMs,
+  type MemoryEnvEntry,
   type MemoryFileDetail,
   type MemoryOwner,
   type MemoryTreeItem,
@@ -57,6 +58,7 @@ import { personaFilePath, removeSessionLaunchDir } from "../../shared/paths.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { isJellyColorId, isPmFruit, pickNewPmLook, resolvePmLook, type PmLookSetting, type SlimeLook } from "../../shared/slimes.ts";
 import { createMemoryStore, type MemoryStore, type ReconcileMemoryIndexResult } from "../memory/store.ts";
+import type { MemoryEnvStore } from "../memory/env-store.ts";
 import { getAgentSession } from "../store/index.ts";
 import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
@@ -155,12 +157,13 @@ const pmOwner = (pmId: PmId): MemoryOwner => ({ kind: "pm", pmId });
 
 function createPersonaMemoryFileAccessors(deps: {
   memoryStore: MemoryStore;
+  memoryEnv?: MemoryEnvStore;
   requirePm: (pmId: PmId) => unknown;
   assertPmNotArchived: (pmId: PmId) => void;
   assertRoleMemoryAccess?: (roleId: WorkerRoleId, mode: "read" | "write") => void;
   onMemoryChanged?: (owner: MemoryOwner) => void;
 }) {
-  const { memoryStore, requirePm, assertPmNotArchived, assertRoleMemoryAccess, onMemoryChanged } = deps;
+  const { memoryStore, memoryEnv, requirePm, assertPmNotArchived, assertRoleMemoryAccess, onMemoryChanged } = deps;
 
   const assertMemoryOwner = (owner: MemoryOwner, mode: "read" | "write"): void => {
     if (owner.kind === "role") {
@@ -199,6 +202,19 @@ function createPersonaMemoryFileAccessors(deps: {
       memoryStore.deleteFile(owner, path);
       onMemoryChanged?.(owner);
     },
+    getMemoryEnv(owner: MemoryOwner): MemoryEnvEntry[] {
+      assertMemoryOwner(owner, "read");
+      return memoryEnv?.readEntries(owner) ?? [];
+    },
+    setMemoryEnv(owner: MemoryOwner, entries: readonly MemoryEnvEntry[]): MemoryEnvEntry[] {
+      assertMemoryOwner(owner, "write");
+      if (memoryEnv === undefined) throw fail("invalid", "Private environment store is not configured");
+      return memoryEnv.writeEntries(owner, entries);
+    },
+    listMemoryEnvKeys(owner: MemoryOwner): string[] {
+      assertMemoryOwner(owner, "read");
+      return memoryEnv?.listKeys(owner) ?? [];
+    },
   };
 }
 
@@ -209,6 +225,7 @@ export function createLedgerPersona(
   files: LedgerFiles,
   hooks: PersonaHandoverHooks = {},
   sharedMemoryStore?: MemoryStore,
+  sharedMemoryEnv?: MemoryEnvStore,
 ) {
   const { db, now, write } = ctx;
   const { insertSession, dropRateLimitRejection, updateLive } = sessions;
@@ -889,6 +906,7 @@ export function createLedgerPersona(
 
   const memoryFiles = createPersonaMemoryFileAccessors({
     memoryStore,
+    ...(sharedMemoryEnv !== undefined ? { memoryEnv: sharedMemoryEnv } : {}),
     requirePm,
     assertPmNotArchived,
     ...(hooks.assertRoleMemoryAccess !== undefined ? { assertRoleMemoryAccess: hooks.assertRoleMemoryAccess } : {}),
@@ -906,6 +924,7 @@ export function createLedgerPersona(
     validName,
     getPersona,
     reconcilePmMemoryIndex,
+    memoryApi: memoryFiles,
     ...memoryFiles,
     personaRevision,
     personaUpdate,

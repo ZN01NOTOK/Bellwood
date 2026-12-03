@@ -70,7 +70,7 @@ import type { WorkerPick } from "./worker.ts";
 import type { TurnReplyView } from "./turn-reply.ts";
 import type { HubFileArg } from "./deliverables.ts";
 import type { SentFile } from "./sent-files.ts";
-import type { MemoryFileDetail, MemoryOwner, MemoryTreeItem, WorkerRoleId } from "./memory.ts";
+import type { MemoryEnvEntry, MemoryFileDetail, MemoryOwner, MemoryTreeItem, WorkerRoleId } from "./memory.ts";
 import type { MemoryFinding } from "./memory-audit.ts";
 import type {
   RemoveWorkerRoleResult,
@@ -339,6 +339,9 @@ export interface Ledger extends LedgerHandoverWork {
     options?: { readonly createOnly?: boolean },
   ): { file: MemoryFileDetail; totalBytes: number };
   deleteMemoryFile(owner: MemoryOwner, path: string): void;
+  getMemoryEnv(owner: MemoryOwner): MemoryEnvEntry[];
+  setMemoryEnv(owner: MemoryOwner, entries: readonly MemoryEnvEntry[]): MemoryEnvEntry[];
+  listMemoryEnvKeys(owner: MemoryOwner): string[];
   getPmCapabilityPolicy(pmId: PmId): CapabilityPolicy;
   getRouterCapabilityPolicy(): CapabilityPolicy;
   getCapabilities(scope: CapabilityScope): ScopeCapabilities;

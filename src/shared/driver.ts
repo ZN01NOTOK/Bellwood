@@ -386,6 +386,7 @@ export interface DriverOptions {
   appApprovals?: AppApprovalGate;
   env?: Record<string, string> | (() => Record<string, string>);
   pmMemoryDir?: string;
+  redact?: (text: string) => string;
   log?: (line: string) => void;
   idleCloseMs?: number;
   backgroundHoldMaxMs?: number;

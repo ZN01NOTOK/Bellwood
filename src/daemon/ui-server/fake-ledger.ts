@@ -750,6 +750,9 @@ export class FakeLedger {
         this.memoryFileDeletes.push({ owner, path });
         if (!this.memoryFiles.delete(path)) throw new LedgerRequestError("not_found", `Memory file not found: ${path}`);
       },
+      getMemoryEnv: () => [],
+      setMemoryEnv: (_owner, entries) => [...entries],
+      listMemoryEnvKeys: () => [],
       getPmCapabilityPolicy: (p) => this.getPmCapabilityPolicy(p),
       getRouterCapabilityPolicy: () => this.getRouterCapabilityPolicy(),
       getCapabilities: (scope) => this.getCapabilities(scope),

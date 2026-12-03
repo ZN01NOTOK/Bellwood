@@ -49,6 +49,7 @@ import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLay
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
 import { materializeMemorySnapshot } from "./memory/store.ts";
+import type { MemoryEnvStore } from "./memory/env-store.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
 import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote } from "./prompt.ts";
@@ -65,6 +66,8 @@ export interface LaunchPreparerOptions {
   stateDir: string;
   /** Root of every PM's memory directory; defaults to `<stateDir>/pm-memory`. */
   pmMemoryDir?: string;
+  /** Per-owner private .env store (0600 files under state/pm-env and state/role-env). */
+  memoryEnv?: Pick<MemoryEnvStore, "readMap">;
   homeDir?: string;
   osSandboxed?: boolean | (() => boolean);
   worktreesDir: string;
@@ -99,6 +102,19 @@ function realpathOr(path: string): string {
 function sessionRole(ctx: LaunchContext): SessionRole {
   if (ctx.role === "pm" || ctx.role === "worker") return ctx.role;
   throw new Error(`session ${ctx.sessionId} has role ${ctx.role}; only pm and worker sessions can be launched`);
+}
+
+function ownerPrivateEnvOf(
+  memoryEnv: LaunchPreparerOptions["memoryEnv"],
+  role: SessionRole,
+  ctx: LaunchContext,
+): Record<string, string> {
+  if (memoryEnv === undefined) return {};
+  if (role === "pm") return memoryEnv.readMap({ kind: "pm", pmId: ctx.pm.id });
+  if (role === "worker" && ctx.worker !== null && ctx.worker.kind !== "side_chat" && ctx.worker.roleId != null) {
+    return memoryEnv.readMap({ kind: "role", roleId: ctx.worker.roleId });
+  }
+  return {};
 }
 
 async function sessionCapabilities(
@@ -373,12 +389,18 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds, injected: runtimeEnv, inherited: replacedEnv(env, runtimeEnv, platform),
         ...(readonly ? { isolatedCache: join(tmpDir, "npm-cache") } : {}) });
     }
+    const ownerPrivateEnv = ownerPrivateEnvOf(options.memoryEnv, role, ctx);
+    const ownerEnvHash =
+      Object.keys(ownerPrivateEnv).length === 0
+        ? undefined
+        : hash(Object.entries(ownerPrivateEnv).sort(([a], [b]) => a.localeCompare(b)));
     return {
       promptFile,
       ...(settingsFile === undefined ? {} : { settingsFile }),
       ...(skillsDir === undefined ? {} : { skillsDir }),
       ownerTag,
       env: {
+        ...ownerPrivateEnv,
         [ENV_HUB_TOKEN]: tokens.issue(session.id),
         [ENV_HUB_SOCK]: hubSock,
         [ENV_SESSION_OWNER_TAG]: ownerEnv,
@@ -393,6 +415,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         settings: baseSettings ?? "",
         readonly: readonlyPolicy,
         ...(skillsDir === undefined ? {} : { skills: taskGraphSkillCatalogEntry() }),
+        ...(ownerEnvHash === undefined ? {} : { envHash: ownerEnvHash }),
       }),
       personaRevision: role === "pm" ? ctx.pm.personaRevision : undefined,
       ...(writeScope === null ? {} : { writeScope }),

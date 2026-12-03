@@ -85,6 +85,7 @@ function safeRoleTree(store: MemoryStore, roleId: WorkerRoleId): MemoryTreeItem[
 function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRoleRecentWorker[] {
   const rows = db.all<{
     id: number;
+    worker_conversation_id: number;
     title: string;
     status: string;
     role_revision: number | null;
@@ -92,7 +93,7 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
     updated_at: number;
     report_status: string | null;
   }>(
-    `SELECT w.id, w.title, w.status, w.role_revision, w.created_at, w.updated_at,
+    `SELECT w.id, w.worker_conversation_id, w.title, w.status, w.role_revision, w.created_at, w.updated_at,
             (SELECT m.meta ->> '$.status'
                FROM messages m
               WHERE m.worker_id = w.id
@@ -109,6 +110,7 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
   );
   return rows.map((r) => ({
     workerId: r.id,
+    conversationId: r.worker_conversation_id,
     title: r.title,
     status: r.status as WorkerStatus,
     reportStatus: (r.report_status ?? null) as WorkerLineStatus | null,
@@ -414,6 +416,10 @@ function setWorkerRoleCoreIn(
     return { roleId: row.id, change, created: true };
   }
 
+  if (existing !== null && input.createOnly) {
+    throw fail("conflict", `项目里已经有同名角色“${existing.name}”`);
+  }
+
   const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
   if (editor.actor === "pm") {
     const verdict = agentMemoryWriteVerdict(existing.memory, text, localDayFromMs(t));
@@ -506,7 +512,11 @@ function updateWorkerRoleById(
     if (existing === null || existing.project_id !== projectId) throw fail("not_found", `项目里没有编号 ${roleId} 的角色`);
     if (existing.archived_at !== null) throw fail("conflict", "这个角色已归档，请先恢复");
     const nextName = input.name === undefined ? existing.name : requireValidRoleName(input.name);
-    const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
+    if (existing !== null && input.createOnly) {
+    throw fail("conflict", `项目里已经有同名角色“${existing.name}”`);
+  }
+
+  const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
     const nextText = input.text === undefined ? existing.memory : validRoleMemoryText(input.text);
     const reason = parseReason(input.reason, editor.actor === "pm");
     const t = now();

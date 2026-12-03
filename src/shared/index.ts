@@ -16,6 +16,7 @@ export * from "./ledger.ts";
 export * from "./limits.ts";
 export * from "./memory.ts";
 export * from "./memory-audit.ts";
+export * from "./memory-env.ts";
 export * from "./mesh.ts";
 export * from "./names.ts";
 export * from "./pm-capabilities.ts";

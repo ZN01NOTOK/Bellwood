@@ -167,6 +167,8 @@ export interface PersonaView {
   effort: string | null;
   switchingToVendor?: AgentVendor | null;
   memoryFileCount?: number | null;
+  envKeyCount?: number;
+  workerRoleCount?: number;
   findings?: readonly MemoryFinding[];
   changes: PersonaChange[];
   revertableChangeId: PersonaChangeId | null;

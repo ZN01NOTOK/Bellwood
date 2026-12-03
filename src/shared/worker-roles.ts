@@ -1,4 +1,4 @@
-import type { ProjectId, SessionId, WorkerId, WorkerLineStatus, WorkerStatus } from "./domain.ts";
+import type { ConversationId, ProjectId, SessionId, WorkerId, WorkerLineStatus, WorkerStatus } from "./domain.ts";
 import type { MemoryTreeItem, WorkerRoleId } from "./memory.ts";
 import type { MemoryFinding } from "./memory-audit.ts";
 
@@ -23,6 +23,7 @@ export interface WorkerRoleChange {
 
 export interface WorkerRoleRecentWorker {
   workerId: WorkerId;
+  conversationId?: ConversationId | null;
   title: string;
   status: WorkerStatus;
   reportStatus: WorkerLineStatus | null;
@@ -63,6 +64,7 @@ export interface SetWorkerRoleInput {
   summary?: string;
   text: string;
   reason?: string | null;
+  createOnly?: boolean;
 }
 
 export interface UpdateWorkerRoleInput {

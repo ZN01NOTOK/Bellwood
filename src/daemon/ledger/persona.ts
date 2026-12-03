@@ -309,6 +309,15 @@ export function createLedgerPersona(
     }
     const resident = pm.persona ?? "";
     const { findings } = auditMemory({ owner: "pm", resident, tree, today: localDayFromMs(now()) });
+    const envKeyCount = sharedMemoryEnv?.listKeys(owner).length ?? 0;
+    const workerRoleCount =
+      db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count
+           FROM worker_roles wr
+           JOIN projects pr ON pr.id = wr.project_id
+          WHERE pr.pm_id = ? AND pr.status = 'active' AND wr.archived_at IS NULL`,
+        pmId,
+      )?.count ?? 0;
     return {
       pmId,
       text: resident,
@@ -317,6 +326,8 @@ export function createLedgerPersona(
       changes,
       revertableChangeId: changes[0]?.id ?? null,
       memoryFileCount: tree === null ? null : tree.filter((item) => !item.isDir).length,
+      envKeyCount,
+      workerRoleCount,
       findings,
     };
   };

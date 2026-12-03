@@ -7,7 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { readJsonLog } from "../../../test/append-log.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
-import { WORKER_NEEDS_OS_SANDBOX_MESSAGE, type ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
+import {
+  readonlySandboxUnavailableCode,
+  readonlySandboxUnavailableMessage,
+} from "../../daemon/driver/kernel-readonly.ts";
+import { type ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
 import {
   DriverError,
   EMPTY_TOKEN_USAGE,
@@ -573,8 +577,9 @@ describe("createAgyDriver ACP integration", () => {
         .send(blockedRow.id, { messageIds: [1], source: "user", text: "inspect" })
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(DriverError);
-      expect((err as DriverError).code).toBe("spawn_failed");
-      expect((err as DriverError).message).toContain(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
+      expect((err as DriverError).code).toBe(readonlySandboxUnavailableCode());
+      expect((err as DriverError).retryable).toBe(false);
+      expect((err as DriverError).message).toContain(readonlySandboxUnavailableMessage());
     } finally {
       await blockedDriver.shutdown();
     }

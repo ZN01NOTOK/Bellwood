@@ -18,6 +18,7 @@ const hashOf = (secret: string) => createHash("sha256").update(secret).digest("h
 export interface BrowserSessions {
   create(input: { userAgent: string; entry: string }): { id: string; token: string; evicted: string[] };
   authenticate(token: string | undefined): { id: string } | null;
+  isActive(id: string): boolean;
   list(): Array<Omit<BrowserSessionInfo, "current">>;
   revoke(id: string): boolean;
   revokeAll(): void;
@@ -70,6 +71,11 @@ export function createBrowserSessions(db: Db, options: Clock = {}): BrowserSessi
         db.run("UPDATE browser_sessions SET last_seen_at = ? WHERE id = ?", at, row.id);
       }
       return { id: row.id };
+    },
+    isActive(id) {
+      if (typeof id !== "string" || id === "") return false;
+      const row = db.get<{ last_seen_at: number }>("SELECT last_seen_at FROM browser_sessions WHERE id = ?", id);
+      return row !== undefined && now() - row.last_seen_at <= SESSION_MAX_AGE_MS;
     },
     list() {
       return db

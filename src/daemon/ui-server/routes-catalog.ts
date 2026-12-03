@@ -16,7 +16,7 @@ import {
   type VendorSyncPreviewResponse,
 } from "../../shared/index.ts";
 import type { ProviderManager } from "../provider-manager/index.ts";
-import { clientOwnerKeyOf, type UiCtx } from "./context.ts";
+import { clientOwnerKeyOf, peerLoopbackBridgeEnabled, type UiCtx } from "./context.ts";
 import { HttpError, parseVendorParam, parseWithSchema } from "./http.ts";
 import {
   emptyObjectBodySchema,
@@ -61,18 +61,25 @@ function registerVendorSyncRoutes(routes: FastifyInstance, c: UiCtx): void {
 }
 
 function registerProviderActions(routes: FastifyInstance, c: UiCtx): void {
-  const providerAction = <T>(path: string, schema: z.ZodType<T>, emptyBody: boolean, run: (providers: ProviderManager, vendor: AgentVendor, body: T, ownerKey: string) => Promise<ProviderStatusItem>) => {
+  const providerAction = <T>(
+    path: string,
+    schema: z.ZodType<T>,
+    emptyBody: boolean,
+    run: (providers: ProviderManager, vendor: AgentVendor, body: T, ownerKey: string, req: FastifyRequest) => Promise<ProviderStatusItem>,
+  ) => {
     routes.post(path, async (req: FastifyRequest): Promise<ProviderStatusItem> => {
       if (!c.opts.providers) throw new HttpError(501, "provider manager unavailable");
       const vendor = parseVendorParam((req.params as { vendor?: unknown }).vendor);
       const body = parseWithSchema(schema, emptyBody ? (req.body ?? {}) : req.body);
-      return run(c.opts.providers, vendor, body, clientOwnerKeyOf(c, req));
+      return run(c.opts.providers, vendor, body, clientOwnerKeyOf(c, req), req);
     });
   };
   providerAction("/api/providers/:vendor/install", emptyObjectBodySchema, true, (p, vendor, _body, owner) => p.install(vendor, owner));
   providerAction("/api/providers/:vendor/update", emptyObjectBodySchema, true, (p, vendor, _body, owner) => p.update(vendor, owner));
   providerAction("/api/providers/:vendor/job/cancel", providerCancelJobBodySchema, false, (p, vendor, body, owner) => p.cancelJob(vendor, body, owner));
-  providerAction("/api/providers/:vendor/auth/start", providerStartAuthBodySchema, false, (p, vendor, body, owner) => p.startAuth(vendor, body, owner));
+  providerAction("/api/providers/:vendor/auth/start", providerStartAuthBodySchema, false, (p, vendor, body, owner, req) =>
+    p.startAuth(vendor, body, owner, { loopbackBridge: peerLoopbackBridgeEnabled(c, req) }),
+  );
   providerAction("/api/providers/:vendor/auth/submit", providerSubmitAuthBodySchema, false, (p, vendor, body, owner) => p.submitAuth(vendor, body, owner));
   providerAction("/api/providers/:vendor/auth/cancel", providerCancelAuthBodySchema, false, (p, vendor, body, owner) => p.cancelAuth(vendor, body, owner));
   providerAction("/api/providers/:vendor/auth/api-key", providerSaveApiKeyBodySchema, false, (p, vendor, body, owner) => p.saveApiKey(vendor, body, owner));

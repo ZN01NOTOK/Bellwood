@@ -11,9 +11,17 @@ export interface LoopbackCallbackContract {
   readonly expectedState: string | null;
 }
 
-function isLoopbackHost(hostname: string): boolean {
+export interface LoopbackCallbackTarget extends LoopbackCallbackContract {
+  readonly hostname: "127.0.0.1" | "localhost";
+}
+
+function normalizeLoopbackHost(hostname: string): "127.0.0.1" | "localhost" | null {
   const lower = hostname.toLowerCase();
-  return lower === "127.0.0.1" || lower === "localhost";
+  return lower === "127.0.0.1" || lower === "localhost" ? lower : null;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return normalizeLoopbackHost(hostname) !== null;
 }
 
 function parseValidPort(portStr: string): number | null {
@@ -22,7 +30,7 @@ function parseValidPort(portStr: string): number | null {
   return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
 }
 
-export function parseLoopbackCallbackContract(authorizeUrl: string): LoopbackCallbackContract | null {
+export function parseLoopbackCallbackTarget(authorizeUrl: string): LoopbackCallbackTarget | null {
   let outer: URL;
   try {
     outer = new URL(authorizeUrl);
@@ -41,7 +49,8 @@ export function parseLoopbackCallbackContract(authorizeUrl: string): LoopbackCal
   } catch {
     return null;
   }
-  if (redirectUrl.protocol !== "http:" || !isLoopbackHost(redirectUrl.hostname)) return null;
+  const hostname = normalizeLoopbackHost(redirectUrl.hostname);
+  if (redirectUrl.protocol !== "http:" || hostname === null) return null;
   if (redirectUrl.username !== "" || redirectUrl.password !== "") return null;
   const port = parseValidPort(redirectUrl.port);
   if (port === null) return null;
@@ -49,9 +58,20 @@ export function parseLoopbackCallbackContract(authorizeUrl: string): LoopbackCal
   const expectedState =
     outer.searchParams.get("state") ?? redirectUrl.searchParams.get("state") ?? null;
   return {
+    hostname,
     port,
     pathname: redirectUrl.pathname || "/",
     expectedState: expectedState && expectedState.length > 0 ? expectedState : null,
+  };
+}
+
+export function parseLoopbackCallbackContract(authorizeUrl: string): LoopbackCallbackContract | null {
+  const target = parseLoopbackCallbackTarget(authorizeUrl);
+  if (target === null) return null;
+  return {
+    port: target.port,
+    pathname: target.pathname,
+    expectedState: target.expectedState,
   };
 }
 

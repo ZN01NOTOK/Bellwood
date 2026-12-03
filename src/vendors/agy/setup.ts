@@ -367,7 +367,12 @@ export const agySetupAdapter: VendorSetupAdapter = {
         captureBrowserUrl: false,
       });
 
-    if (acpMethodId === "oauth-personal" && (input.remoteHint === true || isHeadlessLinuxEnv(ctx.platform, baseEnv))) {
+    const preferHeadlessLogin =
+      acpMethodId === "oauth-personal" &&
+      input.loopbackBridge !== true &&
+      (input.remoteHint === true || isHeadlessLinuxEnv(ctx.platform, baseEnv));
+
+    if (preferHeadlessLogin) {
       await runHeadlessLogin();
     } else {
       let emittedUrl = false;

@@ -427,8 +427,10 @@ describe("子页", () => {
       expect(removeRow.className).not.toContain("btn-raised");
       fireEvent.click(removeRow);
       const remove = within(drawer).getByRole("button", { name: "Remove" });
-      expect(remove.className).toContain("bg-danger");
-      expect(remove.className).toContain("h-11");
+      const removeClasses = remove.className.split(/\s+/);
+      expect(removeClasses).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line", "h-11"]));
+      expect(removeClasses).not.toContain("bg-danger");
+      expect(removeClasses).not.toContain("btn-solid");
       expect(within(drawer).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
       fireEvent.click(remove);
       await waitFor(() => expect(calls).toContainEqual({ method: "DELETE", path: `/api/devices/${TOKYO_ID}`, body: undefined }));

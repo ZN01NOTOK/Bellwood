@@ -41,7 +41,7 @@ export interface TerminalThemePalette {
 export function terminalWarmTheme(): TerminalThemePalette {
   return {
     background: "#f7f4ed", foreground: "#1c1917", cursor: "#4a2e00", selectionBackground: "#d9cbb4",
-    black: "#1c1917", brightBlack: "#6b635b", red: "#b91c1c", brightRed: "#c4281c",
+    black: "#1c1917", brightBlack: "#6b635b", red: "#9c3b2e", brightRed: "#a84434",
     green: "#15733a", brightGreen: "#15803d", yellow: "#8a5200", brightYellow: "#945700",
     blue: "#1d5bbf", brightBlue: "#2563eb", magenta: "#7e22ce", brightMagenta: "#8b2fc9",
     cyan: "#0e7474", brightCyan: "#0f766e", white: "#5c544d", brightWhite: "#4a423b",

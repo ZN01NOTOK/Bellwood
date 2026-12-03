@@ -66,6 +66,9 @@
   --color-caution: var(--caution);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-press: var(--danger-press);
+  --color-danger-line: var(--danger-line);
   --color-success: var(--success);
   --color-status-active: var(--status-active);
   --color-slot-bg: var(--slot-bg);
@@ -213,8 +216,11 @@ html[data-ui-scale="xl"] {
   --shadow-composer-focus: 0 0 0 1px rgb(60 40 20 / 0.1), 0 4px 14px rgb(40 25 10 / 0.08);
   --warn: #fff4e0;
   --warn-foreground: #8a4b00;
-  --danger: #d92d20;
-  --danger-soft: #feeeec;
+  --danger: #9c3b2e;
+  --danger-soft: #f6ebe7;
+  --danger-hover: #efddd6;
+  --danger-press: #e8d0c7;
+  --danger-line: #e3c6be;
   --success: #15803d;
   --status-active: var(--success);
   --caution: #dba10b;
@@ -685,12 +691,10 @@ input[type="search"]::-webkit-search-cancel-button {
 /* Buttons are flat: a fill and, on raised and slot buttons, one line; hover and press only shift the fill. */
 @layer components {
   .btn-raised,
-  .btn-honey,
-  .btn-solid {
+  .btn-honey {
     transition:
       background-color var(--motion-press) ease-out,
-      border-color var(--motion-press) ease-out,
-      filter var(--motion-press) ease-out;
+      border-color var(--motion-press) ease-out;
   }
   .btn-raised {
     border: 1px solid var(--border-strong);
@@ -710,12 +714,6 @@ input[type="search"]::-webkit-search-cancel-button {
   .btn-honey:hover:not(:disabled) {
     background-color: var(--slot-hover);
   }
-  .btn-solid {
-    border: 1px solid transparent;
-  }
-  .btn-solid:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
   .btn-raised:active:not(:disabled),
   .btn-raised[aria-expanded="true"],
   .btn-raised[data-state="open"] {
@@ -725,9 +723,6 @@ input[type="search"]::-webkit-search-cancel-button {
   .btn-honey[aria-expanded="true"],
   .btn-honey[data-state="open"] {
     background-color: var(--slot-press);
-  }
-  .btn-solid:active:not(:disabled) {
-    filter: brightness(0.92);
   }
   .tool-badge {
     display: inline-flex;
@@ -776,7 +771,6 @@ input[type="search"]::-webkit-search-cancel-button {
 @media (prefers-reduced-motion: reduce) {
   .btn-raised,
   .btn-honey,
-  .btn-solid,
   .send-button,
   .btn-pastel,
   .topbar-router {

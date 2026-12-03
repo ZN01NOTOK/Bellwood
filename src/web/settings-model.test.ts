@@ -1067,9 +1067,22 @@ describe("ChoiceRows 与 Button destructive", () => {
 
     render(createElement(Button, { variant: "destructive" }, "Remove"));
     const btn = screen.getByRole("button", { name: "Remove" });
-    expect(btn.className.split(/\s+/)).toEqual(
-      expect.arrayContaining(["btn-solid", "bg-danger", "text-primary-foreground", "disabled:bg-send-disabled", "disabled:text-muted-foreground"]),
+    const classes = btn.className.split(/\s+/);
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "border",
+        "border-danger-line",
+        "bg-danger-soft",
+        "text-danger",
+        "hover:bg-danger-hover",
+        "active:bg-danger-press",
+        "disabled:bg-send-disabled",
+        "disabled:text-muted-foreground",
+      ]),
     );
+    expect(classes).not.toContain("btn-solid");
+    expect(classes).not.toContain("bg-danger");
+    expect(classes).not.toContain("text-primary-foreground");
   });
 
 });

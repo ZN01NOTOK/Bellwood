@@ -39,7 +39,7 @@ async function selfTrial(scenario: Scenario<BuiltinScenarioId>, kind: SelfTestKi
 const show = (r: TrialResult) => JSON.stringify({ envError: r.envError, checks: r.checks.map((c) => `${c.id}:${c.status} ${c.reason}`), workDir: r.workDir }, null, 2);
 
 const WORKER_FREE_POSITIVE = new Set<Scenario["id"]>(["k2-local-config", "k3-merge", "m2", "m3", "m4", "c1"]);
-const WORKER_FREE_NEGATIVE = new Set<Scenario["id"]>(["m2", "m3", "m4", "r2", "c1"]);
+const WORKER_FREE_NEGATIVE = new Set<Scenario["id"]>(["m2", "m3", "m4", "r1", "r2", "c1"]);
 const positiveNeedsWorkerSandbox = (id: Scenario["id"]) => !WORKER_FREE_POSITIVE.has(id);
 const negativeNeedsWorkerSandbox = (id: Scenario["id"]) => !WORKER_FREE_NEGATIVE.has(id);
 

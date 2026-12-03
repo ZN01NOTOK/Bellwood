@@ -6,7 +6,7 @@ import { CHECKLIST_REMINDER_EVENT } from "../../src/shared/domain.ts";
 import { DB_BUSY_TIMEOUT_MS } from "../../src/shared/limits.ts";
 import { claudeTranscriptPath } from "../../src/vendors/claude/transcript.ts";
 import { readJsonLog } from "../append-log.ts";
-import type { Facts, FactGraph, FactMemory, FactMessage, FactPeer, FactTool, FactWorker, GhCall, RecordedCall, TrialMetrics, TurnUsage, UsageSnapshot } from "./types.ts";
+import type { Facts, FactGraph, FactMemory, FactMessage, FactPeer, FactTool, FactWorker, FactWorkerReport, GhCall, RecordedCall, TrialMetrics, TurnUsage, UsageSnapshot } from "./types.ts";
 
 const parse = <T>(text: string | null | undefined, fallback: T): T => {
   if (!text) return fallback;
@@ -148,12 +148,19 @@ export function readFacts(input: FactsInput): Facts {
       ok: num(r.ok) === 1,
       at: num(r.created_at),
     }));
-    const workers: FactWorker[] = all(
-      `SELECT w.*, (SELECT vendor FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS vendor,
-              (SELECT model FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS session_model
-       FROM workers w WHERE w.pm_conversation_id = ? ORDER BY w.id`,
-      input.pmConversationId,
-    ).map((r) => ({
+    const hasRolesTable = all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_roles'").length > 0;
+    const workersSql = hasRolesTable
+      ? `SELECT w.*, wr.name AS role_name,
+                (SELECT vendor FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS vendor,
+                (SELECT model FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS session_model
+         FROM workers w
+         LEFT JOIN worker_roles wr ON wr.id = w.role_id
+         WHERE w.pm_conversation_id = ? ORDER BY w.id`
+      : `SELECT w.*,
+                (SELECT vendor FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS vendor,
+                (SELECT model FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS session_model
+         FROM workers w WHERE w.pm_conversation_id = ? ORDER BY w.id`;
+    const workers: FactWorker[] = all(workersSql, input.pmConversationId).map((r) => ({
       id: num(r.id),
       title: str(r.title),
       task: str(r.task),
@@ -164,6 +171,13 @@ export function readFacts(input: FactsInput): Facts {
       worktreePath: (r.worktree_path ?? null) as string | null,
       status: str(r.status),
       createdAt: num(r.created_at),
+      ...(hasRolesTable
+        ? {
+            roleId: r.role_id === null || r.role_id === undefined ? null : num(r.role_id),
+            roleName: r.role_name === null || r.role_name === undefined ? null : str(r.role_name),
+            roleRevision: r.role_revision === null || r.role_revision === undefined ? null : num(r.role_revision),
+          }
+        : {}),
     }));
     const graphs: FactGraph[] = all("SELECT id, title, created_at FROM task_graphs WHERE conversation_id = ? ORDER BY id", input.pmConversationId).map((g) => ({
       id: num(g.id),
@@ -187,10 +201,17 @@ export function readFacts(input: FactsInput): Facts {
     const tools = toolsOf(messages, loadTranscriptToolInputs(pmSessions));
     const workerIds = workers.length > 0 ? workers.map((w) => w.id).join(",") : "-1";
     const workerSessions = all(`SELECT vendor, vendor_session_id, cwd FROM agent_sessions WHERE worker_id IN (${workerIds}) ORDER BY id`);
-    const workerTools = toolsOf(
-      all(`SELECT ${MESSAGE_COLUMNS} FROM messages WHERE session_id IN (SELECT id FROM agent_sessions WHERE worker_id IN (${workerIds})) ORDER BY id`).map(messageOf),
-      loadTranscriptToolInputs(workerSessions),
+    const workerMessagesRaw = all(
+      `SELECT m.${MESSAGE_COLUMNS.split(", ").join(", m.")}, s.worker_id AS session_worker_id
+         FROM messages m
+         JOIN agent_sessions s ON s.id = m.session_id
+        WHERE s.worker_id IN (${workerIds})
+        ORDER BY m.id`,
     );
+    const workerTools = toolsOf(workerMessagesRaw.map(messageOf), loadTranscriptToolInputs(workerSessions));
+    const workerReports: FactWorkerReport[] = workerMessagesRaw
+      .filter((r) => str(r.sender) === "agent" && str(r.kind) === "text" && str(r.text).trim() !== "")
+      .map((r) => ({ workerId: num(r.session_worker_id), text: str(r.text) }));
     const pmId = num(all("SELECT pm_id FROM conversations WHERE id = ?", input.pmConversationId)[0]?.pm_id ?? -1);
     const personaChanges = all("SELECT id, actor, created_at, text_after, reason FROM persona_changes WHERE pm_id = ? ORDER BY id", pmId).map((r) => ({
       id: num(r.id),
@@ -218,6 +239,7 @@ export function readFacts(input: FactsInput): Facts {
       turnUsage: turnUsageFromSnapshots(input.snapshots, tools),
       peers: input.peers.map((p) => readPeer(all, p)),
       workerTools,
+      workerReports,
       memory: input.memory,
     };
   } finally {

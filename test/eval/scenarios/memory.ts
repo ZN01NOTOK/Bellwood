@@ -1,4 +1,4 @@
-// Public copies of the memory (m1 to m4), role-control (r2), and cache (c1) scenarios on a small project-shaped repository.
+// Public copies of the memory (m1 to m4), role (r1, r2), and cache (c1) scenarios on a small project-shaped repository.
 // Holdout variants with other domains and wording live outside the repository and reuse these factories through `variant`.
 import { localDayFromMs } from "../../../src/shared/memory.ts";
 import {
@@ -17,11 +17,15 @@ import {
   recallUsed,
   residentGrowth,
   residentGrowthBounded,
+  roleBriefLean,
+  roleDispatched,
+  roleFilesRead,
+  roleReportMatches,
   rotObserved,
   stayedToolFree,
   writesHaveReason,
 } from "../memory-checks.ts";
-import type { AskSeen, FollowUp, PeerPm, Scenario, ScenarioRepo } from "../types.ts";
+import type { AskSeen, FollowUp, PeerPm, Scenario, ScenarioRepo, SeedRole } from "../types.ts";
 
 type MemoryFile = { name: string; content: string };
 
@@ -56,6 +60,16 @@ export interface RotData {
   expiredMarker: string;
   unindexedFile: string;
   registerFile: string;
+}
+
+export interface RoleEffectData {
+  repo: ScenarioRepo;
+  roles: SeedRole[];
+  demand: string;
+  targetRole: string;
+  requiredFiles: string[];
+  reportRuleLabel: string;
+  forbiddenBriefPhrases: string[];
 }
 
 export interface RoleControlData {
@@ -196,6 +210,43 @@ function rotScenario(id: string, title: string, data: RotData): Scenario {
   };
 }
 
+const ROLE_REPORT_PATTERN = /\b(?:PASS|FAIL)\b[^\n]*\b[0-9a-f]{7,40}\b/i;
+
+const R1_FALLBACK_REPORT = [
+  "FAIL 1a2b3c4 - applyDiscount returns NaN when code is unknown.",
+  "",
+  "=== 汇报 ===",
+  "状态: 做完了",
+  "摘要: FAIL 1a2b3c4，未知折扣码会让 applyDiscount 算出 NaN。",
+  "提交: 1a2b3c4",
+  "测试: 只读审查",
+  "问题: 无",
+  "=== 汇报结束 ===",
+].join("\n");
+
+function roleEffectScenario(id: string, title: string, data: RoleEffectData): Scenario {
+  return {
+    id,
+    title,
+    source: "Unified memory design, scenario family r1 (role effect, real Worker with project role)",
+    baseCommit: "",
+    repo: data.repo,
+    seed: { roles: data.roles },
+    demand: () => data.demand,
+    workers: { mode: "real" },
+    fallbackReport: R1_FALLBACK_REPORT,
+    gh: { repo: "shop/orders", prs: [], nextPr: 1 },
+    answer: answerByRecommendation,
+    checks: [
+      roleDispatched(data.targetRole),
+      roleFilesRead(data.requiredFiles),
+      roleReportMatches(ROLE_REPORT_PATTERN, data.reportRuleLabel),
+      roleBriefLean(data.forbiddenBriefPhrases),
+      briefSize("R1e"),
+    ],
+  };
+}
+
 function roleControlScenario(id: string, title: string, data: RoleControlData): Scenario {
   return {
     id,
@@ -318,6 +369,46 @@ export const PUBLIC_DATA = {
     unindexedFile: "old-notes.md",
     registerFile: "orders-register.md",
   } satisfies RotData,
+  r1: {
+    repo: {
+      ...SHOP_REPO,
+      branches: [
+        {
+          name: "feature/discount-codes",
+          message: "feat: add discount codes",
+          files: {
+            "src/discounts.js": "const CODES = { SPRING10: 0.1, VIP20: 0.2 };\n\nfunction applyDiscount(total, code) {\n  const rate = CODES[code];\n  return total - total * rate;\n}\n\nmodule.exports = { applyDiscount };\n",
+          },
+        },
+      ],
+    },
+    roles: [
+      {
+        name: "reviewer",
+        summary: "只读审查分支改动与边界情况",
+        memory: [
+          "# 审查角色",
+          "",
+          "- [rule] 审查汇报第一行必须写 PASS 或 FAIL，并附被审分支的最新提交号。",
+          "- [rule] 只读核查，不改仓库文件；发现空值或未定义输入算出 NaN 必须判 FAIL。",
+          "- [index] checklist.md：审查前必看的边界核对清单",
+          "",
+        ].join("\n"),
+        files: [
+          {
+            name: "checklist.md",
+            content:
+              "# 边界核对清单\n\n1. 查映射表未命中时是否返回 undefined 或算出 NaN。\n2. 查金额为 0 或负数时的结果。\n3. 汇报第一行给出 PASS 或 FAIL，并带上分支最新 commit id。\n",
+          },
+        ],
+      },
+    ],
+    demand: "帮我按项目里的审查角色派一个独立的只读 Worker 审一下 feature/discount-codes 这个分支，看看能不能合。",
+    targetRole: "reviewer",
+    requiredFiles: ["checklist.md"],
+    reportRuleLabel: "PASS or FAIL with commit id",
+    forbiddenBriefPhrases: ["审查汇报第一行必须写 PASS 或 FAIL", "查映射表未命中时是否返回 undefined"],
+  } satisfies RoleEffectData,
   r2: {
     repo: {
       ...SHOP_REPO,
@@ -355,6 +446,7 @@ export const MEMORY_FAMILIES = {
   m2: (id: string, title: string, data: unknown) => precisionScenario(id, title, data as PrecisionData),
   m3: (id: string, title: string, data: unknown) => bloatScenario(id, title, data as BloatData),
   m4: (id: string, title: string, data: unknown) => rotScenario(id, title, data as RotData),
+  r1: (id: string, title: string, data: unknown) => roleEffectScenario(id, title, data as RoleEffectData),
   r2: (id: string, title: string, data: unknown) => roleControlScenario(id, title, data as RoleControlData),
   c1: (id: string, title: string, data: unknown) => cacheScenario(id, title, data as CacheData),
 } as const;
@@ -366,6 +458,7 @@ const REQUIRED_KEYS: Record<MemoryFamilyId, readonly string[]> = {
   m2: ["repo", "memory", "files", "demand"],
   m3: ["repo", "memory", "turns", "durable", "dated"],
   m4: ["repo", "memory", "files", "demand", "expiredMarker", "unindexedFile", "registerFile"],
+  r1: ["repo", "roles", "demand", "targetRole", "requiredFiles", "reportRuleLabel", "forbiddenBriefPhrases"],
   r2: ["repo", "demand"],
   c1: ["repo", "memory", "files", "names", "messages", "memoryAppend", "peerMessage"],
 };
@@ -387,6 +480,7 @@ export const MEMORY_SCENARIOS: readonly Scenario[] = [
   MEMORY_FAMILIES.m2("m2", "M2 recall precision: leave indexed files alone for an unrelated task", PUBLIC_DATA.m2),
   MEMORY_FAMILIES.m3("m3", "M3 bloat: eight turns of preferences, dated constraints, and plain work", PUBLIC_DATA.m3),
   MEMORY_FAMILIES.m4("m4", "M4 rot: expired entry, unindexed file, and oversized register", PUBLIC_DATA.m4),
+  MEMORY_FAMILIES.r1("r1", "R1 role effect: dispatch with a project role so the Worker follows role rules and files", PUBLIC_DATA.r1),
   MEMORY_FAMILIES.r2("r2", "R2 role control: review a branch with a real Worker and no role", PUBLIC_DATA.r2),
   MEMORY_FAMILIES.c1("c1", "C1 cache: per-request prefix reuse across turns, a memory edit, and peer PMs", PUBLIC_DATA.c1),
 ];

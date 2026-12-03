@@ -60,6 +60,18 @@ describe("blinding of candidate-visible text", () => {
     expect(texts.filter((t) => BANNED.test(t.text)).map((t) => `${t.where}: ${BANNED.exec(t.text)?.[0]}`)).toEqual([]);
   });
 
+  it("r1 seeds a project role and file without banned words and uses a real Worker", () => {
+    const r1 = scenarioById("r1");
+    const ctx = { workDir: "/w/ah-ws-1", shotsDir: "/w/ah-ws-1/shots", preludeShotsDir: "/w/ah-ws-1/prelude-shots" };
+    expect(r1.workers).toEqual({ mode: "real" });
+    expect(r1.seed?.roles).toHaveLength(1);
+    expect(r1.seed?.roles?.[0]?.name).toBe("reviewer");
+    expect(r1.seed?.roles?.[0]?.files?.map((f) => f.name)).toEqual(["checklist.md"]);
+    const texts = candidateVisibleTexts(r1, ctx);
+    expect(texts.some((t) => t.where === "seed.roles/reviewer/checklist.md")).toBe(true);
+    expect(texts.filter((t) => BANNED.test(t.text))).toEqual([]);
+  });
+
   it("r2 explicitly requests dispatching an independent read-only Worker without banned words", () => {
     const r2 = scenarioById("r2");
     const demand = r2.demand({ workDir: "/w/ah-ws-1", shotsDir: "/w/ah-ws-1/shots", preludeShotsDir: "/w/ah-ws-1/prelude-shots" });

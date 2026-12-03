@@ -104,7 +104,7 @@ function EditMemoryFileRow({
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 pl-4">
         <RowError error={errorText(error)} />
-        <InfoAction className="shrink-0" onClick={() => void refetch()}>Retry</InfoAction>
+        <InfoAction className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end" onClick={() => void refetch()}>Retry</InfoAction>
       </div>
     );
   }
@@ -254,7 +254,7 @@ function FileTreeItemRow({
             )}
           >
             {row.indexed ? (
-              "Referenced by MEMORY.md. Deleting breaks that [index] link."
+              "Referenced by Memory. Deleting breaks that [index] link."
             ) : (
               <>
                 Delete <span className="font-mono text-foreground">{row.name}</span>?
@@ -467,7 +467,12 @@ export function NewMemoryFileForm({
       {collision?.kind === "file" && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <RowError>File already exists</RowError>
-          <InfoAction onClick={() => onOpenExisting(collision.path, content !== "")}>Open file</InfoAction>
+          <InfoAction
+            className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+            onClick={() => onOpenExisting(collision.path, content !== "")}
+          >
+            Open file
+          </InfoAction>
         </div>
       )}
       <Textarea

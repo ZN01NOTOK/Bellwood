@@ -197,7 +197,7 @@ const ResidentMemoryActions = memo(function ResidentMemoryActions({
   }
   if (dirty) {
     return (
-      <div className="mt-2 flex items-center justify-end gap-2">
+      <div className="mt-2 flex items-center justify-end gap-2 pointer-coarse:gap-3">
         <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onDiscard}>
           Discard
         </Button>
@@ -216,7 +216,11 @@ const ResidentMemoryActions = memo(function ResidentMemoryActions({
         {saveFeedback === "undone" ? "Undone" : "Saved"}
       </span>
       {saveFeedback === "saved" && canUndo && (
-        <InfoAction disabled={undoing || saving} onClick={onUndoClick}>
+        <InfoAction
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+          disabled={undoing || saving}
+          onClick={onUndoClick}
+        >
           {undoing ? "Undoing…" : "Undo"}
         </InfoAction>
       )}
@@ -224,7 +228,10 @@ const ResidentMemoryActions = memo(function ResidentMemoryActions({
   );
 });
 
-function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
+type LocalDiscardSource = "resident" | "file";
+type GuardLocalAction = (source: LocalDiscardSource, isDirty: boolean, action: () => void) => void;
+
+function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void, guardLocal: GuardLocalAction) {
   const [trackedOwnerKey, setTrackedOwnerKey] = useState(ownerKey);
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
@@ -232,7 +239,6 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
   const [fileDirty, setFileDirty] = useState(false);
   const [newFormDirty, setNewFormDirty] = useState(false);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
-  const [pendingDiscard, setPendingDiscard] = useState<(() => void) | null>(null);
 
   if (trackedOwnerKey !== ownerKey) {
     setTrackedOwnerKey(ownerKey);
@@ -242,7 +248,6 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
     setFileDirty(false);
     setNewFormDirty(false);
     setFileNotice(null);
-    setPendingDiscard(null);
   }
 
   const editingPathRef = useRef(editingPath);
@@ -254,16 +259,11 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
   const newFormDirtyRef = useRef(newFormDirty);
   newFormDirtyRef.current = newFormDirty;
 
-  const guardLocal = useCallback((isDirty: boolean, action: () => void) => {
-    if (isDirty) setPendingDiscard(() => action);
-    else action();
-  }, []);
-
   const selectEdit = useCallback((path: string) => {
     setFileNotice(null);
     const currentEdit = editingPathRef.current;
     if (currentEdit === path) {
-      guardLocal(fileDirtyRef.current, () => {
+      guardLocal("file", fileDirtyRef.current, () => {
         setFileDirty(false);
         setEditingPath(null);
         setConfirmDeletePath(null);
@@ -271,7 +271,7 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
       return;
     }
     if (currentEdit !== null) {
-      guardLocal(fileDirtyRef.current, () => {
+      guardLocal("file", fileDirtyRef.current, () => {
         setFileDirty(false);
         setEditingPath(path);
         setConfirmDeletePath(null);
@@ -279,7 +279,7 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
       return;
     }
     if (creatingRef.current) {
-      guardLocal(newFormDirtyRef.current, () => {
+      guardLocal("file", newFormDirtyRef.current, () => {
         setNewFormDirty(false);
         setCreating(false);
         setEditingPath(path);
@@ -292,7 +292,7 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
   }, [guardLocal]);
 
   const requestCloseEdit = useCallback(() => {
-    guardLocal(fileDirtyRef.current, () => {
+    guardLocal("file", fileDirtyRef.current, () => {
       setFileDirty(false);
       setEditingPath(null);
     });
@@ -305,7 +305,7 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
 
   const requestNew = useCallback(() => {
     setFileNotice(null);
-    guardLocal(fileDirtyRef.current, () => {
+    guardLocal("file", fileDirtyRef.current, () => {
       setFileDirty(false);
       setEditingPath(null);
       setConfirmDeletePath(null);
@@ -314,7 +314,7 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
   }, [guardLocal]);
 
   const requestCloseNew = useCallback(() => {
-    guardLocal(newFormDirtyRef.current, () => {
+    guardLocal("file", newFormDirtyRef.current, () => {
       setNewFormDirty(false);
       setCreating(false);
     });
@@ -326,7 +326,7 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
   }, []);
 
   const openExisting = useCallback((path: string, hasContent: boolean) => {
-    guardLocal(hasContent, () => {
+    guardLocal("file", hasContent, () => {
       setNewFormDirty(false);
       setCreating(false);
       setConfirmDeletePath(null);
@@ -336,8 +336,28 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
 
   const setConfirmDelete = useCallback((path: string | null) => {
     setFileNotice(null);
+    if (path === null) {
+      setConfirmDeletePath(null);
+      return;
+    }
+    if (editingPathRef.current !== null) {
+      guardLocal("file", fileDirtyRef.current, () => {
+        setFileDirty(false);
+        setEditingPath(null);
+        setConfirmDeletePath(path);
+      });
+      return;
+    }
+    if (creatingRef.current) {
+      guardLocal("file", newFormDirtyRef.current, () => {
+        setNewFormDirty(false);
+        setCreating(false);
+        setConfirmDeletePath(path);
+      });
+      return;
+    }
     setConfirmDeletePath(path);
-  }, []);
+  }, [guardLocal]);
 
   const markSaved = useCallback((path: string) => {
     setFileNotice(`Saved ${path}`);
@@ -352,20 +372,12 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
     setFileNotice(null);
   }, []);
 
-  const keepLocalDraft = useCallback(() => setPendingDiscard(null), []);
-  const confirmLocalDiscard = useCallback(() => {
-    const next = pendingDiscard;
-    setPendingDiscard(null);
-    next?.();
-  }, [pendingDiscard]);
-
   return {
     editingPath,
     confirmDeletePath,
     creating,
     anyFileDirty: fileDirty || newFormDirty,
     fileNotice,
-    pendingDiscard,
     setFileDirty,
     setNewFormDirty,
     selectEdit,
@@ -379,8 +391,6 @@ function useMemoryFileActions(ownerKey: string, onConflictRefetch: () => void) {
     markSaved,
     markDeleted,
     onCreateConflict: onConflictRefetch,
-    keepLocalDraft,
-    confirmLocalDiscard,
   };
 }
 
@@ -424,7 +434,11 @@ function MemoryFilesSection({
           !readOnly ? (
             <div className="flex items-center gap-3">
               {full && <span className="info-val text-minor tabular-nums">{`${MEMORY_MAX_FILES} max`}</span>}
-              <InfoAction disabled={full || files.creating} onClick={files.requestNew}>
+              <InfoAction
+                className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+                disabled={full || files.creating}
+                onClick={files.requestNew}
+              >
                 New
               </InfoAction>
             </div>
@@ -472,7 +486,7 @@ function MemoryFilesSection({
         ) : treeError && !hasTreeData ? (
           <div className="flex flex-wrap items-center justify-between gap-2 py-2">
             <RowError error={errorText(treeError)} />
-            <InfoAction className="shrink-0" onClick={onRefetchTree}>Retry</InfoAction>
+            <InfoAction className="shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end" onClick={onRefetchTree}>Retry</InfoAction>
           </div>
         ) : treeRows.length === 0 ? (
           !files.creating && <p className="py-4 text-center text-minor text-muted-foreground">No memory files</p>
@@ -494,11 +508,6 @@ function MemoryFilesSection({
           />
         )}
       </SettingsGroup>
-      <DiscardConfirmDialog
-        open={files.pendingDiscard !== null}
-        onKeep={files.keepLocalDraft}
-        onDiscard={files.confirmLocalDiscard}
-      />
     </>
   );
 }
@@ -534,6 +543,7 @@ export function MemoryEditor({
   const [confirming, setConfirming] = useState(false);
   const [awaiting, setAwaiting] = useState<"save" | "undo" | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<"saved" | "undone" | null>(null);
+  const [pendingDiscard, setPendingDiscard] = useState<{ source: LocalDiscardSource; run: () => void } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -542,6 +552,7 @@ export function MemoryEditor({
     setTrackedOwnerKey(ownerKey);
     setConfirming(false);
     setSaveFeedback(null);
+    setPendingDiscard(null);
     nextAwaiting = null;
     if (awaiting !== null) setAwaiting(null);
   }
@@ -549,6 +560,7 @@ export function MemoryEditor({
     setTrackedSyncKey(syncKey);
     setDraftText(null);
     setConfirming(false);
+    if (pendingDiscard?.source === "resident") setPendingDiscard(null);
     if (nextAwaiting === "save") {
       setSaveFeedback("saved");
       nextAwaiting = null;
@@ -606,7 +618,17 @@ export function MemoryEditor({
   const handleCreateConflict = useCallback(() => {
     void refetchTree();
   }, [refetchTree]);
-  const files = useMemoryFileActions(ownerKey, handleCreateConflict);
+  const guardLocal = useCallback<GuardLocalAction>((source, isDirty, action) => {
+    if (isDirty) setPendingDiscard({ source, run: action });
+    else action();
+  }, []);
+  const keepLocalDraft = useCallback(() => setPendingDiscard(null), []);
+  const confirmLocalDiscard = useCallback(() => {
+    const next = pendingDiscard;
+    setPendingDiscard(null);
+    next?.run();
+  }, [pendingDiscard]);
+  const files = useMemoryFileActions(ownerKey, handleCreateConflict, guardLocal);
 
   const text = readOnly ? savedText : (draftText ?? savedText);
   const dirty = !readOnly && text !== savedText;
@@ -659,10 +681,12 @@ export function MemoryEditor({
   const handleCancelConfirm = useCallback(() => setConfirming(false), []);
   const handleConfirmSave = useCallback(() => commitSave(textRef.current), [commitSave]);
   const handleDiscardResident = useCallback(() => {
-    setDraftText(null);
-    setConfirming(false);
-    setSaveFeedback(null);
-  }, []);
+    guardLocal("resident", true, () => {
+      setDraftText(null);
+      setConfirming(false);
+      setSaveFeedback(null);
+    });
+  }, [guardLocal]);
   const blockingCountRef = useRef(auditView.blockingCount);
   blockingCountRef.current = auditView.blockingCount;
   const handleSaveClick = useCallback(() => {
@@ -737,6 +761,11 @@ export function MemoryEditor({
         files={files}
         onRefetchTree={handleCreateConflict}
         {...(onFilesChanged !== undefined ? { onFilesChanged } : {})}
+      />
+      <DiscardConfirmDialog
+        open={pendingDiscard !== null}
+        onKeep={keepLocalDraft}
+        onDiscard={confirmLocalDiscard}
       />
     </>
   );

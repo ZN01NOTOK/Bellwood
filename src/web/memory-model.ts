@@ -10,6 +10,7 @@ import {
   auditMemory,
   formatMemoryBytes,
   isMemoryFileIndexed,
+  isMemoryHeadingLine,
   memoryOwnerKey,
   type LocalDay,
   type MemoryAudit,
@@ -101,12 +102,21 @@ export function memoryMeterOf(bytes: number, limit = MEMORY_RESIDENT_MAX_BYTES):
   };
 }
 
-export function formatWebMemoryFinding(finding: MemoryFinding): string {
+function lineTextAt(text: string, line: number): string {
+  const { start, end } = lineRangeInText(text, line);
+  const raw = text.slice(start, end);
+  return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+}
+
+export function formatWebMemoryFinding(finding: MemoryFinding, resident?: string): string {
   switch (finding.kind) {
     case "resident_over_budget":
       return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit`;
     case "loose_text":
-      return `Line ${finding.line}: put text in a tagged item or shorten headings to ${MEMORY_HEADING_MAX_BYTES} B`;
+      if (resident !== undefined && isMemoryHeadingLine(lineTextAt(resident, finding.line))) {
+        return `Line ${finding.line}: heading is ${formatMemoryBytes(finding.bytes, "en")} (limit ${MEMORY_HEADING_MAX_BYTES} B); shorten it`;
+      }
+      return `Line ${finding.line}: start with - [rule], - [index], or - [until YYYY-MM-DD]`;
     case "entry_too_long":
       return `Line ${finding.line}: ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); shorten or move detail to a memory file`;
     case "entry_untagged":
@@ -158,13 +168,13 @@ export function memoryFilePathCollision(path: string, rows: readonly MemoryTreeR
   return null;
 }
 
-export function findingItemOf(finding: MemoryFinding, index: number): MemoryFindingItem {
+export function findingItemOf(finding: MemoryFinding, index: number, resident?: string): MemoryFindingItem {
   const line = "line" in finding ? finding.line : null;
   const suffix = line !== null ? String(line) : "path" in finding ? finding.path : String(index);
   return {
     key: `${finding.kind}:${suffix}:${index}`,
     finding,
-    text: formatWebMemoryFinding(finding),
+    text: formatWebMemoryFinding(finding, resident),
     line,
     blocksAgentWrite: MEMORY_RULES[finding.kind].blocksAgentWrite,
   };
@@ -177,7 +187,7 @@ function buildAuditView(
   today: LocalDay,
 ): MemoryAuditView {
   const audit = auditMemory({ owner: ownerKind, resident, tree, today });
-  const items = audit.findings.map((finding, index) => findingItemOf(finding, index));
+  const items = audit.findings.map((finding, index) => findingItemOf(finding, index, resident));
   let blockingCount = 0;
   for (const item of items) {
     if (item.blocksAgentWrite) blockingCount++;
@@ -227,6 +237,7 @@ function compareTreeNodes(a: { isDir: boolean; name: string }, b: { isDir: boole
 function buildTreeSkeleton(items: readonly MemoryTreeItem[]): readonly TreeSkeletonRow[] {
   const byPath = new Map<string, { path: string; name: string; isDir: boolean; bytes: number; updatedAt: number }>();
   for (const item of items) {
+    if (item.isDir) continue;
     const segments = item.path.split("/").filter((seg) => seg !== "");
     if (segments.length === 0) continue;
     for (let i = 0; i < segments.length - 1; i++) {
@@ -235,16 +246,13 @@ function buildTreeSkeleton(items: readonly MemoryTreeItem[]): readonly TreeSkele
         byPath.set(dirPath, { path: dirPath, name: segments[i]!, isDir: true, bytes: 0, updatedAt: item.updatedAt ?? 0 });
       }
     }
-    const existing = byPath.get(item.path);
-    if (!existing || (existing.isDir && !item.isDir)) {
-      byPath.set(item.path, {
-        path: item.path,
-        name: segments.at(-1)!,
-        isDir: item.isDir,
-        bytes: item.isDir ? 0 : item.bytes,
-        updatedAt: item.updatedAt ?? 0,
-      });
-    }
+    byPath.set(item.path, {
+      path: item.path,
+      name: segments.at(-1)!,
+      isDir: false,
+      bytes: item.bytes,
+      updatedAt: item.updatedAt ?? 0,
+    });
   }
   const childrenByParent = new Map<string, Array<{ path: string; name: string; isDir: boolean; bytes: number; updatedAt: number }>>();
   for (const node of byPath.values()) {

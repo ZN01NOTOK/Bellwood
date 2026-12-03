@@ -459,9 +459,10 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
 
   return {
     afterDriverEvent(p, session, event) {
-      if (event.type === "message.processing") take(p, session, event.messageIds, event.at);
-      else if (event.type === "turn.started") {
-        if (runningTurnOf(session.id) === null) {
+      if (event.type === "message.processing") {
+        if (session.status !== "ended") take(p, session, event.messageIds, event.at);
+      } else if (event.type === "turn.started") {
+        if (session.status !== "ended" && runningTurnOf(session.id) === null) {
           const turnId = open(session, "self", event.at, null);
           if (turnId !== null) publishTurnIn(p, turnId);
         }

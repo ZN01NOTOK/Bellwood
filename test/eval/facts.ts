@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { CHECKLIST_REMINDER_EVENT } from "../../src/shared/domain.ts";
+import { DB_BUSY_TIMEOUT_MS } from "../../src/shared/limits.ts";
 import { claudeTranscriptPath } from "../../src/vendors/claude/transcript.ts";
 import { readJsonLog } from "../append-log.ts";
 import type { Facts, FactGraph, FactMemory, FactMessage, FactPeer, FactTool, FactWorker, GhCall, RecordedCall, TrialMetrics, TurnUsage, UsageSnapshot } from "./types.ts";
@@ -33,7 +34,7 @@ type Row = Record<string, unknown>;
 
 /** 这次试跑自己的账本（临时数据目录里的，不是用户的）：守护进程开着时也要能读（WAL），所以不用只读模式打开；只跑 SELECT。 */
 function openTrialDb(file: string): DatabaseSync {
-  return new DatabaseSync(file);
+  return new DatabaseSync(file, { timeout: DB_BUSY_TIMEOUT_MS });
 }
 const num = (v: unknown) => Number(v);
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -374,9 +375,10 @@ export function listWorkers(dbFile: string, pmConversationId: number): Array<{ i
 }
 
 const CHECKLIST_REMINDER_PREDICATE =
-  `(m.sender = 'system' AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') IS '${CHECKLIST_REMINDER_EVENT}' ELSE 0 END)`;
+  `(m.sender IS 'system' AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') IS '${CHECKLIST_REMINDER_EVENT}' ELSE 0 END)`;
 const RIDER_ACTION_PREDICATE =
-  "(type = 'session.send' AND CASE WHEN json_valid(params) THEN json_extract(params, '$.rider') = 1 ELSE 0 END)";
+  "(type IS 'session.send' AND CASE WHEN json_valid(params) THEN json_extract(params, '$.rider') IS 1 ELSE 0 END)";
+const SESSION_ACTIVE_CLAUSE = "(s.id IS NULL OR COALESCE(s.status, '') NOT IN ('ended', 'broken'))";
 
 /** Checks durable ledger queues for unsettled work, ignoring checklist riders and Workers awaiting sandbox approval. */
 export function hasPendingLedgerWork(dbFile: string): boolean {
@@ -394,7 +396,7 @@ export function hasPendingLedgerWork(dbFile: string): boolean {
           `SELECT 1 FROM messages m
            LEFT JOIN agent_sessions s ON s.id = m.session_id
            WHERE m.status IN ('queued', 'delivered', 'processing')
-             AND (s.id IS NULL OR s.status NOT IN ('ended', 'broken'))
+             AND ${SESSION_ACTIVE_CLAUSE}
              AND NOT ${CHECKLIST_REMINDER_PREDICATE}${notHeldForApproval("m.worker_id")}
            LIMIT 1`,
         )
@@ -419,7 +421,12 @@ export function hasPendingLedgerWork(dbFile: string): boolean {
       return true;
     }
 
-    if (hasTable(db, "turns") && db.prepare("SELECT 1 FROM turns WHERE status = 'running' LIMIT 1").get() !== undefined) {
+    if (
+      hasTable(db, "turns") &&
+      db
+        .prepare(`SELECT 1 FROM turns t LEFT JOIN agent_sessions s ON s.id = t.session_id WHERE t.status = 'running' AND ${SESSION_ACTIVE_CLAUSE} LIMIT 1`)
+        .get() !== undefined
+    ) {
       return true;
     }
 
@@ -427,7 +434,26 @@ export function hasPendingLedgerWork(dbFile: string): boolean {
       return true;
     }
 
-    if (hasTable(db, "turn_background_waits") && db.prepare("SELECT 1 FROM turn_background_waits WHERE active_count > 0 LIMIT 1").get() !== undefined) {
+    if (
+      hasTable(db, "turn_background_waits") &&
+      db
+        .prepare(`SELECT 1 FROM turn_background_waits b LEFT JOIN agent_sessions s ON s.id = b.session_id WHERE ${SESSION_ACTIVE_CLAUSE} LIMIT 1`)
+        .get() !== undefined
+    ) {
+      return true;
+    }
+
+    if (
+      hasTable(db, "session_background_tasks") &&
+      db
+        .prepare(
+          `SELECT 1 FROM session_background_tasks b
+           LEFT JOIN agent_sessions s ON s.id = b.session_id
+           WHERE b.count > 0 AND ${SESSION_ACTIVE_CLAUSE}
+           LIMIT 1`,
+        )
+        .get() !== undefined
+    ) {
       return true;
     }
 

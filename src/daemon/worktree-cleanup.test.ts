@@ -16,11 +16,12 @@ import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
 import { startDaemon } from "./daemon.ts";
 import { createActionExecutor } from "./actions/index.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
-import { addWorktree } from "./git/index.ts";
+import { parseWorktreeList } from "./git/git.ts";
+import { addWorktree, realpathLoose } from "./git/index.ts";
 import { createReviewVerifyHandler, createSessionEndHandler } from "./handlers.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
-import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, registerManagedWorktreeRoot } from "./platform/index.ts";
+import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, normalizePathForComparison, registerManagedWorktreeRoot } from "./platform/index.ts";
 import { createBranchCleanup } from "./resources/branch-cleanup.ts";
 import { createResourceDecisionsStore } from "./resources/decisions.ts";
 import { createResourceInspector } from "./resources/inspector.ts";
@@ -37,6 +38,13 @@ function git(cwd: string, ...args: string[]): string {
     encoding: "utf8",
     env: { ...process.env, GIT_CONFIG_GLOBAL: emptyGitConfig, GIT_CONFIG_SYSTEM: emptyGitConfig },
   }).trim();
+}
+
+function isWorktreeListed(repoFolder: string, worktreePath: string): boolean {
+  const target = normalizePathForComparison(realpathLoose(worktreePath));
+  return parseWorktreeList(git(repoFolder, "worktree", "list", "--porcelain")).some(
+    (entry) => normalizePathForComparison(realpathLoose(entry.path)) === target,
+  );
 }
 
 const T0 = 1_700_000_000_000;
@@ -1570,7 +1578,7 @@ describe("review detached worktree cleanup regressions", () => {
     expect(await firstCleaner.runOnce()).toEqual([r1.id, r2.id]);
     for (const rev of [r1, r2]) {
       expect(existsSync(rev.worktreePath!)).toBe(false);
-      expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(rev.worktreePath!);
+      expect(isWorktreeListed(repo, rev.worktreePath!)).toBe(false);
     }
     for (const w of dirtyBranches) {
       expect(existsSync(w.worktreePath!)).toBe(true);
@@ -1590,7 +1598,7 @@ describe("review detached worktree cleanup regressions", () => {
     });
     expect(await restartedCleaner.runOnce()).toEqual([r3.id]);
     expect(existsSync(r3.worktreePath!)).toBe(false);
-    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(r3.worktreePath!);
+    expect(isWorktreeListed(repo, r3.worktreePath!)).toBe(false);
   });
 
   it("removes a review detached worktree containing initialized submodules and setup artifacts without modifying the reviewed branch", async () => {
@@ -1618,7 +1626,7 @@ describe("review detached worktree cleanup regressions", () => {
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
     expect(await cleanup.runOnce()).toEqual([review.id]);
     expect(existsSync(review.worktreePath!)).toBe(false);
-    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+    expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
     expect(git(repo, "rev-parse", impl.branch!)).toBe(implHead);
   });
 
@@ -1636,9 +1644,9 @@ describe("review detached worktree cleanup regressions", () => {
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
     expect(await cleanup.runOnce()).toEqual([review.id]);
     expect(existsSync(review.worktreePath!)).toBe(false);
-    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+    expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
     expect(existsSync(userLocked.worktreePath!)).toBe(true);
-    expect(git(repo, "worktree", "list", "--porcelain")).toContain(userLocked.worktreePath!);
+    expect(isWorktreeListed(repo, userLocked.worktreePath!)).toBe(true);
   });
 
   it("clears stale delivered messages when an ended review session refreshes so the worktree becomes cleanable", async () => {
@@ -1655,7 +1663,7 @@ describe("review detached worktree cleanup regressions", () => {
     const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
     expect(await cleanup.runOnce()).toEqual([review.id]);
     expect(existsSync(review.worktreePath!)).toBe(false);
-    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+    expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
   });
 
   it("does not clean a review worktree while its worktree.create action is still running", async () => {
@@ -1679,7 +1687,7 @@ describe("review detached worktree cleanup regressions", () => {
     expect(ledger.isWorkerCleanable(review.id)).toBe(true);
     expect(await cleanup.runOnce()).toEqual([review.id]);
     expect(existsSync(review.worktreePath!)).toBe(false);
-    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+    expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
   });
 
   it("removes review detached worktrees immediately on a real daemon after startup, worker end, and graph cancel while keeping branch worktrees protected", async () => {
@@ -1811,7 +1819,7 @@ describe("review detached worktree cleanup regressions", () => {
       await vi.waitFor(
         () => {
           expect(existsSync(rStartupPath)).toBe(false);
-          expect(git(daemonRepo, "worktree", "list", "--porcelain")).not.toContain(rStartupPath);
+          expect(isWorktreeListed(daemonRepo, rStartupPath)).toBe(false);
         },
         { timeout: 5_000, interval: 50 },
       );
@@ -1829,7 +1837,7 @@ describe("review detached worktree cleanup regressions", () => {
       await vi.waitFor(
         () => {
           expect(existsSync(rManualPath)).toBe(false);
-          expect(git(daemonRepo, "worktree", "list", "--porcelain")).not.toContain(rManualPath);
+          expect(isWorktreeListed(daemonRepo, rManualPath)).toBe(false);
         },
         { timeout: 5_000, interval: 50 },
       );
@@ -1843,12 +1851,12 @@ describe("review detached worktree cleanup regressions", () => {
       await vi.waitFor(
         () => {
           expect(existsSync(rCancelPath)).toBe(false);
-          expect(git(daemonRepo, "worktree", "list", "--porcelain")).not.toContain(rCancelPath);
+          expect(isWorktreeListed(daemonRepo, rCancelPath)).toBe(false);
         },
         { timeout: 5_000, interval: 50 },
       );
       expect(existsSync(implPath)).toBe(true);
-      expect(git(daemonRepo, "worktree", "list", "--porcelain")).toContain(implPath);
+      expect(isWorktreeListed(daemonRepo, implPath)).toBe(true);
       for (const dirtyPath of dirtyPaths) expect(existsSync(dirtyPath)).toBe(true);
     } finally {
       await daemon.stop();
@@ -1961,7 +1969,7 @@ describe("review detached worktree cleanup regressions", () => {
       await vi.waitFor(
         () => {
           expect(existsSync(revFail.worktreePath!)).toBe(false);
-          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(revFail.worktreePath!);
+          expect(isWorktreeListed(repo, revFail.worktreePath!)).toBe(false);
         },
         { timeout: 5_000, interval: 50 },
       );
@@ -1971,7 +1979,7 @@ describe("review detached worktree cleanup regressions", () => {
       await vi.waitFor(
         () => {
           expect(existsSync(revPass.worktreePath!)).toBe(false);
-          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(revPass.worktreePath!);
+          expect(isWorktreeListed(repo, revPass.worktreePath!)).toBe(false);
         },
         { timeout: 5_000, interval: 50 },
       );
@@ -1988,8 +1996,8 @@ describe("review detached worktree cleanup regressions", () => {
         () => {
           expect(existsSync(coal1.worktreePath!)).toBe(false);
           expect(existsSync(coal2.worktreePath!)).toBe(false);
-          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(coal1.worktreePath!);
-          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(coal2.worktreePath!);
+          expect(isWorktreeListed(repo, coal1.worktreePath!)).toBe(false);
+          expect(isWorktreeListed(repo, coal2.worktreePath!)).toBe(false);
         },
         { timeout: 5_000, interval: 50 },
       );

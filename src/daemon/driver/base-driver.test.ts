@@ -9,6 +9,7 @@ import {
   RELAUNCH_NOTE,
   RESEND_NOTE,
   RESTART_RECOVERY_NOTE,
+  STEER_INTERRUPT_NOTE,
   backgroundTasksKilledNote,
   type AgentSessionPatch,
   type AgentSessionRow,
@@ -235,7 +236,7 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   }
   exposeFinishTurn(
     id: SessionId,
-    outcome: { ok: boolean; interrupted?: boolean; error?: { subtype: string; message: string } },
+    outcome: { ok: boolean; interrupted?: boolean; afterUserStop?: boolean; error?: { subtype: string; message: string } },
   ): void {
     const st = this.state(id);
     const proc = st.proc;
@@ -249,7 +250,7 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
       ...(outcome.error !== undefined ? { error: outcome.error } : {}),
       at: Date.now(),
     });
-    if (proc) this.afterTurn(st, proc);
+    if (proc) this.afterTurn(st, proc, outcome.afterUserStop ? { afterUserStop: true } : undefined);
   }
   exposeEmit(id: SessionId, event: DriverEvent): void {
     this.emit(id, event);
@@ -830,6 +831,52 @@ describe("BaseSessionDriver 公共状态机", () => {
     const turn2Batch = driver.writtenBatches.at(-1)!;
     expect(turn2Batch.notes.relaunch).toBeNull();
     expect(turn2Batch.prefixes.some((p) => p.includes(RELAUNCH_NOTE))).toBe(false);
+
+    driver.exposeFinishTurn(1, { ok: true });
+    await driver.shutdown();
+  });
+
+  it("steerNote 前缀组装与 dropBatch 回退：携带打断再续发提示并在回退时恢复", () => {
+    const { store } = makeMemoryStore();
+    const driver = new DummyDriver({
+      store,
+      prepareLaunch: dummyLaunchFiles,
+    });
+
+    const st = driver.exposeState(1);
+    st.steerNote = true;
+    st.pending.push({ messageIds: [12], source: "user", text: "改做 B", prefixes: [], resend: false });
+
+    const batch = driver.exposeTakeBatch(1)!;
+    expect(batch.prefixes).toContain(STEER_INTERRUPT_NOTE);
+    expect(st.steerNote).toBe(false);
+
+    driver.exposeDropBatch(1, batch);
+    expect(st.steerNote).toBe(true);
+  });
+
+  it("#2616: afterTurn({ afterUserStop: true }) 清空残余 user 排队并发出 message.cancelled，同时保留 system 消息", async () => {
+    const { store } = makeMemoryStore();
+    const events: DriverEvent[] = [];
+    const driver = new DummyDriver({
+      store,
+      prepareLaunch: dummyLaunchFiles,
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    await driver.send(1, { messageIds: [1], source: "user", text: "第一轮" });
+    const st = driver.exposeState(1);
+    st.pending.push(
+      { messageIds: [2], source: "user", text: "旧排队消息", prefixes: [], resend: false },
+      { messageIds: [3], source: "system", text: "系统通知", prefixes: [], resend: false },
+    );
+
+    driver.exposeFinishTurn(1, { ok: false, interrupted: true, afterUserStop: true });
+    await vi.waitFor(() => expect(driver.writtenBatches.map((b) => b.messageIds)).toContainEqual([3]));
+
+    expect(events).toContainEqual(expect.objectContaining({ type: "message.cancelled", messageIds: [2] }));
+    expect(driver.writtenBatches.map((b) => b.messageIds)).not.toContainEqual([2]);
+    expect(driver.writtenBatches.map((b) => b.messageIds)).toEqual([[1], [3]]);
 
     driver.exposeFinishTurn(1, { ok: true });
     await driver.shutdown();

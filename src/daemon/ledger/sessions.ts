@@ -22,7 +22,7 @@ import {
   MIN_TOOL_STEP_VISIBLE_MS,
   SESSION_STEPS_KEEP,
 } from "../../shared/limits.ts";
-import { deleteLegacyPendingSessionSend } from "../actions/index.ts";
+import { deleteLegacyPendingSessionSend, promotePendingSessionSends } from "../actions/index.ts";
 import { getAgentSession, toAgentSessionRow } from "../store/index.ts";
 import type { AgentSessionDbRow } from "../store/index.ts";
 import type { LedgerContext, Pending } from "./context.ts";
@@ -172,7 +172,12 @@ function hasRateLimitRejection(info: RateLimitInfo | null | undefined): boolean 
   return Object.values(info.windows).some((w) => w != null && w.status === "rejected");
 }
 
-export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: SessionId) => void, activeTurnIdOf?: (id: SessionId) => TurnId | null) {
+export function createLedgerSessions(
+  ctx: LedgerContext,
+  onForget?: (id: SessionId) => void,
+  activeTurnIdOf?: (id: SessionId) => TurnId | null,
+  onStopSettled?: (id: SessionId) => void,
+) {
   const { db, now, write, emitChange, enqueue, pushed } = ctx;
   const live = new Map<SessionId, LiveSession>();
   const channel = createStreamChannel({ now });
@@ -260,11 +265,14 @@ export function createLedgerSessions(ctx: LedgerContext, onForget?: (id: Session
     const next = { ...prev };
     mutate(next);
     const keepsHold = stampToolStep(prev, next, toolHoldTimers.has(sessionId), now);
+    const stopSettled = prev.activity === "stopping" && next.activity === "idle";
+    if (stopSettled) promotePendingSessionSends(db, sessionId, now());
     stageLive(staged, p, sessionId, next);
     p.after.push(() => {
       if (!next.streaming) clearStream(sessionId);
       if (!keepsHold) cancelToolHoldTimer(sessionId);
       live.set(sessionId, next);
+      if (stopSettled) onStopSettled?.(sessionId);
     });
     const after = sessionState(row, next);
     const key = JSON.stringify({ ...after, lastEventAt: null });

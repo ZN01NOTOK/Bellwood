@@ -2676,3 +2676,232 @@ describe("Worker 最大时间（--max-time）超时静默唤醒项目经理", ()
     expectLedgerError(() => start({ noWorktree: true, maxTimeMs: 5_000 }), "invalid", /最短 10 秒/);
   });
 });
+
+describe("#2616 手动 Stop 边界：取消排队 PM 消息且保留 preparing 与未开工 worktree 兼容", () => {
+  const activityOf = (workerId: WorkerId) =>
+    ledger.snapshot().sessions.find((s) => s.sessionId === workerSessionId(workerId))!.activity;
+
+  it("窗口 A/B：跑着 Turn 1 且有排队 PM worker.send 时点 Stop，同步取消 m2、stopping 期间阻塞发信、收尾不拉起 Turn 2", async () => {
+    const worker = start({ noWorktree: true }).data.worker;
+    const sessionId = workerSessionId(worker.id);
+    const m1 = taskMessage(worker).id;
+    ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [m1], at: now });
+    ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [m1], at: now });
+
+    const m2 = hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "早先排队的跟进" }).data.messageId;
+    expect(ledger.getMessage(m2)!.status).toBe("queued");
+
+    const stopId = ledger.requestStop(worker.workerConversationId);
+    expect(stopId).toEqual(expect.any(Number));
+    expect(activityOf(worker.id)).toBe("stopping");
+    expect(ledger.waitsForStop?.(sessionId)).toBe(true);
+    expect(ledger.getMessage(m2)!.status).toBe("cancelled");
+
+    const sendSpy = vi.fn();
+    const handler = createSessionSendHandler({
+      driver: { start: vi.fn(), send: sendSpy, end: vi.fn() },
+      ledger,
+      sessions: createSessionStore(db),
+      tokens: { revoke: vi.fn() },
+      now: () => now,
+    });
+    const m3 = hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "停止期间新排队消息" }).data.messageId;
+    const duringStop = await handler({
+      id: 1,
+      type: "session.send",
+      dedupeKey: `${sessionId}:${m3}`,
+      params: { sessionId, messageId: m3, source: "user" },
+      status: "running",
+      attempts: 0,
+      nextAttemptAt: now,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    expect(duringStop).toMatchObject({ kind: "later", reason: "session_stopping" });
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: false, interrupted: true, messageIds: [m1], durationMs: 10, at: now });
+    expect(activityOf(worker.id)).toBe("idle");
+    expect(ledger.waitsForStop?.(sessionId)).toBe(false);
+    expect(ledger.getMessage(m1)!.status).toBe("stopped");
+    expect(ledger.getMessage(m2)!.status).toBe("cancelled");
+    expect(ledger.getMessage(m3)!.status).toBe("queued");
+
+    const failedLines = workerLines().filter((m) => workerEventOf(m)?.event === "turn_failed");
+    expect(failedLines).toHaveLength(1);
+    expect(failedLines[0]!.text).toContain("用户亲手停了这一轮");
+  });
+
+  it("窗口 C：空闲 Worker 上只有排队的 PM worker.send 时点 Stop，同步取消 m2 并通知 onStopRequested", () => {
+    const worker = start({ noWorktree: true }).data.worker;
+    const sessionId = workerSessionId(worker.id);
+    runTurn(worker, [taskMessage(worker).id], report("做完了", "第一轮"));
+
+    const m2 = hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "空闲时排队的指令" }).data.messageId;
+    const stops: SessionId[] = [];
+    ledger.onStopRequested(({ sessionId: sid }) => stops.push(sid));
+
+    const stopId = ledger.requestStop(worker.workerConversationId);
+    expect(stopId).toBeNull();
+    expect(ledger.getMessage(m2)!.status).toBe("cancelled");
+    expect(stops).toEqual([sessionId]);
+  });
+
+  it("兼容保护：preparing（19c）与尚未建好 worktree 的 Worker 点 Stop 时不取消首条 PM 任务说明", () => {
+    repos.add(main);
+    const preparing = start({ title: "准备中" }).data.worker;
+    ledger.onSetupStarted(preparing.id);
+    ledger.requestStop(preparing.workerConversationId);
+    expect(taskMessage(preparing).status).toBe("queued");
+
+    const notStarted = start({ title: "建目录中" }).data.worker;
+    ledger.requestStop(notStarted.workerConversationId);
+    expect(taskMessage(notStarted).status).toBe("queued");
+  });
+});
+
+describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊继承", () => {
+  const stepOf = (graphId: number, key: string) =>
+    ledger.snapshot().activeTaskGraphs.find((g) => g.id === graphId)?.nodes.find((n) => n.key === key);
+
+  it("PM 在任务图步骤运行中打断续发：Turn 1 静默停、步骤保 running、重启不重发、Turn 2 汇报推进完成", () => {
+    const graph = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "测试图", nodes: [{ key: "step-1", title: "第一步" }] }),
+    }).data.graph;
+    const worker = start({ title: "第一步", noWorktree: true, node: "step-1" }).data.worker;
+    const sessionId = workerSessionId(worker.id);
+    const m1 = taskMessage(worker).id;
+
+    ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [m1], at: now });
+    ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [m1], at: now });
+
+    const m2 = hub(lin.sessionId, "worker.send", { workerId: worker.id, text: "改方案 B" }).data.messageId;
+    ledger.applyDriverEvent(sessionId, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: true,
+      supersededBySteer: true,
+      messageIds: [m1],
+      durationMs: 10,
+      at: now,
+    });
+
+    expect(ledger.getMessage(m1)).toMatchObject({ status: "stopped", failureReason: null });
+    expect(workerLines().map((m) => workerEventOf(m)?.event)).toEqual(["started"]);
+    expect(stepOf(graph.id, "step-1")).toMatchObject({ status: "running", waitingFor: null });
+
+    const recovered = ledger.recoverAfterRestart();
+    expect([...recovered.resentMessageIds, ...recovered.requeuedMessageIds]).not.toContain(m1);
+
+    runTurn(worker, [m2], report("做完了", "按方案 B 搞定"));
+    expect(workerLines().map((m) => [workerEventOf(m)?.event, workerEventOf(m)?.summary])).toContainEqual(["report", "按方案 B 搞定"]);
+    expect(stepOf(graph.id, "step-1")).toMatchObject({ status: "done" });
+  });
+
+  it("用户直聊打断正在跑任务图步骤的 Worker：Turn 2 报错或纯文本不静默吞掉、步骤不卡死，Turn 2 汇报后下一轮直聊恢复静默", () => {
+    const graphA = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 A", nodes: [{ key: "step-a", title: "步骤 A" }] }),
+    }).data.graph;
+    const wA = start({ title: "A", noWorktree: true, node: "step-a" }).data.worker;
+    const sA = workerSessionId(wA.id);
+    const mA1 = taskMessage(wA).id;
+    ledger.applyDriverEvent(sA, { type: "message.delivered", messageIds: [mA1], at: now });
+    ledger.applyDriverEvent(sA, { type: "message.processing", messageIds: [mA1], at: now });
+    const mA2 = ledger.postUserMessage({ conversationId: wA.workerConversationId, clientId: "u-a2", text: "换个写法" }).messageId;
+    ledger.applyDriverEvent(sA, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: true,
+      supersededBySteer: true,
+      messageIds: [mA1],
+      durationMs: 10,
+      at: now,
+    });
+    ledger.applyDriverEvent(sA, { type: "message.delivered", messageIds: [mA2], at: now });
+    ledger.applyDriverEvent(sA, { type: "message.processing", messageIds: [mA2], at: now });
+    ledger.applyDriverEvent(sA, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: false,
+      messageIds: [mA2],
+      durationMs: 10,
+      error: { subtype: "error", message: "API 挂了" },
+      at: now,
+    });
+    expect(workerLines().some((m) => workerEventOf(m)?.workerId === wA.id && workerEventOf(m)?.event === "turn_failed")).toBe(true);
+    expect(stepOf(graphA.id, "step-a")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+
+    const graphB = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 B", nodes: [{ key: "step-b", title: "步骤 B" }] }),
+    }).data.graph;
+    const wB = start({ title: "B", noWorktree: true, node: "step-b" }).data.worker;
+    const sB = workerSessionId(wB.id);
+    const mB1 = taskMessage(wB).id;
+    ledger.applyDriverEvent(sB, { type: "message.delivered", messageIds: [mB1], at: now });
+    ledger.applyDriverEvent(sB, { type: "message.processing", messageIds: [mB1], at: now });
+    const mB2 = ledger.postUserMessage({ conversationId: wB.workerConversationId, clientId: "u-b2", text: "直接改完就行" }).messageId;
+    ledger.applyDriverEvent(sB, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: true,
+      supersededBySteer: true,
+      messageIds: [mB1],
+      durationMs: 10,
+      at: now,
+    });
+    runTurn(wB, [mB2], "好的我改完了");
+    expect(workerLines().some((m) => workerEventOf(m)?.workerId === wB.id && workerEventOf(m)?.event === "report")).toBe(true);
+    expect(stepOf(graphB.id, "step-b")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+
+    const graphC = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 C", nodes: [{ key: "step-c", title: "步骤 C" }] }),
+    }).data.graph;
+    const wC = start({ title: "C", noWorktree: true, node: "step-c" }).data.worker;
+    const sC = workerSessionId(wC.id);
+    const mC1 = taskMessage(wC).id;
+    ledger.applyDriverEvent(sC, { type: "message.delivered", messageIds: [mC1], at: now });
+    ledger.applyDriverEvent(sC, { type: "message.processing", messageIds: [mC1], at: now });
+    ledger.applyDriverEvent(sC, { type: "background.changed", count: 1, at: now });
+    const mC2 = ledger.postUserMessage({ conversationId: wC.workerConversationId, clientId: "u-c2", text: "停下改走 C" }).messageId;
+    ledger.applyDriverEvent(sC, {
+      type: "session.exited",
+      reason: "interrupt",
+      exitCode: null,
+      signal: "SIGINT",
+      hadResult: false,
+      messageIds: [mC1],
+      supersededBySteer: true,
+      at: now,
+    });
+    expect(ledger.getMessage(mC1)).toMatchObject({ status: "stopped", failureReason: null });
+    expect(workerLines().some((m) => workerEventOf(m)?.workerId === wC.id && workerEventOf(m)?.event === "turn_failed")).toBe(false);
+    expect(stepOf(graphC.id, "step-c")).toMatchObject({ status: "running", waitingFor: null });
+
+    runTurn(wC, [mC2], report("做完了", "步骤 C 搞定"));
+    expect(workerLines().some((m) => workerEventOf(m)?.workerId === wC.id && workerEventOf(m)?.event === "report")).toBe(true);
+    expect(stepOf(graphC.id, "step-c")).toMatchObject({ status: "done" });
+
+    const wD = start({ title: "D", noWorktree: true }).data.worker;
+    const sD = workerSessionId(wD.id);
+    const mD1 = taskMessage(wD).id;
+    ledger.applyDriverEvent(sD, { type: "message.delivered", messageIds: [mD1], at: now });
+    ledger.applyDriverEvent(sD, { type: "message.processing", messageIds: [mD1], at: now });
+    const mD2 = ledger.postUserMessage({ conversationId: wD.workerConversationId, clientId: "u-d2", text: "改一下" }).messageId;
+    ledger.applyDriverEvent(sD, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: true,
+      supersededBySteer: true,
+      messageIds: [mD1],
+      durationMs: 10,
+      at: now,
+    });
+    runTurn(wD, [mD2], report("做完了", "D 搞定"));
+    const linesAfterTurn2 = workerLines().filter((m) => workerEventOf(m)?.workerId === wD.id).length;
+
+    const mD3 = ledger.postUserMessage({ conversationId: wD.workerConversationId, clientId: "u-d3", text: "随便问一句" }).messageId;
+    runTurn(wD, [mD3], "就是普通闲聊");
+    expect(workerLines().filter((m) => workerEventOf(m)?.workerId === wD.id)).toHaveLength(linesAfterTurn2);
+  });
+});

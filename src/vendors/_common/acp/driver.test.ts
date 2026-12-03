@@ -18,6 +18,7 @@ import {
   MAX_COMMANDS,
   MAX_MESSAGE_BYTES,
   SESSION_STEPS_KEEP,
+  STEER_INTERRUPT_NOTE,
   agentLaunchArgs,
   buildReadonlyPolicy,
   notFoundCode,
@@ -1810,4 +1811,245 @@ it("ACP cold-start first_message with a 32 KiB persona system prompt keeps total
   const totalBytes = blocks.reduce((sum, text) => sum + Buffer.byteLength(text, "utf8"), 0);
   expect(totalBytes).toBeLessThanOrEqual(cap);
   expect(blocks.join("\n")).toContain("COLD_TAIL_MARKER");
+});
+
+describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
+  it("忙时 interruptIfBusy：发 session/cancel -> supersededBySteer 静默结束 Turn 1 -> 同进程立刻续发并带打断前缀", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          turns: [
+            { waitForCancel: true, textChunks: ["做到一半"] },
+            { textChunks: ["已按新指示完成"] },
+          ],
+        },
+      }),
+    );
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [601 as never], source: "user", text: "第一轮任务" });
+    await h.waitFor("message.processing");
+    const firstPid = h.store.get(row.id)!.pid;
+
+    const sendRes = await h.driver.send(row.id, {
+      messageIds: [602 as never],
+      source: "user",
+      text: "停，改做新方案",
+      interruptIfBusy: true,
+    });
+    expect(sendRes).toEqual({ kind: "queued" });
+
+    const turn1 = await h.waitFor("turn.ended", () => true, 1);
+    expect(turn1).toMatchObject({ ok: false, interrupted: true, supersededBySteer: true, messageIds: [601] });
+
+    const turn2 = await h.waitFor("turn.ended", () => true, 2);
+    expect(turn2).toMatchObject({ ok: true, interrupted: false, messageIds: [602] });
+    expect(turn2).not.toHaveProperty("supersededBySteer");
+
+    expect(h.of("session.exited")).toHaveLength(0);
+    expect(h.store.get(row.id)!.pid).toBe(firstPid);
+    expect(h.logs().filter((e) => e.event === "session/cancel")).toHaveLength(1);
+
+    const prompts = h.logs().filter((e) => e.event === "session/prompt");
+    expect(prompts).toHaveLength(2);
+    const secondText = (prompts[1]!.blocks as string[]).join("\n");
+    expect(secondText).toContain(STEER_INTERRUPT_NOTE);
+    expect(secondText).toContain("停，改做新方案");
+  });
+
+  it("竞态 1（连发合并）：cancel 尚未落定时连发 m2/m3，仅发一次 session/cancel 且合并为同一批续发", async () => {
+    const gateDir = mkdtempSync(join(tmpdir(), "acp-steer-gate-"));
+    const gateFile = join(gateDir, "release");
+    try {
+      const h = track(
+        makeAcpHarness({
+          script: {
+            turns: [
+              { waitForCancel: true, cancelGateFile: gateFile, textChunks: ["长任务"] },
+              { textChunks: ["一起处理了"] },
+            ],
+          },
+        }),
+      );
+      const row = h.addSession();
+      await h.driver.send(row.id, { messageIds: [611 as never], source: "user", text: "第一轮" });
+      await h.waitFor("message.processing");
+
+      await h.driver.send(row.id, { messageIds: [612 as never], source: "user", text: "补充条件 A", interruptIfBusy: true });
+      await waitForLog(h, "session/cancel");
+      await h.driver.send(row.id, { messageIds: [613 as never], source: "user", text: "补充条件 B", interruptIfBusy: true });
+
+      writeFileSync(gateFile, "go", "utf8");
+      const turn1 = await h.waitFor("turn.ended", () => true, 1);
+      expect(turn1).toMatchObject({ ok: false, interrupted: true, supersededBySteer: true, messageIds: [611] });
+
+      const turn2 = await h.waitFor("turn.ended", () => true, 2);
+      expect(turn2).toMatchObject({ ok: true, messageIds: [612, 613] });
+      expect(h.logs().filter((e) => e.event === "session/cancel")).toHaveLength(1);
+      const prompts = h.logs().filter((e) => e.event === "session/prompt");
+      expect(prompts).toHaveLength(2);
+      const merged = (prompts[1]!.blocks as string[]).join("\n");
+      expect(merged).toContain("补充条件 A");
+      expect(merged).toContain("补充条件 B");
+      expect(merged.match(/你上一轮被下面这条新消息打断了/g)).toHaveLength(1);
+    } finally {
+      rmSync(gateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("竞态 2a（手动 Stop 抢占在途 steer cancel）：丢弃 m2，不带 supersededBySteer，绝不启动 Turn 2", async () => {
+    const gateDir = mkdtempSync(join(tmpdir(), "acp-steer-stop-"));
+    const gateFile = join(gateDir, "release");
+    try {
+      const h = track(
+        makeAcpHarness({
+          script: {
+            turns: [
+              { waitForCancel: true, cancelGateFile: gateFile, textChunks: ["长任务"] },
+              { textChunks: ["绝不该运行"] },
+            ],
+          },
+        }),
+      );
+      const row = h.addSession();
+      await h.driver.send(row.id, { messageIds: [621 as never], source: "user", text: "第一轮" });
+      await h.waitFor("message.processing");
+
+      await h.driver.send(row.id, { messageIds: [622 as never], source: "user", text: "插话", interruptIfBusy: true });
+      await waitForLog(h, "session/cancel");
+      const stopping = h.driver.interrupt(row.id);
+      writeFileSync(gateFile, "go", "utf8");
+      await stopping;
+
+      const turn1 = await h.waitFor("turn.ended", () => true, 1);
+      expect(turn1).toMatchObject({ ok: false, interrupted: true, messageIds: [621] });
+      expect(turn1).not.toHaveProperty("supersededBySteer");
+      expect(h.of("message.cancelled")).toEqual([expect.objectContaining({ messageIds: [622], reason: "stop" })]);
+      await realSleep(100);
+      expect(h.of("turn.ended")).toHaveLength(1);
+      expect(h.logs().filter((e) => e.event === "session/prompt")).toHaveLength(1);
+    } finally {
+      rmSync(gateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("竞态 2b（steer 已升级 SIGINT 时手动 Stop 抢占）：session.exited 不带 supersededBySteer 且不重启续发", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          ignoreSigint: true,
+          turns: [
+            { waitForCancel: true, ignoreCancel: true, textChunks: ["卡死"] },
+            { textChunks: ["绝不该重启运行"] },
+          ],
+        },
+        driverOptions: { interruptGraceMs: 120 },
+      }),
+    );
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [625 as never], source: "user", text: "卡死任务" });
+    await h.waitFor("message.processing");
+
+    await h.driver.send(row.id, { messageIds: [626 as never], source: "user", text: "插话", interruptIfBusy: true });
+    await waitForLog(h, "signal");
+    await h.driver.interrupt(row.id);
+
+    const exited = await h.waitFor("session.exited");
+    expect(exited).toMatchObject({ reason: "interrupt", messageIds: [625] });
+    expect(exited).not.toHaveProperty("supersededBySteer");
+    expect(h.of("message.cancelled")).toEqual([expect.objectContaining({ messageIds: [626], reason: "stop" })]);
+    await realSleep(150);
+    expect(h.logs().filter((e) => e.event === "session/prompt")).toHaveLength(1);
+  });
+
+  it("竞态 3（Turn 1 在 cancel 生效前自然 end_turn）：不吞掉已完成汇报，m2 作为正常下一轮发出且不带打断前缀", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          turns: [
+            { waitForCancel: true, textChunks: ["完整汇报内容"], stopReason: "end_turn" },
+            { textChunks: ["第二轮回复"] },
+          ],
+        },
+      }),
+    );
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [631 as never], source: "user", text: "第一轮" });
+    await h.waitFor("message.processing");
+
+    await h.driver.send(row.id, { messageIds: [632 as never], source: "user", text: "紧接着发一条", interruptIfBusy: true });
+
+    const turn1 = await h.waitFor("turn.ended", () => true, 1);
+    expect(turn1).toMatchObject({ ok: true, interrupted: false, messageIds: [631] });
+    expect(turn1).not.toHaveProperty("supersededBySteer");
+
+    const turn2 = await h.waitFor("turn.ended", () => true, 2);
+    expect(turn2).toMatchObject({ ok: true, interrupted: false, messageIds: [632] });
+
+    const prompts = h.logs().filter((e) => e.event === "session/prompt");
+    expect(prompts).toHaveLength(2);
+    const secondText = (prompts[1]!.blocks as string[]).join("\n");
+    expect(secondText).not.toContain(STEER_INTERRUPT_NOTE);
+    expect(secondText).toContain("紧接着发一条");
+  });
+
+  it("竞态 4（cancel 超时升级 SIGINT/SIGKILL）：发带 supersededBySteer 的 session.exited 并自动 respawn+resume 续发 m2", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          globalTurnCounter: true,
+          resumeCapability: true,
+          turns: [
+            { waitForCancel: true, ignoreCancel: true, textChunks: ["卡死不回 cancel"] },
+            { textChunks: ["重启续接成功"] },
+          ],
+        },
+        driverOptions: { interruptGraceMs: 100 },
+      }),
+    );
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [641 as never], source: "user", text: "卡住的一轮" });
+    await h.waitFor("message.processing");
+    const firstPid = h.store.get(row.id)!.pid;
+
+    await h.driver.send(row.id, { messageIds: [642 as never], source: "user", text: "打断并续发", interruptIfBusy: true });
+
+    const exited = await h.waitFor("session.exited");
+    expect(exited).toMatchObject({ reason: "interrupt", supersededBySteer: true, hadResult: false, messageIds: [641] });
+
+    const turn2 = await h.waitFor("turn.ended", (e) => e.messageIds.includes(642 as never));
+    expect(turn2).toMatchObject({ ok: true, interrupted: false, messageIds: [642] });
+    expect(h.store.get(row.id)!.pid).not.toBe(firstPid);
+    expect(h.logs().some((e) => e.event === "session/resume")).toBe(true);
+    const prompts = h.logs().filter((e) => e.event === "session/prompt");
+    expect(prompts).toHaveLength(2);
+    expect((prompts[1]!.blocks as string[]).join("\n")).toContain("你上一轮被下面这条新消息打断了");
+    expect((prompts[1]!.blocks as string[]).join("\n")).toContain("打断并续发");
+  });
+
+  it("防误伤边界：system、rider、斜杠命令与未设 interruptIfBusy 永不触发 session/cancel", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          turns: [
+            { sleepMs: 120, textChunks: ["第一轮正常结束"] },
+            { textChunks: ["命令回复"] },
+            { textChunks: ["普通排队回复"] },
+            { textChunks: ["系统回复"] },
+          ],
+        },
+      }),
+    );
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [651 as never], source: "user", text: "正常运行" });
+    await h.waitFor("message.processing");
+
+    await h.driver.send(row.id, { messageIds: [652 as never], source: "system", text: "【系统】后台通知", interruptIfBusy: true });
+    await h.driver.send(row.id, { messageIds: [653 as never], source: "system", text: "【系统】清单提醒", rider: true, interruptIfBusy: true });
+    await h.driver.send(row.id, { messageIds: [654 as never], source: "user", text: "/compact", interruptIfBusy: true });
+    await h.driver.send(row.id, { messageIds: [655 as never], source: "user", text: "不带标记的排队消息" });
+
+    const turn1 = await h.waitFor("turn.ended", () => true, 1);
+    expect(turn1).toMatchObject({ ok: true, interrupted: false, messageIds: [651] });
+    expect(h.logs().filter((e) => e.event === "session/cancel")).toHaveLength(0);
+  });
 });

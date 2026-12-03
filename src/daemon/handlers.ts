@@ -44,6 +44,7 @@ export interface HandlerDeps {
     | "waitsForTurnCompletion"
     | "waitsForFirstTurn"
     | "waitsForHandover"
+    | "waitsForStop"
     | "graphDeliveryProbeTarget"
     | "enrichDeliveryNoteMessage"
     | "deliveryOf"
@@ -111,6 +112,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     let message = deps.ledger.getMessage(messageId);
     if (!canSendTo(message, sessionId)) return { kind: "done", skipped: true };
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
+    if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
     if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
     // Hold until the Worker has started and its brief is written, so the session does not start early.
     if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" };
@@ -126,6 +128,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
       const refreshed = deps.ledger.getMessage(messageId);
       if (!canSendTo(refreshed, sessionId)) return { kind: "done", skipped: true };
+      if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
       if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
       if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
       message = refreshed;
@@ -168,6 +171,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       });
       const refreshed = deps.ledger.getMessage(messageId);
       if (!canSendTo(refreshed, sessionId)) return { kind: "done", skipped: true };
+      if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
       if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
       if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
       message = refreshed;
@@ -178,6 +182,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
       return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_busy" };
     }
     const rider = isChecklistReminder(message);
+    const interruptIfBusy = source === "user" && message.sender !== "system" && !resend && !recovery && !rider;
     const { prefixes, text } = deps.ledger.deliveryOf(message);
     try {
       result = await deps.driver.send(sessionId, {
@@ -188,6 +193,7 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         ...(resend ? { resend: true } : {}),
         ...(recovery ? { recovery: true } : {}),
         ...(rider ? { rider: true } : {}),
+        ...(interruptIfBusy ? { interruptIfBusy: true } : {}),
       });
     } catch (error) {
       if (!isSessionEnded(error)) throw error;

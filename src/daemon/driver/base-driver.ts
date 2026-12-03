@@ -22,6 +22,7 @@ import {
   START_TIMEOUT_MS,
   STDERR_TAIL_CHARS,
   STDIO_DRAIN_MS,
+  STEER_INTERRUPT_NOTE,
   USAGE_PUSH_MS,
   backgroundTasksKilledNote,
   isSandboxDriverErrorCode,
@@ -146,6 +147,7 @@ export abstract class BaseSessionDriver<
   ): void;
 
   protected sendInterrupt(_st: TState, _proc: TProc): void {}
+  protected triggerSteerInterrupt(st: TState, proc: TProc): void { st.steerInterruptPending = true; this.sendInterrupt(st, proc); }
   protected markMidTurnBatchesStopped?(st: TState): void;
   abstract send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult>;
 
@@ -181,10 +183,8 @@ export abstract class BaseSessionDriver<
     const st = this.state(sessionId);
     st.ended = true;
     st.pending = [];
-    st.recoveryNote = false;
-    st.crashNote = false;
-    st.relaunchNote = null;
-    st.killedNote = null;
+    st.recoveryNote = false; st.crashNote = false; st.steerInterruptPending = false; st.steerNote = false;
+    st.relaunchNote = null; st.killedNote = null;
     this.#pendingLaunchAuth.delete(st.id);
     this.clearTimer(st, "idleTimer");
   }
@@ -398,6 +398,7 @@ export abstract class BaseSessionDriver<
       st.crashNote ? CRASH_RECOVERY_NOTE : null,
       st.relaunchNote,
       st.killedNote,
+      st.steerNote ? STEER_INTERRUPT_NOTE : null,
       persona?.note ?? null,
     ].filter((p): p is string => p !== null);
     const preambleOptions: SessionPreambleOptions | undefined =
@@ -415,18 +416,12 @@ export abstract class BaseSessionDriver<
           };
     const preamble = this.takeSessionPreamble(st, preambleOptions);
     const notes: BatchNotes = {
-      recovery: st.recoveryNote,
-      crash: st.crashNote,
-      relaunch: st.relaunchNote,
-      killed: st.killedNote,
-      persona,
-      preamble,
+      recovery: st.recoveryNote, crash: st.crashNote, relaunch: st.relaunchNote, killed: st.killedNote, steer: st.steerNote,
+      persona, preamble,
     };
     const prefixes = preamble === null || preamble.note === null ? otherPrefixes : [preamble.note, ...otherPrefixes];
-    st.recoveryNote = false;
-    st.crashNote = false;
-    st.relaunchNote = null;
-    st.killedNote = null;
+    st.recoveryNote = false; st.crashNote = false; st.steerNote = false;
+    st.relaunchNote = null; st.killedNote = null;
     return { notes, prefixes };
   }
 
@@ -445,7 +440,7 @@ export abstract class BaseSessionDriver<
     this.releaseUntaken(st, [batch], "user_stop", Date.now());
     this.resolveInterrupt(st);
     if (proc && st.proc === proc && !proc.closing) {
-      if (proc.initSeen) this.afterTurn(st, proc);
+      if (proc.initSeen) this.afterTurn(st, proc, { afterUserStop: true });
       else this.closeStdin(st, proc, "interrupt");
     }
     this.settled(st);
@@ -458,6 +453,7 @@ export abstract class BaseSessionDriver<
     if (batch.notes.crash) st.crashNote = true;
     if (batch.notes.relaunch !== null) st.relaunchNote = batch.notes.relaunch;
     if (batch.notes.killed !== null) st.killedNote = batch.notes.killed;
+    if (batch.notes.steer) st.steerNote = true;
     batch.notes.persona?.restore();
     batch.notes.preamble?.restore();
   }
@@ -710,7 +706,8 @@ export abstract class BaseSessionDriver<
     for (const event of untakenReleaseEvents(batches, cause, at)) this.emit(st.id, event);
   }
 
-  protected afterTurn(st: TState, proc: TProc): void {
+  protected afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void {
+    if (options?.afterUserStop) this.dropPendingUsers(st);
     if (st.proc !== proc || proc.closing || this.shuttingDown || st.ended || this.busy(st)) return;
     if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
     else if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {

@@ -31,6 +31,7 @@ export interface BatchNotes {
   crash: boolean;
   relaunch: string | null;
   killed: string | null;
+  steer: boolean;
   persona: PersonaNoteTaken | null;
   preamble: PreambleTaken | null;
 }
@@ -40,6 +41,7 @@ export const NO_NOTES: BatchNotes = {
   crash: false,
   relaunch: null,
   killed: null,
+  steer: false,
   persona: null,
   preamble: null,
 };
@@ -120,6 +122,8 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   turnInterrupted: boolean;
   /** A user stop in progress still finishes as a stop even if shutdown arrives. */
   stopRequested: boolean;
+  steerInterruptPending: boolean;
+  steerNote: boolean;
   pending: PendingEntry[];
   /** Removed when a turn errors or the process crashes so the message can be resent. */
   written: Set<MessageId>;
@@ -159,6 +163,8 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
     background: new BackgroundTasks(),
     turnInterrupted: false,
     stopRequested: false,
+    steerInterruptPending: false,
+    steerNote: false,
     pending: [],
     written: new Set(),
     personaSeen: null,

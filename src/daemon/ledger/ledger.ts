@@ -153,6 +153,7 @@ export interface LedgerOptions {
   skillFiles?: SkillFiles;
   onHandoverClaimable?: HandoverOptions["onHandoverClaimable"];
   onCatalogClaimable?: ProjectCatalogLedgerOptions["onCatalogClaimable"];
+  onStopSettled?: (sessionId: SessionId) => void;
   isSessionBusy?: HandoverOptions["isSessionBusy"];
 }
 
@@ -454,7 +455,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
     settleNow: (id, stopId) => settleStoppedSession(ctx, { sessions, messages, turns, workers }, id, stopId),
   });
-  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); }, (id) => turns.runningTurnOf(id)?.id ?? null);
+  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
   const { sessionState } = sessions;
   const sentFiles = createLedgerSentFiles(db, {
     sentFilesDir: options.sentFilesDir ?? join(dataHome, "sent-files"),
@@ -810,7 +811,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     getWorktreeTask: workers.getWorktreeTask,
     onSetupStarted: workers.onSetupStarted,
     waitsForTurnCompletion: completions.blocksSend,
-    waitsForFirstTurn: workers.waitsForFirstTurn,
+    waitsForFirstTurn: workers.waitsForFirstTurn, waitsForStop: (id) => sessions.liveOf(id).activity === "stopping",
     onWorktreeCreated: workers.onWorktreeCreated,
     recordReviewSnapshot: workers.recordReviewSnapshot,
     noteWorkspaceCheckout: workers.noteWorkspaceCheckout,

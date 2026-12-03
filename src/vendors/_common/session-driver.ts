@@ -50,7 +50,7 @@ export interface SessionDriverHost<
   sigintForInterrupt(st: TState, proc: TProc): void;
   forceKillProc(st: TState, proc: TProc): void;
   resolveInterrupt(st: TState): void;
-  afterTurn(st: TState, proc: TProc): void;
+  afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void;
   settled(st: TState): void;
 }
 
@@ -87,7 +87,7 @@ export abstract class VendorSessionDriver<
       sigintForInterrupt: (st, proc) => this.sigintForInterrupt(st, proc),
       forceKillProc: (st, proc) => this.forceKillProc(st, proc),
       resolveInterrupt: (st) => this.resolveInterrupt(st),
-      afterTurn: (st, proc) => this.afterTurn(st, proc),
+      afterTurn: (st, proc, options) => this.afterTurn(st, proc, options),
       settled: (st) => this.settled(st),
     };
   }

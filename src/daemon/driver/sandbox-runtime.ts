@@ -1,10 +1,11 @@
 // Invariant: sandbox runtime preparation never widens write or read access into dataDir, protectedRoots, or secretPaths; every generated temp file stays inside tmpDir and every launch shim lives read-only inside launchDir.
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { isAbsolute, join, win32 } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CD4A_CONFIG_MAX_BYTES } from "../../shared/limits.ts";
 import type { ReadonlyPolicy } from "../../shared/readonly-policy.ts";
 import { writeExecutableFileAtomicSync, writeFileAtomicSyncWithRetry } from "../platform/index.ts";
+import { normalizePathForComparison } from "../platform/win32/path-key.ts";
 import { boundedJson, configuredNpmCaches, defaultNpmCache, npmCacheOverrides, safeCachePath, standardCaches } from "./npx-cache.ts";
 export { resolveCachedNpxCommand } from "./npx-cache.ts";
 
@@ -148,6 +149,17 @@ function chromeConfig(input: SandboxRuntimeEnvInput) {
   return JSON.stringify({ ...user, chromeArg: [...new Set([...args, "--no-sandbox", "--disable-setuid-sandbox"])] });
 }
 
+function assertDirectDirectory(dir: string, message: string): string {
+  const resolved = resolve(dir);
+  const st = lstatSync(resolved);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(message);
+  const real = realpathSync.native(resolved);
+  // Compare against the canonical parent so OS-level ancestor symlinks (macOS /var -> /private/var) are allowed while a symlink at the leaf fails closed.
+  const expected = join(realpathSync.native(dirname(resolved)), basename(resolved));
+  if (normalizePathForComparison(real) !== normalizePathForComparison(expected)) throw new Error(message);
+  return real;
+}
+
 export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSandboxRuntime {
   const { tmpDir, launchBinDir } = input;
   const platform = input.platform ?? process.platform;
@@ -159,18 +171,25 @@ export function prepareSandboxRuntime(input: SandboxRuntimeEnvInput): PreparedSa
   }
   if (!input.outerOsSandboxed || input.mode === "mcp_probe" || (platform !== "darwin" && platform !== "linux")) return { env, launchBinDir };
   const plugin = join(tmpDir, "cd4a");
+  mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+  const realTmpDir = assertDirectDirectory(tmpDir, "Unexpected symlink in session tmpDir");
   // The daemon updates the trusted launch copy; a Worker can replace entries in its own tmpDir.
-  const dest = launchBinDir ? join(launchBinDir, "cd4a") : plugin;
-  mkdirSync(dest, { recursive: true, mode: 0o700 });
-  if (realpathSync.native(dest) !== dest) throw new Error("Unexpected symlink in Chrome runtime directory");
-  const file = "cd4a.config.json";
+  let realDest: string;
   if (launchBinDir) {
-    mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
-    if (realpathSync.native(tmpDir) !== tmpDir) throw new Error("Unexpected symlink in session tmpDir");
-    try { symlinkSync(dest, plugin, "dir"); }
+    mkdirSync(launchBinDir, { recursive: true, mode: 0o700 });
+    const realBinDir = assertDirectDirectory(launchBinDir, "Unexpected symlink in Chrome runtime directory");
+    const dest = join(realBinDir, "cd4a");
+    mkdirSync(dest, { recursive: true, mode: 0o700 });
+    realDest = assertDirectDirectory(dest, "Unexpected symlink in Chrome runtime directory");
+    try { symlinkSync(realDest, join(realTmpDir, "cd4a"), "dir"); }
     catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
+  } else {
+    const dest = join(realTmpDir, "cd4a");
+    mkdirSync(dest, { recursive: true, mode: 0o700 });
+    realDest = assertDirectDirectory(dest, "Unexpected symlink in Chrome runtime directory");
   }
-  writeFileAtomicSyncWithRetry(join(dest, file), chromeConfig(input), { mode: 0o600 });
+  const file = "cd4a.config.json";
+  writeFileAtomicSyncWithRetry(join(realDest, file), chromeConfig(input), { mode: 0o600 });
   return { env: { ...env, PLUGIN_DATA: plugin }, launchBinDir, cd4aConfigFile: join(plugin, file) };
 }
 

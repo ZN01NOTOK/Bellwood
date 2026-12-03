@@ -415,6 +415,7 @@ describe("提示词：Worker（M3）", () => {
     const roCtx = workerContext({ readonly: true });
     const roPrompt = workerPrompt(roCtx, dir);
     expect(roPrompt).toContain("**只读身份**");
+    expect(roPrompt.split("只看、只查")).toHaveLength(2);
     expect(roPrompt).not.toContain("附加文件夹（也能读写）");
     const roFirst = buildWorkerFirstMessage({ project: roCtx.project!, worker: roCtx.worker!, task: roCtx.worker!.task });
     expect(roFirst).not.toContain("这次只读");

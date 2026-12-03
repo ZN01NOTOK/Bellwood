@@ -1364,5 +1364,95 @@ describe("prepareLaunch（M2、M3）", () => {
       const mcpPrompt = readFileSync((await prepareForCaps(["mcp:docs"])).promptFile, "utf8");
       expect(mcpPrompt).toContain("仅挂载 mcp:docs（只读模式下外部 MCP 仅放行只读工具）");
     });
+
+    it("filters protected/denied roots, symlinks resolving into them (including missing tails), cwd aliases, and review addDirs from writableAddDirs", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const otherWt = join(wtRoot, "1", "99");
+      const extraProtected = join(dir, "extra-protected");
+      const outside = join(dir, "outside");
+      const okDocs = join(outside, "ok-docs");
+      const okDocs2 = join(outside, "ok-docs-2");
+      for (const p of [stateDir, ownWt, otherWt, extraProtected, okDocs, okDocs2]) mkdirSync(p, { recursive: true });
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const linkToState = join(outside, "link-to-state");
+      const linkToOtherWt = join(outside, "link-to-other-wt");
+      const linkToProtected = join(outside, "link-to-protected");
+      const linkToSideChat = join(outside, "link-to-sidechat");
+      const linkInsideDataToOutside = join(dataHome, "link-out-ok");
+      const linkToOwnWt = join(outside, "link-to-own-wt");
+      symlinkSync(stateDir, linkToState, linkType);
+      symlinkSync(otherWt, linkToOtherWt, linkType);
+      symlinkSync(extraProtected, linkToProtected, linkType);
+      symlinkSync(sideChatMemory.root, linkToSideChat, linkType);
+      symlinkSync(okDocs2, linkInsideDataToOutside, linkType);
+      symlinkSync(ownWt, linkToOwnWt, linkType);
+      const missingUnderLinkToState = join(linkToState, "nested-missing");
+
+      const baseProject = { ...projectContext().project!, otherFolders: [okDocs] };
+      contexts.set(320, { ...workerContext({ worktreePath: ownWt }), project: baseProject, vendor: "codex" });
+      contexts.set(321, {
+        ...workerContext({ worktreePath: ownWt, branch: null, review: { branch: "feat/demo", snapshot: null } }),
+        project: baseProject,
+        vendor: "codex",
+      });
+
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const blockedDirs = [
+        stateDir,
+        otherWt,
+        extraProtected,
+        sideChatMemory.root,
+        linkToState,
+        linkToOtherWt,
+        linkToProtected,
+        linkToSideChat,
+        missingUnderLinkToState,
+        linkInsideDataToOutside,
+        linkToOwnWt,
+      ];
+      const normalFiles = await prepare({ ...row(320, ownWt, "worker"), vendor: "codex", addDirs: [...blockedDirs, okDocs] });
+      const normalPrompt = readFileSync(normalFiles.promptFile, "utf8");
+      expect(normalPrompt).toContain(`附加文件夹（也能读写）：\n  - ${okDocs}`);
+      expect(normalPrompt).toContain(`、附加文件夹（${okDocs}）`);
+      for (const blocked of blockedDirs) {
+        expect(normalPrompt, `must not expose ${blocked} as writable`).not.toContain(blocked);
+      }
+
+      const reviewFiles = await prepare({ ...row(321, ownWt, "worker"), vendor: "codex", addDirs: [okDocs, linkToState] });
+      const reviewPrompt = readFileSync(reviewFiles.promptFile, "utf8");
+      expect(reviewPrompt).not.toContain("附加文件夹（也能读写）");
+      expect(reviewPrompt).not.toContain(`、附加文件夹（${okDocs}）`);
+      expect(reviewPrompt).toContain(`附加文件夹（未挂载为本次可写目录）：\n  - ${okDocs}`);
+      expect(reviewPrompt).not.toContain(linkToState);
+    });
   });
 });

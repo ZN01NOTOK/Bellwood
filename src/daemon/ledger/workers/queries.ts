@@ -13,7 +13,7 @@ import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { agentSettingOf } from "../worker-view.ts";
 import { isWorktreeCleaned } from "./cleanup.ts";
-import { mainFolderOf, projectRow, workerRow, workerSession } from "./ctx.ts";
+import { mainFolderOf, projectRow, SELECT_WORKER_WITH_ROLE, workerRow, workerSession } from "./ctx.ts";
 import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
@@ -31,25 +31,29 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
   const params: Array<number | string> = [caller.pmId];
   if (vendor !== undefined) {
     clauses.push(`AND ? = (
-      SELECT vendor FROM agent_sessions WHERE conversation_id = workers.worker_conversation_id ORDER BY generation DESC LIMIT 1
+      SELECT vendor FROM agent_sessions WHERE conversation_id = w.worker_conversation_id ORDER BY generation DESC LIMIT 1
     )`);
     params.push(vendor);
   }
   if (roleFilter !== undefined) {
-    clauses.push("AND workers.role_id IN (SELECT id FROM worker_roles WHERE project_id = workers.project_id AND name = ?)");
+    clauses.push("AND wra.role_id IN (SELECT id FROM worker_roles WHERE project_id = w.project_id AND name = ?)");
     params.push(roleFilter);
   }
   const filter = clauses.join(" ");
   const all = w.db.all<WorkerDbRow>(
-    `SELECT * FROM workers WHERE pm_id = ? AND status <> 'ended' ${filter} ORDER BY id`, ...params,
+    `${SELECT_WORKER_WITH_ROLE} WHERE w.pm_id = ? AND w.status <> 'ended' ${filter} ORDER BY w.id`,
+    ...params,
   );
   const ended = w.db.all<WorkerDbRow>(
-    `SELECT * FROM workers WHERE pm_id = ? AND status = 'ended' ${filter} ORDER BY updated_at DESC, id DESC LIMIT ?`,
-    ...params, WORKER_LIST_RECENT_ENDED,
+    `${SELECT_WORKER_WITH_ROLE} WHERE w.pm_id = ? AND w.status = 'ended' ${filter} ORDER BY w.updated_at DESC, w.id DESC LIMIT ?`,
+    ...params,
+    WORKER_LIST_RECENT_ENDED,
   );
-  const hidden = (w.db.get<{ count: number }>(
-    `SELECT count(*) AS count FROM workers WHERE pm_id = ? AND status = 'ended' ${filter}`, ...params,
-  )?.count ?? 0) - ended.length;
+  const hidden =
+    (w.db.get<{ count: number }>(
+      `SELECT count(*) AS count FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.pm_id = ? AND w.status = 'ended' ${filter}`,
+      ...params,
+    )?.count ?? 0) - ended.length;
   const rows = [...all, ...ended].sort((a, b) => a.id - b.id);
   if (rows.length === 0) {
     const empty =

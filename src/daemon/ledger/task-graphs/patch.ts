@@ -43,7 +43,7 @@ import {
   type NewStep,
 } from "./spec.ts";
 import { writeStepSlot } from "./slots.ts";
-import { getGraphRow, insertEdgeRow, insertStepRow, listStepRows, publishGraphIn, resolveGraphForPm } from "./store.ts";
+import { getGraphRow, insertEdgeRow, insertStepRow, listStepRows, publishGraphIn, resolveGraphForPm, writeStepRole } from "./store.ts";
 import { formatGraphText, unlockedNoteOf } from "./text.ts";
 import type { PmCaller, TaskEdgeDbRow, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
@@ -245,12 +245,11 @@ function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
   const { cur } = u;
   g.db.run(
     `UPDATE task_graph_steps
-        SET title = ?, brief = ?, role = ?, vendor = ?, model = ?, effort = ?, readonly = ?, max_time_ms = ?,
+        SET title = ?, brief = ?, vendor = ?, model = ?, effort = ?, readonly = ?, max_time_ms = ?,
             confirm = ?, review = ?, base = ?, updated_at = ?
       WHERE id = ?`,
     u.nextTitle,
     u.nextBrief,
-    u.nextRole,
     u.agent.vendor,
     u.agent.model,
     u.agent.effort,
@@ -262,6 +261,7 @@ function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
     t,
     cur.id,
   );
+  writeStepRole(g.db, cur.id, u.nextRole);
   writeStepNoOuterSandbox(g.db, cur.id, u.nextNoOuterSandbox);
   if (u.nextCapabilities !== null) writeWorkerCapabilities(g.db, { table: "task_graph_step_capabilities", stepId: cur.id }, u.nextCapabilities);
   if (u.nextSlot !== undefined) writeStepSlot(g.db, cur.id, u.nextSlot);

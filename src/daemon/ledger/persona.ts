@@ -848,6 +848,7 @@ export function createLedgerPersona(
             ? []
             : db.all<{ id: number }>(`SELECT id FROM worker_roles WHERE project_id IN ${inList(projectIds)}`).map((r) => r.id);
         if (roleIds.length > 0) {
+          db.run(`DELETE FROM worker_role_assignments WHERE role_id IN ${inList(roleIds)}`);
           db.run(`DELETE FROM worker_role_changes WHERE role_id IN ${inList(roleIds)}`);
         }
         if (projectIds.length > 0) {

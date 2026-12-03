@@ -225,16 +225,16 @@ describe("worker roles ledger, memory audit, and retention", () => {
       now,
     )!.id;
     const openWorkerId = db.get<{ id: number }>(
-      `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, role_id, role_revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'open-rev1', 't', 'main', 'open', ?, 1, ?, ?) RETURNING id`,
+      `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'open-rev1', 't', 'main', 'open', ?, ?) RETURNING id`,
       project.id,
       pm.id,
       conversation.id,
       wConv,
-      role.id,
       now,
       now,
     )!.id;
+    db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, 1)", openWorkerId, role.id);
 
     // Create WORKER_ROLE_CHANGES_LIMIT + 5 edits so revision 1 falls outside the normal limit window.
     for (let i = 2; i <= WORKER_ROLE_CHANGES_LIMIT + 6; i++) {
@@ -270,17 +270,17 @@ describe("worker roles ledger, memory audit, and retention", () => {
         now,
       )!.id;
       const wid = db.get<{ id: number }>(
-        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, role_id, role_revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 't', 'main', 'ended', ?, 2, ?, ?) RETURNING id`,
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 't', 'main', 'ended', ?, ?) RETURNING id`,
         project.id,
         pm.id,
         conversation.id,
         wc,
         `审查任务 ${i}`,
-        role.id,
         now,
         now,
       )!.id;
+      db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, 2)", wid, role.id);
       db.run(
         `INSERT INTO messages (conversation_id, worker_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
          VALUES (?, ?, 'system', 'worker', 'done', ?, ?, ?, ?)`,

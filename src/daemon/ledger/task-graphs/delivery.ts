@@ -36,7 +36,9 @@ type GraphBranch = { branch: string; nodeKey: TaskNodeKey; cwd: string; baseComm
 export function collectGraphBranches(db: Db, graphRow: TaskGraphDbRow): GraphBranch[] {
   const mainFolder = mainFolderOf(db, graphRow.project_id);
   const nodeRows = db.all<TaskNodeDbRow>(
-    "SELECT * FROM task_graph_steps WHERE graph_id = ? AND status = 'done' AND skipped = 0 ORDER BY sort_order ASC, id ASC",
+    `SELECT s.*, sr.role AS role FROM task_graph_steps s
+       LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id
+      WHERE s.graph_id = ? AND s.status = 'done' AND s.skipped = 0 ORDER BY s.sort_order ASC, s.id ASC`,
     graphRow.id,
   );
   const seen = new Set<string>();

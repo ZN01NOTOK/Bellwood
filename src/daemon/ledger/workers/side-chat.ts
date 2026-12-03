@@ -35,7 +35,10 @@ export interface ReturnSideChatLedgerInput extends ReturnSideChatRequest {
 }
 
 function sideWorker(db: Db, id: ConversationId): WorkerDbRow {
-  const row = db.get<WorkerDbRow>("SELECT w.* FROM workers w JOIN worker_side_chats s ON s.worker_id = w.id WHERE w.worker_conversation_id = ?", id);
+  const row = db.get<WorkerDbRow>(
+    "SELECT w.*, NULL AS role_id, NULL AS role_revision FROM workers w JOIN worker_side_chats s ON s.worker_id = w.id WHERE w.worker_conversation_id = ?",
+    id,
+  );
   if (!row) throw fail("not_found", "Side chat not found");
   return row;
 }

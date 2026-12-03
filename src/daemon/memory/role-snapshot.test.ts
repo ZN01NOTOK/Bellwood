@@ -138,8 +138,8 @@ describe("role memory snapshots, version pinning, PM catalog bounds, and withMem
           now,
         )!.id;
         db.run(
-          `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, status, role_id, role_revision, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 't', ?, 'main', 'open', ?, ?, ?, ?)`,
+          `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 't', ?, 'main', 'open', ?, ?)`,
           wid,
           project!.id,
           pm.id,
@@ -147,11 +147,10 @@ describe("role memory snapshots, version pinning, PM catalog bounds, and withMem
           wConv,
           `Worker ${wid}`,
           readonly ? 1 : 0,
-          role.id,
-          rev,
           now,
           now,
         );
+        db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)", wid, role.id, rev);
         db.run(
           `INSERT INTO agent_sessions (id, role, conversation_id, worker_id, vendor, vendor_session_id, cwd, add_dirs, status, created_at, updated_at)
            VALUES (?, 'worker', ?, ?, 'claude', ?, ?, '[]', 'idle', ?, ?)`,

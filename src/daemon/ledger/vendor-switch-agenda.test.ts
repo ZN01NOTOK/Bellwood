@@ -37,7 +37,8 @@ describe("S4: the graph is done, accept it, meets a handover", () => {
     expect(formatGenerationMessage(ready, 2)).toContain("#141");
     expect(SYSTEM_EVENT_IN_SWITCH_LOG["schedule.run"]).toBe(true);
     expect(SYSTEM_EVENT_IN_SWITCH_LOG["worker.background_wait"]).toBe(true);
-    expect(Object.keys(SYSTEM_EVENT_IN_SWITCH_LOG).length).toBe(18);
+    expect(SYSTEM_EVENT_IN_SWITCH_LOG["worker_role.changed"]).toBe(false);
+    expect(Object.keys(SYSTEM_EVENT_IN_SWITCH_LOG).length).toBe(19);
   });
 
   describe("with a ledger", () => {

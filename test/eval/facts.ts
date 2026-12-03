@@ -148,13 +148,14 @@ export function readFacts(input: FactsInput): Facts {
       ok: num(r.ok) === 1,
       at: num(r.created_at),
     }));
-    const hasRolesTable = all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_roles'").length > 0;
+    const hasRolesTable = all("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_role_assignments'").length > 0;
     const workersSql = hasRolesTable
-      ? `SELECT w.*, wr.name AS role_name,
+      ? `SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision, wr.name AS role_name,
                 (SELECT vendor FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS vendor,
                 (SELECT model FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS session_model
          FROM workers w
-         LEFT JOIN worker_roles wr ON wr.id = w.role_id
+         LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
+         LEFT JOIN worker_roles wr ON wr.id = wra.role_id
          WHERE w.pm_conversation_id = ? ORDER BY w.id`
       : `SELECT w.*,
                 (SELECT vendor FROM agent_sessions s WHERE s.worker_id = w.id ORDER BY s.id DESC LIMIT 1) AS vendor,

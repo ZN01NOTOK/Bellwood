@@ -43,7 +43,11 @@ export function createWorkersCtx(
   return w;
 }
 
-export const workerRow = (w: WorkersCtx, id: WorkerId): WorkerDbRow | null => w.db.get<WorkerDbRow>("SELECT * FROM workers WHERE id = ?", id) ?? null;
+export const SELECT_WORKER_WITH_ROLE =
+  "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id";
+
+export const workerRow = (w: WorkersCtx, id: WorkerId): WorkerDbRow | null =>
+  w.db.get<WorkerDbRow>(`${SELECT_WORKER_WITH_ROLE} WHERE w.id = ?`, id) ?? null;
 
 export const projectRow = (w: WorkersCtx, id: number): ProjectDbRow => w.db.get<ProjectDbRow>("SELECT * FROM projects WHERE id = ?", id)!;
 

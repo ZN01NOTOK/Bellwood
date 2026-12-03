@@ -357,7 +357,9 @@ describe("hub role, --role, task graph step role, and permissions", () => {
 
     // Auto-dispatched step 1 pinned role_id & role_revision.
     const implWorker = db.get<{ id: number; role_id: number | null; role_revision: number | null }>(
-      "SELECT id, role_id, role_revision FROM workers WHERE title = '实现功能'",
+      `SELECT w.id, wra.role_id, wra.role_revision
+         FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
+        WHERE w.title = '实现功能'`,
     )!;
     const implRole = ledger.getWorkerRole(projectAId, "实现");
     expect(implWorker.role_id).toBe(implRole.id);
@@ -370,7 +372,11 @@ describe("hub role, --role, task graph step role, and permissions", () => {
       JSON.stringify({ updateSteps: [{ key: "rev", role: null }] }),
     );
     expect(patchClear.code, patchClear.stderr).toBe(HUB_EXIT.ok);
-    expect(db.get<{ role: string | null }>("SELECT role FROM task_graph_steps WHERE node_key = 'rev'")?.role).toBeNull();
+    expect(
+      db.get<{ role: string | null }>(
+        "SELECT sr.role FROM task_graph_steps s LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id WHERE s.node_key = 'rev'",
+      )?.role,
+    ).toBeNull();
 
     const patchRestore = await callHub(
       pmASessionId,
@@ -378,7 +384,11 @@ describe("hub role, --role, task graph step role, and permissions", () => {
       JSON.stringify({ updateSteps: [{ key: "rev", role: "审查" }] }),
     );
     expect(patchRestore.code, patchRestore.stderr).toBe(HUB_EXIT.ok);
-    expect(db.get<{ role: string | null }>("SELECT role FROM task_graph_steps WHERE node_key = 'rev'")?.role).toBe("审查");
+    expect(
+      db.get<{ role: string | null }>(
+        "SELECT sr.role FROM task_graph_steps s LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id WHERE s.node_key = 'rev'",
+      )?.role,
+    ).toBe("审查");
 
     // Archive role 审查 before step 2 becomes ready -> completing step 1 causes step 2 dispatch to fail cleanly to waiting_pm.
     await callHub(pmASessionId, ["role", "remove", "审查", "--reason", "归档测试"]);

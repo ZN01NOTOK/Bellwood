@@ -93,7 +93,7 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
     updated_at: number;
     report_status: string | null;
   }>(
-    `SELECT w.id, w.worker_conversation_id, w.title, w.status, w.role_revision, w.created_at, w.updated_at,
+    `SELECT w.id, w.worker_conversation_id, w.title, w.status, wra.role_revision, w.created_at, w.updated_at,
             (SELECT m.meta ->> '$.status'
                FROM messages m
               WHERE m.worker_id = w.id
@@ -101,8 +101,9 @@ function recentWorkersOf(db: Db, roleId: WorkerRoleId, limit: number): WorkerRol
                 AND json_valid(m.meta)
                 AND m.meta ->> '$.event' = 'report'
               ORDER BY m.id DESC LIMIT 1) AS report_status
-       FROM workers w
-      WHERE w.role_id = ?
+       FROM worker_role_assignments wra
+       JOIN workers w ON w.id = wra.worker_id
+      WHERE wra.role_id = ?
       ORDER BY w.id DESC
       LIMIT ?`,
     roleId,

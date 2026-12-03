@@ -121,8 +121,8 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
   p.changes.push({ type: "conversation.created", data: { conversation, ...(n.workerKind ? { workerKind: n.workerKind } : {}) } });
   const id = w.db.run(
     `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, model, effort, readonly, workspace,
-                          branch, worktree_path, base_commit, review_json, role_id, role_revision, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                          branch, worktree_path, base_commit, review_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     n.project.id,
     n.pmId,
     n.project.conversation_id,
@@ -137,11 +137,17 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
     n.inherit !== null ? n.inherit.worktreePath : n.workspace === "worktree" ? "" : null,
     null,
     n.reviewJson,
-    n.role?.roleId ?? null,
-    n.role?.revision ?? null,
     t,
     t,
   ).lastInsertRowid;
+  if (n.role !== null && n.role !== undefined) {
+    w.db.run(
+      "INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)",
+      id,
+      n.role.roleId,
+      n.role.revision,
+    );
+  }
   writeWorkerCapabilities(w.db, { table: "worker_capabilities", workerId: id }, n.capabilities);
   if (n.workspace === "worktree" && n.inherit === null) {
     w.db.run(

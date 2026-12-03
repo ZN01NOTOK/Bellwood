@@ -404,9 +404,10 @@ function pruneWorkerRoleChangesIn(db: Db, budget: number): TableRetentionBatch {
       `SELECT c.id FROM worker_role_changes c
         WHERE c.role_id = ? AND c.id <= ?
           AND NOT EXISTS (
-            SELECT 1 FROM workers w
-             WHERE w.role_id = c.role_id
-               AND w.role_revision = c.revision
+            SELECT 1 FROM worker_role_assignments wra
+             JOIN workers w ON w.id = wra.worker_id
+             WHERE wra.role_id = c.role_id
+               AND wra.role_revision = c.revision
                AND w.status != 'ended'
           )
         ORDER BY c.id ASC LIMIT ?`,

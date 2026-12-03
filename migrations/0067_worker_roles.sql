@@ -33,8 +33,16 @@ CREATE TABLE IF NOT EXISTS worker_role_changes (
 CREATE INDEX IF NOT EXISTS worker_role_changes_role_rev
   ON worker_role_changes (role_id, revision);
 
-ALTER TABLE workers ADD COLUMN role_id INTEGER REFERENCES worker_roles (id);
-ALTER TABLE workers ADD COLUMN role_revision INTEGER;
-CREATE INDEX IF NOT EXISTS workers_role ON workers (role_id) WHERE role_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS worker_role_assignments (
+  worker_id     INTEGER PRIMARY KEY REFERENCES workers (id) ON DELETE CASCADE,
+  role_id       INTEGER NOT NULL REFERENCES worker_roles (id),
+  role_revision INTEGER NOT NULL
+) STRICT;
 
-ALTER TABLE task_graph_steps ADD COLUMN role TEXT;
+CREATE INDEX IF NOT EXISTS worker_role_assignments_role
+  ON worker_role_assignments (role_id);
+
+CREATE TABLE IF NOT EXISTS task_graph_step_roles (
+  step_id INTEGER PRIMARY KEY REFERENCES task_graph_steps (id) ON DELETE CASCADE,
+  role    TEXT    NOT NULL
+) STRICT;

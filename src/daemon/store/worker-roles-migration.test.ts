@@ -56,15 +56,8 @@ describe("0067_worker_roles", () => {
     expect(result.applied).toContain(67);
     expect(migrate(db).applied).toEqual([]);
 
-    expect(db.get("SELECT id, role_id, role_revision FROM workers WHERE id = 10")).toEqual({
-      id: 10,
-      role_id: null,
-      role_revision: null,
-    });
-    expect(db.get("SELECT id, role FROM task_graph_steps WHERE id = 1")).toEqual({
-      id: 1,
-      role: null,
-    });
+    expect(db.get("SELECT worker_id, role_id, role_revision FROM worker_role_assignments WHERE worker_id = 10")).toBeUndefined();
+    expect(db.get("SELECT step_id, role FROM task_graph_step_roles WHERE step_id = 1")).toBeUndefined();
 
     db.run(
       `INSERT INTO worker_roles (id, project_id, name, summary, memory, revision, archived_at, created_at, updated_at)
@@ -101,11 +94,28 @@ describe("0067_worker_roles", () => {
       ),
     ).toThrow(/CHECK/);
 
-    db.run("UPDATE workers SET role_id = 1, role_revision = 1 WHERE id = 10");
-    expect(() => db!.run("UPDATE workers SET role_id = 999 WHERE id = 10")).toThrow(/FOREIGN KEY/);
+    db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (10, 1, 1)");
+    expect(() =>
+      db!.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (999, 1, 1)"),
+    ).toThrow(/FOREIGN KEY/);
+    expect(() =>
+      db!.run("UPDATE worker_role_assignments SET role_id = 999 WHERE worker_id = 10"),
+    ).toThrow(/FOREIGN KEY/);
 
-    db.run("UPDATE task_graph_steps SET role = '审查' WHERE id = 1");
-    expect(db.get("SELECT role FROM task_graph_steps WHERE id = 1")).toEqual({ role: "审查" });
+    db.run("INSERT INTO task_graph_step_roles (step_id, role) VALUES (1, '审查')");
+    expect(db.get("SELECT role FROM task_graph_step_roles WHERE step_id = 1")).toEqual({ role: "审查" });
     expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+
+    // Re-running migrations from user_version 66 or pre-0056 stays idempotent and preserves role data.
+    for (const rollbackVersion of [66, 55]) {
+      db.exec(`PRAGMA user_version = ${rollbackVersion}`);
+      expect(() => migrate(db!)).not.toThrow();
+      expect(db.get("SELECT role_id, role_revision FROM worker_role_assignments WHERE worker_id = 10")).toEqual({
+        role_id: 1,
+        role_revision: 1,
+      });
+      expect(db.get("SELECT role FROM task_graph_step_roles WHERE step_id = 1")).toEqual({ role: "审查" });
+      expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+    }
   });
 });

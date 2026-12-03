@@ -101,7 +101,10 @@ export function isWorkerCleanable(w: WorkersCtx, workerId: WorkerId): boolean {
   if (worker === null || worker.status !== "ended" || worker.workspace !== "worktree" || worker.worktree_path === null || worker.worktree_path === "") {
     return false;
   }
-  const sharing = w.db.all<WorkerDbRow>("SELECT * FROM workers WHERE worktree_path = ?", worker.worktree_path);
+  const sharing = w.db.all<WorkerDbRow>(
+    "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.worktree_path = ?",
+    worker.worktree_path,
+  );
   const busy = sharing.some((x) => {
     if (x.status !== "ended" || isWorkerInFlight(w, x)) return true;
     const s = w.sessions.currentSession(x.worker_conversation_id);

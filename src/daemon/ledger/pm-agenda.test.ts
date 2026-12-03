@@ -4,8 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemEventOf, type Message, type MessageId } from "../../shared/domain.ts";
+import { hubPath } from "../../shared/hub.ts";
+import { PM_AGENDA_OUTSIDE_WORKERS_MAX } from "../../shared/limits.ts";
 import {
   PM_AGENDA_BUSY_LINE,
+  agendaCountsOf,
+  agendaLinesOf,
   appendDeliverySuffix,
   diffAgendaLines,
   formatPmAgenda,
@@ -15,10 +19,13 @@ import {
   type AgendaLine,
   type PmAgenda,
 } from "../../shared/pm-agenda.ts";
+import { createAgentApi } from "../agent-api/server.ts";
+import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createSessionStore } from "../store/index.ts";
 import { openDatabase } from "../store/db.ts";
 import { DEFAULT_MIGRATIONS_DIR, migrate } from "../store/migrate.ts";
 import { writeMigrationManifest } from "../store/test-helpers.ts";
+import { dueAgendaRemindersOf } from "./pm-agenda-reminders.ts";
 import { isPmAgendaItemOpen, pmAgendaOf } from "./pm-agenda.ts";
 import { createPmFrictionFixture, reportBlock, type PmFrictionFixture } from "./pm-friction-fixture.ts";
 
@@ -342,6 +349,362 @@ describe("S8.4: migration 0057 backfills when each step entered its state and ke
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("off-graph running Workers in hub status and 【清单】", () => {
+  let f: PmFrictionFixture;
+
+  beforeEach(() => {
+    f = createPmFrictionFixture();
+  });
+
+  afterEach(() => {
+    f.close();
+  });
+
+  const startWorktreeSolo = (title: string, task = "排查问题") =>
+    f.ledger.hubCall(
+      f.lin.sessionId,
+      "worker.start",
+      { title, task },
+      { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+    ).data.worker;
+
+  it("lists both worktree and --no-worktree --readonly running off-graph Workers in hub status and counts.running, and transitions cleanly through report, send, and end", async () => {
+    const wt = startWorktreeSolo("查分支：异常");
+    f.clock.now += MINUTE;
+    const ro = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "只读排查日志",
+      task: "只读查日志",
+      noWorktree: true,
+      readonly: true,
+    }).data.worker;
+
+    const initialAgenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
+    expect(initialAgenda.outside).toEqual([
+      expect.objectContaining({ kind: "worker_running", workerId: wt.id, title: "查分支：异常" }),
+      expect.objectContaining({ kind: "worker_running", workerId: ro.id, title: "只读排查日志" }),
+    ]);
+    expect(agendaCountsOf(initialAgenda)).toMatchObject({ needsPm: 0, running: 2, queued: 0, watching: 0 });
+    for (const line of agendaLinesOf(initialAgenda)) {
+      expect(line.needsPm).toBe(false);
+      expect(line.text).not.toContain("\u00b7");
+      expect(isPmAgendaItemOpen(f.db, f.lin.pmId, line.ref)).toBe(false);
+    }
+
+    const statusBefore = f.ledger.hubCall(f.lin.sessionId, "status", {}).text;
+    expect(statusBefore).toContain("图外：");
+    expect(statusBefore).toContain(`Worker #${wt.id}「查分支：异常」在跑`);
+    expect(statusBefore).toContain(`Worker #${ro.id}「只读排查日志」在跑`);
+    expect(statusBefore).not.toContain("\u00b7");
+
+    const msg1 = postUser(f, "现在有哪些在跑");
+    const firstText = delivered(f, msg1);
+    expect(firstText).toContain("【清单 v1");
+    expect(firstText).toContain(`Worker #${wt.id}「查分支：异常」在跑`);
+    expect(firstText).toContain(`Worker #${ro.id}「只读排查日志」在跑`);
+    f.pmReplyTo(msg1, "看着呢");
+
+    const msg2 = postUser(f, "再看一眼");
+    expect(delivered(f, msg2)).toContain("在跑 2");
+    f.pmReplyTo(msg2, "好");
+
+    await f.startWorktree(wt.id);
+    f.clock.now += MINUTE;
+    f.workerTurn(wt.id, reportBlock({ status: "做完了", summary: "查清了" }));
+    const reportAgenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
+    expect(reportAgenda.outside).toEqual([
+      expect.objectContaining({ kind: "worker_report", workerId: wt.id, outcome: "done" }),
+      expect.objectContaining({ kind: "worker_running", workerId: ro.id }),
+    ]);
+    expect(agendaCountsOf(reportAgenda)).toMatchObject({ needsPm: 1, running: 1 });
+    const reportSince = reportAgenda.outside.find((item) => item.kind === "worker_report")!.since;
+    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${wt.id}@${reportSince}`)).toBe(true);
+
+    const reportNotice = f.pmMessages().filter((m) => m.sender === "system" && m.kind === "worker").at(-1)!;
+    const reportDelivery = delivered(f, reportNotice.id);
+    expect(reportDelivery).toContain("比 v1 变了 1 处");
+    expect(reportDelivery).toContain(`~ Worker #${wt.id}「查分支：异常」汇报做完了，等你验收`);
+    expect(reportDelivery).toContain("在跑 1");
+    expect(reportDelivery).not.toContain("已不在清单");
+    f.pmReplyTo(reportNotice.id, "追查一步");
+
+    f.clock.now += MINUTE;
+    f.ledger.hubCall(f.lin.sessionId, "worker.send", { workerId: wt.id, text: "再核对一下边界条件" });
+    const resumedAgenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
+    expect(resumedAgenda.outside).toEqual([
+      expect.objectContaining({ kind: "worker_running", workerId: ro.id }),
+      expect.objectContaining({ kind: "worker_running", workerId: wt.id }),
+    ]);
+    expect(agendaCountsOf(resumedAgenda)).toMatchObject({ needsPm: 0, running: 2 });
+    expect(isPmAgendaItemOpen(f.db, f.lin.pmId, `worker:${wt.id}@${reportSince}`)).toBe(false);
+
+    const msg3 = postUser(f, "追查发出去了吗");
+    const resumedDelivery = delivered(f, msg3);
+    expect(resumedDelivery).toContain("比 v2 变了 1 处");
+    expect(resumedDelivery).toContain(`~ Worker #${wt.id}「查分支：异常」在跑`);
+    expect(resumedDelivery).toContain("在跑 2");
+    f.pmReplyTo(msg3, "发了");
+
+    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: wt.id });
+    f.ledger.hubCall(f.lin.sessionId, "worker.end", { workerId: ro.id });
+    const endedAgenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
+    expect(endedAgenda.outside).toEqual([]);
+    expect(agendaCountsOf(endedAgenda)).toMatchObject({ needsPm: 0, running: 0 });
+    expect(f.ledger.hubCall(f.lin.sessionId, "status", {}).text).not.toContain("图外：");
+  });
+
+  it("excludes side chats and active Task Graph step Workers from outside so running is never double-counted or leaked", () => {
+    const graph = f.createGraph({
+      title: "图内步骤",
+      steps: [{ key: "impl", title: "实现", brief: "实现" }],
+    }).data.graph;
+    const graphWid = f.showGraph(graph.id).nodes[0]!.activeWorkerId!;
+    const sideChat = f.ledger.startSideChat({
+      pmId: f.lin.pmId,
+      clientId: "sc-1",
+      title: "侧聊",
+      initialText: "随便聊聊",
+    });
+    const solo = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "独立核查",
+      task: "核查",
+      noWorktree: true,
+      readonly: true,
+    }).data.worker;
+
+    const agenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
+    expect(agenda.outside).toEqual([
+      expect.objectContaining({ kind: "worker_running", workerId: solo.id }),
+    ]);
+    expect(agenda.outside.some((item) => "workerId" in item && item.workerId === graphWid)).toBe(false);
+    expect(agenda.outside.some((item) => "workerId" in item && item.workerId === sideChat.workerId)).toBe(false);
+    expect(agendaCountsOf(agenda).running).toBe(2);
+
+    const status = f.ledger.hubCall(f.lin.sessionId, "status", {}).text;
+    expect(status).toContain(`Worker #${solo.id}「独立核查」在跑`);
+    expect(status).not.toContain("侧聊");
+  });
+
+  it("never triggers 15-minute overdue reminders or handover pending wakeups for running off-graph Workers", () => {
+    const solo = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "长跑排查",
+      task: "排查",
+      noWorktree: true,
+      readonly: true,
+    }).data.worker;
+
+    expect(dueAgendaRemindersOf(f.db, f.clock.now + 20 * MINUTE)).toEqual([]);
+    expect(f.ledger.runDueAgendaReminders(f.clock.now + 20 * MINUTE)).toBe(0);
+
+    f.ledger.editPersona(f.lin.pmId, { vendor: "codex", model: "gpt-6-luna" }, { kind: "user" });
+    const sessions = f.db
+      .all<{ id: number }>("SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY generation", f.lin.conversationId)
+      .map((r) => r.id);
+    const nextSessionId = sessions.at(-1)!;
+    const handoverNotices = f.pmMessages().filter((m) => m.sessionId === nextSessionId && m.text.includes("【交接后还有事等你】"));
+    expect(handoverNotices).toEqual([]);
+    expect(f.ledger.sessionPreamble(nextSessionId)).toContain(`Worker #${solo.id}「长跑排查」在跑`);
+  });
+
+  it("never evicts actionable worker_report items when running off-graph Workers reach PM_AGENDA_OUTSIDE_WORKERS_MAX", () => {
+    const runningIds: number[] = [];
+    for (let i = 0; i < PM_AGENDA_OUTSIDE_WORKERS_MAX; i++) {
+      f.clock.now += 1_000;
+      const w = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+        title: `在跑-${i}`,
+        task: `任务-${i}`,
+        noWorktree: true,
+        readonly: true,
+      }).data.worker;
+      runningIds.push(w.id);
+    }
+
+    f.clock.now += 10_000;
+    const watchedReport = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "有盯着的汇报",
+      task: "做完等发布",
+      noWorktree: true,
+    }).data.worker;
+    f.workerTurn(watchedReport.id, reportBlock({ status: "做完了", summary: "已提交" }));
+    f.ledger.hubCall(f.lin.sessionId, "watch.add", { afterMs: 30 * MINUTE, workerId: watchedReport.id, body: "等发布" });
+
+    f.clock.now += 10_000;
+    const urgentReport = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "最新待验收汇报",
+      task: "紧急修复",
+      noWorktree: true,
+    }).data.worker;
+    f.workerTurn(urgentReport.id, reportBlock({ status: "有问题", summary: "需要确认", questions: "确认吗？" }));
+
+    const agenda = pmAgendaOf(f.db, f.lin.pmId, f.clock.now);
+    const workerItems = agenda.outside.filter((item) => item.kind !== "watch");
+    expect(workerItems).toHaveLength(PM_AGENDA_OUTSIDE_WORKERS_MAX);
+    expect(workerItems[0]).toMatchObject({ kind: "worker_report", workerId: urgentReport.id, outcome: "problem" });
+    expect(workerItems[1]).toMatchObject({ kind: "worker_report", workerId: watchedReport.id, outcome: "done", watchId: expect.any(Number) });
+    expect(workerItems.slice(2).every((item) => item.kind === "worker_running")).toBe(true);
+    expect(workerItems[2]).toMatchObject({ kind: "worker_running", workerId: runningIds[0] });
+    expect(agendaCountsOf(agenda)).toMatchObject({ needsPm: 1, running: PM_AGENDA_OUTSIDE_WORKERS_MAX - 2, watching: 1 });
+  });
+
+  it("drops open off-graph Workers that became idle after a user-stopped direct chat or a /compact-only turn", () => {
+    const directStop = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "用户停掉的",
+      task: "先做第一轮",
+      noWorktree: true,
+    }).data.worker;
+    f.workerTurn(directStop.id, reportBlock({ status: "做完了", summary: "第一轮好了" }));
+    const directSession = f.workerSessionOf(directStop.id);
+    const userMsgId = f.ledger.postUserMessage({ conversationId: directSession.conversation_id, clientId: "u-stop", text: "顺便看一眼" }).messageId;
+    f.ledger.applyDriverEvent(directSession.id, { type: "message.delivered", messageIds: [userMsgId], at: ++f.clock.now });
+    f.ledger.applyDriverEvent(directSession.id, { type: "message.processing", messageIds: [userMsgId], at: ++f.clock.now });
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toEqual([
+      expect.objectContaining({ kind: "worker_running", workerId: directStop.id }),
+    ]);
+    f.ledger.requestStop(directSession.conversation_id);
+    f.ledger.applyDriverEvent(directSession.id, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: true,
+      messageIds: [userMsgId],
+      durationMs: 10,
+      at: ++f.clock.now,
+    });
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toEqual([]);
+    expect(agendaCountsOf(pmAgendaOf(f.db, f.lin.pmId, f.clock.now)).running).toBe(0);
+
+    const compactOnly = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "只压缩上下文",
+      task: "初稿",
+      noWorktree: true,
+    }).data.worker;
+    f.workerTurn(compactOnly.id, reportBlock({ status: "做完了", summary: "初稿完成" }));
+    const compactSendId = f.ledger.hubCall(f.lin.sessionId, "worker.send", { workerId: compactOnly.id, text: "/compact" }).data.messageId;
+    const compactSession = f.workerSessionOf(compactOnly.id);
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toContainEqual(
+      expect.objectContaining({ kind: "worker_running", workerId: compactOnly.id }),
+    );
+    f.ledger.applyDriverEvent(compactSession.id, { type: "message.delivered", messageIds: [compactSendId], at: ++f.clock.now });
+    f.ledger.applyDriverEvent(compactSession.id, { type: "message.processing", messageIds: [compactSendId], at: ++f.clock.now });
+    f.ledger.applyDriverEvent(compactSession.id, {
+      type: "context.compacted",
+      uuid: "cmp-1",
+      trigger: "manual",
+      preTokens: 20_000,
+      postTokens: 2_000,
+      at: ++f.clock.now,
+    });
+    f.ledger.applyDriverEvent(compactSession.id, {
+      type: "turn.ended",
+      ok: true,
+      interrupted: false,
+      messageIds: [compactSendId],
+      durationMs: 10,
+      at: ++f.clock.now,
+    });
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside.some((i) => "workerId" in i && i.workerId === compactOnly.id)).toBe(false);
+  });
+
+  it("tracks background waits, pending sandbox approvals, and queued follow-ups accurately", () => {
+    const bgWorker = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "等后台任务",
+      task: "跑构建",
+      noWorktree: true,
+    }).data.worker;
+    const bgSession = f.workerSessionOf(bgWorker.id);
+    const bgTaskMsgId = f.db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1",
+      bgSession.conversation_id,
+    )!.id;
+    f.ledger.applyDriverEvent(bgSession.id, { type: "message.delivered", messageIds: [bgTaskMsgId], at: ++f.clock.now });
+    f.ledger.applyDriverEvent(bgSession.id, { type: "message.processing", messageIds: [bgTaskMsgId], at: ++f.clock.now });
+    f.ledger.applyDriverEvent(bgSession.id, { type: "agent.text", uuid: "bg-reply", text: reportBlock({ status: "做完了", summary: "后台在跑" }), at: ++f.clock.now });
+    f.ledger.applyDriverEvent(bgSession.id, {
+      type: "background.changed",
+      count: 1,
+      tasks: [{ id: "bg-1", label: "pnpm test", startedAt: f.clock.now }],
+      at: ++f.clock.now,
+    });
+    f.ledger.applyDriverEvent(bgSession.id, { type: "turn.ended", ok: true, interrupted: false, messageIds: [bgTaskMsgId], durationMs: 10, at: ++f.clock.now });
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toContainEqual(
+      expect.objectContaining({ kind: "worker_running", workerId: bgWorker.id }),
+    );
+    f.ledger.applyDriverEvent(bgSession.id, { type: "background.changed", count: 0, tasks: [], at: ++f.clock.now });
+    f.clock.now += 2 * MINUTE;
+    f.ledger.runDueBackgroundWaits(f.clock.now);
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toContainEqual(
+      expect.objectContaining({ kind: "worker_report", workerId: bgWorker.id, outcome: "done" }),
+    );
+
+    const gated = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "等沙箱审批",
+      task: "待批",
+      noWorktree: true,
+    }).data.worker;
+    f.db.run(
+      `INSERT INTO worker_sandbox_approvals (worker_id, pm_id, conversation_id, step_id, vendor, capabilities_json, task_summary, max_time_ms, status, created_at, updated_at)
+       VALUES (?, ?, ?, NULL, 'claude', '[]', '待批', 60000, 'pending', ?, ?)`,
+      gated.id,
+      f.lin.pmId,
+      f.lin.conversationId,
+      f.clock.now,
+      f.clock.now,
+    );
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside.some((i) => "workerId" in i && i.workerId === gated.id)).toBe(false);
+
+    const queuedFollowup = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "排队追问",
+      task: "第一步",
+      noWorktree: true,
+    }).data.worker;
+    const qSession = f.workerSessionOf(queuedFollowup.id);
+    const firstMsgId = f.db.get<{ id: number }>(
+      "SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1",
+      qSession.conversation_id,
+    )!.id;
+    f.ledger.applyDriverEvent(qSession.id, { type: "message.delivered", messageIds: [firstMsgId], at: ++f.clock.now });
+    f.ledger.applyDriverEvent(qSession.id, { type: "message.processing", messageIds: [firstMsgId], at: ++f.clock.now });
+    f.ledger.hubCall(f.lin.sessionId, "worker.send", { workerId: queuedFollowup.id, text: "接着查第二步" });
+    f.ledger.applyDriverEvent(qSession.id, { type: "agent.text", uuid: "q-r1", text: reportBlock({ status: "做完了", summary: "第一步好了" }), at: ++f.clock.now });
+    f.ledger.applyDriverEvent(qSession.id, { type: "turn.ended", ok: true, interrupted: false, messageIds: [firstMsgId], durationMs: 10, at: ++f.clock.now });
+    expect(pmAgendaOf(f.db, f.lin.pmId, f.clock.now).outside).toContainEqual(
+      expect.objectContaining({ kind: "worker_running", workerId: queuedFollowup.id }),
+    );
+  });
+
+  it("shows running off-graph Worker live over agent-api worker.start -> status -> worker.end -> status", async () => {
+    const tokens = createSessionTokens();
+    const token = tokens.issue(f.lin.sessionId);
+    const app = createAgentApi({
+      ledger: f.ledger,
+      tokens,
+      probeWorkspace: async () => ({ kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false }),
+    });
+    const headers = { authorization: `Bearer ${token}` };
+    try {
+      const startRes = await app.inject({
+        method: "POST",
+        url: hubPath("worker.start"),
+        headers,
+        payload: { title: "实时端到端：核查", task: "检查运行态", noWorktree: true, readonly: true },
+      });
+      expect(startRes.statusCode).toBe(200);
+      const started = startRes.json<{ ok: true; data: { worker: { id: number } } }>().data.worker;
+
+      const statusWhileRunning = await app.inject({ method: "POST", url: hubPath("status"), headers, payload: {} });
+      expect(statusWhileRunning.statusCode).toBe(200);
+      expect(statusWhileRunning.json<{ ok: true; text: string }>().text).toContain(`Worker #${started.id}「实时端到端：核查」在跑`);
+
+      const endRes = await app.inject({ method: "POST", url: hubPath("worker.end"), headers, payload: { workerId: started.id } });
+      expect(endRes.statusCode).toBe(200);
+
+      const statusAfterEnd = await app.inject({ method: "POST", url: hubPath("status"), headers, payload: {} });
+      expect(statusAfterEnd.statusCode).toBe(200);
+      expect(statusAfterEnd.json<{ ok: true; text: string }>().text).not.toContain(`Worker #${started.id}`);
+    } finally {
+      await app.close();
     }
   });
 });

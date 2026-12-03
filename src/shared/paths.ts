@@ -45,6 +45,9 @@ export interface HubPaths {
   pmHomeDir: string;
   personasDir: string;
   pmMemoryDir: string;
+  roleMemoryDir: string;
+  pmEnvDir: string;
+  roleEnvDir: string;
   runDir: string;
   hubSock: string;
   hubBinDir: string;
@@ -139,6 +142,9 @@ export function resolveHubPaths(
     pmHomeDir: joinForBase(home, "pm-home"),
     personasDir: joinForBase(stateDir, "personas"),
     pmMemoryDir: joinForBase(stateDir, "pm-memory"),
+    roleMemoryDir: joinForBase(stateDir, "role-memory"),
+    pmEnvDir: joinForBase(stateDir, "pm-env"),
+    roleEnvDir: joinForBase(stateDir, "role-env"),
     runDir: joinForBase(home, "run"),
     hubSock: platform === "win32" ? `\\\\.\\pipe\\fusa-${pipeHash}-${hubPipeNonce}-hub` : joinForBase(home, "run", "hub.sock"),
     hubBinDir: joinForBase(home, "run", "bin"),
@@ -514,6 +520,14 @@ export function roleMemoryDirPath(roleMemoryDir: string, roleId: number): string
 
 export function roleMemoryIndexPath(roleMemoryDir: string, roleId: number): string {
   return joinForBase(roleMemoryDirPath(roleMemoryDir, roleId), PM_MEMORY_INDEX_FILE);
+}
+
+export function pmEnvFilePath(pmEnvDir: string, pmId: number): string {
+  return joinForBase(pmEnvDir, `${pmId}.env`);
+}
+
+export function roleEnvFilePath(roleEnvDir: string, roleId: number): string {
+  return joinForBase(roleEnvDir, `${roleId}.env`);
 }
 
 export function projectWorktreesDir(worktreesDir: string, projectId: number): string {

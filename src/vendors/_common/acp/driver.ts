@@ -392,7 +392,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.abortIfStopped(st, proc);
       if (this.consumeStoppedBatch(st, batch, proc)) return;
     } catch (error) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
       throw error;
     }
     this.clearTimer(st, "idleTimer");
@@ -400,7 +400,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
 
     const outcome = await proc.ready;
     if (outcome.kind === "closed") {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, {
+        clearSteerNote: outcome.reason === "interrupt" || outcome.reason === "shutdown" || st.stopRequested || st.ended,
+      });
       if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       if (outcome.reason === "interrupt") return;
       throw new DriverError(
@@ -410,7 +412,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       );
     }
     if (outcome.kind === "failed") {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
       await proc.exited;
       if (outcome.timedOut) {
         throw new DriverError("start_timeout", `timed out waiting for ${this.vendor} session initialization (${st.id})`, this.vendor);
@@ -419,7 +421,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     }
 
     if (st.ended || proc.closing || st.proc !== proc) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, {
+        clearSteerNote: st.ended || st.stopRequested || proc.closing === "interrupt" || proc.closing === "shutdown",
+      });
       if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       return;
     }
@@ -469,14 +473,14 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const userBlocks = suffix === "" ? baseBlocks : [...baseBlocks, { type: "text" as const, text: suffix }];
     const problem = checkAcpUserBlocks(userBlocks, vendorCap);
     if (problem) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: true });
       this.invalidInput(st, problem, batch.messageIds);
       this.afterTurn(st, proc);
       return;
     }
     const acpSessionId = proc.acpSessionId;
     if (!acpSessionId) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
       this.internalError(st.id, "missing ACP sessionId when writing batch");
       this.afterTurn(st, proc);
       return;
@@ -764,9 +768,13 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         !st.stopRequested &&
         proc.closing !== "shutdown" &&
         !this.shuttingDown;
+      const shutdownDuringSteerInterrupt =
+        this.shuttingDown && !st.stopRequested && proc.closing === "interrupt";
       st.steerInterruptPending = false;
       const stopped = proc.closing === "interrupt" || st.stopRequested || isSteer;
-      const reason: SessionExitReason = closingExitReason(proc.closing, stopped ? "interrupt" : "crash");
+      const reason: SessionExitReason = shutdownDuringSteerInterrupt
+        ? "shutdown"
+        : closingExitReason(proc.closing, stopped ? "interrupt" : "crash");
       st.stopRequested = false;
 
       if (batches.length > 0 && reason === "crash") {

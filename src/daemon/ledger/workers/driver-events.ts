@@ -1,5 +1,5 @@
 import { isSideChatWorkerRow } from "./kind.ts";
-import type { AgentSessionRow, SessionId, WorkerId } from "../../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { DriverEvent } from "../../../shared/driver.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
@@ -50,27 +50,75 @@ function markSupersededPmTurnIn(w: WorkersCtx, conversationId: number, messageId
   }
 }
 
-function hasUnreportedSteeredPmTurn(w: WorkersCtx, worker: { id: WorkerId; worker_conversation_id: number; pm_conversation_id: number }): boolean {
-  const latest = w.db.get<{ after_id: number }>(
-    `SELECT COALESCE(CAST(json_extract(meta, '$.supersededAfterId') AS INTEGER), id) AS after_id
+function unreportedSteeredPmTurnId(
+  w: WorkersCtx,
+  worker: { id: WorkerId; worker_conversation_id: number; pm_conversation_id: number },
+): MessageId | null {
+  const latest = w.db.get<{ id: MessageId; after_id: number }>(
+    `SELECT id, COALESCE(CAST(json_extract(meta, '$.supersededAfterId') AS INTEGER), id) AS after_id
      FROM messages
      WHERE conversation_id = ? AND sender = 'pm' AND status = 'stopped'
        AND json_extract(meta, '$.supersededBySteer') = 1
      ORDER BY id DESC LIMIT 1`,
     worker.worker_conversation_id,
   );
-  if (latest === undefined) return false;
+  if (latest === undefined) return null;
+  const reported = w.db.get(
+    `SELECT 1 AS x FROM messages
+     WHERE conversation_id = ? AND worker_id = ? AND kind = 'worker' AND id > ?
+       AND json_extract(meta, '$.event') IN ('report', 'turn_failed', 'ended')
+     LIMIT 1`,
+    worker.pm_conversation_id,
+    worker.id,
+    latest.after_id,
+  );
+  return reported === undefined ? latest.id : null;
+}
+
+function hasUnreportedSteeredPmTurn(
+  w: WorkersCtx,
+  worker: { id: WorkerId; worker_conversation_id: number; pm_conversation_id: number },
+): boolean {
+  return unreportedSteeredPmTurnId(w, worker) !== null;
+}
+
+function hasExecutableWorkerMessage(w: WorkersCtx, conversationId: ConversationId): boolean {
   return (
     w.db.get(
       `SELECT 1 AS x FROM messages
-       WHERE conversation_id = ? AND worker_id = ? AND kind = 'worker' AND id > ?
-         AND json_extract(meta, '$.event') IN ('report', 'turn_failed', 'ended')
+       WHERE conversation_id = ? AND sender IN ('user', 'pm')
+         AND status IN ('queued', 'delivered', 'processing')
        LIMIT 1`,
-      worker.pm_conversation_id,
-      worker.id,
-      latest.after_id,
-    ) === undefined
+      conversationId,
+    ) !== undefined
   );
+}
+
+export function settleOrphanedSteeredPmTurnIn(
+  w: WorkersCtx,
+  p: Pending,
+  session: AgentSessionRow,
+  opts: { reason: string; turnMessageId?: MessageId | null; messageIds?: MessageId[] },
+): boolean {
+  if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) {
+    return false;
+  }
+  const worker = workerRow(w, session.workerId);
+  if (worker === null || worker.status !== "open" || notStarted(worker)) return false;
+  const steeredPmId = unreportedSteeredPmTurnId(w, worker);
+  if (steeredPmId === null) return false;
+  const activity = w.sessions.liveOf(session.id).activity;
+  if (activity === "working" || activity === "background" || activity === "preparing") return false;
+  if (w.options.turns.runningTurnOf(session.id) !== null || w.backgroundWaits.waitOf(session.id) !== null) return false;
+  if (hasExecutableWorkerMessage(w, worker.worker_conversation_id)) return false;
+  p.after.push(() => { w.turnStarts.delete(session.id); });
+  clearMaxTimeIn(w, p, worker.worker_conversation_id);
+  insertTurnFailed(w, p, worker, opts.turnMessageId ?? steeredPmId, opts.messageIds ?? [], opts.reason);
+  return true;
+}
+
+export function settleStoppedSteeredPmTurnIn(w: WorkersCtx, p: Pending, session: AgentSessionRow): boolean {
+  return settleOrphanedSteeredPmTurnIn(w, p, session, { reason: TURN_STOPPED });
 }
 
 function isDirectChatTurn(
@@ -243,7 +291,9 @@ export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessio
     return;
   }
   if (event.type === "message.cancelled" || event.type === "message.requeued") {
-    if (event.type === "message.cancelled") clearMaxTimeIfIdle(w, workerId);
+    if (event.type === "message.cancelled" && !settleStoppedSteeredPmTurnIn(w, p, session)) {
+      clearMaxTimeIfIdle(w, workerId);
+    }
     return;
   }
   if (event.type === "turn.started") {

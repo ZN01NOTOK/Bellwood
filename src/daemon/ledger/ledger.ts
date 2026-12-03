@@ -468,14 +468,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     tmpDirs: options.shareTmpDirs ?? ["/tmp", tmpdir()],
   });
   const messages = createLedgerMessages(ctx, sessions, {
-    assertUserCanPost: (id) => {
-      persona.assertConversationNotArchived(id);
-      assertWorkerOpenForUser(db, id);
-    },
+    assertUserCanPost: (id) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); },
     afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
     requestTurnStop: (p, id, source) => turns.requestStopIn(p, id, source),
+    afterUserStop: (p, session) => { workers.settleStoppedSteeredPmTurnIn(p, session); },
     nextStopId: stopSettlement.nextStopId,
     stopTakenInput: (p, id, source) => turns.stopInputIn(p, id, source),
     onHubChecklist: (p, session, event) => {

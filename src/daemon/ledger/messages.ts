@@ -70,6 +70,7 @@ export interface LedgerMessagesOptions {
   stopTakenInput?: (p: Pending, id: MessageId, source: StopSource | null) => boolean;
   ownsInput?: (id: MessageId) => boolean;
   requestTurnStop?: (p: Pending, id: SessionId, source: StopSource) => void;
+  afterUserStop?: (p: Pending, session: AgentSessionRow) => void;
   nextStopId?: () => StopId;
   onHubChecklist?: (p: Pending, session: AgentSessionRow, event: AgentChecklistEvent) => void;
 }
@@ -155,7 +156,7 @@ function stopSessionIn(
     db: Db;
     sessions: Pick<LedgerSessions, "liveOf" | "updateLive" | "clearStream">;
     transition: (p: Pending, id: MessageId, to: MessageStatus) => unknown;
-    options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop">;
+    options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop" | "afterUserStop">;
   },
   p: Pending,
   session: AgentSessionRow & { conversationId: ConversationId },
@@ -199,6 +200,7 @@ function stopSessionIn(
     p.after.push(() => sessions.clearStream(session.id));
   }
   options.requestTurnStop?.(p, session.id, source);
+  if (source === "user") options.afterUserStop?.(p, session);
   p.stops.push({ conversationId: session.conversationId, sessionId: session.id, ...(stopId !== undefined ? { stopId } : {}) });
   return { stopped: true, stopId: working ? (stopId ?? null) : null };
 }

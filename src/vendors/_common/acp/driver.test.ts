@@ -2052,4 +2052,163 @@ describe("AcpSessionDriver steerInterrupt (Cancel-and-Continue)", () => {
     expect(turn1).toMatchObject({ ok: true, interrupted: false, messageIds: [651] });
     expect(h.logs().filter((e) => e.event === "session/cancel")).toHaveLength(0);
   });
+
+  it("手动 Stop 打断 steer 升级重启的 prepareLaunch：取消 m2 且清空 steerNote，不污染后续无关消息 m3", async () => {
+    let prepareCalls = 0;
+    let enteredSecondPrepare!: () => void;
+    let releaseSecondPrepare!: () => void;
+    const secondPrepareEntered = new Promise<void>((resolve) => {
+      enteredSecondPrepare = resolve;
+    });
+    const secondPrepareGate = new Promise<void>((resolve) => {
+      releaseSecondPrepare = resolve;
+    });
+    const dir = mkdtempSync(join(tmpdir(), "acp-steer-stop-prepare-"));
+    const scriptFile = join(dir, "script.json");
+    const logFile = join(dir, "log.jsonl");
+    const promptFile = join(dir, "prompt.md");
+    writeFileSync(promptFile, "Follow hub rules strictly.", "utf8");
+    writeFileSync(
+      scriptFile,
+      JSON.stringify({
+        globalTurnCounter: true,
+        resumeCapability: true,
+        turns: [
+          { waitForCancel: true, ignoreCancel: true, textChunks: ["t1"] },
+          { textChunks: ["t3-reply"] },
+        ],
+      }),
+      "utf8",
+    );
+
+    const h = track(
+      makeAcpHarness({
+        driverOptions: {
+          interruptGraceMs: 100,
+          prepareLaunch: async (session): Promise<LaunchFiles> => {
+            prepareCalls++;
+            if (prepareCalls === 2) {
+              enteredSecondPrepare();
+              await secondPrepareGate;
+            }
+            const tmpDir = join(dir, "tmp", String(session.id));
+            mkdirSync(tmpDir, { recursive: true });
+            return {
+              promptFile,
+              tmpDir,
+              fingerprint: "fp-v1",
+              env: {
+                FAKE_ACP_SCRIPT: scriptFile,
+                FAKE_ACP_LOG: logFile,
+                FAKE_ACP_STATE: dir,
+              },
+            };
+          },
+        },
+      }),
+    );
+
+    try {
+      const row = h.addSession();
+      await h.driver.send(row.id, { messageIds: [661 as never], source: "user", text: "Turn 1" });
+      await h.waitFor("message.processing", (e) => e.messageIds.includes(661 as never));
+
+      await h.driver.send(row.id, { messageIds: [662 as never], source: "user", text: "Steer m2", interruptIfBusy: true });
+      await secondPrepareEntered;
+
+      const stopping = h.driver.interrupt(row.id);
+      releaseSecondPrepare();
+      await stopping;
+
+      expect(h.of("message.cancelled")).toContainEqual(expect.objectContaining({ messageIds: [662], reason: "stop" }));
+
+      await h.driver.send(row.id, { messageIds: [663 as never], source: "user", text: "全新无关消息 m3" });
+      await h.waitFor("turn.ended", (e) => e.messageIds.includes(663 as never));
+
+      const prompts = readJsonLog<FakeAcpLogEntry>(logFile).filter((e) => e.event === "session/prompt");
+      expect(prompts).toHaveLength(2);
+      const lastPrompt = (prompts.at(-1)!.blocks as string[]).join("\n");
+      expect(lastPrompt).toContain("全新无关消息 m3");
+      expect(lastPrompt).not.toContain(STEER_INTERRUPT_NOTE);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("手动 Stop 打断 steer 升级重启的 handshake（outcome=closed/interrupt）：清空 steerNote，不污染后续消息 m3", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          globalTurnCounter: true,
+          resumeCapability: true,
+          hangOnResume: true,
+          turns: [
+            { waitForCancel: true, ignoreCancel: true, textChunks: ["t1"] },
+            { textChunks: ["t3-reply"] },
+          ],
+        },
+        driverOptions: { interruptGraceMs: 100 },
+      }),
+    );
+
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [671 as never], source: "user", text: "Turn 1" });
+    await h.waitFor("message.processing", (e) => e.messageIds.includes(671 as never));
+
+    await h.driver.send(row.id, { messageIds: [672 as never], source: "user", text: "Steer m2", interruptIfBusy: true });
+    await waitForJsonLogEvent<FakeAcpLogEntry>({
+      file: h.logFile,
+      match: (e) => e.event === "session/resume",
+      timeoutMs: 10_000,
+      label: "session/resume",
+    });
+
+    await h.driver.interrupt(row.id);
+
+    h.updateScript({
+      globalTurnCounter: true,
+      resumeCapability: true,
+      hangOnResume: false,
+      turns: [
+        { waitForCancel: true, ignoreCancel: true, textChunks: ["t1"] },
+        { textChunks: ["t3-reply"] },
+      ],
+    });
+    await h.driver.send(row.id, { messageIds: [673 as never], source: "user", text: "握手后无关消息 m3" });
+    await h.waitFor("turn.ended", (e) => e.messageIds.includes(673 as never));
+
+    const prompts = h.logs().filter((e) => e.event === "session/prompt");
+    expect(prompts).toHaveLength(2);
+    const lastPrompt = (prompts.at(-1)!.blocks as string[]).join("\n");
+    expect(lastPrompt).toContain("握手后无关消息 m3");
+    expect(lastPrompt).not.toContain(STEER_INTERRUPT_NOTE);
+  });
+
+  it("steer 超时升级 SIGINT 后撞上 shutdown：onProcessClose 按 shutdown 归类退出原因而非误报 interrupt", async () => {
+    const h = track(
+      makeAcpHarness({
+        script: {
+          ignoreSigint: true,
+          turns: [
+            { waitForCancel: true, ignoreCancel: true, textChunks: ["卡住"] },
+          ],
+        },
+        driverOptions: { interruptGraceMs: 100, shutdownGraceMs: 250 },
+      }),
+    );
+
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [681 as never], source: "user", text: "第一轮" });
+    await h.waitFor("message.processing", (e) => e.messageIds.includes(681 as never));
+
+    await h.driver.send(row.id, { messageIds: [682 as never], source: "user", text: "插话", interruptIfBusy: true });
+    await waitForLog(h, "signal");
+
+    await h.driver.shutdown();
+
+    const exited = h.of("session.exited");
+    expect(exited).toHaveLength(1);
+    expect(exited[0]).toMatchObject({ reason: "shutdown", messageIds: [681] });
+    expect(exited[0]).not.toHaveProperty("supersededBySteer");
+  });
 });

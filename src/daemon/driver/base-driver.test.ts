@@ -215,6 +215,9 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   exposeDropBatch(id: SessionId, batch: DummyBatch): void {
     this.dropBatch(this.state(id), batch);
   }
+  exposeConsumeStoppedBatch(id: SessionId, batch: DummyBatch): boolean {
+    return this.consumeStoppedBatch(this.state(id), batch);
+  }
   exposeReleaseUntaken(id: SessionId, batches: DummyBatch[], stopped: boolean, at: number): void {
     this.releaseUntaken(this.state(id), batches, stopped ? "user_stop" : "turn_end", at);
   }
@@ -853,6 +856,13 @@ describe("BaseSessionDriver 公共状态机", () => {
 
     driver.exposeDropBatch(1, batch);
     expect(st.steerNote).toBe(true);
+
+    st.pending.push({ messageIds: [13], source: "user", text: "改做 C", prefixes: [], resend: false });
+    const stoppedBatch = driver.exposeTakeBatch(1)!;
+    expect(stoppedBatch.prefixes).toContain(STEER_INTERRUPT_NOTE);
+    st.stopRequested = true;
+    expect(driver.exposeConsumeStoppedBatch(1, stoppedBatch)).toBe(true);
+    expect(st.steerNote).toBe(false);
   });
 
   it("#2616: afterTurn({ afterUserStop: true }) 清空残余 user 排队并发出 message.cancelled，同时保留 system 消息", async () => {

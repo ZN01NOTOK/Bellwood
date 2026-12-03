@@ -10,7 +10,9 @@ import { toMessage } from "../rows.ts";
 import type { MessageDbRow, WorkerDbRow } from "../rows.ts";
 import { idle } from "../sessions.ts";
 import { refreshHandoffBranch } from "../task-graph-handoff.ts";
+import { getAgentSession } from "../../store/index.ts";
 import { mainFolderOf, projectRow, workerRow, workerSession } from "./ctx.ts";
+import { settleOrphanedSteeredPmTurnIn } from "./driver-events.ts";
 import { enqueueFirstTurn, insertLine } from "./lines.ts";
 import { insertReport, insertTurnFailed } from "./reports.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
@@ -297,10 +299,23 @@ export function actionFailedIn(w: WorkersCtx, p: Pending, action: AnyActionRow, 
   }
   if (action.type !== "session.send") return;
   const message = w.db.get<MessageDbRow>("SELECT * FROM messages WHERE id = ?", action.params.messageId);
-  if (message === undefined || message.session_id !== action.params.sessionId || message.sender !== "pm" || message.worker_id === null) return;
+  if (message === undefined || message.session_id !== action.params.sessionId || message.worker_id === null) return;
   const worker = workerRow(w, message.worker_id);
   if (worker === null) return;
-  clearMaxTime(w, worker.worker_conversation_id);
-  if (worker.status === "ended") return;
-  insertTurnFailed(w, p, worker, message.id, [message.id], error);
+  if (message.sender === "pm") {
+    clearMaxTime(w, worker.worker_conversation_id);
+    if (worker.status === "ended") return;
+    insertTurnFailed(w, p, worker, message.id, [message.id], error);
+    return;
+  }
+  if (message.sender === "user") {
+    const session = getAgentSession(w.db, action.params.sessionId);
+    if (session !== null) {
+      settleOrphanedSteeredPmTurnIn(w, p, session, {
+        reason: error,
+        turnMessageId: message.id,
+        messageIds: [message.id],
+      });
+    }
+  }
 }

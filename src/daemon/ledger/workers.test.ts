@@ -2904,4 +2904,147 @@ describe("方案 U1：supersededBySteer 静默打断再续发与任务图/直聊
     runTurn(wD, [mD3], "就是普通闲聊");
     expect(workerLines().filter((m) => workerEventOf(m)?.workerId === wD.id)).toHaveLength(linesAfterTurn2);
   });
+
+  it("变体 1a：supersededBySteer 后接棒消息被 message.cancelled 取消且无剩余消息时发 turn_failed 并推进任务图，有后续排队时不提前报失败", () => {
+    const graph = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 1a", nodes: [{ key: "step-1a", title: "步骤 1a" }] }),
+    }).data.graph;
+    const w = start({ title: "1a", noWorktree: true, node: "step-1a", maxTimeMs: 60_000 }).data.worker;
+    const s = workerSessionId(w.id);
+    const m1 = taskMessage(w).id;
+
+    ledger.applyDriverEvent(s, { type: "message.delivered", messageIds: [m1], at: now });
+    ledger.applyDriverEvent(s, { type: "message.processing", messageIds: [m1], at: now });
+    const m2 = hub(lin.sessionId, "worker.send", { workerId: w.id, text: "改方案 B" }).data.messageId;
+    const m3 = ledger.postUserMessage({ conversationId: w.workerConversationId, clientId: "u-1a-m3", text: "顺手改 C" }).messageId;
+
+    ledger.applyDriverEvent(s, {
+      type: "session.exited",
+      reason: "interrupt",
+      exitCode: null,
+      signal: "SIGINT",
+      hadResult: false,
+      messageIds: [m1],
+      supersededBySteer: true,
+      at: ++now,
+    });
+
+    ledger.applyDriverEvent(s, { type: "message.cancelled", messageIds: [m2], reason: "stop", at: ++now });
+    expect(workerLines().filter((m) => workerEventOf(m)?.workerId === w.id && workerEventOf(m)?.event === "turn_failed")).toHaveLength(0);
+    expect(stepOf(graph.id, "step-1a")).toMatchObject({ status: "running", waitingFor: null });
+
+    ledger.applyDriverEvent(s, { type: "message.cancelled", messageIds: [m3], reason: "stop", at: ++now });
+    const failures = workerLines().filter((m) => workerEventOf(m)?.workerId === w.id && workerEventOf(m)?.event === "turn_failed");
+    expect(failures).toHaveLength(1);
+    expect(workerEventOf(failures[0]!)?.summary).toBe("被停止了");
+    expect(stepOf(graph.id, "step-1a")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+    expect(db.get("SELECT 1 FROM worker_turn_timeouts WHERE worker_id = ?", w.id)).toBeUndefined();
+  });
+
+  it("变体 1b：用户直聊接棒消息在 session.send 重试耗尽进入 onActionFailed 时发 turn_failed、清 maxTime 并推进任务图", () => {
+    const graph = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 1b", nodes: [{ key: "step-1b", title: "步骤 1b" }] }),
+    }).data.graph;
+    const w = start({ title: "1b", noWorktree: true, node: "step-1b", maxTimeMs: 60_000 }).data.worker;
+    const s = workerSessionId(w.id);
+    const m1 = taskMessage(w).id;
+
+    ledger.applyDriverEvent(s, { type: "message.delivered", messageIds: [m1], at: now });
+    ledger.applyDriverEvent(s, { type: "message.processing", messageIds: [m1], at: now });
+    const m2 = ledger.postUserMessage({ conversationId: w.workerConversationId, clientId: "u-1b-fail", text: "直聊插话" }).messageId;
+    ledger.applyDriverEvent(s, {
+      type: "session.exited",
+      reason: "interrupt",
+      exitCode: null,
+      signal: "SIGINT",
+      hadResult: false,
+      messageIds: [m1],
+      supersededBySteer: true,
+      at: ++now,
+    });
+
+    ledger.onActionFailed(
+      {
+        id: 999,
+        type: "session.send",
+        dedupeKey: `${s}:${m2}`,
+        params: { sessionId: s, messageId: m2, source: "user" },
+        status: "failed",
+        attempts: 3,
+        nextAttemptAt: now,
+        lastError: "spawn_failed",
+        createdAt: now,
+        updatedAt: now,
+      },
+      "spawn_failed",
+    );
+
+    expect(ledger.getMessage(m2)?.status).toBe("failed");
+    const failures = workerLines().filter((m) => workerEventOf(m)?.workerId === w.id && workerEventOf(m)?.event === "turn_failed");
+    expect(failures).toHaveLength(1);
+    expect(workerEventOf(failures[0]!)?.summary).toBe("spawn_failed");
+    expect(stepOf(graph.id, "step-1b")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+    expect(db.get("SELECT 1 FROM worker_turn_timeouts WHERE worker_id = ?", w.id)).toBeUndefined();
+  });
+
+  it("变体 1c：stopSessionIn 直接取消 SQLite queued 接棒消息与 settleStoppedSession 兜底结算均幂等发一次 turn_failed", () => {
+    const graph1 = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 1c-stop", nodes: [{ key: "step-1c-a", title: "步骤 1c-a" }] }),
+    }).data.graph;
+    const w1 = start({ title: "1c-a", noWorktree: true, node: "step-1c-a", maxTimeMs: 60_000 }).data.worker;
+    const s1 = workerSessionId(w1.id);
+    const w1m1 = taskMessage(w1).id;
+    ledger.applyDriverEvent(s1, { type: "message.delivered", messageIds: [w1m1], at: now });
+    ledger.applyDriverEvent(s1, { type: "message.processing", messageIds: [w1m1], at: now });
+    const w1m2 = hub(lin.sessionId, "worker.send", { workerId: w1.id, text: "排队接棒" }).data.messageId;
+    ledger.applyDriverEvent(s1, {
+      type: "session.exited",
+      reason: "interrupt",
+      exitCode: null,
+      signal: "SIGINT",
+      hadResult: false,
+      messageIds: [w1m1],
+      supersededBySteer: true,
+      at: ++now,
+    });
+
+    ledger.requestStop(w1.workerConversationId);
+    expect(ledger.getMessage(w1m2)?.status).toBe("cancelled");
+    expect(workerLines().filter((m) => workerEventOf(m)?.workerId === w1.id && workerEventOf(m)?.event === "turn_failed")).toHaveLength(1);
+    expect(stepOf(graph1.id, "step-1c-a")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+    expect(db.get("SELECT 1 FROM worker_turn_timeouts WHERE worker_id = ?", w1.id)).toBeUndefined();
+
+    ledger.applyDriverEvent(s1, { type: "message.cancelled", messageIds: [w1m2], reason: "stop", at: ++now });
+    expect(workerLines().filter((m) => workerEventOf(m)?.workerId === w1.id && workerEventOf(m)?.event === "turn_failed")).toHaveLength(1);
+
+    const graph2 = hub(lin.sessionId, "graph.create", {
+      specJson: JSON.stringify({ title: "图 1c-settle", nodes: [{ key: "step-1c-b", title: "步骤 1c-b" }] }),
+    }).data.graph;
+    const w2 = start({ title: "1c-b", noWorktree: true, node: "step-1c-b", maxTimeMs: 60_000 }).data.worker;
+    const s2 = workerSessionId(w2.id);
+    const w2m1 = taskMessage(w2).id;
+    ledger.applyDriverEvent(s2, { type: "message.delivered", messageIds: [w2m1], at: now });
+    ledger.applyDriverEvent(s2, { type: "message.processing", messageIds: [w2m1], at: now });
+    const w2m2 = hub(lin.sessionId, "worker.send", { workerId: w2.id, text: "进入处理后静默停" }).data.messageId;
+    ledger.applyDriverEvent(s2, {
+      type: "turn.ended",
+      ok: false,
+      interrupted: true,
+      supersededBySteer: true,
+      messageIds: [w2m1],
+      durationMs: 10,
+      at: ++now,
+    });
+    ledger.applyDriverEvent(s2, { type: "message.delivered", messageIds: [w2m2], at: ++now });
+    ledger.applyDriverEvent(s2, { type: "message.processing", messageIds: [w2m2], at: ++now });
+
+    const stopId = ledger.requestStop(w2.workerConversationId);
+    expect(typeof stopId).toBe("number");
+    expect(workerLines().filter((m) => workerEventOf(m)?.workerId === w2.id && workerEventOf(m)?.event === "turn_failed")).toHaveLength(0);
+
+    ledger.settleStop!(s2, stopId as number, { driverBusy: false, setupActive: false });
+    expect(workerLines().filter((m) => workerEventOf(m)?.workerId === w2.id && workerEventOf(m)?.event === "turn_failed")).toHaveLength(1);
+    expect(stepOf(graph2.id, "step-1c-b")).toMatchObject({ status: "waiting", waitingFor: "pm" });
+    expect(db.get("SELECT 1 FROM worker_turn_timeouts WHERE worker_id = ?", w2.id)).toBeUndefined();
+  });
 });

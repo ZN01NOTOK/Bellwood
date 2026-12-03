@@ -1,8 +1,8 @@
 // Invariant: every stop request carries a monotonic StopId, and stop settlement never clears a newer stop or an active turn.
-import type { SessionActivity, SessionId } from "../../shared/domain.ts";
+import type { AgentSessionRow, SessionActivity, SessionId } from "../../shared/domain.ts";
 import type { StopId, StopSettlementState } from "../../shared/ledger.ts";
 import { getAgentSession } from "../store/index.ts";
-import type { LedgerContext } from "./context.ts";
+import type { LedgerContext, Pending } from "./context.ts";
 import type { LedgerMessages } from "./messages.ts";
 import type { LedgerSessions } from "./sessions.ts";
 import type { LedgerTurnBackgroundWaits } from "./turn-background-waits.ts";
@@ -81,7 +81,10 @@ export function settleStoppedSession(
     sessions: Pick<LedgerSessions, "liveOf">;
     messages: Pick<LedgerMessages, "settleTurn">;
     turns: Pick<LedgerTurns, "runningTurnOf" | "settleExit">;
-    workers: { backgroundWaits: Pick<LedgerTurnBackgroundWaits, "waitOf" | "releaseIn"> };
+    workers: {
+      backgroundWaits: Pick<LedgerTurnBackgroundWaits, "waitOf" | "releaseIn">;
+      settleStoppedSteeredPmTurnIn: (p: Pending, session: AgentSessionRow) => void;
+    };
   },
   sessionId: SessionId,
   stopId: StopId,
@@ -110,6 +113,7 @@ export function settleStoppedSession(
       });
     }
     deps.messages.settleTurn(p, session);
+    deps.workers.settleStoppedSteeredPmTurnIn(p, session);
   });
 }
 

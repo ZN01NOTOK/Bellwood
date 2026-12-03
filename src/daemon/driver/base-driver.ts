@@ -436,7 +436,7 @@ export abstract class BaseSessionDriver<
 
   protected consumeStoppedBatch(st: TState, batch: TBatch, proc?: TProc): boolean {
     if (!consumePreWriteStop(st, batch)) return false;
-    this.dropBatch(st, batch);
+    this.dropBatch(st, batch, { clearSteerNote: true });
     this.releaseUntaken(st, [batch], "user_stop", Date.now());
     this.resolveInterrupt(st);
     if (proc && st.proc === proc && !proc.closing) {
@@ -447,13 +447,14 @@ export abstract class BaseSessionDriver<
     return true;
   }
 
-  protected dropBatch(st: TState, batch: TBatch): void {
+  protected dropBatch(st: TState, batch: TBatch, options?: { clearSteerNote?: boolean }): void {
     st.inFlight = st.inFlight.filter((b) => b !== batch);
     if (batch.notes.recovery) st.recoveryNote = true;
     if (batch.notes.crash) st.crashNote = true;
     if (batch.notes.relaunch !== null) st.relaunchNote = batch.notes.relaunch;
     if (batch.notes.killed !== null) st.killedNote = batch.notes.killed;
-    if (batch.notes.steer) st.steerNote = true;
+    if (options?.clearSteerNote) st.steerNote = false;
+    else if (batch.notes.steer) st.steerNote = true;
     batch.notes.persona?.restore();
     batch.notes.preamble?.restore();
   }

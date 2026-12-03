@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { osSandboxAvailable } from "../../src/daemon/driver/write-scope.ts";
@@ -9,7 +10,7 @@ import { ROUTER } from "./isolation.ts";
 import { EVAL_SCRIPTED_TRIAL_TIMEOUT_MS } from "./limits.ts";
 import { scenarioById } from "./scenarios.ts";
 import { SELF_TEST_SCRIPTS } from "./selftest-scripts.ts";
-import { runTrial } from "./trial.ts";
+import { advanceQuietSpan, runTrial, trialBusy } from "./trial.ts";
 
 const DAEMON_MAIN = fileURLToPath(new URL("../../src/daemon/main.ts", import.meta.url));
 const DAEMON_ENTRY_URL = pathToFileURL(fileURLToPath(new URL("../../src/daemon/entry.ts", import.meta.url))).href;
@@ -70,4 +71,44 @@ describe("eval trial quiescence", { timeout: EVAL_SCRIPTED_TRIAL_TIMEOUT_MS + 30
       expect(result.metrics.toolCalls).toBe(4);
     },
   );
+
+  it("treats a trial as busy when sessions are idle but the ledger still holds pending work", () => {
+    const dbFile = join(root, "trial-busy.sqlite");
+    const db = new DatabaseSync(dbFile);
+    try {
+      db.exec(`
+        CREATE TABLE agent_sessions (id INTEGER PRIMARY KEY, status TEXT);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id INTEGER, sender TEXT, meta TEXT, status TEXT);
+        INSERT INTO agent_sessions VALUES (1, 'idle');
+        INSERT INTO messages VALUES (1, 1, 'system', '{"event":"report"}', 'queued');
+      `);
+    } finally {
+      db.close();
+    }
+    const idleState = { sessions: [{ activity: "idle", apiRetry: null, rateLimit: null }] };
+    expect(trialBusy(idleState, dbFile)).toBe(true);
+
+    const db2 = new DatabaseSync(dbFile);
+    try {
+      db2.exec("UPDATE messages SET status = 'replied'");
+    } finally {
+      db2.close();
+    }
+    expect(trialBusy(idleState, dbFile)).toBe(false);
+    expect(trialBusy({ sessions: [{ activity: "working", apiRetry: null, rateLimit: null }] }, dbFile)).toBe(true);
+  });
+
+  it("requires quietMs to elapse between two idle checks so one slow poll cannot settle early", () => {
+    const firstIdle = advanceQuietSpan(null, false, 1_000, 3_000, 1_500);
+    expect(firstIdle).toEqual({ quietSince: 3_000, settled: false });
+
+    const tooSoon = advanceQuietSpan(firstIdle.quietSince, false, 4_400, 4_600, 1_500);
+    expect(tooSoon).toEqual({ quietSince: 3_000, settled: false });
+
+    const resetOnBusy = advanceQuietSpan(tooSoon.quietSince, true, 5_000, 5_010, 1_500);
+    expect(resetOnBusy).toEqual({ quietSince: null, settled: false });
+
+    const confirmed = advanceQuietSpan(firstIdle.quietSince, false, 4_500, 4_520, 1_500);
+    expect(confirmed).toEqual({ quietSince: 3_000, settled: true });
+  });
 });

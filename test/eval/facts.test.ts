@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, describe, expect, it } from "vitest";
+import { CHECKLIST_REMINDER_EVENT } from "../../src/shared/domain.ts";
 import { createLedger } from "../../src/daemon/ledger/index.ts";
 import { openDatabase } from "../../src/daemon/store/db.ts";
 import { migrate } from "../../src/daemon/store/migrate.ts";
 import { claudeProjectDirName } from "../../src/vendors/claude/transcript.ts";
-import { cacheTurns, countPmTurns, countTopLevelRequests, readFacts, readMetrics, transcriptToolInputs, turnUsageFromSnapshots } from "./facts.ts";
+import { cacheTurns, countPmTurns, countTopLevelRequests, hasPendingLedgerWork, readFacts, readMetrics, transcriptToolInputs, turnUsageFromSnapshots } from "./facts.ts";
 import { precision, recallRead } from "./memory-checks.ts";
 import type { Facts, FactTool, TurnUsage } from "./types.ts";
 
@@ -307,5 +308,149 @@ describe("claude transcript tool_use.input hydration", () => {
       if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
     }
+  });
+});
+
+describe("hasPendingLedgerWork", () => {
+  function setupMigratedDb(name: string): { dbFile: string; pmConvId: number; pmSessionId: number; pmId: number; projectId: number } {
+    const dir = mkdtempSync(join(root, `${name}-`));
+    const dbFile = join(dir, "hub.sqlite");
+    const projDir = join(dir, "repo");
+    mkdirSync(projDir, { recursive: true });
+    const db = openDatabase(dbFile);
+    migrate(db);
+    const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data") });
+    const pm = ledger.createPm({ name: "PM", vendor: "claude", persona: "", folder: projDir });
+    const projectId = (db.get<{ id: number }>("SELECT id FROM projects WHERE pm_id = ?", pm.pm.id)!).id;
+    ledger.close();
+    db.close();
+    return { dbFile, pmConvId: pm.conversation.id, pmSessionId: pm.sessionId, pmId: pm.pm.id, projectId };
+  }
+
+  function execSql(dbFile: string, sql: string): void {
+    const db = new DatabaseSync(dbFile);
+    try {
+      db.exec(sql);
+    } finally {
+      db.close();
+    }
+  }
+
+  it("detects active system and Worker messages while ignoring riders, ended sessions, and pending sandbox approvals", () => {
+    const { dbFile, pmConvId, pmSessionId, pmId, projectId } = setupMigratedDb("pending-msgs");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+       VALUES (${pmConvId}, ${pmSessionId}, 'system', 'text', 'remind', '{"event":"${CHECKLIST_REMINDER_EVENT}"}', 'rider-1', 'queued', 1, 1)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+       VALUES (${pmConvId}, ${pmSessionId}, 'system', 'worker', 'report', '{"event":"report"}', 'report-1', 'queued', 2, 2)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+
+    execSql(dbFile, "UPDATE messages SET status = 'delivered' WHERE dedupe_key = 'report-1'");
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+
+    execSql(dbFile, "UPDATE messages SET status = 'processing' WHERE dedupe_key = 'report-1'");
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+
+    execSql(dbFile, "UPDATE messages SET status = 'replied' WHERE dedupe_key = 'report-1'");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO conversations (kind, pm_id, project_id, title, created_at) VALUES ('worker', ${pmId}, ${projectId}, 'W1', 3);
+       INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, workspace, branch, worktree_path, base_commit, status, created_at, updated_at)
+       VALUES (${projectId}, ${pmId}, ${pmConvId}, (SELECT max(id) FROM conversations), 'W1', 'task', 'worktree', 'b1', '/tmp/w1', NULL, 'open', 3, 3);
+       INSERT INTO agent_sessions (role, conversation_id, worker_id, vendor, vendor_session_id, cwd, generation, status, created_at, updated_at)
+       VALUES ('worker', (SELECT max(id) FROM conversations), (SELECT max(id) FROM workers), 'claude', 'vs-w1', '/tmp/w1', 1, 'idle', 3, 3);
+       INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+       VALUES ((SELECT max(id) FROM conversations), (SELECT max(id) FROM agent_sessions), (SELECT max(id) FROM workers), 'pm', 'text', 'brief', 'brief-1', 'queued', 3, 3);`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+
+    execSql(
+      dbFile,
+      `INSERT INTO worker_sandbox_approvals (worker_id, pm_id, conversation_id, vendor, capabilities_json, task_summary, max_time_ms, status, created_at, updated_at)
+       VALUES ((SELECT max(id) FROM workers), ${pmId}, ${pmConvId}, 'claude', '[]', 'hold', 60000, 'pending', 4, 4)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(dbFile, "UPDATE worker_sandbox_approvals SET status = 'approved'");
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+
+    execSql(dbFile, "UPDATE workers SET base_commit = 'abc123'; UPDATE agent_sessions SET status = 'ended' WHERE role = 'worker'");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+  });
+
+  it("detects pending actions, open worktrees, running turns, turn completions, and background waits", () => {
+    const { dbFile, pmConvId, pmSessionId } = setupMigratedDb("pending-work");
+
+    execSql(
+      dbFile,
+      `INSERT INTO actions (type, dedupe_key, params, status, next_attempt_at, created_at, updated_at)
+       VALUES ('session.send', 'rider-act', '{"sessionId":${pmSessionId},"messageId":1,"source":"system","rider":true}', 'pending', 1, 1, 1)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO actions (type, dedupe_key, params, status, next_attempt_at, created_at, updated_at)
+       VALUES ('worktree.create', 'wt-1', '{"workerId":1}', 'pending', 1, 1, 1)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+    execSql(dbFile, "UPDATE actions SET status = 'done' WHERE dedupe_key = 'wt-1'");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO turns (session_id, conversation_id, cause, status, started_at, updated_at)
+       VALUES (${pmSessionId}, ${pmConvId}, 'input', 'running', 10, 10)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+    execSql(dbFile, "UPDATE turns SET status = 'ended', outcome = 'ok', ended_at = 20, duration_ms = 10");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO turn_completions (session_id, event, next_attempt_at)
+       VALUES (${pmSessionId}, '{"type":"turn.ended"}', 20)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+    execSql(dbFile, "DELETE FROM turn_completions");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+
+    execSql(
+      dbFile,
+      `INSERT INTO turn_background_waits (turn_id, session_id, active_count, waiting_since, updated_at)
+       VALUES ((SELECT max(id) FROM turns), ${pmSessionId}, 1, 20, 20)`,
+    );
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
+    execSql(dbFile, "UPDATE turn_background_waits SET active_count = 0");
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+  });
+
+  it("remains compatible with pre-0058 ledgers missing newer tables", () => {
+    const dbFile = join(root, "legacy-pending.sqlite");
+    const db = new DatabaseSync(dbFile);
+    try {
+      db.exec(`
+        CREATE TABLE agent_sessions (id INTEGER PRIMARY KEY, status TEXT);
+        CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id INTEGER, sender TEXT, meta TEXT, status TEXT);
+        CREATE TABLE actions (id INTEGER PRIMARY KEY, type TEXT, params TEXT, status TEXT);
+        INSERT INTO agent_sessions VALUES (1, 'idle');
+      `);
+    } finally {
+      db.close();
+    }
+    expect(hasPendingLedgerWork(dbFile)).toBe(false);
+    execSql(dbFile, "INSERT INTO messages VALUES (1, 1, 'system', NULL, 'queued')");
+    expect(hasPendingLedgerWork(dbFile)).toBe(true);
   });
 });

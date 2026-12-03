@@ -12,6 +12,7 @@ import {
   utf8Bytes,
   type LocalDay,
   type MemoryFinding,
+  type MemoryFindingKind,
   type MemoryOwner,
   type MemoryTreeItem,
 } from "../../shared/index.ts";
@@ -20,14 +21,14 @@ import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import {
-  findingItemOf,
+  buildWebMemoryFindingGroups,
   lineRangeInText,
   memoryAuditViewOf,
   memoryOwnerTreeLimit,
   memoryTreeGenId,
   memoryTreeNodesOf,
   memoryTreeQueryKey,
-  type MemoryFindingItem,
+  type MemoryFindingGroupView,
   type MemoryMeter,
   type MemoryTreeRow,
 } from "../memory-model.ts";
@@ -35,7 +36,8 @@ import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { DiscardConfirmDialog, useRegisterUnsaved } from "../unsaved-guard.tsx";
 import { useNow } from "../useNow.ts";
 import { Button } from "../ui/button.tsx";
-import { Check, Loader2, TriangleAlert } from "../ui/icons.ts";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
+import { Check, ChevronDown, Loader2, TriangleAlert } from "../ui/icons.ts";
 import { Textarea } from "../ui/input.tsx";
 import { MemoryFileTree, NewMemoryFileForm } from "./MemoryFileTree.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
@@ -106,39 +108,96 @@ const MemoryBudgetMeter = memo(function MemoryBudgetMeter({
 });
 
 const MemoryFindingsList = memo(function MemoryFindingsList({
-  items,
+  groups,
+  expandedKinds,
+  onToggleKind,
   onSelectLine,
 }: {
-  items: readonly MemoryFindingItem[];
+  groups: readonly MemoryFindingGroupView[];
+  expandedKinds: ReadonlySet<MemoryFindingKind>;
+  onToggleKind: (kind: MemoryFindingKind, open: boolean) => void;
   onSelectLine: (line: number) => void;
 }) {
-  if (items.length === 0) return null;
+  if (groups.length === 0) return null;
   return (
-    <ul aria-label="Memory findings" className="mt-2 grid grid-cols-1 gap-1">
-      {items.map((item) => {
-        const tone = item.blocksAgentWrite ? "text-danger" : "text-warn-foreground";
-        if (item.line !== null) {
-          const line = item.line;
+    <ul aria-label="Memory findings" className="mt-2 grid grid-cols-1 gap-0.5">
+      {groups.map((group) => {
+        const tone = group.blocksAgentWrite ? "text-danger" : "text-warn-foreground";
+        if (!group.expandable) {
+          const item = group.items[0]!;
+          if (item.line !== null) {
+            const line = item.line;
+            return (
+              <li key={group.kind}>
+                <button
+                  type="button"
+                  title={`Jump to line ${line}`}
+                  onClick={() => onSelectLine(line)}
+                  className="group -mx-1.5 flex min-h-7.5 w-[calc(100%+0.75rem)] items-start gap-2 rounded-sm px-1.5 py-1.5 text-left text-xs leading-5 transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+                >
+                  <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
+                  <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere] group-hover:underline", tone)}>
+                    {item.label}
+                  </span>
+                </button>
+              </li>
+            );
+          }
           return (
-            <li key={item.key}>
-              <button
-                type="button"
-                title={`Jump to line ${line}`}
-                onClick={() => onSelectLine(line)}
-                className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-sm px-1.5 py-0.5 text-left text-xs leading-5 transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
-              >
-                <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
-                <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere] group-hover:underline", tone)}>
-                  {item.text}
-                </span>
-              </button>
+            <li key={group.kind} className="flex min-h-7.5 items-start gap-2 py-1.5 text-xs leading-5">
+              <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
+              <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere]", tone)}>{item.label}</span>
             </li>
           );
         }
+        const open = expandedKinds.has(group.kind);
         return (
-          <li key={item.key} className="flex items-start gap-2 py-0.5 text-xs leading-5">
-            <TriangleAlert className={cn("mt-0.5 size-3.5 shrink-0", tone)} aria-hidden="true" />
-            <span className={cn("min-w-0 flex-1 break-words [overflow-wrap:anywhere]", tone)}>{item.text}</span>
+          <li key={group.kind}>
+            <Collapsible open={open} onOpenChange={(next) => onToggleKind(group.kind, next)}>
+              <CollapsibleTrigger className="group -mx-1.5 flex min-h-7.5 w-[calc(100%+0.75rem)] items-center gap-2 rounded-sm px-1.5 py-1 text-left text-xs transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus">
+                <TriangleAlert className={cn("size-3.5 shrink-0", tone)} aria-hidden="true" />
+                <span className={cn("min-w-0 flex-1 truncate font-medium", tone)}>{group.label}</span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">{group.count}</span>
+                <ChevronDown
+                  className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                  aria-hidden="true"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="pb-1.5 pl-5.5">
+                {group.hint !== null && (
+                  <p className="mb-1 text-xs leading-5 text-muted-foreground">{group.hint}</p>
+                )}
+                <ul aria-label={group.label} className="grid max-h-48 grid-cols-1 gap-0.5 overflow-y-auto pr-1">
+                  {group.items.map((item) => {
+                    if (item.line !== null) {
+                      const line = item.line;
+                      return (
+                        <li key={item.key}>
+                          <button
+                            type="button"
+                            title={`Jump to line ${line}`}
+                            onClick={() => onSelectLine(line)}
+                            className="group flex w-full items-start rounded-sm px-1.5 py-0.5 text-left text-xs leading-5 text-foreground tabular-nums transition-colors hover:bg-hover active:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-border-focus"
+                          >
+                            <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] group-hover:underline">
+                              {item.label}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    }
+                    return (
+                      <li
+                        key={item.key}
+                        className="px-1.5 py-0.5 text-xs leading-5 text-foreground tabular-nums break-words [overflow-wrap:anywhere]"
+                      >
+                        {item.label}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
           </li>
         );
       })}
@@ -544,6 +603,7 @@ export function MemoryEditor({
   const [awaiting, setAwaiting] = useState<"save" | "undo" | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<"saved" | "undone" | null>(null);
   const [pendingDiscard, setPendingDiscard] = useState<{ source: LocalDiscardSource; run: () => void } | null>(null);
+  const [expandedKinds, setExpandedKinds] = useState<ReadonlySet<MemoryFindingKind>>(() => new Set());
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -553,6 +613,7 @@ export function MemoryEditor({
     setConfirming(false);
     setSaveFeedback(null);
     setPendingDiscard(null);
+    setExpandedKinds(new Set());
     nextAwaiting = null;
     if (awaiting !== null) setAwaiting(null);
   }
@@ -637,16 +698,19 @@ export function MemoryEditor({
 
   const treeItems = treeData?.items ?? EMPTY_TREE;
   const auditView = memoryAuditViewOf(owner.kind, text, treeData !== undefined ? treeItems : null, activeDay);
-  const findings = useMemo(() => {
-    if (treeData !== undefined || dirty || !initialFindings || initialFindings.length === 0) return auditView.items;
+  const { findingGroups, warningCount } = useMemo(() => {
+    if (treeData !== undefined || dirty || !initialFindings || initialFindings.length === 0) {
+      return { findingGroups: auditView.groups, warningCount: auditView.warningCount };
+    }
     const initialTreeFindings = initialFindings.filter((f) => MEMORY_RULES[f.kind].scope === "tree");
-    if (initialTreeFindings.length === 0) return auditView.items;
-    return [
-      ...auditView.items,
-      ...initialTreeFindings.map((f, idx) => findingItemOf(f, auditView.items.length + idx)),
-    ];
-  }, [auditView.items, dirty, initialFindings, treeData]);
-  const warningCount = findings.length - auditView.blockingCount;
+    if (initialTreeFindings.length === 0) {
+      return { findingGroups: auditView.groups, warningCount: auditView.warningCount };
+    }
+    return {
+      findingGroups: buildWebMemoryFindingGroups([...auditView.audit.findings, ...initialTreeFindings], text),
+      warningCount: auditView.warningCount + initialTreeFindings.length,
+    };
+  }, [auditView, dirty, initialFindings, text, treeData]);
 
   const treeRows = memoryTreeNodesOf(treeItems, text);
   const fileCount = useMemo(() => treeItems.reduce((n, item) => (item.isDir ? n : n + 1), 0), [treeItems]);
@@ -676,6 +740,16 @@ export function MemoryEditor({
       ta.scrollTop = Math.max(0, Math.round(ratio * ta.scrollHeight - ta.clientHeight / 3));
     }
     ta.scrollIntoView?.({ block: "nearest" });
+  }, []);
+
+  const toggleFindingKind = useCallback((kind: MemoryFindingKind, open: boolean) => {
+    setExpandedKinds((prev) => {
+      if (prev.has(kind) === open) return prev;
+      const next = new Set(prev);
+      if (open) next.add(kind);
+      else next.delete(kind);
+      return next;
+    });
   }, []);
 
   const handleCancelConfirm = useCallback(() => setConfirming(false), []);
@@ -745,7 +819,12 @@ export function MemoryEditor({
           onSaveClick={handleSaveClick}
           onUndoClick={handleUndoClick}
         />
-        <MemoryFindingsList items={findings} onSelectLine={jumpToLine} />
+        <MemoryFindingsList
+          groups={findingGroups}
+          expandedKinds={expandedKinds}
+          onToggleKind={toggleFindingKind}
+          onSelectLine={jumpToLine}
+        />
       </SettingsGroup>
 
       <MemoryFilesSection

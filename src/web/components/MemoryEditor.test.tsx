@@ -443,7 +443,7 @@ describe("MemoryEditor", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("splits loose_text findings between over-60-B headings and plain stray text, and lists findings in ascending line order", () => {
+  it("splits loose_text findings between over-60-B headings and plain stray text inside the loose_text group", () => {
     const longHeading = `## ${"Very long section heading ".repeat(3).trim()}`;
     const longPlain = "Remember to double-check webhook signing secret after every key rotation.";
     const longRule = `- [rule] ${"very long rule detail ".repeat(20)}`;
@@ -457,12 +457,90 @@ describe("MemoryEditor", () => {
     ].join("\n");
 
     const view = memoryAuditViewOf("pm", resident, null, TODAY);
-    expect(view.items.map((item) => item.line)).toEqual([1, 2, 3, 5, 6]);
-    expect(view.items[0]!.text).toMatch(/^Line 1: heading is \d+ B \(limit 60 B\); shorten it$/);
-    expect(view.items[3]!.text).toBe("Line 5: start with - [rule], - [index], or - [until YYYY-MM-DD]");
+    expect(view.groups.map((g) => g.kind)).toEqual(["loose_text", "entry_too_long", "entry_untagged", "until_expired"]);
+    const looseGroup = view.groups[0]!;
+    expect(looseGroup.expandable).toBe(true);
+    expect(looseGroup.count).toBe(2);
+    expect(looseGroup.items.map((item) => item.line)).toEqual([1, 5]);
+    expect(looseGroup.items[0]!.label).toMatch(/^Line 1: heading \d+ B \(limit 60 B\)$/);
+    expect(looseGroup.items[1]!.label).toBe("Line 5: text outside an entry");
     expect(formatWebMemoryFinding({ kind: "loose_text", line: 1, bytes: 37 }, "Production database is PostgreSQL 16.")).toBe(
       "Line 1: start with - [rule], - [index], or - [until YYYY-MM-DD]",
     );
+  });
+
+  it("folds categories with 2+ findings by default, expands with scrollable details and line jumps, resets on owner switch, and groups initialFindings without flat flash", async () => {
+    const user = userEvent.setup();
+    const lines = [
+      ...Array.from({ length: 120 }, (_, i) => `- untagged entry ${i + 1}`),
+      ...Array.from({ length: 40 }, (_, i) => `- [rule] long entry ${i + 1}: ${"detail ".repeat(55)}`),
+      "",
+      "Loose line one",
+      "",
+      "Loose line two",
+    ];
+    const resident = lines.join("\n");
+    const treeItems: MemoryTreeItem[] = Array.from({ length: 40 }, (_, i) => ({
+      path: `notes/unindexed-${i + 1}.md`,
+      bytes: 128,
+      isDir: false,
+      updatedAt: 1_000,
+    }));
+    const initialTreeFindings = treeItems.map((item) => ({ kind: "file_not_indexed" as const, path: item.path }));
+
+    let resolveTree!: (res: { items: MemoryTreeItem[]; totalBytes: number }) => void;
+    const pendingTree = new Promise<{ items: MemoryTreeItem[]; totalBytes: number }>((resolve) => {
+      resolveTree = resolve;
+    });
+
+    const { rerenderEditor } = renderEditor(
+      { savedText: resident, initialFindings: initialTreeFindings },
+      { fetchMemoryTree: vi.fn().mockReturnValue(pendingTree) },
+    );
+
+    expect(screen.getByText("163 blocking")).toBeInTheDocument();
+    expect(screen.getByText("40 warnings")).toBeInTheDocument();
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    const triggers = within(findingsList).getAllByRole("button", { expanded: false });
+    expect(triggers.map((btn) => btn.textContent)).toEqual([
+      "Text outside entries2",
+      "Entries over 300 B40",
+      "Missing leading tags120",
+      "Unindexed memory files40",
+    ]);
+    expect(within(findingsList).queryByText("notes/unindexed-1.md")).toBeNull();
+    expect(within(findingsList).queryByText("Line 1")).toBeNull();
+
+    resolveTree({ items: treeItems, totalBytes: treeItems.length * 128 });
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Memory files" })).getByText("unindexed-1.md")).toBeInTheDocument());
+
+    const untaggedTrigger = within(findingsList).getByRole("button", { name: /Missing leading tags/ });
+    expect(untaggedTrigger).toHaveAttribute("aria-expanded", "false");
+    await user.click(untaggedTrigger);
+    expect(untaggedTrigger).toHaveAttribute("aria-expanded", "true");
+
+    expect(within(findingsList).getByText("Start each entry with [rule], [index], or [until YYYY-MM-DD].")).toBeInTheDocument();
+    const detailList = within(findingsList).getByRole("list", { name: "Missing leading tags" });
+    expect(detailList).toHaveClass("max-h-48", "overflow-y-auto");
+    const line2Btn = within(detailList).getByRole("button", { name: "Line 2" });
+    await user.click(line2Btn);
+    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box);
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("- untagged entry 2");
+
+    await user.type(box, "\n- extra untagged");
+    expect(within(findingsList).getByRole("button", { name: /Missing leading tags/ })).toHaveAttribute("aria-expanded", "true");
+
+    rerenderEditor({
+      owner: { kind: "role", roleId: 9 },
+      savedText: "- first untagged\n- second untagged",
+      syncKey: "role:9:1",
+      initialFindings: [],
+    });
+    const resetTrigger = within(screen.getByRole("list", { name: "Memory findings" })).getByRole("button", {
+      name: /Missing leading tags/,
+    });
+    expect(resetTrigger).toHaveAttribute("aria-expanded", "false");
   });
 
   it("prunes empty shell folders from tree rows, collapses inline edit on delete without stacked Cancel buttons, and keeps New touch-sized", async () => {

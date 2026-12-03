@@ -183,7 +183,7 @@ function CreateRoleForm({
             value={summary}
             disabled={submitting}
             aria-invalid={summaryErr !== null}
-            placeholder="Reviews PRs and checks diffs"
+            placeholder="Use when reviewing PRs"
             onChange={(e) => {
               setSummary(e.target.value);
               setSubmitError(null);
@@ -198,7 +198,7 @@ function CreateRoleForm({
             id={id}
             value={memory}
             disabled={submitting}
-            placeholder="- [rule] Focus on regressions and edge cases."
+            placeholder={"- [rule] Check regressions first.\n- [index] Read checklist.md before review."}
             rows={4}
             onChange={(e) => {
               setMemory(e.target.value);
@@ -428,6 +428,7 @@ function RoleIdentitySection({
             value={draftSummary}
             disabled={readOnly || saving}
             aria-invalid={summaryErr !== null}
+            placeholder="Use when reviewing PRs"
             onChange={(e) => {
               setDraftSummary(e.target.value);
               setSavedFlash(false);

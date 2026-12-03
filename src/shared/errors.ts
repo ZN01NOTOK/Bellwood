@@ -1,3 +1,4 @@
+import type { SandboxDriverErrorCode } from "./driver.ts";
 import { MAX_WORKER_MAX_TIME_MS, MIN_WORKER_MAX_TIME_MS } from "./limits.ts";
 import { PRODUCT_NAME } from "./names.ts";
 import { vendorFailureOf, type AgentVendor, type FailureKind } from "./vendors.ts";
@@ -42,6 +43,12 @@ export const LOCAL_ERRORS = {
     hint: "Linux 上先跑一次 sudo scripts/linux-sandbox-setup.sh 配置 bubblewrap 与 AppArmor；Windows 上请确认 NTFS/ReFS 权限正常且已构建 fusa-win-helper（cargo build --release --manifest-path apps/windows/Cargo.toml -p fusa-win-helper）",
   },
 } as const satisfies Record<string, { text: string; hint?: string }>;
+
+export const WORKER_NEEDS_OS_SANDBOX_MESSAGE =
+  `${LOCAL_ERRORS.sandbox_unavailable.text}（Worker 需要 OS 沙箱强制限制可写与可读范围，不退回规则兜底）。${LOCAL_ERRORS.sandbox_unavailable.hint}。`;
+
+export const WIN32_READONLY_NEEDS_MXC_MESSAGE =
+  "当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持。";
 
 export type ApiErrorCode = keyof typeof API_ERRORS;
 export type LocalErrorCode = keyof typeof LOCAL_ERRORS;
@@ -99,7 +106,7 @@ export function humanize(body: unknown, status: number): HumanError {
   return { code: null, text: `${GENERIC_ERROR_TEXT}（${status}）`, raw };
 }
 
-type FailureCategory = FailureKind | "unknown";
+type FailureCategory = FailureKind | "sandbox" | "unknown";
 
 export interface Failure {
   kind: FailureCategory;
@@ -141,14 +148,39 @@ export function isNestedMacOsSandboxError(raw: string, exitCode?: number | null)
   return hasExit71 && SANDBOX_EXEC_NAME.test(raw);
 }
 
+const SANDBOX_FAILURE_CODE_RE = /^(win32_mxc_unavailable|sandbox_unavailable)(?::\s*([\s\S]*))?$/;
+
+export function parseSandboxUnavailableError(raw: string): { code: SandboxDriverErrorCode; text: string } | null {
+  const trimmed = raw.trim();
+  const prefixed = SANDBOX_FAILURE_CODE_RE.exec(trimmed);
+  if (prefixed !== null) {
+    const code = prefixed[1] as SandboxDriverErrorCode;
+    const detail = prefixed[2]?.trim() ?? "";
+    return {
+      code,
+      text: detail !== "" ? detail : (code === "win32_mxc_unavailable" ? WIN32_READONLY_NEEDS_MXC_MESSAGE : WORKER_NEEDS_OS_SANDBOX_MESSAGE),
+    };
+  }
+  for (const [code, message] of [
+    ["win32_mxc_unavailable", WIN32_READONLY_NEEDS_MXC_MESSAGE],
+    ["sandbox_unavailable", WORKER_NEEDS_OS_SANDBOX_MESSAGE],
+  ] as const) {
+    const at = trimmed.indexOf(message);
+    if (at !== -1) return { code, text: trimmed.slice(at) };
+  }
+  return null;
+}
+
 /**
  * Precondition: raw is an error string; options.vendor is the known AgentVendor when available.
- * Postcondition: formats macOS nested sandbox-exec exit 71, network errors, and vendor failures;
- * when vendor attribution is unknown (serviceName is null), produces vendor-neutral Chinese text
- * without fabricating Claude or any other vendor name.
+ * Postcondition: formats macOS nested sandbox-exec exit 71, OS sandbox and Windows MXC rejections,
+ * network errors, and vendor failures; when vendor attribution is unknown (serviceName is null),
+ * produces vendor-neutral Chinese text without fabricating Claude or any other vendor name.
  */
 export function describeFailure(raw: string, options: { unknown?: "generic" | "raw"; vendor?: AgentVendor | null } = {}): Failure {
   if (isNestedMacOsSandboxError(raw)) return { kind: "start", text: MACOS_NESTED_SANDBOX_MESSAGE, raw };
+  const sandbox = parseSandboxUnavailableError(raw);
+  if (sandbox !== null) return { kind: "sandbox", text: sandbox.text, raw };
   const vendor = vendorFailureOf(raw, options.vendor ?? undefined);
   if (NETWORK.test(raw) && vendor?.kind !== "start" && vendor?.kind !== "missing") return { kind: "network", text: TEXT.network(""), raw };
   if (vendor) return { kind: vendor.kind, text: TEXT[vendor.kind](vendor.serviceName ?? "").trimStart(), raw };

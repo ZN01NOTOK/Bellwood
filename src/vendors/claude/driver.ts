@@ -65,7 +65,7 @@ import {
   parseToolResults,
 } from "./protocol.ts";
 import { StreamingToolPreviewTracker, lineUuid } from "../../daemon/driver/protocol.ts";
-import { readonlySandboxUnavailableMessage } from "../../daemon/driver/kernel-readonly.ts";
+import { readonlySandboxUnavailableError } from "../../daemon/driver/kernel-readonly.ts";
 import { envValueCaseInsensitive, mergeEnvCaseAware } from "../../shared/paths.ts";
 import {
   scanSecretGlobs,
@@ -429,7 +429,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
       const exePath = this.#resolveClaudePath();
       launch = wrap({ command: exePath, args: claudeArgs }, roInput);
       if (!launch.osSandboxed) {
-        throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage(this.#platform));
+        throw readonlySandboxUnavailableError("claude", this.#platform);
       }
       childEnv = { ...childEnv, TMPDIR: privateTmp, TEMP: privateTmp, TMP: privateTmp };
     } else {

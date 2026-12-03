@@ -37,7 +37,7 @@ import {
   combineCodexTurnText,
   readCodexLaunchConfig,
 } from "./protocol.ts";
-import { readonlySandboxUnavailableMessage, vendorNeedsOuterReadonlySandbox } from "../../daemon/driver/kernel-readonly.ts";
+import { readonlySandboxUnavailableError, vendorNeedsOuterReadonlySandbox } from "../../daemon/driver/kernel-readonly.ts";
 import { mergeEnvCaseAware } from "../../shared/paths.ts";
 import {
   spawnInWriteScope,
@@ -425,7 +425,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       const wrap = this.#readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
       launch = wrap(baseSpawn, roInput);
       if (!launch.osSandboxed) {
-        throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage(this.#platform), "codex");
+        throw readonlySandboxUnavailableError("codex", this.#platform);
       }
       childEnv = { ...childEnv, TMPDIR: roInput.tmpDir, TEMP: roInput.tmpDir, TMP: roInput.tmpDir };
     } else {

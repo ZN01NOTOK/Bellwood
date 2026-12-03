@@ -38,7 +38,7 @@ export default defineVendor({
   },
   home: {
     dirs: [".gemini"],
-    readonlySecrets: [AGY_LEGACY_OAUTH_CREDS_REL, ".gemini/mcp-oauth-tokens.json"],
+    readonlySecrets: [...AGY_OAUTH_CREDENTIAL_RELS, ".gemini/mcp-oauth-tokens.json"],
     catalogWatchPaths: [`${AGY_CLI_HOME_REL}/settings.json`, ...AGY_OAUTH_CREDENTIAL_RELS],
     credentialAnchors: {
       fileCreds: [...AGY_OAUTH_CREDENTIAL_RELS],

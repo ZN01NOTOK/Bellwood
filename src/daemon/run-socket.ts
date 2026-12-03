@@ -2,6 +2,7 @@ import { chmodSync, lstatSync, mkdirSync, realpathSync, unlinkSync } from "node:
 import { createConnection } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
 import { HUB_SOCKET_PROBE_MS } from "../shared/limits.ts";
+import { LOG_PREFIX } from "../shared/names.ts";
 import { assertSocketPathFits, isWindowsNamedPipe } from "../shared/paths.ts";
 import { allowWin32NamedPipeUserAccess } from "./platform/index.ts";
 
@@ -37,11 +38,17 @@ async function removeStaleSocket(socketPath: string): Promise<void> {
   unlinkSync(socketPath);
 }
 
+export interface ListenOnRunSocketOptions {
+  log?: (line: string) => void;
+  env?: Record<string, string | undefined>;
+}
+
 /** Returns the realpath because sandbox rules compare resolved paths. */
 export async function listenOnRunSocket(
   socketPath: string,
   listen: (realSocketPath: string) => Promise<void>,
   abort: () => Promise<void>,
+  options?: ListenOnRunSocketOptions,
 ): Promise<string> {
   if (isWindowsNamedPipe(socketPath)) {
     try {
@@ -54,7 +61,17 @@ export async function listenOnRunSocket(
       throw err;
     }
     if (process.platform === "win32") {
-      allowWin32NamedPipeUserAccess(socketPath);
+      const log = options?.log ?? ((line) => console.error(line));
+      let detail: string | null = null;
+      const ok = allowWin32NamedPipeUserAccess(socketPath, {
+        ...(options?.env ? { env: options.env } : {}),
+        onError: (msg) => {
+          detail = msg;
+        },
+      });
+      if (!ok) {
+        log(`${LOG_PREFIX} Windows 命名管道访问 ACL 调整失败（${socketPath}）：${detail ?? "unknown error"}`);
+      }
     }
     return socketPath;
   }

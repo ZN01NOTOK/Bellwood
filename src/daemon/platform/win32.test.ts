@@ -25,6 +25,10 @@ import {
 import { installHubShim } from "../agent-api/shim.ts";
 import { buildChildEnv } from "../driver/protocol.ts";
 import { buildWindowsExplorerInvocation } from "../open-file.ts";
+import { resolveInteractiveShell } from "./pty.ts";
+import { buildWin32MxcRunnerConfig } from "./win32/mxc-readonly.ts";
+import { buildContainerEnv } from "./win32/mxc-runner.ts";
+import { createBrowserCaptureSession } from "../../vendors/_common/setup/browser-capture.ts";
 import { resolveSetupShell } from "../setup/setup.ts";
 import {
   FUSA_MANAGED_COPY_MARKER,
@@ -33,9 +37,11 @@ import {
   WIN32_KEEP_AWAKE_BIN,
   WindowsCmdLineBreakError,
   WindowsPowerShellScriptUnsupportedError,
+  allowWin32NamedPipeUserAccess,
   buildWindowsCmdShimCommandLine,
   createDirectoryLinkOrManagedCopySync,
   createSleepInhibitor,
+  hardenWin32PrivateDirAcl,
   isCrossPlatformAbsolutePath,
   isPathInsideOrEqual,
   isPathStrictlyInside,
@@ -274,6 +280,11 @@ describe("Windows 路径比较键、IPC 命名管道与 6 家厂商路径解析"
 
     // 跨语言（TS <-> Rust fusa-supervisor）100% 对齐的固定 <hash12> 对拍向量（盘符大小写、正反斜杠、末尾斜杠、空格与中文）
     expect(dataDirPipeHash("C:\\Users\\Alice\\.agent-hub")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\C:\\Users\\Alice\\.agent-hub")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\c:\\users\\alice\\.agent-hub\\")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\UNC\\server\\share\\.agent-hub")).not.toBe(
+      dataDirPipeHash("UNC\\server\\share\\.agent-hub"),
+    );
     expect(dataDirPipeHash("c:\\users\\alice\\.agent-hub\\")).toBe("6e74bd83902c");
     expect(dataDirPipeHash("C:/Users/Alice/.agent-hub///")).toBe("6e74bd83902c");
     expect(dataDirPipeHash("D:\\Fusa Data\\hub-home\\")).toBe("f80e5ce8634e");
@@ -816,6 +827,124 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
       expect(stdout.trim().split(/\r?\n/)).toEqual(["cred-rev", "--exact", "gemini:antigravity"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hardenWin32PrivateDirAcl and allowWin32NamedPipeUserAccess surface real helper stderr via onError", () => {
+    const dir = makeTempDir("fusa-acl-err-");
+    const missingErrors: string[] = [];
+    expect(
+      hardenWin32PrivateDirAcl(dir, dir, {
+        env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        exists: () => false,
+        onError: (msg) => missingErrors.push(msg),
+      }),
+    ).toBe(false);
+    expect(missingErrors[0]).toContain("fusa-run.exe not found");
+
+    const pipeErrors: string[] = [];
+    expect(
+      allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
+        env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        exists: () => false,
+        onError: (msg) => pipeErrors.push(msg),
+      }),
+    ).toBe(false);
+    expect(pipeErrors[0]).toContain("fusa-run.exe not found");
+
+    if (process.platform === "win32") {
+      const blockingFile = join(dir, "blocking-file");
+      writeFileSync(blockingFile, "x");
+      const realDirErrors: string[] = [];
+      expect(
+        hardenWin32PrivateDirAcl(dir, join(blockingFile, "child"), {
+          onError: (msg) => realDirErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(realDirErrors[0]).toContain("acl harden");
+      expect(realDirErrors[0]).toMatch(/exit=\d+|not found/u);
+
+      const realPipeErrors: string[] = [];
+      expect(
+        allowWin32NamedPipeUserAccess(`\\\\.\\pipe\\fusa-missing-acl-${process.pid}`, {
+          onError: (msg) => realPipeErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(realPipeErrors[0]).toContain("acl allow-pipe");
+      expect(realPipeErrors[0]).toMatch(/exit=\d+|not found/u);
+    } else {
+      const helperDir = join(dir, "helpers");
+      mkdirSync(helperDir, { recursive: true });
+      const failingHelper = join(helperDir, "fusa-run.exe");
+      writeFileSync(failingHelper, "#!/bin/sh\necho 'WIN32_ACL_ACCESS_DENIED_SENTINEL' >&2\nexit 5\n", { mode: 0o755 });
+      chmodSync(failingHelper, 0o755);
+
+      const stderrErrors: string[] = [];
+      expect(
+        hardenWin32PrivateDirAcl(dir, dir, {
+          env: { AGENT_HUB_WIN_HELPERS: helperDir },
+          onError: (msg) => stderrErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(stderrErrors[0]).toContain("WIN32_ACL_ACCESS_DENIED_SENTINEL");
+      expect(stderrErrors[0]).toContain("exit=5");
+
+      const pipeStderrErrors: string[] = [];
+      expect(
+        allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
+          env: { AGENT_HUB_WIN_HELPERS: helperDir },
+          onError: (msg) => pipeStderrErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(pipeStderrErrors[0]).toContain("WIN32_ACL_ACCESS_DENIED_SENTINEL");
+      expect(pipeStderrErrors[0]).toContain("exit=5");
+    }
+  });
+
+  it("installHubShim('win32') honors custom env AGENT_HUB_WIN_HELPERS", () => {
+    const dir = makeTempDir("fusa-shim-env-");
+    const helpersDir = join(dir, "helpers");
+    const binDir = join(dir, "run", "bin");
+    mkdirSync(helpersDir, { recursive: true });
+    writeFileSync(join(helpersDir, "hub.exe"), "CUSTOM_ENV_HUB_EXE");
+
+    const target = installHubShim({
+      binDir,
+      platform: "win32",
+      env: { AGENT_HUB_WIN_HELPERS: helpersDir },
+    });
+    expect(readFileSync(target, "utf8")).toBe("CUSTOM_ENV_HUB_EXE");
+  });
+
+  it("V-10: Windows env dedup, MXC ownSandboxOffArgs dedup, PTY case-insensitive env, and browser-capture applyEnv", () => {
+    const merged = buildContainerEnv({ Path: "C:\\Windows", HUB_SOCK: "\\\\.\\pipe\\old" }, { PATH: "C:\\Bin", hub_sock: "\\\\.\\pipe\\new" }, "win32");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "path")).toEqual(["PATH"]);
+    expect(merged.PATH).toBe("C:\\Bin");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "hub_sock")).toEqual(["hub_sock"]);
+
+    const mxcCfg = buildWin32MxcRunnerConfig(
+      { command: "C:\\bin\\codex.exe", args: ["--sandbox", "danger-full-access", "app-server"] },
+      { tmpDir: "C:\\tmp", writableDirs: [], secretPaths: [] },
+      { ownSandboxOffArgs: ["--sandbox", "danger-full-access"], driveRoots: ["C:\\"], exists: () => false },
+    );
+    expect(mxcCfg.args).toEqual(["--sandbox", "danger-full-access", "app-server"]);
+
+    const shell = resolveInteractiveShell(
+      { SYSTEMROOT: "D:\\Win", PROGRAMFILES: "D:\\Programs", COMSPEC: "D:\\Win\\System32\\cmd.exe" },
+      "win32",
+      (p) => p === "D:\\Programs\\PowerShell\\7\\pwsh.exe",
+    );
+    expect(shell.program).toBe("D:\\Programs\\PowerShell\\7\\pwsh.exe");
+
+    const capture = createBrowserCaptureSession({ onUrl: () => {}, platform: "win32" });
+    try {
+      const env = capture.applyEnv({ browser: "old-browser", node_options: "--max-old-space-size=2048" }, { fakeNodeTty: true });
+      expect(Object.keys(env).filter((k) => k.toLowerCase() === "browser")).toEqual(["BROWSER"]);
+      expect(Object.keys(env).filter((k) => k.toLowerCase() === "node_options")).toEqual(["NODE_OPTIONS"]);
+      expect(env.NODE_OPTIONS).toContain("--max-old-space-size=2048");
+      expect(env.NODE_OPTIONS).toContain("--require");
+    } finally {
+      capture.dispose();
     }
   });
 });

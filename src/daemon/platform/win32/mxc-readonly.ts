@@ -21,6 +21,7 @@ import {
   WIN_MXC_REQUEST_FILE_MAX_BYTES,
 } from "../../../shared/limits.ts";
 import { isPathInsideOrEqual, isWindowsAbsolutePathLike, normalizePathForComparison } from "./path-key.ts";
+import { prependMissingArgs } from "../../../shared/write-scope.ts";
 import { resolveSpawn } from "./spawn-resolution.ts";
 import { quoteWindowsArgument } from "./windows-command-line.ts";
 import { loadManagedWorktreeRoots } from "./worktree-roots.ts";
@@ -449,7 +450,7 @@ export function buildWin32MxcRunnerConfig(
   const ownOff = options?.ownSandboxOffArgs ?? [];
   return {
     program: base.command,
-    args: [...ownOff, ...base.args],
+    args: prependMissingArgs(ownOff, base.args),
     filesystem: buildWin32MxcFilesystemPolicy(input, options),
     network: {
       egress: { default: "allow" },

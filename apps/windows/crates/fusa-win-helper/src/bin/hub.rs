@@ -120,21 +120,23 @@ fn read_adjacent_config(exe: Result<&Path, &io::Error>) -> Result<HubShimConfig,
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EnvPresence {
     Present,
+    Empty,
     Missing,
 }
 
 impl EnvPresence {
     fn from_var(val: Option<&OsStr>) -> Self {
-        if val.is_some() {
-            Self::Present
-        } else {
-            Self::Missing
+        match val {
+            Some(v) if v.is_empty() => Self::Empty,
+            Some(_) => Self::Present,
+            None => Self::Missing,
         }
     }
 
     fn as_str(self) -> &'static str {
         match self {
             Self::Present => "present",
+            Self::Empty => "empty",
             Self::Missing => "missing",
         }
     }
@@ -144,6 +146,7 @@ impl EnvPresence {
 struct HubEnvSummary {
     hub_sock: EnvPresence,
     hub_token: EnvPresence,
+    hub_session_grant: EnvPresence,
 }
 
 impl HubEnvSummary {
@@ -151,14 +154,16 @@ impl HubEnvSummary {
         Self {
             hub_sock: EnvPresence::from_var(env::var_os("HUB_SOCK").as_deref()),
             hub_token: EnvPresence::from_var(env::var_os("HUB_TOKEN").as_deref()),
+            hub_session_grant: EnvPresence::from_var(env::var_os("HUB_SESSION_GRANT").as_deref()),
         }
     }
 
     fn detail_line(self) -> String {
         format!(
-            "HUB_SOCK={} HUB_TOKEN={}",
+            "HUB_SOCK={} HUB_TOKEN={} HUB_SESSION_GRANT={}",
             self.hub_sock.as_str(),
-            self.hub_token.as_str()
+            self.hub_token.as_str(),
+            self.hub_session_grant.as_str(),
         )
     }
 }
@@ -200,6 +205,8 @@ enum DirectPipeFailure {
     NonUnicodeHubToken,
     EmptyHubToken,
     InvalidHubTokenChars,
+    NonUnicodeHubSessionGrant,
+    InvalidHubSessionGrantChars,
     ReadStdin {
         source: io::Error,
     },
@@ -244,6 +251,12 @@ impl DirectPipeFailure {
             Self::EmptyHubToken => "stage=env_check reason=hub_token_empty".to_string(),
             Self::InvalidHubTokenChars => {
                 "stage=env_check reason=hub_token_invalid_chars".to_string()
+            }
+            Self::NonUnicodeHubSessionGrant => {
+                "stage=env_check reason=hub_session_grant_non_utf8".to_string()
+            }
+            Self::InvalidHubSessionGrantChars => {
+                "stage=env_check reason=hub_session_grant_invalid_chars".to_string()
             }
             Self::ReadStdin { source } => {
                 format!("stage=read_stdin {}", format_io_error_fields(source))
@@ -332,6 +345,42 @@ fn classify_win_hub_endpoint(raw: &str) -> ValidatedWinHubEndpoint {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+fn resolve_direct_pipe_token(
+    get_env: impl Fn(&str) -> Result<String, env::VarError>,
+) -> Result<String, DirectPipeFailure> {
+    let primary_empty = match get_env("HUB_TOKEN") {
+        Ok(val) if !val.is_empty() => {
+            if !valid_token_chars(&val) {
+                return Err(DirectPipeFailure::InvalidHubTokenChars);
+            }
+            return Ok(val);
+        }
+        Ok(_) => true,
+        Err(env::VarError::NotPresent) => false,
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err(DirectPipeFailure::NonUnicodeHubToken);
+        }
+    };
+    match get_env("HUB_SESSION_GRANT") {
+        Ok(val) if !val.is_empty() => {
+            if !valid_token_chars(&val) {
+                return Err(DirectPipeFailure::InvalidHubSessionGrantChars);
+            }
+            Ok(val)
+        }
+        Ok(_) => Err(DirectPipeFailure::EmptyHubToken),
+        Err(env::VarError::NotPresent) => {
+            if primary_empty {
+                Err(DirectPipeFailure::EmptyHubToken)
+            } else {
+                Err(DirectPipeFailure::MissingHubToken)
+            }
+        }
+        Err(env::VarError::NotUnicode(_)) => Err(DirectPipeFailure::NonUnicodeHubSessionGrant),
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
     args: &[String],
     cwd: &str,
@@ -372,20 +421,9 @@ fn try_direct_pipe_with<Out: Write, ErrOut: Write>(
         }
         valid => valid,
     };
-    let token = match get_env("HUB_TOKEN") {
-        Ok(val) if val.is_empty() => {
-            return DirectPipeOutcome::Fallback(DirectPipeFailure::EmptyHubToken);
-        }
-        Ok(val) if !valid_token_chars(&val) => {
-            return DirectPipeOutcome::Fallback(DirectPipeFailure::InvalidHubTokenChars);
-        }
+    let token = match resolve_direct_pipe_token(&get_env) {
         Ok(val) => val,
-        Err(env::VarError::NotPresent) => {
-            return DirectPipeOutcome::Fallback(DirectPipeFailure::MissingHubToken);
-        }
-        Err(env::VarError::NotUnicode(_)) => {
-            return DirectPipeOutcome::Fallback(DirectPipeFailure::NonUnicodeHubToken);
-        }
+        Err(failure) => return DirectPipeOutcome::Fallback(failure),
     };
 
     let wants_stdin = args.iter().any(|a| a == "--stdin");
@@ -657,269 +695,5 @@ fn main() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashMap;
-    use tempfile::TempDir;
-
-    #[test]
-    fn parses_loopback_tcp_endpoint_strictly() {
-        assert_eq!(
-            parse_loopback_tcp_endpoint("tcp://127.0.0.1:4317"),
-            Some(4317)
-        );
-        assert_eq!(parse_loopback_tcp_endpoint("tcp://127.0.0.1:0"), None);
-        assert_eq!(parse_loopback_tcp_endpoint("tcp://127.0.0.1:04317"), None);
-        assert_eq!(parse_loopback_tcp_endpoint("tcp://0.0.0.0:4317"), None);
-        assert_eq!(parse_loopback_tcp_endpoint("tcp://localhost:4317"), None);
-        assert_eq!(
-            parse_loopback_tcp_endpoint("tcp://evil.example.com:4317"),
-            None
-        );
-        assert_eq!(parse_loopback_tcp_endpoint(r"\\.\pipe\fusa-abc-hub"), None);
-
-        assert_eq!(
-            classify_win_hub_endpoint("tcp://127.0.0.1:4317"),
-            ValidatedWinHubEndpoint::LoopbackTcp(4317)
-        );
-        assert_eq!(
-            classify_win_hub_endpoint(r"\\.\pipe\fusa-abc-hub"),
-            ValidatedWinHubEndpoint::LocalNamedPipe(r"\\.\pipe\fusa-abc-hub".to_string())
-        );
-        for forbidden in [
-            "tcp://0.0.0.0:4317",
-            "tcp://localhost:4317",
-            "tcp://192.168.1.10:4317",
-            "http://127.0.0.1:4317",
-            r"\\evil-smb\pipe\fusa-hub",
-            "//evil-smb/pipe/fusa-hub",
-            r"\\?\UNC\evil\share\hub.sock",
-            r"\\.\pipe\nested\bad",
-        ] {
-            assert_eq!(
-                classify_win_hub_endpoint(forbidden),
-                ValidatedWinHubEndpoint::ForbiddenRemoteOrUrl,
-                "expected forbidden for {forbidden}"
-            );
-        }
-    }
-
-    #[test]
-    fn read_config_distinguishes_not_found_parse_error_and_permission_denied() {
-        let tmp = TempDir::new().unwrap();
-        let fake_exe = tmp.path().join("hub.exe");
-
-        let missing = read_config_from_exe(&fake_exe).unwrap_err();
-        assert!(matches!(
-            missing,
-            ConfigLoadError::ReadIo { ref source, .. } if source.kind() == io::ErrorKind::NotFound
-        ));
-        assert!(missing.headline().contains("NotFound"));
-        assert!(missing.detail_line().contains("error=NotFound"));
-
-        let json_path = tmp.path().join("hub.json");
-        fs::write(&json_path, "{invalid json").unwrap();
-        let bad_json = read_config_from_exe(&fake_exe).unwrap_err();
-        assert!(matches!(bad_json, ConfigLoadError::ParseJson { .. }));
-        assert!(bad_json.headline().contains("ParseError"));
-        assert!(bad_json.detail_line().contains("error=ParseError"));
-
-        let perm_err = ConfigLoadError::ReadIo {
-            path: json_path.clone(),
-            source: io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "access is denied (os error 5)",
-            ),
-        };
-        assert!(perm_err.headline().contains("PermissionDenied"));
-        assert!(perm_err.detail_line().contains("error=PermissionDenied"));
-
-        fs::write(
-            &json_path,
-            r#"{"node":"C:\\node\\node.exe","main":"C:\\daemon\\hub.ts","direct_pipe":true}"#,
-        )
-        .unwrap();
-        let ok = read_config_from_exe(&fake_exe).unwrap();
-        assert_eq!(ok.node, r"C:\node\node.exe");
-        assert!(ok.direct_pipe);
-    }
-
-    #[test]
-    fn direct_pipe_surfaces_real_os_errors_and_never_leaks_hub_token() {
-        let secret_token = "super_secret_hub_token_987654321";
-        let pipe = r"\\.\pipe\fusa-123456789abc-hub";
-        let env_map: HashMap<&str, String> = [
-            ("HUB_SOCK", pipe.to_string()),
-            ("HUB_TOKEN", secret_token.to_string()),
-        ]
-        .into_iter()
-        .collect();
-        let get_env = |k: &str| env_map.get(k).cloned().ok_or(env::VarError::NotPresent);
-
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let outcome = try_direct_pipe_with(
-            &["status".to_string()],
-            r"C:\repo",
-            get_env,
-            || Ok(Vec::new()),
-            |ep, _tok, _req| {
-                Err(DirectPipeFailure::ConnectNamedPipe {
-                    endpoint: ep.display_endpoint(),
-                    source: io::Error::from_raw_os_error(5),
-                })
-            },
-            (&mut stdout, &mut stderr),
-        );
-
-        let failure = match outcome {
-            DirectPipeOutcome::Fallback(f) => f,
-            DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
-        };
-        let diag = format_failure_diagnostic(
-            Ok(Path::new(r"C:\Users\alice\.agent-hub\run\bin\hub.exe")),
-            &ConfigLoadError::ReadIo {
-                path: PathBuf::from(r"C:\Users\alice\.agent-hub\run\bin\hub.json"),
-                source: io::Error::new(io::ErrorKind::PermissionDenied, "access denied"),
-            },
-            HubEnvSummary {
-                hub_sock: EnvPresence::Present,
-                hub_token: EnvPresence::Present,
-            },
-            &failure,
-        );
-        assert!(diag.contains(r"exe: C:\Users\alice\.agent-hub\run\bin\hub.exe"));
-        assert!(diag.contains("PermissionDenied"));
-        assert!(diag.contains("HUB_SOCK=present HUB_TOKEN=present"));
-        assert!(diag.contains("stage=connect_named_pipe"));
-        assert!(diag.contains("os_error=5"));
-        assert!(diag.contains(pipe));
-        assert!(
-            !diag.contains(secret_token),
-            "diagnostic output leaked HUB_TOKEN: {diag}"
-        );
-    }
-
-    #[test]
-    fn direct_pipe_reports_invalid_token_and_missing_env_without_leaking_values() {
-        let bad_token = "secret_with spaces_and_newline\r\n";
-        let env_map: HashMap<&str, String> = [
-            ("HUB_SOCK", "tcp://127.0.0.1:4317".to_string()),
-            ("HUB_TOKEN", bad_token.to_string()),
-        ]
-        .into_iter()
-        .collect();
-
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let outcome = try_direct_pipe_with(
-            &["status".to_string()],
-            r"C:\repo",
-            |k| env_map.get(k).cloned().ok_or(env::VarError::NotPresent),
-            || Ok(Vec::new()),
-            |_, _, _| panic!("connector must not run with invalid token"),
-            (&mut stdout, &mut stderr),
-        );
-
-        let failure = match outcome {
-            DirectPipeOutcome::Fallback(f) => f,
-            DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
-        };
-        let line = failure.detail_line();
-        assert_eq!(line, "stage=env_check reason=hub_token_invalid_chars");
-        assert!(!line.contains("secret_with"));
-
-        let missing_sock = try_direct_pipe_with(
-            &["status".to_string()],
-            r"C:\repo",
-            |_| Err(env::VarError::NotPresent),
-            || Ok(Vec::new()),
-            |_, _, _| panic!("connector must not run without HUB_SOCK"),
-            (&mut stdout, &mut stderr),
-        );
-        match missing_sock {
-            DirectPipeOutcome::Fallback(f) => {
-                assert_eq!(f.detail_line(), "stage=env_check reason=hub_sock_missing");
-            }
-            DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
-        }
-    }
-
-    #[test]
-    fn direct_pipe_reports_pipe_io_and_http_response_failures_and_preserves_timeout() {
-        let env_map: HashMap<&str, String> = [
-            ("HUB_SOCK", "tcp://127.0.0.1:4317".to_string()),
-            ("HUB_TOKEN", "valid_token_123".to_string()),
-        ]
-        .into_iter()
-        .collect();
-        let get_env = |k: &str| env_map.get(k).cloned().ok_or(env::VarError::NotPresent);
-
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let timeout_outcome = try_direct_pipe_with(
-            &["status".to_string()],
-            r"C:\repo",
-            get_env,
-            || Ok(Vec::new()),
-            |ep, _, _| {
-                Err(DirectPipeFailure::PipeHttpIo {
-                    endpoint: ep.display_endpoint(),
-                    source: io::Error::new(io::ErrorKind::TimedOut, "timed out"),
-                })
-            },
-            (&mut stdout, &mut stderr),
-        );
-        assert!(matches!(timeout_outcome, DirectPipeOutcome::Exit(1)));
-        assert!(String::from_utf8_lossy(&stderr).contains("超时"));
-
-        stderr.clear();
-        let not_found = try_direct_pipe_with(
-            &["status".to_string()],
-            r"C:\repo",
-            get_env,
-            || Ok(Vec::new()),
-            |_, _, _| Ok((404, b"not found".to_vec())),
-            (&mut stdout, &mut stderr),
-        );
-        match not_found {
-            DirectPipeOutcome::Fallback(f) => {
-                assert_eq!(
-                    f.detail_line(),
-                    "stage=http_response endpoint=tcp://127.0.0.1:4317 status=404"
-                );
-            }
-            DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
-        }
-
-        let bad_resp = try_direct_pipe_with(
-            &["status".to_string()],
-            r"C:\repo",
-            get_env,
-            || Ok(Vec::new()),
-            |_, _, _| Ok((502, b"bad gateway".to_vec())),
-            (&mut stdout, &mut stderr),
-        );
-        match bad_resp {
-            DirectPipeOutcome::Fallback(f) => {
-                let line = f.detail_line();
-                assert!(line.contains("stage=http_response"));
-                assert!(line.contains("status=502"));
-            }
-            DirectPipeOutcome::Exit(code) => panic!("expected Fallback, got Exit({code})"),
-        }
-
-        let help_outcome = try_direct_pipe_with(
-            &["--help".to_string()],
-            ".",
-            read_env_var,
-            || Ok(Vec::new()),
-            |_, _, _| unreachable!(),
-            (&mut stdout, &mut stderr),
-        );
-        assert!(matches!(
-            help_outcome,
-            DirectPipeOutcome::Fallback(DirectPipeFailure::SkippedHelp)
-        ));
-    }
-}
+#[path = "hub/tests.rs"]
+mod tests;

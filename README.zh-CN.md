@@ -197,7 +197,7 @@ hub caps                                                   # 查看当前项目�
 ### 权限与沙箱边界
 
 - **普通 Worker**：在系统原生沙箱内（macOS `sandbox-exec`、Linux `bubblewrap`、Windows `fusa-run.exe`）运行，受保护根目录下只能写入自己的工作副本，读不到数据目录中的账本、令牌与私钥，也不能连接管理接口（详见 [docs/write-scope.md](docs/write-scope.md)）。
-- **只读 Worker**：除私有临时目录和必要厂商运行路径外全盘禁写，并拦截读取 SSH、云厂商、各家 CLI 凭据与 `.env` 文件（详见 [docs/readonly-worker-design.md](docs/readonly-worker-design.md)）。在 Windows 上，需要 Bellwood 外层沙箱的只读 Worker 会在 Windows 11 24H2 及更新版本且探测通过时使用 `@microsoft/mxc-sdk` ProcessContainer；当 MXC 不可用（含旧版 Windows）时，Bellwood 默认失败关闭并拒绝启动这些只读会话，不再降级为受限令牌或工具层检查。Codex（`codex`）属于例外：其只读 Worker 直接使用 Codex 自带的只读沙箱，无需 MXC 仍可运行。
+- **只读 Worker**：除私有临时目录和必要厂商运行路径外全盘禁写，并拦截读取 SSH、云厂商、各家 CLI 凭据与 `.env` 文件（详见 [docs/readonly-worker-design.md](docs/readonly-worker-design.md)）。在 Windows 上，所有厂商的只读 Worker（含 `codex` 与 `claude`）均在 Windows 11 24H2 及更新版本且探测通过时使用 Bellwood 外层 `@microsoft/mxc-sdk` ProcessContainer；当 MXC 不可用（含旧版 Windows）时，Bellwood 默认失败关闭并拒绝启动只读会话，不再降级为受限令牌或工具层检查。
 - **需人工确认的桌面操控例外（仅 macOS）**：明确挂载 Computer Use 能力的 Worker 可申请 `--no-outer-sandbox` 以避开嵌套沙箱冲突，但必须等待你在网页端当面点击批准后才开工，且每次控制新的桌面应用都需逐应用批准，该 Worker 结束即失效。
 - **项目经理与本机网络**：项目经理以当前系统用户身份运行，不进外层沙箱；本机网页默认仅监听 `127.0.0.1`。完整威胁模型与私密漏洞报告渠道见 [SECURITY.md](SECURITY.md)。
 

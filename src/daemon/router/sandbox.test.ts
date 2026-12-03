@@ -11,6 +11,7 @@ import {
   type AgentSessionRow,
 } from "../../shared/index.ts";
 import {
+  assertRouterSessionSandbox,
   cleanupRouterLaunchDir,
   createRouterSandboxGuard,
   ensureRouterHomeDir,
@@ -221,5 +222,39 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
     guard.unbind(901);
     expect(guard.commandOf(901)).toBeNull();
     expect(() => guard.assertCanDispatch(901, "assistant")).toThrow(/已过期|未绑定/);
+  });
+
+  it("V-10 & V-08: assertRouterSessionSandbox compares Windows paths case-insensitively and prepareRouterSandboxLaunch forwards env and platform", () => {
+    const winRouterHome = "C:\\Users\\Alice\\.agent-hub\\state\\router-home";
+    const winSession = makeAssistantSession({ cwd: "c:/users/alice/.agent-hub/state/router-home" });
+    expect(() => assertRouterSessionSandbox(winSession, winRouterHome)).not.toThrow();
+
+    const customDshHome = join(root, "custom-dsh");
+    const customCodexHome = join(root, "custom-codex");
+    mkdirSync(customDshHome, { recursive: true });
+    mkdirSync(customCodexHome, { recursive: true });
+
+    const session = makeAssistantSession({ vendor: "claude" });
+    const files = prepareRouterSandboxLaunch(session, {
+      launchDir,
+      dataDir,
+      stateDir,
+      homeDir,
+      env: { DSH_HOME: customDshHome, CODEX_HOME: customCodexHome },
+      platform: "win32",
+      osSandboxed: true,
+      tokens: { issue: () => "tok-router-win" },
+      hubSock: "\\\\.\\pipe\\fusa-router-hub",
+      hubBinDir,
+      tmpDir: sessionTmpDir,
+    });
+    expect(files.readonly?.secretPaths).toContain(join(customCodexHome, "auth.json"));
+    expect(files.readonly?.secretPaths).toContain(join(customDshHome, ".credentials.yaml"));
+    expect(files.settingsFile).toBeDefined();
+    const parsedSettings = JSON.parse(readFileSync(files.settingsFile!, "utf8")) as {
+      sandbox?: { enabled?: boolean; network?: { allowUnixSockets?: string[] } };
+    };
+    expect(parsedSettings.sandbox?.enabled).toBe(false);
+    expect(parsedSettings.sandbox?.network?.allowUnixSockets).toEqual([]);
   });
 });

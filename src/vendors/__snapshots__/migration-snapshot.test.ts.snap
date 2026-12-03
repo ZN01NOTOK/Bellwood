@@ -2048,6 +2048,8 @@ exports[`迁移前快照：声明表 > VENDOR_HOME_PATHS 1`] = `
       ".gemini",
     ],
     "readonlySecrets": [
+      ".gemini/antigravity-cli/antigravity-oauth-token",
+      ".gemini/jetski-standalone-oauth-token",
       ".gemini/oauth_creds.json",
       ".gemini/mcp-oauth-tokens.json",
     ],

@@ -17,7 +17,7 @@ Bellwood drives eight official coding-agent CLIs through one plugin contract so 
 | Vendor ID | CLI binary | Wire protocol | System-prompt channel | Read-only write guard |
 | --- | --- | --- | --- | --- |
 | `claude` | `claude` | `stream-json` stdio (`--input-format stream-json --output-format stream-json`) | Resident (`--append-system-prompt-file`) | Native (`claude` sandbox; MXC on Windows) |
-| `codex` | `codex` | `codex app-server` JSON-RPC stdio | Resident (`baseInstructions` / `developerInstructions`) | Native (`default_permissions` profile) |
+| `codex` | `codex` | `codex app-server` JSON-RPC stdio | Resident (`baseInstructions` / `developerInstructions`) | Native (`default_permissions` on macOS/Linux; MXC on Windows) |
 | `agy` | `agy` | Headless JSON stream (`--print`) | Resident (`--add-dir` isolated rule folder in `state/launch/<id>`) | Outer OS sandbox |
 | `pi` | `pi` (`@earendil-works/pi-coding-agent`) | `--mode rpc` JSON stdio | Resident (`--append-system-prompt`) | Outer OS sandbox + `--exclude-tools edit,write --no-mcp` |
 | `deepseek` | `dsh` (`@deepseek-ai/dsh`) | ACP (`@agentclientprotocol/sdk`) | Resident (`--patch` `system-prompt.config.personaSuffix`) | Outer OS sandbox + ACP permission gate |

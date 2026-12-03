@@ -158,9 +158,9 @@ Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
 ### Child processes are tracked and gone before cleanup
 
-Trigger: `src/daemon/driver/**`, `src/daemon/handover/**`, `src/daemon/setup/**`, `src/daemon/provider-manager/**`, `src/daemon/terminal/**`, `src/vendors/_common/setup/**`, `src/daemon/process-ledger.ts`, `test/e2e/harness.ts`, `test/spawn-guard.ts`, `test/smoke/**`, `src/daemon/self-reload.ts`, `scripts/test-related.ts`
+Trigger: `src/daemon/driver/**`, `src/daemon/git/gh.ts`, `src/daemon/git/git.ts`, `src/daemon/handover/**`, `src/daemon/open-file.ts`, `src/daemon/pick-folder.ts`, `src/daemon/platform/**`, `src/daemon/setup/**`, `src/daemon/provider-manager/**`, `src/daemon/terminal/**`, `src/vendors/_common/setup/**`, `src/daemon/process-ledger.ts`, `test/e2e/harness.ts`, `test/spawn-guard.ts`, `test/smoke/**`, `src/daemon/self-reload.ts`, `scripts/test-related.ts`
 
-Check: A `close()` that aborts child processes (such as version or credential probes) passes an `AbortSignal` and waits for each child to emit `close` before resolving. Tests stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME`, never hiding `ENOTEMPTY` behind `rmSync` retries. Check cancellation and immediate retry while a child is still running.
+Check: New long-lived child processes inside allowlisted raw-spawn modules or PTY drivers go through `trackChild` or `processLedger.track` (or exit with the daemon), so a crash leaves nothing behind after the next start. A `close()` that aborts child processes (such as version or credential probes) passes an `AbortSignal` and waits for each child to emit `close` before resolving. Tests stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME`, never hiding `ENOTEMPTY` behind `rmSync` retries. Check cancellation and immediate retry while a child is still running.
 
 Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
 
@@ -168,7 +168,7 @@ Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
 
 Trigger: `**/*.test.ts`, `**/*.test.tsx`, `test/**`
 
-Check: Wait for an observable event or advance fake timers instead of sleeping on real time. Pin dates used in formatting or comparisons. Check that each timeout leaves twice the slowest observed CI runtime, use the observable cause of a slowdown for performance assertions, and verify platform skips distinguish a permission refusal from a missing prerequisite.
+Check: Wait for an observable event or advance fake timers instead of sleeping on real time. Pin dates used in formatting or comparisons. Trace timing helpers to what they measure and check that each timeout leaves twice the slowest observed CI runtime, use the observable cause of a slowdown for performance assertions, and verify platform skips distinguish a permission refusal from a missing prerequisite.
 
 Seen in: `12633961`, `d82bae28`, #397, `d5b74cfd`, `0164074a`, #536
 
@@ -190,7 +190,7 @@ Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`
 
 ### Launch fingerprints stay stable across unrelated sessions and background edits
 
-Trigger: `src/daemon/launch.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/side-chat-memory.ts`, `src/shared/launch.ts`, `src/shared/readonly-policy.ts`
+Trigger: `src/daemon/launch.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/side-chat-memory.ts`, `src/shared/launch.ts`, `src/shared/readonly-policy.ts`
 
 Check: Verify that every input hashed into `launchFingerprint` (prompt prefix, settings, skills, `readonlyPolicy`, `dataDirDenied`) depends only on this session's own configuration, never on sibling sessions, directory listings under `state/`, or routine background edits (such as memory or external plugin updates) that would kill and relaunch live sessions on the next `deliverNext`.
 

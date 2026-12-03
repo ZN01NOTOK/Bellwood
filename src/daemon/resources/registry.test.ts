@@ -60,6 +60,7 @@ const OWNER_TAG_PREFILTER = /ENV_SESSION_OWNER_TAG|OwnerTag|OwnerToken|:\$\{[^}]
 const WRAPPERS = new Set([
   "ParenthesizedExpression",
   "TSAsExpression",
+  "TSInstantiationExpression",
   "TSNonNullExpression",
   "TSSatisfiesExpression",
   "TSTypeAssertion",
@@ -558,6 +559,7 @@ function checkAllowlistedCreateRequire(
 function findDynamicModuleLoaderViolations(
   sources: ReadonlyMap<string, string>,
   allowlist: Readonly<Record<string, ReadonlySet<string>>> = DYNAMIC_MODULE_LOADER_ALLOWLIST,
+  dynamicImportAllowlist: ReadonlySet<string> = DYNAMIC_IMPORT_EXPRESSION_ALLOWLIST,
 ): string[] {
   const violations: string[] = [];
   for (const [file, source] of sources) {
@@ -588,7 +590,7 @@ function findDynamicModuleLoaderViolations(
       }
     }
     for (const { spec } of imports) {
-      if (spec === undefined && !DYNAMIC_IMPORT_EXPRESSION_ALLOWLIST.has(file)) {
+      if (spec === undefined && !dynamicImportAllowlist.has(file)) {
         violations.push(`${file} uses a non-static dynamic import() outside DYNAMIC_IMPORT_EXPRESSION_ALLOWLIST`);
       } else if (spec !== undefined && NODE_MODULE_SPECIFIERS.has(spec)) {
         violations.push(`${file} dynamically imports ${spec}`);
@@ -1250,6 +1252,14 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       expect(source, `missing allowlisted file ${file}`).toBeDefined();
       expect(findDynamicModuleLoaderViolations(new Map([[file, source!]]), {}), `stale allowlist entry ${file}`).not.toEqual([]);
     }
+    for (const file of DYNAMIC_IMPORT_EXPRESSION_ALLOWLIST) {
+      const source = sources.get(file);
+      expect(source, `missing dynamic-import allowlisted file ${file}`).toBeDefined();
+      expect(
+        findDynamicModuleLoaderViolations(new Map([[file, source!]]), DYNAMIC_MODULE_LOADER_ALLOWLIST, new Set()),
+        `stale dynamic-import allowlist entry ${file}`,
+      ).not.toEqual([]);
+    }
   });
 
   it("blocks node:module, Module.createRequire, getBuiltinModule, bare require, and dynamic imports outside allowlists", () => {
@@ -1312,6 +1322,9 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/platform/pty.ts", 'import { Module } from "node:module"; export const x = () => Module.createRequire(import.meta.url)("node:child_process");', "imports disallowed binding from node:module"],
       ["src/daemon/platform/pty.ts", 'export const x = () => process.getBuiltinModule("node:child_process");', "references getBuiltinModule"],
       ["src/daemon/platform/win32/mxc-readonly.ts", 'import { createRequire } from "node:module"; const r = createRequire(import.meta.url); export const x = () => r("@lydell/node-pty");', "loads disallowed module @lydell/node-pty via createRequire"],
+      ["src/vendors/load.ts", 'import { createRequire } from "node:module"; export const x = () => createRequire(import.meta.url)("node:child_process");', "imports node:module outside DYNAMIC_MODULE_LOADER_ALLOWLIST"],
+      ["src/vendors/load.ts", 'export const x = () => process.getBuiltinModule<"node:child_process">("node:child_process");', "references getBuiltinModule"],
+      ["src/vendors/load.ts", 'export const x = () => require("node:child_process");', "calls bare require(node:child_process)"],
     ];
     for (const [file, source, expectedFragment] of allowlistAbuse) {
       expect(findDynamicModuleLoaderViolations(new Map([[file, source]])), `${file}: ${expectedFragment}`).toEqual([

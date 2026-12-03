@@ -403,4 +403,63 @@ if (process.argv[2] === "acp" && process.argv[3] === "--login") {
       "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_fb",
     );
   });
+
+  it("uses agy acp authenticate (loopback) for oauth-personal on headless Linux when loopbackBridge is true", async () => {
+    const argvLogFile = join(dir, "agy-bridge-argv.jsonl");
+    const envLogFile = join(dir, "agy-bridge-env.json");
+    const fakeAgy = writeExecutableNodeScript(
+      join(dir, "agy"),
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+const { spawnSync } = require("node:child_process");
+const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
+fs.appendFileSync(${JSON.stringify(argvLogFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+fs.writeFileSync(${JSON.stringify(envLogFile)}, JSON.stringify({
+  DISPLAY: process.env.DISPLAY ?? null,
+  SSH_CONNECTION: process.env.SSH_CONNECTION ?? null,
+}));
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    out({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+  } else if (msg.method === "authenticate") {
+    if (process.env.BROWSER) {
+      spawnSync(process.env.BROWSER, ["https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A51999%2Foauth-callback&state=st_bridge_personal"], { stdio: "ignore" });
+    }
+    out({ jsonrpc: "2.0", id: msg.id, result: { authenticated: true } });
+  }
+});
+`,
+    );
+
+    const { ctx } = makeCtx({
+      platform: "linux",
+      env: () => ({ HOME: dir, PATH: process.env.PATH, SSH_CONNECTION: "1.2.3.4 22 5.6.7.8 22" }),
+      executablePath: () => fakeAgy,
+    });
+
+    let capturedUrl: string | null = null;
+    await agySetupAdapter.startAuthFlow!(
+      ctx,
+      { methodId: "browser", variantId: "oauth-personal", remoteHint: true, loopbackBridge: true },
+      {
+        onAuthorizeUrl: (url) => {
+          capturedUrl = url;
+        },
+        onDeviceCode: () => {},
+        onUserInput: () => {},
+      },
+      AbortSignal.timeout(15_000),
+    );
+
+    expect(readJsonLog<string[]>(argvLogFile)).toEqual([["acp"]]);
+    expect(JSON.parse(readFileSync(envLogFile, "utf8"))).toEqual({
+      DISPLAY: ":0",
+      SSH_CONNECTION: null,
+    });
+    expect(capturedUrl).toBe(
+      "https://accounts.google.com/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A51999%2Foauth-callback&state=st_bridge_personal",
+    );
+  });
 });

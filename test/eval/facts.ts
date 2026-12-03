@@ -2,6 +2,8 @@
 // Graph structure is read in one place so schema updates stay localized here.
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { CHECKLIST_REMINDER_EVENT } from "../../src/shared/domain.ts";
+import { DB_BUSY_TIMEOUT_MS } from "../../src/shared/limits.ts";
 import { claudeTranscriptPath } from "../../src/vendors/claude/transcript.ts";
 import { readJsonLog } from "../append-log.ts";
 import type { Facts, FactGraph, FactMemory, FactMessage, FactPeer, FactTool, FactWorker, GhCall, RecordedCall, TrialMetrics, TurnUsage, UsageSnapshot } from "./types.ts";
@@ -32,7 +34,7 @@ type Row = Record<string, unknown>;
 
 /** 这次试跑自己的账本（临时数据目录里的，不是用户的）：守护进程开着时也要能读（WAL），所以不用只读模式打开；只跑 SELECT。 */
 function openTrialDb(file: string): DatabaseSync {
-  return new DatabaseSync(file);
+  return new DatabaseSync(file, { timeout: DB_BUSY_TIMEOUT_MS });
 }
 const num = (v: unknown) => Number(v);
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
@@ -367,6 +369,95 @@ export function listWorkers(dbFile: string, pmConversationId: number): Array<{ i
   const db = openTrialDb(dbFile);
   try {
     return db.prepare("SELECT id, title, task FROM workers WHERE pm_conversation_id = ? ORDER BY id").all(pmConversationId) as Array<{ id: number; title: string; task: string }>;
+  } finally {
+    db.close();
+  }
+}
+
+const CHECKLIST_REMINDER_PREDICATE =
+  `(m.sender IS 'system' AND CASE WHEN json_valid(m.meta) THEN json_extract(m.meta, '$.event') IS '${CHECKLIST_REMINDER_EVENT}' ELSE 0 END)`;
+const RIDER_ACTION_PREDICATE =
+  "(type IS 'session.send' AND CASE WHEN json_valid(params) THEN json_extract(params, '$.rider') IS 1 ELSE 0 END)";
+const SESSION_ACTIVE_CLAUSE = "(s.id IS NULL OR COALESCE(s.status, '') NOT IN ('ended', 'broken'))";
+
+/** Checks durable ledger queues for unsettled work, ignoring checklist riders and Workers awaiting sandbox approval. */
+export function hasPendingLedgerWork(dbFile: string): boolean {
+  const db = openTrialDb(dbFile);
+  try {
+    const hasSandboxApprovals = hasTable(db, "worker_sandbox_approvals");
+    const notHeldForApproval = (workerCol: string) =>
+      hasSandboxApprovals
+        ? ` AND NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = ${workerCol} AND a.status = 'pending')`
+        : "";
+
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM messages m
+           LEFT JOIN agent_sessions s ON s.id = m.session_id
+           WHERE m.status IN ('queued', 'delivered', 'processing')
+             AND ${SESSION_ACTIVE_CLAUSE}
+             AND NOT ${CHECKLIST_REMINDER_PREDICATE}${notHeldForApproval("m.worker_id")}
+           LIMIT 1`,
+        )
+        .get() !== undefined
+    ) {
+      return true;
+    }
+
+    if (
+      hasTable(db, "actions") &&
+      db.prepare(`SELECT 1 FROM actions WHERE status IN ('pending', 'running') AND NOT ${RIDER_ACTION_PREDICATE} LIMIT 1`).get() !== undefined
+    ) {
+      return true;
+    }
+
+    if (
+      hasTable(db, "workers") &&
+      db
+        .prepare(`SELECT 1 FROM workers w WHERE w.status = 'open' AND w.workspace = 'worktree' AND w.base_commit IS NULL${notHeldForApproval("w.id")} LIMIT 1`)
+        .get() !== undefined
+    ) {
+      return true;
+    }
+
+    if (
+      hasTable(db, "turns") &&
+      db
+        .prepare(`SELECT 1 FROM turns t LEFT JOIN agent_sessions s ON s.id = t.session_id WHERE t.status = 'running' AND ${SESSION_ACTIVE_CLAUSE} LIMIT 1`)
+        .get() !== undefined
+    ) {
+      return true;
+    }
+
+    if (hasTable(db, "turn_completions") && db.prepare("SELECT 1 FROM turn_completions LIMIT 1").get() !== undefined) {
+      return true;
+    }
+
+    if (
+      hasTable(db, "turn_background_waits") &&
+      db
+        .prepare(`SELECT 1 FROM turn_background_waits b LEFT JOIN agent_sessions s ON s.id = b.session_id WHERE ${SESSION_ACTIVE_CLAUSE} LIMIT 1`)
+        .get() !== undefined
+    ) {
+      return true;
+    }
+
+    if (
+      hasTable(db, "session_background_tasks") &&
+      db
+        .prepare(
+          `SELECT 1 FROM session_background_tasks b
+           LEFT JOIN agent_sessions s ON s.id = b.session_id
+           WHERE b.count > 0 AND ${SESSION_ACTIVE_CLAUSE}
+           LIMIT 1`,
+        )
+        .get() !== undefined
+    ) {
+      return true;
+    }
+
+    return false;
   } finally {
     db.close();
   }

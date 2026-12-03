@@ -42,6 +42,14 @@ function makeDeviceView(info: DeviceInfo, status: DeviceView["status"] = "online
   return { key: info.self ? "" : info.id, info, state: initialState, status, lastOnlineAt: 1_000 };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
 function makeMixedProviders(): ProvidersStatusResponse {
   const [v0, v1, v2, v3, v4, v5] = AGENT_VENDORS;
   const items: ProviderStatusItem[] = [
@@ -1971,7 +1979,7 @@ describe("桌面端 Settings → Providers", () => {
     expect(within(detail).queryByRole("button", { name: "Continue in browser" })).toBeNull();
   });
 
-  it("P1-5: narrow desktop left-nav Providers click resets drill-down and cancels active sign-in; switching tabs closes Vendor sync", async () => {
+  it("P1-5: narrow desktop left-nav Providers click resets drill-down and cancels active sign-in; switching tabs preserves Vendor sync until active Providers tab click", async () => {
     const user = userEvent.setup();
     const api = new FakeApi(makeSnapshot({}));
     let mixed = makeMixedProviders();
@@ -2332,5 +2340,284 @@ describe("桌面端 Settings → Providers", () => {
     expect(within(addPane).getByRole("heading", { name: "Add" })).toBeVisible();
     expect(within(addPane).queryByRole("heading", { name: "Sign in" })).toBeNull();
     expect(within(addPane).getByRole("combobox", { name: "Model provider" })).toHaveTextContent("Google");
+  });
+
+  it("in-flight OAuth cancelAuth never triggers a second window.open after switching tabs back to Providers", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v1 = AGENT_VENDORS[1]!;
+    const gateCancel = deferred<{ status: number; body: ProviderStatusItem }>();
+    const start = api.providerAuthStart;
+    api.providerAuthStart = async (...args) => {
+      const reply = await start(...args);
+      const updated = reply.body as ProviderStatusItem;
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === updated.vendor ? updated : p)) };
+      return reply;
+    };
+    api.providerAuthCancel = async () => gateCancel.promise;
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo)],
+      onChanged: vi.fn(),
+    };
+    function StatefulSettings() {
+      const [section, setSection] = useState<SettingsDialogSection>("providers");
+      return (
+        <SettingsDialogFixture
+          open
+          section={section}
+          onSectionChange={setSection}
+          onOpenChange={() => {}}
+          notify={notify}
+          devices={devices}
+        />
+      );
+    }
+
+    render(<StatefulSettings />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(detail).getByRole("button", { name: "Continue in browser" }));
+    expect(await within(detail).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`))).toHaveLength(1));
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const panelBack = await screen.findByRole("tabpanel", { name: "Providers" });
+    const detailBack = await within(panelBack).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(await within(detailBack).findByRole("button", { name: "Continue in browser" })).toBeVisible();
+
+    const clearedItem: ProviderStatusItem = {
+      ...mixed.providers.find((p) => p.vendor === v1)!,
+      authFlow: null,
+    };
+    mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === v1 ? clearedItem : p)) };
+    await act(async () => {
+      gateCancel.resolve({ status: 200, body: clearedItem });
+      await gateCancel.promise;
+    });
+    expect(openSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("in-flight OAuth cancelAuth never triggers a second window.open after Done and immediate reopen, and stale cancel does not clobber a newer flow", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v1 = AGENT_VENDORS[1]!;
+    let startCount = 0;
+    const gateCancel = deferred<{ status: number; body: ProviderStatusItem }>();
+    const makeFlowItem = (flowId: string, authorizeUrl: string): ProviderStatusItem => ({
+      ...mixed.providers.find((p) => p.vendor === v1)!,
+      authFlow: {
+        flowId,
+        methodId: "browser",
+        phase: "waiting_browser",
+        authorizeUrl,
+        verificationUrl: null,
+        userCode: null,
+        manualInput: "code_or_callback",
+        error: null,
+        ownedByOtherClient: false,
+        expiresAt: Date.now() + 300_000,
+      },
+    });
+    api.providerAuthStart = async () => {
+      startCount += 1;
+      const updated = makeFlowItem(`flow-reopen-${startCount}`, `https://example.test/oauth-${startCount}`);
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === v1 ? updated : p)) };
+      return { status: 200, body: updated };
+    };
+    api.providerAuthCancel = async () => gateCancel.promise;
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(detail).getByRole("button", { name: "Continue in browser" }));
+    expect(await within(detail).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(within(detail).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`))).toHaveLength(1));
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const reopened = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(await within(reopened).findByRole("button", { name: "Continue in browser" })).toBeVisible();
+
+    await user.click(within(reopened).getByRole("button", { name: "Continue in browser" }));
+    expect(await within(reopened).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(openSpy).toHaveBeenCalledTimes(2);
+    expect(openSpy).toHaveBeenLastCalledWith("https://example.test/oauth-2", "_blank", "noopener,noreferrer");
+
+    const staleCleared: ProviderStatusItem = {
+      ...mixed.providers.find((p) => p.vendor === v1)!,
+      authFlow: null,
+    };
+    await act(async () => {
+      gateCancel.resolve({ status: 200, body: staleCleared });
+      await gateCancel.promise;
+    });
+    expect(within(reopened).getByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+    expect(openSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes providerSheet when Scan starts or vendor.preview arrives across tab switches so stale detail never obscures Vendor sync", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    api.providersStatus = () => ({ status: 200, body: makeMixedProviders() });
+    const gateScan1 = deferred<{ status: number; body: { scannedAt: number; truncated: boolean; mcpServers: []; skills: []; nonSyncable: [] } }>();
+    const gateScan2 = deferred<{ status: number; body: { scannedAt: number; truncated: boolean; mcpServers: []; skills: []; nonSyncable: [] } }>();
+    let scanIndex = 0;
+    api.vendorSyncPreview = () => {
+      scanIndex += 1;
+      return scanIndex === 1 ? gateScan1.promise : gateScan2.promise;
+    };
+    api.install();
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo)],
+      onChanged: vi.fn(),
+    };
+    function StatefulSettings() {
+      const [section, setSection] = useState<SettingsDialogSection>("providers");
+      return (
+        <SettingsDialogFixture
+          open
+          section={section}
+          onSectionChange={setSection}
+          onOpenChange={() => {}}
+          notify={notify}
+          devices={devices}
+        />
+      );
+    }
+
+    render(<StatefulSettings />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    expect(await within(panel).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+
+    await user.click(within(panel).getByRole("button", { name: "Scan…" }));
+    expect(within(panel).queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await act(async () => {
+      gateScan1.resolve({ status: 200, body: { scannedAt: 1, truncated: false, mcpServers: [], skills: [], nonSyncable: [] } });
+      await gateScan1.promise;
+    });
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const panelBack1 = await screen.findByRole("tabpanel", { name: "Providers" });
+    expect(await within(panelBack1).findByRole("region", { name: "Vendor sync" })).toBeVisible();
+    expect(within(panelBack1).queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
+
+    await user.click(within(panelBack1).getByRole("button", { name: "Done" }));
+    await user.click(within(panelBack1).getByRole("button", { name: "Scan…" }));
+    await user.click(within(within(panelBack1).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    expect(await within(panelBack1).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await act(async () => {
+      gateScan2.resolve({ status: 200, body: { scannedAt: 2, truncated: false, mcpServers: [], skills: [], nonSyncable: [] } });
+      await gateScan2.promise;
+    });
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const panelBack2 = await screen.findByRole("tabpanel", { name: "Providers" });
+    expect(await within(panelBack2).findByRole("region", { name: "Vendor sync" })).toBeVisible();
+    expect(within(panelBack2).queryByRole("region", { name: vendorLabel(v0) })).toBeNull();
+  });
+
+  it("restores focus to the provider row after completeSignIn and completeAccountClose following a tab-switch remount", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v0 = AGENT_VENDORS[0]!;
+    const v1 = AGENT_VENDORS[1]!;
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.providerAuthApiKey = () => {
+      const updated: ProviderStatusItem = {
+        ...mixed.providers.find((p) => p.vendor === v1)!,
+        availability: "available",
+        accountSummary: "API key",
+        canSignOut: true,
+      };
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === v1 ? updated : p)) };
+      return { status: 200, body: updated };
+    };
+    api.providerAuthLogout = () => {
+      const updated: ProviderStatusItem = {
+        ...mixed.providers.find((p) => p.vendor === v0)!,
+        availability: "signed_out",
+        accountSummary: null,
+        canSignOut: false,
+      };
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === v0 ? updated : p)) };
+      return { status: 200, body: updated };
+    };
+    api.install();
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo)],
+      onChanged: vi.fn(),
+    };
+    function StatefulSettings() {
+      const [section, setSection] = useState<SettingsDialogSection>("providers");
+      return (
+        <SettingsDialogFixture
+          open
+          section={section}
+          onSectionChange={setSection}
+          onOpenChange={() => {}}
+          notify={notify}
+          devices={devices}
+        />
+      );
+    }
+
+    render(<StatefulSettings />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const panelAfterSignInRemount = await screen.findByRole("tabpanel", { name: "Providers" });
+    const signInDetail = await within(panelAfterSignInRemount).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(signInDetail).getByRole("tab", { name: "API key" }));
+    await user.type(within(signInDetail).getByPlaceholderText("AIza..."), "AIza-ok");
+    await user.click(within(signInDetail).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(within(panelAfterSignInRemount).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    const v1Button = within(within(panelAfterSignInRemount).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Account/ });
+    expect(document.activeElement).toBe(v1Button);
+
+    await user.click(within(within(panelAfterSignInRemount).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    expect(await within(panelAfterSignInRemount).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const panelAfterAccountRemount = await screen.findByRole("tabpanel", { name: "Providers" });
+    const accountDetail = await within(panelAfterAccountRemount).findByRole("region", { name: vendorLabel(v0) });
+    await user.click(within(accountDetail).getByRole("button", { name: "Sign out" }));
+    await user.click(within(accountDetail).getByRole("button", { name: "Sign out" }));
+    await waitFor(() => expect(within(panelAfterAccountRemount).queryByRole("region", { name: vendorLabel(v0) })).toBeNull());
+    const v0Button = within(within(panelAfterAccountRemount).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Sign in/ });
+    expect(document.activeElement).toBe(v0Button);
   });
 });

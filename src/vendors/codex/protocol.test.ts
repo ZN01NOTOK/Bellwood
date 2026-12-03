@@ -187,7 +187,7 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
 
   it("outerReadonlySandbox=true (win32 MXC)：去掉内层 hub_readonly 文件系统档、保留 MCP 门控、线程设 danger-full-access 并保留桥接后的 HUB_SOCK", () => {
     const p = policy({ extraAllow: ["slack/post_note"], deny: ["jenkins/build", "amplitude/*"] });
-    const cfg = codexReadonlyConfig(p, { outerReadonlySandbox: true } as never);
+    const cfg = codexReadonlyConfig(p, { outerReadonlySandbox: true });
     expect(cfg["default_permissions"]).toBeUndefined();
     expect(Object.keys(cfg).some((k) => k.startsWith("permissions.hub_readonly."))).toBe(false);
     expect(cfg["mcp_servers.slack.tools.post_note.approval_mode"]).toBe("approve");
@@ -206,7 +206,7 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
         readonly: p,
         tmpDir: "C:\\tmp\\ro",
       },
-      { outerReadonlySandbox: true } as never,
+      { outerReadonlySandbox: true },
     );
     expect(launch.readonly).toBe(true);
     expect(launch.readonlyPolicy).toBe(p);

@@ -23,6 +23,7 @@ import {
 import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/win32/mxc-readonly.ts";
 import type { ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
 import { createCodexDriver, type CodexDriver, type CodexDriverOptions } from "./driver.ts";
+import { codexReadonlyReadableFiles } from "./readonly.ts";
 import { buildSandboxPolicy, decideFileChangeApproval, extractFileChangePaths } from "./protocol.ts";
 import { makePersonaFixture, type PersonaFixture } from "../../daemon/driver/persona-fixture.ts";
 import { fakePreambleLedger, PREAMBLE } from "../../daemon/driver/preamble-fixture.ts";
@@ -2198,13 +2199,27 @@ describe("codex-protocol 可写范围纯函数", () => {
 });
 
 describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
+  it("codexReadonlyReadableFiles resolves default and CODEX_HOME (including tilde and case-insensitive key) credentials only", () => {
+    const files = codexReadonlyReadableFiles(
+      "/home/alice",
+      { codex_home: "~/custom-codex" },
+      (p) => p,
+    );
+    expect(files).toEqual([
+      "/home/alice/.codex/auth.json",
+      "/home/alice/.codex/.credentials.json",
+      "/home/alice/custom-codex/auth.json",
+      "/home/alice/custom-codex/.credentials.json",
+    ]);
+  });
+
   it("fails closed on win32 without MXC without spawning codex and without suggesting codex", async () => {
     const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: false }));
     const t = makeCodexHarness({
       driver: {
         platform: "win32",
         readonlySpawn,
-      } as Partial<CodexDriverOptions>,
+      },
     });
     const s = t.addSession({ role: "worker", pmId: null, workerId: 21 });
     t.setReadonly(s.id, true);
@@ -2319,7 +2334,7 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
           readonly: policy,
           tmpDir: tmpRo,
         }),
-      } as CodexDriverOptions);
+      });
       try {
         const done = new Promise<void>((resolve) => {
           driver.onEvent((_id, ev) => {
@@ -2400,7 +2415,7 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
   it.each(["darwin", "linux"] as const)("keeps native hub_readonly profile untouched on %s without calling outer readonlySpawn", async (platform) => {
     const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: true }));
     const t = makeCodexHarness({
-      driver: { platform, readonlySpawn } as Partial<CodexDriverOptions>,
+      driver: { platform, readonlySpawn },
     });
     const s = t.addSession({ role: "worker", pmId: null, workerId: 22 });
     t.setReadonly(s.id, true);

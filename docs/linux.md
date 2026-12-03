@@ -92,7 +92,7 @@ Keep `AGENT_HUB_HOME` (`~/.agent-hub` by default) short enough that `<AGENT_HUB_
 | Capability | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | Desktop shell | Native Swift (`Bellwood.app`) | Native Rust + Tauri 2 (`fusa-desktop.exe`) | Headless daemon + browser, mesh, or Feishu |
-| Worker OS sandbox | `sandbox-exec` (`seatbelt`) | `fusa-run.exe` Job Object + restricted token + NTFS ACLs + Win11 24H2+ MXC (read-only fails closed without MXC; `codex` uses its built-in read-only sandbox) | `bubblewrap` (`bwrap`) + `/etc/apparmor.d/bwrap` |
+| Worker OS sandbox | `sandbox-exec` (`seatbelt`) | `fusa-run.exe` Job Object + restricted token + NTFS ACLs + Win11 24H2+ MXC (all read-only seats fail closed without MXC) | `bubblewrap` (`bwrap`) + `/etc/apparmor.d/bwrap` |
 | Agent IPC | `run/hub.sock` (`<= 103` bytes) | Named pipe (`\\.\pipe\...`) | `run/hub.sock` (`<= 103` bytes) |
 | Folder picker & reveal | `NSOpenPanel` / `osascript` / `open` | `tauri-plugin-dialog` / `explorer.exe` | Hidden in UI; enter absolute path and download files |
 | Sleep inhibition | `/usr/bin/caffeinate -i -w <pid>` | `SetThreadExecutionState` | None (always-on server) |

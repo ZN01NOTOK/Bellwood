@@ -39,7 +39,7 @@ afterEach(async () => {
 
 const SUPPORTED_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
 const TOOL_VENDORS: readonly AgentVendor[] = ["claude", "codex", "pi", "deepseek", "opencode", "kimi"];
-const WIN_NON_CODEX_READONLY_VENDORS: readonly AgentVendor[] = ["pi", "claude", "deepseek"];
+const WIN_READONLY_FAILCLOSED_VENDORS: readonly AgentVendor[] = ["codex", "pi", "claude", "deepseek"];
 
 type SkipCtx = { skip: (note?: string) => never };
 
@@ -392,6 +392,9 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       if (!sandboxAllowsNestedSandbox()) {
         ctx.skip("Nested OS sandbox is unavailable in this environment");
       }
+      if (process.platform === "win32" && !win32MxcReadonlyAvailable()) {
+        ctx.skip("Codex readonly seats on Windows require MXC ProcessContainer (verified fail-closed in Suite B-2b)");
+      }
       requireOrSkipVendor(ctx, "codex");
 
       const scStatusId = "tool_sc_status";
@@ -612,8 +615,8 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 6,
   );
 
-  it.for(WIN_NON_CODEX_READONLY_VENDORS)(
-    "Suite B-2b: non-Codex readonly seats fail closed on Windows hosts without MXC (%s)",
+  it.for(WIN_READONLY_FAILCLOSED_VENDORS)(
+    "Suite B-2b: readonly seats (side_chat, --readonly Worker, and Router) fail closed on Windows hosts without MXC (%s)",
     { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 3 },
     async (vendor, ctx) => {
       if (process.platform !== "win32" || win32MxcReadonlyAvailable()) {
@@ -640,17 +643,28 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       const scRes = await handle.startSideChat({ title: "ro-sc-failclosed", initialText: "should fail" });
       expect(scRes.status).toBe(409);
       expect(scRes.error ?? "").toMatch(/MXC/u);
+      expect(scRes.error ?? "").not.toMatch(/codex/iu);
 
       const pmRes = await handle.sendAndWait("try launching readonly worker", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
       expect(pmRes.replies.join("\n")).toContain("ro-rejected-observed");
       const roToolRes = findLatestToolResult(handle.pmRequests(), startRoCallId);
       expect(roToolRes).not.toBeNull();
       expect(roToolRes!.output).toMatch(/MXC/u);
+      expect(roToolRes!.output).not.toMatch(/codex/iu);
       const spawned = readDbSingle<{ cnt: number }>(
         dbPathOf(handle),
         "SELECT count(*) AS cnt FROM workers WHERE title = 'ro-failclosed'",
       );
       expect(spawned?.cnt ?? 0).toBe(0);
+
+      const routerCmd = await handle.submitRouterCommand({
+        text: "请帮我把这条跨项目端到端验证指令转达给测试项目经理",
+        vendor,
+        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+      });
+      expect(routerCmd.status).toBe("failed");
+      expect(routerCmd.plan?.errorRaw ?? "").toMatch(/MXC/u);
+      expect(routerCmd.plan?.errorRaw ?? "").not.toMatch(/codex/iu);
     },
   );
 

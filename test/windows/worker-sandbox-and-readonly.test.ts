@@ -36,6 +36,7 @@ import {
   type DriverEvent,
 } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
+import { createCodexDriver } from "../../src/vendors/codex/driver.ts";
 import { createPiDriver } from "../../src/vendors/pi/driver.ts";
 import { writeFakePiBinary } from "../../src/vendors/pi/fixtures/fake-pi.ts";
 import { createSideChatMemoryStore } from "../../src/daemon/side-chat-memory.ts";
@@ -383,7 +384,7 @@ writeFileSync(
     expect(readFileSync(pmFile, "utf8")).toBe("pm-ok");
   });
 
-  it("非 codex 只读 Worker 在无 MXC 环境下严格失败关闭：不降级且拒绝启动进程", { timeout: 30_000 }, async () => {
+  it("只读 Worker（含 Pi 与 Codex）在无 MXC 环境下严格失败关闭：不降级且拒绝启动进程", { timeout: 30_000 }, async () => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-win-ro-failclosed-")));
     cleanups.push(() => removeTreeWithRetry(root));
 
@@ -492,6 +493,37 @@ writeFileSync(
 
     expect(events.some((e) => e.type === "driver.warning")).toBe(false);
     expect(fakePi.readLogs()).toEqual([]);
+
+    const codexSessionRow: AgentSessionRow = {
+      ...sessionRow,
+      id: 601,
+      workerId: 601,
+      vendor: "codex",
+    };
+    store.add(codexSessionRow);
+    const codexTmpDir = join(root, "codex-session-tmp");
+    mkdirSync(codexTmpDir, { recursive: true });
+    const codexDriver = createCodexDriver({
+      executablePath: join(root, "nonexistent-codex.exe"),
+      store,
+      platform: "win32",
+      readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+      prepareLaunch: async () => ({
+        promptFile,
+        env: {},
+        fingerprint: "ro-codex-fp",
+        readonly: policy,
+        tmpDir: codexTmpDir,
+      }),
+    });
+    cleanups.push(() => codexDriver.shutdown());
+    await expect(
+      codexDriver.send(601, {
+        messageIds: [2],
+        source: "user",
+        text: "请只读检查代码",
+      }),
+    ).rejects.toThrow(/MXC/u);
   });
 
   it("Windows 侧聊记忆根目录加防列目录 ACL 后，prepareOsSandboxForLaunch 可正常施加 FusaWorker 禁读禁写，普通 Worker 既列不出根目录也读/写不了副本", { timeout: 45_000 }, async () => {

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   EMPTY_TOKEN_USAGE,
+  ENV_HUB_SESSION_GRANT,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
   ENV_SESSION_OWNER_TAG,
@@ -92,6 +93,8 @@ describe("per-owner private .env store, zero-bleed launch injection, redaction, 
     // Validation rejects bad keys, duplicates, reserved Bellwood control vars, and count overflow.
     expect(checkMemoryEnvEntries([{ key: "1BAD", value: "x" }])).not.toBeNull();
     expect(checkMemoryEnvEntries([{ key: ENV_HUB_TOKEN, value: "x" }])).not.toBeNull();
+    expect(checkMemoryEnvEntries([{ key: ENV_HUB_SESSION_GRANT, value: "x" }])).not.toBeNull();
+    expect(checkMemoryEnvEntries([{ key: ENV_HUB_SESSION_GRANT.toLowerCase(), value: "x" }])).not.toBeNull();
     expect(checkMemoryEnvEntries([{ key: ENV_HUB_SOCK.toLowerCase(), value: "x" }])).not.toBeNull();
     expect(checkMemoryEnvEntries([{ key: ENV_SESSION_OWNER_TAG, value: "x" }])).not.toBeNull();
     expect(checkMemoryEnvEntries([{ key: "FOO", value: "1" }, { key: "foo", value: "2" }])).not.toBeNull();

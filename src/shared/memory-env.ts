@@ -1,5 +1,5 @@
 import { utf8Bytes } from "./domain.ts";
-import { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub.ts";
+import { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub.ts";
 import {
   ENV_HOME,
   ENV_PORT,
@@ -14,7 +14,7 @@ import type { MemoryEnvEntry } from "./memory.ts";
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PLAIN_VALUE_RE = /^[A-Za-z0-9_./:@%+=,-]+$/;
 const RESERVED_KEYS_LOWER = new Set(
-  [ENV_HUB_TOKEN, ENV_HUB_SOCK, ENV_SESSION_OWNER_TAG, ENV_HOME, ENV_PORT].map((k) => k.toLowerCase()),
+  [ENV_HUB_TOKEN, ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_SESSION_OWNER_TAG, ENV_HOME, ENV_PORT].map((k) => k.toLowerCase()),
 );
 
 export function checkMemoryEnvKey(raw: string): string | null {

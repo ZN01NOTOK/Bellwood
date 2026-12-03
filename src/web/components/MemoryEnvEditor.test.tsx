@@ -7,6 +7,7 @@ import { localClient } from "../client.ts";
 import { DeviceScope } from "../device-scope.tsx";
 import { FakeApi, makeSnapshot } from "../test-utils.ts";
 import { UnsavedGuardProvider } from "../unsaved-guard.tsx";
+import { memoryEnvQueryKey } from "../worker-roles-model.ts";
 import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
 
 let api: FakeApi;
@@ -24,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function renderEnv(props: { owner?: MemoryOwner; readOnly?: boolean; onSaved?: (count: number) => void } = {}) {
+function renderEnv(props: { owner?: MemoryOwner; readOnly?: boolean; rev?: number; onSaved?: (count: number) => void } = {}) {
   const owner = props.owner ?? { kind: "pm", pmId: 1 };
   return render(
     <QueryClientProvider client={qc}>
@@ -33,6 +34,7 @@ function renderEnv(props: { owner?: MemoryOwner; readOnly?: boolean; onSaved?: (
           <MemoryEnvEditor
             owner={owner}
             readOnly={props.readOnly ?? false}
+            {...(props.rev !== undefined ? { rev: props.rev } : {})}
             {...(props.onSaved !== undefined ? { onSaved: props.onSaved } : {})}
           />
         </UnsavedGuardProvider>
@@ -119,5 +121,131 @@ describe("MemoryEnvEditor", () => {
     expect(screen.queryByRole("button", { name: "Add variable" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove API_KEY" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Value for API_KEY")).toBeDisabled();
+  });
+
+  it("keeps newly saved entries when an overlapping slow GET resolves with older values", async () => {
+    const user = userEvent.setup();
+    const owner: MemoryOwner = { kind: "pm", pmId: 1 };
+    let getCount = 0;
+    let resolveSlowGet!: (reply: { status: number; body: { entries: MemoryEnvEntry[] } }) => void;
+
+    api.getMemoryEnv = () => {
+      getCount += 1;
+      if (getCount === 1) {
+        return { status: 200, body: { entries: [{ key: "API_SECRET", value: "OLD_SECRET" }] } };
+      }
+      return new Promise((resolve) => {
+        resolveSlowGet = resolve;
+      });
+    };
+    api.putMemoryEnv = (_owner, body) => ({ status: 200, body: { entries: [...body.entries] } });
+
+    const { rerender } = renderEnv({ owner, rev: 0 });
+    const valueInput = (await screen.findByLabelText("Value for API_SECRET")) as HTMLInputElement;
+    expect(valueInput.value).toBe("OLD_SECRET");
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
+          <UnsavedGuardProvider>
+            <MemoryEnvEditor owner={owner} readOnly={false} rev={1} />
+          </UnsavedGuardProvider>
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(getCount).toBe(2));
+
+    await user.clear(valueInput);
+    await user.type(valueInput, "NEW_SECRET");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+
+    resolveSlowGet({ status: 200, body: { entries: [{ key: "API_SECRET", value: "OLD_SECRET" }] } });
+    await waitFor(() => expect(qc.isFetching({ queryKey: memoryEnvQueryKey(null, owner) })).toBe(0));
+
+    expect((screen.getByLabelText("Value for API_SECRET") as HTMLInputElement).value).toBe("NEW_SECRET");
+    expect(qc.getQueryData(memoryEnvQueryKey(null, owner))).toEqual({
+      entries: [{ key: "API_SECRET", value: "NEW_SECRET" }],
+    });
+  });
+
+  it("ignores stale save success and error callbacks after switching owners or unmounting", async () => {
+    const user = userEvent.setup();
+    const owner1: MemoryOwner = { kind: "pm", pmId: 1 };
+    const owner2: MemoryOwner = { kind: "pm", pmId: 2 };
+    let resolvePut1!: (reply: { status: number; body: { entries: MemoryEnvEntry[] } }) => void;
+    let resolvePut2!: (reply: { status: number; body: { error: string; message: string } }) => void;
+    let putCount = 0;
+
+    api.getMemoryEnv = (owner) => ({
+      status: 200,
+      body: {
+        entries:
+          owner.kind === "pm" && owner.pmId === 1
+            ? [{ key: "PM1_KEY", value: "pm1_old" }]
+            : [{ key: "PM2_KEY", value: "pm2_val" }],
+      },
+    });
+    api.putMemoryEnv = () => {
+      putCount += 1;
+      if (putCount === 1) {
+        return new Promise((resolve) => {
+          resolvePut1 = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolvePut2 = resolve;
+      });
+    };
+
+    const onSaved = vi.fn();
+    const { rerender, unmount } = renderEnv({ owner: owner1, onSaved });
+    const pm1Input = (await screen.findByLabelText("Value for PM1_KEY")) as HTMLInputElement;
+    await user.clear(pm1Input);
+    await user.type(pm1Input, "pm1_new");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putCount).toBe(1));
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
+          <UnsavedGuardProvider>
+            <MemoryEnvEditor owner={owner2} readOnly={false} onSaved={onSaved} />
+          </UnsavedGuardProvider>
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+    const pm2Input = (await screen.findByLabelText("Value for PM2_KEY")) as HTMLInputElement;
+    await user.type(pm2Input, "_draft");
+
+    resolvePut1({ status: 200, body: { entries: [{ key: "PM1_KEY", value: "pm1_new" }] } });
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect((screen.getByLabelText("Value for PM2_KEY") as HTMLInputElement).value).toBe("pm2_val_draft");
+    expect(qc.getQueryData(memoryEnvQueryKey(null, owner2))).toEqual({
+      entries: [{ key: "PM2_KEY", value: "pm2_val" }],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putCount).toBe(2));
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
+          <UnsavedGuardProvider>
+            <MemoryEnvEditor owner={owner1} readOnly={false} onSaved={onSaved} />
+          </UnsavedGuardProvider>
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+    await screen.findByLabelText("Value for PM1_KEY");
+
+    resolvePut2({ status: 400, body: { error: "invalid", message: "stale pm2 failure" } });
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+    expect(screen.queryByText("stale pm2 failure")).not.toBeInTheDocument();
+
+    unmount();
   });
 });

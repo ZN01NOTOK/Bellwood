@@ -9,17 +9,21 @@ import {
 } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
 import { errorLine, type ErrorLike } from "../format.ts";
+import { useAliveRef } from "../pm-persona.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { useRegisterUnsaved } from "../unsaved-guard.tsx";
 import {
+  commitMemoryEnv,
   invalidateMemoryEnv,
   memoryEnvGenId,
   memoryEnvQueryKey,
   roleApiError,
   sameEnvEntries,
+  sameEnvTarget,
   toEnvEntries,
   validateEnvDraft,
   type EnvDraftRow,
+  type EnvTarget,
 } from "../worker-roles-model.ts";
 import { Button } from "../ui/button.tsx";
 import { Check, Eye, EyeOff, Loader2, Trash2 } from "../ui/icons.ts";
@@ -27,6 +31,11 @@ import { Input } from "../ui/input.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 const EMPTY_ENTRIES: readonly MemoryEnvEntry[] = [];
+
+interface SaveEnvVars extends EnvTarget {
+  readonly owner: MemoryOwner;
+  readonly entries: MemoryEnvEntry[];
+}
 
 export interface MemoryEnvEditorProps {
   owner: MemoryOwner;
@@ -139,7 +148,11 @@ export function MemoryEnvEditor({
 }: MemoryEnvEditorProps): React.ReactElement {
   const client = useClient();
   const qc = useHubQueryClient();
+  const aliveRef = useAliveRef();
   const ownerKey = memoryOwnerKey(owner);
+  const targetKey = `${client.device ?? ""}:${ownerKey}`;
+  const activeTargetRef = useRef<EnvTarget>({ device: client.device, ownerKey });
+  activeTargetRef.current = { device: client.device, ownerKey };
   const queryKey = useMemo(() => memoryEnvQueryKey(client.device, owner), [client.device, owner]);
   const genId = memoryEnvGenId(client.device, owner);
   const nextRowId = useRef(1);
@@ -157,14 +170,14 @@ export function MemoryEnvEditor({
   );
 
   const savedEntries = data?.entries ?? EMPTY_ENTRIES;
-  const [trackedOwner, setTrackedOwner] = useState(ownerKey);
+  const [trackedTarget, setTrackedTarget] = useState(targetKey);
   const [draftRows, setDraftRows] = useState<EnvDraftRow[] | null>(null);
   const [revealedIds, setRevealedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [savedFeedback, setSavedFeedback] = useState(false);
   const [saveError, setSaveError] = useState<ErrorLike | null>(null);
 
-  if (trackedOwner !== ownerKey) {
-    setTrackedOwner(ownerKey);
+  if (trackedTarget !== targetKey) {
+    setTrackedTarget(targetKey);
     setDraftRows(null);
     setRevealedIds(new Set());
     setSavedFeedback(false);
@@ -205,21 +218,30 @@ export function MemoryEnvEditor({
 
   const saveMutation = useMutation(
     {
-      mutationFn: async (entries: MemoryEnvEntry[]) => (await client.putMemoryEnv(owner, { entries })).entries,
-      onSuccess: (nextEntries) => {
-        qc.setQueryData(queryKey, { entries: nextEntries });
+      mutationFn: async (vars: SaveEnvVars) => (await client.putMemoryEnv(vars.owner, { entries: vars.entries })).entries,
+      onSuccess: (nextEntries, vars) => {
+        if (!aliveRef.current || !sameEnvTarget(activeTargetRef.current, vars)) {
+          void invalidateMemoryEnv(qc, vars.device, vars.owner);
+          return;
+        }
+        commitMemoryEnv(qc, vars.device, vars.owner, nextEntries);
         setDraftRows(null);
         setRevealedIds(new Set());
         setSaveError(null);
         setSavedFeedback(true);
         onSaved?.(nextEntries.length);
       },
-      onError: (err) => {
+      onError: (err, vars) => {
+        if (!aliveRef.current || !sameEnvTarget(activeTargetRef.current, vars)) return;
         setSaveError(roleApiError(err));
       },
     },
     qc,
   );
+  const saving =
+    saveMutation.isPending &&
+    saveMutation.variables !== undefined &&
+    sameEnvTarget(activeTargetRef.current, saveMutation.variables);
 
   const editRows = useCallback(
     (updater: (current: readonly EnvDraftRow[]) => EnvDraftRow[]) => {
@@ -252,7 +274,7 @@ export function MemoryEnvEditor({
     });
   }, []);
 
-  const canAdd = !readOnly && rows.length < MEMORY_ENV_MAX_VARS && !saveMutation.isPending;
+  const canAdd = !readOnly && rows.length < MEMORY_ENV_MAX_VARS && !saving;
 
   return (
     <SettingsGroup
@@ -295,7 +317,7 @@ export function MemoryEnvEditor({
                   row={row}
                   revealed={revealedIds.has(row.id)}
                   readOnly={readOnly}
-                  saving={saveMutation.isPending}
+                  saving={saving}
                   error={dirty || row.key !== "" || row.value !== "" ? validation.rowErrors[row.id] : undefined}
                   inputRef={(node) => {
                     if (node) keyInputRefs.current.set(row.id, node);
@@ -335,16 +357,18 @@ export function MemoryEnvEditor({
 
           {dirty && !readOnly && (
             <div className="mt-2 flex items-center justify-end gap-2 pointer-coarse:gap-3">
-              <Button type="button" variant="ghost" size="sm" disabled={saveMutation.isPending} onClick={handleDiscard}>
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleDiscard}>
                 Discard
               </Button>
               <Button
                 type="button"
                 size="sm"
-                disabled={!validation.valid || saveMutation.isPending}
-                onClick={() => saveMutation.mutate(normalizedDraft)}
+                disabled={!validation.valid || saving}
+                onClick={() =>
+                  saveMutation.mutate({ device: client.device, owner, ownerKey, entries: normalizedDraft })
+                }
               >
-                {saveMutation.isPending && <Loader2 aria-hidden="true" />}
+                {saving && <Loader2 aria-hidden="true" />}
                 Save
               </Button>
             </div>

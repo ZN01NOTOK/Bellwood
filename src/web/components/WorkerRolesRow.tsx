@@ -20,20 +20,25 @@ import {
 import { useClient } from "../device-scope.tsx";
 import { ACTOR_LABELS, errorLine, formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
-import { invalidatePersona } from "../pm-persona.ts";
+import { invalidatePersona, useAliveRef } from "../pm-persona.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { useRegisterUnsaved, useUnsavedGuard } from "../unsaved-guard.tsx";
 import {
+  commitWorkerRoleDetail,
   invalidateWorkerRoleDetail,
   invalidateWorkerRoles,
   partitionWorkerRoles,
   recentWorkerStatusView,
   roleApiError,
   roleMetaSummary,
+  sameProjectTarget,
+  sameRoleTarget,
   workerRoleDetailGenId,
   workerRoleDetailQueryKey,
   workerRolesGenId,
   workerRolesQueryKey,
+  type ProjectTarget,
+  type RoleTarget,
 } from "../worker-roles-model.ts";
 import { Button } from "../ui/button.tsx";
 import { ArrowLeft, Check, ChevronRight, Loader2 } from "../ui/icons.ts";
@@ -45,6 +50,21 @@ import { TimeAgo } from "./TimeAgo.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_ROLES: readonly WorkerRoleView[] = [];
+
+interface CreateRoleVars extends ProjectTarget {
+  readonly name: string;
+  readonly summary: string;
+  readonly text?: string;
+}
+
+interface SaveIdentityVars extends RoleTarget {
+  readonly name?: string;
+  readonly summary?: string;
+}
+
+interface SaveRoleMemoryVars extends RoleTarget {
+  readonly text: string;
+}
 
 export interface WorkerRolesRowProps {
   projectId: ProjectId;
@@ -70,6 +90,9 @@ function CreateRoleForm({
 }) {
   const client = useClient();
   const qc = useHubQueryClient();
+  const aliveRef = useAliveRef();
+  const activeTargetRef = useRef<ProjectTarget>({ device: client.device, projectId, pmId });
+  activeTargetRef.current = { device: client.device, projectId, pmId };
   const [name, setName] = useState("");
   const [summary, setSummary] = useState("");
   const [memory, setMemory] = useState("");
@@ -88,25 +111,31 @@ function CreateRoleForm({
 
   const createMutation = useMutation(
     {
-      mutationFn: async () =>
-        client.postWorkerRole(projectId, {
-          name: normalizeWorkerRoleName(name),
-          summary: normalizeWorkerRoleSummary(summary),
-          ...(memory !== "" ? { text: memory } : {}),
+      mutationFn: async (vars: CreateRoleVars) =>
+        client.postWorkerRole(vars.projectId, {
+          name: vars.name,
+          summary: vars.summary,
+          ...(vars.text !== undefined ? { text: vars.text } : {}),
         }),
-      onSuccess: (res) => {
-        qc.setQueryData(workerRoleDetailQueryKey(client.device, projectId, res.role.id), res.role);
-        void invalidateWorkerRoles(qc, client.device, projectId);
-        void invalidatePersona(qc, client.device, pmId);
+      onSuccess: (res, vars) => {
+        commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
+        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        void invalidatePersona(qc, vars.device, vars.pmId);
+        if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         onRolesChanged?.();
         onCreated(res.role);
       },
-      onError: (err) => {
+      onError: (err, vars) => {
+        if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         setSubmitError(roleApiError(err));
       },
     },
     qc,
   );
+  const submitting =
+    createMutation.isPending &&
+    createMutation.variables !== undefined &&
+    sameProjectTarget(activeTargetRef.current, createMutation.variables);
 
   return (
     <form
@@ -114,9 +143,16 @@ function CreateRoleForm({
       className="mb-3 grid grid-cols-1 gap-1 py-1"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!canCreate || createMutation.isPending) return;
+        if (!canCreate || submitting) return;
         setSubmitError(null);
-        createMutation.mutate();
+        createMutation.mutate({
+          device: client.device,
+          projectId,
+          pmId,
+          name: normalizeWorkerRoleName(name),
+          summary: normalizeWorkerRoleSummary(summary),
+          ...(memory !== "" ? { text: memory } : {}),
+        });
       }}
     >
       <SettingsRow label="Name" stacked error={nameErr}>
@@ -125,7 +161,7 @@ function CreateRoleForm({
             id={id}
             type="text"
             value={name}
-            disabled={createMutation.isPending}
+            disabled={submitting}
             aria-invalid={nameErr !== null}
             placeholder="reviewer"
             autoCapitalize="none"
@@ -145,7 +181,7 @@ function CreateRoleForm({
             id={id}
             type="text"
             value={summary}
-            disabled={createMutation.isPending}
+            disabled={submitting}
             aria-invalid={summaryErr !== null}
             placeholder="Reviews PRs and checks diffs"
             onChange={(e) => {
@@ -161,7 +197,7 @@ function CreateRoleForm({
           <Textarea
             id={id}
             value={memory}
-            disabled={createMutation.isPending}
+            disabled={submitting}
             placeholder="- [rule] Focus on regressions and edge cases."
             rows={4}
             onChange={(e) => {
@@ -178,11 +214,11 @@ function CreateRoleForm({
         </div>
       )}
       <div className="mt-2 flex items-center justify-end gap-2 pointer-coarse:gap-3">
-        <Button type="button" variant="ghost" size="sm" disabled={createMutation.isPending} onClick={onCancel}>
+        <Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!canCreate || createMutation.isPending}>
-          {createMutation.isPending && <Loader2 aria-hidden="true" />}
+        <Button type="submit" size="sm" disabled={!canCreate || submitting}>
+          {submitting && <Loader2 aria-hidden="true" />}
           Create role
         </Button>
       </div>
@@ -287,24 +323,31 @@ function RoleIdentitySection({
   pmId,
   detail,
   readOnly,
-  onUpdated,
   onRolesChanged,
 }: {
   projectId: ProjectId;
   pmId: PmId;
   detail: WorkerRoleDetail;
   readOnly: boolean;
-  onUpdated: (role: WorkerRoleDetail) => void;
   onRolesChanged?: () => void;
 }) {
   const client = useClient();
   const qc = useHubQueryClient();
+  const aliveRef = useAliveRef();
+  const activeTargetRef = useRef<RoleTarget>({ device: client.device, projectId, pmId, roleId: detail.id });
+  activeTargetRef.current = { device: client.device, projectId, pmId, roleId: detail.id };
+  const entityKey = `${client.device ?? ""}:${projectId}:${detail.id}`;
+  const [trackedEntity, setTrackedEntity] = useState(entityKey);
   const [trackedKey, setTrackedKey] = useState(`${detail.id}:${detail.revision}:${detail.name}:${detail.summary}`);
   const [draftName, setDraftName] = useState(detail.name);
   const [draftSummary, setDraftSummary] = useState(detail.summary);
   const [savedFlash, setSavedFlash] = useState(false);
   const [saveError, setSaveError] = useState<ErrorLike | null>(null);
 
+  if (trackedEntity !== entityKey) {
+    setTrackedEntity(entityKey);
+    setSavedFlash(false);
+  }
   const syncKey = `${detail.id}:${detail.revision}:${detail.name}:${detail.summary}`;
   if (trackedKey !== syncKey) {
     setTrackedKey(syncKey);
@@ -325,25 +368,31 @@ function RoleIdentitySection({
 
   const saveMutation = useMutation(
     {
-      mutationFn: async () =>
-        client.putWorkerRole(projectId, detail.id, {
-          ...(normName !== detail.name ? { name: normName } : {}),
-          ...(normSummary !== detail.summary ? { summary: normSummary } : {}),
+      mutationFn: async (vars: SaveIdentityVars) =>
+        client.putWorkerRole(vars.projectId, vars.roleId, {
+          ...(vars.name !== undefined ? { name: vars.name } : {}),
+          ...(vars.summary !== undefined ? { summary: vars.summary } : {}),
         }),
-      onSuccess: (res) => {
-        onUpdated(res.role);
+      onSuccess: (res, vars) => {
+        commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
+        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        void invalidatePersona(qc, vars.device, vars.pmId);
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setSaveError(null);
         setSavedFlash(true);
-        void invalidateWorkerRoles(qc, client.device, projectId);
-        void invalidatePersona(qc, client.device, pmId);
         onRolesChanged?.();
       },
-      onError: (err) => {
+      onError: (err, vars) => {
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setSaveError(roleApiError(err));
       },
     },
     qc,
   );
+  const saving =
+    saveMutation.isPending &&
+    saveMutation.variables !== undefined &&
+    sameRoleTarget(activeTargetRef.current, saveMutation.variables);
 
   return (
     <SettingsGroup
@@ -357,7 +406,7 @@ function RoleIdentitySection({
             id={id}
             type="text"
             value={draftName}
-            disabled={readOnly || saveMutation.isPending}
+            disabled={readOnly || saving}
             aria-invalid={nameErr !== null}
             autoCapitalize="none"
             autoCorrect="off"
@@ -377,7 +426,7 @@ function RoleIdentitySection({
             id={id}
             type="text"
             value={draftSummary}
-            disabled={readOnly || saveMutation.isPending}
+            disabled={readOnly || saving}
             aria-invalid={summaryErr !== null}
             onChange={(e) => {
               setDraftSummary(e.target.value);
@@ -399,7 +448,7 @@ function RoleIdentitySection({
             type="button"
             variant="ghost"
             size="sm"
-            disabled={saveMutation.isPending}
+            disabled={saving}
             onClick={() => {
               setDraftName(detail.name);
               setDraftSummary(detail.summary);
@@ -409,8 +458,22 @@ function RoleIdentitySection({
           >
             Discard
           </Button>
-          <Button type="button" size="sm" disabled={!canSave || saveMutation.isPending} onClick={() => saveMutation.mutate()}>
-            {saveMutation.isPending && <Loader2 aria-hidden="true" />}
+          <Button
+            type="button"
+            size="sm"
+            disabled={!canSave || saving}
+            onClick={() =>
+              saveMutation.mutate({
+                device: client.device,
+                projectId,
+                pmId,
+                roleId: detail.id,
+                ...(normName !== detail.name ? { name: normName } : {}),
+                ...(normSummary !== detail.summary ? { summary: normSummary } : {}),
+              })
+            }
+          >
+            {saving && <Loader2 aria-hidden="true" />}
             Save
           </Button>
         </div>
@@ -446,6 +509,9 @@ function RoleDetailView({
 }) {
   const client = useClient();
   const qc = useHubQueryClient();
+  const aliveRef = useAliveRef();
+  const activeTargetRef = useRef<RoleTarget>({ device: client.device, projectId, pmId, roleId });
+  activeTargetRef.current = { device: client.device, projectId, pmId, roleId };
   const queryKey = useMemo(() => workerRoleDetailQueryKey(client.device, projectId, roleId), [client.device, projectId, roleId]);
   const genId = workerRoleDetailGenId(client.device, projectId, roleId);
   const roleOwner = useMemo<MemoryOwner>(() => ({ kind: "role", roleId }), [roleId]);
@@ -463,66 +529,88 @@ function RoleDetailView({
   useEffect(() => {
     if (prevRev.current !== rev) {
       prevRev.current = rev;
-      void refetch();
+      void invalidateWorkerRoleDetail(qc, client.device, projectId, roleId);
     }
-  }, [rev, refetch]);
+  }, [rev, qc, client.device, projectId, roleId]);
 
+  const targetKey = `${client.device ?? ""}:${projectId}:${roleId}`;
+  const [trackedTarget, setTrackedTarget] = useState(targetKey);
   const [memorySyncSeq, setMemorySyncSeq] = useState(0);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [lifecycleError, setLifecycleError] = useState<ErrorLike | null>(null);
 
-  const setDetail = useCallback(
-    (next: WorkerRoleDetail) => {
-      qc.setQueryData(queryKey, next);
-    },
-    [qc, queryKey],
-  );
+  if (trackedTarget !== targetKey) {
+    setTrackedTarget(targetKey);
+    setConfirmArchive(false);
+    setLifecycleError(null);
+  }
 
   const memoryMutation = useMutation(
     {
-      mutationFn: async (text: string) => client.putWorkerRole(projectId, roleId, { text }),
-      onSuccess: (res) => {
+      mutationFn: async (vars: SaveRoleMemoryVars) => client.putWorkerRole(vars.projectId, vars.roleId, { text: vars.text }),
+      onSuccess: (res, vars) => {
+        commitWorkerRoleDetail(qc, vars.device, vars.projectId, res.role);
+        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        void invalidatePersona(qc, vars.device, vars.pmId);
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setMemorySyncSeq((n) => n + 1);
-        setDetail(res.role);
-        void invalidateWorkerRoles(qc, client.device, projectId);
-        void invalidatePersona(qc, client.device, pmId);
         onRolesChanged?.();
       },
     },
     qc,
   );
+  const memoryMatchesTarget =
+    memoryMutation.variables !== undefined && sameRoleTarget(activeTargetRef.current, memoryMutation.variables);
+  const memorySaving = memoryMutation.isPending && memoryMatchesTarget;
+  const memoryError = memoryMutation.error && memoryMatchesTarget ? roleApiError(memoryMutation.error) : undefined;
 
   const archiveMutation = useMutation(
     {
-      mutationFn: async () => client.deleteWorkerRole(projectId, roleId),
-      onSuccess: () => {
+      mutationFn: async (vars: RoleTarget) => client.deleteWorkerRole(vars.projectId, vars.roleId),
+      onSuccess: (_res, vars) => {
+        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        void invalidateWorkerRoleDetail(qc, vars.device, vars.projectId, vars.roleId);
+        void invalidatePersona(qc, vars.device, vars.pmId);
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setConfirmArchive(false);
         setLifecycleError(null);
-        void invalidateWorkerRoles(qc, client.device, projectId);
-        void invalidateWorkerRoleDetail(qc, client.device, projectId, roleId);
-        void invalidatePersona(qc, client.device, pmId);
         onRolesChanged?.();
         onBack();
       },
-      onError: (err) => setLifecycleError(roleApiError(err)),
+      onError: (err, vars) => {
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
+        setLifecycleError(roleApiError(err));
+      },
     },
     qc,
   );
+  const archiving =
+    archiveMutation.isPending &&
+    archiveMutation.variables !== undefined &&
+    sameRoleTarget(activeTargetRef.current, archiveMutation.variables);
 
   const restoreMutation = useMutation(
     {
-      mutationFn: async () => client.postRestoreWorkerRole(projectId, roleId),
-      onSuccess: (restored) => {
+      mutationFn: async (vars: RoleTarget) => client.postRestoreWorkerRole(vars.projectId, vars.roleId),
+      onSuccess: (restored, vars) => {
+        commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored);
+        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        void invalidatePersona(qc, vars.device, vars.pmId);
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
         setLifecycleError(null);
-        setDetail(restored);
-        void invalidateWorkerRoles(qc, client.device, projectId);
-        void invalidatePersona(qc, client.device, pmId);
         onRolesChanged?.();
       },
-      onError: (err) => setLifecycleError(roleApiError(err)),
+      onError: (err, vars) => {
+        if (!aliveRef.current || !sameRoleTarget(activeTargetRef.current, vars)) return;
+        setLifecycleError(roleApiError(err));
+      },
     },
     qc,
   );
+  const restoring =
+    restoreMutation.isPending &&
+    restoreMutation.variables !== undefined &&
+    sameRoleTarget(activeTargetRef.current, restoreMutation.variables);
 
   const handleFilesChanged = useCallback(() => {
     void invalidateWorkerRoleDetail(qc, client.device, projectId, roleId);
@@ -573,10 +661,10 @@ function RoleDetailView({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={readOnly || restoreMutation.isPending}
-                    onClick={() => restoreMutation.mutate()}
+                    disabled={readOnly || restoring}
+                    onClick={() => restoreMutation.mutate({ device: client.device, projectId, pmId, roleId })}
                   >
-                    {restoreMutation.isPending && <Loader2 aria-hidden="true" />}
+                    {restoring && <Loader2 aria-hidden="true" />}
                     Restore role
                   </Button>
                 )}
@@ -589,7 +677,6 @@ function RoleDetailView({
             pmId={pmId}
             detail={detail}
             readOnly={roleLocked}
-            onUpdated={setDetail}
             {...(onRolesChanged !== undefined ? { onRolesChanged } : {})}
           />
 
@@ -601,10 +688,12 @@ function RoleDetailView({
             rev={rev}
             initialFindings={detail.findings}
             readOnly={roleLocked}
-            saving={memoryMutation.isPending}
-            onSave={(nextText) => memoryMutation.mutate(nextText)}
+            saving={memorySaving}
+            onSave={(nextText) =>
+              memoryMutation.mutate({ device: client.device, projectId, pmId, roleId, text: nextText })
+            }
             onFilesChanged={handleFilesChanged}
-            {...(memoryMutation.error ? { saveError: roleApiError(memoryMutation.error) } : {})}
+            {...(memoryError !== undefined ? { saveError: memoryError } : {})}
           />
 
           <MemoryEnvEditor
@@ -635,7 +724,7 @@ function RoleDetailView({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={archiveMutation.isPending}
+                      disabled={archiving}
                       onClick={() => {
                         setConfirmArchive(false);
                         setLifecycleError(null);
@@ -645,11 +734,11 @@ function RoleDetailView({
                     </Button>
                     <InfoAction
                       danger
-                      disabled={archiveMutation.isPending}
-                      onClick={() => archiveMutation.mutate()}
+                      disabled={archiving}
+                      onClick={() => archiveMutation.mutate({ device: client.device, projectId, pmId, roleId })}
                       className="pointer-coarse:min-h-11"
                     >
-                      {archiveMutation.isPending ? "Archiving…" : "Archive role"}
+                      {archiving ? "Archiving…" : "Archive role"}
                     </InfoAction>
                   </div>
                 </div>
@@ -685,17 +774,21 @@ export function WorkerRolesRow({
 }: WorkerRolesRowProps): React.ReactElement {
   const client = useClient();
   const qc = useHubQueryClient();
+  const aliveRef = useAliveRef();
+  const activeTargetRef = useRef<ProjectTarget>({ device: client.device, projectId, pmId });
+  activeTargetRef.current = { device: client.device, projectId, pmId };
   const { guard } = useUnsavedGuard();
   const queryKey = useMemo(() => workerRolesQueryKey(client.device, projectId), [client.device, projectId]);
   const genId = workerRolesGenId(client.device, projectId);
 
-  const [trackedProjectId, setTrackedProjectId] = useState(projectId);
+  const targetKey = `${client.device ?? ""}:${projectId}`;
+  const [trackedTarget, setTrackedTarget] = useState(targetKey);
   const [selectedRoleId, setSelectedRoleId] = useState<WorkerRoleId | null>(null);
   const [creating, setCreating] = useState(false);
   const [restoreError, setRestoreError] = useState<ErrorLike | null>(null);
 
-  if (trackedProjectId !== projectId) {
-    setTrackedProjectId(projectId);
+  if (trackedTarget !== targetKey) {
+    setTrackedTarget(targetKey);
     setSelectedRoleId(null);
     setCreating(false);
     setRestoreError(null);
@@ -716,23 +809,32 @@ export function WorkerRolesRow({
   useEffect(() => {
     if (prevRev.current !== rev) {
       prevRev.current = rev;
-      void refetch();
+      void invalidateWorkerRoles(qc, client.device, projectId);
     }
-  }, [rev, refetch]);
+  }, [rev, qc, client.device, projectId]);
 
   const restoreMutation = useMutation(
     {
-      mutationFn: async (roleId: WorkerRoleId) => client.postRestoreWorkerRole(projectId, roleId),
-      onSuccess: () => {
+      mutationFn: async (vars: RoleTarget) => client.postRestoreWorkerRole(vars.projectId, vars.roleId),
+      onSuccess: (restored, vars) => {
+        commitWorkerRoleDetail(qc, vars.device, vars.projectId, restored);
+        void invalidateWorkerRoles(qc, vars.device, vars.projectId);
+        void invalidatePersona(qc, vars.device, vars.pmId);
+        if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
         setRestoreError(null);
-        void invalidateWorkerRoles(qc, client.device, projectId);
-        void invalidatePersona(qc, client.device, pmId);
         onRolesChanged?.();
       },
-      onError: (err) => setRestoreError(roleApiError(err)),
+      onError: (err, vars) => {
+        if (!aliveRef.current || !sameProjectTarget(activeTargetRef.current, vars)) return;
+        setRestoreError(roleApiError(err));
+      },
     },
     qc,
   );
+  const restoring =
+    restoreMutation.isPending &&
+    restoreMutation.variables !== undefined &&
+    sameProjectTarget(activeTargetRef.current, restoreMutation.variables);
 
   if (selectedRoleId !== null) {
     return (
@@ -793,6 +895,7 @@ export function WorkerRolesRow({
                 pmId={pmId}
                 onCancel={() => guard(() => setCreating(false))}
                 onCreated={(role) => {
+                  if (!aliveRef.current || activeTargetRef.current.projectId !== role.projectId) return;
                   setCreating(false);
                   setSelectedRoleId(role.id);
                 }}
@@ -866,8 +969,10 @@ export function WorkerRolesRow({
                       </button>
                       {!readOnly && (
                         <InfoAction
-                          disabled={restoreMutation.isPending}
-                          onClick={() => restoreMutation.mutate(role.id)}
+                          disabled={restoring}
+                          onClick={() =>
+                            restoreMutation.mutate({ device: client.device, projectId, pmId, roleId: role.id })
+                          }
                           className="shrink-0 pointer-coarse:min-h-11"
                         >
                           Restore

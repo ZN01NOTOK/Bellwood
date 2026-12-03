@@ -4,8 +4,11 @@ import {
   checkMemoryEnvKey,
   memoryOwnerKey,
   type MemoryEnvEntry,
+  type MemoryEnvResponse,
   type MemoryOwner,
+  type PmId,
   type ProjectId,
+  type WorkerRoleDetail,
   type WorkerRoleId,
   type WorkerRoleRecentWorker,
   type WorkerRoleView,
@@ -42,6 +45,33 @@ export interface EnvDraftValidation {
   readonly rowErrors: Readonly<Record<string, string>>;
   readonly formError: string | null;
   readonly valid: boolean;
+}
+
+export interface ProjectTarget {
+  readonly device: string | null;
+  readonly projectId: ProjectId;
+  readonly pmId: PmId;
+}
+
+export interface RoleTarget extends ProjectTarget {
+  readonly roleId: WorkerRoleId;
+}
+
+export interface EnvTarget {
+  readonly device: string | null;
+  readonly ownerKey: string;
+}
+
+export function sameProjectTarget(a: ProjectTarget, b: ProjectTarget): boolean {
+  return a.device === b.device && a.projectId === b.projectId && a.pmId === b.pmId;
+}
+
+export function sameRoleTarget(a: RoleTarget, b: RoleTarget): boolean {
+  return sameProjectTarget(a, b) && a.roleId === b.roleId;
+}
+
+export function sameEnvTarget(a: EnvTarget, b: EnvTarget): boolean {
+  return a.device === b.device && a.ownerKey === b.ownerKey;
 }
 
 const partitionCache = new WeakMap<readonly WorkerRoleView[], PartitionedWorkerRoles>();
@@ -90,6 +120,26 @@ export function invalidateWorkerRoleDetail(
 export function invalidateMemoryEnv(qc: QueryClient, device: string | null, owner: MemoryOwner): Promise<void> {
   advanceGeneration(queryGenerationOf(qc, memoryEnvGenId(device, owner)));
   return qc.invalidateQueries({ queryKey: memoryEnvQueryKey(device, owner) });
+}
+
+export function commitWorkerRoleDetail(
+  qc: QueryClient,
+  device: string | null,
+  projectId: ProjectId,
+  role: WorkerRoleDetail,
+): void {
+  advanceGeneration(queryGenerationOf(qc, workerRoleDetailGenId(device, projectId, role.id)));
+  qc.setQueryData<WorkerRoleDetail>(workerRoleDetailQueryKey(device, projectId, role.id), role);
+}
+
+export function commitMemoryEnv(
+  qc: QueryClient,
+  device: string | null,
+  owner: MemoryOwner,
+  entries: readonly MemoryEnvEntry[],
+): void {
+  advanceGeneration(queryGenerationOf(qc, memoryEnvGenId(device, owner)));
+  qc.setQueryData<MemoryEnvResponse>(memoryEnvQueryKey(device, owner), { entries: [...entries] });
 }
 
 export function partitionWorkerRoles(roles: readonly WorkerRoleView[]): PartitionedWorkerRoles {

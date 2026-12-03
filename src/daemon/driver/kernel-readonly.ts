@@ -1,4 +1,7 @@
 // Invariant: outer read-only enforcement on Windows requires MXC ProcessContainer and never degrades to tool-layer checks.
+import { DriverError, type SandboxDriverErrorCode } from "../../shared/driver.ts";
+import { WIN32_READONLY_NEEDS_MXC_MESSAGE } from "../../shared/errors.ts";
+export { WIN32_READONLY_NEEDS_MXC_MESSAGE } from "../../shared/errors.ts";
 import { vendorSpec, type AgentVendor } from "../../shared/vendors.ts";
 import {
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
@@ -8,10 +11,7 @@ import {
 } from "./write-scope.ts";
 
 export type ReadonlySandboxEnforcement = "vendor_native" | "outer_os_sandbox";
-export type ReadonlySandboxRejectCode = "sandbox_unavailable" | "win32_mxc_unavailable";
-
-export const WIN32_READONLY_NEEDS_MXC_MESSAGE =
-  "当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持。";
+export type ReadonlySandboxRejectCode = SandboxDriverErrorCode;
 
 export interface ReadonlyWorkerSandboxCheckInput {
   vendor: AgentVendor;
@@ -60,6 +60,21 @@ export function checkReadonlyWorkerSandbox(
   return { ok: true, enforcement: "outer_os_sandbox" };
 }
 
+export function readonlySandboxUnavailableCode(platform: NodeJS.Platform = process.platform): ReadonlySandboxRejectCode {
+  return platform === "win32" ? "win32_mxc_unavailable" : "sandbox_unavailable";
+}
+
 export function readonlySandboxUnavailableMessage(platform: NodeJS.Platform = process.platform): string {
   return platform === "win32" ? WIN32_READONLY_NEEDS_MXC_MESSAGE : WORKER_NEEDS_OS_SANDBOX_MESSAGE;
+}
+
+export function readonlySandboxUnavailableError(
+  vendor: AgentVendor,
+  platform: NodeJS.Platform = process.platform,
+): DriverError {
+  return new DriverError(
+    readonlySandboxUnavailableCode(platform),
+    readonlySandboxUnavailableMessage(platform),
+    vendor,
+  );
 }

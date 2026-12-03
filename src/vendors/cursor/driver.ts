@@ -128,6 +128,7 @@ export const extractCursorToolUse: NonNullable<AcpDriverConfig["extractToolUse"]
 export interface CursorDriverOptions extends DriverOptions {
   composer?: VendorComposerBase;
   readonlySpawn?: AcpDriverOptions["readonlySpawn"];
+  platform?: AcpDriverOptions["platform"];
 }
 
 // A user's own cursor-agent acp lacks --trust and --approve-mcps, so a reused PID is never killed.

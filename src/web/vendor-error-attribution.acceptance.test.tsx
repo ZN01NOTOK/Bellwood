@@ -14,7 +14,7 @@ import {
   type SessionState,
   type WorkerPick,
 } from "../shared/index.ts";
-import { LOCAL_ERRORS } from "../shared/errors.ts";
+import { WIN32_READONLY_NEEDS_MXC_MESSAGE, WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../shared/errors.ts";
 import { localClient } from "./client.ts";
 import { ForwardReply } from "./components/ForwardReply.tsx";
 import { MessageBubble, type MessageActions } from "./components/Messages.tsx";
@@ -464,12 +464,10 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
   });
 
   it("renders Windows MXC and OS sandbox errors verbatim across Notices, ForwardReply, MessageBubble, ThreadCard, WorkerConversation, RouterTurnRow, and system events", () => {
-    const win32MxcMessage =
-      "当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持。";
-    const osSandboxMessage =
-      `${LOCAL_ERRORS.sandbox_unavailable.text}（Worker 需要 OS 沙箱强制限制可写与可读范围，不退回规则兜底）。${LOCAL_ERRORS.sandbox_unavailable.hint}。`;
-    const mxcRaw = String(new DriverError("spawn_failed", win32MxcMessage, "agy")).replace(/^DriverError:\s*/, "");
-    const osRaw = String(new DriverError("spawn_failed", osSandboxMessage, "pi")).replace(/^DriverError:\s*/, "");
+    const win32MxcMessage = WIN32_READONLY_NEEDS_MXC_MESSAGE;
+    const osSandboxMessage = WORKER_NEEDS_OS_SANDBOX_MESSAGE;
+    const mxcRaw = String(new DriverError("win32_mxc_unavailable", win32MxcMessage, "agy")).replace(/^DriverError:\s*/, "");
+    const osRaw = String(new DriverError("sandbox_unavailable", osSandboxMessage, "pi")).replace(/^DriverError:\s*/, "");
 
     for (const vendor of AGENT_VENDORS) {
       const { rerender, unmount } = render(

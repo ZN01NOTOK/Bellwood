@@ -33,7 +33,7 @@ import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger } from "../ledger/ledger.ts";
 import { createRouterDispatcher } from "../router/dispatcher.ts";
 import { createRouterSandboxGuard, prepareRouterSandboxLaunch } from "../router/sandbox.ts";
-import { createRouterTurnPurposes, createRouterTurnRunner } from "../router/single-turn.ts";
+import { ROUTER_WIN32_MXC_FALLBACK_HINT, createRouterTurnPurposes, createRouterTurnRunner } from "../router/single-turn.ts";
 import { createLocalTargetPort, createRouterTargetRegistry } from "../router/target-port.ts";
 import { createSideChatMemoryStore } from "../side-chat-memory.ts";
 import { createSessionStore, migrate, openDatabase, type Db } from "../store/index.ts";
@@ -470,6 +470,7 @@ async function withIsolatedHome<T>(homeDir: string, fn: () => Promise<T>): Promi
 interface RealDriverFixtureInput {
   homeDir: string;
   executablePath: string;
+  platform: NodeJS.Platform;
   store: SessionStore;
   prepareLaunch: (session: AgentSessionRow) => Promise<LaunchFiles>;
   readonlySpawn: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
@@ -483,7 +484,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
-      platform: "win32",
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -494,7 +495,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
-      platform: "win32",
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -505,6 +506,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -515,6 +517,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -524,6 +527,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -533,6 +537,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -542,6 +547,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -551,6 +557,7 @@ const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput)
       store: i.store,
       prepareLaunch: i.prepareLaunch,
       readonlySpawn: i.readonlySpawn,
+      platform: i.platform,
       env: i.env,
       log: () => {},
     }),
@@ -608,6 +615,7 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
         const driver = REAL_DRIVER_FACTORIES[vendor]({
           homeDir,
           executablePath: join(root, `nonexistent-${vendor}`),
+          platform: "win32",
           store,
           prepareLaunch: async () => ({
             promptFile,
@@ -624,16 +632,56 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
             .send(row.id, { messageIds: [1], source: "user", text: "只读检查" })
             .then(() => null, (err: unknown) => err);
           expect(thrown, vendor).toBeInstanceOf(DriverError);
-          const raw = (thrown as DriverError).message;
+          const driverErr = thrown as DriverError;
+          expect(driverErr.code, vendor).toBe("win32_mxc_unavailable");
+          expect(driverErr.retryable, vendor).toBe(false);
+          expect(driverErr.vendor, vendor).toBe(vendor);
           for (const unknown of [undefined, "raw"] as const) {
-            const described = describeFailure(raw, { vendor, ...(unknown ? { unknown } : {}) });
-            expect(described.text, `${vendor} (${unknown ?? "default"})`).not.toContain("没能启动");
-            expect(described.text, `${vendor} (${unknown ?? "default"})`).not.toBe("出错了");
-            expect(described.text, `${vendor} (${unknown ?? "default"})`).not.toContain("@设备名/项目名");
-            expect(described.text, `${vendor} (${unknown ?? "default"})`).toMatch(/MXC|OS 沙箱/u);
+            const described = describeFailure(driverErr.message, { vendor, ...(unknown ? { unknown } : {}) });
+            expect(described, `${vendor} (${unknown ?? "default"})`).toEqual({
+              kind: "sandbox",
+              text: WIN32_READONLY_NEEDS_MXC_MESSAGE,
+              raw: driverErr.message,
+            });
+            expect(described.text, vendor).not.toContain("没能启动");
+            expect(described.text, vendor).not.toContain("@设备名/项目名");
           }
         } finally {
           await driver.shutdown();
+        }
+
+        if (vendorNeedsOuterReadonlySandbox(vendor, "linux")) {
+          const linuxDriver = REAL_DRIVER_FACTORIES[vendor]({
+            homeDir,
+            executablePath: join(root, `nonexistent-${vendor}`),
+            platform: "linux",
+            store,
+            prepareLaunch: async () => ({
+              promptFile,
+              env: {},
+              fingerprint: `fp-linux-${vendor}`,
+              readonly: policy,
+              tmpDir: tmpSessionDir,
+            }),
+            readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "linux", { available: false }),
+            env: { HOME: homeDir, USERPROFILE: homeDir, DEEPSEEK_HOME: dshHome, KIMI_CODE_HOME: kimiHome },
+          });
+          try {
+            const thrown = await linuxDriver
+              .send(row.id, { messageIds: [2], source: "user", text: "只读检查" })
+              .then(() => null, (err: unknown) => err);
+            expect(thrown, `${vendor} linux`).toBeInstanceOf(DriverError);
+            const driverErr = thrown as DriverError;
+            expect(driverErr.code, `${vendor} linux`).toBe("sandbox_unavailable");
+            expect(driverErr.retryable, `${vendor} linux`).toBe(false);
+            expect(describeFailure(driverErr.message, { vendor }), `${vendor} linux`).toEqual({
+              kind: "sandbox",
+              text: WORKER_NEEDS_OS_SANDBOX_MESSAGE,
+              raw: driverErr.message,
+            });
+          } finally {
+            await linuxDriver.shutdown();
+          }
         }
       }
     });
@@ -659,12 +707,18 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
       uploadsDir: root,
     });
 
+    const dshHome = join(homeDir, ".deepseek");
+    const kimiHome = join(homeDir, ".kimi-code");
+    for (const d of [join(dshHome, "profiles", "acp"), kimiHome]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(dshHome, "profiles", "acp", "package.json"), "{}");
+
     await withIsolatedHome(homeDir, async () => {
-      for (const vendor of ["claude", "codex"] as const) {
+      for (const vendor of AGENT_VENDORS) {
         ledger.updateRouterSettings({ vendor, model: null, effort: null });
         const driver = REAL_DRIVER_FACTORIES[vendor]({
           homeDir,
           executablePath: join(root, `nonexistent-${vendor}`),
+          platform: "win32",
           store,
           prepareLaunch: async (session) =>
             prepareRouterSandboxLaunch(session, {
@@ -682,7 +736,7 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
               tmpDir,
             }),
           readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
-          env: { HOME: homeDir, USERPROFILE: homeDir },
+          env: { HOME: homeDir, USERPROFILE: homeDir, DEEPSEEK_HOME: dshHome, KIMI_CODE_HOME: kimiHome },
         });
         const runTurn = createRouterTurnRunner({
           ledger,
@@ -706,11 +760,11 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
         try {
           const trackB = await dispatcher.submitCommand({ clientId: `mxc-b-${vendor}`, text: "帮我看下项目进度" });
           expect(trackB.status, vendor).toBe("failed");
-          expect(trackB.error, vendor).toContain(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+          expect(trackB.error, vendor).toBe(`${WIN32_READONLY_NEEDS_MXC_MESSAGE}${ROUTER_WIN32_MXC_FALLBACK_HINT}`);
           expect(trackB.error, vendor).toContain("@设备名/项目名");
           expect(trackB.error, vendor).toContain("项目经理");
           expect(trackB.error, vendor).not.toContain("没能启动");
-          expect(trackB.plan?.errorRaw, vendor).toContain(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+          expect(trackB.plan?.errorRaw, vendor).toBe(`win32_mxc_unavailable: ${WIN32_READONLY_NEEDS_MXC_MESSAGE}`);
 
           const catalog = await runTurn({
             purpose: "catalog",
@@ -814,10 +868,14 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
         .send(row.id, { messageIds: [1], source: "user", text: "侧聊问题" })
         .then(() => null, (err: unknown) => err);
       expect(thrown).toBeInstanceOf(DriverError);
-      const raw = (thrown as DriverError).message;
+      const driverErr = thrown as DriverError;
+      expect(driverErr.code).toBe("win32_mxc_unavailable");
+      expect(driverErr.retryable).toBe(false);
+      expect(driverErr.vendor).toBe("agy");
+      const raw = driverErr.message;
       expect(raw).not.toContain("prepareLaunch failed");
       const described = describeFailure(raw, { vendor: "agy" });
-      expect(described.text).toBe(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+      expect(described).toEqual({ kind: "sandbox", text: WIN32_READONLY_NEEDS_MXC_MESSAGE, raw });
       expect(described.text).not.toContain("@设备名/项目名");
 
       const feishuEv = turnFailed(
@@ -864,8 +922,12 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
         caught = err;
       }
       expect(caught, vendor).toBeInstanceOf(DriverError);
-      const described = describeFailure((caught as DriverError).message, { vendor });
-      expect(described.text, vendor).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
+      const driverErr = caught as DriverError;
+      expect(driverErr.code, vendor).toBe("sandbox_unavailable");
+      expect(driverErr.retryable, vendor).toBe(false);
+      expect(driverErr.vendor, vendor).toBe(vendor);
+      const described = describeFailure(driverErr.message, { vendor });
+      expect(described, vendor).toEqual({ kind: "sandbox", text: WORKER_NEEDS_OS_SANDBOX_MESSAGE, raw: driverErr.message });
       expect(described.text, vendor).not.toContain("没能启动");
     }
   });

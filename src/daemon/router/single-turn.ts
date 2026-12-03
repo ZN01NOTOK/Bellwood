@@ -1,6 +1,6 @@
 import { turnFailureReason, type Driver } from "../../shared/driver.ts";
 import type { SessionId, TokenUsage } from "../../shared/domain.ts";
-import { describeFailure } from "../../shared/errors.ts";
+import { describeFailure, parseSandboxUnavailableError } from "../../shared/errors.ts";
 import type { SessionTokens } from "../../shared/hub.ts";
 import { ROUTER_SESSION_CLEANUP_GRACE_MS } from "../../shared/limits.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
@@ -53,6 +53,18 @@ export interface RouterTurnRunnerOptions {
   log?: (line: string) => void;
 }
 
+export const ROUTER_WIN32_MXC_FALLBACK_HINT =
+  "现在可直接用 @设备名/项目名 直通发令，或直接打开对应项目经理会话继续工作。";
+
+function describeRouterTurnFailure(raw: string, vendor: AgentVendor, purpose: RouterTurnPurpose): string {
+  const described = describeFailure(raw, { vendor });
+  if (purpose === "dispatch" && parseSandboxUnavailableError(raw)?.code === "win32_mxc_unavailable") {
+    const sep = /[。！？.!?]$/.test(described.text) ? "" : "。";
+    return `${described.text}${sep}${ROUTER_WIN32_MXC_FALLBACK_HINT}`;
+  }
+  return described.text;
+}
+
 export function createRouterTurnRunner(options: RouterTurnRunnerOptions): RouterTurnRunner {
   const { ledger, driver, tokens, stateDir, launchDir, purposes } = options;
   const graceMs = options.cleanupGraceMs ?? ROUTER_SESSION_CLEANUP_GRACE_MS;
@@ -65,7 +77,7 @@ export function createRouterTurnRunner(options: RouterTurnRunnerOptions): Router
       sessionId = ledger.createRouterAssistantSession({ vendor: request.vendor, model: request.model, effort: request.effort, cwd: ensureRouterHomeDir(stateDir) }).id;
     } catch (err) {
       const raw = messageOf(err);
-      return { ok: false, reason: "error", error: describeFailure(raw, { vendor: request.vendor }).text, errorRaw: raw, partialText: "", durationMs: elapsed() };
+      return { ok: false, reason: "error", error: describeRouterTurnFailure(raw, request.vendor, request.purpose), errorRaw: raw, partialText: "", durationMs: elapsed() };
     }
     purposes.set(sessionId, request.purpose);
     const release = request.onSession?.(sessionId);
@@ -83,7 +95,7 @@ export function createRouterTurnRunner(options: RouterTurnRunnerOptions): Router
         resolve(outcome);
       };
     });
-    const failRaw = (raw: string) => settle({ kind: "error", error: describeFailure(raw, { vendor: request.vendor }).text, errorRaw: raw });
+    const failRaw = (raw: string) => settle({ kind: "error", error: describeRouterTurnFailure(raw, request.vendor, request.purpose), errorRaw: raw });
 
     const unsub = driver.onEvent((evSessionId, event) => {
       if (evSessionId !== sessionId) return;

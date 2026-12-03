@@ -248,4 +248,5 @@ export interface AcpDriverOptions extends DriverOptions {
   composer?: VendorComposerBase;
   // @internal Test hook for injecting the read-only sandbox wrapper.
   readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
+  platform?: NodeJS.Platform;
 }

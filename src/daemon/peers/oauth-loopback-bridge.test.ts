@@ -61,15 +61,38 @@ afterEach(async () => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function allocateFreePort(): Promise<number> {
-  const srv = createServer();
-  await new Promise<void>((resolve, reject) => {
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => resolve());
-  });
-  const port = (srv.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => srv.close(() => resolve()));
-  return port;
+async function allocateFreePorts(count: number, exclude?: ReadonlySet<number>): Promise<number[]> {
+  const held: Server[] = [];
+  const ports: number[] = [];
+  try {
+    const maxAttempts = count + (exclude?.size ?? 0) + 64;
+    for (let attempt = 0; ports.length < count && attempt < maxAttempts; attempt++) {
+      const srv = createServer();
+      await new Promise<void>((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(0, "127.0.0.1", () => resolve());
+      });
+      held.push(srv);
+      const port = (srv.address() as AddressInfo).port;
+      if (!exclude?.has(port)) {
+        ports.push(port);
+      }
+    }
+    if (ports.length < count) {
+      throw new Error(`Failed to allocate ${count} free loopback ports`);
+    }
+    return ports;
+  } finally {
+    await Promise.all(held.map((srv) => new Promise<void>((resolve) => srv.close(() => resolve()))));
+  }
+}
+
+async function allocateFreePort(exclude?: ReadonlySet<number>): Promise<number> {
+  return (await allocateFreePorts(1, exclude))[0]!;
+}
+
+function urlPort(rawUrl: string): number {
+  return Number(new URL(rawUrl).port);
 }
 
 async function occupyPort(host: "127.0.0.1" | "::1", port: number): Promise<Server> {
@@ -203,7 +226,7 @@ function makeLoopbackAuthorizeUrl(
 
 function createFakeRemoteProviderManager(options: {
   authorizeHost?: "127.0.0.1" | "localhost";
-  authorizePort: number;
+  authorizePort: number | (() => number);
   authorizePath?: string;
   state?: string;
   delayAuthorizeMs?: number;
@@ -258,9 +281,11 @@ function createFakeRemoteProviderManager(options: {
     async startAuthFlow(_ctx, input, hooks, signal) {
       seenInputs.push({ remoteHint: input.remoteHint, loopbackBridge: input.loopbackBridge });
       const emit = () => {
+        const authorizePort =
+          typeof options.authorizePort === "function" ? options.authorizePort() : options.authorizePort;
         const url = makeLoopbackAuthorizeUrl(
           options.authorizeHost ?? "localhost",
-          options.authorizePort,
+          authorizePort,
           options.authorizePath ?? "/auth/callback",
           options.state ?? "st_remote_1",
         );
@@ -483,9 +508,9 @@ describe("RemoteOAuthLoopbackBridge unit behavior", () => {
 
   it("refuses ports < 1024, selfPort, missing state, EADDRINUSE conflicts, and enforces MAX_REMOTE_OAUTH_BRIDGES", async () => {
     expect(MAX_REMOTE_OAUTH_BRIDGES).toBe(8);
-    const selfPort = await allocateFreePort();
-    const busyPort = await allocateFreePort();
-    await occupyPort("127.0.0.1", busyPort);
+    const [selfPort, busyPort, noStatePort] = await allocateFreePorts(3);
+    const reserved = new Set<number>([selfPort!, busyPort!, noStatePort!]);
+    await occupyPort("127.0.0.1", busyPort!);
 
     const deviceId = randomUUID();
     const bridge = createRemoteOAuthLoopbackBridge({
@@ -519,15 +544,16 @@ describe("RemoteOAuthLoopbackBridge unit behavior", () => {
 
     // Privileged port (<1024), own UI port, missing state, hosted non-loopback URL, and occupied port all degrade silently.
     await syncUrl("agy", "f-priv", makeLoopbackAuthorizeUrl("127.0.0.1", 808, "/cb", "st1"));
-    await syncUrl("claude", "f-self", makeLoopbackAuthorizeUrl("127.0.0.1", selfPort, "/cb", "st2"));
-    await syncUrl("codex", "f-nostate", makeLoopbackAuthorizeUrl("127.0.0.1", await allocateFreePort(), "/cb", null));
+    await syncUrl("claude", "f-self", makeLoopbackAuthorizeUrl("127.0.0.1", selfPort!, "/cb", "st2"));
+    await syncUrl("codex", "f-nostate", makeLoopbackAuthorizeUrl("127.0.0.1", noStatePort!, "/cb", null));
     await syncUrl("deepseek", "f-hosted", "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st3");
-    await syncUrl("agy", "f-busy", makeLoopbackAuthorizeUrl("127.0.0.1", busyPort, "/cb", "st4"));
+    await syncUrl("agy", "f-busy", makeLoopbackAuthorizeUrl("127.0.0.1", busyPort!, "/cb", "st4"));
     expect(bridge.activeCount()).toBe(0);
 
     // IPv6 EADDRINUSE rollback for localhost: if ::1:<P> is occupied, 127.0.0.1:<P> must not remain bound.
     if (await supportsIpv6Loopback()) {
-      const v6BusyPort = await allocateFreePort();
+      const v6BusyPort = await allocateFreePort(reserved);
+      reserved.add(v6BusyPort);
       await occupyPort("::1", v6BusyPort);
       await syncUrl("agy", "f-v6busy", makeLoopbackAuthorizeUrl("localhost", v6BusyPort, "/cb", "st_v6"));
       expect(bridge.activeCount()).toBe(0);
@@ -535,11 +561,9 @@ describe("RemoteOAuthLoopbackBridge unit behavior", () => {
     }
 
     // Global cap MAX_REMOTE_OAUTH_BRIDGES = 8: 9th bridge is rejected silently without evicting existing active bridges.
-    const allocatedPorts: number[] = [];
+    const allocatedPorts = await allocateFreePorts(MAX_REMOTE_OAUTH_BRIDGES + 1, reserved);
     for (let i = 0; i < MAX_REMOTE_OAUTH_BRIDGES + 1; i++) {
-      const p = await allocateFreePort();
-      allocatedPorts.push(p);
-      await syncUrl("agy", `f-cap-${i}`, makeLoopbackAuthorizeUrl("127.0.0.1", p, "/cb", `st-${i}`), `scope0000000000000000000${i}`);
+      await syncUrl("agy", `f-cap-${i}`, makeLoopbackAuthorizeUrl("127.0.0.1", allocatedPorts[i]!, "/cb", `st-${i}`), `scope0000000000000000000${i}`);
     }
     expect(bridge.activeCount()).toBe(MAX_REMOTE_OAUTH_BRIDGES);
     await expectPortClosed("127.0.0.1", allocatedPorts[MAX_REMOTE_OAUTH_BRIDGES]!);
@@ -655,10 +679,10 @@ describe("RemoteOAuthLoopbackBridge unit behavior", () => {
 
 describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
   it("completes one-click remote sign-in over Mesh mTLS, sets bridge header only from entry, forwards clientScope+flowId, and rejects direct header spoofing", async () => {
-    const callbackPort = await allocateFreePort();
+    let callbackPort = 0;
     const remotePm = createFakeRemoteProviderManager({
       authorizeHost: "localhost",
-      authorizePort: callbackPort,
+      authorizePort: () => callbackPort,
       authorizePath: "/auth/callback",
       state: "st_e2e_mesh_1",
       vendor: "agy",
@@ -675,6 +699,7 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     await loginNode(tokyo);
     await approveNode(mac, tokyo);
     await waitFor(() => mac.mesh.trust.list().length === 2 && tokyo.mesh.trust.list().length === 2, 10_000);
+    callbackPort = await allocateFreePort(new Set([urlPort(relay.url), mac.port, tokyo.port]));
 
     // 1. Mac browser starts remote auth on Tokyo -> Mac sets x-agent-hub-loopback-bridge: 1 and binds localhost:<callbackPort> BEFORE returning 200.
     const startRes = await mac.browser(`/d/${tokyo.id}/api/providers/agy/auth/start`, {
@@ -722,10 +747,10 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
   });
 
   it("binds bridge from gzipped lazy GET /d/:id/api/providers and releases on cancel, logout, session revoke, logout-all, and daemon close", async () => {
-    const callbackPort = await allocateFreePort();
+    let callbackPort = 0;
     const remotePm = createFakeRemoteProviderManager({
       authorizeHost: "127.0.0.1",
-      authorizePort: callbackPort,
+      authorizePort: () => callbackPort,
       authorizePath: "/oauth/callback",
       state: "st_lazy_1",
       delayAuthorizeMs: 80,
@@ -743,6 +768,7 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     await loginNode(tokyo);
     await approveNode(mac, tokyo);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    callbackPort = await allocateFreePort(new Set([urlPort(relay.url), mac.port, tokyo.port]));
 
     const waitUntilBound = async (cookieHeader?: string): Promise<string> => {
       let flowId = "";
@@ -882,18 +908,18 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
   });
 
   it("releases active bridges immediately on DELETE /api/devices/:id and POST /api/account/logout", async () => {
-    const portA = await allocateFreePort();
-    const portB = await allocateFreePort();
+    let portA = 0;
+    let portB = 0;
     const pmA = createFakeRemoteProviderManager({
       authorizeHost: "127.0.0.1",
-      authorizePort: portA,
+      authorizePort: () => portA,
       authorizePath: "/cb",
       state: "st_dev_del",
       vendor: "agy",
     });
     const pmB = createFakeRemoteProviderManager({
       authorizeHost: "127.0.0.1",
-      authorizePort: portB,
+      authorizePort: () => portB,
       authorizePath: "/cb",
       state: "st_acct_out",
       vendor: "claude",
@@ -909,6 +935,7 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     await loginNode(tokyoB);
     await approveNode(mac, tokyoB);
     await waitFor(() => mac.mesh.trust.list().length === 3, 10_000);
+    [portA, portB] = await allocateFreePorts(2, new Set([urlPort(relay.url), mac.port, tokyoA.port, tokyoB.port])) as [number, number];
 
     expect(
       (await mac.browser(`/d/${tokyoA.id}/api/providers/agy/auth/start`, {
@@ -939,12 +966,10 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
   });
 
   it("degrades silently on EADDRINUSE so manual callback submission still completes remote sign-in", async () => {
-    const busyPort = await allocateFreePort();
-    await occupyPort("127.0.0.1", busyPort);
-
+    let busyPort = 0;
     const remotePm = createFakeRemoteProviderManager({
       authorizeHost: "127.0.0.1",
-      authorizePort: busyPort,
+      authorizePort: () => busyPort,
       authorizePath: "/oauth/callback",
       state: "st_eaddrinuse",
       vendor: "codex",
@@ -961,6 +986,8 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     await loginNode(tokyo);
     await approveNode(mac, tokyo);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    busyPort = await allocateFreePort(new Set([urlPort(relay.url), mac.port, tokyo.port]));
+    await occupyPort("127.0.0.1", busyPort);
 
     const startRes = await mac.browser(`/d/${tokyo.id}/api/providers/codex/auth/start`, {
       method: "POST",
@@ -988,7 +1015,7 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
   });
 
   it("does not enable loopback bridge or send bridge header when sameMachine is false (non-local browser)", async () => {
-    const callbackPort = await allocateFreePort();
+    let callbackPort = 0;
     const relay = await startTestRelay();
     const seenHeaders: Array<Record<string, string | string[] | undefined>> = [];
     const up = await startTestMeshNode(relay, randomUUID(), {
@@ -1022,6 +1049,7 @@ describe("End-to-end two-device Mesh mTLS remote OAuth loopback bridge", () => {
     await loginNode(up);
     await approveNode(entry, up);
     await waitFor(() => entry.mesh.trust.list().length === 2, 10_000);
+    callbackPort = await allocateFreePort(new Set([urlPort(relay.url), entry.port]));
 
     const Fastify = (await import("fastify")).default;
     const app = Fastify();
@@ -1108,7 +1136,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
   });
 
   it("Variant 1: session revoke during in-flight auth/start prevents binding a loopback bridge", async () => {
-    const callbackPort = await allocateFreePort();
+    let callbackPort = 0;
     const relay = await startTestRelay();
     const startEntered = createDeferred();
     const releaseStart = createDeferred();
@@ -1140,6 +1168,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     await loginNode(up);
     await approveNode(mac, up);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    callbackPort = await allocateFreePort(new Set([urlPort(relay.url), mac.port]));
 
     const sessionsRes = await mac.browser(API_PATHS.browserSessions);
     const sessionsBody = (await sessionsRes.json()) as { sessions: Array<{ id: string; current: boolean }> };
@@ -1163,12 +1192,9 @@ describe("In-flight proxy window invalidation and liveness races", () => {
   });
 
   it("Variant 2: logout-all, startSession replacement, and startSession eviction during in-flight auth/start prevent binding", async () => {
-    const portLogoutAll = await allocateFreePort();
-    const portReplace = await allocateFreePort();
-    const portEvict = await allocateFreePort();
     const relay = await startTestRelay();
 
-    let nextPort = portLogoutAll;
+    let nextPort = 0;
     let nextFlowId = "f-v2-logout-all";
     let startEntered = createDeferred();
     let releaseStart = createDeferred();
@@ -1196,6 +1222,11 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     await loginNode(up);
     await approveNode(mac, up);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    const [portLogoutAll, portReplace, portEvict, portActiveReplace] = (await allocateFreePorts(
+      4,
+      new Set([urlPort(relay.url), mac.port]),
+    )) as [number, number, number, number];
+    nextPort = portLogoutAll;
 
     // 2a: POST /api/auth/logout-all while auth/start is in flight.
     const startLogoutAll = mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
@@ -1285,7 +1316,6 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     await expectPortClosed("127.0.0.1", portEvict);
 
     // 2d: An already-bound bridge owned by a replaced session is closed BEFORE POST /api/auth returns.
-    const portActiveReplace = await allocateFreePort();
     const activeSession = sessStore.create({ userAgent: "active-replace", entry: `127.0.0.1:${mac.port}` });
     const activeCookie = `${cookieName}=${activeSession.token}`;
     const activeLinkRes = await fetch(`${mac.url}${API_PATHS.loginLinks}`, {
@@ -1333,7 +1363,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
         if (req.method === "GET" && req.url === "/api/providers") {
           const capturedPort = getPort;
           const capturedFlow = getFlowId;
-          const capturedRev: ProviderAuthRevision = { instance, seq };
+          const capturedRev: ProviderAuthRevision = { epoch: 1, instance, seq };
           const gate = releaseGet.promise;
           getEntered.resolve();
           void gate.then(() => {
@@ -1357,19 +1387,19 @@ describe("In-flight proxy window invalidation and liveness races", () => {
             void activeHold.release.promise.then(() => {
               seq += 1;
               res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { instance, seq } })));
+              res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { epoch: 1, instance, seq } })));
             });
             return;
           }
           seq += 1;
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { instance, seq } })));
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { epoch: 1, instance, seq } })));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
           seq += 1;
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(waitingBrowserItem("agy", "f-fresh-after-logout", freshStartPort, "st_fresh", "127.0.0.1", { instance, seq })));
+          res.end(JSON.stringify(waitingBrowserItem("agy", "f-fresh-after-logout", freshStartPort, "st_fresh", "127.0.0.1", { epoch: 1, instance, seq })));
           return;
         }
         res.statusCode = 404;
@@ -1382,10 +1412,12 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     await loginNode(up);
     await approveNode(mac, up);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    const boundPorts = new Set<number>([urlPort(relay.url), mac.port]);
 
     // 3a: Slow GET /api/providers starts BEFORE cancel / logout / api-key and resolves AFTER.
     for (const action of ["cancel", "logout", "api-key"] as const) {
-      getPort = await allocateFreePort();
+      getPort = await allocateFreePort(boundPorts);
+      boundPorts.add(getPort);
       getFlowId = `f-v3-${action}`;
       getEntered = createDeferred();
       releaseGet = createDeferred();
@@ -1403,7 +1435,8 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     }
 
     // 3b: Slow GET /api/providers starts DURING an in-flight logout and returns AFTER logout finishes.
-    getPort = await allocateFreePort();
+    getPort = await allocateFreePort(boundPorts);
+    boundPorts.add(getPort);
     getFlowId = "f-v3-mid-logout";
     getEntered = createDeferred();
     releaseGet = createDeferred();
@@ -1424,7 +1457,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     await expectPortClosed("127.0.0.1", getPort);
 
     // 3c: A fresh auth/start after logout still binds cleanly.
-    freshStartPort = await allocateFreePort();
+    freshStartPort = await allocateFreePort(boundPorts);
     const freshStartRes = await mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
       method: "POST",
       body: { methodId: "browser", remoteHint: true },
@@ -1434,7 +1467,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
   });
 
   it("Variant 4b: DELETE /api/devices/:id during in-flight auth/start prevents binding a loopback bridge", async () => {
-    const callbackPort = await allocateFreePort();
+    let callbackPort = 0;
     const relay = await startTestRelay();
     const startEntered = createDeferred();
     const releaseStart = createDeferred();
@@ -1459,6 +1492,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     await loginNode(up);
     await approveNode(mac, up);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    callbackPort = await allocateFreePort(new Set([urlPort(relay.url), mac.port]));
 
     const startPromise = mac.browser(`/d/${up.id}/api/providers/agy/auth/start`, {
       method: "POST",
@@ -1548,9 +1582,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
     // 3. handleCallbackRequest rechecks isSessionActive before forwarding over Mesh mTLS.
     sessionAlive = true;
     peerTrusted = true;
-    const cbSessPort = await allocateFreePort();
-    const cbDevPort = await allocateFreePort();
-    const cbAbortPort = await allocateFreePort();
+    const [cbSessPort, cbDevPort, cbAbortPort] = (await allocateFreePorts(3)) as [number, number, number];
     const forwardStarted = createDeferred();
     let forwardAborted = false;
 
@@ -1651,22 +1683,27 @@ describe("In-flight proxy window invalidation and liveness races", () => {
       await bridge.releaseForSession(`sess-other-${i}`);
     }
 
-    const rejectedPort = await allocateFreePort();
+    const [rejectedPort, freshPort, evictedRevPort, freshRevPort, restartedInstPort] = (await allocateFreePorts(5)) as [
+      number,
+      number,
+      number,
+      number,
+      number,
+    ];
     await bridge.syncFromProviderResponse(
       { deviceId, clientScope: "333300003333000033330001", sessionId: "sess-evicted-target" },
       { kind: "auth_action", vendor: "agy", action: "start" },
-      waitingBrowserItem("agy", "f-evicted-old", rejectedPort, "st_ev_old", "127.0.0.1", { instance: "inst-ev-1", seq: 1 }),
+      waitingBrowserItem("agy", "f-evicted-old", rejectedPort, "st_ev_old", "127.0.0.1", { epoch: 1, instance: "inst-ev-1", seq: 1 }),
       staleToken,
     );
     expect(bridge.activeCount()).toBe(0);
     await expectPortClosed("127.0.0.1", rejectedPort);
 
     const freshToken = bridge.beginSync();
-    const freshPort = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       { deviceId, clientScope: "333300003333000033330002", sessionId: "sess-fresh-after-evict" },
       { kind: "auth_action", vendor: "agy", action: "start" },
-      waitingBrowserItem("agy", "f-fresh-after-evict", freshPort, "st_ev_fresh", "127.0.0.1", { instance: "inst-ev-1", seq: 2 }),
+      waitingBrowserItem("agy", "f-fresh-after-evict", freshPort, "st_ev_fresh", "127.0.0.1", { epoch: 1, instance: "inst-ev-1", seq: 2 }),
       freshToken,
     );
     expect(bridge.activeCount()).toBe(1);
@@ -1676,33 +1713,30 @@ describe("In-flight proxy window invalidation and liveness races", () => {
       await bridge.syncFromProviderResponse(
         { deviceId, clientScope: `33330000333300003333002${i}`, sessionId: "sess-evict-order" },
         { kind: "auth_action", vendor: "claude", action: "logout" },
-        makeProviderItem({ vendor: "claude", authFlow: null, authRevision: { instance: "inst-ev-1", seq: 10 + i } }),
+        makeProviderItem({ vendor: "claude", authFlow: null, authRevision: { epoch: 1, instance: "inst-ev-1", seq: 10 + i } }),
         bridge.beginSync(),
       );
     }
-    const evictedRevPort = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       { deviceId, clientScope: "333300003333000033330010", sessionId: "sess-evict-order" },
       { kind: "auth_action", vendor: "claude", action: "start" },
-      waitingBrowserItem("claude", "f-evict-rev-old", evictedRevPort, "st_eo_old", "127.0.0.1", { instance: "inst-ev-1", seq: 9 }),
+      waitingBrowserItem("claude", "f-evict-rev-old", evictedRevPort, "st_eo_old", "127.0.0.1", { epoch: 1, instance: "inst-ev-1", seq: 9 }),
       bridge.beginSync(),
     );
     await expectPortClosed("127.0.0.1", evictedRevPort);
 
-    const freshRevPort = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       { deviceId, clientScope: "333300003333000033330010", sessionId: "sess-evict-order" },
       { kind: "auth_action", vendor: "claude", action: "start" },
-      waitingBrowserItem("claude", "f-evict-rev-fresh", freshRevPort, "st_eo_fresh", "127.0.0.1", { instance: "inst-ev-1", seq: 20 }),
+      waitingBrowserItem("claude", "f-evict-rev-fresh", freshRevPort, "st_eo_fresh", "127.0.0.1", { epoch: 1, instance: "inst-ev-1", seq: 20 }),
       bridge.beginSync(),
     );
     expect((await sendRawLoopback("127.0.0.1", freshRevPort, "/favicon.ico")).status).toBe(204);
 
-    const restartedInstPort = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       { deviceId, clientScope: "333300003333000033330099", sessionId: "sess-evict-reset" },
       { kind: "auth_action", vendor: "codex", action: "start" },
-      waitingBrowserItem("codex", "f-restarted-inst", restartedInstPort, "st_er_new", "127.0.0.1", { instance: "inst-ev-2", seq: 1 }),
+      waitingBrowserItem("codex", "f-restarted-inst", restartedInstPort, "st_er_new", "127.0.0.1", { epoch: 2, instance: "inst-ev-2", seq: 1 }),
       bridge.beginSync(),
     );
     expect((await sendRawLoopback("127.0.0.1", restartedInstPort, "/favicon.ico")).status).toBe(204);
@@ -1763,8 +1797,7 @@ describe("In-flight proxy window invalidation and liveness races", () => {
   it("Nit 2: pre-admission rejects concurrent binds above MAX_REMOTE_OAUTH_BRIDGES before calling listenHost", async () => {
     const deviceId = randomUUID();
     const totalRequests = MAX_REMOTE_OAUTH_BRIDGES + 4;
-    const ports: number[] = [];
-    for (let i = 0; i < totalRequests; i++) ports.push(await allocateFreePort());
+    const ports = await allocateFreePorts(totalRequests);
 
     const attemptedPorts: number[] = [];
     const capReached = createDeferred();
@@ -1871,6 +1904,7 @@ async function startPeerRoutesHarness(options: {
   await app.listen({ host: "127.0.0.1", port: 0 });
   const appPort = (app.server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${appPort}`;
+  const boundPorts = new Set<number>([upPort, appPort]);
 
   const close = async () => {
     await app.close();
@@ -1879,14 +1913,14 @@ async function startPeerRoutesHarness(options: {
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   };
 
-  return { app, baseUrl, close };
+  return { app, baseUrl, boundPorts, close };
 }
 
 describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", () => {
   it("keeps newly bound bridges alive across stale GET null, ownedByOtherClient, missing vendor, starting, retired F_old, unretired F_old, and terminal F_old", async () => {
     const deviceId = randomUUID();
     const inst = "inst-sym-1";
-    const rev = (seq: number): ProviderAuthRevision => ({ instance: inst, seq });
+    const rev = (seq: number): ProviderAuthRevision => ({ epoch: 1, instance: inst, seq });
     const ctx = { deviceId, clientScope: "aaaa1111bbbb2222cccc3333", sessionId: "sess-sym" };
     const forwarded: Array<{ vendor: string; flowId: string; input: string }> = [];
     const bridge = createRemoteOAuthLoopbackBridge({
@@ -1973,8 +2007,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     expect(bridge.activeCount()).toBe(1);
     expect((await sendRawLoopback("127.0.0.1", portB, "/auth/callback?code=cB&state=st_B")).status).toBe(200);
 
-    const portB3Old = await allocateFreePort();
-    const portB3New = await allocateFreePort();
+    const [portB3Old, portB3New] = (await allocateFreePorts(2)) as [number, number];
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
@@ -1992,8 +2025,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, providersListPayload([itemB3New]), bridge.beginSync());
     expect((await sendRawLoopback("127.0.0.1", portB3New, "/auth/callback?code=cB3&state=st_B3_new")).status).toBe(200);
 
-    const portCOld = await allocateFreePort();
-    const portCNew = await allocateFreePort();
+    const [portCOld, portCNew] = (await allocateFreePorts(2)) as [number, number];
     const itemCOld = waitingBrowserItem("agy", "flow-C-old", portCOld, "st_C_old", "127.0.0.1", rev(11));
     const itemCNew = waitingBrowserItem("agy", "flow-C-new", portCNew, "st_C_new", "127.0.0.1", rev(12));
     await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, itemCOld, bridge.beginSync());
@@ -2005,8 +2037,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     await expectPortClosed("127.0.0.1", portCOld);
     expect((await sendRawLoopback("127.0.0.1", portCNew, "/auth/callback?code=cC&state=st_C_new")).status).toBe(200);
 
-    const portC2Old = await allocateFreePort();
-    const portC2New = await allocateFreePort();
+    const [portC2Old, portC2New] = (await allocateFreePorts(2)) as [number, number];
     const slowGetC2 = bridge.beginSync();
     await bridge.syncFromProviderResponse(
       ctx,
@@ -2066,7 +2097,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
   it("orders old POST auth/start #1 vs newer #2, protects POST auth/submit races, validates single-object vendor match, and isolates vendors in status_list", async () => {
     const deviceId = randomUUID();
     const inst = "inst-sym-2";
-    const rev = (seq: number): ProviderAuthRevision => ({ instance: inst, seq });
+    const rev = (seq: number): ProviderAuthRevision => ({ epoch: 1, instance: inst, seq });
     const ctx = { deviceId, clientScope: "bbbb1111cccc2222dddd3333", sessionId: "sess-sym-2" };
     const bridge = createRemoteOAuthLoopbackBridge({
       peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
@@ -2074,8 +2105,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     });
     openBridges.push(bridge);
 
-    const portE1 = await allocateFreePort();
-    const portE2 = await allocateFreePort();
+    const [portE1, portE2] = (await allocateFreePorts(2)) as [number, number];
     const start1Token = bridge.beginSync();
     const start2Token = bridge.beginSync();
     await bridge.syncFromProviderResponse(
@@ -2093,8 +2123,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     await expectPortClosed("127.0.0.1", portE1);
     expect((await sendRawLoopback("127.0.0.1", portE2, "/auth/callback?code=cE2&state=st_E2")).status).toBe(200);
 
-    const portE3 = await allocateFreePort();
-    const portE4 = await allocateFreePort();
+    const [portE3, portE4] = (await allocateFreePorts(2)) as [number, number];
     const t3 = bridge.beginSync();
     const t4 = bridge.beginSync();
     await bridge.syncFromProviderResponse(
@@ -2144,8 +2173,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     );
     expect((await sendRawLoopback("127.0.0.1", portF2, "/auth/callback?code=cF2&state=st_F2_new")).status).toBe(200);
 
-    const portAgy = await allocateFreePort();
-    const portClaude = await allocateFreePort();
+    const [portAgy, portClaude] = (await allocateFreePorts(2)) as [number, number];
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "claude", action: "start" },
@@ -2207,7 +2235,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
             const capturedSeq = seq;
             const payload: ProvidersStatusResponse = {
               ...delayedGetPayload,
-              providers: delayedGetPayload.providers.map((p) => ({ ...p, authRevision: { instance, seq: capturedSeq } })),
+              providers: delayedGetPayload.providers.map((p) => ({ ...p, authRevision: { epoch: 1, instance, seq: capturedSeq } })),
             };
             const gate = releaseGet.promise;
             getEntered.resolve();
@@ -2218,7 +2246,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
             return;
           }
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(providersListPayload([makeProviderItem({ vendor: "agy", authFlow: currentFlow, authRevision: { instance, seq } })])));
+          res.end(JSON.stringify(providersListPayload([makeProviderItem({ vendor: "agy", authFlow: currentFlow, authRevision: { epoch: 1, instance, seq } })])));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
@@ -2230,13 +2258,13 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
             activeHold.entered.resolve();
             void activeHold.release.promise.then(() => {
               res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: activeHold.flow, authRevision: { instance, seq: capturedSeq } })));
+              res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: activeHold.flow, authRevision: { epoch: 1, instance, seq: capturedSeq } })));
             });
             return;
           }
           seq += 1;
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: currentFlow, authRevision: { instance, seq } })));
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: currentFlow, authRevision: { epoch: 1, instance, seq } })));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/submit") {
@@ -2248,7 +2276,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
             currentFlow = null;
             seq += 1;
             res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { instance, seq } })));
+            res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { epoch: 1, instance, seq } })));
           });
           return;
         }
@@ -2279,7 +2307,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
       ];
 
       for (const variant of staleVariants) {
-        const port = await allocateFreePort();
+        const port = await allocateFreePort(harness.boundPorts);
         const flowId = `e2e-${variant.name}`;
         const newFlow = waitingBrowserItem("agy", flowId, port, `st_${variant.name}`).authFlow!;
         getEntered = createDeferred();
@@ -2308,7 +2336,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
         expect(submittedFlows.at(-1)).toBe(flowId);
       }
 
-      const portMid = await allocateFreePort();
+      const portMid = await allocateFreePort(harness.boundPorts);
       const flowMid = waitingBrowserItem("agy", "e2e-mid-get", portMid, "st_mid").authFlow!;
       const startMidEntered = createDeferred();
       const releaseStartMid = createDeferred();
@@ -2338,8 +2366,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
       expect((await sendRawLoopback("127.0.0.1", portMid, "/auth/callback?code=mid&state=st_mid")).status).toBe(200);
       expect(submittedFlows.at(-1)).toBe("e2e-mid-get");
 
-      const portOld1 = await allocateFreePort();
-      const portNew2 = await allocateFreePort();
+      const [portOld1, portNew2] = (await allocateFreePorts(2, harness.boundPorts)) as [number, number];
       const flowOld1 = waitingBrowserItem("agy", "e2e-start-1", portOld1, "st_s1").authFlow!;
       const flowNew2 = waitingBrowserItem("agy", "e2e-start-2", portNew2, "st_s2").authFlow!;
       const start1Entered = createDeferred();
@@ -2367,8 +2394,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
       expect((await sendRawLoopback("127.0.0.1", portNew2, "/auth/callback?code=s2&state=st_s2")).status).toBe(200);
       expect(submittedFlows.at(-1)).toBe("e2e-start-2");
 
-      const portOld1b = await allocateFreePort();
-      const portNew2b = await allocateFreePort();
+      const [portOld1b, portNew2b] = (await allocateFreePorts(2, harness.boundPorts)) as [number, number];
       const flowOld1b = waitingBrowserItem("agy", "e2e-start-1b", portOld1b, "st_s1b").authFlow!;
       const flowNew2b = waitingBrowserItem("agy", "e2e-start-2b", portNew2b, "st_s2b").authFlow!;
       const s1bEntered = createDeferred();
@@ -2410,11 +2436,9 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     const deviceId = randomUUID();
     const instance = randomUUID();
     let seq = 0;
-    const port1 = await allocateFreePort();
-    const port2 = await allocateFreePort();
-    const flow1 = waitingBrowserItem("agy", "sub-f1", port1, "st_sub1").authFlow!;
-    const flow2 = waitingBrowserItem("agy", "sub-f2", port2, "st_sub2").authFlow!;
-    let currentFlow: ProviderStatusItem["authFlow"] = flow1;
+    let flow1!: NonNullable<ProviderStatusItem["authFlow"]>;
+    let flow2!: NonNullable<ProviderStatusItem["authFlow"]>;
+    let currentFlow: ProviderStatusItem["authFlow"] = null;
     let submitMode: "bad400" | "holdOld" | "ok" = "bad400";
     const oldSubmitEntered = createDeferred();
     const releaseOldSubmit = createDeferred();
@@ -2426,7 +2450,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
           seq += 1;
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: currentFlow, authRevision: { instance, seq } })));
+          res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: currentFlow, authRevision: { epoch: 1, instance, seq } })));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/submit") {
@@ -2451,7 +2475,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
                   JSON.stringify(
                     makeProviderItem({
                       vendor: "agy",
-                      authRevision: { instance, seq: capturedSeq },
+                      authRevision: { epoch: 1, instance, seq: capturedSeq },
                       authFlow: { ...flow1, phase: "cancelled", authorizeUrl: null },
                     }),
                   ),
@@ -2462,7 +2486,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
             submittedFlows.push(body.flowId);
             seq += 1;
             res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { instance, seq } })));
+            res.end(JSON.stringify(makeProviderItem({ vendor: "agy", authFlow: null, authRevision: { epoch: 1, instance, seq } })));
           });
           return;
         }
@@ -2470,6 +2494,10 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
         res.end();
       },
     });
+    const [port1, port2] = (await allocateFreePorts(2, harness.boundPorts)) as [number, number];
+    flow1 = waitingBrowserItem("agy", "sub-f1", port1, "st_sub1").authFlow!;
+    flow2 = waitingBrowserItem("agy", "sub-f2", port2, "st_sub2").authFlow!;
+    currentFlow = flow1;
 
     try {
       expect(
@@ -2521,10 +2549,10 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
   });
 
   it("proactively prunes bridges when mesh.trust.onChange removes a device and unsubscribes on app close", async () => {
-    const portMesh = await allocateFreePort();
+    let portMesh = 0;
     const remotePm = createFakeRemoteProviderManager({
       authorizeHost: "127.0.0.1",
-      authorizePort: portMesh,
+      authorizePort: () => portMesh,
       authorizePath: "/auth/callback",
       state: "st_trust_prune",
       vendor: "agy",
@@ -2540,6 +2568,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
     await loginNode(tokyo);
     await approveNode(mac, tokyo);
     await waitFor(() => mac.mesh.trust.list().length === 2, 10_000);
+    portMesh = await allocateFreePort(new Set([urlPort(relay.url), mac.port, tokyo.port]));
 
     const startRes = await mac.browser(`/d/${tokyo.id}/api/providers/agy/auth/start`, {
       method: "POST",
@@ -2555,7 +2584,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
 
     for (const mode of ["trust", "mesh"] as const) {
       const deviceId = randomUUID();
-      const port = await allocateFreePort();
+      let port = 0;
       let trusted = true;
       const listeners = new Set<() => void>();
       const register = (fn: () => void) => {
@@ -2593,6 +2622,7 @@ describe("Symmetric stale GET, old auth/start, and auth/submit ordering races", 
           res.end();
         },
       });
+      port = await allocateFreePort(harness.boundPorts);
 
       expect(listeners.size).toBe(1);
       const res = await fetch(`${harness.baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {

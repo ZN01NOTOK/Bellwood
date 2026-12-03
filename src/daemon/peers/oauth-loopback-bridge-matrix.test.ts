@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
+import { LRUCache } from "lru-cache";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
@@ -33,6 +34,14 @@ import {
   listenLoopbackHost,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-bridge.ts";
+import {
+  acceptAuthRevision,
+  createBoundedWatermarkMap,
+  instanceKeyOf,
+  type ActiveInstance,
+  type BridgeState,
+  type StoredRevision,
+} from "./oauth-loopback-state.ts";
 import { peerRoutes } from "./routes.ts";
 
 const openBridges: RemoteOAuthLoopbackBridge[] = [];
@@ -56,15 +65,34 @@ function createDeferred(): Deferred {
   return { promise, resolve };
 }
 
-async function allocateFreePort(): Promise<number> {
-  const srv = createServer();
-  await new Promise<void>((resolve, reject) => {
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => resolve());
-  });
-  const port = (srv.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => srv.close(() => resolve()));
-  return port;
+async function allocateFreePorts(count: number, exclude?: ReadonlySet<number>): Promise<number[]> {
+  const held: Server[] = [];
+  const ports: number[] = [];
+  try {
+    const maxAttempts = count + (exclude?.size ?? 0) + 64;
+    for (let attempt = 0; ports.length < count && attempt < maxAttempts; attempt++) {
+      const srv = createServer();
+      await new Promise<void>((resolve, reject) => {
+        srv.once("error", reject);
+        srv.listen(0, "127.0.0.1", () => resolve());
+      });
+      held.push(srv);
+      const port = (srv.address() as AddressInfo).port;
+      if (!exclude?.has(port)) {
+        ports.push(port);
+      }
+    }
+    if (ports.length < count) {
+      throw new Error(`Failed to allocate ${count} free loopback ports`);
+    }
+    return ports;
+  } finally {
+    await Promise.all(held.map((srv) => new Promise<void>((resolve) => srv.close(() => resolve()))));
+  }
+}
+
+async function allocateFreePort(exclude?: ReadonlySet<number>): Promise<number> {
+  return (await allocateFreePorts(1, exclude))[0]!;
 }
 
 function sendLoopback(port: number, path: string): Promise<{ status: number } | { errorCode: string }> {
@@ -144,23 +172,28 @@ function listPayload(providers: ProviderStatusItem[]): ProvidersStatusResponse {
 function createRealRemotePm(options: {
   dir: string;
   ports: readonly number[];
+  vendors?: readonly AgentVendor[];
   authStartWaitMs?: number;
   delayUrlEmit?: () => { promise: Promise<void> } | null;
   onInspectAuth?: () => Promise<void>;
   shouldFailForward?: () => boolean;
   onForward?: (url: string) => void;
   onSaveApiKey?: (apiKey: string) => void;
+  onFlowStarted?: (controls: { fail: (err: Error) => void }) => void;
 }) {
   let startIdx = 0;
-  const fakeCli = join(options.dir, "fake-agy");
-  writeFileSync(fakeCli, "#!/bin/sh\necho 1.0.0\n", "utf8");
-  chmodSync(fakeCli, 0o755);
+  const enabledVendors = options.vendors ?? (["agy"] as const);
   const env: NodeJS.ProcessEnv = {
     HOME: options.dir,
     USERPROFILE: options.dir,
     PATH: "",
-    [vendorSpec("agy").cli.envVar]: fakeCli,
   };
+  for (const v of enabledVendors) {
+    const fakeCli = join(options.dir, `fake-${v}`);
+    writeFileSync(fakeCli, "#!/bin/sh\necho 1.0.0\n", "utf8");
+    chmodSync(fakeCli, 0o755);
+    env[vendorSpec(v).cli.envVar] = fakeCli;
+  }
   const paths = resolveHubPaths(env, options.dir, { home: join(options.dir, `hub-${randomUUID().slice(0, 8)}`) });
   const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
   const runtime = createVendorRuntimeResolver({
@@ -171,7 +204,7 @@ function createRealRemotePm(options: {
     secrets,
   });
 
-  const adapter: VendorSetupAdapter = {
+  const makeAdapter = (): VendorSetupAdapter => ({
     installRecipe: () => ({ kind: "posix_script", scriptUrl: "https://example.test/install.sh", shell: "bash" }),
     updateRecipe: () => ({ kind: "cli_subcommand", args: ["update"] }),
     async inspectAuth() {
@@ -198,6 +231,7 @@ function createRealRemotePm(options: {
         hooks.onAuthorizeUrl(url);
       }
       await new Promise<void>((_resolve, reject) => {
+        options.onFlowStarted?.({ fail: reject });
         signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
       });
     },
@@ -205,22 +239,26 @@ function createRealRemotePm(options: {
       options.onSaveApiKey?.(req.apiKey);
     },
     async signOut() {},
-  };
+  });
+
+  const enabledSet = new Set<AgentVendor>(enabledVendors);
+  const adapters: Partial<Record<AgentVendor, VendorSetupAdapter>> = {};
+  for (const v of enabledVendors) adapters[v] = makeAdapter();
 
   const sources = {} as Record<AgentVendor, VendorCatalogSource>;
   for (const v of AGENT_VENDORS) {
     sources[v] = {
-      query: async () => (v === "agy" ? { signedIn: false } : null),
+      query: async () => (enabledSet.has(v) ? { signedIn: false } : null),
       parse: () => bundledModelCatalog(v),
-      availabilityOf: () => (v === "agy" ? "signed_out" : "not_installed"),
-      installed: () => v === "agy",
+      availabilityOf: () => (enabledSet.has(v) ? "signed_out" : "not_installed"),
+      installed: () => enabledSet.has(v),
     };
   }
   const models = createModelCatalogs({ sources });
   const pm = createProviderManager({
     runtime,
     models,
-    adapters: { agy: adapter },
+    adapters,
     authStartWaitMs: options.authStartWaitMs ?? 500,
     forwardLoopback: async (url) => {
       if (options.shouldFailForward?.()) throw new Error("forward failed");
@@ -239,6 +277,8 @@ interface ResponseGate {
 async function startRealPmProxyHarness(options: {
   pm: ProviderManager;
   dir: string;
+  clientScopeOf?: (req: { headers: Record<string, string | string[] | undefined> }) => string;
+  sessionOf?: (req: { headers: Record<string, string | string[] | undefined> }) => string;
 }) {
   const db = openDatabase(":memory:");
   migrate(db);
@@ -350,18 +390,23 @@ async function startRealPmProxyHarness(options: {
       close: () => {},
     },
     peerOf: () => undefined,
-    clientScopeOf: () => "111122223333444455556666",
+    clientScopeOf: (req) =>
+      options.clientScopeOf ? options.clientScopeOf(req) : "111122223333444455556666",
     sameMachineOf: () => true,
-    sessionOf: () => "sess-real-pm",
+    sessionOf: (req) =>
+      options.sessionOf ? options.sessionOf(req) : "sess-real-pm",
     isSessionActive: () => true,
     trackSocket: () => {},
   });
   await macApp.listen({ host: "127.0.0.1", port: 0 });
-  const baseUrl = `http://127.0.0.1:${(macApp.server.address() as AddressInfo).port}`;
+  const macPort = (macApp.server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${macPort}`;
+  const boundPorts = new Set<number>([tokyoPort, relayPort, macPort]);
 
   return {
     deviceId: tokyoDeviceId,
     baseUrl,
+    boundPorts,
     swapProviderManager(next: ProviderManager) {
       activePm = next;
     },
@@ -385,7 +430,7 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
   it("eliminates R4-1A, R4-1B, R4-1C, R4-2, and non-2xx disruption via monotonic authRevision", async () => {
     const deviceId = randomUUID();
     const inst = "inst-r4";
-    const rev = (seq: number): ProviderAuthRevision => ({ instance: inst, seq });
+    const rev = (seq: number): ProviderAuthRevision => ({ epoch: 1, instance: inst, seq });
     const ctx = { deviceId, clientScope: "aaaa00001111000022220001", sessionId: "sess-r4" };
     const forwarded: string[] = [];
     const bridge = createRemoteOAuthLoopbackBridge({
@@ -397,8 +442,7 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     });
     openBridges.push(bridge);
 
-    const pA0 = await allocateFreePort();
-    const pA1 = await allocateFreePort();
+    const [pA0, pA1] = (await allocateFreePorts(2)) as [number, number];
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
@@ -428,8 +472,7 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
 
     let seqBase = 10;
     for (const f1Phase of ["waiting_browser", "starting", "cancelled"] as const) {
-      const p1 = await allocateFreePort();
-      const p2 = await allocateFreePort();
+      const [p1, p2] = (await allocateFreePorts(2)) as [number, number];
       const f1 = makeLoopbackFlow(`fC1-${f1Phase}`, p1, `st_c1_${f1Phase}`, f1Phase === "waiting_browser" ? {} : { phase: f1Phase, authorizeUrl: null });
       const f2 = makeLoopbackFlow(`fC2-${f1Phase}`, p2, `st_c2_${f1Phase}`);
       await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", f2, rev(seqBase + 2))]), bridge.beginSync());
@@ -500,14 +543,14 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     const bind1 = bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-ab-1", p1, "st_ab1"), { instance: "i1", seq: 2 }),
+      makeItem("agy", makeLoopbackFlow("f-ab-1", p1, "st_ab1"), { epoch: 1, instance: "i1", seq: 2 }),
       bridge.beginSync(),
     );
     await g1.entered.promise;
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "cancel" },
-      makeItem("agy", null, { instance: "i1", seq: 3 }),
+      makeItem("agy", null, { epoch: 1, instance: "i1", seq: 3 }),
       bridge.beginSync(),
     );
     g1.release.resolve();
@@ -515,21 +558,20 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     expect(bridge.activeCount()).toBe(0);
     expect(await sendLoopback(p1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
 
-    const p2Old = await allocateFreePort();
-    const p2New = await allocateFreePort();
+    const [p2Old, p2New] = (await allocateFreePorts(2)) as [number, number];
     const g2 = { entered: createDeferred(), release: createDeferred() };
     gatesByPort.set(p2Old, g2);
     const bindOld = bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-ab-2old", p2Old, "st_ab2o"), { instance: "i1", seq: 4 }),
+      makeItem("agy", makeLoopbackFlow("f-ab-2old", p2Old, "st_ab2o"), { epoch: 1, instance: "i1", seq: 4 }),
       bridge.beginSync(),
     );
     await g2.entered.promise;
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-ab-2new", p2New, "st_ab2n"), { instance: "i1", seq: 5 }),
+      makeItem("agy", makeLoopbackFlow("f-ab-2new", p2New, "st_ab2n"), { epoch: 1, instance: "i1", seq: 5 }),
       bridge.beginSync(),
     );
     g2.release.resolve();
@@ -543,14 +585,14 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     const bindSameOld = bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "codex", action: "start" },
-      makeItem("codex", makeLoopbackFlow("f-same-old", pSame, "st_same_old"), { instance: "i1", seq: 6 }),
+      makeItem("codex", makeLoopbackFlow("f-same-old", pSame, "st_same_old"), { epoch: 1, instance: "i1", seq: 6 }),
       bridge.beginSync(),
     );
     await g3.entered.promise;
     const bindSameNew = bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "codex", action: "start" },
-      makeItem("codex", makeLoopbackFlow("f-same-new", pSame, "st_same_new"), { instance: "i1", seq: 7 }),
+      makeItem("codex", makeLoopbackFlow("f-same-new", pSame, "st_same_new"), { epoch: 1, instance: "i1", seq: 7 }),
       bridge.beginSync(),
     );
     g3.release.resolve();
@@ -564,14 +606,14 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     const bindI1 = bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "claude", action: "start" },
-      makeItem("claude", makeLoopbackFlow("f-inst-i1", pInst, "st_ii1"), { instance: "i1", seq: 8 }),
+      makeItem("claude", makeLoopbackFlow("f-inst-i1", pInst, "st_ii1"), { epoch: 1, instance: "i1", seq: 8 }),
       bridge.beginSync(),
     );
     await g4.entered.promise;
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "logout" },
-      makeItem("agy", null, { instance: "i2", seq: 1 }),
+      makeItem("agy", null, { epoch: 2, instance: "i2", seq: 1 }),
       bridge.beginSync(),
     );
     g4.release.resolve();
@@ -607,26 +649,23 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     });
     openBridges.push(bridge);
 
-    const pOldAgy = await allocateFreePort();
-    const pOldClaude = await allocateFreePort();
-    const pNewAgy = await allocateFreePort();
-    const pDelayedI1 = await allocateFreePort();
+    const [pOldAgy, pOldClaude, pNewAgy, pDelayedI1] = (await allocateFreePorts(4)) as [number, number, number, number];
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-i1-agy", pOldAgy, "st_i1a"), { instance: "inst-1", seq: 50 }),
+      makeItem("agy", makeLoopbackFlow("f-i1-agy", pOldAgy, "st_i1a"), { epoch: 1, instance: "inst-1", seq: 50 }),
       bridge.beginSync(),
     );
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "claude", action: "start" },
-      makeItem("claude", makeLoopbackFlow("f-i1-claude", pOldClaude, "st_i1c"), { instance: "inst-1", seq: 51 }),
+      makeItem("claude", makeLoopbackFlow("f-i1-claude", pOldClaude, "st_i1c"), { epoch: 1, instance: "inst-1", seq: 51 }),
       bridge.beginSync(),
     );
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-i2-agy", pNewAgy, "st_i2a"), { instance: "inst-2", seq: 1 }),
+      makeItem("agy", makeLoopbackFlow("f-i2-agy", pNewAgy, "st_i2a"), { epoch: 2, instance: "inst-2", seq: 1 }),
       bridge.beginSync(),
     );
     expect(await sendLoopback(pOldAgy, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
@@ -634,7 +673,7 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "claude", action: "start" },
-      makeItem("claude", makeLoopbackFlow("f-i1-late", pDelayedI1, "st_i1l"), { instance: "inst-1", seq: 99 }),
+      makeItem("claude", makeLoopbackFlow("f-i1-late", pDelayedI1, "st_i1l"), { epoch: 1, instance: "inst-1", seq: 99 }),
       bridge.beginSync(),
     );
     expect(await sendLoopback(pDelayedI1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
@@ -642,28 +681,28 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
 
     const pRebind = await allocateFreePort();
     const fRebind = makeLoopbackFlow("f-rebind", pRebind, "st_rb");
-    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, makeItem("agy", fRebind, { instance: "inst-2", seq: 2 }), bridge.beginSync());
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", { ...fRebind, phase: "verifying", authorizeUrl: null }, { instance: "inst-2", seq: 3 })]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, makeItem("agy", fRebind, { epoch: 2, instance: "inst-2", seq: 2 }), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", { ...fRebind, phase: "verifying", authorizeUrl: null }, { epoch: 2, instance: "inst-2", seq: 3 })]), bridge.beginSync());
     expect(await sendLoopback(pRebind, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", fRebind, { instance: "inst-2", seq: 4 })]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", fRebind, { epoch: 2, instance: "inst-2", seq: 4 })]), bridge.beginSync());
     expect(await sendLoopback(pRebind, "/auth/callback?code=ok&state=st_rb")).toEqual({ status: 200 });
 
     const pFwd = await allocateFreePort();
     const fFwd = makeLoopbackFlow("f-fwd", pFwd, "st_fwd");
-    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "deepseek", action: "start" }, makeItem("deepseek", fFwd, { instance: "inst-2", seq: 10 }), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "deepseek", action: "start" }, makeItem("deepseek", fFwd, { epoch: 2, instance: "inst-2", seq: 10 }), bridge.beginSync());
     const fwdGate = { entered: createDeferred(), release: createDeferred(), aborted: false };
     forwardGates.set("f-fwd", fwdGate);
     const cbReq = sendLoopback(pFwd, "/auth/callback?code=c&state=st_fwd");
     await fwdGate.entered.promise;
 
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("deepseek", { ...fFwd, phase: "verifying", authorizeUrl: null }, { instance: "inst-2", seq: 11 })]), bridge.beginSync());
-    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "deepseek", action: "logout" }, makeItem("deepseek", null, { instance: "inst-2", seq: 9 }), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("deepseek", { ...fFwd, phase: "verifying", authorizeUrl: null }, { epoch: 2, instance: "inst-2", seq: 11 })]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "deepseek", action: "logout" }, makeItem("deepseek", null, { epoch: 2, instance: "inst-2", seq: 9 }), bridge.beginSync());
     expect(fwdGate.aborted).toBe(false);
 
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "deepseek", action: "cancel" },
-      makeItem("deepseek", { ...fFwd, phase: "cancelled", authorizeUrl: null }, { instance: "inst-2", seq: 12 }),
+      makeItem("deepseek", { ...fFwd, phase: "cancelled", authorizeUrl: null }, { epoch: 2, instance: "inst-2", seq: 12 }),
       bridge.beginSync(),
     );
     await cbReq;
@@ -714,7 +753,7 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-nit", port, "st_nit"), { instance: "i-nit", seq: 1 }),
+      makeItem("agy", makeLoopbackFlow("f-nit", port, "st_nit"), { epoch: 1, instance: "i-nit", seq: 1 }),
       bridge.beginSync(),
     );
     const srv = capturedServer!;
@@ -733,7 +772,7 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-p1", pP1, "st_p1"), { instance: "i-nit", seq: 2 }),
+      makeItem("agy", makeLoopbackFlow("f-p1", pP1, "st_p1"), { epoch: 1, instance: "i-nit", seq: 2 }),
       bridge.beginSync(),
     );
     expect(await sendLoopback(pP1, "/favicon.ico")).toEqual({ status: 204 });
@@ -742,6 +781,74 @@ describe("Authoritative authRevision reconciler unit matrix", () => {
     expect(bridge.activeCount()).toBe(0);
     expect(await sendLoopback(pP1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
   });
+
+  it("checks minSeq before mutating instance state, refreshes active floor LRU on reads, and prunes superseded floors on instance advance", () => {
+    const deviceA = randomUUID();
+    const deviceB = randomUUID();
+    const deviceC = randomUUID();
+    const evictedFloorByInstance = new LRUCache<string, number>({ max: 2 });
+    const activeInstanceByDevice = new LRUCache<string, ActiveInstance>({ max: 16 });
+    const lastAppliedRevision = new LRUCache<string, StoredRevision>({ max: 16 });
+    const state: BridgeState = {
+      options: { peers: { target: () => ({ name: "Tokyo", agent: {} as never }) } },
+      maxBridges: 8,
+      forwardTimeoutMs: 5_000,
+      now: Date.now,
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+      listenHost: listenLoopbackHost,
+      bridges: new Map(),
+      forwardedFlows: new LRUCache<string, number>({ max: 16 }),
+      lastAppliedRevision,
+      evictedFloorByInstance,
+      activeInstanceByDevice,
+      localEpoch: 0,
+      globalInvalidatedAt: 0,
+      sessionInvalidations: createBoundedWatermarkMap(16),
+      deviceInvalidations: createBoundedWatermarkMap(16),
+      inFlightBinds: new Set(),
+      inFlightByPort: new Map(),
+      inFlightForwards: new Set(),
+      closingServers: new Set(),
+      closingController: new AbortController(),
+      closed: false,
+    };
+
+    const keyA = `${deviceA}:agy:scope1`;
+    expect(acceptAuthRevision(state, deviceA, keyA, { epoch: 1, instance: "i1", seq: 5 })).toEqual({
+      kind: "accept",
+      supersededPriorInstance: false,
+    });
+    expect(acceptAuthRevision(state, deviceA, keyA, { epoch: 1, instance: "i1", seq: 4 })).toEqual({ kind: "drop" });
+    expect(activeInstanceByDevice.peek(deviceA)).toEqual({ epoch: 1, instance: "i1" });
+
+    evictedFloorByInstance.set(instanceKeyOf(deviceA, 2, "i2"), 10);
+    expect(acceptAuthRevision(state, deviceA, keyA, { epoch: 2, instance: "i2", seq: 9 })).toEqual({ kind: "drop" });
+    expect(activeInstanceByDevice.peek(deviceA)).toEqual({ epoch: 1, instance: "i1" });
+    expect(lastAppliedRevision.peek(keyA)).toEqual({ deviceId: deviceA, epoch: 1, instance: "i1", seq: 5 });
+
+    expect(acceptAuthRevision(state, deviceA, keyA, { epoch: 1, instance: "i1-collision", seq: 99 })).toEqual({ kind: "drop" });
+    expect(activeInstanceByDevice.peek(deviceA)).toEqual({ epoch: 1, instance: "i1" });
+
+    evictedFloorByInstance.clear();
+    evictedFloorByInstance.set(instanceKeyOf(deviceA, 1, "i1"), 5);
+    evictedFloorByInstance.set(instanceKeyOf(deviceB, 1, "ib1"), 5);
+    expect(acceptAuthRevision(state, deviceA, keyA, { epoch: 1, instance: "i1", seq: 6 })).toEqual({
+      kind: "accept",
+      supersededPriorInstance: false,
+    });
+    evictedFloorByInstance.set(instanceKeyOf(deviceC, 1, "ic1"), 5);
+    expect(evictedFloorByInstance.peek(instanceKeyOf(deviceA, 1, "i1"))).toBe(5);
+    expect(evictedFloorByInstance.peek(instanceKeyOf(deviceB, 1, "ib1"))).toBeUndefined();
+
+    lastAppliedRevision.set(`${deviceA}:claude:scope1`, { deviceId: deviceA, epoch: 1, instance: "i1", seq: 7 });
+    expect(acceptAuthRevision(state, deviceA, keyA, { epoch: 2, instance: "i2", seq: 1 })).toEqual({
+      kind: "accept",
+      supersededPriorInstance: true,
+    });
+    expect(evictedFloorByInstance.peek(instanceKeyOf(deviceA, 1, "i1"))).toBeUndefined();
+    expect(lastAppliedRevision.peek(`${deviceA}:claude:scope1`)).toBeUndefined();
+    expect(activeInstanceByDevice.peek(deviceA)).toEqual({ epoch: 2, instance: "i2" });
+  });
 });
 
 describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp E2E matrix", () => {
@@ -749,7 +856,6 @@ describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp 
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "hub-e2e-authrev-")));
     tempDirs.push(dir);
     const ports: number[] = [];
-    for (let i = 0; i < 12; i++) ports.push(await allocateFreePort());
 
     const forwardedUrls: string[] = [];
     const savedKeys: string[] = [];
@@ -784,6 +890,7 @@ describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp 
     });
 
     const harness = await startRealPmProxyHarness({ pm: pm1Bundle.pm, dir });
+    ports.push(...(await allocateFreePorts(12, harness.boundPorts)));
     const { baseUrl, deviceId } = harness;
     const post = (path: string, body: unknown) =>
       fetch(`${baseUrl}/d/${deviceId}${path}`, {
@@ -950,16 +1057,16 @@ describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp 
   });
 
   it("legacy remote peer without authRevision still bridges one-shot callbacks and never blacklists unforwarded flows", async () => {
-    const port = await allocateFreePort();
+    let port = 0;
     const submitted: string[] = [];
-    const flow = makeLoopbackFlow("legacy-e2e-1", port, "st_leg_e2e");
+    const flow = () => makeLoopbackFlow("legacy-e2e-1", port, "st_leg_e2e");
     const upstream = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeItem("agy", flow)));
+          res.end(JSON.stringify(makeItem("agy", flow())));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/cancel") {
@@ -976,7 +1083,7 @@ describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp 
         }
         if (req.method === "GET" && req.url === "/api/providers") {
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(listPayload([makeItem("agy", flow)])));
+          res.end(JSON.stringify(listPayload([makeItem("agy", flow())])));
           return;
         }
         res.statusCode = 404;
@@ -1015,7 +1122,9 @@ describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp 
       trackSocket: () => {},
     });
     await app.listen({ host: "127.0.0.1", port: 0 });
-    const baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const appPort = (app.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${appPort}`;
+    port = await allocateFreePort(new Set([upPort, appPort]));
 
     try {
       expect(
@@ -1046,5 +1155,182 @@ describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp 
       upstream.closeAllConnections?.();
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
+  });
+
+  it("preserves live newer daemon instance across cold-start slow GET(I1) and double-restart I0->I1->I2 slow GET(I1)", async () => {
+    for (const variant of ["cold_start", "double_restart"] as const) {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), `hub-epoch-order-${variant}-`)));
+      tempDirs.push(dir);
+      const forwarded: string[] = [];
+      const pm0Ports: number[] = [];
+      const pm1Ports: number[] = [];
+      const pm2Ports: number[] = [];
+      const pm0 = createRealRemotePm({ dir, ports: pm0Ports, vendors: ["agy", "codex"], authStartWaitMs: 200, onForward: (u) => forwarded.push(u) });
+      const pm1 = createRealRemotePm({ dir, ports: pm1Ports, vendors: ["agy", "codex"], authStartWaitMs: 200, onForward: (u) => forwarded.push(u) });
+      const pm2 = createRealRemotePm({ dir, ports: pm2Ports, vendors: ["agy", "codex"], authStartWaitMs: 200, onForward: (u) => forwarded.push(u) });
+      const harness = await startRealPmProxyHarness({
+        pm: variant === "cold_start" ? pm1.pm : pm0.pm,
+        dir,
+      });
+      const { baseUrl, deviceId } = harness;
+      const post = (path: string, body: unknown) =>
+        fetch(`${baseUrl}/d/${deviceId}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      try {
+        const allocated = await allocateFreePorts(5, harness.boundPorts);
+        pm0Ports.push(allocated[0]!);
+        pm1Ports.push(allocated[1]!);
+        pm2Ports.push(allocated[2]!, allocated[3]!, allocated[4]!);
+
+        if (variant === "double_restart") {
+          expect((await fetch(`${baseUrl}/d/${deviceId}/api/providers`)).status).toBe(200);
+          harness.swapProviderManager(pm1.pm);
+        }
+
+        const slowGetGate = harness.holdNextResponse((req) => req.method === "GET" && req.url === "/api/providers");
+        const slowGetReq = fetch(`${baseUrl}/d/${deviceId}/api/providers`);
+        await slowGetGate.entered.promise;
+
+        harness.swapProviderManager(pm2.pm);
+        expect((await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).status).toBe(200);
+        expect(await sendLoopback(allocated[2]!, "/favicon.ico")).toEqual({ status: 204 });
+
+        slowGetGate.release.resolve();
+        expect((await slowGetReq).status).toBe(200);
+        expect(await sendLoopback(allocated[2]!, "/favicon.ico")).toEqual({ status: 204 });
+
+        expect((await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).status).toBe(200);
+        expect(await sendLoopback(allocated[3]!, "/auth/callback?code=agy_ok&state=st_pm_1")).toEqual({ status: 200 });
+
+        expect((await post("/api/providers/codex/auth/start", { methodId: "browser", remoteHint: true })).status).toBe(200);
+        expect(await sendLoopback(allocated[4]!, "/auth/callback?code=codex_ok&state=st_pm_2")).toEqual({ status: 200 });
+        expect(forwarded).toHaveLength(2);
+      } finally {
+        await harness.close();
+        await pm0.pm.close();
+        await pm0.models.close();
+        await pm1.pm.close();
+        await pm1.models.close();
+        await pm2.pm.close();
+        await pm2.models.close();
+      }
+    }
+  });
+
+  it("releases a stale sibling clientScope bridge holding a shared fixed port when a higher seq proves the earlier flow is superseded", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hub-shared-fixed-port-")));
+    tempDirs.push(dir);
+    const forwarded: string[] = [];
+    const ports: number[] = [];
+    const flowControls: Array<{ fail: (err: Error) => void }> = [];
+    const pmBundle = createRealRemotePm({
+      dir,
+      ports,
+      vendors: ["codex"],
+      authStartWaitMs: 200,
+      onForward: (u) => forwarded.push(u),
+      onFlowStarted: (ctrl) => flowControls.push(ctrl),
+    });
+    const harness = await startRealPmProxyHarness({
+      pm: pmBundle.pm,
+      dir,
+      clientScopeOf: (req) => String(req.headers["x-test-scope"] ?? "111111111111111111111111"),
+      sessionOf: (req) => String(req.headers["x-test-session"] ?? "sess-a"),
+    });
+    const { baseUrl, deviceId } = harness;
+
+    try {
+      const sharedPort = await allocateFreePort(harness.boundPorts);
+      ports.push(sharedPort, sharedPort);
+
+      const startA = await fetch(`${baseUrl}/d/${deviceId}/api/providers/codex/auth/start`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scope": "aaaa00000000000000000001",
+          "x-test-session": "sess-tab-a",
+        },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      expect(startA.status).toBe(200);
+      expect(await sendLoopback(sharedPort, "/favicon.ico")).toEqual({ status: 204 });
+
+      expect(
+        (
+          await fetch(`${baseUrl}/d/${deviceId}/api/providers`, {
+            headers: {
+              "x-test-scope": "bbbb00000000000000000002",
+              "x-test-session": "sess-tab-b",
+            },
+          })
+        ).status,
+      ).toBe(200);
+      expect(await sendLoopback(sharedPort, "/favicon.ico")).toEqual({ status: 204 });
+
+      flowControls[0]!.fail(new Error("tab A abandoned"));
+      const deadline = Date.now() + 3_000;
+      for (;;) {
+        const status = await pmBundle.pm.getStatus({ ownerKey: "aaaa00000000000000000001" });
+        if (status.providers.find((p) => p.vendor === "codex")?.authFlow?.phase === "failed") break;
+        if (Date.now() > deadline) throw new Error("timed out waiting for tab A flow failure");
+        await new Promise<void>((r) => setTimeout(r, 10));
+      }
+
+      const startB = await fetch(`${baseUrl}/d/${deviceId}/api/providers/codex/auth/start`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-test-scope": "bbbb00000000000000000002",
+          "x-test-session": "sess-tab-b",
+        },
+        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+      });
+      expect(startB.status).toBe(200);
+
+      expect(await sendLoopback(sharedPort, "/auth/callback?code=tab_b_ok&state=st_pm_1")).toEqual({ status: 200 });
+      expect(forwarded).toEqual([`http://127.0.0.1:${sharedPort}/auth/callback?code=tab_b_ok&state=st_pm_1`]);
+    } finally {
+      await harness.close();
+      await pmBundle.pm.close();
+      await pmBundle.models.close();
+    }
+
+    const devA = randomUUID();
+    const devB = randomUUID();
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === devA || id === devB ? { name: "Peer", agent: {} as never } : null) },
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+    });
+    openBridges.push(bridge);
+    const sharedUnitPort = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      { deviceId: devA, clientScope: "scope-owner", sessionId: "sess-owner" },
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      makeItem("codex", makeLoopbackFlow("f-owner", sharedUnitPort, "st_owner"), { epoch: 1, instance: "inst-shared", seq: 5 }),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      { deviceId: devA, clientScope: "scope-stale", sessionId: "sess-stale" },
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      makeItem("codex", makeLoopbackFlow("f-stale", sharedUnitPort, "st_stale"), { epoch: 1, instance: "inst-shared", seq: 4 }),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      { deviceId: devA, clientScope: "scope-other-vendor", sessionId: "sess-other-vendor" },
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", makeLoopbackFlow("f-agy-sameport", sharedUnitPort, "st_agy"), { epoch: 1, instance: "inst-shared", seq: 8 }),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      { deviceId: devB, clientScope: "scope-other-dev", sessionId: "sess-other-dev" },
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      makeItem("codex", makeLoopbackFlow("f-devb-sameport", sharedUnitPort, "st_devb"), { epoch: 1, instance: "inst-devb", seq: 9 }),
+      bridge.beginSync(),
+    );
+    expect(await sendLoopback(sharedUnitPort, "/auth/callback?code=ok&state=st_owner")).toEqual({ status: 200 });
   });
 });

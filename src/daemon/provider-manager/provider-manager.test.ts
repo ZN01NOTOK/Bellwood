@@ -796,7 +796,10 @@ exec "${process.execPath}" "${jsPath}" "$@"
     const winHome = "C:\\Users\\alice";
     let regPaths: string[] = [];
 
-    const paths = resolveHubPaths(isolatedVendorPaths(winHome), winHome, { platform: "win32" });
+    const paths = resolveHubPaths(isolatedVendorPaths(winHome), winHome, {
+      platform: "win32",
+      home: join(root, "hub"),
+    });
     const secrets = createManagedProviderSecrets(join(root, "provider-secrets.json"), { platform: "win32" });
     const baseEnv: Record<string, string | undefined> = {
       Path: "C:\\Windows\\System32",
@@ -1529,6 +1532,7 @@ process.exit(1);
     let finishFlow: (() => void) | null = null;
     let failFlow: ((err: Error) => void) | null = null;
     let shouldRejectForward = false;
+    let verifyingSeqDuringFailedForward: number | null = null;
     let holdNextInspect = false;
     let inspectEntered!: () => void;
     let inspectEnteredPromise = new Promise<void>((r) => {
@@ -1597,7 +1601,12 @@ process.exit(1);
       authStartWaitMs: 0,
       authFlowTimeoutMs: 60_000,
       forwardLoopback: async () => {
-        if (shouldRejectForward) throw new Error("temporary loopback failure");
+        if (shouldRejectForward) {
+          const mid = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
+          expect(mid.authFlow?.phase).toBe("verifying");
+          verifyingSeqDuringFailedForward = mid.authRevision!.seq;
+          throw new Error("temporary loopback failure");
+        }
         finishFlow?.();
       },
     });
@@ -1613,14 +1622,19 @@ process.exit(1);
       const initial = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
       expect(initial.authRevision).toBeDefined();
       const instance = initial.authRevision!.instance;
+      const epoch = initial.authRevision!.epoch;
+      expect(Number.isSafeInteger(epoch)).toBe(true);
+      expect(epoch).toBeGreaterThan(0);
       expect(instance.length).toBeGreaterThan(0);
       expect(initial.authRevision!.seq).toBe(0);
 
       const otherInitial = (await secondManager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
       expect(otherInitial.authRevision!.instance).not.toBe(instance);
+      expect(otherInitial.authRevision!.epoch).toBeGreaterThan(epoch);
 
       const started = await manager.startAuth("agy", { methodId: "browser" }, "sess:1");
       expect(started.authFlow?.phase).toBe("starting");
+      expect(started.authRevision!.epoch).toBe(epoch);
       expect(started.authRevision!.instance).toBe(instance);
       expect(started.authRevision!.seq).toBeGreaterThan(initial.authRevision!.seq);
 
@@ -1630,6 +1644,7 @@ process.exit(1);
       expect(waiting.authRevision!.seq).toBeGreaterThan(started.authRevision!.seq);
 
       shouldRejectForward = true;
+      verifyingSeqDuringFailedForward = null;
       await expect(
         manager.submitAuth(
           "agy",
@@ -1637,9 +1652,11 @@ process.exit(1);
           "sess:1",
         ),
       ).rejects.toThrow(/temporary loopback failure/);
+      expect(verifyingSeqDuringFailedForward).not.toBeNull();
+      expect(verifyingSeqDuringFailedForward!).toBeGreaterThan(waiting.authRevision!.seq);
       const afterFailedSubmit = (await manager.getStatus({ ownerKey: "sess:1" })).providers.find((p) => p.vendor === "agy")!;
       expect(afterFailedSubmit.authFlow?.phase).toBe("waiting_browser");
-      expect(afterFailedSubmit.authRevision!.seq).toBeGreaterThan(waiting.authRevision!.seq);
+      expect(afterFailedSubmit.authRevision!.seq).toBeGreaterThan(verifyingSeqDuringFailedForward!);
 
       shouldRejectForward = false;
       const submitted = await manager.submitAuth(
@@ -1714,6 +1731,75 @@ process.exit(1);
     } finally {
       await manager.close();
       await secondManager.close();
+      await models.close();
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  it("persists authRevision.epoch atomically and stays strictly monotonic across restarts, backwards clock skew, and corrupt state files", async () => {
+    const tempHome = makeTempDir("hub-pm-epoch-persist-");
+    const env: NodeJS.ProcessEnv = {
+      ...isolatedVendorPaths(tempHome),
+      HOME: tempHome,
+      USERPROFILE: tempHome,
+      PATH: "",
+    };
+    const paths = resolveHubPaths(env, tempHome, { home: join(tempHome, "hub") });
+    const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
+    const runtime = createVendorRuntimeResolver({ paths, userHome: tempHome, baseEnv: env, platform: "linux", secrets });
+    const models = createModelCatalogs({ sources: {} });
+
+    const pm1 = createProviderManager({ runtime, models, now: () => 1_000 });
+    const pm2 = createProviderManager({ runtime, models, now: () => 1_000 });
+    try {
+      const r1 = (await pm1.getStatus({ ownerKey: "sess:1" })).providers[0]!.authRevision!;
+      const r2 = (await pm2.getStatus({ ownerKey: "sess:1" })).providers[0]!.authRevision!;
+      expect(r2.epoch).toBeGreaterThan(r1.epoch);
+      expect(existsSync(paths.providerAuthEpochFile)).toBe(true);
+      const persisted = JSON.parse(readFileSync(paths.providerAuthEpochFile, "utf8")) as { version: number; epoch: number };
+      expect(persisted).toEqual({ version: 1, epoch: r2.epoch });
+
+      const futurePersistedEpoch = r2.epoch + 60_000;
+      writeFileSync(paths.providerAuthEpochFile, JSON.stringify({ version: 1, epoch: futurePersistedEpoch }), "utf8");
+      const pmAfterSkew = createProviderManager({ runtime, models, now: () => 500 });
+      try {
+        const r3 = (await pmAfterSkew.getStatus({ ownerKey: "sess:1" })).providers[0]!.authRevision!;
+        expect(r3.epoch).toBe(futurePersistedEpoch + 1);
+        const persistedAfterSkew = JSON.parse(readFileSync(paths.providerAuthEpochFile, "utf8")) as { epoch: number };
+        expect(persistedAfterSkew.epoch).toBe(r3.epoch);
+
+        writeFileSync(paths.providerAuthEpochFile, "{broken-json", "utf8");
+        const pmAfterCorrupt = createProviderManager({ runtime, models, now: () => 100 });
+        try {
+          const r4 = (await pmAfterCorrupt.getStatus({ ownerKey: "sess:1" })).providers[0]!.authRevision!;
+          expect(r4.epoch).toBeGreaterThan(r3.epoch);
+
+          const foreignHome = process.platform === "win32" ? "/Users/nonexistent-foreign" : "C:\\Users\\nonexistent-foreign";
+          const foreignPaths = resolveHubPaths(env, foreignHome, { platform: process.platform === "win32" ? "linux" : "win32" });
+          const foreignRuntime = createVendorRuntimeResolver({
+            paths: foreignPaths,
+            userHome: foreignHome,
+            baseEnv: env,
+            platform: process.platform === "win32" ? "linux" : "win32",
+            secrets,
+          });
+          const pmForeign = createProviderManager({ runtime: foreignRuntime, models, now: () => 100 });
+          try {
+            const r5 = (await pmForeign.getStatus({ ownerKey: "sess:1" })).providers[0]!.authRevision!;
+            expect(r5.epoch).toBeGreaterThan(r4.epoch);
+            expect(existsSync(join(process.cwd(), foreignPaths.providerAuthEpochFile))).toBe(false);
+          } finally {
+            await pmForeign.close();
+          }
+        } finally {
+          await pmAfterCorrupt.close();
+        }
+      } finally {
+        await pmAfterSkew.close();
+      }
+    } finally {
+      await pm1.close();
+      await pm2.close();
       await models.close();
       rmSync(tempHome, { recursive: true, force: true });
     }

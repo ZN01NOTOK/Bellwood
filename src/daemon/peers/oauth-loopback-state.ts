@@ -115,6 +115,11 @@ export interface StoredRevision extends ProviderAuthRevision {
   readonly deviceId: string;
 }
 
+export interface ActiveInstance {
+  readonly epoch: number;
+  readonly instance: string;
+}
+
 interface BoundedWatermarkMap {
   record(key: string, seq: number): void;
   isNewerThan(key: string, tokenSeq: number): boolean;
@@ -124,7 +129,6 @@ interface BoundedWatermarkMap {
 export interface BridgeState {
   readonly options: RemoteOAuthBridgeOptions;
   readonly maxBridges: number;
-  readonly maxInstances: number;
   readonly forwardTimeoutMs: number;
   readonly now: () => number;
   readonly forwardSubmit: RemoteOAuthForwardSubmit;
@@ -133,8 +137,7 @@ export interface BridgeState {
   readonly forwardedFlows: LRUCache<string, number>;
   readonly lastAppliedRevision: LRUCache<string, StoredRevision>;
   readonly evictedFloorByInstance: LRUCache<string, number>;
-  readonly activeInstanceByDevice: LRUCache<string, string>;
-  readonly retiredInstancesByDevice: LRUCache<string, LRUCache<string, true>>;
+  readonly activeInstanceByDevice: LRUCache<string, ActiveInstance>;
   localEpoch: number;
   globalInvalidatedAt: number;
   readonly sessionInvalidations: BoundedWatermarkMap;
@@ -187,10 +190,11 @@ export function extractStatusList(body: unknown): ProviderStatusItem[] | null {
 
 export function parseAuthRevision(raw: unknown): ProviderAuthRevision | null {
   if (!isRecord(raw) || typeof raw.instance !== "string") return null;
+  if (typeof raw.epoch !== "number" || !Number.isSafeInteger(raw.epoch) || raw.epoch <= 0) return null;
   const instance = raw.instance.trim();
   if (instance === "" || instance.length > MAX_INSTANCE_ID_CHARS) return null;
   if (typeof raw.seq !== "number" || !Number.isSafeInteger(raw.seq) || raw.seq < 0) return null;
-  return { instance, seq: raw.seq };
+  return { epoch: raw.epoch, instance, seq: raw.seq };
 }
 
 export function is2xx(status: number): boolean {
@@ -201,8 +205,8 @@ export function bridgeKeyOf(deviceId: string, vendor: AgentVendor, clientScope: 
   return `${deviceId}:${vendor}:${clientScope}`;
 }
 
-export function instanceKeyOf(deviceId: string, instance: string): string {
-  return `${deviceId}:${instance}`;
+export function instanceKeyOf(deviceId: string, epoch: number, instance: string): string {
+  return `${deviceId}:${epoch}:${instance}`;
 }
 
 function flowKeyOf(key: string, flowId: string): string {
@@ -279,23 +283,38 @@ export function isPlane1Live(state: BridgeState, seq: number, ctx: RemoteOAuthBr
   );
 }
 
-export function isInstanceRetired(state: BridgeState, deviceId: string, instance: string): boolean {
-  const retired = state.retiredInstancesByDevice.peek(deviceId);
-  return retired !== undefined && retired.peek(instance) === true;
+export function isSameInstance(
+  a: Pick<ProviderAuthRevision, "epoch" | "instance">,
+  b: Pick<ProviderAuthRevision, "epoch" | "instance">,
+): boolean {
+  return a.epoch === b.epoch && a.instance === b.instance;
 }
 
-function markInstanceRetired(state: BridgeState, deviceId: string, instance: string): void {
-  let retired = state.retiredInstancesByDevice.get(deviceId);
-  if (retired === undefined) {
-    retired = new LRUCache<string, true>({ max: state.maxInstances });
-    state.retiredInstancesByDevice.set(deviceId, retired);
+export function isStaleInstance(
+  candidate: Pick<ProviderAuthRevision, "epoch" | "instance">,
+  reference: Pick<ProviderAuthRevision, "epoch" | "instance">,
+): boolean {
+  return candidate.epoch < reference.epoch || (candidate.epoch === reference.epoch && candidate.instance !== reference.instance);
+}
+
+function pruneSupersededDeviceState(state: BridgeState, deviceId: string, incoming: ProviderAuthRevision): void {
+  const keepFloorKey = instanceKeyOf(deviceId, incoming.epoch, incoming.instance);
+  const devicePrefix = `${deviceId}:`;
+  for (const floorKey of [...state.evictedFloorByInstance.keys()]) {
+    if (floorKey.startsWith(devicePrefix) && floorKey !== keepFloorKey) {
+      state.evictedFloorByInstance.delete(floorKey);
+    }
   }
-  retired.set(instance, true);
+  for (const [revKey, stored] of [...state.lastAppliedRevision.entries()]) {
+    if (stored.deviceId === deviceId && !isSameInstance(stored, incoming)) {
+      state.lastAppliedRevision.delete(revKey);
+    }
+  }
 }
 
 export type RevisionDecision =
   | { readonly kind: "drop" }
-  | { readonly kind: "accept"; readonly retiredInstance: string | null };
+  | { readonly kind: "accept"; readonly supersededPriorInstance: boolean };
 
 export function acceptAuthRevision(
   state: BridgeState,
@@ -303,30 +322,37 @@ export function acceptAuthRevision(
   key: string,
   incoming: ProviderAuthRevision,
 ): RevisionDecision {
-  if (isInstanceRetired(state, deviceId, incoming.instance)) {
+  const active = state.activeInstanceByDevice.get(deviceId);
+  if (active !== undefined && isStaleInstance(incoming, active)) {
     return { kind: "drop" };
   }
-  let retiredInstance: string | null = null;
-  const activeInstance = state.activeInstanceByDevice.peek(deviceId);
-  if (activeInstance !== undefined && activeInstance !== incoming.instance) {
-    markInstanceRetired(state, deviceId, activeInstance);
-    retiredInstance = activeInstance;
-  }
-  state.activeInstanceByDevice.set(deviceId, incoming.instance);
 
-  const prev = state.lastAppliedRevision.peek(key);
-  const floor = state.evictedFloorByInstance.peek(instanceKeyOf(deviceId, incoming.instance)) ?? 0;
-  const minSeq = prev !== undefined && prev.instance === incoming.instance ? Math.max(prev.seq, floor) : floor;
+  const prev = state.lastAppliedRevision.get(key);
+  if (prev !== undefined && isStaleInstance(incoming, prev)) {
+    return { kind: "drop" };
+  }
+  const prevSameInstance = prev !== undefined && isSameInstance(prev, incoming);
+  const floor = state.evictedFloorByInstance.get(instanceKeyOf(deviceId, incoming.epoch, incoming.instance)) ?? 0;
+  const minSeq = prevSameInstance ? Math.max(prev.seq, floor) : floor;
   if (incoming.seq < minSeq) {
     return { kind: "drop" };
   }
 
+  const supersededPriorInstance = active !== undefined && !isSameInstance(active, incoming);
+  if (active === undefined || supersededPriorInstance) {
+    pruneSupersededDeviceState(state, deviceId, incoming);
+  }
+  state.activeInstanceByDevice.set(deviceId, {
+    epoch: incoming.epoch,
+    instance: incoming.instance,
+  });
   state.lastAppliedRevision.set(key, {
     deviceId,
+    epoch: incoming.epoch,
     instance: incoming.instance,
     seq: incoming.seq,
   });
-  return { kind: "accept", retiredInstance };
+  return { kind: "accept", supersededPriorInstance };
 }
 
 export function isRevisionStillCurrent(
@@ -335,15 +361,14 @@ export function isRevisionStillCurrent(
   key: string,
   rev: ProviderAuthRevision,
 ): boolean {
-  if (isInstanceRetired(state, deviceId, rev.instance)) return false;
-  const activeInstance = state.activeInstanceByDevice.peek(deviceId);
-  if (activeInstance !== undefined && activeInstance !== rev.instance) return false;
-  const current = state.lastAppliedRevision.peek(key);
+  const active = state.activeInstanceByDevice.get(deviceId);
+  if (active !== undefined && !isSameInstance(active, rev)) return false;
+  const current = state.lastAppliedRevision.get(key);
   if (current !== undefined) {
-    if (current.instance !== rev.instance) return false;
+    if (!isSameInstance(current, rev)) return false;
     if (current.seq > rev.seq) return false;
   }
-  const floor = state.evictedFloorByInstance.peek(instanceKeyOf(deviceId, rev.instance)) ?? 0;
+  const floor = state.evictedFloorByInstance.get(instanceKeyOf(deviceId, rev.epoch, rev.instance)) ?? 0;
   return rev.seq >= floor;
 }
 

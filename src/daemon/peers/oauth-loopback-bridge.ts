@@ -35,17 +35,19 @@ import {
   instanceKeyOf,
   is2xx,
   isFlowForwarded,
-  isInstanceRetired,
   isPeerTrusted,
   isPlane1Invalidated,
   isPlane1Live,
   isRevisionStillCurrent,
+  isSameInstance,
   isSessionActive,
+  isStaleInstance,
   parseAuthRevision,
   parseEligibleTarget,
   pruneExpiredBridges,
   sameTarget,
   type ActiveBridge,
+  type ActiveInstance,
   type BridgeState,
   type RemoteOAuthBridgeContext,
   type RemoteOAuthBridgeOptions,
@@ -170,7 +172,7 @@ function isForwardSuperseded(
   flow: ProviderAuthFlowSnapshot | null,
   incoming: ProviderAuthRevision,
 ): boolean {
-  if (fwd.revision !== null && fwd.revision.instance === incoming.instance && incoming.seq <= fwd.revision.seq) {
+  if (fwd.revision !== null && isSameInstance(fwd.revision, incoming) && incoming.seq <= fwd.revision.seq) {
     return false;
   }
   if (flow === null || flow.ownedByOtherClient || flow.flowId !== fwd.flowId) return true;
@@ -204,22 +206,34 @@ async function bindBridgeForFlow(params: {
   }
   if (!isStillAllowed()) return;
 
-  while (state.inFlightByPort.has(target.port)) {
-    await state.inFlightByPort.get(target.port)!.catch(() => undefined);
-    if (!isStillAllowed()) return;
-    const existingAfterWait = state.bridges.get(key);
-    if (
-      existingAfterWait !== undefined &&
-      existingAfterWait.flowId === flow.flowId &&
-      sameTarget(existingAfterWait.target, target)
-    ) {
-      if (revision !== null) existingAfterWait.revision = revision;
-      return;
+  for (;;) {
+    while (state.inFlightByPort.has(target.port)) {
+      await state.inFlightByPort.get(target.port)!.catch(() => undefined);
+      if (!isStillAllowed()) return;
+      const existingAfterWait = state.bridges.get(key);
+      if (
+        existingAfterWait !== undefined &&
+        existingAfterWait.flowId === flow.flowId &&
+        sameTarget(existingAfterWait.target, target)
+      ) {
+        if (revision !== null) existingAfterWait.revision = revision;
+        return;
+      }
     }
-  }
-
-  for (const other of state.bridges.values()) {
-    if (other.target.port === target.port) return;
+    const portHolder = [...state.bridges.values()].find((other) => other.target.port === target.port);
+    if (portHolder === undefined) break;
+    const supersededSibling =
+      portHolder.deviceId === ctx.deviceId &&
+      portHolder.vendor === vendor &&
+      portHolder.flowId !== flow.flowId &&
+      revision !== null &&
+      portHolder.revision !== null &&
+      isSameInstance(portHolder.revision, revision) &&
+      revision.seq > portHolder.revision.seq;
+    if (!supersededSibling) return;
+    abortForwardsMatching(state, (fwd) => fwd.key === portHolder.key && fwd.flowId === portHolder.flowId);
+    await destroyBridgeEntry(state, portHolder);
+    if (!isStillAllowed()) return;
   }
   if (state.bridges.size + state.inFlightBinds.size >= state.maxBridges) return;
 
@@ -375,17 +389,19 @@ async function reconcileProviderItem(
   const decision = acceptAuthRevision(state, ctx.deviceId, key, incoming);
   if (decision.kind === "drop") return;
 
-  if (decision.retiredInstance !== null) {
-    const staleInstance = decision.retiredInstance;
+  if (decision.supersededPriorInstance) {
     abortForwardsMatching(
       state,
-      (fwd) => fwd.deviceId === ctx.deviceId && fwd.revision !== null && fwd.revision.instance === staleInstance,
+      (fwd) =>
+        fwd.deviceId === ctx.deviceId &&
+        fwd.revision !== null &&
+        isStaleInstance(fwd.revision, incoming),
     );
     const staleBridges = [...state.bridges.values()].filter(
       (entry) =>
         entry.deviceId === ctx.deviceId &&
         entry.revision !== null &&
-        entry.revision.instance === staleInstance,
+        isStaleInstance(entry.revision, incoming),
     );
     await Promise.all(staleBridges.map((entry) => destroyBridgeEntry(state, entry)));
     if (!isPlane1Live(state, tokenSeq, ctx) || !isRevisionStillCurrent(state, ctx.deviceId, key, incoming)) return;
@@ -437,11 +453,15 @@ async function reconcileStatusList(
   for (const item of items) {
     seenVendors.add(item.vendor);
     const rev = parseAuthRevision(item.authRevision);
-    if (rev !== null && !isInstanceRetired(state, ctx.deviceId, rev.instance)) {
-      const prev = maxSeqByInstance.get(rev.instance) ?? -1;
-      if (rev.seq > prev) maxSeqByInstance.set(rev.instance, rev.seq);
-    }
     await reconcileProviderItem(state, ctx, item, tokenSeq);
+    if (rev !== null) {
+      const active = state.activeInstanceByDevice.get(ctx.deviceId);
+      if (active === undefined || isSameInstance(active, rev)) {
+        const instKey = `${rev.epoch}:${rev.instance}`;
+        const prev = maxSeqByInstance.get(instKey) ?? -1;
+        if (rev.seq > prev) maxSeqByInstance.set(instKey, rev.seq);
+      }
+    }
   }
   if (isPlane1Invalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId)) return;
   const missing = [...state.bridges.values()].filter(
@@ -457,9 +477,10 @@ async function reconcileStatusList(
         if (tokenSeq >= entry.boundTokenSeq) await destroyBridgeEntry(state, entry);
         return;
       }
-      const listSeq = maxSeqByInstance.get(entry.revision.instance);
+      const active = state.activeInstanceByDevice.get(ctx.deviceId);
+      const listSeq = maxSeqByInstance.get(`${entry.revision.epoch}:${entry.revision.instance}`);
       if (
-        isInstanceRetired(state, ctx.deviceId, entry.revision.instance) ||
+        (active !== undefined && !isSameInstance(active, entry.revision)) ||
         (listSeq !== undefined && listSeq >= entry.revision.seq) ||
         (items.length === 0 && tokenSeq >= entry.boundTokenSeq)
       ) {
@@ -497,14 +518,17 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
   const maxInstances = options.maxInstances ?? MAX_REMOTE_OAUTH_BRIDGE_INSTANCES;
   const maxForwardedFlows = options.maxForwardedFlows ?? MAX_REMOTE_OAUTH_BRIDGE_FORWARDED_FLOWS;
 
+  const activeInstanceByDevice = new LRUCache<string, ActiveInstance>({ max: maxInvalidations });
   const evictedFloorByInstance = new LRUCache<string, number>({ max: maxInstances });
   const lastAppliedRevision = new LRUCache<string, StoredRevision>({
     max: maxInvalidations,
     dispose: (rev, _key, reason) => {
       // Advance a per-instance fail-closed floor on eviction so older revisions cannot replay past capacity.
       if (reason !== "evict") return;
-      const ik = instanceKeyOf(rev.deviceId, rev.instance);
-      const prev = evictedFloorByInstance.peek(ik) ?? 0;
+      const active = activeInstanceByDevice.peek(rev.deviceId);
+      if (active !== undefined && !isSameInstance(active, rev)) return;
+      const ik = instanceKeyOf(rev.deviceId, rev.epoch, rev.instance);
+      const prev = evictedFloorByInstance.get(ik) ?? 0;
       if (rev.seq > prev) evictedFloorByInstance.set(ik, rev.seq);
     },
   });
@@ -512,7 +536,6 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
   const state: BridgeState = {
     options,
     maxBridges,
-    maxInstances,
     forwardTimeoutMs: options.forwardTimeoutMs ?? PEER_PROXY_HEADERS_TIMEOUT_MS,
     now: options.now ?? Date.now,
     forwardSubmit: options.forwardSubmit ?? defaultForwardSubmit,
@@ -521,8 +544,7 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
     forwardedFlows: new LRUCache<string, number>({ max: maxForwardedFlows }),
     lastAppliedRevision,
     evictedFloorByInstance,
-    activeInstanceByDevice: new LRUCache<string, string>({ max: maxInvalidations }),
-    retiredInstancesByDevice: new LRUCache<string, LRUCache<string, true>>({ max: maxInvalidations }),
+    activeInstanceByDevice,
     localEpoch: 0,
     globalInvalidatedAt: 0,
     sessionInvalidations: createBoundedWatermarkMap(maxInvalidations),
@@ -606,7 +628,6 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
       state.lastAppliedRevision.clear();
       state.evictedFloorByInstance.clear();
       state.activeInstanceByDevice.clear();
-      state.retiredInstancesByDevice.clear();
       state.sessionInvalidations.clear();
       state.deviceInvalidations.clear();
       state.inFlightBinds.clear();

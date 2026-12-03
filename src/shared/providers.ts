@@ -76,6 +76,7 @@ export interface ProviderAuthFlowSnapshot {
 }
 
 export interface ProviderAuthRevision {
+  readonly epoch: number;
   readonly instance: string;
   readonly seq: number;
 }

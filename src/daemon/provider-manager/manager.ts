@@ -12,7 +12,6 @@ import {
   type ProviderAuthFlowPhase,
   type ProviderAuthFlowSnapshot,
   type ProviderAuthManualInput,
-  type ProviderAuthRevision,
   type ProviderCancelAuthRequest,
   type ProviderCancelJobRequest,
   type ProviderJobKind,
@@ -44,6 +43,7 @@ import {
   type VendorVersionCache,
 } from "../../vendors/_common/setup/version-probe.ts";
 import type { ModelCatalogs } from "../driver/model-catalog.ts";
+import { createAuthRevisionTracker } from "./auth-revision.ts";
 import {
   executeInstallRecipe,
   executeUpdateRecipe,
@@ -160,24 +160,6 @@ function isFlowInProgress(phase: ProviderAuthFlowPhase): boolean {
     phase === "waiting_device_code" ||
     phase === "verifying"
   );
-}
-
-interface AuthRevisionTracker {
-  touch(): void;
-  current(): ProviderAuthRevision;
-}
-
-function createAuthRevisionTracker(): AuthRevisionTracker {
-  const instance = randomUUID();
-  let seq = 0;
-  return {
-    touch() {
-      seq += 1;
-    },
-    current() {
-      return { instance, seq };
-    },
-  };
 }
 
 function createAuthFlowHooks(
@@ -349,7 +331,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
   let closed = false;
   let closing: Promise<void> | undefined;
   let gitJob: ActiveJobSlot | null = null;
-  const authRevision = createAuthRevisionTracker();
+  const authRevision = createAuthRevisionTracker({ epochFile: runtime.paths.providerAuthEpochFile, now, log });
 
   const slots = new Map<AgentVendor, VendorSlot>(
     AGENT_VENDORS.map((vendor) => [vendor, { job: null, authFlow: null }]),

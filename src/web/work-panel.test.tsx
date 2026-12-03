@@ -740,21 +740,30 @@ describe("ActiveTab", () => {
       </QueryClientProvider>,
     );
 
+    const liveList = container.querySelector<HTMLElement>("[data-live-list]")!;
+    expect(liveList).toHaveClass("work-live-list");
+    expect(liveList).not.toHaveClass("work-live-grid");
+
     const auditCard = container.querySelector<HTMLElement>('[data-live-step="audit"]')!;
     const retryCard = container.querySelector<HTMLElement>('[data-live-step="retry"]')!;
     const pmCard = container.querySelector<HTMLElement>('[data-live-step="pm_idle"]')!;
     expect(container.querySelector('[data-live-step="ship"]')).toBeNull();
+    expect(auditCard.querySelector(".work-live-card-top")).toBeNull();
+    expect(auditCard.querySelector(".work-live-card-foot")).toBeNull();
+    expect(auditCard.querySelector(".work-live-worker-tag")).toBeNull();
 
-    expect(within(auditCard).getByRole("button", { name: "Open Worker #2549" })).toBeInTheDocument();
-    expect(within(auditCard).queryByRole("button", { name: /^Open Worker #2507/ })).toBeNull();
-    expect(within(auditCard).queryByRole("button", { name: /^Open Worker #2535/ })).toBeNull();
+    expect(within(auditCard).queryByRole("button", { name: /^Open Worker #/ })).toBeNull();
     expect(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" })).toHaveTextContent("+2");
 
-    expect(within(retryCard).getByRole("button", { name: "Open Worker #12005" })).toBeInTheDocument();
+    expect(within(retryCard).queryByRole("button", { name: /^Open Worker #/ })).toBeNull();
     expect(within(retryCard).getByRole("button", { name: "Show 4 earlier Workers" })).toHaveTextContent("+4");
 
-    expect(within(pmCard).getByRole("button", { name: "Open Worker #2511" })).toBeInTheDocument();
+    expect(within(pmCard).queryByRole("button", { name: /^Open Worker #/ })).toBeNull();
     expect(within(pmCard).queryByRole("button", { name: /earlier Worker/ })).toBeNull();
+
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Audit contrast Flagged" }));
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(9549);
+    onOpenWorker.mockClear();
 
     fireEvent.click(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" }));
     expect(onOpenWorker).not.toHaveBeenCalled();

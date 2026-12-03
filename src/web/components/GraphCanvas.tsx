@@ -215,7 +215,7 @@ function EarlierWorkersPopover({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        align="start"
+        align="end"
         sideOffset={6}
         className="w-max min-w-44 max-w-68 p-1.5"
         onClick={(ev) => ev.stopPropagation()}
@@ -277,6 +277,7 @@ function EarlierWorkersPopover({
 function LiveStepCard({
   step,
   node,
+  wide,
   graphStatus,
   workerByKey,
   watchWait,
@@ -291,6 +292,7 @@ function LiveStepCard({
 }: {
   step: FlowStep;
   node: TaskNode | null;
+  wide: boolean;
   graphStatus: TaskGraph["status"];
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   watchWait: { watchId: number; body: string } | null;
@@ -305,10 +307,9 @@ function LiveStepCard({
 }): React.ReactElement {
   const pill = WORK_STATUS_META[step.status].pillLabel;
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
-  const latestWorkerId = workerIds.length > 0 ? workerIds[workerIds.length - 1]! : null;
   const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
   const canSkip = node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
-  const showFooter = latestWorkerId !== null || canSkip;
+  const hasActions = earlierWorkerIds.length > 0 || pill !== null || canSkip;
   const watchLabel = watchWait !== null ? `Waiting for #${watchWait.watchId}: ${watchWait.body}` : null;
 
   const [confirmingSkip, setConfirmingSkip] = useState(false);
@@ -368,52 +369,32 @@ function LiveStepCard({
           onActivateStep(step.key);
         }}
       >
-        <span className="work-live-card-top">
-          <WorkStatusIcon status={step.status} />
+        <WorkStatusIcon status={step.status} />
+        <span className="work-live-card-body" data-wide={wide ? "true" : undefined}>
+          <span className="work-live-card-title" title={step.title}>
+            {step.title}
+          </span>
+          {watchLabel !== null && watchWait !== null && (
+            <span className="work-live-card-watch" data-frontier-watch={watchWait.watchId} title={watchLabel}>
+              {watchLabel}
+            </span>
+          )}
+        </span>
+      </button>
+      {hasActions && (
+        <div className="work-live-card-actions">
+          {earlierWorkerIds.length > 0 && (
+            <EarlierWorkersPopover
+              workerIds={earlierWorkerIds}
+              workerByKey={workerByKey}
+              onOpenWorkerById={onOpenWorkerById}
+              onOpened={() => setConfirmingSkip(false)}
+            />
+          )}
           {pill !== null && (
             <span className="work-status-pill" data-status={step.status}>
               {pill}
             </span>
-          )}
-        </span>
-        <span className="work-live-card-title" title={step.title}>
-          {step.title}
-        </span>
-        {watchLabel !== null && watchWait !== null && (
-          <span className="work-live-card-watch" data-frontier-watch={watchWait.watchId} title={watchLabel}>
-            {watchLabel}
-          </span>
-        )}
-      </button>
-      {showFooter && (
-        <div className="work-live-card-foot">
-          {latestWorkerId !== null && (
-            <div className="work-live-card-workers">
-              {onOpenWorkerById !== undefined ? (
-                <button
-                  type="button"
-                  className="work-live-worker-tag touch-target"
-                  aria-label={`Open Worker #${latestWorkerId}`}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    setConfirmingSkip(false);
-                    onOpenWorkerById(latestWorkerId);
-                  }}
-                >
-                  #{latestWorkerId}
-                </button>
-              ) : (
-                <span className="work-live-worker-tag work-live-worker-static">#{latestWorkerId}</span>
-              )}
-              {earlierWorkerIds.length > 0 && (
-                <EarlierWorkersPopover
-                  workerIds={earlierWorkerIds}
-                  workerByKey={workerByKey}
-                  onOpenWorkerById={onOpenWorkerById}
-                  onOpened={() => setConfirmingSkip(false)}
-                />
-              )}
-            </div>
           )}
           {canSkip && (
             <button
@@ -680,12 +661,13 @@ export const GraphCanvas = memo(function GraphCanvas({
       </div>
 
       {hasCards && (
-        <div data-live-list className={cn("work-live-list", wide && "work-live-grid")}>
+        <div data-live-list className="work-live-list">
           {liveSteps.map((step) => (
             <LiveStepCard
               key={step.key}
               step={step}
               node={nodeByKey?.get(step.key) ?? null}
+              wide={wide}
               graphStatus={graph?.status ?? "completed"}
               workerByKey={workerByKey}
               watchWait={watchWait !== null && waitingPmStep?.key === step.key ? watchWait : null}

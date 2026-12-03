@@ -236,12 +236,13 @@ describe("桌面右栏：App 接通工作面板任务图画布", () => {
     Element.prototype.scrollIntoView = original;
   });
 
-  it("opens a bound Worker directly in one click from #workerId on a white live card in TaskGraphExpandedPane and shows Back to Task Graph", async () => {
+  it("opens a bound Worker directly in one click from a single-row white live card in TaskGraphExpandedPane and shows Back to Task Graph", async () => {
     const user = userEvent.setup();
     await bootSingle(graphSnapshot());
     await user.click(within(sidePanel()).getByRole("button", { name: "Expand 发布流水线" }));
     const pane = await waitFor(() => expandedPane("发布流水线"));
-    await user.click(within(pane).getByRole("button", { name: "Open Worker #3" }));
+    expect(within(pane).queryByRole("button", { name: "Open Worker #3" })).toBeNull();
+    await user.click(pane.querySelector<HTMLElement>('[data-live-step="build"] button.work-live-card-main')!);
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
     expect(document.querySelector('[data-shell="desktop"]')).not.toHaveAttribute("data-graph-expanded");
     const backBtn = await screen.findByRole("button", { name: "Back to Task Graph" });
@@ -1137,7 +1138,7 @@ describe("P0-1 & P1-3: ended Worker entry across all 4 graph surfaces + back con
     expect(await waitFor(() => expandedPane("历史收工验收"))).toBeInTheDocument();
     expect(document.querySelector('[data-shell="desktop"]')).toHaveAttribute("data-graph-expanded", "true");
 
-    expect(within(expandedPane("历史收工验收")).getByRole("button", { name: "Open Worker #203" })).toBeInTheDocument();
+    expect(within(expandedPane("历史收工验收")).queryByRole("button", { name: "Open Worker #203" })).toBeNull();
     await user.click(within(expandedPane("历史收工验收")).getByRole("button", { name: "Show 1 earlier Worker" }));
     const earlierBtn = await screen.findByRole("button", { name: /^Open Worker #202/ });
     expect(earlierBtn).toHaveTextContent("Earlier attempt");
@@ -1172,8 +1173,8 @@ describe("P0-1 & P1-3: ended Worker entry across all 4 graph surfaces + back con
     await user.click(within(panel).getByRole("button", { name: "Expand 发布流水线" }));
     const pane = await waitFor(() => expandedPane("发布流水线"));
 
-    // Open Worker #3 from expanded graph -> tap Back to Task Graph -> must return to Expanded Task Graph (not Chat!)
-    await user.click(within(pane).getByRole("button", { name: "Open Worker #3" }));
+    // Open latest Worker from expanded graph row -> tap Back to Task Graph -> must return to Expanded Task Graph (not Chat!)
+    await user.click(pane.querySelector<HTMLElement>('[data-live-step="build"] button.work-live-card-main')!);
     await waitFor(() => expect(window.location.hash).toBe("#/w/30"));
     await user.click(await screen.findByRole("button", { name: "Back to Task Graph" }));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));

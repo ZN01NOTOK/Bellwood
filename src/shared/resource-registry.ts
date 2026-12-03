@@ -385,6 +385,7 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
   pathEntry("providerSecretsFile", "data_dir", "bounded_config", "src/daemon/provider-manager/secrets.ts", "src/daemon/provider-manager/secrets.ts", "overwrite", [
     limit("PROVIDER_SECRETS_FILE_MAX_BYTES", PROVIDER_SECRETS_FILE_MAX_BYTES, "bytes"),
   ]),
+  pathEntry("providerAuthEpochFile", "data_dir", "bounded_config", "src/daemon/provider-manager/auth-revision.ts", "src/daemon/provider-manager/auth-revision.ts", "overwrite"),
   pathEntry("feishuSecretsFile", "data_dir", "bounded_config", "src/daemon/feishu/secrets.ts", "src/daemon/feishu/secrets.ts", "overwrite"),
   pathEntry("feishuInboundFile", "data_dir", "growing", "src/daemon/feishu/inbound-checkpoint.ts", "src/daemon/feishu/inbound-checkpoint.ts", "automatic", [
     limit("FEISHU_INBOUND_RECEIPTS_TTL_MS", FEISHU_INBOUND_RECEIPTS_TTL_MS, "ms"),

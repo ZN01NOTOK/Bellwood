@@ -1,12 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { prepareOsSandboxForLaunch, spawnInWriteScope } from "../../src/daemon/driver/write-scope.ts";
-import { removeTreeWithRetry } from "../../src/daemon/platform/index.ts";
 import {
   ENV_DB_SHARED_ACCESS,
   ENV_HUB_SOCK,
@@ -21,7 +19,7 @@ import { readJsonLog } from "../append-log.ts";
 import { Client, isAlive, waitUntil } from "../e2e/harness.ts";
 import type { FakeLogEntry } from "../fake-claude/fake-claude.ts";
 import { wrapScriptAsPlatformCli } from "../fake-cli-shim.ts";
-import { buildIsolatedEnv } from "../mock-llm/isolation.ts";
+import { buildIsolatedEnv, createIsolatedHome } from "../mock-llm/isolation.ts";
 import { MOCK_LLM_PROXY_BLACKHOLE_URL } from "../mock-llm/limits.ts";
 import { expectHubToolSucceeded, readHubCallRows } from "../mock-llm/server.ts";
 import {
@@ -37,7 +35,19 @@ const FAKE_CLAUDE = fileURLToPath(new URL("../fake-claude/fake-claude.ts", impor
 const cleanups: Array<() => Promise<void> | void> = [];
 
 function normalizeWinPathEntry(raw: string): string {
-  return raw.trim().replace(/^"+|"+$/gu, "").replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
+  const trimmed = raw.trim().replace(/^"+|"+$/gu, "");
+  let resolved = trimmed;
+  try {
+    if (trimmed !== "" && existsSync(trimmed)) {
+      resolved = realpathSync.native(trimmed);
+    }
+  } catch {
+    resolved = trimmed;
+  }
+  const stripped = resolved.startsWith("\\\\?\\") && !resolved.slice(4, 8).toLowerCase().startsWith("unc\\")
+    ? resolved.slice(4)
+    : resolved;
+  return stripped.replace(/\//gu, "\\").replace(/\\+$/u, "").toLowerCase();
 }
 
 function runChildAsync(
@@ -88,15 +98,22 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
       const winHelpersDir = findWinHelpersDir();
       expect(winHelpersDir, "winHelpersDir with fusa-run.exe and hub.exe must exist").not.toBeNull();
 
-      const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-sup-e2e-")));
-      cleanups.push(() => removeTreeWithRetry(root));
+      const isolated = createIsolatedHome({ prefix: "fusa-sup-e2e-" });
+      let cleaned = false;
+      cleanups.push(async () => {
+        if (!cleaned) {
+          cleaned = true;
+          await isolated.cleanup();
+        }
+      });
 
-      const homeDir = join(root, "h");
+      const root = isolated.rootDir;
+      const homeDir = isolated.homeDir;
       const appDataDir = join(root, "app");
-      const hubHomeDir = join(root, "d");
-      const workDir = join(root, "w");
+      const hubHomeDir = isolated.dataDir;
+      const workDir = isolated.workDir;
       const fakeDir = join(root, "fake");
-      for (const dir of [homeDir, appDataDir, hubHomeDir, workDir, fakeDir]) {
+      for (const dir of [appDataDir, fakeDir]) {
         mkdirSync(dir, { recursive: true });
       }
 
@@ -401,7 +418,8 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
       if (supervised.ready.pid !== null) {
         await waitUntil("supervised daemon PID to exit", () => (!isAlive(supervised.ready.pid!) ? true : undefined), 5_000);
       }
-      await removeTreeWithRetry(root);
+      cleaned = true;
+      await isolated.cleanup();
       expect(existsSync(root)).toBe(false);
     },
   );
@@ -415,13 +433,13 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
       const winHelpersDir = findWinHelpersDir();
       expect(winHelpersDir).not.toBeNull();
 
-      const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-sup-tamper-")));
-      cleanups.push(() => removeTreeWithRetry(root));
+      const isolated = createIsolatedHome({ prefix: "fusa-sup-tamper-" });
+      cleanups.push(() => isolated.cleanup());
 
+      const root = isolated.rootDir;
       const appDataDir = join(root, "app");
-      const hubHomeDir = join(root, "d");
+      const hubHomeDir = isolated.dataDir;
       mkdirSync(appDataDir, { recursive: true });
-      mkdirSync(hubHomeDir, { recursive: true });
 
       const manifestPath = writeRuntimeManifestFile({
         outputDir: root,
@@ -442,7 +460,7 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
         spawnSupervisedDaemon({
           appDataDir,
           hubHomeDir,
-          env: buildIsolatedEnv({ homeDir: join(root, "h") }),
+          env: isolated.env,
           supervisor: {
             mode: "supervisor",
             runnerPath: runnerPath!,

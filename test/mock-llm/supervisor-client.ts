@@ -247,9 +247,11 @@ export async function spawnSupervisedDaemon(options: {
     void exited.then(({ code, signal }) => {
       clearTimeout(timer);
       lineListeners.delete(onLine);
+      const daemonLog = readLogTail(join(options.hubHomeDir, "state", "logs", "daemon.log"));
+      const daemonSection = daemonLog ? `\n--- daemon.log ---\n${daemonLog}` : "";
       reject(
         new Error(
-          `supervisor-runner exited before ready (code=${String(code)}, signal=${String(signal)}). stderr:\n${stderrAll}\nstdout:\n${stdoutAll}`,
+          `supervisor-runner exited before ready (code=${String(code)}, signal=${String(signal)}). stderr:\n${stderrAll}\nstdout:\n${stdoutAll}${daemonSection}`,
         ),
       );
     });

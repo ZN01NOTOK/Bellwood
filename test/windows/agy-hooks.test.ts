@@ -38,7 +38,7 @@ function runInWinShell(
             windowsHide: true,
             windowsVerbatimArguments: true,
           })
-        : spawnSync("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+        : spawnSync("pwsh.exe", ["-NoProfile", "-NonInteractive", "-Command", `${command}; exit $LASTEXITCODE`], {
             input: stdin,
             encoding: "utf8",
             windowsHide: true,

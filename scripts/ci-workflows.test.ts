@@ -70,6 +70,7 @@ const SANDBOX_BOUNDARY_ENTRIES = [
   "src/shared/readonly-policy.ts",
 ] as const;
 const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
+const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^_/][^/]*\/(?:readonly[^/]*|acp-config|settings)\.ts$/u;
 const SANDBOX_SYMBOL_PREFILTER = new RegExp(`\\b(?:${[...SANDBOX_RUNTIME_SYMBOLS].join("|")})\\b`, "u");
 const RUNTIME_TS_WRAPPERS = new Set(["TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion"]);
 
@@ -218,6 +219,24 @@ function findUncoveredSandboxModules(
   }
   const problems: string[] = [];
   for (const file of [...seen].sort()) {
+    if (matchStampPaths([file], windowsPrPaths).length === 0) problems.push(`windows.yml pull_request.paths missing ${file}`);
+    if (matchStampPaths([file], windowsPushPaths).length === 0) problems.push(`windows.yml push.paths missing ${file}`);
+    if (matchStampPaths([file], stampGlobs).length === 0) problems.push(`REVIEW.md stamp paths missing ${file}`);
+    if (matchStampPaths([file], sandboxTriggerGlobs).length === 0) problems.push(`REVIEW.md sandbox Trigger missing ${file}`);
+  }
+  return problems;
+}
+
+function findUncoveredVendorSandboxModules(
+  sources: ReadonlyMap<string, string>,
+  windowsPrPaths: readonly string[],
+  windowsPushPaths: readonly string[],
+  stampGlobs: readonly string[],
+  sandboxTriggerGlobs: readonly string[],
+): string[] {
+  const problems: string[] = [];
+  for (const file of [...sources.keys()].sort()) {
+    if (!VENDOR_SANDBOX_MODULE.test(file)) continue;
     if (matchStampPaths([file], windowsPrPaths).length === 0) problems.push(`windows.yml pull_request.paths missing ${file}`);
     if (matchStampPaths([file], windowsPushPaths).length === 0) problems.push(`windows.yml push.paths missing ${file}`);
     if (matchStampPaths([file], stampGlobs).length === 0) problems.push(`REVIEW.md stamp paths missing ${file}`);
@@ -568,6 +587,7 @@ describe(".github/workflows", () => {
     const sandboxTriggerGlobs = parseRuleTriggerPaths(reviewMd, SANDBOX_RULE_HEADING);
     const sources = productionSrcFiles();
     expect(findUncoveredSandboxModules(SANDBOX_BOUNDARY_ENTRIES, sources, prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs)).toEqual([]);
+    expect(findUncoveredVendorSandboxModules(sources, prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs)).toEqual([]);
     for (const name of ["sandbox-runtime", "npx-cache", "npx-launch", "npm-config", "npm-cache-query", "secret-scan"]) {
       const file = `src/daemon/driver/${name}.ts`;
       for (const paths of [prPaths, pushPaths, stampGlobs, sandboxTriggerGlobs]) {
@@ -575,6 +595,32 @@ describe(".github/workflows", () => {
       }
     }
     expect(findUncoveredSandboxCallers(sources, prPaths, pushPaths, stampGlobs)).toEqual([]);
+  });
+
+  it("flag uncovered vendor readonly, acp-config, and settings modules when REVIEW.md omits them", () => {
+    const win = workflow("windows.yml");
+    const prPaths = win.on.pull_request?.paths ?? [];
+    const pushPaths = win.on.push?.paths ?? [];
+    const synthetic = new Map<string, string>([
+      ["src/vendors/pi/readonly.ts", "export const x = 1;"],
+      ["src/vendors/claude/readonly-settings.ts", "export const x = 1;"],
+      ["src/vendors/agy/acp-config.ts", "export const x = 1;"],
+      ["src/vendors/claude/settings.ts", "export const x = 1;"],
+      ["src/vendors/acme/readonly-hook.ts", "export const x = 1;"],
+      ["src/vendors/codex/catalog.ts", "export const x = 1;"],
+    ]);
+    expect(findUncoveredVendorSandboxModules(synthetic, prPaths, pushPaths, ["src/vendors/*/launch.ts"], ["src/vendors/*/launch.ts"])).toEqual([
+      "REVIEW.md stamp paths missing src/vendors/acme/readonly-hook.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/acme/readonly-hook.ts",
+      "REVIEW.md stamp paths missing src/vendors/agy/acp-config.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/agy/acp-config.ts",
+      "REVIEW.md stamp paths missing src/vendors/claude/readonly-settings.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/claude/readonly-settings.ts",
+      "REVIEW.md stamp paths missing src/vendors/claude/settings.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/claude/settings.ts",
+      "REVIEW.md stamp paths missing src/vendors/pi/readonly.ts",
+      "REVIEW.md sandbox Trigger missing src/vendors/pi/readonly.ts",
+    ]);
   });
 
   it("flag uncovered sandbox sibling imports and re-exports while ignoring type-only imports and comments", () => {

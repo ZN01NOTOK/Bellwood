@@ -70,6 +70,7 @@ export interface LedgerMessagesOptions {
   stopTakenInput?: (p: Pending, id: MessageId, source: StopSource | null) => boolean;
   ownsInput?: (id: MessageId) => boolean;
   requestTurnStop?: (p: Pending, id: SessionId, source: StopSource) => void;
+  afterUserStop?: (p: Pending, session: AgentSessionRow) => void;
   nextStopId?: () => StopId;
   onHubChecklist?: (p: Pending, session: AgentSessionRow, event: AgentChecklistEvent) => void;
 }
@@ -155,21 +156,37 @@ function stopSessionIn(
     db: Db;
     sessions: Pick<LedgerSessions, "liveOf" | "updateLive" | "clearStream">;
     transition: (p: Pending, id: MessageId, to: MessageStatus) => unknown;
-    options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop">;
+    options: Pick<LedgerMessagesOptions, "nextStopId" | "requestTurnStop" | "afterUserStop">;
   },
   p: Pending,
   session: AgentSessionRow & { conversationId: ConversationId },
   source: StopSource = "user",
 ): { stopped: boolean; stopId: StopId | null } {
   const { db, sessions, transition, options } = deps;
-  const working = sessions.liveOf(session.id).activity !== "idle";
+  const activity = sessions.liveOf(session.id).activity;
+  const working = activity !== "idle";
   const leftover =
     !working &&
     db.get(
       `SELECT 1 AS x FROM messages WHERE session_id = ? AND status IN ${ACTIVE_MESSAGE_STATUSES} LIMIT 1`,
       session.id,
     ) !== undefined;
-  const queued = db.all<{ id: number }>(`SELECT id FROM messages WHERE session_id = ? AND sender = 'user' AND status = 'queued'`, session.id);
+  // Preserve the initial PM task brief while a worktree or sandbox approval is still pending.
+  const workerPreStart =
+    session.workerId !== null &&
+    db.get(
+      `SELECT 1 AS x FROM workers w WHERE w.id = ?
+       AND ((w.workspace = 'worktree' AND w.base_commit IS NULL)
+         OR EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending'))`,
+      session.workerId,
+    ) !== undefined;
+  const cancelPmQueued = source === "user" && activity !== "preparing" && !workerPreStart;
+  const queued = db.all<{ id: number }>(
+    cancelPmQueued
+      ? `SELECT id FROM messages WHERE session_id = ? AND sender IN ('user', 'pm') AND status = 'queued'`
+      : `SELECT id FROM messages WHERE session_id = ? AND sender = 'user' AND status = 'queued'`,
+    session.id,
+  );
   if (!working && !leftover && queued.length === 0) return { stopped: false, stopId: null };
   for (const { id } of queued) transition(p, id, "cancelled");
   const stopId = options.nextStopId?.();
@@ -183,6 +200,7 @@ function stopSessionIn(
     p.after.push(() => sessions.clearStream(session.id));
   }
   options.requestTurnStop?.(p, session.id, source);
+  if (source === "user") options.afterUserStop?.(p, session);
   p.stops.push({ conversationId: session.conversationId, sessionId: session.id, ...(stopId !== undefined ? { stopId } : {}) });
   return { stopped: true, stopId: working ? (stopId ?? null) : null };
 }

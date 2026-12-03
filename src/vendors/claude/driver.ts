@@ -166,7 +166,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         if (outcome === "written") return { kind: "written", midTurn: true };
         if (outcome === "cancelled") return { kind: "cancelled" };
       } else {
-        st.pending.push(entry);
+        this.enqueuePending(st, entry);
       }
     }
     await this.pump(st);
@@ -688,6 +688,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     } else {
       this.markHealthy(st.id);
     }
+    const wasUserStop = st.stopRequested;
     st.turnInterrupted = false;
     st.stopRequested = false;
     const row = this.row(st);
@@ -705,7 +706,7 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
     this.clearTimer(st, "interruptTimer");
     this.emit(st.id, event);
     this.resolveInterrupt(st);
-    this.afterTurn(st, proc);
+    this.afterTurn(st, proc, { afterUserStop: wasUserStop });
     this.settled(st);
   }
 

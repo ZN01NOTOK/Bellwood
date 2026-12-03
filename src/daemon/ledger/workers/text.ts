@@ -45,7 +45,7 @@ export function turnOutcome(event: DriverEvent): TurnOutcome | null {
   if (messageIds.length === 0 && !selfStarted) return null;
   const turnMessageId = selfStarted ? null : Math.max(...messageIds);
   if (event.type === "turn.ended") {
-    if (event.shutdown === true) return null;
+    if (event.shutdown === true || event.supersededBySteer === true) return null;
     if (event.interrupted) return { event: "turn_failed", turnMessageId, messageIds, reason: TURN_STOPPED };
     if (!event.ok) {
       const reason = event.error === undefined ? TURN_FAILED : turnFailureReason(event.error);
@@ -53,7 +53,7 @@ export function turnOutcome(event: DriverEvent): TurnOutcome | null {
     }
     return { event: "report", turnMessageId };
   }
-  if (event.hadResult) return null;
+  if (event.hadResult || event.supersededBySteer === true) return null;
   if (event.reason === "interrupt") return { event: "turn_failed", turnMessageId, messageIds, reason: TURN_STOPPED };
   if (event.reason === "crash" || event.reason === "startup_failed") {
     return { event: "turn_failed", turnMessageId, messageIds, reason: exitFailureReason(event) };

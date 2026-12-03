@@ -158,7 +158,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
         if (result === "written") return { kind: "written", midTurn: true };
         if (result === "cancelled") return { kind: "cancelled" };
       } else {
-        st.pending.push(entry);
+        this.enqueuePending(st, entry);
       }
     }
     await this.pump(st);

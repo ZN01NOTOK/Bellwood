@@ -9,6 +9,7 @@ import {
   RELAUNCH_NOTE,
   RESEND_NOTE,
   RESTART_RECOVERY_NOTE,
+  STEER_INTERRUPT_NOTE,
   backgroundTasksKilledNote,
   type AgentSessionPatch,
   type AgentSessionRow,
@@ -192,8 +193,8 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
       this.invalidInput(st, "messageIds 是空的", input.messageIds);
       return { kind: "rejected" };
     }
-    if (input. recovery) st.recoveryNote = true;
-    st.pending.push({
+    if (input.recovery) st.recoveryNote = true;
+    this.enqueuePending(st, {
       messageIds: input.messageIds,
       source: input.source,
       text: input.text,
@@ -213,6 +214,9 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   }
   exposeDropBatch(id: SessionId, batch: DummyBatch): void {
     this.dropBatch(this.state(id), batch);
+  }
+  exposeConsumeStoppedBatch(id: SessionId, batch: DummyBatch): boolean {
+    return this.consumeStoppedBatch(this.state(id), batch);
   }
   exposeReleaseUntaken(id: SessionId, batches: DummyBatch[], stopped: boolean, at: number): void {
     this.releaseUntaken(this.state(id), batches, stopped ? "user_stop" : "turn_end", at);
@@ -235,11 +239,13 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
   }
   exposeFinishTurn(
     id: SessionId,
-    outcome: { ok: boolean; interrupted?: boolean; error?: { subtype: string; message: string } },
+    outcome: { ok: boolean; interrupted?: boolean; afterUserStop?: boolean; error?: { subtype: string; message: string } },
   ): void {
     const st = this.state(id);
     const proc = st.proc;
     const batches = st.inFlight.splice(0);
+    st.stopRequested = false;
+    st.turnInterrupted = false;
     this.emit(id, {
       type: "turn.ended",
       ok: outcome.ok,
@@ -249,7 +255,8 @@ class DummyDriver extends BaseSessionDriver<DummyProc, DummyBatch, DummyState> {
       ...(outcome.error !== undefined ? { error: outcome.error } : {}),
       at: Date.now(),
     });
-    if (proc) this.afterTurn(st, proc);
+    this.resolveInterrupt(st);
+    if (proc) this.afterTurn(st, proc, outcome.afterUserStop ? { afterUserStop: true } : undefined);
   }
   exposeEmit(id: SessionId, event: DriverEvent): void {
     this.emit(id, event);
@@ -832,6 +839,92 @@ describe("BaseSessionDriver 公共状态机", () => {
     expect(turn2Batch.prefixes.some((p) => p.includes(RELAUNCH_NOTE))).toBe(false);
 
     driver.exposeFinishTurn(1, { ok: true });
+    await driver.shutdown();
+  });
+
+  it("steerNote 前缀组装与 dropBatch 回退：携带打断再续发提示并在回退时恢复", () => {
+    const { store } = makeMemoryStore();
+    const driver = new DummyDriver({
+      store,
+      prepareLaunch: dummyLaunchFiles,
+    });
+
+    const st = driver.exposeState(1);
+    st.steerNote = true;
+    st.pending.push({ messageIds: [12], source: "user", text: "改做 B", prefixes: [], resend: false });
+
+    const batch = driver.exposeTakeBatch(1)!;
+    expect(batch.prefixes).toContain(STEER_INTERRUPT_NOTE);
+    expect(st.steerNote).toBe(false);
+
+    driver.exposeDropBatch(1, batch);
+    expect(st.steerNote).toBe(true);
+
+    st.pending.push({ messageIds: [13], source: "user", text: "改做 C", prefixes: [], resend: false });
+    const stoppedBatch = driver.exposeTakeBatch(1)!;
+    expect(stoppedBatch.prefixes).toContain(STEER_INTERRUPT_NOTE);
+    st.stopRequested = true;
+    expect(driver.exposeConsumeStoppedBatch(1, stoppedBatch)).toBe(true);
+    expect(st.steerNote).toBe(false);
+  });
+
+  it("#2616: afterTurn({ afterUserStop: true }) 清空残余 user 排队并发出 message.cancelled，同时保留 system 消息", async () => {
+    const { store } = makeMemoryStore();
+    const events: DriverEvent[] = [];
+    const driver = new DummyDriver({
+      store,
+      prepareLaunch: dummyLaunchFiles,
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    await driver.send(1, { messageIds: [1], source: "user", text: "第一轮" });
+    const st = driver.exposeState(1);
+    st.pending.push(
+      { messageIds: [2], source: "user", text: "旧排队消息", prefixes: [], resend: false },
+      { messageIds: [3], source: "system", text: "系统通知", prefixes: [], resend: false },
+    );
+
+    driver.exposeFinishTurn(1, { ok: false, interrupted: true, afterUserStop: true });
+    await vi.waitFor(() => expect(driver.writtenBatches.map((b) => b.messageIds)).toContainEqual([3]));
+
+    expect(events).toContainEqual(expect.objectContaining({ type: "message.cancelled", messageIds: [2] }));
+    expect(driver.writtenBatches.map((b) => b.messageIds)).not.toContainEqual([2]);
+    expect(driver.writtenBatches.map((b) => b.messageIds)).toEqual([[1], [3]]);
+
+    driver.exposeFinishTurn(1, { ok: true });
+    await driver.shutdown();
+  });
+
+  it("afterTurn({ afterUserStop: true }) 保留本轮 stop 之后新发的消息，仅取消 stop 前残余排队，二次 stop 时再取消", async () => {
+    const { store } = makeMemoryStore();
+    const events: DriverEvent[] = [];
+    const driver = new DummyDriver({
+      store,
+      prepareLaunch: dummyLaunchFiles,
+      shutdownGraceMs: 100,
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+
+    await driver.send(1, { messageIds: [1], source: "user", text: "第一轮" });
+    const st = driver.exposeState(1);
+    const stopping = driver.interrupt(1);
+    await expect(driver.send(1, { messageIds: [2], source: "user", text: "stop 后新发" })).resolves.toEqual({ kind: "queued" });
+    st.pending.push({ messageIds: [3], source: "user", text: "stop 前残留", prefixes: [], resend: false });
+
+    driver.exposeFinishTurn(1, { ok: false, interrupted: true, afterUserStop: true });
+    await stopping;
+    await vi.waitFor(() => expect(driver.writtenBatches.map((b) => b.messageIds)).toContainEqual([2]));
+
+    expect(events).toContainEqual(expect.objectContaining({ type: "message.cancelled", messageIds: [3] }));
+    expect(events).not.toContainEqual(expect.objectContaining({ type: "message.cancelled", messageIds: [2] }));
+
+    const stopping2 = driver.interrupt(1);
+    await expect(driver.send(1, { messageIds: [4], source: "user", text: "第一次 stop 后新发" })).resolves.toEqual({ kind: "queued" });
+    const stopping3 = driver.interrupt(1);
+    expect(events).toContainEqual(expect.objectContaining({ type: "message.cancelled", messageIds: [4] }));
+
+    driver.exposeFinishTurn(1, { ok: false, interrupted: true, afterUserStop: true });
+    await Promise.all([stopping2, stopping3]);
     await driver.shutdown();
   });
 });

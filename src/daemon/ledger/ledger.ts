@@ -153,6 +153,7 @@ export interface LedgerOptions {
   skillFiles?: SkillFiles;
   onHandoverClaimable?: HandoverOptions["onHandoverClaimable"];
   onCatalogClaimable?: ProjectCatalogLedgerOptions["onCatalogClaimable"];
+  onStopSettled?: (sessionId: SessionId) => void;
   isSessionBusy?: HandoverOptions["isSessionBusy"];
 }
 
@@ -454,7 +455,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     hasPendingTurnCompletions: (id) => completions.blocksSend(id),
     settleNow: (id, stopId) => settleStoppedSession(ctx, { sessions, messages, turns, workers }, id, stopId),
   });
-  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); }, (id) => turns.runningTurnOf(id)?.id ?? null);
+  const sessions = createLedgerSessions(ctx, (id) => { reminders.forget(id); stopSettlement.forget(id); }, (id) => turns.runningTurnOf(id)?.id ?? null, options.onStopSettled);
   const { sessionState } = sessions;
   const sentFiles = createLedgerSentFiles(db, {
     sentFilesDir: options.sentFilesDir ?? join(dataHome, "sent-files"),
@@ -467,14 +468,12 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     tmpDirs: options.shareTmpDirs ?? ["/tmp", tmpdir()],
   });
   const messages = createLedgerMessages(ctx, sessions, {
-    assertUserCanPost: (id) => {
-      persona.assertConversationNotArchived(id);
-      assertWorkerOpenForUser(db, id);
-    },
+    assertUserCanPost: (id) => { persona.assertConversationNotArchived(id); assertWorkerOpenForUser(db, id); },
     afterUserPost: (p, id, text) => { workers.sideChats.autoTitleIn(p, id, text); handover.userPostedIn(p, id); },
     onIndependentAskCreated: (p, session, message, askOptions) => router.bridgeAskIn(p, session, message, askOptions),
     ownsInput: (id) => turns.ownsInput(id),
     requestTurnStop: (p, id, source) => turns.requestStopIn(p, id, source),
+    afterUserStop: (p, session) => { workers.settleStoppedSteeredPmTurnIn(p, session); },
     nextStopId: stopSettlement.nextStopId,
     stopTakenInput: (p, id, source) => turns.stopInputIn(p, id, source),
     onHubChecklist: (p, session, event) => {
@@ -810,7 +809,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     getWorktreeTask: workers.getWorktreeTask,
     onSetupStarted: workers.onSetupStarted,
     waitsForTurnCompletion: completions.blocksSend,
-    waitsForFirstTurn: workers.waitsForFirstTurn,
+    waitsForFirstTurn: workers.waitsForFirstTurn, waitsForStop: (id) => sessions.liveOf(id).activity === "stopping",
     onWorktreeCreated: workers.onWorktreeCreated,
     recordReviewSnapshot: workers.recordReviewSnapshot,
     noteWorkspaceCheckout: workers.noteWorkspaceCheckout,

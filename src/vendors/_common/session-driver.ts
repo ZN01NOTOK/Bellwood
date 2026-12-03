@@ -40,7 +40,7 @@ export interface SessionDriverHost<
   busy(st: TState): boolean;
   markProcessing(st: TState, batch: TBatch, at: number): void;
   markDelivered(st: TState, batch: TBatch): void;
-  dropBatch(st: TState, batch: TBatch): void;
+  dropBatch(st: TState, batch: TBatch, options?: { clearSteerNote?: boolean }): void;
   forgetWritten(st: TState, batches: Iterable<TBatch | null | undefined>): void;
   releaseUntaken(st: TState, batches: TBatch[], cause: UntakenReleaseCause, at: number): void;
   onBackgroundTasksChanged(st: TState, proc: TProc, rawTasks: unknown): void;
@@ -50,7 +50,7 @@ export interface SessionDriverHost<
   sigintForInterrupt(st: TState, proc: TProc): void;
   forceKillProc(st: TState, proc: TProc): void;
   resolveInterrupt(st: TState): void;
-  afterTurn(st: TState, proc: TProc): void;
+  afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void;
   settled(st: TState): void;
 }
 
@@ -77,7 +77,7 @@ export abstract class VendorSessionDriver<
       busy: (st) => this.busy(st),
       markProcessing: (st, batch, at) => this.markProcessing(st, batch, at),
       markDelivered: (st, batch) => this.markDelivered(st, batch),
-      dropBatch: (st, batch) => this.dropBatch(st, batch),
+      dropBatch: (st, batch, options) => this.dropBatch(st, batch, options),
       forgetWritten: (st, batches) => this.forgetWritten(st, batches),
       releaseUntaken: (st, batches, cause, at) => this.releaseUntaken(st, batches, cause, at),
       onBackgroundTasksChanged: (st, proc, rawTasks) => this.onBackgroundTasksChanged(st, proc, rawTasks),
@@ -87,7 +87,7 @@ export abstract class VendorSessionDriver<
       sigintForInterrupt: (st, proc) => this.sigintForInterrupt(st, proc),
       forceKillProc: (st, proc) => this.forceKillProc(st, proc),
       resolveInterrupt: (st) => this.resolveInterrupt(st),
-      afterTurn: (st, proc) => this.afterTurn(st, proc),
+      afterTurn: (st, proc, options) => this.afterTurn(st, proc, options),
       settled: (st) => this.settled(st),
     };
   }

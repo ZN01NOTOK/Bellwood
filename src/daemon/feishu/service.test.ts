@@ -2040,6 +2040,60 @@ describe("createFeishuService：开轮即时反馈、关卡同步与附件分流
       expect(fake.sent.filter((s) => s.chatId === chat).slice(before)).toEqual([]);
       expect(fake.callsOf("message.delete")).toEqual([]);
     });
+
+    it("方案 U1 supersededBySteer：仅状态卡时撤回状态卡不发没回成；已流式出字时正常收卡不发没回成", async () => {
+      await connect();
+      const { chat, message: m1, statusCard: card1 } = await openFailingTurn("先帮我看 A");
+      const before1 = fake.sent.filter((s) => s.chatId === chat).length;
+      ev(lin.sessionId, {
+        type: "turn.ended",
+        ok: false,
+        interrupted: true,
+        supersededBySteer: true,
+        messageIds: [m1.id],
+        durationMs: 1,
+        at: Date.now(),
+      });
+      await settle();
+
+      expect(ledger.getMessage(m1.id)).toMatchObject({ status: "stopped", failureReason: null });
+      expect(db.get<{ stop_source: string | null }>("SELECT t.stop_source FROM turns t JOIN turn_inputs ti ON ti.turn_id = t.id WHERE ti.message_id = ?", m1.id)).toEqual({ stop_source: "user" });
+      expect(fake.callsOf("message.delete")).toContainEqual({ message_id: card1.messageId });
+      expect(fake.sent.filter((s) => s.chatId === chat).slice(before1).filter((s) => s.content.includes("没回成"))).toEqual([]);
+
+      const { message: m2, statusCard: card2 } = await openFailingTurn("改看 B");
+      ev(lin.sessionId, { type: "agent.text", uuid: "partial-b", text: "正在看 B…", at: Date.now() });
+      await settle();
+      const before2 = fake.sent.filter((s) => s.chatId === chat).length;
+      ev(lin.sessionId, {
+        type: "turn.ended",
+        ok: false,
+        interrupted: true,
+        supersededBySteer: true,
+        messageIds: [m2.id],
+        durationMs: 1,
+        at: Date.now(),
+      });
+      await settle();
+
+      expect(ledger.getMessage(m2.id)).toMatchObject({ status: "stopped", failureReason: null });
+      expect(db.get<{ stop_source: string | null }>("SELECT t.stop_source FROM turns t JOIN turn_inputs ti ON ti.turn_id = t.id WHERE ti.message_id = ?", m2.id)).toEqual({ stop_source: "user" });
+      expect(closedText(card2.messageId)).toContain("正在看 B");
+      expect(fake.sent.filter((s) => s.chatId === chat).slice(before2).filter((s) => s.content.includes("没回成"))).toEqual([]);
+
+      say(chat, "其实改看 C");
+      await settle();
+      const m3 = userMessages(lin.conversationId).find((x) => x.text === "其实改看 C")!;
+      running(lin.sessionId);
+      ev(lin.sessionId, { type: "message.delivered", messageIds: [m3.id], at: Date.now() });
+      ev(lin.sessionId, { type: "message.processing", messageIds: [m3.id], at: Date.now() });
+      ev(lin.sessionId, { type: "turn.started", at: Date.now() });
+      ev(lin.sessionId, { type: "agent.text", uuid: "reply-c", text: "已按 C 处理完毕", at: Date.now() });
+      ev(lin.sessionId, { type: "turn.ended", ok: true, interrupted: false, messageIds: [m3.id], durationMs: 1, at: Date.now() });
+      await settle();
+      expect(ledger.getMessage(m3.id)!.status).toBe("replied");
+      expect(fake.callsOf("card.update").some((u) => u.card.data.includes("已按 C 处理完毕"))).toBe(true);
+    });
   });
 
   it("撤回被飞书拒绝（超过撤回时限）时把状态卡收成一行说明：关流式、去停止按钮", async () => {

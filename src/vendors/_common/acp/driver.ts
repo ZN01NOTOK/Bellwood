@@ -176,6 +176,20 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     return Promise.resolve([...st.cachedCommands]);
   }
 
+  #canSteerInterrupt(st: AcpSessionState, proc: AcpProc, entry: PendingEntry): boolean {
+    return (
+      proc.initSeen &&
+      !proc.closing &&
+      !this.shuttingDown &&
+      this.busy(st) &&
+      st.starting === null &&
+      !st.stopRequested &&
+      entry.source === "user" &&
+      !entry.rider &&
+      !this.composer.isCommand(entry.text)
+    );
+  }
+
   async send(sessionId: SessionId, input: DriverSendInput): Promise<DriverSendResult> {
     this.assertRunning();
     const st = this.state(sessionId);
@@ -215,15 +229,25 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         this.invalidInput(st, "ACP pending queue limit exceeded", ids);
         return { kind: "rejected" };
       }
-      st.pending.push(entry);
+      this.enqueuePending(st, entry);
       if (input.recovery) st.recoveryNote = true;
+    }
+    const proc = st.proc;
+    if (
+      input.interruptIfBusy &&
+      proc &&
+      this.#canSteerInterrupt(st, proc, entry) &&
+      st.pending.some((e) => e.messageIds.some((id) => ids.includes(id)))
+    ) {
+      this.triggerSteerInterrupt(st, proc);
     }
     await this.pump(st);
     return ids.every((id) => st.written.has(id)) ? { kind: "written" } : { kind: "queued" };
   }
 
   protected override sendInterrupt(st: AcpSessionState, proc: AcpProc): void {
-    st.turnInterrupted = true;
+    // Only user stops force a racing end_turn to count as interrupted; steer lets a finished turn report normally.
+    if (st.stopRequested) st.turnInterrupted = true;
     if (st.cancelSent) return;
     st.cancelSent = true;
     if (proc.acpSessionId) {
@@ -368,7 +392,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       this.abortIfStopped(st, proc);
       if (this.consumeStoppedBatch(st, batch, proc)) return;
     } catch (error) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
       throw error;
     }
     this.clearTimer(st, "idleTimer");
@@ -376,7 +400,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
 
     const outcome = await proc.ready;
     if (outcome.kind === "closed") {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, {
+        clearSteerNote: outcome.reason === "interrupt" || outcome.reason === "shutdown" || st.stopRequested || st.ended,
+      });
       if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       if (outcome.reason === "interrupt") return;
       throw new DriverError(
@@ -386,7 +412,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       );
     }
     if (outcome.kind === "failed") {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
       await proc.exited;
       if (outcome.timedOut) {
         throw new DriverError("start_timeout", `timed out waiting for ${this.vendor} session initialization (${st.id})`, this.vendor);
@@ -395,7 +421,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     }
 
     if (st.ended || proc.closing || st.proc !== proc) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, {
+        clearSteerNote: st.ended || st.stopRequested || proc.closing === "interrupt" || proc.closing === "shutdown",
+      });
       if (st.ended) throw new DriverError("session_ended", `session ${st.id} has been ended`, this.vendor);
       return;
     }
@@ -445,14 +473,14 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     const userBlocks = suffix === "" ? baseBlocks : [...baseBlocks, { type: "text" as const, text: suffix }];
     const problem = checkAcpUserBlocks(userBlocks, vendorCap);
     if (problem) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: true });
       this.invalidInput(st, problem, batch.messageIds);
       this.afterTurn(st, proc);
       return;
     }
     const acpSessionId = proc.acpSessionId;
     if (!acpSessionId) {
-      this.dropBatch(st, batch);
+      this.dropBatch(st, batch, { clearSteerNote: st.stopRequested || st.ended });
       this.internalError(st.id, "missing ACP sessionId when writing batch");
       this.afterTurn(st, proc);
       return;
@@ -690,6 +718,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     signal: NodeJS.Signals | null,
     resolveExited: () => void,
   ): void {
+    let shouldRespawnForSteer = false;
     try {
       const now = Date.now();
       if (proc.initSeen && st.inFlight.length > 0) {
@@ -705,6 +734,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       st.cachedCommands = null;
 
       if (!proc.initSeen) {
+        st.steerInterruptPending = false;
         if (proc.closing === null) {
           this.forgetWritten(st, st.inFlight);
           st.inFlight = [];
@@ -733,14 +763,28 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       st.inFlight = [];
       st.selfTurn = false;
       st.turnInterrupted = false;
-      const stopped = proc.closing === "interrupt" || st.stopRequested;
-      const reason: SessionExitReason = closingExitReason(proc.closing, stopped ? "interrupt" : "crash");
+      const isSteer =
+        st.steerInterruptPending &&
+        !st.stopRequested &&
+        proc.closing !== "shutdown" &&
+        !this.shuttingDown;
+      const shutdownDuringSteerInterrupt =
+        this.shuttingDown && !st.stopRequested && proc.closing === "interrupt";
+      st.steerInterruptPending = false;
+      const stopped = proc.closing === "interrupt" || st.stopRequested || isSteer;
+      const reason: SessionExitReason = shutdownDuringSteerInterrupt
+        ? "shutdown"
+        : closingExitReason(proc.closing, stopped ? "interrupt" : "crash");
       st.stopRequested = false;
 
       if (batches.length > 0 && reason === "crash") {
         st.crashNote = true;
         this.forgetWritten(st, batches);
       }
+      if (isSteer && batches.length > 0) {
+        st.steerNote = true;
+      }
+      shouldRespawnForSteer = isSteer;
 
       this.emit(st.id, {
         type: "session.exited",
@@ -749,12 +793,18 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         signal,
         hadResult: batches.length === 0,
         messageIds: batches.flatMap((b) => b.messageIds),
+        ...(isSteer ? { supersededBySteer: true as const } : {}),
         at,
       });
     } finally {
       this.resolveInterrupt(st);
       resolveExited();
       this.settled(st);
+      if (shouldRespawnForSteer && !this.shuttingDown && !st.ended && this.hasPendingTurn(st)) {
+        void this.pump(st).catch((error: unknown) => {
+          this.logSession(st.id, `steer respawn failed: ${errorMessage(error)}`);
+        });
+      }
     }
   }
 }

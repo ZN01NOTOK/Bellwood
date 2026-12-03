@@ -54,7 +54,7 @@ function action<T extends "session.start" | "session.send" | "session.end" | "wo
 }
 
 function deps(
-  options: { message?: Message | null; send?: DriverSendResult | Error; rateLimit?: RateLimitInfo | null; waitsForFirstTurn?: boolean; waitsForHandover?: boolean } = {},
+  options: { message?: Message | null; send?: DriverSendResult | Error; rateLimit?: RateLimitInfo | null; waitsForFirstTurn?: boolean; waitsForHandover?: boolean; waitsForStop?: boolean } = {},
 ) {
   const send = vi.fn(async () => {
     if (options.send instanceof Error) throw options.send;
@@ -70,14 +70,15 @@ function deps(
   const revoke = vi.fn();
   const waitsForFirstTurn = vi.fn(() => options.waitsForFirstTurn ?? false);
   const waitsForHandover = vi.fn(() => options.waitsForHandover ?? false);
+  const waitsForStop = vi.fn(() => options.waitsForStop ?? false);
   const d: HandlerDeps = {
     driver: { start, send, end },
-    ledger: { waitsForTurnCompletion: () => false, getMessage, onActionFailed, refreshSessionState, stopMessage, waitsForFirstTurn, waitsForHandover, deliveryOf: deliveryParts },
+    ledger: { waitsForTurnCompletion: () => false, waitsForStop, getMessage, onActionFailed, refreshSessionState, stopMessage, waitsForFirstTurn, waitsForHandover, deliveryOf: deliveryParts },
     sessions: { get: () => ({ rateLimit: options.rateLimit ?? null }) as AgentSessionRow },
     tokens: { revoke },
     now: () => NOW,
   };
-  return { d, send, start, end, getMessage, onActionFailed, refreshSessionState, stopMessage, revoke, waitsForFirstTurn, waitsForHandover };
+  return { d, send, start, end, getMessage, onActionFailed, refreshSessionState, stopMessage, revoke, waitsForFirstTurn, waitsForHandover, waitsForStop };
 }
 
 const sendAction = (extra: { resend?: boolean } = {}) =>
@@ -144,10 +145,42 @@ describe("session.send 处理函数", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("#2616: 会话正在停止中（ledger.waitsForStop）：返回 later session_stopping，不调用 driver.send", async () => {
+    const { d, send, waitsForStop } = deps({ waitsForStop: true });
+    expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" });
+    expect(waitsForStop).toHaveBeenCalledWith(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("方案 U1 interruptIfBusy：仅人工与 PM 新消息为 true，system、pm.wakeup、resend、recovery、rider 一律不传", async () => {
+    for (const m of [
+      message({ sender: "user", workerId: null }),
+      message({ sender: "user", workerId: 3 }),
+      message({ sender: "pm", workerId: 3 }),
+    ]) {
+      const { d, send } = deps({ message: m });
+      await createSessionSendHandler(d)(sendAction());
+      expect(send).toHaveBeenCalledWith(1, expect.objectContaining({ interruptIfBusy: true }));
+    }
+
+    for (const [m, act] of [
+      [message({ sender: "system" }), action("session.send", { sessionId: 1, messageId: 7, source: "system" })],
+      [message({ sender: "system", meta: { event: "pm.wakeup", source: "task_graph", ref: "r1" } }), sendAction()],
+      [message({ status: "processing" }), sendAction({ resend: true })],
+      [message({ status: "processing" }), action("session.send", { sessionId: 1, messageId: 7, source: "user", resend: true, recovery: true })],
+      [message({ sender: "system", meta: { event: "checklist.reminder", sessionId: 1, uuid: "u1", toolUseId: "t1" } }), action("session.send", { sessionId: 1, messageId: 7, source: "system", rider: true })],
+    ] as const) {
+      const { d, send } = deps({ message: m });
+      await createSessionSendHandler(d)(act);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect((send.mock.calls[0] as unknown as [number, Record<string, unknown>])[1]).not.toHaveProperty("interruptIfBusy");
+    }
+  });
+
   it("读出消息文字，调 driver.send；写进去了 → done", async () => {
     const { d, send } = deps();
     expect(await createSessionSendHandler(d)(sendAction())).toEqual({ kind: "done" });
-    expect(send).toHaveBeenCalledWith(1, { messageIds: [7], source: "user", text: "你好" });
+    expect(send).toHaveBeenCalledWith(1, { messageIds: [7], source: "user", text: "你好", interruptIfBusy: true });
   });
 
   it("Worker 对话里用户直接说的话：带【用户直接对你说】标签（prefixes，驱动层放在原文前面单独一块）；项目经理的话、项目经理对话里用户的话原样发", async () => {
@@ -158,7 +191,7 @@ describe("session.send 处理函数", () => {
     ] as const) {
       const { d, send } = deps({ message: message(patch) });
       await createSessionSendHandler(d)(sendAction());
-      expect(send).toHaveBeenCalledWith(1, { messageIds: [7], source: "user", text: "你好", ...extra });
+      expect(send).toHaveBeenCalledWith(1, { messageIds: [7], source: "user", text: "你好", interruptIfBusy: true, ...extra });
     }
   });
 

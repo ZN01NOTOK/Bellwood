@@ -59,7 +59,8 @@ export function finalizeTurn(
   st.selfTurn = false;
   for (const batch of settled) host.markProcessing(st, batch, at);
 
-  const interrupted = st.turnInterrupted || st.stopRequested;
+  const wasUserStop = st.stopRequested;
+  const interrupted = st.turnInterrupted || wasUserStop;
   const cause = untakenReleaseCause(proc.closing, interrupted);
   const ok = !interrupted && st.turnErrorMessage === null;
   for (const b of unacked) {
@@ -98,7 +99,7 @@ export function finalizeTurn(
   host.releaseUntaken(st, missed, cause, at);
   if (!host.busy(st)) {
     host.resolveInterrupt(st);
-    host.afterTurn(st, proc);
+    host.afterTurn(st, proc, { afterUserStop: wasUserStop });
     host.settled(st);
   }
 }

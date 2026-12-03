@@ -9,9 +9,12 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
+import { API_PATHS, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
 import { PM_ARCHIVE_RETENTION_MS, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTION_MS } from "../shared/limits.ts";
 import { projectWorktreesDir, resolveHubPaths, workerWorktreePath } from "../shared/paths.ts";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
+import { startDaemon } from "./daemon.ts";
+import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
 import { addWorktree } from "./git/index.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
@@ -21,7 +24,7 @@ import { createResourceDecisionsStore } from "./resources/decisions.ts";
 import { createResourceInspector } from "./resources/inspector.ts";
 import { createSessionTmpStore } from "./session-tmp.ts";
 import { openTestDb } from "./store/test-helpers.ts";
-import type { Db } from "./store/index.ts";
+import { openStore, type Db } from "./store/index.ts";
 import { createWorktreeCleanup, startWorktreeCleanup } from "./worktree-cleanup.ts";
 
 let emptyGitConfig: string;
@@ -1523,6 +1526,334 @@ process.exit(res.status ?? 1);
     expect(existsSync(mergedWorker.worktreePath!)).toBe(false);
     for (const remaining of workers.slice(1)) {
       expect(existsSync(remaining.worktreePath!)).toBe(true);
+    }
+  }, 30_000);
+});
+
+describe("review detached worktree cleanup regressions", () => {
+  it("cleans ended review worktrees even when more than batchLimit expired dirty branch worktrees precede them and across cleaner restarts", async () => {
+    const dirtyBranches: WorkerRecord[] = [];
+    for (let i = 0; i < 4; i++) {
+      const w = await spawnWorktreeWorker(`dirty-branch-${i}`);
+      writeFileSync(join(w.worktreePath!, "dirty.txt"), `unsaved-${i}\n`);
+      endWorker(w.id);
+      dirtyBranches.push(w);
+    }
+
+    const impl = await spawnWorktreeWorker("impl-for-review");
+    writeFileSync(join(impl.worktreePath!, "feature.txt"), "impl\n");
+    git(impl.worktreePath!, "add", "-A");
+    git(impl.worktreePath!, "commit", "-q", "-m", "impl commit");
+    const implHead = git(repo, "rev-parse", impl.branch!);
+
+    now += WORKTREE_RETENTION_MS + 1_000;
+
+    const r1 = await spawnReviewWorker(impl.branch!);
+    const r2 = await spawnReviewWorker(impl.branch!);
+    for (const rev of [r1, r2]) {
+      mkdirSync(join(rev.worktreePath!, "node_modules", "pkg"), { recursive: true });
+      writeFileSync(join(rev.worktreePath!, "node_modules", "pkg", "index.js"), "1\n");
+      writeFileSync(join(rev.worktreePath!, "scratch.log"), "setup output\n");
+      const endText = endWorker(rev.id);
+      expect(endText).toContain("会自动删掉");
+    }
+
+    const firstCleaner = createWorktreeCleanup({
+      ledger,
+      worktreesDir,
+      log: (line) => logs.push(line),
+      now: () => now,
+      batchLimit: 2,
+    });
+    expect(await firstCleaner.runOnce()).toEqual([r1.id, r2.id]);
+    for (const rev of [r1, r2]) {
+      expect(existsSync(rev.worktreePath!)).toBe(false);
+      expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(rev.worktreePath!);
+    }
+    for (const w of dirtyBranches) {
+      expect(existsSync(w.worktreePath!)).toBe(true);
+    }
+    expect(existsSync(impl.worktreePath!)).toBe(true);
+    expect(git(repo, "rev-parse", impl.branch!)).toBe(implHead);
+
+    // Simulate a daemon restart / self-reload resetting the in-memory cursor back to 0.
+    const r3 = await spawnReviewWorker(impl.branch!);
+    endWorker(r3.id);
+    const restartedCleaner = createWorktreeCleanup({
+      ledger,
+      worktreesDir,
+      log: (line) => logs.push(line),
+      now: () => now,
+      batchLimit: 2,
+    });
+    expect(await restartedCleaner.runOnce()).toEqual([r3.id]);
+    expect(existsSync(r3.worktreePath!)).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(r3.worktreePath!);
+  });
+
+  it("removes a review detached worktree containing initialized submodules and setup artifacts without modifying the reviewed branch", async () => {
+    const subRepo = join(root, "work", "sub-repo");
+    mkdirSync(subRepo, { recursive: true });
+    git(subRepo, "init", "-q", "-b", "main");
+    writeFileSync(join(subRepo, "sub.txt"), "sub\n");
+    git(subRepo, "add", "-A");
+    git(subRepo, "commit", "-q", "-m", "sub init");
+
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", subRepo, "vendor-sub");
+    git(repo, "commit", "-q", "-m", "add submodule");
+
+    const impl = await spawnWorktreeWorker("impl-sub");
+    writeFileSync(join(impl.worktreePath!, "change.txt"), "ok\n");
+    git(impl.worktreePath!, "add", "-A");
+    git(impl.worktreePath!, "commit", "-q", "-m", "impl change");
+    const implHead = git(repo, "rev-parse", impl.branch!);
+
+    const review = await spawnReviewWorker(impl.branch!);
+    git(review.worktreePath!, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
+    writeFileSync(join(review.worktreePath!, "untracked-setup.txt"), "artifact\n");
+    endWorker(review.id);
+
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([review.id]);
+    expect(existsSync(review.worktreePath!)).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+    expect(git(repo, "rev-parse", impl.branch!)).toBe(implHead);
+  });
+
+  it("unlocks and removes an initializing-locked review worktree while still refusing manually locked branch worktrees", async () => {
+    const impl = await spawnWorktreeWorker("impl-lock");
+    const review = await spawnReviewWorker(impl.branch!);
+    git(repo, "worktree", "lock", "--reason", "initializing", review.worktreePath!);
+    endWorker(review.id);
+
+    const userLocked = await spawnWorktreeWorker("user-locked");
+    git(repo, "worktree", "lock", "--reason", "keep this", userLocked.worktreePath!);
+    endWorker(userLocked.id);
+
+    now += WORKTREE_RETENTION_MS + 1_000;
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([review.id]);
+    expect(existsSync(review.worktreePath!)).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+    expect(existsSync(userLocked.worktreePath!)).toBe(true);
+    expect(git(repo, "worktree", "list", "--porcelain")).toContain(userLocked.worktreePath!);
+  });
+
+  it("clears stale delivered messages when an ended review session refreshes so the worktree becomes cleanable", async () => {
+    const impl = await spawnWorktreeWorker("impl-stale-msg");
+    const review = await spawnReviewWorker(impl.branch!);
+    const session = db.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", review.id)!;
+    db.run("UPDATE messages SET status = 'delivered' WHERE conversation_id = ?", review.workerConversationId);
+    endWorker(review.id);
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", session.id);
+
+    ledger.refreshSessionState(session.id);
+
+    expect(ledger.isWorkerCleanable(review.id)).toBe(true);
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([review.id]);
+    expect(existsSync(review.worktreePath!)).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+  });
+
+  it("does not clean a review worktree while its worktree.create action is still running", async () => {
+    const impl = await spawnWorktreeWorker("impl-creating");
+    const review = await spawnReviewWorker(impl.branch!);
+    endWorker(review.id);
+    db.run(
+      "UPDATE actions SET status = 'running' WHERE type = 'worktree.create' AND json_extract(params, '$.workerId') = ?",
+      review.id,
+    );
+
+    expect(ledger.isWorkerCleanable(review.id)).toBe(false);
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([]);
+    expect(existsSync(review.worktreePath!)).toBe(true);
+
+    db.run(
+      "UPDATE actions SET status = 'done' WHERE type = 'worktree.create' AND json_extract(params, '$.workerId') = ?",
+      review.id,
+    );
+    expect(ledger.isWorkerCleanable(review.id)).toBe(true);
+    expect(await cleanup.runOnce()).toEqual([review.id]);
+    expect(existsSync(review.worktreePath!)).toBe(false);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(review.worktreePath!);
+  });
+
+  it("removes review detached worktrees immediately on a real daemon after startup, worker end, and graph cancel while keeping branch worktrees protected", async () => {
+    const daemonHome = join(root, "daemon-home");
+    const userHome = join(root, "daemon-user");
+    mkdirSync(userHome, { recursive: true });
+    const daemonPaths = resolveHubPaths({ AGENT_HUB_HOME: daemonHome }, userHome);
+    mkdirSync(daemonPaths.stateDir, { recursive: true });
+    mkdirSync(daemonPaths.worktreesDir, { recursive: true });
+
+    const daemonRepo = join(root, "work", "daemon-repo");
+    mkdirSync(daemonRepo, { recursive: true });
+    git(daemonRepo, "init", "-q", "-b", "main");
+    git(daemonRepo, "config", "core.autocrlf", "false");
+    writeFileSync(join(daemonRepo, ".gitignore"), "node_modules/\n");
+    writeFileSync(join(daemonRepo, "README.md"), "daemon init\n");
+    git(daemonRepo, "add", "-A");
+    git(daemonRepo, "commit", "-q", "-m", "init");
+
+    let seedNow = Date.now() - WORKTREE_RETENTION_MS - 60_000;
+    const seedDb = openStore(daemonPaths).db;
+    const seedLedger = createLedger(seedDb, {
+      now: () => seedNow,
+      initialSeq: 1,
+      pmHomeRoot: daemonPaths.pmHomeDir,
+      dataHome: daemonHome,
+      worktreesDir: daemonPaths.worktreesDir,
+      resolveFolder: createResolveFolder({ dataHome: daemonHome, userHome }),
+    });
+
+    const dirtyPaths: string[] = [];
+    let rStartupPath = "";
+    let rManualPath = "";
+    let rManualConvId = 0;
+    let rCancelPath = "";
+    let implPath = "";
+    let graphId = 0;
+
+    try {
+      const created = seedLedger.createPm({ name: "DaemonPM", persona: "", folder: daemonRepo });
+      const seedPmSession = created.sessionId;
+      const probeOk = { workspace: { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false } };
+
+      const dirtyCount = WORKTREE_CLEANUP_BATCH_LIMIT + 2;
+      for (let i = 0; i < dirtyCount; i++) {
+        const w = seedLedger.hubCall(seedPmSession, "worker.start", { title: `dirty-${i}`, task: "work", vendor: "claude" }, probeOk).data.worker;
+        const wt = await addWorktree({ repoFolder: daemonRepo, worktreePath: w.worktreePath!, branch: w.branch! });
+        seedLedger.onWorktreeCreated(w.id, wt.baseCommit);
+        writeFileSync(join(w.worktreePath!, "unsaved.txt"), `dirty-${i}\n`);
+        seedLedger.hubCall(seedPmSession, "worker.end", { workerId: w.id });
+        seedDb.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", w.id);
+        dirtyPaths.push(w.worktreePath!);
+      }
+
+      seedNow = Date.now();
+      const graph = seedLedger.hubCall(seedPmSession, "graph.create", {
+        title: "Review cleanup graph",
+        specJson: JSON.stringify({
+          nodes: [
+            { key: "impl", title: "Implement" },
+            { key: "review", title: "Review", deps: ["impl"], review: true },
+          ],
+        }),
+      }).data.graph;
+      graphId = graph.id;
+
+      const impl = seedLedger.hubCall(seedPmSession, "worker.start", { title: "impl", task: "build", vendor: "claude", node: "impl", graphId }, probeOk).data.worker;
+      const implWt = await addWorktree({ repoFolder: daemonRepo, worktreePath: impl.worktreePath!, branch: impl.branch! });
+      seedLedger.onWorktreeCreated(impl.id, implWt.baseCommit);
+      writeFileSync(join(impl.worktreePath!, "feature.ts"), "export const ok = true;\n");
+      git(impl.worktreePath!, "add", "-A");
+      git(impl.worktreePath!, "commit", "-q", "-m", "impl feature");
+      seedLedger.hubCall(seedPmSession, "worker.end", { workerId: impl.id });
+      seedDb.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", impl.id);
+      seedLedger.hubCall(seedPmSession, "graph.done", { graphId, nodeKey: "impl", summary: "done" });
+      implPath = impl.worktreePath!;
+
+      const spawnDaemonReview = async (opts: { title: string; endNow?: boolean; node?: string }): Promise<WorkerRecord> => {
+        const w = seedLedger.hubCall(
+          seedPmSession,
+          "worker.start",
+          opts.node
+            ? { title: opts.title, task: "review", vendor: "claude", node: opts.node, graphId }
+            : { title: opts.title, task: "review", vendor: "claude" },
+          probeOk,
+        ).data.worker;
+        if (!opts.node) {
+          seedDb.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), w.id);
+        }
+        const wt = await addWorktree({ repoFolder: daemonRepo, worktreePath: w.worktreePath!, branch: null, base: `refs/heads/${impl.branch!}` });
+        seedLedger.onWorktreeCreated(w.id, wt.baseCommit);
+        mkdirSync(join(w.worktreePath!, "node_modules", "pkg"), { recursive: true });
+        writeFileSync(join(w.worktreePath!, "node_modules", "pkg", "index.js"), "1\n");
+        writeFileSync(join(w.worktreePath!, "setup-scratch.txt"), "generated\n");
+        if (opts.endNow) {
+          seedLedger.hubCall(seedPmSession, "worker.end", { workerId: w.id });
+          seedDb.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", w.id);
+        }
+        return seedLedger.hubCall(seedPmSession, "worker.show", { workerId: w.id }).data.worker;
+      };
+
+      const rStartup = await spawnDaemonReview({ title: "startup-review", endNow: true });
+      rStartupPath = rStartup.worktreePath!;
+
+      const rManual = await spawnDaemonReview({ title: "manual-end-review" });
+      rManualPath = rManual.worktreePath!;
+      rManualConvId = rManual.workerConversationId;
+
+      const rCancel = await spawnDaemonReview({ title: "graph-cancel-review", node: "review" });
+      rCancelPath = rCancel.worktreePath!;
+
+      seedDb.run("UPDATE messages SET status = 'replied' WHERE status IN ('queued', 'delivered', 'processing')");
+      seedDb.run("UPDATE actions SET status = 'done' WHERE status IN ('pending', 'running')");
+    } finally {
+      seedLedger.close();
+      seedDb.close();
+    }
+
+    const env: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (!PARENT_SESSION_ENV.includes(key)) env[key] = value;
+    }
+    env[ENV_HOME] = daemonHome;
+    env[ENV_PORT] = "0";
+    for (const { id, cli } of VENDOR_LIST) env[cli.envVar] = join(root, `missing-${id}`);
+
+    const daemon = await startDaemon({ userHome, env, log: (line) => logs.push(line) });
+    try {
+      // 1) Startup cleanup must remove rStartup immediately despite > batchLimit dirty branch worktrees before it.
+      await vi.waitFor(
+        () => {
+          expect(existsSync(rStartupPath)).toBe(false);
+          expect(git(daemonRepo, "worktree", "list", "--porcelain")).not.toContain(rStartupPath);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+      expect(existsSync(rManualPath)).toBe(true);
+      expect(existsSync(rCancelPath)).toBe(true);
+      for (const dirtyPath of dirtyPaths) expect(existsSync(dirtyPath)).toBe(true);
+
+      const origin = new URL(daemon.url).origin;
+      const login = await fetch(daemon.url, { redirect: "manual" });
+      const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+      const headers = { "content-type": "application/json", origin, cookie };
+
+      // 2) Ending an open review worker removes its detached worktree right away without waiting for the hourly tick.
+      const endRes = await fetch(`${origin}${API_PATHS.endWorker(rManualConvId)}`, { method: "POST", headers });
+      expect(endRes.status).toBe(202);
+      await vi.waitFor(
+        () => {
+          expect(existsSync(rManualPath)).toBe(false);
+          expect(git(daemonRepo, "worktree", "list", "--porcelain")).not.toContain(rManualPath);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+
+      // 3) Canceling the task graph ends the active review step and removes its detached worktree right away,
+      // while the unmerged impl branch worktree and all dirty branch worktrees stay intact.
+      const cancelRes = await fetch(`${origin}${API_PATHS.taskGraphCancel(graphId)}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ reason: "abort graph" }),
+      });
+      expect(cancelRes.status).toBe(200);
+      await vi.waitFor(
+        () => {
+          expect(existsSync(rCancelPath)).toBe(false);
+          expect(git(daemonRepo, "worktree", "list", "--porcelain")).not.toContain(rCancelPath);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+      expect(existsSync(implPath)).toBe(true);
+      expect(git(daemonRepo, "worktree", "list", "--porcelain")).toContain(implPath);
+      for (const dirtyPath of dirtyPaths) expect(existsSync(dirtyPath)).toBe(true);
+    } finally {
+      await daemon.stop();
     }
   }, 30_000);
 });

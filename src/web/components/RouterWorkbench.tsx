@@ -211,7 +211,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
 
   return (
     <Collapsible asChild open={!collapsed} onOpenChange={(open) => setCollapsed(!open)}>
-      <section aria-label="Needs You" className="chat-column w-full shrink-0 pb-3">
+      <section aria-label="Needs You" className={cn("chat-column w-full shrink-0", mobile ? "pb-1" : "pb-3")}>
         <div className="border-b border-border pt-2.5">
           <CollapsibleTrigger
             type="button"
@@ -229,10 +229,11 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
 
           <CollapsibleContent
             ref={trayRef}
-            className={cn(
-              "router-tray-scroll -mx-2.5 space-y-2 overflow-y-auto overscroll-y-contain px-2.5 pt-2 pb-5",
-              mobile ? "max-h-[45dvh]" : "max-h-[50dvh]",
-            )}
+            className={
+              mobile
+                ? "space-y-2 pt-2 pb-3"
+                : "router-tray-scroll -mx-2.5 max-h-[50dvh] space-y-2 overflow-y-auto overscroll-y-contain px-2.5 pt-2 pb-5"
+            }
           >
             {sandboxCards}
             {closedDraft !== null ? (
@@ -673,6 +674,63 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     [selectedTarget, view.multiDevice, draft],
   );
 
+  const hasDecisions = visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
+  const mobileScrollRef = useRef<HTMLDivElement>(null);
+  const mobileCommandCount = stream.turns.length + commands.pendingTurns.length;
+  const prevMobileCommandCountRef = useRef(mobileCommandCount);
+  const prevMobileSelectedRef = useRef<string | null>(selectedDecisionKey);
+
+  useEffect(() => {
+    const prev = prevMobileCommandCountRef.current;
+    prevMobileCommandCountRef.current = mobileCommandCount;
+    if (!mobile || mobileCommandCount <= prev) return;
+    const el = mobileScrollRef.current;
+    if (el !== null) el.scrollTop = el.scrollHeight;
+  }, [mobile, mobileCommandCount]);
+
+  useEffect(() => {
+    const prev = prevMobileSelectedRef.current;
+    prevMobileSelectedRef.current = selectedDecisionKey;
+    if (!mobile || selectedDecisionKey === null || selectedDecisionKey === prev) return;
+    const el = mobileScrollRef.current;
+    if (el !== null) el.scrollTop = 0;
+  }, [mobile, selectedDecisionKey]);
+
+  const needsYouTray = (
+    <RouterNeedsYouTray
+      decisions={visibleDecisions}
+      sandboxCards={sandboxCards}
+      closedDraft={closedDraft}
+      mobile={mobile}
+      multiDevice={view.multiDevice}
+      decisionErrors={decisionErrors}
+      onNoteFocus={handleNoteFocus}
+      onNoteChange={handleNoteChange}
+      onDismissClosedDraft={handleDismissClosedDraft}
+      onSubmit={handleDecisionSubmit}
+      onOpenConversation={onOpenConversation}
+      selectedKey={selectedDecisionKey}
+      onSelectKey={handleSelectKey}
+    />
+  );
+
+  const routerStream = (
+    <RouterStream
+      stream={stream}
+      selfId={resolvedSelfId}
+      pendingTurns={commands.pendingTurns}
+      hasDecisions={hasDecisions}
+      embedded={mobile}
+      clientForDevice={clientForDevice}
+      storeForDevice={storeForDevice}
+      retries={commands.retries}
+      onRetryCommand={commands.retryCommand}
+      onRetryUnsent={commands.retryUnsent}
+      onOpenConversation={onOpenConversation}
+      onOpenWorker={onOpenWorker}
+    />
+  );
+
   return (
     <FleetDeviceScopes lookup={deviceScopeLookup}>
       <FleetLooks lookOf={view.lookOf}>
@@ -692,37 +750,23 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           </div>
         </header>
 
-        {notices}
-
-        <RouterNeedsYouTray
-          decisions={visibleDecisions}
-          sandboxCards={sandboxCards}
-          closedDraft={closedDraft}
-          mobile={mobile}
-          multiDevice={view.multiDevice}
-          decisionErrors={decisionErrors}
-          onNoteFocus={handleNoteFocus}
-          onNoteChange={handleNoteChange}
-          onDismissClosedDraft={handleDismissClosedDraft}
-          onSubmit={handleDecisionSubmit}
-          onOpenConversation={onOpenConversation}
-          selectedKey={selectedDecisionKey}
-          onSelectKey={handleSelectKey}
-        />
-
-        <RouterStream
-          stream={stream}
-          selfId={resolvedSelfId}
-          pendingTurns={commands.pendingTurns}
-          hasDecisions={visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null}
-          clientForDevice={clientForDevice}
-          storeForDevice={storeForDevice}
-          retries={commands.retries}
-          onRetryCommand={commands.retryCommand}
-          onRetryUnsent={commands.retryUnsent}
-          onOpenConversation={onOpenConversation}
-          onOpenWorker={onOpenWorker}
-        />
+        {mobile ? (
+          <div
+            ref={mobileScrollRef}
+            data-router-mobile-scroll
+            className="right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
+          >
+            {notices}
+            {needsYouTray}
+            {routerStream}
+          </div>
+        ) : (
+          <>
+            {notices}
+            {needsYouTray}
+            {routerStream}
+          </>
+        )}
 
         <div className="chat-column pointer-events-none relative z-10 -mt-6.5 w-full shrink-0 composer-dock *:pointer-events-auto">
           <DraftComposer

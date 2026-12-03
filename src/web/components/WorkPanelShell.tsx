@@ -98,7 +98,7 @@ export function WorkerHeaderSlot({
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
-  const status = meta !== undefined ? workerWorkStatusOf(meta) : ended ? "done" : "running";
+  const status = meta !== undefined ? workerWorkStatusOf(meta) : ended ? "done" : session?.activity === "idle" ? "waiting_pm" : "running";
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
   const facts = workerMenuFactsOf({
     worker: meta,
@@ -158,6 +158,8 @@ interface WorkPanelShellProps {
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
   onExpandedGraphChange?: (expanded: boolean) => void;
+  onOpenGraphWorker?: (id: number) => void;
+  resetExpandedNonce?: number;
 }
 
 export function PmWorkPanel({
@@ -168,6 +170,8 @@ export function PmWorkPanel({
   onCloseMobile,
   onSwitchMobileTab,
   onExpandedGraphChange,
+  onOpenGraphWorker,
+  resetExpandedNonce,
   openFiles,
 }: WorkPanelShellProps) {
   const { navigate, current, route, hub } = model;
@@ -238,7 +242,9 @@ export function PmWorkPanel({
       onClose={closePanel}
       {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : { onExpand: keepPanelOpen })}
       {...(onExpandedGraphChange !== undefined ? { onExpandedGraphChange } : {})}
+      {...(resetExpandedNonce !== undefined ? { resetExpandedNonce } : {})}
       onOpenWorker={c.openWorkerConversation}
+      {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
       onOpenAsk={openAsk}
       onNeedWorkers={c.ensureWorkers}
       subscribeTaskGraphs={hub.subscribeTaskGraphs}
@@ -253,9 +259,15 @@ export function WorkerWorkPanel({
   layout,
   notices,
   onBack,
+  onClosePanel,
   workerId,
   exitSideChat,
-}: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & { notices: React.ReactNode; workerId: number; exitSideChat: (id: number) => void }) {
+}: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
+  notices: React.ReactNode;
+  onClosePanel?: () => void;
+  workerId: number;
+  exitSideChat: (id: number) => void;
+}) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
@@ -266,6 +278,7 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
+    if (!keepPanel) onClosePanel?.();
     c.toggleRail(keepPanel);
     if (c.active === null) c.routerSummary.onSelect();
     else {

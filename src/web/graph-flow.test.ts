@@ -247,7 +247,7 @@ describe("edgeVisualOf", () => {
 });
 
 describe("activeFrontierStepsOf & causalSetsOf", () => {
-  it("orders active frontier steps by waiting > failed > flagged > running with WeakMap caching", () => {
+  it("orders active frontier steps by waiting > failed > flagged > running > waiting_pm with WeakMap caching", () => {
     const flow = graphFlowOf({
       nodes: [
         makeNode("s_done", { status: "done", sortOrder: 0 }),
@@ -262,7 +262,25 @@ describe("activeFrontierStepsOf & causalSetsOf", () => {
     });
     const frontier = activeFrontierStepsOf(flow);
     expect(activeFrontierStepsOf(flow)).toBe(frontier);
-    expect(frontier.map((s) => s.key)).toEqual(["s_wait", "s_fail", "s_flag", "s_run"]);
+    expect(frontier.map((s) => s.key)).toEqual(["s_wait", "s_fail", "s_flag", "s_run", "s_pm"]);
+  });
+
+  it("maps skipped steps in completed graphs to distinct skipped status", () => {
+    const flow = completedFlowOf({
+      kind: "graph",
+      graphId: 42,
+      title: "Completed with skip",
+      outcome: "done",
+      finishedAt: 1_000,
+      prUrl: null,
+      steps: [
+        { key: "a", title: "Done step", skipped: false, done: true },
+        { key: "b", title: "Skipped step", skipped: true, done: true },
+      ],
+      edges: [{ fromKey: "a", toKey: "b" }],
+    });
+    expect(flow.byKey.get("a")?.status).toBe("done");
+    expect(flow.byKey.get("b")?.status).toBe("skipped");
   });
 
   it("computes upstream ancestors, downstream descendants, and edge highlighting accurately", () => {

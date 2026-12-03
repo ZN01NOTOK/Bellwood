@@ -17,6 +17,12 @@ export function WorkStatusIcon({ status, className }: { status: WorkStatus; clas
           <path d="M5.2 8.2 7.1 10.1 10.8 6.1" stroke="var(--sticky-done-ink)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
+      {status === "skipped" && (
+        <>
+          <circle cx="8" cy="8" r="6.2" fill="var(--sticky-skipped-bg)" stroke="var(--sticky-skipped-border)" strokeWidth="1.25" strokeDasharray="2.5 2" />
+          <path d="M5.5 5.4 L8.6 8 L5.5 10.6 M10.3 5.4 V10.6" stroke="var(--sticky-skipped-ink)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
       {status === "running" && (
         <>
           <circle cx="8" cy="8" r="6.2" fill="var(--sticky-run-bg)" stroke="var(--sticky-run-border)" strokeWidth="1.35" />
@@ -31,14 +37,13 @@ export function WorkStatusIcon({ status, className }: { status: WorkStatus; clas
       )}
       {status === "flagged" && (
         <>
-          <circle cx="8" cy="8" r="6.2" fill="var(--sticky-flagged-pill-bg)" stroke="var(--sticky-flagged-border)" strokeWidth="1.3" />
-          <path d="M5.6 11.4 V4.5" stroke="var(--sticky-flagged-ink)" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M4.2 13.2 V2.8" stroke="var(--sticky-flagged-ink)" strokeWidth="1.55" strokeLinecap="round" />
           <path
-            d="M5.6 4.7 L11.1 6.7 L5.6 8.7 Z"
+            d="M4.2 3.1 L12.4 5.9 L4.2 8.7 Z"
             fill="var(--sticky-flagged-border)"
             fillOpacity="0.24"
             stroke="var(--sticky-flagged-ink)"
-            strokeWidth="1.25"
+            strokeWidth="1.4"
             strokeLinejoin="round"
           />
         </>

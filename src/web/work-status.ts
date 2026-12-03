@@ -1,9 +1,9 @@
 import type { CompletedWorkItem, TaskGraph, TaskNode } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
-// Invariant: every status icon and status pill in the workbench comes from one of these eight values.
+// Invariant: every status icon and status pill in the workbench comes from one of these nine values.
 
-export type WorkStatus = "done" | "running" | "waiting" | "flagged" | "waiting_pm" | "failed" | "pending" | "cancelled";
+export type WorkStatus = "done" | "skipped" | "running" | "waiting" | "flagged" | "waiting_pm" | "failed" | "pending" | "cancelled";
 
 export interface WorkStatusMeta {
   readonly ariaLabel: string;
@@ -13,6 +13,7 @@ export interface WorkStatusMeta {
 
 export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
   done: { ariaLabel: "done", pillLabel: null, detailLabel: "Done" },
+  skipped: { ariaLabel: "skipped", pillLabel: "Skipped", detailLabel: "Skipped" },
   running: { ariaLabel: "running", pillLabel: "Working", detailLabel: "Working" },
   waiting: { ariaLabel: "waiting on you", pillLabel: "You", detailLabel: "Waiting on you" },
   flagged: { ariaLabel: "flagged for PM", pillLabel: "Flagged", detailLabel: "Flagged for PM" },
@@ -24,6 +25,7 @@ export const WORK_STATUS_META: Readonly<Record<WorkStatus, WorkStatusMeta>> = {
 
 export const WORK_STATUS_LABEL: Readonly<Record<WorkStatus, string>> = {
   done: WORK_STATUS_META.done.ariaLabel,
+  skipped: WORK_STATUS_META.skipped.ariaLabel,
   running: WORK_STATUS_META.running.ariaLabel,
   waiting: WORK_STATUS_META.waiting.ariaLabel,
   flagged: WORK_STATUS_META.flagged.ariaLabel,
@@ -40,17 +42,20 @@ export interface GraphProgress {
 
 export function nodeWorkStatusOf(
   node: Pick<TaskNode, "status" | "waitingFor"> & {
+    skipped?: boolean;
     gateAskPending?: boolean;
     waitReason?: TaskNode["waitReason"];
     artifact?: Pick<NonNullable<TaskNode["artifact"]>, "reviewVerdict"> | null;
   },
   graphStatus: TaskGraph["status"] = "active",
 ): WorkStatus {
-  if (node.status === "cancelled" || graphStatus === "cancelled") return node.status === "done" ? "done" : "cancelled";
+  if (node.status === "cancelled" || graphStatus === "cancelled") {
+    return node.status === "done" ? (node.skipped === true ? "skipped" : "done") : "cancelled";
+  }
   if (node.gateAskPending === true) return "waiting";
   switch (node.status) {
     case "done":
-      return "done";
+      return node.skipped === true ? "skipped" : "done";
     case "running":
       return "running";
     case "waiting":
@@ -73,7 +78,9 @@ export function stepStatusDetailLabelOf(
   const status = nodeWorkStatusOf(node, graphStatus);
   switch (status) {
     case "done":
-      return node.skipped ? "Skipped" : "Done";
+      return "Done";
+    case "skipped":
+      return "Skipped";
     case "failed":
       return node.waitReason === "review_failed" || (node.waitReason === undefined && node.artifact?.reviewVerdict === "FAIL")
         ? "Review failed"
@@ -89,8 +96,11 @@ export function stepStatusDetailLabelOf(
 
 export function workerWorkStatusOf(worker: Pick<WorkerEntry, "ended" | "tone" | "activity">): WorkStatus {
   if (worker.ended) return "done";
-  if (worker.activity === "idle" && worker.tone === "danger") return "failed";
-  if (worker.activity === "idle" && worker.tone === "flagged") return "flagged";
+  if (worker.activity === "idle") {
+    if (worker.tone === "danger") return "failed";
+    if (worker.tone === "flagged") return "flagged";
+    return "waiting_pm";
+  }
   return "running";
 }
 

@@ -285,8 +285,10 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
     expect(contrastRatio(flaggedBorder, paper)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(flaggedBorder, bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--sticky-pm-ink"), hex("--sticky-pm-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-failed-ink"), hex("--sticky-failed-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-failed-pill-ink"), hex("--sticky-failed-pill-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-skipped-ink"), hex("--sticky-skipped-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--graph-skipped-ink"), hex("--graph-skipped-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-failed-ink"), hex("--sticky-failed-bg"))).toBeGreaterThanOrEqual(7.0);
+    expect(contrastRatio(hex("--sticky-failed-pill-ink"), hex("--sticky-failed-pill-bg"))).toBeGreaterThanOrEqual(7.0);
 
     const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
     const [fbR, , fbB] = rgb(flaggedBorder);

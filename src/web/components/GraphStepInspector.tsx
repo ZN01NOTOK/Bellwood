@@ -21,10 +21,10 @@ import type { GraphFlow } from "../graph-flow.ts";
 import { HEADER_ICON } from "../limits.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { X } from "../ui/icons.ts";
-import { stepTargetOf } from "../work-panel-model.ts";
+import { boundWorkerIdsOfNode, stepTargetOf } from "../work-panel-model.ts";
 import { nodeWorkStatusOf, slotQueueTextOf, stepStatusDetailLabelOf } from "../work-status.ts";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
-import { GateDecisionCard, resolveBoundWorker } from "./GateDecisionCard.tsx";
+import { GateDecisionCard } from "./GateDecisionCard.tsx";
 import { SandboxApprovalCard } from "./SandboxApprovalCard.tsx";
 import { UserBlockerCard } from "./UserBlockerCard.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
@@ -63,6 +63,7 @@ export interface GraphStepInspectorProps {
   onClose: () => void;
   onJumpToStep: (key: TaskNodeKey) => void;
   onOpenWorker: (id: ConversationId) => void;
+  onOpenWorkerById?: (workerId: WorkerId) => void;
   onOpenAsk?: (id: MessageId) => void;
   onSkipStep?: (key: TaskNodeKey) => void;
   skipDisabled?: boolean;
@@ -80,6 +81,7 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   onClose,
   onJumpToStep,
   onOpenWorker,
+  onOpenWorkerById,
   onOpenAsk,
   onSkipStep,
   skipDisabled = false,
@@ -90,7 +92,7 @@ export const GraphStepInspector = memo(function GraphStepInspector({
   const stepStatus = nodeWorkStatusOf(node, graph.status);
   const detailLabel = stepStatusDetailLabelOf(node, graph.status);
   const isWaitingCard = showStepUserCard(node, graph.status);
-  const { workerId, worker } = resolveBoundWorker(node, workerByKey);
+  const workerIds = boundWorkerIdsOfNode(node);
   const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
   const showInlineUserCard = isWaitingCard;
   const canSkip =
@@ -166,19 +168,38 @@ export const GraphStepInspector = memo(function GraphStepInspector({
         <span className="work-status-pill" data-status={stepStatus}>
           {detailLabel}
         </span>
-        {workerId !== null && (
-          worker !== null ? (
-            <button
-              type="button"
-              onClick={() => onOpenWorker(worker.conversationId)}
-              className="work-inspector-link touch-target tabular-nums"
-            >
-              Worker #{workerId}
-            </button>
-          ) : (
-            <span className="text-xs text-muted-foreground tabular-nums">#{workerId}</span>
-          )
-        )}
+        {workerIds.map((wid) => {
+          const loaded = workerByKey.get(wid) ?? null;
+          if (loaded !== null) {
+            return (
+              <button
+                key={wid}
+                type="button"
+                onClick={() => onOpenWorker(loaded.conversationId)}
+                className="work-inspector-link touch-target tabular-nums"
+              >
+                Worker #{wid}
+              </button>
+            );
+          }
+          if (onOpenWorkerById !== undefined) {
+            return (
+              <button
+                key={wid}
+                type="button"
+                onClick={() => onOpenWorkerById(wid)}
+                className="work-inspector-link touch-target tabular-nums"
+              >
+                Worker #{wid}
+              </button>
+            );
+          }
+          return (
+            <span key={wid} className="text-xs text-muted-foreground tabular-nums">
+              #{wid}
+            </span>
+          );
+        })}
         {chatCardId !== null && onOpenAsk !== undefined && (
           <button
             type="button"

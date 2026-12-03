@@ -370,6 +370,7 @@ export const RouterStream = memo(function RouterStream({
   selfId,
   pendingTurns,
   hasDecisions,
+  embedded = false,
   clientForDevice,
   storeForDevice,
   retries,
@@ -382,6 +383,7 @@ export const RouterStream = memo(function RouterStream({
   selfId: string | undefined;
   pendingTurns: readonly RouterTurnEntry[];
   hasDecisions: boolean;
+  embedded?: boolean;
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
   retries: RouterRetries;
@@ -655,8 +657,77 @@ export const RouterStream = memo(function RouterStream({
   const enterItemAt = (index: number): EnterItem => ({ key: entries[index]!.key, turn: false });
   useMessageEnter(() => childRows(contentRef.current, Number(hasMore) + Number(empty), entries.length, false), entries.length, enterItemAt, false, empty);
 
+  const body = (
+    <>
+      {hasMore && (
+        <button
+          type="button"
+          className="touch-target mb-2 cursor-pointer self-center px-3 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60"
+          disabled={anyFetching}
+          onClick={loadOlder}
+        >
+          {anyError ? "Couldn't load. Click to retry" : anyFetching ? "Loading…" : "Load earlier"}
+        </button>
+      )}
+
+      {empty && (
+        <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
+          <RouterAvatar size={36} className="opacity-40" />
+          <p className="text-minor text-muted-foreground">All clear</p>
+        </div>
+      )}
+
+      {entries.map((entry, index) => {
+        if (entry.kind === "turn") {
+          const { retryPending, retryError } = retryStateOf(entry, retries);
+          return (
+            <RouterTurnRow
+              key={entry.key}
+              entry={entry}
+              multiDevice={stream.multiDevice}
+              clientForDevice={clientForDevice}
+              storeForDevice={storeForDevice}
+              retryPending={retryPending}
+              retryError={retryError}
+              onRetryCommand={onRetryCommand}
+              onRetryUnsent={onRetryUnsent}
+              onOpenConversation={onOpenConversation}
+              onOpenWorker={onOpenWorker}
+            />
+          );
+        }
+        const prev = entries[index - 1];
+        const showNewDivider = newDividerKey !== null && entry.key === newDividerKey;
+        const head = !(
+          prev?.kind === "briefing" &&
+          prev.deviceKey === entry.deviceKey &&
+          prev.report.pmId === entry.report.pmId
+        );
+        return (
+          <BriefingRow
+            key={entry.key}
+            entry={entry}
+            head={head}
+            showNewDivider={showNewDivider}
+            multiDevice={stream.multiDevice}
+            onOpenConversation={onOpenConversation}
+            onOpenWorker={onOpenWorker}
+          />
+        );
+      })}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div role="log" aria-label="Router timeline" className="chat-column flex w-full flex-1 flex-col pt-3 pb-12">
+        {body}
+      </div>
+    );
+  }
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="router-timeline-shell relative flex min-h-0 flex-1 flex-col">
       <div
         ref={ref}
         role="log"
@@ -665,62 +736,7 @@ export const RouterStream = memo(function RouterStream({
         className="messages router-timeline min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
       >
         <div ref={contentRef} className="flex min-h-full flex-col pt-8 pb-12">
-          {hasMore && (
-            <button
-              type="button"
-              className="touch-target mb-2 cursor-pointer self-center px-3 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60"
-              disabled={anyFetching}
-              onClick={loadOlder}
-            >
-              {anyError ? "Couldn't load. Click to retry" : anyFetching ? "Loading…" : "Load earlier"}
-            </button>
-          )}
-
-          {empty && (
-            <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
-              <RouterAvatar size={36} className="opacity-40" />
-              <p className="text-minor text-muted-foreground">All clear</p>
-            </div>
-          )}
-
-          {entries.map((entry, index) => {
-            if (entry.kind === "turn") {
-              const { retryPending, retryError } = retryStateOf(entry, retries);
-              return (
-                <RouterTurnRow
-                  key={entry.key}
-                  entry={entry}
-                  multiDevice={stream.multiDevice}
-                  clientForDevice={clientForDevice}
-                  storeForDevice={storeForDevice}
-                  retryPending={retryPending}
-                  retryError={retryError}
-                  onRetryCommand={onRetryCommand}
-                  onRetryUnsent={onRetryUnsent}
-                  onOpenConversation={onOpenConversation}
-                  onOpenWorker={onOpenWorker}
-                />
-              );
-            }
-            const prev = entries[index - 1];
-            const showNewDivider = newDividerKey !== null && entry.key === newDividerKey;
-            const head = !(
-              prev?.kind === "briefing" &&
-              prev.deviceKey === entry.deviceKey &&
-              prev.report.pmId === entry.report.pmId
-            );
-            return (
-              <BriefingRow
-                key={entry.key}
-                entry={entry}
-                head={head}
-                showNewDivider={showNewDivider}
-                multiDevice={stream.multiDevice}
-                onOpenConversation={onOpenConversation}
-                onOpenWorker={onOpenWorker}
-              />
-            );
-          })}
+          {body}
         </div>
       </div>
 

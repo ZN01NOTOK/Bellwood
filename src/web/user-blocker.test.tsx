@@ -129,12 +129,14 @@ describe("要用户动手的提醒卡", () => {
     }
   });
 
-  it("对话里那条消息是同一张卡，带 Done 按钮", async () => {
+  it("对话里那条消息是同一张卡，带 Done 按钮，不用绿色运行圆点", async () => {
     const user = userEvent.setup();
     const api = await boot(snapshot());
     const log = await screen.findByRole("log");
     const card = within(log).getByTestId("user-blocker-card");
     expect(card).toHaveTextContent("这台设备（东京）的 Antigravity 没登录");
+    expect(card.querySelector(".bg-status-active")).toBeNull();
+    expect(card.querySelector('[data-status="waiting"]')).not.toBeNull();
     await user.click(within(card).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(api.callsTo("POST", RECHECK_PATH)).toHaveLength(1));
   });

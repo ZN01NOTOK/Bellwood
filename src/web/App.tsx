@@ -292,9 +292,21 @@ function Workbench({
   const showPanel = sideChat.draft !== null || (mobile ? mobilePanel : desktopPanel);
   const panel = activePreview ? "preview" : filesRoute && !sideChat.draft ? "files" : showPanel ? (panelContent?.kind === "worker" ? "worker" : "panel") : null;
   const [graphExpanded, setGraphExpanded] = useState(false);
+  const [expandedResetNonce, setExpandedResetNonce] = useState(0);
+  const workerReturnPanelRef = useRef<number | null>(null);
+  const resetExpandedGraph = useCallback(() => setExpandedResetNonce((n) => n + 1), []);
   useEffect(() => {
     setGraphExpanded(false);
+    workerReturnPanelRef.current = null;
   }, [current.key, c.activeId]);
+  useEffect(() => {
+    if (route?.view !== "worker") workerReturnPanelRef.current = null;
+  }, [route?.view]);
+  const { openWorkerConversation } = c;
+  const openGraphWorker = useCallback((id: number) => {
+    if (mobile) workerReturnPanelRef.current = id;
+    openWorkerConversation(id);
+  }, [mobile, openWorkerConversation]);
   const expandedGraph = graphExpanded && panel === "panel" && !mobile && !c.routerActive && sideChat.draft === null;
 
   const { remPx } = useDesktopShellFloor("chat-panel");
@@ -320,6 +332,14 @@ function Workbench({
     );
   }, [route?.view, c.activeId, current.key, replace]);
 
+  const onWorkerBack = useCallback(() => {
+    if (mobile && c.openWorker !== null && workerReturnPanelRef.current === c.openWorker) {
+      workerReturnPanelRef.current = null;
+      showMobileList(true);
+    }
+    back();
+  }, [mobile, c.openWorker, showMobileList, back]);
+
   const { draft: sideDraft, discard } = sideChat;
   const toggleWorkPanel = useCallback(() => {
     if (activePreview) { closePreview(); return; }
@@ -335,12 +355,14 @@ function Workbench({
     else if (mobile) {
       setDrawerOpen((open) => !open);
     } else if (c.activeId !== null && desktopPanel && (route?.view === "worker" || route?.view === "profile")) {
+      resetExpandedGraph();
       c.toggleRail(false);
       c.select({ device: current.key, id: c.activeId });
     } else {
+      if (desktopPanel) resetExpandedGraph();
       c.toggleRail();
     }
-  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key]);
+  }, [sideDraft, discard, panelPreview.closePreview, activePreview, closePreview, closeFiles, mobile, c.activeId, c.toggleRail, c.select, desktopPanel, route?.view, current.key, resetExpandedGraph]);
 
   const leading = useMemo(() => mobile ? (
     <Button variant="slot" size="icon" className="shrink-0" aria-label="Back" onClick={back}>
@@ -411,8 +433,12 @@ function Workbench({
           onSelectProject: selectFromList,
           onCloseList: listOpen && canOpenList ? closeList : undefined,
           onBack: back,
+          onWorkerBack,
           onCloseMobile: closeMobilePanel,
           onExpandedGraphChange: setGraphExpanded,
+          onOpenGraphWorker: openGraphWorker,
+          onResetExpandedGraph: resetExpandedGraph,
+          resetExpandedNonce: expandedResetNonce,
           onSwitchMobileTab: (tab) => {
             c.setWorkTab(tab);
             keepPanelOpen.current = true;

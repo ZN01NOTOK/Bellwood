@@ -50,6 +50,7 @@ export const STICKY_POPOVER_MIN_WIDTH_PX = 204;
 export const STICKY_POPOVER_PAD_PX = 12;
 export const STICKY_POPOVER_GAP_PX = 8;
 export const STICKY_POPOVER_TOP_GUARD_PX = 48;
+export const STICKY_SYNTHETIC_ENTER_WINDOW_MS = 350;
 
 // Top-bar quick Router input and reply popover geometry and session cap.
 export const TOPBAR_ROUTER_POPOVER_TURNS_MAX = 20;

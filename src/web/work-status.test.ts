@@ -3,8 +3,19 @@ import type { TaskNode } from "../shared/index.ts";
 import { completedWorkStatusOf, graphDeliveryOf, graphProgressOf, graphSlotQueueOf, nodeWorkStatusOf, stepStatusDetailLabelOf, workerWorkStatusOf } from "./work-status.ts";
 
 describe("nodeWorkStatusOf", () => {
-  it("maps done and skipped steps to done", () => {
+  it("maps done steps to done and skipped steps to distinct skipped status", () => {
     expect(nodeWorkStatusOf({ status: "done", waitingFor: null })).toBe("done");
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: false })).toBe("done");
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: true })).toBe("skipped");
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: true }, "cancelled")).toBe("skipped");
+    expect(
+      stepStatusDetailLabelOf({
+        status: "done",
+        waitingFor: null,
+        skipped: true,
+        artifact: null,
+      }),
+    ).toBe("Skipped");
   });
 
   it("maps running steps to running and normal waiting-on-PM steps to waiting_pm", () => {
@@ -56,10 +67,10 @@ describe("workerWorkStatusOf", () => {
     expect(workerWorkStatusOf({ ended: false, tone: "flagged", activity: "idle" })).toBe("flagged");
   });
 
-  it("maps any other live Worker to running", () => {
+  it("maps an idle open Worker without danger/flagged tone to waiting_pm and working Workers to running", () => {
     expect(workerWorkStatusOf({ ended: false, tone: "flagged", activity: "working" })).toBe("running");
-    expect(workerWorkStatusOf({ ended: false, tone: "neutral", activity: "idle" })).toBe("running");
-    expect(workerWorkStatusOf({ ended: false, tone: "success", activity: "idle" })).toBe("running");
+    expect(workerWorkStatusOf({ ended: false, tone: "neutral", activity: "idle" })).toBe("waiting_pm");
+    expect(workerWorkStatusOf({ ended: false, tone: "success", activity: "idle" })).toBe("waiting_pm");
     expect(workerWorkStatusOf({ ended: false, tone: "danger", activity: "working" })).toBe("running");
   });
 });

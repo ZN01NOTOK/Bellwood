@@ -191,10 +191,12 @@ export function WorkPanelTabsSheet({
   onBack,
   backLabel,
   onOpenWorker,
+  onOpenGraphWorker,
   onOpenAsk,
   onNeedWorkers,
   onExpand,
   onExpandedGraphChange,
+  resetExpandedNonce,
   subscribeTaskGraphs,
   readOnly,
   info,
@@ -210,10 +212,12 @@ export function WorkPanelTabsSheet({
   onBack?: () => void;
   backLabel?: string;
   onOpenWorker: (id: ConversationId) => void;
+  onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
   onNeedWorkers: (ids: WorkerId[]) => void;
   onExpand?: () => void;
   onExpandedGraphChange?: (expanded: boolean) => void;
+  resetExpandedNonce?: number;
   subscribeTaskGraphs: (listener: (graph: TaskGraph) => void) => () => void;
   readOnly?: boolean;
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
@@ -238,15 +242,31 @@ export function WorkPanelTabsSheet({
   }, [client]);
   const activeWork = useMemo(() => activeWorkOf(graphs, workers), [graphs, workers]);
   const completedQuery = useCompletedWork(pmId, info?.detailHeader === undefined);
-  const [expanded, setExpanded] = useState<{ id: TaskGraphId; title: string; terminal: TaskGraph | null; stepKey?: TaskNodeKey } | null>(null);
+  const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
+  const [expanded, setExpanded] = useState<{
+    id: TaskGraphId;
+    title: string;
+    terminal: TaskGraph | null;
+    sourceTab: "active" | "completed";
+    stepKey?: TaskNodeKey;
+  } | null>(null);
   const expandGraph = useCallback((graph: TaskGraph, stepKey?: TaskNodeKey) => {
     onExpand?.();
-    setExpanded({ id: graph.id, title: graph.title, terminal: null, ...(stepKey !== undefined ? { stepKey } : {}) });
-  }, [onExpand]);
+    setExpanded({
+      id: graph.id,
+      title: graph.title,
+      terminal: graph.status === "active" ? null : graph,
+      sourceTab: tab === "completed" ? "completed" : "active",
+      ...(stepKey !== undefined ? { stepKey } : {}),
+    });
+  }, [onExpand, tab]);
   const returnToTabs = useCallback(() => setExpanded(null), []);
   useEffect(() => {
-    if (tab !== "active") setExpanded(null);
-  }, [tab]);
+    if (expanded !== null && tab !== expanded.sourceTab) setExpanded(null);
+  }, [tab, expanded]);
+  useEffect(() => {
+    if (resetExpandedNonce !== undefined && resetExpandedNonce > 0) setExpanded(null);
+  }, [resetExpandedNonce]);
   useEffect(() => {
     onExpandedGraphChange?.(expanded !== null);
   }, [expanded, onExpandedGraphChange]);
@@ -280,7 +300,7 @@ export function WorkPanelTabsSheet({
         initialStepKey={expanded.stepKey}
         terminal={dismissedGraph === null ? undefined : { title: dismissedGraph.title, outcome }}
         onReturn={returnToTabs}
-        onOpenWorker={onOpenWorker}
+        onOpenWorker={openGraphWorker}
         onOpenAsk={onOpenAsk}
         onNeedWorkers={onNeedWorkers}
       />
@@ -314,13 +334,21 @@ export function WorkPanelTabsSheet({
           workers={workers}
           {...(asks !== undefined ? { asks } : {})}
           onOpenWorker={onOpenWorker}
+          onOpenGraphWorker={openGraphWorker}
           onOpenAsk={onOpenAsk}
           onExpandGraph={expandGraph}
           onNeedWorkers={onNeedWorkers}
         />
       </TabsContent>
       <TabsContent value="completed" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
-        <CompletedTab query={completedQuery} onOpenWorker={onOpenWorker} />
+        <CompletedTab
+          query={completedQuery}
+          workers={workers}
+          onOpenWorker={onOpenWorker}
+          onOpenGraphWorker={openGraphWorker}
+          onExpandGraph={expandGraph}
+          onNeedWorkers={onNeedWorkers}
+        />
       </TabsContent>
       <TabsContent
         value="info"

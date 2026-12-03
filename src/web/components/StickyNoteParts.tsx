@@ -46,6 +46,9 @@ function InlineStepGlyph({ status, cx, cy, size }: { status: WorkStatus; cx: num
       {status === "done" && (
         <path d="M2.4 6.4 L5.0 8.9 L9.7 3.4" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
       )}
+      {status === "skipped" && (
+        <path d="M3.1 3.3 L6.8 6 L3.1 8.7 M8.6 3.3 V8.7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      )}
       {status === "running" && (
         <>
           <circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
@@ -146,6 +149,7 @@ export function CompactStickyNote({
   hovered,
   dimmed,
   interactive,
+  decorative = false,
   onEnter,
   onLeave,
   onFocusVisible,
@@ -156,6 +160,7 @@ export function CompactStickyNote({
   hovered: boolean;
   dimmed: boolean;
   interactive: boolean;
+  decorative?: boolean;
   onEnter: (ev: React.PointerEvent<HTMLElement>) => void;
   onLeave: () => void;
   onFocusVisible: (el: HTMLElement) => void;
@@ -180,11 +185,26 @@ export function CompactStickyNote({
       flapD={flapD}
       status={status}
       strokeW={strokeW}
-      dash={status === "cancelled" ? "3 2.5" : undefined}
+      dash={status === "cancelled" || status === "skipped" ? "3 2.5" : undefined}
       className="sticky-note-svg"
       glyph={glyph}
     />
   );
+
+  if (decorative) {
+    return (
+      <span
+        data-step-key={node.key}
+        data-status={status}
+        data-dimmed={dimmed ? "true" : undefined}
+        aria-hidden="true"
+        className="sticky-note-btn sticky-note-readonly pointer-events-none"
+        style={{ left: node.x, top: node.y, width: w, height: h }}
+      >
+        {svg}
+      </span>
+    );
+  }
 
   const commonProps = {
     "data-step-key": node.key,
@@ -281,7 +301,7 @@ export function WideStickyCard({
         flapD={flapD}
         status={status}
         strokeW={strokeW}
-        dash={status === "cancelled" ? "3.5 2.5" : undefined}
+        dash={status === "cancelled" || status === "skipped" ? "3.5 2.5" : undefined}
         className="sticky-wide-bg"
       />
       <div className="sticky-wide-content">
@@ -320,6 +340,7 @@ export function StickyHoverPopover({
   hasChatCard,
   anchorRect,
   panelElement,
+  canvasElement,
   accentStyle,
 }: {
   step: FlowStep;
@@ -330,6 +351,7 @@ export function StickyHoverPopover({
   hasChatCard: boolean;
   anchorRect: DOMRect;
   panelElement: HTMLElement | null;
+  canvasElement: HTMLElement | null;
   accentStyle: React.CSSProperties;
 }): React.ReactElement | null {
   const cardRef = useRef<HTMLDivElement>(null);
@@ -360,12 +382,15 @@ export function StickyHoverPopover({
     const minLeft = Math.max(STICKY_POPOVER_GAP_PX, bounds.left + STICKY_POPOVER_PAD_PX);
     const maxLeft = Math.max(minLeft, Math.min(window.innerWidth - cardW - STICKY_POPOVER_GAP_PX, bounds.right - cardW - STICKY_POPOVER_PAD_PX));
     const left = Math.max(minLeft, Math.min(maxLeft, anchorRect.left + anchorRect.width / 2 - cardW / 2));
+    // Clamp above-note popovers to the graph canvas top so they never cover the graph title or action bar.
+    const canvasTop = canvasElement?.getBoundingClientRect().top ?? 0;
+    const minTop = Math.max(STICKY_POPOVER_GAP_PX, bounds.top + STICKY_POPOVER_TOP_GUARD_PX, canvasTop);
     let top = anchorRect.top - cardH - STICKY_POPOVER_GAP_PX;
-    if (top < Math.max(STICKY_POPOVER_GAP_PX, bounds.top + STICKY_POPOVER_TOP_GUARD_PX)) {
+    if (top < minTop) {
       top = Math.min(window.innerHeight - cardH - STICKY_POPOVER_GAP_PX, anchorRect.bottom + STICKY_POPOVER_GAP_PX);
     }
     setPos({ left: Math.round(left), top: Math.round(Math.max(STICKY_POPOVER_GAP_PX, top)), width: cardW });
-  }, [anchorRect, panelElement, step.key, detailLabel, watchText, summary]);
+  }, [anchorRect, panelElement, canvasElement, step.key, detailLabel, watchText, summary]);
 
   if (typeof document === "undefined") return null;
 

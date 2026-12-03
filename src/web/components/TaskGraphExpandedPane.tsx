@@ -131,10 +131,11 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || confirmingCancel) return;
+      const pane = paneRef.current;
+      if (pane === null || !pane.isConnected) return;
       if (document.querySelector("[role='dialog'], [role='listbox']") !== null) return;
       const target = event.target as HTMLElement | null;
-      const pane = paneRef.current;
-      const insidePane = pane !== null && target !== null && pane.contains(target);
+      const insidePane = target !== null && pane.contains(target);
       if (!insidePane && target !== null && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
       event.preventDefault();
       onReturn();
@@ -201,10 +202,9 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   const handleOpenWorker = useCallback(
     (id: ConversationId) => {
       setPendingWorkerId(null);
-      onReturn();
       onOpenWorker(id);
     },
-    [onReturn, onOpenWorker],
+    [onOpenWorker],
   );
 
   useEffect(() => {
@@ -212,10 +212,9 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
     const loaded = workerByKey.get(pendingWorkerId);
     if (loaded !== undefined) {
       setPendingWorkerId(null);
-      onReturn();
       onOpenWorker(loaded.conversationId);
     }
-  }, [pendingWorkerId, workerByKey, onReturn, onOpenWorker]);
+  }, [pendingWorkerId, workerByKey, onOpenWorker]);
 
   const handleOpenWorkerById = useCallback(
     (workerId: WorkerId) => {
@@ -334,6 +333,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
             onClose={() => setSelectedKey(null)}
             onJumpToStep={handleJumpToStep}
             onOpenWorker={handleOpenWorker}
+            onOpenWorkerById={handleOpenWorkerById}
             onOpenAsk={onOpenAsk}
             onSkipStep={(key) => runExclusive(() => skipMutation.mutate(key))}
             skipDisabled={skipMutation.isPending || cancelMutation.isPending}

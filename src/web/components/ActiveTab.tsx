@@ -22,6 +22,7 @@ export interface ActiveTabProps {
   workers: readonly WorkerEntry[];
   asks?: readonly Message[];
   onOpenWorker: (id: ConversationId) => void;
+  onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
   onNeedWorkers?: (ids: WorkerId[]) => void;
@@ -46,6 +47,7 @@ const GraphSection = memo(function GraphSection({
   const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
   const slotQueue = graphSlotQueueOf(graph);
   const handleSelectStep = useCallback((key: TaskNodeKey) => onActivateStep(graph, key), [onActivateStep, graph]);
+  const handleExpand = useCallback(() => onExpandGraph(graph), [onExpandGraph, graph]);
   const handleOpenQueuedStep = useCallback((key: TaskNodeKey) => onExpandGraph(graph, key), [onExpandGraph, graph]);
 
   return (
@@ -75,6 +77,8 @@ const GraphSection = memo(function GraphSection({
         {...(asks !== undefined ? { asks } : {})}
         hasDeliveryRow={delivery.row !== null}
         onSelectStep={handleSelectStep}
+        onExpandGraph={handleExpand}
+        expandLabel={`Expand ${graph.title}`}
       />
       {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleOpenQueuedStep} />}
       {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
@@ -148,6 +152,7 @@ export const ActiveTab = memo(function ActiveTab({
   workers,
   asks,
   onOpenWorker,
+  onOpenGraphWorker,
   onOpenAsk,
   onExpandGraph,
   onNeedWorkers,
@@ -164,14 +169,16 @@ export const ActiveTab = memo(function ActiveTab({
     if (missing.length > 0) onNeedWorkers(missing);
   }, [work.graphs, workerByKey, onNeedWorkers]);
 
+  const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
+
   useEffect(() => {
     if (pendingWorkerId === null) return;
     const loaded = workerByKey.get(pendingWorkerId);
     if (loaded !== undefined) {
       setPendingWorkerId(null);
-      onOpenWorker(loaded.conversationId);
+      openGraphWorker(loaded.conversationId);
     }
-  }, [pendingWorkerId, workerByKey, onOpenWorker]);
+  }, [pendingWorkerId, workerByKey, openGraphWorker]);
 
   const handleActivateStep = useCallback(
     (graph: TaskGraph, key: TaskNodeKey) => {
@@ -187,7 +194,7 @@ export const ActiveTab = memo(function ActiveTab({
       const bound = resolveBoundWorker(node, workerByKey);
       if (bound.worker !== null) {
         setPendingWorkerId(null);
-        onOpenWorker(bound.worker.conversationId);
+        openGraphWorker(bound.worker.conversationId);
         return;
       }
       if (bound.workerId !== null && onNeedWorkers !== undefined) {
@@ -198,7 +205,7 @@ export const ActiveTab = memo(function ActiveTab({
       setPendingWorkerId(null);
       onExpandGraph(graph, key);
     },
-    [asks, workerByKey, onOpenAsk, onOpenWorker, onNeedWorkers, onExpandGraph],
+    [asks, workerByKey, onOpenAsk, openGraphWorker, onNeedWorkers, onExpandGraph],
   );
 
   if (work.graphs.length === 0 && work.workers.length === 0) {

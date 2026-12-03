@@ -942,12 +942,17 @@ describe("Needs You 托盘", () => {
     expect(within(longCard).queryByRole("button", { name: /Show (more|less)/ })).toBeNull();
   });
 
-  it("手机外壳下托盘上限降为 45dvh 并保持内部纵向滚动，第一张卡完整展开、其余收成单行", async () => {
+  it("手机外壳下取消 45dvh 内部裁剪，让待决卡与时间流共享单一纵向滚动并完整展示全部选项与回复框", async () => {
     installViewport("mobile");
     window.history.replaceState(null, "", "#/router");
     const now = Date.now();
     const decisions = [
-      makeDecisionItem({ id: 101, question: "缓存层选哪种淘汰策略？", options: ["(Recommended) WeakMap + 容量上限", "纯定时清理"], createdAt: now - 60_000 }),
+      makeDecisionItem({
+        id: 101,
+        question: "缓存层选哪种淘汰策略？",
+        options: ["(Recommended) WeakMap + 容量上限", "纯定时清理", "双层 LRU + TTL"],
+        createdAt: now - 60_000,
+      }),
       makeDecisionItem({ id: 102, question: "文档站搜索用 Algolia 还是自建索引？", options: ["Algolia", "自建索引"], createdAt: now - 120_000 }),
       makeDecisionItem({ id: 103, question: "健康检查间隔改成多少？", options: ["10 秒", "30 秒"], createdAt: now - 180_000 }),
     ];
@@ -961,15 +966,22 @@ describe("Needs You 托盘", () => {
     await openRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
-    const scrollBox = tray.querySelector<HTMLElement>("[class*='max-h-[45dvh]']");
-    expect(scrollBox).not.toBeNull();
-    expect(scrollBox!.className).toContain("overflow-y-auto");
-    expect(scrollBox!.className).toContain("overscroll-y-contain");
+    expect(tray.querySelector("[class*='max-h-[45dvh]']")).toBeNull();
     expect(tray.querySelector("[class*='max-h-[50dvh]']")).toBeNull();
+    expect(tray.querySelector(".router-tray-scroll")).toBeNull();
+    const mobileScroll = document.querySelector<HTMLElement>("[data-router-mobile-scroll]");
+    expect(mobileScroll).not.toBeNull();
+    expect(mobileScroll!.contains(tray)).toBe(true);
+    expect(mobileScroll!.contains(timeline())).toBe(true);
+    expect(timeline().className).toContain("chat-column");
+    expect(timeline().className).not.toContain("overflow-y-auto");
 
-    // 第一张照常完整展开，其余两条保持单行
+    // 第一张照常完整展开（包含全部选项和回复框），其余两条保持单行
     expect(tray.querySelectorAll("article")).toHaveLength(1);
-    expect(within(tray.querySelector("article")!).getByText("缓存层选哪种淘汰策略？")).toBeInTheDocument();
+    const card = tray.querySelector("article")!;
+    expect(within(card).getByText("缓存层选哪种淘汰策略？")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: /双层 LRU/ })).toBeInTheDocument();
+    expect(within(card).getByLabelText("Your reply")).toBeInTheDocument();
     const rows = within(tray).getAllByRole("button", { expanded: false });
     expect(rows.map((r) => r.querySelector("[title]")?.getAttribute("title"))).toEqual([
       "文档站搜索用 Algolia 还是自建索引？",

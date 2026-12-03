@@ -11,6 +11,7 @@ import {
   type TaskGraph,
   type TaskGraphId,
   type TaskNode,
+  type WorkerId,
 } from "../shared/index.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
 import { boundWorkerIdsOf, isWorkerBound, sortActiveGraphs, workersByWorkerId, type WorkerEntry } from "./selectors.ts";
@@ -47,6 +48,7 @@ const IDLE_ACTIVITIES: ReadonlySet<string> = new Set(["idle", "stopping"]);
 
 const activeWorkCache = new WeakMap<readonly TaskGraph[], WeakMap<readonly WorkerEntry[], ActiveWork>>();
 const completedDaysCache = new WeakMap<readonly CompletedWorkPage[], readonly CompletedDay[]>();
+const completedGraphCache = new WeakMap<Extract<CompletedWorkItem, { kind: "graph" }>, TaskGraph>();
 
 function isRunningWorker(worker: WorkerEntry): boolean {
   return !worker.ended && !IDLE_ACTIVITIES.has(worker.activity);
@@ -171,4 +173,63 @@ export function stepTargetOf(
     if (worker !== undefined) return { kind: "worker", conversationId: worker.conversationId };
   }
   return { kind: "none" };
+}
+
+export function boundWorkerIdsOfNode(node: Pick<TaskNode, "activeWorkerId" | "workerIds">): readonly WorkerId[] {
+  const ids: WorkerId[] = [];
+  const seen = new Set<WorkerId>();
+  for (const id of node.workerIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  if (node.activeWorkerId !== null && !seen.has(node.activeWorkerId)) {
+    ids.push(node.activeWorkerId);
+  }
+  return ids;
+}
+
+export function completedGraphToTaskGraph(item: Extract<CompletedWorkItem, { kind: "graph" }>): TaskGraph {
+  const hit = completedGraphCache.get(item);
+  if (hit !== undefined) return hit;
+  const status: TaskGraph["status"] = item.outcome === "cancelled" ? "cancelled" : "completed";
+  const nodes: TaskNode[] = item.steps.map((step, idx) => {
+    const done = item.outcome === "done" || step.done === true;
+    return {
+      key: step.key,
+      title: step.title,
+      status: done ? "done" : "cancelled",
+      waitingFor: null,
+      skipped: done && step.skipped,
+      sortOrder: idx,
+      activeWorkerId: null,
+      workerIds: step.workerIds ?? [],
+      artifact: step.summary ? { summary: step.summary } : null,
+      gateQuestion: null,
+      gateOptions: [],
+      gateSummaryMd: null,
+      gateRecommended: null,
+      gateAskMessageId: null,
+      decision: null,
+      createdAt: item.finishedAt,
+      updatedAt: item.finishedAt,
+    };
+  });
+  const graph: TaskGraph = {
+    id: item.graphId,
+    projectId: 0,
+    pmId: 0,
+    conversationId: 0,
+    title: item.title,
+    status,
+    originMsgId: null,
+    nodes,
+    edges: item.edges,
+    createdAt: item.finishedAt,
+    updatedAt: item.finishedAt,
+    completedAt: item.finishedAt,
+    readySince: null,
+  };
+  completedGraphCache.set(item, graph);
+  return graph;
 }

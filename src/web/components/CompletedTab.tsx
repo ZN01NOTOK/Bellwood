@@ -1,22 +1,30 @@
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import type { CompletedWorkItem, ConversationId } from "../../shared/index.ts";
+import type { CompletedWorkItem, ConversationId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle, errorLine, errorText, errorTitle } from "../format.ts";
 import { completedFlowOf } from "../graph-flow.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
-import { Loader2 } from "../ui/icons.ts";
+import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
+import { Loader2, Maximize2 } from "../ui/icons.ts";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
-import { completedDayLabel, completedKeyOf, prLabelOf, type CompletedDay } from "../work-panel-model.ts";
+import { completedDayLabel, completedGraphToTaskGraph, completedKeyOf, prLabelOf, type CompletedDay } from "../work-panel-model.ts";
 import { completedWorkStatusOf } from "../work-status.ts";
+import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
+const EMPTY_WORKERS: readonly WorkerEntry[] = [];
+
 export interface CompletedTabProps {
   query: CompletedWorkQuery;
+  workers?: readonly WorkerEntry[];
   onOpenWorker: (id: ConversationId) => void;
+  onOpenGraphWorker?: (id: ConversationId) => void;
+  onExpandGraph?: (graph: TaskGraph, stepKey?: TaskNodeKey) => void;
+  onNeedWorkers?: (ids: WorkerId[]) => void;
 }
 
 type FlatRow =
@@ -58,13 +66,19 @@ function estimateRowHeight(row: FlatRow): number {
 const CompletedItemRow = memo(function CompletedItemRow({
   item,
   isExpanded,
+  workerByKey,
   onToggleGraph,
   onOpenWorker,
+  onActivateStep,
+  onExpandGraph,
 }: {
   item: CompletedWorkItem;
   isExpanded: boolean;
+  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   onToggleGraph: (key: string) => void;
   onOpenWorker: (id: ConversationId) => void;
+  onActivateStep: (graph: TaskGraph, stepKey: TaskNodeKey) => void;
+  onExpandGraph?: ((graph: TaskGraph, stepKey?: TaskNodeKey) => void) | undefined;
 }) {
   const key = completedKeyOf(item);
   const status = completedWorkStatusOf(item);
@@ -76,11 +90,26 @@ const CompletedItemRow = memo(function CompletedItemRow({
     () => (item.kind === "graph" && isExpanded ? completedFlowOf(item) : null),
     [item, isExpanded],
   );
+  const expandedGraph = useMemo(
+    () => (item.kind === "graph" ? completedGraphToTaskGraph(item) : null),
+    [item],
+  );
 
   const handleActivate = () => {
     if (item.kind === "graph") onToggleGraph(key);
     else onOpenWorker(item.conversationId);
   };
+
+  const handleExpandFull = useCallback(() => {
+    if (expandedGraph !== null && onExpandGraph !== undefined) onExpandGraph(expandedGraph);
+  }, [expandedGraph, onExpandGraph]);
+
+  const handleSelectStep = useCallback(
+    (stepKey: TaskNodeKey) => {
+      if (expandedGraph !== null) onActivateStep(expandedGraph, stepKey);
+    },
+    [expandedGraph, onActivateStep],
+  );
 
   return (
     <div>
@@ -123,20 +152,94 @@ const CompletedItemRow = memo(function CompletedItemRow({
         <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time shrink-0 text-xs tabular-nums">
           {clockTime}
         </time>
+        {item.kind === "graph" && onExpandGraph !== undefined && (
+          <button
+            type="button"
+            aria-label={`Expand ${item.title}`}
+            title={`Expand ${item.title}`}
+            onClick={handleExpandFull}
+            className="work-expand-btn touch-target shrink-0"
+          >
+            <Maximize2 className="size-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
-      {expandedFlow !== null && (
+      {expandedFlow !== null && expandedGraph !== null && (
         <div className="work-completed-exp">
-          <GraphCanvas flow={expandedFlow} />
+          <GraphCanvas
+            flow={expandedFlow}
+            graph={expandedGraph}
+            workerByKey={workerByKey}
+            onSelectStep={handleSelectStep}
+            onExpandGraph={onExpandGraph !== undefined ? handleExpandFull : undefined}
+            expandLabel={`Expand ${item.title}`}
+          />
         </div>
       )}
     </div>
   );
 });
 
-export const CompletedTab = memo(function CompletedTab({ query, onOpenWorker }: CompletedTabProps): React.ReactElement {
+export const CompletedTab = memo(function CompletedTab({
+  query,
+  workers = EMPTY_WORKERS,
+  onOpenWorker,
+  onOpenGraphWorker,
+  onExpandGraph,
+  onNeedWorkers,
+}: CompletedTabProps): React.ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [unsized, setUnsized] = useState(false);
+  const [pendingWorkerId, setPendingWorkerId] = useState<WorkerId | null>(null);
+  const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
+  const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
+
+  useEffect(() => {
+    if (pendingWorkerId === null) return;
+    const loaded = workerByKey.get(pendingWorkerId);
+    if (loaded !== undefined) {
+      setPendingWorkerId(null);
+      openGraphWorker(loaded.conversationId);
+    }
+  }, [pendingWorkerId, workerByKey, openGraphWorker]);
+
+  useEffect(() => {
+    if (onNeedWorkers === undefined || expandedKeys.size === 0) return;
+    const missing = new Set<WorkerId>();
+    for (const day of query.days) {
+      for (const item of day.items) {
+        if (item.kind !== "graph" || !expandedKeys.has(completedKeyOf(item))) continue;
+        for (const step of item.steps) {
+          for (const wid of step.workerIds ?? []) {
+            if (!workerByKey.has(wid)) missing.add(wid);
+          }
+        }
+      }
+    }
+    if (missing.size > 0) onNeedWorkers([...missing]);
+  }, [query.days, expandedKeys, workerByKey, onNeedWorkers]);
+
+  const handleActivateStep = useCallback(
+    (graph: TaskGraph, stepKey: TaskNodeKey) => {
+      const node = graph.nodes.find((n) => n.key === stepKey);
+      if (node === undefined) return;
+      const bound = resolveBoundWorker(node, workerByKey);
+      if (bound.worker !== null) {
+        setPendingWorkerId(null);
+        openGraphWorker(bound.worker.conversationId);
+        return;
+      }
+      if (bound.workerId !== null && onNeedWorkers !== undefined) {
+        setPendingWorkerId(bound.workerId);
+        onNeedWorkers([bound.workerId]);
+        return;
+      }
+      setPendingWorkerId(null);
+      onExpandGraph?.(graph, stepKey);
+    },
+    [workerByKey, openGraphWorker, onNeedWorkers, onExpandGraph],
+  );
 
   const toggleGraph = useCallback((key: string) => {
     setExpandedKeys((prev) => {
@@ -274,8 +377,11 @@ export const CompletedTab = memo(function CompletedTab({ query, onOpenWorker }: 
                 <CompletedItemRow
                   item={row.item}
                   isExpanded={row.isExpanded}
+                  workerByKey={workerByKey}
                   onToggleGraph={toggleGraph}
                   onOpenWorker={onOpenWorker}
+                  onActivateStep={handleActivateStep}
+                  onExpandGraph={onExpandGraph}
                 />
               )}
               {row.kind === "footer-loading" && (

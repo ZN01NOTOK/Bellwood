@@ -14,9 +14,13 @@ import {
 } from "../graph-flow.ts";
 import { useAccentColor } from "../lib/accent-scope.tsx";
 import { sendColorsOf } from "../lib/palette.ts";
-import { STICKY_COMPACT_DEFAULT_WIDTH_PX, STICKY_FRONTIER_MAX_ROWS } from "../limits.ts";
+import {
+  STICKY_COMPACT_DEFAULT_WIDTH_PX,
+  STICKY_FRONTIER_MAX_ROWS,
+  STICKY_SYNTHETIC_ENTER_WINDOW_MS,
+} from "../limits.ts";
 import type { WorkerEntry } from "../selectors.ts";
-import { readRootRemPx } from "../shell-layout.ts";
+import { readRootRemPx, useMobileShell } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
 import { WORK_STATUS_META } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
@@ -25,6 +29,23 @@ import { CompactStickyNote, StickyHoverPopover, WideStickyCard } from "./StickyN
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
+
+let lastPointerDown: { x: number; y: number; at: number } | null = null;
+let pointerTrackerInstalled = false;
+
+function ensurePointerDownTracker(): void {
+  if (pointerTrackerInstalled || typeof window === "undefined") return;
+  pointerTrackerInstalled = true;
+  window.addEventListener(
+    "pointerdown",
+    (ev) => {
+      if (ev.clientX !== 0 || ev.clientY !== 0) {
+        lastPointerDown = { x: ev.clientX, y: ev.clientY, at: Date.now() };
+      }
+    },
+    { capture: true, passive: true },
+  );
+}
 
 export interface GraphCanvasProps {
   flow: GraphFlow;
@@ -38,6 +59,8 @@ export interface GraphCanvasProps {
   hasDeliveryRow?: boolean;
   onSelectStep?: (key: TaskNodeKey) => void;
   onOpenWorkerById?: (workerId: WorkerId) => void;
+  onExpandGraph?: () => void;
+  expandLabel?: string;
 }
 
 function useCanvasMetrics(box: HTMLDivElement | null): { width: number; remPx: number } {
@@ -178,6 +201,24 @@ function WideStickyStage({
   );
 }
 
+function OverflowControl({ overflow, onExpandGraph }: { overflow: number; onExpandGraph?: (() => void) | undefined }) {
+  if (overflow <= 0) return null;
+  if (onExpandGraph !== undefined) {
+    return (
+      <button
+        type="button"
+        className="sticky-frontier-more-btn pointer-coarse:min-h-11"
+        aria-label={`Show ${overflow} more active steps`}
+        title={`Expand graph (${overflow} more)`}
+        onClick={onExpandGraph}
+      >
+        +{overflow}
+      </button>
+    );
+  }
+  return <span className="sticky-frontier-more px-2">+{overflow}</span>;
+}
+
 function StickyFrontierStrip({
   visibleFrontier,
   overflow,
@@ -188,6 +229,7 @@ function StickyFrontierStrip({
   hoverKey,
   onHoverStep,
   onActivateStep,
+  onExpandGraph,
 }: {
   visibleFrontier: readonly FlowStep[];
   overflow: number;
@@ -198,70 +240,78 @@ function StickyFrontierStrip({
   hoverKey: TaskNodeKey | null;
   onHoverStep: (key: TaskNodeKey | null) => void;
   onActivateStep: (key: TaskNodeKey) => void;
+  onExpandGraph?: (() => void) | undefined;
 }): React.ReactElement | null {
-  if (visibleFrontier.length === 0 && watchWait === null) return null;
+  const showWatch = watchWait !== null && waitingPmStep !== null;
+  if (visibleFrontier.length === 0 && !showWatch) return null;
   return (
     <div className="sticky-frontier-strip" data-frontier-strip>
       {visibleFrontier.map((step, idx, arr) => {
         const pill = WORK_STATUS_META[step.status].pillLabel;
         const realNode = nodeByKey?.get(step.key) ?? null;
         const bound = realNode !== null ? resolveBoundWorker(realNode, workerByKey) : { workerId: null, worker: null };
-        const showOverflow = idx === arr.length - 1 && overflow > 0;
+        const showOverflowHere = !showWatch && idx === arr.length - 1 && overflow > 0;
+        const showPill =
+          (step.status === "waiting" || step.status === "flagged" || step.status === "failed" || step.status === "waiting_pm") &&
+          pill !== null;
         return (
-          <button
-            key={step.key}
-            type="button"
-            className="sticky-frontier-row pointer-coarse:min-h-11"
-            data-frontier-key={step.key}
-            data-hovered={hoverKey === step.key ? "true" : undefined}
-            onPointerEnter={(ev) => {
-              if (ev.pointerType !== "touch") onHoverStep(step.key);
-            }}
-            onPointerLeave={() => onHoverStep(null)}
-            onClick={() => onActivateStep(step.key)}
-          >
-            <WorkStatusIcon status={step.status} />
-            <span className="sticky-frontier-title" title={step.title}>
-              {step.title}
-            </span>
-            <span className="sticky-frontier-right">
-              {(step.status === "waiting" || step.status === "flagged" || step.status === "failed") && pill !== null ? (
-                <span className="work-status-pill" data-status={step.status}>
-                  {pill}
-                </span>
-              ) : bound.workerId !== null ? (
-                <span>#{bound.workerId}</span>
-              ) : null}
-              {showOverflow && <span className="sticky-frontier-more">+{overflow}</span>}
-            </span>
-          </button>
+          <div key={step.key} className="sticky-frontier-item" data-frontier-key={step.key}>
+            <button
+              type="button"
+              className="sticky-frontier-row pointer-coarse:min-h-11"
+              data-hovered={hoverKey === step.key ? "true" : undefined}
+              onPointerEnter={(ev) => {
+                if (ev.pointerType !== "touch") onHoverStep(step.key);
+              }}
+              onPointerLeave={() => onHoverStep(null)}
+              onClick={() => onActivateStep(step.key)}
+            >
+              <WorkStatusIcon status={step.status} />
+              <span className="sticky-frontier-title" title={step.title}>
+                {step.title}
+              </span>
+              <span className="sticky-frontier-right">
+                {showPill ? (
+                  <span className="work-status-pill" data-status={step.status}>
+                    {pill}
+                  </span>
+                ) : bound.workerId !== null ? (
+                  <span>#{bound.workerId}</span>
+                ) : null}
+              </span>
+            </button>
+            {showOverflowHere && <OverflowControl overflow={overflow} onExpandGraph={onExpandGraph} />}
+          </div>
         );
       })}
-      {watchWait !== null && waitingPmStep !== null && (
-        <button
-          type="button"
-          className="sticky-frontier-row pointer-coarse:min-h-11"
-          data-frontier-watch={watchWait.watchId}
-          data-hovered={hoverKey === waitingPmStep.key ? "true" : undefined}
-          onPointerEnter={(ev) => {
-            if (ev.pointerType !== "touch") onHoverStep(waitingPmStep.key);
-          }}
-          onPointerLeave={() => onHoverStep(null)}
-          onClick={() => onActivateStep(waitingPmStep.key)}
-        >
-          <WorkStatusIcon status="waiting_pm" />
-          <span
-            className="sticky-frontier-title sticky-frontier-muted"
-            title={`Waiting for #${watchWait.watchId}: ${watchWait.body}`}
+      {showWatch && (
+        <div className="sticky-frontier-item">
+          <button
+            type="button"
+            className="sticky-frontier-row pointer-coarse:min-h-11"
+            data-frontier-watch={watchWait.watchId}
+            data-hovered={hoverKey === waitingPmStep.key ? "true" : undefined}
+            onPointerEnter={(ev) => {
+              if (ev.pointerType !== "touch") onHoverStep(waitingPmStep.key);
+            }}
+            onPointerLeave={() => onHoverStep(null)}
+            onClick={() => onActivateStep(waitingPmStep.key)}
           >
-            {`Waiting for #${watchWait.watchId}: ${watchWait.body}`}
-          </span>
-          <span className="sticky-frontier-right">
-            <span className="work-status-pill" data-status="waiting_pm">
-              {WORK_STATUS_META.waiting_pm.pillLabel}
+            <WorkStatusIcon status="waiting_pm" />
+            <span
+              className="sticky-frontier-title sticky-frontier-muted"
+              title={`Waiting for #${watchWait.watchId}: ${watchWait.body}`}
+            >
+              {`Waiting for #${watchWait.watchId}: ${watchWait.body}`}
             </span>
-          </span>
-        </button>
+            <span className="sticky-frontier-right">
+              <span className="work-status-pill" data-status="waiting_pm">
+                {WORK_STATUS_META.waiting_pm.pillLabel}
+              </span>
+            </span>
+          </button>
+          {overflow > 0 && <OverflowControl overflow={overflow} onExpandGraph={onExpandGraph} />}
+        </div>
       )}
     </div>
   );
@@ -278,13 +328,33 @@ export const GraphCanvas = memo(function GraphCanvas({
   hasDeliveryRow = false,
   onSelectStep,
   onOpenWorkerById,
+  onExpandGraph,
+  expandLabel,
 }: GraphCanvasProps): React.ReactElement {
+  const mobile = useMobileShell();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const [hoverKey, setHoverKey] = useState<TaskNodeKey | null>(null);
-  const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
+  const [popover, setPopover] = useState<{ key: TaskNodeKey; rect: DOMRect } | null>(null);
+  const [spotlightKey, setSpotlightKey] = useState<TaskNodeKey | null>(null);
+  const mountGuardRef = useRef<{ x: number; y: number } | null>(null);
   const accentColor = useAccentColor();
   const { width: paperWidth, remPx } = useCanvasMetrics(box);
+
+  useEffect(() => {
+    ensurePointerDownTracker();
+    if (lastPointerDown !== null && Date.now() - lastPointerDown.at <= STICKY_SYNTHETIC_ENTER_WINDOW_MS) {
+      mountGuardRef.current = { x: lastPointerDown.x, y: lastPointerDown.y };
+    }
+    const onMove = (ev: PointerEvent) => {
+      const guard = mountGuardRef.current;
+      if (guard === null) return;
+      if (Math.abs(ev.clientX - guard.x) > 2 || Math.abs(ev.clientY - guard.y) > 2) {
+        mountGuardRef.current = null;
+      }
+    };
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
+    return () => window.removeEventListener("pointermove", onMove, { capture: true });
+  }, []);
 
   const nodeByKey = useMemo(
     () => (graph === undefined ? null : new Map(graph.nodes.map((n) => [n.key, n]))),
@@ -292,25 +362,41 @@ export const GraphCanvas = memo(function GraphCanvas({
   );
   const wideLayout = useMemo(() => (wide ? wideStickyLayoutOf(flow, remPx) : null), [wide, flow, remPx]);
   const compactLayout = useMemo(() => (wide ? null : compactStickyLayoutOf(flow, paperWidth)), [wide, flow, paperWidth]);
+  const hoverKey = popover?.key ?? spotlightKey;
   const focusKey = hoverKey ?? selectedKey;
   const causal = useMemo(() => causalSetsOf(flow, focusKey), [flow, focusKey]);
   const frontierSteps = useMemo(() => activeFrontierStepsOf(flow), [flow]);
 
   const clearHover = useCallback(() => {
-    setHoverKey(null);
-    setHoverRect(null);
+    setPopover(null);
+    setSpotlightKey(null);
   }, []);
 
   useEffect(() => {
-    if (hoverKey !== null && !flow.byKey.has(hoverKey)) clearHover();
-  }, [hoverKey, flow.byKey, clearHover]);
+    if (popover !== null && !flow.byKey.has(popover.key)) setPopover(null);
+    if (spotlightKey !== null && !flow.byKey.has(spotlightKey)) setSpotlightKey(null);
+  }, [popover, spotlightKey, flow.byKey]);
 
   useEffect(() => {
-    if (hoverKey === null) return;
+    clearHover();
+  }, [wide, selectedKey, graph?.id, clearHover]);
+
+  useEffect(() => {
+    if (popover === null && spotlightKey === null) return;
     const onScroll = () => clearHover();
+    const onPointerDown = () => clearHover();
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") clearHover();
+    };
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => window.removeEventListener("scroll", onScroll, { capture: true });
-  }, [hoverKey, clearHover]);
+    window.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [popover, spotlightKey, clearHover]);
 
   useEffect(() => {
     if (!wide || scrollToSelectedNonce === 0 || selectedKey === null || wideLayout === null) return;
@@ -323,13 +409,18 @@ export const GraphCanvas = memo(function GraphCanvas({
 
   const handleNoteEnter = useCallback((key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => {
     if (ev.pointerType === "touch") return;
-    setHoverKey(key);
-    setHoverRect(ev.currentTarget.getBoundingClientRect());
+    const guard = mountGuardRef.current;
+    if (guard !== null && Math.abs(ev.clientX - guard.x) <= 2 && Math.abs(ev.clientY - guard.y) <= 2) {
+      return;
+    }
+    mountGuardRef.current = null;
+    setSpotlightKey(null);
+    setPopover({ key, rect: ev.currentTarget.getBoundingClientRect() });
   }, []);
 
   const handleNoteFocus = useCallback((key: TaskNodeKey, el: HTMLElement) => {
-    setHoverKey(key);
-    setHoverRect(el.getBoundingClientRect());
+    setSpotlightKey(null);
+    setPopover({ key, rect: el.getBoundingClientRect() });
   }, []);
 
   const handleStepActivate = useCallback(
@@ -339,6 +430,19 @@ export const GraphCanvas = memo(function GraphCanvas({
     },
     [clearHover, onSelectStep],
   );
+
+  const handleOpenWorkerById = useCallback(
+    (workerId: WorkerId) => {
+      clearHover();
+      onOpenWorkerById?.(workerId);
+    },
+    [clearHover, onOpenWorkerById],
+  );
+
+  const handleExpandGraph = useCallback(() => {
+    clearHover();
+    onExpandGraph?.();
+  }, [clearHover, onExpandGraph]);
 
   // Portals mount on document.body outside AccentScope, so forward the four --send* tokens explicitly.
   const accentStyle = useMemo<React.CSSProperties>(() => {
@@ -361,15 +465,15 @@ export const GraphCanvas = memo(function GraphCanvas({
     return vars as React.CSSProperties;
   }, [accentColor, box]);
 
-  const hoveredStep = hoverKey !== null ? (flow.byKey.get(hoverKey) ?? null) : null;
-  const hoveredNode = hoverKey !== null && nodeByKey !== null ? (nodeByKey.get(hoverKey) ?? null) : null;
+  const hoveredStep = popover !== null ? (flow.byKey.get(popover.key) ?? null) : null;
+  const hoveredNode = popover !== null && nodeByKey !== null ? (nodeByKey.get(popover.key) ?? null) : null;
   const hoveredWorkerId = hoveredNode !== null ? resolveBoundWorker(hoveredNode, workerByKey).workerId : null;
   const hoveredHasChat =
     hoveredNode !== null && graph !== undefined && chatCardIdOf(hoveredNode, graph.status, asks, graph.id) !== null;
   const panelElement = box?.closest<HTMLElement>("aside.work-panel") ?? null;
 
   const hoverPopover =
-    hoveredStep !== null && hoverRect !== null ? (
+    hoveredStep !== null && popover !== null ? (
       <StickyHoverPopover
         step={hoveredStep}
         node={hoveredNode}
@@ -377,8 +481,9 @@ export const GraphCanvas = memo(function GraphCanvas({
         deliveryWatch={graph?.deliveryWatch}
         workerId={hoveredWorkerId}
         hasChatCard={hoveredHasChat}
-        anchorRect={hoverRect}
+        anchorRect={popover.rect}
         panelElement={panelElement}
+        canvasElement={box}
         accentStyle={accentStyle}
       />
     ) : null;
@@ -398,7 +503,7 @@ export const GraphCanvas = memo(function GraphCanvas({
           onFocusVisible={handleNoteFocus}
           onBlur={clearHover}
           onActivateStep={handleStepActivate}
-          onOpenWorkerById={onOpenWorkerById}
+          onOpenWorkerById={onOpenWorkerById !== undefined ? handleOpenWorkerById : undefined}
         />
         {hoverPopover}
       </div>
@@ -407,67 +512,84 @@ export const GraphCanvas = memo(function GraphCanvas({
 
   const layout = compactLayout!;
   const interactive = onSelectStep !== undefined;
+  const touchExpandOnly = mobile && onExpandGraph !== undefined;
   const activeGraph = graph !== undefined && graph.status === "active";
   const waitingPmStep = activeGraph ? (flow.steps.find((s) => s.status === "waiting_pm") ?? null) : null;
   const watchWait =
     activeGraph && !hasDeliveryRow && graph.deliveryWatch !== undefined && waitingPmStep !== null ? graph.deliveryWatch : null;
+  const displayFrontier =
+    watchWait !== null && waitingPmStep !== null ? frontierSteps.filter((s) => s.key !== waitingPmStep.key) : frontierSteps;
   const maxStepRows = watchWait !== null ? STICKY_FRONTIER_MAX_ROWS - 1 : STICKY_FRONTIER_MAX_ROWS;
-  const visibleFrontier = activeGraph ? frontierSteps.slice(0, maxStepRows) : [];
-  const frontierOverflow = activeGraph ? Math.max(0, frontierSteps.length - visibleFrontier.length) : 0;
-  const needsCompactScroll = layout.width > paperWidth + 1;
+  const visibleFrontier = activeGraph ? displayFrontier.slice(0, maxStepRows) : [];
+  const frontierOverflow = activeGraph ? Math.max(0, displayFrontier.length - visibleFrontier.length) : 0;
+  const needsCompactScroll = !touchExpandOnly && layout.width > paperWidth + 1;
+
+  const stageBody = (
+    <div className="sticky-stage" style={{ width: needsCompactScroll ? layout.width : "100%", height: layout.height }}>
+      <svg
+        aria-hidden="true"
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        preserveAspectRatio="none"
+        className="sticky-svg"
+      >
+        {layout.edges.map((edge) => {
+          const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
+          const dimmed = causal.active !== null && !highlighted;
+          const activeStroke = causal.active !== null && highlighted;
+          return (
+            <path
+              key={`${edge.fromKey}->${edge.toKey}`}
+              data-edge-from={edge.fromKey}
+              data-edge-to={edge.toKey}
+              data-edge-tone={edge.visual.tone}
+              data-dimmed={dimmed ? "true" : undefined}
+              d={edge.d}
+              fill="none"
+              stroke={activeStroke ? "var(--send-ink)" : edge.visual.color}
+              strokeWidth={activeStroke ? edge.visual.width + 0.35 : edge.visual.width}
+              strokeDasharray={edge.visual.dash || undefined}
+              strokeLinecap="round"
+              className="sticky-edge"
+              opacity={dimmed ? 0.18 : 1}
+            />
+          );
+        })}
+      </svg>
+      {layout.nodes.map((placed) => {
+        const dimmed = causal.active !== null && !causal.active.has(placed.key);
+        return (
+          <CompactStickyNote
+            key={placed.key}
+            node={placed}
+            hovered={hoverKey === placed.key}
+            dimmed={dimmed}
+            interactive={interactive}
+            decorative={touchExpandOnly}
+            onEnter={(ev) => handleNoteEnter(placed.key, ev)}
+            onLeave={clearHover}
+            onFocusVisible={(el) => handleNoteFocus(placed.key, el)}
+            onBlur={clearHover}
+            onClick={interactive && !touchExpandOnly ? () => handleStepActivate(placed.key) : undefined}
+          />
+        );
+      })}
+    </div>
+  );
 
   return (
     <div ref={setBox} data-graph-canvas data-graph-mode="compact" className="work-graph-paper">
-      <div className={needsCompactScroll ? "sticky-stage-scroll" : undefined}>
-        <div className="sticky-stage" style={{ width: needsCompactScroll ? layout.width : "100%", height: layout.height }}>
-          <svg
-            aria-hidden="true"
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            preserveAspectRatio="none"
-            className="sticky-svg"
-          >
-            {layout.edges.map((edge) => {
-              const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
-              const dimmed = causal.active !== null && !highlighted;
-              const activeStroke = causal.active !== null && highlighted;
-              return (
-                <path
-                  key={`${edge.fromKey}->${edge.toKey}`}
-                  data-edge-from={edge.fromKey}
-                  data-edge-to={edge.toKey}
-                  data-edge-tone={edge.visual.tone}
-                  data-dimmed={dimmed ? "true" : undefined}
-                  d={edge.d}
-                  fill="none"
-                  stroke={activeStroke ? "var(--send-ink)" : edge.visual.color}
-                  strokeWidth={activeStroke ? edge.visual.width + 0.35 : edge.visual.width}
-                  strokeDasharray={edge.visual.dash || undefined}
-                  strokeLinecap="round"
-                  className="sticky-edge"
-                  opacity={dimmed ? 0.18 : 1}
-                />
-              );
-            })}
-          </svg>
-          {layout.nodes.map((placed) => {
-            const dimmed = causal.active !== null && !causal.active.has(placed.key);
-            return (
-              <CompactStickyNote
-                key={placed.key}
-                node={placed}
-                hovered={hoverKey === placed.key}
-                dimmed={dimmed}
-                interactive={interactive}
-                onEnter={(ev) => handleNoteEnter(placed.key, ev)}
-                onLeave={clearHover}
-                onFocusVisible={(el) => handleNoteFocus(placed.key, el)}
-                onBlur={clearHover}
-                onClick={interactive ? () => handleStepActivate(placed.key) : undefined}
-              />
-            );
-          })}
-        </div>
-      </div>
+      {touchExpandOnly ? (
+        <button
+          type="button"
+          className="sticky-stage-touch-trigger"
+          aria-label={expandLabel ?? (graph !== undefined ? `Expand ${graph.title}` : "Expand task graph")}
+          onClick={handleExpandGraph}
+        >
+          {stageBody}
+        </button>
+      ) : (
+        <div className={needsCompactScroll ? "sticky-stage-scroll" : undefined}>{stageBody}</div>
+      )}
 
       <StickyFrontierStrip
         visibleFrontier={visibleFrontier}
@@ -477,8 +599,9 @@ export const GraphCanvas = memo(function GraphCanvas({
         nodeByKey={nodeByKey}
         workerByKey={workerByKey}
         hoverKey={hoverKey}
-        onHoverStep={setHoverKey}
+        onHoverStep={setSpotlightKey}
         onActivateStep={handleStepActivate}
+        onExpandGraph={onExpandGraph !== undefined ? handleExpandGraph : undefined}
       />
 
       {hoverPopover}

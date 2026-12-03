@@ -95,6 +95,7 @@ const FRONTIER_ORDER: Partial<Record<WorkStatus, number>> = {
   failed: 1,
   flagged: 2,
   running: 3,
+  waiting_pm: 4,
 };
 
 function buildFlow(orderedRaw: readonly RawStep[], rawEdges: readonly TaskEdge[]): GraphFlow {
@@ -228,11 +229,14 @@ export function graphFlowOf(graph: Pick<TaskGraph, "nodes" | "edges"> & Partial<
 export function completedFlowOf(item: Extract<CompletedWorkItem, { kind: "graph" }>): GraphFlow {
   const hit = completedFlowCache.get(item);
   if (hit !== undefined) return hit;
-  const raw: RawStep[] = item.steps.map((step) => ({
-    key: step.key,
-    title: step.title,
-    status: item.outcome === "done" ? "done" : step.done === true ? "done" : "cancelled",
-  }));
+  const raw: RawStep[] = item.steps.map((step) => {
+    const done = item.outcome === "done" || step.done === true;
+    return {
+      key: step.key,
+      title: step.title,
+      status: done ? (step.skipped ? "skipped" : "done") : "cancelled",
+    };
+  });
   const flow = buildFlow(raw, item.edges);
   completedFlowCache.set(item, flow);
   return flow;
@@ -258,7 +262,7 @@ export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): Edge
   ) {
     return { tone: "active", color: "#726458", width: 1.35, dash: "" };
   }
-  if (fromStatus === "done" && toStatus === "done") {
+  if ((fromStatus === "done" || fromStatus === "skipped") && (toStatus === "done" || toStatus === "skipped")) {
     return { tone: "completed", color: "#cfc7bc", width: 1.2, dash: "" };
   }
   return { tone: "neutral", color: "#cfc7bc", width: 1.2, dash: "" };

@@ -501,9 +501,9 @@ describe("各处入口", () => {
     graph.nodes[0] = { ...graph.nodes[0]!, gateQuestion: longWord, gateOptions: [longWord, "短"], gateRecommended: longWord, gateSummaryMd: "" };
     renderGateDialog(graph);
     const card = screen.getByTestId("peel-gate-card");
-    const longOption = within(card).getByRole("button", { name: new RegExp(`^${longWord}`) });
+    const longOption = within(card).getByRole("button", { name: new RegExp(`^A\\s*${longWord}`) });
     expect(longOption.parentElement).toHaveClass("grid-cols-1");
-    expect(longOption.firstElementChild).toHaveClass("wrap-anywhere");
+    expect(within(longOption).getByText(longWord)).toHaveClass("[overflow-wrap:anywhere]");
     expect(within(longOption).getByText("Recommended")).toHaveClass("shrink-0");
     expect(within(card).getAllByText(longWord)[0]).toHaveClass("wrap-anywhere");
   });

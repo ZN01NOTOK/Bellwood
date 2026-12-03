@@ -353,6 +353,8 @@ export interface SetupJob {
 export interface SetupRunner {
   start(job: SetupJob): boolean;
   cancel(sessionId: SessionId): void;
+  /** Cancels any active setup for sessionId and waits for its child process to exit (bounded). */
+  cancelAndWait?(sessionId: SessionId): Promise<void>;
   /** True while a setup command process is still active for sessionId. */
   isRunning?(sessionId: SessionId): boolean;
   /** Shutdown kills setups without calling onDone so they rerun after restart. */
@@ -427,6 +429,17 @@ export function createSetupRunner(options: SetupRunnerOptions = {}): SetupRunner
     },
     cancel(sessionId) {
       for (const entry of running.values()) if (entry.sessionId === sessionId) entry.controller.abort();
+    },
+    async cancelAndWait(sessionId) {
+      const matching = [...running.values()].filter((entry) => entry.sessionId === sessionId);
+      if (matching.length === 0) return;
+      for (const entry of matching) entry.controller.abort();
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled(matching.map((entry) => entry.done)),
+        new Promise((resolve) => (timer = setTimeout(resolve, PROBE_SHUTDOWN_DRAIN_MS))),
+      ]);
+      clearTimeout(timer);
     },
     isRunning(sessionId) {
       for (const entry of running.values()) if (entry.sessionId === sessionId) return true;

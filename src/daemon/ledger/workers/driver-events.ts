@@ -62,6 +62,13 @@ function markBackground(w: WorkersCtx, p: Pending, sessionId: SessionId): void {
   });
 }
 
+export function clearEndedSessionIn(w: WorkersCtx, p: Pending, session: AgentSessionRow): void {
+  p.after.push(() => { w.turnStarts.delete(session.id); });
+  w.backgroundWaits.releaseIn(p, session.id, { kind: "worker_ended" });
+  if (session.conversationId !== null) clearMaxTimeIn(w, p, session.conversationId);
+  w.db.run("DELETE FROM session_background_tasks WHERE session_id = ?", session.id);
+}
+
 function onTurnOutcome(
   w: WorkersCtx, p: Pending, session: AgentSessionRow, workerId: WorkerId,
   event: Extract<DriverEvent, { type: "turn.ended" | "session.exited" | "driver.error" }>, outcome: TurnOutcome,
@@ -70,7 +77,7 @@ function onTurnOutcome(
   const worker = workerRow(w, workerId);
   if (worker === null) return;
   if (worker.status === "ended") {
-    p.after.push(() => { w.turnStarts.delete(session.id); });
+    clearEndedSessionIn(w, p, session);
     return;
   }
   const turn = settlement?.settled.turn;
@@ -144,6 +151,11 @@ export function settleTurn(
   w: WorkersCtx, p: Pending, session: AgentSessionRow, input: TurnEndedEvent, facts: TurnCompletionFacts["worker"], previousRun: boolean, settled: SettledTurn,
 ): void {
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
+  const worker = workerRow(w, session.workerId);
+  if (worker === null || worker.status === "ended") {
+    clearEndedSessionIn(w, p, session);
+    return;
+  }
   if (settled.turn.outcome === "empty_recovery") return reportEmptyRecovery(w, p, session, session.workerId, settled);
   const event = withoutChecklistInputs(w, input);
   const outcome = turnOutcome(event);
@@ -155,6 +167,12 @@ export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessio
   if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) return;
   const workerId = session.workerId;
   const conversationId = session.conversationId;
+  const worker = workerRow(w, workerId);
+  if (worker === null) return;
+  if (worker.status === "ended") {
+    clearEndedSessionIn(w, p, session);
+    return;
+  }
   const event = withoutChecklistInputs(w, input);
   if (event.type === "background.changed") {
     w.backgroundWaits.onBackgroundChangedIn(p, session.id, event);

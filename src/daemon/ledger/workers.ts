@@ -4,11 +4,11 @@ import type { LedgerMessages } from "./messages.ts";
 import type { LedgerPersona } from "./persona.ts";
 import type { LedgerProjects } from "./projects.ts";
 import type { LedgerSessions } from "./sessions.ts";
-import { isWorkerCleanable, isWorktreeCleaned, listEndedWorktreeWorkers } from "./workers/cleanup.ts";
+import { isReviewWorktreeSession, isWorkerCleanable, isWorktreeCleaned, listEndedWorktreeWorkers } from "./workers/cleanup.ts";
 import { createWorkersCtx, ownWorker, workerRow, workerSession } from "./workers/ctx.ts";
 import { isWorkerInFlight } from "./workers/lines.ts";
 import { dispatchStepWorkerIn } from "./workers/dispatch.ts";
-import { afterDriverEvent, settleTurn, turnFactsOf } from "./workers/driver-events.ts";
+import { afterDriverEvent, clearEndedSessionIn, settleTurn, turnFactsOf } from "./workers/driver-events.ts";
 import {
   deliverToWorkerIn,
   endIn,
@@ -98,6 +98,7 @@ export function createLedgerWorkers(
     list: bind(list),
     status: bind(status),
     afterDriverEvent: bind(afterDriverEvent),
+    clearEndedSessionIn: bind(clearEndedSessionIn),
     settleTurn: bind(settleTurn),
     turnFactsOf: bind(turnFactsOf),
     backgroundWaits: w.backgroundWaits,
@@ -124,6 +125,7 @@ export function createLedgerWorkers(
     maxTimeTimers: w.maxTimeTimers,
     isWorktreeCleaned: bind(isWorktreeCleaned),
     listEndedWorktreeWorkers: bind(listEndedWorktreeWorkers),
+    isReviewWorktreeSession: bind(isReviewWorktreeSession),
     isWorkerCleanable: bind(isWorkerCleanable),
   };
 }

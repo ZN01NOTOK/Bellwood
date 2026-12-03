@@ -15,6 +15,7 @@ import type { ProjectCard } from "../../../shared/hub.ts";
 import type { HubCallContext } from "../../../shared/ledger.ts";
 import type { WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
+import type { WorkerEnvironmentSummary } from "../../prompt.ts";
 import type { LedgerContext, Pending } from "../context.ts";
 import type { LedgerMessages } from "../messages.ts";
 import type { LedgerPersona } from "../persona.ts";
@@ -146,6 +147,7 @@ export interface WorkerBindTarget {
       worker: WorkerRecord;
       project: ProjectCard;
       task: string;
+      environment?: WorkerEnvironmentSummary;
     },
   ) => string;
   buildUpstreamHandoff: (sessionId: SessionId, inheritedFromWorkerId: WorkerId | null) => string | null;
@@ -174,6 +176,7 @@ export interface TaskGraphWorkersBridge {
         inheritedFromWorkerId: WorkerId | null,
         worker: WorkerRecord,
         project: ProjectCard,
+        environment?: WorkerEnvironmentSummary,
       ) => string;
       context?: HubCallContext;
     },

@@ -1,14 +1,17 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPUTER_USE, COMPUTER_USE_INVENTORY } from "../../../../test/sandbox-approval-fixture.ts";
 import type { ConversationId, Message, PmId, SessionId, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubCommand } from "../../../shared/hub.ts";
 import type { HubCallContext, WorkspaceProbe } from "../../../shared/ledger.ts";
 import { REVIEW_CHECKLIST } from "../../../shared/review.ts";
 import { bundledModelCatalog } from "../../../shared/vendors.ts";
-import type { Db } from "../../store/index.ts";
+import { listActions } from "../../actions/index.ts";
+import { createSessionSendHandler } from "../../handlers.ts";
+import { WORKER_ENVIRONMENT_HEADING, WORKER_READONLY_NOTE } from "../../prompt.ts";
+import { createSessionStore, type Db } from "../../store/index.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createResolveFolder } from "../files.ts";
 import { createLedger, type LedgerOptions, type SqliteLedger } from "../index.ts";
@@ -447,5 +450,200 @@ describe("worker start --node takeover after graph.patch", () => {
     const w4 = hub("worker.start", { node: "rev", graphId: graph.id, noWorktree: true }).data.worker;
     expect(w4.task).toContain("审查说明");
     expect(firstMessageText(w4).match(/## 你这一步：/g)).toHaveLength(1);
+  });
+});
+
+describe("end-to-end Worker dispatch environment boundaries", () => {
+  async function deliverFirstMessage(targetDb: Db, targetLedger: SqliteLedger, worker: WorkerRecord): Promise<string> {
+    const firstMsgId = targetDb
+      .get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", worker.workerConversationId)!
+      .id;
+    const action = listActions(targetDb).find((a) => a.type === "session.send" && a.params.messageId === firstMsgId);
+    if (action === undefined || action.type !== "session.send") {
+      throw new Error(`expected queued session.send for worker #${worker.id}`);
+    }
+    const delivered: string[] = [];
+    const sendDriver = vi.fn(async (sid: SessionId, opts: { messageIds: readonly number[]; text: string }) => {
+      delivered.push(opts.text);
+      targetLedger.applyDriverEvent(sid, { type: "message.delivered", messageIds: [...opts.messageIds], at: now });
+      return { kind: "written" as const };
+    });
+    const sendHandler = createSessionSendHandler({
+      driver: { start: vi.fn(), send: sendDriver, end: vi.fn() },
+      ledger: targetLedger,
+      sessions: createSessionStore(targetDb),
+      tokens: { revoke: vi.fn() },
+      now: () => now,
+    });
+    expect(await sendHandler(action)).toEqual({ kind: "done" });
+    expect(sendDriver).toHaveBeenCalledTimes(1);
+    return delivered[0]!;
+  }
+
+  function createPlatformFixture(platform: NodeJS.Platform) {
+    const fxDb = openTestDb();
+    const fxLedger = createLedger(fxDb, makeOptions({ workerPlatform: platform }));
+    const pm = fxLedger.createPm({
+      name: "平台测试",
+      vendor: "claude",
+      persona: "",
+      defaultModel: "claude-sonnet-5-5",
+      effort: "low",
+    });
+    fxLedger.hubCall(pm.sessionId, "project.create", { folder: mainFolder });
+    return { db: fxDb, ledger: fxLedger, pmId: pm.pm.id, sessionId: pm.sessionId };
+  }
+
+  it("delivers real darwin sandbox, attached folder, and project-filtered custom capability boundaries via session.send", async () => {
+    const extraDir = join(root, "work", "extra-docs");
+    mkdirSync(extraDir, { recursive: true });
+    hub("project.attach", { folder: extraDir });
+    ledger.patchCapabilities({ kind: "pm", pmId: lin.pmId }, { set: { "skill:disabled-one": false } });
+
+    const worker = hub(
+      "worker.start",
+      {
+        title: "实现边界",
+        task: "Check environment boundary.",
+        caps: "custom",
+        allow: ["mcp:docs", "skill:disabled-one"],
+      },
+      { workspace: repoProbe },
+    ).data.worker;
+    markWorktreeReady(worker);
+
+    const delivered = await deliverFirstMessage(db, ledger, worker);
+    expect(delivered).toContain(WORKER_ENVIRONMENT_HEADING);
+    expect(delivered).toContain(worker.worktreePath!);
+    expect(delivered).toContain("、附加文件夹与会话临时目录内写入");
+    expect(delivered).toContain("OS 沙箱禁止写入 Bellwood 数据目录");
+    expect(delivered).toContain("`state/`");
+    expect(delivered).toContain("`sandbox-exec`");
+    expect(delivered).toContain("退出码 71");
+    expect(delivered).not.toContain("`bwrap`");
+    expect(delivered).not.toContain("只读");
+    expect(delivered).toContain("仅挂载 mcp:docs；skill:disabled-one 在项目设置中未开启，未挂载");
+  });
+
+  it("delivers linux and win32 normal and readonly boundaries matching each platform's real sandbox", async () => {
+    const linuxFx = createPlatformFixture("linux");
+    const winFx = createPlatformFixture("win32");
+    try {
+      const linuxNormal = linuxFx.ledger.hubCall(
+        linuxFx.sessionId,
+        "worker.start",
+        { title: "Linux 常规", task: "Run tests.", noWorktree: true },
+      ).data.worker;
+      const linuxNormalText = await deliverFirstMessage(linuxFx.db, linuxFx.ledger, linuxNormal);
+      expect(linuxNormalText).toContain("`bwrap`");
+      expect(linuxNormalText).toContain("user namespace");
+      expect(linuxNormalText).not.toContain("`sandbox-exec`");
+      expect(linuxNormalText).not.toContain("只读");
+      expect(linuxNormalText).toContain("继承当前项目启用的外部 MCP、Skill 与连接器。");
+
+      const linuxRo = linuxFx.ledger.hubCall(
+        linuxFx.sessionId,
+        "worker.start",
+        { title: "Linux 只读", task: "Inspect files.", readonly: true, noWorktree: true, caps: "none" },
+      ).data.worker;
+      const linuxRoText = await deliverFirstMessage(linuxFx.db, linuxFx.ledger, linuxRo);
+      expect(linuxRoText.split(WORKER_READONLY_NOTE)).toHaveLength(2);
+      expect(linuxRoText).toContain("全盘只读");
+      expect(linuxRoText).toContain("系统与其他厂商的凭据和敏感文件");
+      expect(linuxRoText).toContain("`bwrap`");
+      expect(linuxRoText).toContain("本次未挂载任何外部 MCP、Skill 或连接器（只读查看、只读命令与 `hub` 照常");
+      expect(linuxRoText).not.toContain("附加文件夹（也能读写）");
+      expect(linuxRoText).not.toContain("要不要提交按任务说明");
+
+      const winNormal = winFx.ledger.hubCall(
+        winFx.sessionId,
+        "worker.start",
+        { title: "Win 常规", task: "Edit code.", noWorktree: true },
+      ).data.worker;
+      const winNormalText = await deliverFirstMessage(winFx.db, winFx.ledger, winNormal);
+      expect(winNormalText).toContain("Windows Restricted Token");
+      expect(winNormalText).not.toContain("MXC ProcessContainer");
+      expect(winNormalText).not.toContain("只读");
+
+      const winRo = winFx.ledger.hubCall(
+        winFx.sessionId,
+        "worker.start",
+        { title: "Win 只读", task: "Audit code.", readonly: true, noWorktree: true },
+      ).data.worker;
+      const winRoText = await deliverFirstMessage(winFx.db, winFx.ledger, winRo);
+      expect(winRoText).toContain("Windows MXC ProcessContainer");
+      expect(winRoText).toContain("全盘只读");
+      expect(winRoText).not.toContain("Restricted Token");
+    } finally {
+      linuxFx.ledger.close();
+      linuxFx.db.close();
+      winFx.ledger.close();
+      winFx.db.close();
+    }
+  });
+
+  it("delivers noOuterSandbox boundary after user approval without OS sandbox limits", async () => {
+    const worker = hub(
+      "worker.start",
+      {
+        title: "桌面操作",
+        task: "Inspect desktop window.",
+        vendor: "codex",
+        noWorktree: true,
+        noOuterSandbox: true,
+        caps: "custom",
+        allow: [COMPUTER_USE],
+      },
+      { capabilityInventory: COMPUTER_USE_INVENTORY },
+    ).data.worker;
+
+    const approval = ledger.getLaunchContext(sessionOf(worker.id).id)?.outerSandboxApproval;
+    expect(approval?.status).toBe("pending");
+    ledger.decideSandboxApproval!(approval!.id, { decision: "approve", clientId: "approve-1" });
+
+    const delivered = await deliverFirstMessage(db, ledger, worker);
+    expect(delivered).toContain(WORKER_ENVIRONMENT_HEADING);
+    expect(delivered).toContain("已关闭 Bellwood 外层 OS 沙箱");
+    expect(delivered).toContain(`仅挂载 ${COMPUTER_USE}`);
+    expect(delivered).not.toContain("由沙箱策略禁读");
+    expect(delivered).not.toContain("`sandbox-exec`");
+    expect(delivered).not.toContain("`bwrap`");
+  });
+
+  it("delivers accurate boundaries for Task Graph auto-dispatched review, readonly steps, and step takeover", async () => {
+    const graph = hub(
+      "graph.create",
+      {
+        specJson: JSON.stringify({
+          title: "图派发边界",
+          goal: "验证任务图自动派发与接手消息边界",
+          steps: [
+            { key: "rev", title: "独立审查", brief: "审查改动", review: true, base: "feat/demo", readonly: true, caps: "none" },
+          ],
+        }),
+      },
+      { workspace: repoProbe },
+    ).data.graph;
+
+    const w1 = hub("worker.show", { workerId: graph.nodes[0]!.activeWorkerId! }).data.worker;
+    markWorktreeReady(w1);
+    const autoDelivered = await deliverFirstMessage(db, ledger, w1);
+    expect(autoDelivered).toContain(WORKER_ENVIRONMENT_HEADING);
+    expect(autoDelivered.split(WORKER_READONLY_NOTE)).toHaveLength(2);
+    expect(autoDelivered.split("pre-push 钩子拒绝")).toHaveLength(2);
+    expect(autoDelivered).toContain("`sandbox-exec`");
+    expect(autoDelivered).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
+
+    hub("worker.end", { workerId: w1.id });
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", w1.id);
+
+    const w2 = hub("worker.start", { node: "rev", graphId: graph.id }, { workspace: repoProbe }).data.worker;
+    markWorktreeReady(w2);
+    const takeoverDelivered = await deliverFirstMessage(db, ledger, w2);
+    expect(takeoverDelivered).toContain("【系统：接手】");
+    expect(takeoverDelivered).toContain(WORKER_ENVIRONMENT_HEADING);
+    expect(takeoverDelivered.split(WORKER_READONLY_NOTE)).toHaveLength(2);
+    expect(takeoverDelivered).toContain("`sandbox-exec`");
+    expect(takeoverDelivered).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
   });
 });

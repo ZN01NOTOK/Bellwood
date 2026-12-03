@@ -16,7 +16,7 @@ import {
   probeWorkspaceForStep,
 } from "./create.ts";
 import { endOpenUpstreamIn } from "./lifecycle.ts";
-import { requireSandboxRequest } from "./sandbox.ts";
+import { requireSandboxRequest, workerEnvironmentFor } from "./sandbox.ts";
 import { newReviewJson, validMaxTimeMs, validTask } from "./text.ts";
 import type { WorkersCtx } from "./types.ts";
 
@@ -86,7 +86,14 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
   const session = insertWorkerSessionIn(w, p, worker, card, { vendor, ...effective });
 
   const workerRecord = toWorkerRecord(worker);
-  const firstMessageText = input.buildFirstMessage(session.id, inheritedPlan?.fromWorkerId ?? null, workerRecord, card);
+  const environment = workerEnvironmentFor(w, {
+    pmId: input.pmId,
+    project: card,
+    worker: workerRecord,
+    noOuterSandbox: input.sandboxStepId !== undefined,
+    capabilities: input.capabilities,
+  });
+  const firstMessageText = input.buildFirstMessage(session.id, inheritedPlan?.fromWorkerId ?? null, workerRecord, card, environment);
   kickOffWorkerIn(w, p, { worker, session, firstMessageText, maxTimeMs,
     sandbox: capabilities === null ? undefined : { capabilities, stepId: input.sandboxStepId ?? null },
   });

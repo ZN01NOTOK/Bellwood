@@ -51,7 +51,7 @@ import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts"
 import { snapshotPmMemoryDir } from "./pm-memory.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
-import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote } from "./prompt.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote, type SystemPromptEnv } from "./prompt.ts";
 import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
 import { makeSessionOwnerTag, writeExecutableFileAtomicSync } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
@@ -229,6 +229,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       });
     }
     const osSandboxed = typeof options.osSandboxed === "function" ? options.osSandboxed() : (options.osSandboxed ?? osSandboxAvailable());
+    const platform = options.workerPlatform ?? process.platform;
     const ctx = getLaunchContext(session.id);
     const role = sessionRole(ctx);
     if (ctx.project !== null) mkdirSync(projectWorktreesDir(worktreesDir, ctx.project.id), { recursive: true });
@@ -246,8 +247,8 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     if (isSideChat) {
       if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
-      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
-        readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
+      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform, osSandboxed,
+        readonlyKernelSandboxed: kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) });
       if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
     }
     const sideChatMemory = resolveSideChatMemory();
@@ -259,7 +260,11 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     if (sideChatMemoryDir !== undefined && !sideChatSnapshotReady) snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
     const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
     const promptVendor = launchVendorOf(ctx);
-    const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };
+    const promptEnv: SystemPromptEnv = {
+      cwd: session.cwd,
+      ...(role === "pm" ? { launchDir: dir } : {}),
+      ...(isSideChat ? { platform } : {}),
+    };
     const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
     const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
@@ -304,7 +309,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       if (approval === null) return "enforced";
       if (vendor === null || latest.worker === null || approval.workerId !== latest.worker.id) throw new DriverError("spawn_failed", "沙箱批准与 Worker 不匹配");
       const mode = resolveOuterSandboxLaunchMode({
-        vendor, platform: options.workerPlatform ?? process.platform, workerStatus: latest.worker.status,
+        vendor, platform, workerStatus: latest.worker.status,
         readonly: latest.worker.readonly, approval, sessionCapabilities: caps, inventory: scanned,
       });
       if (mode.mode === "block") throw new DriverError("spawn_failed", mode.reason);
@@ -319,7 +324,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       hubSock,
       stateDir,
       osSandboxed: outerSandbox === "enforced" && osSandboxed,
-      platform: options.workerPlatform ?? process.platform,
+      platform,
     };
     const vendorFiles = buildVendorFiles?.({ ...vendorInput, capabilities });
     const settings = vendorFiles?.settings;
@@ -357,7 +362,6 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         });
     if (outerSandbox === "enforced") await prepareOsSandbox({ dataDir, stateDir, writeScope, readonly: readonlyPolicy });
     const env = options.env ?? process.env;
-    const platform = options.workerPlatform ?? process.platform;
     const hasOuterSandbox = vendorInput.osSandboxed && (!readonly || (vendor && vendorNeedsOuterReadonlySandbox(vendor, platform)));
     const launchBinDir = tmpDir && hasOuterSandbox ? join(dir, "bin") : undefined;
     let runtimeEnv: Readonly<Record<string, string>> = {};

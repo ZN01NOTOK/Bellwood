@@ -838,6 +838,17 @@ describe("prepareLaunch（M2、M3）", () => {
           expect(existsSync(join(copyDir, ".env")), platform).toBe(false);
           expect(prompt, platform).toContain(copyDir);
           expect(prompt, platform).not.toContain(join(pmMemoryDir, "1"));
+          expect(prompt, platform).toContain("沙箱边界：全盘只读（仅会话临时目录可写）");
+          if (platform === "darwin") {
+            expect(prompt, platform).toContain("`sandbox-exec`");
+            expect(prompt, platform).not.toContain("`bwrap`");
+          } else if (platform === "linux") {
+            expect(prompt, platform).toContain("`bwrap`");
+            expect(prompt, platform).not.toContain("`sandbox-exec`");
+          } else {
+            expect(prompt, platform).toContain("Windows MXC ProcessContainer");
+            expect(prompt, platform).not.toContain("Restricted Token");
+          }
 
           const denied = files.readonly!.dataDirDenied ?? [];
           expect(denied, platform).toContain(stateDir);

@@ -114,6 +114,7 @@ export function prepareWorkerBind(g: TaskGraphCtx, pmId: PmId, rawNodeKey: TaskN
         worker: opts.worker,
         project: opts.project,
         task: opts.task,
+        environment: opts.environment,
         directUpstreams,
         inheritedFromWorkerId: opts.inheritedFromWorkerId,
         sessionId,

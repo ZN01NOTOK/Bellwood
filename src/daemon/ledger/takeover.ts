@@ -28,6 +28,7 @@ export interface TakeoverMessageInput {
   worker?: { id: WorkerId; title: string };
   predecessors: readonly TakeoverPredecessor[];
   workspaceNote: string;
+  environmentSection?: string;
   task?: string | null;
   upstreamHandoff?: string | null;
   pmNote: string | null;
@@ -184,7 +185,8 @@ export function createLedgerTakeover(ctx: Pick<LedgerContext, "db">, activityOf:
       }
     }
     if (input.pmNote !== null) tailParts.push(`## 项目经理的补充`, input.pmNote.trim());
-    return [head, ...blocks, tailParts.join("\n\n")].join("\n\n");
+    const envBlock = input.environmentSection?.trim();
+    return [head, ...(envBlock ? [envBlock] : []), ...blocks, tailParts.join("\n\n")].join("\n\n");
   };
 
   return { takeoverMessage };

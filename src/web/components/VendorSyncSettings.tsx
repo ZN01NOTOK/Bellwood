@@ -1,38 +1,105 @@
-import { Loader2 } from "../ui/icons.ts";
-import { useEffect, useState, type RefObject } from "react";
+import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { useEffect, useId, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "../lib/utils.ts";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
 import type { VendorSyncModel } from "../settings-model.ts";
 import {
   formatVendorSyncRemovalConfirm,
+  mcpSyncConclusion,
   mcpSyncDisplayBadges,
+  skillSyncConclusion,
   skillSyncDisplayBadges,
-  skillWillBeRemovedOnSync,
   vendorSyncRemovalSummary,
+  type VendorSyncConclusion,
   type VendorSyncDisplayBadge,
 } from "../vendor-sync-view.ts";
 import { Button } from "../ui/button.tsx";
 import { Switch } from "../ui/switch.tsx";
-import { HostBoundNote } from "./HostBoundNote.tsx";
 import { InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
-export function VendorSyncBadges({ badges }: { badges: readonly VendorSyncDisplayBadge[] }) {
-  if (badges.length === 0) return null;
+function VendorSyncProviderBreakdown({ entries }: { entries: readonly VendorSyncDisplayBadge[] }) {
+  if (entries.length === 0) return null;
   return (
-    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-      {badges.map((badge) => (
-        <span
-          key={badge.vendor}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-xs px-2.5 py-0.5 text-xs",
-            badge.tone === "danger" ? "bg-danger-soft text-danger" : "bg-panel text-muted-foreground",
-          )}
-        >
-          <span className={cn("font-medium", badge.tone === "danger" ? "text-danger" : "text-foreground")}>{badge.label}</span>
-          <span>{badge.statusText}</span>
-        </span>
+    <ul className="grid grid-cols-1 gap-1 border-t border-border pt-2">
+      {entries.map((entry) => (
+        <li key={entry.vendor} className="flex items-baseline justify-between gap-3">
+          <span className="min-w-0 truncate text-foreground">{entry.label}</span>
+          <span className={cn("shrink-0 tabular-nums", entry.tone === "danger" ? "text-danger" : "text-muted-foreground")}>
+            {entry.statusText}
+          </span>
+        </li>
       ))}
-    </span>
+    </ul>
+  );
+}
+
+function VendorSyncItemRow({
+  label,
+  conclusion,
+  checked,
+  disabled,
+  expanded,
+  onToggleExpand,
+  onCheckedChange,
+  details,
+}: {
+  label: string;
+  conclusion: VendorSyncConclusion;
+  checked: boolean;
+  disabled: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  onCheckedChange: (checked: boolean) => void;
+  details: ReactNode;
+}) {
+  const detailId = useId();
+  return (
+    <div data-slot="settings-row" className="py-1.5">
+      <div className="flex items-start gap-3">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={detailId}
+          onClick={onToggleExpand}
+          className="group -ml-2 flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-sm px-2 py-0.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] pointer-coarse:py-1"
+        >
+          <span className="flex min-h-5.5 min-w-0 items-center gap-1.5">
+            <span title={label} className="truncate text-minor font-medium text-foreground">
+              {label}
+            </span>
+            <ChevronRight
+              className="info-chevron size-3 shrink-0 transition-transform duration-150 group-aria-expanded:rotate-90 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
+          </span>
+          <span className={cn("text-xs leading-snug", conclusion.tone === "danger" ? "text-danger" : "text-muted-foreground")}>
+            {conclusion.text}
+          </span>
+        </button>
+        <div className="mt-0.5 flex h-5.5 shrink-0 items-center pointer-coarse:mt-1">
+          <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
+        </div>
+      </div>
+      {expanded && (
+        <div id={detailId} className="mt-1.5 grid grid-cols-1 gap-2 rounded-sm bg-panel px-3 py-2.5 text-xs">
+          {details}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function VendorSyncRescanAction({ vendor, noDrag = false }: { vendor: VendorSyncModel; noDrag?: boolean }) {
+  const { scanning, applying, previewVendorSync } = vendor;
+  return (
+    <InfoAction
+      data-no-drag={noDrag ? "" : undefined}
+      disabled={scanning || applying}
+      onClick={previewVendorSync}
+    >
+      {scanning && <Loader2 className="size-3.5" aria-hidden="true" />}
+      {scanning ? "Scanning…" : "Rescan"}
+    </InfoAction>
   );
 }
 
@@ -47,33 +114,57 @@ export function VendorSyncRow({
   onTrigger: () => void;
   triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
-  const { summary, scanning, scanError, preview } = vendor;
-  const label = scanning ? "Scanning…" : selected && preview !== null ? "Rescan" : "Scan…";
+  const { lastSummary, scanning, scanError } = vendor;
+  const label = scanning ? "Scanning…" : "Scan…";
   return (
     <SettingsGroup title="Integrations">
-      <SettingsRow label="Vendor sync" detail={summary} error={scanError} selected={selected}>
-        {(id) => (
-          <InfoAction
-            ref={triggerRef}
-            id={id}
-            aria-label={label}
-            disabled={scanning}
-            onClick={onTrigger}
-          >
-            {scanning && <Loader2 className="size-3.5" aria-hidden="true" />}
-            {label}
-          </InfoAction>
-        )}
+      <SettingsRow label="Vendor sync" detail={lastSummary} error={selected ? null : scanError} selected={selected}>
+        {(id) =>
+          selected ? (
+            <ChevronRight className="info-chevron size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <InfoAction
+              ref={triggerRef}
+              id={id}
+              aria-label={label}
+              disabled={scanning}
+              onClick={onTrigger}
+            >
+              {scanning && <Loader2 className="size-3.5" aria-hidden="true" />}
+              {label}
+            </InfoAction>
+          )
+        }
       </SettingsRow>
     </SettingsGroup>
   );
 }
 
 export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
-  const { preview, checkedMcp, checkedSkills, applying, isEmptyPreview, toggleMcp, toggleSkill } = vendor;
+  const { preview, checkedMcp, checkedSkills, applying, scanError, isEmptyPreview, toggleMcp, toggleSkill } = vendor;
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [prevPreview, setPrevPreview] = useState(preview);
+  if (preview !== prevPreview) {
+    setPrevPreview(preview);
+    setExpandedKeys(new Set());
+  }
+  const toggleExpanded = (key: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   if (preview === null) return null;
   return (
     <>
+      {scanError !== null && (
+        <div className="pt-1">
+          <RowError error={scanError} />
+        </div>
+      )}
+
       {isEmptyPreview && (
         <p className="py-3 text-minor text-muted-foreground">No MCP servers, skills, or cloud connectors found</p>
       )}
@@ -82,43 +173,46 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
         <SettingsGroup title="MCP servers">
           {preview.mcpServers.map((item) => {
             const isChecked = checkedMcp.has(item.key);
-            const detail = (
-              <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-xs bg-panel px-2 py-0.5 font-mono text-xs text-muted-foreground">
-                    {item.transport}
-                  </span>
-                  <span className="font-mono text-xs break-words [overflow-wrap:anywhere]">{item.maskedTarget}</span>
-                </div>
-                {item.maskedAuth.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {item.maskedAuth.map((entry) => (
-                      <span
-                        key={entry}
-                        className="rounded-xs bg-panel px-2 py-0.5 font-mono text-xs text-muted-foreground"
-                      >
-                        {entry}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {item.hostBound && <HostBoundNote hostBound={item.hostBound} />}
-                {!isChecked && !item.hostBound && <span className="text-xs text-danger">Will be removed on sync</span>}
-                <VendorSyncBadges badges={mcpSyncDisplayBadges(item, isChecked)} />
-              </div>
-            );
+            const rowKey = `mcp:${item.key}`;
+            const hostBoundOrigin = item.hostBound
+              ? [
+                  ...item.hostBound.sources.map((source) => `From ${source.label}`),
+                  ...(item.hostBound.app ? [`${item.hostBound.app} app`] : []),
+                ].join(", ")
+              : "";
             return (
-              <SettingsRow key={item.key} label={item.name} detail={detail}>
-                {(id) => (
-                  <Switch
-                    id={id}
-                    aria-label={item.name}
-                    checked={isChecked}
-                    disabled={applying}
-                    onCheckedChange={(on) => toggleMcp(item.key, on)}
-                  />
-                )}
-              </SettingsRow>
+              <VendorSyncItemRow
+                key={item.key}
+                label={item.name}
+                conclusion={mcpSyncConclusion(item, isChecked)}
+                checked={isChecked}
+                disabled={applying}
+                expanded={expandedKeys.has(rowKey)}
+                onToggleExpand={() => toggleExpanded(rowKey)}
+                onCheckedChange={(on) => toggleMcp(item.key, on)}
+                details={
+                  <>
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="shrink-0 font-medium text-foreground">{item.transport}</span>
+                      <span className="font-mono text-muted-foreground break-words [overflow-wrap:anywhere]">
+                        {item.maskedTarget}
+                      </span>
+                    </div>
+                    {item.maskedAuth.length > 0 && (
+                      <div className="font-mono text-muted-foreground break-words [overflow-wrap:anywhere]">
+                        {item.maskedAuth.join(", ")}
+                      </div>
+                    )}
+                    {item.hostBound && (
+                      <div className="grid grid-cols-1 gap-0.5 text-muted-foreground">
+                        {hostBoundOrigin && <span className="font-medium text-foreground">{hostBoundOrigin}</span>}
+                        <span>{item.hostBound.reason}</span>
+                      </div>
+                    )}
+                    <VendorSyncProviderBreakdown entries={mcpSyncDisplayBadges(item, isChecked)} />
+                  </>
+                }
+              />
             );
           })}
         </SettingsGroup>
@@ -128,37 +222,31 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
         <SettingsGroup title="Skills">
           {preview.skills.map((item) => {
             const isChecked = checkedSkills.has(item.key);
-            const willRemove = skillWillBeRemovedOnSync(item);
-            const detail = (
-              <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-xs bg-panel px-2 py-0.5 text-xs text-muted-foreground">
-                    {item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")}
-                  </span>
-                  <span className="font-mono text-xs break-words [overflow-wrap:anywhere]">{item.sourcePath}</span>
-                </div>
-                {!isChecked && (
-                  willRemove ? (
-                    <span className="text-xs text-danger">Will be removed on sync</span>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">Skipped on sync</span>
-                  )
-                )}
-                <VendorSyncBadges badges={skillSyncDisplayBadges(item, isChecked)} />
-              </div>
-            );
+            const rowKey = `skill:${item.key}`;
             return (
-              <SettingsRow key={item.key} label={item.name} detail={detail}>
-                {(id) => (
-                  <Switch
-                    id={id}
-                    aria-label={item.name}
-                    checked={isChecked}
-                    disabled={applying}
-                    onCheckedChange={(on) => toggleSkill(item.key, on)}
-                  />
-                )}
-              </SettingsRow>
+              <VendorSyncItemRow
+                key={item.key}
+                label={item.name}
+                conclusion={skillSyncConclusion(item, isChecked)}
+                checked={isChecked}
+                disabled={applying}
+                expanded={expandedKeys.has(rowKey)}
+                onToggleExpand={() => toggleExpanded(rowKey)}
+                onCheckedChange={(on) => toggleSkill(item.key, on)}
+                details={
+                  <>
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="shrink-0 font-medium text-foreground">
+                        {item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")}
+                      </span>
+                      <span className="font-mono text-muted-foreground break-words [overflow-wrap:anywhere]">
+                        {item.sourcePath}
+                      </span>
+                    </div>
+                    <VendorSyncProviderBreakdown entries={skillSyncDisplayBadges(item, isChecked)} />
+                  </>
+                }
+              />
             );
           })}
         </SettingsGroup>
@@ -166,21 +254,20 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
 
       {preview.nonSyncable.length > 0 && (
         <SettingsGroup title="Cloud connectors">
-          {preview.nonSyncable.map((item) => {
-            const detail = (
-              <div className="flex flex-col gap-1">
-                <span className="inline-flex w-fit items-center rounded-xs bg-panel px-2.5 py-0.5 text-xs font-medium text-foreground">
-                  {item.vendorLabel}
+          {preview.nonSyncable.map((item) => (
+            <div key={item.key} data-slot="settings-row" className="py-1.5">
+              <div className="flex min-h-5.5 items-baseline justify-between gap-3">
+                <span title={item.name} className="min-w-0 truncate text-minor font-medium text-foreground">
+                  {item.name}
                 </span>
-                <span>{item.reason}</span>
+                <ReadonlyValue>Not syncable</ReadonlyValue>
               </div>
-            );
-            return (
-              <SettingsRow key={item.key} label={item.name} detail={detail}>
-                {(id) => <ReadonlyValue id={id}>Not syncable</ReadonlyValue>}
-              </SettingsRow>
-            );
-          })}
+              <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
+                <span className="mr-1.5 font-medium text-foreground">{item.vendorLabel}</span>
+                <span>{item.reason}</span>
+              </p>
+            </div>
+          ))}
         </SettingsGroup>
       )}
     </>

@@ -496,8 +496,6 @@ export function useCachedBrowserSessionsSummary(): BrowserSessionsSummary {
 
 export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
 
-export const DEFAULT_VENDOR_SYNC_DETAIL = "Merge MCP servers and skills across installed providers";
-
 export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string {
   const parts: string[] = [];
   if (result.syncedMcpCount > 0) parts.push(`${result.syncedMcpCount} MCP synced`);
@@ -666,7 +664,6 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     checkedMcp,
     checkedSkills,
     lastSummary,
-    summary: lastSummary ?? DEFAULT_VENDOR_SYNC_DETAIL,
     scanning: scanMutation.isPending && scanMatches,
     applying,
     scanError,

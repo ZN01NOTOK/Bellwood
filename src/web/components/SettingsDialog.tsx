@@ -1,5 +1,5 @@
 import { Blocks, Cable, MessageSquare, Monitor, Server, Settings, Shield, X, type Icon } from "../ui/icons.ts";
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ComputerRenameApi } from "../settings-drafts.ts";
 import type { NotifySettings } from "../notify.ts";
@@ -74,7 +74,31 @@ export function SettingsDialog({
   const sections = SECTIONS.filter((s) => s.id !== "computers" || devices !== null);
   const effectiveSection = section ?? (devices === null ? "general" : "computers");
   const resourcesSummary = useCachedResourcesSummary();
-  const mousedownWasActiveRef = useRef<boolean | null>(null);
+  const pressedTabRef = useRef<{ id: SettingsDialogSection; wasActive: boolean; el: HTMLElement } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      pressedTabRef.current = null;
+      return;
+    }
+    const clear = () => {
+      pressedTabRef.current = null;
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      const pressed = pressedTabRef.current;
+      if (pressed !== null && !(event.target instanceof Node && pressed.el.contains(event.target))) {
+        pressedTabRef.current = null;
+      }
+    };
+    window.addEventListener("blur", clear);
+    document.addEventListener("pointercancel", clear);
+    document.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("pointercancel", clear);
+      document.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [open]);
 
   const content: Record<SettingsDialogSection, ReactNode> = {
     general: (
@@ -139,12 +163,19 @@ export function SettingsDialog({
                 <TabsTrigger
                   key={id}
                   value={id}
-                  onMouseDownCapture={() => {
-                    mousedownWasActiveRef.current = effectiveSection === id;
+                  onMouseDownCapture={(event) => {
+                    pressedTabRef.current = { id, wasActive: effectiveSection === id, el: event.currentTarget };
+                  }}
+                  onPointerCancel={() => {
+                    pressedTabRef.current = null;
+                  }}
+                  onKeyDown={() => {
+                    pressedTabRef.current = null;
                   }}
                   onClick={() => {
-                    const wasActive = mousedownWasActiveRef.current ?? effectiveSection === id;
-                    mousedownWasActiveRef.current = null;
+                    const pressed = pressedTabRef.current;
+                    pressedTabRef.current = null;
+                    const wasActive = pressed !== null && pressed.id === id ? pressed.wasActive : effectiveSection === id;
                     if (id === "providers" && wasActive) {
                       document.dispatchEvent(new CustomEvent("settings-providers-reset"));
                     }

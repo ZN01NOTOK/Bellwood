@@ -316,17 +316,19 @@ describe("子页", () => {
     api.install();
     renderSettings("#/settings/vendor-sync");
     expect(api.calls).toEqual([]);
+    expect(screen.queryByText("Merge MCP servers and skills across installed providers")).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
     const mcp = await screen.findByRole("region", { name: "MCP servers" });
     expect(screen.getByRole("region", { name: "Skills" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Cloud connectors" })).toHaveTextContent("Not syncable");
-    expect(within(mcp).getByText("Codex")).toBeInTheDocument();
+    expect(within(mcp).getByText("Add to Codex")).toBeInTheDocument();
+    expect(within(mcp).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     const linear = within(mcp).getByRole("switch", { name: "linear" });
     fireEvent.click(linear);
     expect(linear).toHaveAttribute("aria-checked", "false");
-    expect(within(mcp).getByText("Will be removed on sync")).toBeInTheDocument();
+    expect(within(mcp).getByText("Remove on sync")).toHaveClass("text-danger");
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove & sync" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
@@ -379,14 +381,16 @@ describe("子页", () => {
     const mcp = await screen.findByRole("region", { name: "MCP servers" });
     const sw = within(mcp).getByRole("switch", { name: "node_repl" });
     expect(sw).toHaveAttribute("aria-checked", "false");
-    expect(within(mcp).getByText("From Codex")).toBeInTheDocument();
-    expect(within(mcp).getByText("ChatGPT app")).toBeInTheDocument();
-    expect(within(mcp).queryByText("Will be removed on sync")).toBeNull();
+    expect(within(mcp).getByText("Not synced (ChatGPT app)")).toBeInTheDocument();
+    expect(within(mcp).queryByText("From Codex, ChatGPT app")).toBeNull();
+    fireEvent.click(within(mcp).getByRole("button", { name: /node_repl/ }));
+    expect(within(mcp).getByText("From Codex, ChatGPT app")).toBeInTheDocument();
     expect(within(mcp).getByText("Synced")).toBeInTheDocument();
     expect(within(mcp).queryByText("Add")).toBeNull();
 
     fireEvent.click(sw);
     expect(sw).toHaveAttribute("aria-checked", "true");
+    expect(within(mcp).getByText("Add to Claude Code")).toBeInTheDocument();
     expect(within(mcp).getByText("Add")).toBeInTheDocument();
   });
 
@@ -999,6 +1003,8 @@ describe("Updates page", () => {
     expect(mcp.querySelector(".break-all")).toBeNull();
 
     fireEvent.click(within(mcp).getByRole("switch", { name: "filesystem" }));
+    expect(within(mcp).getByText("Remove from Codex")).toHaveClass("text-danger");
+    fireEvent.click(within(mcp).getByRole("button", { name: /filesystem/ }));
     expect(within(mcp).getByText("Remove")).toBeInTheDocument();
     expect(within(mcp).queryByText("Synced")).toBeNull();
     expect(within(mcp).queryByText("Add")).toBeNull();
@@ -1006,6 +1012,8 @@ describe("Updates page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(0);
     const confirmBtn = screen.getByRole("button", { name: "Remove & sync" });
+    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line"]));
+    expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
     const cancelBtn = screen.getByRole("button", { name: "Cancel" });
     expect(confirmBtn.compareDocumentPosition(cancelBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 

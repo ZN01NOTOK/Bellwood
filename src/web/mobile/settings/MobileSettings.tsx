@@ -4,6 +4,7 @@ import type { SettingsBodies } from "../../components/SettingsDialog.tsx";
 import type { ComputerRenameApi } from "../../settings-drafts.ts";
 import { SettingsGroup } from "../../components/SettingsList.tsx";
 import { UpdateSettings } from "../../components/UpdateSettings.tsx";
+import { VendorSyncRescanAction } from "../../components/VendorSyncSettings.tsx";
 import { formatQuotaReset } from "../../format.ts";
 import { cn } from "../../lib/utils.ts";
 import type { NotifySettings } from "../../notify.ts";
@@ -54,6 +55,7 @@ interface SubpageContext {
 interface SubpageSpec {
   title: string;
   bare?: boolean;
+  action?: (ctx: SubpageContext) => ReactNode;
   render: (ctx: SubpageContext) => ReactNode;
   footer?: (ctx: SubpageContext) => ReactNode;
 }
@@ -79,6 +81,7 @@ const SUBPAGES: Record<SettingsSection, SubpageSpec> = {
   },
   "vendor-sync": {
     title: "Vendor sync",
+    action: (ctx) => (ctx.vendor.preview !== null ? <VendorSyncRescanAction vendor={ctx.vendor} /> : undefined),
     render: (ctx) => <VendorSyncPage vendor={ctx.vendor} />,
     footer: (ctx) => (ctx.vendor.preview === null ? null : <VendorSyncFooter vendor={ctx.vendor} />),
   },
@@ -251,7 +254,7 @@ export const MobileSettings = memo(function MobileSettings({
         spec.bare ? (
           spec.render(ctx)
         ) : (
-          <SettingsPage key={section} title={spec.title} onBack={onBack} footer={spec.footer?.(ctx)}>
+          <SettingsPage key={section} title={spec.title} action={spec.action?.(ctx)} onBack={onBack} footer={spec.footer?.(ctx)}>
             {spec.render(ctx)}
           </SettingsPage>
         )

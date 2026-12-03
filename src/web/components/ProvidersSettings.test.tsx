@@ -2032,10 +2032,19 @@ describe("桌面端 Settings → Providers", () => {
 
     await user.click(screen.getByRole("tab", { name: "Computers" }));
     expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "Providers" }));
+
+    const providersTab = screen.getByRole("tab", { name: "Providers" });
+    fireEvent.mouseDown(providersTab);
+    fireEvent.mouseUp(document.body);
+
     const providersAgain = await screen.findByRole("tabpanel", { name: "Providers" });
     expect(within(providersAgain).queryByRole("region", { name: "Vendor sync" })).toBeNull();
     expect(await within(providersAgain).findByTestId(`provider-row-${v1}`)).toBeVisible();
+
+    await user.click(within(within(providersAgain).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    expect(await within(providersAgain).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    fireEvent.click(providersTab);
+    await waitFor(() => expect(within(providersAgain).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
   });
 
   it("P1-6: surfaces specific English 400 API-key errors and English unknown-computer error without Chinese fallback", async () => {

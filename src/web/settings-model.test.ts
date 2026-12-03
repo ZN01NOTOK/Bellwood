@@ -45,7 +45,9 @@ import {
 } from "./settings-model.ts";
 import {
   formatVendorSyncRemovalConfirm,
+  mcpSyncConclusion,
   mcpSyncDisplayBadges,
+  skillSyncConclusion,
   skillSyncDisplayBadges,
   vendorSyncRemovalSummary,
 } from "./vendor-sync-view.ts";
@@ -1312,6 +1314,51 @@ describe("Providers 摘要 WeakMap 缓存与登录方法纯函数", () => {
     expect(formatVendorSyncRemovalConfirm(both)).toBe("Remove 1 MCP server and 1 skill from provider configs?");
     const onlyMcp = vendorSyncRemovalSummary(preview, new Set(), new Set(["global:review"]));
     expect(formatVendorSyncRemovalConfirm(onlyMcp)).toBe("Remove 1 MCP server from provider configs?");
+
+    expect(mcpSyncConclusion(mcp, true)).toBe(mcpSyncConclusion(mcp, true));
+    expect(mcpSyncConclusion(mcp, true)).toEqual({ text: "Add to Claude Code", tone: "muted" });
+    expect(mcpSyncConclusion(mcp, false)).toBe(mcpSyncConclusion(mcp, false));
+    expect(mcpSyncConclusion(mcp, false)).toEqual({ text: "Remove from Codex, Cursor", tone: "danger" });
+
+    const manyMcp = {
+      ...mcp,
+      vendors: [
+        { vendor: "claude" as const, label: "Claude Code", status: "will_add" as const },
+        { vendor: "agy" as const, label: "Antigravity", status: "will_add" as const },
+        { vendor: "cursor" as const, label: "Cursor", status: "will_add" as const },
+        { vendor: "codex" as const, label: "Codex", status: "present" as const },
+        { vendor: "pi" as const, label: "Pi", status: "present" as const },
+        { vendor: "deepseek" as const, label: "DeepSeek", status: "kept" as const },
+      ],
+    };
+    expect(mcpSyncConclusion(manyMcp, true)).toEqual({ text: "Add to 3 providers", tone: "muted" });
+    expect(mcpSyncConclusion(manyMcp, false)).toEqual({ text: "Remove from 3 providers", tone: "danger" });
+
+    const syncedMcp = { ...mcp, vendors: [{ vendor: "codex" as const, label: "Codex", status: "present" as const }] };
+    expect(mcpSyncConclusion(syncedMcp, true)).toEqual({ text: "All synced", tone: "muted" });
+
+    const hostMcp = {
+      ...mcp,
+      hostBound: {
+        app: "ChatGPT",
+        sources: [{ vendor: "codex" as const, label: "Codex" }],
+        reason: "Runs from inside the ChatGPT app",
+      },
+    };
+    expect(mcpSyncConclusion(hostMcp, false)).toEqual({ text: "Not synced (ChatGPT app)", tone: "muted" });
+    expect(mcpSyncConclusion(hostMcp, true)).toEqual({ text: "Add to Claude Code", tone: "muted" });
+
+    expect(skillSyncConclusion(skill, true)).toBe(skillSyncConclusion(skill, true));
+    expect(skillSyncConclusion(skill, true)).toEqual({ text: "Add to Antigravity", tone: "muted" });
+    expect(skillSyncConclusion(skill, false)).toBe(skillSyncConclusion(skill, false));
+    expect(skillSyncConclusion(skill, false)).toEqual({ text: "Remove from Claude Code", tone: "danger" });
+
+    const nonRemovableSkill = {
+      ...skill,
+      vendors: [{ vendor: "codex" as const, label: "Codex", status: "native" as const }],
+    };
+    expect(skillSyncConclusion(nonRemovableSkill, true)).toEqual({ text: "All synced", tone: "muted" });
+    expect(skillSyncConclusion(nonRemovableSkill, false)).toEqual({ text: "Not synced", tone: "muted" });
   });
 
   it("webErrorText formats English API errors without Chinese fallbacks and splitAccountSummaryParts removes U+00B7", () => {

@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, X } from "../ui/icons.ts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { AgentVendor, ProviderStatusItem } from "../../shared/index.ts";
 import type { DeviceKey } from "../devices.ts";
 import type { ErrorLike } from "../format.ts";
@@ -29,7 +29,7 @@ import {
 } from "./ProviderDetailPanels.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRow } from "./VendorSyncSettings.tsx";
+import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
 
 function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   const status = model.status;
@@ -356,11 +356,13 @@ function detailLabelsOf(detail: ActiveDetail): {
 function DesktopProvidersHeader({
   drillBackLabel,
   drillTitle,
+  action,
   onDrillBack,
   onClose,
 }: {
   drillBackLabel: string | null;
   drillTitle: string | null;
+  action?: ReactNode;
   onDrillBack: () => void;
   onClose?: () => void;
 }) {
@@ -395,6 +397,7 @@ function DesktopProvidersHeader({
       ) : (
         <h2 className="min-w-0 flex-1 truncate text-title font-semibold">Providers</h2>
       )}
+      {action}
       {onClose !== undefined && (
         <Button type="button" data-no-drag variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
           <X aria-hidden="true" />
@@ -409,12 +412,14 @@ function MobileProvidersHeader({
   title,
   drilled,
   preserveTitle = false,
+  action,
   onBack,
 }: {
   backLabel: string;
   title: string;
   drilled: boolean;
   preserveTitle?: boolean;
+  action?: ReactNode;
   onBack?: () => void;
 }) {
   if (!drilled) {
@@ -463,6 +468,7 @@ function MobileProvidersHeader({
       >
         {title}
       </h1>
+      {action !== undefined && <span className="ml-auto shrink-0">{action}</span>}
     </header>
   );
 }
@@ -470,11 +476,13 @@ function MobileProvidersHeader({
 function SplitDetailHeader({
   title,
   backLabel,
+  action,
   onBack,
   onDone,
 }: {
   title: string;
   backLabel: string | null;
+  action?: ReactNode;
   onBack: () => void;
   onDone: () => void;
 }) {
@@ -507,9 +515,12 @@ function SplitDetailHeader({
           {title}
         </h3>
       </div>
-      <InfoAction className="shrink-0" onClick={onDone}>
-        Done
-      </InfoAction>
+      <div className="flex shrink-0 items-center gap-4">
+        {action}
+        <InfoAction className="shrink-0" onClick={onDone}>
+          Done
+        </InfoAction>
+      </div>
     </header>
   );
 }
@@ -641,6 +652,7 @@ function ProvidersDetailPane({
         <SplitDetailHeader
           title={labels.splitTitle}
           backLabel={labels.splitBackLabel}
+          action={activeDetail.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
           onBack={onStepBack}
           onDone={onCloseDetail}
         />
@@ -946,12 +958,14 @@ export function ProvidersSettings({
           title={drillActive && labels ? labels.drillTitle : "Providers"}
           drilled={drillActive}
           preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
+          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
           onBack={drillActive ? () => stepBack(true) : onBack}
         />
       ) : (
         <DesktopProvidersHeader
           drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
           drillTitle={drillActive && labels ? labels.drillTitle : null}
+          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
           onDrillBack={() => stepBack(true)}
           onClose={handleCloseSettings}
         />

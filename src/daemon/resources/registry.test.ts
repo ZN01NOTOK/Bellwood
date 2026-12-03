@@ -1252,7 +1252,7 @@ describe("RESOURCE_REGISTRY structural guard", () => {
     }
   });
 
-  it("blocks node:module, Module.createRequire, getBuiltinModule, bare require, and dynamic imports outside allowlists and restricts allowlisted loaders", () => {
+  it("blocks node:module, Module.createRequire, getBuiltinModule, bare require, and dynamic imports outside allowlists", () => {
     const sample = new Map<string, string>([
       ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const esmRequire = createRequire(import.meta.url); export const load = () => esmRequire("@lydell/node-pty");'],
       ["src/daemon/platform/win32/mxc-readonly.ts", 'import { createRequire } from "node:module"; const esmRequire = createRequire(import.meta.url); export const load = () => esmRequire("@microsoft/mxc-sdk/v1");'],
@@ -1274,12 +1274,14 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/provider-manager/bad-builtin-split.ts", 'export const run = () => process["getBuiltin" + "Module"]("node:child_process");'],
       ["src/daemon/provider-manager/bad-builtin-dynamic.ts", 'export const run = (k: string) => (process as unknown as Record<string, (s: string) => unknown>)[k]("node:child_process");'],
       ["src/daemon/provider-manager/bad-builtin-import.ts", 'import { getBuiltinModule } from "node:process"; export const run = () => getBuiltinModule("node:child_process");'],
+      ["src/daemon/provider-manager/bad-builtin-instantiated.ts", 'const loadCp = process.getBuiltinModule<"node:child_process">; export const run = () => loadCp("node:child_process");'],
       ["src/daemon/provider-manager/bad-builtin-ns.ts", 'import * as proc from "node:process"; export const run = () => proc.default.getBuiltinModule("node:child_process");'],
     ]);
     expect(findDynamicModuleLoaderViolations(sample)).toEqual([
       "src/daemon/provider-manager/bad-bare-require.ts calls bare require(node:module)",
       "src/daemon/provider-manager/bad-builtin-dynamic.ts references getBuiltinModule",
       "src/daemon/provider-manager/bad-builtin-import.ts references getBuiltinModule",
+      "src/daemon/provider-manager/bad-builtin-instantiated.ts references getBuiltinModule",
       "src/daemon/provider-manager/bad-builtin-ns.ts references getBuiltinModule",
       "src/daemon/provider-manager/bad-builtin-split.ts references getBuiltinModule",
       "src/daemon/provider-manager/bad-builtin.ts references getBuiltinModule",
@@ -1294,7 +1296,9 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       "src/daemon/provider-manager/bad-reexport-all.ts re-exports module",
       "src/daemon/provider-manager/bad-reexport.ts re-exports node:module",
     ]);
+  });
 
+  it("restricts allowlisted node:module loaders to their declared native packages and rejects aliased or instantiated handles", () => {
     const allowlistAbuse: [string, string, string][] = [
       ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const r = createRequire(import.meta.url); export const x = () => r("node:child_process");', "loads disallowed module node:child_process via createRequire"],
       ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const r = createRequire(import.meta.url); export const x = () => r("@larksuiteoapi/node-sdk");', "loads disallowed module @larksuiteoapi/node-sdk via createRequire"],
@@ -1302,6 +1306,9 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const r = createRequire(import.meta.url); export const x = (s: string) => r(s);', "loads disallowed module <dynamic> via createRequire"],
       ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; export const r = createRequire(import.meta.url);', "lets createRequire(...) escape"],
       ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const r = createRequire(import.meta.url); export const copy = r;', "aliases or escapes r"],
+      ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const esmRequire = createRequire(import.meta.url); export const sneaky = (esmRequire as <T>(id: string) => T)<typeof import("node:child_process")>;', "aliases or escapes esmRequire"],
+      ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const esmRequire = createRequire(import.meta.url); export const sneaky = () => ((esmRequire as <T>(id: string) => T)<typeof import("node:child_process")>)("node:child_process");', "loads disallowed module node:child_process via createRequire"],
+      ["src/daemon/platform/pty.ts", 'import { createRequire } from "node:module"; const r = (createRequire(import.meta.url) as <T>(id: string) => T)<typeof import("node:child_process")>; export const sneaky = () => r("node:child_process");', "loads disallowed module node:child_process via createRequire"],
       ["src/daemon/platform/pty.ts", 'import { Module } from "node:module"; export const x = () => Module.createRequire(import.meta.url)("node:child_process");', "imports disallowed binding from node:module"],
       ["src/daemon/platform/pty.ts", 'export const x = () => process.getBuiltinModule("node:child_process");', "references getBuiltinModule"],
       ["src/daemon/platform/win32/mxc-readonly.ts", 'import { createRequire } from "node:module"; const r = createRequire(import.meta.url); export const x = () => r("@lydell/node-pty");', "loads disallowed module @lydell/node-pty via createRequire"],
@@ -1382,6 +1389,8 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/provider-manager/ns-dynamic-index.ts", 'import * as plat from "../platform/index.ts"; export function f(k: "spawnOwnedProcess") { return plat[k]("echo", ["hi"]); }'],
       ["src/daemon/provider-manager/ns-computed-value-alias.ts", 'import * as plat from "../platform/index.ts"; export function f() { const fn = plat["spawnOwnedProcess"]; return fn("echo", ["hi"]); }'],
       ["src/daemon/provider-manager/value-alias.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; export function f() { const fn = spawnOwnedProcess; return fn("echo", ["hi"]); }'],
+      ["src/daemon/provider-manager/instantiated-alias.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; export function f() { const fn = (spawnOwnedProcess as <T>(...a: Parameters<typeof spawnOwnedProcess>) => ReturnType<typeof spawnOwnedProcess>)<void>; return fn("echo", ["hi"]); }'],
+      ["src/daemon/provider-manager/instantiated-call.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; export function f() { return ((spawnOwnedProcess as <T>(...a: Parameters<typeof spawnOwnedProcess>) => ReturnType<typeof spawnOwnedProcess>)<void>)("echo", ["hi"]); }'],
       ["src/daemon/provider-manager/spread-override.ts", 'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f(extra: Record<string, boolean>) { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x", { detached, ...extra }); }'],
     ]);
     expect(findUntrackedSpawnOwnedProcessCalls(sample)).toEqual([
@@ -1389,6 +1398,8 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       "src/daemon/provider-manager/conditional-track.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
       "src/daemon/provider-manager/dyn-import-spawn.ts dynamically loads spawnOwnedProcess from src/daemon/platform/index.ts",
       "src/daemon/provider-manager/fake-track.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/instantiated-alias.ts:1 passes or aliases spawnOwnedProcess as a value instead of calling and tracking it directly",
+      "src/daemon/provider-manager/instantiated-call.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
       "src/daemon/provider-manager/missing-detached.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
       "src/daemon/provider-manager/ns-alias.ts:1 aliases, destructures, or dynamically indexes a module namespace exporting spawnOwnedProcess",
       "src/daemon/provider-manager/ns-computed-untracked.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
@@ -1490,6 +1501,7 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/feishu/bad-reexport.ts", 'export { createFeishuSdkTransport } from "./sdk.ts";'],
       ["src/daemon/feishu/bad-top-level-dyn.ts", 'void import("./sdk.ts"); export const x = 1;'],
       ["src/daemon/feishu/bad-top-level-iife.ts", 'void (async () => { await import("./sdk.js"); })(); export const x = 1;'],
+      ["src/daemon/feishu/bad-top-level-iife-instantiated.ts", 'void (((async () => { await import("./sdk.js"); }) as <T>() => Promise<void>)<void>)(); export const x = 1;'],
       ["src/daemon/daemon.ts", 'import { registerFeishuApp } from "./feishu/sdk.ts"; export const x = registerFeishuApp;'],
       ["src/daemon/bad-daemon-top-dyn.ts", 'export const sdkPromise = import("./feishu/sdk.ts");'],
     ]);
@@ -1506,6 +1518,7 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       "src/daemon/feishu/bad-subpath-import.ts imports @larksuiteoapi/node-sdk/lib/index.js outside src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-subpath-reexport.ts re-exports @larksuiteoapi/node-sdk/lib/index.js outside src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-top-level-dyn.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
+      "src/daemon/feishu/bad-top-level-iife-instantiated.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
       "src/daemon/feishu/bad-top-level-iife.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
     ]);
   });

@@ -128,6 +128,7 @@ describe("startDaemonResources", () => {
       ledger,
       worktrees: {
         runOnce: async () => [],
+        scheduleReviewCleanup: () => {},
         inspectHeldWorktrees: async () => [],
         discardWorktree: async () => ({ removedBytes: 0 }),
         stop: async () => {},

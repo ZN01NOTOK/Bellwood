@@ -2,16 +2,33 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { createStore } from "zustand";
 import { describe, expect, it, vi } from "vitest";
-import { AGENT_VENDORS, HEALTH_FAILURE_THRESHOLD, VENDOR_FAILURE_SIGNS, type AgentVendor, type Message, type SessionState } from "../shared/index.ts";
+import {
+  AGENT_VENDORS,
+  DriverError,
+  HEALTH_FAILURE_THRESHOLD,
+  VENDOR_FAILURE_SIGNS,
+  serverInfoFor,
+  type AgentVendor,
+  type Message,
+  type RouterCommandRecord,
+  type SessionState,
+  type WorkerPick,
+} from "../shared/index.ts";
+import { WIN32_READONLY_NEEDS_MXC_MESSAGE, WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../shared/errors.ts";
 import { localClient } from "./client.ts";
 import { ForwardReply } from "./components/ForwardReply.tsx";
+import { MessageBubble, type MessageActions } from "./components/Messages.tsx";
 import { Notices } from "./components/Notices.tsx";
+import { RouterTurnRow } from "./components/RouterTurnRow.tsx";
 import { ThreadCard } from "./components/ThreadCard.tsx";
+import { WorkerConversation } from "./components/WorkerConversation.tsx";
+import { DeviceScope } from "./device-scope.tsx";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
-import type { RouterTurnDestination } from "./router-stream.ts";
-import { failingHealthForConversation, messageVendorOf } from "./selectors.ts";
+import type { RouterTurnDestination, RouterTurnEntry } from "./router-stream.ts";
+import { failingHealthForConversation, messageVendorOf, type WorkerOutcome } from "./selectors.ts";
 import { applyChange, initialState, type ConversationView, type HubState } from "./state.ts";
 import { describeSystemEvent } from "./system-events.ts";
+import type { DraftSlot, StagedFiles } from "./upload.ts";
 import {
   healthChange,
   makeConversation,
@@ -23,10 +40,58 @@ import {
   makeSystemMessage,
   makeToolMessage,
   makeUserMessage,
+  makeWorkerConversation,
   makeWorkerLine,
   messageChange,
   sessionChange,
 } from "./test-utils.ts";
+
+function emptyDraftSlot(): DraftSlot {
+  const store = createStore<string>(() => "");
+  const pick = createStore<WorkerPick | null>(() => null);
+  const target = createStore<string | null>(() => null);
+  const focusRev = createStore<number>(() => 0);
+  return {
+    store,
+    get: () => store.getState(),
+    set: (value) => store.setState(value),
+    clearIfMatch: () => {},
+    subscribe: (listener) => store.subscribe(listener),
+    pick,
+    getPick: () => pick.getState(),
+    setPick: (next) => pick.setState(next),
+    clearPickIfMatch: () => {},
+    target,
+    getTarget: () => target.getState(),
+    setTarget: (key) => target.setState(key),
+    clearTargetIfMatch: () => {},
+    focusRev,
+    restore: () => {},
+  };
+}
+
+function emptyStagedFiles(): StagedFiles {
+  return {
+    files: [],
+    busy: false,
+    notice: null,
+    add: () => {},
+    remove: () => {},
+    removeSent: () => {},
+    dismissNotice: () => {},
+    track: () => {},
+  };
+}
+
+function noopActions(vendorOf?: MessageActions["vendorOf"]): MessageActions {
+  return {
+    retry: {},
+    onOpenWorker: () => {},
+    onRetryMessage: () => {},
+    onRevertPersona: () => Promise.resolve(),
+    ...(vendorOf ? { vendorOf } : {}),
+  };
+}
 
 describe("vendor error attribution and health alerts (web acceptance)", () => {
   it("renders Antigravity instead of Claude for an agy driver failure and vendor-neutral text when unattributed or corrupt", () => {
@@ -396,5 +461,209 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
       );
       expect(screen.getByRole("alert")).toHaveAttribute("data-severity", "error");
     });
+  });
+
+  it("renders Windows MXC and OS sandbox errors verbatim across Notices, ForwardReply, MessageBubble, ThreadCard, WorkerConversation, RouterTurnRow, and system events", () => {
+    const win32MxcMessage = WIN32_READONLY_NEEDS_MXC_MESSAGE;
+    const osSandboxMessage = WORKER_NEEDS_OS_SANDBOX_MESSAGE;
+    const mxcRaw = String(new DriverError("win32_mxc_unavailable", win32MxcMessage, "agy")).replace(/^DriverError:\s*/, "");
+    const osRaw = String(new DriverError("sandbox_unavailable", osSandboxMessage, "pi")).replace(/^DriverError:\s*/, "");
+
+    for (const vendor of AGENT_VENDORS) {
+      const { rerender, unmount } = render(
+        <Notices
+          health={[makeHealth({ module: "driver", vendor, consecutiveFailures: 1, lastError: mxcRaw })]}
+          reconnecting={false}
+          onManageProviders={() => {}}
+        />,
+      );
+      expect(screen.getByRole("alert"), vendor).toHaveTextContent(win32MxcMessage);
+      expect(screen.getByRole("alert"), vendor).not.toHaveTextContent("没能启动");
+      expect(screen.queryByRole("button", { name: "Manage providers…" }), vendor).toBeNull();
+
+      rerender(
+        <Notices
+          health={[makeHealth({ module: "driver", vendor, consecutiveFailures: 1, lastError: osRaw })]}
+          reconnecting={false}
+          onManageProviders={() => {}}
+        />,
+      );
+      expect(screen.getByRole("alert"), vendor).toHaveTextContent(osSandboxMessage);
+      expect(screen.getByRole("alert"), vendor).not.toHaveTextContent("没能启动");
+      expect(screen.queryByRole("button", { name: "Manage providers…" }), vendor).toBeNull();
+      unmount();
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dest: RouterTurnDestination = {
+      key: "local:c:1:0",
+      deviceKey: "",
+      deviceName: "WinPC",
+      self: true,
+      worker: false,
+      conversationId: 1,
+      name: "项目经理",
+      projectName: "Repo",
+      pmId: 1,
+      opLabel: null,
+      forwardMessageId: 10,
+    };
+    const mxcStore = createStore<HubState>(() => ({
+      ...initialState,
+      phase: "ready",
+      connection: "open",
+      sessions: [makeSession({ sessionId: 50, conversationId: 1, vendor: "agy" })],
+      conversations: {
+        1: {
+          conversation: makeConversation({ id: 1 }),
+          messages: [makeUserMessage({ id: 10, sessionId: 50, status: "failed", failureReason: mxcRaw })],
+          hasMore: false,
+        },
+      },
+    }));
+    const fwdView = render(
+      <QueryClientProvider client={qc}>
+        <ForwardReply dest={dest} stores={(k) => (k === "" ? mxcStore : null)} client={localClient} onOpenConversation={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(win32MxcMessage)).toBeInTheDocument();
+    expect(screen.queryByText(/没能启动/)).toBeNull();
+    fwdView.unmount();
+
+    const msgView = render(
+      <MessageBubble
+        message={makeUserMessage({ id: 11, conversationId: 1, sessionId: 50, status: "failed", failureReason: mxcRaw })}
+        identity={{ name: "项目经理", look: { fruit: "peach", color: "peach" } }}
+        head={false}
+        actions={noopActions(() => "agy")}
+      />,
+    );
+    expect(msgView.container.querySelector("[data-unsent]")?.getAttribute("title")).toContain(win32MxcMessage);
+    expect(msgView.container.querySelector("[data-unsent]")?.getAttribute("title")).not.toContain("没能启动");
+    msgView.unmount();
+
+    const cardView = render(
+      <ThreadCard
+        line={{
+          workerId: 7,
+          workerConversationId: 70,
+          title: "只读检查",
+          readonly: true,
+          event: "turn_failed",
+          status: null,
+          summary: mxcRaw,
+          vendor: "agy",
+        }}
+        look={{ fruit: "peach", color: "peach" }}
+        open={false}
+        onOpen={() => {}}
+      />,
+    );
+    expect(screen.getByRole("button").getAttribute("aria-label")).toContain(win32MxcMessage);
+    expect(screen.getByRole("button").getAttribute("aria-label")).not.toContain("没能启动");
+    cardView.unmount();
+
+    const outcome: WorkerOutcome = {
+      id: 99,
+      at: 20_000,
+      line: makeWorkerLine({
+        id: 99,
+        conversationId: 1,
+        line: { workerId: 7, workerConversationId: 70, title: "只读检查", event: "turn_failed", summary: mxcRaw, vendor: "agy" },
+      }).meta as WorkerOutcome["line"],
+      reportBody: null,
+    };
+    const workerView = render(
+      <DeviceScope client={localClient} server={serverInfoFor("win32")}>
+        <WorkerConversation
+          title="只读检查"
+          phase="open"
+          pm={{ name: "项目经理", look: { fruit: "peach", color: "peach" } }}
+          outcomes={[outcome]}
+          view={{ conversation: makeWorkerConversation({ id: 70, pmId: 1, title: "只读检查" }), messages: [], hasMore: false }}
+          pending={[]}
+          session={makeSession({ sessionId: 300, conversationId: 70, vendor: "agy", status: "running", activity: "idle" })}
+          older={undefined}
+          draft={emptyDraftSlot()}
+          staging={emptyStagedFiles()}
+          notices={null}
+          onSend={() => {}}
+          onRetry={() => {}}
+          onStop={() => Promise.resolve()}
+          onLoadOlder={() => {}}
+          actions={noopActions()}
+        />
+      </DeviceScope>,
+    );
+    expect(workerView.container.querySelector("[data-worker-failure='turn_failed']")).toHaveTextContent(win32MxcMessage);
+    expect(workerView.container.querySelector("[data-worker-failure='turn_failed']")).not.toHaveTextContent("没能启动");
+    workerView.unmount();
+
+    const routerError = `${win32MxcMessage}现在可直接用 @设备名/项目名 直通发令，或直接打开对应项目经理会话继续工作。`;
+    const command: RouterCommandRecord = {
+      id: 1,
+      clientId: "c-mxc",
+      inputText: "帮我看下项目进度",
+      vendor: "agy",
+      model: null,
+      effort: null,
+      status: "failed",
+      plan: { intent: "answer", reply: "", actions: [], track: "B", errorRaw: mxcRaw },
+      dispatched: null,
+      error: routerError,
+      durationMs: 12,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const routerEntry: RouterTurnEntry = {
+      kind: "turn",
+      key: "c:1",
+      clientId: "c-mxc",
+      inputText: "帮我看下项目进度",
+      attachments: [],
+      status: "failed",
+      createdAt: 1,
+      live: true,
+      destinations: [],
+      command,
+    };
+    const routerView = render(
+      <RouterTurnRow
+        entry={routerEntry}
+        multiDevice={false}
+        clientForDevice={() => localClient}
+        storeForDevice={() => null}
+        retryPending={false}
+        retryError={undefined}
+        onRetryCommand={() => {}}
+        onRetryUnsent={() => {}}
+        onOpenConversation={() => {}}
+        onOpenWorker={() => {}}
+      />,
+    );
+    expect(screen.getByText(routerError)).toBeInTheDocument();
+    routerView.unmount();
+
+    const handoverEv = describeSystemEvent(
+      makeSystemMessage({
+        id: 100,
+        text: "handover failed",
+        meta: { event: "handover.failed", handoverId: 1, attempt: 1, rawReason: mxcRaw },
+      }),
+      "agy",
+    );
+    expect(handoverEv.text).toContain(win32MxcMessage);
+    expect(handoverEv.text).not.toContain("没能启动");
+
+    const scheduleEv = describeSystemEvent(
+      makeSystemMessage({
+        id: 101,
+        text: "schedule failed",
+        meta: { event: "schedule.failed", scheduleId: 1, name: "巡检", rawReason: mxcRaw, vendor: "agy" },
+      }),
+      "agy",
+    );
+    expect(scheduleEv.text).toContain(win32MxcMessage);
+    expect(scheduleEv.text).not.toContain("没能启动");
   });
 });

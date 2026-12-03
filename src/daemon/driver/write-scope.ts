@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { LRUCache } from "lru-cache";
-import { LOCAL_ERRORS } from "../../shared/errors.ts";
+import { WIN32_READONLY_NEEDS_MXC_MESSAGE, WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../shared/errors.ts";
+export { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../shared/errors.ts";
 import { WIN_PROTECTED_ROOTS_CACHE_MAX } from "../../shared/limits.ts";
 import {
   AGENT_VENDORS,
@@ -78,9 +79,6 @@ export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 export const BWRAP = "bwrap";
 export const FUSA_RUN_EXE = WIN32_KEEP_AWAKE_BIN;
 const BWRAP_PROBE_TIMEOUT_MS = 3_000;
-
-export const WORKER_NEEDS_OS_SANDBOX_MESSAGE =
-  `${LOCAL_ERRORS.sandbox_unavailable.text}（Worker 需要 OS 沙箱强制限制可写与可读范围，不退回规则兜底）。${LOCAL_ERRORS.sandbox_unavailable.hint}。`;
 
 export interface Win32MxcReadonlyProvider {
   available(): boolean;
@@ -867,7 +865,7 @@ const win32Backend: OsSandboxBackend = {
     if (mxc && win32MxcReadonlyAvailable(options)) {
       return mxc.wrapReadonly(base, input, options);
     }
-    throw new DriverError("spawn_failed", WORKER_NEEDS_OS_SANDBOX_MESSAGE);
+    throw new DriverError("win32_mxc_unavailable", WIN32_READONLY_NEEDS_MXC_MESSAGE);
   },
 };
 
@@ -948,7 +946,7 @@ export function spawnInWriteScope(
   const enforcer = WRITE_SCOPE_ENFORCERS[vendor];
   const launch = enforcer.spawnCommand(base, scope, platform, options);
   if (scope !== null && !launch.osSandboxed) {
-    throw new DriverError("spawn_failed", WORKER_NEEDS_OS_SANDBOX_MESSAGE);
+    throw new DriverError("sandbox_unavailable", WORKER_NEEDS_OS_SANDBOX_MESSAGE, vendor);
   }
   return launch;
 }

@@ -206,7 +206,7 @@ describe("osSandboxAvailable（探测与单向缓存）", () => {
 });
 
 describe("spawnInWriteScope", () => {
-  it("没有 OS 沙箱的 Worker：不再退回规则兜底，直接抛 DriverError(spawn_failed) 拒绝启动并提示修复脚本", () => {
+  it("没有 OS 沙箱的 Worker：不再退回规则兜底，直接抛不可重试的 DriverError(sandbox_unavailable) 拒绝启动并提示修复脚本", () => {
     for (const vendor of AGENT_VENDORS) {
       const lines: string[] = [];
       let thrown: unknown;
@@ -216,8 +216,10 @@ describe("spawnInWriteScope", () => {
         thrown = err;
       }
       expect(thrown, vendor).toBeInstanceOf(DriverError);
-      expect((thrown as DriverError).code, vendor).toBe("spawn_failed");
-      expect((thrown as DriverError).message, vendor).toBe(`spawn_failed: ${WORKER_NEEDS_OS_SANDBOX_MESSAGE}`);
+      expect((thrown as DriverError).code, vendor).toBe("sandbox_unavailable");
+      expect((thrown as DriverError).retryable, vendor).toBe(false);
+      expect((thrown as DriverError).vendor, vendor).toBe(vendor);
+      expect((thrown as DriverError).message, vendor).toBe(`sandbox_unavailable: ${WORKER_NEEDS_OS_SANDBOX_MESSAGE}`);
       expect((thrown as DriverError).message, vendor).toContain("sudo scripts/linux-sandbox-setup.sh");
       expect(lines, vendor).toEqual([]);
     }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
-import { readonlySandboxUnavailableMessage } from "../../daemon/driver/kernel-readonly.ts";
+import { readonlySandboxUnavailableError } from "../../daemon/driver/kernel-readonly.ts";
 import {
   readonlySandboxNeedsSecretScan,
   scanSecretGlobs,
@@ -11,12 +11,11 @@ import {
   type ScopedSpawn,
   type SpawnCommand,
 } from "../../daemon/driver/write-scope.ts";
-import {
-  DriverError,
-  type AgentSessionRow,
-  type LaunchFiles,
-  type ReadonlyPolicy,
-  type WriteScope,
+import type {
+  AgentSessionRow,
+  LaunchFiles,
+  ReadonlyPolicy,
+  WriteScope,
 } from "../../shared/index.ts";
 import { buildPiArgs, isValidPiSessionId } from "./protocol.ts";
 import { piReadonlySandboxInput, preparePiReadonlyAgentDir } from "./readonly.ts";
@@ -25,6 +24,7 @@ import { piTranscriptPath } from "./transcript.ts";
 export interface PiLaunchDeps {
   exePath: string;
   homeDir: string | undefined;
+  platform?: NodeJS.Platform;
   baseEnv?: Readonly<Record<string, string | undefined>>;
   writeScopeSpawn: ((base: SpawnCommand, scope: WriteScope | null) => ScopedSpawn) | undefined;
   readonlySpawn: ((base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn) | undefined;
@@ -118,16 +118,17 @@ export async function preparePiLaunch(
   });
   const childEnv: Record<string, string> = { ...effectiveFiles.env };
 
+  const platform = deps.platform ?? process.platform;
   if (effectiveFiles.readonly === undefined || readonlyPolicy === undefined) {
     const wrapWriteScope =
       deps.writeScopeSpawn ??
-      ((base, scope) => spawnInWriteScope("pi", base, scope, deps.log, deps.sessionLabel));
+      ((base, scope) => spawnInWriteScope("pi", base, scope, deps.log, deps.sessionLabel, platform));
     const launch = wrapWriteScope({ command: deps.exePath, args }, effectiveFiles.writeScope ?? null);
     return { sessionId, effectiveFiles, launch, tmpDir: null, childEnv };
   }
 
   const home = realpathSync(deps.homeDir ?? homedir());
-  const wrap = deps.readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input));
+  const wrap = deps.readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, platform));
   const privateTmp = realpathSync(effectiveFiles.tmpDir);
   const blockedWriteDirs = [row.cwd, ...row.addDirs];
   const staged = preparePiReadonlyAgentDir({
@@ -150,7 +151,7 @@ export async function preparePiLaunch(
   );
   if (!launch.osSandboxed) {
     rmSync(staged.agentDir, { recursive: true, force: true });
-    throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage());
+    throw readonlySandboxUnavailableError("pi", platform);
   }
   setEnvValue(childEnv, "PI_CODING_AGENT_DIR", staged.agentDir);
   if (staged.sessionDirEnv !== undefined) {
@@ -159,7 +160,7 @@ export async function preparePiLaunch(
     deleteEnvValue(childEnv, "PI_CODING_AGENT_SESSION_DIR");
   }
   setEnvValue(childEnv, "TMPDIR", privateTmp);
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     setEnvValue(childEnv, "TEMP", privateTmp);
     setEnvValue(childEnv, "TMP", privateTmp);
   }

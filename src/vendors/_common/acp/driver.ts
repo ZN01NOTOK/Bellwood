@@ -15,7 +15,7 @@ import {
   type StartupOutcome,
 } from "../../../daemon/driver/base-driver.ts";
 import { signalChild } from "../../../daemon/driver/process.ts";
-import { readonlySandboxUnavailableMessage } from "../../../daemon/driver/kernel-readonly.ts";
+import { readonlySandboxUnavailableError } from "../../../daemon/driver/kernel-readonly.ts";
 import {
   spawnInWriteScope,
   wrapInReadonlyOsSandbox,
@@ -85,11 +85,12 @@ function acpStartupFailure(vendor: AcpDriverConfig["vendor"], outcome: Extract<S
 export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, AcpSessionState> {
   readonly #config: AcpDriverConfig;
   readonly #executablePath: string | (() => string);
+  readonly #platform: NodeJS.Platform;
   readonly #readonlySpawn: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
   readonly #host: AcpDriverHost;
 
   constructor(config: AcpDriverConfig, options: AcpDriverOptions) {
-    const { executablePath, composer, readonlySpawn, ...rest } = options;
+    const { executablePath, composer, readonlySpawn, platform, ...rest } = options;
     const timeouts = config.timeouts;
     super(config.vendor, {
       composer: composer ?? createSpecComposerBase(config.vendor),
@@ -103,7 +104,8 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     this.#config = config;
     this.#host = this.#createHost();
     this.#executablePath = executablePath;
-    this.#readonlySpawn = readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input));
+    this.#platform = platform ?? process.platform;
+    this.#readonlySpawn = readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
   }
 
   #resolveExecutablePath(): string {
@@ -518,6 +520,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         files.writeScope ?? null,
         this.opts.log,
         String(st.id),
+        this.#platform,
       );
       return { spawnCmd: scoped.command, spawnArgs: scoped.args, extraEnv };
     }
@@ -528,10 +531,10 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       input,
     );
     if (!wrapped.osSandboxed) {
-      throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage(), this.vendor);
+      throw readonlySandboxUnavailableError(this.vendor, this.#platform);
     }
     extraEnv.TMPDIR = input.tmpDir;
-    if (process.platform === "win32") {
+    if (this.#platform === "win32") {
       extraEnv.TEMP = input.tmpDir;
       extraEnv.TMP = input.tmpDir;
     }

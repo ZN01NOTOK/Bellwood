@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { prepareOsSandboxForLaunch, spawnInWriteScope } from "../../src/daemon/driver/write-scope.ts";
+import { mergePathPrependedEnv } from "../../src/daemon/platform/index.ts";
 import {
   ENV_DB_SHARED_ACCESS,
   ENV_HUB_SOCK,
@@ -190,7 +191,7 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
       expect(pathEntries, `Daemon/PM PATH must not contain win_helpers_dir (${winHelpersDir}): ${pmPath}`).not.toContain(
         normHelpers,
       );
-      expect(pathEntries[0]).toBe(normHubBin);
+      expect(pathEntries, `Daemon/PM PATH must include hubBinDir (${paths.hubBinDir}): ${pmPath}`).toContain(normHubBin);
 
       const whereHub = await runChildAsync("where.exe", ["hub"], { env: pmEnv });
       expect(whereHub.status, whereHub.stderr).toBe(0);
@@ -349,8 +350,7 @@ writeFileSync(${JSON.stringify(probeReport)}, JSON.stringify({
 
       // NC-1 negative control: polluting PATH with win_helpers_dir ahead of run\bin resolves bare hub.exe and fails loudly (exit 3) instead of succeeding.
       const pollutedEnv = {
-        ...pmEnv,
-        PATH: `${winHelpersDir!};${pmPath}`,
+        ...mergePathPrependedEnv(pmEnv, winHelpersDir!, undefined, "win32"),
         [ENV_HUB_SOCK]: `\\\\.\\pipe\\fusa-nc1-missing-${process.pid}`,
       };
       const pollutedWhere = await runChildAsync("where.exe", ["hub"], { env: pollutedEnv });

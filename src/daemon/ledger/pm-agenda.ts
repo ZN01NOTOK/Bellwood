@@ -8,13 +8,14 @@ import {
   type AgendaFooter, type AgendaGraphBlock, type AgendaOutsideItem, type AgendaStepLine, type PmAgenda,
 } from "../../shared/pm-agenda.ts";
 import type { Db } from "../store/index.ts";
+import { CHECKLIST_REMINDER_SQL } from "./checklist-reminders.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { pendingAsksOfPm } from "./pending-asks.ts";
 import { enqueuePmNoticeIn } from "./pm-notices.ts";
 import { WORKER_REPORT_STATUS_LABELS, parseWorkerReport } from "../../shared/worker.ts";
 import { lastWorkerIdOf, parseJsonOr, readStoredArtifact } from "./task-graphs/rows.ts";
 import { slotViewsOf, type StepSlotView } from "./task-graphs/slots.ts";
-import { GRAPH_WATCHED_SQL, graphWatchesOf, watchingPmWatchesOf, workerWatchesOf } from "./pm-watches.ts";
+import { GRAPH_WATCHED_SQL, WORKER_WATCHED_SQL, graphWatchesOf, watchingPmWatchesOf, workerWatchesOf } from "./pm-watches.ts";
 import type { PmWatchId } from "../../shared/pm-watch.ts";
 
 const graphSteps = `SELECT s.id, s.node_key, s.title, s.status, s.waiting_for, s.active_worker_id, s.worker_ids_json, s.artifact_json, s.gate_question,
@@ -134,26 +135,68 @@ function workerOutcome(event: string | null, status: string | null): WorkerOutco
   }
 }
 
+const OUTSIDE_WORKER_RUNNING_SQL =
+  `NOT EXISTS (SELECT 1 FROM worker_sandbox_approvals a WHERE a.worker_id = w.id AND a.status = 'pending')
+   AND (
+     (w.workspace = 'worktree' AND w.base_commit IS NULL)
+     OR EXISTS (SELECT 1 FROM turns t WHERE t.conversation_id = w.worker_conversation_id AND t.status = 'running')
+     OR EXISTS (SELECT 1 FROM agent_sessions a JOIN turn_background_waits b ON b.session_id = a.id WHERE a.worker_id = w.id)
+     OR EXISTS (
+       SELECT 1 FROM messages m
+        WHERE m.conversation_id = w.worker_conversation_id
+          AND m.status IN ('queued', 'delivered', 'processing')
+          AND NOT ${CHECKLIST_REMINDER_SQL}
+     )
+   )`;
+
+interface OpenWorkerRow {
+  id: number;
+  title: string;
+  since: number;
+  running: number;
+  event: string | null;
+  status: string | null;
+}
+
 function openWorkerItems(db: Db, pmId: PmId, workerId: number | null = null): AgendaOutsideItem[] {
   const watched = workerWatchesOf(db, pmId);
-  return db.all<{ id: number; title: string; created_at: number; event: string | null; status: string | null }>(
-    `SELECT w.id, w.title, latest.created_at, latest.meta ->> '$.event' AS event, latest.meta ->> '$.status' AS status
-       FROM workers w JOIN messages latest ON latest.id = (
-         SELECT m.id FROM messages m
-          WHERE m.worker_id = w.id AND ((m.conversation_id = w.pm_conversation_id AND m.kind = 'worker'
-               AND json_valid(m.meta) AND m.meta ->> '$.event' IN ('report', 'turn_failed'))
-             OR (m.conversation_id = w.worker_conversation_id AND m.sender IN ('pm', 'user')))
-          ORDER BY m.id DESC LIMIT 1
+  return db.all<OpenWorkerRow>(
+    `SELECT id, title, since, running, event, status
+       FROM (
+         SELECT w.id, w.title, coalesce(latest.created_at, w.created_at) AS since,
+                (${OUTSIDE_WORKER_RUNNING_SQL}) AS running,
+                latest.sender AS latest_sender,
+                latest.meta ->> '$.event' AS event, latest.meta ->> '$.status' AS status,
+                (${WORKER_WATCHED_SQL}) AS watched
+           FROM workers w
+           LEFT JOIN messages latest ON latest.id = (
+             SELECT m.id FROM messages m
+              WHERE m.worker_id = w.id AND ((m.conversation_id = w.pm_conversation_id AND m.kind = 'worker'
+                   AND json_valid(m.meta) AND m.meta ->> '$.event' IN ('report', 'turn_failed'))
+                 OR (m.conversation_id = w.worker_conversation_id AND m.sender IN ('pm', 'user')))
+              ORDER BY m.id DESC LIMIT 1
+           )
+          WHERE w.pm_id = ? AND w.status = 'open'
+            AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id)
+            AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id = w.id)
+            ${workerId === null ? "" : "AND w.id = ?"}
        )
-      WHERE w.pm_id = ? AND w.status = 'open' AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id) ${workerId === null ? "" : "AND w.id = ?"}
-        AND latest.sender = 'system'
-        AND NOT EXISTS (SELECT 1 FROM task_graph_steps s WHERE s.active_worker_id = w.id)
-      ORDER BY latest.created_at, w.id LIMIT ?`,
+      WHERE running = 1 OR latest_sender = 'system'
+      ORDER BY CASE
+                 WHEN running = 0 AND watched = 0 THEN 0
+                 WHEN running = 0 THEN 1
+                 ELSE 2
+               END,
+               since, id
+      LIMIT ?`,
     pmId, ...(workerId === null ? [] : [workerId]), PM_AGENDA_OUTSIDE_WORKERS_MAX,
   ).map((row) => {
+    if (row.running === 1) {
+      return { kind: "worker_running", workerId: row.id, title: row.title, since: row.since };
+    }
     const watchId = watched.get(row.id);
     return {
-      kind: "worker_report", workerId: row.id, title: row.title, outcome: workerOutcome(row.event, row.status), since: row.created_at,
+      kind: "worker_report", workerId: row.id, title: row.title, outcome: workerOutcome(row.event, row.status), since: row.since,
       ...(watchId === undefined ? {} : { watchId }),
     };
   });

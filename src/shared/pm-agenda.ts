@@ -48,6 +48,7 @@ export type AgendaOutsideItem =
     /** A watch linked to this Worker: the report waits on it, not on the PM. */
     watchId?: PmWatchId;
   }
+  | { kind: "worker_running"; workerId: WorkerId; title: string; since: number }
   | { kind: "watch"; watchId: PmWatchId; body: string; status: PmWatchStatus; since: number; graphId: TaskGraphId | null; workerId: WorkerId | null };
 
 export interface PmAgenda {
@@ -158,6 +159,12 @@ function outsideLine(item: AgendaOutsideItem): AgendaLine {
     const link = item.graphId !== null ? `（图 #${item.graphId}）` : item.workerId !== null ? `（Worker #${item.workerId}）` : "";
     return { ref: `watch:${item.watchId}@${item.since}`, needsPm: false, text: `在盯 #${item.watchId}「${agendaLabel(item.body)}」${link}${atSince(item.since)}` };
   }
+  if (item.kind === "worker_running") {
+    return {
+      ref: `worker:${item.workerId}:running@${item.since}`, needsPm: false,
+      text: `Worker #${item.workerId}「${agendaLabel(item.title)}」在跑${atSince(item.since)}`,
+    };
+  }
   const outcome = {
     done: "汇报做完了，等你验收", problem: "汇报有问题，等你处理", gave_up: "汇报放弃了，等你处理",
     unparsed: "汇报没按格式，等你处理", turn_failed: "本轮失败，等你处理",
@@ -214,6 +221,7 @@ export function agendaCountsOf(agenda: PmAgenda): AgendaCounts {
   }
   for (const item of agenda.outside) {
     if (item.kind === "watch") counts.watching++;
+    else if (item.kind === "worker_running") counts.running++;
     else if (isOutsideWorkerNeedsPm(item)) wait(item.since);
   }
   return counts;
@@ -246,7 +254,8 @@ function changeLine(change: AgendaChange): string {
   switch (change.op) {
     case "add": return `+ ${change.line.text}`;
     case "change": {
-      const prefix = change.after.text.indexOf("：");
+      const titleEnd = change.after.text.indexOf("」");
+      const prefix = change.after.text.indexOf("：", titleEnd < 0 ? 0 : titleEnd + 1);
       if (prefix < 0 || !change.before.text.startsWith(change.after.text.slice(0, prefix + 1))) return `~ ${change.after.text}`;
       return `~ ${change.after.text.slice(0, prefix + 1)}${change.before.text.slice(prefix + 1)} → ${change.after.text.slice(prefix + 1)}`;
     }
@@ -255,7 +264,10 @@ function changeLine(change: AgendaChange): string {
 }
 
 const agendaItemKey = (ref: string) =>
-  /^(graph:\d+:step:.+):[^:@]+@\d+$/u.exec(ref)?.[1] ?? /^(graph:\d+):ready@\d+$/u.exec(ref)?.[1] ?? ref;
+  /^(graph:\d+:step:.+):[^:@]+@\d+$/u.exec(ref)?.[1]
+  ?? /^(graph:\d+):ready@\d+$/u.exec(ref)?.[1]
+  ?? /^(worker:\d+)(?::running)?@\d+$/u.exec(ref)?.[1]
+  ?? ref;
 
 function changesForFooter(changes: readonly AgendaChange[], agenda: PmAgenda): AgendaChange[] {
   const removed = new Map<string, AgendaLine>();
@@ -291,7 +303,7 @@ function changesForFooter(changes: readonly AgendaChange[], agenda: PmAgenda): A
 
 function changeGroup(change: AgendaChange): string {
   const line = change.op === "change" ? change.after : change.line;
-  return /^graph:\d+(?=[:@]|$)/u.exec(line.ref)?.[0] ?? line.ref;
+  return /^(?:graph|worker):\d+(?=[:@]|$)/u.exec(line.ref)?.[0] ?? line.ref;
 }
 
 export function nextAgendaFooter(

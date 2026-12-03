@@ -117,9 +117,15 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
 
   const show = (caller: { pmId: number }, args: HubArgs<"worker.show">, context: HubCallContext): HubResult<"worker.show"> => {
     const worker = ownWorker(caller.pmId, args.workerId);
+    const roleName =
+      worker.role_id === null
+        ? undefined
+        : db.get<{ name: string }>("SELECT name FROM worker_roles WHERE id = ?", worker.role_id)?.name;
+    const baseRecord = toWorkerRecord(worker) as WorkerRecord;
+    const workerRecord = roleName === undefined ? baseRecord : { ...baseRecord, roleName };
     if (args.task === true && args.report !== undefined) throw fail("invalid", "--task 和 --report 只能用一个");
-    if (args.task === true) return { text: worker.task, data: { worker: toWorkerRecord(worker) as WorkerRecord } };
-    if (args.report !== undefined) return { text: workerSearch.reportText(worker, args.report), data: { worker: toWorkerRecord(worker) as WorkerRecord } };
+    if (args.task === true) return { text: worker.task, data: { worker: workerRecord } };
+    if (args.report !== undefined) return { text: workerSearch.reportText(worker, args.report), data: { worker: workerRecord } };
     const session = workerSession(worker);
     const live = liveOf(session.id);
     const purged = purgedNote(worker);
@@ -137,6 +143,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     const setting = agentSettingOf(ctx, session);
     const lines: string[] = [];
     lines.push(`Worker #${worker.id}“${worker.title}”：${state}${worker.readonly === 1 ? "，只读" : ""}`);
+    if (roleName !== undefined) lines.push(`角色：${roleName} r${worker.role_revision ?? 0}`);
     lines.push(`厂商 ${vendorLabel(session.vendor)}，模型 ${setting.model}，思考程度 ${setting.effort}`);
 
     const alive = session.pid !== null;
@@ -190,7 +197,7 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
     lines.push(`原始记录：${context.transcript ?? "找不到"}`);
     if (purged !== null) lines.push(purged);
 
-    return { text: lines.join("\n"), data: { worker: toWorkerRecord(worker) as WorkerRecord } };
+    return { text: lines.join("\n"), data: { worker: workerRecord } };
   };
 
   const stats = (worker: WorkerDbRow, args: HubArgs<"worker.log">): HubResult<"worker.log"> => {

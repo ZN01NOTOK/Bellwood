@@ -2,6 +2,7 @@ import { HUB_COMMAND } from "../shared/names.ts";
 import { CAPABILITY_KINDS, type CapabilityKind } from "../shared/pm-capabilities.ts";
 import { checkEveryMinutes, parseDailyTime, parseEvery, validateScheduleName } from "../shared/schedule.ts";
 import { AGENT_VENDORS, isAgentVendor } from "../shared/vendors.ts";
+import { checkWorkerRoleName, checkWorkerRoleSummary, normalizeWorkerRoleName, normalizeWorkerRoleSummary } from "../shared/worker-role-name.ts";
 import {
   UsageError,
   type Parsed,
@@ -82,6 +83,46 @@ export function parseCoreCommand({ group, action, rest, positionals, values, env
     const body: Record<string, unknown> = {};
     if (values.reason !== undefined) body.reason = values.reason;
     return { command: "memory.set", body, textSource, textField: "text" };
+  }
+  if (group === "role" && action === "list") {
+    allowOnly(values, [], "role list");
+    expectPositionals(rest, 0, "role list");
+    return { command: "role.list", body: {}, textSource: null };
+  }
+  if (group === "role" && action === "show") {
+    allowOnly(values, [], "role show");
+    expectPositionals(rest, 1, "role show");
+    const nameErr = checkWorkerRoleName(rest[0]!);
+    if (nameErr !== null) throw new UsageError(nameErr);
+    return { command: "role.show", body: { name: normalizeWorkerRoleName(rest[0]!) }, textSource: null };
+  }
+  if (group === "role" && action === "set") {
+    allowOnly(values, ["summary", "reason", "text", "stdin"], "role set");
+    expectPositionals(rest, 1, "role set");
+    const nameErr = checkWorkerRoleName(rest[0]!);
+    if (nameErr !== null) throw new UsageError(nameErr);
+    let summary: string | undefined;
+    if (values.summary !== undefined) {
+      const summaryErr = checkWorkerRoleSummary(values.summary);
+      if (summaryErr !== null) throw new UsageError(summaryErr);
+      summary = normalizeWorkerRoleSummary(values.summary);
+    }
+    const reason = values.reason?.trim() ?? "";
+    if (reason === "") throw new UsageError(`${hub} role set 要 --reason <理由>`);
+    const textSource = textSourceOf(values);
+    if (textSource === null) throw new UsageError(`${hub} role set 要角色记忆正文（--stdin 或 --text）`);
+    const body: Record<string, unknown> = { name: normalizeWorkerRoleName(rest[0]!), reason };
+    if (summary !== undefined) body.summary = summary;
+    return { command: "role.set", body, textSource, textField: "text" };
+  }
+  if (group === "role" && action === "remove") {
+    allowOnly(values, ["reason"], "role remove");
+    expectPositionals(rest, 1, "role remove");
+    const nameErr = checkWorkerRoleName(rest[0]!);
+    if (nameErr !== null) throw new UsageError(nameErr);
+    const reason = values.reason?.trim() ?? "";
+    if (reason === "") throw new UsageError(`${hub} role remove 要 --reason <理由>`);
+    return { command: "role.remove", body: { name: normalizeWorkerRoleName(rest[0]!), reason }, textSource: null };
   }
   return undefined;
 }

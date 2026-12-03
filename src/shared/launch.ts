@@ -7,6 +7,7 @@ export interface LaunchContents {
   readonly?: ReadonlyPolicy;
   skills?: string;
   capabilityLaunch?: unknown;
+  envHash?: string;
 }
 
 export function launchFingerprint(contents: LaunchContents): string {
@@ -14,5 +15,6 @@ export function launchFingerprint(contents: LaunchContents): string {
   if (contents.readonly !== undefined) parts.push(contents.readonly);
   if (contents.skills !== undefined) parts.push({ skills: contents.skills });
   if (contents.capabilityLaunch !== undefined) parts.push({ capabilityLaunch: contents.capabilityLaunch });
+  if (contents.envHash !== undefined) parts.push({ envHash: contents.envHash });
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }

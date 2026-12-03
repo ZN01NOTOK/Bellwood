@@ -15,6 +15,7 @@ import { registerConversationRoutes } from "./routes-conversations.ts";
 import { registerIntegrationRoutes } from "./routes-integrations.ts";
 import { registerProjectFileRoutes } from "./routes-project-files.ts";
 import { registerPmRoutes } from "./routes-pms.ts";
+import { registerRoleRoutes } from "./routes-roles.ts";
 import { registerResourceRoutes } from "./routes-resources.ts";
 import { registerRouterRoutes } from "./routes-router.ts";
 import { registerAppApprovalRoutes } from "./routes-app-approvals.ts";
@@ -61,6 +62,7 @@ export function createUiServer(opts: UiServerOptions): FastifyInstance {
     registerConversationRoutes(routes, c);
     registerSideChatRoutes(routes, c);
     registerPmRoutes(routes, c);
+    registerRoleRoutes(routes, c);
     registerProjectFileRoutes(routes, c);
     registerCapabilityRoutes(routes, c);
     registerRouterRoutes(routes, c);

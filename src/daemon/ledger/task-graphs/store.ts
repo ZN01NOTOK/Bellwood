@@ -13,11 +13,19 @@ import { slotViewsOf, writeStepSlot } from "./slots.ts";
 import type { NewStep } from "./spec.ts";
 import type { GraphMaps, TaskEdgeDbRow, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
+const SELECT_STEP_WITH_ROLE =
+  "SELECT s.*, sr.role AS role FROM task_graph_steps s LEFT JOIN task_graph_step_roles sr ON sr.step_id = s.id";
+
+export function writeStepRole(db: Db, stepId: number, role: string | null): void {
+  if (role === null) db.run("DELETE FROM task_graph_step_roles WHERE step_id = ?", stepId);
+  else db.run("INSERT INTO task_graph_step_roles (step_id, role) VALUES (?, ?) ON CONFLICT(step_id) DO UPDATE SET role = excluded.role", stepId, role);
+}
+
 export const getGraphRow = (db: Db, id: TaskGraphId): TaskGraphDbRow | undefined =>
   db.get<TaskGraphDbRow>("SELECT * FROM task_graphs WHERE id = ?", id);
 
 export const getStepRow = (db: Db, graphId: TaskGraphId, nodeKey: TaskNodeKey): TaskNodeDbRow | undefined =>
-  db.get<TaskNodeDbRow>("SELECT * FROM task_graph_steps WHERE graph_id = ? AND node_key = ?", graphId, nodeKey);
+  db.get<TaskNodeDbRow>(`${SELECT_STEP_WITH_ROLE} WHERE s.graph_id = ? AND s.node_key = ?`, graphId, nodeKey);
 
 export function requireStepRow(db: Db, graphId: TaskGraphId, nodeKey: TaskNodeKey): TaskNodeDbRow {
   const node = getStepRow(db, graphId, nodeKey);
@@ -26,10 +34,10 @@ export function requireStepRow(db: Db, graphId: TaskGraphId, nodeKey: TaskNodeKe
 }
 
 export const stepOfActiveWorker = (db: Db, workerId: number): TaskNodeDbRow | undefined =>
-  db.get<TaskNodeDbRow>("SELECT * FROM task_graph_steps WHERE active_worker_id = ?", workerId);
+  db.get<TaskNodeDbRow>(`${SELECT_STEP_WITH_ROLE} WHERE s.active_worker_id = ?`, workerId);
 
 export const listStepRows = (db: Db, graphId: TaskGraphId): TaskNodeDbRow[] =>
-  db.all<TaskNodeDbRow>("SELECT * FROM task_graph_steps WHERE graph_id = ? ORDER BY sort_order ASC, id ASC", graphId);
+  db.all<TaskNodeDbRow>(`${SELECT_STEP_WITH_ROLE} WHERE s.graph_id = ? ORDER BY s.sort_order ASC, s.id ASC`, graphId);
 
 function pendingAsk(ask: AskMeta | null): boolean {
   return ask?.gateRef !== undefined && ask.answered !== true && ask.closed !== true;
@@ -208,7 +216,8 @@ export function hydrateGraphs(g: TaskGraphCtx, rows: readonly TaskGraphDbRow[], 
   const byId = new Map<number, { nodes: TaskNode[]; edges: TaskEdge[]; rows: TaskNodeDbRow[] }>(rows.map((r) => [r.id, { nodes: [], edges: [], rows: [] }]));
   const idsJson = JSON.stringify(rows.map((r) => r.id));
   const nodeRows = g.db.all<TaskNodeDbRow>(
-    `SELECT n.* FROM task_graph_steps n
+    `SELECT n.*, sr.role AS role FROM task_graph_steps n
+       LEFT JOIN task_graph_step_roles sr ON sr.step_id = n.id
       WHERE n.graph_id IN (SELECT value FROM json_each(?))
       ORDER BY n.graph_id ASC, n.sort_order ASC, n.id ASC`,
     idsJson,
@@ -217,7 +226,7 @@ export function hydrateGraphs(g: TaskGraphCtx, rows: readonly TaskGraphDbRow[], 
   for (const [i, node] of nodes.entries()) {
     const n = nodeRows[i]!;
     const children = byId.get(n.graph_id);
-    children?.nodes.push(includeAgentSettings ? { ...node, vendor: n.vendor, model: n.model, effort: n.effort } : node);
+    children?.nodes.push(includeAgentSettings ? { ...node, role: n.role, vendor: n.vendor, model: n.model, effort: n.effort } : node);
     children?.rows.push(n);
   }
   const edgeRows = g.db.all<TaskEdgeDbRow>(
@@ -298,6 +307,7 @@ export function insertStepRow(db: Db, graphId: TaskGraphId, n: NewStep, sortOrde
     t,
     t,
   ).lastInsertRowid;
+  if (n.role !== null) writeStepRole(db, Number(stepId), n.role);
   writeWorkerCapabilities(db, { table: "task_graph_step_capabilities", stepId }, n.capabilities);
   if (n.noOuterSandbox) writeStepNoOuterSandbox(db, stepId, true);
   if (n.slot !== null) writeStepSlot(db, Number(stepId), n.slot);

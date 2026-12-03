@@ -55,6 +55,11 @@ export interface MemoryFileDetail {
   readonly updatedAt: number;
 }
 
+export interface MemoryEnvEntry {
+  readonly key: string;
+  readonly value: string;
+}
+
 const LOCAL_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;

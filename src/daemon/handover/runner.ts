@@ -1,5 +1,6 @@
-import type { AgentSessionRow } from "../../shared/domain.ts";
+import type { AgentSessionRow, PmId } from "../../shared/domain.ts";
 import type { LaunchFiles } from "../../shared/driver.ts";
+import type { WorkerRoleId } from "../../shared/memory.ts";
 import type { ForkHandle, HandoverCleanJob, HandoverFailure, HandoverJob, LedgerHandoverWork } from "../../shared/handover.ts";
 import { AUTO_RENEW_TICK_MS, HANDOVER_CONCURRENCY, HANDOVER_TIMEOUT_MS } from "../../shared/limits.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
@@ -19,6 +20,8 @@ export interface HandoverRunnerOptions {
   timeoutMs?: number;
   tickMs?: number;
   pmMemoryDir?: string;
+  roleMemoryDir?: string;
+  activeRoleIdsForPm?: (pmId: PmId) => readonly WorkerRoleId[];
 }
 
 export interface HandoverRunner {
@@ -125,7 +128,11 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
     const { signal } = run.controller;
     let copy: { forker: SessionForker; handle: ForkHandle } | null = null;
     try {
-      const sessionWithMemory = withMemoryAddDirs(job.session, options.pmMemoryDir);
+      const roleIds = job.session.role === "pm" && job.session.pmId !== null ? options.activeRoleIdsForPm?.(job.session.pmId) : undefined;
+      const sessionWithMemory = withMemoryAddDirs(job.session, options.pmMemoryDir, {
+        ...(options.roleMemoryDir === undefined ? {} : { roleMemoryDir: options.roleMemoryDir }),
+        ...(roleIds === undefined ? {} : { roleIds }),
+      });
       const { vendor } = sessionWithMemory;
       const rawExe = isAgentVendor(vendor) ? executablePaths[vendor] : "";
       const resolvedExe = typeof rawExe === "function" ? rawExe() : rawExe;

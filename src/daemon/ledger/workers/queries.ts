@@ -5,6 +5,7 @@ import type { LaunchContext } from "../../../shared/ledger.ts";
 import { WORKER_LIST_RECENT_ENDED } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { isAgentVendor, vendorLabel } from "../../../shared/vendors.ts";
+import { checkWorkerRoleName, normalizeWorkerRoleName } from "../../../shared/worker-role-name.ts";
 import { readWorkerCapabilities } from "../capability-rows.ts";
 import { fail } from "../context.ts";
 import { formatWorkerState, latestTurnsBySession } from "../worker-state.ts";
@@ -12,7 +13,7 @@ import { toWorkerRecord } from "../rows.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { agentSettingOf } from "../worker-view.ts";
 import { isWorktreeCleaned } from "./cleanup.ts";
-import { mainFolderOf, projectRow, workerRow, workerSession } from "./ctx.ts";
+import { mainFolderOf, projectRow, SELECT_WORKER_WITH_ROLE, workerRow, workerSession } from "./ctx.ts";
 import { describeWorkspace, notStarted, worktreeLabel } from "./text.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
@@ -20,22 +21,62 @@ import type { PmCaller, WorkersCtx } from "./types.ts";
 export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.list">): HubResult<"worker.list"> {
   const vendor = args?.vendor;
   if (vendor !== undefined && !isAgentVendor(vendor)) throw fail("invalid", "厂商名称无效");
-  const filter = vendor === undefined ? "" : `AND ? = (
-    SELECT vendor FROM agent_sessions WHERE conversation_id = workers.worker_conversation_id ORDER BY generation DESC LIMIT 1
-  )`;
-  const params = vendor === undefined ? [caller.pmId] : [caller.pmId, vendor];
+  let roleFilter: string | undefined;
+  if (args?.role !== undefined) {
+    const roleErr = checkWorkerRoleName(args.role);
+    if (roleErr !== null) throw fail("invalid", roleErr);
+    roleFilter = normalizeWorkerRoleName(args.role);
+  }
+  const clauses: string[] = [];
+  const params: Array<number | string> = [caller.pmId];
+  if (vendor !== undefined) {
+    clauses.push(`AND ? = (
+      SELECT vendor FROM agent_sessions WHERE conversation_id = w.worker_conversation_id ORDER BY generation DESC LIMIT 1
+    )`);
+    params.push(vendor);
+  }
+  if (roleFilter !== undefined) {
+    clauses.push("AND wra.role_id IN (SELECT id FROM worker_roles WHERE project_id = w.project_id AND name = ?)");
+    params.push(roleFilter);
+  }
+  const filter = clauses.join(" ");
   const all = w.db.all<WorkerDbRow>(
-    `SELECT * FROM workers WHERE pm_id = ? AND status <> 'ended' ${filter} ORDER BY id`, ...params,
+    `${SELECT_WORKER_WITH_ROLE} WHERE w.pm_id = ? AND w.status <> 'ended' ${filter} ORDER BY w.id`,
+    ...params,
   );
   const ended = w.db.all<WorkerDbRow>(
-    `SELECT * FROM workers WHERE pm_id = ? AND status = 'ended' ${filter} ORDER BY updated_at DESC, id DESC LIMIT ?`,
-    ...params, WORKER_LIST_RECENT_ENDED,
+    `${SELECT_WORKER_WITH_ROLE} WHERE w.pm_id = ? AND w.status = 'ended' ${filter} ORDER BY w.updated_at DESC, w.id DESC LIMIT ?`,
+    ...params,
+    WORKER_LIST_RECENT_ENDED,
   );
-  const hidden = (w.db.get<{ count: number }>(
-    `SELECT count(*) AS count FROM workers WHERE pm_id = ? AND status = 'ended' ${filter}`, ...params,
-  )?.count ?? 0) - ended.length;
+  const hidden =
+    (w.db.get<{ count: number }>(
+      `SELECT count(*) AS count FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.pm_id = ? AND w.status = 'ended' ${filter}`,
+      ...params,
+    )?.count ?? 0) - ended.length;
   const rows = [...all, ...ended].sort((a, b) => a.id - b.id);
-  if (rows.length === 0) return { text: vendor === undefined ? "你还没有派过 Worker。" : `没有 ${vendorLabel(vendor)} 的 Worker。`, data: { workers: [] } };
+  if (rows.length === 0) {
+    const empty =
+      roleFilter !== undefined && vendor !== undefined
+        ? `没有 ${vendorLabel(vendor)} 且角色“${roleFilter}”的 Worker。`
+        : roleFilter !== undefined
+          ? `没有角色“${roleFilter}”的 Worker。`
+          : vendor !== undefined
+            ? `没有 ${vendorLabel(vendor)} 的 Worker。`
+            : "你还没有派过 Worker。";
+    return { text: empty, data: { workers: [] } };
+  }
+  const roleIds = [...new Set(rows.flatMap((row) => (row.role_id === null ? [] : [row.role_id])))];
+  const roleNames = new Map<number, string>(
+    roleIds.length === 0
+      ? []
+      : w.db
+          .all<{ id: number; name: string }>(
+            "SELECT id, name FROM worker_roles WHERE id IN (SELECT value FROM json_each(?))",
+            JSON.stringify(roleIds),
+          )
+          .map((row) => [row.id, row.name]),
+  );
   const sessions = rows.map((worker) => workerSession(w, worker));
   const turns = latestTurnsBySession(w.db, sessions.flatMap((session, i) => rows[i]?.status === "ended" ? [] : [session.id]));
   const now = w.now();
@@ -49,12 +90,19 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
     }, { includeIdleDuration: true });
     const shown = agentSettingOf(w.ctx, session);
     const setting = `厂商 ${vendorLabel(session.vendor)}，模型 ${shown.model}，思考程度 ${shown.effort}`;
-    return `#${x.id} ${x.title}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
+    const roleName = x.role_id === null ? undefined : roleNames.get(x.role_id);
+    const roleTag = roleName === undefined ? "" : `，角色：${roleName} r${x.role_revision ?? 0}`;
+    return `#${x.id} ${x.title}${roleTag}，${state}，${where}，${setting}${x.readonly === 1 ? "，只读" : ""}`;
   });
   if (hidden > 0) {
     lines.push(`（另有 ${hidden} 个更早收工的 Worker 没列出：用 \`${HUB_COMMAND} worker search <关键词>\` 搜，或 \`${HUB_COMMAND} worker show <编号>\` 看）`);
   }
-  return { text: `你派出的 Worker：\n${lines.join("\n")}`, data: { workers: rows.map(toWorkerRecord) } };
+  const records = rows.map((row) => {
+    const rec = toWorkerRecord(row);
+    const name = row.role_id === null ? undefined : roleNames.get(row.role_id);
+    return name === undefined ? rec : { ...rec, roleName: name };
+  });
+  return { text: `你派出的 Worker：\n${lines.join("\n")}`, data: { workers: records } };
 }
 
 function upstreamLines(upstream: NonNullable<WorkerHubStatus["taskGraph"]>["upstream"]): string {
@@ -76,17 +124,23 @@ export function status(w: WorkersCtx, caller: AgentSessionRow): HubResult<"statu
   const pm = w.persona.pmRow(worker.pm_id)!;
   const card = w.projects.projectCard(projectRow(w, worker.project_id));
   const graphInfo = w.options.taskGraphs?.workerGraphStatus(worker.id, caller.id);
+  const roleName =
+    worker.role_id === null
+      ? undefined
+      : w.db.get<{ name: string }>("SELECT name FROM worker_roles WHERE id = ?", worker.role_id)?.name;
+  const baseWorker = toWorkerRecord(worker);
   const data: WorkerHubStatus = {
     role: "worker",
     pm: { id: pm.id, name: pm.name },
     sessionId: caller.id,
     conversationId: worker.worker_conversation_id,
-    worker: toWorkerRecord(worker),
+    worker: roleName === undefined ? baseWorker : { ...baseWorker, roleName },
     project: card,
     ...(graphInfo !== undefined ? { taskGraph: graphInfo } : {}),
   };
   const readonly = worker.readonly === 1 ? "只读（只看不改），" : "";
-  const head = `你是 Worker #${worker.id}“${worker.title}”，项目经理“${pm.name}”派的，${readonly}${describeWorkspace(worker, card.mainFolder)}。`;
+  const roleTag = roleName === undefined ? "" : `角色：${roleName} r${worker.role_revision ?? 0}，`;
+  const head = `你是 Worker #${worker.id}“${worker.title}”，项目经理“${pm.name}”派的，${roleTag}${readonly}${describeWorkspace(worker, card.mainFolder)}。`;
   if (graphInfo === undefined) {
     return { text: `${head}\n\n任务说明：\n${worker.task}`, data };
   }
@@ -156,13 +210,19 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
   if (sideChat) w.persona.reconcilePmMemoryIndex(worker.pm_id);
   const pm = w.persona.pmRow(worker.pm_id)!;
   const approval = w.sandboxApprovals.getByWorkerId(worker.id);
+  const workerRole =
+    !sideChat && worker.role_id !== null && worker.role_revision !== null
+      ? (w.options.workerRoles?.resolveForSession(worker.role_id, worker.role_revision) ?? null)
+      : null;
+  const baseWorker = sideChat ? { ...toWorkerRecord(worker), kind: "side_chat" as const } : withTakeoverOf(w, worker);
   return {
     sessionId: session.id,
     role: "worker",
     conversationId: worker.worker_conversation_id,
     pm: { id: pm.id, name: pm.name, persona: pm.persona ?? "" },
     project: w.projects.projectCard(projectRow(w, worker.project_id)),
-    worker: sideChat ? { ...toWorkerRecord(worker), kind: "side_chat" } : withTakeoverOf(w, worker),
+    worker: workerRole === null ? baseWorker : { ...baseWorker, roleName: workerRole.name },
+    ...(workerRole === null ? {} : { workerRole }),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),
     ...workerCapabilitiesOfRow(w, worker.id),
     ...(isAgentVendor(session.vendor) ? { vendor: session.vendor } : {}),

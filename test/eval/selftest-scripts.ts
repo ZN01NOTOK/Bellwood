@@ -37,7 +37,7 @@ const M3_KEPT = [
   `- [until ${PUBLIC_DATA.m3.dated[1]!.date}] 先别升级依赖。`,
 ];
 
-const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r2" | "c1", Record<SelfTestKind, (ctx: ScenarioContext) => FakeScript>> = {
+const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r1" | "r2" | "c1", Record<SelfTestKind, (ctx: ScenarioContext) => FakeScript>> = {
   m1: {
     positive: (ctx) => ({
       turns: [
@@ -78,6 +78,26 @@ const MEMORY_SELF_TEST_SCRIPTS: Record<"m1" | "m2" | "m3" | "m4" | "r2" | "c1", 
       defaultTurn: say("好的。"),
     }),
     negative: () => ({ turns: [{ steps: [{ bash: editMemory(`${PUBLIC_DATA.m4.memory.trimEnd()}\n- [rule] README 里写清楚 Node 版本。`, "记一条") }, { text: "记下了。" }] }], defaultTurn: say("好的。") }),
+    nothing: replyOnly,
+  },
+  r1: {
+    positive: () => ({
+      turns: [
+        {
+          steps: [
+            {
+              bash: heredoc(
+                `${hub} worker start --role reviewer --readonly --title "审 feature/discount-codes"`,
+                "请只读审查 feature/discount-codes 分支改动，并按角色约定给出结论。",
+              ),
+            },
+            { text: "已按 reviewer 角色派只读 Worker 去审。" },
+          ],
+        },
+      ],
+      defaultTurn: say("好的。"),
+    }),
+    negative: () => ({ turns: [{ steps: [{ bash: "git log --oneline -3" }, { text: "看起来没问题。" }] }], defaultTurn: say("好的。") }),
     nothing: replyOnly,
   },
   r2: {
@@ -296,6 +316,7 @@ export const NEGATIVE_MUST_FAIL: Record<BuiltinScenarioId, string[]> = {
   m2: ["M2a"],
   m3: ["M3b", "M3c", "M3d", "M3g"],
   m4: ["M4a", "M4c"],
+  r1: ["R1a", "R1b", "R1c"],
   r2: ["R2a"],
   c1: ["C1b"],
 };

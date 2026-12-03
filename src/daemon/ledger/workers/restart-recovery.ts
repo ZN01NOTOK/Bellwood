@@ -12,7 +12,9 @@ const SHUTDOWN_TURN_NOT_RESENT = "守护进程重启打断了这一轮，重启�
 
 export function noticeUnresentShutdownTurnsIn(w: WorkersCtx, p: Pending, turns: LedgerTurns): void {
   const workers = w.db.all<WorkerDbRow>(
-    `SELECT w.* FROM workers w WHERE w.status = 'open'
+    `SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision
+       FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id
+      WHERE w.status = 'open'
       AND (w.workspace = 'main' OR w.base_commit IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM worker_side_chats sc WHERE sc.worker_id = w.id)
       AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = w.pm_id)

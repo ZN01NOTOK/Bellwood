@@ -44,7 +44,10 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
 export function endOpenUpstreamIn(w: WorkersCtx, p: Pending, plan: StepWorkspacePlan): void {
   const path = plan.kind === "inherit" ? plan.worktreePath : plan.kind === "review" ? plan.implWorktreePath : null;
   if (path === null) return;
-  for (const prevWorker of w.db.all<WorkerDbRow>("SELECT * FROM workers WHERE worktree_path = ? AND status = 'open' ORDER BY id", path)) {
+  for (const prevWorker of w.db.all<WorkerDbRow>(
+    "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.worktree_path = ? AND w.status = 'open' ORDER BY w.id",
+    path,
+  )) {
     endWorkerIn(w, p, prevWorker, { notifyGraph: false });
   }
 }
@@ -184,7 +187,10 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
 }
 
 export function endWorkerConversationIn(w: WorkersCtx, p: Pending, conversationId: ConversationId): void {
-  const worker = w.db.get<WorkerDbRow>("SELECT * FROM workers WHERE worker_conversation_id = ?", conversationId);
+  const worker = w.db.get<WorkerDbRow>(
+    "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.worker_conversation_id = ?",
+    conversationId,
+  );
   if (worker === undefined) throw fail("not_found", `没有编号 ${conversationId} 的 Worker 对话`);
   w.persona.assertPmNotArchived(worker.pm_id);
   if (worker.status === "ended") {
@@ -195,7 +201,10 @@ export function endWorkerConversationIn(w: WorkersCtx, p: Pending, conversationI
 }
 
 export function endOpenWorkersIn(w: WorkersCtx, p: Pending, pmId: PmId): void {
-  const openWorkers = w.db.all<WorkerDbRow>("SELECT * FROM workers WHERE pm_id = ? AND status = 'open' ORDER BY id", pmId);
+  const openWorkers = w.db.all<WorkerDbRow>(
+    "SELECT w.*, wra.role_id AS role_id, wra.role_revision AS role_revision FROM workers w LEFT JOIN worker_role_assignments wra ON wra.worker_id = w.id WHERE w.pm_id = ? AND w.status = 'open' ORDER BY w.id",
+    pmId,
+  );
   const t = w.now();
   for (const worker of openWorkers) {
     clearMaxTime(w, worker.worker_conversation_id);

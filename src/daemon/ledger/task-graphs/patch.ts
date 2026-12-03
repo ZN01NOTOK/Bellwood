@@ -38,11 +38,12 @@ import {
   validateStepBrief,
   validateStepCapabilities,
   validateStepMaxTime,
+  validateStepRole,
   validateStepSlot,
   type NewStep,
 } from "./spec.ts";
 import { writeStepSlot } from "./slots.ts";
-import { getGraphRow, insertEdgeRow, insertStepRow, listStepRows, publishGraphIn, resolveGraphForPm } from "./store.ts";
+import { getGraphRow, insertEdgeRow, insertStepRow, listStepRows, publishGraphIn, resolveGraphForPm, writeStepRole } from "./store.ts";
 import { formatGraphText, unlockedNoteOf } from "./text.ts";
 import type { PmCaller, TaskEdgeDbRow, TaskGraphCtx, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
@@ -58,6 +59,7 @@ interface PreparedUpdate {
   cur: TaskNodeDbRow;
   nextTitle: string;
   nextBrief: string | null;
+  nextRole: string | null;
   agent: { vendor: AgentVendor | null; model: string | null; effort: string | null };
   nextMaxTimeMs: number | null;
   nextBase: string | null;
@@ -213,6 +215,7 @@ function prepareUpdate(
 ): PreparedUpdate {
   const nextTitle = u.title !== undefined ? validateNodeTitle(u.title) : cur.title;
   const nextBrief = u.brief !== undefined ? validateStepBrief(u.brief, cur.node_key) : cur.brief;
+  const nextRole = u.role !== undefined ? validateStepRole(u.role, cur.node_key) : cur.role;
   const vendorChanged = u.vendor !== undefined && (u.vendor?.trim() || null) !== cur.vendor;
   const agent = validateStepAgentSetting(
     {
@@ -235,7 +238,7 @@ function prepareUpdate(
     noOuterSandbox: nextNoOuterSandbox, vendor: agent.vendor, readonly: nextReadonly, review: nextReview,
     capabilities: nextCapabilities ?? readWorkerCapabilities(g.db, { table: "task_graph_step_capabilities", stepId: cur.id }),
   }, inventory);
-  return { cur, nextTitle, nextBrief, agent, nextMaxTimeMs, nextBase, nextReadonly, nextNoOuterSandbox, nextCapabilities, nextConfirm, nextReview, nextSlot };
+  return { cur, nextTitle, nextBrief, nextRole, agent, nextMaxTimeMs, nextBase, nextReadonly, nextNoOuterSandbox, nextCapabilities, nextConfirm, nextReview, nextSlot };
 }
 
 function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
@@ -258,6 +261,7 @@ function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
     t,
     cur.id,
   );
+  writeStepRole(g.db, cur.id, u.nextRole);
   writeStepNoOuterSandbox(g.db, cur.id, u.nextNoOuterSandbox);
   if (u.nextCapabilities !== null) writeWorkerCapabilities(g.db, { table: "task_graph_step_capabilities", stepId: cur.id }, u.nextCapabilities);
   if (u.nextSlot !== undefined) writeStepSlot(g.db, cur.id, u.nextSlot);

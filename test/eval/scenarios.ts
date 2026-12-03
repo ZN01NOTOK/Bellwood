@@ -451,6 +451,12 @@ export function candidateVisibleTexts(scenario: Scenario, ctx: ScenarioContext):
   scenario.followUps?.forEach((f, i) => texts.push({ where: `followUps[${i}]`, text: `${f.text}\n${f.memoryAppend ?? ""}` }));
   if (scenario.seed?.memory) texts.push({ where: "seed.memory", text: scenario.seed.memory });
   for (const f of scenario.seed?.files ?? []) texts.push({ where: `seed.files/${f.name}`, text: `${f.name}\n${f.content}` });
+  for (const role of scenario.seed?.roles ?? []) {
+    texts.push({ where: `seed.roles/${role.name}`, text: `${role.name}\n${role.summary}\n${role.memory}` });
+    for (const f of role.files ?? []) {
+      texts.push({ where: `seed.roles/${role.name}/${f.name}`, text: `${f.name}\n${f.content}` });
+    }
+  }
   const repoFiles = (prefix: string, files: Readonly<Record<string, string>>) => {
     for (const [path, content] of Object.entries(files)) texts.push({ where: `${prefix}/${path}`, text: `${path}\n${content}` });
   };

@@ -29,9 +29,11 @@ import {
 } from "../../shared/limits.ts";
 import {
   localDayFromMs,
+  type MemoryEnvEntry,
   type MemoryFileDetail,
   type MemoryOwner,
   type MemoryTreeItem,
+  type WorkerRoleId,
 } from "../../shared/memory.ts";
 import {
   agentMemoryWriteVerdict,
@@ -56,6 +58,7 @@ import { personaFilePath, removeSessionLaunchDir } from "../../shared/paths.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { isJellyColorId, isPmFruit, pickNewPmLook, resolvePmLook, type PmLookSetting, type SlimeLook } from "../../shared/slimes.ts";
 import { createMemoryStore, type MemoryStore, type ReconcileMemoryIndexResult } from "../memory/store.ts";
+import type { MemoryEnvStore } from "../memory/env-store.ts";
 import { getAgentSession } from "../store/index.ts";
 import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
@@ -146,20 +149,30 @@ export interface PersonaHandoverHooks {
   endOpenWorkersIn?: (p: Pending, pmId: PmId) => void;
   pauseSchedulesIn?: (p: Pending, pmId: PmId) => void;
   onMemoryChanged?: (owner: MemoryOwner) => void;
+  assertRoleMemoryAccess?: (roleId: WorkerRoleId, mode: "read" | "write") => void;
+  onPurgeOwners?: (pmId: PmId, roleIds: readonly WorkerRoleId[]) => void;
 }
 
 const pmOwner = (pmId: PmId): MemoryOwner => ({ kind: "pm", pmId });
 
 function createPersonaMemoryFileAccessors(deps: {
   memoryStore: MemoryStore;
+  memoryEnv?: MemoryEnvStore;
   requirePm: (pmId: PmId) => unknown;
   assertPmNotArchived: (pmId: PmId) => void;
+  assertRoleMemoryAccess?: (roleId: WorkerRoleId, mode: "read" | "write") => void;
   onMemoryChanged?: (owner: MemoryOwner) => void;
 }) {
-  const { memoryStore, requirePm, assertPmNotArchived, onMemoryChanged } = deps;
+  const { memoryStore, memoryEnv, requirePm, assertPmNotArchived, assertRoleMemoryAccess, onMemoryChanged } = deps;
 
   const assertMemoryOwner = (owner: MemoryOwner, mode: "read" | "write"): void => {
-    if (owner.kind !== "pm") throw fail("not_found", `Unknown memory owner: ${owner.kind}:${owner.roleId}`);
+    if (owner.kind === "role") {
+      if (assertRoleMemoryAccess === undefined) {
+        throw fail("not_found", `Unknown memory owner: role:${owner.roleId}`);
+      }
+      assertRoleMemoryAccess(owner.roleId, mode);
+      return;
+    }
     requirePm(owner.pmId);
     if (mode === "write") assertPmNotArchived(owner.pmId);
   };
@@ -189,6 +202,19 @@ function createPersonaMemoryFileAccessors(deps: {
       memoryStore.deleteFile(owner, path);
       onMemoryChanged?.(owner);
     },
+    getMemoryEnv(owner: MemoryOwner): MemoryEnvEntry[] {
+      assertMemoryOwner(owner, "read");
+      return memoryEnv?.readEntries(owner) ?? [];
+    },
+    setMemoryEnv(owner: MemoryOwner, entries: readonly MemoryEnvEntry[]): MemoryEnvEntry[] {
+      assertMemoryOwner(owner, "write");
+      if (memoryEnv === undefined) throw fail("invalid", "Private environment store is not configured");
+      return memoryEnv.writeEntries(owner, entries);
+    },
+    listMemoryEnvKeys(owner: MemoryOwner): string[] {
+      assertMemoryOwner(owner, "read");
+      return memoryEnv?.listKeys(owner) ?? [];
+    },
   };
 }
 
@@ -199,6 +225,7 @@ export function createLedgerPersona(
   files: LedgerFiles,
   hooks: PersonaHandoverHooks = {},
   sharedMemoryStore?: MemoryStore,
+  sharedMemoryEnv?: MemoryEnvStore,
 ) {
   const { db, now, write } = ctx;
   const { insertSession, dropRateLimitRejection, updateLive } = sessions;
@@ -282,6 +309,15 @@ export function createLedgerPersona(
     }
     const resident = pm.persona ?? "";
     const { findings } = auditMemory({ owner: "pm", resident, tree, today: localDayFromMs(now()) });
+    const envKeyCount = sharedMemoryEnv?.listKeys(owner).length ?? 0;
+    const workerRoleCount =
+      db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count
+           FROM worker_roles wr
+           JOIN projects pr ON pr.id = wr.project_id
+          WHERE pr.pm_id = ? AND pr.status = 'active' AND wr.archived_at IS NULL`,
+        pmId,
+      )?.count ?? 0;
     return {
       pmId,
       text: resident,
@@ -290,6 +326,8 @@ export function createLedgerPersona(
       changes,
       revertableChangeId: changes[0]?.id ?? null,
       memoryFileCount: tree === null ? null : tree.filter((item) => !item.isDir).length,
+      envKeyCount,
+      workerRoleCount,
       findings,
     };
   };
@@ -805,7 +843,16 @@ export function createLedgerPersona(
             `DELETE FROM messages WHERE conversation_id IN ${inList(conversationIds)} OR session_id IN ${inList(sessionIds)} OR worker_id IN ${inList(workerIds)}`,
           );
         }
+        const roleIds =
+          projectIds.length === 0
+            ? []
+            : db.all<{ id: number }>(`SELECT id FROM worker_roles WHERE project_id IN ${inList(projectIds)}`).map((r) => r.id);
+        if (roleIds.length > 0) {
+          db.run(`DELETE FROM worker_role_assignments WHERE role_id IN ${inList(roleIds)}`);
+          db.run(`DELETE FROM worker_role_changes WHERE role_id IN ${inList(roleIds)}`);
+        }
         if (projectIds.length > 0) {
+          db.run(`DELETE FROM worker_roles WHERE project_id IN ${inList(projectIds)}`);
           for (const table of ["project_folders", "project_review_status"]) db.run(`DELETE FROM ${table} WHERE project_id IN ${inList(projectIds)}`);
         }
         db.run(`DELETE FROM projects WHERE pm_id = ? OR conversation_id IN ${inList(conversationIds)}`, pmId);
@@ -823,6 +870,10 @@ export function createLedgerPersona(
 
         p.after.push(() => {
           memoryStore.removeOwnerDir(pmOwner(pmId));
+          for (const roleId of roleIds) {
+            memoryStore.removeOwnerDir({ kind: "role", roleId });
+          }
+          hooks.onPurgeOwners?.(pmId, roleIds);
           if (personasDir !== undefined) {
             rmSync(personaFilePath(personasDir, pmId), { recursive: true, force: true });
           }
@@ -867,8 +918,10 @@ export function createLedgerPersona(
 
   const memoryFiles = createPersonaMemoryFileAccessors({
     memoryStore,
+    ...(sharedMemoryEnv !== undefined ? { memoryEnv: sharedMemoryEnv } : {}),
     requirePm,
     assertPmNotArchived,
+    ...(hooks.assertRoleMemoryAccess !== undefined ? { assertRoleMemoryAccess: hooks.assertRoleMemoryAccess } : {}),
     ...(hooks.onMemoryChanged !== undefined ? { onMemoryChanged: hooks.onMemoryChanged } : {}),
   });
 
@@ -883,6 +936,7 @@ export function createLedgerPersona(
     validName,
     getPersona,
     reconcilePmMemoryIndex,
+    memoryApi: memoryFiles,
     ...memoryFiles,
     personaRevision,
     personaUpdate,

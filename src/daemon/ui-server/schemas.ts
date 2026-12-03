@@ -15,6 +15,7 @@ import {
   MAX_VENDOR_SYNC_KEY_CHARS,
   MAX_VENDOR_SYNC_MCP_ITEMS,
   MAX_VENDOR_SYNC_SKILL_ITEMS,
+  MEMORY_ENV_MAX_VARS,
   PM_CAPABILITY_PATCH_MAX_KEYS,
   PROVIDER_API_KEY_MAX_CHARS,
   PROVIDER_AUTH_INPUT_MAX_CHARS,
@@ -26,12 +27,15 @@ import {
   normalizeName,
   type AgentVendor,
   type CreatePmRequest,
+  type CreateWorkerRoleRequest,
   type EditPersonaRequest,
   type JellyColorId,
   type CapabilitiesPatch,
   type PmFruit,
   type PmLookRequest,
   type PmPinRequest,
+  type PutMemoryEnvRequest,
+  type UpdateWorkerRoleRequest,
   type WorkerPick,
 } from "../../shared/index.ts";
 import { workerPickSchema } from "../../shared/worker-pick-schema.ts";
@@ -174,6 +178,65 @@ export const addScheduleBodySchema = z
   .strict();
 export const setScheduleEnabledBodySchema = z.object({ enabled: z.boolean() }).strict();
 export const putMemoryFileBodySchema = z.object({ content: z.string(), createOnly: z.boolean().optional() }).strict();
+
+const memoryEnvEntrySchema = z.object({ key: z.string(), value: z.string() }).strict();
+const putMemoryEnvBodySchema = z
+  .object({
+    entries: z.array(memoryEnvEntrySchema).max(MEMORY_ENV_MAX_VARS * 4),
+  })
+  .strict();
+
+export function parsePutMemoryEnvBody(body: unknown): PutMemoryEnvRequest {
+  return parseWithSchema(putMemoryEnvBodySchema, body);
+}
+
+const createWorkerRoleBodySchema = z
+  .object({
+    name: z.string(),
+    summary: z.string(),
+    text: boundedBytesSchema(MAX_PERSONA_BYTES, "text").optional(),
+    reason: boundedCharsSchema(MAX_REASON_CHARS, "reason").optional(),
+  })
+  .strict();
+
+export function parseCreateWorkerRoleBody(body: unknown): CreateWorkerRoleRequest {
+  const raw = parseWithSchema(createWorkerRoleBodySchema, body);
+  return {
+    name: raw.name,
+    summary: raw.summary,
+    ...(raw.text !== undefined ? { text: raw.text } : {}),
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+  };
+}
+
+const updateWorkerRoleBodySchema = z
+  .object({
+    name: z.string().optional(),
+    summary: z.string().optional(),
+    text: boundedBytesSchema(MAX_PERSONA_BYTES, "text").optional(),
+    reason: boundedCharsSchema(MAX_REASON_CHARS, "reason").optional(),
+  })
+  .strict()
+  .refine(
+    (v) => v.name !== undefined || v.summary !== undefined || v.text !== undefined,
+    "one of name, summary, text is required",
+  );
+
+export function parseUpdateWorkerRoleBody(body: unknown): UpdateWorkerRoleRequest {
+  const raw = parseWithSchema(updateWorkerRoleBodySchema, body);
+  return {
+    ...(raw.name !== undefined ? { name: raw.name } : {}),
+    ...(raw.summary !== undefined ? { summary: raw.summary } : {}),
+    ...(raw.text !== undefined ? { text: raw.text } : {}),
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+  };
+}
+
+export const optionalRoleReasonBodySchema = z
+  .object({
+    reason: boundedCharsSchema(MAX_REASON_CHARS, "reason").optional(),
+  })
+  .strict();
 export const pickFolderBodySchema = z.object({ startDir: boundedBytesSchema(MAX_PATH_BYTES, "startDir").optional() }).strict();
 export const desktopWindowMinSizeBodySchema = z
   .object({

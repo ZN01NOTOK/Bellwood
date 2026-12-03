@@ -9,6 +9,7 @@ function makeRow(over: Partial<TaskNodeDbRow> = {}): TaskNodeDbRow {
     node_key: "review",
     title: "Independent review",
     brief: null,
+    role: null,
     vendor: null,
     model: null,
     effort: null,

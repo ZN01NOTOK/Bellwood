@@ -3,7 +3,18 @@ import { formatMemoryBytes, utf8Bytes, type PersonaView, type Pm, type ProjectFo
 // Invariant: the Info tab is a list of rows that each open one existing editor; values here are display text only.
 
 /** Drill-down pages of the Info tab; route.ts parses `#/pm/<id>/<page>` against this list. */
-export const INFO_PAGES = ["model", "folders", "schedules", "capabilities", "persona", "memory", "worktree", "history"] as const;
+export const INFO_PAGES = [
+  "model",
+  "folders",
+  "schedules",
+  "capabilities",
+  "persona",
+  "memory",
+  "roles",
+  "environment",
+  "worktree",
+  "history",
+] as const;
 export type InfoPage = (typeof INFO_PAGES)[number];
 
 export function isInfoPage(value: string): value is InfoPage {
@@ -19,7 +30,7 @@ export interface InfoRow {
 
 export interface InfoRowsInput {
   pm: Pick<Pm, "archivedAt">;
-  persona: Pick<PersonaView, "text" | "changes" | "findings">;
+  persona: Pick<PersonaView, "text" | "changes" | "findings" | "envKeyCount" | "workerRoleCount">;
   modelText: string;
   folders: readonly Pick<ProjectFolder, "path" | "isMain">[];
   schedules: readonly Pick<ScheduleRecord, "id">[];
@@ -38,6 +49,8 @@ const INFO_PAGE_TITLES: Readonly<Record<InfoPage, string>> = {
   capabilities: "Capabilities",
   persona: "Memory",
   memory: "Memory",
+  roles: "Worker roles",
+  environment: "Environment",
   worktree: "Worktree setup",
   history: "History",
 };
@@ -90,6 +103,20 @@ export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[
     page: "memory",
     label: "Memory",
     value: memorySummary(input.persona, input.memoryFiles),
+  });
+  if (input.hasProject) {
+    const roleCount = input.persona.workerRoleCount;
+    second.push({
+      page: "roles",
+      label: "Worker roles",
+      value: roleCount == null ? null : roleCount === 0 ? "None" : String(roleCount),
+    });
+  }
+  const envCount = input.persona.envKeyCount;
+  second.push({
+    page: "environment",
+    label: "Environment",
+    value: envCount == null ? null : envCount === 0 ? "None" : envCount === 1 ? "1 var" : `${envCount} vars`,
   });
   if (input.hasProject) {
     second.push({

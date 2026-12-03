@@ -53,9 +53,10 @@ import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeeds
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
-import { materializeMemorySnapshot } from "./memory/store.ts";
+import { materializeMemorySnapshot, readPinnedMemorySnapshot } from "./memory/store.ts";
+import type { MemoryEnvStore } from "./memory/env-store.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
-import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
+import { agentSeatOf, launchVendorOf, type SeatRole } from "../shared/agent-seat.ts";
 import {
   buildFingerprintPrompt,
   buildSystemPrompt,
@@ -78,6 +79,10 @@ export interface LaunchPreparerOptions {
   stateDir: string;
   /** Root of every PM's memory directory; defaults to `<stateDir>/pm-memory`. */
   pmMemoryDir?: string;
+  /** Root of every Worker role's memory directory; defaults to `<stateDir>/role-memory`. */
+  roleMemoryDir?: string;
+  /** Per-owner private .env store (0600 files under state/pm-env and state/role-env). */
+  memoryEnv?: Pick<MemoryEnvStore, "readMap">;
   homeDir?: string;
   osSandboxed?: boolean | (() => boolean);
   worktreesDir: string;
@@ -234,6 +239,55 @@ function workerExtraReadable(cwd: string, dataDir: string, stateDir: string, hom
 function sessionRole(ctx: LaunchContext): SessionRole {
   if (ctx.role === "pm" || ctx.role === "worker") return ctx.role;
   throw new Error(`session ${ctx.sessionId} has role ${ctx.role}; only pm and worker sessions can be launched`);
+}
+
+function prepareRoleMemorySnapshot(input: {
+  sessionId: SessionId;
+  ctx: LaunchContext;
+  pmMemoryDir: string;
+  roleMemoryDir: string;
+  sideChatMemory: Pick<SideChatMemoryStore, "allocate">;
+}): { snapshotDir: string; seatRole: SeatRole } | null {
+  const { sessionId, ctx, pmMemoryDir, roleMemoryDir, sideChatMemory } = input;
+  const worker = ctx.worker;
+  if (ctx.role !== "worker" || worker === null || worker.kind === "side_chat" || worker.roleId == null || worker.roleRevision == null) {
+    return null;
+  }
+  const roleId = worker.roleId;
+  const revision = worker.roleRevision;
+  const alloc = sideChatMemory.allocate(sessionId);
+  const reused = !alloc.created ? readPinnedMemorySnapshot(alloc.path, revision) : null;
+  let resident: string;
+  if (reused !== null) {
+    resident = reused.resident;
+  } else {
+    resident = ctx.workerRole?.resident ?? "";
+    materializeMemorySnapshot({ pmMemoryDir, roleMemoryDir }, { kind: "role", roleId }, alloc.path, {
+      pinnedIndex: { text: resident, revision },
+    });
+  }
+  return {
+    snapshotDir: alloc.path,
+    seatRole: {
+      name: ctx.workerRole?.name ?? worker.roleName ?? `#${roleId}`,
+      revision,
+      snapshotDir: alloc.path,
+      resident,
+    },
+  };
+}
+
+function ownerPrivateEnvOf(
+  memoryEnv: LaunchPreparerOptions["memoryEnv"],
+  role: SessionRole,
+  ctx: LaunchContext,
+): Record<string, string> {
+  if (memoryEnv === undefined) return {};
+  if (role === "pm") return memoryEnv.readMap({ kind: "pm", pmId: ctx.pm.id });
+  if (role === "worker" && ctx.worker !== null && ctx.worker.kind !== "side_chat" && ctx.worker.roleId != null) {
+    return memoryEnv.readMap({ kind: "role", roleId: ctx.worker.roleId });
+  }
+  return {};
 }
 
 async function sessionCapabilities(
@@ -462,6 +516,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const realDir = realpathSync.native(dir);
     if (normalizePathForComparison(realDir) !== normalizePathForComparison(dir)) throw new Error("Unexpected symlink in session launch directory");
     const pmMemoryRoot = options.pmMemoryDir ?? join(stateDir, "pm-memory");
+    const roleMemoryRoot = options.roleMemoryDir ?? join(stateDir, "role-memory");
     const isSideChat = ctx.worker?.kind === "side_chat";
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
@@ -472,15 +527,23 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       if (!sandbox.ok) throw new DriverError(sandbox.code, sandbox.message, vendor);
     }
     const sideChatMemory = resolveSideChatMemory();
-    if (role === "worker" && !isSideChat) options.sideChatMemory?.ensureRoot();
-    // Side chats read a frozen snapshot outside <dataDir>/state so state/ remains one static denied directory.
+    // Side chats and role Workers read frozen snapshots outside <dataDir>/state so state/ remains one static denied directory.
     const sideChatAlloc = isSideChat ? sideChatMemory.allocate(session.id) : null;
     const sideChatMemoryDir = sideChatAlloc?.path;
     const sideChatSnapshotReady = sideChatAlloc !== null && !sideChatAlloc.created && existsSync(promptFile);
     if (sideChatMemoryDir !== undefined && !sideChatSnapshotReady) {
       materializeMemorySnapshot({ pmMemoryDir: pmMemoryRoot }, { kind: "pm", pmId: ctx.pm.id }, sideChatMemoryDir);
     }
-    const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
+    const roleSnapshot = prepareRoleMemorySnapshot({
+      sessionId: session.id,
+      ctx,
+      pmMemoryDir: pmMemoryRoot,
+      roleMemoryDir: roleMemoryRoot,
+      sideChatMemory,
+    });
+    const isolatedMemoryDir = sideChatMemoryDir ?? roleSnapshot?.snapshotDir;
+    if (role === "worker" && isolatedMemoryDir === undefined) options.sideChatMemory?.ensureRoot();
+    const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id), roleSnapshot?.seatRole ?? null);
     const promptVendor = launchVendorOf(ctx);
     const sessionReadable = { launchDir: realDir, extraReadable: workerExtraReadable(session.cwd, dataDir, stateDir, homeDir) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
@@ -497,9 +560,9 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
             dataDirScope,
             dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, sessionReadable.launchDir)),
             isolatedReadDir:
-              sideChatMemoryDir === undefined
+              isolatedMemoryDir === undefined
                 ? { root: sideChatMemory.root }
-                : { root: sideChatMemory.root, allow: sideChatMemoryDir },
+                : { root: sideChatMemory.root, allow: isolatedMemoryDir },
           });
     const tmpDir = role === "worker" ? options.sessionTmp.allocate(session.id) : undefined;
     const readConnectors = async (caps?: SessionCapabilities, snapshot?: CapabilityInventory) => {
@@ -571,6 +634,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           dataDir,
           ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: extraRoots } : {}),
           deniedRoots: [sideChatMemory.root],
+          ...(isolatedMemoryDir === undefined ? {} : { isolatedReadDir: { root: sideChatMemory.root, allow: isolatedMemoryDir } }),
           cwd: session.cwd,
           addDirs: sessionReadable.extraReadable,
           launchDir: sessionReadable.launchDir,
@@ -600,12 +664,18 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       writeLaunchNpxShim({ launchBinDir, homeDir, platform, ...bounds, injected: runtimeEnv, inherited: replacedEnv(env, runtimeEnv, platform),
         ...(readonly ? { isolatedCache: join(tmpDir, "npm-cache") } : {}) });
     }
+    const ownerPrivateEnv = ownerPrivateEnvOf(options.memoryEnv, role, ctx);
+    const ownerEnvHash =
+      Object.keys(ownerPrivateEnv).length === 0
+        ? undefined
+        : hash(Object.entries(ownerPrivateEnv).sort(([a], [b]) => a.localeCompare(b)));
     return {
       promptFile,
       ...(settingsFile === undefined ? {} : { settingsFile }),
       ...(skillsDir === undefined ? {} : { skillsDir }),
       ownerTag,
       env: {
+        ...ownerPrivateEnv,
         [ENV_HUB_TOKEN]: tokens.issue(session.id),
         [ENV_HUB_SOCK]: hubSock,
         [ENV_SESSION_OWNER_TAG]: ownerEnv,
@@ -620,6 +690,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
         settings: baseSettings ?? "",
         readonly: readonlyPolicy,
         ...(skillsDir === undefined ? {} : { skills: taskGraphSkillCatalogEntry() }),
+        ...(ownerEnvHash === undefined ? {} : { envHash: ownerEnvHash }),
       }),
       personaRevision: role === "pm" ? ctx.pm.personaRevision : undefined,
       ...(writeScope === null ? {} : { writeScope }),

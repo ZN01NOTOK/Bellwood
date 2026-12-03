@@ -164,6 +164,7 @@ export function toTaskNode(row: TaskNodeDbRow, includeDetails = false, waiting?:
     ...(sandboxApproval !== undefined ? { sandboxApproval } : {}),
     ...(waiting?.slot === undefined ? {} : { slot: waiting.slot.slot }),
     ...(waiting?.slot?.queue === undefined ? {} : { slotQueue: waiting.slot.queue }),
+    ...(row.role !== null ? { role: row.role } : {}),
     decision: decisionOf(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -172,6 +173,7 @@ export function toTaskNode(row: TaskNodeDbRow, includeDetails = false, waiting?:
   return {
     ...base,
     brief: row.brief,
+    role: row.role,
     vendor: row.vendor,
     model: row.model,
     effort: row.effort,

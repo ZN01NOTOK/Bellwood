@@ -12,9 +12,9 @@ import { fingerprintPromptOf, projectContext, TEST_MEMORY_DIR, workerContext } f
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
-const PINNED_PM_HUB_MANUAL_SHA = "feb9d552898e39dbecc75d7c8b6b4089a08b740683118856be0ad7cffb568d6d";
+const PINNED_PM_HUB_MANUAL_SHA = "d828603226120432a01ab2931c724719763e4cd30793634cf0cc406729986a46";
 const PINNED_SKILL_CATALOG_SHA = "f9de34b4ffdfa1328f458de709cfe2a8da8cb701c26e8ff4db7408f8434be5a2";
-const PINNED_PM_FINGERPRINT_PROMPT_SHA = "65d78586d981af4812b138b8e3ed28b4f741833087a13f713762407645a3a158";
+const PINNED_PM_FINGERPRINT_PROMPT_SHA = "66cc2a949c625ddec19d3641045f5c106eae555672bfb674525a257ebf3dba04";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "22977d852fe59b0b552203c11ed8186db22f7ea355e1e0ea82dd69c03fc5ffe6";
 
 const CACHE_REBUILD_HINT =
@@ -45,6 +45,26 @@ describe("S8: launch fingerprint prefix guard (prompt cache stability)", () => {
 
     const workerBase = fingerprintPromptOf(workerContext(), "/data/worktrees/1/5");
     expect(sha256(workerBase), CACHE_REBUILD_HINT).toBe(PINNED_WORKER_FINGERPRINT_PROMPT_SHA);
+
+    const roleWorkerA = fingerprintPromptOf(
+      { ...workerContext(), workerRole: { roleId: 1, name: "审查", revision: 1, resident: "- [rule] v1" } },
+      "/data/worktrees/1/5",
+    );
+    const roleWorkerB = fingerprintPromptOf(
+      { ...workerContext(), workerRole: { roleId: 1, name: "审查", revision: 1, resident: "- [rule] completely changed" } },
+      "/data/worktrees/1/5",
+    );
+    expect(roleWorkerB).toBe(roleWorkerA);
+
+    const readonlyRoleA = fingerprintPromptOf(
+      { ...workerContext({ readonly: true }), workerRole: { roleId: 1, name: "审查", revision: 1, resident: "- [rule] v1" } },
+      "/data/worktrees/1/5",
+    );
+    const readonlyRoleB = fingerprintPromptOf(
+      { ...workerContext({ readonly: true }), workerRole: { roleId: 1, name: "审查", revision: 1, resident: "- [rule] v2" } },
+      "/data/worktrees/1/5",
+    );
+    expect(readonlyRoleB).toBe(readonlyRoleA);
   });
 
   it("keeps worker_readonly static prefix shared across sessions and keeps buildFingerprintPrompt stable across capability policy edits", () => {

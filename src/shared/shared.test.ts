@@ -398,6 +398,7 @@ describe("M2：系统消息", () => {
       "folder.attached",
       "folder.detached",
       "persona.changed",
+      "worker_role.changed",
       "schedule.created",
       "schedule.removed",
       "schedule.run",
@@ -530,6 +531,10 @@ describe("M2：agent 接口", () => {
       "project.setup",
       "memory.show",
       "memory.set",
+      "role.list",
+      "role.show",
+      "role.set",
+      "role.remove",
       "worker.start",
       "worker.send",
       "worker.max-time",
@@ -766,6 +771,9 @@ describe("M3：Worker 的记录", () => {
       | "baseCommit"
       | "takeoverOf"
       | "review"
+      | "roleId"
+      | "roleRevision"
+      | "roleName"
       | "status"
       | "createdAt"
       | "updatedAt"
@@ -836,6 +844,10 @@ describe("M3：hub 命令按角色放行", () => {
       "project.setup": ["pm"],
       "memory.show": ["pm"],
       "memory.set": ["pm"],
+      "role.list": ["pm"],
+      "role.show": ["pm"],
+      "role.set": ["pm"],
+      "role.remove": ["pm"],
       "worker.start": ["pm"],
       "worker.send": ["pm"],
       "worker.max-time": ["pm"],

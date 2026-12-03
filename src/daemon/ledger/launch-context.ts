@@ -6,9 +6,16 @@ import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
 import type { LedgerPersona } from "./persona.ts";
 import type { LedgerProjects } from "./projects.ts";
+import type { LedgerWorkerRoles } from "./worker-roles.ts";
 import type { LedgerWorkers } from "./workers.ts";
 
-export function createLedgerLaunchContext(db: Db, persona: LedgerPersona, projects: LedgerProjects, workers: LedgerWorkers) {
+export function createLedgerLaunchContext(
+  db: Db,
+  persona: LedgerPersona,
+  projects: LedgerProjects,
+  workers: LedgerWorkers,
+  workerRoles?: Pick<LedgerWorkerRoles, "catalogForProject">,
+) {
   const { pmRow, pmSession, personaRevision, reconcilePmMemoryIndex } = persona;
   const { activeProjectOf, projectCard } = projects;
 
@@ -21,6 +28,7 @@ export function createLedgerLaunchContext(db: Db, persona: LedgerPersona, projec
     reconcilePmMemoryIndex(session.pmId);
     const pm = pmRow(session.pmId)!;
     const project = activeProjectOf(pm.id);
+    const roles = project !== null && workerRoles !== undefined ? workerRoles.catalogForProject(project.id) : [];
     return {
       sessionId,
       role: session.role,
@@ -33,6 +41,7 @@ export function createLedgerLaunchContext(db: Db, persona: LedgerPersona, projec
         personaRevision: personaRevision(pm.id),
       },
       project: project === null ? null : projectCard(project),
+      ...(roles.length === 0 ? {} : { roles }),
       worker: null,
     };
   };

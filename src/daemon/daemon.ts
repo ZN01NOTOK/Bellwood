@@ -65,6 +65,7 @@ import {
   endedOnRevokedTokens,
 } from "./handlers.ts";
 import { createLaunchPreparer, createPersonaNoter } from "./launch.ts";
+import { createMemoryEnvStore } from "./memory/env-store.ts";
 import { createProjectCatalogRunner, type ProjectCatalogRunner } from "./project-catalog/runner.ts";
 import { resolveRouterModel } from "./router/model-resolver.ts";
 import { createRouterTurnPurposes, createRouterTurnRunner } from "./router/single-turn.ts";
@@ -183,8 +184,10 @@ async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: s
 
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
   const env = options.env ?? process.env;
-  const log = options.log ?? ((line) => console.error(line));
+  const rawLog = options.log ?? ((line) => console.error(line));
   const paths = resolveStartupPaths(env, options.userHome);
+  const memoryEnv = createMemoryEnvStore({ pmEnvDir: paths.pmEnvDir, roleEnvDir: paths.roleEnvDir });
+  const log = (line: string) => rawLog(memoryEnv.redact(line));
   const port = parsePort(env[ENV_PORT]);
   const readonlyMcpCatalog = createReadonlyMcpCatalogService();
 
@@ -341,6 +344,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // Sandbox rules and git worktree list both use real paths (macOS /var is /private/var), so these directories are realpath'd once and shared.
     mkdirSync(paths.worktreesDir, { recursive: true });
     mkdirSync(paths.pmMemoryDir, { recursive: true, mode: 0o700 });
+    mkdirSync(paths.roleMemoryDir, { recursive: true, mode: 0o700 });
+    mkdirSync(paths.pmEnvDir, { recursive: true, mode: 0o700 });
+    mkdirSync(paths.roleEnvDir, { recursive: true, mode: 0o700 });
     // Agents receive upload paths under this real path, so it is realpath'd too.
     mkdirSync(paths.uploadsDir, { recursive: true, mode: 0o700 });
     const uploadsDir = realpathSync.native(paths.uploadsDir);
@@ -352,6 +358,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const stateDir = realpathSync.native(paths.stateDir);
     const worktreesDir = realpathSync.native(paths.worktreesDir);
     const pmMemoryDir = realpathSync.native(paths.pmMemoryDir);
+    const roleMemoryDir = realpathSync.native(paths.roleMemoryDir);
     if (process.platform === "win32") {
       await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, sessionScope.sideChatMemory, env, log);
     }
@@ -417,6 +424,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       pmHomeRoot: paths.pmHomeDir,
       personasDir: paths.personasDir,
       pmMemoryDir,
+      roleMemoryDir,
+      pmEnvDir: paths.pmEnvDir,
+      roleEnvDir: paths.roleEnvDir,
+      memoryEnv,
       dataHome: paths.home,
       worktreesDir,
       extraWorktreeRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir),
@@ -479,6 +490,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       dataDir,
       stateDir,
       pmMemoryDir,
+      roleMemoryDir,
+      memoryEnv,
       worktreesDir,
       protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir),
       getLaunchContext: (sessionId) => ledger.getLaunchContext(sessionId),
@@ -493,7 +506,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, sessionTagNonce: sessionScope.tagNonce, parentSessionTag: sessionScope.parentTag,
     });
     const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since));
-    const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, prepareLaunch, personaNote, pmMemoryDir, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
+    const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, redact: memoryEnv.redact, prepareLaunch, personaNote, pmMemoryDir, roleMemoryDir, activeRoleIdsForPm: ledger.activeRoleIdsForPm, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
     const driver = createMultiVendorDriver({
       store: sessions,
       drivers: createVendorDrivers(
@@ -645,6 +658,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       prepareLaunch,
       executablePaths: dynamicExecutablePaths,
       pmMemoryDir,
+      roleMemoryDir,
+      activeRoleIdsForPm: ledger.activeRoleIdsForPm,
       log,
     });
     parts.handoverRunner = handoverRunner;

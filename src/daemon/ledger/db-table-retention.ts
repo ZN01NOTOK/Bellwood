@@ -25,6 +25,7 @@ import {
   ROUTER_ITEM_RETENTION_MS,
   TURN_HISTORY_MAX_PER_CONV,
   TURN_HISTORY_RETENTION_DAYS,
+  WORKER_ROLE_CHANGES_LIMIT,
 } from "../../shared/limits.ts";
 import type { Db } from "../store/index.ts";
 import type { LedgerContext } from "./context.ts";
@@ -64,6 +65,7 @@ export interface DbTableRetention {
    * Postcondition: deletes per-PM persona_changes rows beyond PERSONA_CHANGES_LIMIT after nulling revert_of references to deleted rows.
    */
   prunePersonaChangesBatch(maxRows: number): TableRetentionBatch;
+  pruneWorkerRoleChangesBatch(maxRows: number): TableRetentionBatch;
 
   /**
    * Precondition: sessionId belongs to an ended Worker session.
@@ -378,6 +380,48 @@ function prunePersonaChangesIn(db: Db, budget: number): TableRetentionBatch {
   return { rows: deleted, more: hasMore };
 }
 
+function pruneWorkerRoleChangesIn(db: Db, budget: number): TableRetentionBatch {
+  const roles = db.all<{ role_id: number }>(
+    "SELECT role_id FROM worker_role_changes GROUP BY role_id HAVING count(*) > ? ORDER BY role_id",
+    WORKER_ROLE_CHANGES_LIMIT,
+  );
+  let deleted = 0;
+  let hasMore = false;
+  for (const { role_id: roleId } of roles) {
+    const threshold = db.get<{ id: number }>(
+      "SELECT id FROM worker_role_changes WHERE role_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?",
+      roleId,
+      WORKER_ROLE_CHANGES_LIMIT,
+    );
+    if (threshold === undefined) continue;
+    const remaining = budget - deleted;
+    if (remaining <= 0) {
+      hasMore = true;
+      break;
+    }
+    // Keep any revision still referenced by an unended Worker so its snapshot can be rebuilt after reboot.
+    const rows = db.all<{ id: number }>(
+      `SELECT c.id FROM worker_role_changes c
+        WHERE c.role_id = ? AND c.id <= ?
+          AND NOT EXISTS (
+            SELECT 1 FROM worker_role_assignments wra
+             JOIN workers w ON w.id = wra.worker_id
+             WHERE wra.role_id = c.role_id
+               AND wra.role_revision = c.revision
+               AND w.status != 'ended'
+          )
+        ORDER BY c.id ASC LIMIT ?`,
+      roleId,
+      threshold.id,
+      remaining + 1,
+    );
+    if (rows.length > remaining) hasMore = true;
+    const ids = rows.slice(0, remaining).map((r) => r.id);
+    if (ids.length > 0) deleted += deleteByIds(db, "worker_role_changes", ids);
+  }
+  return { rows: deleted, more: hasMore };
+}
+
 function trimOversizedEndedWorkerStepsIn(db: Db, budget: number): TableRetentionBatch {
   const sessions = db.all<{ session_id: number }>(
     `SELECT ss.session_id FROM session_steps ss
@@ -449,6 +493,8 @@ export function createDbTableRetention(ctx: LedgerContext): DbTableRetention {
     write(() => purgeHandoversIn(db, nowMs, normalizeBudget(maxRows)));
   const prunePersonaChangesBatch = (maxRows: number) =>
     write(() => prunePersonaChangesIn(db, normalizeBudget(maxRows)));
+  const pruneWorkerRoleChangesBatch = (maxRows: number) =>
+    write(() => pruneWorkerRoleChangesIn(db, normalizeBudget(maxRows)));
   const trimEndedWorkerSteps = (sessionId: SessionId) => write(() => trimEndedWorkerStepsIn(db, sessionId));
   const clearConsumedHandoverBlobs = (sessionId: SessionId) => write(() => clearConsumedHandoverBlobsIn(db, sessionId));
 
@@ -469,6 +515,7 @@ export function createDbTableRetention(ctx: LedgerContext): DbTableRetention {
         return { rows, more: rows >= rem };
       }),
       (rem) => prunePersonaChangesBatch(rem),
+      (rem) => pruneWorkerRoleChangesBatch(rem),
       (rem) => write(() => trimOversizedEndedWorkerStepsIn(db, rem)),
       (rem) => write(() => purgeTurnHistoryIn(db, nowMs, rem)),
     ];
@@ -489,6 +536,7 @@ export function createDbTableRetention(ctx: LedgerContext): DbTableRetention {
     purgeHubCallsBatch,
     purgeHandoversBatch,
     prunePersonaChangesBatch,
+    pruneWorkerRoleChangesBatch,
     trimEndedWorkerSteps,
     clearConsumedHandoverBlobs,
     purgeAllBatch,

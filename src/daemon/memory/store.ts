@@ -625,22 +625,63 @@ export function deleteMemoryFile(roots: MemoryStoreRoots, owner: MemoryOwner, re
   }
 }
 
+export const ROLE_SNAPSHOT_REVISION_FILE = ".revision";
+
+export interface MaterializeSnapshotOptions {
+  readonly pinnedIndex?: {
+    readonly text: string;
+    readonly revision: number;
+  };
+}
+
+export function readPinnedMemorySnapshot(target: string, expectedRevision: number): { resident: string } | null {
+  try {
+    const dirSt = lstatSync(target);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return null;
+    const revPath = join(target, ROLE_SNAPSHOT_REVISION_FILE);
+    const revSt = lstatSync(revPath);
+    if (revSt.isSymbolicLink() || !revSt.isFile()) return null;
+    if (readFileSync(revPath, "utf8").trim() !== String(expectedRevision)) return null;
+    const memPath = join(target, PM_MEMORY_INDEX_FILE);
+    const memSt = lstatSync(memPath);
+    if (memSt.isSymbolicLink() || !memSt.isFile() || memSt.size > MAX_PERSONA_BYTES) return null;
+    return { resident: readFileSync(memPath, "utf8") };
+  } catch {
+    return null;
+  }
+}
+
 /** Replaces `target` with a bounded copy of the owner's memory tree; symlinks, hard links, secret files, unreadable dirs, and anything past the depth, entry, or byte caps are skipped. */
-export function materializeMemorySnapshot(roots: MemoryStoreRoots, owner: MemoryOwner, target: string): void {
+export function materializeMemorySnapshot(
+  roots: MemoryStoreRoots,
+  owner: MemoryOwner,
+  target: string,
+  options?: MaterializeSnapshotOptions,
+): void {
   prepareSnapshotTarget(target);
-  const realDir = resolveSafeOwnerDir(roots, owner, { create: false });
-  if (realDir === null) return;
   let budget = ownerTreeMaxBytes(owner);
   let remainingEntries = PM_MEMORY_SNAPSHOT_MAX_ENTRIES;
   let indexCopied = false;
   let indexFileId: string | null = null;
-  const indexRead = readFileForSnapshot(join(realDir, PM_MEMORY_INDEX_FILE), budget);
-  if (indexRead !== null && remainingEntries > 0) {
-    if (writeExclusiveOrSkip(join(target, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
-      budget -= indexRead.bytes.length;
-      remainingEntries--;
-      indexCopied = true;
-      indexFileId = indexRead.fileId;
+  if (options?.pinnedIndex !== undefined) {
+    const pinnedBytes = Buffer.from(options.pinnedIndex.text, "utf8");
+    writeFileSync(join(target, PM_MEMORY_INDEX_FILE), pinnedBytes, { mode: 0o600 });
+    writeFileSync(join(target, ROLE_SNAPSHOT_REVISION_FILE), String(options.pinnedIndex.revision), { encoding: "utf8", mode: 0o600 });
+    budget = Math.max(0, budget - pinnedBytes.length);
+    remainingEntries = Math.max(0, remainingEntries - 1);
+    indexCopied = true;
+  }
+  const realDir = resolveSafeOwnerDir(roots, owner, { create: false });
+  if (realDir === null) return;
+  if (!indexCopied) {
+    const indexRead = readFileForSnapshot(join(realDir, PM_MEMORY_INDEX_FILE), budget);
+    if (indexRead !== null && remainingEntries > 0) {
+      if (writeExclusiveOrSkip(join(target, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
+        budget -= indexRead.bytes.length;
+        remainingEntries--;
+        indexCopied = true;
+        indexFileId = indexRead.fileId;
+      }
     }
   }
   const indexNameLower = PM_MEMORY_INDEX_FILE.toLowerCase();

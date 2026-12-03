@@ -191,6 +191,13 @@ const REPLAY_GATES: Readonly<Record<string, ReplayGate>> = {
   m2: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
   m3: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
   m4: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
+  r1: {
+    dimension: "memory",
+    suite: "regression",
+    gateLevel: "rc_blocking",
+    minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS,
+    triggers: [...MEMORY_TRIGGERS, "src/daemon/ledger/worker-roles.ts", "src/shared/worker-role*.ts", "src/daemon/ledger/workers/**"],
+  },
   r2: { dimension: "memory", suite: "capability", gateLevel: "advisory", minimumTrials: PRODUCT_EVAL_DEFAULT_CAPABILITY_TRIALS, triggers: [...MEMORY_TRIGGERS, "src/daemon/ledger/workers/**"] },
   c1: { dimension: "efficiency", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: ["src/daemon/prompt.ts", "src/vendors/**", "src/daemon/driver/**"] },
 };

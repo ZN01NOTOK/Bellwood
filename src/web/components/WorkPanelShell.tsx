@@ -133,6 +133,7 @@ function renderInfoTab(
   pm: Pm,
   onArchived: () => void,
   openFiles: (id?: number) => void,
+  openWorker: (id: number) => void,
   guard: (action: () => void) => void,
 ) {
   const { state, current } = model;
@@ -150,6 +151,7 @@ function renderInfoTab(
       readOnly={isReadOnly(current.status)}
       onNavigate={(page) => guard(() => c.openProfile(pm.id, page ?? undefined))}
       onBrowseFolder={openFiles}
+      onOpenWorker={openWorker}
       onArchived={onArchived}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
       onManageProviders={() => c.openManageProviders(current.key)}
@@ -236,7 +238,7 @@ export function PmWorkPanel({
   const page = c.profilePage;
   const info = pm === null ? undefined : {
     label: `${pm.name}'s settings`,
-    body: renderInfoTab(model, c, pm, closePanel, openFiles, guard),
+    body: renderInfoTab(model, c, pm, closePanel, openFiles, openWorker, guard),
     detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
         title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}

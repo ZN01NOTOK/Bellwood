@@ -315,6 +315,12 @@ export function seatbeltProfile(scope: WriteScope): string {
       `(deny file-write* (subpath ${sbplString(root)}))`,
       `(deny file-read* (subpath ${sbplString(root)}))`,
     ]),
+    ...(scope.isolatedReadDir === undefined
+      ? []
+      : [
+          `(deny file-write* (subpath ${sbplString(scope.isolatedReadDir.root)}))`,
+          ...seatbeltIsolatedReadBoundary(scope.isolatedReadDir),
+        ]),
   ].join("\n");
 }
 
@@ -607,10 +613,25 @@ export function bwrapArgs(
     args.push("--bind", target, target);
   }
   remaskNestedWslDirs(args, masked, [...bound, ...seenWritable]);
+  const isoRootKey = scope.isolatedReadDir === undefined ? null : normalizePathForComparison(real(scope.isolatedReadDir.root));
   for (const rawDenied of scope.deniedRoots ?? []) {
     const target = real(rawDenied);
     if (!exists(target)) continue;
+    if (isoRootKey !== null && normalizePathForComparison(target) === isoRootKey) continue;
     args.push("--perms", "0700", "--tmpfs", target, "--remount-ro", target);
+  }
+  if (scope.isolatedReadDir !== undefined) {
+    const isoRoot = real(scope.isolatedReadDir.root);
+    if (exists(isoRoot)) {
+      args.push("--perms", "0700", "--tmpfs", isoRoot);
+      if (scope.isolatedReadDir.allow !== undefined) {
+        const isoAllow = real(scope.isolatedReadDir.allow);
+        if (exists(isoAllow) && isPathInsideOrEqual(isoRoot, isoAllow) && normalizePathForComparison(isoAllow) !== normalizePathForComparison(isoRoot)) {
+          args.push("--ro-bind", isoAllow, isoAllow);
+        }
+      }
+      args.push("--remount-ro", isoRoot);
+    }
   }
   if (boundary.dataDir !== null) args.push("--remount-ro", boundary.dataDir);
 
@@ -828,6 +849,21 @@ export async function prepareOsSandboxForLaunch(
   for (const denied of writeScope.deniedRoots ?? []) {
     if (!existsSync(denied)) continue;
     await applyWin32DeniedRootAcl(stateDir, denied, { env: options?.env });
+  }
+  if (writeScope.isolatedReadDir !== undefined) {
+    const isoRoot = writeScope.isolatedReadDir.root;
+    const alreadyDenied = (writeScope.deniedRoots ?? []).some(
+      (d) => normalizePathForComparison(d) === normalizePathForComparison(isoRoot),
+    );
+    if (!alreadyDenied && existsSync(isoRoot)) {
+      await applyWin32DeniedRootAcl(stateDir, isoRoot, { env: options?.env });
+    }
+    if (writeScope.isolatedReadDir.allow !== undefined && existsSync(writeScope.isolatedReadDir.allow)) {
+      const reader = win32ReaderKeyOf(writeScope.readScope);
+      if (reader !== null) {
+        await allowWin32WorkerReadAcl(stateDir, writeScope.isolatedReadDir.allow, { reader, env: options?.env });
+      }
+    }
   }
   const workerId = inferWin32WorkerId(writeScope);
   for (const dir of writeScope.writableDirs) await allowWin32WorkerWorktreeAcl(stateDir, workerId, dir, { env: options?.env });

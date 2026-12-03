@@ -213,6 +213,8 @@ const OWNER_ONLY_HUB_COMMANDS: readonly HubCommand[] = [
   "project.detach",
   "project.setup",
   "memory.set",
+  "role.set",
+  "role.remove",
 ];
 
 const NON_COLLABORATOR_BLOCKED_HUB_COMMANDS: readonly HubCommand[] = [

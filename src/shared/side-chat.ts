@@ -13,6 +13,8 @@ export const SIDE_CHAT_HUB_COMMANDS: readonly HubCommand[] = [
   "status",
   "checklist",
   "memory.show",
+  "role.list",
+  "role.show",
   "worker.list",
   "worker.show",
   "worker.log",

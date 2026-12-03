@@ -15,6 +15,7 @@ import type { LedgerTakeover } from "../takeover.ts";
 import type { LedgerTurnBackgroundWaits } from "../turn-background-waits.ts";
 import type { LedgerTurns } from "../turns.ts";
 import type { LedgerUserBlockers } from "../user-blockers.ts";
+import type { LedgerWorkerRoles } from "../worker-roles.ts";
 
 export interface LedgerWorkersTaskGraphHooks {
   prepareWorkerBind: (pmId: PmId, nodeKey: string, graphId?: number) => WorkerBindTarget;
@@ -60,6 +61,7 @@ export interface LedgerWorkersOptions {
   userBlockers?: Pick<LedgerUserBlockers, "raiseIn" | "attachWorkerIn">;
   takeover?: LedgerTakeover;
   turns: Pick<LedgerTurns, "turnOf" | "publishTurnIn">;
+  workerRoles?: Pick<LedgerWorkerRoles, "resolveForDispatch" | "resolveForSession">;
 }
 
 export type MaxTimeTimer = { timer: ReturnType<typeof setTimeout>; maxTimeMs: number; startedAt: number };

@@ -1,7 +1,8 @@
 import { createPmDelivery } from "./pm-delivery.ts";
 import { enqueueDueAgendaReminders } from "./pm-agenda-reminders.ts";
-import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit } from "./memory-audit-loop.ts";
-import { createMemoryStore } from "../memory/store.ts";
+import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit, syncRoleMemoryAudit } from "./memory-audit-loop.ts";
+import { createMemoryStore, type MemoryStore } from "../memory/store.ts";
+import { createMemoryEnvStore, type MemoryEnvStore } from "../memory/env-store.ts";
 import { isChecklistToolCall } from "./checklist.ts";
 import { createChecklistReminders } from "./checklist-reminders.ts";
 import type { WorktreeBranchProbe } from "../git/worktree-branch.ts";
@@ -65,6 +66,7 @@ import { taskGraphManualNote } from "../task-graph-skill.ts";
 import { createLedgerWorkerRetention, type WorkerPurgeBatch } from "./worker-retention.ts";
 import { createDbTableRetention, type TableRetentionBatch } from "./db-table-retention.ts";
 import { createLedgerWorkerView } from "./worker-view.ts";
+import { createLedgerWorkerRoles } from "./worker-roles.ts";
 import { assertWorkerOpenForUser, createLedgerWorkers, notStarted } from "./workers.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
@@ -130,6 +132,10 @@ export interface LedgerOptions {
   pmHomeRoot: string;
   personasDir?: string;
   pmMemoryDir?: string;
+  roleMemoryDir?: string;
+  pmEnvDir?: string;
+  roleEnvDir?: string;
+  memoryEnv?: MemoryEnvStore;
   dataHome?: string;
   worktreesDir?: string;
   extraWorktreeRoots?: () => readonly string[];
@@ -155,6 +161,9 @@ function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: st
     pmHomeRoot: options.pmHomeRoot,
     personasDir: options.personasDir,
     pmMemoryDir: options.pmMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "pm-memory") : undefined),
+    roleMemoryDir: options.roleMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "role-memory") : undefined),
+    pmEnvDir: options.pmEnvDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "pm-env") : undefined),
+    roleEnvDir: options.roleEnvDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "role-env") : undefined),
     pmMemoryFallbackDir: join(options.pmHomeRoot, ".pm-memory"),
     worktreesDir: options.worktreesDir ?? join(dataHome, "worktrees"),
     extraWorktreeRoots: options.extraWorktreeRoots,
@@ -407,6 +416,29 @@ function busySessionSnapshotsOf(
   return out;
 }
 
+function createMemoryChangedSync(db: Db, memoryStore: MemoryStore, now: () => number, closing: AbortController) {
+  return (owner: { kind: "pm"; pmId: PmId } | { kind: "role"; roleId: number }) => {
+    if (closing.signal.aborted) return;
+    if (owner.kind === "pm") syncPmMemoryAudit({ db, memoryStore }, owner.pmId, now());
+    else syncRoleMemoryAudit({ db, memoryStore }, owner.roleId, now());
+  };
+}
+
+function buildMemoryStore(files: LedgerFiles): MemoryStore {
+  return createMemoryStore({
+    pmMemoryDir: files.pmMemoryDir ?? files.pmMemoryFallbackDir,
+    ...(files.roleMemoryDir !== undefined ? { roleMemoryDir: files.roleMemoryDir } : {}),
+  });
+}
+
+function buildMemoryEnvStore(files: LedgerFiles, existing?: MemoryEnvStore): MemoryEnvStore {
+  if (existing !== undefined) return existing;
+  return createMemoryEnvStore({
+    pmEnvDir: files.pmEnvDir ?? join(files.pmHomeRoot, ".pm-env"),
+    ...(files.roleEnvDir !== undefined ? { roleEnvDir: files.roleEnvDir } : {}),
+  });
+}
+
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   installSlotAdmission(db);
   installWatchLinkClose(db);
@@ -465,15 +497,20 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   });
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });
   const closing = new AbortController();
-  const memoryStore = createMemoryStore({ pmMemoryDir: files.pmMemoryDir ?? files.pmMemoryFallbackDir });
+  const memoryStore = buildMemoryStore(files);
+  const memoryEnv = buildMemoryEnvStore(files, options.memoryEnv);
+  const onMemoryChanged = createMemoryChangedSync(db, memoryStore, ctx.now, closing);
   const persona = createLedgerPersona(ctx, sessions, messages, files, {
     switchVendorIn: (p, conversationId, agent) => handover.switchVendorIn(p, conversationId, agent),
     clearVendorSwitchIn: (conversationId) => handover.clearVendorSwitchIn(conversationId),
     cancelHandoverIn: (p, conversationId) => handover.cancelHandoverIn(p, conversationId),
     endOpenWorkersIn: (p, pmId) => workers.endOpenWorkersIn(p, pmId),
     pauseSchedulesIn: (p, pmId) => schedules.pauseAllForPmIn(p, pmId),
-    onMemoryChanged: (owner) => { if (owner.kind === "pm" && !closing.signal.aborted) syncPmMemoryAudit({ db, memoryStore }, owner.pmId, ctx.now()); },
-  }, memoryStore);
+    onMemoryChanged,
+    assertRoleMemoryAccess: (roleId, mode) => workerRoles.assertRoleMemoryAccess(roleId, mode),
+    onPurgeOwners: (pmId, roleIds) => { memoryEnv.deleteOwner({ kind: "pm", pmId }); for (const roleId of roleIds) memoryEnv.deleteOwner({ kind: "role", roleId }); },
+  }, memoryStore, memoryEnv);
+  const workerRoles = createLedgerWorkerRoles(ctx, messages, persona, memoryStore, { onMemoryChanged, listEnvKeys: memoryEnv.listKeys });
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
   );
@@ -495,6 +532,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const activityOf = createWorkerActivity(steps, turns, tools);
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
     turns,
+    workerRoles,
     worktreesDir: files.worktreesDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs,
@@ -528,8 +566,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     isWorktreeCleaned: workers.isWorktreeCleaned,
   });
   const watches = createLedgerPmWatches(ctx, sessions, persona, taskGraphs.publishBranchChange);
-  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, schedules, workerView, router, taskGraphs, watches, taskGraphManual, options.workerPlatform ?? process.platform);
-  const launch = createLedgerLaunchContext(db, persona, projects, workers);
+  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, schedules, workerView, router, taskGraphs, watches, workerRoles, taskGraphManual, options.workerPlatform ?? process.platform);
+  const launch = createLedgerLaunchContext(db, persona, projects, workers, workerRoles);
   const { assertStart, init, ...capabilities } = createLedgerPmCapabilities(ctx);
 
   const createPm = (input: CreatePmInput): CreatePmResult =>
@@ -719,17 +757,13 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
 
     getPersona: (pmId) => persona.getPersona(pmId),
-    listMemoryTree: persona.listMemoryTree, getMemoryFile: persona.getMemoryFile, putMemoryFile: persona.putMemoryFile, deleteMemoryFile: persona.deleteMemoryFile,
+    ...workerRoles.api,
+    ...persona.memoryApi,
     ...capabilities,
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
-    setPmLook: persona.setPmLook,
-    ...createLedgerPmPins(ctx, persona),
-    pmProjectMainFolder: projects.pmProjectMainFolder,
-    pmProjectFolders: projects.pmProjectFolders,
-
-    editPersona: persona.editPersona,
-
-    revertPersonaChange: persona.revertPersonaChange,
+    setPmLook: persona.setPmLook, ...createLedgerPmPins(ctx, persona),
+    pmProjectMainFolder: projects.pmProjectMainFolder, pmProjectFolders: projects.pmProjectFolders,
+    editPersona: persona.editPersona, revertPersonaChange: persona.revertPersonaChange,
 
     retryMessage: messages.retryMessage,
     renewSession: handover.renewSession,
@@ -763,11 +797,9 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     runDueBackgroundWaits: (nowMs = ctx.now()) => workers.backgroundWaits.runDue(nowMs),
     busySessionSnapshots: () => busySessionSnapshotsOf(db, sessions, workers),
     runDueAgendaReminders: (nowMs = ctx.now()) =>
-      closing.signal.aborted
-        ? 0
-        : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
+      closing.signal.aborted ? 0 : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
     runMemoryAudit: (nowMs = ctx.now()) =>
-      closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex }, nowMs),
+      closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex, reconcileRoleMemoryIndex: workerRoles.reconcileRoleMemoryIndex }, nowMs),
     watches: watches.runner,
     addSchedule: schedules.addForUser,
     setScheduleEnabled: schedules.setEnabledForUser,

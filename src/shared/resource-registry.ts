@@ -35,7 +35,9 @@ import {
   MAX_PERSONA_BYTES,
   MAX_PUSH_SUBSCRIPTIONS,
   MAX_VENDOR_SYNC_BACKUPS,
+  MEMORY_ENV_MAX_BYTES,
   MEMORY_REMINDER_REPEAT_MS,
+  MEMORY_ROLE_TREE_MAX_BYTES,
   MESH_MAX_DEVICES_PER_ACCOUNT,
   PERSONA_CHANGES_LIMIT,
   PM_MEMORY_MAX_TOTAL_BYTES,
@@ -83,6 +85,8 @@ import {
   WATCHES_RETAIN_PER_PM,
   WORKER_RETENTION_DAYS,
   WORKER_RETENTION_MAX_ENDED,
+  WORKER_ROLES_MAX_PER_PROJECT,
+  WORKER_ROLE_CHANGES_LIMIT,
   WORKTREE_CLEANUP_BATCH_LIMIT,
   WORKTREE_RETENTION_DAYS,
 } from "./limits.ts";
@@ -247,6 +251,13 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("persona_changes", "growing", "src/daemon/ledger/persona.ts", "src/daemon/ledger/db-table-retention.ts", "automatic", [
     limit("PERSONA_CHANGES_LIMIT", PERSONA_CHANGES_LIMIT, "rows"),
   ]),
+  table("worker_roles", "retained_metadata", "src/daemon/ledger/worker-roles.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
+    limit("WORKER_ROLES_MAX_PER_PROJECT", WORKER_ROLES_MAX_PER_PROJECT, "rows"),
+  ]),
+  table("worker_role_changes", "growing", "src/daemon/ledger/worker-roles.ts", "src/daemon/ledger/db-table-retention.ts, src/daemon/ledger/persona.ts", "automatic", [
+    limit("WORKER_ROLE_CHANGES_LIMIT", WORKER_ROLE_CHANGES_LIMIT, "rows"),
+  ]),
+  table("worker_role_assignments", "retained_metadata", "src/daemon/ledger/workers/create.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
   table("router_items", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_item_deliverables", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", ROUTER_ITEM_LIMITS),
   table("router_commands", "growing", "src/daemon/ledger/router.ts", "src/daemon/ledger/router.ts", "automatic", [
@@ -263,6 +274,7 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("task_graph_steps", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
   table("task_graph_step_states", "growing", "migrations/0057_pm_agenda.sql", "src/daemon/ledger/pm-agenda.ts", "automatic", GRAPH_RETENTION_LIMITS),
   table("task_graph_step_slots", "growing", "src/daemon/ledger/task-graphs/slots.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
+  table("task_graph_step_roles", "growing", "src/daemon/ledger/task-graphs/store.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
   table("task_graph_edges", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
   table("task_graph_step_capabilities", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
   table("task_graph_step_sandbox", "growing", "src/daemon/ledger/task-graphs.ts", "src/daemon/ledger/task-graphs/overview.ts", "automatic", GRAPH_RETENTION_LIMITS),
@@ -423,6 +435,15 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
   ]),
   pathEntry("pmMemoryDir", "data_dir", "retained_metadata", "src/daemon/memory/store.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
     limit("PM_MEMORY_MAX_TOTAL_BYTES", PM_MEMORY_MAX_TOTAL_BYTES, "bytes"),
+  ]),
+  pathEntry("roleMemoryDir", "data_dir", "retained_metadata", "src/daemon/memory/store.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
+    limit("MEMORY_ROLE_TREE_MAX_BYTES", MEMORY_ROLE_TREE_MAX_BYTES, "bytes"),
+  ]),
+  pathEntry("pmEnvDir", "data_dir", "retained_metadata", "src/daemon/memory/env-store.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
+    limit("MEMORY_ENV_MAX_BYTES", MEMORY_ENV_MAX_BYTES, "bytes"),
+  ]),
+  pathEntry("roleEnvDir", "data_dir", "retained_metadata", "src/daemon/memory/env-store.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
+    limit("MEMORY_ENV_MAX_BYTES", MEMORY_ENV_MAX_BYTES, "bytes"),
   ]),
   pathEntry("runDir", "data_dir", "bounded_config", "src/daemon/daemon.ts", "src/daemon/daemon.ts", "overwrite"),
   pathEntry("hubSock", "data_dir", "bounded_config", "src/daemon/agent-api/server.ts", "src/daemon/agent-api/server.ts", "overwrite"),

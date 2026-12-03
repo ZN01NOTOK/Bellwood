@@ -150,6 +150,9 @@ export interface WorkerRecord {
   baseCommit: string | null;
   takeoverOf?: WorkerId;
   review?: ReviewTarget;
+  roleId?: number | null;
+  roleRevision?: number | null;
+  roleName?: string | null;
   status: WorkerStatus;
   createdAt: number;
   updatedAt: number;
@@ -213,6 +216,8 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
         return meta.folderId;
       case "persona.changed":
         return meta.personaChangeId;
+      case "worker_role.changed":
+        return `${meta.roleId}:${meta.action}:${meta.changeId}`;
       case "handover.requested":
       case "session.renewed":
         return meta.sessionId;
@@ -248,6 +253,7 @@ export const SYSTEM_EVENTS = [
   "folder.attached",
   "folder.detached",
   "persona.changed",
+  "worker_role.changed",
   "schedule.created",
   "schedule.removed",
   "schedule.run",
@@ -270,6 +276,13 @@ export type SystemMessageMeta =
   | { event: "folder.attached"; projectId: ProjectId; folderId: ProjectFolderId; path: string }
   | { event: "folder.detached"; projectId: ProjectId; folderId: ProjectFolderId; path: string }
   | { event: "persona.changed"; pmId: PmId; personaChangeId: PersonaChangeId; revertOf: PersonaChangeId | null }
+  | {
+      event: "worker_role.changed";
+      projectId: ProjectId;
+      roleId: number;
+      changeId: number;
+      action: "created" | "updated" | "archived" | "restored";
+    }
   | { event: "handover.requested"; sessionId: SessionId; auto?: boolean }
   | { event: "session.renewed"; sessionId: SessionId; fromSessionId: SessionId; turnStartId?: MessageId; auto?: boolean; handoverId?: number }
   | { event: "handover.failed"; messageId?: MessageId; handoverId?: number; attempt: number; rawReason?: string; vendor?: AgentVendor }
@@ -888,6 +901,7 @@ export interface TaskNode {
   key: TaskNodeKey;
   title: string;
   brief?: string | null;
+  role?: string | null;
   vendor?: string | null;
   model?: string | null;
   effort?: string | null;

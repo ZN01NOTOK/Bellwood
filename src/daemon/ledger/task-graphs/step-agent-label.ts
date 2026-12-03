@@ -10,14 +10,16 @@ export interface StepAgentFormatContext {
 }
 
 export function formatStepAgentConfig(
-  node: Pick<TaskNode, "vendor" | "model" | "effort" | "readonly" | "capabilities" | "noOuterSandbox" | "maxTimeMs">,
+  node: Pick<TaskNode, "role" | "vendor" | "model" | "effort" | "readonly" | "capabilities" | "noOuterSandbox" | "maxTimeMs">,
   ctx: StepAgentFormatContext,
 ): string | null {
   if (node.vendor === undefined) return null;
   const vendor = node.vendor ?? ctx.pmVendor;
   if (!isAgentVendor(vendor)) return null;
   const { model, effort } = agentSettingOf(ctx, { vendor, model: node.model ?? null, effort: node.effort ?? null });
-  const parts = [`厂商 ${vendorLabel(vendor)}${node.vendor === null ? "（跟项目经理）" : ""}`, `模型 ${model}`, `思考程度 ${effort}`];
+  const parts: string[] = [];
+  if (node.role != null && node.role !== "") parts.push(`角色 ${node.role}`);
+  parts.push(`厂商 ${vendorLabel(vendor)}${node.vendor === null ? "（跟项目经理）" : ""}`, `模型 ${model}`, `思考程度 ${effort}`);
   if (node.readonly === true) parts.push("只读");
   if (node.capabilities !== undefined && node.capabilities.mode !== "inherit") {
     parts.push(

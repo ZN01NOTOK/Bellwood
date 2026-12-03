@@ -35,6 +35,7 @@ import { LEDGER_ERROR_HTTP_STATUS } from "./ledger.ts";
 import { HUB_COMMAND } from "./names.ts";
 import type { LedgerErrorCode } from "./ledger.ts";
 import type { MemoryFinding } from "./memory-audit.ts";
+import type { RemoveWorkerRoleResult, SetWorkerRoleResult, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
 
 export { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub-env.ts";
 
@@ -52,6 +53,10 @@ export const HUB_COMMANDS = [
   "project.setup",
   "memory.show",
   "memory.set",
+  "role.list",
+  "role.show",
+  "role.set",
+  "role.remove",
   "worker.start",
   "worker.send",
   "worker.max-time",
@@ -98,6 +103,10 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "project.setup": ["pm"],
   "memory.show": ["pm"],
   "memory.set": ["pm"],
+  "role.list": ["pm"],
+  "role.show": ["pm"],
+  "role.set": ["pm"],
+  "role.remove": ["pm"],
   "worker.start": ["pm"],
   "worker.send": ["pm"],
   "worker.max-time": ["pm"],
@@ -169,9 +178,14 @@ export interface HubArgsMap {
   "project.setup": { command: string | null };
   "memory.show": Record<string, never>;
   "memory.set": { text: string; reason?: string };
+  "role.list": Record<string, never>;
+  "role.show": { name: string };
+  "role.set": { name: string; summary?: string; text: string; reason: string };
+  "role.remove": { name: string; reason: string };
   "worker.start": {
     title?: string;
     task?: string;
+    role?: string;
     vendor?: AgentVendor;
     model?: string;
     effort?: string | null;
@@ -187,7 +201,7 @@ export interface HubArgsMap {
   "worker.send": { workerId: WorkerId; text: string; maxTimeMs?: number };
   "worker.max-time": { workerId: WorkerId; maxTimeMs: number };
   "worker.end": { workerId: WorkerId };
-  "worker.list": { vendor?: AgentVendor };
+  "worker.list": { vendor?: AgentVendor; role?: string };
   "worker.show": { workerId: WorkerId; task?: boolean; report?: number | "latest" };
   "worker.search": { keywords: string[]; limit?: number };
   "worker.log": { workerId: WorkerId; last?: number; stats?: boolean };
@@ -278,6 +292,7 @@ export interface CreateTaskGraphNodeInput {
   key: TaskNodeKey;
   title: string;
   brief?: string;
+  role?: string;
   vendor?: AgentVendor;
   model?: string;
   effort?: string;
@@ -313,6 +328,7 @@ export interface PatchTaskGraphNodeInput {
   key: TaskNodeKey;
   title?: string;
   brief?: string | null;
+  role?: string | null;
   vendor?: AgentVendor | null;
   model?: string | null;
   effort?: string | null;
@@ -508,6 +524,10 @@ interface HubDataMap {
   "project.setup": { project: Project; setupCommand: string | null };
   "memory.show": { text: string; findings?: readonly MemoryFinding[] };
   "memory.set": { change: PersonaChange | null };
+  "role.list": { roles: WorkerRoleView[] };
+  "role.show": { role: WorkerRoleDetail };
+  "role.set": SetWorkerRoleResult;
+  "role.remove": RemoveWorkerRoleResult;
   "worker.start": { worker: WorkerRecord };
   "worker.send": { worker: WorkerRecord; messageId: MessageId };
   "worker.max-time": { worker: WorkerRecord; maxTimeMs: number };

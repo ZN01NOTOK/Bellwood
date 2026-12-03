@@ -4,6 +4,7 @@ import {
   type ArchivePmResponse,
   type CreatePmResponse,
   type EditPersonaResponse,
+  type MemoryEnvResponse,
   type MemoryFileResponse,
   type MemoryOwner,
   type MemoryTreeResponse,
@@ -11,6 +12,7 @@ import {
   type PickFolderResponse,
   type PmLookResponse,
   type PmPinResponse,
+  type PutMemoryEnvResponse,
   type PutMemoryFileResponse,
   type RenewSessionResponse,
   type RetryMessageResponse,
@@ -25,6 +27,7 @@ import {
   parseEditPersonaBody,
   parsePmLookBody,
   parsePmPinBody,
+  parsePutMemoryEnvBody,
   pickFolderBodySchema,
   putMemoryFileBodySchema,
   setScheduleEnabledBodySchema,
@@ -103,6 +106,19 @@ function registerMemoryAndScheduleRoutes(routes: FastifyInstance, c: UiCtx): voi
     const params = req.params as MemoryFileParams;
     ledger.deleteMemoryFile(parseOwnerKeyParam(params.ownerKey), memoryFilePath(params));
     return reply.code(204).send();
+  });
+
+  routes.get("/api/memory/:ownerKey/env", async (req, reply): Promise<MemoryEnvResponse> => {
+    reply.header("cache-control", "no-store");
+    const owner = parseOwnerKeyParam((req.params as MemoryFileParams).ownerKey);
+    return { entries: ledger.getMemoryEnv(owner) };
+  });
+
+  routes.put("/api/memory/:ownerKey/env", async (req, reply): Promise<PutMemoryEnvResponse> => {
+    reply.header("cache-control", "no-store");
+    const owner = parseOwnerKeyParam((req.params as MemoryFileParams).ownerKey);
+    const raw = parsePutMemoryEnvBody(req.body);
+    return { entries: ledger.setMemoryEnv(owner, raw.entries) };
   });
 
   routes.post("/api/pms/:id/schedules", async (req, reply) => {

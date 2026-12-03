@@ -49,10 +49,13 @@ import type { WorkerPick } from "./worker.ts";
 import type { TurnSummary } from "./turn.ts";
 import {
   memoryOwnerKey,
+  type MemoryEnvEntry,
   type MemoryFileDetail,
   type MemoryOwner,
   type MemoryTreeItem,
+  type WorkerRoleId,
 } from "./memory.ts";
+import type { RemoveWorkerRoleResult, WorkerRoleDetail, WorkerRoleView } from "./worker-roles.ts";
 
 export const API_PATHS = {
   auth: "/auth",
@@ -79,9 +82,14 @@ export const API_PATHS = {
   defaultCapabilities: "/api/defaults/capabilities",
   customizedCapabilities: "/api/capabilities/customized",
   projectSetupCommand: (projectId: ProjectId) => `/api/projects/${projectId}/setup-command`,
+  projectRoles: (projectId: ProjectId, includeArchived?: boolean) =>
+    `/api/projects/${projectId}/roles${includeArchived ? "?includeArchived=1" : ""}`,
+  projectRole: (projectId: ProjectId, roleId: WorkerRoleId) => `/api/projects/${projectId}/roles/${roleId}`,
+  projectRoleRestore: (projectId: ProjectId, roleId: WorkerRoleId) => `/api/projects/${projectId}/roles/${roleId}/restore`,
   memoryFiles: (owner: MemoryOwner) => `/api/memory/${memoryOwnerKey(owner)}/files`,
   memoryFile: (owner: MemoryOwner, path: string) =>
     `/api/memory/${memoryOwnerKey(owner)}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+  memoryEnv: (owner: MemoryOwner) => `/api/memory/${memoryOwnerKey(owner)}/env`,
   revertPersonaChange: (changeId: PersonaChangeId) => `/api/persona-changes/${changeId}/revert`,
   renewSession: (pmId: PmId) => `/api/pms/${pmId}/renew-session`,
   archivePm: (id: PmId) => `/api/pms/${id}/archive`,
@@ -329,6 +337,46 @@ export interface PutMemoryFileResponse {
   file: MemoryFileDetail;
   totalBytes: number;
 }
+
+export interface MemoryEnvResponse {
+  entries: MemoryEnvEntry[];
+}
+
+export interface PutMemoryEnvRequest {
+  entries: MemoryEnvEntry[];
+}
+
+export interface PutMemoryEnvResponse {
+  entries: MemoryEnvEntry[];
+}
+
+export interface WorkerRolesListResponse {
+  roles: WorkerRoleView[];
+}
+
+export interface CreateWorkerRoleRequest {
+  name: string;
+  summary: string;
+  text?: string;
+  reason?: string;
+}
+
+export interface UpdateWorkerRoleRequest {
+  name?: string;
+  summary?: string;
+  text?: string;
+  reason?: string;
+}
+
+export interface WorkerRoleMutationResponse {
+  role: WorkerRoleDetail;
+  changed: boolean;
+  created: boolean;
+}
+
+export type WorkerRoleResponse = WorkerRoleDetail;
+
+export type RemoveWorkerRoleResponse = RemoveWorkerRoleResult;
 
 export interface AddScheduleRequest {
   name: string;

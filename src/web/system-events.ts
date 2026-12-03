@@ -66,6 +66,8 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
       return { family: "system", icon: "folder-minus", tag: "Folder", text, tone: "neutral" };
     case "persona.changed":
       return { family: "system", icon: "user-pen", tag: "Memory", text, tone: "neutral" };
+    case "worker_role.changed":
+      return { family: "system", icon: "user-pen", tag: "Worker role", text, tone: "neutral" };
     case "schedule.created":
     case "schedule.removed":
       return { family: "system", icon: "calendar", tag: "Schedule", text, tone: "neutral" };

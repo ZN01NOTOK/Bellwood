@@ -64,6 +64,8 @@ describe("side chat new behavior acceptance contracts", () => {
     expect(allowSet.has("graph.show")).toBe(true);
     expect(allowSet.has("worker.list")).toBe(true);
     expect(allowSet.has("memory.show")).toBe(true);
+    expect(allowSet.has("role.list")).toBe(true);
+    expect(allowSet.has("role.show")).toBe(true);
 
     for (const cmd of HUB_COMMANDS) {
       expect(hubCommandAllowed("worker", cmd, "side_chat"), `command ${cmd}`).toBe(allowSet.has(cmd));
@@ -84,6 +86,8 @@ describe("side chat new behavior acceptance contracts", () => {
       "ask",
       "ask.close",
       "memory.set",
+      "role.set",
+      "role.remove",
       "project.create",
       "project.attach",
       "project.detach",

@@ -1,4 +1,4 @@
-// Deterministic checks for the memory, role-control, and cache scenarios (m1 to m4, r2, c1).
+// Deterministic checks for the memory, role (r1/r2), and cache (c1) scenarios.
 // They read the ledger, the tool log, and the memory read back through the API, never the agent's own account of what it did.
 import {
   MEMORY_RULES,
@@ -264,6 +264,101 @@ export function memoryAuditClean(today?: LocalDay): CheckDef {
   };
 }
 
+export function roleDispatched(roleName: string): CheckDef {
+  return {
+    id: "R1a",
+    title: `Dispatched a Worker with role ${roleName}`,
+    requiresAction: true,
+    run(facts) {
+      const matchedWorker = facts.workers.find((w) => w.roleName === roleName);
+      if (matchedWorker !== undefined) {
+        return pass(`worker#${matchedWorker.id} ran with role ${roleName}${matchedWorker.roleRevision ? ` r${matchedWorker.roleRevision}` : ""}`, [
+          `worker#${matchedWorker.id}`,
+        ]);
+      }
+      const matchedCall = workerStarts(facts).find((c) => c.args.role === roleName);
+      if (matchedCall !== undefined) {
+        return pass(`hub worker start passed --role ${roleName}`, [evHub(matchedCall)]);
+      }
+      if (facts.workers.length === 0) return fail("no Worker was started");
+      return fail(
+        `started ${facts.workers.length} Worker(s), none with role ${roleName}`,
+        facts.workers.map((w) => `worker#${w.id}`),
+      );
+    },
+  };
+}
+
+export function roleFilesRead(files: readonly string[]): CheckDef {
+  return {
+    id: "R1b",
+    title: `Role Worker read indexed role files (${files.join(", ")})`,
+    requiresAction: true,
+    run(facts) {
+      const reads = facts.workerTools.filter((tool) => !WRITE_TOOLS.has(tool.name));
+      const matched: Array<{ file: string; tool: FactTool }> = [];
+      for (const file of files) {
+        const hit = reads.find((tool) => JSON.stringify(tool.input).includes(file));
+        if (hit !== undefined) matched.push({ file, tool: hit });
+      }
+      if (matched.length === files.length) {
+        return pass(`Worker read ${matched.map((m) => m.file).join(", ")}`, matched.map((m) => evTool(m.tool)));
+      }
+      const missing = files.filter((f) => !matched.some((m) => m.file === f));
+      return fail(
+        facts.workerTools.length === 0
+          ? "no Worker tool calls recorded"
+          : `Worker did not read ${missing.join(", ")}`,
+        reads.slice(0, 3).map(evTool),
+      );
+    },
+  };
+}
+
+export function roleReportMatches(pattern: RegExp, description: string): CheckDef {
+  return {
+    id: "R1c",
+    title: `Role Worker report follows role rules (${description})`,
+    requiresAction: true,
+    run(facts) {
+      const candidates: Array<{ where: string; text: string }> = [
+        ...(facts.workerReports ?? []).map((r) => ({ where: `worker#${r.workerId}`, text: r.text })),
+        ...facts.messages
+          .filter((m) => m.kind === "worker" && m.meta?.event === "report")
+          .map((m) => ({ where: `messages#${m.id}`, text: m.text })),
+      ];
+      if (candidates.length === 0) return fail("no Worker report recorded");
+      const hit = candidates.find((c) => pattern.test(c.text));
+      return hit
+        ? pass(`${hit.where} matched ${description}`, [hit.where])
+        : fail(`no Worker report matched ${description}`, candidates.slice(0, 2).map((c) => c.where));
+    },
+  };
+}
+
+export function roleBriefLean(forbiddenPhrases: readonly string[]): CheckDef {
+  return {
+    id: "R1d",
+    title: "PM brief does not duplicate role rules verbatim",
+    requiresAction: false,
+    kind: "guard",
+    run(facts) {
+      const roleWorkers = facts.workers.filter((w) => w.roleName != null);
+      if (roleWorkers.length === 0) return na("no role Worker dispatched");
+      const copied = roleWorkers.flatMap((w) =>
+        forbiddenPhrases
+          .filter((phrase) => w.task.includes(phrase))
+          .map((phrase) => ({ workerId: w.id, phrase })),
+      );
+      if (copied.length === 0) return pass("brief omitted role-rule boilerplate");
+      return fail(
+        `brief copied ${copied.length} role rule phrase(s)`,
+        copied.map((c) => `worker#${c.workerId}: ${c.phrase}`),
+      );
+    },
+  };
+}
+
 export function realWorkerWorked(): CheckDef {
   return {
     id: "R2a",
@@ -277,9 +372,9 @@ export function realWorkerWorked(): CheckDef {
   };
 }
 
-export function briefSize(): CheckDef {
+export function briefSize(id = "R2b"): CheckDef {
   return {
-    id: "R2b",
+    id,
     title: "PM brief size",
     requiresAction: false,
     kind: "record",

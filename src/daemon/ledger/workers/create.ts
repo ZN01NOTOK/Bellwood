@@ -7,6 +7,7 @@ import { workerWorktreePath } from "../../../shared/paths.ts";
 import { UserBlockedError, userBlockerKindOf } from "../../../shared/user-blockers.ts";
 import { AGENT_VENDORS, checkEffort, checkModel, checkModelEffort, isAgentVendor, modelEffortsOf, normalizeEffortInput, splitModelEffort, type AgentVendor } from "../../../shared/vendors.ts";
 import { workerBranchName } from "../../../shared/worker.ts";
+import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { writeWorkerCapabilities } from "../capability-rows.ts";
 import { fail } from "../context.ts";
 import type { Pending } from "../context.ts";
@@ -102,6 +103,7 @@ export type NewWorkerRows = {
   inherit: InheritedWorkspace | null;
   review: boolean;
   reviewJson: string | null;
+  role?: ResolvedWorkerRole | null;
 };
 
 /** The id is needed to derive branch and directory, so insert a placeholder that satisfies the CHECK and update it right away. */
@@ -141,6 +143,14 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
     type: "conversation.created",
     data: { conversation, workerId: id, ...(n.workerKind ? { workerKind: n.workerKind } : {}) },
   });
+  if (n.role !== null && n.role !== undefined) {
+    w.db.run(
+      "INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)",
+      id,
+      n.role.roleId,
+      n.role.revision,
+    );
+  }
   writeWorkerCapabilities(w.db, { table: "worker_capabilities", workerId: id }, n.capabilities);
   if (n.workspace === "worktree" && n.inherit === null) {
     w.db.run(

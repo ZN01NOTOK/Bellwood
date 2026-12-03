@@ -94,6 +94,7 @@ export function prepareWorkerBind(g: TaskGraphCtx, pmId: PmId, rawNodeKey: TaskN
     graphGoal: graphRow.goal,
     nodeTitle: node.title,
     brief: node.brief,
+    role: node.role,
     vendor: node.vendor,
     model: node.model,
     effort: node.effort,

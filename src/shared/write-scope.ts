@@ -1,14 +1,16 @@
 import type { AgentRole } from "./domain.ts";
+import type { IsolatedReadDir } from "./readonly-policy.ts";
 
 export interface WriteScope {
   dataDir: string;
   protectedRoots?: string[];
   deniedRoots?: string[];
+  isolatedReadDir?: IsolatedReadDir;
   writableDirs: string[];
   readScope: DataDirReadScope;
 }
 
-export type WriteBounds = Pick<WriteScope, "dataDir" | "protectedRoots" | "deniedRoots" | "writableDirs">;
+export type WriteBounds = Pick<WriteScope, "dataDir" | "protectedRoots" | "deniedRoots" | "isolatedReadDir" | "writableDirs">;
 
 export function protectedRootsOf(scope: WriteBounds): string[] {
   const out: string[] = [];
@@ -59,6 +61,7 @@ export function workerWriteScope(input: {
   dataDir: string;
   protectedRoots?: readonly string[];
   deniedRoots?: readonly string[];
+  isolatedReadDir?: IsolatedReadDir;
   cwd: string;
   addDirs?: readonly string[];
   launchDir?: string;
@@ -86,17 +89,25 @@ export function workerWriteScope(input: {
       deniedRoots.push(clean);
     }
   }
+  const isolatedReadDir = input.isolatedReadDir === undefined
+    ? undefined
+    : {
+        root: trimSlash(input.isolatedReadDir.root),
+        ...(input.isolatedReadDir.allow === undefined ? {} : { allow: trimSlash(input.isolatedReadDir.allow) }),
+      };
+  const allDeniedRoots = isolatedReadDir === undefined ? deniedRoots : [...deniedRoots, isolatedReadDir.root];
   const cwdLower = resolveLower(cwd);
-  const wrapsAnyRoot = [...roots, ...deniedRoots].some((root) => {
+  const wrapsAnyRoot = [...roots, ...allDeniedRoots].some((root) => {
     const b = resolveLower(root);
     return cwdLower === b || insideLower(b, cwdLower);
   });
-  const insideDeniedRoot = deniedRoots.some((root) => insideLower(cwdLower, resolveLower(root)));
+  const insideDeniedRoot = allDeniedRoots.some((root) => insideLower(cwdLower, resolveLower(root)));
   const insideAnyRoot = !wrapsAnyRoot && !insideDeniedRoot && roots.some((root) => isStrictlyInside(cwd, root));
   return {
     dataDir,
     protectedRoots: roots,
     ...(deniedRoots.length > 0 ? { deniedRoots } : {}),
+    ...(isolatedReadDir === undefined ? {} : { isolatedReadDir }),
     writableDirs: insideAnyRoot ? [cwd] : [],
     readScope: dataDirReadScope({
       dataDir,
@@ -237,6 +248,7 @@ export function scopeAllowsWrite(scope: WriteBounds, targetPath: string, cwd?: s
   if (hasUnsafeWindowsColonSyntax(targetPath)) return false;
   const p = resolveLower(targetPath, cwd, homeDir);
   if ((scope.deniedRoots ?? []).some((root) => insideLower(p, resolveLower(root, undefined, homeDir)))) return false;
+  if (scope.isolatedReadDir !== undefined && insideLower(p, resolveLower(scope.isolatedReadDir.root, undefined, homeDir))) return false;
   const roots = protectedRootsOf(scope);
   const inProtected = roots.some((root) => insideLower(p, resolveLower(root, undefined, homeDir)));
   if (!inProtected) return true;

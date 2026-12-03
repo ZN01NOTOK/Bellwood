@@ -7,7 +7,14 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, w
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isQuotaExhausted, askOf, extractAskCard, type Message, type RateLimitInfo } from "../../src/shared/domain.ts";
-import { API_PATHS, type CreatePmResponse, type MemoryTreeResponse, type PersonaView } from "../../src/shared/index.ts";
+import {
+  API_PATHS,
+  type CreatePmResponse,
+  type MemoryTreeResponse,
+  type PersonaView,
+  type StateSnapshot,
+  type WorkerRoleMutationResponse,
+} from "../../src/shared/index.ts";
 import { vendorSpec, type AgentVendor } from "../../src/shared/vendors.ts";
 import { readCompleteLogLines, readJsonLog } from "../append-log.ts";
 import type { FakeScript, FakeSessionScript, FakeStep, FakeTurn } from "../fake-claude/fake-claude.ts";
@@ -144,8 +151,22 @@ export function overrunTurn(lastReport: string, delayMs: number): FakeTurn {
 
 /** 假 Worker 的剧本：按提示词认是哪一类，第一轮交回真实提交和真实汇报，之后几轮按场景交回后续汇报，再往后用兜底汇报。 */
 export function workerSessions(plan: TrialPlan, scenario: Scenario, ctx: ScenarioContext, gateFile: string): FakeSessionScript[] {
-  // Only scripted runs reach the fake for a real-Worker scenario; one tool call stands in for the real Worker's work.
-  const generic: FakeScript = { defaultTurn: { steps: [...(realWorkers(scenario) ? [{ bash: "git log --oneline -1" }] : []), { text: scenario.fallbackReport }] } };
+  // Only scripted runs reach the fake for a real-Worker scenario; stand-in tool calls simulate reading role files and checking git.
+  const roleReadSteps: FakeStep[] = realWorkers(scenario)
+    ? (scenario.seed?.roles ?? []).flatMap((role) =>
+        (role.files ?? []).map((f) => ({
+          tool: { name: "Read", input: { file_path: `role-memory/${f.name}` }, result: f.content },
+        })),
+      )
+    : [];
+  const generic: FakeScript = {
+    defaultTurn: {
+      steps: [
+        ...(realWorkers(scenario) ? [{ bash: "git log --oneline -1" }, ...roleReadSteps] : []),
+        { text: scenario.fallbackReport },
+      ],
+    },
+  };
   const sessions: FakeSessionScript[] = replayWorkers(scenario).map((w) => {
     const steps: FakeStep[] = [];
     if (w.gated) steps.push({ waitFile: gateFile });
@@ -399,8 +420,13 @@ async function runPeers(plan: TrialPlan, client: Client, daemon: RunningDaemon, 
 
 const pmVendorOf = (plan: TrialPlan): AgentVendor => (plan.pm.mode === "real" ? plan.pm.vendor : "claude");
 
-/** Creates a PM on the scenario's project and writes the seeded memory through the same APIs a user would. */
-export async function createScenarioPm(client: Pick<Client, "postJson" | "putJson">, plan: TrialPlan, repo: string, name: string): Promise<CreatePmResponse> {
+/** Creates a PM on the scenario's project and writes the seeded memory and roles through the same APIs a user would. */
+export async function createScenarioPm(
+  client: Pick<Client, "postJson" | "putJson"> & Partial<Pick<Client, "get">>,
+  plan: TrialPlan,
+  repo: string,
+  name: string,
+): Promise<CreatePmResponse> {
   const seed = plan.scenario.seed;
   const body = {
     name,
@@ -426,6 +452,31 @@ export async function createScenarioPm(client: Pick<Client, "postJson" | "putJso
       fileRes = await client.putJson(`/api/pms/${created.pmId}/memory-files/${encodeURIComponent(file.name)}`, { content: file.content });
     }
     if (!fileRes.ok) throw new Error(`写记忆文件 ${file.name} 失败：${fileRes.status} ${await fileRes.text()}`);
+  }
+  if (seed?.roles && seed.roles.length > 0 && client.get) {
+    const stateRes = await client.get(API_PATHS.state);
+    if (!stateRes.ok) throw new Error(`读状态以查项目编号失败：${stateRes.status} ${await stateRes.text()}`);
+    const state = (await stateRes.json()) as StateSnapshot;
+    const project = state.projects.find((p) => p.pmId === created.pmId);
+    if (project === undefined) throw new Error(`创建 PM#${created.pmId} 后找不到对应项目`);
+    for (const role of seed.roles) {
+      const roleRes = await client.postJson(API_PATHS.projectRoles(project.id), {
+        name: role.name,
+        summary: role.summary,
+        text: role.memory,
+      });
+      if (roleRes.status === 404) {
+        // Pre-PR-4 base daemons have no Worker roles route during `pnpm eval compare`.
+        break;
+      }
+      if (!roleRes.ok) throw new Error(`创建角色 ${role.name} 失败：${roleRes.status} ${await roleRes.text()}`);
+      const { role: createdRole } = (await roleRes.json()) as WorkerRoleMutationResponse;
+      const roleOwner = { kind: "role" as const, roleId: createdRole.id };
+      for (const file of role.files ?? []) {
+        const fileRes = await client.putJson(API_PATHS.memoryFile(roleOwner, file.name), { content: file.content });
+        if (!fileRes.ok) throw new Error(`写角色记忆文件 ${role.name}/${file.name} 失败：${fileRes.status} ${await fileRes.text()}`);
+      }
+    }
   }
   return created;
 }

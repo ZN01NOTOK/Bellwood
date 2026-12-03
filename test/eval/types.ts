@@ -105,6 +105,7 @@ export type BuiltinScenarioId =
   | "m2"
   | "m3"
   | "m4"
+  | "r1"
   | "r2"
   | "c1";
 export type ScenarioId = BuiltinScenarioId | (string & {});
@@ -148,10 +149,18 @@ export interface RealWorkers {
   vendor?: AgentVendor;
 }
 
+export interface SeedRole {
+  name: string;
+  summary: string;
+  memory: string;
+  files?: ReadonlyArray<{ name: string; content: string }>;
+}
+
 /** Memory written through the ledger APIs before the first demand, so base and head start from the same input. */
 export interface ScenarioSeed {
   memory?: string;
   files?: ReadonlyArray<{ name: string; content: string }>;
+  roles?: ReadonlyArray<SeedRole>;
 }
 
 /**
@@ -222,6 +231,14 @@ export interface FactWorker {
   worktreePath: string | null;
   status: string;
   createdAt: number;
+  roleId?: number | null;
+  roleName?: string | null;
+  roleRevision?: number | null;
+}
+
+export interface FactWorkerReport {
+  workerId: number;
+  text: string;
 }
 
 export interface FactHubCall {
@@ -323,6 +340,7 @@ export interface Facts {
   peers: FactPeer[];
   /** Tool calls made inside this PM's Worker sessions (real Workers only; replayed Workers make none). */
   workerTools: FactTool[];
+  workerReports?: FactWorkerReport[];
   memory: FactMemory;
 }
 

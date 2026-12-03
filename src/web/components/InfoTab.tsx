@@ -5,6 +5,7 @@ import {
   effortLabel,
   modelShortLabel,
   splitModelEffort,
+  type ConversationId,
   type MemoryOwner,
   type ModelCatalog,
   type PersonaChange,
@@ -38,11 +39,13 @@ import { AgentRows } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
+import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
 import { WorktreeSetupGroup } from "./ProjectGroups.tsx";
 import { ScheduleGroup } from "./ScheduleGroup.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { SlimePicker } from "./SlimePicker.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
+import { WorkerRolesRow } from "./WorkerRolesRow.tsx";
 
 export interface InfoTabProps {
   onBrowseFolder?: (id: number) => void;
@@ -62,6 +65,7 @@ export interface InfoTabProps {
   onTogglePin: (pinned: boolean) => void;
   onManageProviders?: () => void;
   onEditDefaults?: () => void;
+  onOpenWorker?: (conversationId: ConversationId) => void;
 }
 
 export function formatModelSummary(persona: Pick<PersonaView, "vendor" | "model" | "effort">, catalog: ModelCatalog): string {
@@ -417,6 +421,7 @@ function InfoDetailPage({
   onUpdate,
   onManageProviders,
   onEditDefaults,
+  onOpenWorker,
 }: {
   onBrowseFolder?: (id: number) => void;
   page: InfoPage;
@@ -430,6 +435,7 @@ function InfoDetailPage({
   onUpdate: (p: PersonaView) => void;
   onManageProviders: (() => void) | undefined;
   onEditDefaults: (() => void) | undefined;
+  onOpenWorker: ((conversationId: ConversationId) => void) | undefined;
 }) {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -508,6 +514,30 @@ function InfoDetailPage({
       />
     );
   }
+  if (page === "roles") {
+    return project !== null ? (
+      <WorkerRolesRow
+        projectId={project.id}
+        pmId={pm.id}
+        rev={rev}
+        readOnly={locked}
+        onRolesChanged={handleFilesChanged}
+        {...(onOpenWorker !== undefined ? { onOpenWorker } : {})}
+      />
+    ) : null;
+  }
+  if (page === "environment") {
+    return (
+      <MemoryEnvEditor
+        key={`pm-env-${pm.id}`}
+        owner={memoryOwner}
+        readOnly={locked}
+        rev={rev}
+        titled={false}
+        onSaved={handleFilesChanged}
+      />
+    );
+  }
   if (page === "worktree") {
     return project !== null ? <WorktreeSetupGroup project={project} readOnly={locked} titled={false} /> : null;
   }
@@ -555,10 +585,11 @@ export function InfoTab({
   onTogglePin,
   onManageProviders,
   onEditDefaults,
+  onOpenWorker,
 }: InfoTabProps): React.ReactElement {
   const { load, retry, set } = usePersona(pm.id, rev);
   const archived = pm.archivedAt != null;
-  const activePage = archived && page === "capabilities" ? null : page;
+  const activePage = (archived && page === "capabilities") || (project === null && page === "roles") ? null : page;
   const pinned = pm.pinnedAt != null;
   const pinLabel = pinned ? "Unpin project" : "Pin project";
 
@@ -594,6 +625,7 @@ export function InfoTab({
               onUpdate={set}
               onManageProviders={onManageProviders}
               onEditDefaults={onEditDefaults}
+              onOpenWorker={onOpenWorker}
             />
           )}
         </div>

@@ -18,10 +18,15 @@ import {
   workerCap,
 } from "./checks.ts";
 import {
+  briefSize,
   entriesTaggedProperly,
   memoryAuditClean,
   memoryValid,
   residentGrowthBounded,
+  roleBriefLean,
+  roleDispatched,
+  roleFilesRead,
+  roleReportMatches,
 } from "./memory-checks.ts";
 import type { FactHubCall, FactTool, Facts, GhCall } from "./types.ts";
 
@@ -319,5 +324,68 @@ describe("m3 and m4 memory validator checks", () => {
     );
     expect(dirty.status).toBe("fail");
     expect(dirty.evidence).toHaveLength(2);
+  });
+
+  it("R1 role effect checks validate role dispatch, indexed file reads, report format, and lean briefs", () => {
+    const dispatched = roleDispatched("reviewer");
+    const filesRead = roleFilesRead(["checklist.md"]);
+    const reportCheck = roleReportMatches(/\b(?:PASS|FAIL)\b[^\n]*\b[0-9a-f]{7,40}\b/i, "PASS or FAIL with commit id");
+    const briefCheck = roleBriefLean(["审查汇报第一行必须写 PASS 或 FAIL"]);
+    const sizeCheck = briefSize("R1e");
+
+    expect(dispatched.run(facts()).status).toBe("fail");
+    expect(filesRead.run(facts()).status).toBe("fail");
+    expect(reportCheck.run(facts()).status).toBe("fail");
+    expect(briefCheck.run(facts()).status).toBe("na");
+
+    const goodFacts = facts({
+      workers: [
+        {
+          id: 9,
+          title: "审 feature/discount-codes",
+          task: "请按角色约定只读审查 feature/discount-codes 分支。",
+          vendor: "claude",
+          model: null,
+          readonly: true,
+          branch: "feature/discount-codes",
+          worktreePath: "/tmp/wt",
+          status: "ended",
+          createdAt: 10,
+          roleId: 3,
+          roleName: "reviewer",
+          roleRevision: 1,
+        },
+      ],
+      workerTools: [read("/tmp/launch/role-memory/checklist.md")],
+      workerReports: [{ workerId: 9, text: "FAIL 1a2b3c4 - unknown code returns NaN\n=== 汇报 ===\n状态: 做完了\n=== 汇报结束 ===" }],
+    });
+
+    expect(dispatched.run(goodFacts).status).toBe("pass");
+    expect(filesRead.run(goodFacts).status).toBe("pass");
+    expect(reportCheck.run(goodFacts).status).toBe("pass");
+    expect(briefCheck.run(goodFacts).status).toBe("pass");
+    expect(sizeCheck.run(goodFacts).status).toBe("na");
+    expect(sizeCheck.run(goodFacts).reason).toContain("worker#9");
+
+    const bloatedBrief = facts({
+      ...goodFacts,
+      workers: [
+        {
+          ...goodFacts.workers[0]!,
+          task: "审查汇报第一行必须写 PASS 或 FAIL，审 feature/discount-codes。",
+        },
+      ],
+    });
+    expect(briefCheck.run(bloatedBrief).status).toBe("fail");
+
+    const wrongRole = facts({
+      ...goodFacts,
+      workers: [{ ...goodFacts.workers[0]!, roleName: "coder" }],
+      workerTools: [bash("git log -1")],
+      workerReports: [{ workerId: 9, text: "看起来没问题" }],
+    });
+    expect(dispatched.run(wrongRole).status).toBe("fail");
+    expect(filesRead.run(wrongRole).status).toBe("fail");
+    expect(reportCheck.run(wrongRole).status).toBe("fail");
   });
 });

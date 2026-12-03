@@ -713,6 +713,18 @@ export class FakeLedger {
         this.emitChange("health.updated", { health: next });
       },
       getPersona: (p) => this.getPersona(p),
+      listWorkerRoles: () => [],
+      getWorkerRole: () => { throw new Error("getWorkerRole not used in UI tests"); },
+      getWorkerRoleById: () => { throw new Error("getWorkerRoleById not used in UI tests"); },
+      setWorkerRole: () => { throw new Error("setWorkerRole not used in UI tests"); },
+      updateWorkerRoleById: () => { throw new Error("updateWorkerRoleById not used in UI tests"); },
+      removeWorkerRole: () => { throw new Error("removeWorkerRole not used in UI tests"); },
+      archiveWorkerRoleById: () => { throw new Error("archiveWorkerRoleById not used in UI tests"); },
+      restoreWorkerRole: () => { throw new Error("restoreWorkerRole not used in UI tests"); },
+      resolveWorkerRoleForDispatch: () => { throw new Error("resolveWorkerRoleForDispatch not used in UI tests"); },
+      resolveWorkerRoleForSession: () => null,
+      roleCatalogForProject: () => [],
+      activeRoleIdsForPm: () => [],
       editPersona: (p, i, a) => this.editPersona(p, i, a),
       revertPersonaChange: (c) => this.revertPersonaChange(c),
       listMemoryTree: (owner) => {
@@ -744,6 +756,9 @@ export class FakeLedger {
         this.memoryFileDeletes.push({ owner, path });
         if (!this.memoryFiles.delete(path)) throw new LedgerRequestError("not_found", `Memory file not found: ${path}`);
       },
+      getMemoryEnv: () => [],
+      setMemoryEnv: (_owner, entries) => [...entries],
+      listMemoryEnvKeys: () => [],
       getPmCapabilityPolicy: (p) => this.getPmCapabilityPolicy(p),
       getRouterCapabilityPolicy: () => this.getRouterCapabilityPolicy(),
       getCapabilities: (scope) => this.getCapabilities(scope),

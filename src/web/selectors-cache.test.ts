@@ -1,5 +1,6 @@
 import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
 import { memoryAuditViewOf, memoryTreeNodesOf } from "./memory-model.ts";
+import { partitionWorkerRoles, recentWorkerStatusView, roleMetaSummary } from "./worker-roles-model.ts";
 import { projectFileRowsOf, projectFilePreviewOf, breadcrumbSegmentsOf } from "./project-files-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "./work-status.ts";
 // 网页 selector 的缓存守卫：按“跑了一个月”的规模（300 个 Worker、3 万条消息）算，重算要快，输入没变要返回同一个引用，
@@ -58,7 +59,7 @@ import { downloadOfferOf, updateReminderOf } from "./update-model.ts";
 import { describeResourcesSummary, partitionHeldResources } from "./resources-model.ts";
 import { activeFrontierStepsOf, causalSetsOf, graphFlowOf, overviewGeometryOf } from "./graph-flow.ts";
 import { activeWorkOf, completedDaysOf } from "./work-panel-model.ts";
-import { changeOf, makeCapabilitiesView, makeConversation, makeMessage, makePm, makeProject, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine, messageChange, sessionChange } from "./test-utils.ts";
+import { changeOf, makeCapabilitiesView, makeConversation, makeMessage, makePm, makeProject, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine, makeWorkerRoleView, messageChange, sessionChange } from "./test-utils.ts";
 
 const WORKERS = 300;
 const MESSAGES_PER_WORKER = 100;
@@ -1405,4 +1406,44 @@ it("keeps memory tree rows and audit views stable until tree or indexed state ch
   expect(memoryAuditViewOf("pm", `${baseResident}\n- [index] notes/a/b.md: details`, items, today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, [...items], today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, null, today)).toBe(memoryAuditViewOf("pm", baseResident, null, today));
+});
+
+it("keeps Worker role partition, metadata, and recent-Worker status views reference-stable until inputs change", () => {
+  const recent = {
+    workerId: 11,
+    conversationId: 101,
+    title: "Review PR 4",
+    status: "ended" as const,
+    reportStatus: "done" as const,
+    roleRevision: 2,
+    createdAt: 1_000,
+    updatedAt: 2_000,
+  };
+  const activeRole = makeWorkerRoleView({ id: 1, name: "reviewer", revision: 2, fileCount: 2, findingCount: 1, recentWorkers: [recent] });
+  const archivedRole = makeWorkerRoleView({ id: 2, name: "legacy", archivedAt: 5_000 });
+  const roles = [activeRole, archivedRole];
+
+  const partitioned = partitionWorkerRoles(roles);
+  expect(partitionWorkerRoles(roles)).toBe(partitioned);
+  expect(partitioned.active).toEqual([activeRole]);
+  expect(partitioned.archived).toEqual([archivedRole]);
+
+  const nextRoles = [activeRole];
+  const nextPartitioned = partitionWorkerRoles(nextRoles);
+  expect(nextPartitioned).not.toBe(partitioned);
+  expect(nextPartitioned.archived).toEqual([]);
+
+  const meta = roleMetaSummary(activeRole);
+  expect(roleMetaSummary(activeRole)).toBe(meta);
+  expect(meta).toEqual({ revisionText: "r2", fileText: "2 files", findingText: "1 issue" });
+  expect(roleMetaSummary({ ...activeRole, revision: 3 })).not.toBe(meta);
+
+  const workerStatus = recentWorkerStatusView(recent);
+  expect(recentWorkerStatusView(recent)).toBe(workerStatus);
+  expect(workerStatus).toEqual({ iconStatus: "done", stateText: "Done", stateTone: "success" });
+  expect(recentWorkerStatusView({ ...recent, status: "open", reportStatus: null })).toEqual({
+    iconStatus: "running",
+    stateText: "Working",
+    stateTone: "neutral",
+  });
 });

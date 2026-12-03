@@ -33,6 +33,7 @@ import type {
   Conversation,
   ConversationSnapshot,
   CreatePmRequest,
+  CreateWorkerRoleRequest,
   CancelTaskGraphRequest,
   DismissHealthRequest,
   CancelTaskGraphResponse,
@@ -47,6 +48,7 @@ import type {
   PersonaView,
   Pm,
   PmLookRequest,
+  MemoryEnvResponse,
   MemoryFileDetail,
   MemoryOwner,
   MemoryTreeResponse,
@@ -62,6 +64,7 @@ import type {
   ProviderStatusItem,
   ProviderSubmitAuthRequest,
   ProvidersStatusResponse,
+  PutMemoryEnvRequest,
   PutMemoryFileRequest,
   PutProjectSetupCommandRequest,
   RecheckUserBlockerResponse,
@@ -76,12 +79,17 @@ import type {
   StateSnapshot,
   SystemMessageMeta,
   UpdateRouterSettingsRequest,
+  UpdateWorkerRoleRequest,
   AnswerApprovalRequest,
   SetCenterPriorityRequest,
   StartLoginRequest,
   VendorSyncApplyRequest,
   VendorSyncPreviewResponse,
   WorkerMessageMeta,
+  WorkerRoleDetail,
+  WorkerRoleId,
+  WorkerRoleView,
+  WorkerRolesListResponse,
   WsServerMessage,
 } from "../shared/index.ts";
 
@@ -149,6 +157,37 @@ export function makeToolMessage(over: Partial<Message> & Pick<Message, "id">): M
     meta: { toolUseId: `t${over.id}`, name: "Bash", input: {} },
     ...over,
   });
+}
+
+export function makeWorkerRoleView(over: Partial<WorkerRoleView> = {}): WorkerRoleView {
+  return {
+    id: 1,
+    projectId: 1,
+    name: "reviewer",
+    summary: "Reviews PR diffs",
+    revision: 1,
+    memoryBytes: 24,
+    fileCount: 0,
+    findingCount: 0,
+    archivedAt: null,
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    recentWorkers: [],
+    ...over,
+  };
+}
+
+export function makeWorkerRoleDetail(over: Partial<WorkerRoleDetail> = {}): WorkerRoleDetail {
+  const memory = over.memory ?? "- [rule] Check diffs.\n";
+  return {
+    ...makeWorkerRoleView({ memoryBytes: new TextEncoder().encode(memory).length, ...over }),
+    memory,
+    findings: [],
+    files: [],
+    changes: [],
+    envKeys: [],
+    ...over,
+  };
 }
 
 export function makeProject(over: Partial<Project> = {}): Project {
@@ -459,6 +498,57 @@ export class FakeApi {
     };
   };
   deleteMemoryFile: (owner: MemoryOwner, path: string) => Reply | Promise<Reply> = () => ({ status: 204 });
+  getMemoryEnv: (owner: MemoryOwner) => Reply | Promise<Reply> = () => ({
+    status: 200,
+    body: { entries: [] } satisfies MemoryEnvResponse,
+  });
+  putMemoryEnv: (owner: MemoryOwner, body: PutMemoryEnvRequest) => Reply | Promise<Reply> = (_owner, body) => ({
+    status: 200,
+    body: { entries: [...body.entries] } satisfies MemoryEnvResponse,
+  });
+  getWorkerRoles: (projectId: number, includeArchived: boolean) => Reply | Promise<Reply> = () => ({
+    status: 200,
+    body: { roles: [] } satisfies WorkerRolesListResponse,
+  });
+  postWorkerRole: (projectId: number, body: CreateWorkerRoleRequest) => Reply | Promise<Reply> = (projectId, body) => ({
+    status: 201,
+    body: {
+      created: true,
+      changed: true,
+      role: makeWorkerRoleDetail({ projectId, name: body.name, summary: body.summary, memory: body.text ?? "" }),
+    },
+  });
+  getWorkerRole: (projectId: number, roleId: WorkerRoleId) => Reply | Promise<Reply> = (projectId, roleId) => ({
+    status: 200,
+    body: makeWorkerRoleDetail({ id: roleId, projectId }),
+  });
+  putWorkerRole: (projectId: number, roleId: WorkerRoleId, body: UpdateWorkerRoleRequest) => Reply | Promise<Reply> = (
+    projectId,
+    roleId,
+    body,
+  ) => ({
+    status: 200,
+    body: {
+      created: false,
+      changed: true,
+      role: makeWorkerRoleDetail({
+        id: roleId,
+        projectId,
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.summary !== undefined ? { summary: body.summary } : {}),
+        ...(body.text !== undefined ? { memory: body.text } : {}),
+        revision: 2,
+      }),
+    },
+  });
+  deleteWorkerRole: (projectId: number, roleId: WorkerRoleId) => Reply | Promise<Reply> = (_projectId, roleId) => ({
+    status: 200,
+    body: { roleId, name: "reviewer", alreadyArchived: false },
+  });
+  restoreWorkerRole: (projectId: number, roleId: WorkerRoleId) => Reply | Promise<Reply> = (projectId, roleId) => ({
+    status: 200,
+    body: makeWorkerRoleDetail({ id: roleId, projectId, archivedAt: null }),
+  });
   addSchedule: (pmId: number, body: AddScheduleRequest) => Reply | Promise<Reply> = (pmId, body) => ({
     status: 201,
     body: makeSchedule({ id: 50, pmId, name: body.name, prompt: body.prompt }),
@@ -1138,6 +1228,27 @@ export class FakeApi {
     }
     const setupCommand = /^\/api\/projects\/(\d+)\/setup-command$/.exec(url.pathname);
     if (setupCommand && method === "PUT") return jsonResponse(await this.putSetupCommand(Number(setupCommand[1]), body));
+    const rolesList = /^\/api\/projects\/(\d+)\/roles$/.exec(url.pathname);
+    if (rolesList) {
+      const projectId = Number(rolesList[1]);
+      if (method === "GET") {
+        const inc = url.searchParams.get("includeArchived");
+        return jsonResponse(await this.getWorkerRoles(projectId, inc === "1" || inc === "true"));
+      }
+      if (method === "POST") return jsonResponse(await this.postWorkerRole(projectId, body));
+    }
+    const roleRestore = /^\/api\/projects\/(\d+)\/roles\/(\d+)\/restore$/.exec(url.pathname);
+    if (roleRestore && method === "POST") {
+      return jsonResponse(await this.restoreWorkerRole(Number(roleRestore[1]), Number(roleRestore[2])));
+    }
+    const roleItem = /^\/api\/projects\/(\d+)\/roles\/(\d+)$/.exec(url.pathname);
+    if (roleItem) {
+      const projectId = Number(roleItem[1]);
+      const roleId = Number(roleItem[2]);
+      if (method === "GET") return jsonResponse(await this.getWorkerRole(projectId, roleId));
+      if (method === "PUT") return jsonResponse(await this.putWorkerRole(projectId, roleId, body));
+      if (method === "DELETE") return jsonResponse(await this.deleteWorkerRole(projectId, roleId));
+    }
     const persona = /^\/api\/pms\/(\d+)\/persona$/.exec(url.pathname);
     if (persona && method === "GET") return jsonResponse(await this.getPersona(Number(persona[1])));
     if (persona && method === "PUT") return jsonResponse(await this.putPersona(Number(persona[1]), body));
@@ -1147,6 +1258,13 @@ export class FakeApi {
     if (pin && method === "PUT") return jsonResponse(await this.putPmPin(Number(pin[1]), body));
     const revert = /^\/api\/persona-changes\/(\d+)\/revert$/.exec(url.pathname);
     if (revert && method === "POST") return jsonResponse(await this.revertPersona(Number(revert[1])));
+    const memEnv = /^\/api\/memory\/([^/]+)\/env$/.exec(url.pathname);
+    if (memEnv) {
+      const owner = parseMemoryOwnerKey(decodeURIComponent(memEnv[1]!));
+      if (owner === null) return jsonResponse({ status: 400, body: { error: "invalid memory owner" } });
+      if (method === "GET") return jsonResponse(await this.getMemoryEnv(owner));
+      if (method === "PUT") return jsonResponse(await this.putMemoryEnv(owner, body));
+    }
     const memFiles = /^\/api\/memory\/([^/]+)\/files$/.exec(url.pathname);
     if (memFiles && method === "GET") {
       const owner = parseMemoryOwnerKey(decodeURIComponent(memFiles[1]!));

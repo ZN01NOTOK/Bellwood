@@ -19,7 +19,6 @@ import { LRUCache } from "lru-cache";
 import {
   LedgerRequestError,
   MAX_PERSONA_BYTES,
-  MAX_PM_MEMORY_FILE_NAME_CHARS,
   MEMORY_FILE_MAX_BYTES,
   MEMORY_MAX_FILES,
   MEMORY_PM_TREE_MAX_BYTES,
@@ -32,6 +31,7 @@ import {
   PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
   auditMemory,
   checkMemoryFilePath,
+  checkMemoryPathSegment,
   isSecretFileName,
   localDayFromMs,
   memoryOwnerKey,
@@ -295,10 +295,7 @@ function readNextEntryOrNull(dir: ReturnType<typeof opendirSync>) {
 }
 
 function isSkippableEntryName(name: string, depth: number): boolean {
-  if (name === "" || name.startsWith(".") || name.includes("..")) return true;
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029/\\:]/.test(name)) return true;
-  if ([...name].length > MAX_PM_MEMORY_FILE_NAME_CHARS) return true;
-  if (isSecretFileName(name)) return true;
+  if (name.includes("/") || checkMemoryPathSegment(name) !== null) return true;
   if (depth === 1 && name.toLowerCase() === PM_MEMORY_INDEX_FILE.toLowerCase()) return true;
   return false;
 }
@@ -307,10 +304,11 @@ function scanTreeInRealDir(realDir: string): MemoryTreeItem[] {
   const items: MemoryTreeItem[] = [];
   let remaining = MEMORY_TREE_MAX_ITEMS;
 
-  const walk = (dirPath: string, relPrefix: string, depth: number) => {
-    if (remaining <= 0) return;
+  const walk = (dirPath: string, relPrefix: string, depth: number): boolean => {
+    if (remaining <= 0) return false;
     const dir = openDirOrNull(dirPath);
-    if (dir === null) return;
+    if (dir === null) return false;
+    let foundFile = false;
     try {
       for (let scanned = 0; scanned < PM_MEMORY_MAX_DIR_SCAN && remaining > 0; scanned++) {
         const entry = readNextEntryOrNull(dir);
@@ -328,18 +326,27 @@ function scanTreeInRealDir(realDir: string): MemoryTreeItem[] {
         const rel = relPrefix === "" ? entry.name : `${relPrefix}/${entry.name}`;
         if (st.isDirectory()) {
           if (depth < MEMORY_TREE_MAX_DEPTH) {
+            const startIdx = items.length;
             items.push({ path: rel, bytes: 0, isDir: true, updatedAt: Math.trunc(st.mtimeMs) });
             remaining--;
-            walk(full, rel, depth + 1);
+            if (walk(full, rel, depth + 1)) {
+              foundFile = true;
+            } else {
+              const removed = items.length - startIdx;
+              items.length = startIdx;
+              remaining += removed;
+            }
           }
         } else if (st.isFile()) {
           items.push({ path: rel, bytes: st.size, isDir: false, updatedAt: Math.trunc(st.mtimeMs) });
           remaining--;
+          foundFile = true;
         }
       }
     } finally {
       dir.closeSync();
     }
+    return foundFile;
   };
 
   walk(realDir, "", 1);

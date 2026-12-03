@@ -62,6 +62,12 @@ const LIST_ITEM_RE = /^ {0,3}(?:[-*+]|\d+[.)])(?:[ \t]|$)/;
 const RULE_TAG_RE = /^- \[rule\] /;
 const INDEX_TAG_RE = /^- \[index\] /;
 const UNTIL_TAG_RE = /^- \[until (\d{4}-\d{2}-\d{2})\] /;
+const ILLEGAL_PATH_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029<>:"\\|?*]/;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
+export function isMemoryHeadingLine(line: string): boolean {
+  return HEADING_RE.test(line);
+}
 
 export function memoryOwnerKey(owner: MemoryOwner): MemoryOwnerKey {
   return owner.kind === "pm" ? `pm:${owner.pmId}` : `role:${owner.roleId}`;
@@ -100,11 +106,27 @@ export function diffLocalDays(from: LocalDay, to: LocalDay): number {
   return Math.round((toUtc(to) - toUtc(from)) / MS_PER_DAY);
 }
 
+export function checkMemoryPathSegment(seg: string): string | null {
+  if (seg === "" || seg !== seg.trim()) return "Path segments can't be empty or padded with spaces";
+  if (ILLEGAL_PATH_CHARS_RE.test(seg)) {
+    return 'Path can\'t contain < > : " \\ | ? * or control characters';
+  }
+  if ([...seg].length > MAX_PM_MEMORY_FILE_NAME_CHARS) {
+    return `Each path segment must be ${MAX_PM_MEMORY_FILE_NAME_CHARS} characters or fewer`;
+  }
+  if (seg === "." || seg === ".." || seg.includes("..")) return "File path can't contain ..";
+  if (seg.startsWith(".")) return "Path segments can't start with a dot";
+  if (seg.endsWith(".")) return "Path segments can't end with a dot";
+  if (WINDOWS_RESERVED_NAME_RE.test(seg)) return "Path segments can't use reserved device names";
+  if (isSecretFileName(seg)) return "Secret files are not allowed in memory directories";
+  return null;
+}
+
 export function checkMemoryFilePath(raw: string): string | null {
   if (raw.trim() === "") return "Enter a relative file path";
   if (raw !== raw.trim()) return "File path can't start or end with spaces";
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\\:]/.test(raw)) {
-    return "Use a relative POSIX path without backslashes, colons, or control characters";
+  if (ILLEGAL_PATH_CHARS_RE.test(raw)) {
+    return 'Path can\'t contain < > : " \\ | ? * or control characters';
   }
   if (raw.startsWith("/") || raw.endsWith("/")) return "File path can't start or end with /";
   const segments = raw.split("/");
@@ -112,13 +134,8 @@ export function checkMemoryFilePath(raw: string): string | null {
     return `File path depth can be at most ${MEMORY_TREE_MAX_DEPTH} segments`;
   }
   for (const seg of segments) {
-    if (seg === "" || seg !== seg.trim()) return "Path segments can't be empty or padded with spaces";
-    if ([...seg].length > MAX_PM_MEMORY_FILE_NAME_CHARS) {
-      return `Each path segment must be ${MAX_PM_MEMORY_FILE_NAME_CHARS} characters or fewer`;
-    }
-    if (seg === "." || seg === ".." || seg.includes("..")) return "File path can't contain ..";
-    if (seg.startsWith(".")) return "Path segments can't start with a dot";
-    if (isSecretFileName(seg)) return "Secret files are not allowed in memory directories";
+    const err = checkMemoryPathSegment(seg);
+    if (err !== null) return err;
   }
   if (segments.length === 1 && segments[0]!.toLowerCase() === PM_MEMORY_INDEX_FILE.toLowerCase()) {
     return `${PM_MEMORY_INDEX_FILE} is managed as resident memory`;
@@ -159,7 +176,7 @@ export function parseMemory(resident: string): ParsedMemory {
       flush();
       continue;
     }
-    if (HEADING_RE.test(line)) {
+    if (isMemoryHeadingLine(line)) {
       flush();
       const bytes = utf8Bytes(line);
       if (bytes > MEMORY_HEADING_MAX_BYTES) {

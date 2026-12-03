@@ -68,32 +68,81 @@ export type MemoryWriteVerdict =
   | { readonly ok: true }
   | { readonly ok: false; readonly findings: readonly MemoryFinding[] };
 
-const PATH_BOUNDARY_RE = /[A-Za-z0-9_.:/-]/;
-const PATH_TRAILING_RE = /[A-Za-z0-9_/-]/;
-const PATH_EXT_CHAR_RE = /[A-Za-z0-9_-]/;
+const ASCII_PATH_LEAD_RE = /[A-Za-z0-9_.:/-]/;
+const NON_ASCII_RE = /[^\u0000-\u007f]/;
+const UNICODE_WORD_RE = /[\p{L}\p{N}]/u;
+const PATH_TRAILING_RE = /[\p{L}\p{N}_/-]/u;
+const PATH_EXT_CHAR_RE = /[\p{L}\p{N}_-]/u;
+const PERCENT_SEQ_RE = /(?:%(?!2f|2F)[0-9a-fA-F]{2})+/g;
+const MATCHING_DELIM: Readonly<Record<string, string>> = { "<": ">", '"': '"', "`": "`" };
 
-export function isMemoryFileIndexed(resident: string, relPath: string): boolean {
-  if (relPath === "") return false;
+function toNfc(text: string): string {
+  return NON_ASCII_RE.test(text) ? text.normalize("NFC") : text;
+}
+
+function isNonAsciiWord(ch: string): boolean {
+  return ch !== "" && NON_ASCII_RE.test(ch) && UNICODE_WORD_RE.test(ch);
+}
+
+function decodeNonSlashPercent(text: string): string {
+  return text.replace(PERCENT_SEQ_RE, (seq) => {
+    try {
+      return decodeURIComponent(seq);
+    } catch {
+      return seq;
+    }
+  });
+}
+
+function matchesMemoryPathInText(text: string, target: string): boolean {
+  const firstNonAsciiWord = isNonAsciiWord(target[0] ?? "");
   let from = 0;
-  while (from <= resident.length) {
-    const idx = resident.indexOf(relPath, from);
+  while (from <= text.length) {
+    const idx = text.indexOf(target, from);
     if (idx === -1) return false;
     let leadOk = true;
-    if (idx > 0 && PATH_BOUNDARY_RE.test(resident[idx - 1]!)) {
-      const hasDotSlash = idx >= 2 && resident.slice(idx - 2, idx) === "./";
-      const beforeDotSlash = idx >= 3 ? resident[idx - 3]! : "";
-      leadOk = hasDotSlash && (idx === 2 || !PATH_BOUNDARY_RE.test(beforeDotSlash));
+    let matchStart = idx;
+    if (idx > 0) {
+      const prev = text[idx - 1]!;
+      if (ASCII_PATH_LEAD_RE.test(prev)) {
+        const hasDotSlash = idx >= 2 && text.slice(idx - 2, idx) === "./";
+        const beforeDotSlash = idx >= 3 ? text[idx - 3]! : "";
+        leadOk = hasDotSlash && (idx === 2 || !ASCII_PATH_LEAD_RE.test(beforeDotSlash));
+        if (leadOk) matchStart = idx - 2;
+      } else if (firstNonAsciiWord && isNonAsciiWord(prev)) {
+        leadOk = false;
+      }
     }
-    const end = idx + relPath.length;
-    const after = end < resident.length ? resident[end]! : "";
-    const afterNext = end + 1 < resident.length ? resident[end + 1]! : "";
+    const end = idx + target.length;
+    const after = end < text.length ? text[end]! : "";
+    const afterNext = end + 1 < text.length ? text[end + 1]! : "";
+    const openDelim = matchStart > 0 ? text[matchStart - 1]! : "";
+    const expectedClose = MATCHING_DELIM[openDelim];
+    const delimOk = expectedClose === undefined || after === expectedClose;
     const trailOk =
       after === "" ||
       (!PATH_TRAILING_RE.test(after) && !(after === "." && afterNext !== "" && PATH_EXT_CHAR_RE.test(afterNext)));
-    if (leadOk && trailOk) return true;
+    if (leadOk && delimOk && trailOk) return true;
     from = idx + 1;
   }
   return false;
+}
+
+function createMemoryIndexMatcher(resident: string): (relPath: string) => boolean {
+  const normalized = toNfc(resident);
+  const decoded = normalized.includes("%") ? toNfc(decodeNonSlashPercent(normalized)) : normalized;
+  const hasDecoded = decoded !== normalized;
+  return (relPath: string): boolean => {
+    if (relPath === "") return false;
+    const target = toNfc(relPath);
+    if (matchesMemoryPathInText(normalized, target)) return true;
+    return hasDecoded && matchesMemoryPathInText(decoded, target);
+  };
+}
+
+export function isMemoryFileIndexed(resident: string, relPath: string): boolean {
+  if (relPath === "") return false;
+  return createMemoryIndexMatcher(resident)(relPath);
 }
 
 const BAD_UNTIL_RE = /^- \[until(?:\s+([^\]]*))?\](?: |$)/;
@@ -190,33 +239,37 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
     findings.push({ kind: "resident_over_budget", bytes: residentBytes, limit: MEMORY_RESIDENT_MAX_BYTES });
   }
   const parsed = parseMemory(resident);
+  const lineFindings: Array<Extract<MemoryFinding, { readonly line: number }>> = [];
   for (const loose of parsed.looseLines) {
-    findings.push({ kind: "loose_text", line: loose.line, bytes: loose.bytes });
+    lineFindings.push({ kind: "loose_text", line: loose.line, bytes: loose.bytes });
   }
   for (const entry of parsed.entries) {
     if (entry.bytes > MEMORY_ENTRY_MAX_BYTES) {
-      findings.push({ kind: "entry_too_long", line: entry.line, bytes: entry.bytes, limit: MEMORY_ENTRY_MAX_BYTES });
+      lineFindings.push({ kind: "entry_too_long", line: entry.line, bytes: entry.bytes, limit: MEMORY_ENTRY_MAX_BYTES });
     }
     if (entry.tag === null) {
       const badRaw = extractBadUntilRaw(entry.text);
-      if (badRaw !== null) findings.push({ kind: "until_bad_date", line: entry.line, raw: badRaw });
-      else findings.push({ kind: "entry_untagged", line: entry.line });
+      if (badRaw !== null) lineFindings.push({ kind: "until_bad_date", line: entry.line, raw: badRaw });
+      else lineFindings.push({ kind: "entry_untagged", line: entry.line });
     } else if (entry.tag.kind === "until") {
       const delta = diffLocalDays(today, entry.tag.day);
-      if (delta < 0) findings.push({ kind: "until_expired", line: entry.line, day: entry.tag.day });
+      if (delta < 0) lineFindings.push({ kind: "until_expired", line: entry.line, day: entry.tag.day });
       else if (delta > MEMORY_UNTIL_MAX_DAYS) {
-        findings.push({ kind: "until_too_far", line: entry.line, day: entry.tag.day, limit: MEMORY_UNTIL_MAX_DAYS });
+        lineFindings.push({ kind: "until_too_far", line: entry.line, day: entry.tag.day, limit: MEMORY_UNTIL_MAX_DAYS });
       }
     }
   }
+  lineFindings.sort((a, b) => a.line - b.line);
+  findings.push(...lineFindings);
   if (tree !== null) {
     const files = tree
       .filter((item) => !item.isDir && item.path.toLowerCase() !== PM_MEMORY_INDEX_FILE.toLowerCase())
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const isIndexed = files.length > 0 ? createMemoryIndexMatcher(resident) : null;
     let totalBytes = 0;
     for (const file of files) {
       totalBytes += file.bytes;
-      if (!isMemoryFileIndexed(resident, file.path)) findings.push({ kind: "file_not_indexed", path: file.path });
+      if (!isIndexed!(file.path)) findings.push({ kind: "file_not_indexed", path: file.path });
       if (file.bytes > MEMORY_FILE_MAX_BYTES) {
         findings.push({ kind: "file_too_large", path: file.path, bytes: file.bytes, limit: MEMORY_FILE_MAX_BYTES });
       }

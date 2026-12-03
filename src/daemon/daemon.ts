@@ -24,8 +24,9 @@ import { startFileCleanup } from "./file-cleanup.ts";
 import { createDaemonSessionScope } from "./session-tmp.ts";
 import { createHandoverRunner, type HandoverRunner } from "./handover/runner.ts";
 import { startWorktreeCleanup, type WorktreeCleanup } from "./worktree-cleanup.ts";
+import { createWorktreePlacementResolver } from "./worktree-placement.ts";
 import { createSessionProcessReaper, startDaemonResources, type DaemonResourcesHandle } from "./resources/index.ts";
-import { projectWorktreesDir, workerSetupLogPath, workerWorktreePath } from "../shared/paths.ts";
+import { workerSetupLogPath } from "../shared/paths.ts";
 import { createActionExecutor } from "./actions/index.ts";
 import { createProcessLedger, installProcessLedger, type ProcessLedger } from "./process-ledger.ts";
 import { createCommandCatalogs, type CommandCatalogs } from "./commands-catalog.ts";
@@ -111,16 +112,11 @@ import {
   type RouterTargetRegistry,
 } from "./router/index.ts";
 import {
-  allowWin32WorkerWorktreeAcl,
   createSleepInhibitor,
   denyWin32WorkerPipeAccess,
-  ensureProjectWorktreeBridge,
   ensureWin32ProtectedRootAcl,
   hardenWin32PrivateDirAcl,
-  isPathInsideOrEqual,
   loadManagedWorktreeRoots,
-  normalizePathForComparison,
-  selectWorktreeRootForProject,
   type SleepInhibitor,
 } from "./platform/index.ts";
 
@@ -562,7 +558,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const terminals = await startProjectTerminals(db, ledger, processLedger, sessionScope.tagNonce, log);
     parts.terminals = terminals;
     const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
-    const deps = { driver, ledger, sessions, tokens, setup, probeDiffNumstat, probePr, sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, reapSessionProcesses: sessionProcesses.reapSession };
+    const deps = {
+      driver, ledger, sessions, tokens, setup, probeDiffNumstat, probePr,
+      sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, reapSessionProcesses: sessionProcesses.reapSession,
+      onSessionEnded: (sessionId: number) => { if (!closing && ledger.isReviewWorktreeSession(sessionId)) parts.worktreeCleanup?.scheduleReviewCleanup(); },
+    };
     executor.register("session.start", createSessionStartHandler(deps));
     executor.register("session.send", createSessionSendHandler(deps));
     executor.register("session.end", createSessionEndHandler(deps));
@@ -574,43 +574,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         setupLogPath: (workerId) => workerSetupLogPath(paths.setupLogsDir, workerId),
         sessionTmp: sessionScope.tmp,
         sessionTagEnv: sessionScope.ownerEnv,
-        resolveWorktreePlacement: async ({ workerId, sessionId, repo, worktreePath }) => {
-          let targetPath = worktreePath;
-          if (isPathInsideOrEqual(worktreesDir, worktreePath)) {
-            const selected = await selectWorktreeRootForProject({
-              projectFolder: repo,
-              dataDir,
-              defaultWorktreesDir: worktreesDir,
-              stateDir,
-              log,
-              ...(process.platform === "win32"
-                ? { protectRoot: (sDir: string, root: string) => ensureWin32ProtectedRootAcl(sDir, root, { env }) }
-                : {}),
-            });
-            if (normalizePathForComparison(selected.root) !== normalizePathForComparison(worktreesDir)) {
-              const projectRow = db.get<{ project_id: number }>("SELECT project_id FROM workers WHERE id = ?", workerId);
-              if (projectRow) {
-                const actualProjDir = projectWorktreesDir(selected.root, projectRow.project_id);
-                const defaultProjDir = projectWorktreesDir(worktreesDir, projectRow.project_id);
-                ensureProjectWorktreeBridge(defaultProjDir, actualProjDir);
-                targetPath = workerWorktreePath(selected.root, projectRow.project_id, workerId);
-                const nowMs = Date.now();
-                db.run("UPDATE workers SET worktree_path = ?, updated_at = ? WHERE id = ?", targetPath, nowMs, workerId);
-                db.run("UPDATE agent_sessions SET cwd = ?, updated_at = ? WHERE id = ?", targetPath, nowMs, sessionId);
-              }
-            }
-          }
-          return {
-            worktreePath: targetPath,
-            prepareDir: async (wtDir) => {
-              mkdirSync(wtDir, { recursive: true });
-              if (process.platform === "win32") {
-                await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
-                await allowWin32WorkerWorktreeAcl(stateDir, workerId, wtDir, { env });
-              }
-            },
-          };
-        },
+        onReviewWorktreeEnded: () => { if (!closing) parts.worktreeCleanup?.scheduleReviewCleanup(); },
+        resolveWorktreePlacement: createWorktreePlacementResolver({ db, dataDir, worktreesDir, stateDir, env, log }),
       }),
     );
     parts.unsubscribe.push(

@@ -209,15 +209,17 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
 export function createSessionEndHandler(
   deps: Pick<HandlerDeps, "driver" | "tokens"> & {
     ledger: Pick<Ledger, "refreshSessionState"> & Partial<Pick<SqliteLedger, "trimEndedWorkerSteps">>;
-    setup?: Pick<SetupRunner, "cancel">;
+    setup?: Pick<SetupRunner, "cancel" | "cancelAndWait">;
     sessionTmp?: Pick<SessionTmpStore, "remove">;
     sideChatMemory?: Pick<SideChatMemoryStore, "remove">;
     reapSessionProcesses?: (sessionId: number) => Promise<unknown>;
+    onSessionEnded?: (sessionId: number) => void;
   },
 ): ActionHandler<"session.end"> {
   return async (action) => {
     const { sessionId } = action.params;
-    deps.setup?.cancel(sessionId);
+    if (deps.setup?.cancelAndWait) await deps.setup.cancelAndWait(sessionId);
+    else deps.setup?.cancel(sessionId);
     // Wait for the current turn because the agent may still call hub; the token is revoked only after the session ends.
     await deps.driver.end(sessionId);
     deps.tokens.revoke(sessionId);
@@ -231,6 +233,7 @@ export function createSessionEndHandler(
     deps.ledger.trimEndedWorkerSteps?.(sessionId);
     // The driver writes ended directly with no event, so push it for the UI.
     deps.ledger.refreshSessionState(sessionId);
+    deps.onSessionEnded?.(sessionId);
     return { kind: "done" };
   };
 }
@@ -262,6 +265,7 @@ export interface WorktreeHandlerDeps {
   setupLogPath: (workerId: WorkerId) => string;
   sessionTmp?: Pick<SessionTmpStore, "allocate">;
   sessionTagEnv?: (sessionId: number) => string;
+  onReviewWorktreeEnded?: (workerId: WorkerId) => void;
   resolveWorktreePlacement?: (task: {
     workerId: WorkerId;
     sessionId: number;
@@ -289,51 +293,91 @@ async function recordReviewStart(deps: WorktreeHandlerDeps, workerId: WorkerId, 
 export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHandler<"worktree.create"> {
   return async (action) => {
     const { workerId } = action.params;
-    await deps.ledger.reconcileWorkerGraph?.(workerId);
-    const task = deps.ledger.getWorktreeTask(workerId);
-    if (task === null || task.status === "ended") return { kind: "done" };
-    const placement = deps.resolveWorktreePlacement
-      ? await deps.resolveWorktreePlacement({
-          workerId,
-          sessionId: task.sessionId,
-          repo: task.repo,
-          worktreePath: task.worktreePath,
-        })
-      : { worktreePath: task.worktreePath };
-    const effectiveWorktreePath = placement.worktreePath;
-    const { checkout } = task;
-    const start = await startingTip(deps, task.repo, checkout);
-    const { baseCommit } = await deps.addWorktree({
-      repoFolder: task.repo,
-      worktreePath: effectiveWorktreePath,
-      branch: checkout.kind === "review" ? null : checkout.branch,
-      ...(start === null ? {} : { base: start.tip.commit }),
-      ...(placement.prepareDir ? { prepareDir: placement.prepareDir } : {}),
-    });
-    if (start !== null) {
-      if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip);
-      deps.ledger.noteWorkspaceCheckout(workerId, { branch: start.branch, commit: baseCommit, findings: start.tip.findings });
-    }
-    if (task.setupCommand === null) {
-      deps.ledger.onWorktreeCreated(workerId, baseCommit);
+    let initialTask: WorktreeTask | null = null;
+    let notifyOnExit = true;
+    let threw = false;
+    const notifyEndedReview = (): void => {
+      if (deps.onReviewWorktreeEnded === undefined) return;
+      if (initialTask !== null && initialTask.checkout.kind !== "review") return;
+      const latest = initialTask?.status === "ended" ? initialTask : deps.ledger.getWorktreeTask(workerId);
+      if (latest?.checkout.kind === "review" && latest.status === "ended") {
+        deps.onReviewWorktreeEnded(workerId);
+      }
+    };
+    try {
+      await deps.ledger.reconcileWorkerGraph?.(workerId);
+      const task = deps.ledger.getWorktreeTask(workerId);
+      initialTask = task;
+      if (task === null || task.status === "ended") return { kind: "done" };
+      const placement = deps.resolveWorktreePlacement
+        ? await deps.resolveWorktreePlacement({
+            workerId,
+            sessionId: task.sessionId,
+            repo: task.repo,
+            worktreePath: task.worktreePath,
+          })
+        : { worktreePath: task.worktreePath };
+      const effectiveWorktreePath = placement.worktreePath;
+      const { checkout } = task;
+      const start = await startingTip(deps, task.repo, checkout);
+      const { baseCommit } = await deps.addWorktree({
+        repoFolder: task.repo,
+        worktreePath: effectiveWorktreePath,
+        branch: checkout.kind === "review" ? null : checkout.branch,
+        ...(start === null ? {} : { base: start.tip.commit }),
+        ...(placement.prepareDir ? { prepareDir: placement.prepareDir } : {}),
+      });
+      if (start !== null) {
+        if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip);
+        deps.ledger.noteWorkspaceCheckout(workerId, { branch: start.branch, commit: baseCommit, findings: start.tip.findings });
+      }
+      if (task.setupCommand === null) {
+        deps.ledger.onWorktreeCreated(workerId, baseCommit);
+        return { kind: "done" };
+      }
+      // The Worker may have ended while the worktree was being created; onSetupStarted checks again.
+      if (!deps.ledger.onSetupStarted(workerId)) {
+        if (checkout.kind === "review") {
+          deps.onReviewWorktreeEnded?.(workerId);
+          notifyOnExit = false;
+        }
+        return { kind: "done" };
+      }
+      const tmpDir = deps.sessionTmp?.allocate(task.sessionId);
+      const sessionTagEnv = deps.sessionTagEnv?.(task.sessionId);
+      const started = deps.setup.start({
+        workerId,
+        sessionId: task.sessionId,
+        command: task.setupCommand,
+        cwd: effectiveWorktreePath,
+        rootPath: task.repo,
+        logPath: deps.setupLogPath(workerId),
+        ...(tmpDir === undefined ? {} : { tmpDir }),
+        ...(sessionTagEnv === undefined ? {} : { sessionTagEnv }),
+        onDone: (outcome) => {
+          try {
+            deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
+          } finally {
+            notifyEndedReview();
+          }
+        },
+      });
+      if (started) notifyOnExit = false;
       return { kind: "done" };
+    } catch (error) {
+      threw = true;
+      throw error;
+    } finally {
+      if (notifyOnExit) {
+        if (threw) {
+          try {
+            notifyEndedReview();
+          } catch {}
+        } else {
+          notifyEndedReview();
+        }
+      }
     }
-    // The Worker may have ended while the worktree was being created; onSetupStarted checks again.
-    if (!deps.ledger.onSetupStarted(workerId)) return { kind: "done" };
-    const tmpDir = deps.sessionTmp?.allocate(task.sessionId);
-    const sessionTagEnv = deps.sessionTagEnv?.(task.sessionId);
-    deps.setup.start({
-      workerId,
-      sessionId: task.sessionId,
-      command: task.setupCommand,
-      cwd: effectiveWorktreePath,
-      rootPath: task.repo,
-      logPath: deps.setupLogPath(workerId),
-      ...(tmpDir === undefined ? {} : { tmpDir }),
-      ...(sessionTagEnv === undefined ? {} : { sessionTagEnv }),
-      onDone: (outcome) => deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome),
-    });
-    return { kind: "done" };
   };
 }
 

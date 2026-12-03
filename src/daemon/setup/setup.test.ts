@@ -423,4 +423,29 @@ describe.skipIf(process.platform === "win32")("审查后补的（PR #47）", () 
     expect(seen[1]!.error).toBe("准备命令出错：账本写不进去");
     expect(lines.join("\n")).toContain("账本写不进去");
   });
+
+  it("cancelAndWait aborts a running setup command and waits for its child process to exit", async () => {
+    const runner = createSetupRunner({ shell: "/bin/sh", log: () => {} });
+    let outcome: SetupOutcome | null = null;
+    runner.start({
+      workerId: 2,
+      sessionId: 20,
+      command: "echo $$ > pid.txt; sleep 30",
+      cwd,
+      rootPath: root,
+      logPath,
+      onDone: (o) => {
+        outcome = o;
+      },
+    });
+    await waitForFile(join(cwd, "pid.txt"));
+    const pid = readPid("pid.txt");
+    expect(runner.isRunning?.(20)).toBe(true);
+
+    await runner.cancelAndWait?.(20);
+    expect(runner.isRunning?.(20)).toBe(false);
+    expect(outcome).toMatchObject({ kind: "stopped" });
+    expect(await waitForExit(pid, 1_000)).toBe(true);
+    expect(isAlive(pid)).toBe(false);
+  });
 });

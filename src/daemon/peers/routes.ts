@@ -20,7 +20,6 @@ import type { Mesh } from "../mesh/index.ts";
 import {
   createRemoteOAuthLoopbackBridge,
   parseProviderProxyRoute,
-  parseRequestFlowId,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-bridge.ts";
 import { proxyHttp, proxyWebSocket, splitProxyUrl, type ProxyContext, type ProxyTarget } from "./proxy.ts";
@@ -125,26 +124,20 @@ async function proxyDeviceHttpRequest(
 
   const isVendorStartAction =
     bridgeEligible && providerRoute.kind === "auth_action" && providerRoute.action === "start";
-  const inspectRequestJson =
-    bridgeEligible &&
-    providerRoute.kind === "auth_action" &&
-    (providerRoute.action === "cancel" || providerRoute.action === "submit");
   const syncToken = bridgeEligible ? oauthBridge.beginSync() : undefined;
   const proxyCtx: ProxyContext = {
     ...opts.proxy,
     ...(clientScope !== undefined ? { clientScope } : {}),
     ...(isVendorStartAction ? { loopbackBridge: true } : {}),
-    ...(inspectRequestJson ? { inspectRequestJson: true } : {}),
     ...(bridgeEligible && syncToken !== undefined
       ? {
-          onResponse: async (status, responseBody, requestBody) => {
-            const requestFlowId = parseRequestFlowId(requestBody);
+          onResponse: async (status, responseBody) => {
             await oauthBridge.syncFromProviderResponse(
               { deviceId: resolved.device, clientScope, sessionId },
               providerRoute,
               responseBody,
               syncToken,
-              { status, ...(requestFlowId !== undefined ? { requestFlowId } : {}) },
+              { status },
             );
           },
         }

@@ -1,6 +1,8 @@
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { LRUCache } from "lru-cache";
 import {
+  MAX_REMOTE_OAUTH_BRIDGE_FORWARDED_FLOWS,
+  MAX_REMOTE_OAUTH_BRIDGE_INSTANCES,
   MAX_REMOTE_OAUTH_BRIDGE_INVALIDATIONS,
   MAX_REMOTE_OAUTH_BRIDGES,
   PEER_CLIENT_SCOPE_HEADER,
@@ -8,6 +10,7 @@ import {
   PROVIDER_AUTH_FLOW_TIMEOUT_MS,
   type AgentVendor,
   type ProviderAuthFlowSnapshot,
+  type ProviderAuthRevision,
   type ProviderStatusItem,
 } from "../../shared/index.ts";
 import { agentFetch } from "../mesh/agent-fetch.ts";
@@ -22,40 +25,40 @@ import {
 } from "./oauth-loopback-http.ts";
 import {
   abortForwardsMatching,
+  acceptAuthRevision,
   bridgeKeyOf,
+  closeBridgeSync,
   createBoundedWatermarkMap,
   destroyBridgeEntry,
   extractSingleItem,
   extractStatusList,
+  instanceKeyOf,
   is2xx,
-  isFlowRetired,
+  isFlowForwarded,
+  isInstanceRetired,
   isPeerTrusted,
   isPlane1Invalidated,
   isPlane1Live,
-  isReadStale,
+  isRevisionStillCurrent,
   isSessionActive,
-  isStartStale,
-  isTerminalFlowPhase,
-  markFlowRetired,
+  parseAuthRevision,
   parseEligibleTarget,
-  retireAndCloseBridgeSync,
-  runSerialized,
+  pruneExpiredBridges,
   sameTarget,
-  toBridgeOperation,
-  withSerializedKey,
   type ActiveBridge,
   type BridgeState,
   type RemoteOAuthBridgeContext,
   type RemoteOAuthBridgeOptions,
   type RemoteOAuthForwardSubmit,
   type RemoteOAuthLoopbackBridge,
+  type StoredRevision,
+  type TrackedBind,
   type TrackedForward,
 } from "./oauth-loopback-state.ts";
 
 export { listenLoopbackHost } from "./oauth-loopback-http.ts";
 export {
   parseProviderProxyRoute,
-  parseRequestFlowId,
   type RemoteOAuthBridgeOptions,
   type RemoteOAuthLoopbackBridge,
 } from "./oauth-loopback-state.ts";
@@ -84,14 +87,14 @@ function handleCallbackRequest(
   if (
     entry.consumed ||
     !isSessionActive(state, entry.sessionId) ||
-    isPlane1Invalidated(state, entry.boundSeq, entry.sessionId, entry.deviceId)
+    isPlane1Invalidated(state, entry.boundTokenSeq, entry.sessionId, entry.deviceId)
   ) {
-    retireAndCloseBridgeSync(state, entry);
+    closeBridgeSync(state, entry, false);
     sendBridgeResponse(res, 410, "text/plain; charset=utf-8", "Sign-in session is no longer active.");
     return;
   }
   if (state.options.peers.target(entry.deviceId) === null) {
-    retireAndCloseBridgeSync(state, entry);
+    closeBridgeSync(state, entry, false);
     sendBridgeResponse(res, 502, "text/html; charset=utf-8", renderCallbackHtml(false));
     return;
   }
@@ -105,8 +108,8 @@ function handleCallbackRequest(
     return;
   }
 
-  // Consume synchronously before any await so concurrent retries cannot double-forward.
-  retireAndCloseBridgeSync(state, entry);
+  // Consume synchronously and record flowId as forwarded before any await so retries or polls cannot rebind or double-forward.
+  closeBridgeSync(state, entry, true);
 
   const forwardController = new AbortController();
   const tracked: TrackedForward = {
@@ -114,7 +117,7 @@ function handleCallbackRequest(
     sessionId: entry.sessionId,
     key: entry.key,
     flowId: entry.flowId,
-    startSeq: entry.startSeq,
+    revision: entry.revision,
     controller: forwardController,
     promise: Promise.resolve(),
   };
@@ -123,7 +126,7 @@ function handleCallbackRequest(
       if (
         forwardController.signal.aborted ||
         !isSessionActive(state, entry.sessionId) ||
-        isPlane1Invalidated(state, entry.boundSeq, entry.sessionId, entry.deviceId)
+        isPlane1Invalidated(state, entry.boundTokenSeq, entry.sessionId, entry.deviceId)
       ) {
         sendBridgeResponse(res, 410, "text/html; charset=utf-8", renderCallbackHtml(false));
         return;
@@ -162,19 +165,16 @@ function handleCallbackRequest(
   state.inFlightForwards.add(tracked);
 }
 
-async function applyMatchingTerminalFlow(
-  state: BridgeState,
-  key: string,
-  existing: ActiveBridge | undefined,
+function isForwardSuperseded(
+  fwd: Pick<TrackedForward, "flowId" | "revision">,
   flow: ProviderAuthFlowSnapshot | null,
-): Promise<boolean> {
-  if (flow === null || flow.ownedByOtherClient || !isTerminalFlowPhase(flow.phase)) return false;
-  markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-  if (existing !== undefined && existing.flowId === flow.flowId) {
-    await destroyBridgeEntry(state, existing, true);
-    return true;
+  incoming: ProviderAuthRevision,
+): boolean {
+  if (fwd.revision !== null && fwd.revision.instance === incoming.instance && incoming.seq <= fwd.revision.seq) {
+    return false;
   }
-  return false;
+  if (flow === null || flow.ownedByOtherClient || flow.flowId !== fwd.flowId) return true;
+  return flow.phase === "cancelled" || flow.phase === "expired";
 }
 
 async function bindBridgeForFlow(params: {
@@ -185,35 +185,66 @@ async function bindBridgeForFlow(params: {
   flow: ProviderAuthFlowSnapshot;
   target: VerifiedLoopbackTarget;
   remainingMs: number;
-  startSeq: number;
-  existing: ActiveBridge | undefined;
-  isStillAllowed: () => boolean;
-  onCommit: () => number;
-  commitOnSkip: boolean;
+  tokenSeq: number;
+  revision: ProviderAuthRevision | null;
 }): Promise<void> {
-  const { state, ctx, key, vendor, flow, target, remainingMs, startSeq, existing, isStillAllowed, onCommit, commitOnSkip } =
-    params;
-  if (existing !== undefined) {
-    await destroyBridgeEntry(state, existing, existing.flowId !== flow.flowId);
+  const { state, ctx, key, vendor, flow, target, remainingMs, tokenSeq, revision } = params;
+  const isStillAllowed = (): boolean =>
+    isPlane1Live(state, tokenSeq, ctx) &&
+    !isFlowForwarded(state, key, flow.flowId) &&
+    (revision === null || isRevisionStillCurrent(state, ctx.deviceId, key, revision));
+
+  const existingBefore = state.bridges.get(key);
+  if (existingBefore !== undefined) {
+    if (existingBefore.flowId === flow.flowId && sameTarget(existingBefore.target, target)) {
+      if (revision !== null) existingBefore.revision = revision;
+      return;
+    }
+    await destroyBridgeEntry(state, existingBefore);
   }
   if (!isStillAllowed()) return;
 
-  if (state.bridges.size + state.bindingPorts.size >= state.maxBridges || state.bindingPorts.has(target.port)) {
-    if (commitOnSkip) onCommit();
-    return;
-  }
-  for (const other of state.bridges.values()) {
-    if (other.target.port === target.port) {
-      if (commitOnSkip) onCommit();
+  while (state.inFlightByPort.has(target.port)) {
+    await state.inFlightByPort.get(target.port)!.catch(() => undefined);
+    if (!isStillAllowed()) return;
+    const existingAfterWait = state.bridges.get(key);
+    if (
+      existingAfterWait !== undefined &&
+      existingAfterWait.flowId === flow.flowId &&
+      sameTarget(existingAfterWait.target, target)
+    ) {
+      if (revision !== null) existingAfterWait.revision = revision;
       return;
     }
   }
 
-  state.bindingPorts.add(target.port);
+  for (const other of state.bridges.values()) {
+    if (other.target.port === target.port) return;
+  }
+  if (state.bridges.size + state.inFlightBinds.size >= state.maxBridges) return;
+
+  let releasePort!: () => void;
+  const portGate = new Promise<void>((resolve) => {
+    releasePort = resolve;
+  });
+  state.inFlightByPort.set(target.port, portGate);
+
+  let releaseBind!: () => void;
+  const bindDone = new Promise<void>((resolve) => {
+    releaseBind = resolve;
+  });
+  const trackedBind: TrackedBind = {
+    key,
+    deviceId: ctx.deviceId,
+    sessionId: ctx.sessionId,
+    port: target.port,
+    promise: bindDone,
+  };
+  state.inFlightBinds.add(trackedBind);
+
   let entryRef: ActiveBridge | null = null;
-  let servers: Server[] | null;
   try {
-    servers = await bindLoopbackServers(
+    const servers = await bindLoopbackServers(
       target,
       (req, res) => {
         if (entryRef === null) {
@@ -224,340 +255,82 @@ async function bindBridgeForFlow(params: {
       },
       state.listenHost,
     );
-  } finally {
-    state.bindingPorts.delete(target.port);
-  }
-  if (servers === null) {
-    if (commitOnSkip && isStillAllowed()) onCommit();
-    return;
-  }
+    if (servers === null) return;
 
-  const allowed = isStillAllowed();
-  if (!allowed || state.bridges.size >= state.maxBridges) {
-    await Promise.all(servers.map((s) => closeServer(s, true)));
-    if (allowed && commitOnSkip) onCommit();
-    return;
-  }
-
-  const boundSeq = onCommit();
-  const localExpiresAt = state.now() + remainingMs;
-  const timer = setTimeout(() => {
-    if (entryRef !== null) void destroyBridgeEntry(state, entryRef, true);
-  }, remainingMs);
-  timer.unref();
-
-  const entry: ActiveBridge = {
-    key,
-    deviceId: ctx.deviceId,
-    vendor,
-    clientScope: ctx.clientScope,
-    sessionId: ctx.sessionId,
-    flowId: flow.flowId,
-    target,
-    expiresAt: localExpiresAt,
-    startSeq,
-    boundSeq,
-    servers,
-    timer,
-    consumed: false,
-  };
-  entryRef = entry;
-  state.bridges.set(key, entry);
-}
-
-async function applyVendorReset(
-  state: BridgeState,
-  key: string,
-  opSeq: number,
-  existing: ActiveBridge | undefined,
-): Promise<void> {
-  state.vendorResetSeq.record(key, opSeq);
-  abortForwardsMatching(state, (fwd) => fwd.key === key && fwd.startSeq < opSeq);
-  if (existing !== undefined && existing.startSeq < opSeq) {
-    // Only retire when startSeq > 0 so an unknown-origin read-bound bridge can still rebind if a concurrent newer start finishes last.
-    await destroyBridgeEntry(state, existing, existing.startSeq > 0);
-  }
-  if (opSeq >= state.latestStartSeq.ownSeq(key)) {
-    state.vendorReadCutoffSeq.record(key, ++state.epochSeq);
-  }
-}
-
-async function handleStartOp(
-  state: BridgeState,
-  ctx: RemoteOAuthBridgeContext,
-  vendor: AgentVendor,
-  opSeq: number,
-  status: number,
-  body: unknown,
-): Promise<void> {
-  if (!is2xx(status)) return;
-  const item = extractSingleItem(vendor, body);
-  if (item === null) return;
-  const key = bridgeKeyOf(ctx.deviceId, vendor, ctx.clientScope);
-
-  await withSerializedKey(state, ctx, key, opSeq, async (existing) => {
-    const flow = item.authFlow;
-    if (isStartStale(state, opSeq, key)) {
-      await applyMatchingTerminalFlow(state, key, existing, flow);
+    const currentAtKey = state.bridges.get(key);
+    const sameAlreadyBound =
+      currentAtKey !== undefined &&
+      currentAtKey.flowId === flow.flowId &&
+      sameTarget(currentAtKey.target, target);
+    const effectiveCount = currentAtKey !== undefined ? state.bridges.size - 1 : state.bridges.size;
+    if (!isStillAllowed() || sameAlreadyBound || effectiveCount >= state.maxBridges) {
+      await Promise.all(servers.map((s) => closeServer(s, true)));
       return;
     }
-
-    const commitStart = (): number => {
-      state.latestStartSeq.record(key, opSeq);
-      const commitSeq = ++state.epochSeq;
-      state.vendorReadCutoffSeq.record(key, commitSeq);
-      return commitSeq;
-    };
-
-    if (flow === null || flow.ownedByOtherClient) {
-      if (existing !== undefined) await destroyBridgeEntry(state, existing, true);
-      commitStart();
-      return;
-    }
-
-    const flowAlreadyRetired = isFlowRetired(state, key, flow.flowId);
-    if (flow.phase === "starting") {
-      if (existing !== undefined && existing.flowId !== flow.flowId && !flowAlreadyRetired) {
-        await destroyBridgeEntry(state, existing, true);
+    if (currentAtKey !== undefined) {
+      await destroyBridgeEntry(state, currentAtKey);
+      if (!isStillAllowed() || state.bridges.size >= state.maxBridges) {
+        await Promise.all(servers.map((s) => closeServer(s, true)));
+        return;
       }
-      commitStart();
-      return;
     }
 
-    if (isTerminalFlowPhase(flow.phase)) {
-      markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-      if (existing !== undefined && (existing.flowId === flow.flowId || !flowAlreadyRetired)) {
-        await destroyBridgeEntry(state, existing, true);
-      }
-      commitStart();
-      return;
-    }
+    const boundTokenSeq = ++state.localEpoch;
+    const localExpiresAt = state.now() + remainingMs;
+    const timer = setTimeout(() => {
+      if (entryRef !== null) void destroyBridgeEntry(state, entryRef);
+    }, remainingMs);
+    timer.unref();
 
-    if (flow.phase !== "waiting_browser") {
-      const retireIncoming = flow.phase === "waiting_device_code";
-      if (retireIncoming) markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-      if (existing !== undefined) {
-        if (existing.flowId === flow.flowId) await destroyBridgeEntry(state, existing, retireIncoming);
-        else if (!flowAlreadyRetired) await destroyBridgeEntry(state, existing, true);
-      }
-      commitStart();
-      return;
-    }
-
-    if (flowAlreadyRetired) {
-      if (existing !== undefined && existing.flowId === flow.flowId) await destroyBridgeEntry(state, existing, true);
-      commitStart();
-      return;
-    }
-
-    const target = parseEligibleTarget(flow, state.options.selfPort?.());
-    if (target === null) {
-      if (existing !== undefined) await destroyBridgeEntry(state, existing, true);
-      commitStart();
-      return;
-    }
-
-    const remainingMs = Math.min(flow.expiresAt - state.now(), PROVIDER_AUTH_FLOW_TIMEOUT_MS);
-    if (remainingMs <= 0) {
-      markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-      if (existing !== undefined && existing.flowId === flow.flowId) await destroyBridgeEntry(state, existing, true);
-      commitStart();
-      return;
-    }
-
-    if (existing !== undefined && existing.flowId === flow.flowId && sameTarget(existing.target, target)) {
-      existing.startSeq = Math.max(existing.startSeq, opSeq);
-      commitStart();
-      return;
-    }
-
-    await bindBridgeForFlow({
-      state,
-      ctx,
+    const entry: ActiveBridge = {
       key,
+      deviceId: ctx.deviceId,
       vendor,
-      flow,
+      clientScope: ctx.clientScope,
+      sessionId: ctx.sessionId,
+      flowId: flow.flowId,
       target,
-      remainingMs,
-      startSeq: opSeq,
-      existing,
-      isStillAllowed: () =>
-        isPlane1Live(state, opSeq, ctx) &&
-        !isStartStale(state, opSeq, key) &&
-        !isFlowRetired(state, key, flow.flowId),
-      onCommit: commitStart,
-      commitOnSkip: true,
-    });
-  });
+      expiresAt: localExpiresAt,
+      boundTokenSeq,
+      revision,
+      servers,
+      timer,
+      consumed: false,
+    };
+    entryRef = entry;
+    state.bridges.set(key, entry);
+  } finally {
+    state.inFlightBinds.delete(trackedBind);
+    if (state.inFlightByPort.get(target.port) === portGate) {
+      state.inFlightByPort.delete(target.port);
+    }
+    releasePort();
+    releaseBind();
+  }
 }
 
-async function handleSubmitOp(
+async function reconcileLegacyItem(
   state: BridgeState,
   ctx: RemoteOAuthBridgeContext,
-  vendor: AgentVendor,
-  opSeq: number,
-  status: number,
-  body: unknown,
-  requestFlowId: string | undefined,
+  key: string,
+  item: ProviderStatusItem,
+  tokenSeq: number,
 ): Promise<void> {
-  if (!is2xx(status)) return;
-  const item = extractSingleItem(vendor, body);
-  if (item === null && requestFlowId === undefined) return;
-  const key = bridgeKeyOf(ctx.deviceId, vendor, ctx.clientScope);
-
-  await withSerializedKey(state, ctx, key, opSeq, async (existing) => {
-    const flow = item?.authFlow ?? null;
-    if (flow !== null && !flow.ownedByOtherClient) {
-      if (requestFlowId !== undefined && flow.flowId !== requestFlowId) {
-        await applyMatchingTerminalFlow(state, key, existing, flow);
-        return;
-      }
-      if (isTerminalFlowPhase(flow.phase) || flow.phase === "verifying" || flow.phase === "waiting_device_code") {
-        markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-        if (existing !== undefined && existing.flowId === flow.flowId) {
-          await destroyBridgeEntry(state, existing, true);
-        }
-      }
-      return;
-    }
-    if (requestFlowId !== undefined) {
-      markFlowRetired(state, key, requestFlowId, state.now() + PROVIDER_AUTH_FLOW_TIMEOUT_MS);
-      if (existing !== undefined && existing.flowId === requestFlowId) {
-        await destroyBridgeEntry(state, existing, true);
-      }
-    }
-  });
-}
-
-async function handleCancelOp(
-  state: BridgeState,
-  ctx: RemoteOAuthBridgeContext,
-  vendor: AgentVendor,
-  opSeq: number,
-  status: number,
-  body: unknown,
-  requestFlowId: string | undefined,
-): Promise<void> {
-  const key = bridgeKeyOf(ctx.deviceId, vendor, ctx.clientScope);
-  const item = extractSingleItem(vendor, body);
-  const effectiveFlowId =
-    requestFlowId ?? (is2xx(status) && item?.authFlow && !item.authFlow.ownedByOtherClient ? item.authFlow.flowId : undefined);
-
-  if (effectiveFlowId !== undefined) {
-    if (!is2xx(status) && status !== 404) return;
-    await withSerializedKey(state, ctx, key, opSeq, async (existing) => {
-      if (is2xx(status)) {
-        const expiresAt =
-          item?.authFlow?.flowId === effectiveFlowId
-            ? item.authFlow.expiresAt
-            : existing?.flowId === effectiveFlowId
-              ? existing.expiresAt
-              : state.now() + PROVIDER_AUTH_FLOW_TIMEOUT_MS;
-        markFlowRetired(state, key, effectiveFlowId, expiresAt);
-        abortForwardsMatching(state, (fwd) => fwd.key === key && fwd.flowId === effectiveFlowId);
-        if (existing !== undefined && existing.flowId === effectiveFlowId) {
-          await destroyBridgeEntry(state, existing, true);
-        }
-        return;
-      }
-      if (existing !== undefined && existing.flowId === effectiveFlowId) {
-        abortForwardsMatching(state, (fwd) => fwd.key === key && fwd.flowId === effectiveFlowId);
-        await destroyBridgeEntry(state, existing, true);
-      }
-    });
+  const existing = state.bridges.get(key);
+  const flow = item.authFlow;
+  if (flow === null || flow.ownedByOtherClient) {
+    if (existing !== undefined) await destroyBridgeEntry(state, existing);
     return;
   }
-
-  if (!is2xx(status)) return;
-  await withSerializedKey(state, ctx, key, opSeq, async (existing) => {
-    await applyVendorReset(state, key, opSeq, existing);
-  });
-}
-
-async function handleVendorResetOp(
-  state: BridgeState,
-  ctx: RemoteOAuthBridgeContext,
-  vendor: AgentVendor,
-  opSeq: number,
-  status: number,
-): Promise<void> {
-  if (!is2xx(status)) return;
-  const key = bridgeKeyOf(ctx.deviceId, vendor, ctx.clientScope);
-  await withSerializedKey(state, ctx, key, opSeq, async (existing) => {
-    await applyVendorReset(state, key, opSeq, existing);
-  });
-}
-
-async function handleReadItem(
-  state: BridgeState,
-  ctx: RemoteOAuthBridgeContext,
-  item: ProviderStatusItem,
-  opSeq: number,
-): Promise<void> {
-  const key = bridgeKeyOf(ctx.deviceId, item.vendor, ctx.clientScope);
-
-  await withSerializedKey(state, ctx, key, opSeq, async (existing) => {
-    const flow = item.authFlow;
-    if (isReadStale(state, opSeq, key, existing)) {
-      await applyMatchingTerminalFlow(state, key, existing, flow);
-      return;
-    }
-
-    const destroyExisting = async (entry: ActiveBridge, retire: boolean) => {
-      await destroyBridgeEntry(state, entry, retire);
-      state.vendorReadCutoffSeq.record(key, opSeq);
-    };
-
-    if (flow === null || flow.ownedByOtherClient) {
-      if (existing !== undefined) await destroyExisting(existing, true);
-      return;
-    }
-
-    if (flow.phase === "starting") return;
-
-    if (isTerminalFlowPhase(flow.phase)) {
-      markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-      if (existing !== undefined && existing.flowId === flow.flowId) {
-        await destroyExisting(existing, true);
-      }
-      return;
-    }
-
-    if (isFlowRetired(state, key, flow.flowId)) {
-      if (existing !== undefined && existing.flowId === flow.flowId) {
-        await destroyExisting(existing, true);
-      }
-      return;
-    }
-
-    if (flow.phase !== "waiting_browser") {
-      const retireIncoming = flow.phase === "waiting_device_code";
-      if (retireIncoming) markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-      if (existing !== undefined) {
-        await destroyExisting(existing, existing.flowId === flow.flowId ? retireIncoming : true);
-      }
-      return;
-    }
-
-    const remainingMs = Math.min(flow.expiresAt - state.now(), PROVIDER_AUTH_FLOW_TIMEOUT_MS);
-    if (remainingMs <= 0) {
-      markFlowRetired(state, key, flow.flowId, flow.expiresAt);
-      if (existing !== undefined && existing.flowId === flow.flowId) {
-        await destroyExisting(existing, true);
-      }
-      return;
-    }
-
+  if (flow.phase === "waiting_browser") {
+    if (isFlowForwarded(state, key, flow.flowId)) return;
     const target = parseEligibleTarget(flow, state.options.selfPort?.());
-    if (target === null) {
-      if (existing !== undefined) await destroyExisting(existing, true);
+    const remainingMs = Math.min(flow.expiresAt - state.now(), PROVIDER_AUTH_FLOW_TIMEOUT_MS);
+    if (target === null || remainingMs <= 0) {
+      if (existing !== undefined && existing.flowId === flow.flowId) await destroyBridgeEntry(state, existing);
       return;
     }
-
-    if (existing !== undefined && existing.flowId === flow.flowId && sameTarget(existing.target, target)) {
-      return;
-    }
-
+    if (existing !== undefined && existing.flowId === flow.flowId && sameTarget(existing.target, target)) return;
     await bindBridgeForFlow({
       state,
       ctx,
@@ -566,37 +339,111 @@ async function handleReadItem(
       flow,
       target,
       remainingMs,
-      startSeq: state.latestStartSeq.ownSeq(key),
-      existing,
-      isStillAllowed: () =>
-        isPlane1Live(state, opSeq, ctx) &&
-        !isReadStale(state, opSeq, key, state.bridges.get(key)) &&
-        !isFlowRetired(state, key, flow.flowId),
-      onCommit: () => {
-        const boundSeq = ++state.epochSeq;
-        state.vendorReadCutoffSeq.record(key, boundSeq);
-        return boundSeq;
-      },
-      commitOnSkip: false,
+      tokenSeq,
+      revision: null,
     });
-  });
+    return;
+  }
+  if (existing !== undefined && existing.flowId === flow.flowId && flow.phase !== "starting") {
+    await destroyBridgeEntry(state, existing);
+  }
 }
 
-async function handleReadOp(
+async function reconcileProviderItem(
   state: BridgeState,
   ctx: RemoteOAuthBridgeContext,
-  opSeq: number,
-  status: number,
-  body: unknown,
+  item: ProviderStatusItem,
+  tokenSeq: number,
 ): Promise<void> {
-  if (!is2xx(status)) return;
-  const items = extractStatusList(body);
-  if (items === null) return;
+  const key = bridgeKeyOf(ctx.deviceId, item.vendor, ctx.clientScope);
+  if (isPlane1Invalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId)) return;
+  await pruneExpiredBridges(state);
+  if (isPlane1Invalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId)) return;
+
+  if (!isSessionActive(state, ctx.sessionId) || !isPeerTrusted(state, ctx.deviceId)) {
+    const existing = state.bridges.get(key);
+    if (existing !== undefined) await destroyBridgeEntry(state, existing);
+    return;
+  }
+
+  const incoming = parseAuthRevision(item.authRevision);
+  if (incoming === null) {
+    await reconcileLegacyItem(state, ctx, key, item, tokenSeq);
+    return;
+  }
+
+  const decision = acceptAuthRevision(state, ctx.deviceId, key, incoming);
+  if (decision.kind === "drop") return;
+
+  if (decision.retiredInstance !== null) {
+    const staleInstance = decision.retiredInstance;
+    abortForwardsMatching(
+      state,
+      (fwd) => fwd.deviceId === ctx.deviceId && fwd.revision !== null && fwd.revision.instance === staleInstance,
+    );
+    const staleBridges = [...state.bridges.values()].filter(
+      (entry) =>
+        entry.deviceId === ctx.deviceId &&
+        entry.revision !== null &&
+        entry.revision.instance === staleInstance,
+    );
+    await Promise.all(staleBridges.map((entry) => destroyBridgeEntry(state, entry)));
+    if (!isPlane1Live(state, tokenSeq, ctx) || !isRevisionStillCurrent(state, ctx.deviceId, key, incoming)) return;
+  }
+
+  const flow = item.authFlow;
+  abortForwardsMatching(state, (fwd) => fwd.key === key && isForwardSuperseded(fwd, flow, incoming));
+
+  if (flow !== null && !flow.ownedByOtherClient && flow.phase === "waiting_browser") {
+    if (!isFlowForwarded(state, key, flow.flowId)) {
+      const target = parseEligibleTarget(flow, state.options.selfPort?.());
+      const remainingMs = Math.min(flow.expiresAt - state.now(), PROVIDER_AUTH_FLOW_TIMEOUT_MS);
+      if (target !== null && remainingMs > 0) {
+        const existing = state.bridges.get(key);
+        if (existing !== undefined && existing.flowId === flow.flowId && sameTarget(existing.target, target)) {
+          existing.revision = incoming;
+          return;
+        }
+        await bindBridgeForFlow({
+          state,
+          ctx,
+          key,
+          vendor: item.vendor,
+          flow,
+          target,
+          remainingMs,
+          tokenSeq,
+          revision: incoming,
+        });
+        return;
+      }
+    }
+  }
+
+  const existing = state.bridges.get(key);
+  if (existing !== undefined && isRevisionStillCurrent(state, ctx.deviceId, key, incoming)) {
+    await destroyBridgeEntry(state, existing);
+  }
+}
+
+async function reconcileStatusList(
+  state: BridgeState,
+  ctx: RemoteOAuthBridgeContext,
+  items: readonly ProviderStatusItem[],
+  tokenSeq: number,
+): Promise<void> {
   const seenVendors = new Set<AgentVendor>();
+  const maxSeqByInstance = new Map<string, number>();
   for (const item of items) {
     seenVendors.add(item.vendor);
-    await handleReadItem(state, ctx, item, opSeq);
+    const rev = parseAuthRevision(item.authRevision);
+    if (rev !== null && !isInstanceRetired(state, ctx.deviceId, rev.instance)) {
+      const prev = maxSeqByInstance.get(rev.instance) ?? -1;
+      if (rev.seq > prev) maxSeqByInstance.set(rev.instance, rev.seq);
+    }
+    await reconcileProviderItem(state, ctx, item, tokenSeq);
   }
+  if (isPlane1Invalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId)) return;
   const missing = [...state.bridges.values()].filter(
     (entry) =>
       entry.deviceId === ctx.deviceId &&
@@ -604,73 +451,84 @@ async function handleReadOp(
       !seenVendors.has(entry.vendor),
   );
   await Promise.all(
-    missing.map((entry) =>
-      runSerialized(state, entry.key, async () => {
-        if (
-          isPlane1Invalidated(state, opSeq, ctx.sessionId, ctx.deviceId) ||
-          isReadStale(state, opSeq, entry.key, entry)
-        ) {
-          return;
-        }
-        if (state.bridges.get(entry.key) === entry) {
-          await destroyBridgeEntry(state, entry, true);
-          state.vendorReadCutoffSeq.record(entry.key, opSeq);
-        }
-      }),
-    ),
+    missing.map(async (entry) => {
+      if (state.bridges.get(entry.key) !== entry) return;
+      if (entry.revision === null) {
+        if (tokenSeq >= entry.boundTokenSeq) await destroyBridgeEntry(state, entry);
+        return;
+      }
+      const listSeq = maxSeqByInstance.get(entry.revision.instance);
+      if (
+        isInstanceRetired(state, ctx.deviceId, entry.revision.instance) ||
+        (listSeq !== undefined && listSeq >= entry.revision.seq) ||
+        (items.length === 0 && tokenSeq >= entry.boundTokenSeq)
+      ) {
+        await destroyBridgeEntry(state, entry);
+      }
+    }),
   );
 }
 
-async function releaseKeysMatching(
+async function releaseMatching(
   state: BridgeState,
   predicate: (meta: { deviceId: string; sessionId: string }) => boolean,
 ): Promise<void> {
-  const keys = new Set<string>();
-  for (const [key, entry] of state.bridges) {
-    if (predicate({ deviceId: entry.deviceId, sessionId: entry.sessionId })) keys.add(key);
+  const bridges = [...state.bridges.values()].filter((entry) => predicate(entry));
+  const binds = [...state.inFlightBinds].filter((bind) => predicate(bind));
+  await Promise.all([
+    ...bridges.map((entry) => destroyBridgeEntry(state, entry)),
+    ...binds.map((bind) => bind.promise.catch(() => undefined)),
+  ]);
+  const leftover = [...state.bridges.values()].filter((entry) => predicate(entry));
+  if (leftover.length > 0) {
+    await Promise.all(leftover.map((entry) => destroyBridgeEntry(state, entry)));
   }
-  for (const [key, meta] of state.inFlightMeta) {
-    if (predicate(meta)) keys.add(key);
-  }
-  await Promise.all(
-    [...keys].map((key) =>
-      runSerialized(state, key, async () => {
-        const entry = state.bridges.get(key);
-        if (entry !== undefined) await destroyBridgeEntry(state, entry, true);
-      }),
-    ),
-  );
 }
 
 async function releaseDevice(state: BridgeState, deviceId: string): Promise<void> {
-  state.deviceInvalidations.record(deviceId, ++state.epochSeq);
+  state.deviceInvalidations.record(deviceId, ++state.localEpoch);
   abortForwardsMatching(state, (fwd) => fwd.deviceId === deviceId);
-  await releaseKeysMatching(state, (meta) => meta.deviceId === deviceId);
+  await releaseMatching(state, (meta) => meta.deviceId === deviceId);
 }
 
 export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOptions): RemoteOAuthLoopbackBridge {
   const maxBridges = options.maxBridges ?? MAX_REMOTE_OAUTH_BRIDGES;
   const maxInvalidations = options.maxInvalidations ?? MAX_REMOTE_OAUTH_BRIDGE_INVALIDATIONS;
-  const maxRetiredFlows = Math.max(MAX_REMOTE_OAUTH_BRIDGES * 8, maxBridges * 8);
+  const maxInstances = options.maxInstances ?? MAX_REMOTE_OAUTH_BRIDGE_INSTANCES;
+  const maxForwardedFlows = options.maxForwardedFlows ?? MAX_REMOTE_OAUTH_BRIDGE_FORWARDED_FLOWS;
+
+  const evictedFloorByInstance = new LRUCache<string, number>({ max: maxInstances });
+  const lastAppliedRevision = new LRUCache<string, StoredRevision>({
+    max: maxInvalidations,
+    dispose: (rev, _key, reason) => {
+      // Advance a per-instance fail-closed floor on eviction so older revisions cannot replay past capacity.
+      if (reason !== "evict") return;
+      const ik = instanceKeyOf(rev.deviceId, rev.instance);
+      const prev = evictedFloorByInstance.peek(ik) ?? 0;
+      if (rev.seq > prev) evictedFloorByInstance.set(ik, rev.seq);
+    },
+  });
+
   const state: BridgeState = {
     options,
     maxBridges,
+    maxInstances,
     forwardTimeoutMs: options.forwardTimeoutMs ?? PEER_PROXY_HEADERS_TIMEOUT_MS,
     now: options.now ?? Date.now,
     forwardSubmit: options.forwardSubmit ?? defaultForwardSubmit,
     listenHost: options.listenHost ?? listenLoopbackHost,
     bridges: new Map(),
-    retiredFlows: new LRUCache<string, number>({ max: maxRetiredFlows }),
-    inFlightByKey: new Map(),
-    inFlightMeta: new Map(),
-    epochSeq: 0,
+    forwardedFlows: new LRUCache<string, number>({ max: maxForwardedFlows }),
+    lastAppliedRevision,
+    evictedFloorByInstance,
+    activeInstanceByDevice: new LRUCache<string, string>({ max: maxInvalidations }),
+    retiredInstancesByDevice: new LRUCache<string, LRUCache<string, true>>({ max: maxInvalidations }),
+    localEpoch: 0,
     globalInvalidatedAt: 0,
     sessionInvalidations: createBoundedWatermarkMap(maxInvalidations),
     deviceInvalidations: createBoundedWatermarkMap(maxInvalidations),
-    latestStartSeq: createBoundedWatermarkMap(maxInvalidations),
-    vendorResetSeq: createBoundedWatermarkMap(maxInvalidations),
-    vendorReadCutoffSeq: createBoundedWatermarkMap(maxInvalidations),
-    bindingPorts: new Set(),
+    inFlightBinds: new Set(),
+    inFlightByPort: new Map(),
     inFlightForwards: new Set(),
     closingServers: new Set(),
     closingController: new AbortController(),
@@ -679,55 +537,34 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
 
   return {
     beginSync() {
-      return { seq: ++state.epochSeq };
+      return { seq: ++state.localEpoch };
     },
 
     async syncFromProviderResponse(ctx, route, body, token, meta) {
       if (state.closed) return;
-      const opSeq = token?.seq ?? ++state.epochSeq;
-      if (isPlane1Invalidated(state, opSeq, ctx.sessionId, ctx.deviceId)) return;
-      const operation = toBridgeOperation(route, opSeq, meta);
-      switch (operation.op) {
-        case "start":
-          await handleStartOp(state, ctx, operation.vendor, operation.opSeq, operation.status, body);
-          break;
-        case "submit":
-          await handleSubmitOp(
-            state,
-            ctx,
-            operation.vendor,
-            operation.opSeq,
-            operation.status,
-            body,
-            operation.requestFlowId,
-          );
-          break;
-        case "cancel":
-          await handleCancelOp(
-            state,
-            ctx,
-            operation.vendor,
-            operation.opSeq,
-            operation.status,
-            body,
-            operation.requestFlowId,
-          );
-          break;
-        case "vendor_reset":
-          await handleVendorResetOp(state, ctx, operation.vendor, operation.opSeq, operation.status);
-          break;
-        case "read":
-          await handleReadOp(state, ctx, operation.opSeq, operation.status, body);
-          break;
+      const status = meta?.status ?? 200;
+      if (!is2xx(status)) return;
+      const tokenSeq = token?.seq ?? ++state.localEpoch;
+      if (isPlane1Invalidated(state, tokenSeq, ctx.sessionId, ctx.deviceId)) return;
+
+      if (route.kind === "status_list") {
+        const items = extractStatusList(body);
+        if (items === null) return;
+        await reconcileStatusList(state, ctx, items, tokenSeq);
+        return;
       }
+
+      const item = extractSingleItem(route.vendor, body);
+      if (item === null) return;
+      await reconcileProviderItem(state, ctx, item, tokenSeq);
     },
 
     async releaseForSession(sessionId) {
-      const seq = ++state.epochSeq;
+      const seq = ++state.localEpoch;
       if (sessionId === undefined) state.globalInvalidatedAt = seq;
       else state.sessionInvalidations.record(sessionId, seq);
       abortForwardsMatching(state, (fwd) => sessionId === undefined || fwd.sessionId === sessionId);
-      await releaseKeysMatching(state, (meta) => sessionId === undefined || meta.sessionId === sessionId);
+      await releaseMatching(state, (meta) => sessionId === undefined || meta.sessionId === sessionId);
     },
 
     async releaseForDevice(deviceId) {
@@ -740,8 +577,8 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
       for (const entry of state.bridges.values()) {
         if (!isPeerTrusted(state, entry.deviceId)) untrusted.add(entry.deviceId);
       }
-      for (const meta of state.inFlightMeta.values()) {
-        if (!isPeerTrusted(state, meta.deviceId)) untrusted.add(meta.deviceId);
+      for (const bind of state.inFlightBinds) {
+        if (!isPeerTrusted(state, bind.deviceId)) untrusted.add(bind.deviceId);
       }
       for (const fwd of state.inFlightForwards) {
         if (!isPeerTrusted(state, fwd.deviceId)) untrusted.add(fwd.deviceId);
@@ -751,27 +588,29 @@ export function createRemoteOAuthLoopbackBridge(options: RemoteOAuthBridgeOption
 
     async close() {
       state.closed = true;
-      state.globalInvalidatedAt = ++state.epochSeq;
+      state.globalInvalidatedAt = ++state.localEpoch;
       state.closingController.abort();
       abortForwardsMatching(state, () => true);
       await Promise.all([
-        ...[...state.inFlightByKey.values()].map((p) => p.catch(() => undefined)),
+        ...[...state.inFlightBinds].map((bind) => bind.promise.catch(() => undefined)),
+        ...[...state.inFlightByPort.values()].map((p) => p.catch(() => undefined)),
         ...[...state.inFlightForwards].map((fwd) => fwd.promise.catch(() => undefined)),
       ]);
       const remaining = [...state.bridges.values()];
       await Promise.all([
-        ...remaining.map((entry) => destroyBridgeEntry(state, entry, false)),
+        ...remaining.map((entry) => destroyBridgeEntry(state, entry)),
         ...[...state.closingServers].map((s) => closeServer(s, true)),
       ]);
       state.bridges.clear();
-      state.retiredFlows.clear();
-      state.inFlightMeta.clear();
+      state.forwardedFlows.clear();
+      state.lastAppliedRevision.clear();
+      state.evictedFloorByInstance.clear();
+      state.activeInstanceByDevice.clear();
+      state.retiredInstancesByDevice.clear();
       state.sessionInvalidations.clear();
       state.deviceInvalidations.clear();
-      state.latestStartSeq.clear();
-      state.vendorResetSeq.clear();
-      state.vendorReadCutoffSeq.clear();
-      state.bindingPorts.clear();
+      state.inFlightBinds.clear();
+      state.inFlightByPort.clear();
       state.closingServers.clear();
     },
 

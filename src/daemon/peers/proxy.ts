@@ -57,8 +57,7 @@ function offlineBody(name: string): ApiErrorBody {
 export interface ProxyContext {
   clientScope?: string;
   loopbackBridge?: boolean;
-  inspectRequestJson?: boolean;
-  onResponse?: (status: number, responseBody: unknown, requestBody: unknown) => Promise<void> | void;
+  onResponse?: (status: number, responseBody: unknown) => Promise<void> | void;
   pingMs?: number;
   heartbeatMs?: number;
 }
@@ -104,87 +103,6 @@ export function acceptsGzip(header: string | string[] | undefined): boolean {
 const isGzipBuffer = (buf: Buffer | null): boolean =>
   buf !== null && buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 
-async function* replayChunksAndRest(
-  chunks: readonly Buffer[],
-  rest: Readable,
-  onProgress: () => void,
-): AsyncGenerator<Buffer> {
-  for (const chunk of chunks) yield chunk;
-  for await (const chunk of rest) {
-    onProgress();
-    yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-  }
-}
-
-async function readRequestBodyForInspect(
-  raw: Readable,
-  maxBytes: number,
-  contentType: string | undefined,
-  contentEncoding: string | undefined,
-  signal: AbortSignal,
-  onProgress: () => void,
-): Promise<{ body: Buffer | Readable; json: unknown }> {
-  if (raw.readableEnded) return { body: Buffer.alloc(0), json: undefined };
-  const chunks: Buffer[] = [];
-  let total = 0;
-  let overflowed = false;
-  await new Promise<void>((resolve, reject) => {
-    const cleanup = () => {
-      raw.off("data", onData);
-      raw.off("end", onEnd);
-      raw.off("error", onError);
-      signal.removeEventListener("abort", onAbort);
-    };
-    const onAbort = () => {
-      cleanup();
-      reject(signal.reason ?? new Error("aborted"));
-    };
-    const onError = (err: Error) => {
-      cleanup();
-      reject(err);
-    };
-    const onEnd = () => {
-      cleanup();
-      resolve();
-    };
-    const onData = (chunk: Buffer | string) => {
-      onProgress();
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      chunks.push(buf);
-      total += buf.byteLength;
-      if (total > maxBytes) {
-        overflowed = true;
-        raw.pause();
-        cleanup();
-        resolve();
-      }
-    };
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-    raw.on("data", onData);
-    raw.once("end", onEnd);
-    raw.once("error", onError);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-
-  if (overflowed) {
-    return { body: Readable.from(replayChunksAndRest(chunks, raw, onProgress)), json: undefined };
-  }
-  const buf = Buffer.concat(chunks);
-  let json: unknown;
-  const essence = (contentType ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  const encoded = contentEncoding !== undefined && contentEncoding.trim().toLowerCase() !== "identity";
-  if (!encoded && (essence === "" || essence === "application/json" || essence.endsWith("+json"))) {
-    try {
-      json = JSON.parse(buf.toString("utf8"));
-    } catch {
-    }
-  }
-  return { body: buf, json };
-}
-
 export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target: ProxyTarget, rest: string, ctx: ProxyContext): Promise<FastifyReply> {
   const wantGzip = req.headers.range === undefined && acceptsGzip(req.headers["accept-encoding"]);
   const headers: Record<string, string> = {
@@ -200,44 +118,21 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   const hasBody = req.method !== "GET" && req.method !== "HEAD" && ((length !== undefined && length !== "0") || req.headers["transfer-encoding"] !== undefined);
   if (hasBody && length !== undefined) headers["content-length"] = length;
 
-  const parsedLength = length !== undefined ? Number(length) : Number.NaN;
-  const shouldInspectRequest =
-    ctx.inspectRequestJson === true &&
-    hasBody &&
-    !(Number.isFinite(parsedLength) && parsedLength > REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES);
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PEER_PROXY_HEADERS_TIMEOUT_MS);
   const onBodyProgress = () => timer.refresh();
-  if (hasBody && !shouldInspectRequest) req.raw.on("data", onBodyProgress);
+  if (hasBody) req.raw.on("data", onBodyProgress);
   const onClientGone = () => {
     if (!reply.raw.writableFinished) controller.abort();
   };
   reply.raw.once("close", onClientGone);
-  let requestJson: unknown;
   let res: Response;
   try {
-    let forwardBody: Buffer | Readable | undefined = hasBody ? req.raw : undefined;
-    if (shouldInspectRequest) {
-      const inspected = await readRequestBodyForInspect(
-        req.raw,
-        REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES,
-        typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined,
-        typeof req.headers["content-encoding"] === "string" ? req.headers["content-encoding"] : undefined,
-        controller.signal,
-        onBodyProgress,
-      );
-      forwardBody = inspected.body;
-      requestJson = inspected.json;
-      if (Buffer.isBuffer(forwardBody) && headers["content-length"] === undefined) {
-        headers["content-length"] = String(forwardBody.byteLength);
-      }
-    }
     res = await agentFetch(target.agent, rest, {
       method: req.method,
       headers,
       signal: controller.signal,
-      ...(forwardBody !== undefined ? { body: forwardBody } : {}),
+      ...(hasBody ? { body: req.raw } : {}),
     });
   } catch {
     reply.raw.off("close", onClientGone);
@@ -264,7 +159,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
     reply.raw.off("close", onClientGone);
     if (ctx.onResponse !== undefined) {
       try {
-        await ctx.onResponse(res.status, undefined, requestJson);
+        await ctx.onResponse(res.status, undefined);
       } catch {
       }
     }
@@ -297,7 +192,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
         }
       }
       try {
-        await ctx.onResponse(res.status, parsed, requestJson);
+        await ctx.onResponse(res.status, parsed);
       } catch {
       }
     }
@@ -311,7 +206,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   }
   if (ctx.onResponse !== undefined) {
     try {
-      await ctx.onResponse(res.status, undefined, requestJson);
+      await ctx.onResponse(res.status, undefined);
     } catch {
     }
   }

@@ -5,6 +5,7 @@ import {
   PROVIDER_AUTH_FLOW_TIMEOUT_MS,
   type AgentVendor,
   type ProviderAuthFlowSnapshot,
+  type ProviderAuthRevision,
   type ProviderStatusItem,
 } from "../../shared/index.ts";
 import { parseLoopbackCallbackTarget } from "../../vendors/_common/setup/loopback-callback.ts";
@@ -14,13 +15,13 @@ import type { Peers } from "./service.ts";
 
 const MIN_UNPRIVILEGED_PORT = 1024;
 const MAX_PORT = 65535;
-const MAX_FLOW_ID_CHARS = 128;
-const RETIRED_FLOW_MIN_TTL_MS = 30_000;
+const MAX_INSTANCE_ID_CHARS = 128;
+const FORWARDED_FLOW_MIN_TTL_MS = 30_000;
 const AUTH_ACTION_PATTERN = /^\/api\/providers\/([^/]+)\/auth\/(start|submit|cancel|api-key|logout)$/;
 
 type ProviderProxyAction = "start" | "submit" | "cancel" | "api-key" | "logout";
 
-type ProviderProxyRoute =
+export type ProviderProxyRoute =
   | { readonly kind: "status_list" }
   | { readonly kind: "auth_action"; readonly vendor: AgentVendor; readonly action: ProviderProxyAction };
 
@@ -44,7 +45,6 @@ interface RemoteOAuthSyncToken {
 
 interface RemoteOAuthSyncMeta {
   readonly status?: number;
-  readonly requestFlowId?: string;
 }
 
 export interface RemoteOAuthBridgeOptions {
@@ -53,6 +53,8 @@ export interface RemoteOAuthBridgeOptions {
   isSessionActive?: (sessionId: string) => boolean;
   maxBridges?: number;
   maxInvalidations?: number;
+  maxInstances?: number;
+  maxForwardedFlows?: number;
   forwardTimeoutMs?: number;
   now?: () => number;
   forwardSubmit?: RemoteOAuthForwardSubmit;
@@ -75,25 +77,6 @@ export interface RemoteOAuthLoopbackBridge {
   activeCount(): number;
 }
 
-type BridgeOperation =
-  | { readonly op: "start"; readonly vendor: AgentVendor; readonly opSeq: number; readonly status: number }
-  | {
-      readonly op: "submit";
-      readonly vendor: AgentVendor;
-      readonly opSeq: number;
-      readonly status: number;
-      readonly requestFlowId?: string;
-    }
-  | {
-      readonly op: "cancel";
-      readonly vendor: AgentVendor;
-      readonly opSeq: number;
-      readonly status: number;
-      readonly requestFlowId?: string;
-    }
-  | { readonly op: "vendor_reset"; readonly vendor: AgentVendor; readonly opSeq: number; readonly status: number }
-  | { readonly op: "read"; readonly opSeq: number; readonly status: number };
-
 export interface ActiveBridge {
   readonly key: string;
   readonly deviceId: string;
@@ -103,8 +86,8 @@ export interface ActiveBridge {
   readonly flowId: string;
   readonly target: VerifiedLoopbackTarget;
   readonly expiresAt: number;
-  startSeq: number;
-  readonly boundSeq: number;
+  readonly boundTokenSeq: number;
+  revision: ProviderAuthRevision | null;
   readonly servers: Server[];
   readonly timer: NodeJS.Timeout;
   consumed: boolean;
@@ -115,37 +98,49 @@ export interface TrackedForward {
   readonly sessionId: string;
   readonly key: string;
   readonly flowId: string;
-  readonly startSeq: number;
+  readonly revision: ProviderAuthRevision | null;
   readonly controller: AbortController;
   promise: Promise<void>;
+}
+
+export interface TrackedBind {
+  readonly key: string;
+  readonly deviceId: string;
+  readonly sessionId: string;
+  readonly port: number;
+  readonly promise: Promise<void>;
+}
+
+export interface StoredRevision extends ProviderAuthRevision {
+  readonly deviceId: string;
 }
 
 interface BoundedWatermarkMap {
   record(key: string, seq: number): void;
   isNewerThan(key: string, tokenSeq: number): boolean;
-  ownSeq(key: string): number;
   clear(): void;
 }
 
 export interface BridgeState {
   readonly options: RemoteOAuthBridgeOptions;
   readonly maxBridges: number;
+  readonly maxInstances: number;
   readonly forwardTimeoutMs: number;
   readonly now: () => number;
   readonly forwardSubmit: RemoteOAuthForwardSubmit;
   readonly listenHost: RemoteOAuthListenHost;
   readonly bridges: Map<string, ActiveBridge>;
-  readonly retiredFlows: LRUCache<string, number>;
-  readonly inFlightByKey: Map<string, Promise<void>>;
-  readonly inFlightMeta: Map<string, { deviceId: string; sessionId: string; count: number }>;
-  epochSeq: number;
+  readonly forwardedFlows: LRUCache<string, number>;
+  readonly lastAppliedRevision: LRUCache<string, StoredRevision>;
+  readonly evictedFloorByInstance: LRUCache<string, number>;
+  readonly activeInstanceByDevice: LRUCache<string, string>;
+  readonly retiredInstancesByDevice: LRUCache<string, LRUCache<string, true>>;
+  localEpoch: number;
   globalInvalidatedAt: number;
   readonly sessionInvalidations: BoundedWatermarkMap;
   readonly deviceInvalidations: BoundedWatermarkMap;
-  readonly latestStartSeq: BoundedWatermarkMap;
-  readonly vendorResetSeq: BoundedWatermarkMap;
-  readonly vendorReadCutoffSeq: BoundedWatermarkMap;
-  readonly bindingPorts: Set<number>;
+  readonly inFlightBinds: Set<TrackedBind>;
+  readonly inFlightByPort: Map<number, Promise<void>>;
   readonly inFlightForwards: Set<TrackedForward>;
   readonly closingServers: Set<Server>;
   readonly closingController: AbortController;
@@ -164,13 +159,6 @@ export function parseProviderProxyRoute(method: string, rest: string): ProviderP
   const vendor = match[1]!;
   if (!isAgentVendor(vendor)) return null;
   return { kind: "auth_action", vendor, action: match[2]! as ProviderProxyAction };
-}
-
-export function parseRequestFlowId(body: unknown): string | undefined {
-  if (!isRecord(body) || typeof body.flowId !== "string") return undefined;
-  const flowId = body.flowId.trim();
-  if (flowId === "" || flowId.length > MAX_FLOW_ID_CHARS) return undefined;
-  return flowId;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -197,38 +185,24 @@ export function extractStatusList(body: unknown): ProviderStatusItem[] | null {
   return items;
 }
 
+export function parseAuthRevision(raw: unknown): ProviderAuthRevision | null {
+  if (!isRecord(raw) || typeof raw.instance !== "string") return null;
+  const instance = raw.instance.trim();
+  if (instance === "" || instance.length > MAX_INSTANCE_ID_CHARS) return null;
+  if (typeof raw.seq !== "number" || !Number.isSafeInteger(raw.seq) || raw.seq < 0) return null;
+  return { instance, seq: raw.seq };
+}
+
 export function is2xx(status: number): boolean {
   return status >= 200 && status < 300;
 }
 
-export function toBridgeOperation(route: ProviderProxyRoute, opSeq: number, meta?: RemoteOAuthSyncMeta): BridgeOperation {
-  const status = meta?.status ?? 200;
-  if (route.kind === "status_list") return { op: "read", opSeq, status };
-  const { vendor, action } = route;
-  if (action === "start") return { op: "start", vendor, opSeq, status };
-  if (action === "submit") {
-    return {
-      op: "submit",
-      vendor,
-      opSeq,
-      status,
-      ...(meta?.requestFlowId !== undefined ? { requestFlowId: meta.requestFlowId } : {}),
-    };
-  }
-  if (action === "cancel") {
-    return {
-      op: "cancel",
-      vendor,
-      opSeq,
-      status,
-      ...(meta?.requestFlowId !== undefined ? { requestFlowId: meta.requestFlowId } : {}),
-    };
-  }
-  return { op: "vendor_reset", vendor, opSeq, status };
-}
-
 export function bridgeKeyOf(deviceId: string, vendor: AgentVendor, clientScope: string): string {
   return `${deviceId}:${vendor}:${clientScope}`;
+}
+
+export function instanceKeyOf(deviceId: string, instance: string): string {
+  return `${deviceId}:${instance}`;
 }
 
 function flowKeyOf(key: string, flowId: string): string {
@@ -273,9 +247,6 @@ export function createBoundedWatermarkMap(max: number): BoundedWatermarkMap {
     isNewerThan(key, tokenSeq) {
       return Math.max(entries.peek(key) ?? 0, evictedFloor) > tokenSeq;
     },
-    ownSeq(key) {
-      return entries.peek(key) ?? 0;
-    },
     clear() {
       entries.clear();
       evictedFloor = 0;
@@ -308,135 +279,161 @@ export function isPlane1Live(state: BridgeState, seq: number, ctx: RemoteOAuthBr
   );
 }
 
-export function isTerminalFlowPhase(phase: ProviderAuthFlowSnapshot["phase"]): boolean {
-  return phase === "succeeded" || phase === "failed" || phase === "cancelled" || phase === "expired";
+export function isInstanceRetired(state: BridgeState, deviceId: string, instance: string): boolean {
+  const retired = state.retiredInstancesByDevice.peek(deviceId);
+  return retired !== undefined && retired.peek(instance) === true;
 }
 
-export function isStartStale(state: BridgeState, opSeq: number, key: string): boolean {
-  return state.latestStartSeq.isNewerThan(key, opSeq) || state.vendorResetSeq.isNewerThan(key, opSeq);
+function markInstanceRetired(state: BridgeState, deviceId: string, instance: string): void {
+  let retired = state.retiredInstancesByDevice.get(deviceId);
+  if (retired === undefined) {
+    retired = new LRUCache<string, true>({ max: state.maxInstances });
+    state.retiredInstancesByDevice.set(deviceId, retired);
+  }
+  retired.set(instance, true);
 }
 
-export function isReadStale(
+export type RevisionDecision =
+  | { readonly kind: "drop" }
+  | { readonly kind: "accept"; readonly retiredInstance: string | null };
+
+export function acceptAuthRevision(
   state: BridgeState,
-  opSeq: number,
+  deviceId: string,
   key: string,
-  existing: ActiveBridge | undefined,
-): boolean {
-  return (
-    (existing !== undefined && existing.boundSeq > opSeq) ||
-    state.latestStartSeq.isNewerThan(key, opSeq) ||
-    state.vendorResetSeq.isNewerThan(key, opSeq) ||
-    state.vendorReadCutoffSeq.isNewerThan(key, opSeq)
-  );
+  incoming: ProviderAuthRevision,
+): RevisionDecision {
+  if (isInstanceRetired(state, deviceId, incoming.instance)) {
+    return { kind: "drop" };
+  }
+  let retiredInstance: string | null = null;
+  const activeInstance = state.activeInstanceByDevice.peek(deviceId);
+  if (activeInstance !== undefined && activeInstance !== incoming.instance) {
+    markInstanceRetired(state, deviceId, activeInstance);
+    retiredInstance = activeInstance;
+  }
+  state.activeInstanceByDevice.set(deviceId, incoming.instance);
+
+  const prev = state.lastAppliedRevision.peek(key);
+  const floor = state.evictedFloorByInstance.peek(instanceKeyOf(deviceId, incoming.instance)) ?? 0;
+  const minSeq = prev !== undefined && prev.instance === incoming.instance ? Math.max(prev.seq, floor) : floor;
+  if (incoming.seq < minSeq) {
+    return { kind: "drop" };
+  }
+
+  state.lastAppliedRevision.set(key, {
+    deviceId,
+    instance: incoming.instance,
+    seq: incoming.seq,
+  });
+  return { kind: "accept", retiredInstance };
 }
 
-function pruneRetiredFlows(state: BridgeState): void {
+export function isRevisionStillCurrent(
+  state: BridgeState,
+  deviceId: string,
+  key: string,
+  rev: ProviderAuthRevision,
+): boolean {
+  if (isInstanceRetired(state, deviceId, rev.instance)) return false;
+  const activeInstance = state.activeInstanceByDevice.peek(deviceId);
+  if (activeInstance !== undefined && activeInstance !== rev.instance) return false;
+  const current = state.lastAppliedRevision.peek(key);
+  if (current !== undefined) {
+    if (current.instance !== rev.instance) return false;
+    if (current.seq > rev.seq) return false;
+  }
+  const floor = state.evictedFloorByInstance.peek(instanceKeyOf(deviceId, rev.instance)) ?? 0;
+  return rev.seq >= floor;
+}
+
+function pruneForwardedFlows(state: BridgeState): void {
   const t = state.now();
-  for (const [k, exp] of state.retiredFlows.entries()) {
-    if (t >= exp) state.retiredFlows.delete(k);
+  for (const [k, exp] of state.forwardedFlows.entries()) {
+    if (t >= exp) state.forwardedFlows.delete(k);
   }
 }
 
-export function markFlowRetired(state: BridgeState, key: string, flowId: string, expiresAt: number): void {
-  pruneRetiredFlows(state);
+export function markFlowForwarded(state: BridgeState, key: string, flowId: string, expiresAt: number): void {
+  pruneForwardedFlows(state);
   const fk = flowKeyOf(key, flowId);
   const current = state.now();
-  const boundedExpiry = Math.min(Math.max(expiresAt, current + RETIRED_FLOW_MIN_TTL_MS), current + PROVIDER_AUTH_FLOW_TIMEOUT_MS);
-  state.retiredFlows.set(fk, boundedExpiry);
+  const boundedExpiry = Math.min(
+    Math.max(expiresAt, current + FORWARDED_FLOW_MIN_TTL_MS),
+    current + PROVIDER_AUTH_FLOW_TIMEOUT_MS,
+  );
+  state.forwardedFlows.set(fk, boundedExpiry);
 }
 
-export function isFlowRetired(state: BridgeState, key: string, flowId: string): boolean {
+export function isFlowForwarded(state: BridgeState, key: string, flowId: string): boolean {
   const fk = flowKeyOf(key, flowId);
-  const exp = state.retiredFlows.peek(fk);
+  const exp = state.forwardedFlows.peek(fk);
   if (exp === undefined) return false;
   if (state.now() >= exp) {
-    state.retiredFlows.delete(fk);
+    state.forwardedFlows.delete(fk);
     return false;
   }
   return true;
 }
 
-export function retireAndCloseBridgeSync(state: BridgeState, entry: ActiveBridge): void {
+function trackPortClose(state: BridgeState, port: number, done: Promise<void>): void {
+  const prev = state.inFlightByPort.get(port);
+  const tracked = (prev ? prev.catch(() => undefined) : Promise.resolve())
+    .then(() => done)
+    .finally(() => {
+      if (state.inFlightByPort.get(port) === tracked) state.inFlightByPort.delete(port);
+    });
+  state.inFlightByPort.set(port, tracked);
+}
+
+export function closeBridgeSync(state: BridgeState, entry: ActiveBridge, markForwarded: boolean): void {
   if (entry.consumed) return;
   entry.consumed = true;
   if (state.bridges.get(entry.key) === entry) state.bridges.delete(entry.key);
   clearTimeout(entry.timer);
-  markFlowRetired(state, entry.key, entry.flowId, entry.expiresAt);
+  if (markForwarded) markFlowForwarded(state, entry.key, entry.flowId, entry.expiresAt);
+  const closePromises: Promise<void>[] = [];
   for (const s of entry.servers) {
     if (s.listening) {
       state.closingServers.add(s);
-      s.once("close", () => state.closingServers.delete(s));
-      s.close();
+      closePromises.push(
+        new Promise<void>((resolve) => {
+          s.once("close", () => {
+            state.closingServers.delete(s);
+            resolve();
+          });
+          s.close();
+        }),
+      );
     }
     s.closeIdleConnections?.();
+  }
+  if (closePromises.length > 0) {
+    trackPortClose(state, entry.target.port, Promise.all(closePromises).then(() => undefined));
   }
 }
 
 export function abortForwardsMatching(
   state: BridgeState,
-  predicate: (fwd: Pick<TrackedForward, "deviceId" | "sessionId" | "key" | "flowId" | "startSeq">) => boolean,
+  predicate: (fwd: Pick<TrackedForward, "deviceId" | "sessionId" | "key" | "flowId" | "revision">) => boolean,
 ): void {
   for (const fwd of state.inFlightForwards) {
     if (predicate(fwd)) fwd.controller.abort();
   }
 }
 
-export async function destroyBridgeEntry(state: BridgeState, entry: ActiveBridge, retire: boolean): Promise<void> {
+export async function destroyBridgeEntry(state: BridgeState, entry: ActiveBridge): Promise<void> {
   if (state.bridges.get(entry.key) === entry) state.bridges.delete(entry.key);
   clearTimeout(entry.timer);
-  if (retire) markFlowRetired(state, entry.key, entry.flowId, entry.expiresAt);
   entry.consumed = true;
-  await Promise.all(entry.servers.map((s) => closeServer(s, true)));
+  const closeTask = Promise.all(entry.servers.map((s) => closeServer(s, true))).then(() => undefined);
+  trackPortClose(state, entry.target.port, closeTask);
+  await closeTask;
 }
 
-async function pruneExpiredBridges(state: BridgeState): Promise<void> {
+export async function pruneExpiredBridges(state: BridgeState): Promise<void> {
   const t = state.now();
   const expired = [...state.bridges.values()].filter((entry) => t >= entry.expiresAt);
-  await Promise.all(expired.map((entry) => destroyBridgeEntry(state, entry, true)));
-}
-
-export function runSerialized(state: BridgeState, key: string, task: () => Promise<void>): Promise<void> {
-  const prev = state.inFlightByKey.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(task);
-  const tracked = next.finally(() => {
-    if (state.inFlightByKey.get(key) === tracked) state.inFlightByKey.delete(key);
-  });
-  state.inFlightByKey.set(key, tracked);
-  return tracked;
-}
-
-export async function withSerializedKey(
-  state: BridgeState,
-  ctx: RemoteOAuthBridgeContext,
-  key: string,
-  opSeq: number,
-  task: (existing: ActiveBridge | undefined) => Promise<void>,
-): Promise<void> {
-  const prevMeta = state.inFlightMeta.get(key);
-  state.inFlightMeta.set(key, {
-    deviceId: ctx.deviceId,
-    sessionId: ctx.sessionId,
-    count: (prevMeta?.count ?? 0) + 1,
-  });
-
-  try {
-    await runSerialized(state, key, async () => {
-      if (isPlane1Invalidated(state, opSeq, ctx.sessionId, ctx.deviceId)) return;
-      await pruneExpiredBridges(state);
-      if (isPlane1Invalidated(state, opSeq, ctx.sessionId, ctx.deviceId)) return;
-
-      const existing = state.bridges.get(key);
-      if (!isSessionActive(state, ctx.sessionId) || !isPeerTrusted(state, ctx.deviceId)) {
-        if (existing !== undefined) await destroyBridgeEntry(state, existing, true);
-        return;
-      }
-      await task(existing);
-    });
-  } finally {
-    const cur = state.inFlightMeta.get(key);
-    if (cur !== undefined) {
-      if (cur.count <= 1) state.inFlightMeta.delete(key);
-      else cur.count -= 1;
-    }
-  }
+  if (expired.length === 0) return;
+  await Promise.all(expired.map((entry) => destroyBridgeEntry(state, entry)));
 }

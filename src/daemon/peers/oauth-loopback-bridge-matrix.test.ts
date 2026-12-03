@@ -12,6 +12,7 @@ import {
   REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES,
   vendorSpec,
   type AgentVendor,
+  type ProviderAuthRevision,
   type ProviderStatusItem,
   type ProvidersStatusResponse,
 } from "../../shared/index.ts";
@@ -22,6 +23,7 @@ import {
   createManagedProviderSecrets,
   createProviderManager,
   createVendorRuntimeResolver,
+  type ProviderManager,
 } from "../provider-manager/index.ts";
 import { migrate, openDatabase } from "../store/index.ts";
 import { createUiCtx } from "../ui-server/context.ts";
@@ -89,6 +91,7 @@ function sendLoopback(port: number, path: string): Promise<{ status: number } | 
 function makeItem(
   vendor: AgentVendor,
   authFlow: ProviderStatusItem["authFlow"],
+  authRevision?: ProviderAuthRevision,
 ): ProviderStatusItem {
   return {
     vendor,
@@ -103,6 +106,7 @@ function makeItem(
     authMethods: [],
     job: null,
     authFlow,
+    ...(authRevision !== undefined ? { authRevision } : {}),
   };
 }
 
@@ -137,54 +141,204 @@ function listPayload(providers: ProviderStatusItem[]): ProvidersStatusResponse {
   };
 }
 
-function sendChunkedPost(
-  port: number,
-  path: string,
-  chunks: readonly string[],
-): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        hostname: "127.0.0.1",
-        port,
-        method: "POST",
-        path,
-        agent: false,
-        headers: {
-          "content-type": "application/json",
-          "transfer-encoding": "chunked",
-        },
-      },
-      (res) => {
-        const out: Buffer[] = [];
-        res.on("data", (c: Buffer) => out.push(c));
-        res.once("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(out).toString("utf8") }));
-      },
-    );
-    req.once("error", reject);
-    for (const chunk of chunks) req.write(chunk);
-    req.end();
+function createRealRemotePm(options: {
+  dir: string;
+  ports: readonly number[];
+  authStartWaitMs?: number;
+  delayUrlEmit?: () => { promise: Promise<void> } | null;
+  onInspectAuth?: () => Promise<void>;
+  shouldFailForward?: () => boolean;
+  onForward?: (url: string) => void;
+  onSaveApiKey?: (apiKey: string) => void;
+}) {
+  let startIdx = 0;
+  const fakeCli = join(options.dir, "fake-agy");
+  writeFileSync(fakeCli, "#!/bin/sh\necho 1.0.0\n", "utf8");
+  chmodSync(fakeCli, 0o755);
+  const env: NodeJS.ProcessEnv = {
+    HOME: options.dir,
+    USERPROFILE: options.dir,
+    PATH: "",
+    [vendorSpec("agy").cli.envVar]: fakeCli,
+  };
+  const paths = resolveHubPaths(env, options.dir, { home: join(options.dir, `hub-${randomUUID().slice(0, 8)}`) });
+  const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
+  const runtime = createVendorRuntimeResolver({
+    paths,
+    userHome: options.dir,
+    baseEnv: env,
+    platform: "linux",
+    secrets,
   });
+
+  const adapter: VendorSetupAdapter = {
+    installRecipe: () => ({ kind: "posix_script", scriptUrl: "https://example.test/install.sh", shell: "bash" }),
+    updateRecipe: () => ({ kind: "cli_subcommand", args: ["update"] }),
+    async inspectAuth() {
+      if (options.onInspectAuth) await options.onInspectAuth();
+      return {
+        accountSummary: null,
+        canSignOut: false,
+        methods: [
+          { id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code_or_callback" },
+          { id: "api_key", kind: "api_key", label: "API Key", placeholder: "sk-..." },
+        ],
+      };
+    },
+    async startAuthFlow(_ctx, _req, hooks, signal) {
+      const idx = startIdx++;
+      const port = options.ports[idx]!;
+      const url = `https://accounts.google.com/o/oauth2/auth?redirect_uri=${encodeURIComponent(`http://127.0.0.1:${port}/auth/callback`)}&state=st_pm_${idx}`;
+      const delayed = options.delayUrlEmit?.();
+      if (delayed) {
+        void delayed.promise.then(() => {
+          if (!signal.aborted) hooks.onAuthorizeUrl(url);
+        });
+      } else {
+        hooks.onAuthorizeUrl(url);
+      }
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    },
+    async saveApiKey(_ctx, req) {
+      options.onSaveApiKey?.(req.apiKey);
+    },
+    async signOut() {},
+  };
+
+  const sources = {} as Record<AgentVendor, VendorCatalogSource>;
+  for (const v of AGENT_VENDORS) {
+    sources[v] = {
+      query: async () => (v === "agy" ? { signedIn: false } : null),
+      parse: () => bundledModelCatalog(v),
+      availabilityOf: () => (v === "agy" ? "signed_out" : "not_installed"),
+      installed: () => v === "agy",
+    };
+  }
+  const models = createModelCatalogs({ sources });
+  const pm = createProviderManager({
+    runtime,
+    models,
+    adapters: { agy: adapter },
+    authStartWaitMs: options.authStartWaitMs ?? 500,
+    forwardLoopback: async (url) => {
+      if (options.shouldFailForward?.()) throw new Error("forward failed");
+      options.onForward?.(url.toString());
+    },
+  });
+  return { pm, models };
 }
 
-async function startProxyHarness(onUpstream: (req: IncomingMessage, res: ServerResponse) => void) {
-  const upstream = createServer(onUpstream);
-  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
-  const upPort = (upstream.address() as AddressInfo).port;
-  const deviceId = randomUUID();
+interface ResponseGate {
+  match: (req: IncomingMessage) => boolean;
+  entered: Deferred;
+  release: Deferred;
+}
+
+async function startRealPmProxyHarness(options: {
+  pm: ProviderManager;
+  dir: string;
+}) {
+  const db = openDatabase(":memory:");
+  migrate(db);
+  let activePm = options.pm;
+  const tokyoDeviceId = randomUUID();
+  const tokyoCtx = createUiCtx({
+    ledger: {} as never,
+    token: "0123456789abcdef0123456789abcdef",
+    db,
+    uploadsDir: options.dir,
+    sentFilesDir: options.dir,
+    staticDir: options.dir,
+    providers: {
+      getStatus: (opts) => activePm.getStatus(opts),
+      install: (v, o) => activePm.install(v, o),
+      update: (v, o) => activePm.update(v, o),
+      cancelJob: (v, r, o) => activePm.cancelJob(v, r, o),
+      installGit: (o) => activePm.installGit(o),
+      startAuth: (v, r, o, so) => activePm.startAuth(v, r, o, so),
+      submitAuth: (v, r, o) => activePm.submitAuth(v, r, o),
+      cancelAuth: (v, r, o) => activePm.cancelAuth(v, r, o),
+      saveApiKey: (v, r, o) => activePm.saveApiKey(v, r, o),
+      logout: (v, r, o) => activePm.logout(v, r, o),
+      close: () => activePm.close(),
+    },
+  });
+  tokyoCtx.app.setErrorHandler((err: unknown, _req, reply) => {
+    const e = err as { statusCode?: number; message?: string };
+    reply.code(typeof e?.statusCode === "number" ? e.statusCode : 500).send({ error: e?.message ?? String(err) });
+  });
+  const macPeerId = randomUUID();
+  tokyoCtx.app.addHook("onRequest", async (req) => {
+    tokyoCtx.contexts.set(req.raw, {
+      identity: { kind: "meshDevice", peer: macPeerId as never },
+      rule: { sameMachine: false },
+    } as never);
+  });
+  registerCatalogRoutes(tokyoCtx.app, tokyoCtx);
+  await tokyoCtx.app.listen({ host: "127.0.0.1", port: 0 });
+  const tokyoPort = (tokyoCtx.app.server.address() as AddressInfo).port;
+
+  const responseGates: ResponseGate[] = [];
+  const delayRelay = createServer((req, res) => {
+    const gateIdx = responseGates.findIndex((g) => g.match(req));
+    const gate = gateIdx >= 0 ? responseGates.splice(gateIdx, 1)[0]! : null;
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const upstreamReq = httpRequest(
+        {
+          hostname: "127.0.0.1",
+          port: tokyoPort,
+          method: req.method,
+          path: req.url,
+          headers: req.headers,
+          agent: false,
+        },
+        (upRes) => {
+          const outChunks: Buffer[] = [];
+          upRes.on("data", (c: Buffer) => outChunks.push(c));
+          upRes.once("end", () => {
+            const payload = Buffer.concat(outChunks);
+            const sendNow = () => {
+              res.writeHead(upRes.statusCode ?? 500, upRes.headers);
+              res.end(payload);
+            };
+            if (gate !== null) {
+              gate.entered.resolve();
+              void gate.release.promise.then(sendNow);
+            } else {
+              sendNow();
+            }
+          });
+        },
+      );
+      upstreamReq.on("error", () => {
+        res.statusCode = 502;
+        res.end();
+      });
+      if (body.length > 0) upstreamReq.write(body);
+      upstreamReq.end();
+    });
+  });
+  await new Promise<void>((resolve) => delayRelay.listen(0, "127.0.0.1", () => resolve()));
+  const relayPort = (delayRelay.address() as AddressInfo).port;
+
   const agent = new Agent({ keepAlive: false });
   const origCreateConnection = (agent as unknown as { createConnection: Function }).createConnection;
   (agent as unknown as { createConnection: Function }).createConnection = (
     opts: Record<string, unknown>,
     cb?: unknown,
-  ) => origCreateConnection.call(agent, { ...opts, host: "127.0.0.1", port: upPort }, cb);
+  ) => origCreateConnection.call(agent, { ...opts, host: "127.0.0.1", port: relayPort }, cb);
 
-  const app = Fastify({ logger: false });
-  await app.register(peerRoutes, {
+  const macApp = Fastify({ logger: false });
+  await macApp.register(peerRoutes, {
     peers: {
       selfId: randomUUID() as never,
       list: () => [],
-      target: (id) => (id === deviceId ? { name: "Tokyo", agent } : null),
+      target: (id) => (id === tokyoDeviceId ? { name: "Tokyo", agent } : null),
       renameSelf: () => {
         throw new Error("unused");
       },
@@ -198,483 +352,254 @@ async function startProxyHarness(onUpstream: (req: IncomingMessage, res: ServerR
     peerOf: () => undefined,
     clientScopeOf: () => "111122223333444455556666",
     sameMachineOf: () => true,
-    sessionOf: () => "sess-mac-matrix",
+    sessionOf: () => "sess-real-pm",
     isSessionActive: () => true,
     trackSocket: () => {},
   });
-  await app.listen({ host: "127.0.0.1", port: 0 });
-  const appPort = (app.server.address() as AddressInfo).port;
-  const baseUrl = `http://127.0.0.1:${appPort}`;
+  await macApp.listen({ host: "127.0.0.1", port: 0 });
+  const baseUrl = `http://127.0.0.1:${(macApp.server.address() as AddressInfo).port}`;
 
   return {
-    deviceId,
-    appPort,
+    deviceId: tokyoDeviceId,
     baseUrl,
+    swapProviderManager(next: ProviderManager) {
+      activePm = next;
+    },
+    holdNextResponse(match: (req: IncomingMessage) => boolean): { entered: Deferred; release: Deferred } {
+      const gate: ResponseGate = { match, entered: createDeferred(), release: createDeferred() };
+      responseGates.push(gate);
+      return { entered: gate.entered, release: gate.release };
+    },
     async close() {
-      await app.close();
+      await macApp.close();
       agent.destroy();
-      upstream.closeAllConnections?.();
-      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+      delayRelay.closeAllConnections?.();
+      await new Promise<void>((resolve) => delayRelay.close(() => resolve()));
+      await tokyoCtx.app.close();
+      db.close();
     },
   };
 }
 
-describe("Five-operation state machine pairwise concurrency matrix", () => {
-  it("handles start vs start across bidirectional arrivals and 4xx/5xx failures", async () => {
+describe("Authoritative authRevision reconciler unit matrix", () => {
+  it("eliminates R4-1A, R4-1B, R4-1C, R4-2, and non-2xx disruption via monotonic authRevision", async () => {
     const deviceId = randomUUID();
-    const ctx = { deviceId, clientScope: "aaaa00001111000022220001", sessionId: "sess-m1" };
+    const inst = "inst-r4";
+    const rev = (seq: number): ProviderAuthRevision => ({ instance: inst, seq });
+    const ctx = { deviceId, clientScope: "aaaa00001111000022220001", sessionId: "sess-r4" };
+    const forwarded: string[] = [];
     const bridge = createRemoteOAuthLoopbackBridge({
       peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
-      forwardSubmit: async () => ({ ok: true, status: 200 }),
+      forwardSubmit: async (_target, _vendor, _scope, body) => {
+        forwarded.push(body.flowId);
+        return { ok: true, status: 200 };
+      },
     });
     openBridges.push(bridge);
 
-    for (const errStatus of [400, 404, 409, 500]) {
+    const pA0 = await allocateFreePort();
+    const pA1 = await allocateFreePort();
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", makeLoopbackFlow("fA-0", pA0, "st_A0"), rev(2)),
+      bridge.beginSync(),
+    );
+    expect(await sendLoopback(pA0, "/auth/callback?code=c0&state=st_A0")).toEqual({ status: 200 });
+
+    const fA1 = makeLoopbackFlow("fA-1", pA1, "st_A1");
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", fA1, rev(5))]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "logout" }, makeItem("agy", null, rev(3)), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, makeItem("agy", fA1, rev(5)), bridge.beginSync());
+    expect(await sendLoopback(pA1, "/auth/callback?code=c1&state=st_A1")).toEqual({ status: 200 });
+    expect(forwarded).toEqual(["fA-0", "fA-1"]);
+
+    const pB1 = await allocateFreePort();
+    const fB1 = makeLoopbackFlow("fB-1", pB1, "st_B1");
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", fB1, rev(8))]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", { ...fB1, phase: "starting", authorizeUrl: null }, rev(7)),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "logout" }, makeItem("agy", null, rev(6)), bridge.beginSync());
+    expect(await sendLoopback(pB1, "/auth/callback?code=cB&state=st_B1")).toEqual({ status: 200 });
+
+    let seqBase = 10;
+    for (const f1Phase of ["waiting_browser", "starting", "cancelled"] as const) {
       const p1 = await allocateFreePort();
-      const t1 = bridge.beginSync();
-      const t2 = bridge.beginSync();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f-s-ok-${errStatus}`, p1, `st_ok_${errStatus}`)),
-        t1,
-        { status: 200 },
-      );
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        { error: "failed" },
-        t2,
-        { status: errStatus },
-      );
-      expect(await sendLoopback(p1, `/auth/callback?code=c1&state=st_ok_${errStatus}`)).toEqual({ status: 200 });
-
       const p2 = await allocateFreePort();
-      const t3 = bridge.beginSync();
-      const t4 = bridge.beginSync();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        { error: "failed first" },
-        t4,
-        { status: errStatus },
-      );
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f-s-after-err-${errStatus}`, p2, `st_ae_${errStatus}`)),
-        t3,
-        { status: 200 },
-      );
-      expect(await sendLoopback(p2, `/auth/callback?code=c2&state=st_ae_${errStatus}`)).toEqual({ status: 200 });
-    }
-  });
-
-  it("isolates submit to its own flowId in both arrival orders and across 200/400/404/500", async () => {
-    const deviceId = randomUUID();
-    const ctx = { deviceId, clientScope: "aaaa00001111000022220002", sessionId: "sess-m2" };
-    const bridge = createRemoteOAuthLoopbackBridge({
-      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
-      forwardSubmit: async () => ({ ok: true, status: 200 }),
-    });
-    openBridges.push(bridge);
-
-    for (const variant of ["cancelled", "failed", "succeeded", "verifying", "null"] as const) {
-      const p2 = await allocateFreePort();
-      const tStart2 = bridge.beginSync();
-      const tSubmit1 = bridge.beginSync();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f2-subA-${variant}`, p2, `st_subA_${variant}`)),
-        tStart2,
-        { status: 200 },
-      );
-      const submitBody =
-        variant === "null"
-          ? makeItem("agy", null)
-          : makeItem("agy", makeLoopbackFlow(`f1-unbridged-${variant}`, p2, "st_old", { phase: variant, authorizeUrl: null }));
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "submit" },
-        submitBody,
-        tSubmit1,
-        { status: 200, requestFlowId: `f1-unbridged-${variant}` },
-      );
-      expect(await sendLoopback(p2, `/auth/callback?code=ok&state=st_subA_${variant}`)).toEqual({ status: 200 });
+      const f1 = makeLoopbackFlow(`fC1-${f1Phase}`, p1, `st_c1_${f1Phase}`, f1Phase === "waiting_browser" ? {} : { phase: f1Phase, authorizeUrl: null });
+      const f2 = makeLoopbackFlow(`fC2-${f1Phase}`, p2, `st_c2_${f1Phase}`);
+      await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", f2, rev(seqBase + 2))]), bridge.beginSync());
+      await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, makeItem("agy", f1, rev(seqBase)), bridge.beginSync());
+      await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, makeItem("agy", f2, rev(seqBase + 2)), bridge.beginSync());
+      expect(await sendLoopback(p1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+      expect(await sendLoopback(p2, `/auth/callback?code=ok&state=st_c2_${f1Phase}`)).toEqual({ status: 200 });
+      seqBase += 5;
     }
 
-    const p2b = await allocateFreePort();
-    const tStart2b = bridge.beginSync();
-    const tSubmit1b = bridge.beginSync();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "submit" },
-      makeItem("agy", makeLoopbackFlow("f1-subB", p2b, "st_old", { phase: "cancelled", authorizeUrl: null })),
-      tSubmit1b,
-      { status: 200, requestFlowId: "f1-subB" },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f2-subB", p2b, "st_subB")),
-      tStart2b,
-      { status: 200 },
-    );
-    expect(await sendLoopback(p2b, "/auth/callback?code=ok&state=st_subB")).toEqual({ status: 200 });
-
-    const pSame = await allocateFreePort();
-    const tStartSame = bridge.beginSync();
-    const tSubmitSame = bridge.beginSync();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "submit" },
-      makeItem("agy", makeLoopbackFlow("f-same-sub", pSame, "st_same", { phase: "succeeded", authorizeUrl: null })),
-      tSubmitSame,
-      { status: 200, requestFlowId: "f-same-sub" },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-same-sub", pSame, "st_same")),
-      tStartSame,
-      { status: 200 },
-    );
-    expect(await sendLoopback(pSame, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    const pD1 = await allocateFreePort();
+    const fD1 = makeLoopbackFlow("fD-1", pD1, "st_D1");
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("claude", null, rev(32))]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("claude", fD1, rev(31))]), bridge.beginSync());
+    expect(await sendLoopback(pD1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
 
     const pErr = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-sub-err", pErr, "st_sub_err")),
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      makeItem("codex", makeLoopbackFlow("f-err-keep", pErr, "st_err"), rev(40)),
       bridge.beginSync(),
-      { status: 200 },
     );
-    for (const status of [400, 404, 500]) {
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "submit" },
-        { error: "rejected" },
-        bridge.beginSync(),
-        { status, requestFlowId: "f-sub-err" },
-      );
-    }
-    expect(await sendLoopback(pErr, "/auth/callback?code=ok&state=st_sub_err")).toEqual({ status: 200 });
-  });
-
-  it("enforces cancel semantics with and without flowId across 200/400/404/500 and both arrival orders", async () => {
-    const deviceId = randomUUID();
-    const ctx = { deviceId, clientScope: "aaaa00001111000022220003", sessionId: "sess-m3" };
-    const bridge = createRemoteOAuthLoopbackBridge({
-      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
-      forwardSubmit: async () => ({ ok: true, status: 200 }),
-    });
-    openBridges.push(bridge);
-
-    for (const status of [200, 400, 404, 500]) {
-      const p2 = await allocateFreePort();
-      const tCancel = bridge.beginSync();
-      const tStart2 = bridge.beginSync();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f2-c-${status}`, p2, `st_c_${status}`)),
-        tStart2,
-        { status: 200 },
-      );
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "cancel" },
-        status === 200
-          ? makeItem("agy", makeLoopbackFlow(`f1-c-${status}`, p2, "st_old", { phase: "cancelled", authorizeUrl: null }))
-          : { error: "not found" },
-        tCancel,
-        { status, requestFlowId: `f1-c-${status}` },
-      );
-      expect(await sendLoopback(p2, `/auth/callback?code=ok&state=st_c_${status}`)).toEqual({ status: 200 });
-    }
-
-    const pBlocked = await allocateFreePort();
-    const pAllowed = await allocateFreePort();
-    const tStart1 = bridge.beginSync();
-    const tStart2 = bridge.beginSync();
-    const tCancel1 = bridge.beginSync();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "cancel" },
-      makeItem("agy", null),
-      tCancel1,
-      { status: 200, requestFlowId: "f-c-target" },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-c-target", pBlocked, "st_blocked")),
-      tStart1,
-      { status: 200 },
-    );
-    expect(await sendLoopback(pBlocked, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-c-other", pAllowed, "st_allowed")),
-      tStart2,
-      { status: 200 },
-    );
-    expect(await sendLoopback(pAllowed, "/auth/callback?code=ok&state=st_allowed")).toEqual({ status: 200 });
-
-    const pMatch = await allocateFreePort();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-c-match", pMatch, "st_match")),
-      bridge.beginSync(),
-      { status: 200 },
-    );
-    for (const status of [400, 403, 500]) {
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "cancel" },
-        { error: "err" },
-        bridge.beginSync(),
-        { status, requestFlowId: "f-c-match" },
-      );
-    }
-    expect(await sendLoopback(pMatch, "/favicon.ico")).toEqual({ status: 204 });
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "cancel" },
-      { error: "not found" },
-      bridge.beginSync(),
-      { status: 404, requestFlowId: "f-c-match" },
-    );
-    expect(await sendLoopback(pMatch, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-    const pNoId = await allocateFreePort();
-    const tCancelOld = bridge.beginSync();
-    const tStartNew = bridge.beginSync();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-noid-new", pNoId, "st_noid")),
-      tStartNew,
-      { status: 200 },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "cancel" },
-      makeItem("agy", null),
-      tCancelOld,
-      { status: 200 },
-    );
-    for (const status of [400, 404, 500]) {
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "cancel" },
-        { error: "err" },
-        bridge.beginSync(),
-        { status },
-      );
-    }
-    expect(await sendLoopback(pNoId, "/favicon.ico")).toEqual({ status: 204 });
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "cancel" },
-      makeItem("agy", null),
-      bridge.beginSync(),
-      { status: 200 },
-    );
-    expect(await sendLoopback(pNoId, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-  });
-
-  it("enforces vendor_reset (logout/api-key) causality against start and lazy read across 3-way interleavings", async () => {
-    const deviceId = randomUUID();
-    const ctx = { deviceId, clientScope: "aaaa00001111000022220004", sessionId: "sess-m4" };
-    const bridge = createRemoteOAuthLoopbackBridge({
-      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
-      forwardSubmit: async () => ({ ok: true, status: 200 }),
-    });
-    openBridges.push(bridge);
-
-    for (const action of ["logout", "api-key"] as const) {
-      const pKeep = await allocateFreePort();
-      const tResetOld = bridge.beginSync();
-      const tStartNew = bridge.beginSync();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f-vr-keep-${action}`, pKeep, `st_vrk_${action}`)),
-        tStartNew,
-        { status: 200 },
-      );
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action },
-        makeItem("agy", null),
-        tResetOld,
-        { status: 200 },
-      );
-      expect(await sendLoopback(pKeep, `/auth/callback?code=ok&state=st_vrk_${action}`)).toEqual({ status: 200 });
-
-      const pBlock = await allocateFreePort();
-      const tStartOld = bridge.beginSync();
-      const tResetNew = bridge.beginSync();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action },
-        makeItem("agy", null),
-        tResetNew,
-        { status: 200 },
-      );
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f-vr-blk-${action}`, pBlock, `st_vrb_${action}`)),
-        tStartOld,
-        { status: 200 },
-      );
-      expect(await sendLoopback(pBlock, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-      const pErr = await allocateFreePort();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f-vr-err-${action}`, pErr, `st_vre_${action}`)),
-        bridge.beginSync(),
-        { status: 200 },
-      );
-      for (const status of [400, 404, 409, 500]) {
+    for (const status of [400, 403, 404, 409, 500, 502]) {
+      for (const action of ["start", "submit", "cancel", "logout", "api-key"] as const) {
         await bridge.syncFromProviderResponse(
           ctx,
-          { kind: "auth_action", vendor: "agy", action },
-          { error: "failed" },
+          { kind: "auth_action", vendor: "codex", action },
+          makeItem("codex", null, rev(99)),
           bridge.beginSync(),
           { status },
         );
       }
-      expect(await sendLoopback(pErr, `/auth/callback?code=ok&state=st_vre_${action}`)).toEqual({ status: 200 });
-    }
-
-    const p3a = await allocateFreePort();
-    const f3a = makeLoopbackFlow("f-3way-a", p3a, "st_3a");
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "claude", action: "start" },
-      makeItem("claude", { ...f3a, phase: "starting", authorizeUrl: null }),
-      bridge.beginSync(),
-      { status: 200 },
-    );
-    const tLogout3a = bridge.beginSync();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "status_list" },
-      listPayload([makeItem("claude", f3a)]),
-      bridge.beginSync(),
-      { status: 200 },
-    );
-    expect(await sendLoopback(p3a, "/favicon.ico")).toEqual({ status: 204 });
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "claude", action: "logout" },
-      makeItem("claude", null),
-      tLogout3a,
-      { status: 200 },
-    );
-    expect(await sendLoopback(p3a, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-    const p3b = await allocateFreePort();
-    const f3b = makeLoopbackFlow("f-3way-b", p3b, "st_3b");
-    const tLogout3b = bridge.beginSync();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "claude", action: "start" },
-      makeItem("claude", { ...f3b, phase: "starting", authorizeUrl: null }),
-      bridge.beginSync(),
-      { status: 200 },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "status_list" },
-      listPayload([makeItem("claude", f3b)]),
-      bridge.beginSync(),
-      { status: 200 },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "claude", action: "logout" },
-      makeItem("claude", null),
-      tLogout3b,
-      { status: 200 },
-    );
-    expect(await sendLoopback(p3b, "/auth/callback?code=ok&state=st_3b")).toEqual({ status: 200 });
-
-    for (const order of ["startThenLogout", "logoutThenStart"] as const) {
-      const vendor: AgentVendor = order === "startThenLogout" ? "codex" : "deepseek";
-      const p3c = await allocateFreePort();
-      const f3c = makeLoopbackFlow(`f-3way-c-${order}`, p3c, `st_3c_${order}`);
-      const tLogout = bridge.beginSync();
-      const tStart = bridge.beginSync();
       await bridge.syncFromProviderResponse(
         ctx,
         { kind: "status_list" },
-        listPayload([makeItem(vendor, f3c)]),
+        listPayload([makeItem("codex", null, rev(99))]),
         bridge.beginSync(),
-        { status: 200 },
+        { status },
       );
-      if (order === "startThenLogout") {
-        await bridge.syncFromProviderResponse(
-          ctx,
-          { kind: "auth_action", vendor, action: "start" },
-          makeItem(vendor, f3c),
-          tStart,
-          { status: 200 },
-        );
-        await bridge.syncFromProviderResponse(
-          ctx,
-          { kind: "auth_action", vendor, action: "logout" },
-          makeItem(vendor, null),
-          tLogout,
-          { status: 200 },
-        );
-      } else {
-        await bridge.syncFromProviderResponse(
-          ctx,
-          { kind: "auth_action", vendor, action: "logout" },
-          makeItem(vendor, null),
-          tLogout,
-          { status: 200 },
-        );
-        await bridge.syncFromProviderResponse(
-          ctx,
-          { kind: "auth_action", vendor, action: "start" },
-          makeItem(vendor, f3c),
-          tStart,
-          { status: 200 },
-        );
-      }
-      expect(await sendLoopback(p3c, `/auth/callback?code=ok&state=st_3c_${order}`)).toEqual({ status: 200 });
     }
+    expect(await sendLoopback(pErr, "/auth/callback?code=ok&state=st_err")).toEqual({ status: 200 });
   });
 
-  it("handles read vs read ordering, fresh terminal non-matching isolation, surgical forward aborts, and Plane 1 preemption", async () => {
+  it("preempts in-flight async bind when a higher seq or new instance arrives, and rebinds same port cleanly (Codex 1455)", async () => {
     const deviceId = randomUUID();
-    const ctx = { deviceId, clientScope: "aaaa00001111000022220005", sessionId: "sess-m5" };
-    const forwardGates = new Map<string, { entered: Deferred; aborted: boolean }>();
+    const ctx = { deviceId, clientScope: "aaaa00001111000022220002", sessionId: "sess-async-bind" };
+    const gatesByPort = new Map<number, { entered: Deferred; release: Deferred }>();
+    const bridge = createRemoteOAuthLoopbackBridge({
+      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      listenHost: async (host, port, onRequest) => {
+        const res = await listenLoopbackHost(host, port, onRequest);
+        const gate = gatesByPort.get(port);
+        if (gate) {
+          gatesByPort.delete(port);
+          gate.entered.resolve();
+          await gate.release.promise;
+        }
+        return res;
+      },
+      forwardSubmit: async () => ({ ok: true, status: 200 }),
+    });
+    openBridges.push(bridge);
+
+    const p1 = await allocateFreePort();
+    const g1 = { entered: createDeferred(), release: createDeferred() };
+    gatesByPort.set(p1, g1);
+    const bind1 = bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", makeLoopbackFlow("f-ab-1", p1, "st_ab1"), { instance: "i1", seq: 2 }),
+      bridge.beginSync(),
+    );
+    await g1.entered.promise;
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "cancel" },
+      makeItem("agy", null, { instance: "i1", seq: 3 }),
+      bridge.beginSync(),
+    );
+    g1.release.resolve();
+    await bind1;
+    expect(bridge.activeCount()).toBe(0);
+    expect(await sendLoopback(p1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+
+    const p2Old = await allocateFreePort();
+    const p2New = await allocateFreePort();
+    const g2 = { entered: createDeferred(), release: createDeferred() };
+    gatesByPort.set(p2Old, g2);
+    const bindOld = bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", makeLoopbackFlow("f-ab-2old", p2Old, "st_ab2o"), { instance: "i1", seq: 4 }),
+      bridge.beginSync(),
+    );
+    await g2.entered.promise;
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", makeLoopbackFlow("f-ab-2new", p2New, "st_ab2n"), { instance: "i1", seq: 5 }),
+      bridge.beginSync(),
+    );
+    g2.release.resolve();
+    await bindOld;
+    expect(await sendLoopback(p2Old, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    expect(await sendLoopback(p2New, "/auth/callback?code=ok&state=st_ab2n")).toEqual({ status: 200 });
+
+    const pSame = await allocateFreePort();
+    const g3 = { entered: createDeferred(), release: createDeferred() };
+    gatesByPort.set(pSame, g3);
+    const bindSameOld = bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      makeItem("codex", makeLoopbackFlow("f-same-old", pSame, "st_same_old"), { instance: "i1", seq: 6 }),
+      bridge.beginSync(),
+    );
+    await g3.entered.promise;
+    const bindSameNew = bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "codex", action: "start" },
+      makeItem("codex", makeLoopbackFlow("f-same-new", pSame, "st_same_new"), { instance: "i1", seq: 7 }),
+      bridge.beginSync(),
+    );
+    g3.release.resolve();
+    await Promise.all([bindSameOld, bindSameNew]);
+    expect(await sendLoopback(pSame, "/auth/callback?code=ok&state=st_same_old")).toEqual({ status: 400 });
+    expect(await sendLoopback(pSame, "/auth/callback?code=ok&state=st_same_new")).toEqual({ status: 200 });
+
+    const pInst = await allocateFreePort();
+    const g4 = { entered: createDeferred(), release: createDeferred() };
+    gatesByPort.set(pInst, g4);
+    const bindI1 = bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      makeItem("claude", makeLoopbackFlow("f-inst-i1", pInst, "st_ii1"), { instance: "i1", seq: 8 }),
+      bridge.beginSync(),
+    );
+    await g4.entered.promise;
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "logout" },
+      makeItem("agy", null, { instance: "i2", seq: 1 }),
+      bridge.beginSync(),
+    );
+    g4.release.resolve();
+    await bindI1;
+    expect(bridge.activeCount()).toBe(0);
+    expect(await sendLoopback(pInst, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+  });
+
+  it("handles remote instance switches, retired instances, surgical forward aborts, unforwarded rebinds, s.listening guard, Plane 1, and legacy fallback", async () => {
+    const deviceId = randomUUID();
+    const ctx = { deviceId, clientScope: "aaaa00001111000022220003", sessionId: "sess-misc" };
+    const forwardGates = new Map<string, { entered: Deferred; release: Deferred; aborted: boolean }>();
     const bridge = createRemoteOAuthLoopbackBridge({
       peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
       forwardSubmit: async (_target, _vendor, _scope, body, signal) => {
         const gate = forwardGates.get(body.flowId);
         if (gate) {
           gate.entered.resolve();
-          await new Promise<void>((_resolve, reject) => {
-            signal.addEventListener(
-              "abort",
-              () => {
-                gate.aborted = true;
-                reject(new Error("aborted"));
-              },
-              { once: true },
-            );
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => {
+              gate.aborted = true;
+              reject(new Error("aborted"));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+            void gate.release.promise.then(() => {
+              signal.removeEventListener("abort", onAbort);
+              resolve();
+            });
           });
         }
         return { ok: true, status: 200 };
@@ -682,83 +607,93 @@ describe("Five-operation state machine pairwise concurrency matrix", () => {
     });
     openBridges.push(bridge);
 
-    const pR1 = await allocateFreePort();
-    const fR1 = makeLoopbackFlow("f-r1", pR1, "st_r1");
-    const tReadOld = bridge.beginSync();
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", fR1)]), bridge.beginSync());
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", null)]), tReadOld);
-    expect(await sendLoopback(pR1, "/favicon.ico")).toEqual({ status: 204 });
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "status_list" },
-      listPayload([makeItem("agy", { ...fR1, flowId: "f-other-old", phase: "failed", authorizeUrl: null })]),
-      bridge.beginSync(),
-    );
-    expect(await sendLoopback(pR1, "/favicon.ico")).toEqual({ status: 204 });
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([]), bridge.beginSync(), { status: 500 });
-    expect(await sendLoopback(pR1, "/favicon.ico")).toEqual({ status: 204 });
-
-    const tReadBeforeNull = bridge.beginSync();
-    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", null)]), bridge.beginSync());
-    expect(await sendLoopback(pR1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "status_list" },
-      listPayload([makeItem("agy", makeLoopbackFlow("f-r1-unseen", pR1, "st_r1u"))]),
-      tReadBeforeNull,
-    );
-    expect(await sendLoopback(pR1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-    const pFwd = await allocateFreePort();
-    const tSlowLogout = bridge.beginSync();
+    const pOldAgy = await allocateFreePort();
+    const pOldClaude = await allocateFreePort();
+    const pNewAgy = await allocateFreePort();
+    const pDelayedI1 = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-fwd-keep", pFwd, "st_fk")),
+      makeItem("agy", makeLoopbackFlow("f-i1-agy", pOldAgy, "st_i1a"), { instance: "inst-1", seq: 50 }),
       bridge.beginSync(),
     );
-    const fwdGate = { entered: createDeferred(), aborted: false };
-    forwardGates.set("f-fwd-keep", fwdGate);
-    const cbReq = sendLoopback(pFwd, "/auth/callback?code=c&state=st_fk");
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      makeItem("claude", makeLoopbackFlow("f-i1-claude", pOldClaude, "st_i1c"), { instance: "inst-1", seq: 51 }),
+      bridge.beginSync(),
+    );
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "agy", action: "start" },
+      makeItem("agy", makeLoopbackFlow("f-i2-agy", pNewAgy, "st_i2a"), { instance: "inst-2", seq: 1 }),
+      bridge.beginSync(),
+    );
+    expect(await sendLoopback(pOldAgy, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    expect(await sendLoopback(pOldClaude, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    await bridge.syncFromProviderResponse(
+      ctx,
+      { kind: "auth_action", vendor: "claude", action: "start" },
+      makeItem("claude", makeLoopbackFlow("f-i1-late", pDelayedI1, "st_i1l"), { instance: "inst-1", seq: 99 }),
+      bridge.beginSync(),
+    );
+    expect(await sendLoopback(pDelayedI1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    expect(await sendLoopback(pNewAgy, "/auth/callback?code=ok&state=st_i2a")).toEqual({ status: 200 });
+
+    const pRebind = await allocateFreePort();
+    const fRebind = makeLoopbackFlow("f-rebind", pRebind, "st_rb");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "agy", action: "start" }, makeItem("agy", fRebind, { instance: "inst-2", seq: 2 }), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", { ...fRebind, phase: "verifying", authorizeUrl: null }, { instance: "inst-2", seq: 3 })]), bridge.beginSync());
+    expect(await sendLoopback(pRebind, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("agy", fRebind, { instance: "inst-2", seq: 4 })]), bridge.beginSync());
+    expect(await sendLoopback(pRebind, "/auth/callback?code=ok&state=st_rb")).toEqual({ status: 200 });
+
+    const pFwd = await allocateFreePort();
+    const fFwd = makeLoopbackFlow("f-fwd", pFwd, "st_fwd");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "deepseek", action: "start" }, makeItem("deepseek", fFwd, { instance: "inst-2", seq: 10 }), bridge.beginSync());
+    const fwdGate = { entered: createDeferred(), release: createDeferred(), aborted: false };
+    forwardGates.set("f-fwd", fwdGate);
+    const cbReq = sendLoopback(pFwd, "/auth/callback?code=c&state=st_fwd");
     await fwdGate.entered.promise;
 
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "cancel" },
-      makeItem("agy", null),
-      bridge.beginSync(),
-      { status: 200, requestFlowId: "f-different" },
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "agy", action: "logout" },
-      makeItem("agy", null),
-      tSlowLogout,
-      { status: 200 },
-    );
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("deepseek", { ...fFwd, phase: "verifying", authorizeUrl: null }, { instance: "inst-2", seq: 11 })]), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "deepseek", action: "logout" }, makeItem("deepseek", null, { instance: "inst-2", seq: 9 }), bridge.beginSync());
     expect(fwdGate.aborted).toBe(false);
 
     await bridge.syncFromProviderResponse(
       ctx,
-      { kind: "auth_action", vendor: "agy", action: "cancel" },
-      makeItem("agy", null),
+      { kind: "auth_action", vendor: "deepseek", action: "cancel" },
+      makeItem("deepseek", { ...fFwd, phase: "cancelled", authorizeUrl: null }, { instance: "inst-2", seq: 12 }),
       bridge.beginSync(),
-      { status: 200, requestFlowId: "f-fwd-keep" },
     );
     await cbReq;
     expect(fwdGate.aborted).toBe(true);
+
+    const pLeg1 = await allocateFreePort();
+    const fLeg1 = makeLoopbackFlow("f-leg-1", pLeg1, "st_leg1");
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "pi", action: "start" }, makeItem("pi", fLeg1), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "pi", action: "cancel" }, makeItem("pi", makeLoopbackFlow("f-leg-other", pLeg1, "st_other", { phase: "cancelled", authorizeUrl: null })), bridge.beginSync());
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("pi", { ...fLeg1, phase: "starting", authorizeUrl: null })]), bridge.beginSync());
+    expect(await sendLoopback(pLeg1, "/favicon.ico")).toEqual({ status: 204 });
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "pi", action: "logout" }, makeItem("pi", null), bridge.beginSync());
+    expect(await sendLoopback(pLeg1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    await bridge.syncFromProviderResponse(ctx, { kind: "auth_action", vendor: "pi", action: "start" }, makeItem("pi", fLeg1), bridge.beginSync());
+    expect(await sendLoopback(pLeg1, "/auth/callback?code=ok&state=st_leg1")).toEqual({ status: 200 });
+    await bridge.syncFromProviderResponse(ctx, { kind: "status_list" }, listPayload([makeItem("pi", fLeg1)]), bridge.beginSync());
+    expect(await sendLoopback(pLeg1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
   });
 
-  it("retireAndCloseBridgeSync skips closingServers tracking when server.listening is already false", async () => {
+  it("closeBridgeSync skips closingServers tracking when server.listening is already false and Plane 1 preempts all operations", async () => {
     const deviceId = randomUUID();
     const port = await allocateFreePort();
     let capturedServer: Server | null = null;
     let closeListenersAddedAfterStop = 0;
     const ctx = { deviceId, clientScope: "aaaa00001111000022220006", sessionId: "sess-nit" };
     let sessionAlive = true;
+    let peerTrusted = true;
 
     const bridge = createRemoteOAuthLoopbackBridge({
-      peers: { target: (id) => (id === deviceId ? { name: "Tokyo", agent: {} as never } : null) },
+      peers: { target: (id) => (id === deviceId && peerTrusted ? { name: "Tokyo", agent: {} as never } : null) },
       isSessionActive: () => sessionAlive,
       listenHost: async (host, p, onRequest) => {
         const res = await listenLoopbackHost(host, p, onRequest);
@@ -779,10 +714,9 @@ describe("Five-operation state machine pairwise concurrency matrix", () => {
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-nit", port, "st_nit")),
+      makeItem("agy", makeLoopbackFlow("f-nit", port, "st_nit"), { instance: "i-nit", seq: 1 }),
       bridge.beginSync(),
     );
-    expect(capturedServer).not.toBeNull();
     const srv = capturedServer!;
     await new Promise<void>((resolve) => srv.close(() => resolve()));
     expect(srv.listening).toBe(false);
@@ -793,529 +727,276 @@ describe("Five-operation state machine pairwise concurrency matrix", () => {
       { writableEnded: false, destroyed: false, writeHead: () => {}, end: () => {} } as unknown as ServerResponse,
     );
     expect(closeListenersAddedAfterStop).toBe(0);
-    await bridge.close();
-  });
 
-  it("enforces Plane 1 session and device preemption across all five operations", async () => {
-    const deviceId = randomUUID();
-    let sessionAlive = true;
-    let peerTrusted = true;
-    const bridge = createRemoteOAuthLoopbackBridge({
-      peers: { target: (id) => (id === deviceId && peerTrusted ? { name: "Tokyo", agent: {} as never } : null) },
-      isSessionActive: () => sessionAlive,
-      forwardSubmit: async () => ({ ok: true, status: 200 }),
-    });
-    openBridges.push(bridge);
-
-    const ctx = { deviceId, clientScope: "aaaa00001111000022220007", sessionId: "sess-p1" };
-    const tStart = bridge.beginSync();
-    const tRead = bridge.beginSync();
-    await bridge.releaseForSession("sess-p1");
-    const p1 = await allocateFreePort();
+    sessionAlive = true;
+    const pP1 = await allocateFreePort();
     await bridge.syncFromProviderResponse(
       ctx,
       { kind: "auth_action", vendor: "agy", action: "start" },
-      makeItem("agy", makeLoopbackFlow("f-p1-s", p1, "st_p1s")),
-      tStart,
-    );
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "status_list" },
-      listPayload([makeItem("agy", makeLoopbackFlow("f-p1-r", p1, "st_p1r"))]),
-      tRead,
-    );
-    expect(bridge.activeCount()).toBe(0);
-    expect(await sendLoopback(p1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-    for (const opRoute of [
-      { kind: "auth_action", vendor: "agy", action: "submit" } as const,
-      { kind: "auth_action", vendor: "agy", action: "cancel" } as const,
-      { kind: "auth_action", vendor: "agy", action: "logout" } as const,
-      { kind: "status_list" } as const,
-    ]) {
-      sessionAlive = true;
-      peerTrusted = true;
-      const p = await allocateFreePort();
-      await bridge.syncFromProviderResponse(
-        ctx,
-        { kind: "auth_action", vendor: "agy", action: "start" },
-        makeItem("agy", makeLoopbackFlow(`f-p1-live-${opRoute.kind}-${opRoute.kind === "auth_action" ? opRoute.action : "list"}`, p, "st_p1l")),
-        bridge.beginSync(),
-      );
-      expect(await sendLoopback(p, "/favicon.ico")).toEqual({ status: 204 });
-      sessionAlive = false;
-      await bridge.syncFromProviderResponse(
-        ctx,
-        opRoute,
-        opRoute.kind === "status_list" ? listPayload([makeItem("agy", null)]) : makeItem("agy", null),
-        bridge.beginSync(),
-        { status: 200, requestFlowId: "unrelated-flow" },
-      );
-      expect(bridge.activeCount()).toBe(0);
-      expect(await sendLoopback(p, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-    }
-
-    sessionAlive = true;
-    peerTrusted = true;
-    const pUntrust = await allocateFreePort();
-    await bridge.syncFromProviderResponse(
-      ctx,
-      { kind: "auth_action", vendor: "claude", action: "start" },
-      makeItem("claude", makeLoopbackFlow("f-p1-untrust", pUntrust, "st_p1u")),
+      makeItem("agy", makeLoopbackFlow("f-p1", pP1, "st_p1"), { instance: "i-nit", seq: 2 }),
       bridge.beginSync(),
     );
-    expect(await sendLoopback(pUntrust, "/favicon.ico")).toEqual({ status: 204 });
+    expect(await sendLoopback(pP1, "/favicon.ico")).toEqual({ status: 204 });
     peerTrusted = false;
     await bridge.pruneUntrustedDevices();
     expect(bridge.activeCount()).toBe(0);
-    expect(await sendLoopback(pUntrust, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+    expect(await sendLoopback(pP1, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
   });
 });
 
-describe("peerRoutes E2E and real ProviderManager concurrency matrix", () => {
-  it("keeps active bridge alive through slow cancel/logout/api-key, 4xx/5xx responses, chunked cancel body, and start vs submit races", async () => {
-    const pCancel1 = await allocateFreePort();
-    const pCancel2 = await allocateFreePort();
-    const pLogout2 = await allocateFreePort();
-    const pApiKey2 = await allocateFreePort();
-    const pSubmit2 = await allocateFreePort();
-    const pSubmit2b = await allocateFreePort();
-    const pChunked = await allocateFreePort();
-    const pStartErr = await allocateFreePort();
+describe("Real ProviderManager + registerCatalogRoutes + peerRoutes + proxyHttp E2E matrix", () => {
+  it("handles R4-1A, R4-1B, R4-1C, R4-2, R4-3 (oversized cancel body), remote PM restart, failed submit rebind, and 4xx/200 lifecycle end-to-end", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hub-e2e-authrev-")));
+    tempDirs.push(dir);
+    const ports: number[] = [];
+    for (let i = 0; i < 12; i++) ports.push(await allocateFreePort());
 
-    let mode = "";
-    let currentFlow: ProviderStatusItem["authFlow"] = null;
-    let holdCancel: { entered: Deferred; release: Deferred; status: number; body: unknown } | null = null;
-    let holdLogout: { entered: Deferred; release: Deferred; status: number } | null = null;
-    let holdApiKey: { entered: Deferred; release: Deferred; status: number } | null = null;
-    let holdStart: { entered: Deferred; release: Deferred; status: number; body: unknown } | null = null;
-    let holdSubmit: { entered: Deferred; release: Deferred; status: number; body: unknown } | null = null;
-    const seenCancelBodies: unknown[] = [];
-    const submittedFlows: string[] = [];
+    const forwardedUrls: string[] = [];
+    const savedKeys: string[] = [];
+    let nextUrlGate: Deferred | null = null;
+    let holdNextInspect: { entered: Deferred; release: Deferred } | null = null;
+    let failNextForward = false;
 
-    const harness = await startProxyHarness((req, res) => {
+    const pm1Bundle = createRealRemotePm({
+      dir,
+      ports,
+      authStartWaitMs: 200,
+      delayUrlEmit: () => {
+        const g = nextUrlGate;
+        nextUrlGate = null;
+        return g ? { promise: g.promise } : null;
+      },
+      onInspectAuth: async () => {
+        if (holdNextInspect !== null) {
+          const g = holdNextInspect;
+          holdNextInspect = null;
+          g.entered.resolve();
+          await g.release.promise;
+        }
+      },
+      shouldFailForward: () => {
+        if (!failNextForward) return false;
+        failNextForward = false;
+        return true;
+      },
+      onForward: (url) => forwardedUrls.push(url),
+      onSaveApiKey: (k) => savedKeys.push(k),
+    });
+
+    const harness = await startRealPmProxyHarness({ pm: pm1Bundle.pm, dir });
+    const { baseUrl, deviceId } = harness;
+    const post = (path: string, body: unknown) =>
+      fetch(`${baseUrl}/d/${deviceId}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    try {
+      const f0 = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+      expect(f0.authRevision).toBeDefined();
+      expect(await sendLoopback(ports[0]!, "/auth/callback?code=r41a0&state=st_pm_0")).toEqual({ status: 200 });
+
+      const logoutGate = harness.holdNextResponse((req) => req.method === "POST" && req.url === "/api/providers/agy/auth/logout");
+      const logoutReq = post("/api/providers/agy/auth/logout", {});
+      await logoutGate.entered.promise;
+
+      const start1Gate = harness.holdNextResponse((req) => req.method === "POST" && req.url === "/api/providers/agy/auth/start");
+      const start1Req = post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true });
+      await start1Gate.entered.promise;
+
+      await fetch(`${baseUrl}/d/${deviceId}/api/providers`);
+      expect(await sendLoopback(ports[1]!, "/favicon.ico")).toEqual({ status: 204 });
+
+      logoutGate.release.resolve();
+      expect((await logoutReq).status).toBe(200);
+      start1Gate.release.resolve();
+      expect((await start1Req).status).toBe(200);
+      expect(await sendLoopback(ports[1]!, "/auth/callback?code=r41a1&state=st_pm_1")).toEqual({ status: 200 });
+      expect(forwardedUrls).toContain(`http://127.0.0.1:${ports[1]}/auth/callback?code=r41a1&state=st_pm_1`);
+
+      const logoutGateB = harness.holdNextResponse((req) => req.method === "POST" && req.url === "/api/providers/agy/auth/logout");
+      const logoutReqB = post("/api/providers/agy/auth/logout", {});
+      await logoutGateB.entered.promise;
+
+      const emitB = createDeferred();
+      nextUrlGate = emitB;
+      const startGateB = harness.holdNextResponse((req) => req.method === "POST" && req.url === "/api/providers/agy/auth/start");
+      const startReqB = post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true });
+      await startGateB.entered.promise;
+
+      emitB.resolve();
+      await fetch(`${baseUrl}/d/${deviceId}/api/providers`);
+      expect(await sendLoopback(ports[2]!, "/favicon.ico")).toEqual({ status: 204 });
+
+      startGateB.release.resolve();
+      const startResB = (await (await startReqB).json()) as ProviderStatusItem;
+      expect(startResB.authFlow?.phase).toBe("starting");
+      logoutGateB.release.resolve();
+      expect((await logoutReqB).status).toBe(200);
+      expect(await sendLoopback(ports[2]!, "/auth/callback?code=r41b&state=st_pm_2")).toEqual({ status: 200 });
+
+      const start3Gate = harness.holdNextResponse((req) => req.method === "POST" && req.url === "/api/providers/agy/auth/start");
+      const start3Req = post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true });
+      await start3Gate.entered.promise;
+
+      const start4Gate = harness.holdNextResponse((req) => req.method === "POST" && req.url === "/api/providers/agy/auth/start");
+      const start4Req = post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true });
+      await start4Gate.entered.promise;
+
+      await fetch(`${baseUrl}/d/${deviceId}/api/providers`);
+      expect(await sendLoopback(ports[4]!, "/favicon.ico")).toEqual({ status: 204 });
+
+      start3Gate.release.resolve();
+      expect((await start3Req).status).toBe(200);
+      start4Gate.release.resolve();
+      expect((await start4Req).status).toBe(200);
+      expect(await sendLoopback(ports[3]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+      expect(await sendLoopback(ports[4]!, "/auth/callback?code=r41c&state=st_pm_4")).toEqual({ status: 200 });
+
+      const emitR42 = createDeferred();
+      nextUrlGate = emitR42;
+      const startR42 = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+      expect(startR42.authFlow?.phase).toBe("starting");
+      expect(await sendLoopback(ports[5]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+
+      emitR42.resolve();
+      const oldGetGate = harness.holdNextResponse((req) => req.method === "GET" && req.url === "/api/providers");
+      const oldGetReq = fetch(`${baseUrl}/d/${deviceId}/api/providers`);
+      await oldGetGate.entered.promise;
+
+      expect((await post("/api/providers/agy/auth/logout", {})).status).toBe(200);
+      expect((await fetch(`${baseUrl}/d/${deviceId}/api/providers`)).status).toBe(200);
+
+      oldGetGate.release.resolve();
+      expect((await oldGetReq).status).toBe(200);
+      expect(await sendLoopback(ports[5]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+
+      const f6 = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+      holdNextInspect = { entered: createDeferred(), release: createDeferred() };
+      const inspectGate = holdNextInspect;
+      const paddedCancelBody = " ".repeat(REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES + 64) + JSON.stringify({ flowId: f6.authFlow!.flowId });
+      const cancelReq = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/cancel`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: paddedCancelBody,
+      });
+      await inspectGate.entered.promise;
+
+      const f7 = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+      expect(await sendLoopback(ports[7]!, "/favicon.ico")).toEqual({ status: 204 });
+
+      inspectGate.release.resolve();
+      const cancelRes = await cancelReq;
+      expect(cancelRes.status).toBe(200);
+      const cancelBody = (await cancelRes.json()) as ProviderStatusItem;
+      expect(cancelBody.authFlow?.flowId).toBe(f7.authFlow?.flowId);
+      expect(cancelBody.authRevision).toEqual(f7.authRevision);
+      expect(await sendLoopback(ports[7]!, "/auth/callback?code=r43&state=st_pm_7")).toEqual({ status: 200 });
+
+      const f8 = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+      expect(await sendLoopback(ports[8]!, "/favicon.ico")).toEqual({ status: 204 });
+      expect((await post("/api/providers/agy/auth/cancel", { flowId: f6.authFlow!.flowId })).status).toBe(404);
+      expect((await post("/api/providers/agy/auth/submit", { flowId: f6.authFlow!.flowId, input: "bad" })).status).toBe(404);
+      expect((await post("/api/providers/agy/auth/api-key", { apiKey: "   " })).status).toBe(400);
+      failNextForward = true;
+      expect(
+        (
+          await post("/api/providers/agy/auth/submit", {
+            flowId: f8.authFlow!.flowId,
+            input: `http://127.0.0.1:${ports[8]}/auth/callback?code=retry&state=st_pm_8`,
+          })
+        ).status,
+      ).toBe(400);
+      expect((await fetch(`${baseUrl}/d/${deviceId}/api/providers`)).status).toBe(200);
+      expect(await sendLoopback(ports[8]!, "/favicon.ico")).toEqual({ status: 204 });
+      expect((await post("/api/providers/agy/auth/api-key", { apiKey: "sk-real-key" })).status).toBe(200);
+      expect(savedKeys).toEqual(["sk-real-key"]);
+      expect(await sendLoopback(ports[8]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+
+      const fOldInst = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+      expect(await sendLoopback(ports[9]!, "/favicon.ico")).toEqual({ status: 204 });
+      const oldInstGetGate = harness.holdNextResponse((req) => req.method === "GET" && req.url === "/api/providers");
+      const oldInstGetReq = fetch(`${baseUrl}/d/${deviceId}/api/providers`);
+      await oldInstGetGate.entered.promise;
+
+      const pm2Bundle = createRealRemotePm({
+        dir,
+        ports: [ports[10]!, ports[11]!],
+        authStartWaitMs: 200,
+        onForward: (url) => forwardedUrls.push(url),
+      });
+      try {
+        harness.swapProviderManager(pm2Bundle.pm);
+        const fNewInst = (await (await post("/api/providers/agy/auth/start", { methodId: "browser", remoteHint: true })).json()) as ProviderStatusItem;
+        expect(fNewInst.authRevision!.instance).not.toBe(fOldInst.authRevision!.instance);
+        expect(fNewInst.authRevision!.seq).toBeLessThan(fOldInst.authRevision!.seq);
+        expect(await sendLoopback(ports[9]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+        expect(await sendLoopback(ports[10]!, "/favicon.ico")).toEqual({ status: 204 });
+
+        oldInstGetGate.release.resolve();
+        expect((await oldInstGetReq).status).toBe(200);
+        expect(await sendLoopback(ports[9]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+        expect(await sendLoopback(ports[10]!, "/auth/callback?code=newinst&state=st_pm_0")).toEqual({ status: 200 });
+      } finally {
+        await pm2Bundle.pm.close();
+        await pm2Bundle.models.close();
+      }
+    } finally {
+      await harness.close();
+      await pm1Bundle.pm.close();
+      await pm1Bundle.models.close();
+    }
+  });
+
+  it("legacy remote peer without authRevision still bridges one-shot callbacks and never blacklists unforwarded flows", async () => {
+    const port = await allocateFreePort();
+    const submitted: string[] = [];
+    const flow = makeLoopbackFlow("legacy-e2e-1", port, "st_leg_e2e");
+    const upstream = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
-        const rawText = Buffer.concat(chunks).toString("utf8");
-        const parsedBody = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : undefined;
-
-        if (req.method === "GET" && req.url === "/api/providers") {
-          res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(listPayload([makeItem("agy", currentFlow)])));
-          return;
-        }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/start") {
-          if (holdStart !== null) {
-            const h = holdStart;
-            holdStart = null;
-            h.entered.resolve();
-            void h.release.promise.then(() => {
-              res.statusCode = h.status;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(h.body));
-            });
-            return;
-          }
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeItem("agy", currentFlow)));
+          res.end(JSON.stringify(makeItem("agy", flow)));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/cancel") {
-          seenCancelBodies.push(parsedBody);
-          if (holdCancel !== null) {
-            const h = holdCancel;
-            holdCancel = null;
-            h.entered.resolve();
-            void h.release.promise.then(() => {
-              res.statusCode = h.status;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(h.body));
-            });
-            return;
-          }
-          if (mode === "cancel-404") {
-            res.statusCode = 404;
-            res.setHeader("content-type", "application/json");
-            res.end(JSON.stringify({ error: "Active sign-in session not found" }));
-            return;
-          }
           res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeItem("agy", null)));
-          return;
-        }
-        if (req.method === "POST" && req.url === "/api/providers/agy/auth/logout") {
-          if (holdLogout !== null) {
-            const h = holdLogout;
-            holdLogout = null;
-            h.entered.resolve();
-            void h.release.promise.then(() => {
-              res.statusCode = h.status;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(makeItem("agy", null)));
-            });
-            return;
-          }
-          res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeItem("agy", null)));
-          return;
-        }
-        if (req.method === "POST" && req.url === "/api/providers/agy/auth/api-key") {
-          if (holdApiKey !== null) {
-            const h = holdApiKey;
-            holdApiKey = null;
-            h.entered.resolve();
-            void h.release.promise.then(() => {
-              res.statusCode = h.status;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(makeItem("agy", null)));
-            });
-            return;
-          }
-          res.setHeader("content-type", "application/json");
-          res.end(JSON.stringify(makeItem("agy", null)));
+          res.end(JSON.stringify(makeItem("agy", makeLoopbackFlow("legacy-other", port, "st_other", { phase: "cancelled", authorizeUrl: null }))));
           return;
         }
         if (req.method === "POST" && req.url === "/api/providers/agy/auth/submit") {
-          if (holdSubmit !== null) {
-            const h = holdSubmit;
-            holdSubmit = null;
-            h.entered.resolve();
-            void h.release.promise.then(() => {
-              res.statusCode = h.status;
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(h.body));
-            });
-            return;
-          }
-          if (typeof parsedBody?.flowId === "string") submittedFlows.push(parsedBody.flowId);
+          const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { flowId: string };
+          submitted.push(body.flowId);
           res.setHeader("content-type", "application/json");
           res.end(JSON.stringify(makeItem("agy", null)));
+          return;
+        }
+        if (req.method === "GET" && req.url === "/api/providers") {
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(listPayload([makeItem("agy", flow)])));
           return;
         }
         res.statusCode = 404;
         res.end();
       });
     });
-
-    try {
-      const { baseUrl, deviceId, appPort } = harness;
-
-      const f1 = makeLoopbackFlow("e2e-c1", pCancel1, "st_e2e_c1");
-      const f2 = makeLoopbackFlow("e2e-c2", pCancel2, "st_e2e_c2");
-      currentFlow = f1;
-      await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      const cancelGate = {
-        entered: createDeferred(),
-        release: createDeferred(),
-        status: 200,
-        body: makeItem("agy", { ...f1, phase: "cancelled", authorizeUrl: null }),
-      };
-      holdCancel = cancelGate;
-      const slowCancel = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/cancel`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowId: "e2e-c1" }),
-      });
-      await cancelGate.entered.promise;
-
-      currentFlow = f2;
-      await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      cancelGate.release.resolve();
-      expect((await slowCancel).status).toBe(200);
-      expect(await sendLoopback(pCancel2, "/auth/callback?code=c2&state=st_e2e_c2")).toEqual({ status: 200 });
-      expect(submittedFlows.at(-1)).toBe("e2e-c2");
-
-      for (const resetSpec of [
-        { endpoint: "logout", port: pLogout2, flowId: "e2e-lo2", state: "st_lo2", body: {} },
-        { endpoint: "api-key", port: pApiKey2, flowId: "e2e-ak2", state: "st_ak2", body: { apiKey: "sk-123" } },
-      ] as const) {
-        const gate = { entered: createDeferred(), release: createDeferred(), status: 200 };
-        if (resetSpec.endpoint === "logout") holdLogout = gate;
-        else holdApiKey = gate;
-        const slowReset = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/${resetSpec.endpoint}`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(resetSpec.body),
-        });
-        await gate.entered.promise;
-
-        currentFlow = makeLoopbackFlow(resetSpec.flowId, resetSpec.port, resetSpec.state);
-        await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-        });
-        gate.release.resolve();
-        expect((await slowReset).status).toBe(200);
-        expect(await sendLoopback(resetSpec.port, `/auth/callback?code=ok&state=${resetSpec.state}`)).toEqual({ status: 200 });
-        expect(submittedFlows.at(-1)).toBe(resetSpec.flowId);
-      }
-
-      const fSub2 = makeLoopbackFlow("e2e-sub-f2", pSubmit2, "st_e2e_sub2");
-      const fSub1Hosted = makeLoopbackFlow("e2e-sub-f1-hosted", pSubmit2, "st_h", {
-        authorizeUrl: "https://accounts.google.com/o/oauth2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=st_h",
-      });
-      currentFlow = fSub1Hosted;
-      await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      const start2Gate = { entered: createDeferred(), release: createDeferred(), status: 200, body: makeItem("agy", fSub2) };
-      holdStart = start2Gate;
-      const start2Req = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      await start2Gate.entered.promise;
-
-      const submit1Gate = {
-        entered: createDeferred(),
-        release: createDeferred(),
-        status: 200,
-        body: makeItem("agy", { ...fSub1Hosted, phase: "cancelled", authorizeUrl: null }),
-      };
-      holdSubmit = submit1Gate;
-      const submit1Req = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/submit`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowId: "e2e-sub-f1-hosted", input: "code1" }),
-      });
-      await submit1Gate.entered.promise;
-
-      start2Gate.release.resolve();
-      expect((await start2Req).status).toBe(200);
-      submit1Gate.release.resolve();
-      expect((await submit1Req).status).toBe(200);
-      expect(await sendLoopback(pSubmit2, "/auth/callback?code=ok&state=st_e2e_sub2")).toEqual({ status: 200 });
-      expect(submittedFlows.at(-1)).toBe("e2e-sub-f2");
-
-      const fSub2b = makeLoopbackFlow("e2e-sub-f2b", pSubmit2b, "st_e2e_sub2b");
-      const start2bGate = { entered: createDeferred(), release: createDeferred(), status: 200, body: makeItem("agy", fSub2b) };
-      holdStart = start2bGate;
-      const start2bReq = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      await start2bGate.entered.promise;
-
-      const submitFastGate = {
-        entered: createDeferred(),
-        release: createDeferred(),
-        status: 200,
-        body: makeItem("agy", { ...fSub1Hosted, phase: "cancelled", authorizeUrl: null }),
-      };
-      submitFastGate.release.resolve();
-      holdSubmit = submitFastGate;
-      expect(
-        (
-          await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/submit`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ flowId: "e2e-sub-f1-hosted", input: "code1" }),
-          })
-        ).status,
-      ).toBe(200);
-
-      start2bGate.release.resolve();
-      expect((await start2bReq).status).toBe(200);
-      expect(await sendLoopback(pSubmit2b, "/auth/callback?code=ok&state=st_e2e_sub2b")).toEqual({ status: 200 });
-      expect(submittedFlows.at(-1)).toBe("e2e-sub-f2b");
-
-      currentFlow = makeLoopbackFlow("e2e-chunked-f2", pChunked, "st_chunked");
-      await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      mode = "cancel-404";
-      const chunkedRes = await sendChunkedPost(appPort, `/d/${deviceId}/api/providers/agy/auth/cancel`, [
-        '{"flow',
-        'Id":"e2e-chunked-stale"}',
-      ]);
-      expect(chunkedRes.status).toBe(404);
-      expect(seenCancelBodies.at(-1)).toEqual({ flowId: "e2e-chunked-stale" });
-      mode = "";
-      expect(await sendLoopback(pChunked, "/auth/callback?code=ok&state=st_chunked")).toEqual({ status: 200 });
-      expect(submittedFlows.at(-1)).toBe("e2e-chunked-f2");
-
-      const fOk1 = makeLoopbackFlow("e2e-start-ok1", pStartErr, "st_start_ok1");
-      const startOk1Gate = { entered: createDeferred(), release: createDeferred(), status: 200, body: makeItem("agy", fOk1) };
-      holdStart = startOk1Gate;
-      const startOk1Req = fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      await startOk1Gate.entered.promise;
-
-      const startFail2Gate = {
-        entered: createDeferred(),
-        release: createDeferred(),
-        status: 409,
-        body: { error: "Installation is currently in progress" },
-      };
-      startFail2Gate.release.resolve();
-      holdStart = startFail2Gate;
-      expect(
-        (
-          await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-          })
-        ).status,
-      ).toBe(409);
-
-      startOk1Gate.release.resolve();
-      expect((await startOk1Req).status).toBe(200);
-      expect(await sendLoopback(pStartErr, "/auth/callback?code=ok&state=st_start_ok1")).toEqual({ status: 200 });
-      expect(submittedFlows.at(-1)).toBe("e2e-start-ok1");
-      const pBig = await allocateFreePort();
-      currentFlow = makeLoopbackFlow("e2e-big-keep", pBig, "st_big");
-      await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      mode = "cancel-404";
-      const bigPadding = "a".repeat(REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES + 1024);
-      const bigRes = await sendChunkedPost(appPort, `/d/${deviceId}/api/providers/agy/auth/cancel`, [
-        `{"flowId":"e2e-big-stale","pad":"`,
-        bigPadding,
-        `"}`,
-      ]);
-      expect(bigRes.status).toBe(404);
-      mode = "";
-      expect(await sendLoopback(pBig, "/auth/callback?code=ok&state=st_big")).toEqual({ status: 200 });
-      expect(submittedFlows.at(-1)).toBe("e2e-big-keep");
-    } finally {
-      await harness.close();
-    }
-  });
-
-  it("real peerRoutes + real ProviderManager: 404 stale cancel, 400 invalid api-key, 404 stale submit, and 200 cancel/logout/api-key all behave cleanly", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "hub-matrix-pm-")));
-    tempDirs.push(dir);
-    const ports = [
-      await allocateFreePort(),
-      await allocateFreePort(),
-      await allocateFreePort(),
-      await allocateFreePort(),
-      await allocateFreePort(),
-    ];
-    let startIdx = 0;
-    const forwardedUrls: string[] = [];
-    const savedKeys: string[] = [];
-
-    const fakeCli = join(dir, "fake-agy");
-    writeFileSync(fakeCli, "#!/bin/sh\necho 1.0.0\n", "utf8");
-    chmodSync(fakeCli, 0o755);
-    const env: NodeJS.ProcessEnv = { HOME: dir, USERPROFILE: dir, PATH: "", [vendorSpec("agy").cli.envVar]: fakeCli };
-    const paths = resolveHubPaths(env, dir, { home: join(dir, "hub") });
-    const secrets = createManagedProviderSecrets(paths.providerSecretsFile);
-    const runtime = createVendorRuntimeResolver({ paths, userHome: dir, baseEnv: env, platform: "linux", secrets });
-
-    const adapter: VendorSetupAdapter = {
-      installRecipe: () => ({ kind: "posix_script", scriptUrl: "https://example.test/install.sh", shell: "bash" }),
-      updateRecipe: () => ({ kind: "cli_subcommand", args: ["update"] }),
-      async inspectAuth() {
-        return {
-          accountSummary: null,
-          canSignOut: false,
-          methods: [
-            { id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "code_or_callback" },
-            { id: "api_key", kind: "api_key", label: "API Key", placeholder: "sk-..." },
-          ],
-        };
-      },
-      async startAuthFlow(_ctx, _req, hooks, signal) {
-        const idx = startIdx++;
-        const port = ports[idx]!;
-        hooks.onAuthorizeUrl(
-          `https://accounts.google.com/o/oauth2/auth?redirect_uri=${encodeURIComponent(`http://127.0.0.1:${port}/auth/callback`)}&state=st_pm_${idx}`,
-        );
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-        });
-      },
-      async saveApiKey(_ctx, req) {
-        savedKeys.push(req.apiKey);
-      },
-      async signOut() {},
-    };
-
-    const sources = {} as Record<AgentVendor, VendorCatalogSource>;
-    for (const v of AGENT_VENDORS) {
-      sources[v] = {
-        query: async () => (v === "agy" ? { signedIn: false } : null),
-        parse: () => bundledModelCatalog(v),
-        availabilityOf: () => (v === "agy" ? "signed_out" : "not_installed"),
-        installed: () => v === "agy",
-      };
-    }
-    const models = createModelCatalogs({ sources });
-    const pm = createProviderManager({
-      runtime,
-      models,
-      adapters: { agy: adapter },
-      authStartWaitMs: 500,
-      forwardLoopback: async (url) => {
-        forwardedUrls.push(url.toString());
-      },
-    });
-
-    const db = openDatabase(":memory:");
-    migrate(db);
-    const tokyoDeviceId = randomUUID();
-    const tokyoCtx = createUiCtx({
-      ledger: {} as never,
-      token: "0123456789abcdef0123456789abcdef",
-      db,
-      uploadsDir: dir,
-      sentFilesDir: dir,
-      staticDir: dir,
-      providers: pm,
-    });
-    tokyoCtx.app.setErrorHandler((err: unknown, _req, reply) => {
-      const e = err as { statusCode?: number; message?: string };
-      reply.code(typeof e?.statusCode === "number" ? e.statusCode : 500).send({ error: e?.message ?? String(err) });
-    });
-    const macPeerId = randomUUID();
-    tokyoCtx.app.addHook("onRequest", async (req) => {
-      tokyoCtx.contexts.set(req.raw, {
-        identity: { kind: "meshDevice", peer: macPeerId as never },
-        rule: { sameMachine: false },
-      } as never);
-    });
-    registerCatalogRoutes(tokyoCtx.app, tokyoCtx);
-    await tokyoCtx.app.listen({ host: "127.0.0.1", port: 0 });
-    const tokyoPort = (tokyoCtx.app.server.address() as AddressInfo).port;
-
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const upPort = (upstream.address() as AddressInfo).port;
+    const deviceId = randomUUID();
     const agent = new Agent({ keepAlive: false });
     const origCreateConnection = (agent as unknown as { createConnection: Function }).createConnection;
-    (agent as unknown as { createConnection: Function }).createConnection = (
-      opts: Record<string, unknown>,
-      cb?: unknown,
-    ) => origCreateConnection.call(agent, { ...opts, host: "127.0.0.1", port: tokyoPort }, cb);
+    (agent as unknown as { createConnection: Function }).createConnection = (opts: Record<string, unknown>, cb?: unknown) =>
+      origCreateConnection.call(agent, { ...opts, host: "127.0.0.1", port: upPort }, cb);
 
-    const macApp = Fastify({ logger: false });
-    await macApp.register(peerRoutes, {
+    const app = Fastify({ logger: false });
+    await app.register(peerRoutes, {
       peers: {
         selfId: randomUUID() as never,
         list: () => [],
-        target: (id) => (id === tokyoDeviceId ? { name: "Tokyo", agent } : null),
+        target: (id) => (id === deviceId ? { name: "LegacyTokyo", agent } : null),
         renameSelf: () => {
           throw new Error("unused");
         },
@@ -1329,105 +1010,41 @@ describe("peerRoutes E2E and real ProviderManager concurrency matrix", () => {
       peerOf: () => undefined,
       clientScopeOf: () => "111122223333444455556666",
       sameMachineOf: () => true,
-      sessionOf: () => "sess-real-pm",
+      sessionOf: () => "sess-legacy",
       isSessionActive: () => true,
       trackSocket: () => {},
     });
-    await macApp.listen({ host: "127.0.0.1", port: 0 });
-    const baseUrl = `http://127.0.0.1:${(macApp.server.address() as AddressInfo).port}`;
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    const baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 
     try {
-      const f0 = (await (
-        await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/start`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-        })
-      ).json()) as ProviderStatusItem;
-      const f1 = (await (
-        await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/start`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-        })
-      ).json()) as ProviderStatusItem;
-      expect(await sendLoopback(ports[0]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-      expect(await sendLoopback(ports[1]!, "/favicon.ico")).toEqual({ status: 204 });
-
-      const staleCancel = await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/cancel`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowId: f0.authFlow!.flowId }),
-      });
-      expect(staleCancel.status).toBe(404);
-      const staleSubmit = await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/submit`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowId: f0.authFlow!.flowId, input: "stale-code" }),
-      });
-      expect(staleSubmit.status).toBe(404);
-
-      expect(await sendLoopback(ports[1]!, "/auth/callback?code=real1&state=st_pm_1")).toEqual({ status: 200 });
-      expect(forwardedUrls).toContain(`http://127.0.0.1:${ports[1]}/auth/callback?code=real1&state=st_pm_1`);
-      expect(f1.authFlow?.flowId).toBeTruthy();
-
-      await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      expect(await sendLoopback(ports[2]!, "/favicon.ico")).toEqual({ status: 204 });
-      const badKey = await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/api-key`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ apiKey: "   " }),
-      });
-      expect(badKey.status).toBe(400);
-      expect(await sendLoopback(ports[2]!, "/favicon.ico")).toEqual({ status: 204 });
-      const goodKey = await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/api-key`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ apiKey: "sk-valid-key" }),
-      });
-      expect(goodKey.status).toBe(200);
-      expect(savedKeys).toEqual(["sk-valid-key"]);
-      expect(await sendLoopback(ports[2]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-      const f3 = (await (
-        await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/start`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-        })
-      ).json()) as ProviderStatusItem;
-      expect(await sendLoopback(ports[3]!, "/favicon.ico")).toEqual({ status: 204 });
-      const cancel3 = await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/cancel`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ flowId: f3.authFlow!.flowId }),
-      });
-      expect(cancel3.status).toBe(200);
-      expect(await sendLoopback(ports[3]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
-
-      await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/start`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ methodId: "browser", remoteHint: true }),
-      });
-      expect(await sendLoopback(ports[4]!, "/favicon.ico")).toEqual({ status: 204 });
-      const logout4 = await fetch(`${baseUrl}/d/${tokyoDeviceId}/api/providers/agy/auth/logout`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      expect(logout4.status).toBe(200);
-      expect(await sendLoopback(ports[4]!, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
+      expect(
+        (
+          await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/start`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ methodId: "browser", remoteHint: true }),
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await fetch(`${baseUrl}/d/${deviceId}/api/providers/agy/auth/cancel`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ flowId: "legacy-other" }),
+          })
+        ).status,
+      ).toBe(200);
+      expect(await sendLoopback(port, "/auth/callback?code=leg_ok&state=st_leg_e2e")).toEqual({ status: 200 });
+      expect(submitted).toEqual(["legacy-e2e-1"]);
+      expect((await fetch(`${baseUrl}/d/${deviceId}/api/providers`)).status).toBe(200);
+      expect(await sendLoopback(port, "/favicon.ico")).toMatchObject({ errorCode: "ECONNREFUSED" });
     } finally {
-      await macApp.close();
+      await app.close();
       agent.destroy();
-      await tokyoCtx.app.close();
-      await pm.close();
-      db.close();
+      upstream.closeAllConnections?.();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
 });

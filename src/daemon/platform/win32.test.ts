@@ -431,6 +431,85 @@ describe("文件安全打开、重试与目录链接回退（fs-safe）", () => 
     },
   );
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "removeTreeWithRetry: refuses to follow symlinks via trailing slashes or dot segments while still removing real trailing-slash dirs",
+    async () => {
+      const root = makeTempDir("remove-tree-trailing-slash-");
+      const external500 = join(root, "external-500");
+      const external000 = join(root, "external-000");
+      const external700 = join(root, "external-700");
+      mkdirSync(join(external500, "sub"), { recursive: true });
+      writeFileSync(join(external500, "keep.txt"), "intact-500");
+      mkdirSync(join(external000, "sub"), { recursive: true });
+      writeFileSync(join(external000, "keep.txt"), "intact-000");
+      mkdirSync(external700, { recursive: true });
+      writeFileSync(join(external700, "keep.txt"), "intact-700");
+
+      const link500 = join(root, "link-500");
+      const link000 = join(root, "link-000");
+      const link700 = join(root, "link-700");
+      symlinkSync(external500, link500);
+      symlinkSync(external000, link000);
+      symlinkSync(external700, link700);
+
+      const realDir = join(root, "real-500");
+      mkdirSync(realDir, { recursive: true });
+      writeFileSync(join(realDir, "temp.txt"), "ok");
+
+      const defaultReal555 = join(root, "default-real-555");
+      mkdirSync(defaultReal555, { recursive: true });
+      writeFileSync(join(defaultReal555, "stay.txt"), "stay");
+
+      chmodSync(external500, 0o500);
+      chmodSync(external000, 0o000);
+      chmodSync(realDir, 0o500);
+      chmodSync(defaultReal555, 0o555);
+
+      try {
+        for (const candidate of [
+          `${link500}/`,
+          `${link500}///`,
+          `${link500}/.`,
+          `${link500}/./`,
+          `${link000}/`,
+          `${link000}///`,
+          `${link000}/.`,
+          `${link700}/`,
+          `${link700}///`,
+          `${link700}/.`,
+        ]) {
+          await expect(removeTreeWithRetry(candidate, { repairPosixPermissions: true })).rejects.toMatchObject({
+            code: "ELOOP",
+          });
+        }
+        await expect(removeTreeWithRetry(`${link500}/sub/..`, { repairPosixPermissions: true })).rejects.toMatchObject({
+          code: "EINVAL",
+        });
+
+        expect(lstatSync(external500).mode & 0o777).toBe(0o500);
+        expect(lstatSync(external000).mode & 0o777).toBe(0o000);
+        expect(readFileSync(join(external500, "keep.txt"), "utf8")).toBe("intact-500");
+        expect(readFileSync(join(external700, "keep.txt"), "utf8")).toBe("intact-700");
+        chmodSync(external000, 0o700);
+        expect(readFileSync(join(external000, "keep.txt"), "utf8")).toBe("intact-000");
+        chmodSync(external000, 0o000);
+
+        await removeTreeWithRetry(`${realDir}/`, { repairPosixPermissions: true });
+        expect(existsSync(realDir)).toBe(false);
+
+        await expect(removeTreeWithRetry(`${defaultReal555}/`)).rejects.toMatchObject({ code: "EACCES" });
+        expect(existsSync(join(defaultReal555, "stay.txt"))).toBe(true);
+      } finally {
+        for (const p of [external500, external000, external700, realDir, defaultReal555]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
+
   it("createDirectoryLinkOrManagedCopySync：网络/UNC 或不支持 junction 时回退生成带 .fusa-managed 的受控副本", () => {
     const dir = makeTempDir("managed-copy-");
     const srcSkill = join(dir, "canonical", "my-skill");

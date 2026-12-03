@@ -289,4 +289,90 @@ describe("SessionTmpStore", () => {
       }
     },
   );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "rejects trailing-slash and dot-segment symlinked ledger paths across allocate, remove, and sweepOrphans while still cleaning real 0o000 dirs",
+    async () => {
+      const seedStore = createSessionTmpStore({ ledgerFile, tmpRoot, now: () => 6_000 });
+      const external500 = join(root, "external-trailing-500");
+      const external000 = join(root, "external-trailing-000");
+      mkdirSync(external500, { recursive: true });
+      writeFileSync(join(external500, "keep.txt"), "safe-500");
+      mkdirSync(external000, { recursive: true });
+      writeFileSync(join(external000, "keep.txt"), "safe-000");
+
+      const sym500 = join(tmpRoot, `${seedStore.ownerPrefix}sym500`);
+      const sym000 = join(tmpRoot, `${seedStore.ownerPrefix}sym000`);
+      symlinkSync(external500, sym500);
+      symlinkSync(external000, sym000);
+
+      const real000 = join(tmpRoot, `${seedStore.ownerPrefix}real000`);
+      mkdirSync(real000, { recursive: true });
+      writeFileSync(join(real000, "inside.txt"), "bye");
+
+      chmodSync(external500, 0o500);
+      chmodSync(external000, 0o000);
+      chmodSync(real000, 0o000);
+
+      const variants = [
+        `${sym500}/`,
+        `${sym500}///`,
+        `${sym500}/.`,
+        `${tmpRoot}/./${seedStore.ownerPrefix}sym500`,
+        `${tmpRoot}//${seedStore.ownerPrefix}sym500`,
+        `${sym000}/`,
+        `${sym000}///`,
+        `${sym000}/.`,
+      ];
+      mkdirSync(join(root, "state"), { recursive: true });
+      writeFileSync(
+        ledgerFile,
+        JSON.stringify({
+          version: 1,
+          entries: [
+            ...variants.map((path, idx) => ({ sessionId: 100 + idx, path, createdAt: 6_000 })),
+            { sessionId: 200, path: real000, createdAt: 6_000 },
+            { sessionId: 201, path: `${sym500}/`, createdAt: 6_000 },
+          ],
+        }),
+      );
+
+      const store = createSessionTmpStore({ ledgerFile, tmpRoot, now: () => 6_000 });
+      try {
+        const allocated = store.allocate(201);
+        expect(allocated).not.toBe(`${sym500}/`);
+        expect(lstatSync(allocated).isDirectory()).toBe(true);
+        expect(lstatSync(allocated).isSymbolicLink()).toBe(false);
+
+        for (let i = 0; i < variants.length; i++) {
+          expect(await store.remove(100 + i)).toBe(false);
+        }
+
+        const res = await store.sweepOrphans(new Set([201]));
+        for (const variant of variants) {
+          expect(res.failedPaths).toContain(variant);
+        }
+        expect(res.removedPaths).toContain(real000);
+        expect(existsSync(real000)).toBe(false);
+        expect(store.listTracked().map((e) => e.sessionId).sort((a, b) => a - b)).toEqual([
+          ...variants.map((_, idx) => 100 + idx),
+          201,
+        ]);
+
+        expect(lstatSync(external500).mode & 0o777).toBe(0o500);
+        expect(lstatSync(external000).mode & 0o777).toBe(0o000);
+        expect(readFileSync(join(external500, "keep.txt"), "utf8")).toBe("safe-500");
+        chmodSync(external000, 0o700);
+        expect(readFileSync(join(external000, "keep.txt"), "utf8")).toBe("safe-000");
+        chmodSync(external000, 0o000);
+      } finally {
+        for (const p of [external500, external000, real000]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
 });

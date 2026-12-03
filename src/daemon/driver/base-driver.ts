@@ -24,6 +24,7 @@ import {
   STDIO_DRAIN_MS,
   USAGE_PUSH_MS,
   backgroundTasksKilledNote,
+  isSandboxDriverErrorCode,
   notFoundCode,
   type AgentSessionPatch,
   type AgentSessionRow,
@@ -828,7 +829,7 @@ export abstract class BaseSessionDriver<
       try {
         files = await this.opts.prepareLaunch(row);
       } catch (error) {
-        if (error instanceof DriverError && error.code === "session_ended") throw error;
+        if (error instanceof DriverError && (error.code === "session_ended" || isSandboxDriverErrorCode(error.code))) throw error;
         throw new DriverError("spawn_failed", `prepareLaunch failed: ${errorMessage(error)}`, this.vendor);
       }
       row = this.store(st);

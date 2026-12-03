@@ -40,6 +40,9 @@ on:
       - "src/daemon/worktree-cleanup.ts"
       - "src/daemon/worktree-cleanup.test.ts"
       - "src/hub/**"
+      - "src/shared/describe-failure.test.ts"
+      - "src/shared/driver.ts"
+      - "src/shared/errors.ts"
       - "src/shared/hub-env.ts"
       - "src/shared/hub.ts"
       - "src/shared/limits.ts"
@@ -100,6 +103,9 @@ on:
       - "src/daemon/worktree-cleanup.ts"
       - "src/daemon/worktree-cleanup.test.ts"
       - "src/hub/**"
+      - "src/shared/describe-failure.test.ts"
+      - "src/shared/driver.ts"
+      - "src/shared/errors.ts"
       - "src/shared/hub-env.ts"
       - "src/shared/hub.ts"
       - "src/shared/limits.ts"
@@ -227,12 +233,14 @@ jobs:
       - name: Run cross-platform core unit tests on Windows
         run: >-
           pnpm exec vitest run --project=node
+          src/shared/describe-failure.test.ts
           src/shared/paths.test.ts
           src/shared/write-scope.test.ts
           src/shared/readonly-mcp-gating.acceptance.test.ts
           src/daemon/driver/npx-service.test.ts
           src/daemon/driver/npm-config.test.ts
           src/daemon/driver/mcp-annotations.acceptance.test.ts
+          src/daemon/driver/win32-readonly-boundary.test.ts
           src/vendors/readonly-mcp-gating.acceptance.test.ts
           src/shared/readonly-policy.test.ts
           src/shared/vendor-guard.test.ts

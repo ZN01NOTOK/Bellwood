@@ -248,7 +248,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
       const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
         readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
-      if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
+      if (!sandbox.ok) throw new DriverError(sandbox.code, sandbox.message, vendor);
     }
     const sideChatMemory = resolveSideChatMemory();
     if (role === "worker" && !isSideChat) options.sideChatMemory?.ensureRoot();

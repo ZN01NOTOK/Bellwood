@@ -289,6 +289,24 @@ process.exit(code);
     expect(virtualPlan.testFiles).toContain("src/web/message-list-virtual.test.tsx");
     expect(virtualPlan.testFiles).toContain("src/web/stick-to-bottom.test.tsx");
     expect(virtualPlan.testFiles).toContain("src/web/App.test.tsx");
+
+    const messageListPlan = selectFastLocalTests({ changedFiles: ["src/web/components/MessageList.tsx"], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+    expect(messageListPlan.testFiles).toContain("src/web/stick-to-bottom.test.tsx");
+  });
+
+  it("selects user-blocker, ask, and task-graph-app suites when GraphCanvas or ActiveTab changes", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    for (const source of ["src/web/components/GraphCanvas.tsx", "src/web/components/ActiveTab.tsx"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/web/user-blocker.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/ask.test.tsx");
+      expect(plan.testFiles, source).toContain("src/web/task-graph-app.test.tsx");
+    }
+    const blockerPlan = selectFastLocalTests({ changedFiles: ["src/web/components/UserBlockerCard.tsx"], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+    expect(blockerPlan.testFiles).toContain("src/web/user-blocker.test.tsx");
   });
 
 });

@@ -126,3 +126,16 @@ export function deleteLegacyPendingSessionSend(db: Db, sessionId: SessionId, mes
     sessionId,
   );
 }
+
+export function promotePendingSessionSends(db: Db, sessionId: SessionId, now: number): number {
+  return db.run(
+    `UPDATE actions
+     SET next_attempt_at = ?, updated_at = ?
+     WHERE type = 'session.send' AND status = 'pending' AND attempts = 0 AND next_attempt_at > ?
+       AND json_extract(params, '$.sessionId') = ?`,
+    now,
+    now,
+    now,
+    sessionId,
+  ).changes;
+}

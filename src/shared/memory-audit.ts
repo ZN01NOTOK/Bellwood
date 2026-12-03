@@ -2,6 +2,7 @@ import { utf8Bytes } from "./domain.ts";
 import {
   MEMORY_ENTRY_MAX_BYTES,
   MEMORY_FILE_MAX_BYTES,
+  MEMORY_FINDING_CLI_ITEMS_PER_KIND,
   MEMORY_HEADING_MAX_BYTES,
   MEMORY_MAX_FILES,
   MEMORY_PM_TREE_MAX_BYTES,
@@ -31,6 +32,18 @@ export type MemoryFinding =
   | { readonly kind: "file_too_large"; readonly path: string; readonly bytes: number; readonly limit: number }
   | { readonly kind: "tree_over_budget"; readonly bytes: number; readonly limit: number }
   | { readonly kind: "tree_over_count"; readonly count: number; readonly limit: number };
+
+export type MemoryFindingKind = MemoryFinding["kind"];
+
+export interface MemoryFindingGroupOf<K extends MemoryFindingKind> {
+  readonly kind: K;
+  readonly blocksAgentWrite: boolean;
+  readonly findings: readonly Extract<MemoryFinding, { readonly kind: K }>[];
+}
+
+export type MemoryFindingGroup<K extends MemoryFindingKind = MemoryFindingKind> = K extends MemoryFindingKind
+  ? MemoryFindingGroupOf<K>
+  : never;
 
 export interface MemoryRulePolicy {
   readonly scope: "resident" | "entry" | "tree";
@@ -333,15 +346,87 @@ export function formatMemoryBytes(bytes: number, locale: "zh" | "en" = "en"): st
   return Number.isInteger(mb) ? `${mb} MB` : `${Number(mb.toFixed(2))} MB`;
 }
 
+type FindingBuckets = { [K in MemoryFindingKind]: Extract<MemoryFinding, { readonly kind: K }>[] };
+
+function emptyBuckets(): FindingBuckets {
+  return {
+    resident_over_budget: [],
+    loose_text: [],
+    entry_too_long: [],
+    entry_untagged: [],
+    until_bad_date: [],
+    until_too_far: [],
+    until_expired: [],
+    file_not_indexed: [],
+    file_too_large: [],
+    tree_over_budget: [],
+    tree_over_count: [],
+  };
+}
+
+export function groupMemoryFindings(findings: readonly MemoryFinding[]): readonly MemoryFindingGroup[] {
+  if (findings.length === 0) return [];
+  const buckets = emptyBuckets();
+  for (const finding of findings) {
+    switch (finding.kind) {
+      case "resident_over_budget":
+        buckets.resident_over_budget.push(finding);
+        break;
+      case "loose_text":
+        buckets.loose_text.push(finding);
+        break;
+      case "entry_too_long":
+        buckets.entry_too_long.push(finding);
+        break;
+      case "entry_untagged":
+        buckets.entry_untagged.push(finding);
+        break;
+      case "until_bad_date":
+        buckets.until_bad_date.push(finding);
+        break;
+      case "until_too_far":
+        buckets.until_too_far.push(finding);
+        break;
+      case "until_expired":
+        buckets.until_expired.push(finding);
+        break;
+      case "file_not_indexed":
+        buckets.file_not_indexed.push(finding);
+        break;
+      case "file_too_large":
+        buckets.file_too_large.push(finding);
+        break;
+      case "tree_over_budget":
+        buckets.tree_over_budget.push(finding);
+        break;
+      case "tree_over_count":
+        buckets.tree_over_count.push(finding);
+        break;
+      default: {
+        const _exhaustive: never = finding;
+        throw new Error(`Unexpected finding: ${String(_exhaustive)}`);
+      }
+    }
+  }
+  const groups: MemoryFindingGroup[] = [];
+  for (const kind of Object.keys(MEMORY_RULES) as MemoryFindingKind[]) {
+    const list = buckets[kind];
+    if (list.length > 0) {
+      groups.push({ kind, blocksAgentWrite: MEMORY_RULES[kind].blocksAgentWrite, findings: list } as MemoryFindingGroup);
+    }
+  }
+  return groups;
+}
+
 export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en"): string {
   if (locale === "zh") {
     switch (finding.kind) {
       case "resident_over_budget":
-        return `全文 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}`;
+        return `全文 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}：精简结论，把长细节挪到记忆目录文件并用 - [index] 做什么前先读 <文件> 索引`;
       case "loose_text":
-        return `第 ${finding.line} 行是条目外正文或超长标题（${formatMemoryBytes(finding.bytes, "zh")}，标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节）：并入上面条目、删掉，或把细节挪到记忆目录的文件里再加一条 [index]`;
+        return `第 ${finding.line} 行是条目外正文或超长标题（${formatMemoryBytes(finding.bytes, "zh")}，标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节）：并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`;
       case "entry_too_long":
-        return `第 ${finding.line} 行条目 ${formatMemoryBytes(finding.bytes, "zh")}，单条上限 ${formatMemoryBytes(finding.limit, "zh")}：只写结论，为什么写进 --reason，细节挪到记忆目录的文件里再加一条 [index]`;
+        return `第 ${finding.line} 行条目 ${formatMemoryBytes(finding.bytes, "zh")}，单条上限 ${formatMemoryBytes(finding.limit, "zh")}：只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`;
       case "entry_untagged":
         return `第 ${finding.line} 行没有开头标记：用 [rule]、[index] 或 [until YYYY-MM-DD]（旧标记映射：[user] 和 [feedback] 改 [rule]，[reference] 改 [index]，[project] 改 [until YYYY-MM-DD] 或 [rule]）`;
       case "until_bad_date":
@@ -351,7 +436,7 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
       case "until_expired":
         return `第 ${finding.line} 行 [until ${finding.day}] 已过期：还成立就改日期，不成立就删`;
       case "file_not_indexed":
-        return `文件 ${finding.path} 没有被记忆索引：在记忆里加一条 [index] ${finding.path}，或删掉无用文件`;
+        return `文件 ${finding.path} 没有被记忆索引：加一条 - [index] 做什么前先读 ${finding.path}，或删掉无用文件`;
       case "file_too_large":
         return `文件 ${finding.path} 有 ${formatMemoryBytes(finding.bytes, "zh")}，单文件上限 ${formatMemoryBytes(finding.limit, "zh")}：拆分或精简`;
       case "tree_over_budget":
@@ -362,11 +447,11 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
   }
   switch (finding.kind) {
     case "resident_over_budget":
-      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit`;
+      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit: keep only conclusions, move long details to a memory file, and add - [index] Read <file> before <task>`;
     case "loose_text":
-      return `Line ${finding.line} is text outside an entry or a heading over ${MEMORY_HEADING_MAX_BYTES} B (${formatMemoryBytes(finding.bytes, "en")}): merge it into the entry above, delete it, or move the detail into a memory file behind an [index] line`;
+      return `Line ${finding.line} is text outside an entry or a heading over ${MEMORY_HEADING_MAX_BYTES} B (${formatMemoryBytes(finding.bytes, "en")}): merge it into the entry above, delete it, or move detail to a memory file behind - [index] Read <file> before <task>`;
     case "entry_too_long":
-      return `Line ${finding.line} entry is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): keep only the rule, put the reason in --reason, and move detail to a file behind an [index] line`;
+      return `Line ${finding.line} entry is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> before <task>`;
     case "entry_untagged":
       return `Line ${finding.line} has no leading tag: use [rule], [index], or [until YYYY-MM-DD] (legacy mapping: [user] and [feedback] -> [rule], [reference] -> [index], [project] -> [until YYYY-MM-DD] or [rule])`;
     case "until_bad_date":
@@ -376,7 +461,7 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
     case "until_expired":
       return `Line ${finding.line} [until ${finding.day}] has expired: update the date if still true, or delete it`;
     case "file_not_indexed":
-      return `File ${finding.path} is not indexed: add an [index] ${finding.path} line or delete the unused file`;
+      return `File ${finding.path} is not indexed: add - [index] Read ${finding.path} before <task>, or delete the unused file`;
     case "file_too_large":
       return `File ${finding.path} is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): split or trim it`;
     case "tree_over_budget":
@@ -386,8 +471,135 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
   }
 }
 
-export function formatMemoryFindings(findings: readonly MemoryFinding[], locale: "zh" | "en"): string {
-  return findings.map((f) => `- ${formatMemoryFinding(f, locale)}`).join("\n");
+function formatGroupMeta(
+  group: MemoryFindingGroup,
+  locale: "zh" | "en",
+): { header: string; items: readonly string[] } | null {
+  const n = group.findings.length;
+  switch (group.kind) {
+    case "resident_over_budget":
+    case "tree_over_budget":
+    case "tree_over_count":
+      return null;
+    case "loose_text":
+      return locale === "zh"
+        ? {
+            header: `条目外正文或超长标题（${n} 处）：标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节；并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${formatMemoryBytes(f.bytes, "zh")}）`),
+          }
+        : {
+            header: `Text outside entries or long headings (${n}): headings limit ${MEMORY_HEADING_MAX_BYTES} B; merge into the entry above, delete, or move detail to a memory file behind - [index] Read <file> before <task>`,
+            items: group.findings.map((f) => `Line ${f.line} (${formatMemoryBytes(f.bytes, "en")})`),
+          };
+    case "entry_too_long": {
+      const limit = group.findings[0]!.limit;
+      return locale === "zh"
+        ? {
+            header: `单条超长（${n} 处）：单条上限 ${formatMemoryBytes(limit, "zh")}；只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${formatMemoryBytes(f.bytes, "zh")}）`),
+          }
+        : {
+            header: `Entries over limit (${n}): limit ${formatMemoryBytes(limit, "en")}; keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> before <task>`,
+            items: group.findings.map((f) => `Line ${f.line} (${formatMemoryBytes(f.bytes, "en")})`),
+          };
+    }
+    case "entry_untagged":
+      return locale === "zh"
+        ? {
+            header: `缺少开头标记（${n} 处）：用 [rule]、[index] 或 [until YYYY-MM-DD]（旧标记映射：[user] 和 [feedback] 改 [rule]，[reference] 改 [index]，[project] 改 [until YYYY-MM-DD] 或 [rule]）`,
+            items: group.findings.map((f) => `第 ${f.line} 行`),
+          }
+        : {
+            header: `Missing leading tags (${n}): use [rule], [index], or [until YYYY-MM-DD] (legacy mapping: [user] and [feedback] -> [rule], [reference] -> [index], [project] -> [until YYYY-MM-DD] or [rule])`,
+            items: group.findings.map((f) => `Line ${f.line}`),
+          };
+    case "until_bad_date":
+      return locale === "zh"
+        ? {
+            header: `[until] 日期格式不对（${n} 处）：改成有效的 YYYY-MM-DD`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${f.raw === "" ? "空日期" : f.raw}）`),
+          }
+        : {
+            header: `Invalid [until] dates (${n}): use a valid YYYY-MM-DD date`,
+            items: group.findings.map((f) => `Line ${f.line} (${f.raw === "" ? "empty" : f.raw})`),
+          };
+    case "until_too_far": {
+      const limit = group.findings[0]!.limit;
+      return locale === "zh"
+        ? {
+            header: `[until] 超过 ${limit} 天上限（${n} 处）：缩短到 ${limit} 天内，或长期有效的改成 [rule]`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${f.day}）`),
+          }
+        : {
+            header: `[until] dates over ${limit} days (${n}): shorten to within ${limit} days or change durable rules to [rule]`,
+            items: group.findings.map((f) => `Line ${f.line} (${f.day})`),
+          };
+    }
+    case "until_expired":
+      return locale === "zh"
+        ? {
+            header: `[until] 已过期（${n} 处）：还成立就改日期，不成立就删`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${f.day}）`),
+          }
+        : {
+            header: `Expired [until] entries (${n}): update the date if still true, or delete`,
+            items: group.findings.map((f) => `Line ${f.line} (${f.day})`),
+          };
+    case "file_not_indexed":
+      return locale === "zh"
+        ? {
+            header: `未索引文件（${n} 个）：加一条 - [index] 做什么前先读 <文件>，或删掉无用文件`,
+            items: group.findings.map((f) => f.path),
+          }
+        : {
+            header: `Unindexed memory files (${n}): add - [index] Read <file> before <task>, or delete unused files`,
+            items: group.findings.map((f) => f.path),
+          };
+    case "file_too_large": {
+      const limit = group.findings[0]!.limit;
+      return locale === "zh"
+        ? {
+            header: `单文件超限（${n} 个）：单文件上限 ${formatMemoryBytes(limit, "zh")}；拆分或精简`,
+            items: group.findings.map((f) => `${f.path}（${formatMemoryBytes(f.bytes, "zh")}）`),
+          }
+        : {
+            header: `Memory files over limit (${n}): limit ${formatMemoryBytes(limit, "en")}; split or trim`,
+            items: group.findings.map((f) => `${f.path} (${formatMemoryBytes(f.bytes, "en")})`),
+          };
+    }
+  }
+}
+
+export function formatMemoryFindings(
+  findings: readonly MemoryFinding[],
+  locale: "zh" | "en",
+  options?: { readonly maxItemsPerKind?: number },
+): string {
+  const cap = Math.max(0, Math.floor(options?.maxItemsPerKind ?? MEMORY_FINDING_CLI_ITEMS_PER_KIND));
+  const lines: string[] = [];
+  for (const group of groupMemoryFindings(findings)) {
+    const meta = group.findings.length > 1 ? formatGroupMeta(group, locale) : null;
+    if (meta === null) {
+      for (const finding of group.findings) lines.push(`- ${formatMemoryFinding(finding, locale)}`);
+      continue;
+    }
+    lines.push(`- ${meta.header}`);
+    const total = meta.items.length;
+    if (total <= cap) {
+      lines.push(locale === "zh" ? `  涉及：${meta.items.join("、")}` : `  Items: ${meta.items.join(", ")}`);
+    } else if (cap === 0) {
+      lines.push(locale === "zh" ? `  （共 ${total} 项已折叠）` : `  (${total} items folded)`);
+    } else {
+      const shown = meta.items.slice(0, cap);
+      const rest = total - cap;
+      lines.push(
+        locale === "zh"
+          ? `  前 ${cap} 项：${shown.join("、")}（其余 ${rest} 项已折叠，共 ${total} 项）`
+          : `  First ${cap}: ${shown.join(", ")} (${rest} more folded, ${total} total)`,
+      );
+    }
+  }
+  return lines.join("\n");
 }
 
 export function formatMemoryWriteRejection(findings: readonly MemoryFinding[], locale: "zh" | "en" = "zh"): string {

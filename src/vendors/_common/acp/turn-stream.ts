@@ -48,6 +48,7 @@ export function resetTurnBuffers(st: AcpSessionState, proc: AcpProc): void {
   proc.activeTools.clear();
   st.turnInterrupted = false;
   st.stopRequested = false;
+  st.steerInterruptPending = false;
   st.cancelSent = false;
 }
 

@@ -1402,7 +1402,9 @@ it("keeps memory tree rows and audit views stable until tree or indexed state ch
   expect(indexedRows.find((r) => r.path === "notes/a/b.md")?.indexed).toBe(true);
 
   const audit = memoryAuditViewOf("pm", baseResident, items, today);
+  expect(audit.groups).toHaveLength(1);
   expect(memoryAuditViewOf("pm", baseResident, items, today)).toBe(audit);
+  expect(memoryAuditViewOf("pm", baseResident, items, today).groups).toBe(audit.groups);
   expect(memoryAuditViewOf("pm", `${baseResident}\n- [index] notes/a/b.md: details`, items, today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, [...items], today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, null, today)).toBe(memoryAuditViewOf("pm", baseResident, null, today));

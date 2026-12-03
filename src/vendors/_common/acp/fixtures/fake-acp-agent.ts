@@ -51,6 +51,7 @@ export interface FakeAcpTurnScript {
   commandsUpdate?: Array<{ name: string; description: string; hint?: string }>;
   usageUpdate?: { used: number; size: number };
   waitForCancel?: boolean;
+  cancelGateFile?: string;
   ignoreCancel?: boolean;
   /** Emits a duplicate failed tool_call_update after session/prompt resolves on cancel, matching real agy 1.5.18. */
   postCancelToolUpdate?: FakeAcpToolStep;
@@ -497,7 +498,12 @@ async function endScriptedTurn(
       await new Promise(() => {});
     }
     await sleepWithAbort(turnScript.sleepMs ?? 30_000, cancelCtrl.signal);
-    return { stopReason: "cancelled" };
+    if (turnScript.cancelGateFile) {
+      while (!existsSync(turnScript.cancelGateFile)) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    return { stopReason: turnScript.stopReason ?? "cancelled" };
   }
 
   if (turnScript.sleepMs) {

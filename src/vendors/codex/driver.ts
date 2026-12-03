@@ -152,7 +152,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
         if (outcome === "written") return { kind: "written", midTurn: true };
         if (outcome === "cancelled") return { kind: "cancelled" };
       } else {
-        st.pending.push(entry);
+        this.enqueuePending(st, entry);
       }
     }
     await this.pump(st);

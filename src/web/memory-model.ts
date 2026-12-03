@@ -5,10 +5,10 @@ import {
   MEMORY_PM_TREE_MAX_BYTES,
   MEMORY_RESIDENT_MAX_BYTES,
   MEMORY_ROLE_TREE_MAX_BYTES,
-  MEMORY_RULES,
   PM_MEMORY_SOFT_WARN_RATIO,
   auditMemory,
   formatMemoryBytes,
+  groupMemoryFindings,
   isMemoryFileIndexed,
   isMemoryHeadingLine,
   memoryOwnerKey,
@@ -16,6 +16,8 @@ import {
   type MemoryAudit,
   type MemoryFileDetail,
   type MemoryFinding,
+  type MemoryFindingGroup,
+  type MemoryFindingKind,
   type MemoryOwner,
   type MemoryTreeItem,
   type MemoryTreeResponse,
@@ -34,12 +36,21 @@ export interface MemoryMeter {
   readonly label: string;
 }
 
-export interface MemoryFindingItem {
+export interface MemoryFindingDetailItem {
   readonly key: string;
   readonly finding: MemoryFinding;
-  readonly text: string;
+  readonly label: string;
   readonly line: number | null;
+}
+
+export interface MemoryFindingGroupView {
+  readonly kind: MemoryFindingKind;
   readonly blocksAgentWrite: boolean;
+  readonly label: string;
+  readonly hint: string | null;
+  readonly count: number;
+  readonly expandable: boolean;
+  readonly items: readonly MemoryFindingDetailItem[];
 }
 
 export interface MemoryAuditView {
@@ -47,7 +58,7 @@ export interface MemoryAuditView {
   readonly meter: MemoryMeter;
   readonly blockingCount: number;
   readonly warningCount: number;
-  readonly items: readonly MemoryFindingItem[];
+  readonly groups: readonly MemoryFindingGroupView[];
 }
 
 export type MemoryFileCollision =
@@ -128,7 +139,7 @@ export function formatWebMemoryFinding(finding: MemoryFinding, resident?: string
     case "until_expired":
       return `Line ${finding.line}: [until ${finding.day}] expired; update the date or remove it`;
     case "file_not_indexed":
-      return `${finding.path} is not indexed; add an [index] line or delete it`;
+      return `${finding.path} is not indexed; add a - [index] line describing when to read it, or delete it`;
     case "file_too_large":
       return `${finding.path} is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}); split or trim it`;
     case "tree_over_budget":
@@ -168,16 +179,123 @@ export function memoryFilePathCollision(path: string, rows: readonly MemoryTreeR
   return null;
 }
 
-export function findingItemOf(finding: MemoryFinding, index: number, resident?: string): MemoryFindingItem {
-  const line = "line" in finding ? finding.line : null;
-  const suffix = line !== null ? String(line) : "path" in finding ? finding.path : String(index);
-  return {
-    key: `${finding.kind}:${suffix}:${index}`,
-    finding,
-    text: formatWebMemoryFinding(finding, resident),
-    line,
-    blocksAgentWrite: MEMORY_RULES[finding.kind].blocksAgentWrite,
-  };
+function formatWebFindingDetail(finding: MemoryFinding, resident?: string): string {
+  switch (finding.kind) {
+    case "resident_over_budget":
+    case "tree_over_budget":
+    case "tree_over_count":
+      return formatWebMemoryFinding(finding, resident);
+    case "loose_text":
+      if (resident !== undefined && isMemoryHeadingLine(lineTextAt(resident, finding.line))) {
+        return `Line ${finding.line}: heading ${formatMemoryBytes(finding.bytes, "en")} (limit ${MEMORY_HEADING_MAX_BYTES} B)`;
+      }
+      return `Line ${finding.line}: text outside an entry`;
+    case "entry_too_long":
+      return `Line ${finding.line}: ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")})`;
+    case "entry_untagged":
+      return `Line ${finding.line}`;
+    case "until_bad_date":
+      return finding.raw === "" ? `Line ${finding.line}: [until]` : `Line ${finding.line}: [until ${finding.raw}]`;
+    case "until_too_far":
+    case "until_expired":
+      return `Line ${finding.line}: [until ${finding.day}]`;
+    case "file_not_indexed":
+      return finding.path;
+    case "file_too_large":
+      return `${finding.path} (${formatMemoryBytes(finding.bytes, "en")})`;
+  }
+}
+
+function groupLabelAndHint(group: MemoryFindingGroup, resident?: string): { label: string; hint: string | null } {
+  switch (group.kind) {
+    case "resident_over_budget":
+    case "tree_over_budget":
+    case "tree_over_count":
+      return { label: formatWebMemoryFinding(group.findings[0]!, resident), hint: null };
+    case "loose_text":
+      return {
+        label: "Text outside entries",
+        hint: `Start entries with - [rule], - [index], or - [until YYYY-MM-DD], and keep headings within ${MEMORY_HEADING_MAX_BYTES} B.`,
+      };
+    case "entry_too_long":
+      return {
+        label: `Entries over ${formatMemoryBytes(group.findings[0]!.limit, "en")}`,
+        hint: "Keep only the rule here and move detail to a memory file behind - [index].",
+      };
+    case "entry_untagged":
+      return {
+        label: "Missing leading tags",
+        hint: "Start each entry with [rule], [index], or [until YYYY-MM-DD].",
+      };
+    case "until_bad_date":
+      return {
+        label: "Invalid [until] dates",
+        hint: "Use a valid YYYY-MM-DD date.",
+      };
+    case "until_too_far":
+      return {
+        label: `[until] dates over ${group.findings[0]!.limit} days`,
+        hint: `Shorten to within ${group.findings[0]!.limit} days or change durable rules to [rule].`,
+      };
+    case "until_expired":
+      return {
+        label: "Expired [until] entries",
+        hint: "Update the date if still true, or remove the entry.",
+      };
+    case "file_not_indexed":
+      return {
+        label: "Unindexed memory files",
+        hint: "Add a - [index] line describing when to read the file, or delete it.",
+      };
+    case "file_too_large":
+      return {
+        label: `Memory files over ${formatMemoryBytes(group.findings[0]!.limit, "en")}`,
+        hint: "Split or trim these files.",
+      };
+  }
+}
+
+export function buildWebMemoryFindingGroups(
+  findings: readonly MemoryFinding[],
+  resident?: string,
+): readonly MemoryFindingGroupView[] {
+  return groupMemoryFindings(findings).map((group) => {
+    const expandable = group.findings.length > 1;
+    if (!expandable) {
+      const single = group.findings[0]!;
+      const label = formatWebMemoryFinding(single, resident);
+      const line = "line" in single ? single.line : null;
+      const suffix = line !== null ? String(line) : "path" in single ? single.path : "0";
+      return {
+        kind: group.kind,
+        blocksAgentWrite: group.blocksAgentWrite,
+        label,
+        hint: null,
+        count: 1,
+        expandable: false,
+        items: [{ key: `${single.kind}:${suffix}:0`, finding: single, label, line }],
+      };
+    }
+    const { label, hint } = groupLabelAndHint(group, resident);
+    return {
+      kind: group.kind,
+      blocksAgentWrite: group.blocksAgentWrite,
+      label,
+      hint,
+      count: group.findings.length,
+      expandable: true,
+      items: group.findings.map((finding, index) => {
+        const line = "line" in finding ? finding.line : null;
+        const suffix = line !== null ? String(line) : "path" in finding ? finding.path : String(index);
+        return {
+          key: `${finding.kind}:${suffix}:${index}`,
+          finding,
+          label: formatWebFindingDetail(finding, resident),
+          line,
+        };
+      }),
+    };
+  });
 }
 
 function buildAuditView(
@@ -187,17 +305,17 @@ function buildAuditView(
   today: LocalDay,
 ): MemoryAuditView {
   const audit = auditMemory({ owner: ownerKind, resident, tree, today });
-  const items = audit.findings.map((finding, index) => findingItemOf(finding, index, resident));
+  const groups = buildWebMemoryFindingGroups(audit.findings, resident);
   let blockingCount = 0;
-  for (const item of items) {
-    if (item.blocksAgentWrite) blockingCount++;
+  for (const group of groups) {
+    if (group.blocksAgentWrite) blockingCount += group.count;
   }
   return {
     audit,
     meter: memoryMeterOf(audit.residentBytes, MEMORY_RESIDENT_MAX_BYTES),
     blockingCount,
-    warningCount: items.length - blockingCount,
-    items,
+    warningCount: audit.findings.length - blockingCount,
+    groups,
   };
 }
 

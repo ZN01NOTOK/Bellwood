@@ -1,7 +1,7 @@
 import type { AgentSeatKind } from "./agent-seat.ts";
 import { HUB_CHECKLIST_COMMAND } from "./hub-checklist.ts";
 import { STDIN_SHELL_NOTE, type HubCommand } from "./hub.ts";
-import { WORKER_LOG_DEFAULT_STEPS, WORKER_SEND_MAX_TOKENS } from "./limits.ts";
+import { MEMORY_ENTRY_MAX_BYTES, MEMORY_RESIDENT_MAX_BYTES, WORKER_LOG_DEFAULT_STEPS, WORKER_SEND_MAX_TOKENS } from "./limits.ts";
 import { HUB_COMMAND as HUB } from "./names.ts";
 import { TASK_GRAPH_SKILL_NAME } from "./task-graph-skill.ts";
 import { vendorSpec, type AgentVendor } from "./vendors.ts";
@@ -71,10 +71,10 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["memory.show", "memory.set"],
     seats: ["pm"],
     usage: () => `
-  - \`${HUB} memory show\`：输出记忆原文
-  - \`${HUB} memory set --reason "<为什么改>" --stdin\`：写回改完的**完整**记忆，马上生效，聊过的不会丢`,
-    what: "你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 `--reason`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。",
-    when: "用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 `show`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。",
+  - \`${HUB} memory show\`：看正文与体检
+  - \`${HUB} memory set --reason "<理由>" --stdin\`：写回**完整**记忆（马上生效）`,
+    what: `跨会话长期记忆（${MEMORY_RESIDENT_MAX_BYTES / 1024} KB、单条 ${MEMORY_ENTRY_MAX_BYTES} B），每条以 \`- [rule]\`、\`- [index]\` 或 \`- [until YYYY-MM-DD]\` 开头，只写结论、理由放 \`--reason\`；长材料存记忆目录，写 \`- [index] 做什么前先读 <文件>\`。`,
+    when: "记长期规矩、有时效事实或文件入口，改前先 `show`。Worker 读不到，要它守的写进任务说明、角色或项目规矩文件。",
     visible: "资料页的 Memory，用户能看、改和撤销。",
   },
   {
@@ -83,9 +83,9 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["role.list", "role.show", "role.set", "role.remove"],
     seats: ["pm"],
     usage: () => `\`${HUB} role list|show|set|remove\`，参数见 \`${HUB} help role\``,
-    what: "按角色名保存一类 Worker 的记忆；派活传 `--role <名>` 或步骤写 `role`。",
+    what: "按角色存同类 Worker 记忆（同记忆格式），`--summary` 写何时选用；有匹配角色时派活传 `--role <名>` 或步骤写 `role`。",
     when: "同类 Worker 反复守同一套规矩时；改前先 `show`。",
-    visible: "资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。",
+    visible: "资料页的 Worker roles，可看改、恢复并配私有环境变量。",
   },
   {
     id: "router",

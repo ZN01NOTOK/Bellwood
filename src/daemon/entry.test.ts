@@ -12,7 +12,7 @@ import {
   buildSupervisorHarnessSwiftSource, MACOS_SUPERVISOR_TEST_TIMEOUT_MS, runTrackedSupervisorHarness, writeFastSupervisorContract,
 } from "../../test/macos-supervisor-harness.ts";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
-import { API_PATHS, CREDENTIAL_REVISION_CACHE_TTL_MS, DAEMON_LOG_MAX_BYTES, ENV_HOME, ENV_PORT, LOG_PREFIX, VENDOR_LIST } from "../shared/index.ts";
+import { API_PATHS, CREDENTIAL_REVISION_CACHE_TTL_MS, DAEMON_LOG_MAX_BYTES, ENV_HOME, ENV_PORT, LOG_PREFIX, RELAUNCH_NOTE, VENDOR_LIST } from "../shared/index.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
 import { resolveHubPaths } from "../shared/paths.ts";
 import { startDaemon, type RunningDaemon } from "./daemon.ts";
@@ -941,7 +941,7 @@ describe("守护进程启动失败：终端上的输出", () => {
       { timeout: 5_000, interval: 50 },
     );
     const logLines = readFileSync(logFile, "utf8");
-    expect(logLines).not.toContain("你的设置（文件夹、管着的项目、模型或思考程度）刚更新过");
+    expect(logLines).not.toContain(RELAUNCH_NOTE);
   }, 30_000);
 
   it("drains in-flight credential refresh on daemon.stop() without touching closed SQLite", async () => {

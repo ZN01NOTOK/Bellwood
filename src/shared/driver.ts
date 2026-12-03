@@ -28,6 +28,8 @@ export interface DriverSendInput {
    * otherwise keeps it queued until the next batch the session sends, which then carries it ahead of its own text.
    */
   rider?: true;
+  /** Non-steer drivers cancel the active turn and continue on the same session with this input. */
+  interruptIfBusy?: true;
 }
 
 export type DriverSendResult = { kind: "written"; midTurn?: true } | { kind: "queued" } | { kind: "cancelled" } | { kind: "rejected" };
@@ -35,7 +37,7 @@ export type DriverSendResult = { kind: "written"; midTurn?: true } | { kind: "qu
 export const RESTART_RECOVERY_NOTE = "【系统】守护进程重启，你上一轮被打断了。请先看一下工作区现在的状态，再接着做。";
 export const RESEND_NOTE = "【系统】下面这条消息之前可能已经发给过你。如果你已经处理过这条，忽略它。";
 // Never point at the system prompt: claude --resume keeps the original one, which may list stale projects.
-export const RELAUNCH_NOTE = `【系统】你的设置（文件夹、管着的项目、模型或思考程度）刚更新过，已经按新设置重新启动。系统提示词里的项目和文件夹可能是旧的，最新的以 \`${HUB_COMMAND} status\`、\`${HUB_COMMAND} memory show\` 为准。`;
+export const RELAUNCH_NOTE = `【系统】你的设置（文件夹、管着的项目、模型、思考程度或角色）刚更新过，已经按新设置重新启动。系统提示词里的项目、文件夹和可用角色可能是旧的，最新的以 \`${HUB_COMMAND} status\`、\`${HUB_COMMAND} memory show\`、\`${HUB_COMMAND} role list\` 为准。`;
 export const CAPABILITY_RELAUNCH_NOTE = "【系统】可用的 Skill 或 MCP 有更新，会话已按最新能力设置续接。";
 const KILLED_NOTE_MAX_TASKS = 5;
 const KILLED_NOTE_MAX_DESC_CHARS = 80;
@@ -49,6 +51,8 @@ export function backgroundTasksKilledNote(reason: "relaunch" | "hold_max" | "sto
   return `【系统】${why}，正在跑的 ${descriptions.length} 个后台任务（${list}）被结束了，需要的话重新启动。`;
 }
 export const CRASH_RECOVERY_NOTE = "【系统】你的进程上一轮意外退出了，那一轮可能没做完。请先看一下工作区现在的状态，再接着做。";
+export const STEER_INTERRUPT_NOTE =
+  "【系统】你上一轮被下面这条新消息打断了（上一轮已完成的操作已保留，未完成的工具调用已中止）。请先按新消息调整或回应；如果原任务仍需继续，处理完后接着完成并照常汇报。";
 
 interface DriverEventBase {
   uuid?: string;
@@ -196,6 +200,7 @@ interface TurnEndedEvent extends DriverEventBase {
   ok: boolean;
   interrupted: boolean;
   shutdown?: true;
+  supersededBySteer?: true;
   messageIds: MessageId[];
   durationMs: number | null;
   error?: { subtype: string; message: string };
@@ -224,6 +229,7 @@ export interface SessionExitedEvent extends DriverEventBase {
   exitCode: number | null;
   signal: string | null;
   hadResult: boolean;
+  supersededBySteer?: true;
   messageIds: MessageId[];
 }
 

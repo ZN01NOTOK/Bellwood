@@ -78,7 +78,8 @@ export function onTurnCompleted(
   const turn = asObject(params.turn) ?? {};
   const status = typeof turn.status === "string" ? turn.status : "completed";
   const ok = status === "completed";
-  const interrupted = status === "interrupted" || st.turnInterrupted || st.stopRequested;
+  const wasUserStop = st.stopRequested;
+  const interrupted = status === "interrupted" || st.turnInterrupted || wasUserStop;
   const cause = untakenReleaseCause(proc.closing, interrupted);
   for (const b of unacked) {
     b.turnDone = true;
@@ -120,6 +121,6 @@ export function onTurnCompleted(
   host.emit(st.id, event);
   host.releaseUntaken(st, missed, cause, at);
   host.resolveInterrupt(st);
-  host.afterTurn(st, proc);
+  host.afterTurn(st, proc, { afterUserStop: wasUserStop });
   host.settled(st);
 }

@@ -14,8 +14,10 @@ import { PM_ARCHIVE_RETENTION_MS, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTI
 import { projectWorktreesDir, resolveHubPaths, workerWorktreePath } from "../shared/paths.ts";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
 import { startDaemon } from "./daemon.ts";
+import { createActionExecutor } from "./actions/index.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
 import { addWorktree } from "./git/index.ts";
+import { createReviewVerifyHandler, createSessionEndHandler } from "./handlers.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
 import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, registerManagedWorktreeRoot } from "./platform/index.ts";
@@ -1806,7 +1808,6 @@ describe("review detached worktree cleanup regressions", () => {
 
     const daemon = await startDaemon({ userHome, env, log: (line) => logs.push(line) });
     try {
-      // 1) Startup cleanup must remove rStartup immediately despite > batchLimit dirty branch worktrees before it.
       await vi.waitFor(
         () => {
           expect(existsSync(rStartupPath)).toBe(false);
@@ -1823,8 +1824,7 @@ describe("review detached worktree cleanup regressions", () => {
       const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
       const headers = { "content-type": "application/json", origin, cookie };
 
-      // 2) Ending an open review worker removes its detached worktree right away without waiting for the hourly tick.
-      const endRes = await fetch(`${origin}${API_PATHS.endWorker(rManualConvId)}`, { method: "POST", headers });
+      const endRes = await fetch(`${origin}${API_PATHS.endWorker(rManualConvId)}`, { method: "POST", headers: { origin, cookie } });
       expect(endRes.status).toBe(202);
       await vi.waitFor(
         () => {
@@ -1834,8 +1834,6 @@ describe("review detached worktree cleanup regressions", () => {
         { timeout: 5_000, interval: 50 },
       );
 
-      // 3) Canceling the task graph ends the active review step and removes its detached worktree right away,
-      // while the unmerged impl branch worktree and all dirty branch worktrees stay intact.
       const cancelRes = await fetch(`${origin}${API_PATHS.taskGraphCancel(graphId)}`, {
         method: "POST",
         headers,
@@ -1856,4 +1854,175 @@ describe("review detached worktree cleanup regressions", () => {
       await daemon.stop();
     }
   }, 30_000);
+
+  it("cleans review worktrees immediately after review PASS auto-finish, review FAIL takeover, and coalesced scheduleReviewCleanup without waiting for the hourly tick", async () => {
+    const graph = ledger.hubCall(pm.sessionId, "graph.create", {
+      title: "PASS and FAIL takeover cleanup",
+      specJson: JSON.stringify({
+        nodes: [
+          { key: "impl", title: "Implement" },
+          { key: "review", title: "Review", deps: ["impl"], review: true },
+        ],
+      }),
+    }).data.graph;
+
+    const probeOk = { workspace: { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false } };
+    const impl = ledger.hubCall(pm.sessionId, "worker.start", { title: "impl", task: "build", vendor: "claude", node: "impl", graphId: graph.id }, probeOk).data.worker;
+    const implWt = await addWorktree({ repoFolder: repo, worktreePath: impl.worktreePath!, branch: impl.branch! });
+    ledger.onWorktreeCreated(impl.id, implWt.baseCommit);
+    writeFileSync(join(impl.worktreePath!, "feature.ts"), "export const v = 1;\n");
+    git(impl.worktreePath!, "add", "-A");
+    git(impl.worktreePath!, "commit", "-q", "-m", "impl v1");
+    const implSha = git(repo, "rev-parse", impl.branch!);
+    ledger.hubCall(pm.sessionId, "worker.end", { workerId: impl.id });
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", impl.id);
+    ledger.hubCall(pm.sessionId, "graph.done", { graphId: graph.id, nodeKey: "impl", summary: "done" });
+
+    const cleanup = startWorktreeCleanup({
+      ledger,
+      worktreesDir,
+      intervalMs: 60 * 60 * 1000,
+      log: (line) => logs.push(line),
+      now: () => now,
+    });
+    const executor = createActionExecutor(db, ledger, { pollIntervalMs: 50 });
+    executor.register("worktree.create", async () => ({ kind: "done" }));
+    executor.register("session.start", async () => ({ kind: "done" }));
+    executor.register("session.send", async () => ({ kind: "done" }));
+    executor.register(
+      "review.verify",
+      createReviewVerifyHandler({
+        ledger,
+        observeReview: async () => ({ sha: implSha, remote: null, pr: null }),
+      }),
+    );
+    executor.register(
+      "session.end",
+      createSessionEndHandler({
+        driver: {
+          start: async () => {},
+          send: async () => ({ kind: "written" as const }),
+          end: async (sessionId) => {
+            db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", sessionId);
+          },
+        },
+        tokens: { revoke: () => {} },
+        ledger,
+        onSessionEnded: (sessionId) => {
+          if (ledger.isReviewWorktreeSession(sessionId)) cleanup.scheduleReviewCleanup();
+        },
+      }),
+    );
+    const unsub = ledger.onActionEnqueued(() => executor.wake());
+    executor.start();
+
+    const prepareReviewCheckout = async (worker: WorkerRecord): Promise<SessionId> => {
+      const wt = await addWorktree({ repoFolder: repo, worktreePath: worker.worktreePath!, branch: null, base: `refs/heads/${impl.branch!}` });
+      ledger.recordReviewSnapshot(worker.id, { sha: wt.baseCommit, local: wt.baseCommit, remote: null, pr: null });
+      ledger.onWorktreeCreated(worker.id, wt.baseCommit);
+      mkdirSync(join(worker.worktreePath!, "node_modules", "pkg"), { recursive: true });
+      writeFileSync(join(worker.worktreePath!, "node_modules", "pkg", "index.js"), "1\n");
+      writeFileSync(join(worker.worktreePath!, "review-scratch.txt"), "notes\n");
+      return db.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", worker.id)!.id;
+    };
+
+    const deliverReviewReport = (worker: WorkerRecord, sessionId: SessionId, verdict: "PASS" | "FAIL") => {
+      const msg = db.get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1", worker.workerConversationId)!;
+      const statusLine = verdict === "PASS" ? "做完了" : "有问题";
+      const reportText = [
+        "=== 汇报 ===",
+        `状态: ${statusLine}`,
+        `摘要: ${verdict}`,
+        "PR: 无",
+        "提交: 无",
+        `结论: ${verdict}`,
+        `验证提交: ${implSha}`,
+        "测试: ok",
+        "偏离: 无",
+        "交棒: 无",
+        "文件: 无",
+        verdict === "PASS" ? "问题: 无" : "问题: [Important] found defect",
+        "=== 汇报结束 ===",
+      ].join("\n");
+      ledger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [msg.id], at: now });
+      ledger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [msg.id], at: now });
+      ledger.applyDriverEvent(sessionId, { type: "agent.text", uuid: `rep-${worker.id}-${verdict}`, text: reportText, at: now });
+      ledger.applyDriverEvent(sessionId, { type: "turn.ended", ok: true, interrupted: false, durationMs: 10, messageIds: [msg.id], at: now });
+    };
+
+    try {
+      const revFail = ledger.hubCall(pm.sessionId, "worker.start", { title: "rev-1", task: "review", vendor: "claude", node: "review", graphId: graph.id }, probeOk).data.worker;
+      const revFailSession = await prepareReviewCheckout(revFail);
+      deliverReviewReport(revFail, revFailSession, "FAIL");
+      expect(existsSync(revFail.worktreePath!)).toBe(true);
+
+      const revPass = ledger.hubCall(pm.sessionId, "worker.start", { title: "rev-2", task: "re-review", vendor: "claude", node: "review", graphId: graph.id }, probeOk).data.worker;
+      const revPassSession = await prepareReviewCheckout(revPass);
+      await vi.waitFor(
+        () => {
+          expect(existsSync(revFail.worktreePath!)).toBe(false);
+          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(revFail.worktreePath!);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+      expect(existsSync(revPass.worktreePath!)).toBe(true);
+
+      deliverReviewReport(revPass, revPassSession, "PASS");
+      await vi.waitFor(
+        () => {
+          expect(existsSync(revPass.worktreePath!)).toBe(false);
+          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(revPass.worktreePath!);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+      expect(existsSync(impl.worktreePath!)).toBe(true);
+      expect(git(repo, "rev-parse", impl.branch!)).toBe(implSha);
+
+      const coal1 = await spawnReviewWorker(impl.branch!);
+      const coal2 = await spawnReviewWorker(impl.branch!);
+      endWorker(coal1.id);
+      cleanup.scheduleReviewCleanup();
+      endWorker(coal2.id);
+      cleanup.scheduleReviewCleanup();
+      await vi.waitFor(
+        () => {
+          expect(existsSync(coal1.worktreePath!)).toBe(false);
+          expect(existsSync(coal2.worktreePath!)).toBe(false);
+          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(coal1.worktreePath!);
+          expect(git(repo, "worktree", "list", "--porcelain")).not.toContain(coal2.worktreePath!);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+    } finally {
+      unsub();
+      await executor.stop();
+      await cleanup.stop();
+    }
+  }, 20_000);
+
+  it("cancels a pending scheduleReviewCleanup cleanly on stop without touching the ledger afterward", async () => {
+    let callsAfterStop = 0;
+    let stopped = false;
+    const stubLedger = {
+      listEndedWorktreeWorkers: () => {
+        if (stopped) callsAfterStop++;
+        return [];
+      },
+      isWorkerCleanable: () => {
+        if (stopped) callsAfterStop++;
+        return false;
+      },
+    };
+    const cleanup = createWorktreeCleanup({
+      ledger: stubLedger,
+      worktreesDir,
+      log: (line) => logs.push(line),
+      now: () => now,
+    });
+    cleanup.scheduleReviewCleanup();
+    stopped = true;
+    await cleanup.stop();
+    await new Promise<void>((r) => setImmediate(r));
+    expect(callsAfterStop).toBe(0);
+  });
 });

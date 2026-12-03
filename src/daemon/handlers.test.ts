@@ -395,6 +395,38 @@ describe("session.end 处理函数", () => {
     expect(trimEndedWorkerSteps).toHaveBeenCalledWith(4);
     expect(refreshSessionState).toHaveBeenCalledWith(4);
   });
+
+  it("awaits setup.cancelAndWait before driver.end and notifies onSessionEnded after refreshSessionState", async () => {
+    const { d, end, refreshSessionState } = deps();
+    const order: string[] = [];
+    const cancel = vi.fn(() => void order.push("cancel"));
+    let releaseSetup!: () => void;
+    const cancelAndWait = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push("cancelAndWait:start");
+          releaseSetup = () => {
+            order.push("cancelAndWait:done");
+            resolve();
+          };
+        }),
+    );
+    end.mockImplementationOnce(async () => void order.push("end"));
+    refreshSessionState.mockImplementationOnce(() => void order.push("refresh"));
+    const onSessionEnded = vi.fn((id: number) => void order.push(`ended:${id}`));
+
+    const pending = createSessionEndHandler({
+      ...d,
+      setup: { cancel, cancelAndWait },
+      onSessionEnded,
+    })(endAction());
+    await Promise.resolve();
+    expect(end).not.toHaveBeenCalled();
+    releaseSetup();
+    expect(await pending).toEqual({ kind: "done" });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(order).toEqual(["cancelAndWait:start", "cancelAndWait:done", "end", "refresh", "ended:4"]);
+  });
 });
 
 describe("worktree.create 处理函数（m3-plan 第 3 节接口约定）", () => {
@@ -538,6 +570,52 @@ describe("worktree.create 处理函数（m3-plan 第 3 节接口约定）", () =
     expect(allocate).toHaveBeenCalledWith(30);
     expect(sessionTagEnv).toHaveBeenCalledWith(30);
     expect(t.jobs[0]).toMatchObject({ tmpDir: "/tmp/bh-12345678/s30", sessionTagEnv: "s30:abc" });
+  });
+
+  it("notifies onReviewWorktreeEnded when a review worker ends during addWorktree or setup, but not for active or branch workers", async () => {
+    const reviewTask: WorktreeTask = { ...task, checkout: { kind: "review", branch: "hub/2-impl", expected: "beef01" } };
+
+    const endedDuringAdd = worktreeDeps({ task: reviewTask });
+    endedDuringAdd.getWorktreeTask
+      .mockReturnValueOnce(reviewTask)
+      .mockReturnValueOnce({ ...reviewTask, status: "ended" });
+    const onEnded1 = vi.fn();
+    await createWorktreeCreateHandler({ ...endedDuringAdd.deps, onReviewWorktreeEnded: onEnded1 })(action("worktree.create", { workerId: 3 }));
+    expect(onEnded1).toHaveBeenCalledWith(3);
+
+    const endedBeforeSetup = worktreeDeps({ task: { ...reviewTask, setupCommand: "pnpm install" }, preparing: false });
+    const onEnded2 = vi.fn();
+    await createWorktreeCreateHandler({ ...endedBeforeSetup.deps, onReviewWorktreeEnded: onEnded2 })(action("worktree.create", { workerId: 3 }));
+    expect(onEnded2).toHaveBeenCalledWith(3);
+
+    const endedDuringSetup = worktreeDeps({ task: { ...reviewTask, setupCommand: "pnpm install" } });
+    endedDuringSetup.getWorktreeTask
+      .mockReturnValueOnce({ ...reviewTask, setupCommand: "pnpm install" })
+      .mockReturnValueOnce({ ...reviewTask, setupCommand: "pnpm install", status: "ended" });
+    const onEnded3 = vi.fn();
+    await createWorktreeCreateHandler({ ...endedDuringSetup.deps, onReviewWorktreeEnded: onEnded3 })(action("worktree.create", { workerId: 3 }));
+    expect(onEnded3).not.toHaveBeenCalled();
+    endedDuringSetup.jobs[0]!.onDone({
+      kind: "stopped", command: "pnpm install", exitCode: null, signal: "SIGTERM", error: null,
+      timeoutMs: 60_000, durationMs: 10, tail: "", logPath: "/l", logError: null,
+    });
+    expect(onEnded3).toHaveBeenCalledWith(3);
+
+    const endedAndFailed = worktreeDeps({ task: reviewTask });
+    endedAndFailed.getWorktreeTask
+      .mockReturnValueOnce(reviewTask)
+      .mockReturnValueOnce({ ...reviewTask, status: "ended" });
+    endedAndFailed.addWorktree.mockRejectedValueOnce(new Error("partial checkout"));
+    const onEndedFailed = vi.fn();
+    await expect(
+      createWorktreeCreateHandler({ ...endedAndFailed.deps, onReviewWorktreeEnded: onEndedFailed })(action("worktree.create", { workerId: 3 })),
+    ).rejects.toThrow("partial checkout");
+    expect(onEndedFailed).toHaveBeenCalledWith(3);
+
+    const branchEnded = worktreeDeps({ task: { ...task, setupCommand: "pnpm install" }, preparing: false });
+    const onEnded4 = vi.fn();
+    await createWorktreeCreateHandler({ ...branchEnded.deps, onReviewWorktreeEnded: onEnded4 })(action("worktree.create", { workerId: 3 }));
+    expect(onEnded4).not.toHaveBeenCalled();
   });
 });
 

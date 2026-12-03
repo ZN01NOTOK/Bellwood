@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, rename } from "node:fs/promises";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdir, readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { WorkerId } from "../shared/domain.ts";
 import type { HeldWorktreeResource } from "../shared/resources.ts";
@@ -35,6 +35,7 @@ import {
   isPathStrictlyInside,
   queryWin32WhoLocks,
   removeTreeWithRetry,
+  renameWithWindowsRetry,
 } from "./platform/index.ts";
 import { discardWorktreeFor, inspectHeldWorktreesFor } from "./resources/worktree-hold.ts";
 
@@ -66,6 +67,11 @@ export interface WorktreeCleanup {
   runOnce(): Promise<WorkerId[]>;
   /**
    * Precondition: none.
+   * Postcondition: schedules a coalesced background pass for cleanable review worktrees without waiting for the periodic interval; errors are logged and never reject.
+   */
+  scheduleReviewCleanup(): void;
+  /**
+   * Precondition: none.
    * Postcondition: returns ended worktrees currently held by safety rules with structured reasons, sample paths, and disk bytes without deleting them.
    */
   inspectHeldWorktrees(): Promise<HeldWorktreeResource[]>;
@@ -94,7 +100,7 @@ export function isUnderWorktreesDir(worktreePath: string, worktreesDir: string |
   return matchingRoots.some((root) => isPathStrictlyInside(realpathLoose(root), realTarget));
 }
 
-function rotateFromCursor(eligible: EndedWorktreeCandidate[], cursor: number): EndedWorktreeCandidate[] {
+function rotateFromCursor<T extends EndedWorktreeCandidate>(eligible: T[], cursor: number): T[] {
   const startIdx = eligible.findIndex((c) => c.workerId > cursor);
   const offset = startIdx === -1 ? 0 : startIdx;
   return [...eligible.slice(offset), ...eligible.slice(0, offset)];
@@ -122,8 +128,17 @@ async function moveCandidateToTrash(
   if (!isUnderWorktreesDir(trash, [root])) throw new Error(`${trash} 不是根目录下的真目录`);
   const stage = mkdtempSync(join(trash, `${candidate.workerId}-`));
   writeFileSync(join(stage, TRASH_REPO_FILE), candidate.repoFolder);
-  if (linked) await moveWorktree(candidate.repoFolder, candidate.worktreePath, stage, git);
-  else await rename(candidate.worktreePath, join(stage, basename(candidate.worktreePath)));
+  try {
+    if (linked) await moveWorktree(candidate.repoFolder, candidate.worktreePath, stage, git);
+    else await renameWithWindowsRetry(candidate.worktreePath, join(stage, basename(candidate.worktreePath)));
+  } catch (error) {
+    // Only remove stage when nothing moved into it; partial moves keep .repo so the next round prunes git metadata.
+    try {
+      const entries = readdirSync(stage);
+      if (entries.every((entry) => entry === TRASH_REPO_FILE)) await removeTreeWithRetry(stage);
+    } catch {}
+    throw error;
+  }
 }
 
 /** Delete the repo path file last so an interrupted run still knows which repo to prune. */
@@ -220,6 +235,184 @@ async function cleanReview(candidate: Extract<EndedWorktreeCandidate, { review: 
   return true;
 }
 
+interface CleanupRuntime {
+  readonly ledger: WorktreeCleanupLedger;
+  readonly currentRoots: () => string[];
+  readonly log: (line: string) => void;
+  readonly now: () => number;
+  readonly retentionMs: number;
+  readonly repoLock: RepoLock;
+  readonly mergeVerdicts: MergeVerdictCache;
+  readonly git: GitOptions;
+  readonly isStopped: () => boolean;
+  readonly logHoldOnce: (workerId: WorkerId, reason: string, line: string) => void;
+  readonly clearHoldReason: (workerId: WorkerId) => void;
+  readonly moveToTrash: (candidate: EndedWorktreeCandidate, linked: boolean) => Promise<void>;
+}
+
+async function cleanOrphanCandidate(
+  rt: CleanupRuntime,
+  candidate: Extract<EndedWorktreeCandidate, { review: false }>,
+  snapshotFor: ReturnType<typeof roundSnapshots>,
+): Promise<boolean> {
+  const tag = `worker #${candidate.workerId}，${candidate.worktreePath}`;
+  const expired = rt.now() - candidate.endedAt >= rt.retentionMs;
+  let tip: string | null;
+  try {
+    tip = await resolveCommit(candidate.repoFolder, `refs/heads/${candidate.branch}`, rt.git);
+    if (!expired && tip !== null) {
+      const snapshot = await snapshotFor(candidate.repoFolder);
+      const merged = await rt.mergeVerdicts.isCommitMerged(snapshot, tip, rt.git) ||
+        (snapshot.branchCommits.get(candidate.branch) === tip && (await rt.mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, rt.git)).merged);
+      if (!merged) return false;
+    }
+  } catch (error) {
+    rethrowAbortOrTimeout(error, rt.git.signal);
+    rt.log(`${LOG_PREFIX} 清理孤儿 worktree 目录：检查分支合并状态失败（${tag}）：${errorText(error)}`);
+    return false;
+  }
+  const content = await probeOrphanContent(candidate.repoFolder, candidate.worktreePath, tip, {
+    ...rt.git,
+    baseCommit: candidate.baseCommit,
+  });
+  if (content.kind !== "ok") {
+    if (content.timedOut) throw new GitError("timeout", content.error);
+    rt.logHoldOnce(candidate.workerId, "orphan_probe_failed", `${LOG_PREFIX} 清理孤儿 worktree 目录：检查内容失败（${tag}）：${content.error}`);
+    return false;
+  }
+  if (content.hasContent) {
+    rt.logHoldOnce(candidate.workerId, "orphan_has_content", `${LOG_PREFIX} 清理孤儿 worktree 目录：目录里有没被忽略的文件，已交由资源面板处理（${tag}）`);
+    return false;
+  }
+  // Re-check right before acting in case the Worker restarted.
+  if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return false;
+  try {
+    await rt.moveToTrash(candidate, false);
+  } catch (error) {
+    rethrowAbortOrTimeout(error, rt.git.signal);
+    rt.log(`${LOG_PREFIX} 清理孤儿 worktree 目录失败（${tag}）：${errorText(error)}`);
+    return false;
+  }
+  rt.clearHoldReason(candidate.workerId);
+  rt.log(`${LOG_PREFIX} 已清理孤儿 worktree 目录：worker #${candidate.workerId}（${candidate.worktreePath}）`);
+  return true;
+}
+
+async function processBranchCandidate(
+  rt: CleanupRuntime,
+  candidate: Extract<EndedWorktreeCandidate, { review: false }>,
+  takeQuota: () => boolean,
+  snapshotFor: ReturnType<typeof roundSnapshots>,
+): Promise<WorkerId | null | typeof OUT_OF_QUOTA> {
+  if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return null;
+
+  if (inspectWorktreeLink(candidate.worktreePath) === "orphan") {
+    if (!takeQuota()) return OUT_OF_QUOTA;
+    return (await cleanOrphanCandidate(rt, candidate, snapshotFor)) ? candidate.workerId : null;
+  }
+
+  const expired = rt.now() - candidate.endedAt >= rt.retentionMs;
+  let branchSquashMerged = false;
+  if (!expired) {
+    let merged: boolean;
+    try {
+      const snapshot = await snapshotFor(candidate.repoFolder);
+      const verdict = await rt.mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, rt.git);
+      branchSquashMerged = verdict.squashMerged;
+      merged = verdict.merged;
+      if (!merged) {
+        const head = await linkedHead(candidate.worktreePath, snapshot, rt.git);
+        merged = head !== null && await rt.mergeVerdicts.isCommitMerged(snapshot, head, rt.git);
+      }
+    } catch (error) {
+      rethrowAbortOrTimeout(error, rt.git.signal);
+      rt.log(`${LOG_PREFIX} 清理 worktree：检查分支合并状态失败（worker #${candidate.workerId}）：${errorText(error)}`);
+      return null;
+    }
+    if (!merged) return null;
+  }
+  if (!takeQuota()) return OUT_OF_QUOTA;
+
+  // Never delete with uncommitted changes or an unfinished rebase, merge, cherry-pick or bisect, even after the PR merged.
+  const probe = await probeWorktreeForRemoval(candidate.worktreePath, rt.git);
+  if (probe.kind !== "ok") {
+    if (probe.timedOut) throw new GitError("timeout", probe.error);
+    rt.logHoldOnce(candidate.workerId, "probe_failed", `${LOG_PREFIX} 清理 worktree：检查状态失败（worker #${candidate.workerId}，${candidate.worktreePath}）：${probe.error}`);
+    return null;
+  }
+  if (!probe.isRepoWithCommit || probe.hasContent || probe.inProgress || probe.head === null) return null;
+
+  // Before the retention period ends, HEAD itself must be on main (or the squash-merged branch tip) in case the worktree switched to unmerged work.
+  let pinned: string | null = null;
+  if (!expired || !probe.onBranch) {
+    try {
+      const snapshot = await snapshotFor(candidate.repoFolder);
+      const headMerged =
+        (await rt.mergeVerdicts.isCommitMerged(snapshot, probe.head, rt.git)) ||
+        (branchSquashMerged && probe.onBranch && probe.head === snapshot.branchCommits.get(candidate.branch));
+      if (!headMerged) {
+        if (!expired) return null;
+        if (!probe.onBranch) {
+          pinned = await pinDetachedHead(candidate.repoFolder, probe.head, String(candidate.workerId), rt.git);
+        }
+      }
+    } catch (error) {
+      rethrowAbortOrTimeout(error, rt.git.signal);
+      rt.log(`${LOG_PREFIX} 清理 worktree：保全 detached HEAD 失败（worker #${candidate.workerId}）：${errorText(error)}`);
+      return null;
+    }
+  }
+
+  if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) return null;
+
+  try {
+    await rt.moveToTrash(candidate, true);
+  } catch (error) {
+    rethrowAbortOrTimeout(error, rt.git.signal);
+    rt.log(`${LOG_PREFIX} 清理 worktree 失败（worker #${candidate.workerId}，${candidate.worktreePath}）：${errorText(error)}${win32LockSuffix(candidate.worktreePath)}`);
+    return null;
+  }
+  rt.clearHoldReason(candidate.workerId);
+  rt.log(
+    `${LOG_PREFIX} 已自动清理 worktree：worker #${candidate.workerId}（${candidate.worktreePath}${pinned === null ? "" : `，detached HEAD 已保底到分支 ${pinned}`}）`,
+  );
+  return candidate.workerId;
+}
+
+async function moveReviewsToTrash(
+  rt: CleanupRuntime,
+  candidates: readonly Extract<EndedWorktreeCandidate, { review: true }>[],
+  timedOut: Set<string>,
+): Promise<WorkerId[]> {
+  const cleaned: WorkerId[] = [];
+  for (const candidate of candidates) {
+    if (rt.isStopped()) return cleaned;
+    const key = normalizedRepo(candidate.repoFolder);
+    if (timedOut.has(key)) continue;
+    let removed = false;
+    try {
+      removed = await rt.repoLock.run(
+        candidate.repoFolder,
+        async () => {
+          if (rt.isStopped() || !isUnderWorktreesDir(candidate.worktreePath, rt.currentRoots()) || !rt.ledger.isWorkerCleanable(candidate.workerId)) {
+            return false;
+          }
+          return cleanReview(candidate, rt.currentRoots(), rt.git, rt.log);
+        },
+        rt.git.signal,
+      );
+    } catch (error) {
+      if (rt.git.signal?.aborted) return cleaned;
+      if (!(error instanceof GitError && error.kind === "timeout")) throw error;
+      timedOut.add(key);
+      rt.log(`${LOG_PREFIX} 清理 worktree 超时（${candidate.repoFolder}）：${error.message}`);
+      continue;
+    }
+    if (removed) cleaned.push(candidate.workerId);
+  }
+  return cleaned;
+}
+
 export function createWorktreeCleanup(options: WorktreeCleanupOptions): WorktreeCleanup {
   const {
     ledger,
@@ -235,166 +428,52 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
 
   const currentRoots = (): string[] => [worktreesDir, ...(extraWorktreeRoots?.() ?? [])];
   const stopController = new AbortController();
-
   const git = backgroundGitOptions(options.git, stopController.signal);
   let cursor = 0;
-  let running: Promise<WorkerId[]> | null = null;
+  let fullRun: Promise<WorkerId[]> | null = null;
+  let reviewDrain: Promise<void> | null = null;
+  let reviewQueued = false;
   let stopped = false;
   const loggedHoldReason = new Map<WorkerId, string>();
-
-  const logHoldOnce = (workerId: WorkerId, reason: string, line: string): void => {
-    if (loggedHoldReason.get(workerId) === reason) return;
-    loggedHoldReason.set(workerId, reason);
-    log(line);
-  };
 
   const moveToTrash = (candidate: EndedWorktreeCandidate, linked: boolean) =>
     moveCandidateToTrash(candidate, linked, currentRoots(), git);
 
   const emptyTrash = (timedOut = new Set<string>()) => emptyWorktreeTrash(currentRoots(), repoLock, git, log, timedOut);
 
-  const cleanOrphan = async (candidate: Extract<EndedWorktreeCandidate, { review: false }>, snapshotFor: ReturnType<typeof roundSnapshots>): Promise<boolean> => {
-    const tag = `worker #${candidate.workerId}，${candidate.worktreePath}`;
-    const expired = now() - candidate.endedAt >= retentionMs;
-    let tip: string | null;
-    try {
-      tip = await resolveCommit(candidate.repoFolder, `refs/heads/${candidate.branch}`, git);
-      if (!expired && tip !== null) {
-        const snapshot = await snapshotFor(candidate.repoFolder);
-        const merged = await mergeVerdicts.isCommitMerged(snapshot, tip, git) ||
-          (snapshot.branchCommits.get(candidate.branch) === tip && (await mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, git)).merged);
-        if (!merged) return false;
-      }
-    } catch (error) {
-      rethrowAbortOrTimeout(error, git.signal);
-      log(`${LOG_PREFIX} 清理孤儿 worktree 目录：检查分支合并状态失败（${tag}）：${errorText(error)}`);
-      return false;
-    }
-    const content = await probeOrphanContent(candidate.repoFolder, candidate.worktreePath, tip, {
-      ...git,
-      baseCommit: candidate.baseCommit,
-    });
-    if (content.kind !== "ok") {
-      if (content.timedOut) throw new GitError("timeout", content.error);
-      logHoldOnce(candidate.workerId, "orphan_probe_failed", `${LOG_PREFIX} 清理孤儿 worktree 目录：检查内容失败（${tag}）：${content.error}`);
-      return false;
-    }
-    if (content.hasContent) {
-      logHoldOnce(candidate.workerId, "orphan_has_content", `${LOG_PREFIX} 清理孤儿 worktree 目录：目录里有没被忽略的文件，已交由资源面板处理（${tag}）`);
-      return false;
-    }
-    // Re-check right before acting in case the Worker restarted.
-    if (stopped || !isUnderWorktreesDir(candidate.worktreePath, currentRoots()) || !ledger.isWorkerCleanable(candidate.workerId)) return false;
-    try {
-      await moveToTrash(candidate, false);
-    } catch (error) {
-      rethrowAbortOrTimeout(error, git.signal);
-      log(`${LOG_PREFIX} 清理孤儿 worktree 目录失败（${tag}）：${errorText(error)}`);
-      return false;
-    }
-    loggedHoldReason.delete(candidate.workerId);
-    log(`${LOG_PREFIX} 已清理孤儿 worktree 目录：worker #${candidate.workerId}（${candidate.worktreePath}）`);
-    return true;
+  const rt: CleanupRuntime = {
+    ledger,
+    currentRoots,
+    log,
+    now,
+    retentionMs,
+    repoLock,
+    mergeVerdicts,
+    git,
+    isStopped: () => stopped,
+    logHoldOnce: (workerId, reason, line) => {
+      if (loggedHoldReason.get(workerId) === reason) return;
+      loggedHoldReason.set(workerId, reason);
+      log(line);
+    },
+    clearHoldReason: (workerId) => {
+      loggedHoldReason.delete(workerId);
+    },
+    moveToTrash,
   };
 
-  const doRunOnce = async (): Promise<WorkerId[]> => {
-    if (stopped) return [];
-    const timedOut = new Set<string>();
-    const cleaned = await moveCandidatesToTrash(timedOut);
-    await emptyTrash(timedOut);
-    return cleaned;
-  };
-
-  const processCandidate = async (
-    candidate: EndedWorktreeCandidate,
-    takeQuota: () => boolean,
-    snapshotFor: ReturnType<typeof roundSnapshots>,
-  ): Promise<WorkerId | null | typeof OUT_OF_QUOTA> => {
-    if (!isUnderWorktreesDir(candidate.worktreePath, currentRoots()) || !ledger.isWorkerCleanable(candidate.workerId)) return null;
-
-    if (candidate.review) return (await cleanReview(candidate, currentRoots(), git, log)) ? candidate.workerId : null;
-
-    if (inspectWorktreeLink(candidate.worktreePath) === "orphan") {
-      if (!takeQuota()) return OUT_OF_QUOTA;
-      return (await cleanOrphan(candidate, snapshotFor)) ? candidate.workerId : null;
-    }
-
-    const expired = now() - candidate.endedAt >= retentionMs;
-    let branchSquashMerged = false;
-    if (!expired) {
-      let merged: boolean;
-      try {
-        const snapshot = await snapshotFor(candidate.repoFolder);
-        const verdict = await mergeVerdicts.resolveBranchVerdict(snapshot, candidate.branch, candidate.baseCommit, git);
-        branchSquashMerged = verdict.squashMerged;
-        merged = verdict.merged;
-        if (!merged) {
-          const head = await linkedHead(candidate.worktreePath, snapshot, git);
-          merged = head !== null && await mergeVerdicts.isCommitMerged(snapshot, head, git);
-        }
-      } catch (error) {
-        rethrowAbortOrTimeout(error, git.signal);
-        log(`${LOG_PREFIX} 清理 worktree：检查分支合并状态失败（worker #${candidate.workerId}）：${errorText(error)}`);
-        return null;
-      }
-      if (!merged) return null;
-    }
-    if (!takeQuota()) return OUT_OF_QUOTA;
-
-    // Never delete with uncommitted changes or an unfinished rebase, merge, cherry-pick or bisect, even after the PR merged.
-    const probe = await probeWorktreeForRemoval(candidate.worktreePath, git);
-    if (probe.kind !== "ok") {
-      if (probe.timedOut) throw new GitError("timeout", probe.error);
-      logHoldOnce(candidate.workerId, "probe_failed", `${LOG_PREFIX} 清理 worktree：检查状态失败（worker #${candidate.workerId}，${candidate.worktreePath}）：${probe.error}`);
-      return null;
-    }
-    if (!probe.isRepoWithCommit || probe.hasContent || probe.inProgress || probe.head === null) return null;
-
-    // Before the retention period ends, HEAD itself must be on main (or the squash-merged branch tip) in case the worktree switched to unmerged work.
-    let pinned: string | null = null;
-    if (!expired || !probe.onBranch) {
-      try {
-        const snapshot = await snapshotFor(candidate.repoFolder);
-        const headMerged =
-          (await mergeVerdicts.isCommitMerged(snapshot, probe.head, git)) ||
-          (branchSquashMerged && probe.onBranch && probe.head === snapshot.branchCommits.get(candidate.branch));
-        if (!headMerged) {
-          if (!expired) return null;
-          if (!probe.onBranch) {
-            pinned = await pinDetachedHead(candidate.repoFolder, probe.head, String(candidate.workerId), git);
-          }
-        }
-      } catch (error) {
-        rethrowAbortOrTimeout(error, git.signal);
-        log(`${LOG_PREFIX} 清理 worktree：保全 detached HEAD 失败（worker #${candidate.workerId}）：${errorText(error)}`);
-        return null;
-      }
-    }
-
-    if (stopped || !isUnderWorktreesDir(candidate.worktreePath, currentRoots()) || !ledger.isWorkerCleanable(candidate.workerId)) return null;
-
+  const listAllCandidates = (): EndedWorktreeCandidate[] | null => {
     try {
-      await moveToTrash(candidate, true);
+      return ledger.listEndedWorktreeWorkers();
     } catch (error) {
-      rethrowAbortOrTimeout(error, git.signal);
-      log(`${LOG_PREFIX} 清理 worktree 失败（worker #${candidate.workerId}，${candidate.worktreePath}）：${errorText(error)}${win32LockSuffix(candidate.worktreePath)}`);
+      log(`${LOG_PREFIX} 清理 worktree：读取候选失败：${errorText(error)}`);
       return null;
     }
-    loggedHoldReason.delete(candidate.workerId);
-    log(
-      `${LOG_PREFIX} 已自动清理 worktree：worker #${candidate.workerId}（${candidate.worktreePath}${pinned === null ? "" : `，detached HEAD 已保底到分支 ${pinned}`}）`,
-    );
-    return candidate.workerId;
   };
 
   const moveCandidatesToTrash = async (timedOut: Set<string>): Promise<WorkerId[]> => {
-    let all: EndedWorktreeCandidate[];
-    try {
-      all = ledger.listEndedWorktreeWorkers();
-    } catch (error) {
-      log(`${LOG_PREFIX} 清理 worktree：读取候选失败：${errorText(error)}`);
-      return [];
-    }
+    const all = listAllCandidates();
+    if (all === null || stopped) return [];
     const roots = currentRoots();
     const eligible = all.filter((c) => isUnderWorktreesDir(c.worktreePath, roots) && ledger.isWorkerCleanable(c.workerId));
     if (eligible.length === 0) {
@@ -402,18 +481,25 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
       return [];
     }
 
-    const cleaned: WorkerId[] = [];
+    // Clean review directories before quota-limited branch worktrees so held branches cannot starve them.
+    const reviewCandidates = eligible.filter((c): c is Extract<EndedWorktreeCandidate, { review: true }> => c.review);
+    const branchCandidates = eligible.filter((c): c is Extract<EndedWorktreeCandidate, { review: false }> => !c.review);
+    const cleaned = await moveReviewsToTrash(rt, reviewCandidates, timedOut);
+    if (stopped || branchCandidates.length === 0) {
+      if (branchCandidates.length === 0) cursor = 0;
+      return cleaned;
+    }
+
     let quotaLeft = batchLimit;
     const takeQuota = (): boolean => quotaLeft-- > 0;
-
     const snapshotFor = roundSnapshots(mergeVerdicts, git);
-    for (const candidate of rotateFromCursor(eligible, cursor)) {
+    for (const candidate of rotateFromCursor(branchCandidates, cursor)) {
       if (stopped) return cleaned;
       const key = normalizedRepo(candidate.repoFolder);
       if (timedOut.has(key)) continue;
       let outcome;
       try {
-        outcome = await repoLock.run(candidate.repoFolder, () => processCandidate(candidate, takeQuota, snapshotFor), git.signal);
+        outcome = await repoLock.run(candidate.repoFolder, () => processBranchCandidate(rt, candidate, takeQuota, snapshotFor), git.signal);
       } catch (error) {
         if (git.signal?.aborted) return cleaned;
         if (!(error instanceof GitError && error.kind === "timeout")) throw error;
@@ -429,20 +515,79 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     return cleaned;
   };
 
+  const doRunOnce = async (): Promise<WorkerId[]> => {
+    if (stopped) return [];
+    const timedOut = new Set<string>();
+    const cleaned = await moveCandidatesToTrash(timedOut);
+    await emptyTrash(timedOut);
+    return cleaned;
+  };
+
+  const doCleanReviewsOnce = async (): Promise<void> => {
+    if (stopped) return;
+    const all = listAllCandidates();
+    if (all === null || stopped) return;
+    const roots = currentRoots();
+    const reviewCandidates = all.filter(
+      (c): c is Extract<EndedWorktreeCandidate, { review: true }> =>
+        c.review && isUnderWorktreesDir(c.worktreePath, roots) && ledger.isWorkerCleanable(c.workerId),
+    );
+    if (reviewCandidates.length === 0) return;
+    const timedOut = new Set<string>();
+    await moveReviewsToTrash(rt, reviewCandidates, timedOut);
+    if (!stopped) await emptyTrash(timedOut);
+  };
+
+  const startReviewDrain = (): void => {
+    if (stopped || reviewDrain !== null || fullRun !== null || !reviewQueued) return;
+    const task = (async () => {
+      // Yield one turn so ActionExecutor marks worktree.create done and same-tick endings coalesce into one prune.
+      await new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
+      while (reviewQueued && !stopped && fullRun === null) {
+        reviewQueued = false;
+        await doCleanReviewsOnce();
+      }
+    })()
+      .catch((error: unknown) => {
+        if (!stopped && !stopController.signal.aborted) {
+          log(`${LOG_PREFIX} 清理审查目录失败：${errorText(error)}`);
+        }
+      })
+      .finally(() => {
+        reviewDrain = null;
+        if (reviewQueued && !stopped && fullRun === null) startReviewDrain();
+      });
+    reviewDrain = task;
+  };
+
+  const scheduleReviewCleanup = (): void => {
+    if (stopped) return;
+    reviewQueued = true;
+    startReviewDrain();
+  };
+
   const runOnce = (): Promise<WorkerId[]> => {
-    if (running !== null) return running;
-    const task = doRunOnce().finally(() => {
-      running = null;
+    if (fullRun !== null) return fullRun;
+    const task = (async () => {
+      if (reviewDrain !== null) await reviewDrain;
+      if (stopped) return [];
+      reviewQueued = false;
+      return await doRunOnce();
+    })().finally(() => {
+      fullRun = null;
+      if (reviewQueued && !stopped) startReviewDrain();
     });
-    running = task;
+    fullRun = task;
     return task;
   };
 
   const stop = async (): Promise<void> => {
     stopped = true;
+    reviewQueued = false;
     stopController.abort();
-    if (running !== null) {
-      await running.catch(() => {});
+    while (fullRun !== null || reviewDrain !== null) {
+      if (fullRun !== null) await fullRun.catch(() => {});
+      if (reviewDrain !== null) await reviewDrain.catch(() => {});
     }
   };
 
@@ -461,6 +606,7 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
 
   return {
     runOnce,
+    scheduleReviewCleanup,
     inspectHeldWorktrees: () => inspectHeldWorktreesFor(holdDeps),
     discardWorktree: (workerId, opts) => discardWorktreeFor(workerId, holdDeps, opts),
     stop,
@@ -486,6 +632,7 @@ export function startWorktreeCleanup(options: WorktreeCleanupOptions): WorktreeC
   timer.unref?.();
   return {
     runOnce: () => cleanup.runOnce(),
+    scheduleReviewCleanup: () => cleanup.scheduleReviewCleanup(),
     inspectHeldWorktrees: () => cleanup.inspectHeldWorktrees(),
     discardWorktree: (workerId, opts) => cleanup.discardWorktree(workerId, opts),
     stop: async () => {

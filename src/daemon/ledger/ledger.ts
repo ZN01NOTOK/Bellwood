@@ -76,6 +76,7 @@ export interface SqliteLedger extends Ledger {
   purgeGrowingTables(nowMs?: number, maxRows?: number): TableRetentionBatch;
   trimEndedWorkerSteps(sessionId: SessionId): number;
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
+  isReviewWorktreeSession(sessionId: SessionId): boolean;
   isWorkerCleanable(workerId: WorkerId): boolean;
   getRouterSettings: LedgerRouter["getSettings"];
   createRouterCommand: LedgerRouter["createCommand"];
@@ -238,7 +239,7 @@ function onTurnCompletionOverflow({ db, write, reportHealthIn }: LedgerContext, 
 }
 
 function createSessionStateRefresh(
-  { db, write }: LedgerContext,
+  { db, now, write }: LedgerContext,
   { messages, reminders, sessions, turns, workers }: {
     messages: ReturnType<typeof createLedgerMessages>;
     reminders: ReturnType<typeof createChecklistReminders>;
@@ -248,9 +249,32 @@ function createSessionStateRefresh(
   },
 ) {
   return (id: SessionId) => write((p) => {
-    if (getAgentSession(db, id)?.status === "ended") {
+    const session = getAgentSession(db, id);
+    if (session?.status === "ended") {
       messages.stopChecklistReminderIn(p, id);
       p.after.push(() => reminders.forget(id));
+      if (session.pid === null) {
+        if (turns.runningTurnOf(id) !== null) {
+          turns.settleExit(p, session, {
+            type: "session.exited",
+            reason: "interrupt",
+            exitCode: null,
+            signal: null,
+            hadResult: false,
+            messageIds: [],
+            at: now(),
+          });
+        }
+        const stuck = db.all<{ id: MessageId }>(
+          "SELECT id FROM messages WHERE session_id = ? AND status IN ('queued', 'delivered', 'processing')",
+          id,
+        );
+        for (const { id: messageId } of stuck) {
+          if (!turns.stopInputIn(p, messageId, "session_ended")) {
+            messages.transition(p, messageId, "stopped", null, id);
+          }
+        }
+      }
     }
     const wait = workers.backgroundWaits.waitOf(id);
     sessions.updateLive(p, id, (live) => {
@@ -679,6 +703,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
 
     syncPersonaFiles: persona.syncPersonaFiles,
     listEndedWorktreeWorkers: workers.listEndedWorktreeWorkers,
+    isReviewWorktreeSession: workers.isReviewWorktreeSession,
     isWorkerCleanable: workers.isWorkerCleanable,
     getRouterDigest: router.getDigest,
     getRouterSettings: router.getSettings,

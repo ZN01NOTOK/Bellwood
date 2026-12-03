@@ -4,7 +4,7 @@ import type { LedgerMessages } from "./messages.ts";
 import type { LedgerPersona } from "./persona.ts";
 import type { LedgerProjects } from "./projects.ts";
 import type { LedgerSessions } from "./sessions.ts";
-import { isWorkerCleanable, isWorktreeCleaned, listEndedWorktreeWorkers } from "./workers/cleanup.ts";
+import { isReviewWorktreeSession, isWorkerCleanable, isWorktreeCleaned, listEndedWorktreeWorkers } from "./workers/cleanup.ts";
 import { createWorkersCtx, ownWorker, workerRow, workerSession } from "./workers/ctx.ts";
 import { isWorkerInFlight } from "./workers/lines.ts";
 import { dispatchStepWorkerIn } from "./workers/dispatch.ts";
@@ -124,6 +124,7 @@ export function createLedgerWorkers(
     maxTimeTimers: w.maxTimeTimers,
     isWorktreeCleaned: bind(isWorktreeCleaned),
     listEndedWorktreeWorkers: bind(listEndedWorktreeWorkers),
+    isReviewWorktreeSession: bind(isReviewWorktreeSession),
     isWorkerCleanable: bind(isWorkerCleanable),
   };
 }

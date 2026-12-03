@@ -121,29 +121,51 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
   },
   {
+    testFile: "src/web/layout-switch.test.tsx",
+    include: [
+      "src/web/components/RouterWorkbench.tsx",
+      "src/web/components/RouterStream.tsx",
+    ],
+  },
+  {
     testFile: "src/web/App.test.tsx",
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
   },
   {
     testFile: "src/web/user-blocker.test.tsx",
     include: [
-      "src/web/components/GraphCanvas.tsx",
       "src/web/components/ActiveTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
       "src/web/components/UserBlockerCard.tsx",
     ],
   },
   {
     testFile: "src/web/ask.test.tsx",
     include: [
-      "src/web/components/GraphCanvas.tsx",
       "src/web/components/ActiveTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
       "src/web/components/AskCard.tsx",
       "src/web/components/GateDecisionCard.tsx",
     ],
   },
   {
     testFile: "src/web/task-graph-app.test.tsx",
-    include: ["src/web/components/GraphCanvas.tsx", "src/web/components/ActiveTab.tsx"],
+    include: [
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/TaskGraphExpandedPane.tsx",
+      "src/web/usePendingWorkerNavigation.ts",
+    ],
+  },
+  {
+    testFile: "src/web/work-panel.test.tsx",
+    include: [
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/CompletedTab.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/TaskGraphExpandedPane.tsx",
+      "src/web/usePendingWorkerNavigation.ts",
+    ],
   },
   {
     testFile: "src/web/charts.test.tsx",

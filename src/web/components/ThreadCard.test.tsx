@@ -83,7 +83,7 @@ describe("ThreadCard", () => {
     expect(container.querySelector("[data-dot]")).toHaveClass("bg-danger");
   });
 
-  it("colors the status square by tone: done green, needs you amber, failed red", () => {
+  it("colors the status dot by tone: done green, problem slate-blue flagged, failed red", () => {
     const { container, rerender } = render(
       <ThreadCard
         line={{ workerId: 3, workerConversationId: 30, title: "Step", readonly: false, event: "report", status: "done", summary: "ok" }}
@@ -102,7 +102,9 @@ describe("ThreadCard", () => {
         onOpen={vi.fn()}
       />,
     );
-    expect(container.querySelector("[data-dot]")).toHaveClass("bg-caution");
+    expect(container.querySelector("[data-dot]")).toHaveClass("bg-flagged");
+    expect(container.querySelector("[data-dot]")).not.toHaveClass("bg-danger");
+    expect(screen.getByRole("button")).toHaveAttribute("aria-label", "Step, Flagged, blocked");
 
     rerender(
       <ThreadCard

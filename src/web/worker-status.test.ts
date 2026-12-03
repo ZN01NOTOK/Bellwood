@@ -14,9 +14,9 @@ const line = (over: Partial<WorkerMessageMeta>): WorkerMessageMeta => ({
 });
 
 describe("workerStatusOf", () => {
-  it("done 偏绿、problem 偏黄、gave_up 偏红，使用英文 UI 标签", () => {
+  it("maps done to success, problem to non-red flagged, and gave_up to danger with English UI labels", () => {
     expect(workerStatusOf(line({ status: "done" }))).toEqual({ tone: "success", label: "Done" });
-    expect(workerStatusOf(line({ status: "problem" }))).toEqual({ tone: "warn", label: "Problem" });
+    expect(workerStatusOf(line({ status: "problem" }))).toEqual({ tone: "flagged", label: "Flagged" });
     expect(workerStatusOf(line({ status: "gave_up" }))).toEqual({ tone: "danger", label: "Gave up" });
   });
 

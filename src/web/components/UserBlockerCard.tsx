@@ -8,6 +8,7 @@ import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export function UserBlockerCard({
   blockerId,
@@ -42,14 +43,14 @@ export function UserBlockerCard({
     <div
       data-testid="user-blocker-card"
       className={cn(
-        "border px-3.5 py-3",
-        answered ? "border-border bg-background" : "border-select-line bg-open",
+        "rounded-sm border px-3.5 py-3",
+        answered ? "border-border bg-background" : "border-chat-wait-line bg-chat-wait",
         className,
       )}
     >
       {showStatus && (
-        <div className="mb-1.5 flex items-center gap-2">
-          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", answered ? "bg-muted-foreground" : "bg-status-active")} />
+        <div className="mb-1.5 flex items-center gap-1.5">
+          <WorkStatusIcon status={answered ? "done" : "waiting"} tone="accent" />
           <span className={cn("text-xs font-medium", answered ? "text-muted-foreground" : "text-foreground")}>
             {answered ? "Done" : "Waiting on you"}
           </span>

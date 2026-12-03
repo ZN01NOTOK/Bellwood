@@ -505,7 +505,7 @@ function phaseOf(
   session: SessionState | null = sessionOf(state, workerConversationId),
 ): WorkerPhase {
   const view = state.conversations[workerConversationId];
-  if (endedLines.has(workerConversationId) || session?.status === "ended" || view?.conversation.purgedAt !== undefined) return "ended";
+  if (endedLines.has(workerConversationId) || session?.status === "ended" || view?.workerEnded === true || view?.conversation.purgedAt !== undefined) return "ended";
   if (session?.activity === "preparing") return "preparing";
   const task = view?.hasMore === false ? view.messages[0] : undefined;
   return task?.sender === "pm" && task.status === "queued" ? "preparing" : "open";
@@ -642,10 +642,10 @@ function workerConvsForPm(conversations: HubState["conversations"], pmId: PmId):
 function computeWorkers(state: HubState, pmId: PmId): WorkerEntry[] {
   const { latest, endedAt: endedLines } = workerLinesOf(state, pmId);
   return workerConvsForPm(state.conversations, pmId)
-    .map(({ conversation, messages, workerBranch, workerKind }) => {
+    .map(({ conversation, messages, workerId: snapshotWorkerId, workerBranch, workerKind }) => {
       const session = sessionOf(state, conversation.id);
       const latestEntry = latest.get(conversation.id);
-      const workerId = latestEntry?.line.workerId ?? messages[0]?.workerId ?? undefined;
+      const workerId = snapshotWorkerId ?? latestEntry?.line.workerId ?? messages[0]?.workerId ?? undefined;
       const branch = workerBranch ?? latestEntry?.line.branch ?? null;
       return {
         conversationId: conversation.id,

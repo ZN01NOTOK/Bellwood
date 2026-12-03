@@ -39,7 +39,7 @@ export function SandboxApprovalCard({
   const settled = closed || answered || sent !== null;
   const status = closed ? "Closed" : chosenOption ?? (sent === "approve" ? "Approved" : sent === "reject" ? "Rejected" : null);
   return (
-    <article aria-label="Worker sandbox approval" className={cn("rounded-sm border px-3.5 py-3", settled ? "border-border bg-background" : "border-select-line bg-open", className)}>
+    <article aria-label="Worker sandbox approval" className={cn("rounded-sm border px-3.5 py-3", settled ? "border-border bg-background" : "border-chat-wait-line bg-chat-wait", className)}>
       <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere text-body font-semibold">
         <span>Run without Bellwood’s outer sandbox</span>
         {deviceName && <span className="font-normal text-muted-foreground">{deviceName}</span>}

@@ -208,6 +208,8 @@ export interface ConversationSnapshot {
   hasMore: boolean;
   /** Same contract as `MessagesPage.turns`, for the snapshot's message window plus the session's running turn. */
   turns?: readonly TurnSummary[];
+  workerId?: WorkerId;
+  workerEnded?: boolean;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
   workerKind?: WorkerKind;
@@ -471,7 +473,7 @@ export interface ChangeDataMap {
   "project.created": { project: Project };
   "project.updated": { project: Project };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
-  "conversation.created": { conversation: Conversation; workerKind?: WorkerKind };
+  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
   "schedule.updated": { schedule: ScheduleRecord };
@@ -700,6 +702,8 @@ export interface CompletedStep {
   title: string;
   skipped: boolean;
   done?: boolean;
+  workerIds?: WorkerId[];
+  summary?: string | null;
 }
 
 /** A finished Task Graph or a finished Worker that no Task Graph step owns. */

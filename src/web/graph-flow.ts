@@ -1,8 +1,9 @@
+import { LRUCache } from "lru-cache";
 import type { CompletedWorkItem, TaskEdge, TaskGraph, TaskNodeKey } from "../shared/index.ts";
-import { GRAPH_FLOW_REM, GRAPH_SMALL_LINEAR_MAX_STEPS } from "./limits.ts";
+import { GRAPH_FLOW_REM, LAYOUT_CACHE_PER_ARRAY_MAX } from "./limits.ts";
 import { nodeWorkStatusOf, WORK_STATUS_META, type WorkStatus } from "./work-status.ts";
 
-// Invariant: graph layout, edge styling, and causal spotlight are pure WeakMap-cached functions of graph data and scale.
+// Invariant: graph layout, overview geometry, frontier ordering, and causal spotlight are pure WeakMap-cached functions.
 
 export interface FlowStep {
   readonly key: TaskNodeKey;
@@ -34,7 +35,50 @@ export interface EdgeVisual {
   readonly minimapDash: string;
 }
 
-export interface PlacedDagNode {
+export interface OverviewNode {
+  readonly key: TaskNodeKey;
+  readonly title: string;
+  readonly status: WorkStatus;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly fill: string;
+}
+
+export interface OverviewEdge {
+  readonly fromKey: TaskNodeKey;
+  readonly toKey: TaskNodeKey;
+  readonly d: string;
+  readonly color: string;
+  readonly dash: string;
+  readonly tone: EdgeTone;
+}
+
+export interface OverviewGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly offX: number;
+  readonly offY: number;
+  readonly nodes: readonly OverviewNode[];
+  readonly edges: readonly OverviewEdge[];
+}
+
+export interface CausalSets {
+  readonly focus: TaskNodeKey | null;
+  readonly ancestors: ReadonlySet<TaskNodeKey>;
+  readonly descendants: ReadonlySet<TaskNodeKey>;
+  readonly active: ReadonlySet<TaskNodeKey> | null;
+}
+
+interface RawStep {
+  key: TaskNodeKey;
+  title: string;
+  status: WorkStatus;
+}
+
+interface VirtualNode {
   readonly key: TaskNodeKey;
   readonly title: string;
   readonly status: WorkStatus;
@@ -46,81 +90,44 @@ export interface PlacedDagNode {
   readonly track: number;
 }
 
-export interface PlacedDagEdge {
+interface VirtualEdge {
   readonly fromKey: TaskNodeKey;
   readonly toKey: TaskNodeKey;
-  readonly d: string;
-  readonly arrowD: string;
-  readonly visual: EdgeVisual;
   readonly targetPortY: number;
+  readonly bypassChannelY: number | null;
+  readonly visual: EdgeVisual;
 }
 
-export interface DagLayout {
+interface VirtualDag {
   readonly width: number;
   readonly height: number;
-  readonly nodes: readonly PlacedDagNode[];
-  readonly edges: readonly PlacedDagEdge[];
-  readonly byKey: ReadonlyMap<TaskNodeKey, PlacedDagNode>;
+  readonly totalRows: number;
   readonly gapX: number;
-}
-
-export interface CausalSets {
-  readonly focus: TaskNodeKey | null;
-  readonly ancestors: ReadonlySet<TaskNodeKey>;
-  readonly descendants: ReadonlySet<TaskNodeKey>;
-  readonly active: ReadonlySet<TaskNodeKey> | null;
-}
-
-export interface GraphPresentation {
-  readonly mode: "horizontal" | "compact-linear";
-  readonly showMinimap: boolean;
-}
-
-export interface MinimapNode {
-  readonly key: TaskNodeKey;
-  readonly x: number;
-  readonly y: number;
-  readonly w: number;
-  readonly h: number;
-  readonly fill: string;
-}
-
-export interface MinimapEdge {
-  readonly fromKey: TaskNodeKey;
-  readonly toKey: TaskNodeKey;
-  readonly d: string;
-  readonly color: string;
-  readonly dash: string;
-}
-
-export interface MinimapGeometry {
-  readonly width: number;
-  readonly height: number;
-  readonly scale: number;
-  readonly offX: number;
-  readonly offY: number;
-  readonly nodes: readonly MinimapNode[];
-  readonly edges: readonly MinimapEdge[];
-}
-
-interface RawStep {
-  key: TaskNodeKey;
-  title: string;
-  status: WorkStatus;
+  readonly nodes: readonly VirtualNode[];
+  readonly edges: readonly VirtualEdge[];
+  readonly byKey: ReadonlyMap<TaskNodeKey, VirtualNode>;
 }
 
 const EMPTY_SET: ReadonlySet<TaskNodeKey> = new Set();
 const EMPTY_CAUSAL: CausalSets = { focus: null, ancestors: EMPTY_SET, descendants: EMPTY_SET, active: null };
+const NO_FRONTIER: readonly FlowStep[] = [];
 
 const graphFlowCache = new WeakMap<Pick<TaskGraph, "nodes" | "edges">, GraphFlow>();
 const completedFlowCache = new WeakMap<Extract<CompletedWorkItem, { kind: "graph" }>, GraphFlow>();
-const horizontalDagCache = new WeakMap<GraphFlow, Map<string, DagLayout>>();
+const virtualDagCache = new WeakMap<GraphFlow, VirtualDag>();
+const overviewCache = new WeakMap<GraphFlow, LRUCache<string, OverviewGeometry>>();
+const frontierCache = new WeakMap<GraphFlow, readonly FlowStep[]>();
 const causalCache = new WeakMap<GraphFlow, Map<TaskNodeKey, CausalSets>>();
 
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-const FRONTIER_PRIORITY: readonly WorkStatus[] = ["failed", "waiting", "running", "waiting_pm", "pending"];
-const ACTIVE_FRONTIER_STATUSES: ReadonlySet<WorkStatus> = new Set(FRONTIER_PRIORITY);
+const FRONTIER_ORDER: Partial<Record<WorkStatus, number>> = {
+  waiting: 0,
+  failed: 1,
+  flagged: 2,
+  running: 3,
+  waiting_pm: 4,
+};
 
 function buildFlow(orderedRaw: readonly RawStep[], rawEdges: readonly TaskEdge[]): GraphFlow {
   if (orderedRaw.length === 0) {
@@ -253,11 +260,14 @@ export function graphFlowOf(graph: Pick<TaskGraph, "nodes" | "edges"> & Partial<
 export function completedFlowOf(item: Extract<CompletedWorkItem, { kind: "graph" }>): GraphFlow {
   const hit = completedFlowCache.get(item);
   if (hit !== undefined) return hit;
-  const raw: RawStep[] = item.steps.map((step) => ({
-    key: step.key,
-    title: step.title,
-    status: item.outcome === "done" ? "done" : step.done === true ? "done" : "cancelled",
-  }));
+  const raw: RawStep[] = item.steps.map((step) => {
+    const done = item.outcome === "done" || step.done === true;
+    return {
+      key: step.key,
+      title: step.title,
+      status: done ? (step.skipped ? "skipped" : "done") : "cancelled",
+    };
+  });
   const flow = buildFlow(raw, item.edges);
   completedFlowCache.set(item, flow);
   return flow;
@@ -265,34 +275,33 @@ export function completedFlowOf(item: Extract<CompletedWorkItem, { kind: "graph"
 
 export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): EdgeVisual {
   if (fromStatus === "cancelled" || toStatus === "cancelled") {
-    return { tone: "cancelled", color: "#cfc7bc", width: 1.2, dash: "2 3", minimapDash: "2 2" };
+    return { tone: "cancelled", color: "#d4ccc1", width: 1.1, dash: "2 2.5", minimapDash: "2 2" };
   }
   if (
-    (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
+    (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "flagged" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
     toStatus === "pending"
   ) {
-    return { tone: "unsatisfied", color: "#a3988c", width: 1.4, dash: "4 3", minimapDash: "2.5 2" };
+    return { tone: "unsatisfied", color: "#aba094", width: 1.2, dash: "3 2.5", minimapDash: "2.5 2" };
   }
-  if (fromStatus === "running" || toStatus === "running" || toStatus === "failed" || toStatus === "waiting") {
-    return { tone: "active", color: "#524234", width: 1.5, dash: "", minimapDash: "" };
+  if (
+    fromStatus === "running" ||
+    toStatus === "running" ||
+    toStatus === "failed" ||
+    toStatus === "waiting" ||
+    fromStatus === "flagged" ||
+    toStatus === "flagged"
+  ) {
+    return { tone: "active", color: "#726458", width: 1.35, dash: "", minimapDash: "" };
   }
-  if (fromStatus === "done" && toStatus === "done") {
-    return { tone: "completed", color: "#d6cec3", width: 1.35, dash: "", minimapDash: "" };
+  if ((fromStatus === "done" || fromStatus === "skipped") && (toStatus === "done" || toStatus === "skipped")) {
+    return { tone: "completed", color: "#cfc7bc", width: 1.2, dash: "", minimapDash: "" };
   }
-  return { tone: "neutral", color: "#cdc4b9", width: 1.35, dash: "", minimapDash: "" };
-}
-
-function arrowRightD(tx: number, ty: number): string {
-  return `M${round1(tx - 4.4)} ${round1(ty - 3.3)} L${round1(tx)} ${round1(ty)} L${round1(tx - 4.4)} ${round1(ty + 3.3)}`;
-}
-
-function arrowDownD(tx: number, ty: number): string {
-  return `M${round1(tx - 3.3)} ${round1(ty - 4.4)} L${round1(tx)} ${round1(ty)} L${round1(tx + 3.3)} ${round1(ty - 4.4)}`;
+  return { tone: "neutral", color: "#cfc7bc", width: 1.2, dash: "", minimapDash: "" };
 }
 
 function computeTargetPorts(
   edges: readonly TaskEdge[],
-  byKey: ReadonlyMap<TaskNodeKey, PlacedDagNode>,
+  byKey: ReadonlyMap<TaskNodeKey, VirtualNode>,
   portInset: number,
   portMaxStep: number,
 ): Map<string, number> {
@@ -325,12 +334,7 @@ function computeTargetPorts(
   return portYBySig;
 }
 
-function isHorizontalSpanObstructed(
-  y: number,
-  fromCol: number,
-  toCol: number,
-  nodes: readonly PlacedDagNode[],
-): boolean {
+function isHorizontalSpanObstructed(y: number, fromCol: number, toCol: number, nodes: readonly VirtualNode[]): boolean {
   for (const node of nodes) {
     if (node.col <= fromCol || node.col >= toCol) continue;
     if (y >= node.y - 4 && y <= node.y + node.h + 4) return true;
@@ -339,21 +343,19 @@ function isHorizontalSpanObstructed(
 }
 
 function pickBypassChannelY(
-  a: PlacedDagNode,
+  a: VirtualNode,
   y1: number,
   y2: number,
   toCol: number,
   gapY: number,
-  allNodes: readonly PlacedDagNode[],
+  allNodes: readonly VirtualNode[],
 ): number {
   const inter = allNodes.filter((n) => n.col > a.col && n.col < toCol);
   if (inter.length === 0) return y1;
   const minTop = Math.min(...inter.map((n) => n.y));
   const maxBot = Math.max(...inter.map((n) => n.y + n.h));
-  const candidates = new Set<number>([
-    round1(minTop - Math.max(8, gapY * 0.55)),
-    round1(maxBot + Math.max(8, gapY * 0.55)),
-  ]);
+  const margin = Math.max(8, gapY * 0.55);
+  const candidates = new Set<number>([round1(minTop - margin), round1(maxBot + margin)]);
   const sortedByY = inter.toSorted((u, v) => u.y - v.y);
   for (let i = 0; i < sortedByY.length - 1; i++) {
     const upperBot = sortedByY[i]!.y + sortedByY[i]!.h;
@@ -363,7 +365,7 @@ function pickBypassChannelY(
     }
   }
   const clear = [...candidates].filter((cy) => !isHorizontalSpanObstructed(cy, a.col, toCol, allNodes));
-  const pool = clear.length > 0 ? clear : [round1(maxBot + Math.max(8, gapY * 0.55))];
+  const pool = clear.length > 0 ? clear : [round1(maxBot + margin)];
   let best = pool[0]!;
   let bestCost = Math.abs(best - y1) + Math.abs(best - y2);
   for (let i = 1; i < pool.length; i++) {
@@ -377,76 +379,27 @@ function pickBypassChannelY(
   return best;
 }
 
-function routeHorizontalEdge(
-  a: PlacedDagNode,
-  b: PlacedDagNode,
-  targetPortY: number,
-  gapX: number,
-  gapY: number,
-  allNodes: readonly PlacedDagNode[],
-): { d: string; minY: number; maxY: number } {
-  const x1 = round1(a.x + a.w);
-  const y1 = round1(a.y + a.h / 2);
-  const x2 = round1(b.x - 1);
-  const y2 = round1(targetPortY);
-  const span = b.col - a.col;
-  if (span > 1) {
-    const blocked = isHorizontalSpanObstructed(y1, a.col, b.col, allNodes);
-    const channelY = blocked ? pickBypassChannelY(a, y1, y2, b.col, gapY, allNodes) : y1;
-    const elbowStart = round1(x1 + gapX * 0.6);
-    const elbowEnd = round1(b.x - gapX * 0.85);
-    if (!blocked) {
-      if (Math.abs(y1 - y2) < 1) return { d: `M${x1} ${y1} H${x2}`, minY: y1, maxY: y1 };
-      const cx = round1((elbowEnd + x2) / 2);
-      return {
-        d: `M${x1} ${y1} H${elbowEnd} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`,
-        minY: Math.min(y1, y2),
-        maxY: Math.max(y1, y2),
-      };
-    }
-    const c1 = round1((x1 + elbowStart) / 2);
-    const c2 = round1((elbowEnd + x2) / 2);
-    return {
-      d: `M${x1} ${y1} C${c1} ${y1} ${c1} ${channelY} ${elbowStart} ${channelY} H${elbowEnd} C${c2} ${channelY} ${c2} ${y2} ${x2} ${y2}`,
-      minY: Math.min(y1, y2, channelY),
-      maxY: Math.max(y1, y2, channelY),
-    };
-  }
-  if (Math.abs(y1 - y2) < 1) return { d: `M${x1} ${y1} H${x2}`, minY: y1, maxY: y1 };
-  const cx = round1((x1 + x2) / 2);
-  return {
-    d: `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`,
-    minY: Math.min(y1, y2),
-    maxY: Math.max(y1, y2),
-  };
-}
-
-export function horizontalDagLayoutOf(flow: GraphFlow, opts: { wide: boolean; remPx: number }): DagLayout {
-  const remPx = Number.isFinite(opts.remPx) && opts.remPx > 0 ? opts.remPx : 16;
-  const cacheKey = `${opts.wide ? 1 : 0}:${Math.round(remPx * 10)}`;
-  let byKeyCache = horizontalDagCache.get(flow);
-  if (byKeyCache === undefined) {
-    byKeyCache = new Map();
-    horizontalDagCache.set(flow, byKeyCache);
-  }
-  const hit = byKeyCache.get(cacheKey);
+function virtualDagOf(flow: GraphFlow): VirtualDag {
+  const hit = virtualDagCache.get(flow);
   if (hit !== undefined) return hit;
 
-  const nodeW = Math.round((opts.wide ? GRAPH_FLOW_REM.nodeWideW : GRAPH_FLOW_REM.nodeW) * remPx);
-  const nodeH = Math.round(GRAPH_FLOW_REM.nodeH * remPx);
-  const gapX = Math.round((opts.wide ? GRAPH_FLOW_REM.gapWideX : GRAPH_FLOW_REM.gapX) * remPx);
-  const gapY = Math.round(GRAPH_FLOW_REM.gapY * remPx);
-  const padX = Math.round(GRAPH_FLOW_REM.padX * remPx);
-  const padY = Math.round(GRAPH_FLOW_REM.padY * remPx);
+  const baseRem = 16;
+  const nodeW = Math.round(GRAPH_FLOW_REM.nodeW * baseRem);
+  const nodeH = Math.round(GRAPH_FLOW_REM.nodeH * baseRem);
+  const gapX = Math.round(GRAPH_FLOW_REM.gapX * baseRem);
+  const gapY = Math.round(GRAPH_FLOW_REM.gapY * baseRem);
+  const padX = Math.round(GRAPH_FLOW_REM.padX * baseRem);
+  const padY = Math.round(GRAPH_FLOW_REM.padY * baseRem);
 
   if (flow.layers.length === 0) {
-    const empty: DagLayout = { width: padX * 2, height: padY * 2, nodes: [], edges: [], byKey: new Map(), gapX };
-    byKeyCache.set(cacheKey, empty);
+    const empty: VirtualDag = { width: padX * 2, height: padY * 2, totalRows: 1, gapX, nodes: [], edges: [], byKey: new Map() };
+    virtualDagCache.set(flow, empty);
     return empty;
   }
 
   const trackBaseY = new Map<number, number>();
   const trackLaneCount = new Map<number, number>();
+  let totalRows = 0;
   let yOffset = padY;
   for (let t = 0; t < flow.trackCount; t++) {
     trackBaseY.set(t, yOffset);
@@ -456,6 +409,7 @@ export function horizontalDagLayoutOf(flow: GraphFlow, opts: { wide: boolean; re
       if (count > maxInTrackRank) maxInTrackRank = count;
     }
     trackLaneCount.set(t, maxInTrackRank);
+    totalRows += maxInTrackRank;
     yOffset += maxInTrackRank * nodeH + Math.max(0, maxInTrackRank - 1) * gapY + (t + 1 < flow.trackCount ? gapY : 0);
   }
 
@@ -469,8 +423,8 @@ export function horizontalDagLayoutOf(flow: GraphFlow, opts: { wide: boolean; re
     }
   }
 
-  const nodes: PlacedDagNode[] = [];
-  const byKey = new Map<TaskNodeKey, PlacedDagNode>();
+  const nodes: VirtualNode[] = [];
+  const byKey = new Map<TaskNodeKey, VirtualNode>();
   flow.layers.forEach((layer, colIdx) => {
     const byTrack = new Map<number, FlowStep[]>();
     for (const step of layer) {
@@ -486,7 +440,7 @@ export function horizontalDagLayoutOf(flow: GraphFlow, opts: { wide: boolean; re
         if (flow.trackCount === 1 && layer.length === 1 && tLanes > 1 && !skipCrossedCols.has(colIdx)) {
           y = baseY + ((tLanes - 1) * (nodeH + gapY)) / 2;
         }
-        const placed: PlacedDagNode = {
+        const placed: VirtualNode = {
           key: step.key,
           title: step.title,
           status: step.status,
@@ -503,128 +457,161 @@ export function horizontalDagLayoutOf(flow: GraphFlow, opts: { wide: boolean; re
     }
   });
 
-  const portInset = GRAPH_FLOW_REM.portInset * remPx;
-  const portMaxStep = GRAPH_FLOW_REM.portMaxStep * remPx;
+  const portInset = GRAPH_FLOW_REM.portInset * baseRem;
+  const portMaxStep = GRAPH_FLOW_REM.portMaxStep * baseRem;
   const portYBySig = computeTargetPorts(flow.edges, byKey, portInset, portMaxStep);
 
   let minEdgeY = Number.POSITIVE_INFINITY;
   let maxEdgeY = 0;
-  const edges: PlacedDagEdge[] = [];
+  const rawEdges: VirtualEdge[] = [];
   for (const edge of flow.edges) {
     const a = byKey.get(edge.fromKey);
     const b = byKey.get(edge.toKey);
     if (a === undefined || b === undefined) continue;
     const targetPortY = portYBySig.get(`${edge.fromKey}\0${edge.toKey}`) ?? round1(b.y + b.h / 2);
-    const routed = routeHorizontalEdge(a, b, targetPortY, gapX, gapY, nodes);
-    if (routed.minY < minEdgeY) minEdgeY = routed.minY;
-    if (routed.maxY > maxEdgeY) maxEdgeY = routed.maxY;
-    edges.push({
+    const y1 = round1(a.y + a.h / 2);
+    const bypassChannelY =
+      b.col - a.col > 1 && isHorizontalSpanObstructed(y1, a.col, b.col, nodes)
+        ? pickBypassChannelY(a, y1, targetPortY, b.col, gapY, nodes)
+        : null;
+    const lo = bypassChannelY === null ? Math.min(y1, targetPortY) : Math.min(y1, targetPortY, bypassChannelY);
+    const hi = bypassChannelY === null ? Math.max(y1, targetPortY) : Math.max(y1, targetPortY, bypassChannelY);
+    if (lo < minEdgeY) minEdgeY = lo;
+    if (hi > maxEdgeY) maxEdgeY = hi;
+    rawEdges.push({
       fromKey: edge.fromKey,
       toKey: edge.toKey,
-      d: routed.d,
-      arrowD: arrowRightD(b.x - 1, targetPortY),
-      visual: edgeVisualOf(a.status, b.status),
       targetPortY,
+      bypassChannelY,
+      visual: edgeVisualOf(a.status, b.status),
     });
   }
 
-  const width = padX * 2 + flow.layers.length * nodeW + Math.max(0, flow.layers.length - 1) * gapX;
-  const contentBottom = Math.max(yOffset, maxEdgeY + 6);
   const shiftY = minEdgeY < 6 ? Math.ceil(6 - minEdgeY) : 0;
   const finalNodes = shiftY === 0 ? nodes : nodes.map((n) => ({ ...n, y: n.y + shiftY }));
   const finalByKey = shiftY === 0 ? byKey : new Map(finalNodes.map((n) => [n.key, n]));
   const finalEdges =
     shiftY === 0
-      ? edges
-      : (() => {
-          const shiftedPorts = computeTargetPorts(flow.edges, finalByKey, portInset, portMaxStep);
-          return flow.edges.flatMap((edge) => {
-            const a = finalByKey.get(edge.fromKey);
-            const b = finalByKey.get(edge.toKey);
-            if (a === undefined || b === undefined) return [];
-            const tp = shiftedPorts.get(`${edge.fromKey}\0${edge.toKey}`) ?? round1(b.y + b.h / 2);
-            return [
-              {
-                fromKey: edge.fromKey,
-                toKey: edge.toKey,
-                d: routeHorizontalEdge(a, b, tp, gapX, gapY, finalNodes).d,
-                arrowD: arrowRightD(b.x - 1, tp),
-                visual: edgeVisualOf(a.status, b.status),
-                targetPortY: tp,
-              },
-            ];
-          });
-        })();
+      ? rawEdges
+      : rawEdges.map((e) => ({
+          ...e,
+          targetPortY: round1(e.targetPortY + shiftY),
+          bypassChannelY: e.bypassChannelY === null ? null : round1(e.bypassChannelY + shiftY),
+        }));
+
+  const width = padX * 2 + flow.layers.length * nodeW + Math.max(0, flow.layers.length - 1) * gapX;
+  const contentBottom = Math.max(yOffset, maxEdgeY + 6);
   const height = Math.round(contentBottom + shiftY + padY);
-  const layout: DagLayout = { width, height, nodes: finalNodes, edges: finalEdges, byKey: finalByKey, gapX };
-  byKeyCache.set(cacheKey, layout);
-  return layout;
+  const dag: VirtualDag = {
+    width,
+    height,
+    totalRows: Math.max(1, totalRows),
+    gapX,
+    nodes: finalNodes,
+    edges: finalEdges,
+    byKey: finalByKey,
+  };
+  virtualDagCache.set(flow, dag);
+  return dag;
 }
 
-export function graphPresentationOf(
-  flow: Pick<GraphFlow, "steps" | "maxInLayer">,
-  horizontalWidthPx: number,
-  availableWidthPx: number,
-): GraphPresentation {
-  const isSmallLinear = flow.steps.length > 0 && flow.steps.length <= GRAPH_SMALL_LINEAR_MAX_STEPS && flow.maxInLayer === 1;
-  if (!(availableWidthPx > 0)) {
-    return { mode: "horizontal", showMinimap: false };
-  }
-  const fitsHorizontal = horizontalWidthPx <= availableWidthPx;
-  if (isSmallLinear && !fitsHorizontal) {
-    return { mode: "compact-linear", showMinimap: false };
-  }
-  return { mode: "horizontal", showMinimap: !fitsHorizontal };
-}
-
-export function compactLinearLayoutOf(flow: GraphFlow, availableWidthPx: number, remPx: number): DagLayout {
+export function overviewHeightPxOf(flow: GraphFlow, remPx = 16): number {
   const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : 16;
-  const innerW = Math.max(160, Math.floor(availableWidthPx));
-  const cardW = Math.min(Math.round(GRAPH_FLOW_REM.compactCardMaxW * safeRem), Math.max(140, innerW - 8));
-  const cardH = Math.round(GRAPH_FLOW_REM.compactCardH * safeRem);
-  const gapY = Math.round(GRAPH_FLOW_REM.compactGapY * safeRem);
-  const padY = Math.round(GRAPH_FLOW_REM.padY * safeRem);
-  const x = Math.round((innerW - cardW) / 2);
+  const rows = virtualDagOf(flow).totalRows;
+  const heightRem = Math.min(
+    GRAPH_FLOW_REM.minimapMaxH,
+    GRAPH_FLOW_REM.minimapH + Math.max(0, rows - 1) * GRAPH_FLOW_REM.minimapRowStep,
+  );
+  return Math.round(heightRem * safeRem);
+}
 
-  const ordered = flow.layers.flat();
-  const nodes: PlacedDagNode[] = [];
-  const byKey = new Map<TaskNodeKey, PlacedDagNode>();
-  ordered.forEach((step, idx) => {
-    const placed: PlacedDagNode = {
-      key: step.key,
-      title: step.title,
-      status: step.status,
-      x,
-      y: padY + idx * (cardH + gapY),
-      w: cardW,
-      h: cardH,
-      col: 0,
-      track: 0,
-    };
-    nodes.push(placed);
-    byKey.set(step.key, placed);
-  });
+export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: number, padPx: number): OverviewGeometry {
+  const w = Math.max(120, Math.round(widthPx));
+  const h = Math.max(32, Math.round(heightPx));
+  const pad = Math.max(2, Math.round(padPx));
+  const cacheKey = `${w}:${h}:${pad}`;
+  let cache = overviewCache.get(flow);
+  if (cache === undefined) {
+    cache = new LRUCache<string, OverviewGeometry>({ max: LAYOUT_CACHE_PER_ARRAY_MAX });
+    overviewCache.set(flow, cache);
+  }
+  const hit = cache.get(cacheKey);
+  if (hit !== undefined) return hit;
 
-  const edges: PlacedDagEdge[] = [];
-  for (const edge of flow.edges) {
-    const a = byKey.get(edge.fromKey);
-    const b = byKey.get(edge.toKey);
+  const dag = virtualDagOf(flow);
+  const scaleX = (w - pad * 2) / Math.max(1, dag.width);
+  const scaleY = (h - pad * 2) / Math.max(1, dag.height);
+  const scale = Math.min(scaleX, scaleY);
+  const offX = (w - dag.width * scale) / 2;
+  const offY = (h - dag.height * scale) / 2;
+
+  const edges: OverviewEdge[] = [];
+  for (const edge of dag.edges) {
+    const a = dag.byKey.get(edge.fromKey);
+    const b = dag.byKey.get(edge.toKey);
     if (a === undefined || b === undefined) continue;
-    const cx = round1(a.x + a.w / 2);
-    const y1 = round1(a.y + a.h);
-    const y2 = round1(b.y - 1);
+    const x1 = round1(offX + (a.x + a.w) * scale);
+    const y1 = round1(offY + (a.y + a.h / 2) * scale);
+    const x2 = round1(offX + b.x * scale);
+    const y2 = round1(offY + edge.targetPortY * scale);
+    let d: string;
+    if (edge.bypassChannelY !== null) {
+      const cy = round1(offY + edge.bypassChannelY * scale);
+      const elbowStart = round1(x1 + dag.gapX * 0.6 * scale);
+      const elbowEnd = round1(x2 - dag.gapX * 0.85 * scale);
+      const c1 = round1((x1 + elbowStart) / 2);
+      const c2 = round1((elbowEnd + x2) / 2);
+      d = `M${x1} ${y1} C${c1} ${y1} ${c1} ${cy} ${elbowStart} ${cy} H${elbowEnd} C${c2} ${cy} ${c2} ${y2} ${x2} ${y2}`;
+    } else if (Math.abs(y1 - y2) < 0.8) {
+      d = `M${x1} ${y1} H${x2}`;
+    } else {
+      const cx = round1((x1 + x2) / 2);
+      d = `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
+    }
     edges.push({
       fromKey: edge.fromKey,
       toKey: edge.toKey,
-      d: `M${cx} ${y1} V${y2}`,
-      arrowD: arrowDownD(cx, y2),
-      visual: edgeVisualOf(a.status, b.status),
-      targetPortY: y2,
+      d,
+      color: edge.visual.color,
+      dash: edge.visual.minimapDash,
+      tone: edge.visual.tone,
     });
   }
 
-  const height = padY * 2 + ordered.length * cardH + Math.max(0, ordered.length - 1) * gapY;
-  return { width: innerW, height, nodes, edges, byKey, gapX: 0 };
+  const maxRowH = Math.max(6, h - pad * 2);
+  const nodes: OverviewNode[] = dag.nodes.map((node) => {
+    const rawW = node.w * scale;
+    const rawH = node.h * scale;
+    const bw = round1(Math.max(4, rawW));
+    const bh = round1(dag.totalRows === 1 ? Math.max(10, Math.min(maxRowH, rawH)) : Math.max(6, rawH));
+    const cx = offX + (node.x + node.w / 2) * scale;
+    const cy = offY + (node.y + node.h / 2) * scale;
+    return {
+      key: node.key,
+      title: node.title,
+      status: node.status,
+      x: round1(cx - bw / 2),
+      y: round1(cy - bh / 2),
+      w: bw,
+      h: bh,
+      fill: WORK_STATUS_META[node.status].minimapFill,
+    };
+  });
+
+  const geometry: OverviewGeometry = { width: w, height: h, scale, offX, offY, nodes, edges };
+  cache.set(cacheKey, geometry);
+  return geometry;
+}
+
+export function activeFrontierStepsOf(flow: GraphFlow): readonly FlowStep[] {
+  const hit = frontierCache.get(flow);
+  if (hit !== undefined) return hit;
+  const list = flow.steps
+    .filter((step) => FRONTIER_ORDER[step.status] !== undefined)
+    .toSorted((a, b) => (FRONTIER_ORDER[a.status] ?? 9) - (FRONTIER_ORDER[b.status] ?? 9) || a.index - b.index);
+  const result = list.length === 0 ? NO_FRONTIER : list;
+  frontierCache.set(flow, result);
+  return result;
 }
 
 export function causalSetsOf(flow: GraphFlow, focusKey: TaskNodeKey | null): CausalSets {
@@ -670,62 +657,4 @@ export function isEdgeHighlighted(fromKey: TaskNodeKey, toKey: TaskNodeKey, caus
   if (!causal.active.has(fromKey) || !causal.active.has(toKey)) return false;
   if (causal.ancestors.has(fromKey) && (causal.ancestors.has(toKey) || causal.focus === toKey)) return true;
   return (causal.focus === fromKey || causal.descendants.has(fromKey)) && causal.descendants.has(toKey);
-}
-
-export function activeFrontierScrollLeftOf(layout: DagLayout, viewportPx: number, scrollWidthPx: number): number {
-  const maxScroll = Math.max(0, scrollWidthPx - viewportPx);
-  if (maxScroll <= 0) return 0;
-  const frontier = layout.nodes.filter((n) => ACTIVE_FRONTIER_STATUSES.has(n.status));
-  if (frontier.length === 0) return 0;
-  const minLeft = Math.min(...frontier.map((n) => n.x));
-  const maxRight = Math.max(...frontier.map((n) => n.x + n.w));
-  if (maxRight - minLeft <= viewportPx) {
-    const mid = (minLeft + maxRight) / 2;
-    return Math.max(0, Math.min(maxScroll, Math.round(mid - viewportPx / 2)));
-  }
-  const primary = FRONTIER_PRIORITY.map((status) => frontier.find((n) => n.status === status)).find(
-    (node): node is PlacedDagNode => node !== undefined,
-  ) ?? frontier[0]!;
-  const target = primary.x - (viewportPx - primary.w) * 0.48;
-  return Math.max(0, Math.min(maxScroll, Math.round(target)));
-}
-
-export function minimapGeometryOf(layout: DagLayout, widthPx: number, heightPx: number, padPx: number): MinimapGeometry {
-  const w = Math.max(120, Math.round(widthPx));
-  const h = Math.max(32, Math.round(heightPx));
-  const scaleX = (w - padPx * 2) / Math.max(1, layout.width);
-  const scaleY = (h - padPx * 2) / Math.max(1, layout.height);
-  const scale = Math.min(scaleX, scaleY);
-  const offX = (w - layout.width * scale) / 2;
-  const offY = (h - layout.height * scale) / 2;
-
-  const edges: MinimapEdge[] = [];
-  for (const edge of layout.edges) {
-    const a = layout.byKey.get(edge.fromKey);
-    const b = layout.byKey.get(edge.toKey);
-    if (a === undefined || b === undefined) continue;
-    const x1 = round1(offX + (a.x + a.w) * scale);
-    const y1 = round1(offY + (a.y + a.h / 2) * scale);
-    const x2 = round1(offX + b.x * scale);
-    const y2 = round1(offY + edge.targetPortY * scale);
-    const cx = round1((x1 + x2) / 2);
-    edges.push({
-      fromKey: edge.fromKey,
-      toKey: edge.toKey,
-      d: `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`,
-      color: edge.visual.color,
-      dash: edge.visual.minimapDash,
-    });
-  }
-
-  const nodes: MinimapNode[] = layout.nodes.map((node) => ({
-    key: node.key,
-    x: round1(offX + node.x * scale),
-    y: round1(offY + node.y * scale),
-    w: round1(Math.max(8, node.w * scale)),
-    h: round1(Math.max(5.5, node.h * scale)),
-    fill: WORK_STATUS_META[node.status].minimapFill,
-  }));
-
-  return { width: w, height: h, scale, offX, offY, nodes, edges };
 }

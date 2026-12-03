@@ -489,10 +489,16 @@ describe("Needs You 托盘", () => {
     const routerHeader = screen.getByRole("heading", { level: 1, name: "Router" }).closest("header")!;
     expect(within(routerHeader).queryByText("4")).toBeNull();
     expect(within(routerHeader).queryByText(/Needs You/i)).toBeNull();
-    // 托盘和时间流、输入框左右对齐，桌面最高半屏（50dvh），超出在里面滚
+    // 托盘和时间流、输入框左右对齐，收敛为单一纵向滚动区（零 50dvh 嵌套滚动裁剪）
     expect(tray.className).toMatch(/chat-column/);
-    expect(tray.querySelector("[class*='max-h-[50dvh]']")).not.toBeNull();
+    expect(tray.querySelector("[class*='max-h-[50dvh]']")).toBeNull();
     expect(tray.querySelector("[class*='max-h-[45dvh]']")).toBeNull();
+    expect(tray.querySelector(".router-tray-scroll")).toBeNull();
+    const routerScroll = document.querySelector<HTMLElement>("[data-router-scroll]");
+    expect(routerScroll).not.toBeNull();
+    expect(routerScroll!.contains(tray)).toBe(true);
+    expect(routerScroll!.contains(timeline())).toBe(true);
+    expect(timeline().className).not.toContain("overflow-y-auto");
 
     // 只有第一张是卡片，其余每张一行（问题第一行截断，全文在 title）
     expect(tray.querySelectorAll("article")).toHaveLength(1);
@@ -897,17 +903,12 @@ describe("Needs You 托盘", () => {
     await openRouter();
     const tray = await screen.findByRole("region", { name: "Needs You" });
 
-    // 托盘本身不画横贯主区的线：线在对话列宽的内层；滚动区上下留出渐隐带的内边距，卡片底边不贴着裁剪边
+    // 托盘本身不画横贯主区的线：线在对话列宽的内层；与时间流共享单一纵向滚动，无内部嵌套裁剪
     expect(tray.className).not.toMatch(/\bborder-b\b/);
     expect(tray.firstElementChild!.className).toContain("border-b");
-    // 线下留 12px 空白再接时间流的视口，滚上来的字不贴着线
-    expect(tray.className).toContain("pb-3");
-    const scrollBox = tray.querySelector<HTMLElement>(".router-tray-scroll")!;
-    expect(scrollBox.className).toContain("pb-5");
-    expect(scrollBox.className).toContain("pt-2");
-    // 时间流顶边渐隐，内容上内边距和渐隐带一样高
+    expect(tray.querySelector(".router-tray-scroll")).toBeNull();
     expect(timeline().className).toContain("router-timeline");
-    expect(timeline().firstElementChild!.className).toContain("pt-8");
+    expect(timeline().className).not.toContain("overflow-y-auto");
     // 窄屏表格：最宽是消息列（长说明在列内折行，不在滚动边上切半个字），时间流里前几列短词不折；行内代码折行时两段各自带圆角
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\n\.markdown table\s*\{[^}]*max-width:\s*100%/);
@@ -942,12 +943,17 @@ describe("Needs You 托盘", () => {
     expect(within(longCard).queryByRole("button", { name: /Show (more|less)/ })).toBeNull();
   });
 
-  it("手机外壳下托盘上限降为 45dvh 并保持内部纵向滚动，第一张卡完整展开、其余收成单行", async () => {
+  it("手机外壳下取消 45dvh 内部裁剪，让待决卡与时间流共享单一纵向滚动并完整展示全部选项与回复框", async () => {
     installViewport("mobile");
     window.history.replaceState(null, "", "#/router");
     const now = Date.now();
     const decisions = [
-      makeDecisionItem({ id: 101, question: "缓存层选哪种淘汰策略？", options: ["(Recommended) WeakMap + 容量上限", "纯定时清理"], createdAt: now - 60_000 }),
+      makeDecisionItem({
+        id: 101,
+        question: "缓存层选哪种淘汰策略？",
+        options: ["(Recommended) WeakMap + 容量上限", "纯定时清理", "双层 LRU + TTL"],
+        createdAt: now - 60_000,
+      }),
       makeDecisionItem({ id: 102, question: "文档站搜索用 Algolia 还是自建索引？", options: ["Algolia", "自建索引"], createdAt: now - 120_000 }),
       makeDecisionItem({ id: 103, question: "健康检查间隔改成多少？", options: ["10 秒", "30 秒"], createdAt: now - 180_000 }),
     ];
@@ -961,21 +967,170 @@ describe("Needs You 托盘", () => {
     await openRouter();
 
     const tray = await screen.findByRole("region", { name: "Needs You" });
-    const scrollBox = tray.querySelector<HTMLElement>("[class*='max-h-[45dvh]']");
-    expect(scrollBox).not.toBeNull();
-    expect(scrollBox!.className).toContain("overflow-y-auto");
-    expect(scrollBox!.className).toContain("overscroll-y-contain");
+    expect(tray.querySelector("[class*='max-h-[45dvh]']")).toBeNull();
     expect(tray.querySelector("[class*='max-h-[50dvh]']")).toBeNull();
+    expect(tray.querySelector(".router-tray-scroll")).toBeNull();
+    const routerScroll = document.querySelector<HTMLElement>("[data-router-scroll]");
+    expect(routerScroll).not.toBeNull();
+    expect(routerScroll!.contains(tray)).toBe(true);
+    expect(routerScroll!.contains(timeline())).toBe(true);
+    expect(timeline().className).toContain("chat-column");
+    expect(timeline().className).not.toContain("overflow-y-auto");
 
-    // 第一张照常完整展开，其余两条保持单行
+    // 第一张照常完整展开（包含全部选项和回复框），其余两条保持单行
     expect(tray.querySelectorAll("article")).toHaveLength(1);
-    expect(within(tray.querySelector("article")!).getByText("缓存层选哪种淘汰策略？")).toBeInTheDocument();
+    const card = tray.querySelector("article")!;
+    expect(within(card).getByText("缓存层选哪种淘汰策略？")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: /双层 LRU/ })).toBeInTheDocument();
+    expect(within(card).getByLabelText("Your reply")).toBeInTheDocument();
     const rows = within(tray).getAllByRole("button", { expanded: false });
     expect(rows.map((r) => r.querySelector("[title]")?.getAttribute("title"))).toEqual([
       "文档站搜索用 Algolia 还是自建索引？",
       "健康检查间隔改成多少？",
     ]);
     expect(turnOf("让小林检查一下缓存上限")).toBeInTheDocument();
+  });
+
+  it("single-scroll Router keeps scrollTop when focusing the reply input on initial and post-submit fallback first cards, and still resets to top on explicit card switch", async () => {
+    const item1 = makeDecisionItem({
+      id: 201,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "First tall decision card",
+      options: ["Approve first", "Hold first"],
+      askMessageId: 801,
+      createdAt: 30_000,
+      updatedAt: 30_000,
+    });
+    const item2 = makeDecisionItem({
+      id: 202,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "Second tall decision card",
+      options: ["Approve second", "Hold second"],
+      askMessageId: 802,
+      createdAt: 20_000,
+      updatedAt: 20_000,
+    });
+    const item3 = makeDecisionItem({
+      id: 203,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "Third decision card",
+      options: ["Approve third", "Hold third"],
+      askMessageId: 803,
+      createdAt: 10_000,
+      updatedAt: 10_000,
+    });
+    const localSnap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+      router: { ...emptyRouterSlice(), items: [item1, item2, item3], commands: [makeCommandRecord()] },
+    });
+    const { localApi } = installFleet({ local: localSnap });
+    const user = userEvent.setup();
+    await openRouter();
+
+    const tray = await screen.findByRole("region", { name: "Needs You" });
+    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    fakeLayout(scroller, { scrollHeight: 2_400, clientHeight: 500 });
+
+    const card1 = within(tray).getByText("First tall decision card").closest("article")!;
+    scroller.scrollTop = 420;
+    fireEvent.scroll(scroller);
+
+    const reply1 = within(card1).getByLabelText("Your reply") as HTMLTextAreaElement;
+    await user.click(reply1);
+    expect(scroller.scrollTop).toBe(420);
+    await user.type(reply1, "Note on first card");
+    expect(scroller.scrollTop).toBe(420);
+
+    await user.click(within(card1).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/items\/201\/resolve$/)).toHaveLength(1));
+
+    const card2 = await waitFor(() => within(tray).getByText("Second tall decision card").closest("article")!);
+    scroller.scrollTop = 540;
+    fireEvent.scroll(scroller);
+
+    const reply2 = within(card2).getByLabelText("Your reply") as HTMLTextAreaElement;
+    await user.click(reply2);
+    expect(scroller.scrollTop).toBe(540);
+    await user.type(reply2, "Note on second card");
+    expect(scroller.scrollTop).toBe(540);
+
+    await user.click(within(tray).getByRole("button", { name: /Third decision card/ }));
+    await waitFor(() => expect(within(tray).getByText("Third decision card").closest("article")).not.toBeNull());
+    expect(scroller.scrollTop).toBe(0);
+
+    const card3 = within(tray).getByText("Third decision card").closest("article")!;
+    scroller.scrollTop = 310;
+    fireEvent.scroll(scroller);
+    await user.click(within(card3).getByLabelText("Your reply"));
+    expect(scroller.scrollTop).toBe(310);
+  });
+
+  it("single-scroll Router hides Scroll to bottom while viewing Needs You at top or reading a tall card, and shows it after scrolling into the timeline below", async () => {
+    const decision = makeDecisionItem({
+      id: 210,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "Tall decision above Router timeline",
+      options: ["Approve", "Reject"],
+      createdAt: 30_000,
+      updatedAt: 30_000,
+    });
+    const commands = Array.from({ length: 4 }, (_, i) =>
+      makeCommandRecord({
+        id: 500 + i,
+        clientId: `c-tray-${i}`,
+        inputText: `Timeline command ${i}`,
+        createdAt: 10_000 + i * 1_000,
+        updatedAt: 10_000 + i * 1_000,
+      }),
+    );
+    const localSnap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+      router: { ...emptyRouterSlice(), items: [decision], commands },
+    });
+    installFleet({ local: localSnap });
+    await openRouter();
+
+    const tray = await screen.findByRole("region", { name: "Needs You" });
+    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    fakeLayout(scroller, { scrollHeight: 2_600, clientHeight: 500 });
+    Object.defineProperty(tray, "offsetHeight", { configurable: true, get: () => 900 });
+
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+
+    scroller.scrollTop = 450;
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+
+    scroller.scrollTop = 1_000;
+    fireEvent.scroll(scroller);
+    const backBtn = screen.getByRole("button", { name: "Scroll to bottom" });
+    expect(backBtn).toBeInTheDocument();
+
+    fireEvent.click(backBtn);
+    expect(scroller.scrollTop).toBe(2_100);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+
+    scroller.scrollTop = 1_100;
+    fireEvent.scroll(scroller);
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
+
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
   });
 });
 
@@ -1545,19 +1700,19 @@ describe("时间流：简报、已读、贴底和历史", () => {
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(6));
 
-    const log = timeline();
-    const box = fakeLayout(log, { scrollHeight: 2_000, clientHeight: 400 });
-    log.scrollTop = 1_600;
-    fireEvent.scroll(log);
+    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    const box = fakeLayout(scroller, { scrollHeight: 2_000, clientHeight: 400 });
+    scroller.scrollTop = 1_600;
+    fireEvent.scroll(scroller);
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
-    log.scrollTop = 1_000;
-    fireEvent.scroll(log);
+    scroller.scrollTop = 1_000;
+    fireEvent.scroll(scroller);
     expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
 
     box.scrollHeight = 2_200;
     await user.type(screen.getByPlaceholderText("Tell Router, or type @ to pick a project…"), "我自己发的{Enter}");
     await waitFor(() => expect(turnOf("我自己发的")).toBeInTheDocument());
-    await waitFor(() => expect(log.scrollTop).toBe(1_800));
+    await waitFor(() => expect(scroller.scrollTop).toBe(1_800));
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
   });
 

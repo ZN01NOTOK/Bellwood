@@ -48,7 +48,7 @@ it.each([
   expect(JSON.parse(artifactWithoutCheckpoint({ artifact_json })!)).toEqual(artifact);
 });
 
-it("persists waitReason alongside artifact fields and clears it on transition", () => {
+it("persists waitReason (including flagged) alongside artifact fields and clears it on transition", () => {
   const raw = serializeArtifact({ summary: "Review found 2 issues", reviewVerdict: "FAIL" }, false, undefined, "review_failed");
   expect(readStoredArtifact(raw)).toEqual({
     artifact: { summary: "Review found 2 issues", reviewVerdict: "FAIL" },
@@ -61,6 +61,15 @@ it("persists waitReason alongside artifact fields and clears it on transition", 
     artifact: { summary: "Review found 2 issues", reviewVerdict: "FAIL" },
     checkpointPending: false,
   });
+
+  const flaggedRaw = serializeArtifact({ summary: "Needs PM decision", reviewVerdict: "FAIL" }, false, undefined, "flagged");
+  expect(readStoredArtifact(flaggedRaw)).toEqual({
+    artifact: { summary: "Needs PM decision", reviewVerdict: "FAIL" },
+    checkpointPending: false,
+    waitReason: "flagged",
+  });
+  expect(toTaskNode(makeRow({ artifact_json: flaggedRaw })).waitReason).toBe("flagged");
+  expect(toTaskNode(makeRow({ status: "done", waiting_for: null, artifact_json: flaggedRaw })).waitReason).toBeUndefined();
 });
 
 it("derives review_failed from legacy waiting-on-PM rows with reviewVerdict FAIL without waitReason", () => {

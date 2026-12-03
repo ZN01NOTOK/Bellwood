@@ -236,7 +236,7 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(30);
   });
 
-  it("状态词 Done / Problem / Gave up / Error 和写成人话的失败原因只在读屏名字里，行内只看得到标题", () => {
+  it("状态词 Done / Flagged / Gave up / Error 和写成人话的失败原因只在读屏名字里，行内只看得到标题", () => {
     const { container } = list([
       report(),
       report({ status: "problem", summary: "缺一个 key" }),
@@ -245,14 +245,14 @@ describe("Worker 线程卡（ThreadCard）", () => {
       makeWorkerLine({ id: 8, line: { event: "turn_failed", summary: "被停止了" } }),
     ]);
     const rows = Array.from(container.querySelectorAll("[data-worker-report]")) as HTMLElement[];
-    expect(rows.map((r) => r.getAttribute("data-tone"))).toEqual(["success", "warn", "danger", "danger", "danger"]);
+    expect(rows.map((r) => r.getAttribute("data-tone"))).toEqual(["success", "flagged", "danger", "danger", "danger"]);
     const buttons = rows.map((r) => within(r).getByRole("button"));
-    for (const [i, label] of ["Done", "Problem", "Gave up", "Error", "Error"].entries()) {
+    for (const [i, label] of ["Done", "Flagged", "Gave up", "Error", "Error"].entries()) {
       expect(buttons[i]!).not.toHaveTextContent(label);
     }
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
       "修 X, Done, 按钮统一成 36px，开了 PR #128",
-      "修 X, Problem, 缺一个 key",
+      "修 X, Flagged, 缺一个 key",
       "修 X, Gave up, 做不了",
       "修 X, Error, 服务繁忙，稍后重试",
       "修 X, Error, 被停止了",
@@ -260,12 +260,12 @@ describe("Worker 线程卡（ThreadCard）", () => {
     expect(rows[3]).not.toHaveTextContent("服务繁忙");
   });
 
-  it("卡片内部状态方块按 tone 着色（bg-success / bg-caution / bg-danger），无状态时无方块", () => {
+  it("卡片内部状态点按 tone 着色（bg-success / bg-flagged / bg-danger），无状态时无点", () => {
     const { container } = list([report({ status: "problem" })]);
     const dot = container.querySelector("[data-dot]") as HTMLElement;
-    expect(dot).toHaveAttribute("data-dot", "warn");
+    expect(dot).toHaveAttribute("data-dot", "flagged");
     expect(dot).toHaveAttribute("aria-hidden", "true");
-    expect(dot.className).toContain("bg-caution");
+    expect(dot.className).toContain("bg-flagged");
     expect(dot.className).toContain("rounded-full");
     expect(dot.closest("[data-bubble]")).not.toBeNull();
     const dots = list([report(), report({ status: "gave_up" }), report({ status: "unformatted" })]).container.querySelectorAll("[data-dot]");

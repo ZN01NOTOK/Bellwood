@@ -2,8 +2,7 @@ import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 import { Check } from "../ui/icons.ts";
 
-/** One full-bleed row of a decision card's option list. Rows part by hairlines, the letter is plain text, and Recommended is
- * a flat chip, so nothing inside the card draws a frame; the chosen row takes the open tone and a check. */
+/** Full-bleed decision option row; the chosen row takes the PM send-pastel fill and a check. */
 export function OptionRow({
   index,
   recommended = false,
@@ -22,7 +21,7 @@ export function OptionRow({
       data-chosen={chosen || undefined}
       className={cn(
         "flex min-h-11 w-full cursor-pointer items-baseline gap-3 rounded-none px-4 py-2.5 text-left text-body leading-6 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default motion-reduce:transition-none",
-        chosen ? "bg-open" : "hover:bg-hover active:bg-hover disabled:opacity-60 disabled:hover:bg-transparent",
+        chosen ? "bg-chat-chosen" : "hover:bg-hover active:bg-hover disabled:opacity-60 disabled:hover:bg-transparent",
         className,
       )}
       {...props}

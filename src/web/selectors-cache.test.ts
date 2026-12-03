@@ -56,7 +56,7 @@ import { applyChange, initialState, reducer, type ConversationView, type HubStat
 import { turnProgress } from "./turn-progress.ts";
 import { downloadOfferOf, updateReminderOf } from "./update-model.ts";
 import { describeResourcesSummary, partitionHeldResources } from "./resources-model.ts";
-import { causalSetsOf, graphFlowOf, horizontalDagLayoutOf } from "./graph-flow.ts";
+import { activeFrontierStepsOf, causalSetsOf, graphFlowOf, overviewGeometryOf } from "./graph-flow.ts";
 import { activeWorkOf, completedDaysOf } from "./work-panel-model.ts";
 import { changeOf, makeCapabilitiesView, makeConversation, makeMessage, makePm, makeProject, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine, messageChange, sessionChange } from "./test-utils.ts";
 
@@ -1216,7 +1216,7 @@ describe("shell list and rail selectors", () => {
     expect(medianMs(21, () => void turnProgress([...bigWork], [...bigChecklists]))).toBeLessThan(5);
   });
 
-  it("work panel selectors (activeWorkOf, graphFlowOf, horizontalDagLayoutOf, causalSetsOf, completedDaysOf) keep stable references and stay fast at 1-month scale", () => {
+  it("work panel selectors (activeWorkOf, graphFlowOf, overviewGeometryOf, activeFrontierStepsOf, causalSetsOf, completedDaysOf) keep stable references and stay fast at 1-month scale", () => {
     const state = monthState();
     const workers = workersOf(state, 1);
     const makeStep = (key: string, sortOrder: number, status: TaskNode["status"]): TaskNode => ({
@@ -1268,8 +1268,9 @@ describe("shell list and rail selectors", () => {
     expect(activeWorkOf(graphs, workers)).toBe(work0);
     const flow0 = graphFlowOf(graphs[0]!);
     expect(graphFlowOf(graphs[0]!)).toBe(flow0);
-    const layout0 = horizontalDagLayoutOf(flow0, { wide: false, remPx: 17.5 });
-    expect(horizontalDagLayoutOf(flow0, { wide: false, remPx: 17.5 })).toBe(layout0);
+    const overview0 = overviewGeometryOf(flow0, 320, 46, 6);
+    expect(overviewGeometryOf(flow0, 320, 46, 6)).toBe(overview0);
+    expect(activeFrontierStepsOf(flow0)).toBe(activeFrontierStepsOf(flow0));
     expect(causalSetsOf(flow0, "b")).toBe(causalSetsOf(flow0, "b"));
 
     const now = new Date(2026, 10, 25, 16, 0, 0).getTime();

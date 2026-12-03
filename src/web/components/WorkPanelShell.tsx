@@ -4,6 +4,7 @@ import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState } from 
 import { isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
+import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
 import type { useShellModel } from "../shell-model.ts";
 import { workPanelExitsOf } from "../side-panel.ts";
@@ -99,7 +100,7 @@ export function WorkerHeaderSlot({
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
-  const status = meta !== undefined ? workerWorkStatusOf(meta) : ended ? "done" : "running";
+  const status = meta !== undefined ? workerWorkStatusOf(meta) : ended ? "done" : session?.activity === "idle" ? "waiting_pm" : "running";
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
   const facts = workerMenuFactsOf({
     worker: meta,
@@ -166,6 +167,8 @@ interface WorkPanelShellProps {
   onCloseMobile: () => void;
   onSwitchMobileTab: (tab: Exclude<WorkPanelTab, "info">) => void;
   onExpandedGraphChange?: (expanded: boolean) => void;
+  onOpenGraphWorker?: (id: number) => void;
+  resetExpandedNonce?: number;
 }
 
 export function PmWorkPanel({
@@ -176,6 +179,8 @@ export function PmWorkPanel({
   onCloseMobile,
   onSwitchMobileTab,
   onExpandedGraphChange,
+  onOpenGraphWorker,
+  resetExpandedNonce,
   openFiles,
 }: WorkPanelShellProps) {
   const { navigate, current, route, hub } = model;
@@ -242,12 +247,15 @@ export function PmWorkPanel({
     ),
   };
 
+  const routeKey = `${route ? routeHash(route) : ""}/${current.key}/${c.active?.id ?? ""}`;
+
   return (
     <WorkPanelTabsSheet
       layout={layout}
       readOnly={isReadOnly(current.status)}
       tab={pm === null ? c.workTab : "info"}
       pmId={pmId}
+      routeKey={routeKey}
       graphs={c.railGraphs}
       workers={c.railWorkers}
       asks={c.railAsks}
@@ -255,7 +263,9 @@ export function PmWorkPanel({
       onClose={closePanel}
       {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : { onExpand: keepPanelOpen })}
       {...(onExpandedGraphChange !== undefined ? { onExpandedGraphChange } : {})}
+      {...(resetExpandedNonce !== undefined ? { resetExpandedNonce } : {})}
       onOpenWorker={openWorker}
+      {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
       onOpenAsk={openAsk}
       onNeedWorkers={c.ensureWorkers}
       subscribeTaskGraphs={hub.subscribeTaskGraphs}
@@ -270,9 +280,17 @@ export function WorkerWorkPanel({
   layout,
   notices,
   onBack,
+  onClosePanel,
+  returnToTaskGraph = false,
   workerId,
   exitSideChat,
-}: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & { notices: React.ReactNode; workerId: number; exitSideChat: (id: number) => void }) {
+}: Pick<WorkPanelShellProps, "model" | "content" | "layout" | "onBack"> & {
+  notices: React.ReactNode;
+  onClosePanel?: () => void;
+  returnToTaskGraph?: boolean;
+  workerId: number;
+  exitSideChat: (id: number) => void;
+}) {
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
@@ -283,6 +301,7 @@ export function WorkerWorkPanel({
   const exit = () => exitSideChat(workerId);
   const branch = c.workerView?.workerBranch ?? meta?.branch ?? c.workerLine?.branch ?? null;
   function openConversation(keepPanel: boolean) {
+    if (!keepPanel) onClosePanel?.();
     c.toggleRail(keepPanel);
     if (c.active === null) c.routerSummary.onSelect();
     else {
@@ -308,7 +327,15 @@ export function WorkerWorkPanel({
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={c.workerView?.workerKind === "side_chat" || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
-          backLabel={sideChat ? "Back to previous panel" : !mobile && c.workerPmEntry ? `Back to ${c.workerPmEntry.name}` : "Back"}
+          backLabel={
+            sideChat
+              ? "Back to previous panel"
+              : returnToTaskGraph
+                ? "Back to Task Graph"
+                : !mobile && c.workerPmEntry
+                  ? `Back to ${c.workerPmEntry.name}`
+                  : "Back"
+          }
           onBack={sideChat ? exit : mobile ? onBack : () => openConversation(true)}
           {...(mobile ? {} : { onClose: () => openConversation(false) })}
           onStop={() => void hub.stop(workerId)}

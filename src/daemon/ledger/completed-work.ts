@@ -18,7 +18,7 @@ import {
 } from "../../shared/index.ts";
 import type { Db } from "../store/index.ts";
 import { fail } from "./context.ts";
-import { readStoredArtifact } from "./task-graphs/rows.ts";
+import { readStoredArtifact, workerIdsOf } from "./task-graphs/rows.ts";
 
 // Invariant: the feed is ordered by (finishedAt DESC, kind DESC, id DESC), the cursor is the last item's triple, and a
 // Worker that any Task Graph step lists among its workers never appears on its own.
@@ -46,6 +46,8 @@ interface StepRow {
   title: string;
   status: string;
   skipped: number;
+  active_worker_id: WorkerId | null;
+  worker_ids_json: string | null;
   artifact_json: string | null;
 }
 
@@ -116,7 +118,7 @@ function graphDetailsOf(
   for (const id of graphIds) result.set(id, { steps: [], edges: [], prUrl: null });
   const idsJson = JSON.stringify(graphIds);
   const steps = db.all<StepRow>(
-    `SELECT graph_id, node_key, title, status, skipped, artifact_json
+    `SELECT graph_id, node_key, title, status, skipped, active_worker_id, worker_ids_json, artifact_json
        FROM task_graph_steps
       WHERE graph_id IN (SELECT value FROM json_each(?))
       ORDER BY graph_id ASC, sort_order ASC, id ASC`,
@@ -130,11 +132,18 @@ function graphDetailsOf(
       entry.prUrl = artifact.prUrl.trim();
     }
     if (entry.steps.length < MAX_GRAPH_NODES) {
+      const workerIds = [...workerIdsOf({ worker_ids_json: step.worker_ids_json ?? "[]" })];
+      if (step.active_worker_id !== null && !workerIds.includes(step.active_worker_id)) {
+        workerIds.push(step.active_worker_id);
+      }
+      const summary = typeof artifact?.summary === "string" && artifact.summary.trim() !== "" ? artifact.summary.trim() : null;
       entry.steps.push({
         key: step.node_key,
         title: step.title,
         skipped: step.status === "done" && step.skipped === 1,
         done: step.status === "done",
+        ...(workerIds.length > 0 ? { workerIds } : {}),
+        ...(summary !== null ? { summary } : {}),
       });
     }
   }

@@ -1,10 +1,10 @@
 import type { WorkerMessageMeta } from "../shared/index.ts";
 
-export type WorkerTone = "success" | "warn" | "danger" | "neutral";
+export type WorkerTone = "success" | "flagged" | "danger" | "neutral";
 
 const REPORT_LABELS: Readonly<Record<"done" | "problem" | "gave_up", string>> = {
   done: "Done",
-  problem: "Problem",
+  problem: "Flagged",
   gave_up: "Gave up",
 };
 
@@ -14,7 +14,7 @@ export function workerStatusOf(line: WorkerMessageMeta): { tone: WorkerTone; lab
     case "done":
       return { tone: "success", label: REPORT_LABELS.done };
     case "problem":
-      return { tone: "warn", label: REPORT_LABELS.problem };
+      return { tone: "flagged", label: REPORT_LABELS.problem };
     case "gave_up":
       return { tone: "danger", label: REPORT_LABELS.gave_up };
     default:

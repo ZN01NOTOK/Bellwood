@@ -4,7 +4,12 @@ import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "oxc-parser";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildSystemPrompt, buildWorkerFirstMessage, deriveWorkerEnvironmentSummary } from "./daemon/prompt.ts";
+import {
+  buildSystemPrompt,
+  buildWorkerFirstMessage,
+  deriveCapabilitiesBoundary,
+  deriveSandboxBoundary,
+} from "./daemon/prompt.ts";
 import { buildRouterSystemPrompt } from "./daemon/router/prompt.ts";
 import { buildCatalogSystemPrompt } from "./daemon/project-catalog/prompt.ts";
 import { taskGraphManualNote } from "./daemon/task-graph-skill.ts";
@@ -260,55 +265,82 @@ function renderedTexts(): Array<{ name: string; text: string }> {
     const pm = { ...projectContext().pm, vendor };
     texts.push({ name: `PM prompt (${vendor})`, text: systemPromptOf(projectContext({ pm, project }), cwd, "/data/state/launch/7") });
     texts.push({ name: `PM prompt without project (${vendor})`, text: systemPromptOf(noProjectContext({ pm }), cwd) });
-    texts.push({ name: `Worker prompt (${vendor})`, text: systemPromptOf({ ...workerContext({ readonly: true }), vendor, project }, cwd) });
+    texts.push({ name: `Worker prompt (${vendor})`, text: systemPromptOf({ ...workerContext({ readonly: false }), vendor, project }, cwd) });
+    texts.push({ name: `Readonly Worker prompt (${vendor})`, text: systemPromptOf({ ...workerContext({ readonly: true }), vendor, project }, cwd) });
     for (const platform of SANDBOX_PLATFORMS) {
-      texts.push({
-        name: `Side chat prompt (${vendor}, ${platform})`,
-        text: buildSystemPrompt(
-          { kind: "side_chat", pm: { id: 1, name: "PM" }, workspace: null, memory: { dir: "/data/state/launch/9/pm-memory", resident: "" } },
-          vendor,
-          { cwd: "/work/ledger-app", platform },
-        ),
-      });
+      for (const readonlyMode of [
+        { label: "enforced", osSandboxed: true, readonlyKernelSandboxed: true },
+        { label: "unsandboxed", osSandboxed: false, readonlyKernelSandboxed: false },
+      ] as const) {
+        texts.push({
+          name: `Side chat prompt (${vendor}, ${platform}, ${readonlyMode.label})`,
+          text: buildSystemPrompt(
+            { kind: "side_chat", pm: { id: 1, name: "PM" }, workspace: null, memory: { dir: "/data/state/launch/9/pm-memory", resident: "" } },
+            vendor,
+            {
+              cwd: "/work/ledger-app",
+              runtime: {
+                sandbox: deriveSandboxBoundary({ vendor, platform, readonly: true, ...readonlyMode }),
+                capabilities: deriveCapabilitiesBoundary({ mode: "inherit" }),
+              },
+            },
+          ),
+        });
+      }
+      for (const caps of [
+        { mode: "inherit" as const },
+        { mode: "none" as const },
+        { mode: "custom" as const, allow: ["mcp:docs", "skill:audit"] },
+        { mode: "custom" as const, allow: ["skill:audit"] },
+      ]) {
+        texts.push({
+          name: `Worker readonly system prompt (${vendor}/${platform}/${caps.mode})`,
+          text: buildSystemPrompt(
+            { kind: "worker_readonly", pm: { id: 1, name: "PM" }, workspace: { name: project.name, description: project.description, mainFolder: project.mainFolder, otherFolders: project.otherFolders } },
+            vendor,
+            {
+              cwd: "/w/5",
+              runtime: {
+                workspace: { kind: "worktree", cwd: "/w/5", mainFolder: project.mainFolder, writableAddDirs: [] },
+                sandbox: deriveSandboxBoundary({ vendor, platform, readonly: true, osSandboxed: true, readonlyKernelSandboxed: true }),
+                capabilities: deriveCapabilitiesBoundary(caps),
+              },
+            },
+          ),
+        });
+      }
+      for (const mode of [
+        { label: "normal", osSandboxed: true, outerSandbox: "enforced" as const },
+        { label: "approvedBypass", osSandboxed: true, outerSandbox: "vendor_only" as const },
+        { label: "hostUnsandboxed", osSandboxed: false, outerSandbox: "enforced" as const },
+      ] as const) {
+        texts.push({
+          name: `Worker writable system prompt (${vendor}/${platform}/${mode.label})`,
+          text: buildSystemPrompt(
+            { kind: "worker", pm: { id: 1, name: "PM" }, workspace: { name: project.name, description: project.description, mainFolder: project.mainFolder, otherFolders: project.otherFolders } },
+            vendor,
+            {
+              cwd: "/w/5",
+              runtime: {
+                workspace: { kind: "worktree", cwd: "/w/5", mainFolder: project.mainFolder, writableAddDirs: [] },
+                sandbox: deriveSandboxBoundary({ vendor, platform, readonly: false, osSandboxed: mode.osSandboxed, outerSandbox: mode.outerSandbox }),
+                capabilities: deriveCapabilitiesBoundary({ mode: "inherit" }),
+              },
+            },
+          ),
+        });
+      }
     }
   }
   const worker = { id: 5, title: "fix login", workspace: "worktree" as const, worktreePath: "/w/5", branch: "hub/5", readonly: false };
   const task = "Fix the login button.";
   texts.push({ name: "Worker first message (fresh worktree)", text: buildWorkerFirstMessage({ project, worker, task }) });
+  texts.push({ name: "Worker first message (readonly worktree)", text: buildWorkerFirstMessage({ project, worker: { ...worker, readonly: true }, task }) });
   texts.push({ name: "Worker first message (takeover)", text: buildWorkerFirstMessage({ project, worker: { ...worker, takeoverOf: 4 }, task }) });
   texts.push({ name: "Worker first message (inherited)", text: buildWorkerFirstMessage({ project, worker, task, inheritedFromUpstreamWorkerId: 4 }) });
   texts.push({ name: "Worker first message (review)", text: buildWorkerFirstMessage({ project, worker: { ...worker, review: { branch: "feature/x", snapshot: null } }, task }) });
   texts.push({ name: "Worker first message (main folder)", text: buildWorkerFirstMessage({ project, worker: { ...worker, workspace: "main", worktreePath: null, branch: null }, task }) });
-  for (const platform of SANDBOX_PLATFORMS) {
-    for (const mode of [
-      { label: "normal", readonly: false, osSandboxed: true },
-      { label: "readonly", readonly: true, osSandboxed: true },
-      { label: "noOuterSandbox", readonly: false, osSandboxed: false },
-    ] as const) {
-      for (const caps of [
-        { mode: "inherit" as const },
-        { mode: "none" as const },
-        { mode: "custom" as const, allow: ["mcp:docs", "skill:audit"] },
-      ]) {
-        const variantWorker = { ...worker, readonly: mode.readonly };
-        texts.push({
-          name: `Worker first message (${platform}/${mode.label}/${caps.mode})`,
-          text: buildWorkerFirstMessage({
-            project,
-            worker: variantWorker,
-            task,
-            environment: deriveWorkerEnvironmentSummary({
-              project,
-              worker: variantWorker,
-              platform,
-              osSandboxed: mode.osSandboxed,
-              capabilities: caps,
-            }),
-          }),
-        });
-      }
-    }
-  }
+  texts.push({ name: "Worker first message (readonly main folder)", text: buildWorkerFirstMessage({ project, worker: { ...worker, readonly: true, workspace: "main", worktreePath: null, branch: null }, task }) });
   return texts;
 }
 

@@ -1,10 +1,8 @@
-import type { AgentSessionRow, PmId, WorkerRecord } from "../../../shared/domain.ts";
-import type { ProjectCard } from "../../../shared/hub.ts";
+import type { AgentSessionRow, PmId } from "../../../shared/domain.ts";
 import { DEFAULT_WORKER_MAX_TIME_MS } from "../../../shared/limits.ts";
 import type { CapabilityInventory, CapabilityKey, WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
 import { formatSandboxApprovalRejectedNotice, validateNoOuterSandboxRequest } from "../../../shared/sandbox-approval.ts";
 import { isAgentVendor, type AgentVendor } from "../../../shared/vendors.ts";
-import { deriveWorkerEnvironmentSummary, type WorkerEnvironmentSummary } from "../../prompt.ts";
 import { readWorkerCapabilities } from "../capability-rows.ts";
 import { fail, type Pending } from "../context.ts";
 import { readPmCapabilityPolicy } from "../pm-capabilities.ts";
@@ -16,26 +14,6 @@ import { endWorkerIn } from "./lifecycle.ts";
 import { startMaxTime } from "./timers.ts";
 import { enqueueWorkspacePrepIn } from "./worktree.ts";
 import type { WorkersCtx } from "./types.ts";
-
-export function workerEnvironmentFor(
-  w: WorkersCtx,
-  input: {
-    pmId: PmId;
-    project: ProjectCard;
-    worker: Pick<WorkerRecord, "workspace" | "worktreePath" | "readonly" | "review">;
-    noOuterSandbox: boolean;
-    capabilities: WorkerCapabilities;
-  },
-): WorkerEnvironmentSummary {
-  return deriveWorkerEnvironmentSummary({
-    project: input.project,
-    worker: input.worker,
-    platform: w.options.platform ?? process.platform,
-    osSandboxed: !input.noOuterSandbox && w.ctx.osSandboxed(),
-    capabilities: input.capabilities,
-    projectCapabilities: readPmCapabilityPolicy(w.db, input.pmId),
-  });
-}
 
 export function checkSandboxRequest(w: WorkersCtx, pmId: PmId, input: {
   vendor: AgentVendor; readonly: boolean; review: boolean; capabilities: WorkerCapabilities; inventory?: CapabilityInventory;

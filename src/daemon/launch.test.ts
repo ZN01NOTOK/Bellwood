@@ -8,6 +8,7 @@ import {
   ENV_HUB_TOKEN,
   REVIEW_HOOKS_DIR,
   REVIEW_PRE_PUSH_HOOK,
+  SANDBOX_PLATFORMS,
   TASK_GRAPH_SKILL_NAME,
   WORKER_BACKGROUND_HOLD_MAX_MS,
   applyCapabilitiesPatch,
@@ -20,11 +21,17 @@ import {
   type LaunchContext,
   type CapabilityPolicy,
 } from "../shared/index.ts";
+import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import { WORKER_ENV, buildSessionSettings, stateDirDenyRule } from "../vendors/claude/settings.ts";
 import { launchFingerprint } from "../shared/launch.ts";
-import { readCodexLaunchConfig, codexReadonlyConfig } from "../vendors/codex/protocol.ts";
+import { buildSandboxPolicy, readCodexLaunchConfig, codexReadonlyConfig } from "../vendors/codex/protocol.ts";
 import { writeAgyPromptRules } from "../vendors/agy/rules.ts";
+import { vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { readonlyBwrapArgs, readonlySeatbeltProfile, registerWin32MxcReadonlyProvider } from "./driver/write-scope.ts";
+import { createLedger } from "./ledger/index.ts";
+import { createResolveFolder } from "./ledger/files.ts";
+import { getAgentSession } from "./store/index.ts";
+import { openTestDb } from "./store/test-helpers.ts";
 import { isPathInsideOrEqual } from "./platform/index.ts";
 import { piReadonlySandboxInput } from "../vendors/pi/readonly.ts";
 import { projectWorktreesDir } from "../shared/paths.ts";
@@ -32,7 +39,7 @@ import { createLaunchPreparer } from "./launch.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import { taskGraphSkillFile } from "./task-graph-skill.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
-import { buildFingerprintPrompt, buildSystemPrompt } from "./prompt.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, deriveCapabilitiesBoundary, deriveSandboxBoundary, type RuntimeEnvironmentBoundary } from "./prompt.ts";
 import { noProjectContext, projectContext, workerContext } from "./test-helpers.ts";
 
 let dir: string;
@@ -65,10 +72,10 @@ describe("prepareLaunch（M2、M3）", () => {
     },
   };
   const seatOf = (ctx: LaunchContext) => agentSeatOf(ctx, join(dir, "state", "pm-memory", String(ctx.pm.id)));
-  const promptOf = (ctx: LaunchContext, cwd: string, sessionDir?: string) =>
-    buildSystemPrompt(seatOf(ctx), launchVendorOf(ctx), sessionDir === undefined ? { cwd } : { cwd, launchDir: sessionDir });
-  const fingerprintOf = (ctx: LaunchContext, cwd: string, sessionDir?: string) =>
-    buildFingerprintPrompt(seatOf(ctx), launchVendorOf(ctx), sessionDir === undefined ? { cwd } : { cwd, launchDir: sessionDir });
+  const promptOf = (ctx: LaunchContext, cwd: string, sessionDir?: string, runtime?: RuntimeEnvironmentBoundary) =>
+    buildSystemPrompt(seatOf(ctx), launchVendorOf(ctx), { cwd, ...(sessionDir === undefined ? {} : { launchDir: sessionDir }), ...(runtime === undefined ? {} : { runtime }) });
+  const fingerprintOf = (ctx: LaunchContext, cwd: string, sessionDir?: string, runtime?: RuntimeEnvironmentBoundary) =>
+    buildFingerprintPrompt(seatOf(ctx), launchVendorOf(ctx), { cwd, ...(sessionDir === undefined ? {} : { launchDir: sessionDir }), ...(runtime === undefined ? {} : { runtime }) });
   const make = (basePath = "/usr/bin:/bin", osSandboxed = true, env?: NodeJS.ProcessEnv) =>
     createLaunchPreparer({ sessionTmp, env,
       launchDir,
@@ -258,7 +265,14 @@ describe("prepareLaunch（M2、M3）", () => {
     const prompt = readFileSync(files.promptFile, "utf8");
     expect(prompt).not.toContain("SKILL.md");
     expect(prompt).not.toContain(TASK_GRAPH_SKILL_NAME);
-    expect(files.fingerprint).toBe(launchFingerprint({ prompt: fingerprintOf(workerContext(), dir), settings: readFileSync(files.settingsFile!, "utf8") }));
+    const expectedRuntime: RuntimeEnvironmentBoundary = {
+      workspace: { kind: "worktree", cwd: dir, mainFolder: "/work/foo", writableAddDirs: [] },
+      sandbox: deriveSandboxBoundary({ vendor: "claude", readonly: false, osSandboxed: true }),
+      capabilities: deriveCapabilitiesBoundary(),
+    };
+    expect(files.fingerprint).toBe(
+      launchFingerprint({ prompt: fingerprintOf(workerContext(), dir, undefined, expectedRuntime), settings: readFileSync(files.settingsFile!, "utf8") }),
+    );
   });
 
   it("Worker 的会话不带性格设定的版本号", async () => {
@@ -317,7 +331,12 @@ describe("prepareLaunch（M2、M3）", () => {
     contexts.set(9, workerContext({ worktreePath: worktree }));
     const files = await make()(row(9, worktree, "worker"));
     const prompt = readFileSync(files.promptFile, "utf8");
-    expect(prompt).toBe(promptOf(workerContext({ worktreePath: worktree }), worktree));
+    const expectedRuntime: RuntimeEnvironmentBoundary = {
+      workspace: { kind: "worktree", cwd: worktree, mainFolder: "/work/foo", writableAddDirs: [] },
+      sandbox: deriveSandboxBoundary({ vendor: "claude", readonly: false, osSandboxed: true }),
+      capabilities: deriveCapabilitiesBoundary(),
+    };
+    expect(prompt).toBe(promptOf(workerContext({ worktreePath: worktree }), worktree, undefined, expectedRuntime));
     expect(prompt).not.toContain("先问用户的事");
     expect(JSON.parse(readFileSync(files.settingsFile!, "utf8"))).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
     expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
@@ -838,16 +857,16 @@ describe("prepareLaunch（M2、M3）", () => {
           expect(existsSync(join(copyDir, ".env")), platform).toBe(false);
           expect(prompt, platform).toContain(copyDir);
           expect(prompt, platform).not.toContain(join(pmMemoryDir, "1"));
-          expect(prompt, platform).toContain("沙箱边界：全盘只读（仅会话临时目录可写）");
-          if (platform === "darwin") {
-            expect(prompt, platform).toContain("`sandbox-exec`");
-            expect(prompt, platform).not.toContain("`bwrap`");
-          } else if (platform === "linux") {
-            expect(prompt, platform).toContain("`bwrap`");
-            expect(prompt, platform).not.toContain("`sandbox-exec`");
-          } else {
+          expect(prompt, platform).toContain("全盘只读");
+          expect(prompt, platform).toContain("当前只读记忆副本除外");
+          expect(prompt, platform).not.toContain("关闭工具内置沙箱");
+          if (platform === "win32") {
             expect(prompt, platform).toContain("Windows MXC ProcessContainer");
             expect(prompt, platform).not.toContain("Restricted Token");
+          } else {
+            expect(prompt, platform).toContain("厂商内置只读沙箱");
+            expect(prompt, platform).not.toContain("`sandbox-exec`");
+            expect(prompt, platform).not.toContain("`bwrap`");
           }
 
           const denied = files.readonly!.dataDirDenied ?? [];
@@ -1022,6 +1041,328 @@ describe("prepareLaunch（M2、M3）", () => {
       expect(c2.fingerprint).toBe(c1.fingerprint);
       expect(readFileSync(c2.promptFile, "utf8")).toBe(cPrompt1);
       expect(existsSync(join(copy46, "late.md"))).toBe(false);
+    });
+  });
+
+  describe("runtime environment boundaries unified in launch.ts Section 3", () => {
+    const stores: SideChatMemoryStore[] = [];
+    afterEach(async () => {
+      registerWin32MxcReadonlyProvider(null);
+      for (const store of stores.splice(0)) {
+        await store.sweepOrphans(new Set());
+        store.cleanupEmptyRoot();
+      }
+    });
+
+    it("models vendor_native vs outer_os_sandbox faithfully for all registered vendors across all three platforms (worker_readonly and side_chat)", async () => {
+      const stateDir = join(dir, "state");
+      const pmMemoryDir = join(stateDir, "pm-memory");
+      const repo = join(dir, "repo");
+      mkdirSync(join(pmMemoryDir, "1"), { recursive: true });
+      mkdirSync(repo, { recursive: true });
+      const sideChatMemory = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: `${dir}-session-tmp` });
+      stores.push(sideChatMemory);
+      registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
+
+      let sid = 200;
+      for (const platform of SANDBOX_PLATFORMS) {
+        for (const vendor of AGENT_VENDORS) {
+          for (const seatMode of ["worker_readonly", "side_chat"] as const) {
+            sid++;
+            const base = workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null });
+            const ctx: LaunchContext = {
+              ...base,
+              vendor,
+              worker: seatMode === "side_chat" ? { ...base.worker!, kind: "side_chat" } : base.worker!,
+            };
+            contexts.set(sid, ctx);
+            const prepare = createLaunchPreparer({
+              sessionTmp,
+              sideChatMemory,
+              launchDir,
+              dataDir: dir,
+              stateDir,
+              pmMemoryDir,
+              homeDir: "/Users/u",
+              osSandboxed: true,
+              workerPlatform: platform,
+              worktreesDir,
+              getLaunchContext: (id) => contexts.get(id)!,
+              tokens,
+              hubSock,
+              hubBinDir: "/agent-hub/run/bin",
+              basePath: "/usr/bin:/bin",
+              prepareOsSandbox: async () => {},
+            });
+            const files = await prepare({ ...row(sid, repo, "worker"), vendor });
+            const prompt = readFileSync(files.promptFile, "utf8");
+            const tag = `${seatMode}/${vendor}/${platform}`;
+            const needsOuter = vendorNeedsOuterReadonlySandbox(vendor, platform);
+
+            expect(prompt, tag).toContain("全盘只读");
+            expect(prompt, tag).not.toContain("关闭工具内置沙箱");
+            expect(prompt, tag).not.toContain("附加文件夹（也能读写）");
+
+            if (!needsOuter) {
+              expect(prompt, tag).toContain("厂商内置只读沙箱");
+              expect(prompt, tag).not.toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("`bwrap`");
+              expect(prompt, tag).not.toContain("Windows MXC ProcessContainer");
+              expect(prompt, tag).not.toContain("OS 沙箱强制");
+            } else if (platform === "darwin") {
+              expect(prompt, tag).toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("`bwrap`");
+              expect(prompt, tag).not.toContain("Windows MXC ProcessContainer");
+            } else if (platform === "linux") {
+              expect(prompt, tag).toContain("`bwrap`");
+              expect(prompt, tag).not.toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("Windows MXC ProcessContainer");
+            } else {
+              expect(prompt, tag).toContain("Windows MXC ProcessContainer");
+              expect(prompt, tag).not.toContain("Restricted Token");
+              expect(prompt, tag).not.toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("`bwrap`");
+            }
+          }
+        }
+      }
+    });
+
+    it("distinguishes host-without-OS-sandbox (including readonly+osSandboxed=false and win32 without MXC) from user-approved --no-outer-sandbox", async () => {
+      const stateDir = join(dir, "state");
+      const repo = join(dir, "repo");
+      mkdirSync(repo, { recursive: true });
+
+      const prepareWith = (opts: { osSandboxed: boolean; platform: NodeJS.Platform; ctx: LaunchContext }) => {
+        contexts.set(301, opts.ctx);
+        return createLaunchPreparer({
+          sessionTmp,
+          launchDir,
+          dataDir: dir,
+          stateDir,
+          homeDir: "/Users/u",
+          osSandboxed: opts.osSandboxed,
+          workerPlatform: opts.platform,
+          worktreesDir,
+          getLaunchContext: (id) => contexts.get(id)!,
+          tokens,
+          hubSock,
+          hubBinDir: "/agent-hub/run/bin",
+          basePath: "/usr/bin:/bin",
+          prepareOsSandbox: async () => {},
+          capabilityInventory: { get: async () => COMPUTER_USE_INVENTORY },
+          capabilityPolicies: {
+            getPmCapabilityPolicy: () => defaultCapabilityPolicy("pm"),
+            getRouterCapabilityPolicy: () => defaultCapabilityPolicy("router"),
+          },
+        });
+      };
+
+      const roUnsandboxed = await prepareWith({
+        osSandboxed: false,
+        platform: "darwin",
+        ctx: { ...workerContext({ readonly: true }), vendor: "agy" },
+      })({ ...row(301, repo, "worker"), vendor: "agy" });
+      const roUnsandboxedPrompt = readFileSync(roUnsandboxed.promptFile, "utf8");
+      expect(roUnsandboxedPrompt).toContain("当前宿主机未启用");
+      expect(roUnsandboxedPrompt).not.toContain("`sandbox-exec`");
+      expect(roUnsandboxedPrompt).not.toContain("`bwrap`");
+      expect(roUnsandboxedPrompt).not.toContain("Windows MXC ProcessContainer");
+      expect(roUnsandboxedPrompt).not.toContain("OS 沙箱强制");
+
+      registerWin32MxcReadonlyProvider({ available: () => false, wrapReadonly: (b) => b });
+      const winNoMxc = await prepareWith({
+        osSandboxed: true,
+        platform: "win32",
+        ctx: { ...workerContext({ readonly: true }), vendor: "claude" },
+      })({ ...row(301, repo, "worker"), vendor: "claude" });
+      const winNoMxcPrompt = readFileSync(winNoMxc.promptFile, "utf8");
+      expect(winNoMxcPrompt).toContain("当前宿主机未启用");
+      expect(winNoMxcPrompt).not.toContain("Windows MXC ProcessContainer");
+      expect(winNoMxcPrompt).not.toContain("OS 沙箱强制");
+
+      const normalUnsandboxed = await prepareWith({
+        osSandboxed: false,
+        platform: "darwin",
+        ctx: { ...workerContext({ readonly: false }), vendor: "codex" },
+      })({ ...row(301, repo, "worker"), vendor: "codex" });
+      const normalUnsandboxedPrompt = readFileSync(normalUnsandboxed.promptFile, "utf8");
+      expect(normalUnsandboxedPrompt).toContain("当前宿主机未启用");
+      expect(normalUnsandboxedPrompt).not.toContain("已按用户批准关闭");
+      expect(normalUnsandboxedPrompt).not.toContain("`sandbox-exec`");
+
+      const approvedBypass = await prepareWith({
+        osSandboxed: true,
+        platform: "darwin",
+        ctx: { ...workerContext({ readonly: false }), vendor: "codex", workerCapabilities: COMPUTER_USE_CAPS, outerSandboxApproval: SANDBOX_APPROVAL },
+      })({ ...row(301, repo, "worker"), vendor: "codex" });
+      const approvedBypassPrompt = readFileSync(approvedBypass.promptFile, "utf8");
+      expect(approvedBypassPrompt).toContain("已按用户批准关闭");
+      expect(approvedBypassPrompt).not.toContain("当前宿主机未启用");
+      expect(approvedBypassPrompt).not.toContain("`sandbox-exec`");
+    });
+
+    it("aligns review worktree, Codex --no-outer-sandbox worktree, and main-folder Worker write scope with real ledger session.addDirs and buildSandboxPolicy", async () => {
+      const db = openTestDb();
+      const dataHome = join(dir, "data-home");
+      const wtRoot = join(dataHome, "worktrees");
+      const repoDir = join(dir, "real-repo");
+      const extraDir = join(dir, "extra-docs");
+      mkdirSync(dataHome, { recursive: true });
+      mkdirSync(repoDir, { recursive: true });
+      mkdirSync(extraDir, { recursive: true });
+      const ledger = createLedger(db, {
+        pmHomeRoot: join(dataHome, "pm-home"),
+        userHome: dir,
+        worktreesDir: wtRoot,
+        resolveFolder: createResolveFolder({ dataHome, userHome: dir }),
+        osSandboxed: () => true,
+        readonlyKernelSandboxed: () => true,
+        workerPlatform: "darwin",
+      });
+      try {
+        const pm = ledger.createPm({ name: "边界PM", vendor: "codex", persona: "", folder: repoDir });
+        ledger.hubCall(pm.sessionId, "project.attach", { folder: extraDir });
+        const repoProbe = { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false };
+
+        const graph = ledger.hubCall(
+          pm.sessionId,
+          "graph.create",
+          {
+            specJson: JSON.stringify({
+              title: "审查写范围验证",
+              goal: "核对审查目录不把附加文件夹当可写目录",
+              steps: [{ key: "rev", title: "独立审查", brief: "审查改动", review: true, base: "feat/demo" }],
+            }),
+          },
+          { workspace: repoProbe },
+        ).data.graph;
+        const reviewWorkerId = graph.nodes[0]!.activeWorkerId!;
+        const reviewSession = getAgentSession(
+          db,
+          db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", reviewWorkerId)!.id,
+        )!;
+
+        const bypassWorker = ledger.hubCall(
+          pm.sessionId,
+          "worker.start",
+          {
+            title: "桌面操作工作树",
+            task: "Inspect desktop window.",
+            vendor: "codex",
+            noOuterSandbox: true,
+            caps: "custom",
+            allow: [COMPUTER_USE],
+          },
+          { workspace: repoProbe, capabilityInventory: COMPUTER_USE_INVENTORY },
+        ).data.worker;
+        const bypassSession = getAgentSession(
+          db,
+          db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", bypassWorker.id)!.id,
+        )!;
+        const approval = ledger.getLaunchContext(bypassSession.id).outerSandboxApproval!;
+        ledger.decideSandboxApproval!(approval.id, { decision: "approve", clientId: "approve-wt" });
+
+        const mainWorker = ledger.hubCall(
+          pm.sessionId,
+          "worker.start",
+          { title: "主目录可写", task: "Edit main repo.", vendor: "codex", noWorktree: true },
+        ).data.worker;
+        const mainSession = getAgentSession(
+          db,
+          db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", mainWorker.id)!.id,
+        )!;
+
+        const prepare = createLaunchPreparer({
+          sessionTmp,
+          launchDir: join(dataHome, "state", "launch"),
+          dataDir: dataHome,
+          stateDir: join(dataHome, "state"),
+          homeDir: dir,
+          osSandboxed: true,
+          workerPlatform: "darwin",
+          worktreesDir: wtRoot,
+          getLaunchContext: (id) => ledger.getLaunchContext(id),
+          tokens,
+          hubSock,
+          hubBinDir: "/agent-hub/run/bin",
+          basePath: "/usr/bin:/bin",
+          prepareOsSandbox: async () => {},
+          capabilityInventory: { get: async () => COMPUTER_USE_INVENTORY },
+          capabilityPolicies: ledger,
+        });
+
+        const reviewFiles = await prepare(reviewSession);
+        const reviewPrompt = readFileSync(reviewFiles.promptFile, "utf8");
+        expect(reviewSession.addDirs).toEqual([]);
+        expect(buildSandboxPolicy(reviewSession, false, reviewFiles.writeScope ?? null, false)).toEqual({
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [reviewSession.cwd],
+        });
+        expect(reviewPrompt).toContain(reviewSession.cwd);
+        expect(reviewPrompt).not.toContain("附加文件夹（也能读写）");
+        expect(reviewPrompt).not.toContain("、附加文件夹");
+
+        const bypassFiles = await prepare(bypassSession);
+        const bypassPrompt = readFileSync(bypassFiles.promptFile, "utf8");
+        expect(bypassSession.addDirs).toEqual([]);
+        expect(bypassFiles.outerSandbox).toBe("vendor_only");
+        expect(buildSandboxPolicy(bypassSession, false, bypassFiles.writeScope ?? null, false)).toEqual({
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [bypassSession.cwd],
+        });
+        expect(bypassPrompt).toContain("已按用户批准关闭");
+        expect(bypassPrompt).toContain(bypassSession.cwd);
+        expect(bypassPrompt).not.toContain("附加文件夹（也能读写）");
+        expect(bypassPrompt).not.toContain("、附加文件夹");
+
+        const mainFiles = await prepare(mainSession);
+        const mainPrompt = readFileSync(mainFiles.promptFile, "utf8");
+        expect(mainSession.addDirs).toEqual([extraDir]);
+        expect(buildSandboxPolicy(mainSession, false, mainFiles.writeScope ?? null, false)).toEqual({
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [repoDir, extraDir],
+        });
+        expect(mainPrompt).toContain("附加文件夹（也能读写）");
+        expect(mainPrompt).toContain(extraDir);
+      } finally {
+        ledger.close();
+        db.close();
+      }
+    });
+
+    it("omits MCP-specific read-only wording when readonly custom capabilities mount only skills", async () => {
+      const repo = join(dir, "repo");
+      mkdirSync(repo, { recursive: true });
+      const prepareForCaps = (allow: string[]) => {
+        contexts.set(310, { ...workerContext({ readonly: true }), vendor: "agy", workerCapabilities: { mode: "custom", allow } });
+        return createLaunchPreparer({
+          sessionTmp,
+          launchDir,
+          dataDir: dir,
+          stateDir: join(dir, "state"),
+          homeDir: "/Users/u",
+          osSandboxed: true,
+          workerPlatform: "darwin",
+          worktreesDir,
+          getLaunchContext: (id) => contexts.get(id)!,
+          tokens,
+          hubSock,
+          hubBinDir: "/agent-hub/run/bin",
+          basePath: "/usr/bin:/bin",
+          prepareOsSandbox: async () => {},
+        })({ ...row(310, repo, "worker"), vendor: "agy" });
+      };
+
+      const skillOnlyPrompt = readFileSync((await prepareForCaps(["skill:audit"])).promptFile, "utf8");
+      expect(skillOnlyPrompt).toContain("仅挂载 skill:audit");
+      expect(skillOnlyPrompt).not.toContain("只读模式下外部 MCP 仅放行只读工具");
+
+      const mcpPrompt = readFileSync((await prepareForCaps(["mcp:docs"])).promptFile, "utf8");
+      expect(mcpPrompt).toContain("仅挂载 mcp:docs（只读模式下外部 MCP 仅放行只读工具）");
     });
   });
 });

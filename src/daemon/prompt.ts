@@ -27,6 +27,7 @@ import type {
   SetupOutcome,
   VendorSpec,
   WorkerCapabilities,
+  WorkerOuterSandboxMode,
   WorkerRecord,
 } from "../shared/index.ts";
 import type { AgentSeat, AgentSeatKind, SeatWorkspace } from "../shared/agent-seat.ts";
@@ -34,6 +35,7 @@ import { HUB_CHECKLIST_COMMAND } from "../shared/hub-checklist.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import type { BranchTipFinding, FastForwardOutcome, WorkspaceCheckoutNote } from "../shared/ledger.ts";
 import { checklistPromptTool } from "../vendors/_common/checklist.ts";
+import { checkReadonlyWorkerSandbox } from "./driver/kernel-readonly.ts";
 import { cleanTerminalText } from "./setup/index.ts";
 import { taskGraphSkillFile } from "./task-graph-skill.ts";
 
@@ -98,20 +100,23 @@ ${SAME_LANGUAGE_NOTE}
 ${SHARE_FILES_NOTE}
 ${NO_SUBAGENT_RULE}`;
 
-export const WORKER_READONLY_NOTE = "- 这次只读：只看、只查，不改文件，也不跑会改东西的命令；要批准的操作会被系统直接拒绝。结论写进汇报。";
-
-function workerIdentity(): string {
-  return `# 你在产品里的位置
-
-你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来干具体活的子 Agent（Worker）。把第一条消息交代给你的任务（或你负责的那一步）一口气做完，向项目经理汇报。
-
-- **第一条消息**是开工通知，包含你的编号与标题、工作目录与分支、任务说明（以及上游交棒或前任接手记录）。
-- **消息来源区分**：
-  - 不带标签的消息来自**项目经理**（开工说明、打回意见或答复）。
-  - 带 \`${USER_TO_WORKER_TAG}\` 的是**用户**直接对你说的话，照着做，直接回复用户。
-  - 其他以 \`【…】\` 开头的是**系统消息**（如准备命令输出、交棒/接手记录、拍板定案，或忙时合并的 \`【用户连发了 N 条】\`，连发消息请逐条回应）。
-${SHARE_FILES_NOTE}
-- 跟用户用同一种语言回复（看任务说明和用户直接对你说的话），简洁直接；汇报格式里的栏名和固定取值（如“状态”“做完了”“无”）后台按原文解析，照原样写、不翻译。`;
+function workerIdentity(readonly: boolean): string {
+  const intro = readonly
+    ? `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来的只读子 Agent（只读 Worker）。只看、只查，不改文件，也不跑会改东西的命令，把第一条消息交代给你的调研或查证任务一口气做完，向项目经理汇报。`
+    : `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来干具体活的子 Agent（Worker）。把第一条消息交代给你的任务（或你负责的那一步）一口气做完，向项目经理汇报。`;
+  const bullets = [
+    ...(readonly
+      ? ["- **只读身份**：只看、只查，不改文件，也不跑会改东西的命令；需要写权限或批准的操作会被系统直接拒绝。结论写进汇报。"]
+      : []),
+    "- **第一条消息**是开工通知，包含你的编号与标题、工作目录与分支、任务说明（以及上游交棒或前任接手记录）。",
+    "- **消息来源区分**：",
+    "  - 不带标签的消息来自**项目经理**（开工说明、打回意见或答复）。",
+    `  - 带 \`${USER_TO_WORKER_TAG}\` 的是**用户**直接对你说的话，照着做，直接回复用户。`,
+    "  - 其他以 `【…】` 开头的是**系统消息**（如准备命令输出、交棒/接手记录、拍板定案，或忙时合并的 `【用户连发了 N 条】`，连发消息请逐条回应）。",
+    SHARE_FILES_NOTE,
+    "- 跟用户用同一种语言回复（看任务说明和用户直接对你说的话），简洁直接；汇报格式里的栏名和固定取值（如“状态”“做完了”“无”）后台按原文解析，照原样写、不翻译。",
+  ];
+  return `# 你在产品里的位置\n\n${intro}\n\n${bullets.join("\n")}`;
 }
 
 function workerReportSection(): string {
@@ -174,20 +179,42 @@ export function checklistReminderNote(vendor: string): string {
 }
 
 function identitySection(kind: AgentSeatKind, vendor: AgentVendor): string {
-  if (kind === "pm") return PM_IDENTITY;
-  if (kind === "side_chat") return SIDE_CHAT_IDENTITY;
-  return [workerIdentity(), workerReportSection(), workerRulesSection(vendor), checklistRuleSection(vendor)].join("\n\n");
+  switch (kind) {
+    case "pm":
+      return PM_IDENTITY;
+    case "side_chat":
+      return SIDE_CHAT_IDENTITY;
+    case "worker":
+      return [workerIdentity(false), workerReportSection(), workerRulesSection(vendor), checklistRuleSection(vendor)].join("\n\n");
+    case "worker_readonly":
+      return [workerIdentity(true), workerReportSection(), workerRulesSection(vendor), checklistRuleSection(vendor)].join("\n\n");
+  }
 }
 
 function otherFoldersText(otherFolders: readonly string[]): string {
   return otherFolders.length > 0 ? otherFolders.map((f) => `\n  - ${f}`).join("") : "没有";
 }
 
-function workspaceLines(workspace: SeatWorkspace, mainFolderLabel: string, readonly = false): string[] {
+function workspaceLines(
+  workspace: SeatWorkspace,
+  mainFolderLabel: string,
+  mode: "writable" | "readonly" = "writable",
+  writableAddDirs?: readonly string[],
+): string[] {
   const lines = [`- 项目：${workspace.name}`];
   if (workspace.description) lines.push(`- 说明：${workspace.description}`);
-  const otherLabel = readonly ? "附加文件夹" : "附加文件夹（也能读写）";
-  lines.push(`- ${mainFolderLabel}：${workspace.mainFolder}`, `- ${otherLabel}：${otherFoldersText(workspace.otherFolders)}`);
+  lines.push(`- ${mainFolderLabel}：${workspace.mainFolder}`);
+  if (mode === "readonly") {
+    lines.push(`- 附加文件夹：${otherFoldersText(workspace.otherFolders)}`);
+  } else if (writableAddDirs === undefined) {
+    lines.push(`- 附加文件夹（也能读写）：${otherFoldersText(workspace.otherFolders)}`);
+  } else if (writableAddDirs.length > 0) {
+    lines.push(`- 附加文件夹（也能读写）：${otherFoldersText(writableAddDirs)}`);
+  } else if (workspace.otherFolders.length > 0) {
+    lines.push(`- 附加文件夹（未挂载为本次可写目录）：${otherFoldersText(workspace.otherFolders)}`);
+  } else {
+    lines.push("- 附加文件夹：没有");
+  }
   return lines;
 }
 
@@ -195,63 +222,69 @@ function memoryDirLine(dir: string, copy: boolean): string {
   return `- 记忆目录${copy ? "（只读副本）" : ""}：${dir}。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`repo:\` 前缀的相对你的工作目录。`;
 }
 
-export const WORKER_ENVIRONMENT_HEADING = "# 运行环境与边界";
-
 export type BoundaryPlatform = SandboxPlatform | "other";
 
-export type WorkerWorkspaceBoundary =
-  | {
-      readonly kind: "worktree";
-      readonly worktreePath: string;
-      readonly mainFolder: string;
-      readonly otherFolders: readonly string[];
-      readonly review: boolean;
-    }
-  | {
-      readonly kind: "main";
-      readonly mainFolder: string;
-      readonly otherFolders: readonly string[];
-    };
-
 export type SandboxBoundary =
-  | { readonly kind: "os_sandbox"; readonly mode: "normal" | "readonly"; readonly platform: BoundaryPlatform }
-  | { readonly kind: "no_outer_sandbox" };
+  | { readonly kind: "outer_os_sandbox"; readonly mode: "normal" | "readonly"; readonly platform: BoundaryPlatform }
+  | { readonly kind: "vendor_native_readonly" }
+  | { readonly kind: "outer_sandbox_disabled_by_approval" }
+  | { readonly kind: "host_unsandboxed"; readonly readonly: boolean };
 
 export type CapabilitiesBoundary =
   | { readonly mode: "inherit" }
   | { readonly mode: "none" }
   | { readonly mode: "custom"; readonly mounted: readonly CapabilityKey[]; readonly blocked: readonly CapabilityKey[] };
 
-export interface WorkerEnvironmentSummary {
-  readonly workspace: WorkerWorkspaceBoundary;
-  readonly sandbox: SandboxBoundary;
-  readonly capabilities: CapabilitiesBoundary;
+export interface RuntimeWorkspaceBoundary {
+  readonly kind: "worktree" | "main" | "review";
+  readonly cwd: string;
+  readonly mainFolder: string | null;
+  readonly writableAddDirs: readonly string[];
 }
 
-export interface WorkerEnvironmentInput {
-  readonly project: Pick<ProjectCard, "mainFolder" | "otherFolders">;
-  readonly worker: Pick<WorkerRecord, "workspace" | "worktreePath" | "readonly" | "review">;
+export interface RuntimeEnvironmentBoundary {
+  readonly workspace?: RuntimeWorkspaceBoundary;
+  readonly sandbox: SandboxBoundary;
+  readonly capabilities?: CapabilitiesBoundary;
+}
+
+export interface SandboxBoundaryInput {
+  readonly vendor: AgentVendor;
   readonly platform?: NodeJS.Platform;
-  readonly osSandboxed?: boolean;
-  readonly capabilities?: WorkerCapabilities;
-  readonly projectCapabilities?: CapabilityPolicy;
+  readonly readonly: boolean;
+  readonly osSandboxed: boolean;
+  readonly readonlyKernelSandboxed?: boolean;
+  readonly outerSandbox?: WorkerOuterSandboxMode;
 }
 
 function normalizeBoundaryPlatform(platform: NodeJS.Platform = process.platform): BoundaryPlatform {
   return SANDBOX_PLATFORMS.find((entry) => entry === platform) ?? "other";
 }
 
-export function deriveSandboxBoundary(input: {
-  platform?: NodeJS.Platform;
-  osSandboxed?: boolean;
-  readonly: boolean;
-}): SandboxBoundary {
-  const platform = normalizeBoundaryPlatform(input.platform);
-  if (input.readonly) return { kind: "os_sandbox", mode: "readonly", platform };
-  return input.osSandboxed === false ? { kind: "no_outer_sandbox" } : { kind: "os_sandbox", mode: "normal", platform };
+export function deriveSandboxBoundary(input: SandboxBoundaryInput): SandboxBoundary {
+  const rawPlatform = input.platform ?? process.platform;
+  const platform = normalizeBoundaryPlatform(rawPlatform);
+  if (input.readonly) {
+    const check = checkReadonlyWorkerSandbox({
+      vendor: input.vendor,
+      platform: rawPlatform,
+      osSandboxed: input.osSandboxed,
+      readonlyKernelSandboxed: input.readonlyKernelSandboxed ?? input.osSandboxed,
+    });
+    if (!check.ok) return { kind: "host_unsandboxed", readonly: true };
+    if (check.enforcement === "vendor_native") return { kind: "vendor_native_readonly" };
+    return { kind: "outer_os_sandbox", mode: "readonly", platform };
+  }
+  if (input.outerSandbox === "vendor_only") {
+    return { kind: "outer_sandbox_disabled_by_approval" };
+  }
+  if (!input.osSandboxed) {
+    return { kind: "host_unsandboxed", readonly: false };
+  }
+  return { kind: "outer_os_sandbox", mode: "normal", platform };
 }
 
-function deriveCapabilitiesBoundary(
+export function deriveCapabilitiesBoundary(
   capabilities: WorkerCapabilities = INHERIT_WORKER_CAPABILITIES,
   projectCapabilities?: CapabilityPolicy,
 ): CapabilitiesBoundary {
@@ -262,40 +295,17 @@ function deriveCapabilitiesBoundary(
   return { mode: "custom", mounted, blocked };
 }
 
-export function deriveWorkerEnvironmentSummary(input: WorkerEnvironmentInput): WorkerEnvironmentSummary {
-  const { project, worker } = input;
-  const workspace: WorkerWorkspaceBoundary =
-    worker.workspace === "worktree"
-      ? {
-          kind: "worktree",
-          worktreePath: worker.worktreePath ?? "",
-          mainFolder: project.mainFolder,
-          otherFolders: project.otherFolders,
-          review: worker.review !== undefined,
-        }
-      : {
-          kind: "main",
-          mainFolder: project.mainFolder,
-          otherFolders: project.otherFolders,
-        };
-  return {
-    workspace,
-    sandbox: deriveSandboxBoundary({
-      platform: input.platform,
-      osSandboxed: input.osSandboxed,
-      readonly: worker.readonly,
-    }),
-    capabilities: deriveCapabilitiesBoundary(input.capabilities, input.projectCapabilities),
-  };
-}
-
 function sandboxPlatformLimitLine(sandbox: SandboxBoundary): string | null {
-  if (sandbox.kind !== "os_sandbox") return null;
+  if (sandbox.kind !== "outer_os_sandbox") return null;
   switch (sandbox.platform) {
     case "darwin":
-      return "- 沙箱限制（macOS）：当前已在 `sandbox-exec` 沙箱内，内核禁止嵌套 `sandbox-exec`（退出码 71）且宿主机进程检查受限；遇到嵌套沙箱报错不要重试，必要时关闭工具内置沙箱或跳过依赖嵌套沙箱的探测。";
+      return sandbox.mode === "readonly"
+        ? "- 沙箱限制（macOS）：当前已在 `sandbox-exec` 只读沙箱内，内核禁止嵌套 `sandbox-exec`（退出码 71）且宿主机进程检查受限；遇到嵌套沙箱报错不要重试，也不要尝试关闭沙箱。"
+        : "- 沙箱限制（macOS）：当前已在 `sandbox-exec` 沙箱内，内核禁止嵌套 `sandbox-exec`（退出码 71）且宿主机进程检查受限；遇到嵌套沙箱报错不要重试，必要时关闭工具内置沙箱或跳过依赖嵌套沙箱的探测。";
     case "linux":
-      return "- 沙箱限制（Linux）：当前已在 `bwrap` 沙箱内，嵌套 user namespace 与特权操作不可用；不要重试依赖容器或嵌套沙箱的操作。";
+      return sandbox.mode === "readonly"
+        ? "- 沙箱限制（Linux）：当前已在 `bwrap` 只读沙箱内，嵌套 user namespace 与特权操作不可用；不要重试依赖容器或嵌套沙箱的操作。"
+        : "- 沙箱限制（Linux）：当前已在 `bwrap` 沙箱内，嵌套 user namespace 与特权操作不可用；不要重试依赖容器或嵌套沙箱的操作。";
     case "win32":
       return sandbox.mode === "readonly"
         ? "- 沙箱限制（Windows）：当前在 Windows MXC ProcessContainer 容器内运行，全盘只读与外部凭据禁读由系统容器强制执行。"
@@ -305,48 +315,72 @@ function sandboxPlatformLimitLine(sandbox: SandboxBoundary): string | null {
   }
 }
 
-function workerWriteScopeLines(workspace: WorkerWorkspaceBoundary, sandbox: SandboxBoundary): string[] {
-  if (sandbox.kind === "os_sandbox" && sandbox.mode === "readonly") {
-    return [
-      WORKER_READONLY_NOTE,
-      "- 写入限制：全盘只读（OS 沙箱强制），仅会话临时目录可写；具备写入或破坏性的外部工具与 MCP 调用会被拦截。",
-    ];
-  }
-  const extra = workspace.otherFolders.length > 0 ? "、附加文件夹" : "";
-  if (sandbox.kind === "no_outer_sandbox") {
-    const scope =
-      workspace.kind === "worktree"
-        ? `当前工作目录（${workspace.worktreePath}）${extra}与会话临时目录内写入，不要修改项目主文件夹（${workspace.mainFolder}）或 ${PRODUCT_NAME} 数据目录`
-        : `项目主文件夹（${workspace.mainFolder}）${extra}与会话临时目录内写入，不要修改 ${PRODUCT_NAME} 数据目录`;
-    return [`- 沙箱状态：本次会话已关闭 ${PRODUCT_NAME} 外层 OS 沙箱（仅保留厂商内置沙箱，如有）；请在${scope}。`];
-  }
-  const protectedNote = `OS 沙箱禁止写入 ${PRODUCT_NAME} 数据目录（含 \`state/\`、其他 Worker 的 worktree 等受保护目录）`;
-  if (workspace.kind === "worktree") {
-    if (workspace.review) {
-      return [
-        `- 写入边界：仅限在当前审查目录（${workspace.worktreePath}）${extra}与会话临时目录内做本地查证，不要修改项目主文件夹（${workspace.mainFolder}）；${protectedNote}。`,
-      ];
-    }
-    return [
-      `- 写入边界：请在当前工作目录（${workspace.worktreePath}）${extra}与会话临时目录内写入，不要直接修改项目主文件夹（${workspace.mainFolder}）；${protectedNote}。`,
-    ];
-  }
-  return [`- 写入边界：可在项目主文件夹（${workspace.mainFolder}）${extra}与会话临时目录内写入；${protectedNote}。`];
+function writableExtraText(writableAddDirs: readonly string[]): string {
+  return writableAddDirs.length > 0 ? `、附加文件夹（${writableAddDirs.join("、")}）` : "";
 }
 
-function workerReadRestrictionLine(sandbox: SandboxBoundary): string | null {
-  if (sandbox.kind !== "os_sandbox") return null;
-  const dataDir = `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、项目经理记忆目录、其他会话文件、令牌与密钥等）`;
-  if (sandbox.mode === "readonly") {
+function unsandboxedWriteInstruction(workspace: RuntimeWorkspaceBoundary | undefined): string {
+  if (workspace === undefined) {
+    return `请在当前工作目录与会话临时目录内写入，不要修改 ${PRODUCT_NAME} 数据目录`;
+  }
+  const extra = writableExtraText(workspace.writableAddDirs);
+  if (workspace.kind === "worktree" || workspace.kind === "review") {
+    const mainRef = workspace.mainFolder ? `项目主文件夹（${workspace.mainFolder}）或 ` : "";
+    return `请在当前工作目录（${workspace.cwd}）${extra}与会话临时目录内写入，不要修改${mainRef}${PRODUCT_NAME} 数据目录`;
+  }
+  const root = workspace.mainFolder ?? workspace.cwd;
+  return `请在项目主文件夹（${root}）${extra}与会话临时目录内写入，不要修改 ${PRODUCT_NAME} 数据目录`;
+}
+
+function runtimeWriteBoundaryLine(workspace: RuntimeWorkspaceBoundary | undefined, sandbox: SandboxBoundary): string {
+  if (sandbox.kind === "vendor_native_readonly") {
+    return "- 写入限制：全盘只读（厂商内置只读沙箱与策略强制），仅会话临时目录可写；具备写入或破坏性的外部工具与 MCP 调用会被拦截，不要尝试绕过或关闭内置沙箱。";
+  }
+  if (sandbox.kind === "outer_os_sandbox" && sandbox.mode === "readonly") {
+    return "- 写入限制：全盘只读（OS 沙箱强制），仅会话临时目录可写；具备写入或破坏性的外部工具与 MCP 调用会被拦截。";
+  }
+  if (sandbox.kind === "host_unsandboxed" && sandbox.readonly) {
+    return `- 沙箱状态：当前宿主机未启用 ${PRODUCT_NAME} 外层 OS 沙箱（无活跃的 OS 内核沙箱）；本次为只读会话，请仅做只读查看与查证，不要修改任何文件或运行写入命令。`;
+  }
+  if (sandbox.kind === "outer_sandbox_disabled_by_approval") {
+    return `- 沙箱状态：本次会话已按用户批准关闭 ${PRODUCT_NAME} 外层 OS 沙箱，仅保留厂商内置沙箱（不会在 OS 层禁读 ${PRODUCT_NAME} 数据目录）；${unsandboxedWriteInstruction(workspace)}。`;
+  }
+  if (sandbox.kind === "host_unsandboxed") {
+    return `- 沙箱状态：当前宿主机未启用 ${PRODUCT_NAME} 外层 OS 沙箱（仅保留工具或厂商层限制，如有）；${unsandboxedWriteInstruction(workspace)}。`;
+  }
+  const protectedNote = `OS 沙箱禁止写入 ${PRODUCT_NAME} 数据目录（含 \`state/\`、其他 Worker 的 worktree 等受保护目录）`;
+  if (workspace === undefined) {
+    return `- 写入边界：可在当前工作目录与会话临时目录内写入；${protectedNote}。`;
+  }
+  const extra = writableExtraText(workspace.writableAddDirs);
+  if (workspace.kind === "review") {
+    const mainNote = workspace.mainFolder ? `，不要修改项目主文件夹（${workspace.mainFolder}）` : "";
+    return `- 写入边界：仅限在当前审查目录（${workspace.cwd}）${extra}与会话临时目录内做本地查证${mainNote}；${protectedNote}。`;
+  }
+  if (workspace.kind === "worktree") {
+    const mainNote = workspace.mainFolder ? `，不要直接修改项目主文件夹（${workspace.mainFolder}）` : "";
+    return `- 写入边界：仅限在当前工作目录（${workspace.cwd}）${extra}与会话临时目录内写入${mainNote}；${protectedNote}。`;
+  }
+  const root = workspace.mainFolder ?? workspace.cwd;
+  return `- 写入边界：可在项目主文件夹（${root}）${extra}与会话临时目录内写入；${protectedNote}。`;
+}
+
+function runtimeReadRestrictionLine(seatKind: Exclude<AgentSeatKind, "pm">, sandbox: SandboxBoundary): string | null {
+  if (sandbox.kind === "outer_sandbox_disabled_by_approval" || sandbox.kind === "host_unsandboxed") return null;
+  const dataDir =
+    seatKind === "side_chat"
+      ? `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、其他会话文件、令牌与密钥等，当前只读记忆副本除外）`
+      : `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、项目经理记忆目录、其他会话文件、令牌与密钥等）`;
+  if (sandbox.kind === "vendor_native_readonly" || sandbox.mode === "readonly") {
     return `- 读取限制：${dataDir}以及系统与其他厂商的凭据和敏感文件（如凭据目录、私钥、\`.env\`）均由沙箱策略禁读，不要尝试访问。`;
   }
   return `- 读取限制：${dataDir}由沙箱策略禁读，不要尝试访问。`;
 }
 
-function workerCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: boolean): string {
-  const readonlySuffix = readonly ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
+function runtimeCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: boolean): string {
   if (capabilities.mode === "inherit") {
-    return `- 外接能力：继承当前项目启用的外部 MCP、Skill 与连接器${readonlySuffix}。`;
+    const suffix = readonly ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
+    return `- 外接能力：继承当前项目启用的外部 MCP、Skill 与连接器${suffix}。`;
   }
   if (capabilities.mode === "none") {
     const localOps = readonly ? "只读查看、只读命令" : "工作区文件操作、终端";
@@ -356,55 +390,61 @@ function workerCapabilitiesLine(capabilities: CapabilitiesBoundary, readonly: bo
     const blockedText = capabilities.blocked.length > 0 ? `（${capabilities.blocked.join("、")}）` : "";
     return `- 外接能力：点名的外接能力${blockedText}在项目设置中未开启，本次未挂载任何外部 MCP、Skill 或连接器。`;
   }
+  const hasMcpOrConnector = capabilities.mounted.some((key) => key.startsWith("mcp:") || key.startsWith("connector:"));
+  const readonlySuffix = readonly && hasMcpOrConnector ? "（只读模式下外部 MCP 仅放行只读工具）" : "";
   const blockedNote = capabilities.blocked.length > 0 ? `；${capabilities.blocked.join("、")} 在项目设置中未开启，未挂载` : "";
   return `- 外接能力：仅挂载 ${capabilities.mounted.join("、")}${readonlySuffix}${blockedNote}；其余外部 MCP、Skill 与连接器均未挂载。`;
 }
 
-export function renderWorkerEnvironmentSection(summary: WorkerEnvironmentSummary): string {
-  const readonly = summary.sandbox.kind === "os_sandbox" && summary.sandbox.mode === "readonly";
-  const lines = [
-    ...workerWriteScopeLines(summary.workspace, summary.sandbox),
-    workerReadRestrictionLine(summary.sandbox),
-    sandboxPlatformLimitLine(summary.sandbox),
-    workerCapabilitiesLine(summary.capabilities, readonly),
+export function renderRuntimeEnvironmentLines(
+  seatKind: Exclude<AgentSeatKind, "pm">,
+  runtime: RuntimeEnvironmentBoundary,
+): string[] {
+  const readonly = seatKind === "side_chat" || seatKind === "worker_readonly";
+  return [
+    runtimeWriteBoundaryLine(runtime.workspace, runtime.sandbox),
+    runtimeReadRestrictionLine(seatKind, runtime.sandbox),
+    sandboxPlatformLimitLine(runtime.sandbox),
+    runtime.capabilities === undefined ? null : runtimeCapabilitiesLine(runtime.capabilities, readonly),
   ].filter((line): line is string => line !== null);
-  return `${WORKER_ENVIRONMENT_HEADING}\n\n${lines.join("\n")}`;
-}
-
-export function renderSideChatSandboxLines(platform?: NodeJS.Platform): string[] {
-  const sandbox = deriveSandboxBoundary({ platform, osSandboxed: true, readonly: true });
-  const lines = [
-    `- 沙箱边界：全盘只读（仅会话临时目录可写），写入或破坏性外部 MCP 工具会被拦截；${PRODUCT_NAME} 数据目录（\`state/\` 等，当前只读记忆副本除外）与系统及其他厂商凭据、敏感文件均由沙箱禁读。`,
-  ];
-  const platformLine = sandboxPlatformLimitLine(sandbox);
-  if (platformLine !== null) lines.push(platformLine);
-  return lines;
 }
 
 export interface SystemPromptEnv {
   cwd: string;
   /** This session's launch directory, where the PM's task graph manual is written. */
   launchDir?: string;
-  /** Target OS platform for side-chat sandbox boundary notes; ignored by PM and task Worker system prompts. */
-  platform?: NodeJS.Platform;
+  /** Runtime sandbox, write-scope, and capability boundaries resolved at launch; ignored for PM. */
+  runtime?: RuntimeEnvironmentBoundary;
 }
 
 function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
   const lines: string[] = [];
   const { workspace } = seat;
-  if (seat.kind === "pm") {
-    lines.push(`- 你是项目经理“${seat.pm.name}”。`);
-    lines.push(...(workspace === null ? ["- 还没有项目。"] : workspaceLines(workspace, "主文件夹（工作目录）")));
-    lines.push(memoryDirLine(seat.memory.dir, false));
-    lines.push(`- 任务图手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
-  } else if (seat.kind === "side_chat") {
-    lines.push(`- 你是项目经理“${seat.pm.name}”的侧聊分身，工作目录是 ${env.cwd}。`);
-    if (workspace !== null) lines.push(...workspaceLines(workspace, "主文件夹", true));
-    lines.push(memoryDirLine(seat.memory.dir, true));
-    lines.push(...renderSideChatSandboxLines(env.platform));
-  } else {
-    lines.push(`- 项目经理“${seat.pm.name}”派你来干活。`);
-    if (workspace !== null) lines.push(...workspaceLines(workspace, "项目主文件夹"));
+  switch (seat.kind) {
+    case "pm":
+      lines.push(`- 你是项目经理“${seat.pm.name}”。`);
+      lines.push(...(workspace === null ? ["- 还没有项目。"] : workspaceLines(workspace, "主文件夹（工作目录）")));
+      lines.push(memoryDirLine(seat.memory.dir, false));
+      lines.push(`- 任务图手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
+      break;
+    case "side_chat":
+      lines.push(`- 你是项目经理“${seat.pm.name}”的侧聊分身，工作目录是 ${env.cwd}。`);
+      if (workspace !== null) lines.push(...workspaceLines(workspace, "主文件夹", "readonly"));
+      lines.push(memoryDirLine(seat.memory.dir, true));
+      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("side_chat", env.runtime));
+      break;
+    case "worker_readonly":
+      lines.push(`- 项目经理“${seat.pm.name}”派你来做只读调研或查证。`);
+      if (workspace !== null) lines.push(...workspaceLines(workspace, "项目主文件夹", "readonly"));
+      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("worker_readonly", env.runtime));
+      break;
+    case "worker":
+      lines.push(`- 项目经理“${seat.pm.name}”派你来干活。`);
+      if (workspace !== null) {
+        lines.push(...workspaceLines(workspace, "项目主文件夹", "writable", env.runtime?.workspace?.writableAddDirs));
+      }
+      if (env.runtime !== undefined) lines.push(...renderRuntimeEnvironmentLines("worker", env.runtime));
+      break;
   }
   if (needsAgentsNote(env.cwd, specOf(vendor).prompt.instructionFile)) lines.push(`- ${AGENTS_NOTE}`);
   return `# 你的工作区\n\n${lines.join("\n")}`;
@@ -416,7 +456,7 @@ function memoryBody(resident: string): string | null {
 }
 
 function memorySection(seat: AgentSeat): string | null {
-  return seat.kind === "worker" ? null : memoryBody(seat.memory.resident);
+  return seat.kind === "pm" || seat.kind === "side_chat" ? memoryBody(seat.memory.resident) : null;
 }
 
 /** Sections 1 and 2 depend only on the seat kind and vendor, so every agent of a kind shares them as one cached prefix. */
@@ -425,9 +465,13 @@ export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: Sys
   return sections.filter((s) => s !== null).join("\n\n") + "\n";
 }
 
-/** Memory edits reach a live session as a note before the next message, so the fingerprint ignores memory text. */
+/** Memory edits reach a live session via note and capability edits via capabilityCheck, so the fingerprint strips both. */
 export function buildFingerprintPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
-  return buildSystemPrompt(seat.kind === "worker" ? seat : { ...seat, memory: { ...seat.memory, resident: "" } }, vendor, env);
+  const normalizedSeat: AgentSeat =
+    seat.kind === "pm" || seat.kind === "side_chat" ? { ...seat, memory: { ...seat.memory, resident: "" } } : seat;
+  const normalizedEnv: SystemPromptEnv =
+    env.runtime === undefined ? env : { ...env, runtime: { ...env.runtime, capabilities: undefined } };
+  return buildSystemPrompt(normalizedSeat, vendor, normalizedEnv);
 }
 
 export function personaUpdateNote(update: PersonaUpdate): string | null {
@@ -437,15 +481,10 @@ export function personaUpdateNote(update: PersonaUpdate): string | null {
   return `【系统】你的记忆刚更新了，以下面这份为准：\n\n${memoryBody(persona.text) ?? "# 你的记忆\n\n（已清空）"}`;
 }
 
-export interface WorkerWorkspaceSectionOptions {
-  inheritedFromUpstreamWorkerId?: number | null;
-  environment?: WorkerEnvironmentSummary;
-}
-
 export function workerWorkspaceSection(
   project: ProjectCard,
   worker: Pick<WorkerRecord, "workspace" | "worktreePath" | "branch" | "readonly" | "takeoverOf" | "review">,
-  options?: WorkerWorkspaceSectionOptions,
+  options?: { inheritedFromUpstreamWorkerId?: number | null },
 ): string {
   const lines = [`# 在哪干活`, ``];
   if (worker.workspace === "worktree" && worker.review !== undefined) {
@@ -476,8 +515,7 @@ export function workerWorkspaceSection(
       `- 要不要提交按任务说明；没提交的，在汇报里写清改了哪些文件。`,
     );
   }
-  const environment = options?.environment ?? deriveWorkerEnvironmentSummary({ project, worker });
-  return `${lines.join("\n")}\n\n${renderWorkerEnvironmentSection(environment)}`;
+  return lines.join("\n");
 }
 
 export function buildWorkerFirstMessage(input: {
@@ -485,13 +523,11 @@ export function buildWorkerFirstMessage(input: {
   worker: Pick<WorkerRecord, "id" | "title" | "workspace" | "worktreePath" | "branch" | "readonly" | "takeoverOf" | "review">;
   task: string;
   inheritedFromUpstreamWorkerId?: number | null;
-  environment?: WorkerEnvironmentSummary;
 }): string {
   return [
     `你是 Worker #${input.worker.id}（${input.worker.title}）。`,
     workerWorkspaceSection(input.project, input.worker, {
       inheritedFromUpstreamWorkerId: input.inheritedFromUpstreamWorkerId,
-      environment: input.environment,
     }),
     `# 你的任务\n\n${input.task.trim()}`,
   ].join("\n\n");

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AgentSeatKind } from "./agent-seat.ts";
+import { AGENT_SEAT_KINDS, type AgentSeatKind } from "./agent-seat.ts";
 import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, hubCommandAllowed, type HubCommand } from "./hub.ts";
 import { HUB_MANUAL, hubManualFor, renderHubManual, type HubCapability } from "./hub-manual.ts";
 import { HUB_COMMAND } from "./names.ts";
 import { AGENT_VENDORS } from "./vendors.ts";
 
-const SEATS: readonly AgentSeatKind[] = ["pm", "side_chat", "worker"];
+const SEATS: readonly AgentSeatKind[] = AGENT_SEAT_KINDS;
 const READ_ONLY_COMMAND = /\.(list|show|log|search)$|^(status|models|caps)$/;
 
 function seatMayCall(seat: AgentSeatKind, command: HubCommand): boolean {
@@ -120,6 +120,7 @@ describe("HUB_MANUAL completeness", () => {
     expect(auditHubManual(dropCommand("memory.set", "pm"), HELP_ONLY_SET)).toContain("missing:pm:memory.set");
     expect(auditHubManual(dropCommand("schedule.list", "side_chat"), HELP_ONLY_SET)).toContain("missing:side_chat:schedule.list");
     expect(auditHubManual(dropCommand("checklist", "worker"), HELP_ONLY_SET)).toContain("missing:worker:checklist");
+    expect(auditHubManual(dropCommand("status", "worker_readonly"), HELP_ONLY_SET)).toContain("missing:worker_readonly:status");
 
     const scheduleCommands = HUB_COMMANDS.filter((c) => commandGroup(c) === "schedule");
     const hideScheduleGroup = HUB_MANUAL.filter((cap) => cap.id !== "schedule").map((cap) =>

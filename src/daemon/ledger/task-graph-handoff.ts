@@ -13,7 +13,7 @@ import {
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { sessionLaunchDir } from "../../shared/paths.ts";
 import { REVIEW_CHECKLIST } from "../../shared/review.ts";
-import { workerWorkspaceSection, type WorkerEnvironmentSummary } from "../prompt.ts";
+import { workerWorkspaceSection } from "../prompt.ts";
 
 const charLen = (s: string): number => [...s].length;
 const SAFE_UPSTREAM_STEP_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
@@ -324,7 +324,6 @@ export function buildStepFirstMessage(input: {
   worker?: Pick<WorkerRecord, "id" | "title" | "workspace" | "worktreePath" | "branch" | "readonly" | "takeoverOf" | "review">;
   project?: ProjectCard;
   task?: string;
-  environment?: WorkerEnvironmentSummary;
   directUpstreams: readonly DirectUpstreamEntry[];
   inheritedFromWorkerId: WorkerId | null;
   sessionId: SessionId;
@@ -337,7 +336,6 @@ export function buildStepFirstMessage(input: {
     input.worker && input.project
       ? workerWorkspaceSection(input.project, input.worker, {
           inheritedFromUpstreamWorkerId: input.inheritedFromWorkerId,
-          environment: input.environment,
         })
       : null;
   const taskBlock = input.task && input.task.trim() !== "" ? `# 你的任务\n\n${input.task.trim()}` : null;

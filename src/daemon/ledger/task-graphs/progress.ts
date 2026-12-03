@@ -117,14 +117,13 @@ function dispatchWorkerIn(
     maxTimeMs: node.max_time_ms,
     sandboxStepId: readStepNoOuterSandbox(g.db, node.id) ? node.id : undefined,
     workspacePlan,
-    buildFirstMessage: (sessionId, inheritedFromWorkerId, workerRecord, projectCard, environment) =>
+    buildFirstMessage: (sessionId, inheritedFromWorkerId, workerRecord, projectCard) =>
       buildStepFirstMessage({
         graph: { id: graphRow.id, title: graphRow.title },
         step: { key: node.node_key, title: node.title, ...pos, decision: decisionOf(node), gateQuestion: node.gate_question },
         worker: workerRecord,
         project: projectCard,
         task: renderedTask,
-        environment,
         directUpstreams,
         inheritedFromWorkerId,
         sessionId,

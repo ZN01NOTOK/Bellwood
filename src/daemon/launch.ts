@@ -19,6 +19,7 @@ import {
   resolveOuterSandboxLaunchMode,
   resolveSessionCapabilities,
   reviewPushGuardEnv,
+  scopeAllowsWrite,
   taskGraphSkillCatalogEntry,
   vendorSpec,
   workerCapabilityPolicy,
@@ -39,6 +40,8 @@ import type {
   SessionRole,
   SessionTokens,
   VendorAvailabilityMap,
+  WorkerOuterSandboxMode,
+  WriteScope,
 } from "../shared/index.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
@@ -51,7 +54,15 @@ import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts"
 import { snapshotPmMemoryDir } from "./pm-memory.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
-import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote, type SystemPromptEnv } from "./prompt.ts";
+import {
+  buildFingerprintPrompt,
+  buildSystemPrompt,
+  deriveCapabilitiesBoundary,
+  deriveSandboxBoundary,
+  personaUpdateNote,
+  type RuntimeEnvironmentBoundary,
+  type SystemPromptEnv,
+} from "./prompt.ts";
 import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
 import { makeSessionOwnerTag, writeExecutableFileAtomicSync } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
@@ -191,6 +202,54 @@ async function prepareRouterLaunch(
   return files;
 }
 
+function effectiveWritableAddDirs(
+  session: Pick<AgentSessionRow, "cwd" | "addDirs">,
+  writeScope: WriteScope | null,
+  review: boolean,
+): string[] {
+  if (review) return [];
+  const seen = new Set<string>([normalizePathForComparison(realpathOr(session.cwd))]);
+  const dirs: string[] = [];
+  for (const dir of session.addDirs) {
+    if (dir.trim() === "") continue;
+    const key = normalizePathForComparison(realpathOr(dir));
+    if (seen.has(key)) continue;
+    if (writeScope !== null && !scopeAllowsWrite(writeScope, dir)) continue;
+    seen.add(key);
+    dirs.push(dir);
+  }
+  return dirs;
+}
+
+function deriveLaunchRuntimeBoundary(input: {
+  ctx: LaunchContext;
+  session: Pick<AgentSessionRow, "cwd" | "addDirs">;
+  vendor: AgentVendor;
+  platform: NodeJS.Platform;
+  osSandboxed: boolean;
+  readonlyKernelSandboxed: boolean;
+  outerSandbox: WorkerOuterSandboxMode;
+  writeScope: WriteScope | null;
+  projectPolicy?: CapabilityPolicy;
+}): RuntimeEnvironmentBoundary {
+  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, projectPolicy } = input;
+  const readonly = ctx.worker?.readonly === true;
+  const review = ctx.worker?.review !== undefined;
+  const sandbox = deriveSandboxBoundary({ vendor, platform, readonly, osSandboxed, readonlyKernelSandboxed, outerSandbox });
+  const capabilities = deriveCapabilitiesBoundary(ctx.workerCapabilities ?? INHERIT_WORKER_CAPABILITIES, projectPolicy);
+  if (ctx.worker?.kind === "side_chat") return { sandbox, capabilities };
+  return {
+    workspace: {
+      kind: ctx.worker?.workspace === "worktree" ? (review ? "review" : "worktree") : "main",
+      cwd: session.cwd,
+      mainFolder: ctx.project?.mainFolder ?? null,
+      writableAddDirs: readonly ? [] : effectiveWritableAddDirs(session, writeScope, review),
+    },
+    sandbox,
+    capabilities,
+  };
+}
+
 /** Launch files are rewritten on every start so they always match the current settings. */
 export function createLaunchPreparer(options: LaunchPreparerOptions): (session: AgentSessionRow) => Promise<LaunchFiles> {
   const { launchDir, dataDir, stateDir, worktreesDir, getLaunchContext, tokens, hubSock, hubBinDir } = options;
@@ -245,10 +304,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const isSideChat = ctx.worker?.kind === "side_chat";
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
+    const readonlyKernelSandboxed = readonly ? kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) : false;
     if (isSideChat) {
       if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
-      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform, osSandboxed,
-        readonlyKernelSandboxed: kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) });
+      const sandbox = checkReadonlyWorkerSandbox({ vendor, platform, osSandboxed, readonlyKernelSandboxed });
       if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
     }
     const sideChatMemory = resolveSideChatMemory();
@@ -260,12 +319,6 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     if (sideChatMemoryDir !== undefined && !sideChatSnapshotReady) snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
     const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
     const promptVendor = launchVendorOf(ctx);
-    const promptEnv: SystemPromptEnv = {
-      cwd: session.cwd,
-      ...(role === "pm" ? { launchDir: dir } : {}),
-      ...(isSideChat ? { platform } : {}),
-    };
-    const prompt = buildSystemPrompt(seat, promptVendor, promptEnv);
     const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const readCapabilities = agentCapabilityReader(options, vendor, ctx);
@@ -331,7 +384,6 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const baseSettings = settings !== undefined && capabilities !== undefined
       ? buildVendorFiles?.(vendorInput)?.settings
       : settings;
-    if (!sideChatSnapshotReady) writeFileSync(promptFile, prompt, { mode: 0o600 });
     let settingsFile: string | undefined;
     if (settings !== undefined) {
       settingsFile = join(dir, "settings.json");
@@ -360,6 +412,16 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
           addDirs: sessionReadable.extraReadable,
           launchDir: sessionReadable.launchDir,
         });
+    const promptEnv: SystemPromptEnv = role === "pm"
+      ? { cwd: session.cwd, launchDir: dir }
+      : {
+          cwd: session.cwd,
+          runtime: deriveLaunchRuntimeBoundary({
+            ctx, session, vendor: vendor ?? promptVendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope,
+            projectPolicy: options.capabilityPolicies?.getPmCapabilityPolicy(ctx.pm.id),
+          }),
+        };
+    if (!sideChatSnapshotReady) writeFileSync(promptFile, buildSystemPrompt(seat, promptVendor, promptEnv), { mode: 0o600 });
     if (outerSandbox === "enforced") await prepareOsSandbox({ dataDir, stateDir, writeScope, readonly: readonlyPolicy });
     const env = options.env ?? process.env;
     const hasOuterSandbox = vendorInput.osSandboxed && (!readonly || (vendor && vendorNeedsOuterReadonlySandbox(vendor, platform)));

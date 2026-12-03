@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,9 +9,10 @@ import type { HubCallContext, WorkspaceProbe } from "../../../shared/ledger.ts";
 import { REVIEW_CHECKLIST } from "../../../shared/review.ts";
 import { bundledModelCatalog } from "../../../shared/vendors.ts";
 import { listActions } from "../../actions/index.ts";
+import { registerWin32MxcReadonlyProvider } from "../../driver/write-scope.ts";
 import { createSessionSendHandler } from "../../handlers.ts";
-import { WORKER_ENVIRONMENT_HEADING, WORKER_READONLY_NOTE } from "../../prompt.ts";
-import { createSessionStore, type Db } from "../../store/index.ts";
+import { createLaunchPreparer } from "../../launch.ts";
+import { createSessionStore, getAgentSession, type Db } from "../../store/index.ts";
 import { openTestDb } from "../../store/test-helpers.ts";
 import { createResolveFolder } from "../files.ts";
 import { createLedger, type LedgerOptions, type SqliteLedger } from "../index.ts";
@@ -453,7 +454,9 @@ describe("worker start --node takeover after graph.patch", () => {
   });
 });
 
-describe("end-to-end Worker dispatch environment boundaries", () => {
+describe("end-to-end Worker dispatch & launch.ts Section 3 boundaries", () => {
+  afterEach(() => registerWin32MxcReadonlyProvider(null));
+
   async function deliverFirstMessage(targetDb: Db, targetLedger: SqliteLedger, worker: WorkerRecord): Promise<string> {
     const firstMsgId = targetDb
       .get<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? ORDER BY id LIMIT 1", worker.workerConversationId)!
@@ -480,6 +483,44 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     return delivered[0]!;
   }
 
+  async function launchSystemPrompt(
+    targetDb: Db,
+    targetLedger: SqliteLedger,
+    worker: WorkerRecord,
+    platform: NodeJS.Platform,
+    extra: { inventory?: typeof COMPUTER_USE_INVENTORY } = {},
+  ): Promise<string> {
+    const sid = targetDb.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", worker.id)!.id;
+    const session = getAgentSession(targetDb, sid)!;
+    const dataDir = join(root, `launch-data-${platform}-${sid}`);
+    mkdirSync(dataDir, { recursive: true });
+    const prepare = createLaunchPreparer({
+      launchDir: join(dataDir, "state", "launch"),
+      dataDir,
+      stateDir: join(dataDir, "state"),
+      homeDir: root,
+      osSandboxed: true,
+      workerPlatform: platform,
+      worktreesDir: join(root, "worktrees"),
+      getLaunchContext: (id) => targetLedger.getLaunchContext(id),
+      tokens: { issue: (id) => `tok-${id}` },
+      hubSock: join(dataDir, "run", "hub.sock"),
+      hubBinDir: join(dataDir, "run", "bin"),
+      prepareOsSandbox: async () => {},
+      sessionTmp: {
+        allocate: (id) => {
+          const tmp = join(dataDir, "tmp", String(id));
+          mkdirSync(tmp, { recursive: true });
+          return tmp;
+        },
+      },
+      capabilityPolicies: targetLedger,
+      ...(extra.inventory ? { capabilityInventory: { get: async () => extra.inventory! } } : {}),
+    });
+    const files = await prepare(session);
+    return readFileSync(files.promptFile, "utf8");
+  }
+
   function createPlatformFixture(platform: NodeJS.Platform) {
     const fxDb = openTestDb();
     const fxLedger = createLedger(fxDb, makeOptions({ workerPlatform: platform }));
@@ -494,7 +535,7 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     return { db: fxDb, ledger: fxLedger, pmId: pm.pm.id, sessionId: pm.sessionId };
   }
 
-  it("delivers real darwin sandbox, attached folder, and project-filtered custom capability boundaries via session.send", async () => {
+  it("writes real darwin worktree write-scope (excluding unmounted otherFolders) and project-filtered custom capabilities into Section 3 without duplicating in firstMessage", async () => {
     const extraDir = join(root, "work", "extra-docs");
     mkdirSync(extraDir, { recursive: true });
     hub("project.attach", { folder: extraDir });
@@ -513,19 +554,25 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     markWorktreeReady(worker);
 
     const delivered = await deliverFirstMessage(db, ledger, worker);
-    expect(delivered).toContain(WORKER_ENVIRONMENT_HEADING);
     expect(delivered).toContain(worker.worktreePath!);
-    expect(delivered).toContain("、附加文件夹与会话临时目录内写入");
-    expect(delivered).toContain("OS 沙箱禁止写入 Bellwood 数据目录");
-    expect(delivered).toContain("`state/`");
-    expect(delivered).toContain("`sandbox-exec`");
-    expect(delivered).toContain("退出码 71");
-    expect(delivered).not.toContain("`bwrap`");
-    expect(delivered).not.toContain("只读");
-    expect(delivered).toContain("仅挂载 mcp:docs；skill:disabled-one 在项目设置中未开启，未挂载");
+    expect(delivered).not.toContain("# 运行环境与边界");
+    expect(delivered).not.toContain("sandbox-exec");
+
+    const prompt = await launchSystemPrompt(db, ledger, worker, "darwin");
+    expect(prompt).toContain(worker.worktreePath!);
+    expect(prompt).toContain("附加文件夹（未挂载为本次可写目录）");
+    expect(prompt).not.toContain("附加文件夹（也能读写）");
+    expect(prompt).not.toContain("、附加文件夹");
+    expect(prompt).toContain("OS 沙箱禁止写入 Bellwood 数据目录");
+    expect(prompt).toContain("`state/`");
+    expect(prompt).toContain("`sandbox-exec`");
+    expect(prompt).toContain("退出码 71");
+    expect(prompt).not.toContain("`bwrap`");
+    expect(prompt).toContain("仅挂载 mcp:docs；skill:disabled-one 在项目设置中未开启，未挂载");
   });
 
-  it("delivers linux and win32 normal and readonly boundaries matching each platform's real sandbox", async () => {
+  it("writes linux and win32 normal and readonly boundaries matching vendor_native vs outer_os_sandbox in launch.ts", async () => {
+    registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
     const linuxFx = createPlatformFixture("linux");
     const winFx = createPlatformFixture("win32");
     try {
@@ -534,46 +581,54 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
         "worker.start",
         { title: "Linux 常规", task: "Run tests.", noWorktree: true },
       ).data.worker;
-      const linuxNormalText = await deliverFirstMessage(linuxFx.db, linuxFx.ledger, linuxNormal);
-      expect(linuxNormalText).toContain("`bwrap`");
-      expect(linuxNormalText).toContain("user namespace");
-      expect(linuxNormalText).not.toContain("`sandbox-exec`");
-      expect(linuxNormalText).not.toContain("只读");
-      expect(linuxNormalText).toContain("继承当前项目启用的外部 MCP、Skill 与连接器。");
+      const linuxNormalPrompt = await launchSystemPrompt(linuxFx.db, linuxFx.ledger, linuxNormal, "linux");
+      expect(linuxNormalPrompt).toContain("`bwrap`");
+      expect(linuxNormalPrompt).toContain("user namespace");
+      expect(linuxNormalPrompt).not.toContain("`sandbox-exec`");
+      expect(linuxNormalPrompt).toContain("继承当前项目启用的外部 MCP、Skill 与连接器。");
 
-      const linuxRo = linuxFx.ledger.hubCall(
+      const linuxClaudeRo = linuxFx.ledger.hubCall(
         linuxFx.sessionId,
         "worker.start",
-        { title: "Linux 只读", task: "Inspect files.", readonly: true, noWorktree: true, caps: "none" },
+        { title: "Linux Claude 只读", task: "Inspect files.", readonly: true, noWorktree: true, caps: "none" },
       ).data.worker;
-      const linuxRoText = await deliverFirstMessage(linuxFx.db, linuxFx.ledger, linuxRo);
-      expect(linuxRoText.split(WORKER_READONLY_NOTE)).toHaveLength(2);
-      expect(linuxRoText).toContain("全盘只读");
-      expect(linuxRoText).toContain("系统与其他厂商的凭据和敏感文件");
-      expect(linuxRoText).toContain("`bwrap`");
-      expect(linuxRoText).toContain("本次未挂载任何外部 MCP、Skill 或连接器（只读查看、只读命令与 `hub` 照常");
-      expect(linuxRoText).not.toContain("附加文件夹（也能读写）");
-      expect(linuxRoText).not.toContain("要不要提交按任务说明");
+      const linuxClaudeFirst = await deliverFirstMessage(linuxFx.db, linuxFx.ledger, linuxClaudeRo);
+      expect(linuxClaudeFirst).not.toContain("附加文件夹（也能读写）");
+      expect(linuxClaudeFirst).not.toContain("要不要提交按任务说明");
+      expect(linuxClaudeFirst).not.toContain("# 运行环境与边界");
+      const linuxClaudePrompt = await launchSystemPrompt(linuxFx.db, linuxFx.ledger, linuxClaudeRo, "linux");
+      expect(linuxClaudePrompt).toContain("**只读身份**");
+      expect(linuxClaudePrompt).toContain("厂商内置只读沙箱");
+      expect(linuxClaudePrompt).not.toContain("`bwrap`");
+      expect(linuxClaudePrompt).toContain("本次未挂载任何外部 MCP、Skill 或连接器（只读查看、只读命令与 `hub` 照常");
+
+      const linuxAgyRo = linuxFx.ledger.hubCall(
+        linuxFx.sessionId,
+        "worker.start",
+        { title: "Linux Agy 只读", task: "Inspect files.", vendor: "agy", readonly: true, noWorktree: true, caps: "none" },
+      ).data.worker;
+      const linuxAgyPrompt = await launchSystemPrompt(linuxFx.db, linuxFx.ledger, linuxAgyRo, "linux");
+      expect(linuxAgyPrompt).toContain("`bwrap`");
+      expect(linuxAgyPrompt).toContain("全盘只读（OS 沙箱强制）");
 
       const winNormal = winFx.ledger.hubCall(
         winFx.sessionId,
         "worker.start",
         { title: "Win 常规", task: "Edit code.", noWorktree: true },
       ).data.worker;
-      const winNormalText = await deliverFirstMessage(winFx.db, winFx.ledger, winNormal);
-      expect(winNormalText).toContain("Windows Restricted Token");
-      expect(winNormalText).not.toContain("MXC ProcessContainer");
-      expect(winNormalText).not.toContain("只读");
+      const winNormalPrompt = await launchSystemPrompt(winFx.db, winFx.ledger, winNormal, "win32");
+      expect(winNormalPrompt).toContain("Windows Restricted Token");
+      expect(winNormalPrompt).not.toContain("MXC ProcessContainer");
 
       const winRo = winFx.ledger.hubCall(
         winFx.sessionId,
         "worker.start",
         { title: "Win 只读", task: "Audit code.", readonly: true, noWorktree: true },
       ).data.worker;
-      const winRoText = await deliverFirstMessage(winFx.db, winFx.ledger, winRo);
-      expect(winRoText).toContain("Windows MXC ProcessContainer");
-      expect(winRoText).toContain("全盘只读");
-      expect(winRoText).not.toContain("Restricted Token");
+      const winRoPrompt = await launchSystemPrompt(winFx.db, winFx.ledger, winRo, "win32");
+      expect(winRoPrompt).toContain("Windows MXC ProcessContainer");
+      expect(winRoPrompt).toContain("全盘只读");
+      expect(winRoPrompt).not.toContain("Restricted Token");
     } finally {
       linuxFx.ledger.close();
       linuxFx.db.close();
@@ -582,7 +637,7 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     }
   });
 
-  it("delivers noOuterSandbox boundary after user approval without OS sandbox limits", async () => {
+  it("writes user-approved --no-outer-sandbox boundary into launch.ts Section 3 after approval without OS sandbox limits", async () => {
     const worker = hub(
       "worker.start",
       {
@@ -602,15 +657,17 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     ledger.decideSandboxApproval!(approval!.id, { decision: "approve", clientId: "approve-1" });
 
     const delivered = await deliverFirstMessage(db, ledger, worker);
-    expect(delivered).toContain(WORKER_ENVIRONMENT_HEADING);
-    expect(delivered).toContain("已关闭 Bellwood 外层 OS 沙箱");
-    expect(delivered).toContain(`仅挂载 ${COMPUTER_USE}`);
-    expect(delivered).not.toContain("由沙箱策略禁读");
-    expect(delivered).not.toContain("`sandbox-exec`");
-    expect(delivered).not.toContain("`bwrap`");
+    expect(delivered).not.toContain("# 运行环境与边界");
+
+    const prompt = await launchSystemPrompt(db, ledger, worker, "darwin", { inventory: COMPUTER_USE_INVENTORY });
+    expect(prompt).toContain("已按用户批准关闭 Bellwood 外层 OS 沙箱");
+    expect(prompt).toContain(`仅挂载 ${COMPUTER_USE}`);
+    expect(prompt).not.toContain("由沙箱策略禁读");
+    expect(prompt).not.toContain("`sandbox-exec`");
+    expect(prompt).not.toContain("`bwrap`");
   });
 
-  it("delivers accurate boundaries for Task Graph auto-dispatched review, readonly steps, and step takeover", async () => {
+  it("keeps Task Graph auto-dispatched review readonly steps and step takeover free of duplicate environment notes while launch.ts renders accurate Section 3", async () => {
     const graph = hub(
       "graph.create",
       {
@@ -628,11 +685,14 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     const w1 = hub("worker.show", { workerId: graph.nodes[0]!.activeWorkerId! }).data.worker;
     markWorktreeReady(w1);
     const autoDelivered = await deliverFirstMessage(db, ledger, w1);
-    expect(autoDelivered).toContain(WORKER_ENVIRONMENT_HEADING);
-    expect(autoDelivered.split(WORKER_READONLY_NOTE)).toHaveLength(2);
     expect(autoDelivered.split("pre-push 钩子拒绝")).toHaveLength(2);
-    expect(autoDelivered).toContain("`sandbox-exec`");
-    expect(autoDelivered).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
+    expect(autoDelivered).not.toContain("# 运行环境与边界");
+    expect(autoDelivered).not.toContain("这次只读");
+    const w1Prompt = await launchSystemPrompt(db, ledger, w1, "darwin");
+    expect(w1Prompt).toContain("**只读身份**");
+    expect(w1Prompt).toContain("厂商内置只读沙箱");
+    expect(w1Prompt).not.toContain("`sandbox-exec`");
+    expect(w1Prompt).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
 
     hub("worker.end", { workerId: w1.id });
     db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", w1.id);
@@ -641,9 +701,12 @@ describe("end-to-end Worker dispatch environment boundaries", () => {
     markWorktreeReady(w2);
     const takeoverDelivered = await deliverFirstMessage(db, ledger, w2);
     expect(takeoverDelivered).toContain("【系统：接手】");
-    expect(takeoverDelivered).toContain(WORKER_ENVIRONMENT_HEADING);
-    expect(takeoverDelivered.split(WORKER_READONLY_NOTE)).toHaveLength(2);
-    expect(takeoverDelivered).toContain("`sandbox-exec`");
-    expect(takeoverDelivered).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
+    expect(takeoverDelivered).not.toContain("# 运行环境与边界");
+    expect(takeoverDelivered).not.toContain("这次只读");
+    const w2Prompt = await launchSystemPrompt(db, ledger, w2, "darwin");
+    expect(w2Prompt).toContain("**只读身份**");
+    expect(w2Prompt).toContain("厂商内置只读沙箱");
+    expect(w2Prompt).not.toContain("`sandbox-exec`");
+    expect(w2Prompt).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
   });
 });

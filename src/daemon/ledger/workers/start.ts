@@ -7,12 +7,7 @@ import { TAKEOVER_PREDECESSORS_MAX } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { reviewTakeoverWorkspaceNote } from "../../../shared/review.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
-import {
-  SETUP_RECEIPT_NOTE,
-  buildWorkerFirstMessage,
-  renderWorkerEnvironmentSection,
-  type WorkerEnvironmentSummary,
-} from "../../prompt.ts";
+import { SETUP_RECEIPT_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
 import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../driver/write-scope.ts";
 import {
@@ -48,7 +43,7 @@ import { endOpenUpstreamIn, endWorkerIn, type EndedWorker } from "./lifecycle.ts
 import { isWorkerInFlight } from "./lines.ts";
 import { cancelQueuedWorkerPmNoticesIn } from "./stale-notices.ts";
 import { WORKTREE_DIRTY_NOTE, describeWorkspace, newReviewJson, notStarted, validMaxTimeMs, validTask } from "./text.ts";
-import { requireSandboxRequest, workerEnvironmentFor } from "./sandbox.ts";
+import { requireSandboxRequest } from "./sandbox.ts";
 import type { PmCaller, WorkersCtx } from "./types.ts";
 
 type StartArgs = HubArgs<"worker.start">;
@@ -261,7 +256,6 @@ function takeoverMessage(
   bindTarget: WorkerBindTarget,
   takeover: Takeover,
   predecessors: TakeoverPredecessor[],
-  environment: WorkerEnvironmentSummary,
 ): string | null {
   const { worker, session, brief, space } = start;
   const workspaceNote = takeoverWorkspaceNote(worker, start.card, start.args, space, bindTarget, takeover);
@@ -273,7 +267,6 @@ function takeoverMessage(
       worker: { id: worker.id, title: worker.title },
       predecessors,
       workspaceNote,
-      environmentSection: renderWorkerEnvironmentSection(environment),
       task: takeoverBaseTask(bindTarget, takeover, brief),
       upstreamHandoff,
       pmNote: brief.pmNote,
@@ -329,34 +322,22 @@ function startReceipt(
 
 function firstMessageOf(
   w: WorkersCtx,
-  start: { worker: WorkerDbRow; session: AgentSessionRow; card: ProjectCard; args: StartArgs; agent: StartAgent; brief: StartTask; space: StartWorkspace; noOuterSandbox: boolean },
+  start: { worker: WorkerDbRow; session: AgentSessionRow; card: ProjectCard; args: StartArgs; agent: StartAgent; brief: StartTask; space: StartWorkspace },
   bindTarget: WorkerBindTarget | undefined,
   takeover: Takeover | null,
   predecessors: TakeoverPredecessor[] | null,
 ): string {
-  const workerRecord = toWorkerRecord(start.worker);
-  const environment = workerEnvironmentFor(w, {
-    pmId: start.worker.pm_id,
-    project: start.card,
-    worker: workerRecord,
-    noOuterSandbox: start.noOuterSandbox,
-    capabilities: start.agent.capabilities,
-  });
   const takeoverText =
-    takeover !== null && bindTarget !== undefined && predecessors !== null
-      ? takeoverMessage(w, start, bindTarget, takeover, predecessors, environment)
-      : null;
+    takeover !== null && bindTarget !== undefined && predecessors !== null ? takeoverMessage(w, start, bindTarget, takeover, predecessors) : null;
   if (takeoverText !== null) return takeoverText;
   const { brief } = start;
-  if (bindTarget === undefined) {
-    return buildWorkerFirstMessage({ project: start.card, worker: workerRecord, task: brief.task, environment });
-  }
+  const workerRecord = toWorkerRecord(start.worker);
+  if (bindTarget === undefined) return buildWorkerFirstMessage({ project: start.card, worker: workerRecord, task: brief.task });
   return bindTarget.buildFirstMessage(start.session.id, {
     inheritedFromWorkerId: start.space.effectiveInherit?.fromWorkerId ?? null,
     worker: workerRecord,
     project: start.card,
     task: brief.stepHasBrief ? brief.task : graphStepTask(bindTarget, brief.task),
-    environment,
   });
 }
 
@@ -413,7 +394,7 @@ export function startIn(
     reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
   });
   const session = insertWorkerSessionIn(w, p, worker, card, { vendor: agent.vendor, ...agent.setting.effective });
-  const start = { worker, session, card, args, agent, brief, space, noOuterSandbox: sandboxRequest };
+  const start = { worker, session, card, args, agent, brief, space };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {
     worker,

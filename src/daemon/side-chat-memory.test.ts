@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -173,4 +173,53 @@ describe("SideChatMemoryStore", () => {
     expect(restarted.allocate(55)).toEqual({ path: first.path, created: false });
     expect(() => readdirSync(store.root)).toThrow();
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "removes and sweeps snapshots containing 0o100/0o500/0o000 subdirs or read-only snapshot dirs while keeping root locked and external symlinks untouched",
+    async () => {
+      const store = makeStore();
+      const removed = store.allocate(61);
+      const swept = store.allocate(62);
+      const externalDir = join(work, "external-ro");
+      mkdirSync(externalDir, { recursive: true });
+      writeFileSync(join(externalDir, "keep.txt"), "safe");
+
+      const removedSub = join(removed.path, "ro-100");
+      mkdirSync(removedSub, { recursive: true });
+      writeFileSync(join(removedSub, "a.txt"), "a");
+      symlinkSync(externalDir, join(removed.path, "ext-link"));
+
+      const sweptNested = join(swept.path, "outer-000", "inner-500");
+      mkdirSync(sweptNested, { recursive: true });
+      writeFileSync(join(sweptNested, "b.txt"), "b");
+      symlinkSync(externalDir, join(swept.path, "ext-link"));
+
+      chmodSync(externalDir, 0o500);
+      chmodSync(removedSub, 0o100);
+      chmodSync(removed.path, 0o500);
+      chmodSync(sweptNested, 0o500);
+      chmodSync(join(swept.path, "outer-000"), 0o000);
+      chmodSync(swept.path, 0o100);
+
+      try {
+        expect(await store.remove(61)).toBe(true);
+        expect(existsSync(removed.path)).toBe(false);
+
+        const res = await store.sweepOrphans(new Set());
+        expect(res.failedPaths).toEqual([]);
+        expect(res.removedPaths).toContain(swept.path);
+        expect(existsSync(swept.path)).toBe(false);
+        expect(() => readdirSync(store.root)).toThrow();
+        expect(existsSync(join(externalDir, "keep.txt"))).toBe(true);
+        expect(lstatSync(externalDir).mode & 0o777).toBe(0o500);
+      } finally {
+        for (const p of [removed.path, removedSub, swept.path, join(swept.path, "outer-000"), sweptNested, externalDir]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
 });

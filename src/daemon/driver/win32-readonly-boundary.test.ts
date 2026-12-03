@@ -97,7 +97,7 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
 
   it("S11: vendorNeedsOuterReadonlySandbox covers all 8 registered vendors across macOS, Linux, and Windows", () => {
     const expected: Record<AgentVendor, { darwin: boolean; linux: boolean; win32: boolean }> = {
-      codex: { darwin: false, linux: false, win32: false },
+      codex: { darwin: false, linux: false, win32: true },
       claude: { darwin: false, linux: false, win32: true },
       agy: { darwin: true, linux: true, win32: true },
       cursor: { darwin: true, linux: true, win32: true },
@@ -114,17 +114,21 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     }
   });
 
-  it("S6 & S11: checkReadonlyWorkerSandbox allows codex native on win32 without MXC and rejects all 7 outer-sandboxed vendors", () => {
-    expect(
-      checkReadonlyWorkerSandbox({
-        vendor: "codex",
-        platform: "win32",
-        osSandboxed: true,
-        readonlyKernelSandboxed: false,
-      }),
-    ).toEqual({ ok: true, enforcement: "vendor_native" });
+  it("S6 & S11: checkReadonlyWorkerSandbox requires MXC for all 8 vendors on win32 while keeping codex and claude native on macOS and Linux", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      for (const nativeVendor of ["codex", "claude"] as const) {
+        expect(
+          checkReadonlyWorkerSandbox({
+            vendor: nativeVendor,
+            platform,
+            osSandboxed: true,
+            readonlyKernelSandboxed: false,
+          }),
+        ).toEqual({ ok: true, enforcement: "vendor_native" });
+      }
+    }
 
-    for (const vendor of AGENT_VENDORS.filter((v) => v !== "codex")) {
+    for (const vendor of AGENT_VENDORS) {
       const res = checkReadonlyWorkerSandbox({
         vendor,
         platform: "win32",
@@ -135,7 +139,7 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
       if (!res.ok) {
         expect(res.code).toBe("win32_mxc_unavailable");
         expect(res.message).toMatch(/MXC/u);
-        expect(res.message).toMatch(/codex/iu);
+        expect(res.message).not.toMatch(/codex/iu);
       }
 
       const withMxc = checkReadonlyWorkerSandbox({
@@ -160,84 +164,80 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     });
   });
 
-  it("S6 & S13: readonlySandboxUnavailableMessage gives Windows MXC guidance on win32 and general sandbox guidance elsewhere", () => {
+  it("S6 & S13: readonlySandboxUnavailableMessage gives Windows MXC guidance without recommending codex on win32 and general sandbox guidance elsewhere", () => {
     const winMsg = readonlySandboxUnavailableMessage("win32");
     expect(winMsg).toMatch(/MXC/u);
     expect(winMsg).toMatch(/24H2/u);
-    expect(winMsg).toMatch(/codex/iu);
+    expect(winMsg).not.toMatch(/codex/iu);
     expect(readonlySandboxUnavailableMessage("linux")).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
     expect(readonlySandboxUnavailableMessage("darwin")).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
   });
 
-  it("S5 & S6: ledger worker.start refuses non-Codex readonly Workers on win32 without MXC while allowing Codex and normal Workers", () => {
+  it("S5 & S6: ledger worker.start refuses all readonly Workers including Codex on win32 without MXC while allowing normal Workers", () => {
     let mxcReady = false;
     const { ledger, pmSessionId } = createWin32LedgerFixture({
       osSandboxed: () => true,
       readonlyKernelSandboxed: () => mxcReady,
     });
 
-    expect(() =>
-      ledger.hubCall(pmSessionId, "worker.start", {
-        title: "Readonly audit",
-        task: "Inspect the repository",
-        vendor: "pi",
-        readonly: true,
-        noWorktree: true,
-      }),
-    ).toThrow(/MXC/u);
+    for (const vendor of ["pi", "claude", "codex"] as const) {
+      expect(() =>
+        ledger.hubCall(pmSessionId, "worker.start", {
+          title: `${vendor} readonly audit`,
+          task: "Inspect the repository",
+          vendor,
+          readonly: true,
+          noWorktree: true,
+        }),
+      ).toThrow(/MXC/u);
+    }
 
-    expect(() =>
-      ledger.hubCall(pmSessionId, "worker.start", {
-        title: "Claude readonly audit",
-        task: "Inspect the repository",
-        vendor: "claude",
-        readonly: true,
-        noWorktree: true,
-      }),
-    ).toThrow(/MXC/u);
-
-    const codexRo = ledger.hubCall(pmSessionId, "worker.start", {
-      title: "Codex readonly audit",
-      task: "Inspect the repository",
+    const codexNormal = ledger.hubCall(pmSessionId, "worker.start", {
+      title: "Codex normal worker",
+      task: "Edit the repository",
       vendor: "codex",
-      readonly: true,
+      readonly: false,
       noWorktree: true,
     });
-    expect("data" in codexRo && codexRo.data).toBeTruthy();
+    expect("data" in codexNormal && codexNormal.data).toBeTruthy();
 
     mxcReady = true;
-    const piRoAfterMxc = ledger.hubCall(pmSessionId, "worker.start", {
-      title: "Pi readonly after MXC ready",
-      task: "Inspect the repository",
-      vendor: "pi",
-      readonly: true,
-      noWorktree: true,
-    });
-    expect("data" in piRoAfterMxc && piRoAfterMxc.data).toBeTruthy();
+    for (const vendor of ["codex", "pi"] as const) {
+      const roAfterMxc = ledger.hubCall(pmSessionId, "worker.start", {
+        title: `${vendor} readonly after MXC ready`,
+        task: "Inspect the repository",
+        vendor,
+        readonly: true,
+        noWorktree: true,
+      });
+      expect("data" in roAfterMxc && roAfterMxc.data).toBeTruthy();
+    }
   });
 
-  it("S5: Task Graph auto-dispatch of a readonly non-Codex step fails closed on win32 without MXC", () => {
+  it("S5: Task Graph auto-dispatch of a readonly step (including Codex) fails closed on win32 without MXC", () => {
     const { ledger, pmSessionId } = createWin32LedgerFixture({
       osSandboxed: () => true,
       readonlyKernelSandboxed: () => false,
     });
-    expect(() =>
-      ledger.hubCall(pmSessionId, "graph.create", {
-        title: "Readonly audit graph",
-        specJson: JSON.stringify({
-          goal: "Run a read-only audit step on Windows without MXC",
-          steps: [
-            {
-              key: "audit",
-              title: "Audit repo",
-              brief: "Inspect repository files without editing",
-              vendor: "pi",
-              readonly: true,
-            },
-          ],
+    for (const vendor of ["pi", "codex"] as const) {
+      expect(() =>
+        ledger.hubCall(pmSessionId, "graph.create", {
+          title: `Readonly audit graph (${vendor})`,
+          specJson: JSON.stringify({
+            goal: "Run a read-only audit step on Windows without MXC",
+            steps: [
+              {
+                key: "audit",
+                title: "Audit repo",
+                brief: "Inspect repository files without editing",
+                vendor,
+                readonly: true,
+              },
+            ],
+          }),
         }),
-      }),
-    ).toThrow(/MXC/u);
+      ).toThrow(/MXC/u);
+    }
   });
 
   it("S5: queued readonly step created while MXC is available fails closed if MXC disappears before auto-dispatch, and starts once MXC returns", () => {

@@ -6,6 +6,15 @@ import {
   MOCK_LLM_MAX_RECORDED_REQUESTS,
   MOCK_LLM_MAX_REQUEST_BODY_BYTES,
 } from "./limits.ts";
+import {
+  buildShellToolCall,
+  expectHubToolSucceeded,
+  extractObservedToolNames,
+  extractObservedToolSchemas,
+  extractToolResults,
+  findLatestToolResult,
+  readHubCallRows,
+} from "./tool-assertions.ts";
 import type {
   MockLlmDialect,
   MockLlmScript,
@@ -13,9 +22,20 @@ import type {
   MockLlmServerOptions,
   MockLlmToolCall,
   MockLlmTurn,
+  MockLlmTurnSource,
   MockLlmUsage,
   RecordedLlmRequest,
 } from "./types.ts";
+
+export {
+  buildShellToolCall,
+  expectHubToolSucceeded,
+  extractObservedToolNames,
+  extractObservedToolSchemas,
+  extractToolResults,
+  findLatestToolResult,
+  readHubCallRows,
+};
 
 const DEFAULT_USAGE: Required<MockLlmUsage> = {
   inputTokens: 100,
@@ -705,26 +725,46 @@ export async function createMockLlmServer(options: MockLlmServerOptions = {}): P
     notifyRequestWaiters();
   };
 
-  const selectTurn = (dialect: MockLlmDialect, body: unknown): MockLlmTurn => {
+  const resolveTurn = (source: MockLlmTurnSource, entry: RecordedLlmRequest): MockLlmTurn =>
+    typeof source === "function" ? source(entry) : source;
+
+  const selectTurn = (dialect: MockLlmDialect, body: unknown, entry: RecordedLlmRequest): MockLlmTurn => {
     if (script.matchers && script.matchers.length > 0) {
       const lastUser = extractLastUserText(dialect, body);
       const systemText = extractSystemText(dialect, body);
+      const toolResults = extractToolResults(dialect, body, entry.seq);
       for (let i = 0; i < script.matchers.length; i++) {
         if (consumedMatchers.has(i)) continue;
         const matcher = script.matchers[i]!;
         const hasUserFilter = matcher.whenLastUserContains !== undefined;
         const hasSystemFilter = matcher.whenSystemContains !== undefined;
-        if (!hasUserFilter && !hasSystemFilter) continue;
+        const hasCallIdFilter = matcher.whenToolCallIdReturned !== undefined;
+        const hasToolResultFilter = matcher.whenToolResultContains !== undefined;
+        if (!hasUserFilter && !hasSystemFilter && !hasCallIdFilter && !hasToolResultFilter) continue;
         if (hasUserFilter && !lastUser.includes(matcher.whenLastUserContains!)) continue;
         if (hasSystemFilter && !systemText.includes(matcher.whenSystemContains!)) continue;
+        if (
+          hasCallIdFilter &&
+          !toolResults.some(
+            (r) => r.callId === matcher.whenToolCallIdReturned || r.name === matcher.whenToolCallIdReturned,
+          )
+        ) {
+          continue;
+        }
+        if (
+          hasToolResultFilter &&
+          !toolResults.some((r) => r.output.includes(matcher.whenToolResultContains!))
+        ) {
+          continue;
+        }
         if (matcher.once) consumedMatchers.add(i);
-        return matcher.turn;
+        return resolveTurn(matcher.turn, entry);
       }
     }
     if (script.turns && turnCursor < script.turns.length) {
-      return script.turns[turnCursor++]!;
+      return resolveTurn(script.turns[turnCursor++]!, entry);
     }
-    if (script.defaultTurn) return script.defaultTurn;
+    if (script.defaultTurn) return resolveTurn(script.defaultTurn, entry);
     return { text: "mock-ok" };
   };
 
@@ -781,7 +821,7 @@ export async function createMockLlmServer(options: MockLlmServerOptions = {}): P
         return;
       }
 
-      const turn = selectTurn(dialect, body);
+      const turn = selectTurn(dialect, body, entry);
       if (turn.waitForGate) {
         await waitForGate(turn.waitForGate);
         if (closed) {

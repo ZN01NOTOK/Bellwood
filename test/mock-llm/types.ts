@@ -1,5 +1,5 @@
 // Invariant: domain types stay decoupled from raw HTTP/SSE wire frames.
-import type { AgentVendor } from "../../src/shared/index.ts";
+import type { AgentVendor, RouterCommandRecord } from "../../src/shared/index.ts";
 import type { Client, RunningDaemon } from "../e2e/harness.ts";
 
 export type MockLlmDialect =
@@ -37,17 +37,52 @@ export interface MockLlmTurn {
   waitForGate?: string;
 }
 
+export type MockLlmTurnSource = MockLlmTurn | ((req: RecordedLlmRequest) => MockLlmTurn);
+
 export interface MockLlmMatcher {
   whenLastUserContains?: string;
   whenSystemContains?: string;
+  whenToolCallIdReturned?: string;
+  whenToolResultContains?: string;
   once?: boolean;
-  turn: MockLlmTurn;
+  turn: MockLlmTurnSource;
 }
 
 export interface MockLlmScript {
-  turns?: readonly MockLlmTurn[];
-  defaultTurn?: MockLlmTurn;
+  turns?: readonly MockLlmTurnSource[];
+  defaultTurn?: MockLlmTurnSource;
   matchers?: readonly MockLlmMatcher[];
+}
+
+export interface ExtractedToolResult {
+  readonly callId: string;
+  readonly name?: string;
+  readonly output: string;
+  readonly isError: boolean;
+  readonly exitCode: number | null;
+  readonly dialect: MockLlmDialect;
+  readonly requestSeq: number;
+}
+
+export interface HubCallRecord {
+  readonly id: number;
+  readonly session_id: number;
+  readonly command: string;
+  readonly args: string;
+  readonly ok: number;
+  readonly error_code: string | null;
+  readonly result: string;
+  readonly created_at: number;
+}
+
+export interface HubToolSuccessSpec {
+  readonly callId: string;
+  readonly expectedSubstrings?: readonly string[];
+  readonly forbiddenSubstrings?: readonly string[];
+  readonly dbPath?: string;
+  readonly expectedCommand?: string;
+  readonly sessionId?: number;
+  readonly matchDbResult?: boolean;
 }
 
 export interface RecordedLlmRequest {
@@ -123,7 +158,7 @@ export interface IsolatedHomeConfig {
   dataDir: string;
   workDir: string;
   env: Record<string, string>;
-  cleanup(): void;
+  cleanup(): Promise<void>;
 }
 
 export interface PrefixDiff {
@@ -197,27 +232,65 @@ export interface SchemaDriftEvaluation {
   untrackedChanges?: readonly string[];
 }
 
+export interface SupervisorLaunchOptions {
+  /** Defaults to "auto" (uses supervisor-runner.exe on win32 when available, direct node spawn otherwise). */
+  readonly mode?: "auto" | "supervisor" | "direct";
+  readonly runnerPath?: string;
+  readonly winHelpersDir?: string;
+  /** Pass null to omit --manifest, or a path to verify a specific runtime-manifest.json. */
+  readonly manifestPath?: string | null;
+  readonly extraEnvs?: Readonly<Record<string, string>>;
+}
+
 export interface RealCliDaemonOptions {
   vendor: AgentVendor;
   script?: MockLlmScript;
   model?: string;
   persona?: string;
+  workDir?: string;
   executablePath?: string;
   daemonEnv?: Readonly<Record<string, string>>;
+  supervisor?: SupervisorLaunchOptions;
+}
+
+export interface StartSideChatHandleResult {
+  readonly status: number;
+  readonly workerId?: number;
+  readonly conversationId?: number;
+  readonly initialMessageId?: number;
+  readonly error?: string;
 }
 
 export interface RealCliSessionHandle {
   readonly vendor: AgentVendor;
+  readonly model: string;
   readonly mock: MockLlmServer;
   readonly isolated: IsolatedHomeConfig;
   readonly daemon: RunningDaemon;
   readonly client: Client;
   readonly pmId: number;
   readonly conversationId: number;
+  readonly supervised: boolean;
+  readonly daemonPid: number | null;
+  readonly supervisorLogPath: string | null;
   /** Recorded mock requests belonging to this PM session, excluding background catalog and vendor auxiliary turns. */
   pmRequests(): readonly RecordedLlmRequest[];
   waitForPmRequests(count: number, options?: { timeoutMs?: number }): Promise<readonly RecordedLlmRequest[]>;
   sendAndWait(text: string, options?: { timeoutMs?: number }): Promise<{ messageId: number; replies: readonly string[] }>;
+  sendToConversationAndWait(
+    conversationId: number,
+    text: string,
+    options?: { timeoutMs?: number },
+  ): Promise<{ messageId: number; replies: readonly string[] }>;
+  startSideChat(options?: { title?: string; initialText?: string }): Promise<StartSideChatHandleResult>;
+  submitRouterCommand(options: {
+    text: string;
+    vendor?: AgentVendor;
+    model?: string;
+    effort?: string | null;
+    timeoutMs?: number;
+  }): Promise<RouterCommandRecord>;
+  readHubCalls(filter?: { sessionId?: number; command?: string }): readonly HubCallRecord[];
   restartDaemon(): Promise<void>;
   close(): Promise<void>;
 }

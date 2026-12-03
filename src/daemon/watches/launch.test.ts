@@ -200,5 +200,18 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
       setTimeout(() => controller.abort(), 100);
       expect(await pending).toMatchObject({ kind: "stopped" });
     });
+
+    it.skipIf(process.getuid?.() === 0)(
+      "cleans up its private temp dir when the command leaves 0o100 and 0o500 subdirectories inside TMPDIR",
+      async () => {
+        const cmd =
+          'mkdir -p "$TMPDIR/ro-100/leaf" "$TMPDIR/ro-500" && echo a > "$TMPDIR/ro-100/leaf/a" && echo b > "$TMPDIR/ro-500/b" && chmod 500 "$TMPDIR/ro-500" && chmod 100 "$TMPDIR/ro-100" && printf "%s" "$TMPDIR"';
+        const result = await runner()(job(cmd));
+        expect(result).toMatchObject({ kind: "exited", exitCode: 0 });
+        const createdTmp = result.kind === "exited" ? result.outputTail.trim() : "";
+        expect(createdTmp).toContain("bellwood-watch-");
+        expect(existsSync(createdTmp)).toBe(false);
+      },
+    );
   });
 });

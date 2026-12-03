@@ -21,6 +21,7 @@ export interface HubShimOptions {
   mainScript?: string;
   platform?: NodeJS.Platform;
   winHelperHubPath?: string;
+  env?: Record<string, string | undefined>;
 }
 
 function shellQuote(value: string): string {
@@ -39,7 +40,7 @@ export function installHubShim(opts: HubShimOptions): string {
   chmodSync(opts.binDir, BIN_DIR_MODE);
 
   if (platform === "win32") {
-    const sourceExe = opts.winHelperHubPath ?? requireWinHelperBinary("hub.exe");
+    const sourceExe = opts.winHelperHubPath ?? requireWinHelperBinary("hub.exe", { env: opts.env });
     const targetExe = join(opts.binDir, `${HUB_COMMAND}.exe`);
     const tmpExe = `${targetExe}.${process.pid}.tmp`;
     rmSync(join(opts.binDir, HUB_COMMAND), { force: true });

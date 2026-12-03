@@ -167,6 +167,24 @@ async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   }
 }
 
+async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: string, syncBackupsDir: string, sideChatMemory: ReturnType<typeof createDaemonSessionScope>["sideChatMemory"], env: Record<string, string | undefined>, log: (line: string) => void): Promise<void> {
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(syncBackupsDir, { recursive: true, mode: 0o700 });
+  try {
+    await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
+    sideChatMemory.ensureRoot({ lock: false });
+    await applyWin32DeniedRootAcl(stateDir, sideChatMemory.root, { env });
+    for (const dir of [stateDir, runDir, dirname(syncBackupsDir)]) {
+      let detail: string | null = null;
+      if (!hardenWin32PrivateDirAcl(stateDir, dir, { env, onError: (msg) => { detail = msg; } })) {
+        log(`${LOG_PREFIX} Windows 私密目录 ACL 加固失败（${dir}）：${detail ?? "unknown error"}`);
+      }
+    }
+  } catch (aclErr) {
+    log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
+  }
+}
+
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
   const env = options.env ?? process.env;
   const log = options.log ?? ((line) => console.error(line));
@@ -339,18 +357,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const worktreesDir = realpathSync.native(paths.worktreesDir);
     const pmMemoryDir = realpathSync.native(paths.pmMemoryDir);
     if (process.platform === "win32") {
-      mkdirSync(paths.runDir, { recursive: true, mode: 0o700 });
-      mkdirSync(paths.syncBackupsDir, { recursive: true, mode: 0o700 });
-      try {
-        await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
-        sessionScope.sideChatMemory.ensureRoot({ lock: false });
-        await applyWin32DeniedRootAcl(stateDir, sessionScope.sideChatMemory.root, { env });
-        hardenWin32PrivateDirAcl(stateDir, stateDir, { env });
-        hardenWin32PrivateDirAcl(stateDir, paths.runDir, { env });
-        hardenWin32PrivateDirAcl(stateDir, dirname(paths.syncBackupsDir), { env });
-      } catch (aclErr) {
-        log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
-      }
+      await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, sessionScope.sideChatMemory, env, log);
     }
     sessionScope.sideChatMemory.ensureRoot();
     parts.cleanupSideChatRoot = () => sessionScope.sideChatMemory.cleanupEmptyRoot();
@@ -450,6 +457,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       tokens,
       runDir: paths.runDir,
       hubSock: paths.hubSock,
+      env,
       log,
       models, quota: { observed: observedQuota, getSnapshot: quota.getSnapshot },
       refreshVendor: (vendor) => models.ensureUsable(vendor),
@@ -468,7 +476,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       },
     });
     parts.agentApi = agentApi;
-    installHubShim({ binDir: paths.hubBinDir });
+    installHubShim({ binDir: paths.hubBinDir, env });
     const prepareLaunch = createLaunchPreparer({
       readonlyMcpCatalog, env, homeDir: options.userHome,
       launchDir: paths.launchDir,
@@ -774,6 +782,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         ...(options.onExternalShutdown ? { onShutdown: options.onExternalShutdown } : {}),
         // The Windows admin pipe lives outside the data dir, so it must get DENY FusaWorker before serving; on POSIX the OS sandbox blocks run/admin.sock.
         ...(process.platform === "win32" ? { secure: (pipe: string) => denyWin32WorkerPipeAccess(stateDir, pipe, { env }) } : {}),
+        env,
         log: (line) => log(`${LOG_PREFIX} ${line}`),
       });
     } catch (adminErr) {

@@ -75,13 +75,27 @@ function expandHome(raw: string, userHome: string): string {
   return raw;
 }
 
+function stripWin32VerbatimPrefix(input: string): string {
+  if (input.startsWith("\\\\?\\") && !input.slice(4, 8).toLowerCase().startsWith("unc\\")) {
+    return input.slice(4);
+  }
+  if (input.startsWith("//?/") && !input.slice(4, 8).toLowerCase().startsWith("unc/")) {
+    return input.slice(4);
+  }
+  return input;
+}
+
 export function dataDirPipeHash(home: string): string {
-  const normalized = home.normalize("NFC").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const normalized = stripWin32VerbatimPrefix(home.normalize("NFC")).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return createHash("sha256").update(normalized).digest("hex").slice(0, 12);
 }
 
 export function isWindowsNamedPipe(endpoint: string): boolean {
   return endpoint.startsWith("\\\\.\\pipe\\");
+}
+
+export function inferHubPathsPlatform(home: string, hostPlatform: string = process.platform): string {
+  return hostPlatform === "win32" && home.startsWith("/") && !home.startsWith("//") ? "darwin" : hostPlatform;
 }
 
 export function resolveHubPaths(
@@ -91,7 +105,7 @@ export function resolveHubPaths(
 ): HubPaths {
   const rawHome = input.home || env[ENV_HOME];
   const home = rawHome ? expandHome(rawHome, userHome) : joinForBase(userHome, DATA_DIR_NAME);
-  const platform = input.platform ?? (isWindowsStyleBase(home) ? process.platform : "darwin");
+  const platform = input.platform ?? inferHubPathsPlatform(home, process.platform);
   const stateDir = joinForBase(home, "state");
   const logsDir = joinForBase(stateDir, "logs");
   const toolsNpmDir = joinForBase(home, "tools", "npm");
@@ -375,7 +389,9 @@ export function vendorCatalogWatchFiles(vendor: AgentVendor, userHome: string, e
 
 export function vendorConfigHome(vendor: AgentVendor, userHome: string, env: Record<string, string | undefined> = process.env): string | null {
   const override = vendorSpec(vendor).home.configHome;
-  return override === undefined ? null : env[override.env]?.trim() || joinForBase(userHome, override.rel);
+  if (override === undefined) return null;
+  const raw = env[override.env] ?? (process.platform === "win32" || isWindowsStyleBase(userHome) ? envValueCaseInsensitive(env, override.env) : undefined);
+  return raw?.trim() || joinForBase(userHome, override.rel);
 }
 
 const locatedExecutables = new LRUCache<string, string>({ max: WIN_EXEC_RESOLVE_CACHE_MAX });
@@ -404,11 +420,39 @@ function statSignature(file: string): string | null {
   }
 }
 
-function envValueCaseInsensitive(env: Record<string, string | undefined>, name: string): string | undefined {
+export function envValueCaseInsensitive(env: Record<string, string | undefined>, name: string): string | undefined {
   if (env[name] !== undefined) return env[name];
   const lower = name.toLowerCase();
   const key = Object.keys(env).find((k) => k.toLowerCase() === lower && env[k] !== undefined);
   return key === undefined ? undefined : env[key];
+}
+
+export function mergeEnvCaseAware(
+  base: Readonly<Record<string, string | undefined>>,
+  override: Readonly<Record<string, string | undefined>> | undefined,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const caseInsensitive = platform === "win32";
+  const out: Record<string, string> = {};
+  const setKey = (k: string, v: string | undefined) => {
+    if (caseInsensitive) {
+      const lower = k.toLowerCase();
+      for (const existing of Object.keys(out)) {
+        if (existing.toLowerCase() === lower && existing !== k) delete out[existing];
+      }
+    }
+    if (v === undefined) delete out[k];
+    else out[k] = v;
+  };
+  for (const [k, v] of Object.entries(base)) {
+    if (v !== undefined) setKey(k, v);
+  }
+  if (override) {
+    for (const [k, v] of Object.entries(override)) {
+      setKey(k, v);
+    }
+  }
+  return out;
 }
 
 function executableSignature(

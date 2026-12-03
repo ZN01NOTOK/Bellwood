@@ -3,6 +3,7 @@ pub mod env_path;
 pub mod error;
 pub mod log;
 pub mod manifest;
+mod native_helpers;
 pub mod probe;
 pub mod supervisor;
 

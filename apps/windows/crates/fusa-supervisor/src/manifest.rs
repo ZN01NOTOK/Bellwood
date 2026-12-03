@@ -110,10 +110,30 @@ fn normalize_nfc(input: &str) -> String {
     input.to_string()
 }
 
-// Must match dataDirPipeHash in src/shared/paths.ts: NFC, backslash to slash, trim trailing slash, lowercase, first 12 hex chars of SHA-256.
+fn strip_win32_verbatim_prefix(input: &str) -> &str {
+    if let Some(rest) = input.strip_prefix(r"\\?\") {
+        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+            return input;
+        }
+        return rest;
+    }
+    if let Some(rest) = input.strip_prefix("//?/") {
+        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case("unc/") {
+            return input;
+        }
+        return rest;
+    }
+    input
+}
+
+// Must match dataDirPipeHash in src/shared/paths.ts: strip \\?\, NFC, backslash to slash, trim trailing slash, lowercase, first 12 hex chars of SHA-256.
 pub fn data_dir_pipe_hash(home: &str) -> String {
     let nfc = normalize_nfc(home);
-    let normalized = nfc.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let stripped = strip_win32_verbatim_prefix(&nfc);
+    let normalized = stripped
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
     let mut hasher = Sha256::new();
     hasher.update(normalized.as_bytes());
     let digest = hasher.finalize();
@@ -147,5 +167,16 @@ mod tests {
         let manifest = RuntimeManifest::load_from_path(&path).unwrap();
         assert_eq!(manifest.version, "0.3.0");
         assert_eq!(manifest.hub_sha256, sha);
+    }
+
+    #[test]
+    fn pipe_hash_strips_win32_verbatim_prefix_for_local_paths() {
+        let plain = data_dir_pipe_hash(r"C:\Users\Alice\.agent-hub");
+        assert_eq!(data_dir_pipe_hash(r"\\?\C:\Users\Alice\.agent-hub"), plain);
+        assert_eq!(data_dir_pipe_hash(r"\\?\c:\users\alice\.agent-hub\"), plain);
+        assert_ne!(
+            data_dir_pipe_hash(r"\\?\UNC\server\share\.agent-hub"),
+            data_dir_pipe_hash(r"UNC\server\share\.agent-hub")
+        );
     }
 }

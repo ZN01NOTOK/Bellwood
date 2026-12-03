@@ -1,5 +1,5 @@
 // Records pid plus start time for every child so a restarted daemon can kill leftovers without hitting reused pids.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -10,7 +10,7 @@ import {
 } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
 import { forceKillTree, signalPid, waitForExit } from "./driver/process.ts";
-import { queryProcessStartTime } from "./platform/index.ts";
+import { queryProcessStartTime, renameSyncWithWindowsRetry } from "./platform/index.ts";
 
 export interface LedgerEntry {
   pid: number;
@@ -125,7 +125,7 @@ export function createProcessLedger(options: ProcessLedgerOptions): ProcessLedge
     try {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       writeFileSync(tmp, JSON.stringify({ version: 1, entries: [...entries.values()].map((v) => v.entry) }), { mode: 0o600 });
-      renameSync(tmp, file); // Atomic replace so readers never see a half-written file.
+      renameSyncWithWindowsRetry(tmp, file); // Atomic replace so readers never see a half-written file.
     } catch (error) {
       rmSync(tmp, { force: true });
       log(`${LOG_PREFIX} 子进程记录写不进 ${file}：${error instanceof Error ? error.message : String(error)}`);

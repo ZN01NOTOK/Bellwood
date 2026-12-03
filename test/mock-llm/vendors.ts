@@ -22,7 +22,11 @@ function provisionClaude(input: ProvisionVendorInput): ProvisionedVendorConfig {
   const model = input.model ?? "claude-sonnet-5-5";
   const claudeDir = join(input.homeDir, ".claude");
   mkdirSync(claudeDir, { recursive: true });
-  const settingsPath = writeTextFile(join(claudeDir, "settings.json"), "{}\n");
+  // Local mock endpoints cannot run Claude's cloud auto-mode classifier; pre-allow only the test probe scripts while keeping hub:* solely under Bellwood's --settings.
+  const settingsPath = writeTextFile(
+    join(claudeDir, "settings.json"),
+    `${JSON.stringify({ permissions: { allow: ["Bash(node boundary-probe.mjs)", "Bash(node ro-write-probe.mjs)"] } }, null, 2)}\n`,
+  );
   return {
     model,
     configFiles: [settingsPath],

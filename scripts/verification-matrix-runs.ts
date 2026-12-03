@@ -50,7 +50,8 @@ const GITHUB_RUN_URL_CAPTURE_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?$/;
 const MAX_JOB_PAGES = 5;
 
-const WINDOWS_JOB = "windows (fusa-win-helper & integration)";
+const WINDOWS_CORE_JOB = "windows (fusa-supervisor & core)";
+const WINDOWS_MOCK_JOB = "windows (real-CLI mock-LLM)";
 
 export interface RequiredWorkflowJob {
   readonly name: string;
@@ -88,7 +89,7 @@ export function readRequiredOfflineJobs(workflowsDir = join(import.meta.dirname,
   return {
     "check.yml": [...readWorkflowShardJobs(workflowsDir, "check.yml"), { name: "verify-smoke (ubuntu)", steps: ["Run pnpm verify"] }],
     "macos.yml": readWorkflowShardJobs(workflowsDir, "macos.yml"),
-    "windows.yml": [{ name: WINDOWS_JOB, steps: ["Run cross-platform core unit tests on Windows"] }],
+    "windows.yml": [{ name: WINDOWS_CORE_JOB, steps: ["Run cross-platform core unit tests on Windows"] }],
     "mac-desktop.yml": [{
       name: "mac-desktop (arm64 DMG & self-test)",
       steps: [
@@ -127,7 +128,7 @@ export function countWorkflowPlatformJobs(workflowsDir: string, workflowFile: st
 }
 
 const REQUIRED_MOCK_JOBS: Partial<Record<string, readonly RequiredWorkflowJob[]>> = {
-  "windows.yml": [{ name: WINDOWS_JOB, steps: ["Run mock-LLM unit and real-CLI tests on Windows"] }],
+  "windows.yml": [{ name: WINDOWS_MOCK_JOB, steps: ["Run mock-LLM unit and real-CLI tests on Windows"] }],
   "nightly.yml": [{ name: "real-cli-mock-llm (ubuntu protocol drift)", steps: ["Run real-CLI + mock-LLM suite on Ubuntu"] }],
 };
 

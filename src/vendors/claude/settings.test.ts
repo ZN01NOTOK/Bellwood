@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ import { buildReadonlyPolicy } from "../../shared/readonly-policy.ts";
 /** 放行 hub 的那条规则（命令名来自 names.ts）。 */
 const allowHub = `Bash(${HUB_COMMAND}:*)`;
 
-const base = { hubSock: "/private/tmp/h/run/hub.sock", stateDir: "/Users/u/.agent-hub/state", osSandboxed: false };
+const base = { hubSock: "/private/tmp/h/run/hub.sock", stateDir: "/Users/u/.agent-hub/state", osSandboxed: false, platform: "darwin" };
 const stateDeny = "Edit(//Users/u/.agent-hub/state/**)";
 
 describe("buildSessionSettings：项目经理", () => {
@@ -85,7 +85,7 @@ describe("buildSessionSettings：只读（claude 用自带沙箱，翻译见 rea
   const policy = buildReadonlyPolicy({ homeDir: "/Users/u", stateDir: base.stateDir });
   const readonly = { policy, denyWrite: ["/w/cwd", "/w/main"] };
   const ro = (extra: Partial<Parameters<typeof buildSessionSettings>[0]> = {}) =>
-    buildSessionSettings({ role: "worker", readonly, platform: "darwin", ...base, ...extra });
+    buildSessionSettings({ role: "worker", readonly, ...base, ...extra });
 
   it("default 档（不再是 dontAsk）；放行 hub 加内置读/命令/上网；拒绝编辑工具和读密钥；不写 state/ 的规则（编辑工具本来就全拒）", () => {
     const { allow, deny } = claudeReadonlyPermissions(policy);
@@ -139,7 +139,7 @@ describe("buildSessionSettings：只读（claude 用自带沙箱，翻译见 rea
     expect(deny).toContain("Read(//C:/Users/Alice/.claude/.credentials.json)");
     expect(deny.some((rule) => rule.includes("\\\\"))).toBe(false);
 
-    const root = mkdtempSync(join(tmpdir(), "fusa-claude-ro-"));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-claude-ro-")));
     try {
       const home = join(root, "home");
       const customCfg = join(root, "custom-claude");
@@ -178,7 +178,7 @@ describe("buildSessionSettings：只读（claude 用自带沙箱，翻译见 rea
 });
 
 describe("buildForkSettings：复制出来写交接的那份", () => {
-  const pm = buildSessionSettings({ role: "pm", ...base, platform: "darwin" });
+  const pm = buildSessionSettings({ role: "pm", ...base });
 
   it("在项目经理的设置上：换成 dontAsk、加 Edit(//**) 拒绝、加拦所有工具的 PreToolUse 钩子、不许关钩子；别的照留", () => {
     expect(buildForkSettings(pm)).toEqual({

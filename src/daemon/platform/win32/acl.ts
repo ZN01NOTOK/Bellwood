@@ -205,9 +205,9 @@ function formatSyncHelperError(action: string, helper: string, err: unknown): st
 export function hardenWin32PrivateDirAcl(
   stateDir: string,
   dirPath: string,
-  options?: { env?: Record<string, string | undefined>; onError?: (detail: string) => void },
+  options?: { env?: Record<string, string | undefined>; exists?: (p: string) => boolean; onError?: (detail: string) => void },
 ): boolean {
-  const helper = findWinHelperBinary("fusa-run.exe", { env: options?.env });
+  const helper = findWinHelperBinary("fusa-run.exe", { env: options?.env, exists: options?.exists });
   if (helper === null) {
     options?.onError?.(`acl harden (${dirPath}): fusa-run.exe not found`);
     return false;
@@ -228,9 +228,9 @@ export function hardenWin32PrivateDirAcl(
 /** LUA_TOKEN Workers need explicit pipe access when the daemon runs elevated. */
 export function allowWin32NamedPipeUserAccess(
   pipePath: string,
-  options?: { env?: Record<string, string | undefined>; onError?: (detail: string) => void },
+  options?: { env?: Record<string, string | undefined>; exists?: (p: string) => boolean; onError?: (detail: string) => void },
 ): boolean {
-  const helper = findWinHelperBinary("fusa-run.exe", { env: options?.env });
+  const helper = findWinHelperBinary("fusa-run.exe", { env: options?.env, exists: options?.exists });
   if (helper === null) {
     options?.onError?.(`acl allow-pipe (${pipePath}): fusa-run.exe not found`);
     return false;

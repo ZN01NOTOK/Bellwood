@@ -699,6 +699,7 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
     expect(
       hardenWin32PrivateDirAcl(dir, dir, {
         env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        exists: () => false,
         onError: (msg) => missingErrors.push(msg),
       }),
     ).toBe(false);
@@ -708,12 +709,31 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
     expect(
       allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
         env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        exists: () => false,
         onError: (msg) => pipeErrors.push(msg),
       }),
     ).toBe(false);
     expect(pipeErrors[0]).toContain("fusa-run.exe not found");
 
-    if (process.platform !== "win32") {
+    if (process.platform === "win32") {
+      const realDirErrors: string[] = [];
+      expect(
+        hardenWin32PrivateDirAcl(dir, join(dir, "does-not-exist"), {
+          onError: (msg) => realDirErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(realDirErrors[0]).toContain("acl harden");
+      expect(realDirErrors[0]).toMatch(/exit=\d+|not found/u);
+
+      const realPipeErrors: string[] = [];
+      expect(
+        allowWin32NamedPipeUserAccess(`\\\\.\\pipe\\fusa-missing-acl-${process.pid}`, {
+          onError: (msg) => realPipeErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(realPipeErrors[0]).toContain("acl allow-pipe");
+      expect(realPipeErrors[0]).toMatch(/exit=\d+|not found/u);
+    } else {
       const helperDir = join(dir, "helpers");
       mkdirSync(helperDir, { recursive: true });
       const failingHelper = join(helperDir, "fusa-run.exe");

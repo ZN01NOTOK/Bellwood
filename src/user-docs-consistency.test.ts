@@ -256,7 +256,7 @@ describe("new behavior: README and user documentation rewrite (expected to fail 
     expect(writeScope, "docs/write-scope.md must not use outdated AGENT_HUB_TOKEN name").not.toContain("AGENT_HUB_TOKEN");
     expect(writeScope, "docs/write-scope.md must use exact ENV_HUB_TOKEN name").toContain(ENV_HUB_TOKEN);
     expect(writeScope, "docs/write-scope.md must not say 'other five vendors'").not.toMatch(/other five vendors/i);
-    expect(writeScope, "docs/write-scope.md must reflect all non-Codex Windows vendors").toMatch(/other seven vendors|other 7 vendors/i);
+    expect(writeScope, "docs/write-scope.md must reflect all eight Windows read-only vendors requiring MXC").toMatch(/all eight vendors|all 8 vendors/i);
   });
 
   it("A7: docs/README.md leads with user guides, READMEs list complete env vars, accurate rail UI, and no internal design links in manual install", () => {

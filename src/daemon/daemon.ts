@@ -24,8 +24,9 @@ import { startFileCleanup } from "./file-cleanup.ts";
 import { createDaemonSessionScope } from "./session-tmp.ts";
 import { createHandoverRunner, type HandoverRunner } from "./handover/runner.ts";
 import { startWorktreeCleanup, type WorktreeCleanup } from "./worktree-cleanup.ts";
+import { createWorktreePlacementResolver } from "./worktree-placement.ts";
 import { createSessionProcessReaper, startDaemonResources, type DaemonResourcesHandle } from "./resources/index.ts";
-import { projectWorktreesDir, workerSetupLogPath, workerWorktreePath } from "../shared/paths.ts";
+import { workerSetupLogPath } from "../shared/paths.ts";
 import { createActionExecutor } from "./actions/index.ts";
 import { createProcessLedger, installProcessLedger, type ProcessLedger } from "./process-ledger.ts";
 import { createCommandCatalogs, type CommandCatalogs } from "./commands-catalog.ts";
@@ -110,16 +111,11 @@ import {
   type RouterTargetRegistry,
 } from "./router/index.ts";
 import {
-  allowWin32WorkerWorktreeAcl,
   createSleepInhibitor,
   denyWin32WorkerPipeAccess,
-  ensureProjectWorktreeBridge,
   ensureWin32ProtectedRootAcl,
   hardenWin32PrivateDirAcl,
-  isPathInsideOrEqual,
   loadManagedWorktreeRoots,
-  normalizePathForComparison,
-  selectWorktreeRootForProject,
   type SleepInhibitor,
 } from "./platform/index.ts";
 
@@ -166,52 +162,22 @@ async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
   }
 }
 
-function createWorktreePlacementResolver(deps: {
-  db: Db;
-  dataDir: string;
-  worktreesDir: string;
-  stateDir: string;
-  env: Record<string, string | undefined>;
-  log: (line: string) => void;
-}) {
-  const { db, dataDir, worktreesDir, stateDir, env, log } = deps;
-  return async ({ workerId, sessionId, repo, worktreePath }: { workerId: number; sessionId: number; repo: string; worktreePath: string }) => {
-    let targetPath = worktreePath;
-    if (isPathInsideOrEqual(worktreesDir, worktreePath)) {
-      const selected = await selectWorktreeRootForProject({
-        projectFolder: repo,
-        dataDir,
-        defaultWorktreesDir: worktreesDir,
-        stateDir,
-        log,
-        ...(process.platform === "win32"
-          ? { protectRoot: (sDir: string, root: string) => ensureWin32ProtectedRootAcl(sDir, root, { env }) }
-          : {}),
-      });
-      if (normalizePathForComparison(selected.root) !== normalizePathForComparison(worktreesDir)) {
-        const projectRow = db.get<{ project_id: number }>("SELECT project_id FROM workers WHERE id = ?", workerId);
-        if (projectRow) {
-          const actualProjDir = projectWorktreesDir(selected.root, projectRow.project_id);
-          const defaultProjDir = projectWorktreesDir(worktreesDir, projectRow.project_id);
-          ensureProjectWorktreeBridge(defaultProjDir, actualProjDir);
-          targetPath = workerWorktreePath(selected.root, projectRow.project_id, workerId);
-          const nowMs = Date.now();
-          db.run("UPDATE workers SET worktree_path = ?, updated_at = ? WHERE id = ?", targetPath, nowMs, workerId);
-          db.run("UPDATE agent_sessions SET cwd = ?, updated_at = ? WHERE id = ?", targetPath, nowMs, sessionId);
-        }
+async function initWin32DataDirAcls(stateDir: string, dataDir: string, runDir: string, syncBackupsDir: string, sideChatMemory: ReturnType<typeof createDaemonSessionScope>["sideChatMemory"], env: Record<string, string | undefined>, log: (line: string) => void): Promise<void> {
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  mkdirSync(syncBackupsDir, { recursive: true, mode: 0o700 });
+  try {
+    await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
+    sideChatMemory.ensureRoot({ lock: false });
+    await applyWin32DeniedRootAcl(stateDir, sideChatMemory.root, { env });
+    for (const dir of [stateDir, runDir, dirname(syncBackupsDir)]) {
+      let detail: string | null = null;
+      if (!hardenWin32PrivateDirAcl(stateDir, dir, { env, onError: (msg) => { detail = msg; } })) {
+        log(`${LOG_PREFIX} Windows 私密目录 ACL 加固失败（${dir}）：${detail ?? "unknown error"}`);
       }
     }
-    return {
-      worktreePath: targetPath,
-      prepareDir: async (wtDir: string) => {
-        mkdirSync(wtDir, { recursive: true });
-        if (process.platform === "win32") {
-          await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
-          await allowWin32WorkerWorktreeAcl(stateDir, workerId, wtDir, { env });
-        }
-      },
-    };
-  };
+  } catch (aclErr) {
+    log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
+  }
 }
 
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
@@ -386,18 +352,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const worktreesDir = realpathSync.native(paths.worktreesDir);
     const pmMemoryDir = realpathSync.native(paths.pmMemoryDir);
     if (process.platform === "win32") {
-      mkdirSync(paths.runDir, { recursive: true, mode: 0o700 });
-      mkdirSync(paths.syncBackupsDir, { recursive: true, mode: 0o700 });
-      try {
-        await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
-        sessionScope.sideChatMemory.ensureRoot({ lock: false });
-        await applyWin32DeniedRootAcl(stateDir, sessionScope.sideChatMemory.root, { env });
-        hardenWin32PrivateDirAcl(stateDir, stateDir, { env });
-        hardenWin32PrivateDirAcl(stateDir, paths.runDir, { env });
-        hardenWin32PrivateDirAcl(stateDir, dirname(paths.syncBackupsDir), { env });
-      } catch (aclErr) {
-        log(`${LOG_PREFIX} Windows 目录安全 ACL 初始化提示：${aclErr instanceof Error ? aclErr.message : String(aclErr)}`);
-      }
+      await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, sessionScope.sideChatMemory, env, log);
     }
     sessionScope.sideChatMemory.ensureRoot();
     parts.cleanupSideChatRoot = () => sessionScope.sideChatMemory.cleanupEmptyRoot();
@@ -497,6 +452,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       tokens,
       runDir: paths.runDir,
       hubSock: paths.hubSock,
+      env,
       log,
       models, quota: { observed: observedQuota, getSnapshot: quota.getSnapshot },
       refreshVendor: (vendor) => models.ensureUsable(vendor),
@@ -515,7 +471,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       },
     });
     parts.agentApi = agentApi;
-    installHubShim({ binDir: paths.hubBinDir });
+    installHubShim({ binDir: paths.hubBinDir, env });
     const prepareLaunch = createLaunchPreparer({
       readonlyMcpCatalog, env, homeDir: options.userHome,
       launchDir: paths.launchDir,
@@ -793,6 +749,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         ...(options.onExternalShutdown ? { onShutdown: options.onExternalShutdown } : {}),
         // The Windows admin pipe lives outside the data dir, so it must get DENY FusaWorker before serving; on POSIX the OS sandbox blocks run/admin.sock.
         ...(process.platform === "win32" ? { secure: (pipe: string) => denyWin32WorkerPipeAccess(stateDir, pipe, { env }) } : {}),
+        env,
         log: (line) => log(`${LOG_PREFIX} ${line}`),
       });
     } catch (adminErr) {

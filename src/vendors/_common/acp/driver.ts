@@ -510,7 +510,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     rawLaunchArgs: string[],
   ): Promise<{ spawnCmd: string; spawnArgs: string[]; extraEnv: Record<string, string> }> {
     const { files, executablePath: exePath } = launchCtx;
-    const extraEnv: Record<string, string> = { ...files.env };
+    const extraEnv: Record<string, string> = { ...files.env, ...(this.#config.launchEnv?.(launchCtx) ?? {}) };
     if (!files.readonly) {
       const scoped = spawnInWriteScope(
         this.vendor,

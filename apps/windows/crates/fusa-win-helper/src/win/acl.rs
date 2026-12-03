@@ -1,6 +1,6 @@
 use crate::sids::{ensure_reader_sid, ensure_worker_sid, load_or_create_sid_store};
 use crate::win::token::current_user_sid_bytes;
-use crate::win::util::{to_wide, win32_code_error, LocalSid, OwnedHandle};
+use crate::win::util::{last_os_error, to_wide, win32_code_error, LocalSid, OwnedHandle};
 use std::ffi::c_void;
 use std::fs;
 use std::io;
@@ -15,10 +15,11 @@ use windows_sys::Win32::Security::Authorization::{
     SE_KERNEL_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    DeleteAce, EqualSid, GetAce, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE,
-    ACCESS_DENIED_ACE, ACE_HEADER, ACL, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
-    INHERITED_ACE, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-    SE_DACL_PROTECTED,
+    DeleteAce, EqualSid, GetAce, GetSecurityDescriptorControl, InitializeSecurityDescriptor,
+    SetSecurityDescriptorDacl, ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, ACL,
+    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, INHERITED_ACE, OBJECT_INHERIT_ACE,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    SECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL, FILE_DELETE_CHILD, FILE_EXECUTE,
@@ -27,7 +28,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     OPEN_EXISTING, READ_CONTROL, SYNCHRONIZE, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
-use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
+use windows_sys::Win32::System::SystemServices::{
+    ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION,
+};
 
 const INHERIT_CI_OI: u32 = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
 
@@ -482,9 +485,12 @@ fn ensure_inheritable_ace(
     check_bits: u32,
     what: &str,
 ) -> io::Result<bool> {
+    // NTFS strips CI/OI inheritance flags from regular files, so only directories require them.
+    let is_dir = fs::metadata(path).map(|m| m.is_dir()).unwrap_or(true);
+    let inherit_flags = if is_dir { INHERIT_CI_OI } else { 0 };
     let (dacl, sd) = read_named_dacl(path)?;
     let already_ok =
-        unsafe { dacl_has_ace(dacl, sid, ace_type, INHERIT_CI_OI as u8, check_bits, false) };
+        unsafe { dacl_has_ace(dacl, sid, ace_type, inherit_flags as u8, check_bits, false) };
     if already_ok {
         if !sd.is_null() {
             unsafe {
@@ -493,7 +499,7 @@ fn ensure_inheritable_ace(
         }
         return Ok(false);
     }
-    let explicit = make_explicit_access(sid, mode, mask, INHERIT_CI_OI);
+    let explicit = make_explicit_access(sid, mode, mask, inherit_flags);
     let mut new_dacl: *mut ACL = std::ptr::null_mut();
     let code = unsafe { SetEntriesInAclW(1, &explicit, dacl, &mut new_dacl) };
     let res = if code != ERROR_SUCCESS {
@@ -655,6 +661,78 @@ fn add_pipe_ace(pipe_path: &str, explicit: &EXPLICIT_ACCESS_W, what: &str) -> io
         }
     }
     res
+}
+
+pub struct PipeSecurity {
+    sd: Box<SECURITY_DESCRIPTOR>,
+    dacl: *mut ACL,
+}
+
+impl PipeSecurity {
+    pub fn as_security_attributes(&mut self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: (self.sd.as_mut() as *mut SECURITY_DESCRIPTOR).cast::<c_void>(),
+            bInheritHandle: 0,
+        }
+    }
+}
+
+impl Drop for PipeSecurity {
+    fn drop(&mut self) {
+        if !self.dacl.is_null() {
+            unsafe {
+                LocalFree(self.dacl as HLOCAL);
+            }
+        }
+    }
+}
+
+// Build the ctrl_pipe DACL before CreateNamedPipeW so restricted-token Workers never have a window to open it.
+pub fn build_worker_denied_pipe_security(state_dir: &Path) -> io::Result<PipeSecurity> {
+    let store = load_or_create_sid_store(state_dir)?;
+    let worker_group = LocalSid::from_string(&store.worker_group_sid)?;
+    let user_sid = current_user_sid_bytes()?;
+    let system_sid = LocalSid::from_string("S-1-5-18")?;
+    let entries = [
+        make_explicit_access(
+            worker_group.as_ptr(),
+            DENY_ACCESS,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            0,
+        ),
+        make_explicit_access(
+            user_sid.as_ptr() as *mut c_void,
+            GRANT_ACCESS,
+            GENERIC_ALL,
+            0,
+        ),
+        make_explicit_access(system_sid.as_ptr(), GRANT_ACCESS, GENERIC_ALL, 0),
+    ];
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let code = unsafe {
+        SetEntriesInAclW(
+            entries.len() as u32,
+            entries.as_ptr(),
+            std::ptr::null_mut(),
+            &mut dacl,
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return Err(win32_code_error("SetEntriesInAclW(ctrl_pipe)", code));
+    }
+    let mut sec = PipeSecurity {
+        sd: Box::new(unsafe { std::mem::zeroed() }),
+        dacl,
+    };
+    let sd_ptr = (sec.sd.as_mut() as *mut SECURITY_DESCRIPTOR) as PSECURITY_DESCRIPTOR;
+    if unsafe { InitializeSecurityDescriptor(sd_ptr, SECURITY_DESCRIPTOR_REVISION) } == 0 {
+        return Err(last_os_error("InitializeSecurityDescriptor(ctrl_pipe)"));
+    }
+    if unsafe { SetSecurityDescriptorDacl(sd_ptr, 1, sec.dacl, 0) } == 0 {
+        return Err(last_os_error("SetSecurityDescriptorDacl(ctrl_pipe)"));
+    }
+    Ok(sec)
 }
 
 // Restricted tokens carry FusaWorker, so this deny holds even though the same user owns the pipe.
@@ -824,5 +902,40 @@ mod tests {
         assert_eq!(denied & WORKER_DENY_WRITE_MASK, WORKER_DENY_WRITE_MASK);
         assert_eq!(denied & WORKER_DENY_READ_MASK, WORKER_DENY_READ_MASK);
         assert!(!protect_root(&state, &root).expect("protect root again"));
+    }
+
+    #[test]
+    fn deny_read_and_allow_read_are_idempotent_on_regular_files() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state = tmp.path().join("state");
+        let file = tmp.path().join("secret.txt");
+        fs::write(&file, "hello").expect("write file");
+
+        assert!(deny_read(&state, &file).expect("first deny_read"));
+        assert!(!deny_read(&state, &file).expect("second deny_read must be idempotent"));
+        assert!(allow_read(&state, Some("reader1"), &file).expect("first allow_read"));
+        assert!(!allow_read(&state, Some("reader1"), &file)
+            .expect("second allow_read must be idempotent"));
+    }
+
+    #[test]
+    fn build_worker_denied_pipe_security_includes_deny_for_worker_group() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state = tmp.path().join("state");
+        let store = load_or_create_sid_store(&state).expect("sid store");
+        let group = LocalSid::from_string(&store.worker_group_sid).expect("group sid");
+        let mut sec = build_worker_denied_pipe_security(&state).expect("pipe security");
+        let sa = sec.as_security_attributes();
+        assert!(!sa.lpSecurityDescriptor.is_null());
+        assert!(unsafe {
+            dacl_has_ace(
+                sec.dacl,
+                group.as_ptr(),
+                ACCESS_DENIED_ACE_TYPE as u8,
+                0,
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+                false,
+            )
+        });
     }
 }

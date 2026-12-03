@@ -6,7 +6,7 @@ import { ENV_HOME } from "./limits.ts";
 import { DATA_DIR_NAME } from "./names.ts";
 import { AGENT_VENDORS, vendorSpec, type AgentVendor } from "./vendors.ts";
 import { AGY_CLI_HOME_REL, AGY_LEGACY_HOME_REL, AGY_MCP_CONFIG_REL } from "../vendors/agy/spec.ts";
-import { MAX_UNIX_SOCKET_PATH_BYTES, assertSocketPathFits, VENDOR_FALLBACK_PATHS, linuxInstallDirs, personaFilePath, pmMemoryDirPath, pmMemoryIndexPath, projectWorktreesDir, findExecutable, resolveExecutable, resolveHubPaths, resolvePaths, resolveVendorExecutables, vendorCatalogFingerprint, vendorCatalogWatchFiles, vendorConfigHome, workerSetupLogPath, workerWorktreePath } from "./paths.ts";
+import { MAX_UNIX_SOCKET_PATH_BYTES, assertSocketPathFits, VENDOR_FALLBACK_PATHS, inferHubPathsPlatform, linuxInstallDirs, mergeEnvCaseAware, personaFilePath, pmMemoryDirPath, pmMemoryIndexPath, projectWorktreesDir, findExecutable, resolveExecutable, resolveHubPaths, resolvePaths, resolveVendorExecutables, vendorCatalogFingerprint, vendorCatalogWatchFiles, vendorConfigHome, workerSetupLogPath, workerWorktreePath } from "./paths.ts";
 import { agyCliDataDir, agyDataPaths, agyHomePaths } from "../vendors/agy/paths.ts";
 
 // 原样转给真的 node:fs，只为数一数指纹算的时候碰了几次磁盘（existsSync / statSync）
@@ -338,5 +338,19 @@ describe("vendorCatalogFingerprint：模型目录缓存的 stat 指纹", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("V-10: inferHubPathsPlatform preserves win32 for relative AGENT_HUB_HOME, vendorConfigHome matches case-insensitively, and mergeEnvCaseAware deduplicates Windows keys", () => {
+    expect(inferHubPathsPlatform("./data", "win32")).toBe("win32");
+    expect(inferHubPathsPlatform("C:\\Users\\Alice\\.agent-hub", "win32")).toBe("win32");
+    expect(inferHubPathsPlatform("/Users/u/.agent-hub", "win32")).toBe("darwin");
+    expect(inferHubPathsPlatform("./data", "darwin")).toBe("darwin");
+
+    expect(vendorConfigHome("codex", "C:\\Users\\Alice", { codex_home: "D:\\custom-codex" })).toBe("D:\\custom-codex");
+    const merged = mergeEnvCaseAware({ Path: "C:\\Windows", dsh_home: "C:\\old" }, { PATH: "C:\\Bin", DSH_HOME: "C:\\new" }, "win32");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "path")).toEqual(["PATH"]);
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "dsh_home")).toEqual(["DSH_HOME"]);
+    expect(merged.PATH).toBe("C:\\Bin");
+    expect(merged.DSH_HOME).toBe("C:\\new");
   });
 });

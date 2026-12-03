@@ -12,6 +12,7 @@ import {
 import { isWindowsNamedPipe } from "../../../shared/paths.ts";
 import { buildWin32MxcCommandLine, type MxcRunnerConfig } from "./mxc-readonly.ts";
 import { normalizePathForComparison } from "./path-key.ts";
+import { firstEnvKey } from "./windows-cmd-shim-resolution.ts";
 
 export function parseMxcRunnerCliArgs(argv: readonly string[]): MxcRunnerConfig {
   const flag = argv[0];
@@ -131,12 +132,23 @@ export async function startHubPipeLoopbackBridge(
   };
 }
 
-function buildContainerEnv(baseEnv: NodeJS.ProcessEnv, shimEnv?: NodeJS.ProcessEnv): Record<string, string> {
+export function buildContainerEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  shimEnv?: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const caseInsensitive = platform === "win32";
   const merged: Record<string, string> = {};
   for (const src of [baseEnv, shimEnv]) {
     if (!src) continue;
     for (const [k, v] of Object.entries(src)) {
       if (typeof v !== "string" || k.length === 0 || k.includes("=")) continue;
+      if (caseInsensitive) {
+        const lower = k.toLowerCase();
+        for (const existing of Object.keys(merged)) {
+          if (existing.toLowerCase() === lower && existing !== k) delete merged[existing];
+        }
+      }
       merged[k] = v;
     }
   }
@@ -150,13 +162,16 @@ async function runMain(argv: readonly string[]): Promise<number> {
     cwd,
     env: process.env,
   });
-  const containerEnv = buildContainerEnv(process.env, extraEnv);
+  const containerEnv = buildContainerEnv(process.env, extraEnv, "win32");
 
   let hubBridge: LoopbackPipeBridge | null = null;
   let proc: Awaited<ReturnType<typeof import("@microsoft/mxc-sdk/v1").spawn>> | undefined;
   try {
-    if (containerEnv.HUB_SOCK && isWindowsNamedPipe(containerEnv.HUB_SOCK)) {
-      hubBridge = await startHubPipeLoopbackBridge(containerEnv.HUB_SOCK);
+    const hubSockKey = firstEnvKey(containerEnv, "HUB_SOCK");
+    const hubSockVal = hubSockKey ? containerEnv[hubSockKey] : undefined;
+    if (hubSockVal && isWindowsNamedPipe(hubSockVal)) {
+      hubBridge = await startHubPipeLoopbackBridge(hubSockVal);
+      if (hubSockKey && hubSockKey !== "HUB_SOCK") delete containerEnv[hubSockKey];
       containerEnv.HUB_SOCK = hubBridge.endpoint;
     }
 

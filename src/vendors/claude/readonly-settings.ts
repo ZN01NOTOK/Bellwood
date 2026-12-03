@@ -6,7 +6,9 @@ export const CLAUDE_READONLY_ALLOW_TOOLS = ["Read", "Glob", "Grep", "Bash", "Web
 export const CLAUDE_READONLY_DENY_TOOLS = ["Edit", "Write", "NotebookEdit"] as const;
 
 function absoluteRulePath(path: string): string {
-  return `/${path.replace(/\/+$/, "").replace(/[\\[\]*?]/g, "\\$&")}`;
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const escaped = normalized.replace(/[[\]*?]/g, "\\$&");
+  return escaped.startsWith("/") ? `/${escaped}` : `//${escaped}`;
 }
 
 function connectorDenyRule(rule: string): string | null {

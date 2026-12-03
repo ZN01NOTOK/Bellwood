@@ -18,6 +18,7 @@ export interface AdminSocketOptions {
   onShutdown?: () => void;
   /** Requests get 503 until hardening (Windows pipe DENY FusaWorker) finishes; on failure the socket closes instead of serving unprotected. */
   secure?: (socketPath: string) => Promise<void>;
+  env?: Record<string, string | undefined>;
   log?: (line: string) => void;
 }
 
@@ -201,6 +202,7 @@ export async function startAdminSocket(opts: AdminSocketOptions): Promise<Runnin
         });
       }),
     close,
+    { ...(opts.log ? { log: opts.log } : {}), ...(opts.env ? { env: opts.env } : {}) },
   );
   if (opts.secure !== undefined) {
     try {

@@ -1,6 +1,7 @@
 import { codexItemStartedAt } from "./checklist.ts";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  ENV_HUB_SOCK,
   connectorToolAllowed,
   compileReadonlyMcpHookPlan,
   commandMayWriteOutsideScope,
@@ -19,6 +20,7 @@ import {
   type QuotaWindowKey,
   windowKeyByMinutes,
 } from "../../shared/index.ts";
+import { isWindowsNamedPipe } from "../../shared/paths.ts";
 import { runPs } from "../../daemon/driver/process.ts";
 import { codexCapabilityArgs } from "./capabilities.ts";
 
@@ -112,23 +114,39 @@ export function buildInitializedNotification(): string {
   });
 }
 
-export function readCodexLaunchConfig(files: LaunchFiles): CodexLaunchConfig {
+export interface CodexReadonlyConfigOptions {
+  outerReadonlySandbox?: boolean;
+}
+
+export function readCodexLaunchConfig(
+  files: LaunchFiles,
+  options?: CodexReadonlyConfigOptions,
+): CodexLaunchConfig {
   const developerInstructions = existsSync(files.promptFile) ? readFileSync(files.promptFile, "utf8") : "";
   const readonly = files.readonly !== undefined;
+  const outerReadonlySandbox = readonly && (options?.outerReadonlySandbox ?? false);
   const config: Record<string, unknown> = {
     "shell_environment_policy.inherit": "all",
   };
   if (files.env && Object.keys(files.env).length > 0) {
-    config["shell_environment_policy.set"] = { ...files.env };
+    // Inside Windows MXC, mxc-runner rewrites named-pipe HUB_SOCK to a loopback TCP bridge; avoid clobbering it.
+    const shellEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(files.env)) {
+      if (outerReadonlySandbox && k.toLowerCase() === ENV_HUB_SOCK.toLowerCase() && isWindowsNamedPipe(v)) continue;
+      shellEnv[k] = v;
+    }
+    if (Object.keys(shellEnv).length > 0) {
+      config["shell_environment_policy.set"] = shellEnv;
+    }
   }
-  if (files.readonly !== undefined) Object.assign(config, codexReadonlyConfig(files.readonly));
+  if (files.readonly !== undefined) Object.assign(config, codexReadonlyConfig(files.readonly, { outerReadonlySandbox }));
   return {
     pluginMcp: files.readonly === undefined ? null : referencedPluginMcp(config, files.readonly, files.capabilities),
     configuredMcp: null,
     developerInstructions,
     readonly,
     readonlyPolicy: files.readonly ?? null,
-    sandbox: readonly ? null : files.writeScope === undefined ? "danger-full-access" : "workspace-write",
+    sandbox: readonly ? (outerReadonlySandbox ? "danger-full-access" : null) : files.writeScope === undefined ? "danger-full-access" : "workspace-write",
     config,
     skillRoots: files.skillsDir ? [files.skillsDir] : [],
   };
@@ -186,25 +204,29 @@ function configKeySegment(name: string): string {
 }
 
 // Passing sandbox or sandboxPolicy makes codex-cli 0.169.0 switch to built-in read-only and drop this profile's read limits.
-export function codexReadonlyConfig(policy: ReadonlyPolicy): Record<string, unknown> {
-  const filesystem: Record<string, "none" | "read"> = Object.fromEntries(policy.secretPaths.map((p) => [p, "none"]));
-  const scope = policy.dataDirScope;
-  if (scope !== undefined) {
-    filesystem[scope.dataDir] = "none";
-    for (const p of [...scope.readable, ...scope.connectable]) filesystem[p] = "read";
-  }
-  if (policy.isolatedReadDir !== undefined) {
-    filesystem[policy.isolatedReadDir.root] = "none";
-    if (policy.isolatedReadDir.allow !== undefined) {
-      filesystem[policy.isolatedReadDir.allow] = "read";
+export function codexReadonlyConfig(
+  policy: ReadonlyPolicy,
+  options?: CodexReadonlyConfigOptions,
+): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  if (!options?.outerReadonlySandbox) {
+    const filesystem: Record<string, "none" | "read"> = Object.fromEntries(policy.secretPaths.map((p) => [p, "none"]));
+    const scope = policy.dataDirScope;
+    if (scope !== undefined) {
+      filesystem[scope.dataDir] = "none";
+      for (const p of [...scope.readable, ...scope.connectable]) filesystem[p] = "read";
     }
+    if (policy.isolatedReadDir !== undefined) {
+      filesystem[policy.isolatedReadDir.root] = "none";
+      if (policy.isolatedReadDir.allow !== undefined) {
+        filesystem[policy.isolatedReadDir.allow] = "read";
+      }
+    }
+    config.default_permissions = CODEX_READONLY_PROFILE;
+    config[`permissions.${CODEX_READONLY_PROFILE}.extends`] = ":read-only";
+    config[`permissions.${CODEX_READONLY_PROFILE}.network.enabled`] = true;
+    config[`permissions.${CODEX_READONLY_PROFILE}.filesystem`] = filesystem;
   }
-  const config: Record<string, unknown> = {
-    default_permissions: CODEX_READONLY_PROFILE,
-    [`permissions.${CODEX_READONLY_PROFILE}.extends`]: ":read-only",
-    [`permissions.${CODEX_READONLY_PROFILE}.network.enabled`]: true,
-    [`permissions.${CODEX_READONLY_PROFILE}.filesystem`]: filesystem,
-  };
   const split = (rule: string): [string, string] => {
     const slash = rule.indexOf("/");
     return slash < 0 ? [rule, "*"] : [rule.slice(0, slash), rule.slice(slash + 1)];
@@ -282,7 +304,7 @@ export function buildThreadStartRequest(
       cwd: session.cwd,
       model: session.model ?? undefined,
       developerInstructions: launch.developerInstructions,
-      sandbox: launch.readonly ? undefined : (launch.sandbox ?? undefined),
+      sandbox: launch.sandbox ?? undefined,
       approvalPolicy: "on-request",
       config: threadConfig(launch),
     },
@@ -303,22 +325,22 @@ export function buildThreadResumeRequest(
       cwd: session.cwd,
       model: session.model ?? undefined,
       developerInstructions: launch.developerInstructions,
-      sandbox: launch.readonly ? undefined : (launch.sandbox ?? undefined),
+      sandbox: launch.sandbox ?? undefined,
       approvalPolicy: "on-request",
       config: threadConfig(launch),
     },
   });
 }
 
-// externalSandbox stops codex from nesting its own sandbox-exec inside the OS sandbox; unrestricted PM sessions use dangerFullAccess.
+// externalSandbox stops codex from nesting its own sandbox inside an outer OS sandbox; native read-only omits sandboxPolicy to keep hub_readonly.
 export function buildSandboxPolicy(
   session: Pick<AgentSessionRow, "cwd" | "addDirs">,
   readonly: boolean,
   writeScope: WriteBounds | null = null,
   osSandboxed = false,
 ): CodexSandboxPolicy | null {
-  if (readonly) return null;
   if (osSandboxed) return { type: "externalSandbox", networkAccess: "enabled" };
+  if (readonly) return null;
   if (writeScope === null) return { type: "dangerFullAccess" };
   const roots = [session.cwd, ...session.addDirs];
   return {

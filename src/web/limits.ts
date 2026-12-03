@@ -32,31 +32,26 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 
 // One month is about 300 finished Workers plus their graphs; 8 pages of COMPLETED_WORK_PAGE_SIZE (50) cover it.
 export const COMPLETED_WORK_MAX_PAGES = 8;
-// Expanded Task Graph folded sticky-note geometry in rem so cards scale across all four interface scales.
+// Task Graph Overview mineral-bar geometry in rem so blocks scale across all four interface scales.
 export const GRAPH_FLOW_REM = {
-  nodeW: 10.25,
-  nodeH: 4.125,
-  gapX: 1.25,
-  gapY: 0.75,
+  nodeW: 9.25,
+  nodeH: 4.5,
+  gapX: 1.5,
+  gapY: 0.875,
   padX: 0.625,
   padY: 0.5,
-  portInset: 0.625,
-  portMaxStep: 0.625,
+  paperPadInline: 1.5,
+  minimapH: 2.875,
+  minimapRowStep: 1.0,
+  minimapMaxH: 5.5,
+  minimapPad: 0.375,
+  portInset: 0.875,
+  portMaxStep: 0.875,
 } as const;
-export const STICKY_FRONTIER_MAX_ROWS = 2;
-export const STICKY_COMPACT_DEFAULT_WIDTH_PX = 300;
-export const STICKY_COMPACT_LABEL_MIN_REM = 4;
-export const STICKY_COMPACT_LABEL_MIN_PX = 64;
-export const STICKY_COMPACT_LABEL_MAX_REM = 11.5;
-export const STICKY_COMPACT_LABEL_SINGLE_MAX_REM = 12;
-export const STICKY_COMPACT_SQUARE_MIN_PX = 18;
-export const STICKY_COMPACT_SQUARE_MAX_PX = 28;
-export const STICKY_POPOVER_WIDTH_PX = 264;
-export const STICKY_POPOVER_MIN_WIDTH_PX = 204;
-export const STICKY_POPOVER_PAD_PX = 12;
-export const STICKY_POPOVER_GAP_PX = 8;
-export const STICKY_POPOVER_TOP_GUARD_PX = 48;
-export const STICKY_SYNTHETIC_ENTER_WINDOW_MS = 350;
+export const OVERVIEW_DEFAULT_WIDTH_PX = 300;
+export const OVERVIEW_TOOLTIP_GAP_PX = 6;
+export const OVERVIEW_TOOLTIP_PAD_PX = 8;
+export const OVERVIEW_SYNTHETIC_ENTER_WINDOW_MS = 350;
 
 // Top-bar quick Router input and reply popover geometry and session cap.
 export const TOPBAR_ROUTER_POPOVER_TURNS_MAX = 20;

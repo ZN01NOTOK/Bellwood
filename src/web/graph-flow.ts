@@ -1,18 +1,9 @@
 import { LRUCache } from "lru-cache";
 import type { CompletedWorkItem, TaskEdge, TaskGraph, TaskNodeKey } from "../shared/index.ts";
-import {
-  GRAPH_FLOW_REM,
-  LAYOUT_CACHE_PER_ARRAY_MAX,
-  STICKY_COMPACT_LABEL_MAX_REM,
-  STICKY_COMPACT_LABEL_MIN_PX,
-  STICKY_COMPACT_LABEL_MIN_REM,
-  STICKY_COMPACT_LABEL_SINGLE_MAX_REM,
-  STICKY_COMPACT_SQUARE_MAX_PX,
-  STICKY_COMPACT_SQUARE_MIN_PX,
-} from "./limits.ts";
-import { nodeWorkStatusOf, type WorkStatus } from "./work-status.ts";
+import { GRAPH_FLOW_REM, LAYOUT_CACHE_PER_ARRAY_MAX } from "./limits.ts";
+import { nodeWorkStatusOf, WORK_STATUS_META, type WorkStatus } from "./work-status.ts";
 
-// Invariant: graph layout, edge styling, frontier ordering, and causal spotlight are pure WeakMap-cached functions.
+// Invariant: graph layout, overview geometry, frontier ordering, and causal spotlight are pure WeakMap-cached functions.
 
 export interface FlowStep {
   readonly key: TaskNodeKey;
@@ -41,11 +32,10 @@ export interface EdgeVisual {
   readonly color: string;
   readonly width: number;
   readonly dash: string;
+  readonly minimapDash: string;
 }
 
-export type CompactNoteMode = "labeled" | "square";
-
-export interface PlacedDagNode {
+export interface OverviewNode {
   readonly key: TaskNodeKey;
   readonly title: string;
   readonly status: WorkStatus;
@@ -53,28 +43,26 @@ export interface PlacedDagNode {
   readonly y: number;
   readonly w: number;
   readonly h: number;
-  readonly col: number;
-  readonly track: number;
-  readonly showLabel?: boolean;
+  readonly fill: string;
 }
 
-export interface PlacedDagEdge {
+export interface OverviewEdge {
   readonly fromKey: TaskNodeKey;
   readonly toKey: TaskNodeKey;
   readonly d: string;
-  readonly arrowD?: string;
-  readonly visual: EdgeVisual;
-  readonly targetPortY: number;
+  readonly color: string;
+  readonly dash: string;
+  readonly tone: EdgeTone;
 }
 
-export interface DagLayout {
+export interface OverviewGeometry {
   readonly width: number;
   readonly height: number;
-  readonly nodes: readonly PlacedDagNode[];
-  readonly edges: readonly PlacedDagEdge[];
-  readonly byKey: ReadonlyMap<TaskNodeKey, PlacedDagNode>;
-  readonly gapX: number;
-  readonly compactMode?: CompactNoteMode;
+  readonly scale: number;
+  readonly offX: number;
+  readonly offY: number;
+  readonly nodes: readonly OverviewNode[];
+  readonly edges: readonly OverviewEdge[];
 }
 
 export interface CausalSets {
@@ -90,14 +78,44 @@ interface RawStep {
   status: WorkStatus;
 }
 
+interface VirtualNode {
+  readonly key: TaskNodeKey;
+  readonly title: string;
+  readonly status: WorkStatus;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly col: number;
+  readonly track: number;
+}
+
+interface VirtualEdge {
+  readonly fromKey: TaskNodeKey;
+  readonly toKey: TaskNodeKey;
+  readonly targetPortY: number;
+  readonly bypassChannelY: number | null;
+  readonly visual: EdgeVisual;
+}
+
+interface VirtualDag {
+  readonly width: number;
+  readonly height: number;
+  readonly totalRows: number;
+  readonly gapX: number;
+  readonly nodes: readonly VirtualNode[];
+  readonly edges: readonly VirtualEdge[];
+  readonly byKey: ReadonlyMap<TaskNodeKey, VirtualNode>;
+}
+
 const EMPTY_SET: ReadonlySet<TaskNodeKey> = new Set();
 const EMPTY_CAUSAL: CausalSets = { focus: null, ancestors: EMPTY_SET, descendants: EMPTY_SET, active: null };
 const NO_FRONTIER: readonly FlowStep[] = [];
 
 const graphFlowCache = new WeakMap<Pick<TaskGraph, "nodes" | "edges">, GraphFlow>();
 const completedFlowCache = new WeakMap<Extract<CompletedWorkItem, { kind: "graph" }>, GraphFlow>();
-const compactStickyCache = new WeakMap<GraphFlow, LRUCache<number, DagLayout>>();
-const wideStickyCache = new WeakMap<GraphFlow, LRUCache<number, DagLayout>>();
+const virtualDagCache = new WeakMap<GraphFlow, VirtualDag>();
+const overviewCache = new WeakMap<GraphFlow, LRUCache<string, OverviewGeometry>>();
 const frontierCache = new WeakMap<GraphFlow, readonly FlowStep[]>();
 const causalCache = new WeakMap<GraphFlow, Map<TaskNodeKey, CausalSets>>();
 
@@ -257,13 +275,13 @@ export function completedFlowOf(item: Extract<CompletedWorkItem, { kind: "graph"
 
 export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): EdgeVisual {
   if (fromStatus === "cancelled" || toStatus === "cancelled") {
-    return { tone: "cancelled", color: "#d4ccc1", width: 1.1, dash: "2 2.5" };
+    return { tone: "cancelled", color: "#d4ccc1", width: 1.1, dash: "2 2.5", minimapDash: "2 2" };
   }
   if (
     (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "flagged" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
     toStatus === "pending"
   ) {
-    return { tone: "unsatisfied", color: "#aba094", width: 1.2, dash: "3 2.5" };
+    return { tone: "unsatisfied", color: "#aba094", width: 1.2, dash: "3 2.5", minimapDash: "2.5 2" };
   }
   if (
     fromStatus === "running" ||
@@ -273,21 +291,17 @@ export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): Edge
     fromStatus === "flagged" ||
     toStatus === "flagged"
   ) {
-    return { tone: "active", color: "#726458", width: 1.35, dash: "" };
+    return { tone: "active", color: "#726458", width: 1.35, dash: "", minimapDash: "" };
   }
   if ((fromStatus === "done" || fromStatus === "skipped") && (toStatus === "done" || toStatus === "skipped")) {
-    return { tone: "completed", color: "#cfc7bc", width: 1.2, dash: "" };
+    return { tone: "completed", color: "#cfc7bc", width: 1.2, dash: "", minimapDash: "" };
   }
-  return { tone: "neutral", color: "#cfc7bc", width: 1.2, dash: "" };
-}
-
-function arrowRightD(tx: number, ty: number): string {
-  return `M${round1(tx - 4)} ${round1(ty - 3)} L${round1(tx)} ${round1(ty)} L${round1(tx - 4)} ${round1(ty + 3)}`;
+  return { tone: "neutral", color: "#cfc7bc", width: 1.2, dash: "", minimapDash: "" };
 }
 
 function computeTargetPorts(
   edges: readonly TaskEdge[],
-  byKey: ReadonlyMap<TaskNodeKey, PlacedDagNode>,
+  byKey: ReadonlyMap<TaskNodeKey, VirtualNode>,
   portInset: number,
   portMaxStep: number,
 ): Map<string, number> {
@@ -320,44 +334,37 @@ function computeTargetPorts(
   return portYBySig;
 }
 
-function isHorizontalSpanObstructed(
-  y: number,
-  fromCol: number,
-  toCol: number,
-  nodes: readonly PlacedDagNode[],
-  clearance = 4,
-): boolean {
+function isHorizontalSpanObstructed(y: number, fromCol: number, toCol: number, nodes: readonly VirtualNode[]): boolean {
   for (const node of nodes) {
     if (node.col <= fromCol || node.col >= toCol) continue;
-    if (y >= node.y - clearance && y <= node.y + node.h + clearance) return true;
+    if (y >= node.y - 4 && y <= node.y + node.h + 4) return true;
   }
   return false;
 }
 
 function pickBypassChannelY(
-  a: PlacedDagNode,
+  a: VirtualNode,
   y1: number,
   y2: number,
   toCol: number,
   gapY: number,
-  allNodes: readonly PlacedDagNode[],
-  clearance = 4,
+  allNodes: readonly VirtualNode[],
 ): number {
   const inter = allNodes.filter((n) => n.col > a.col && n.col < toCol);
   if (inter.length === 0) return y1;
   const minTop = Math.min(...inter.map((n) => n.y));
   const maxBot = Math.max(...inter.map((n) => n.y + n.h));
-  const margin = Math.max(clearance + 2, gapY * 0.55);
+  const margin = Math.max(8, gapY * 0.55);
   const candidates = new Set<number>([round1(minTop - margin), round1(maxBot + margin)]);
   const sortedByY = inter.toSorted((u, v) => u.y - v.y);
   for (let i = 0; i < sortedByY.length - 1; i++) {
     const upperBot = sortedByY[i]!.y + sortedByY[i]!.h;
     const lowerTop = sortedByY[i + 1]!.y;
-    if (lowerTop - upperBot >= clearance * 2 + 2) {
+    if (lowerTop - upperBot >= 10) {
       candidates.add(round1((upperBot + lowerTop) / 2));
     }
   }
-  const clear = [...candidates].filter((cy) => !isHorizontalSpanObstructed(cy, a.col, toCol, allNodes, clearance));
+  const clear = [...candidates].filter((cy) => !isHorizontalSpanObstructed(cy, a.col, toCol, allNodes));
   const pool = clear.length > 0 ? clear : [round1(maxBot + margin)];
   let best = pool[0]!;
   let bestCost = Math.abs(best - y1) + Math.abs(best - y2);
@@ -372,229 +379,27 @@ function pickBypassChannelY(
   return best;
 }
 
-function routeHorizontalEdge(
-  a: PlacedDagNode,
-  b: PlacedDagNode,
-  targetPortY: number,
-  gapX: number,
-  gapY: number,
-  allNodes: readonly PlacedDagNode[],
-  endInset: number,
-  clearance = 4,
-): { d: string; minY: number; maxY: number } {
-  const x1 = round1(a.x + a.w);
-  const y1 = round1(a.y + a.h / 2);
-  const x2 = round1(b.x - endInset);
-  const y2 = round1(targetPortY);
-  const span = b.col - a.col;
-  if (span > 1) {
-    const blocked = isHorizontalSpanObstructed(y1, a.col, b.col, allNodes, clearance);
-    const channelY = blocked ? pickBypassChannelY(a, y1, y2, b.col, gapY, allNodes, clearance) : y1;
-    const elbowStart = round1(x1 + gapX * 0.6);
-    const elbowEnd = round1(b.x - gapX * 0.85);
-    if (!blocked) {
-      if (Math.abs(y1 - y2) < 1) return { d: `M${x1} ${y1} H${x2}`, minY: y1, maxY: y1 };
-      const cx = round1((elbowEnd + x2) / 2);
-      return {
-        d: `M${x1} ${y1} H${elbowEnd} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`,
-        minY: Math.min(y1, y2),
-        maxY: Math.max(y1, y2),
-      };
-    }
-    const c1 = round1((x1 + elbowStart) / 2);
-    const c2 = round1((elbowEnd + x2) / 2);
-    return {
-      d: `M${x1} ${y1} C${c1} ${y1} ${c1} ${channelY} ${elbowStart} ${channelY} H${elbowEnd} C${c2} ${channelY} ${c2} ${y2} ${x2} ${y2}`,
-      minY: Math.min(y1, y2, channelY),
-      maxY: Math.max(y1, y2, channelY),
-    };
-  }
-  if (Math.abs(y1 - y2) < 1) return { d: `M${x1} ${y1} L${x2} ${y2}`, minY: y1, maxY: y1 };
-  const cx = round1((x1 + x2) / 2);
-  return {
-    d: `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`,
-    minY: Math.min(y1, y2),
-    maxY: Math.max(y1, y2),
-  };
-}
-
-function getLayoutCache(
-  weak: WeakMap<GraphFlow, LRUCache<number, DagLayout>>,
-  flow: GraphFlow,
-): LRUCache<number, DagLayout> {
-  let cache = weak.get(flow);
-  if (cache === undefined) {
-    cache = new LRUCache<number, DagLayout>({ max: LAYOUT_CACHE_PER_ARRAY_MAX });
-    weak.set(flow, cache);
-  }
-  return cache;
-}
-
-export function compactStickyLayoutOf(flow: GraphFlow, availWidthPx: number, remPx = 16): DagLayout {
-  const safeW = Math.max(200, Math.floor(Number.isFinite(availWidthPx) && availWidthPx > 0 ? availWidthPx : 300));
-  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : 16;
-  const cacheKey = safeW * 1000 + Math.round(safeRem * 10);
-  const cache = getLayoutCache(compactStickyCache, flow);
-  const hit = cache.get(cacheKey);
+function virtualDagOf(flow: GraphFlow): VirtualDag {
+  const hit = virtualDagCache.get(flow);
   if (hit !== undefined) return hit;
 
-  const L = Math.max(1, flow.layers.length);
-  const T = Math.max(1, flow.maxInLayer);
-  const padX = 10;
-  const padY = 9;
-  const innerW = Math.max(180, safeW - padX * 2);
+  const baseRem = 16;
+  const nodeW = Math.round(GRAPH_FLOW_REM.nodeW * baseRem);
+  const nodeH = Math.round(GRAPH_FLOW_REM.nodeH * baseRem);
+  const gapX = Math.round(GRAPH_FLOW_REM.gapX * baseRem);
+  const gapY = Math.round(GRAPH_FLOW_REM.gapY * baseRem);
+  const padX = Math.round(GRAPH_FLOW_REM.padX * baseRem);
+  const padY = Math.round(GRAPH_FLOW_REM.padY * baseRem);
 
   if (flow.layers.length === 0) {
-    const empty: DagLayout = {
-      width: safeW,
-      height: padY * 2,
-      nodes: [],
-      edges: [],
-      byKey: new Map(),
-      gapX: 12,
-      compactMode: "labeled",
-    };
-    cache.set(cacheKey, empty);
-    return empty;
-  }
-
-  const labelGapX = L <= 3 ? 12 : L === 4 ? 10 : 8;
-  const labelMinW = Math.max(STICKY_COMPACT_LABEL_MIN_PX, Math.round(STICKY_COMPACT_LABEL_MIN_REM * safeRem));
-  const rawLabelW = (innerW - (L - 1) * labelGapX) / L;
-  const compactMode: CompactNoteMode = rawLabelW >= labelMinW ? "labeled" : "square";
-
-  let w: number;
-  let h: number;
-  let gapX: number;
-  let gapY: number;
-  let startX: number;
-
-  if (compactMode === "labeled") {
-    gapX = labelGapX;
-    gapY = Math.max(6, Math.round(0.4 * safeRem));
-    const maxW = Math.round((L === 1 ? STICKY_COMPACT_LABEL_SINGLE_MAX_REM : STICKY_COMPACT_LABEL_MAX_REM) * safeRem);
-    w = Math.min(maxW, Math.floor(rawLabelW));
-    h = Math.round((T <= 2 ? 1.875 : 1.75) * safeRem);
-    startX = padX;
-  } else {
-    const maxSquare = T === 1 ? STICKY_COMPACT_SQUARE_MAX_PX : T === 2 ? 26 : 24;
-    const baseGap = L <= 6 ? 12 : L <= 8 ? 8 : 6;
-    const rawSide = Math.floor((innerW - (L - 1) * baseGap) / L);
-    const side = Math.max(STICKY_COMPACT_SQUARE_MIN_PX, Math.min(maxSquare, rawSide));
-    w = side;
-    h = side;
-    gapX = L <= 1 ? 0 : Math.max(baseGap, Math.min(24, Math.floor((innerW - L * side) / (L - 1))));
-    gapY = T === 2 ? 8 : 6;
-    const totalW = L * side + Math.max(0, L - 1) * gapX;
-    startX = Math.max(padX, Math.round((safeW - totalW) / 2));
-  }
-
-  const totalContentH = T * h + (T - 1) * gapY;
-  const nodes: PlacedDagNode[] = [];
-  const byKey = new Map<TaskNodeKey, PlacedDagNode>();
-  flow.layers.forEach((layer, colIdx) => {
-    const colH = layer.length * h + (layer.length - 1) * gapY;
-    let cy = Math.round(padY + (totalContentH - colH) / 2);
-    const x = startX + colIdx * (w + gapX);
-    layer.forEach((step) => {
-      const placed: PlacedDagNode = {
-        key: step.key,
-        title: step.title,
-        status: step.status,
-        x,
-        y: cy,
-        w,
-        h,
-        col: colIdx,
-        track: step.track,
-        showLabel: compactMode === "labeled",
-      };
-      nodes.push(placed);
-      byKey.set(step.key, placed);
-      cy += h + gapY;
-    });
-  });
-
-  let minEdgeY = Number.POSITIVE_INFINITY;
-  let maxEdgeY = 0;
-  const edges: PlacedDagEdge[] = [];
-  for (const edge of flow.edges) {
-    const a = byKey.get(edge.fromKey);
-    const b = byKey.get(edge.toKey);
-    if (a === undefined || b === undefined) continue;
-    const targetPortY = round1(b.y + b.h / 2);
-    const routed = routeHorizontalEdge(a, b, targetPortY, gapX, gapY, nodes, 0, 2);
-    if (routed.minY < minEdgeY) minEdgeY = routed.minY;
-    if (routed.maxY > maxEdgeY) maxEdgeY = routed.maxY;
-    edges.push({
-      fromKey: edge.fromKey,
-      toKey: edge.toKey,
-      d: routed.d,
-      visual: edgeVisualOf(a.status, b.status),
-      targetPortY,
-    });
-  }
-
-  const shiftY = minEdgeY < 4 ? Math.ceil(4 - minEdgeY) : 0;
-  const finalNodes = shiftY === 0 ? nodes : nodes.map((n) => ({ ...n, y: n.y + shiftY }));
-  const finalByKey = shiftY === 0 ? byKey : new Map(finalNodes.map((n) => [n.key, n]));
-  const finalEdges =
-    shiftY === 0
-      ? edges
-      : flow.edges.flatMap((edge) => {
-          const a = finalByKey.get(edge.fromKey);
-          const b = finalByKey.get(edge.toKey);
-          if (a === undefined || b === undefined) return [];
-          const tp = round1(b.y + b.h / 2);
-          return [
-            {
-              fromKey: edge.fromKey,
-              toKey: edge.toKey,
-              d: routeHorizontalEdge(a, b, tp, gapX, gapY, finalNodes, 0, 2).d,
-              visual: edgeVisualOf(a.status, b.status),
-              targetPortY: tp,
-            },
-          ];
-        });
-
-  const width = Math.max(safeW, padX * 2 + L * w + (L - 1) * gapX);
-  const contentBottom = Math.max(padY + totalContentH, maxEdgeY + 4);
-  const height = Math.round(contentBottom + shiftY + padY);
-  const layout: DagLayout = {
-    width,
-    height,
-    nodes: finalNodes,
-    edges: finalEdges,
-    byKey: finalByKey,
-    gapX,
-    compactMode,
-  };
-  cache.set(cacheKey, layout);
-  return layout;
-}
-
-export function wideStickyLayoutOf(flow: GraphFlow, remPx: number): DagLayout {
-  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : 16;
-  const cacheKey = Math.round(safeRem * 10);
-  const cache = getLayoutCache(wideStickyCache, flow);
-  const hit = cache.get(cacheKey);
-  if (hit !== undefined) return hit;
-
-  const nodeW = Math.round(GRAPH_FLOW_REM.nodeW * safeRem);
-  const nodeH = Math.round(GRAPH_FLOW_REM.nodeH * safeRem);
-  const gapX = Math.round(GRAPH_FLOW_REM.gapX * safeRem);
-  const gapY = Math.round(GRAPH_FLOW_REM.gapY * safeRem);
-  const padX = Math.round(GRAPH_FLOW_REM.padX * safeRem);
-  const padY = Math.round(GRAPH_FLOW_REM.padY * safeRem);
-
-  if (flow.layers.length === 0) {
-    const empty: DagLayout = { width: padX * 2, height: padY * 2, nodes: [], edges: [], byKey: new Map(), gapX };
-    cache.set(cacheKey, empty);
+    const empty: VirtualDag = { width: padX * 2, height: padY * 2, totalRows: 1, gapX, nodes: [], edges: [], byKey: new Map() };
+    virtualDagCache.set(flow, empty);
     return empty;
   }
 
   const trackBaseY = new Map<number, number>();
   const trackLaneCount = new Map<number, number>();
+  let totalRows = 0;
   let yOffset = padY;
   for (let t = 0; t < flow.trackCount; t++) {
     trackBaseY.set(t, yOffset);
@@ -604,6 +409,7 @@ export function wideStickyLayoutOf(flow: GraphFlow, remPx: number): DagLayout {
       if (count > maxInTrackRank) maxInTrackRank = count;
     }
     trackLaneCount.set(t, maxInTrackRank);
+    totalRows += maxInTrackRank;
     yOffset += maxInTrackRank * nodeH + Math.max(0, maxInTrackRank - 1) * gapY + (t + 1 < flow.trackCount ? gapY : 0);
   }
 
@@ -617,8 +423,8 @@ export function wideStickyLayoutOf(flow: GraphFlow, remPx: number): DagLayout {
     }
   }
 
-  const nodes: PlacedDagNode[] = [];
-  const byKey = new Map<TaskNodeKey, PlacedDagNode>();
+  const nodes: VirtualNode[] = [];
+  const byKey = new Map<TaskNodeKey, VirtualNode>();
   flow.layers.forEach((layer, colIdx) => {
     const byTrack = new Map<number, FlowStep[]>();
     for (const step of layer) {
@@ -634,7 +440,7 @@ export function wideStickyLayoutOf(flow: GraphFlow, remPx: number): DagLayout {
         if (flow.trackCount === 1 && layer.length === 1 && tLanes > 1 && !skipCrossedCols.has(colIdx)) {
           y = baseY + ((tLanes - 1) * (nodeH + gapY)) / 2;
         }
-        const placed: PlacedDagNode = {
+        const placed: VirtualNode = {
           key: step.key,
           title: step.title,
           status: step.status,
@@ -651,62 +457,150 @@ export function wideStickyLayoutOf(flow: GraphFlow, remPx: number): DagLayout {
     }
   });
 
-  const portInset = GRAPH_FLOW_REM.portInset * safeRem;
-  const portMaxStep = GRAPH_FLOW_REM.portMaxStep * safeRem;
+  const portInset = GRAPH_FLOW_REM.portInset * baseRem;
+  const portMaxStep = GRAPH_FLOW_REM.portMaxStep * baseRem;
   const portYBySig = computeTargetPorts(flow.edges, byKey, portInset, portMaxStep);
 
   let minEdgeY = Number.POSITIVE_INFINITY;
   let maxEdgeY = 0;
-  const edges: PlacedDagEdge[] = [];
+  const rawEdges: VirtualEdge[] = [];
   for (const edge of flow.edges) {
     const a = byKey.get(edge.fromKey);
     const b = byKey.get(edge.toKey);
     if (a === undefined || b === undefined) continue;
     const targetPortY = portYBySig.get(`${edge.fromKey}\0${edge.toKey}`) ?? round1(b.y + b.h / 2);
-    const routed = routeHorizontalEdge(a, b, targetPortY, gapX, gapY, nodes, 1);
-    if (routed.minY < minEdgeY) minEdgeY = routed.minY;
-    if (routed.maxY > maxEdgeY) maxEdgeY = routed.maxY;
-    edges.push({
+    const y1 = round1(a.y + a.h / 2);
+    const bypassChannelY =
+      b.col - a.col > 1 && isHorizontalSpanObstructed(y1, a.col, b.col, nodes)
+        ? pickBypassChannelY(a, y1, targetPortY, b.col, gapY, nodes)
+        : null;
+    const lo = bypassChannelY === null ? Math.min(y1, targetPortY) : Math.min(y1, targetPortY, bypassChannelY);
+    const hi = bypassChannelY === null ? Math.max(y1, targetPortY) : Math.max(y1, targetPortY, bypassChannelY);
+    if (lo < minEdgeY) minEdgeY = lo;
+    if (hi > maxEdgeY) maxEdgeY = hi;
+    rawEdges.push({
       fromKey: edge.fromKey,
       toKey: edge.toKey,
-      d: routed.d,
-      arrowD: arrowRightD(b.x - 1, targetPortY),
-      visual: edgeVisualOf(a.status, b.status),
       targetPortY,
+      bypassChannelY,
+      visual: edgeVisualOf(a.status, b.status),
     });
   }
 
-  const width = padX * 2 + flow.layers.length * nodeW + Math.max(0, flow.layers.length - 1) * gapX;
-  const contentBottom = Math.max(yOffset, maxEdgeY + 6);
   const shiftY = minEdgeY < 6 ? Math.ceil(6 - minEdgeY) : 0;
   const finalNodes = shiftY === 0 ? nodes : nodes.map((n) => ({ ...n, y: n.y + shiftY }));
   const finalByKey = shiftY === 0 ? byKey : new Map(finalNodes.map((n) => [n.key, n]));
   const finalEdges =
     shiftY === 0
-      ? edges
-      : (() => {
-          const shiftedPorts = computeTargetPorts(flow.edges, finalByKey, portInset, portMaxStep);
-          return flow.edges.flatMap((edge) => {
-            const a = finalByKey.get(edge.fromKey);
-            const b = finalByKey.get(edge.toKey);
-            if (a === undefined || b === undefined) return [];
-            const tp = shiftedPorts.get(`${edge.fromKey}\0${edge.toKey}`) ?? round1(b.y + b.h / 2);
-            return [
-              {
-                fromKey: edge.fromKey,
-                toKey: edge.toKey,
-                d: routeHorizontalEdge(a, b, tp, gapX, gapY, finalNodes, 1).d,
-                arrowD: arrowRightD(b.x - 1, tp),
-                visual: edgeVisualOf(a.status, b.status),
-                targetPortY: tp,
-              },
-            ];
-          });
-        })();
+      ? rawEdges
+      : rawEdges.map((e) => ({
+          ...e,
+          targetPortY: round1(e.targetPortY + shiftY),
+          bypassChannelY: e.bypassChannelY === null ? null : round1(e.bypassChannelY + shiftY),
+        }));
+
+  const width = padX * 2 + flow.layers.length * nodeW + Math.max(0, flow.layers.length - 1) * gapX;
+  const contentBottom = Math.max(yOffset, maxEdgeY + 6);
   const height = Math.round(contentBottom + shiftY + padY);
-  const layout: DagLayout = { width, height, nodes: finalNodes, edges: finalEdges, byKey: finalByKey, gapX };
-  cache.set(cacheKey, layout);
-  return layout;
+  const dag: VirtualDag = {
+    width,
+    height,
+    totalRows: Math.max(1, totalRows),
+    gapX,
+    nodes: finalNodes,
+    edges: finalEdges,
+    byKey: finalByKey,
+  };
+  virtualDagCache.set(flow, dag);
+  return dag;
+}
+
+export function overviewHeightPxOf(flow: GraphFlow, remPx = 16): number {
+  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : 16;
+  const rows = virtualDagOf(flow).totalRows;
+  const heightRem = Math.min(
+    GRAPH_FLOW_REM.minimapMaxH,
+    GRAPH_FLOW_REM.minimapH + Math.max(0, rows - 1) * GRAPH_FLOW_REM.minimapRowStep,
+  );
+  return Math.round(heightRem * safeRem);
+}
+
+export function overviewGeometryOf(flow: GraphFlow, widthPx: number, heightPx: number, padPx: number): OverviewGeometry {
+  const w = Math.max(120, Math.round(widthPx));
+  const h = Math.max(32, Math.round(heightPx));
+  const pad = Math.max(2, Math.round(padPx));
+  const cacheKey = `${w}:${h}:${pad}`;
+  let cache = overviewCache.get(flow);
+  if (cache === undefined) {
+    cache = new LRUCache<string, OverviewGeometry>({ max: LAYOUT_CACHE_PER_ARRAY_MAX });
+    overviewCache.set(flow, cache);
+  }
+  const hit = cache.get(cacheKey);
+  if (hit !== undefined) return hit;
+
+  const dag = virtualDagOf(flow);
+  const scaleX = (w - pad * 2) / Math.max(1, dag.width);
+  const scaleY = (h - pad * 2) / Math.max(1, dag.height);
+  const scale = Math.min(scaleX, scaleY);
+  const offX = (w - dag.width * scale) / 2;
+  const offY = (h - dag.height * scale) / 2;
+
+  const edges: OverviewEdge[] = [];
+  for (const edge of dag.edges) {
+    const a = dag.byKey.get(edge.fromKey);
+    const b = dag.byKey.get(edge.toKey);
+    if (a === undefined || b === undefined) continue;
+    const x1 = round1(offX + (a.x + a.w) * scale);
+    const y1 = round1(offY + (a.y + a.h / 2) * scale);
+    const x2 = round1(offX + b.x * scale);
+    const y2 = round1(offY + edge.targetPortY * scale);
+    let d: string;
+    if (edge.bypassChannelY !== null) {
+      const cy = round1(offY + edge.bypassChannelY * scale);
+      const elbowStart = round1(x1 + dag.gapX * 0.6 * scale);
+      const elbowEnd = round1(x2 - dag.gapX * 0.85 * scale);
+      const c1 = round1((x1 + elbowStart) / 2);
+      const c2 = round1((elbowEnd + x2) / 2);
+      d = `M${x1} ${y1} C${c1} ${y1} ${c1} ${cy} ${elbowStart} ${cy} H${elbowEnd} C${c2} ${cy} ${c2} ${y2} ${x2} ${y2}`;
+    } else if (Math.abs(y1 - y2) < 0.8) {
+      d = `M${x1} ${y1} H${x2}`;
+    } else {
+      const cx = round1((x1 + x2) / 2);
+      d = `M${x1} ${y1} C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
+    }
+    edges.push({
+      fromKey: edge.fromKey,
+      toKey: edge.toKey,
+      d,
+      color: edge.visual.color,
+      dash: edge.visual.minimapDash,
+      tone: edge.visual.tone,
+    });
+  }
+
+  const maxRowH = Math.max(6, h - pad * 2);
+  const nodes: OverviewNode[] = dag.nodes.map((node) => {
+    const rawW = node.w * scale;
+    const rawH = node.h * scale;
+    const bw = round1(Math.max(4, rawW));
+    const bh = round1(dag.totalRows === 1 ? Math.max(10, Math.min(maxRowH, rawH)) : Math.max(6, rawH));
+    const cx = offX + (node.x + node.w / 2) * scale;
+    const cy = offY + (node.y + node.h / 2) * scale;
+    return {
+      key: node.key,
+      title: node.title,
+      status: node.status,
+      x: round1(cx - bw / 2),
+      y: round1(cy - bh / 2),
+      w: bw,
+      h: bh,
+      fill: WORK_STATUS_META[node.status].minimapFill,
+    };
+  });
+
+  const geometry: OverviewGeometry = { width: w, height: h, scale, offX, offY, nodes, edges };
+  cache.set(cacheKey, geometry);
+  return geometry;
 }
 
 export function activeFrontierStepsOf(flow: GraphFlow): readonly FlowStep[] {

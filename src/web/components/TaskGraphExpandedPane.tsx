@@ -18,7 +18,7 @@ import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import { HEADER_ICON } from "../limits.ts";
 import { useHubQueryClient } from "../query-client.ts";
-import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
+import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { Loader2, Minimize2 } from "../ui/icons.ts";
@@ -47,6 +47,7 @@ export interface TaskGraphExpandedPaneProps {
   onOpenAsk: (id: MessageId) => void;
   onNeedWorkers?: NeedWorkersFn;
   routeKey?: string;
+  readOnly?: boolean;
 }
 
 function initialSelection(target: TaskGraph | null, key: TaskNodeKey | undefined): TaskNodeKey | null {
@@ -214,6 +215,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   onOpenAsk,
   onNeedWorkers,
   routeKey,
+  readOnly = false,
 }: TaskGraphExpandedPaneProps): React.ReactElement {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -227,9 +229,6 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   };
 
   const [selectedKey, setSelectedKey] = useState<TaskNodeKey | null>(() => initialSelection(graph, initialStepKey));
-  const [scrollToSelectedNonce, setScrollToSelectedNonce] = useState(() =>
-    initialSelection(graph, initialStepKey) !== null ? 1 : 0,
-  );
   const prevInitRef = useRef<{ graphId: number | null; initialStepKey: TaskNodeKey | undefined }>({
     graphId: graph?.id ?? null,
     initialStepKey,
@@ -239,9 +238,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
     const graphId = graph?.id ?? null;
     if (prevInitRef.current.graphId === graphId && prevInitRef.current.initialStepKey === initialStepKey) return;
     prevInitRef.current = { graphId, initialStepKey };
-    const next = initialSelection(graph, initialStepKey);
-    setSelectedKey(next);
-    if (next !== null) setScrollToSelectedNonce((n) => n + 1);
+    setSelectedKey(initialSelection(graph, initialStepKey));
   }, [graph, initialStepKey]);
 
   useEffect(() => {
@@ -261,6 +258,12 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
   const flow = useMemo(() => (graph === null ? null : graphFlowOf(graph)), [graph]);
   const nodeByKey = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.key, n])), [graph]);
+
+  useEffect(() => {
+    if (onNeedWorkers === undefined || graph === null) return;
+    const missing = [...boundWorkerIdsOf([graph])].filter((id) => !workerByKey.has(id));
+    if (missing.length > 0) void onNeedWorkers(missing);
+  }, [graph, workerByKey, onNeedWorkers]);
 
   const skipMutation = useMutation(
     {
@@ -341,14 +344,15 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
 
   const handleJumpToStep = useCallback((key: TaskNodeKey) => {
     setSelectedKey(key);
-    setScrollToSelectedNonce((n) => n + 1);
   }, []);
+
+  const { mutate: skipStep, isPending: skipPending } = skipMutation;
 
   const handleSkipStep = useCallback(
     (key: TaskNodeKey) => {
-      runExclusive(() => skipMutation.mutate(key));
+      runExclusive(() => skipStep(key));
     },
-    [runExclusive, skipMutation],
+    [runExclusive, skipStep],
   );
 
   const mobile = layout === "page";
@@ -411,10 +415,10 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
           <div className="work-graph-meta flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
             <span>{delivery.progress}</span>
             {graphStateLabel !== null && <span>{graphStateLabel}</span>}
-            {graph.status === "active" && (
+            {graph.status === "active" && !readOnly && (
               <button
                 type="button"
-                disabled={cancelMutation.isPending || skipMutation.isPending}
+                disabled={cancelMutation.isPending || skipPending}
                 onClick={() => setConfirmingCancel(true)}
                 className="info-action-danger touch-target text-xs font-medium"
               >
@@ -435,13 +439,12 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
           wide
           graph={graph}
           workerByKey={workerByKey}
-          {...(asks !== undefined ? { asks } : {})}
           selectedKey={selectedKey}
-          scrollToSelectedNonce={scrollToSelectedNonce}
+          hasDeliveryRow={delivery.row !== null}
           onSelectStep={handleActivateStep}
           onOpenWorkerById={handleOpenWorkerById}
-          onSkipStep={graph.status === "active" ? handleSkipStep : undefined}
-          skipDisabled={skipMutation.isPending || cancelMutation.isPending}
+          onSkipStep={graph.status === "active" && !readOnly ? handleSkipStep : undefined}
+          skipDisabled={skipPending || cancelMutation.isPending}
         />
 
         {userActionNodes.map((node) => (

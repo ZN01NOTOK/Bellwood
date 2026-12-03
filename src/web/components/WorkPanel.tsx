@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey } from "../../shared/index.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { cn } from "../lib/utils.ts";
 import { HEADER_ICON } from "../limits.ts";
+import { useHubQueryClient } from "../query-client.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ArrowLeft, X } from "../ui/icons.ts";
@@ -226,8 +228,32 @@ export function WorkPanelTabsSheet({
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
 }): React.ReactElement {
   const client = useClient();
+  const qc = useHubQueryClient();
   const [closing, setClosing] = useState<ReadonlySet<number>>(new Set());
   const [closeError, setCloseError] = useState("");
+  const skipInFlightRef = useRef(false);
+  const skipMutation = useMutation(
+    {
+      mutationFn: async (vars: { graphId: TaskGraphId; key: TaskNodeKey }) => {
+        await client.postTaskGraphSkip(vars.graphId, vars.key);
+      },
+      onMutate: () => setCloseError(""),
+      onError: (cause) => setCloseError(errorText(cause).text),
+      onSettled: () => {
+        skipInFlightRef.current = false;
+      },
+    },
+    qc,
+  );
+  const { mutate: skipStep, isPending: skipPending } = skipMutation;
+  const handleSkipStep = useCallback(
+    (graphId: TaskGraphId, key: TaskNodeKey) => {
+      if (skipInFlightRef.current) return;
+      skipInFlightRef.current = true;
+      skipStep({ graphId, key });
+    },
+    [skipStep],
+  );
   const closeSideChat = useCallback(async (id: number) => {
     setClosing(ids => new Set(ids).add(id));
     setCloseError("");
@@ -307,6 +333,7 @@ export function WorkPanelTabsSheet({
         onOpenWorker={openGraphWorker}
         onOpenAsk={onOpenAsk}
         onNeedWorkers={onNeedWorkers}
+        {...(readOnly !== undefined ? { readOnly } : {})}
       />
     );
   }
@@ -334,6 +361,8 @@ export function WorkPanelTabsSheet({
         <ActiveTab
           onCloseSideChat={readOnly ? undefined : closeSideChat}
           closingSideChatIds={closing}
+          onSkipStep={readOnly ? undefined : handleSkipStep}
+          skipDisabled={skipPending}
           work={activeWork}
           workers={workers}
           {...(asks !== undefined ? { asks } : {})}

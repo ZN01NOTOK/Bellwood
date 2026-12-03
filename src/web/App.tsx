@@ -309,21 +309,27 @@ function Workbench({
   const [graphExpanded, setGraphExpanded] = useState(false);
   const [expandedResetNonce, setExpandedResetNonce] = useState(0);
   const workerReturnPanelRef = useRef<number | null>(null);
+  const [workerReturnToGraph, setWorkerReturnToGraph] = useState<number | null>(null);
   const resetExpandedGraph = useCallback(() => setExpandedResetNonce((n) => n + 1), []);
   useEffect(() => {
     setGraphExpanded(false);
     workerReturnPanelRef.current = null;
+    setWorkerReturnToGraph(null);
   }, [current.key, c.activeId]);
   useEffect(() => {
-    if (route?.view !== "worker") workerReturnPanelRef.current = null;
+    if (route?.view !== "worker") {
+      workerReturnPanelRef.current = null;
+      setWorkerReturnToGraph(null);
+    }
   }, [route?.view]);
   const { openWorkerConversation } = c;
   const openGraphWorker = useCallback((id: number) => {
     guard(() => {
-      if (mobile) workerReturnPanelRef.current = id;
+      if (mobile || graphExpanded) workerReturnPanelRef.current = id;
+      setWorkerReturnToGraph(graphExpanded ? id : null);
       openWorkerConversation(id);
     });
-  }, [guard, mobile, openWorkerConversation]);
+  }, [guard, mobile, graphExpanded, openWorkerConversation]);
   const expandedGraph = graphExpanded && panel === "panel" && !mobile && !c.routerActive && sideChat.draft === null;
 
   const { remPx } = useDesktopShellFloor("chat-panel");
@@ -475,6 +481,7 @@ function Workbench({
           onWorkerBack,
           onCloseMobile: closeMobilePanel,
           onExpandedGraphChange: setGraphExpanded,
+          returnToTaskGraph: workerReturnToGraph !== null && workerReturnToGraph === c.openWorker,
           onOpenGraphWorker: openGraphWorker,
           onResetExpandedGraph: resetExpandedGraph,
           resetExpandedNonce: expandedResetNonce,

@@ -173,8 +173,6 @@ const CompletedItemRow = memo(function CompletedItemRow({
             graph={expandedGraph}
             workerByKey={workerByKey}
             onSelectStep={handleSelectStep}
-            onExpandGraph={onExpandGraph !== undefined ? handleExpandFull : undefined}
-            expandLabel={`Expand ${item.title}`}
           />
         </div>
       )}

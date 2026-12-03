@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import { HEADER_ICON } from "../limits.ts";
@@ -29,26 +29,35 @@ export interface ActiveTabProps {
   routeKey?: string;
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
   closingSideChatIds?: ReadonlySet<ConversationId>;
+  onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
+  skipDisabled?: boolean;
 }
 
 const GraphSection = memo(function GraphSection({
   graph,
   workerByKey,
-  asks,
   onActivateStep,
+  onOpenWorkerById,
+  onSkipStep,
+  skipDisabled,
   onExpandGraph,
 }: {
   graph: TaskGraph;
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
-  asks?: readonly Message[];
   onActivateStep: (graph: TaskGraph, key: TaskNodeKey) => void;
+  onOpenWorkerById: (workerId: WorkerId) => void;
+  onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
+  skipDisabled?: boolean;
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
 }) {
   const flow = useMemo(() => graphFlowOf(graph), [graph]);
   const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
   const slotQueue = graphSlotQueueOf(graph);
   const handleSelectStep = useCallback((key: TaskNodeKey) => onActivateStep(graph, key), [onActivateStep, graph]);
-  const handleExpand = useCallback(() => onExpandGraph(graph), [onExpandGraph, graph]);
+  const handleSkip = useCallback(
+    (key: TaskNodeKey) => onSkipStep?.(graph.id, key),
+    [onSkipStep, graph.id],
+  );
   const handleOpenQueuedStep = useCallback((key: TaskNodeKey) => onExpandGraph(graph, key), [onExpandGraph, graph]);
 
   return (
@@ -75,11 +84,11 @@ const GraphSection = memo(function GraphSection({
         flow={flow}
         graph={graph}
         workerByKey={workerByKey}
-        {...(asks !== undefined ? { asks } : {})}
         hasDeliveryRow={delivery.row !== null}
         onSelectStep={handleSelectStep}
-        onExpandGraph={handleExpand}
-        expandLabel={`Expand ${graph.title}`}
+        onOpenWorkerById={onOpenWorkerById}
+        onSkipStep={onSkipStep !== undefined ? handleSkip : undefined}
+        skipDisabled={skipDisabled}
       />
       {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleOpenQueuedStep} />}
       {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
@@ -160,6 +169,8 @@ export const ActiveTab = memo(function ActiveTab({
   routeKey,
   onCloseSideChat,
   closingSideChatIds,
+  onSkipStep,
+  skipDisabled,
 }: ActiveTabProps): React.ReactElement {
   const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
@@ -177,6 +188,13 @@ export const ActiveTab = memo(function ActiveTab({
     onNeedWorkers,
     scopeKey: routeKey,
   });
+
+  const handleOpenWorkerById = useCallback(
+    (workerId: WorkerId) => {
+      requestWorker(workerId);
+    },
+    [requestWorker],
+  );
 
   const handleActivateStep = useCallback(
     (graph: TaskGraph, key: TaskNodeKey) => {
@@ -221,8 +239,10 @@ export const ActiveTab = memo(function ActiveTab({
           key={graph.id}
           graph={graph}
           workerByKey={workerByKey}
-          {...(asks !== undefined ? { asks } : {})}
           onActivateStep={handleActivateStep}
+          onOpenWorkerById={handleOpenWorkerById}
+          {...(onSkipStep !== undefined ? { onSkipStep } : {})}
+          {...(skipDisabled !== undefined ? { skipDisabled } : {})}
           onExpandGraph={onExpandGraph}
         />
       ))}

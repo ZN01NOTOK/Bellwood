@@ -477,7 +477,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "composer.blocked": [{ patch: "send-rejected" }, ...openPm("小林"), typeInComposer("/clear"), { press: "Enter" }, { waitFor: "role=alert" }, stickBottom, { crop: "[data-multiline]" }],
   "composer.drop": [...openPm("小林"), { drag: { files: ["notes.md", "screenshot.png"], over: "[aria-label='Messages']" } }, { crop: "[data-multiline]" }],
   "rail.task-graph": [...openPm("小林"), { crop: RAIL }],
-  "rail.graph-hover": [...openPm("小林"), { hover: `${RAIL} >> [data-step-key="timeout"]` }, { waitFor: '[data-sticky-hover-card="timeout"]' }, { crop: RAIL }],
+  "rail.graph-hover": [...openPm("小林"), { hover: `${RAIL} >> [data-overview-step="timeout"]` }, { waitFor: '[data-overview-tooltip="timeout"]' }, { crop: RAIL }],
   "rail.multi-graph": [...openPm("小林"), { crop: RAIL }],
   "rail.workers": [{ patch: "workers-busy" }, ...openPm("阿青"), { crop: RAIL }],
   "rail.empty": [...openPm("项目经理"), { click: 'role=button[name="Show work panel"]' }, { waitFor: `${RAIL} >> text=Nothing running` }, { crop: RAIL }],
@@ -496,7 +496,7 @@ export const SCREEN_STEPS: Readonly<Partial<Record<string, readonly ScreenStep[]
   "router.decision-files": [...openRouter, { click: 'role=main >> button:has-text("证书续期要不要改成自动")' }, { waitFor: 'role=main >> text=续期方案' }],
   "router.empty": openRouter,
   "router.tray-many": [...openRouter, { click: btn("Show more", "role=main") }],
-  "router.timeline": [...openRouter, { scroll: { target: ROUTER_LOG, to: "bottom" } }],
+  "router.timeline": [...openRouter, { scroll: { target: "[data-router-scroll]", to: "bottom" } }],
   "router.working": [{ patch: "router-working" }, ...openRouter, { waitFor: "text=Working…" }],
   "router.failed": [{ patch: "router-failed" }, ...openRouter, { waitFor: btn("Retry", ROUTER_LOG) }],
   "router.offline-card": [

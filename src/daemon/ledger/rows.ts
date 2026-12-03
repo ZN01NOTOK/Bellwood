@@ -22,6 +22,7 @@ import type {
 import { parseReviewTarget } from "../../shared/review.ts";
 import type { ScheduleKind, ScheduleRecord, ScheduleStatus } from "../../shared/schedule.ts";
 import type { AgentVendor } from "../../shared/vendors.ts";
+import type { WorkerRoleActor, WorkerRoleChange } from "../../shared/worker-roles.ts";
 
 export const PM_SELECT =
   "SELECT p.*, a.archived_at, l.fruit AS look_fruit, l.color AS look_color, pin.pinned_at FROM pms p LEFT JOIN pm_archives a ON a.pm_id = p.id LEFT JOIN pm_looks l ON l.pm_id = p.id LEFT JOIN pm_pins pin ON pin.pm_id = p.id";
@@ -124,9 +125,37 @@ export interface WorkerDbRow {
   worktree_path: string | null;
   base_commit: string | null;
   review_json: string | null;
+  role_id: number | null;
+  role_revision: number | null;
   status: string;
   created_at: number;
   updated_at: number;
+}
+
+export interface WorkerRoleDbRow {
+  id: number;
+  project_id: number;
+  name: string;
+  summary: string;
+  memory: string;
+  revision: number;
+  archived_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WorkerRoleChangeDbRow {
+  id: number;
+  role_id: number;
+  revision: number;
+  actor: string;
+  session_id: number | null;
+  text_before: string;
+  text_after: string;
+  summary_before: string;
+  summary_after: string;
+  reason: string | null;
+  created_at: number;
 }
 
 export interface ScheduleDbRow {
@@ -300,9 +329,27 @@ export function toWorkerRecord(row: WorkerDbRow): WorkerRecord {
     worktreePath: row.worktree_path,
     baseCommit: row.base_commit,
     ...(row.review_json === null ? {} : { review: parseReviewTarget(row.review_json)! }),
+    ...(row.role_id === null ? {} : { roleId: row.role_id }),
+    ...(row.role_revision === null ? {} : { roleRevision: row.role_revision }),
     status: row.status as WorkerStatus,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export function toWorkerRoleChange(row: WorkerRoleChangeDbRow): WorkerRoleChange {
+  return {
+    id: row.id,
+    roleId: row.role_id,
+    revision: row.revision,
+    actor: row.actor as WorkerRoleActor,
+    sessionId: row.session_id,
+    textBefore: row.text_before,
+    textAfter: row.text_after,
+    summaryBefore: row.summary_before,
+    summaryAfter: row.summary_after,
+    reason: row.reason,
+    createdAt: row.created_at,
   };
 }
 

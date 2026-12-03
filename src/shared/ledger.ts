@@ -70,8 +70,19 @@ import type { WorkerPick } from "./worker.ts";
 import type { TurnReplyView } from "./turn-reply.ts";
 import type { HubFileArg } from "./deliverables.ts";
 import type { SentFile } from "./sent-files.ts";
-import type { MemoryFileDetail, MemoryOwner, MemoryTreeItem } from "./memory.ts";
+import type { MemoryFileDetail, MemoryOwner, MemoryTreeItem, WorkerRoleId } from "./memory.ts";
 import type { MemoryFinding } from "./memory-audit.ts";
+import type {
+  RemoveWorkerRoleResult,
+  ResolvedWorkerRole,
+  RoleCatalogLine,
+  SessionWorkerRole,
+  SetWorkerRoleInput,
+  SetWorkerRoleResult,
+  UpdateWorkerRoleInput,
+  WorkerRoleDetail,
+  WorkerRoleView,
+} from "./worker-roles.ts";
 
 export const LEDGER_ERROR_CODES = ["invalid", "not_found", "forbidden", "conflict", "git_failed"] as const;
 export type LedgerErrorCode = (typeof LEDGER_ERROR_CODES)[number];
@@ -302,6 +313,23 @@ export interface Ledger extends LedgerHandoverWork {
   onChange(listener: (change: Change) => void): Unsubscribe;
 
   getPersona(pmId: PmId): PersonaView;
+  listWorkerRoles(projectId: ProjectId, options?: { includeArchived?: boolean }): WorkerRoleView[];
+  getWorkerRole(projectId: ProjectId, name: string): WorkerRoleDetail;
+  getWorkerRoleById(projectId: ProjectId, roleId: WorkerRoleId): WorkerRoleDetail;
+  setWorkerRole(actor: LedgerActor, projectId: ProjectId, name: string, input: SetWorkerRoleInput): SetWorkerRoleResult;
+  updateWorkerRoleById(
+    actor: LedgerActor,
+    projectId: ProjectId,
+    roleId: WorkerRoleId,
+    input: UpdateWorkerRoleInput,
+  ): SetWorkerRoleResult;
+  removeWorkerRole(actor: LedgerActor, projectId: ProjectId, name: string, reason?: string | null): RemoveWorkerRoleResult;
+  archiveWorkerRoleById(actor: LedgerActor, projectId: ProjectId, roleId: WorkerRoleId, reason?: string | null): RemoveWorkerRoleResult;
+  restoreWorkerRole(actor: LedgerActor, projectId: ProjectId, roleId: WorkerRoleId, reason?: string | null): WorkerRoleDetail;
+  resolveWorkerRoleForDispatch(projectId: ProjectId, name: string): ResolvedWorkerRole;
+  resolveWorkerRoleForSession(roleId: WorkerRoleId, roleRevision: number): SessionWorkerRole | null;
+  roleCatalogForProject(projectId: ProjectId): RoleCatalogLine[];
+  activeRoleIdsForPm(pmId: PmId): WorkerRoleId[];
   listMemoryTree(owner: MemoryOwner): MemoryTreeItem[];
   getMemoryFile(owner: MemoryOwner, path: string): MemoryFileDetail;
   putMemoryFile(

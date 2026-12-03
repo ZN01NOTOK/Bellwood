@@ -96,6 +96,7 @@ export interface LedgerFiles {
   pmHomeRoot: string;
   personasDir: string | undefined;
   pmMemoryDir?: string;
+  roleMemoryDir?: string;
   pmMemoryFallbackDir: string;
   worktreesDir: string;
   extraWorktreeRoots?: () => readonly string[];

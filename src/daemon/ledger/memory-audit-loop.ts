@@ -1,7 +1,7 @@
 import type { MessageId, PmId, SessionId } from "../../shared/domain.ts";
 import type { DeliveredMemoryReminderOwner } from "../../shared/driver.ts";
 import { MEMORY_AUDIT_TICK_MS, MEMORY_REMINDER_REPEAT_MS } from "../../shared/limits.ts";
-import { localDayFromMs, memoryOwnerKey, type MemoryOwnerKey, type MemoryTreeItem } from "../../shared/memory.ts";
+import { localDayFromMs, memoryOwnerKey, type MemoryOwner, type MemoryOwnerKey, type MemoryTreeItem, type WorkerRoleId } from "../../shared/memory.ts";
 import { auditMemory, type MemoryAudit } from "../../shared/memory-audit.ts";
 import { HUB_COMMAND, LOG_PREFIX } from "../../shared/names.ts";
 import type { MemoryStore } from "../memory/store.ts";
@@ -16,6 +16,7 @@ export interface MemoryAuditTickDeps {
   readonly db: Db;
   readonly memoryStore: MemoryStore;
   readonly reconcilePmMemoryIndex?: (pmId: PmId) => unknown;
+  readonly reconcileRoleMemoryIndex?: (roleId: WorkerRoleId) => unknown;
 }
 
 export interface MemoryAuditLoop {
@@ -27,6 +28,7 @@ interface DueAuditRow {
   owner_key: string;
   digest: string;
   finding_count: number;
+  role_name: string | null;
 }
 
 function formatReminderLine(rows: readonly DueAuditRow[]): string {
@@ -40,7 +42,8 @@ function formatReminderLine(rows: readonly DueAuditRow[]): string {
       parts.push(`你的记忆 ${row.finding_count} 项`);
     } else if (row.owner_key.startsWith("role:")) {
       hasRole = true;
-      parts.push(`角色 #${row.owner_key.slice("role:".length)} ${row.finding_count} 项`);
+      const label = row.role_name ? `角色“${row.role_name}”` : `角色 #${row.owner_key.slice("role:".length)}`;
+      parts.push(`${label} ${row.finding_count} 项`);
     }
   }
   const action =
@@ -59,10 +62,12 @@ export function memoryAuditReminderFor(db: Db, sessionId: SessionId, nowMs: numb
   );
   if (session === undefined) return null;
   const rows = db.all<DueAuditRow>(
-    `SELECT m.owner_key, m.digest, m.finding_count
+    `SELECT m.owner_key, m.digest, m.finding_count, r.name AS role_name
        FROM memory_audit_state m
+       LEFT JOIN worker_roles r ON m.owner_key = 'role:' || r.id
       WHERE m.pm_id = ?
         AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = m.pm_id)
+        AND (m.owner_key LIKE 'pm:%' OR (r.id IS NOT NULL AND r.archived_at IS NULL))
         AND (m.notified_at IS NULL OR (? - m.notified_at) >= ?)
       ORDER BY m.owner_key`,
     session.pm_id,
@@ -165,9 +170,9 @@ export function applyMemoryAuditOutcomeIn(
   );
 }
 
-function safeTreeOf(store: MemoryStore, pmId: PmId): MemoryTreeItem[] | null {
+function safeTreeOf(store: MemoryStore, owner: MemoryOwner): MemoryTreeItem[] | null {
   try {
-    return store.tree({ kind: "pm", pmId });
+    return store.tree(owner);
   } catch {
     return null;
   }
@@ -181,13 +186,14 @@ export function syncPmMemoryAudit(deps: Pick<MemoryAuditTickDeps, "db" | "memory
     pmId,
   );
   if (row === undefined) return;
+  const owner: MemoryOwner = { kind: "pm", pmId };
   const audit = auditMemory({
     owner: "pm",
     resident: row.persona ?? "",
-    tree: safeTreeOf(memoryStore, pmId),
+    tree: safeTreeOf(memoryStore, owner),
     today: localDayFromMs(nowMs),
   });
-  const ownerKey = memoryOwnerKey({ kind: "pm", pmId });
+  const ownerKey = memoryOwnerKey(owner);
   db.transaction(() => {
     const stillActive = db.get(
       "SELECT 1 FROM pms p WHERE p.id = ? AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.id)",
@@ -198,15 +204,54 @@ export function syncPmMemoryAudit(deps: Pick<MemoryAuditTickDeps, "db" | "memory
   });
 }
 
+export function syncRoleMemoryAudit(deps: Pick<MemoryAuditTickDeps, "db" | "memoryStore">, roleId: WorkerRoleId, nowMs: number): void {
+  const { db, memoryStore } = deps;
+  const owner: MemoryOwner = { kind: "role", roleId };
+  const ownerKey = memoryOwnerKey(owner);
+  const row = db.get<{ pm_id: PmId; memory: string }>(
+    `SELECT p.pm_id, r.memory
+       FROM worker_roles r
+       JOIN projects p ON p.id = r.project_id
+      WHERE r.id = ?
+        AND r.archived_at IS NULL
+        AND p.status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.pm_id)`,
+    roleId,
+  );
+  if (row === undefined) {
+    db.run("DELETE FROM memory_audit_state WHERE owner_key = ?", ownerKey);
+    return;
+  }
+  const audit = auditMemory({
+    owner: "role",
+    resident: row.memory,
+    tree: safeTreeOf(memoryStore, owner),
+    today: localDayFromMs(nowMs),
+  });
+  db.transaction(() => {
+    const stillActive = db.get(
+      `SELECT 1 FROM worker_roles r JOIN projects p ON p.id = r.project_id
+        WHERE r.id = ? AND r.archived_at IS NULL AND p.status = 'active'
+          AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.pm_id)`,
+      roleId,
+    );
+    if (stillActive === undefined) {
+      db.run("DELETE FROM memory_audit_state WHERE owner_key = ?", ownerKey);
+      return;
+    }
+    applyMemoryAuditOutcomeIn(db, ownerKey, row.pm_id, audit, nowMs);
+  });
+}
+
 export function runMemoryAuditTick(deps: MemoryAuditTickDeps, nowMs: number): number {
-  const { db, memoryStore, reconcilePmMemoryIndex } = deps;
+  const { db, memoryStore, reconcilePmMemoryIndex, reconcileRoleMemoryIndex } = deps;
   const activePms = db.all<{ id: PmId }>(
     `SELECT p.id FROM pms p
       WHERE NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.id)
       ORDER BY p.id`,
   );
   const today = localDayFromMs(nowMs);
-  const audited: Array<{ pmId: PmId; ownerKey: MemoryOwnerKey; audit: MemoryAudit }> = [];
+  const audited: Array<{ pmId: PmId; roleId?: WorkerRoleId; ownerKey: MemoryOwnerKey; audit: MemoryAudit }> = [];
   for (const { id: pmId } of activePms) {
     reconcilePmMemoryIndex?.(pmId);
     const fresh = db.get<{ persona: string | null }>(
@@ -215,23 +260,68 @@ export function runMemoryAuditTick(deps: MemoryAuditTickDeps, nowMs: number): nu
       pmId,
     );
     if (fresh === undefined) continue;
-    const audit = auditMemory({
+    const pmOwnerObj: MemoryOwner = { kind: "pm", pmId };
+    const pmAudit = auditMemory({
       owner: "pm",
       resident: fresh.persona ?? "",
-      tree: safeTreeOf(memoryStore, pmId),
+      tree: safeTreeOf(memoryStore, pmOwnerObj),
       today,
     });
-    audited.push({ pmId, ownerKey: memoryOwnerKey({ kind: "pm", pmId }), audit });
+    audited.push({ pmId, ownerKey: memoryOwnerKey(pmOwnerObj), audit: pmAudit });
+
+    const activeRoles = db.all<{ id: WorkerRoleId }>(
+      `SELECT r.id
+         FROM worker_roles r
+         JOIN projects p ON p.id = r.project_id
+        WHERE p.pm_id = ? AND p.status = 'active' AND r.archived_at IS NULL
+        ORDER BY r.id`,
+      pmId,
+    );
+    for (const { id: roleId } of activeRoles) {
+      reconcileRoleMemoryIndex?.(roleId);
+      const freshRole = db.get<{ memory: string }>(
+        `SELECT r.memory FROM worker_roles r JOIN projects p ON p.id = r.project_id
+          WHERE r.id = ? AND r.archived_at IS NULL AND p.status = 'active'`,
+        roleId,
+      );
+      if (freshRole === undefined) continue;
+      const roleOwnerObj: MemoryOwner = { kind: "role", roleId };
+      const roleAudit = auditMemory({
+        owner: "role",
+        resident: freshRole.memory,
+        tree: safeTreeOf(memoryStore, roleOwnerObj),
+        today,
+      });
+      audited.push({ pmId, roleId, ownerKey: memoryOwnerKey(roleOwnerObj), audit: roleAudit });
+    }
   }
 
   return db.transaction(() => {
     db.run("DELETE FROM memory_audit_state WHERE pm_id IN (SELECT pm_id FROM pm_archives)");
+    db.run(
+      `DELETE FROM memory_audit_state
+        WHERE owner_key LIKE 'role:%'
+          AND NOT EXISTS (
+            SELECT 1 FROM worker_roles r JOIN projects p ON p.id = r.project_id
+             WHERE memory_audit_state.owner_key = 'role:' || r.id
+               AND r.archived_at IS NULL
+               AND p.status = 'active'
+          )`,
+    );
     let withFindings = 0;
     for (const item of audited) {
-      const stillActive = db.get(
-        "SELECT 1 FROM pms p WHERE p.id = ? AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.id)",
-        item.pmId,
-      );
+      const stillActive =
+        item.roleId === undefined
+          ? db.get(
+              "SELECT 1 FROM pms p WHERE p.id = ? AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.id)",
+              item.pmId,
+            )
+          : db.get(
+              `SELECT 1 FROM worker_roles r JOIN projects p ON p.id = r.project_id
+                WHERE r.id = ? AND r.archived_at IS NULL AND p.status = 'active'
+                  AND NOT EXISTS (SELECT 1 FROM pm_archives a WHERE a.pm_id = p.pm_id)`,
+              item.roleId,
+            );
       if (stillActive === undefined) continue;
       applyMemoryAuditOutcomeIn(db, item.ownerKey, item.pmId, item.audit, nowMs);
       if (item.audit.findings.length > 0) withFindings++;

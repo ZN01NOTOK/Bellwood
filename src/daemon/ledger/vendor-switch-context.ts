@@ -58,6 +58,7 @@ export const SYSTEM_EVENT_IN_SWITCH_LOG: Readonly<Record<SystemMessageMeta["even
   "folder.attached": true,
   "folder.detached": true,
   "persona.changed": false,
+  "worker_role.changed": false,
   "handover.requested": false,
   "session.renewed": false,
   "handover.failed": false,

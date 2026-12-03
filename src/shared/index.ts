@@ -51,6 +51,7 @@ export * from "./user-blockers.ts";
 export * from "./vendor-sync.ts";
 export * from "./worker.ts";
 export * from "./worker-role-name.ts";
+export * from "./worker-roles.ts";
 export * from "../vendors/registry.ts";
 export * from "./vendors.ts";
 export * from "./write-scope.ts";

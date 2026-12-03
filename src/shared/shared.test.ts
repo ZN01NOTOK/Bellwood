@@ -398,6 +398,7 @@ describe("M2：系统消息", () => {
       "folder.attached",
       "folder.detached",
       "persona.changed",
+      "worker_role.changed",
       "schedule.created",
       "schedule.removed",
       "schedule.run",
@@ -766,6 +767,9 @@ describe("M3：Worker 的记录", () => {
       | "baseCommit"
       | "takeoverOf"
       | "review"
+      | "roleId"
+      | "roleRevision"
+      | "roleName"
       | "status"
       | "createdAt"
       | "updatedAt"

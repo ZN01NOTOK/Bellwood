@@ -48,7 +48,6 @@ import type {
   PersonaView,
   Pm,
   PmLookRequest,
-  MemoryEnvEntry,
   MemoryEnvResponse,
   MemoryFileDetail,
   MemoryOwner,

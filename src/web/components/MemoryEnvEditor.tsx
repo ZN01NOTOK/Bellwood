@@ -12,6 +12,7 @@ import { errorLine, type ErrorLike } from "../format.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { useRegisterUnsaved } from "../unsaved-guard.tsx";
 import {
+  invalidateMemoryEnv,
   memoryEnvGenId,
   memoryEnvQueryKey,
   roleApiError,
@@ -174,9 +175,9 @@ export function MemoryEnvEditor({
   useEffect(() => {
     if (prevRev.current !== rev) {
       prevRev.current = rev;
-      void refetch();
+      void invalidateMemoryEnv(qc, client.device, owner);
     }
-  }, [rev, refetch]);
+  }, [rev, qc, client.device, owner]);
 
   // Clear revealed state if the editor unmounts so secrets do not persist across remounts.
   useEffect(() => () => setRevealedIds(new Set()), []);

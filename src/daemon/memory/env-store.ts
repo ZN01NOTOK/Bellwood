@@ -6,14 +6,13 @@ import { MEMORY_ENV_MAX_BYTES, MEMORY_ENV_REDACT_MIN_CHARS } from "../../shared/
 import type { MemoryEnvEntry, MemoryOwner } from "../../shared/memory.ts";
 import {
   checkMemoryEnvEntries,
-  checkMemoryEnvKey,
   formatMemoryEnvFile,
   parseMemoryEnvFile,
 } from "../../shared/memory-env.ts";
 import { pmEnvFilePath, roleEnvFilePath } from "../../shared/paths.ts";
 import { normalizePathForComparison, renameSyncWithWindowsRetry } from "../platform/index.ts";
 
-export { checkMemoryEnvEntries, checkMemoryEnvKey, formatMemoryEnvFile, parseMemoryEnvFile };
+export { checkMemoryEnvEntries, formatMemoryEnvFile, parseMemoryEnvFile };
 
 export interface MemoryEnvStoreRoots {
   readonly pmEnvDir: string;

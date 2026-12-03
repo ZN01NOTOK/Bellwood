@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
-import { API_PATHS, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
+import { ACTION_RETRY, API_PATHS, ENV_HOME, ENV_PORT, VENDOR_LIST } from "../shared/index.ts";
 import { PM_ARCHIVE_RETENTION_MS, WORKTREE_CLEANUP_BATCH_LIMIT, WORKTREE_RETENTION_MS } from "../shared/limits.ts";
 import { projectWorktreesDir, resolveHubPaths, workerWorktreePath } from "../shared/paths.ts";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
@@ -17,8 +17,8 @@ import { startDaemon } from "./daemon.ts";
 import { createActionExecutor } from "./actions/index.ts";
 import { PARENT_SESSION_ENV } from "./driver/protocol.ts";
 import { parseWorktreeList } from "./git/git.ts";
-import { addWorktree, realpathLoose } from "./git/index.ts";
-import { createReviewVerifyHandler, createSessionEndHandler } from "./handlers.ts";
+import { addWorktree, createRepoLock, realpathLoose } from "./git/index.ts";
+import { createReviewVerifyHandler, createSessionEndHandler, createWorktreeCreateHandler } from "./handlers.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
 import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, normalizePathForComparison, registerManagedWorktreeRoot } from "./platform/index.ts";
@@ -2033,4 +2033,555 @@ describe("review detached worktree cleanup regressions", () => {
     await new Promise<void>((r) => setImmediate(r));
     expect(callsAfterStop).toBe(0);
   });
+
+  it.each(["turn.started", "message.processing", "message.delivered", "background.changed"] as const)(
+    "keeps ended review workers cleanable across trailing %s events before and after refreshSessionState without leaking waits or timers",
+    async (eventType) => {
+      const impl = await spawnWorktreeWorker(`impl-trailing-${eventType}`);
+      const review = await spawnReviewWorker(impl.branch!);
+      const session = db.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", review.id)!;
+      const msg = db.get<{ id: number }>(
+        "SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1",
+        review.workerConversationId,
+      )!;
+      ledger.applyDriverEvent(session.id, { type: "message.delivered", messageIds: [msg.id], at: now });
+      ledger.applyDriverEvent(session.id, { type: "message.processing", messageIds: [msg.id], at: now });
+
+      endWorker(review.id);
+
+      const emitTrailing = () => {
+        if (eventType === "turn.started") {
+          ledger.applyDriverEvent(session.id, { type: "turn.started", at: now });
+        } else if (eventType === "message.processing") {
+          ledger.applyDriverEvent(session.id, { type: "message.processing", messageIds: [msg.id], at: now });
+        } else if (eventType === "message.delivered") {
+          ledger.applyDriverEvent(session.id, { type: "message.delivered", messageIds: [msg.id], at: now });
+        } else {
+          ledger.applyDriverEvent(session.id, {
+            type: "background.changed",
+            count: 1,
+            tasks: [{ id: "bg-1", label: "tail logs", startedAt: now }],
+            at: now,
+          });
+        }
+      };
+
+      if (eventType === "background.changed") {
+        const turnId = db.get<{ id: number }>("SELECT id FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT 1", session.id)!.id;
+        db.run(
+          "INSERT INTO turn_background_waits (turn_id, session_id, active_count, waiting_since, updated_at) VALUES (?, ?, 1, ?, ?)",
+          turnId,
+          session.id,
+          now,
+          now,
+        );
+      }
+
+      emitTrailing();
+      db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", session.id);
+      ledger.refreshSessionState(session.id);
+
+      const assertSettled = () => {
+        expect(ledger.isWorkerCleanable(review.id)).toBe(true);
+        expect(db.all("SELECT * FROM turn_background_waits WHERE session_id = ?", session.id)).toEqual([]);
+        expect(db.all("SELECT * FROM session_background_tasks WHERE session_id = ?", session.id)).toEqual([]);
+        expect(db.all("SELECT * FROM worker_turn_timeouts WHERE worker_id = ?", review.id)).toEqual([]);
+        expect(db.all("SELECT * FROM turns WHERE conversation_id = ? AND status = 'running'", review.workerConversationId)).toEqual([]);
+        expect(ledger.snapshot().sessions.find((s) => s.sessionId === session.id)?.activity).toBe("idle");
+      };
+      assertSettled();
+
+      emitTrailing();
+      assertSettled();
+
+      const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+      expect(await cleanup.runOnce()).toEqual([review.id]);
+      expect(existsSync(review.worktreePath!)).toBe(false);
+      expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
+    },
+  );
+
+  it("settles stale queued, delivered, and processing messages across matching, NULL, and prior session_ids for ended workers without touching a newer PM session", async () => {
+    const impl = await spawnWorktreeWorker("impl-conv-scope");
+    const review = await spawnReviewWorker(impl.branch!);
+    const currentSession = db.get<{ id: SessionId; vendor_session_id: string }>(
+      "SELECT id, vendor_session_id FROM agent_sessions WHERE worker_id = ?",
+      review.id,
+    )!;
+    const priorSessionId = db.run(
+      `INSERT INTO agent_sessions (role, conversation_id, pm_id, worker_id, vendor, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+       VALUES ('worker', ?, ?, ?, 'claude', 'prior-vendor-sess', ?, '[]', 0, 'ended', ?, ?)`,
+      review.workerConversationId,
+      pm.pmId,
+      review.id,
+      review.worktreePath!,
+      now,
+      now,
+    ).lastInsertRowid;
+
+    endWorker(review.id);
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", currentSession.id);
+    db.run("UPDATE messages SET status = 'delivered' WHERE conversation_id = ?", review.workerConversationId);
+    db.run(
+      `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+       VALUES (?, NULL, ?, 'pm', 'text', 'null-session-msg', 'test-null-sess', 'processing', ?, ?)`,
+      review.workerConversationId,
+      review.id,
+      now,
+      now,
+    );
+    db.run(
+      `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, ?, 'pm', 'text', 'prior-session-msg', 'test-prior-sess', 'queued', ?, ?)`,
+      review.workerConversationId,
+      priorSessionId,
+      review.id,
+      now,
+      now,
+    );
+
+    ledger.refreshSessionState(currentSession.id);
+
+    expect(
+      db.all("SELECT id, status FROM messages WHERE conversation_id = ? AND status IN ('queued', 'delivered', 'processing')", review.workerConversationId),
+    ).toEqual([]);
+    expect(ledger.isWorkerCleanable(review.id)).toBe(true);
+    const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+    expect(await cleanup.runOnce()).toEqual([review.id]);
+    expect(existsSync(review.worktreePath!)).toBe(false);
+    expect(isWorktreeListed(repo, review.worktreePath!)).toBe(false);
+
+    const pmConvId = db.get<{ conversation_id: number }>("SELECT conversation_id FROM agent_sessions WHERE id = ?", pm.sessionId)!.conversation_id;
+    const nextPmSessionId = db.run(
+      `INSERT INTO agent_sessions (role, conversation_id, pm_id, vendor, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+       VALUES ('pm', ?, ?, 'claude', 'pm-gen2', ?, '[]', 2, 'idle', ?, ?)`,
+      pmConvId,
+      pm.pmId,
+      repo,
+      now,
+      now,
+    ).lastInsertRowid;
+    const nextPmMsgId = db.run(
+      `INSERT INTO messages (conversation_id, session_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+       VALUES (?, ?, 'user', 'text', 'keep-active', 'pm-gen2-msg', 'queued', ?, ?)`,
+      pmConvId,
+      nextPmSessionId,
+      now,
+      now,
+    ).lastInsertRowid;
+    db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", pm.sessionId);
+    ledger.refreshSessionState(pm.sessionId);
+    expect(db.get<{ status: string }>("SELECT status FROM messages WHERE id = ?", nextPmMsgId)?.status).toBe("queued");
+  });
+
+  it("recovers already-ended review workers with stale messages (matching, NULL, and prior session_id) and running turns on real daemon restart so startup cleanup removes them", async () => {
+    const daemonHome = join(root, "restart-stale-home");
+    const userHome = join(root, "restart-stale-user");
+    mkdirSync(userHome, { recursive: true });
+    const daemonPaths = resolveHubPaths({ AGENT_HUB_HOME: daemonHome }, userHome);
+    mkdirSync(daemonPaths.stateDir, { recursive: true });
+    mkdirSync(daemonPaths.worktreesDir, { recursive: true });
+
+    const daemonRepo = join(root, "work", "restart-stale-repo");
+    mkdirSync(daemonRepo, { recursive: true });
+    git(daemonRepo, "init", "-q", "-b", "main");
+    git(daemonRepo, "config", "core.autocrlf", "false");
+    writeFileSync(join(daemonRepo, "README.md"), "restart init\n");
+    git(daemonRepo, "add", "-A");
+    git(daemonRepo, "commit", "-q", "-m", "init");
+
+    const seedNow = Date.now();
+    const seedDb = openStore(daemonPaths).db;
+    const seedLedger = createLedger(seedDb, {
+      now: () => seedNow,
+      initialSeq: 1,
+      pmHomeRoot: daemonPaths.pmHomeDir,
+      dataHome: daemonHome,
+      worktreesDir: daemonPaths.worktreesDir,
+      resolveFolder: createResolveFolder({ dataHome: daemonHome, userHome }),
+    });
+
+    let staleMsgsReviewPath = "";
+    let staleTurnReviewPath = "";
+    let implPath = "";
+
+    try {
+      const created = seedLedger.createPm({ name: "RestartPM", persona: "", folder: daemonRepo });
+      const probeOk = { workspace: { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false } };
+      const impl = seedLedger.hubCall(created.sessionId, "worker.start", { title: "impl", task: "build", vendor: "claude" }, probeOk).data.worker;
+      const implWt = await addWorktree({ repoFolder: daemonRepo, worktreePath: impl.worktreePath!, branch: impl.branch! });
+      seedLedger.onWorktreeCreated(impl.id, implWt.baseCommit);
+      writeFileSync(join(impl.worktreePath!, "feat.ts"), "export const v = 1;\n");
+      git(impl.worktreePath!, "add", "-A");
+      git(impl.worktreePath!, "commit", "-q", "-m", "feat");
+      seedLedger.hubCall(created.sessionId, "worker.end", { workerId: impl.id });
+      seedDb.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", impl.id);
+      implPath = impl.worktreePath!;
+
+      const spawnEndedReview = async (title: string): Promise<{ worker: WorkerRecord; sessionId: SessionId }> => {
+        const w = seedLedger.hubCall(created.sessionId, "worker.start", { title, task: "review", vendor: "claude" }, probeOk).data.worker;
+        seedDb.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), w.id);
+        const wt = await addWorktree({ repoFolder: daemonRepo, worktreePath: w.worktreePath!, branch: null, base: `refs/heads/${impl.branch!}` });
+        seedLedger.onWorktreeCreated(w.id, wt.baseCommit);
+        seedLedger.hubCall(created.sessionId, "worker.end", { workerId: w.id });
+        const sessionId = seedDb.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", w.id)!.id;
+        seedDb.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", sessionId);
+        return { worker: seedLedger.hubCall(created.sessionId, "worker.show", { workerId: w.id }).data.worker, sessionId };
+      };
+
+      const rMsgs = await spawnEndedReview("stale-messages-review");
+      staleMsgsReviewPath = rMsgs.worker.worktreePath!;
+      const priorSid = seedDb.run(
+        `INSERT INTO agent_sessions (role, conversation_id, pm_id, worker_id, vendor, vendor_session_id, cwd, add_dirs, generation, status, created_at, updated_at)
+         VALUES ('worker', ?, ?, ?, 'claude', 'prior-restart-sess', ?, '[]', 0, 'ended', ?, ?)`,
+        rMsgs.worker.workerConversationId,
+        created.pm.id,
+        rMsgs.worker.id,
+        staleMsgsReviewPath,
+        seedNow,
+        seedNow,
+      ).lastInsertRowid;
+      seedDb.run("UPDATE messages SET status = 'delivered' WHERE conversation_id = ?", rMsgs.worker.workerConversationId);
+      seedDb.run(
+        `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+         VALUES (?, NULL, ?, 'pm', 'text', 'null-sess-stale', 'restart-null', 'processing', ?, ?)`,
+        rMsgs.worker.workerConversationId,
+        rMsgs.worker.id,
+        seedNow,
+        seedNow,
+      );
+      seedDb.run(
+        `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+         VALUES (?, ?, ?, 'pm', 'text', 'prior-sess-stale', 'restart-prior', 'queued', ?, ?)`,
+        rMsgs.worker.workerConversationId,
+        priorSid,
+        rMsgs.worker.id,
+        seedNow,
+        seedNow,
+      );
+
+      const rTurn = await spawnEndedReview("stale-turn-review");
+      staleTurnReviewPath = rTurn.worker.worktreePath!;
+      const rTurnMsg = seedDb.get<{ id: number }>(
+        "SELECT id FROM messages WHERE conversation_id = ? AND sender = 'pm' ORDER BY id DESC LIMIT 1",
+        rTurn.worker.workerConversationId,
+      )!;
+      seedDb.run("UPDATE messages SET status = 'processing' WHERE id = ?", rTurnMsg.id);
+      const staleTurnId = seedDb.run(
+        `INSERT INTO turns (session_id, conversation_id, cause, status, started_at, updated_at)
+         VALUES (?, ?, 'input', 'running', ?, ?)`,
+        rTurn.sessionId,
+        rTurn.worker.workerConversationId,
+        seedNow,
+        seedNow,
+      ).lastInsertRowid;
+      seedDb.run(
+        "INSERT INTO turn_inputs (turn_id, message_id, role, taken_at) VALUES (?, ?, 'opening', ?)",
+        staleTurnId,
+        rTurnMsg.id,
+        seedNow,
+      );
+
+      seedDb.run("UPDATE actions SET status = 'done' WHERE status IN ('pending', 'running')");
+    } finally {
+      seedLedger.close();
+      seedDb.close();
+    }
+
+    const env: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (!PARENT_SESSION_ENV.includes(key)) env[key] = value;
+    }
+    env[ENV_HOME] = daemonHome;
+    env[ENV_PORT] = "0";
+    for (const { id, cli } of VENDOR_LIST) env[cli.envVar] = join(root, `missing-${id}`);
+
+    const daemon = await startDaemon({ userHome, env, log: (line) => logs.push(line) });
+    try {
+      await vi.waitFor(
+        () => {
+          expect(existsSync(staleMsgsReviewPath)).toBe(false);
+          expect(isWorktreeListed(daemonRepo, staleMsgsReviewPath)).toBe(false);
+          expect(existsSync(staleTurnReviewPath)).toBe(false);
+          expect(isWorktreeListed(daemonRepo, staleTurnReviewPath)).toBe(false);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+      expect(existsSync(implPath)).toBe(true);
+      expect(isWorktreeListed(daemonRepo, implPath)).toBe(true);
+    } finally {
+      await daemon.stop();
+    }
+  }, 30_000);
+
+  it.each(["ended_during_reconcile", "placement_throws"] as const)(
+    "cleans a review worktree created before retry when attempt 2 exits via %s under a real ActionExecutor",
+    async (mode) => {
+      const impl = await spawnWorktreeWorker(`impl-retry-${mode}`);
+      const implHead = git(repo, "rev-parse", impl.branch!);
+      db.run("UPDATE actions SET status = 'done' WHERE status IN ('pending', 'running')");
+      const started = ledger.hubCall(
+        pm.sessionId,
+        "worker.start",
+        { title: `review-${mode}`, task: "review", vendor: "claude" },
+        { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+      ).data.worker;
+      db.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), started.id);
+      const startedSessionId = db.get<{ id: SessionId }>("SELECT id FROM agent_sessions WHERE worker_id = ?", started.id)!.id;
+
+      let attempt = 0;
+      let enterAttempt2!: () => void;
+      const attempt2Entered = new Promise<void>((resolve) => {
+        enterAttempt2 = resolve;
+      });
+      let releaseAttempt2!: () => void;
+      const attempt2Gate = new Promise<void>((resolve) => {
+        releaseAttempt2 = resolve;
+      });
+
+      const cleanup = createWorktreeCleanup({ ledger, worktreesDir, log: (line) => logs.push(line), now: () => now });
+      const executor = createActionExecutor(db, ledger, {
+        pollIntervalMs: 25,
+        retry: { ...ACTION_RETRY, "worktree.create": { maxAttempts: mode === "placement_throws" ? 2 : 3, baseMs: 10, maxMs: 10 } },
+      });
+      executor.register("session.start", async () => ({ kind: "done" }));
+      executor.register("session.send", async () => ({ kind: "done" }));
+      executor.register(
+        "session.end",
+        createSessionEndHandler({
+          driver: {
+            start: async () => {},
+            send: async () => ({ kind: "written" as const }),
+            end: async (sessionId) => {
+              db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", sessionId);
+            },
+          },
+          tokens: { revoke: () => {} },
+          ledger,
+          onSessionEnded: (sessionId) => {
+            if (ledger.isReviewWorktreeSession(sessionId)) cleanup.scheduleReviewCleanup();
+          },
+        }),
+      );
+      executor.register(
+        "worktree.create",
+        createWorktreeCreateHandler({
+          ledger: {
+            getWorktreeTask: ledger.getWorktreeTask,
+            onSetupStarted: ledger.onSetupStarted,
+            onWorktreeCreated: ledger.onWorktreeCreated,
+            recordReviewSnapshot: ledger.recordReviewSnapshot,
+            noteWorkspaceCheckout: ledger.noteWorkspaceCheckout,
+            reconcileWorkerGraph: async (workerId) => {
+              if (workerId !== started.id) return;
+              attempt += 1;
+              if (mode === "ended_during_reconcile" && attempt === 2) {
+                enterAttempt2();
+                await attempt2Gate;
+              }
+            },
+          },
+          resolveTip: async () => ({ commit: implHead, local: implHead, remote: null, findings: [] }),
+          probePr: async () => {
+            throw new Error("transient pr probe failure");
+          },
+          addWorktree,
+          setup: { start: () => true },
+          setupLogPath: (id) => join(root, `setup-${id}.log`),
+          resolveWorktreePlacement: async ({ workerId, worktreePath }) => {
+            if (workerId === started.id && mode === "placement_throws" && attempt === 2) {
+              enterAttempt2();
+              await attempt2Gate;
+              throw new Error("placement failed on retry");
+            }
+            return { worktreePath };
+          },
+          onReviewWorktreeEnded: () => cleanup.scheduleReviewCleanup(),
+        }),
+      );
+      const unsub = ledger.onActionEnqueued(() => executor.wake());
+      executor.start();
+
+      try {
+        await attempt2Entered;
+        expect(existsSync(started.worktreePath!)).toBe(true);
+        expect(isWorktreeListed(repo, started.worktreePath!)).toBe(true);
+
+        endWorker(started.id);
+        await vi.waitFor(
+          () => {
+            const endRow = db.get<{ status: string }>(
+              "SELECT status FROM actions WHERE type = 'session.end' AND json_extract(params, '$.sessionId') = ?",
+              startedSessionId,
+            );
+            expect(endRow?.status).toBe("done");
+          },
+          { timeout: 5_000, interval: 20 },
+        );
+        expect(existsSync(started.worktreePath!)).toBe(true);
+
+        releaseAttempt2();
+        await vi.waitFor(
+          () => {
+            expect(existsSync(started.worktreePath!)).toBe(false);
+            expect(isWorktreeListed(repo, started.worktreePath!)).toBe(false);
+          },
+          { timeout: 5_000, interval: 25 },
+        );
+      } finally {
+        unsub();
+        await executor.stop();
+        await cleanup.stop();
+      }
+    },
+    15_000,
+  );
+
+  it.each(["review_drain", "full_run"] as const)(
+    "yields before re-draining queued review cleanups during %s so ActionExecutor marks worktree.create done first",
+    async (drainMode) => {
+      const impl = await spawnWorktreeWorker(`impl-concurrent-${drainMode}`);
+      const implHead = git(repo, "rev-parse", impl.branch!);
+      const r1 = await spawnReviewWorker(impl.branch!);
+      endWorker(r1.id);
+      db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", r1.id);
+      db.run("UPDATE actions SET status = 'done' WHERE status IN ('pending', 'running')");
+
+      const r2 = ledger.hubCall(
+        pm.sessionId,
+        "worker.start",
+        { title: `r2-${drainMode}`, task: "review", vendor: "claude" },
+        { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+      ).data.worker;
+      db.run("UPDATE workers SET branch = NULL, review_json = ? WHERE id = ?", JSON.stringify({ branch: impl.branch!, snapshot: null }), r2.id);
+
+      const innerLock = createRepoLock();
+      let r1LockCalls = 0;
+      let markR1EmptyTrashStarted!: () => void;
+      const r1EmptyTrashStarted = new Promise<void>((resolve) => {
+        markR1EmptyTrashStarted = resolve;
+      });
+      let releaseR1EmptyTrash!: () => void;
+      const r1EmptyTrashGate = new Promise<void>((resolve) => {
+        releaseR1EmptyTrash = resolve;
+      });
+      const gatedRepoLock = {
+        run: <T>(repoFolder: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> =>
+          innerLock.run(
+            repoFolder,
+            async () => {
+              const result = await fn();
+              r1LockCalls += 1;
+              if (r1LockCalls === 2) {
+                markR1EmptyTrashStarted();
+                await r1EmptyTrashGate;
+              }
+              return result;
+            },
+            signal,
+          ),
+      };
+
+      const cleanup = createWorktreeCleanup({
+        ledger,
+        worktreesDir,
+        repoLock: gatedRepoLock,
+        log: (line) => logs.push(line),
+        now: () => now,
+      });
+
+      let markR2Running!: () => void;
+      const r2Running = new Promise<void>((resolve) => {
+        markR2Running = resolve;
+      });
+      let releaseR2!: () => void;
+      const r2Gate = new Promise<void>((resolve) => {
+        releaseR2 = resolve;
+      });
+
+      const executor = createActionExecutor(db, ledger, { pollIntervalMs: 50 });
+      executor.register("session.start", async () => ({ kind: "done" }));
+      executor.register("session.send", async () => ({ kind: "done" }));
+      executor.register(
+        "session.end",
+        createSessionEndHandler({
+          driver: {
+            start: async () => {},
+            send: async () => ({ kind: "written" as const }),
+            end: async (sessionId) => {
+              db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE id = ?", sessionId);
+            },
+          },
+          tokens: { revoke: () => {} },
+          ledger,
+        }),
+      );
+      executor.register(
+        "worktree.create",
+        createWorktreeCreateHandler({
+          ledger: {
+            getWorktreeTask: ledger.getWorktreeTask,
+            onSetupStarted: ledger.onSetupStarted,
+            onWorktreeCreated: ledger.onWorktreeCreated,
+            recordReviewSnapshot: ledger.recordReviewSnapshot,
+            noteWorkspaceCheckout: ledger.noteWorkspaceCheckout,
+          },
+          resolveTip: async () => ({ commit: implHead, local: implHead, remote: null, findings: [] }),
+          probePr: async () => {
+            markR2Running();
+            await r2Gate;
+            return null;
+          },
+          addWorktree,
+          setup: { start: () => true },
+          setupLogPath: (id) => join(root, `setup-${id}.log`),
+          onReviewWorktreeEnded: () => cleanup.scheduleReviewCleanup(),
+        }),
+      );
+      const unsub = ledger.onActionEnqueued(() => executor.wake());
+      executor.start();
+
+      try {
+        await r2Running;
+        endWorker(r2.id);
+        await vi.waitFor(
+          () => {
+            const endRow = db.get<{ status: string }>("SELECT status FROM actions WHERE type = 'session.end'");
+            expect(endRow?.status).toBe("done");
+          },
+          { timeout: 5_000, interval: 20 },
+        );
+
+        cleanup.scheduleReviewCleanup();
+        await r1EmptyTrashStarted;
+        const fullPromise = drainMode === "full_run" ? cleanup.runOnce() : null;
+
+        // Release R1's last lock step and R2's handler on consecutive microtasks so reviewDrain / runOnce resumes before ActionExecutor.finish() commits R2's done status.
+        releaseR1EmptyTrash();
+        if (drainMode === "full_run") {
+          let chain = Promise.resolve();
+          for (let i = 0; i < 5; i++) chain = chain.then(() => {});
+          void chain.then(() => releaseR2());
+        } else {
+          queueMicrotask(() => releaseR2());
+        }
+
+        if (fullPromise !== null) await fullPromise;
+        await vi.waitFor(
+          () => {
+            expect(existsSync(r1.worktreePath!)).toBe(false);
+            expect(isWorktreeListed(repo, r1.worktreePath!)).toBe(false);
+            expect(existsSync(r2.worktreePath!)).toBe(false);
+            expect(isWorktreeListed(repo, r2.worktreePath!)).toBe(false);
+          },
+          { timeout: 5_000, interval: 25 },
+        );
+      } finally {
+        unsub();
+        await executor.stop();
+        await cleanup.stop();
+      }
+    },
+    15_000,
+  );
 });

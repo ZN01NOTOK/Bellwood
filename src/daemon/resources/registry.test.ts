@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { promisify } from "node:util";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import * as limits from "../../shared/limits.ts";
@@ -10,7 +12,10 @@ import {
   validateResourceRegistry,
   type ResourceRegistryEntry,
 } from "../../shared/resource-registry.ts";
+import { PARENT_SESSION_ENV } from "../driver/protocol.ts";
 import { openTestDb } from "../store/test-helpers.ts";
+
+const execFileAsync = promisify(execFile);
 
 function migratedTableNames(): string[] {
   const db = openTestDb();
@@ -52,7 +57,14 @@ const OWNER_TAG_MODULES = new Set(["src/daemon/platform/process-tag.ts", "src/da
 const OWNER_TAG_BUILDER_EXPORT = /^make[A-Z]\w*OwnerTag$/u;
 const FORBIDDEN_BUILDER_DECL = /^(?:make[A-Z]\w*OwnerTag|\w*OwnerToken)$/u;
 const OWNER_TAG_PREFILTER = /ENV_SESSION_OWNER_TAG|OwnerTag|OwnerToken|:\$\{[^}]*nonce/iu;
-const WRAPPERS = new Set(["ParenthesizedExpression", "TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion"]);
+const WRAPPERS = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+  "ChainExpression",
+]);
 const FUNC_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
 
 type AstNode = { type: string; [key: string]: unknown };
@@ -310,39 +322,84 @@ const RAW_CHILD_PROCESS_ALLOWLIST = new Set([
 ]);
 const ASYNC_CHILD_PROCESS_EXPORTS = new Set(["spawn", "execFile", "exec", "fork"]);
 const CHILD_PROCESS_SPECIFIERS = new Set(["node:child_process", "child_process"]);
+const NODE_MODULE_SPECIFIERS = new Set(["node:module", "module"]);
+const SPAWN_OWNED_MODULES = new Set(["src/daemon/platform/index.ts", "src/daemon/platform/win32/process-tree.ts"]);
+const PROCESS_LEDGER_MODULE = "src/daemon/process-ledger.ts";
 const FEISHU_SDK_FILE = "src/daemon/feishu/sdk.ts";
 const FEISHU_SDK_PKG = "@larksuiteoapi/node-sdk";
 
-function isChildProcessRuntimeImport(stmt: AstNode): boolean {
-  if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") return false;
-  const spec = (stmt.source as { value?: string } | undefined)?.value;
-  if (!spec || !CHILD_PROCESS_SPECIFIERS.has(spec)) return false;
-  const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
-  if (specifiers.length === 0) return false;
-  return specifiers.some((item) => {
-    if (item.type === "ImportNamespaceSpecifier" || item.type === "ImportDefaultSpecifier") return true;
-    if (item.type !== "ImportSpecifier" || item.importKind === "type" || !isAstNode(item.imported)) return false;
-    const imported = (item.imported.name ?? item.imported.value) as string | undefined;
-    return imported !== undefined && ASYNC_CHILD_PROCESS_EXPORTS.has(imported);
-  });
+function resolveRelativeModule(file: string, spec: string | undefined): string | null {
+  if (!spec || (!spec.startsWith("./") && !spec.startsWith("../"))) return null;
+  const clean = spec.split(/[?#]/, 1)[0]!;
+  return relative(REPO_ROOT, join(REPO_ROOT, dirname(file), clean)).split(sep).join("/");
 }
 
-function hasDynamicOrRequireChildProcess(program: AstNode): boolean {
-  let found = false;
+function staticStringValue(node: unknown, constStrings?: ReadonlyMap<string, string>): string | undefined {
+  const expr = unwrap(node);
+  if (!expr) return undefined;
+  if (expr.type === "Literal" && typeof expr.value === "string") return expr.value;
+  if (expr.type === "TemplateLiteral") {
+    const expressions = (expr.expressions as unknown[] | undefined) ?? [];
+    const quasis = (expr.quasis as AstNode[] | undefined) ?? [];
+    if (expressions.length === 0 && quasis.length === 1) {
+      const val = quasis[0]?.value as { cooked?: string | null; raw?: string } | undefined;
+      return val?.cooked ?? val?.raw;
+    }
+    return undefined;
+  }
+  if (expr.type === "Identifier") return constStrings?.get(expr.name as string);
+  if (expr.type === "BinaryExpression" && expr.operator === "+") {
+    const left = staticStringValue(expr.left, constStrings);
+    const right = staticStringValue(expr.right, constStrings);
+    return left !== undefined && right !== undefined ? left + right : undefined;
+  }
+  return undefined;
+}
+
+function memberPropertyName(member: AstNode, constStrings?: ReadonlyMap<string, string>): string | undefined {
+  if (member.computed) return staticStringValue(member.property, constStrings);
+  const prop = member.property as AstNode | undefined;
+  return prop?.type === "Identifier" ? (prop.name as string) : undefined;
+}
+
+function objectPropertyKeyName(prop: AstNode, constStrings?: ReadonlyMap<string, string>): string | undefined {
+  if (prop.computed) return staticStringValue(prop.key, constStrings);
+  const key = prop.key as AstNode | undefined;
+  if (!key) return undefined;
+  if (key.type === "Identifier") return key.name as string;
+  if (key.type === "Literal" && typeof key.value === "string") return key.value;
+  return undefined;
+}
+
+function collectConstStrings(program: AstNode): Map<string, string> {
+  const seen = new Map<string, string | null>();
+  const invalidate = (name: string) => seen.set(name, null);
   const visit = (node: unknown): void => {
-    if (found) return;
     if (Array.isArray(node)) return node.forEach(visit);
     if (!isAstNode(node)) return;
-    if (node.type === "ImportExpression" && isAstNode(node.source) && node.source.type === "Literal" && typeof node.source.value === "string" && CHILD_PROCESS_SPECIFIERS.has(node.source.value)) {
-      found = true;
-      return;
-    }
-    if (node.type === "CallExpression" && isIdent(node.callee, "require")) {
-      const first = (node.arguments as AstNode[] | undefined)?.[0];
-      if (first?.type === "Literal" && typeof first.value === "string" && CHILD_PROCESS_SPECIFIERS.has(first.value)) {
-        found = true;
-        return;
+    if (node.type === "VariableDeclaration") {
+      const isConst = node.kind === "const";
+      for (const decl of (node.declarations as AstNode[] | undefined) ?? []) {
+        if (isConst && isAstNode(decl.id) && decl.id.type === "Identifier") {
+          const name = decl.id.name as string;
+          const val = staticStringValue(decl.init);
+          if (val === undefined) invalidate(name);
+          else if (!seen.has(name)) seen.set(name, val);
+          else if (seen.get(name) !== val) invalidate(name);
+        } else {
+          const names = new Set<string>();
+          collectPatternNames(decl.id, names);
+          for (const name of names) invalidate(name);
+        }
       }
+    } else if (node.type === "AssignmentExpression") {
+      const names = new Set<string>();
+      collectPatternNames(node.left, names);
+      for (const name of names) invalidate(name);
+    } else if (FUNC_TYPES.has(node.type)) {
+      const names = new Set<string>();
+      for (const param of (node.params as unknown[] | undefined) ?? []) collectPatternNames(param, names);
+      for (const name of names) invalidate(name);
     }
     for (const [key, value] of Object.entries(node)) {
       if (key === "type" || key === "start" || key === "end") continue;
@@ -350,7 +407,207 @@ function hasDynamicOrRequireChildProcess(program: AstNode): boolean {
     }
   };
   visit(program);
-  return found;
+  const out = new Map<string, string>();
+  for (const [name, value] of seen) if (value !== null) out.set(name, value);
+  return out;
+}
+
+interface DynamicModuleLoads {
+  imports: { spec: string; topLevel: boolean }[];
+  requires: string[];
+  builtins: string[];
+}
+
+function isGetBuiltinModuleCallee(node: unknown, constStrings: ReadonlyMap<string, string>): boolean {
+  const expr = unwrap(node);
+  if (expr?.type !== "MemberExpression" || memberPropertyName(expr, constStrings) !== "getBuiltinModule") return false;
+  const obj = unwrap(expr.object);
+  if (isIdent(obj, "process")) return true;
+  return (
+    obj?.type === "MemberExpression"
+    && memberPropertyName(obj, constStrings) === "process"
+    && (isIdent(obj.object, "globalThis") || isIdent(obj.object, "global"))
+  );
+}
+
+function collectDynamicModuleLoads(program: AstNode): DynamicModuleLoads {
+  const constStrings = collectConstStrings(program);
+  const body = (program.body as AstNode[] | undefined) ?? [];
+  const moduleNamespaces = new Set<string>();
+  const createRequireFns = new Set<string>();
+  const requireFns = new Set<string>();
+
+  for (const stmt of body) {
+    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue;
+    const spec = (stmt.source as { value?: string } | undefined)?.value;
+    if (!spec || !NODE_MODULE_SPECIFIERS.has(spec)) continue;
+    for (const item of (stmt.specifiers as AstNode[] | undefined) ?? []) {
+      if ((item.type === "ImportNamespaceSpecifier" || item.type === "ImportDefaultSpecifier") && isAstNode(item.local)) {
+        moduleNamespaces.add(item.local.name as string);
+      } else if (item.type === "ImportSpecifier" && item.importKind !== "type" && isAstNode(item.imported) && isAstNode(item.local)) {
+        const imported = (item.imported.name ?? item.imported.value) as string | undefined;
+        if (imported === "createRequire") createRequireFns.add(item.local.name as string);
+      }
+    }
+  }
+
+  const isRequireFnExpr = (node: unknown): boolean => {
+    const expr = unwrap(node);
+    if (!expr) return false;
+    if (expr.type === "Identifier") return expr.name === "require" || requireFns.has(expr.name as string);
+    if (expr.type === "MemberExpression" && memberPropertyName(expr, constStrings) === "require") {
+      return isIdent(expr.object, "globalThis") || isIdent(expr.object, "global");
+    }
+    if (expr.type === "CallExpression") return isCreateRequireExpr(expr.callee);
+    return false;
+  };
+
+  const isNodeModuleExpr = (node: unknown): boolean => {
+    const expr = unwrap(node);
+    if (!expr) return false;
+    if (expr.type === "Identifier") return moduleNamespaces.has(expr.name as string);
+    if (expr.type === "AwaitExpression") return isNodeModuleExpr(expr.argument);
+    if (expr.type === "ImportExpression") {
+      const spec = staticStringValue(expr.source, constStrings);
+      return spec !== undefined && NODE_MODULE_SPECIFIERS.has(spec);
+    }
+    if (expr.type === "CallExpression") {
+      const first = staticStringValue((expr.arguments as unknown[] | undefined)?.[0], constStrings);
+      if (first !== undefined && NODE_MODULE_SPECIFIERS.has(first)) {
+        return isGetBuiltinModuleCallee(expr.callee, constStrings) || isRequireFnExpr(expr.callee);
+      }
+    }
+    return false;
+  };
+
+  const isCreateRequireExpr = (node: unknown): boolean => {
+    const expr = unwrap(node);
+    if (!expr) return false;
+    if (expr.type === "Identifier") return createRequireFns.has(expr.name as string);
+    if (expr.type === "MemberExpression" && memberPropertyName(expr, constStrings) === "createRequire") {
+      return isNodeModuleExpr(expr.object);
+    }
+    return false;
+  };
+
+  const recordBinding = (target: unknown, rhs: unknown): boolean => {
+    const lhs = isAstNode(target) ? target : undefined;
+    if (!lhs || rhs === undefined) return false;
+    let changed = false;
+    if (lhs.type === "Identifier") {
+      const name = lhs.name as string;
+      if (isNodeModuleExpr(rhs) && !moduleNamespaces.has(name)) {
+        moduleNamespaces.add(name);
+        changed = true;
+      }
+      if (isCreateRequireExpr(rhs) && !createRequireFns.has(name)) {
+        createRequireFns.add(name);
+        changed = true;
+      }
+      if (isRequireFnExpr(rhs) && !requireFns.has(name)) {
+        requireFns.add(name);
+        changed = true;
+      }
+    } else if (lhs.type === "ObjectPattern" && isNodeModuleExpr(rhs)) {
+      for (const prop of (lhs.properties as AstNode[] | undefined) ?? []) {
+        if (prop.type !== "Property" || objectPropertyKeyName(prop, constStrings) !== "createRequire") continue;
+        const val = isAstNode(prop.value) ? prop.value : undefined;
+        const ident = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
+        if (ident?.type === "Identifier" && !createRequireFns.has(ident.name as string)) {
+          createRequireFns.add(ident.name as string);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  };
+
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    const scanBindings = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(scanBindings);
+      if (!isAstNode(node)) return;
+      if (node.type === "VariableDeclarator") changed = recordBinding(node.id, node.init) || changed;
+      else if (node.type === "AssignmentExpression" && node.operator === "=") changed = recordBinding(node.left, node.right) || changed;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "type" || key === "start" || key === "end") continue;
+        scanBindings(value);
+      }
+    };
+    scanBindings(program);
+    if (!changed) break;
+  }
+
+  const imports: { spec: string; topLevel: boolean }[] = [];
+  const requires: string[] = [];
+  const builtins: string[] = [];
+
+  const visit = (node: unknown, inLazyFunction: boolean, isCallee: boolean): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, inLazyFunction, false);
+      return;
+    }
+    if (!isAstNode(node)) return;
+    if (WRAPPERS.has(node.type)) {
+      visit(node.expression, inLazyFunction, isCallee);
+      return;
+    }
+    if (FUNC_TYPES.has(node.type)) {
+      const nextLazy = isCallee ? inLazyFunction : true;
+      visit(node.params, nextLazy, false);
+      visit(node.body, nextLazy, false);
+      return;
+    }
+    if (node.type === "ImportExpression") {
+      const spec = staticStringValue(node.source, constStrings);
+      if (spec !== undefined) imports.push({ spec, topLevel: !inLazyFunction });
+    } else if (node.type === "CallExpression") {
+      const first = staticStringValue((node.arguments as unknown[] | undefined)?.[0], constStrings);
+      if (first !== undefined) {
+        if (isRequireFnExpr(node.callee)) requires.push(first);
+        else if (isGetBuiltinModuleCallee(node.callee, constStrings)) builtins.push(first);
+      }
+      visit(node.callee, inLazyFunction, true);
+      visit(node.arguments, inLazyFunction, false);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "type" || key === "start" || key === "end") continue;
+      visit(value, inLazyFunction, false);
+    }
+  };
+  visit(program, false, false);
+  return { imports, requires, builtins };
+}
+
+function isChildProcessRuntimeImportOrReexport(stmt: AstNode): boolean {
+  if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type") {
+    const spec = (stmt.source as { value?: string } | undefined)?.value;
+    if (!spec || !CHILD_PROCESS_SPECIFIERS.has(spec)) return false;
+    const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+    if (specifiers.length === 0) return false;
+    return specifiers.some((item) => {
+      if (item.type === "ImportNamespaceSpecifier" || item.type === "ImportDefaultSpecifier") return true;
+      if (item.type !== "ImportSpecifier" || item.importKind === "type" || !isAstNode(item.imported)) return false;
+      const imported = (item.imported.name ?? item.imported.value) as string | undefined;
+      return imported !== undefined && ASYNC_CHILD_PROCESS_EXPORTS.has(imported);
+    });
+  }
+  if (stmt.type === "ExportNamedDeclaration" && stmt.exportKind !== "type" && stmt.source) {
+    const spec = (stmt.source as { value?: string } | undefined)?.value;
+    if (!spec || !CHILD_PROCESS_SPECIFIERS.has(spec)) return false;
+    const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+    return specifiers.some((item) => {
+      if (item.exportKind === "type" || !isAstNode(item.local)) return false;
+      const local = (item.local.name ?? item.local.value) as string | undefined;
+      return local === "default" || (local !== undefined && ASYNC_CHILD_PROCESS_EXPORTS.has(local));
+    });
+  }
+  if (stmt.type === "ExportAllDeclaration" && stmt.exportKind !== "type") {
+    const spec = (stmt.source as { value?: string } | undefined)?.value;
+    return spec !== undefined && CHILD_PROCESS_SPECIFIERS.has(spec);
+  }
+  return false;
 }
 
 function findRawAsyncChildProcessModules(sources: ReadonlyMap<string, string>): string[] {
@@ -361,17 +618,409 @@ function findRawAsyncChildProcessModules(sources: ReadonlyMap<string, string>): 
     const { program, errors } = parseSync(file, source);
     if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
     const body = (program.body as unknown as AstNode[]) ?? [];
-    if (body.some(isChildProcessRuntimeImport) || hasDynamicOrRequireChildProcess(program as unknown as AstNode)) {
+    const loads = collectDynamicModuleLoads(program as unknown as AstNode);
+    const hasDynamic =
+      loads.imports.some((entry) => CHILD_PROCESS_SPECIFIERS.has(entry.spec))
+      || loads.requires.some((spec) => CHILD_PROCESS_SPECIFIERS.has(spec))
+      || loads.builtins.some((spec) => CHILD_PROCESS_SPECIFIERS.has(spec));
+    if (body.some(isChildProcessRuntimeImportOrReexport) || hasDynamic) {
       hits.push(file);
     }
   }
   return hits.sort();
 }
 
+interface SpawnObligation {
+  call: AstNode;
+  resultVars: Set<string>;
+  childVars: Set<string>;
+  detachedVars: Set<string>;
+  tracked: boolean;
+}
+
+function statementContainsAwait(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(statementContainsAwait);
+  if (!isAstNode(node) || FUNC_TYPES.has(node.type)) return false;
+  if (node.type === "AwaitExpression") return true;
+  if (node.type === "ForOfStatement" && node.await === true) return true;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    if (statementContainsAwait(value)) return true;
+  }
+  return false;
+}
+
+function collectShadowedNamesInBlock(stmts: readonly AstNode[]): Set<string> {
+  const names = new Set<string>();
+  for (const stmt of stmts) {
+    if (stmt.type === "FunctionDeclaration" && isAstNode(stmt.id)) names.add(stmt.id.name as string);
+    else if (stmt.type === "VariableDeclaration") {
+      for (const decl of (stmt.declarations as AstNode[] | undefined) ?? []) collectPatternNames(decl.id, names);
+    }
+  }
+  return names;
+}
+
+interface SpawnTrackingImports {
+  spawnOwnedFns: Set<string>;
+  spawnOwnedNamespaces: Set<string>;
+  trackChildFns: Set<string>;
+  trackChildNamespaces: Set<string>;
+}
+
+function collectSpawnTrackingImports(
+  file: string,
+  body: readonly AstNode[],
+  violations: string[],
+): SpawnTrackingImports {
+  const result: SpawnTrackingImports = {
+    spawnOwnedFns: new Set(),
+    spawnOwnedNamespaces: new Set(),
+    trackChildFns: new Set(),
+    trackChildNamespaces: new Set(),
+  };
+  for (const stmt of body) {
+    if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type") {
+      const target = resolveRelativeModule(file, (stmt.source as { value?: string } | undefined)?.value);
+      const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+      if (target !== null && SPAWN_OWNED_MODULES.has(target)) {
+        for (const item of specifiers) {
+          if (item.type === "ImportNamespaceSpecifier" && isAstNode(item.local)) result.spawnOwnedNamespaces.add(item.local.name as string);
+          else if (item.type === "ImportSpecifier" && item.importKind !== "type" && isAstNode(item.imported) && isAstNode(item.local)) {
+            if ((item.imported.name ?? item.imported.value) === "spawnOwnedProcess") result.spawnOwnedFns.add(item.local.name as string);
+          }
+        }
+      } else if (target === PROCESS_LEDGER_MODULE) {
+        for (const item of specifiers) {
+          if (item.type === "ImportNamespaceSpecifier" && isAstNode(item.local)) result.trackChildNamespaces.add(item.local.name as string);
+          else if (item.type === "ImportSpecifier" && item.importKind !== "type" && isAstNode(item.imported) && isAstNode(item.local)) {
+            if ((item.imported.name ?? item.imported.value) === "trackChild") result.trackChildFns.add(item.local.name as string);
+          }
+        }
+      }
+    } else if (stmt.type === "ExportNamedDeclaration" && stmt.exportKind !== "type" && stmt.source) {
+      const target = resolveRelativeModule(file, (stmt.source as { value?: string } | undefined)?.value);
+      const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+      if (
+        target !== null
+        && SPAWN_OWNED_MODULES.has(target)
+        && specifiers.some((item) => item.exportKind !== "type" && isAstNode(item.local) && (item.local.name ?? item.local.value) === "spawnOwnedProcess")
+      ) {
+        violations.push(`${file} re-exports spawnOwnedProcess outside src/daemon/platform/`);
+      }
+    } else if (stmt.type === "ExportAllDeclaration" && stmt.exportKind !== "type") {
+      const target = resolveRelativeModule(file, (stmt.source as { value?: string } | undefined)?.value);
+      if (target !== null && SPAWN_OWNED_MODULES.has(target)) {
+        violations.push(`${file} re-exports spawnOwnedProcess outside src/daemon/platform/`);
+      }
+    }
+  }
+  return result;
+}
+
+function isNamedOrMemberTarget(
+  node: unknown,
+  directNames: ReadonlySet<string>,
+  namespaces: ReadonlySet<string>,
+  memberName: string,
+  shadowed: ReadonlySet<string>,
+): boolean {
+  const expr = unwrap(node);
+  if (expr?.type === "Identifier") return directNames.has(expr.name as string) && !shadowed.has(expr.name as string);
+  if (expr?.type === "MemberExpression" && !expr.computed) {
+    const obj = unwrap(expr.object);
+    return obj?.type === "Identifier" && namespaces.has(obj.name as string) && !shadowed.has(obj.name as string) && memberPropertyName(expr) === memberName;
+  }
+  return false;
+}
+
+function dropSpawnBinding(active: readonly SpawnObligation[], name: string): void {
+  for (const ob of active) {
+    ob.resultVars.delete(name);
+    ob.childVars.delete(name);
+    ob.detachedVars.delete(name);
+  }
+}
+
+function bindSpawnResult(active: readonly SpawnObligation[], pattern: unknown, ob: SpawnObligation): void {
+  if (!isAstNode(pattern)) return;
+  if (pattern.type === "Identifier") {
+    dropSpawnBinding(active, pattern.name as string);
+    ob.resultVars.add(pattern.name as string);
+    return;
+  }
+  if (pattern.type !== "ObjectPattern") return;
+  for (const prop of (pattern.properties as AstNode[] | undefined) ?? []) {
+    if (prop.type !== "Property") continue;
+    const key = objectPropertyKeyName(prop);
+    const val = isAstNode(prop.value) ? prop.value : undefined;
+    const ident = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
+    if (ident?.type !== "Identifier") continue;
+    const local = ident.name as string;
+    dropSpawnBinding(active, local);
+    if (key === "child") ob.childVars.add(local);
+    else if (key === "detached") ob.detachedVars.add(local);
+  }
+}
+
+function propagateSpawnAlias(active: readonly SpawnObligation[], target: unknown, rhsNode: unknown): void {
+  if (!isAstNode(target)) return;
+  const rhs = unwrap(rhsNode);
+  if (rhs?.type === "Identifier") {
+    const src = rhs.name as string;
+    const owner = active.find((ob) => ob.resultVars.has(src));
+    if (owner) return bindSpawnResult(active, target, owner);
+    if (target.type === "Identifier") {
+      const dst = target.name as string;
+      const childOwner = active.find((ob) => ob.childVars.has(src));
+      const detachedOwner = active.find((ob) => ob.detachedVars.has(src));
+      dropSpawnBinding(active, dst);
+      if (childOwner) childOwner.childVars.add(dst);
+      if (detachedOwner) detachedOwner.detachedVars.add(dst);
+      return;
+    }
+  } else if (rhs?.type === "MemberExpression" && !rhs.computed && target.type === "Identifier") {
+    const obj = unwrap(rhs.object);
+    const prop = memberPropertyName(rhs);
+    const owner = obj?.type === "Identifier" ? active.find((ob) => ob.resultVars.has(obj.name as string)) : undefined;
+    if (owner) {
+      const dst = target.name as string;
+      dropSpawnBinding(active, dst);
+      if (prop === "child") owner.childVars.add(dst);
+      else if (prop === "detached") owner.detachedVars.add(dst);
+      return;
+    }
+  }
+  const overwritten = new Set<string>();
+  collectPatternNames(target, overwritten);
+  for (const name of overwritten) dropSpawnBinding(active, name);
+}
+
+function matchesSpawnFieldExpr(expr: AstNode | undefined, directVars: ReadonlySet<string>, resultVars: ReadonlySet<string>, field: string): boolean {
+  if (expr?.type === "Identifier" && directVars.has(expr.name as string)) return true;
+  if (expr?.type === "MemberExpression" && !expr.computed && memberPropertyName(expr) === field) {
+    const obj = unwrap(expr.object);
+    return obj?.type === "Identifier" && resultVars.has(obj.name as string);
+  }
+  return false;
+}
+
+function matchesTrackChildStmt(
+  stmt: AstNode,
+  ob: SpawnObligation,
+  imports: SpawnTrackingImports,
+  shadowed: ReadonlySet<string>,
+): boolean {
+  if (stmt.type !== "ExpressionStatement") return false;
+  const call = unwrap(stmt.expression);
+  if (call?.type !== "CallExpression" || !isNamedOrMemberTarget(call.callee, imports.trackChildFns, imports.trackChildNamespaces, "trackChild", shadowed)) {
+    return false;
+  }
+  const args = (call.arguments as AstNode[] | undefined) ?? [];
+  if (args.length < 3 || !matchesSpawnFieldExpr(unwrap(args[0]), ob.childVars, ob.resultVars, "child")) return false;
+  const optsArg = unwrap(args[2]);
+  if (optsArg?.type !== "ObjectExpression") return false;
+  let matchedDetached = false;
+  for (const prop of (optsArg.properties as AstNode[] | undefined) ?? []) {
+    if (prop.type === "SpreadElement") {
+      matchedDetached = false;
+      continue;
+    }
+    if (prop.type === "Property" && objectPropertyKeyName(prop) === "detached") {
+      matchedDetached = matchesSpawnFieldExpr(unwrap(prop.value), ob.detachedVars, ob.resultVars, "detached");
+    }
+  }
+  return matchedDetached;
+}
+
+function collectSpawnOwnedUsages(
+  program: AstNode,
+  imports: SpawnTrackingImports,
+): { calls: AstNode[]; escapedRefs: AstNode[] } {
+  const calls: AstNode[] = [];
+  const escapedRefs: AstNode[] = [];
+  const visit = (node: unknown, shadowed: ReadonlySet<string>, isCallee: boolean): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, shadowed, false);
+      return;
+    }
+    if (!isAstNode(node) || node.type === "ImportDeclaration") return;
+    if (node.type.startsWith("TS") && !WRAPPERS.has(node.type)) return;
+    if (WRAPPERS.has(node.type)) return visit(node.expression, shadowed, isCallee);
+    if (FUNC_TYPES.has(node.type)) {
+      const next = new Set(shadowed);
+      for (const param of (node.params as unknown[] | undefined) ?? []) collectPatternNames(param, next);
+      if (isAstNode(node.body) && node.body.type === "BlockStatement") {
+        for (const name of collectShadowedNamesInBlock((node.body.body as AstNode[] | undefined) ?? [])) next.add(name);
+      }
+      visit(node.params, next, false);
+      visit(node.body, next, false);
+      return;
+    }
+    if (node.type === "CallExpression") {
+      if (isNamedOrMemberTarget(node.callee, imports.spawnOwnedFns, imports.spawnOwnedNamespaces, "spawnOwnedProcess", shadowed)) {
+        calls.push(node);
+      }
+      visit(node.callee, shadowed, true);
+      visit(node.arguments, shadowed, false);
+      return;
+    }
+    if (!isCallee && isNamedOrMemberTarget(node, imports.spawnOwnedFns, imports.spawnOwnedNamespaces, "spawnOwnedProcess", shadowed)) {
+      escapedRefs.push(node);
+      return;
+    }
+    if (node.type === "MemberExpression") {
+      visit(node.object, shadowed, false);
+      if (node.computed) visit(node.property, shadowed, false);
+      return;
+    }
+    if (node.type === "Property") {
+      if (node.computed) visit(node.key, shadowed, false);
+      visit(node.value, shadowed, false);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "type" || key === "start" || key === "end") continue;
+      visit(value, shadowed, false);
+    }
+  };
+  visit(program, new Set(), false);
+  return { calls, escapedRefs };
+}
+
+function findUntrackedSpawnOwnedProcessCalls(sources: ReadonlyMap<string, string>): string[] {
+  const violations: string[] = [];
+  for (const [file, source] of sources) {
+    if ((!file.startsWith("src/daemon/") && !file.startsWith("src/vendors/")) || file.includes("/fixtures/") || SPAWN_OWNED_MODULES.has(file)) continue;
+    if (!source.includes("spawnOwnedProcess") && !source.includes("process-tree") && !source.includes("/platform")) continue;
+    const { program, errors } = parseSync(file, source);
+    if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
+    const body = (program.body as unknown as AstNode[]) ?? [];
+    const imports = collectSpawnTrackingImports(file, body, violations);
+
+    const loads = collectDynamicModuleLoads(program as unknown as AstNode);
+    for (const spec of [...loads.imports.map((entry) => entry.spec), ...loads.requires]) {
+      const target = resolveRelativeModule(file, spec);
+      if (target !== null && SPAWN_OWNED_MODULES.has(target) && source.includes("spawnOwnedProcess")) {
+        violations.push(`${file} dynamically loads spawnOwnedProcess from ${target}`);
+      }
+    }
+
+    if (imports.spawnOwnedFns.size === 0 && imports.spawnOwnedNamespaces.size === 0) continue;
+    const { calls: allSpawnCalls, escapedRefs } = collectSpawnOwnedUsages(program as unknown as AstNode, imports);
+    for (const ref of escapedRefs) {
+      const line = source.slice(0, ref.start as number).split("\n").length;
+      violations.push(`${file}:${line} passes or aliases spawnOwnedProcess as a value instead of calling and tracking it directly`);
+    }
+    if (allSpawnCalls.length === 0) continue;
+
+    const trackedSpawnCalls = new Set<AstNode>();
+    const isSpawnCall = (node: unknown, shadowed: ReadonlySet<string>): node is AstNode => {
+      const expr = unwrap(node);
+      return expr?.type === "CallExpression" && isNamedOrMemberTarget(expr.callee, imports.spawnOwnedFns, imports.spawnOwnedNamespaces, "spawnOwnedProcess", shadowed);
+    };
+
+    const analyzeNested = (node: unknown, shadowed: ReadonlySet<string>): void => {
+      if (Array.isArray(node)) return node.forEach((item) => analyzeNested(item, shadowed));
+      if (!isAstNode(node)) return;
+      if (FUNC_TYPES.has(node.type)) {
+        const next = new Set(shadowed);
+        for (const param of (node.params as unknown[] | undefined) ?? []) collectPatternNames(param, next);
+        if (isAstNode(node.body) && node.body.type === "BlockStatement") {
+          const stmts = (node.body.body as AstNode[] | undefined) ?? [];
+          for (const name of collectShadowedNamesInBlock(stmts)) next.add(name);
+          analyzeStatementList(stmts, next);
+        } else {
+          analyzeNested(node.body, next);
+        }
+        return;
+      }
+      if (node.type === "BlockStatement") {
+        const stmts = (node.body as AstNode[] | undefined) ?? [];
+        const next = new Set(shadowed);
+        for (const name of collectShadowedNamesInBlock(stmts)) next.add(name);
+        analyzeStatementList(stmts, next);
+        return;
+      }
+      if (node.type === "SwitchCase") return void analyzeStatementList((node.consequent as AstNode[] | undefined) ?? [], shadowed);
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "type" || key === "start" || key === "end") continue;
+        analyzeNested(value, shadowed);
+      }
+    };
+
+    const analyzeStatementList = (stmts: readonly AstNode[], shadowed: ReadonlySet<string>): SpawnObligation[] => {
+      const active: SpawnObligation[] = [];
+      for (const stmt of stmts) {
+        if (statementContainsAwait(stmt)) active.length = 0;
+        for (const ob of active) {
+          if (!ob.tracked && matchesTrackChildStmt(stmt, ob, imports, shadowed)) {
+            ob.tracked = true;
+            trackedSpawnCalls.add(ob.call);
+          }
+        }
+        if (stmt.type === "VariableDeclaration") {
+          for (const decl of (stmt.declarations as AstNode[] | undefined) ?? []) {
+            const init = unwrap(decl.init);
+            if (init && isSpawnCall(init, shadowed)) {
+              const ob: SpawnObligation = { call: init, resultVars: new Set(), childVars: new Set(), detachedVars: new Set(), tracked: false };
+              bindSpawnResult(active, decl.id, ob);
+              active.push(ob);
+            } else {
+              propagateSpawnAlias(active, decl.id, decl.init);
+            }
+            analyzeNested(decl.init, shadowed);
+          }
+        } else if (stmt.type === "ExpressionStatement") {
+          const expr = unwrap(stmt.expression);
+          if (expr?.type === "AssignmentExpression" && expr.operator === "=") {
+            const rhs = unwrap(expr.right);
+            if (rhs && isSpawnCall(rhs, shadowed)) {
+              const ob: SpawnObligation = { call: rhs, resultVars: new Set(), childVars: new Set(), detachedVars: new Set(), tracked: false };
+              bindSpawnResult(active, expr.left, ob);
+              active.push(ob);
+            } else {
+              propagateSpawnAlias(active, expr.left, expr.right);
+            }
+            analyzeNested(expr.right, shadowed);
+          } else {
+            analyzeNested(stmt.expression, shadowed);
+          }
+        } else if (stmt.type === "TryStatement") {
+          const tryBody = isAstNode(stmt.block) ? ((stmt.block.body as AstNode[] | undefined) ?? []) : [];
+          const tryShadowed = new Set(shadowed);
+          for (const name of collectShadowedNamesInBlock(tryBody)) tryShadowed.add(name);
+          for (const ob of analyzeStatementList(tryBody, tryShadowed)) if (!ob.tracked) active.push(ob);
+          if (isAstNode(stmt.handler)) analyzeNested(stmt.handler, shadowed);
+          if (isAstNode(stmt.finalizer)) analyzeNested(stmt.finalizer, shadowed);
+        } else {
+          analyzeNested(stmt, shadowed);
+          if (stmt.type === "ReturnStatement" || stmt.type === "ThrowStatement" || stmt.type === "BreakStatement" || stmt.type === "ContinueStatement") {
+            active.length = 0;
+          }
+        }
+      }
+      return active;
+    };
+
+    analyzeStatementList(body, collectShadowedNamesInBlock(body));
+    for (const call of allSpawnCalls) {
+      if (!trackedSpawnCalls.has(call)) {
+        const line = source.slice(0, call.start as number).split("\n").length;
+        violations.push(`${file}:${line} calls spawnOwnedProcess without immediately tracking child and detached via trackChild`);
+      }
+    }
+  }
+  return violations.sort();
+}
+
+function isFeishuSdkPackage(spec: string | undefined): spec is string {
+  return spec !== undefined && (spec === FEISHU_SDK_PKG || spec.startsWith(`${FEISHU_SDK_PKG}/`));
+}
+
 function resolvesToFeishuSdk(file: string, spec: string | undefined): boolean {
-  if (!spec || (!spec.startsWith("./") && !spec.startsWith("../"))) return false;
-  const target = relative(REPO_ROOT, join(REPO_ROOT, dirname(file), spec)).split(sep).join("/");
-  return target === FEISHU_SDK_FILE || target === "src/daemon/feishu/sdk" || target === "src/daemon/feishu/sdk.js";
+  const target = resolveRelativeModule(file, spec);
+  return target !== null && (target === FEISHU_SDK_FILE || target === "src/daemon/feishu/sdk" || /^src\/daemon\/feishu\/sdk\.[cm]?[jt]s$/u.test(target));
 }
 
 function hasRuntimeImportSpecifiers(stmt: AstNode): boolean {
@@ -382,46 +1031,45 @@ function hasRuntimeImportSpecifiers(stmt: AstNode): boolean {
 function findFeishuSdkBoundaryViolations(sources: ReadonlyMap<string, string>): string[] {
   const violations: string[] = [];
   for (const [file, source] of sources) {
-    if (!source.includes(FEISHU_SDK_PKG) && !source.includes("/sdk")) continue;
+    if (!source.includes(FEISHU_SDK_PKG) && !source.includes("node-sdk") && !source.includes("/sdk")) continue;
     const { program, errors } = parseSync(file, source);
     if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
     const body = (program.body as unknown as AstNode[]) ?? [];
     for (const stmt of body) {
       if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type" && hasRuntimeImportSpecifiers(stmt)) {
         const spec = (stmt.source as { value?: string } | undefined)?.value;
-        if (spec === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} imports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+        if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) violations.push(`${file} imports ${spec} outside ${FEISHU_SDK_FILE}`);
         if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} statically imports ${FEISHU_SDK_FILE}; use dynamic import() so daemons without Feishu skip loading the SDK`);
       } else if (stmt.type === "ExportNamedDeclaration" && stmt.exportKind !== "type" && stmt.source) {
         const spec = (stmt.source as { value?: string } | undefined)?.value;
         const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
         if (specifiers.some((item) => item.exportKind !== "type")) {
-          if (spec === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} re-exports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+          if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) violations.push(`${file} re-exports ${spec} outside ${FEISHU_SDK_FILE}`);
           if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} statically re-exports ${FEISHU_SDK_FILE}`);
         }
       } else if (stmt.type === "ExportAllDeclaration" && stmt.exportKind !== "type") {
         const spec = (stmt.source as { value?: string } | undefined)?.value;
-        if (spec === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} re-exports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+        if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) violations.push(`${file} re-exports ${spec} outside ${FEISHU_SDK_FILE}`);
         if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} statically re-exports ${FEISHU_SDK_FILE}`);
       }
     }
-    const visit = (node: unknown): void => {
-      if (Array.isArray(node)) return node.forEach(visit);
-      if (!isAstNode(node)) return;
-      if (node.type === "ImportExpression" && isAstNode(node.source) && node.source.type === "Literal" && node.source.value === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) {
-        violations.push(`${file} dynamically imports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
-      } else if (node.type === "CallExpression" && isIdent(node.callee, "require")) {
-        const first = (node.arguments as AstNode[] | undefined)?.[0];
-        if (first?.type === "Literal" && typeof first.value === "string") {
-          if (first.value === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} requires ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
-          if (resolvesToFeishuSdk(file, first.value)) violations.push(`${file} requires ${FEISHU_SDK_FILE}`);
-        }
+    const loads = collectDynamicModuleLoads(program as unknown as AstNode);
+    for (const { spec, topLevel } of loads.imports) {
+      if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) {
+        violations.push(`${file} dynamically imports ${spec} outside ${FEISHU_SDK_FILE}`);
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "type" || key === "start" || key === "end") continue;
-        visit(value);
+      if (topLevel && resolvesToFeishuSdk(file, spec)) {
+        violations.push(`${file} eagerly imports ${FEISHU_SDK_FILE} at module top level; keep dynamic import() inside a lazy adapter function`);
       }
-    };
-    visit(program);
+    }
+    for (const spec of loads.requires) {
+      if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) {
+        violations.push(`${file} requires ${spec} outside ${FEISHU_SDK_FILE}`);
+      }
+      if (resolvesToFeishuSdk(file, spec)) {
+        violations.push(`${file} requires ${FEISHU_SDK_FILE}`);
+      }
+    }
   }
   return violations.sort();
 }
@@ -606,23 +1254,115 @@ describe("RESOURCE_REGISTRY structural guard", () => {
     expect([...RAW_CHILD_PROCESS_ALLOWLIST].filter((file) => !hits.includes(file))).toEqual([]);
   });
 
-  it("flags raw async child_process imports and requires while allowing type-only and sync imports", () => {
+  it("flags raw async child_process imports, re-exports, and requires while allowing type-only and sync imports", () => {
     const sample = new Map<string, string>([
       ["src/daemon/provider-manager/raw-exec.ts", 'import { execFile } from "node:child_process"; export const run = execFile;'],
       ["src/daemon/quota/raw-alias.ts", 'import { spawn as s } from "child_process"; export const run = s;'],
       ["src/vendors/codex/raw-ns.ts", 'import * as cp from "node:child_process"; export const run = cp.spawn;'],
       ["src/daemon/setup/raw-req.ts", 'const cp = require("node:child_process"); export const run = cp;'],
       ["src/daemon/watches/raw-dyn.ts", 'export const load = () => import("node:child_process");'],
+      ["src/daemon/provider-manager/raw-reexport-named.ts", 'export { execFile as rawExecFile } from "node:child_process";'],
+      ["src/daemon/provider-manager/raw-reexport-default.ts", 'export { default as cp } from "node:child_process";'],
+      ["src/daemon/provider-manager/raw-reexport-all.ts", 'export * from "node:child_process";'],
+      ["src/daemon/provider-manager/raw-reexport-ns.ts", 'export * as cp from "child_process";'],
+      ["src/daemon/provider-manager/raw-createreq.ts", 'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); export const run = () => req("node:child_process");'],
+      ["src/daemon/provider-manager/raw-createreq-alias.ts", 'import { createRequire as makeReq } from "module"; export const run = () => makeReq(import.meta.url)("child_process");'],
+      ["src/daemon/provider-manager/raw-createreq-ns.ts", 'import * as mod from "node:module"; const r = mod.createRequire(import.meta.url); export const run = () => r("node:child_process");'],
+      ["src/daemon/provider-manager/raw-builtin.ts", 'export const run = () => process.getBuiltinModule("node:child_process");'],
       ["src/daemon/provider-manager/ok-types.ts", 'import type { ChildProcess } from "node:child_process"; export type P = ChildProcess;'],
+      ["src/daemon/provider-manager/ok-reexport-types.ts", 'export type { ChildProcess } from "node:child_process"; export { type SpawnOptions, execFileSync } from "node:child_process";'],
       ["src/daemon/driver/ok-sync.ts", 'import { execFileSync, spawnSync } from "node:child_process"; export { execFileSync, spawnSync };'],
       ["src/daemon/driver/ok-comment.ts", '// import { execFile } from "node:child_process";\nexport const x = 1;'],
     ]);
     expect(findRawAsyncChildProcessModules(sample)).toEqual([
+      "src/daemon/provider-manager/raw-builtin.ts",
+      "src/daemon/provider-manager/raw-createreq-alias.ts",
+      "src/daemon/provider-manager/raw-createreq-ns.ts",
+      "src/daemon/provider-manager/raw-createreq.ts",
       "src/daemon/provider-manager/raw-exec.ts",
+      "src/daemon/provider-manager/raw-reexport-all.ts",
+      "src/daemon/provider-manager/raw-reexport-default.ts",
+      "src/daemon/provider-manager/raw-reexport-named.ts",
+      "src/daemon/provider-manager/raw-reexport-ns.ts",
       "src/daemon/quota/raw-alias.ts",
       "src/daemon/setup/raw-req.ts",
       "src/daemon/watches/raw-dyn.ts",
       "src/vendors/codex/raw-ns.ts",
+    ]);
+  });
+
+  it("tracks every production spawnOwnedProcess call via trackChild with its detached flag", () => {
+    const sources = new Map(productionSourceFiles().map((file) => [file, readFileSync(join(REPO_ROOT, file), "utf8")]));
+    expect(findUntrackedSpawnOwnedProcessCalls(sources)).toEqual([]);
+  });
+
+  it("flags untracked spawnOwnedProcess calls, missing detached flags, conditional tracking, await gaps, fake trackChild, and re-exports", () => {
+    const sample = new Map<string, string>([
+      [
+        "src/daemon/watches/ok-direct.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "watch:1", { detached }); return child; }',
+      ],
+      [
+        "src/daemon/watches/ok-try.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { let spawned; try { spawned = spawnOwnedProcess("echo", ["hi"]); } catch { return; } const { child, detached } = spawned; trackChild(child, "watch:2", { detached }); }',
+      ],
+      [
+        "src/daemon/provider-manager/untracked-probe.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; export function f() { return spawnOwnedProcess("echo", ["hi"]); }',
+      ],
+      [
+        "src/daemon/provider-manager/missing-detached.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x"); }',
+      ],
+      [
+        "src/daemon/provider-manager/wrong-detached.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const { child } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x", { detached: false }); }',
+      ],
+      [
+        "src/daemon/provider-manager/conditional-track.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f(ok: boolean) { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); if (ok) trackChild(child, "probe:x", { detached }); }',
+      ],
+      [
+        "src/daemon/provider-manager/await-gap.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export async function f() { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); await Promise.resolve(); trackChild(child, "probe:x", { detached }); }',
+      ],
+      [
+        "src/daemon/provider-manager/fake-track.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; function trackChild(_c: unknown, _p: string, _o: unknown) {} export function f() { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x", { detached }); }',
+      ],
+      [
+        "src/daemon/provider-manager/second-untracked.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f() { const a = spawnOwnedProcess("echo", ["1"]); trackChild(a.child, "probe:1", { detached: a.detached }); const b = spawnOwnedProcess("echo", ["2"]); return b.child; }',
+      ],
+      [
+        "src/daemon/provider-manager/reexport-spawn.ts",
+        'export { spawnOwnedProcess } from "../platform/index.ts";',
+      ],
+      [
+        "src/daemon/provider-manager/ns-untracked.ts",
+        'import * as plat from "../platform/index.ts"; export function f() { return plat.spawnOwnedProcess("echo", ["hi"]); }',
+      ],
+      [
+        "src/daemon/provider-manager/value-alias.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; export function f() { const fn = spawnOwnedProcess; return fn("echo", ["hi"]); }',
+      ],
+      [
+        "src/daemon/provider-manager/spread-override.ts",
+        'import { spawnOwnedProcess } from "../platform/index.ts"; import { trackChild } from "../process-ledger.ts"; export function f(extra: Record<string, boolean>) { const { child, detached } = spawnOwnedProcess("echo", ["hi"]); trackChild(child, "probe:x", { detached, ...extra }); }',
+      ],
+    ]);
+    expect(findUntrackedSpawnOwnedProcessCalls(sample)).toEqual([
+      "src/daemon/provider-manager/await-gap.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/conditional-track.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/fake-track.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/missing-detached.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/ns-untracked.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/reexport-spawn.ts re-exports spawnOwnedProcess outside src/daemon/platform/",
+      "src/daemon/provider-manager/second-untracked.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/spread-override.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/untracked-probe.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
+      "src/daemon/provider-manager/value-alias.ts:1 passes or aliases spawnOwnedProcess as a value instead of calling and tracking it directly",
+      "src/daemon/provider-manager/wrong-detached.ts:1 calls spawnOwnedProcess without immediately tracking child and detached via trackChild",
     ]);
   });
 
@@ -631,20 +1371,101 @@ describe("RESOURCE_REGISTRY structural guard", () => {
     expect(findFeishuSdkBoundaryViolations(sources)).toEqual([]);
   });
 
-  it("flags direct Feishu SDK imports and static sdk.ts runtime imports while allowing type-only and dynamic imports", () => {
+  it("does not load @larksuiteoapi/node-sdk or feishu/sdk.ts at runtime when starting a daemon without Feishu configured", { timeout: 25_000 }, async () => {
+    const probeScript = [
+      'import { createRequire, registerHooks } from "node:module";',
+      'import { mkdtempSync, rmSync } from "node:fs";',
+      'import { tmpdir } from "node:os";',
+      'import { join } from "node:path";',
+      'import { pathToFileURL } from "node:url";',
+      'const seen = [];',
+      'const isSdkSpec = (spec) => spec === "@larksuiteoapi/node-sdk" || spec.startsWith("@larksuiteoapi/node-sdk/");',
+      'const isSdkUrl = (url) => {',
+      '  const lower = url.toLowerCase();',
+      '  return lower.includes("@larksuiteoapi/node-sdk") || lower.includes("@larksuiteoapi+node-sdk") || /\\/src\\/daemon\\/feishu\\/sdk(?:\\.[cm]?[jt]s)?(?:[?#]|$)/.test(lower);',
+      '};',
+      'registerHooks({',
+      '  resolve(specifier, context, nextResolve) {',
+      '    const res = nextResolve(specifier, context);',
+      '    if (isSdkSpec(specifier) || isSdkUrl(res.url)) seen.push(`resolve:${specifier}->${res.url}`);',
+      '    return res;',
+      '  },',
+      '  load(url, context, nextLoad) {',
+      '    if (isSdkUrl(url)) seen.push(`load:${url}`);',
+      '    return nextLoad(url, context);',
+      '  },',
+      '});',
+      'const root = process.cwd();',
+      'const { startDaemon } = await import(pathToFileURL(join(root, "src/daemon/daemon.ts")).href);',
+      'const { ENV_HOME, ENV_PORT, VENDOR_LIST } = await import(pathToFileURL(join(root, "src/shared/index.ts")).href);',
+      'const dir = mkdtempSync(join(tmpdir(), "bw-sdk-"));',
+      'try {',
+      '  const env = { ...process.env, [ENV_HOME]: join(dir, "h"), [ENV_PORT]: "0" };',
+      '  for (const { id, cli } of VENDOR_LIST) env[cli.envVar] = join(dir, `missing-${id}`);',
+      '  const daemon = await startDaemon({ userHome: join(dir, "u"), env, log: () => {} });',
+      '  await daemon.stop();',
+      '} finally {',
+      '  rmSync(dir, { recursive: true, force: true });',
+      '}',
+      'await new Promise((resolve) => setImmediate(resolve));',
+      'const beforeExplicitLoad = [...seen];',
+      'const req = createRequire(import.meta.url);',
+      'const cjsCacheBefore = Object.keys(req.cache).filter((key) => key.toLowerCase().includes("larksuiteoapi"));',
+      'await import(pathToFileURL(join(root, "src/daemon/feishu/sdk.ts")).href);',
+      'const afterExplicitLoad = [...seen];',
+      'process.stdout.write(`\\n__FEISHU_LAZY_PROBE__=${JSON.stringify({ beforeExplicitLoad, cjsCacheBefore, afterExplicitLoad })}\\n`);',
+    ].join("\n");
+
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of PARENT_SESSION_ENV) delete env[key];
+    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", probeScript], {
+      cwd: REPO_ROOT,
+      env,
+      timeout: 20_000,
+    });
+    const line = stdout.split("\n").find((entry) => entry.startsWith("__FEISHU_LAZY_PROBE__="));
+    expect(line, `missing probe output in stdout:\n${stdout}`).toBeDefined();
+    const result = JSON.parse(line!.slice("__FEISHU_LAZY_PROBE__=".length)) as {
+      beforeExplicitLoad: string[];
+      cjsCacheBefore: string[];
+      afterExplicitLoad: string[];
+    };
+    expect(result.beforeExplicitLoad).toEqual([]);
+    expect(result.cjsCacheBefore).toEqual([]);
+    expect(result.afterExplicitLoad.some((entry) => entry.toLowerCase().includes("feishu/sdk"))).toBe(true);
+    expect(result.afterExplicitLoad.some((entry) => entry.toLowerCase().includes("larksuiteoapi"))).toBe(true);
+  });
+
+  it("flags direct/subpath Feishu SDK imports, createRequire, static sdk.ts imports, and eager top-level dynamic imports while allowing lazy adapters", () => {
     const sample = new Map<string, string>([
       ["src/daemon/feishu/sdk.ts", 'import * as lark from "@larksuiteoapi/node-sdk"; export const ok = lark;'],
       ["src/daemon/feishu/context.ts", 'import type { registerFeishuApp } from "./sdk.ts"; export const load = async () => (await import("./sdk.ts")).createFeishuSdkTransport;'],
       ["src/daemon/feishu/bad-pkg.ts", 'import * as lark from "@larksuiteoapi/node-sdk"; export const x = lark;'],
+      ["src/daemon/feishu/bad-subpath-import.ts", 'import * as lark from "@larksuiteoapi/node-sdk/lib/index.js"; export const x = lark;'],
+      ["src/daemon/feishu/bad-subpath-reexport.ts", 'export { Client } from "@larksuiteoapi/node-sdk/lib/index.js";'],
+      ["src/daemon/feishu/bad-subpath-dyn.ts", 'export const load = () => import("@larksuiteoapi/node-sdk/lib/index.js");'],
+      ["src/daemon/feishu/bad-createreq.ts", 'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); export const load = () => req("@larksuiteoapi/node-sdk");'],
+      ["src/daemon/feishu/bad-createreq-subpath.ts", 'import * as mod from "module"; export const load = () => mod.createRequire(import.meta.url)("@larksuiteoapi/node-sdk/lib/index.js");'],
       ["src/daemon/feishu/bad-static.ts", 'import { createFeishuSdkTransport } from "./sdk.ts"; export const x = createFeishuSdkTransport;'],
       ["src/daemon/feishu/bad-reexport.ts", 'export { createFeishuSdkTransport } from "./sdk.ts";'],
+      ["src/daemon/feishu/bad-top-level-dyn.ts", 'void import("./sdk.ts"); export const x = 1;'],
+      ["src/daemon/feishu/bad-top-level-iife.ts", 'void (async () => { await import("./sdk.js"); })(); export const x = 1;'],
       ["src/daemon/daemon.ts", 'import { registerFeishuApp } from "./feishu/sdk.ts"; export const x = registerFeishuApp;'],
+      ["src/daemon/bad-daemon-top-dyn.ts", 'export const sdkPromise = import("./feishu/sdk.ts");'],
     ]);
     expect(findFeishuSdkBoundaryViolations(sample)).toEqual([
+      "src/daemon/bad-daemon-top-dyn.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
       "src/daemon/daemon.ts statically imports src/daemon/feishu/sdk.ts; use dynamic import() so daemons without Feishu skip loading the SDK",
+      "src/daemon/feishu/bad-createreq-subpath.ts requires @larksuiteoapi/node-sdk/lib/index.js outside src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-createreq.ts requires @larksuiteoapi/node-sdk outside src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-pkg.ts imports @larksuiteoapi/node-sdk outside src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-reexport.ts statically re-exports src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-static.ts statically imports src/daemon/feishu/sdk.ts; use dynamic import() so daemons without Feishu skip loading the SDK",
+      "src/daemon/feishu/bad-subpath-dyn.ts dynamically imports @larksuiteoapi/node-sdk/lib/index.js outside src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-subpath-import.ts imports @larksuiteoapi/node-sdk/lib/index.js outside src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-subpath-reexport.ts re-exports @larksuiteoapi/node-sdk/lib/index.js outside src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-top-level-dyn.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
+      "src/daemon/feishu/bad-top-level-iife.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
     ]);
   });
 

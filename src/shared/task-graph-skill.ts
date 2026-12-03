@@ -1,5 +1,5 @@
 import { ASK_CARD_WHERE, TASK_GRAPH_CREATE_JSON_HINT, TASK_GRAPH_PATCH_JSON_HINT } from "./hub.ts";
-import { HANDOFF_NOTE_MAX_CHARS, HANDOFF_TOTAL_MAX_CHARS, TAKEOVER_PREDECESSORS_MAX } from "./limits.ts";
+import { HANDOFF_NOTE_MAX_CHARS, HANDOFF_TOTAL_MAX_CHARS, STEP_SLOT_NAME_MAX_CHARS, TAKEOVER_PREDECESSORS_MAX } from "./limits.ts";
 import { HUB_COMMAND as HUB } from "./names.ts";
 import { skillNameOf } from "./skill-names.ts";
 import { formatGraphLimitsHelp } from "./hub-limits.ts";
@@ -27,7 +27,7 @@ export function taskGraphSkillBody(): string {
 - **按会话边界拆步骤**：同一个上下文能一口气做完的活留在同一步里，不要为了拆而拆；需要中途停下确认、拆分互不干扰的独立目标、换模型或隔离核对，或单步上下文装不下时，再拆成多步。
 - **默认一条线，同线共用工作目录和分支**：\`steps\` 里不写 \`deps\` 默认按书写顺序串成一条线；单线上下游默认接手同一个 git worktree 和同一条分支（不用重跑准备命令，未提交改动也在；要提 PR 的整条线共用一个）。互不依赖的活才并行（写 \`deps: []\` 或前置步骤的 \`key\`）：分叉步骤默认基于上游分支新开 worktree（要从主干重开传 \`"base": "main"\`）；多路合流时后台自动拼接各路交棒（总上限 ${HANDOFF_TOTAL_MAX_CHARS.toLocaleString("en-US")} 字均分、单路最多 ${HANDOFF_NOTE_MAX_CHARS.toLocaleString("en-US")} 字，超长完整汇报自动落盘到启动目录 \`upstream/<stepKey>.md\` 并附路径）。
 - **每步自带职责与模型配置**：每步写 \`key\`、\`title\`、\`brief\`（一两句本步职责；上一步交棒后台自动转交，不用手抄），按需配 \`role\`（项目角色名，派发时锁最新版）、\`vendor\`、\`model\`、\`effort\`、\`readonly\`、\`caps\`（\`"inherit"\` 默认照项目设置、\`"none"\` 不带、\`"custom"\` 配 \`allow: ["mcp:<名>", "skill:<名>"]\`；patch 时 \`caps: null\` 恢复默认）、\`maxTime\`（如 \`"45m"\`，默认 \`30m\`）、\`confirm: true\`、\`review: true\`、\`base\`（普通步骤只能写 \`"main"\`，从主干重开；审查步骤写被审分支）。
-- **本机同时只能跑一个的步骤**（如独占端口、设备）：写同一个 \`"slot": "<名额>"\`（小写字母、数字、-）。同名名额本机所有项目同时只放一步，其余排队，\`${HUB} graph show\` 写明第几位、前面是谁；占着的步骤停下且没有后台命令时，排第一的自动开工。
+- **本机同时只能跑一个的步骤**（如独占端口、设备）：写同一个 \`"slot": "<名额>"\`（小写字母、数字、-，最多 ${STEP_SLOT_NAME_MAX_CHARS} 字）。同名名额本机所有项目同时只放一步，其余排队，\`${HUB} graph show\` 写明第几位、前面是谁；占着的步骤停下且没有后台命令时，排第一的自动开工。
 - **下一步开始前要审的结果**（比如方案或用户要求先看的效果）：给产出它的步骤标 \`"confirm": true\`，把之后的步骤也一并建好。Worker 汇报“做完了”且无偏离时，系统把汇报和文件交给你，Worker 原会话保留。通过用 \`${HUB} graph done <步骤>\`，打回用 \`${HUB} worker send <编号> --stdin\`。确实需要用户决定时，再用 \`${HUB} ask --node <步骤>\`，卡片默认提供「通过 / 打回」，并带上本步的交付物。用户通过后自动收工并推进下游；没有下游时通知你。打回意见直接发给原 Worker，改完再次交你审。
 - **可选的独立审查步骤**：仅在用户要求或项目自身规矩需要独立审查时，再加审查步骤（设 \`"review": true\`，需要指定模型或换另一家时填 \`vendor\`/\`model\`；后台自动前置独立审查说明，\`brief\` 里写明重点关注的区域或复审要点）：
   审查只查不修，由代码保证：审查 Worker 在 detached 检出的独立目录里干活，推不上去，也不能 \`--no-worktree\`。审查和修复开工时自动对齐最新提交，不用在 \`brief\` 里写检出命令。被审分支默认是唯一上一步的分支；单步审查图、多路合流后的审查、上一步在主文件夹里干的，给审查步骤写 \`"base": "<被审分支>"\`，否则报错。结论只有 PASS 和 FAIL，并写明验证提交号。判 PASS 后后台核对被审分支、远端和 PR 在审查期间没被动过才放行；判 FAIL 步骤停在 \`waiting\` 等你处理（加修复步骤接手实现的目录和分支，修完再加复审）。
@@ -40,7 +40,7 @@ export function taskGraphSkillBody(): string {
   - 回答问题或不认可偏离打回重做：\`${HUB} worker send <编号> --stdin\`；
   - 你决定不了、要用户拍板的事：用 \`${HUB} ask --node <步骤> [--option <选项>...] [--recommended <选项>] [--file [标签=]路径...] --stdin\` 把拍板卡挂在该步骤上（${ASK_CARD_WHERE}）；普通步骤的定案与意见直接发给未收工的 Worker；检查点按上面的通过和打回规则处理。定案记在步骤上。用户若在聊天里口头答复，用 \`${HUB} graph decide <步骤> --choice <选项> [--note <说明>]\` 记下，效果相同；
   - 认可偏离或你已手动完成：\`${HUB} graph done <步骤> [--stdin]\` 放行（正文作为补充转交给下一步）；
-  - **换人接手**（出错、额度用完、对话太长、厂商不可用或该换一家）：直接 \`${HUB} worker start --node <步骤> [--vendor …] [--model …] [--effort …] [--stdin]\`。还挂着的旧 Worker 自动收工且步骤不标完成；新 Worker 自动继承职责、审查清单、上游交棒、前任的工作目录与分支，以及最近 ${TAKEOVER_PREDECESSORS_MAX} 个前任的汇报、最后的文字、最后几步操作和原始记录路径，并把新的厂商/模型写回步骤。
+  - **换人接手**（出错、额度用完、对话太长、厂商不可用或该换一家）：直接 \`${HUB} worker start --node <步骤> [--role …] [--vendor …] [--model …] [--effort …] [--stdin]\`。还挂着的旧 Worker 自动收工且步骤不标完成；新 Worker 自动继承职责、审查清单、上游交棒、前任的工作目录与分支，以及最近 ${TAKEOVER_PREDECESSORS_MAX} 个前任的汇报、最后的文字、最后几步操作和原始记录路径，并把新的厂商/模型写回步骤。
 - 若步骤明确需要 Computer Use，且厂商和系统支持，可在步骤设置 \`noOuterSandbox: true\`，同时用 \`caps: "custom"\` 和 \`allow\` 明确挂载该能力。Worker 等用户在工作台确认后才开工。Computer Use 控制每个应用前都要等用户在工作台确认；用户拒绝时，换个办法或汇报。
 - **计划变了**：随时 \`${HUB} graph patch\`（用 \`addSteps\`、\`updateSteps\`、\`removeSteps\`、\`skipSteps\`、\`doneSteps\` 或更新 \`goal\`；在干或已完成的步骤不能直接 \`updateSteps\`）。原本没建图、做着发现需要分段推进的，随时补建一张图。
 - **交付在图的最后一行**：图里画的步骤都做完时，你会收到交付单（各步结果、改动文件名单与最后一步交棒）。如还需按用户要求或项目约定补充步骤，仍可用 \`${HUB} graph patch\`。核对结果并按项目约定交付后，用 \`${HUB} graph finish\` 收尾（交付摘要自动同步给总助）。若交付本身需要独立处理，也可以画一个没有 \`brief\` 的最后步骤。

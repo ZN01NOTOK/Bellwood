@@ -163,4 +163,17 @@ describe("HUB_MANUAL completeness", () => {
       expect(renderHubManual("pm", vendor), vendor).toContain(rule);
     }
   });
+
+  it("documents memory tags, resident/entry caps, action-triggered index entries, and role selection in the PM manual", () => {
+    const pmManual = renderHubManual("pm", "claude");
+    expect(pmManual).toContain("6 KB");
+    expect(pmManual).toContain("300 B");
+    expect(pmManual).toContain("`- [rule]`");
+    expect(pmManual).toContain("`- [index]`");
+    expect(pmManual).toContain("`- [until YYYY-MM-DD]`");
+    expect(pmManual).toContain("做什么前先读");
+    expect(pmManual).toContain("有匹配角色时派活传 `--role <名>` 或步骤写 `role`");
+    expect(pmManual).not.toContain("上限：");
+    expect(pmManual).not.toContain("\u00b7");
+  });
 });

@@ -12,10 +12,16 @@ import {
   ASK_BODY_MAX_CHARS,
   MAX_GATE_QUESTION_CHARS,
   MAX_GATE_SUMMARY_CHARS,
+  MAX_PERSONA_BYTES,
   MAX_STEP_BRIEF_CHARS,
   MAX_TASK_BYTES,
+  MEMORY_ENTRY_MAX_BYTES,
+  MEMORY_HEADING_MAX_BYTES,
+  MEMORY_RESIDENT_MAX_BYTES,
   ROUTER_QUESTION_MAX_CHARS,
   ROUTER_REPORT_SUMMARY_MAX_CHARS,
+  STEP_SLOT_NAME_MAX_CHARS,
+  WORKER_ROLES_MAX_PER_PROJECT,
 } from "./limits.ts";
 import { HUB_COMMANDS } from "./hub.ts";
 import { taskGraphSkillBody } from "./task-graph-skill.ts";
@@ -83,6 +89,25 @@ describe("hubLimitsHelpLine", () => {
     expect(line).toContain(`问题第一行 ${ROUTER_QUESTION_MAX_CHARS} 字`);
     expect(line).toContain(`提问背景 ${ASK_BODY_MAX_CHARS} 字`);
     expect(line).toContain(`步骤拍板卡背景 ${MAX_GATE_SUMMARY_CHARS} 字`);
+    expect(line).not.toContain("旧用法 router ask");
+  });
+
+  it("exposes resident 6 KB / entry 300 B / heading 60 B and role count 12 on memory.set & role.set while preserving 32 KB storage cap on memory.text", () => {
+    expect(HUB_LIMITS["memory.text"].max).toBe(MAX_PERSONA_BYTES);
+    expect(HUB_LIMITS["memory.text"].commands).toEqual([]);
+
+    const memLine = hubLimitsHelpLine("memory.set")!;
+    expect(memLine).toContain(`常驻记忆 ${MEMORY_RESIDENT_MAX_BYTES / 1024} KB`);
+    expect(memLine).toContain(`单条记忆 ${MEMORY_ENTRY_MAX_BYTES} 字节`);
+    expect(memLine).toContain(`记忆标题 ${MEMORY_HEADING_MAX_BYTES} 字节`);
+    expect(memLine).not.toContain("32 KB");
+
+    const roleLine = hubLimitsHelpLine("role.set")!;
+    expect(roleLine).toContain(`常驻记忆 ${MEMORY_RESIDENT_MAX_BYTES / 1024} KB`);
+    expect(roleLine).toContain(`单条记忆 ${MEMORY_ENTRY_MAX_BYTES} 字节`);
+    expect(roleLine).toContain(`记忆标题 ${MEMORY_HEADING_MAX_BYTES} 字节`);
+    expect(roleLine).toContain(`活跃角色 ${WORKER_ROLES_MAX_PER_PROJECT} 个`);
+    expect(roleLine).not.toContain("32 KB");
   });
 
   it("returns null for a command without limits and a line for every command a rule names", () => {
@@ -142,7 +167,10 @@ describe("splitAskCardText", () => {
 });
 
 describe("unchanged shipped text", () => {
-  it("keeps the Task Graph manual's handoff limits worded as before", () => {
-    expect(taskGraphSkillBody()).toContain("总上限 12,000 字均分、单路最多 4,000 字");
+  it("keeps the Task Graph manual's handoff limits worded as before and documents slot length and takeover --role", () => {
+    const body = taskGraphSkillBody();
+    expect(body).toContain("总上限 12,000 字均分、单路最多 4,000 字");
+    expect(body).toContain(`最多 ${STEP_SLOT_NAME_MAX_CHARS} 字`);
+    expect(body).toContain("worker start --node <步骤> [--role …]");
   });
 });

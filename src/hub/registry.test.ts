@@ -6,7 +6,9 @@ import { AGENT_SEAT_KINDS } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
 import { HUB_COMMANDS, HUB_EXIT } from "../shared/hub.ts";
-import { HUB_ERROR_SUGGESTIONS_MAX } from "../shared/limits.ts";
+import { HUB_ERROR_SUGGESTIONS_MAX, MEMORY_UNTIL_MAX_DAYS } from "../shared/limits.ts";
+import { parseLocalDay } from "../shared/memory.ts";
+import { agentMemoryWriteVerdict } from "../shared/memory-audit.ts";
 import { taskGraphSkillBody } from "../shared/task-graph-skill.ts";
 import { runHub } from "./cli.ts";
 import {
@@ -154,6 +156,38 @@ describe("S1: progressive-disclosure help and exact scoping", () => {
     const res = await invokeHub(["help", "graph"]);
     expect(res.code).toBe(HUB_EXIT.ok);
     expect(res.stdout).toBe(taskGraphSkillBody());
+  });
+
+  it("keeps memory, role, watch, dispatch, and full-help heredoc guidance consistent with validators", async () => {
+    const memHelp = await invokeHub(["help", "memory"]);
+    expect(memHelp.code).toBe(HUB_EXIT.ok);
+    expect(memHelp.stdout).toContain("- [rule]");
+    expect(memHelp.stdout).toContain("- [index]");
+    expect(memHelp.stdout).toContain(`${MEMORY_UNTIL_MAX_DAYS} 天内`);
+    expect(memHelp.stdout).toContain("做什么前先读");
+    expect(memHelp.stdout).toContain("分步缩减");
+    expect(memHelp.stdout).toContain("常驻记忆 6 KB");
+    expect(memHelp.stdout).not.toContain("32 KB");
+
+    const roleHelp = await invokeHub(["help", "role"]);
+    expect(roleHelp.code).toBe(HUB_EXIT.ok);
+    expect(roleHelp.stdout).toContain("何时选用");
+    expect(roleHelp.stdout).toContain("不含括号");
+    expect(roleHelp.stdout).toContain("活跃角色 12 个");
+    expect(roleHelp.stdout).not.toContain("32 KB");
+
+    const watchHelp = await invokeHub(["help", "watch"]);
+    expect(watchHelp.code).toBe(HUB_EXIT.ok);
+    expect(watchHelp.stdout).toMatch(/--after[^\n]*24h/);
+
+    const dispatchHelp = await invokeHub(["help", "dispatch"]);
+    expect(dispatchHelp.code).toBe(HUB_EXIT.ok);
+    expect(dispatchHelp.stdout).toContain("--project <projectId>");
+
+    const full = renderFullHelp();
+    const exampleMatch = /memory set --stdin <<'EOF'\n([^\n]+)\nEOF/u.exec(full);
+    expect(exampleMatch).not.toBeNull();
+    expect(agentMemoryWriteVerdict("", exampleMatch![1]!, parseLocalDay("2026-12-03")!)).toEqual({ ok: true });
   });
 });
 

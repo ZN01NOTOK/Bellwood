@@ -81,7 +81,8 @@ export async function runAcpPromptTurn(
     const isCancelledRpc =
       (err instanceof RequestError && err.code === -32800) ||
       st.turnInterrupted ||
-      st.stopRequested;
+      st.stopRequested ||
+      st.steerInterruptPending;
     if (isCancelledRpc) {
       finishAcpTurn(host, st, proc, batch, {
         ok: false,
@@ -118,9 +119,18 @@ function finishAcpTurn(
   const settled = st.inFlight.length > 0 ? [...st.inFlight] : [batch];
   st.inFlight = [];
   st.selfTurn = false;
+  const wasUserStop = st.stopRequested;
+  const isSteer =
+    outcome.interrupted &&
+    st.steerInterruptPending &&
+    !wasUserStop &&
+    proc.closing !== "shutdown" &&
+    !host.isShuttingDown();
   st.turnInterrupted = false;
   st.stopRequested = false;
+  st.steerInterruptPending = false;
   st.cancelSent = false;
+  if (isSteer) st.steerNote = true;
 
   const event: Extract<DriverEvent, { type: "turn.ended" }> = {
     type: "turn.ended",
@@ -131,6 +141,7 @@ function finishAcpTurn(
     ...(proc.closing === "shutdown" && (!outcome.ok || outcome.interrupted)
       ? { shutdown: true as const }
       : {}),
+    ...(isSteer ? { supersededBySteer: true as const } : {}),
     ...(outcome.error ? { error: outcome.error } : {}),
     at: outcome.at,
   };
@@ -168,6 +179,6 @@ function finishAcpTurn(
   if (!proc.closing) clearKillTimer(proc);
   host.emit(st.id, event);
   host.resolveInterrupt(st);
-  host.afterTurn(st, proc);
+  host.afterTurn(st, proc, { afterUserStop: wasUserStop });
   host.settled(st);
 }

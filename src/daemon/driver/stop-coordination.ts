@@ -7,7 +7,10 @@ export interface StoppableSessionState<TProc extends StoppableProc, TBatch exten
   proc: TProc | null;
   inFlight: TBatch[];
   stopRequested: boolean;
+  stopEpoch?: number;
   turnInterrupted: boolean;
+  steerInterruptPending?: boolean;
+  steerNote?: boolean;
   starting: Promise<void> | null;
   interruptTimer: NodeJS.Timeout | null;
   interruptWaiters: Array<() => void>;
@@ -38,6 +41,9 @@ export async function coordinateSessionInterrupt<
   st: TState,
   callbacks: StopCoordinationCallbacks<TProc, TState>,
 ): Promise<void> {
+  st.stopEpoch = (st.stopEpoch ?? 0) + 1;
+  st.steerInterruptPending = false;
+  st.steerNote = false;
   callbacks.dropPendingUsers(st);
   for (;;) {
     const proc = st.proc;
@@ -55,6 +61,7 @@ export async function coordinateSessionInterrupt<
       return;
     }
     if (proc.closing !== null) {
+      if (proc.closing === "interrupt") st.stopRequested = true;
       await proc.exited;
       return;
     }

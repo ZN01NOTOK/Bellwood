@@ -1,5 +1,5 @@
 import { isSideChatWorkerRow } from "./kind.ts";
-import type { AgentSessionRow, SessionId, WorkerId } from "../../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, MessageId, SessionId, WorkerId } from "../../../shared/domain.ts";
 import type { DriverEvent } from "../../../shared/driver.ts";
 import { CHECKLIST_REMINDER_SQL } from "../checklist-reminders.ts";
 import type { Pending } from "../context.ts";
@@ -32,6 +32,101 @@ function clearMaxTimeIfIdle(w: WorkersCtx, workerId: WorkerId): void {
 function markTurnStart(w: WorkersCtx, session: AgentSessionRow, workerId: WorkerId, directChat: boolean): void {
   w.turnStarts.set(session.id, maxMessageId(w));
   if (!directChat) ensureTurnMaxTime(w, workerId);
+}
+
+// Carry PM reporting obligation across cancel-and-continue when a direct chat steers a PM turn.
+function markSupersededPmTurnIn(w: WorkersCtx, conversationId: number, messageIds: readonly number[]): void {
+  if (messageIds.length === 0) return;
+  const afterId = maxMessageId(w);
+  for (const id of messageIds) {
+    w.db.run(
+      `UPDATE messages
+       SET meta = json_set(COALESCE(meta, '{}'), '$.supersededBySteer', json('true'), '$.supersededAfterId', CAST(? AS INTEGER))
+       WHERE id = ? AND conversation_id = ? AND sender = 'pm'`,
+      afterId,
+      id,
+      conversationId,
+    );
+  }
+}
+
+function unreportedSteeredPmTurnId(
+  w: WorkersCtx,
+  worker: { id: WorkerId; worker_conversation_id: number; pm_conversation_id: number },
+): MessageId | null {
+  const latest = w.db.get<{ id: MessageId; after_id: number }>(
+    `SELECT id, COALESCE(CAST(json_extract(meta, '$.supersededAfterId') AS INTEGER), id) AS after_id
+     FROM messages
+     WHERE conversation_id = ? AND sender = 'pm' AND status = 'stopped'
+       AND json_extract(meta, '$.supersededBySteer') = 1
+     ORDER BY id DESC LIMIT 1`,
+    worker.worker_conversation_id,
+  );
+  if (latest === undefined) return null;
+  const reported = w.db.get(
+    `SELECT 1 AS x FROM messages
+     WHERE conversation_id = ? AND worker_id = ? AND kind = 'worker' AND id > ?
+       AND json_extract(meta, '$.event') IN ('report', 'turn_failed', 'ended')
+     LIMIT 1`,
+    worker.pm_conversation_id,
+    worker.id,
+    latest.after_id,
+  );
+  return reported === undefined ? latest.id : null;
+}
+
+function hasUnreportedSteeredPmTurn(
+  w: WorkersCtx,
+  worker: { id: WorkerId; worker_conversation_id: number; pm_conversation_id: number },
+): boolean {
+  return unreportedSteeredPmTurnId(w, worker) !== null;
+}
+
+function hasExecutableWorkerMessage(w: WorkersCtx, conversationId: ConversationId): boolean {
+  return (
+    w.db.get(
+      `SELECT 1 AS x FROM messages
+       WHERE conversation_id = ? AND sender IN ('user', 'pm')
+         AND status IN ('queued', 'delivered', 'processing')
+       LIMIT 1`,
+      conversationId,
+    ) !== undefined
+  );
+}
+
+export function settleOrphanedSteeredPmTurnIn(
+  w: WorkersCtx,
+  p: Pending,
+  session: AgentSessionRow,
+  opts: { reason: string; turnMessageId?: MessageId | null; messageIds?: MessageId[] },
+): boolean {
+  if (session.role !== "worker" || session.workerId === null || session.conversationId === null || isSideChatWorkerRow(w.db, session.workerId)) {
+    return false;
+  }
+  const worker = workerRow(w, session.workerId);
+  if (worker === null || worker.status !== "open" || notStarted(worker)) return false;
+  const steeredPmId = unreportedSteeredPmTurnId(w, worker);
+  if (steeredPmId === null) return false;
+  const activity = w.sessions.liveOf(session.id).activity;
+  if (activity === "working" || activity === "background" || activity === "preparing") return false;
+  if (w.options.turns.runningTurnOf(session.id) !== null || w.backgroundWaits.waitOf(session.id) !== null) return false;
+  if (hasExecutableWorkerMessage(w, worker.worker_conversation_id)) return false;
+  p.after.push(() => { w.turnStarts.delete(session.id); });
+  clearMaxTimeIn(w, p, worker.worker_conversation_id);
+  insertTurnFailed(w, p, worker, opts.turnMessageId ?? steeredPmId, opts.messageIds ?? [], opts.reason);
+  return true;
+}
+
+export function settleStoppedSteeredPmTurnIn(w: WorkersCtx, p: Pending, session: AgentSessionRow): boolean {
+  return settleOrphanedSteeredPmTurnIn(w, p, session, { reason: TURN_STOPPED });
+}
+
+function isDirectChatTurn(
+  w: WorkersCtx,
+  worker: { id: WorkerId; worker_conversation_id: number; pm_conversation_id: number },
+  ids: readonly number[],
+): boolean {
+  return isDirectChat(w, worker.worker_conversation_id, ids) && !hasUnreportedSteeredPmTurn(w, worker);
 }
 
 function withoutChecklistInputs<E extends DriverEvent>(w: WorkersCtx, event: E): E {
@@ -84,7 +179,7 @@ function onTurnOutcome(
   const waiting = w.backgroundWaits.waitOf(session.id);
   const ids = event.messageIds ?? [];
   const directInput = isDirectChat(w, worker.worker_conversation_id, ids);
-  const directChat = directInput || (ids.length === 0 && waiting?.directChat === true);
+  const directChat = isDirectChatTurn(w, worker, ids) || (ids.length === 0 && waiting?.directChat === true);
   const reply = outcome.event === "report"
     ? reportMessageOf(w, turn?.replyMessageId ?? null) ??
       (settlement?.previousRun && facts != null ? lastAgentTextMessage(w, session.id, facts.turnStart) : null)
@@ -158,6 +253,12 @@ export function settleTurn(
   }
   if (settled.turn.outcome === "empty_recovery") return reportEmptyRecovery(w, p, session, session.workerId, settled);
   const event = withoutChecklistInputs(w, input);
+  if (event.supersededBySteer === true) {
+    markSupersededPmTurnIn(w, worker.worker_conversation_id, event.messageIds);
+    w.backgroundWaits.releaseIn(p, session.id, { kind: "continued" });
+    p.after.push(() => { w.turnStarts.delete(session.id); });
+    return;
+  }
   const outcome = turnOutcome(event);
   if (outcome === null) return;
   onTurnOutcome(w, p, session, session.workerId, event, outcome, facts, { settled, previousRun });
@@ -180,17 +281,19 @@ export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessio
   }
   if (event.type === "message.delivered") {
     // Messages delivered mid-turn do not start a new turn, because earlier text in this turn still belongs to the report.
-    if (event.midTurn !== true) markTurnStart(w, session, workerId, isDirectChat(w, conversationId, event.messageIds));
+    if (event.midTurn !== true) markTurnStart(w, session, workerId, isDirectChatTurn(w, worker, event.messageIds));
     return;
   }
   if (event.type === "message.processing") {
     if ((event === input || event.messageIds.length > 0) && !w.turnStarts.has(session.id)) {
-      markTurnStart(w, session, workerId, isDirectChat(w, conversationId, event.messageIds));
+      markTurnStart(w, session, workerId, isDirectChatTurn(w, worker, event.messageIds));
     }
     return;
   }
   if (event.type === "message.cancelled" || event.type === "message.requeued") {
-    if (event.type === "message.cancelled") clearMaxTimeIfIdle(w, workerId);
+    if (event.type === "message.cancelled" && !settleStoppedSteeredPmTurnIn(w, p, session)) {
+      clearMaxTimeIfIdle(w, workerId);
+    }
     return;
   }
   if (event.type === "turn.started") {
@@ -198,10 +301,16 @@ export function afterDriverEvent(w: WorkersCtx, p: Pending, session: AgentSessio
     return;
   }
   if (event.type !== "session.exited" && event.type !== "driver.error") return;
+  if (event.type === "session.exited" && event.supersededBySteer === true) {
+    markSupersededPmTurnIn(w, conversationId, event.messageIds);
+    w.backgroundWaits.releaseIn(p, session.id, { kind: "continued" });
+    p.after.push(() => { w.turnStarts.delete(session.id); });
+    return;
+  }
   const outcome = turnOutcome(event);
   if (event.type === "session.exited" && event.reason !== "shutdown") {
     const { reason } = event;
-    const followupNotifiesPm = outcome?.event === "turn_failed" && !isDirectChat(w, conversationId, event.messageIds);
+    const followupNotifiesPm = outcome?.event === "turn_failed" && !isDirectChatTurn(w, worker, event.messageIds);
     const release: WaitRelease = followupNotifiesPm ? { kind: "continued" }
       : reason === "idle" ? { kind: "process_exited", reason }
       : { kind: "process_exited", reason, failureReason: reason === "interrupt" ? TURN_STOPPED : exitFailureReason(event) };

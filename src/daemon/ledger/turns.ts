@@ -358,7 +358,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
     )) return null;
     if (event.interrupted || event.shutdown) {
       return finish(p, session, turn, { outcome: "interrupted", at: event.at,
-        source: event.shutdown ? "shutdown" : "session_ended", stopRequested: turn.stopSource !== null });
+        source: event.shutdown ? "shutdown" : event.supersededBySteer ? "user" : "session_ended", stopRequested: turn.stopSource !== null });
     }
     const failure = deps.failureReasonOfTurn?.(session, event) ?? null;
     if (failure !== null) return finish(p, session, turn, { outcome: "failed", at: event.at, reason: failure });
@@ -397,7 +397,7 @@ export function createLedgerTurns(ctx: LedgerContext, deps: TurnsDeps): LedgerTu
       return finish(p, session, turn, { outcome: "failed", at: event.at, reason: exitFailureReason(event), source: "crash" });
     }
     return finish(p, session, turn, { outcome: "interrupted", at: event.at,
-      source: event.reason === "shutdown" ? "shutdown" : "session_ended", stopRequested: turn.stopSource !== null });
+      source: event.reason === "shutdown" ? "shutdown" : event.supersededBySteer ? "user" : "session_ended", stopRequested: turn.stopSource !== null });
   }
 
   function recoverAfterRestartIn(p: Pending): RecoveryResend[] {

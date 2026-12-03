@@ -5,6 +5,7 @@ export {
   getAction,
   hasRunningSessionAction,
   listActions,
+  promotePendingSessionSends,
   setActionStatus,
 } from "./queue.ts";
 export { createActionExecutor } from "./executor.ts";

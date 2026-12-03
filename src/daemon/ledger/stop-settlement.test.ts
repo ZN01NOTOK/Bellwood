@@ -297,4 +297,36 @@ describe("ledger stop lifecycle integration (S1, S4, S5, S8, S12)", () => {
     expect(nextSnap?.activity).toBe("working");
     expect(nextSnap?.settledStopId).toBe(stopId);
   });
+
+  it("#2616: waitsForStop tracks stopping activity and waking promotes delayed session.send actions on settle", () => {
+    const woke = vi.fn();
+    const wakeLedger = createLedger(db, { now: () => now, pmHomeRoot: home, onStopSettled: woke });
+    try {
+      const msg1 = wakeLedger.postUserMessage({ conversationId, clientId: "m-w1", text: "work" }).messageId;
+      wakeLedger.applyDriverEvent(sessionId, { type: "message.delivered", messageIds: [msg1], at: now });
+      wakeLedger.applyDriverEvent(sessionId, { type: "message.processing", messageIds: [msg1], at: ++now });
+      expect(wakeLedger.waitsForStop?.(sessionId)).toBe(false);
+
+      const stopId = wakeLedger.requestStop(conversationId) as number;
+      expect(wakeLedger.waitsForStop?.(sessionId)).toBe(true);
+
+      const msg2 = wakeLedger.postUserMessage({ conversationId, clientId: "m-w2", text: "after stop" }).messageId;
+      db.run(
+        "UPDATE actions SET next_attempt_at = ? WHERE type = 'session.send' AND dedupe_key = ?",
+        now + 5_000,
+        `${sessionId}:${msg2}`,
+      );
+
+      wakeLedger.settleStop!(sessionId, stopId, { driverBusy: false, setupActive: false });
+      expect(wakeLedger.waitsForStop?.(sessionId)).toBe(false);
+      expect(woke).toHaveBeenCalledTimes(1);
+      const nextAttempt = db.get<{ next_attempt_at: number }>(
+        "SELECT next_attempt_at FROM actions WHERE type = 'session.send' AND dedupe_key = ?",
+        `${sessionId}:${msg2}`,
+      )?.next_attempt_at;
+      expect(nextAttempt).toBe(now);
+    } finally {
+      wakeLedger.close();
+    }
+  });
 });

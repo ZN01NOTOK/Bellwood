@@ -60,7 +60,7 @@ export interface LedgerWorkersOptions {
   taskGraphs?: LedgerWorkersTaskGraphHooks;
   userBlockers?: Pick<LedgerUserBlockers, "raiseIn" | "attachWorkerIn">;
   takeover?: LedgerTakeover;
-  turns: Pick<LedgerTurns, "turnOf" | "publishTurnIn">;
+  turns: Pick<LedgerTurns, "turnOf" | "publishTurnIn" | "runningTurnOf">;
   workerRoles?: Pick<LedgerWorkerRoles, "resolveForDispatch" | "resolveForSession">;
 }
 

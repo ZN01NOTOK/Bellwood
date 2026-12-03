@@ -440,6 +440,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       ...(options.autoRenew ? { autoRenew: options.autoRenew } : {}),
       onHandoverClaimable: () => parts.handoverRunner?.wake(),
       onCatalogClaimable: () => parts.catalogRunner?.wake(),
+      onStopSettled: () => { if (!closing) parts.executor?.wake(); },
       isSessionBusy: (id) => parts.driver?.isBusy?.(id) ?? false,
       log,
     });

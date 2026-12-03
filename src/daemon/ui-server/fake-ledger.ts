@@ -40,6 +40,9 @@ import {
   type HealthModule,
   type Ledger,
   type LedgerActor,
+  type MemoryFileDetail,
+  type MemoryOwner,
+  type MemoryTreeItem,
   type Message,
   type MessageId,
   type MessagesPage,
@@ -166,6 +169,12 @@ export class FakeLedger {
   readonly createdPms: CreatePmInput[] = [];
   readonly personaReads: PmId[] = [];
   readonly personaEdits: Array<{ pmId: PmId; input: EditPersonaInput; actor: LedgerActor }> = [];
+  readonly memoryTreeCalls: MemoryOwner[] = [];
+  readonly memoryFileReads: Array<{ owner: MemoryOwner; path: string }> = [];
+  readonly memoryFileWrites: Array<{ owner: MemoryOwner; path: string; content: string }> = [];
+  readonly memoryFileDeletes: Array<{ owner: MemoryOwner; path: string }> = [];
+  memoryTreeValue: MemoryTreeItem[] = [];
+  memoryFiles = new Map<string, MemoryFileDetail>();
   readonly reverted: PersonaChangeId[] = [];
   readonly retried: MessageId[] = [];
   readonly scheduleCalls: Array<{ call: "add" | "enable" | "remove"; args: unknown[] }> = [];
@@ -700,10 +709,35 @@ export class FakeLedger {
       getPersona: (p) => this.getPersona(p),
       editPersona: (p, i, a) => this.editPersona(p, i, a),
       revertPersonaChange: (c) => this.revertPersonaChange(c),
-      listPmMemoryFiles: unused("listPmMemoryFiles"),
-      getPmMemoryFile: unused("getPmMemoryFile"),
-      putPmMemoryFile: unused("putPmMemoryFile"),
-      deletePmMemoryFile: unused("deletePmMemoryFile"),
+      listMemoryTree: (owner) => {
+        this.check();
+        this.memoryTreeCalls.push(owner);
+        return this.memoryTreeValue;
+      },
+      getMemoryFile: (owner, path) => {
+        this.check();
+        this.memoryFileReads.push({ owner, path });
+        const found = this.memoryFiles.get(path);
+        if (!found) throw new LedgerRequestError("not_found", `Memory file not found: ${path}`);
+        return found;
+      },
+      putMemoryFile: (owner, path, content, options) => {
+        this.check();
+        if (options?.createOnly && this.memoryFiles.has(path)) {
+          throw new LedgerRequestError("conflict", `File already exists: ${path}`);
+        }
+        this.memoryFileWrites.push({ owner, path, content });
+        const bytes = Buffer.byteLength(content, "utf8");
+        const file: MemoryFileDetail = { path, content, bytes, updatedAt: 1_000 };
+        this.memoryFiles.set(path, file);
+        const totalBytes = [...this.memoryFiles.values()].reduce((sum, f) => sum + f.bytes, 0);
+        return { file, totalBytes };
+      },
+      deleteMemoryFile: (owner, path) => {
+        this.check();
+        this.memoryFileDeletes.push({ owner, path });
+        if (!this.memoryFiles.delete(path)) throw new LedgerRequestError("not_found", `Memory file not found: ${path}`);
+      },
       getPmCapabilityPolicy: (p) => this.getPmCapabilityPolicy(p),
       getRouterCapabilityPolicy: () => this.getRouterCapabilityPolicy(),
       getCapabilities: (scope) => this.getCapabilities(scope),

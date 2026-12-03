@@ -19,8 +19,7 @@ on:
       - "src/daemon/launch.ts"
       - "src/daemon/ledger/**"
       - "src/daemon/main.ts"
-      - "src/daemon/pm-memory.ts"
-      - "src/daemon/pm-memory-snapshot.test.ts"
+      - "src/daemon/memory/**"
       - "src/daemon/platform/**"
       - "src/daemon/process-ledger.ts"
       - "src/daemon/router/sandbox.ts"
@@ -83,8 +82,7 @@ on:
       - "src/daemon/launch.ts"
       - "src/daemon/ledger/**"
       - "src/daemon/main.ts"
-      - "src/daemon/pm-memory.ts"
-      - "src/daemon/pm-memory-snapshot.test.ts"
+      - "src/daemon/memory/**"
       - "src/daemon/platform/**"
       - "src/daemon/process-ledger.ts"
       - "src/daemon/router/sandbox.ts"
@@ -250,7 +248,7 @@ jobs:
           src/daemon/terminal/lifecycle-regression.test.ts
           src/daemon/platform/win32.test.ts
           src/daemon/driver/write-scope.test.ts
-          src/daemon/pm-memory-snapshot.test.ts
+          src/daemon/memory/store.test.ts
           src/daemon/side-chat-memory.test.ts
           src/daemon/desktop-preflight.test.ts
           scripts/stage-win-runtime.test.ts

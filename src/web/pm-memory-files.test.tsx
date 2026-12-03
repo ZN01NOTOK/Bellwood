@@ -1,14 +1,22 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  PM_MEMORY_MAX_SUBFILES,
+  MEMORY_MAX_FILES,
+  serverInfoFor,
   utf8Bytes,
-  type PmMemoryFileDetail,
-  type PmMemoryFileSummary,
+  type MemoryFileDetail,
+  type MemoryTreeItem,
+  type MemoryTreeResponse,
   type StateSnapshot,
 } from "../shared/index.ts";
 import { App } from "./App.tsx";
+import { PmWorkPanel, type ShellContent, type ShellModel } from "./components/WorkPanelShell.tsx";
+import { DeviceScope } from "./device-scope.tsx";
+import { ModelCatalogProvider } from "./models.tsx";
+import { queryClient, resetQueryClient } from "./query-client.ts";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { UnsavedGuardProvider, useRegisterUnsaved, useUnsavedGuard } from "./unsaved-guard.tsx";
 import {
   FakeApi,
   FakeWebSocket,
@@ -16,10 +24,18 @@ import {
   makeConvSnapshot,
   makePersonaView,
   makePm,
+  makeProject,
   makeSession,
   makeSnapshot,
   openFirstConversation,
 } from "./test-utils.ts";
+
+afterEach(() => {
+  resetQueryClient();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
 
 function singlePmSnapshot(): StateSnapshot {
   const pm = makePm({ id: 1, name: "小林" });
@@ -32,7 +48,6 @@ function singlePmSnapshot(): StateSnapshot {
 
 async function openProfile(api: FakeApi, snapshot: StateSnapshot) {
   const user = userEvent.setup();
-  // 电脑外壳空 hash 默认落地 #/router（docs/ui-standard.md 第 21 条），资料页按钮在对话顶栏，先打开第一个对话
   openFirstConversation(snapshot);
   api.install();
   installFakeWebSocket();
@@ -45,121 +60,378 @@ async function openProfile(api: FakeApi, snapshot: StateSnapshot) {
   return { user, page, nav };
 }
 
-describe("PmProfile 记忆子文件折叠管理（Memory files）", () => {
-  it("进入 Memory files 页前不提前请求接口；平时不挂配额数字，严禁用 · 中点拼接；进入后查看、编辑、新建、删除子文件", async () => {
+describe("Memory page lazy file loading, CRUD, and caps", () => {
+  it("loads /api/memory/pm:1/files only after opening Memory, supports nested paths, and avoids middle dots", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
-    const store = new Map<string, PmMemoryFileDetail>([
+    api.getPersona = (pmId) => ({
+      status: 200,
+      body: makePersonaView({ pmId, text: "- [rule] Keep replies short.\n- [index] architecture.md: system layout", memoryFileCount: 1 }),
+    });
+    const store = new Map<string, MemoryFileDetail>([
       [
         "architecture.md",
         {
-          name: "architecture.md",
+          path: "architecture.md",
           content: "# Architecture\nLayered daemon + web",
           bytes: utf8Bytes("# Architecture\nLayered daemon + web"),
           updatedAt: 1_000,
         },
       ],
     ]);
-    const listSummary = (): { files: PmMemoryFileSummary[]; totalBytes: number } => {
-      const files = [...store.values()].map(({ name, bytes, updatedAt }) => ({ name, bytes, updatedAt }));
-      return { files, totalBytes: files.reduce((s, f) => s + f.bytes, 0) };
+    const listTree = (): MemoryTreeResponse => {
+      const items: MemoryTreeItem[] = [...store.values()].map(({ path, bytes, updatedAt }) => ({
+        path,
+        bytes,
+        isDir: false,
+        updatedAt,
+      }));
+      return { items, totalBytes: items.reduce((s, f) => s + f.bytes, 0) };
     };
-    api.getPmMemoryFiles = () => ({ status: 200, body: listSummary() });
-    api.getPmMemoryFile = (_pmId, name) => {
-      const item = store.get(name);
+    api.getMemoryTree = () => ({ status: 200, body: listTree() });
+    api.getMemoryFile = (_owner, path) => {
+      const item = store.get(path);
       return item ? { status: 200, body: item } : { status: 404, body: { code: "not_found", error: "not found" } };
     };
-    api.putPmMemoryFile = (_pmId, name, body) => {
-      const detail: PmMemoryFileDetail = {
-        name,
+    api.putMemoryFile = (_owner, path, body) => {
+      if (body.createOnly && store.has(path)) {
+        return { status: 409, body: { code: "conflict", error: `File already exists: ${path}` } };
+      }
+      const detail: MemoryFileDetail = {
+        path,
         content: body.content,
         bytes: utf8Bytes(body.content),
         updatedAt: 2_000,
       };
-      store.set(name, detail);
-      return { status: 200, body: { file: detail, totalBytes: listSummary().totalBytes } };
+      store.set(path, detail);
+      return { status: 200, body: { file: detail, totalBytes: listTree().totalBytes } };
     };
-    api.deletePmMemoryFile = (_pmId, name) => {
-      store.delete(name);
+    api.deleteMemoryFile = (_owner, path) => {
+      store.delete(path);
       return { status: 204 };
     };
 
     const { user, page, nav } = await openProfile(api, snapshot);
 
-    // 1. 摘要页里位于 Memory 下方、History 上方，打开记忆子文件页前绝不拉取 /memory-files
-    const personaRow = within(nav).getByRole("button", { name: /^Memory(?:,|$)/ });
-    const memoryRow = within(nav).getByRole("button", { name: /^Memory files/ });
+    const memoryRow = within(nav).getByRole("button", { name: /^Memory(?:,|$)/ });
     const historyRow = within(nav).getByRole("button", { name: /^History/ });
-    expect(personaRow.compareDocumentPosition(memoryRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(nav).queryByRole("button", { name: /^Memory files/ })).toBeNull();
     expect(memoryRow.compareDocumentPosition(historyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(api.callsTo("GET", /\/api\/pms\/1\/memory-files$/)).toHaveLength(0);
+    expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files$/)).toHaveLength(0);
 
-    // 2. 点开 Memory files 页后按需拉取列表，不显示 50 / 1 MB 配额分母且无 · 中点
     await user.click(memoryRow);
     const memoryGroup = await within(page).findByRole("region", { name: "Memory files" });
     expect(await within(memoryGroup).findByText("architecture.md")).toBeInTheDocument();
-    expect(api.callsTo("GET", /\/api\/pms\/1\/memory-files$/)).toHaveLength(1);
+    expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files$/)).toHaveLength(1);
     expect(memoryGroup.textContent).not.toContain("·");
     expect(memoryGroup.textContent).not.toMatch(/\/\s*50|1\s*MB/);
 
-    // 3. 点击 Edit 按需拉取子文件内容并保存修改
     await user.click(within(memoryGroup).getByRole("button", { name: "Edit architecture.md" }));
     const editor = await within(memoryGroup).findByRole("textbox", { name: "architecture.md content" });
     expect(editor).toHaveValue("# Architecture\nLayered daemon + web");
-    expect(api.callsTo("GET", /\/api\/pms\/1\/memory-files\/architecture\.md$/)).toHaveLength(1);
+    expect(api.callsTo("GET", /\/api\/memory\/pm:1\/files\/architecture\.md$/)).toHaveLength(1);
 
     await user.clear(editor);
     await user.type(editor, "# Updated architecture");
     await user.click(within(memoryGroup).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.callsTo("PUT", /\/api\/pms\/1\/memory-files\/architecture\.md$/)).toHaveLength(1));
+    await waitFor(() => expect(api.callsTo("PUT", /\/api\/memory\/pm:1\/files\/architecture\.md$/)).toHaveLength(1));
     expect(store.get("architecture.md")?.content).toBe("# Updated architecture");
 
-    // 4. 新建子文件：实时表单校验拦截非法名字（如 MEMORY.md、路径穿越），合法 <topic>.md 可正常保存
     await user.click(within(memoryGroup).getByRole("button", { name: "New" }));
-    const nameInput = within(memoryGroup).getByLabelText("File name");
-    await user.type(nameInput, "../escape.md");
+    const pathInput = within(memoryGroup).getByLabelText("File path");
+    await user.type(pathInput, "../escape.md");
     expect(within(memoryGroup).getByRole("alert")).toBeInTheDocument();
     expect(within(memoryGroup).getByRole("button", { name: "Save" })).toBeDisabled();
 
-    await user.clear(nameInput);
-    await user.type(nameInput, "MEMORY.md");
+    await user.clear(pathInput);
+    await user.type(pathInput, "MEMORY.md");
     expect(within(memoryGroup).getByRole("alert")).toHaveTextContent(/MEMORY\.md/i);
     expect(within(memoryGroup).getByRole("button", { name: "Save" })).toBeDisabled();
 
-    await user.clear(nameInput);
-    await user.type(nameInput, "conventions.md");
+    await user.clear(pathInput);
+    await user.type(pathInput, "notes/conventions.md");
     const contentInput = within(memoryGroup).getByRole("textbox", { name: "Content" });
     await user.type(contentInput, "# Conventions\nUse strict TypeScript");
     await user.click(within(memoryGroup).getByRole("button", { name: "Save" }));
     expect(await within(memoryGroup).findByText("conventions.md")).toBeInTheDocument();
-    expect(store.get("conventions.md")?.content).toBe("# Conventions\nUse strict TypeScript");
+    expect(store.get("notes/conventions.md")?.content).toBe("# Conventions\nUse strict TypeScript");
 
-    // 5. 删除子文件（带二次确认 Cancel / Delete）
     await user.click(within(memoryGroup).getByRole("button", { name: "Delete architecture.md" }));
+    expect(within(memoryGroup).getByText("Referenced by Memory. Deleting breaks that [index] link.")).toBeInTheDocument();
     expect(within(memoryGroup).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    await user.click(within(memoryGroup).getByRole("button", { name: "Delete" }));
+    await user.click(within(memoryGroup).getByRole("button", { name: "Delete file" }));
     await waitFor(() => expect(within(memoryGroup).queryByText("architecture.md")).not.toBeInTheDocument());
     expect(store.has("architecture.md")).toBe(false);
   });
 
-  it("接近或达到上限时柔和提示：子文件满 50 个柔和提示并禁用 New", async () => {
+  it("prompts before discarding unsaved Memory edits on Back and Close work panel", async () => {
     const snapshot = singlePmSnapshot();
     const api = new FakeApi(snapshot);
-    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "rule 1" }) });
-    const fiftyFiles: PmMemoryFileSummary[] = Array.from({ length: PM_MEMORY_MAX_SUBFILES }, (_, i) => ({
-      name: `topic-${i + 1}.md`,
-      bytes: 128,
-      updatedAt: 1_000,
-    }));
-    api.getPmMemoryFiles = () => ({ status: 200, body: { files: fiftyFiles, totalBytes: fiftyFiles.length * 128 } });
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
 
     const { user, page, nav } = await openProfile(api, snapshot);
-    await user.click(within(nav).getByRole("button", { name: /^Memory files/ }));
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const box = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(box, "\n- [[rule] Unsaved edit");
+
+    await user.click(within(page).getByRole("button", { name: "Back to Info" }));
+    const backDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(backDialog).getByRole("button", { name: "Keep editing" }));
+    expect(within(page).getByRole("textbox", { name: "Memory" })).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+
+    await user.click(within(page).getByRole("button", { name: "Close work panel" }));
+    const closeDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(closeDialog).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).not.toBeInTheDocument());
+  });
+
+  it("shows soft cap warning and disables New at 50 memory files", async () => {
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] rule 1" }) });
+    const fiftyFiles: MemoryTreeItem[] = Array.from({ length: MEMORY_MAX_FILES }, (_, i) => ({
+      path: `topic-${i + 1}.md`,
+      bytes: 128,
+      isDir: false,
+      updatedAt: 1_000,
+    }));
+    api.getMemoryTree = () => ({ status: 200, body: { items: fiftyFiles, totalBytes: fiftyFiles.length * 128 } });
+
+    const { user, page, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
     const memoryGroup = await within(page).findByRole("region", { name: "Memory files" });
     expect(await within(memoryGroup).findByText("topic-1.md")).toBeInTheDocument();
     const newBtn = within(memoryGroup).getByRole("button", { name: /New/ });
     expect(newBtn).toBeDisabled();
-    expect(within(memoryGroup).getByText(`${PM_MEMORY_MAX_SUBFILES} max`)).toBeInTheDocument();
+    expect(within(memoryGroup).getByText(`${MEMORY_MAX_FILES} max`)).toBeInTheDocument();
     expect(memoryGroup.textContent).not.toContain("·");
+  });
+
+  it("does not re-prompt when a confirmed Discard action invokes a nested guard", async () => {
+    const user = userEvent.setup();
+    const committed = vi.fn();
+
+    function NestedGuardedAction() {
+      const { guard } = useUnsavedGuard();
+      useRegisterUnsaved(true);
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            guard(() => {
+              guard(() => committed());
+            })
+          }
+        >
+          Leave
+        </button>
+      );
+    }
+
+    render(
+      <UnsavedGuardProvider>
+        <NestedGuardedAction />
+      </UnsavedGuardProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(committed).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
+  });
+
+  it("guards busy-PM move-to-side-chat when Memory has unsaved edits", async () => {
+    const pm = makePm({ id: 1, name: "小林" });
+    const project = makeProject({ id: 10, name: "demo", pmId: 1, conversationId: 1 });
+    const snapshot = makeSnapshot({
+      pms: [pm],
+      projects: [project],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, kind: "pm", pmId: 1, projectId: 10, title: "小林" } })],
+      sessions: [makeSession({ sessionId: 10, conversationId: 1, pmId: 1, status: "running", activity: "working" })],
+    });
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    const { user, page, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
+
+    const chatInput = screen.getByRole("textbox", { name: "Message" });
+    await user.type(chatInput, "先聊一个旁聊问题");
+    const moveBtn = await screen.findByRole("button", { name: "Move draft to side chat" });
+    await user.click(moveBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+    expect(api.callsTo("POST", /\/side-chat$/)).toHaveLength(0);
+  });
+
+  it("guards InfoTab onNavigate in PmWorkPanel when an unsaved editor is active", async () => {
+    const user = userEvent.setup();
+    const pm = makePm({ id: 1, name: "小林" });
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.install();
+    const openProfileSpy = vi.fn();
+
+    function DirtyPeer() {
+      useRegisterUnsaved(true);
+      return null;
+    }
+
+    const model = {
+      state: {
+        phase: "ready",
+        schedules: [],
+        personaRev: {},
+        sessions: [],
+        conversations: {},
+        pending: [],
+        pms: [pm],
+        projects: [],
+        folders: [],
+        activeTaskGraphs: [],
+        completedWork: {},
+        retry: {},
+        older: {},
+        lookups: {},
+        server: serverInfoFor("darwin"),
+        router: { commands: [], items: [], settings: {} },
+      },
+      current: { key: "", status: "online" },
+      route: { view: "profile", pmId: 1 },
+      navigate: vi.fn(),
+      hub: { subscribeTaskGraphs: () => () => {} },
+    } as unknown as ShellModel;
+
+    const content = {
+      profile: pm,
+      profilePage: null,
+      profileEntry: undefined,
+      active: null,
+      workTab: "active",
+      railGraphs: [],
+      railWorkers: [],
+      railAsks: [],
+      keyOf: (id: number) => `local:${id}`,
+      openProfile: openProfileSpy,
+      openAsk: vi.fn(),
+      toggleRail: vi.fn(),
+      setWorkTab: vi.fn(),
+      openWorkerConversation: vi.fn(),
+      ensureWorkers: vi.fn(),
+      togglePin: vi.fn(),
+      openManageProviders: vi.fn(),
+      openSettingsSection: vi.fn(),
+      routerSummary: { onSelect: vi.fn() },
+    } as unknown as ShellContent;
+
+    const client = {
+      device: "",
+      fetchPersona: async (id: number) => (await api.getPersona(id)).body,
+      fetchCapabilities: async () => ({
+        scope: { kind: "pm", pmId: 1 },
+        inventory: { skills: [], mcpServers: [] },
+        globalPolicy: { skills: {}, mcpServers: {} },
+        effectivePolicy: { skills: {}, mcpServers: {} },
+        ownPolicy: { skills: {}, mcpServers: {} },
+      }),
+    };
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DeviceScope client={client as never} server={serverInfoFor("darwin")}>
+          <ModelCatalogProvider>
+            <UnsavedGuardProvider>
+              <DirtyPeer />
+              <PmWorkPanel
+                model={model}
+                content={content}
+                layout="side"
+                onBack={vi.fn()}
+                onCloseMobile={vi.fn()}
+                onSwitchMobileTab={vi.fn()}
+                openFiles={vi.fn()}
+              />
+            </UnsavedGuardProvider>
+          </ModelCatalogProvider>
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+
+    const memoryRow = await screen.findByRole("button", { name: /^Memory(?:,|$)/ });
+    await user.click(memoryRow);
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(openProfileSpy).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(openProfileSpy).not.toHaveBeenCalled();
+
+    await user.click(memoryRow);
+    const dialog2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog2).getByRole("button", { name: "Discard" }));
+    expect(openProfileSpy).toHaveBeenCalledWith(1, "memory");
+  });
+
+  it("guards unsaved Memory edits on mobile Back to Info navigation", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Mobile rule." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    window.history.replaceState(null, "", "/#/pm/1/memory");
+    api.install();
+    installFakeWebSocket();
+    render(<App />);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    act(() => FakeWebSocket.last.open());
+
+    const memoryBox = await screen.findByRole("textbox", { name: "Memory" });
+    const user = userEvent.setup();
+    await user.type(memoryBox, "\n- [[rule] Unsaved mobile edit");
+
+    await user.click(screen.getByRole("button", { name: "Back to Info" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(memoryBox).toHaveValue("- [rule] Mobile rule.\n- [rule] Unsaved mobile edit");
+
+    await user.click(screen.getByRole("button", { name: "Back to Info" }));
+    const dialog2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog2).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/pm/1"));
+  });
+
+  it("guards switching to a newly created PM when Memory has unsaved edits", async () => {
+    const snapshot = singlePmSnapshot();
+    const api = new FakeApi(snapshot);
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+    api.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+
+    const { user, page, nav } = await openProfile(api, snapshot);
+    await user.click(within(nav).getByRole("button", { name: /^Memory(?:,|$)/ }));
+    const memoryBox = await within(page).findByRole("textbox", { name: "Memory" });
+    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
+
+    await user.click(screen.getByRole("button", { name: "New project manager" }));
+    const newPmDialog = await screen.findByRole("dialog", { name: "New project manager" });
+    await user.type(within(newPmDialog).getByLabelText("Name"), "新项目");
+    await user.click(within(newPmDialog).getByRole("button", { name: "Create" }));
+
+    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    await user.click(within(discardDialog).getByRole("button", { name: "Keep editing" }));
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
   });
 });

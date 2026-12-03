@@ -66,8 +66,9 @@ import {
   type PersonaChangeId,
   type PersonaResponse,
   type PmId,
-  type PmMemoryFileResponse,
-  type PmMemoryFilesResponse,
+  type MemoryFileResponse,
+  type MemoryOwner,
+  type MemoryTreeResponse,
   type PostMessageResponse,
   type ProjectDirPage,
   type ProjectFileSearchResponse,
@@ -82,8 +83,8 @@ import {
   type ProviderStatusItem,
   type ProviderSubmitAuthRequest,
   type ProvidersStatusResponse,
-  type PutPmMemoryFileRequest,
-  type PutPmMemoryFileResponse,
+  type PutMemoryFileRequest,
+  type PutMemoryFileResponse,
   type PutProjectSetupCommandRequest,
   type PutProjectSetupCommandResponse,
   type QuotaResponse,
@@ -310,12 +311,14 @@ export function createClient(device: DeviceId | null) {
     putPmLook: (pmId: PmId, body: PmLookRequest) => putJson<PmLookResponse>(at(API_PATHS.pmLook(pmId)), body),
     putPmPin: (pmId: PmId, body: PmPinRequest) => putJson<PmPinResponse>(at(API_PATHS.pmPin(pmId)), body),
     postRevertPersonaChange: (changeId: PersonaChangeId) => postJson<EditPersonaResponse>(at(API_PATHS.revertPersonaChange(changeId))),
-    fetchPmMemoryFiles: (pmId: PmId) => request<PmMemoryFilesResponse>(at(API_PATHS.pmMemoryFiles(pmId))),
-    fetchPmMemoryFile: (pmId: PmId, name: string) => request<PmMemoryFileResponse>(at(API_PATHS.pmMemoryFile(pmId, name))),
-    putPmMemoryFile: (pmId: PmId, name: string, body: PutPmMemoryFileRequest) =>
-      putJson<PutPmMemoryFileResponse>(at(API_PATHS.pmMemoryFile(pmId, name)), body),
-    deletePmMemoryFile: (pmId: PmId, name: string) =>
-      request<void>(at(API_PATHS.pmMemoryFile(pmId, name)), { method: "DELETE" }),
+    fetchMemoryTree: (owner: MemoryOwner, signal?: AbortSignal) =>
+      request<MemoryTreeResponse>(at(API_PATHS.memoryFiles(owner)), signal ? { signal } : undefined),
+    fetchMemoryFile: (owner: MemoryOwner, path: string, signal?: AbortSignal) =>
+      request<MemoryFileResponse>(at(API_PATHS.memoryFile(owner, path)), signal ? { signal } : undefined),
+    putMemoryFile: (owner: MemoryOwner, path: string, body: PutMemoryFileRequest) =>
+      putJson<PutMemoryFileResponse>(at(API_PATHS.memoryFile(owner, path)), body),
+    deleteMemoryFile: (owner: MemoryOwner, path: string) =>
+      request<void>(at(API_PATHS.memoryFile(owner, path)), { method: "DELETE" }),
     postAddSchedule: (pmId: PmId, body: AddScheduleRequest) => postJson<ScheduleRecord>(at(API_PATHS.pmSchedules(pmId)), body),
     putScheduleEnabled: (scheduleId: ScheduleId, enabled: boolean) =>
       putJson<ScheduleRecord>(at(API_PATHS.schedule(scheduleId)), { enabled } satisfies SetScheduleEnabledRequest),

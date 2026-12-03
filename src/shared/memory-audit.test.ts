@@ -1,0 +1,480 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { utf8Bytes } from "./domain.ts";
+import {
+  MEMORY_ENTRY_MAX_BYTES,
+  MEMORY_FILE_MAX_BYTES,
+  MEMORY_HEADING_MAX_BYTES,
+  MEMORY_MAX_FILES,
+  MEMORY_PM_TREE_MAX_BYTES,
+  MEMORY_RESIDENT_MAX_BYTES,
+  MEMORY_ROLE_TREE_MAX_BYTES,
+  MEMORY_UNTIL_MAX_DAYS,
+} from "./limits.ts";
+import {
+  checkMemoryFilePath,
+  diffLocalDays,
+  localDayFromMs,
+  memoryOwnerKey,
+  parseLocalDay,
+  parseMemory,
+  parseMemoryOwnerKey,
+  type MemoryTreeItem,
+} from "./memory.ts";
+import {
+  MEMORY_RULES,
+  agentMemoryWriteVerdict,
+  auditMemory,
+  formatMemoryFindings,
+  formatMemoryWriteRejection,
+  isMemoryFileIndexed,
+  type MemoryFinding,
+} from "./memory-audit.ts";
+
+const TODAY = parseLocalDay("2026-12-02")!;
+const LONG_PARAGRAPH = "This narrative explains the entire incident history and why the rule was adopted. ".repeat(10).trim();
+
+describe("loose_text (Appendix A / F2)", () => {
+  it("flags a paragraph after a blank line as loose_text with line and bytes, and blocks agent writes", () => {
+    expect(utf8Bytes(LONG_PARAGRAPH)).toBeGreaterThan(700);
+    const text = `- [rule] Keep replies concise.\n\n${LONG_PARAGRAPH}`;
+    const parsed = parseMemory(text);
+    expect(parsed.looseLines).toEqual([{ line: 3, text: LONG_PARAGRAPH, bytes: utf8Bytes(LONG_PARAGRAPH) }]);
+    expect(parsed.looseBytes).toBe(utf8Bytes(LONG_PARAGRAPH));
+
+    const audit = auditMemory({ owner: "pm", resident: text, tree: null, today: TODAY });
+    expect(audit.findings).toEqual([{ kind: "loose_text", line: 3, bytes: utf8Bytes(LONG_PARAGRAPH) }]);
+    expect(MEMORY_RULES.loose_text).toEqual({ scope: "resident", blocksAgentWrite: true });
+
+    const verdict = agentMemoryWriteVerdict("", text, TODAY);
+    expect(verdict).toEqual({ ok: false, findings: [{ kind: "loose_text", line: 3, bytes: utf8Bytes(LONG_PARAGRAPH) }] });
+  });
+
+  it("flags a heading longer than MEMORY_HEADING_MAX_BYTES as loose_text while allowing short headings", () => {
+    const longHeading = `# ${LONG_PARAGRAPH}`;
+    expect(utf8Bytes(longHeading)).toBeGreaterThan(MEMORY_HEADING_MAX_BYTES);
+    const text = `- [rule] Keep replies concise.\n${longHeading}`;
+    const audit = auditMemory({ owner: "pm", resident: text, tree: null, today: TODAY });
+    expect(audit.findings).toEqual([{ kind: "loose_text", line: 2, bytes: utf8Bytes(longHeading) }]);
+    expect(agentMemoryWriteVerdict("", text, TODAY).ok).toBe(false);
+
+    const exactHeading = `# ${"a".repeat(MEMORY_HEADING_MAX_BYTES - 2)}`;
+    expect(utf8Bytes(exactHeading)).toBe(MEMORY_HEADING_MAX_BYTES);
+    expect(auditMemory({ owner: "pm", resident: `${exactHeading}\n- [rule] Keep replies concise.`, tree: null, today: TODAY }).findings).toEqual([]);
+
+    const overByOne = `${exactHeading}x`;
+    expect(auditMemory({ owner: "pm", resident: overByOne, tree: null, today: TODAY }).findings).toEqual([
+      { kind: "loose_text", line: 1, bytes: MEMORY_HEADING_MAX_BYTES + 1 },
+    ]);
+  });
+
+  it("flags the same long text inside an entry as entry_too_long instead of loose_text", () => {
+    const text = `- [rule] Keep replies concise.\n${LONG_PARAGRAPH}`;
+    const audit = auditMemory({ owner: "pm", resident: text, tree: null, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "entry_too_long", line: 1, bytes: utf8Bytes(text), limit: MEMORY_ENTRY_MAX_BYTES },
+    ]);
+  });
+});
+
+describe("MemoryOwner, LocalDay, and path validation", () => {
+  it("serializes and parses pm and role owner keys without embedding projectId", () => {
+    expect(memoryOwnerKey({ kind: "pm", pmId: 7 })).toBe("pm:7");
+    expect(memoryOwnerKey({ kind: "role", roleId: 12 })).toBe("role:12");
+    expect(parseMemoryOwnerKey("pm:7")).toEqual({ kind: "pm", pmId: 7 });
+    expect(parseMemoryOwnerKey("role:12")).toEqual({ kind: "role", roleId: 12 });
+    for (const bad of ["", "pm:", "pm:0", "pm:-1", "role:0", "role:1:2", "project:1", "pm:1/extra"]) {
+      expect(parseMemoryOwnerKey(bad), bad).toBeNull();
+    }
+  });
+
+  it("parses and diffs LocalDay across leap years and rejects invalid dates", () => {
+    const d1 = parseLocalDay("2024-02-28")!;
+    const d2 = parseLocalDay("2024-02-29")!;
+    const d3 = parseLocalDay("2024-03-01")!;
+    expect(diffLocalDays(d1, d2)).toBe(1);
+    expect(diffLocalDays(d2, d3)).toBe(1);
+    expect(diffLocalDays(d3, d1)).toBe(-2);
+    for (const bad of ["2026-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "2026-1-1", "tomorrow", ""]) {
+      expect(parseLocalDay(bad), bad).toBeNull();
+    }
+    const local = localDayFromMs(new Date(2026, 11, 2, 15, 30).getTime());
+    expect(local).toBe("2026-12-02");
+  });
+
+  it("validates relative memory paths up to MEMORY_TREE_MAX_DEPTH segments and rejects escapes or secrets", () => {
+    expect(checkMemoryFilePath("release.md")).toBeNull();
+    expect(checkMemoryFilePath("notes/release.md")).toBeNull();
+    expect(checkMemoryFilePath("notes/a/b.md")).toBeNull();
+    for (const bad of [
+      "",
+      "   ",
+      " notes.md",
+      "notes.md ",
+      "notes /a.md",
+      "notes/a .md ",
+      "/notes.md",
+      "notes/",
+      "notes//a.md",
+      "../secret.md",
+      "notes/../secret.md",
+      "a/b/c/d.md",
+      "notes\\a.md",
+      ".env",
+      "notes/.hidden.md",
+      "notes/id_rsa",
+      "MEMORY.md",
+      "memory.md",
+      "bad:file.md",
+      "notes/bad?.md",
+      "notes/a<b.md",
+      "notes/a>b.md",
+      'notes/a"b.md',
+      "notes/a|b.md",
+      "notes/a*b.md",
+      "notes/trail.",
+      "notes./a.md",
+      "CON",
+      "notes/nul.md",
+      "aux/topic.md",
+      "bad\t.md",
+      "bad\n.md",
+    ]) {
+      expect(checkMemoryFilePath(bad), JSON.stringify(bad)).not.toBeNull();
+    }
+    for (const ok of [
+      "notes/中文名.md",
+      "notes/space name.md",
+      "notes/no-extension",
+      "notes/plain.txt",
+      "中文目录/带空格 文件",
+      "notes/a/说明 v1.md",
+      "notes/café.md",
+    ]) {
+      expect(checkMemoryFilePath(ok), JSON.stringify(ok)).toBeNull();
+    }
+  });
+});
+
+describe("auditMemory finding coverage", () => {
+  it("detects resident_over_budget at MEMORY_RESIDENT_MAX_BYTES + 1", () => {
+    const line = `- [rule] ${"a".repeat(200)}`;
+    const lines: string[] = [];
+    while (utf8Bytes(lines.join("\n")) <= MEMORY_RESIDENT_MAX_BYTES) lines.push(line);
+    const over = lines.join("\n");
+    const under = lines.slice(0, -1).join("\n");
+    expect(utf8Bytes(under)).toBeLessThanOrEqual(MEMORY_RESIDENT_MAX_BYTES);
+    expect(utf8Bytes(over)).toBeGreaterThan(MEMORY_RESIDENT_MAX_BYTES);
+
+    expect(auditMemory({ owner: "pm", resident: under, tree: null, today: TODAY }).findings).toEqual([]);
+    expect(auditMemory({ owner: "pm", resident: over, tree: null, today: TODAY }).findings).toEqual([
+      { kind: "resident_over_budget", bytes: utf8Bytes(over), limit: MEMORY_RESIDENT_MAX_BYTES },
+    ]);
+  });
+
+  it("detects entry_too_long, entry_untagged, until_bad_date, until_too_far, and until_expired", () => {
+    const exactEntry = `- [rule] ${"x".repeat(MEMORY_ENTRY_MAX_BYTES - 9)}`;
+    expect(utf8Bytes(exactEntry)).toBe(MEMORY_ENTRY_MAX_BYTES);
+    const longEntry = `${exactEntry}y`;
+    const text = [
+      exactEntry,
+      longEntry,
+      "- [feedback] Legacy feedback entry",
+      "- Plain bullet without tag",
+      "- [until 2026-02-30] Impossible calendar date",
+      "- [until soon] Non-date string",
+      "- [until 2027-01-01] Exactly 30 days ahead is allowed",
+      "- [until 2027-01-02] 31 days ahead is too far",
+      "- [until 2026-12-02] Today is still valid",
+      "- [until 2026-12-01] Yesterday has expired",
+      "- [until 2026-12-05]",
+      "- [until]",
+    ].join("\n");
+
+    const audit = auditMemory({ owner: "pm", resident: text, tree: null, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "entry_too_long", line: 2, bytes: MEMORY_ENTRY_MAX_BYTES + 1, limit: MEMORY_ENTRY_MAX_BYTES },
+      { kind: "entry_untagged", line: 3 },
+      { kind: "entry_untagged", line: 4 },
+      { kind: "until_bad_date", line: 5, raw: "2026-02-30" },
+      { kind: "until_bad_date", line: 6, raw: "soon" },
+      { kind: "until_too_far", line: 8, day: parseLocalDay("2027-01-02")!, limit: MEMORY_UNTIL_MAX_DAYS },
+      { kind: "until_expired", line: 10, day: parseLocalDay("2026-12-01")! },
+      { kind: "entry_untagged", line: 11 },
+      { kind: "until_bad_date", line: 12, raw: "" },
+    ]);
+  });
+
+  it("detects file_not_indexed, file_too_large, tree_over_budget, and tree_over_count with PM vs role budgets", () => {
+    const resident = [
+      "- [index] notes/release.md: read before releasing",
+      "- [index] ./notes/local.md.",
+      "- [index] 见notes/zh-ref.md",
+      "- [index] repo:REVIEW.md: repository checklist",
+      "- [index] repo:docs/nested.md: nested repo file",
+      "- [index] notes/prefix.md.bak: backup copy",
+    ].join("\n");
+    const tree: MemoryTreeItem[] = [
+      { path: "notes", bytes: 0, isDir: true },
+      { path: "notes/release.md", bytes: 1024, isDir: false },
+      { path: "notes/local.md", bytes: 256, isDir: false },
+      { path: "notes/zh-ref.md", bytes: 256, isDir: false },
+      { path: "release.md", bytes: 128, isDir: false },
+      { path: "REVIEW.md", bytes: 512, isDir: false },
+      { path: "nested.md", bytes: 512, isDir: false },
+      { path: "notes/prefix.md", bytes: 256, isDir: false },
+      { path: "notes/big.md", bytes: MEMORY_FILE_MAX_BYTES + 1, isDir: false },
+    ];
+    expect(isMemoryFileIndexed(resident, "notes/release.md")).toBe(true);
+    expect(isMemoryFileIndexed(resident, "notes/local.md")).toBe(true);
+    expect(isMemoryFileIndexed(resident, "notes/zh-ref.md")).toBe(true);
+    expect(isMemoryFileIndexed(resident, "release.md")).toBe(false);
+    expect(isMemoryFileIndexed(resident, "REVIEW.md")).toBe(false);
+    expect(isMemoryFileIndexed(resident, "nested.md")).toBe(false);
+    expect(isMemoryFileIndexed(resident, "notes/prefix.md")).toBe(false);
+
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+    expect(audit.findings).toEqual([
+      { kind: "file_not_indexed", path: "REVIEW.md" },
+      { kind: "file_not_indexed", path: "nested.md" },
+      { kind: "file_not_indexed", path: "notes/big.md" },
+      { kind: "file_too_large", path: "notes/big.md", bytes: MEMORY_FILE_MAX_BYTES + 1, limit: MEMORY_FILE_MAX_BYTES },
+      { kind: "file_not_indexed", path: "notes/prefix.md" },
+      { kind: "file_not_indexed", path: "release.md" },
+    ]);
+    expect(audit.digest).toBe(createHash("sha256").update(JSON.stringify(audit.findings), "utf8").digest("hex"));
+
+    const reversed = auditMemory({ owner: "pm", resident, tree: [...tree].reverse(), today: TODAY });
+    expect(reversed.findings).toEqual(audit.findings);
+    expect(reversed.digest).toBe(audit.digest);
+
+    const manyFiles: MemoryTreeItem[] = Array.from({ length: MEMORY_MAX_FILES + 1 }, (_, i) => ({
+      path: `f-${i}.md`,
+      bytes: 6 * 1024,
+      isDir: false,
+    }));
+    const indexAll = manyFiles.map((f) => `- [index] ${f.path}`).join("\n");
+    const roleAudit = auditMemory({ owner: "role", resident: indexAll, tree: manyFiles, today: TODAY });
+    expect(roleAudit.findings).toContainEqual({
+      kind: "tree_over_budget",
+      bytes: (MEMORY_MAX_FILES + 1) * 6 * 1024,
+      limit: MEMORY_ROLE_TREE_MAX_BYTES,
+    });
+    expect(roleAudit.findings).toContainEqual({
+      kind: "tree_over_count",
+      count: MEMORY_MAX_FILES + 1,
+      limit: MEMORY_MAX_FILES,
+    });
+
+    const pmOverBudget: MemoryTreeItem[] = Array.from({ length: 17 }, (_, i) => ({
+      path: `chunk-${i}.md`,
+      bytes: MEMORY_FILE_MAX_BYTES,
+      isDir: false,
+    }));
+    const pmAudit = auditMemory({
+      owner: "pm",
+      resident: pmOverBudget.map((f) => `- [index] ${f.path}`).join("\n"),
+      tree: pmOverBudget,
+      today: TODAY,
+    });
+    expect(pmAudit.findings).toContainEqual({
+      kind: "tree_over_budget",
+      bytes: 17 * MEMORY_FILE_MAX_BYTES,
+      limit: MEMORY_PM_TREE_MAX_BYTES,
+    });
+  });
+
+  it("matches Unicode, spaced, extensionless, non-.md, percent-encoded, and NFD/NFC paths bidirectionally without false-positive prefix matches", () => {
+    const validPaths = [
+      "notes/中文名.md",
+      "notes/space name.md",
+      "notes/no-extension",
+      "notes/plain.txt",
+      "中文目录/带空格 文件",
+      "notes/café.md",
+    ] as const;
+
+    for (const relPath of validPaths) {
+      expect(checkMemoryFilePath(relPath), relPath).toBeNull();
+      const encoded = relPath.split("/").map(encodeURIComponent).join("/");
+      const forms = [
+        `- [index] ${relPath}`,
+        `- [index] ${relPath}：说明`,
+        `- [index] ./${relPath}`,
+        `- [index] \`${relPath}\` — summary`,
+        `- [index] <${relPath}>`,
+        `- [index] [note](${encoded})`,
+      ];
+      for (const line of forms) {
+        expect(isMemoryFileIndexed(line, relPath), `${relPath} in ${line}`).toBe(true);
+      }
+      const tree: MemoryTreeItem[] = [{ path: relPath, bytes: 64, isDir: false }];
+      const audit = auditMemory({ owner: "pm", resident: `- [index] ${relPath}`, tree, today: TODAY });
+      expect(audit.findings, relPath).toEqual([]);
+    }
+
+    expect(isMemoryFileIndexed("- [index] notes/caf\u00e9.md", "notes/cafe\u0301.md")).toBe(true);
+    expect(isMemoryFileIndexed("- [index] notes/cafe\u0301.md", "notes/caf\u00e9.md")).toBe(true);
+
+    expect(isMemoryFileIndexed("- [index] repo:notes/中文名.md", "notes/中文名.md")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] repo:notes/space name.md", "notes/space name.md")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/中文名", "notes/中文")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/中文.备份", "notes/中文")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] 中文名.md", "名.md")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/no-extension.md", "notes/no-extension")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/no-extension-2", "notes/no-extension")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] `notes/space name.md`", "notes/space")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] <notes/space name.md>", "notes/space")).toBe(false);
+    expect(isMemoryFileIndexed('- [index] "notes/space name.md"', "notes/space")).toBe(false);
+  });
+
+  it("orders line-numbered findings in ascending line order between resident budget and tree findings", () => {
+    const longRule = `- [rule] ${"detail ".repeat(55)}`;
+    const resident = [
+      "# Core Rules",
+      longRule,
+      "- [rule] Short rule",
+      "- [until 2026-10-15] Expired item",
+      "",
+      "Loose paragraph on line 6",
+      "- [todo] Untagged item on line 7",
+    ].join("\n");
+    const tree: MemoryTreeItem[] = [{ path: "notes/orphan.md", bytes: 40, isDir: false }];
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+
+    expect(audit.findings.map((f) => ("line" in f ? `${f.kind}@${f.line}` : f.kind))).toEqual([
+      "entry_too_long@2",
+      "until_expired@4",
+      "loose_text@6",
+      "entry_untagged@7",
+      "file_not_indexed",
+    ]);
+  });
+});
+
+describe("agentMemoryWriteVerdict", () => {
+  it("allows a shorter write keeping old blocking entries and loose lines verbatim, but rejects any new blocking entry or loose line", () => {
+    const oldBadEntry1 = "- [feedback] Old untagged preference one with extra context";
+    const oldBadEntry2 = "- [project] Old untagged project status that can be deleted";
+    const oldLoose = "Legacy stray paragraph kept temporarily during cleanup.";
+    const previous = [oldBadEntry1, oldBadEntry2, "", oldLoose].join("\n");
+
+    const shrinkKeepOld = [oldBadEntry1, "", oldLoose].join("\n");
+    expect(agentMemoryWriteVerdict(previous, shrinkKeepOld, TODAY)).toEqual({ ok: true });
+
+    const shrinkWithNewBadEntry = [oldBadEntry1, "- [feedback] Brand new untagged entry"].join("\n");
+    expect(utf8Bytes(shrinkWithNewBadEntry)).toBeLessThan(utf8Bytes(previous));
+    expect(agentMemoryWriteVerdict(previous, shrinkWithNewBadEntry, TODAY).ok).toBe(false);
+
+    const shrinkWithNewLooseLine = [oldBadEntry1, "", "New stray line."].join("\n");
+    expect(utf8Bytes(shrinkWithNewLooseLine)).toBeLessThan(utf8Bytes(previous));
+    expect(agentMemoryWriteVerdict(previous, shrinkWithNewLooseLine, TODAY).ok).toBe(false);
+
+    const shrinkWithLongHeading = [oldBadEntry1, `# ${"h".repeat(MEMORY_HEADING_MAX_BYTES + 10)}`].join("\n");
+    expect(utf8Bytes(shrinkWithLongHeading)).toBeLessThan(utf8Bytes(previous));
+    expect(agentMemoryWriteVerdict(previous, shrinkWithLongHeading, TODAY).ok).toBe(false);
+
+    const growLegacyWithCompliant = [oldBadEntry1, oldBadEntry2, "", oldLoose, "- [rule] New rule"].join("\n");
+    expect(agentMemoryWriteVerdict(previous, growLegacyWithCompliant, TODAY).ok).toBe(false);
+  });
+
+  it("rejects duplicating an existing blocking entry even when total length shrinks", () => {
+    const shortBad = "- [feedback] Short legacy rule";
+    const hugeBad = `- [feedback] ${"x".repeat(400)}`;
+    const previous = [shortBad, hugeBad].join("\n");
+    const duped = [shortBad, shortBad].join("\n");
+    expect(utf8Bytes(duped)).toBeLessThan(utf8Bytes(previous));
+    expect(agentMemoryWriteVerdict(previous, duped, TODAY).ok).toBe(false);
+  });
+
+  it("rejects a 13 KB legacy fixture on initial write and accepts shrinking to compliant over three writes", () => {
+    const legacyEntries: string[] = [];
+    for (let i = 1; i <= 14; i++) {
+      legacyEntries.push(
+        `- [feedback] Rule ${i}: always inspect root cause before patching.\n  **Why:** ${"historical incident context ".repeat(30).trim()}`,
+      );
+    }
+    for (let i = 15; i <= 26; i++) {
+      const kind = i <= 20 ? "project" : i <= 24 ? "user" : "reference";
+      legacyEntries.push(`- [${kind}] Legacy note ${i}: short summary of old workflow preference.`);
+    }
+    legacyEntries.push("- [until 2026-11-28] Temporary freeze for demo.");
+    const legacy13kb = legacyEntries.join("\n");
+    expect(utf8Bytes(legacy13kb)).toBeGreaterThan(12 * 1024);
+
+    const initialReject = agentMemoryWriteVerdict("", legacy13kb, TODAY);
+    expect(initialReject.ok).toBe(false);
+    if (!initialReject.ok) {
+      const kinds = new Set(initialReject.findings.map((f) => f.kind));
+      expect(kinds.has("resident_over_budget")).toBe(true);
+      expect(kinds.has("entry_too_long")).toBe(true);
+      expect(kinds.has("entry_untagged")).toBe(true);
+      expect(kinds.has("until_expired")).toBe(true);
+    }
+
+    const write1 = legacyEntries.slice(7).join("\n");
+    expect(utf8Bytes(write1)).toBeGreaterThan(MEMORY_RESIDENT_MAX_BYTES);
+    expect(agentMemoryWriteVerdict(legacy13kb, write1, TODAY)).toEqual({ ok: true });
+
+    const write2 = [
+      ...legacyEntries.slice(14, 20),
+      "- [rule] Inspect root causes before patching.",
+      "- [index] history.md: read when checking past incidents.",
+    ].join("\n");
+    expect(utf8Bytes(write2)).toBeLessThan(utf8Bytes(write1));
+    expect(agentMemoryWriteVerdict(write1, write2, TODAY)).toEqual({ ok: true });
+
+    const write3 = [
+      "- [rule] Inspect root causes before patching.",
+      "- [rule] Keep responses short and direct.",
+      "- [until 2026-12-20] Demo freeze stays in effect.",
+      "- [index] history.md: read when checking past incidents.",
+    ].join("\n");
+    expect(agentMemoryWriteVerdict(write2, write3, TODAY)).toEqual({ ok: true });
+    expect(auditMemory({ owner: "pm", resident: write3, tree: null, today: TODAY }).findings).toEqual([]);
+  });
+});
+
+describe("formatMemoryFindings", () => {
+  const allFindings: readonly MemoryFinding[] = [
+    { kind: "resident_over_budget", bytes: 13_238, limit: MEMORY_RESIDENT_MAX_BYTES },
+    { kind: "loose_text", line: 3, bytes: 762 },
+    { kind: "entry_too_long", line: 6, bytes: 1_626, limit: MEMORY_ENTRY_MAX_BYTES },
+    { kind: "entry_untagged", line: 22 },
+    { kind: "until_bad_date", line: 8, raw: "2026-02-30" },
+    { kind: "until_too_far", line: 9, day: parseLocalDay("2027-02-01")!, limit: MEMORY_UNTIL_MAX_DAYS },
+    { kind: "until_expired", line: 10, day: parseLocalDay("2026-11-28")! },
+    { kind: "file_not_indexed", path: "notes/a/b.md" },
+    { kind: "file_too_large", path: "notes/big.md", bytes: 92_160, limit: MEMORY_FILE_MAX_BYTES },
+    { kind: "tree_over_budget", bytes: 1_200_000, limit: MEMORY_PM_TREE_MAX_BYTES },
+    { kind: "tree_over_count", count: 55, limit: MEMORY_MAX_FILES },
+  ];
+
+  it("formats every finding kind in Chinese and English with loose_text advice and legacy tag mapping", () => {
+    expect(allFindings.map((f) => f.kind).sort()).toEqual(Object.keys(MEMORY_RULES).sort());
+
+    const zh = formatMemoryFindings(allFindings, "zh");
+    expect(zh.split("\n")).toHaveLength(allFindings.length);
+    expect(zh).toContain("12.9 KB");
+    expect(zh).toContain("第 3 行");
+    expect(zh).toContain("并入上面条目");
+    expect(zh).toContain("[index]");
+    expect(zh).toContain("[user] 和 [feedback] 改 [rule]");
+    expect(zh).toContain("[reference] 改 [index]");
+    expect(zh).toContain("[project] 改 [until YYYY-MM-DD] 或 [rule]");
+
+    const en = formatMemoryFindings(allFindings, "en");
+    expect(en.split("\n")).toHaveLength(allFindings.length);
+    expect(en).toContain("12.9 KB");
+    expect(en).toContain("Line 3");
+    expect(en).toContain("merge it into the entry above");
+    expect(en).toContain("[index]");
+    expect(en).toContain("[user] and [feedback] -> [rule]");
+    expect(en).toContain("[reference] -> [index]");
+    expect(en).toContain("[project] -> [until YYYY-MM-DD] or [rule]");
+
+    const rejected = formatMemoryWriteRejection(allFindings.slice(0, 2), "zh");
+    expect(rejected).toContain("记忆没有保存");
+    expect(rejected).toContain("只要全文比原来短");
+  });
+});

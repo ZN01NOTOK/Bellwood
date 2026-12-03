@@ -27,13 +27,12 @@ describe("infoRowsOf", () => {
     ]);
   });
 
-  it("returns Schedules, Capabilities, Memory, Memory files, Worktree setup, and History in the second group", () => {
+  it("returns Schedules, Capabilities, Memory, Worktree setup, and History in the second group", () => {
     const [, second] = infoRowsOf(baseInput());
     expect(second).toEqual([
       { page: "schedules", label: "Schedules", value: "2" },
       { page: "capabilities", label: "Capabilities", value: "12/14" },
-      { page: "persona", label: "Memory", value: "Set" },
-      { page: "memory", label: "Memory files", value: "3" },
+      { page: "memory", label: "Memory", value: "19 B, 3 files" },
       { page: "worktree", label: "Worktree setup", value: "Configured" },
       { page: "history", label: "History", value: "2" },
     ]);
@@ -41,7 +40,7 @@ describe("infoRowsOf", () => {
 
   it("omits Worktree setup when the PM has no project", () => {
     const [, second] = infoRowsOf(baseInput({ hasProject: false, setupCommand: null }));
-    expect(second!.map((r) => r.page)).toEqual(["schedules", "capabilities", "persona", "memory", "history"]);
+    expect(second!.map((r) => r.page)).toEqual(["schedules", "capabilities", "memory", "history"]);
     const [, withNone] = infoRowsOf(baseInput({ hasProject: true, setupCommand: null }));
     expect(withNone!.find((r) => r.page === "worktree")?.value).toBe("None");
   });
@@ -67,21 +66,29 @@ describe("infoRowsOf", () => {
 
   it("omits Capabilities for an archived PM", () => {
     const [, second] = infoRowsOf(baseInput({ pm: { archivedAt: 1_700_000_000_000 } }));
-    expect(second!.map((r) => r.page)).toEqual(["schedules", "persona", "memory", "worktree", "history"]);
+    expect(second!.map((r) => r.page)).toEqual(["schedules", "memory", "worktree", "history"]);
   });
 
-  it("shows Set or Empty for the persona", () => {
-    const [, setRows] = infoRowsOf(baseInput({ persona: { text: "Rule 1", changes: [] } }));
-    expect(setRows!.find((r) => r.page === "persona")?.value).toBe("Set");
+  it("summarizes memory bytes, files, issues, or Empty", () => {
+    const [, bytesOnly] = infoRowsOf(baseInput({ persona: { text: "Rule 1", changes: [] }, memoryFiles: 0 }));
+    expect(bytesOnly!.find((r) => r.page === "memory")?.value).toBe("6 B");
 
-    const [, emptyRows] = infoRowsOf(baseInput({ persona: { text: "   \n ", changes: [] } }));
-    expect(emptyRows!.find((r) => r.page === "persona")?.value).toBe("Empty");
+    const [, withIssues] = infoRowsOf(
+      baseInput({
+        persona: { text: "Rule 1", changes: [], findings: [{ kind: "loose_text", line: 1, bytes: 6 }] },
+        memoryFiles: 2,
+      }),
+    );
+    expect(withIssues!.find((r) => r.page === "memory")?.value).toBe("6 B, 1 issue");
+
+    const [, emptyRows] = infoRowsOf(baseInput({ persona: { text: "   \n ", changes: [] }, memoryFiles: 0 }));
+    expect(emptyRows!.find((r) => r.page === "memory")?.value).toBe("Empty");
   });
 
-  it("leaves a value null while it is loading", () => {
+  it("leaves capabilities null while loading and omits unknown file count from Memory", () => {
     const [, second] = infoRowsOf(baseInput({ capabilities: null, memoryFiles: null }));
     expect(second!.find((r) => r.page === "capabilities")?.value).toBeNull();
-    expect(second!.find((r) => r.page === "memory")?.value).toBeNull();
+    expect(second!.find((r) => r.page === "memory")?.value).toBe("19 B");
   });
 });
 

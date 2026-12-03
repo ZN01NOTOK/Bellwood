@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
   DEFAULT_AGENT_VENDOR,
-  MAX_PERSONA_BYTES,
   effortLabel,
   modelShortLabel,
   splitModelEffort,
-  utf8Bytes,
+  type MemoryOwner,
   type ModelCatalog,
   type PersonaChange,
   type PersonaView,
@@ -24,20 +23,21 @@ import { cn } from "../lib/utils.ts";
 import { useModelCatalog } from "../models.tsx";
 import {
   formatChangeSummary,
+  invalidatePersona,
   useAgentEditor,
   useAliveRef,
   usePersona,
   usePersonaText,
 } from "../pm-persona.ts";
+import { useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { ChevronRight, Loader2, Pencil, Pin, PinFilled } from "../ui/icons.ts";
-import { Textarea } from "../ui/input.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
-import { PmMemoryFilesGroup } from "./PmMemoryFilesGroup.tsx";
+import { MemoryEditor } from "./MemoryEditor.tsx";
 import { WorktreeSetupGroup } from "./ProjectGroups.tsx";
 import { ScheduleGroup } from "./ScheduleGroup.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
@@ -378,49 +378,6 @@ function ChangeRow({
   );
 }
 
-function PersonaEditor({ persona, readOnly }: { persona: ReturnType<typeof usePersonaText>; readOnly: boolean }) {
-  const { savedText, syncKey, textError, busy, save } = persona;
-  const [trackedSyncKey, setTrackedSyncKey] = useState(syncKey);
-  const [draftText, setDraftText] = useState<string | null>(null);
-  if (trackedSyncKey !== syncKey) {
-    setTrackedSyncKey(syncKey);
-    setDraftText(null);
-  }
-  const text = readOnly ? savedText : (draftText ?? savedText);
-  const dirty = !readOnly && text !== savedText;
-  const tooLong = utf8Bytes(text) > MAX_PERSONA_BYTES;
-  return (
-    <SettingsGroup
-      label="Memory"
-      action={
-        dirty && (
-          <Button size="sm" disabled={tooLong || busy !== null} onClick={() => save(text)}>
-            {busy === "text" && <Loader2 aria-hidden="true" />}
-            Save
-          </Button>
-        )
-      }
-    >
-      <Textarea
-        aria-label="Memory"
-        placeholder="No memory yet"
-        rows={1}
-        disabled={readOnly}
-        variant="bare"
-        className={cn(
-          "max-h-[60vh] min-h-0",
-          text !== "" && "font-mono",
-        )}
-        value={text}
-        onChange={(e) => {
-          if (!readOnly) setDraftText(e.target.value);
-        }}
-      />
-      {tooLong ? <RowError>Memory is too long</RowError> : textError !== undefined && <RowError error={textError} />}
-    </SettingsGroup>
-  );
-}
-
 function FoldersPage({ folders, onBrowseFolder }: { folders: ProjectFolder[]; onBrowseFolder?: (id: number) => void }) {
   return (
     <SettingsGroup label="Folders">
@@ -455,6 +412,7 @@ function InfoDetailPage({
   folders,
   schedules,
   persona,
+  rev,
   readOnly,
   onUpdate,
   onManageProviders,
@@ -467,14 +425,26 @@ function InfoDetailPage({
   folders: ProjectFolder[];
   schedules: ScheduleRecord[];
   persona: PersonaView;
+  rev: number;
   readOnly: boolean;
   onUpdate: (p: PersonaView) => void;
   onManageProviders: (() => void) | undefined;
   onEditDefaults: (() => void) | undefined;
 }) {
+  const client = useClient();
+  const qc = useHubQueryClient();
   const aliveRef = useAliveRef();
   const agent = useAgentEditor(pm.id, persona, onUpdate, aliveRef);
   const text = usePersonaText({ pmId: pm.id, persona, onUpdate, aliveRef, onReverted: () => {} });
+  const memoryOwner = useMemo<MemoryOwner>(() => ({ kind: "pm", pmId: pm.id }), [pm.id]);
+  const handleFilesChanged = useCallback(() => {
+    void invalidatePersona(qc, client.device, pm.id);
+  }, [qc, client.device, pm.id]);
+  const revertableId = persona.revertableChangeId;
+  const { revert: revertPersona } = text;
+  const handleUndo = useCallback(() => {
+    if (revertableId !== null) revertPersona(revertableId);
+  }, [revertableId, revertPersona]);
   const locked = readOnly || pm.archivedAt != null;
 
   if (page === "model") {
@@ -517,8 +487,27 @@ function InfoDetailPage({
       />
     );
   }
-  if (page === "persona") return <PersonaEditor persona={text} readOnly={locked} />;
-  if (page === "memory") return <PmMemoryFilesGroup key={pm.id} pmId={pm.id} archived={locked} titled={false} />;
+  if (page === "persona" || page === "memory") {
+    return (
+      <MemoryEditor
+        key={pm.id}
+        owner={memoryOwner}
+        savedText={text.savedText}
+        syncKey={text.syncKey}
+        rev={rev}
+        readOnly={locked}
+        saving={text.busy === "text"}
+        onSave={text.save}
+        canUndo={!locked && revertableId !== null}
+        undoing={text.busy === "revert"}
+        onUndo={handleUndo}
+        onFilesChanged={handleFilesChanged}
+        {...(persona.findings !== undefined ? { initialFindings: persona.findings } : {})}
+        {...(text.textError !== undefined ? { saveError: text.textError } : {})}
+        {...(text.revertError !== undefined ? { undoError: text.revertError } : {})}
+      />
+    );
+  }
   if (page === "worktree") {
     return project !== null ? <WorktreeSetupGroup project={project} readOnly={locked} titled={false} /> : null;
   }
@@ -548,8 +537,8 @@ function InfoDetailPage({
  * Postcondition: the summary shows the 44px avatar with no frame (hover shows a pencil badge; clicking opens the look
  * picker), the 16px name and the muted project name, the two row groups from infoRowsOf, and the `New session` and red
  * `Archive` text actions; an archived PM shows the existing archive status group instead of Archive. A page renders the
- * existing editor for that page (AgentRows, folders list, ScheduleGroup, CapabilitiesPanel, memory editor,
- * PmMemoryFilesGroup, WorktreeSetupGroup, history list).
+ * existing editor for that page (AgentRows, folders list, ScheduleGroup, CapabilitiesPanel, MemoryEditor,
+ * WorktreeSetupGroup, history list).
  */
 export function InfoTab({
   onBrowseFolder,
@@ -600,6 +589,7 @@ export function InfoTab({
               folders={folders}
               schedules={schedules}
               persona={load.persona}
+              rev={rev}
               readOnly={readOnly}
               onUpdate={set}
               onManageProviders={onManageProviders}

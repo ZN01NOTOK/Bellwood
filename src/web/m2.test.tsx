@@ -662,7 +662,7 @@ describe("资料页", () => {
     const rowGroups = Array.from(nav.querySelectorAll<HTMLElement>("[data-info-group]"));
     expect(rowGroups.map((group) => within(group).getAllByRole("button").map((button) => button.getAttribute("aria-label")?.split(",")[0]))).toEqual([
       ["Model", "Folders"],
-      ["Schedules", "Capabilities", "Memory", "Memory files", "Worktree setup", "History"],
+      ["Schedules", "Capabilities", "Memory", "Worktree setup", "History"],
     ]);
     for (const title of ["Model", "Folders", "Schedules"]) {
       await openSettingsPage(user, page, new RegExp(`^${title}(?:,|$)`));
@@ -680,14 +680,14 @@ describe("资料页", () => {
   it("记忆：改了才出现“保存”，改回原样又没了；保存发 PUT 只带 text，存好后按钮没了，修改记录多一条", async () => {
     const user = userEvent.setup();
     await boot();
-    const first = makePersonaView({ pmId: 1, text: "旧", changes: [] });
+    const first = makePersonaView({ pmId: 1, text: "- [rule] 旧", changes: [] });
     let view = first;
     api.getPersona = () => ({ status: 200, body: view });
     api.putPersona = (_id, body) => {
       view = makePersonaView({
         pmId: 1,
-        text: body.text ?? "旧",
-        changes: [makePersonaChange({ id: 8, actor: "user", textBefore: "旧", textAfter: body.text ?? "" })],
+        text: body.text ?? "- [rule] 旧",
+        changes: [makePersonaChange({ id: 8, actor: "user", textBefore: "- [rule] 旧", textAfter: body.text ?? "" })],
         revertableChangeId: 8,
       });
       return { status: 200, body: { changed: true, persona: view } };
@@ -699,19 +699,20 @@ describe("资料页", () => {
     await openSettingsPage(user, page, /^Memory(?:,|$)/);
     const box = await within(page).findByRole("textbox", { name: "Memory" });
     expect(box).toHaveAttribute("placeholder", "No memory yet");
-    expect(box).toHaveClass("info-field");
-    await waitFor(() => expect(box).toHaveValue("旧"));
+    expect(box).toHaveClass("border-border-strong");
+    expect(box).not.toHaveClass("info-field");
+    await waitFor(() => expect(box).toHaveValue("- [rule] 旧"));
     expect(textSave(page)).not.toBeInTheDocument();
     await user.type(box, "了");
     expect(textSave(page)).toBeInTheDocument();
     await user.type(box, "{Backspace}");
     expect(textSave(page)).not.toBeInTheDocument();
     await user.clear(box);
-    await user.type(box, "多用列表");
+    await user.type(box, "- [[rule] 多用列表");
     await user.click(textSave(page)!);
     await waitFor(() => expect(api.callsTo("PUT", /^\/api\/pms\/1\/persona$/)).toHaveLength(1));
-    expect(api.callsTo("PUT", /persona$/)[0]?.body).toEqual({ text: "多用列表" });
-    expect(box).toHaveValue("多用列表");
+    expect(api.callsTo("PUT", /persona$/)[0]?.body).toEqual({ text: "- [rule] 多用列表" });
+    expect(box).toHaveValue("- [rule] 多用列表");
     expect(textSave(page)).not.toBeInTheDocument();
     await backToSettingsSummary(user, page);
     await openSettingsPage(user, page, /^History/);
@@ -722,6 +723,7 @@ describe("资料页", () => {
   it("记忆保存失败（400）：在这一组里显示原因，输入的内容还在，可以再保存", async () => {
     const user = userEvent.setup();
     await boot();
+    api.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] 先给结论" }) });
     api.putPersona = () => ({ status: 400, body: { error: "记忆太长", code: "invalid" } });
     const page = await pmChat(user);
     await openSettingsPage(user, page, /^Memory(?:,|$)/);
@@ -729,7 +731,7 @@ describe("资料页", () => {
     await user.type(box, "加一句");
     await user.click(textSave(page)!);
     expect(await within(groupIn(page, "Memory")).findByRole("alert")).toHaveTextContent("记忆太长");
-    expect(box).toHaveValue(`${makePersonaView().text}加一句`);
+    expect(box).toHaveValue("- [rule] 先给结论加一句");
     expect(textSave(page)).toBeEnabled();
   });
 
@@ -1278,7 +1280,7 @@ describe("资料页：Agent 一组（厂商、模型、思考程度）", () => {
     await user.click(modelSave(page1)!);
     expect(await within(groupIn(page1, "Model")).findByRole("alert")).toBeInTheDocument();
     await backToSettingsSummary(user, page1);
-    expect(within(settingsPagesNav(page1)).getByRole("button", { name: /^Memory(?:,|$)/ })).toHaveTextContent("Set");
+    expect(within(settingsPagesNav(page1)).getByRole("button", { name: /^Memory(?:,|$)/ })).toHaveTextContent("12 B");
 
     await user.click(inNav(/阿周/));
     await user.click(screen.getByRole("button", { name: "View 阿周's profile" }));

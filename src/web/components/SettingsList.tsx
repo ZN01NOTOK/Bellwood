@@ -124,7 +124,7 @@ export function SettingsRow({
       </div>
       <div className={cn("flex max-w-full items-center gap-2", stacked ? "w-full" : cn("justify-end", wide ? "min-w-0 flex-1" : "ml-auto shrink-0"))}>{children(id)}</div>
       {error && (
-        <div className="basis-full">
+        <div className="min-w-0 basis-full">
           <RowError error={error} />
         </div>
       )}

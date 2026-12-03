@@ -184,14 +184,13 @@ const ORCHESTRATION_GATE: ReplayGate = {
   triggers: ["src/daemon/prompt.ts", "src/daemon/ledger/pm-delivery.ts", "src/daemon/ledger/task-graphs/**", "src/shared/task-graph-skill.ts", "src/hub/**"],
 };
 
-const MEMORY_TRIGGERS = ["src/daemon/prompt.ts", "src/daemon/pm-memory.ts", "src/daemon/memory/**", "src/shared/memory*.ts", "src/daemon/ledger/persona.ts"];
+const MEMORY_TRIGGERS = ["src/daemon/prompt.ts", "src/daemon/memory/**", "src/shared/memory*.ts", "src/daemon/ledger/persona.ts"];
 
-// m3 and m4 carry observation checks only until the memory validator exists, so they inform without blocking.
 const REPLAY_GATES: Readonly<Record<string, ReplayGate>> = {
   m1: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
   m2: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
-  m3: { dimension: "memory", suite: "capability", gateLevel: "advisory", minimumTrials: PRODUCT_EVAL_DEFAULT_CAPABILITY_TRIALS, triggers: MEMORY_TRIGGERS },
-  m4: { dimension: "memory", suite: "capability", gateLevel: "advisory", minimumTrials: PRODUCT_EVAL_DEFAULT_CAPABILITY_TRIALS, triggers: MEMORY_TRIGGERS },
+  m3: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
+  m4: { dimension: "memory", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: MEMORY_TRIGGERS },
   r2: { dimension: "memory", suite: "capability", gateLevel: "advisory", minimumTrials: PRODUCT_EVAL_DEFAULT_CAPABILITY_TRIALS, triggers: [...MEMORY_TRIGGERS, "src/daemon/ledger/workers/**"] },
   c1: { dimension: "efficiency", suite: "regression", gateLevel: "rc_blocking", minimumTrials: PRODUCT_EVAL_MIN_REGRESSION_TRIALS, triggers: ["src/daemon/prompt.ts", "src/vendors/**", "src/daemon/driver/**"] },
 };

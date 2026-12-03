@@ -33,7 +33,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `@xterm/xterm` and `@xterm/addon-fit`: On-demand terminal emulation and cell sizing in the conversation pane.
 - `react` and `react-dom`: UI runtime. `vite` and `@vitejs/plugin-react`: bundler (`vite.config.ts`).
 - `zustand`: Client state (`components/Composer.tsx`, `device-hub.ts`).
-- `@tanstack/react-query`: On-demand fetching and caching (`App.tsx`, `query-client.ts`, `components/PmMemoryFilesGroup.tsx`, `settings-model.ts`).
+- `@tanstack/react-query`: On-demand fetching and caching (`App.tsx`, `query-client.ts`, `components/MemoryEditor.tsx`, `settings-model.ts`).
 - `@tanstack/react-virtual`: Dynamic row-height virtual scrolling for the chat message list (`useVirtualRows.ts`, `components/MessageList.tsx`).
 - `tailwindcss` and `@tailwindcss/vite`: Styling (`styles.css`).
 - `lucide-react`: Smooth-line UI icons re-exported from `src/web/ui/icons.ts` alongside custom device-type and pinned SVGs.

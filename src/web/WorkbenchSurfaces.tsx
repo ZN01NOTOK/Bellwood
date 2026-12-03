@@ -19,6 +19,7 @@ import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
 import { Surface } from "./shell-surfaces.tsx";
 import { surfaceSetOf } from "./surface-set.ts";
+import { useUnsavedGuard } from "./unsaved-guard.tsx";
 import type { WorkPanelTab } from "./work-panel-model.ts";
 import { Loader2 } from "./ui/icons.ts";
 
@@ -121,8 +122,18 @@ function ConversationPane({
   onManageCurrentProviders: () => void;
 }) {
   const { state, hub, current } = model;
-  const actions = useMemo(() => ({ ...c.actions, onOpenWorker: sideChat.openFromConversation }),
-    [c.actions, sideChat.openFromConversation]);
+  const { guard } = useUnsavedGuard();
+  const { openFromConversation, open: openSideChat } = sideChat;
+  const { openProfile: openPmProfile } = c;
+  const actions = useMemo(() => ({
+    ...c.actions,
+    onOpenWorker: (id: number) => guard(() => openFromConversation(id)),
+  }), [c.actions, openFromConversation, guard]);
+  const openSideChatDraft = useCallback(() => guard(() => openSideChat()), [guard, openSideChat]);
+  const openProfile = useCallback(
+    (pmId: number, page?: Parameters<typeof openPmProfile>[1]) => guard(() => openPmProfile(pmId, page)),
+    [guard, openPmProfile],
+  );
   if (state.phase !== "ready") return <DeviceWaiting connecting={current.status === "connecting"} name={current.info.name} />;
   if (c.active && c.view) {
     return (
@@ -131,7 +142,7 @@ function ConversationPane({
         mobile={mobile}
         leading={leading}
         key={c.keyOf(c.active.id)}
-        onSideChatDraft={sideChat.open}
+        onSideChatDraft={openSideChatDraft}
         sideChatActive={sideChat.draft !== null}
         onSideChatSend={sideChat.send}
         openSideChats={c.active.pm ? openSideChatsOfPm(state, c.active.pm.id).length : 0}
@@ -154,7 +165,7 @@ function ConversationPane({
         actions={actions}
         focus={c.focus}
         onFocusDone={c.clearFocus}
-        onOpenProfile={c.openProfile}
+        onOpenProfile={openProfile}
         onManageProviders={onManageCurrentProviders}
         link={c.link}
       />
@@ -183,6 +194,7 @@ function useNotices(model: ShellModel, c: ShellContent, id: number | null, onMan
 
 export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
   const { current, fleet, navigation, state } = model;
+  const { guard } = useUnsavedGuard();
   const { nav } = navigation;
   const routerNotices = useNotices(model, c, null, onManageCurrentProviders);
   const pmNotices = useNotices(model, c, c.activeId, onManageCurrentProviders);
@@ -201,12 +213,22 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
     [nav, conversationKey, panelKey, workerKey, fleet.managed],
   );
   const color = c.active?.look.color ?? null;
-  const { openSettingsSection } = c;
+  const { openSettingsSection, selectComputer, openDeviceConversation, openDeviceWorker } = c;
+  const routerOnSelect = c.routerSummary.onSelect;
+  const guardedExpand = useCallback(() => guard(routerOnSelect), [guard, routerOnSelect]);
+  const guardedOpenDeviceConversation = useCallback<ShellContent["openDeviceConversation"]>(
+    (deviceKey, conversationId) => guard(() => openDeviceConversation(deviceKey, conversationId)),
+    [guard, openDeviceConversation],
+  );
+  const guardedOpenDeviceWorker = useCallback<ShellContent["openDeviceWorker"]>(
+    (deviceKey, conversationId) => guard(() => openDeviceWorker(deviceKey, conversationId)),
+    [guard, openDeviceWorker],
+  );
   const listSwitcher = useMemo(() => ({
     computers: c.railComputers,
-    onSelectComputer: c.selectComputer,
+    onSelectComputer: (key: Parameters<typeof selectComputer>[0]) => guard(() => selectComputer(key)),
     onManageComputers: () => openSettingsSection("computers"),
-  }), [c.railComputers, c.selectComputer, openSettingsSection]);
+  }), [c.railComputers, guard, selectComputer, openSettingsSection]);
   return (
     <>
       <Surface id="topbar">
@@ -219,9 +241,9 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
           routerDraft={c.drafts.of(ROUTER_DRAFT_KEY)}
           clientForDevice={c.clientForDevice}
           storeForDevice={c.storeForDevice}
-          onExpand={c.routerSummary.onSelect}
-          onOpenConversation={c.openDeviceConversation}
-          onOpenWorker={c.openDeviceWorker}
+          onExpand={guardedExpand}
+          onOpenConversation={guardedOpenDeviceConversation}
+          onOpenWorker={guardedOpenDeviceWorker}
         />
       </Surface>
       <Surface id="list">
@@ -251,8 +273,8 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
             staging={c.staging.of(ROUTER_DRAFT_KEY)}
             clientForDevice={c.clientForDevice}
             storeForDevice={c.storeForDevice}
-            onOpenConversation={c.openDeviceConversation}
-            onOpenWorker={c.openDeviceWorker}
+            onOpenConversation={guardedOpenDeviceConversation}
+            onOpenWorker={guardedOpenDeviceWorker}
             onManageProviders={onManageLocalProviders}
           />
         </Surface>

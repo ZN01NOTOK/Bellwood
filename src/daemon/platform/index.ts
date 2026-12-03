@@ -77,6 +77,7 @@ export {
   FUSA_MANAGED_COPY_MARKER,
   createDirectoryLinkOrManagedCopySync,
   hashDirectoryContents,
+  isDirectCanonicalChildPath,
   openRegularFileNoFollow,
   openRegularFileNoFollowSync,
   readManagedSkillCopyMeta,

@@ -75,6 +75,11 @@ export interface ProviderAuthFlowSnapshot {
   readonly expiresAt: number;
 }
 
+export interface ProviderAuthRevision {
+  readonly instance: string;
+  readonly seq: number;
+}
+
 export interface ProviderStatusItem {
   readonly vendor: AgentVendor;
   readonly label: string;
@@ -88,6 +93,7 @@ export interface ProviderStatusItem {
   readonly authMethods: readonly ProviderAuthMethodDescriptor[];
   readonly job: ProviderJobSnapshot | null;
   readonly authFlow: ProviderAuthFlowSnapshot | null;
+  readonly authRevision?: ProviderAuthRevision;
 }
 
 export interface ProvidersStatusResponse {

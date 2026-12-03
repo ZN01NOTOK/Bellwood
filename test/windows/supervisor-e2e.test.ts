@@ -230,7 +230,7 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
 
       const memSetRes = await runChildAsync(hubExe, ["memory", "set", "--stdin"], {
         env: pmExecEnv,
-        input: "WIN_SUP_MEMORY_UPDATED\n",
+        input: "- [rule] WIN_SUP_MEMORY_UPDATED\n",
       });
       expect(memSetRes.status, memSetRes.stderr).toBe(0);
 

@@ -24,6 +24,7 @@ export interface PendingEntry {
   prefixes: string[];
   resend: boolean;
   rider?: true;
+  afterStopEpoch?: number;
 }
 
 export interface BatchNotes {
@@ -122,6 +123,7 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   turnInterrupted: boolean;
   /** A user stop in progress still finishes as a stop even if shutdown arrives. */
   stopRequested: boolean;
+  stopEpoch: number;
   steerInterruptPending: boolean;
   steerNote: boolean;
   pending: PendingEntry[];
@@ -163,6 +165,7 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
     background: new BackgroundTasks(),
     turnInterrupted: false,
     stopRequested: false,
+    stopEpoch: 0,
     steerInterruptPending: false,
     steerNote: false,
     pending: [],

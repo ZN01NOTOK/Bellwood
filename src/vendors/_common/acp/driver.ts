@@ -229,7 +229,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         this.invalidInput(st, "ACP pending queue limit exceeded", ids);
         return { kind: "rejected" };
       }
-      st.pending.push(entry);
+      this.enqueuePending(st, entry);
       if (input.recovery) st.recoveryNote = true;
     }
     const proc = st.proc;

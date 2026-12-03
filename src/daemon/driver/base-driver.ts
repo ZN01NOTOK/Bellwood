@@ -425,9 +425,14 @@ export abstract class BaseSessionDriver<
     return { notes, prefixes };
   }
 
+  protected enqueuePending(st: TState, entry: PendingEntry): void {
+    if (st.stopRequested && st.stopEpoch > 0) entry.afterStopEpoch = st.stopEpoch;
+    st.pending.push(entry);
+  }
+
   /** On stop, queued user messages are cancelled but system messages stay queued. */
-  protected dropPendingUsers(st: TState): void {
-    const { kept, dropped } = dropUserEntries(st.pending);
+  protected dropPendingUsers(st: TState, keepAfterStopEpoch?: number): void {
+    const { kept, dropped } = dropUserEntries(st.pending, keepAfterStopEpoch);
     st.pending = kept;
     if (dropped.length > 0) {
       this.emit(st.id, { type: "message.cancelled", messageIds: dropped, reason: "stop", at: Date.now() });
@@ -708,7 +713,7 @@ export abstract class BaseSessionDriver<
   }
 
   protected afterTurn(st: TState, proc: TProc, options?: { afterUserStop?: boolean }): void {
-    if (options?.afterUserStop) this.dropPendingUsers(st);
+    if (options?.afterUserStop) this.dropPendingUsers(st, st.stopEpoch);
     if (st.proc !== proc || proc.closing || this.shuttingDown || st.ended || this.busy(st)) return;
     if (this.hasPendingTurn(st)) void this.deliverNext(st, proc).catch(() => {});
     else if (!st.background.active && (proc.retireReason !== null || proc.authEpoch !== this.#authEpoch)) {

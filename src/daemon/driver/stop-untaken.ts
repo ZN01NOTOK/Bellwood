@@ -26,6 +26,10 @@ export function untakenReleaseEvents(
   ];
 }
 
-export function dropUserEntries<E extends { messageIds: MessageId[]; source: MessageSource }>(pending: E[]): { kept: E[]; dropped: MessageId[] } {
-  return { kept: pending.filter((e) => e.source !== "user"), dropped: pending.filter((e) => e.source === "user").flatMap((e) => e.messageIds) };
+export function dropUserEntries<E extends { messageIds: MessageId[]; source: MessageSource; afterStopEpoch?: number }>(
+  pending: E[],
+  keepAfterStopEpoch?: number,
+): { kept: E[]; dropped: MessageId[] } {
+  const drop = (e: E) => e.source === "user" && (keepAfterStopEpoch === undefined || e.afterStopEpoch !== keepAfterStopEpoch);
+  return { kept: pending.filter((e) => !drop(e)), dropped: pending.filter(drop).flatMap((e) => e.messageIds) };
 }

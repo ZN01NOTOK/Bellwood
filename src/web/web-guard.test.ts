@@ -75,25 +75,31 @@ function findNumericTimerCalls(fileName: string, source: string): { line: number
   const { program, errors } = parseSync(fileName, source);
   if (errors.length > 0) throw new Error(`${fileName} 解析失败：${errors[0]!.message}`);
   const hits: { line: number; text: string }[] = [];
-  const timerName = (callee: AstNode): string => {
+  const unwrap = (node: AstNode): AstNode => {
+    let current = node;
+    while (
+      current.type === "ParenthesizedExpression" ||
+      current.type === "TSAsExpression" ||
+      current.type === "TSInstantiationExpression" ||
+      current.type === "TSNonNullExpression" ||
+      current.type === "TSSatisfiesExpression" ||
+      current.type === "TSTypeAssertion"
+    ) {
+      current = current.expression as AstNode;
+    }
+    return current;
+  };
+  const timerName = (rawCallee: AstNode): string => {
+    const callee = unwrap(rawCallee);
     if (callee.type === "Identifier") return callee.name as string;
     if (callee.type === "MemberExpression" && (callee.property as AstNode).type === "Identifier") return (callee.property as AstNode).name as string;
     return "";
   };
-  const isNumeric = (node: AstNode): boolean => {
-    switch (node.type) {
-      case "Literal":
-        return typeof node.value === "number";
-      case "UnaryExpression":
-        return isNumeric(node.argument as AstNode);
-      case "ParenthesizedExpression":
-      case "TSAsExpression":
-      case "TSNonNullExpression":
-      case "TSSatisfiesExpression":
-        return isNumeric(node.expression as AstNode);
-      default:
-        return false;
-    }
+  const isNumeric = (rawNode: AstNode): boolean => {
+    const node = unwrap(rawNode);
+    if (node.type === "Literal") return typeof node.value === "number";
+    if (node.type === "UnaryExpression") return isNumeric(node.argument as AstNode);
+    return false;
   };
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(visit);
@@ -674,8 +680,9 @@ describe("web-guard：src/web 代码守卫", () => {
       window.setInterval(tick, 1_000);
       setTimeout(fn, -1);
       setTimeout(() => { inner(); }, 5 as number);
+      ((setTimeout as <T>(...args: unknown[]) => number)<void>)(fn, 25);
     `;
-    expect(findNumericTimerCalls("a.ts", bad).map((h) => h.line)).toEqual([2, 3, 4, 5]);
+    expect(findNumericTimerCalls("a.ts", bad).map((h) => h.line)).toEqual([2, 3, 4, 5, 6]);
   });
 
   it("非测试、非注释代码里不写死单家厂商名（含全部已接入厂商字面量）", () => {

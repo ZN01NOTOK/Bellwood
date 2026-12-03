@@ -371,6 +371,18 @@ process.exit(code);
     });
     expect(navPlan.testFiles).toContain("src/web/task-graph-app.test.tsx");
     expect(navPlan.testFiles).toContain("src/web/work-panel.test.tsx");
+
+    for (const source of ["src/shared/task-graph-skill.ts", "src/shared/hub.ts", "src/hub/registry.ts"]) {
+      const skillPlan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(skillPlan.testFiles, source).toContain("src/daemon/task-graph-skill.test.ts");
+    }
+    const unrelatedSkillPlan = selectFastLocalTests({
+      changedFiles: ["src/web/components/NewPmDialog.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(unrelatedSkillPlan.testFiles).not.toContain("src/daemon/task-graph-skill.test.ts");
   });
 
 });

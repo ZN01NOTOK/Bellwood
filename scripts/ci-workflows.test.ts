@@ -72,7 +72,13 @@ const SANDBOX_BOUNDARY_ENTRIES = [
 const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
 const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^_/][^/]*\/(?:readonly[^/]*|acp-config|settings)\.ts$/u;
 const SANDBOX_SYMBOL_PREFILTER = new RegExp(`\\b(?:${[...SANDBOX_RUNTIME_SYMBOLS].join("|")})\\b`, "u");
-const RUNTIME_TS_WRAPPERS = new Set(["TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion"]);
+const RUNTIME_TS_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSInstantiationExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
 
 type AstNode = { type: string; [key: string]: unknown };
 const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
@@ -705,6 +711,10 @@ describe(".github/workflows", () => {
         "src/daemon/jobs/secret-scan-caller.ts",
         'import { readonlySandboxNeedsSecretScan, scanSecretGlobs } from "../driver/write-scope.ts"; export const run = () => readonlySandboxNeedsSecretScan() ? scanSecretGlobs([], []) : [];',
       ],
+      [
+        "src/daemon/jobs/instantiated.ts",
+        'export const wrap = (fn: <T>() => T) => (wrapInReadonlyOsSandbox as unknown as <T>() => T)<void>;',
+      ],
     ]);
     expect(findUncoveredSandboxCallers(synthetic, prPaths, pushPaths, stampGlobs)).toEqual([
       "windows.yml pull_request.paths missing src/daemon/jobs/launch.ts",
@@ -722,6 +732,9 @@ describe(".github/workflows", () => {
       "windows.yml pull_request.paths missing src/daemon/jobs/secret-scan-caller.ts",
       "windows.yml push.paths missing src/daemon/jobs/secret-scan-caller.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/secret-scan-caller.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/instantiated.ts",
+      "windows.yml push.paths missing src/daemon/jobs/instantiated.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/instantiated.ts",
     ]);
   });
 

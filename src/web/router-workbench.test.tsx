@@ -990,6 +990,148 @@ describe("Needs You 托盘", () => {
     ]);
     expect(turnOf("让小林检查一下缓存上限")).toBeInTheDocument();
   });
+
+  it("single-scroll Router keeps scrollTop when focusing the reply input on initial and post-submit fallback first cards, and still resets to top on explicit card switch", async () => {
+    const item1 = makeDecisionItem({
+      id: 201,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "First tall decision card",
+      options: ["Approve first", "Hold first"],
+      askMessageId: 801,
+      createdAt: 30_000,
+      updatedAt: 30_000,
+    });
+    const item2 = makeDecisionItem({
+      id: 202,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "Second tall decision card",
+      options: ["Approve second", "Hold second"],
+      askMessageId: 802,
+      createdAt: 20_000,
+      updatedAt: 20_000,
+    });
+    const item3 = makeDecisionItem({
+      id: 203,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "Third decision card",
+      options: ["Approve third", "Hold third"],
+      askMessageId: 803,
+      createdAt: 10_000,
+      updatedAt: 10_000,
+    });
+    const localSnap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+      router: { ...emptyRouterSlice(), items: [item1, item2, item3], commands: [makeCommandRecord()] },
+    });
+    const { localApi } = installFleet({ local: localSnap });
+    const user = userEvent.setup();
+    await openRouter();
+
+    const tray = await screen.findByRole("region", { name: "Needs You" });
+    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    fakeLayout(scroller, { scrollHeight: 2_400, clientHeight: 500 });
+
+    const card1 = within(tray).getByText("First tall decision card").closest("article")!;
+    scroller.scrollTop = 420;
+    fireEvent.scroll(scroller);
+
+    const reply1 = within(card1).getByLabelText("Your reply") as HTMLTextAreaElement;
+    await user.click(reply1);
+    expect(scroller.scrollTop).toBe(420);
+    await user.type(reply1, "Note on first card");
+    expect(scroller.scrollTop).toBe(420);
+
+    await user.click(within(card1).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(localApi.callsTo("POST", /^\/api\/router\/items\/201\/resolve$/)).toHaveLength(1));
+
+    const card2 = await waitFor(() => within(tray).getByText("Second tall decision card").closest("article")!);
+    scroller.scrollTop = 540;
+    fireEvent.scroll(scroller);
+
+    const reply2 = within(card2).getByLabelText("Your reply") as HTMLTextAreaElement;
+    await user.click(reply2);
+    expect(scroller.scrollTop).toBe(540);
+    await user.type(reply2, "Note on second card");
+    expect(scroller.scrollTop).toBe(540);
+
+    await user.click(within(tray).getByRole("button", { name: /Third decision card/ }));
+    await waitFor(() => expect(within(tray).getByText("Third decision card").closest("article")).not.toBeNull());
+    expect(scroller.scrollTop).toBe(0);
+
+    const card3 = within(tray).getByText("Third decision card").closest("article")!;
+    scroller.scrollTop = 310;
+    fireEvent.scroll(scroller);
+    await user.click(within(card3).getByLabelText("Your reply"));
+    expect(scroller.scrollTop).toBe(310);
+  });
+
+  it("single-scroll Router hides Scroll to bottom while viewing Needs You at top or reading a tall card, and shows it after scrolling into the timeline below", async () => {
+    const decision = makeDecisionItem({
+      id: 210,
+      pmId: 1,
+      projectId: 10,
+      conversationId: 1,
+      question: "Tall decision above Router timeline",
+      options: ["Approve", "Reject"],
+      createdAt: 30_000,
+      updatedAt: 30_000,
+    });
+    const commands = Array.from({ length: 4 }, (_, i) =>
+      makeCommandRecord({
+        id: 500 + i,
+        clientId: `c-tray-${i}`,
+        inputText: `Timeline command ${i}`,
+        createdAt: 10_000 + i * 1_000,
+        updatedAt: 10_000 + i * 1_000,
+      }),
+    );
+    const localSnap = makeSnapshot({
+      pms: [makePm({ id: 1, name: "小林" })],
+      projects: [makeProject({ id: 10, name: "agent-hub", pmId: 1, conversationId: 1 })],
+      conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, projectId: 10, title: "小林" } })],
+      router: { ...emptyRouterSlice(), items: [decision], commands },
+    });
+    installFleet({ local: localSnap });
+    await openRouter();
+
+    const tray = await screen.findByRole("region", { name: "Needs You" });
+    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    fakeLayout(scroller, { scrollHeight: 2_600, clientHeight: 500 });
+    Object.defineProperty(tray, "offsetHeight", { configurable: true, get: () => 900 });
+
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+
+    scroller.scrollTop = 450;
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+
+    scroller.scrollTop = 1_000;
+    fireEvent.scroll(scroller);
+    const backBtn = screen.getByRole("button", { name: "Scroll to bottom" });
+    expect(backBtn).toBeInTheDocument();
+
+    fireEvent.click(backBtn);
+    expect(scroller.scrollTop).toBe(2_100);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+
+    scroller.scrollTop = 1_100;
+    fireEvent.scroll(scroller);
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
+
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
+  });
 });
 
 describe("时间流：指令回合", () => {

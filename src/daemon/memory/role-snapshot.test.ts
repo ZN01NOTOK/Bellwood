@@ -23,7 +23,6 @@ import { isPathInsideOrEqual } from "../platform/index.ts";
 import { buildFingerprintPrompt, buildSystemPrompt } from "../prompt.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "../side-chat-memory.ts";
 import { openTestDb } from "../store/test-helpers.ts";
-import { workerContext } from "../test-helpers.ts";
 import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
 import { ROLE_SNAPSHOT_REVISION_FILE } from "./store.ts";
 

@@ -12,6 +12,7 @@ import { Avatar } from "./Avatar.tsx";
 import type { DraftSlot, StagedFiles } from "../upload.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
+import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
 import { SideChatHeaderButton } from "./SideChatTriggers.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
@@ -142,6 +143,7 @@ export const Conversation = memo(function Conversation({
   const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
   const archived = entry.pm?.archivedAt != null;
   const sideChatPm = isPm && entry.project && !archived ? entry.pm?.id ?? null : null;
+  const { guard } = useUnsavedGuard();
   const { submit, busy, error } = useSideChatSend(onSideChatSend);
   const move = useCallback(async () => {
     const text = draft.get().trim();
@@ -151,8 +153,9 @@ export const Conversation = memo(function Conversation({
       staging.removeSent(files);
     }
   }, [submit, draft, staging]);
-  const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move },
-    [sideChatPm, stop.busy, openSideChats, busy, move]);
+  const guardedMove = useCallback(() => guard(() => { void move(); }), [guard, move]);
+  const composerSideChat = useMemo(() => sideChatPm === null ? undefined : { pmBusy: stop.busy, openCount: openSideChats, busy, move: guardedMove },
+    [sideChatPm, stop.busy, openSideChats, busy, guardedMove]);
   const messageActions = useMemo<MessageActions>(
     () => (archived ? actions : { ...actions, onAnswerAsk: async (messageId, body) => void (await client.postAnswerAsk(messageId, body)) }),
     [actions, archived, client],

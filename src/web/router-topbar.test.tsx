@@ -19,6 +19,7 @@ import {
   installFakeWebSocket,
   makeConvSnapshot,
   makeMessage,
+  makePersonaView,
   makePm,
   makeSession,
   makeSnapshot,
@@ -36,6 +37,10 @@ function snapshot(): StateSnapshot {
           makeUserMessage({ id: 5, conversationId: 2, text: "老马那边怎么样", status: "processing", createdAt: 40_500 }),
         ],
         { conversation: { id: 2, pmId: 2, title: "老马" } },
+      ),
+      makeConvSnapshot(
+        [makeMessage({ id: 9, conversationId: 99, text: "Worker 输出", createdAt: 25_000 })],
+        { conversation: { id: 99, kind: "worker", pmId: 2, title: "修复任务" } },
       ),
     ],
     sessions: [makeSession({ sessionId: 1, conversationId: 1, pmId: 1 }), makeSession({ sessionId: 2, conversationId: 2, pmId: 2 })],
@@ -77,9 +82,10 @@ function installApi() {
   });
 }
 
-async function boot(hash = "#/c/1") {
+async function boot(hash = "#/c/1", setup?: (fakeApi: FakeApi) => void) {
   window.history.replaceState(null, "", `/${hash}`);
   installApi();
+  setup?.(api);
   installFakeWebSocket();
   render(<App />);
   await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
@@ -513,5 +519,104 @@ describe("RouterTopBar", () => {
     });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
     await waitFor(() => expect(input).toHaveFocus());
+  });
+
+  it("guards unsaved Memory edits on Expand, keeps quick drafts and popover intact on Keep editing or Escape, and hands off once on Discard", async () => {
+    const input = await boot("#/pm/1/memory", (fakeApi) => {
+      fakeApi.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+      fakeApi.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+    });
+
+    const memoryBox = await screen.findByRole("textbox", { name: "Memory" });
+    const user = userEvent.setup();
+    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
+
+    await user.click(input);
+    await user.type(input, "快捷总助检查{Enter}");
+    await screen.findByRole("dialog", { name: "Router" });
+    await waitFor(() => expect(sentBodies().at(-1)?.text).toBe("快捷总助检查"));
+    await user.type(replyBox(), "弹窗追问草稿");
+    await user.type(input, "顶栏草稿");
+
+    await user.click(within(popover()).getByRole("button", { name: "Expand" }));
+    const keepDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+
+    await user.click(within(keepDialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull());
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+    expect(popover()).toBeInTheDocument();
+    expect(replyBox()).toHaveValue("弹窗追问草稿");
+    expect(input).toHaveValue("顶栏草稿");
+
+    await user.click(within(popover()).getByRole("button", { name: "Expand" }));
+    await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull());
+    expect(popover()).toBeInTheDocument();
+    expect(replyBox()).toHaveValue("弹窗追问草稿");
+    expect(input).toHaveValue("顶栏草稿");
+
+    await user.click(within(popover()).getByRole("button", { name: "Expand" }));
+    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(discardDialog).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/router"));
+    expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Router" })).toBeNull();
+    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("顶栏草稿\n弹窗追问草稿");
+  });
+
+  it("guards unsaved Memory edits on RouterTopBar PM and Worker destinations without closing the popover on Cancel", async () => {
+    await boot("#/pm/1/memory", (fakeApi) => {
+      fakeApi.getPersona = (pmId) => ({ status: 200, body: makePersonaView({ pmId, text: "- [rule] Keep it clean." }) });
+      fakeApi.getMemoryTree = () => ({ status: 200, body: { items: [], totalBytes: 0 } });
+    });
+
+    const memoryBox = await screen.findByRole("textbox", { name: "Memory" });
+    const user = userEvent.setup();
+    await user.type(memoryBox, "\n- [[rule] Unsaved edit");
+
+    await sendFromTopBar("检查老马和 Worker");
+    const sent = sentBodies()[0]!;
+    push(
+      record(sent, {
+        status: "dispatched",
+        plan: { intent: "dispatch", reply: "已派发", actions: [], track: "B" },
+        dispatched: [
+          { deviceId: LOCAL_ID, pmId: 2, conversationId: 2, messageId: 5, ok: true, op: "pm.forward", pmName: "老马" },
+          { deviceId: LOCAL_ID, pmId: 2, messageId: 9, workerId: 99, workerConversationId: 99, ok: true, op: "worker.start", pmName: "老马", title: "修复任务" },
+        ],
+        updatedAt: 41_000,
+      }),
+    );
+
+    const log = within(popover()).getByRole("log", { name: "Router replies" });
+    await waitFor(() => expect(log.querySelectorAll("[data-destination]")).toHaveLength(2));
+    const [pmDest, workerDest] = [...log.querySelectorAll<HTMLButtonElement>("[data-destination]")];
+    expect(pmDest).toHaveTextContent("老马");
+    expect(workerDest).toHaveTextContent("修复任务");
+
+    await user.click(pmDest!);
+    const pmCancelDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    await user.click(within(pmCancelDialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull());
+    expect(popover()).toBeInTheDocument();
+    expect(memoryBox).toHaveValue("- [rule] Keep it clean.\n- [rule] Unsaved edit");
+
+    await user.click(workerDest!);
+    const workerCancelDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    expect(window.location.hash).toBe("#/pm/1/memory");
+    await user.click(within(workerCancelDialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull());
+    expect(popover()).toBeInTheDocument();
+
+    await user.click(workerDest!);
+    const workerDiscardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(workerDiscardDialog).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/w/99"));
+    expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Router" })).toBeNull();
   });
 });

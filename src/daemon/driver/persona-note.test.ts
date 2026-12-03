@@ -282,10 +282,10 @@ describe("claude：性格设定、模式改了不重启", () => {
     const { t, f } = harness();
     t.addSession();
     await turn(t, 1, "一", 1);
-    f.selfEdit("我自己记的");
+    f.selfEdit("- [rule] 我自己记的");
     await turn(t, 2, "二", 2);
     expect(t.stdinBlocks()[1]).toEqual([SELF_NOTE, "二"]);
-    f.selfEdit("我自己又记的");
+    f.selfEdit("- [rule] 我自己又记的");
     f.userEdit({ text: "用户改的" });
     await turn(t, 3, "三", 3);
     expect(t.stdinBlocks()[2]![0]).toMatch(new RegExp(FULL));

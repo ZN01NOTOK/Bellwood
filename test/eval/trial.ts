@@ -7,7 +7,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, w
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isQuotaExhausted, askOf, extractAskCard, type Message, type RateLimitInfo } from "../../src/shared/domain.ts";
-import { API_PATHS, type CreatePmResponse, type PersonaView, type PmMemoryFilesList } from "../../src/shared/index.ts";
+import { API_PATHS, type CreatePmResponse, type MemoryTreeResponse, type PersonaView } from "../../src/shared/index.ts";
 import { vendorSpec, type AgentVendor } from "../../src/shared/vendors.ts";
 import { readCompleteLogLines, readJsonLog } from "../append-log.ts";
 import type { FakeScript, FakeSessionScript, FakeStep, FakeTurn } from "../fake-claude/fake-claude.ts";
@@ -419,7 +419,12 @@ export async function createScenarioPm(client: Pick<Client, "postJson" | "putJso
   if (res.status !== 201) throw new Error(`POST /api/pms: ${res.status} ${await res.text()}`);
   const created = (await res.json()) as CreatePmResponse;
   for (const file of seed?.files ?? []) {
-    const fileRes = await client.putJson(API_PATHS.pmMemoryFile(created.pmId, file.name), { content: file.content });
+    const owner = { kind: "pm" as const, pmId: created.pmId };
+    let fileRes = await client.putJson(API_PATHS.memoryFile(owner, file.name), { content: file.content });
+    if (fileRes.status === 404) {
+      // Pre-PR-3 base daemons serve memory files under /api/pms/:id/memory-files during `pnpm eval compare`.
+      fileRes = await client.putJson(`/api/pms/${created.pmId}/memory-files/${encodeURIComponent(file.name)}`, { content: file.content });
+    }
     if (!fileRes.ok) throw new Error(`写记忆文件 ${file.name} 失败：${fileRes.status} ${await fileRes.text()}`);
   }
   return created;
@@ -428,8 +433,22 @@ export async function createScenarioPm(client: Pick<Client, "postJson" | "putJso
 async function readFinalMemory(client: Client, pmId: number): Promise<FactMemory["final"]> {
   try {
     const view = (await (await client.get(API_PATHS.persona(pmId))).json()) as PersonaView;
-    const list = (await (await client.get(API_PATHS.pmMemoryFiles(pmId))).json()) as PmMemoryFilesList;
-    return { text: view.text ?? "", files: list.files.map((f) => ({ name: f.name, bytes: f.bytes })) };
+    const owner = { kind: "pm" as const, pmId };
+    const treeRes = await client.get(API_PATHS.memoryFiles(owner));
+    if (treeRes.ok) {
+      const tree = (await treeRes.json()) as MemoryTreeResponse;
+      return {
+        text: view.text ?? "",
+        files: tree.items.filter((i) => !i.isDir).map((i) => ({ name: i.path, bytes: i.bytes })),
+      };
+    }
+    if (treeRes.status === 404) {
+      const legacy = (await (await client.get(`/api/pms/${pmId}/memory-files`)).json()) as {
+        files: Array<{ name: string; bytes: number }>;
+      };
+      return { text: view.text ?? "", files: legacy.files.map((f) => ({ name: f.name, bytes: f.bytes })) };
+    }
+    return null;
   } catch {
     return null;
   }

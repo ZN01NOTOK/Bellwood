@@ -1,5 +1,7 @@
 import { createPmDelivery } from "./pm-delivery.ts";
 import { enqueueDueAgendaReminders } from "./pm-agenda-reminders.ts";
+import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit } from "./memory-audit-loop.ts";
+import { createMemoryStore } from "../memory/store.ts";
 import { isChecklistToolCall } from "./checklist.ts";
 import { createChecklistReminders } from "./checklist-reminders.ts";
 import type { WorktreeBranchProbe } from "../git/worktree-branch.ts";
@@ -105,6 +107,8 @@ export interface SqliteLedger extends Ledger {
   busySessionSnapshots(): BusySessionSnapshot[];
   /** Enqueues one overdue-agenda reminder per idle PM with due items; returns how many reminders were enqueued. */
   runDueAgendaReminders(nowMs?: number): number;
+  /** Audits every active PM's memory and updates memory_audit_state; returns how many owners have findings. */
+  runMemoryAudit(nowMs?: number): number;
   /** What the watch runner reads and settles; watches belong to the PM, not to a session. */
   readonly watches: PmWatchRunnerLedger;
   /** Call before closing the database. Pending driver events are flushed in order without attachments, and later events are dropped. */
@@ -460,13 +464,16 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     failureReasonOfTurn: (session, event) => handover.failureReasonOfTurn(session, event),
   });
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });
+  const closing = new AbortController();
+  const memoryStore = createMemoryStore({ pmMemoryDir: files.pmMemoryDir ?? files.pmMemoryFallbackDir });
   const persona = createLedgerPersona(ctx, sessions, messages, files, {
     switchVendorIn: (p, conversationId, agent) => handover.switchVendorIn(p, conversationId, agent),
     clearVendorSwitchIn: (conversationId) => handover.clearVendorSwitchIn(conversationId),
     cancelHandoverIn: (p, conversationId) => handover.cancelHandoverIn(p, conversationId),
     endOpenWorkersIn: (p, pmId) => workers.endOpenWorkersIn(p, pmId),
     pauseSchedulesIn: (p, pmId) => schedules.pauseAllForPmIn(p, pmId),
-  });
+    onMemoryChanged: (owner) => { if (owner.kind === "pm" && !closing.signal.aborted) syncPmMemoryAudit({ db, memoryStore }, owner.pmId, ctx.now()); },
+  }, memoryStore);
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
   );
@@ -534,7 +541,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       return { ...created, project };
     });
 
-  const closing = new AbortController();
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx);
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
@@ -664,6 +670,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     recoverAfterRestart() {
       completions.recover();
       const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => {
+        rollbackRestartMemoryRemindersIn(db, ctx.now());
         settleEndedWorkersAfterRestartIn({ db, now: ctx.now, messages, turns }, p);
         workers.noticeUnresentShutdownTurnsIn(p, turns);
       });
@@ -712,10 +719,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
 
     getPersona: (pmId) => persona.getPersona(pmId),
-    listPmMemoryFiles: persona.listPmMemoryFiles,
-    getPmMemoryFile: persona.getPmMemoryFile,
-    putPmMemoryFile: persona.putPmMemoryFile,
-    deletePmMemoryFile: persona.deletePmMemoryFile,
+    listMemoryTree: persona.listMemoryTree, getMemoryFile: persona.getMemoryFile, putMemoryFile: persona.putMemoryFile, deleteMemoryFile: persona.deleteMemoryFile,
     ...capabilities,
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
     setPmLook: persona.setPmLook,
@@ -762,6 +766,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       closing.signal.aborted
         ? 0
         : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
+    runMemoryAudit: (nowMs = ctx.now()) =>
+      closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex }, nowMs),
     watches: watches.runner,
     addSchedule: schedules.addForUser,
     setScheduleEnabled: schedules.setEnabledForUser,

@@ -8,8 +8,6 @@ import type {
   PersonaChangeId,
   Pm,
   PmId,
-  PmMemoryFileDetail,
-  PmMemoryFilesList,
   Project,
   ProjectFolder,
   ProjectFolderId,
@@ -49,6 +47,12 @@ import type { ServerInfo } from "./server-info.ts";
 import type { DeviceFingerprint, MeshLinkKind } from "./mesh.ts";
 import type { WorkerPick } from "./worker.ts";
 import type { TurnSummary } from "./turn.ts";
+import {
+  memoryOwnerKey,
+  type MemoryFileDetail,
+  type MemoryOwner,
+  type MemoryTreeItem,
+} from "./memory.ts";
 
 export const API_PATHS = {
   auth: "/auth",
@@ -75,8 +79,9 @@ export const API_PATHS = {
   defaultCapabilities: "/api/defaults/capabilities",
   customizedCapabilities: "/api/capabilities/customized",
   projectSetupCommand: (projectId: ProjectId) => `/api/projects/${projectId}/setup-command`,
-  pmMemoryFiles: (pmId: PmId) => `/api/pms/${pmId}/memory-files`,
-  pmMemoryFile: (pmId: PmId, name: string) => `/api/pms/${pmId}/memory-files/${encodeURIComponent(name)}`,
+  memoryFiles: (owner: MemoryOwner) => `/api/memory/${memoryOwnerKey(owner)}/files`,
+  memoryFile: (owner: MemoryOwner, path: string) =>
+    `/api/memory/${memoryOwnerKey(owner)}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
   revertPersonaChange: (changeId: PersonaChangeId) => `/api/persona-changes/${changeId}/revert`,
   renewSession: (pmId: PmId) => `/api/pms/${pmId}/renew-session`,
   archivePm: (id: PmId) => `/api/pms/${id}/archive`,
@@ -306,16 +311,20 @@ export interface EditPersonaResponse {
   persona: PersonaView;
 }
 
-export type PmMemoryFilesResponse = PmMemoryFilesList;
-
-export type PmMemoryFileResponse = PmMemoryFileDetail;
-
-export interface PutPmMemoryFileRequest {
-  content: string;
+export interface MemoryTreeResponse {
+  items: MemoryTreeItem[];
+  totalBytes: number;
 }
 
-export interface PutPmMemoryFileResponse {
-  file: PmMemoryFileDetail;
+export type MemoryFileResponse = MemoryFileDetail;
+
+export interface PutMemoryFileRequest {
+  content: string;
+  createOnly?: boolean;
+}
+
+export interface PutMemoryFileResponse {
+  file: MemoryFileDetail;
   totalBytes: number;
 }
 

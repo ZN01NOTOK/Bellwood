@@ -363,7 +363,7 @@ function standard(s: Story): void {
   s.ledger.hubCall(qing.sessionId, "ask.close", { itemId: ask2.data.item!.id });
   s.ledger.hubCall(qing.sessionId, "schedule.add", { name: "每日抓取报告", prompt: "汇总昨天的抓取量和失败率，发我一段话。", daily: "09:00" });
   s.ledger.hubCall(qing.sessionId, "project.attach", { folder: s.repo("crawler-rules") });
-  s.ledger.hubCall(qing.sessionId, "memory.set", { text: "说话简短，数字给到小数点后一位。", reason: "用户说报告太长" });
+  s.ledger.hubCall(qing.sessionId, "memory.set", { text: "- [rule] 说话简短，数字给到小数点后一位。", reason: "用户说报告太长" });
   s.jump(5);
   s.renew(qing);
   s.turn(qing, "新会话里还记得退避的事吗？", ["记得：限流时退避到每 3 小时一次，周报里写一句。"]);

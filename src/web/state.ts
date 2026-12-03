@@ -40,6 +40,7 @@ import {
   type SessionState,
   type StateSnapshot,
   type TaskGraph,
+  type WorkerId,
   type WorkerPick,
 } from "../shared/index.ts";
 import type { ErrorInfo } from "./format.ts";
@@ -66,6 +67,8 @@ export interface ConversationView {
   conversation: ConversationSnapshot["conversation"];
   messages: Message[];
   hasMore: boolean;
+  workerId?: WorkerId;
+  workerEnded?: boolean;
   workerLine?: ConversationSnapshot["workerLine"];
   workerBranch?: string | null;
   workerKind?: ConversationSnapshot["workerKind"];
@@ -460,15 +463,24 @@ export function applyChange(state: HubState, change: Change): HubState {
       return { ...next, folders: [...state.folders.filter((f) => f.projectId !== projectId), ...folders] };
     }
     case "conversation.created": {
-      const { conversation } = change.data;
+      const { conversation, workerId, workerKind } = change.data;
       const prev = state.conversations[conversation.id];
-      if (change.data.workerKind === "side_chat") {
-        return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, workerKind: "side_chat" } } };
+      const extra = {
+        ...(workerId !== undefined ? { workerId } : {}),
+        ...(workerKind === "side_chat" ? { workerKind } : {}),
+      };
+      if (workerKind === "side_chat") {
+        return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, ...extra } } };
       }
-      if (prev) return next;
+      if (prev) {
+        if (workerId !== undefined && prev.workerId === undefined) {
+          return { ...next, conversations: { ...state.conversations, [conversation.id]: { ...prev, workerId } } };
+        }
+        return next;
+      }
       return {
         ...next,
-        conversations: { ...state.conversations, [conversation.id]: { conversation, messages: [], hasMore: false } },
+        conversations: { ...state.conversations, [conversation.id]: { conversation, messages: [], hasMore: false, ...extra } },
       };
     }
     case "conversation.purged": {
@@ -589,13 +601,28 @@ export function referencesUnknownConversation(state: HubState, change: Change): 
 function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubState, "conversations" | "sessions"> {
   let conversations = state.conversations;
   for (const c of lookup.conversations) {
-    if (conversations[c.conversation.id]) continue;
+    const existing = conversations[c.conversation.id];
+    if (existing !== undefined) {
+      const patchId = c.workerId !== undefined && existing.workerId === undefined;
+      const patchEnded = c.workerEnded === true && existing.workerEnded !== true;
+      if (patchId || patchEnded) {
+        if (conversations === state.conversations) conversations = { ...state.conversations };
+        conversations[c.conversation.id] = {
+          ...existing,
+          ...(patchId ? { workerId: c.workerId } : {}),
+          ...(patchEnded ? { workerEnded: true } : {}),
+        };
+      }
+      continue;
+    }
     if (conversations === state.conversations) conversations = { ...state.conversations };
     conversations[c.conversation.id] = {
       conversation: c.conversation,
       messages: c.messages,
       hasMore: c.hasMore,
       turns: c.turns,
+      ...(c.workerId !== undefined ? { workerId: c.workerId } : {}),
+      ...(c.workerEnded ? { workerEnded: true } : {}),
       ...(c.workerLine !== undefined ? { workerLine: c.workerLine } : {}),
       ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
@@ -633,6 +660,7 @@ function withoutLoadError(state: HubState): HubState {
 }
 
 function endedBefore(state: HubState, conversationId: ConversationId): boolean {
+  if (state.conversations[conversationId]?.workerEnded === true) return true;
   const sessions = state.sessions.filter((s) => s.conversationId === conversationId);
   return sessions.length > 0 && sessions.every((s) => s.status === "ended");
 }
@@ -656,12 +684,14 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     const prev = state.conversations[c.conversation.id];
     const keepLoaded =
       c.messages.length === 0 && c.hasMore && prev !== undefined && prev.messages.length > 0 && endedBefore(state, c.conversation.id);
+    const workerId = c.workerId !== undefined ? { workerId: c.workerId } : prev?.workerId !== undefined ? { workerId: prev.workerId } : {};
+    const workerEnded = c.workerEnded === true ? { workerEnded: true } : {};
     const workerLine = c.workerLine !== undefined ? { workerLine: c.workerLine } : {};
     const workerBranch = c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {};
     const turns = keepLoaded ? mergeOlderTurns(prev.turns, c.turns) : snapshotTurns(prev?.turns, c.turns);
     conversations[c.conversation.id] = {
       conversation: c.conversation, messages: keepLoaded ? prev.messages : c.messages,
-      hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerLine, ...workerBranch, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
+      hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerId, ...workerEnded, ...workerLine, ...workerBranch, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
     };
   }
   const all = snapshot.conversations.flatMap((c) => c.messages);

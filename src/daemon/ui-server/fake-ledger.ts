@@ -474,7 +474,13 @@ export class FakeLedger {
     this.check();
     this.lookupCalls.push(query);
     const ids = new Set(query.ids);
-    return { conversations: this.snapshotValue.conversations.filter((c) => ids.has(c.conversation.id)), sessions: [] };
+    const workerIds = new Set(query.workerIds);
+    return {
+      conversations: this.snapshotValue.conversations.filter(
+        (c) => ids.has(c.conversation.id) || (c.workerId !== undefined && workerIds.has(c.workerId)),
+      ),
+      sessions: [],
+    };
   }
 
   completedWork(pmId: PmId, cursor: CompletedCursor | null, limit: number): CompletedWorkPage {

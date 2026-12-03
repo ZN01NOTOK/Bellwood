@@ -129,6 +129,7 @@ function insertFinishedGraph(
       workerIds?: WorkerId[];
       activeWorkerId?: WorkerId | null;
       prUrl?: string;
+      artifact?: { summary?: string; prUrl?: string };
     }[];
     edges?: { fromKey: string; toKey: string }[];
   },
@@ -149,7 +150,8 @@ function insertFinishedGraph(
   );
   opts.steps.forEach((step, idx) => {
     const status = step.status ?? (opts.status === "completed" ? "done" : "pending");
-    const artifactJson = step.prUrl ? JSON.stringify({ prUrl: step.prUrl }) : null;
+    const artifact = step.artifact ?? (step.prUrl ? { prUrl: step.prUrl } : null);
+    const artifactJson = artifact ? JSON.stringify(artifact) : null;
     db.run(
       `INSERT INTO task_graph_steps (
          graph_id, node_key, title, status, skipped, sort_order,
@@ -236,6 +238,50 @@ describe("completedWorkPage", () => {
     expect(page.total).toBe(2);
     expect(page.items.map((i) => i.title)).toEqual(["Standalone worker", "Graph with workers"]);
     expect(page.items.some((i) => i.kind === "worker" && i.workerId === solo.workerId)).toBe(true);
+    const graphItem = page.items.find((i) => i.kind === "graph");
+    expect(graphItem?.kind).toBe("graph");
+    if (graphItem?.kind === "graph") {
+      expect(graphItem.steps).toEqual([
+        { key: "s1", title: "S1", skipped: false, done: true, workerIds: [boundViaList.workerId] },
+        { key: "s2", title: "S2", skipped: false, done: true, workerIds: [boundViaActive.workerId] },
+      ]);
+    }
+  });
+
+  it("includes multi-worker history and artifact summary on completed graph steps", () => {
+    const f = createFixture();
+    const first = insertEndedWorker(f, { title: "First attempt", endedAt: 1_000, reportStatus: "done" });
+    const retry = insertEndedWorker(f, { title: "Retry attempt", endedAt: 1_500, reportStatus: "done" });
+    insertFinishedGraph(f, {
+      title: "Retried graph",
+      status: "completed",
+      completedAt: 2_000,
+      steps: [
+        {
+          key: "review",
+          title: "Contrast audit",
+          workerIds: [first.workerId, retry.workerId],
+          artifact: { summary: "Raised contrast to 7.2:1 on retry" },
+        },
+        { key: "cleanup", title: "Drop legacy table", skipped: true },
+      ],
+    });
+    const page = completedWorkPage(db, f.pmId, null, 20);
+    const graphItem = page.items.find((i) => i.kind === "graph");
+    expect(graphItem?.kind).toBe("graph");
+    if (graphItem?.kind === "graph") {
+      expect(graphItem.steps).toEqual([
+        {
+          key: "review",
+          title: "Contrast audit",
+          skipped: false,
+          done: true,
+          workerIds: [first.workerId, retry.workerId],
+          summary: "Raised contrast to 7.2:1 on retry",
+        },
+        { key: "cleanup", title: "Drop legacy table", skipped: true, done: true },
+      ]);
+    }
   });
 
   it("pages without overlap or gaps when several items finish in the same millisecond", () => {

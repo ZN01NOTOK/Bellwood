@@ -453,7 +453,7 @@ function RoleDetailView({
   const { data: detail, error, isFetching, refetch } = useQuery(
     {
       queryKey,
-      queryFn: guardedQueryFn(qc, genId, queryKey, (signal) => client.fetchWorkerRole(projectId, roleId, signal)),
+      queryFn: guardedQueryFn(qc, genId, queryKey, () => client.fetchWorkerRole(projectId, roleId)),
       staleTime: 0,
     },
     qc,
@@ -704,8 +704,8 @@ export function WorkerRolesRow({
   const { data, error, isFetching, refetch } = useQuery(
     {
       queryKey,
-      queryFn: guardedQueryFn(qc, genId, queryKey, (signal) =>
-        client.fetchWorkerRoles(projectId, { includeArchived: true }, signal),
+      queryFn: guardedQueryFn(qc, genId, queryKey, () =>
+        client.fetchWorkerRoles(projectId, { includeArchived: true }),
       ),
       staleTime: 0,
     },

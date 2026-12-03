@@ -149,7 +149,7 @@ export function MemoryEnvEditor({
   const { data, error: loadError, isFetching, refetch } = useQuery(
     {
       queryKey,
-      queryFn: guardedQueryFn(qc, genId, queryKey, (signal) => client.fetchMemoryEnv(owner, signal)),
+      queryFn: guardedQueryFn(qc, genId, queryKey, () => client.fetchMemoryEnv(owner)),
       staleTime: 0,
       gcTime: 0,
     },

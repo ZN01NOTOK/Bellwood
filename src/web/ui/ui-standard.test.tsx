@@ -346,7 +346,7 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).not.toMatch(/contain:\s*strict/);
     expect(css).toMatch(/\.composer-dock\s*\{[^}]*contain:\s*layout style;/);
     expect(css).toMatch(/\.router-timeline\s*\{[^}]*contain:\s*layout style;/);
-    expect(css).toMatch(/\.messages,\s*\.sidebar-list,\s*\.right-rail-scroll,\s*\.router-tray-scroll,\s*\.router-timeline,\s*\.page-fade,\s*\.dialog-body-fade\s*\{[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:\s*transparent transparent;/);
+    expect(css).toMatch(/\.messages,\s*\.sidebar-list,\s*\.right-rail-scroll,\s*\.router-timeline,\s*\.page-fade,\s*\.dialog-body-fade\s*\{[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:\s*transparent transparent;/);
     expect(css).toMatch(/\.messages\[data-scrolling\],[\s\S]*?\.dialog-body-fade\[data-scrolling\]\s*\{[^}]*scrollbar-color:\s*color-mix\(in srgb, var\(--foreground\) 26%, transparent\) transparent;/);
     expect(css).toMatch(/\.messages::-webkit-scrollbar,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*background:\s*transparent;/);
     expect(css).toMatch(/\.messages::-webkit-scrollbar-thumb,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*transparent;[^}]*border-radius:\s*9999px;/);

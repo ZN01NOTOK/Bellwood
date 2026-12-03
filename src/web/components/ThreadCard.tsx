@@ -25,7 +25,7 @@ export interface ThreadCardProps {
 
 const TONE_SQUARE: Record<Exclude<WorkerTone, "neutral">, string> = {
   success: "bg-success",
-  warn: "bg-caution",
+  flagged: "bg-flagged",
   danger: "bg-danger",
 };
 

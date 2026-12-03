@@ -442,9 +442,10 @@ describe("各处入口", () => {
     expectBodyFileLinks(screen.getByTestId("peel-gate-card"), ["验收结论"]);
   });
 
-  it("ActiveTab 里有对话提问卡时点等拍板步骤直接交给 onOpenAsk 且不重复画门禁卡与交付物，无对话卡时内联回退展示", async () => {
+  it("ActiveTab 里有对话提问卡时点等拍板步骤直接交给 onOpenAsk 且不挂窄栏检查器，无对话卡时展开宽屏任务图分栏", async () => {
     const graph = gateGraph();
     const onOpenAsk = vi.fn();
+    const onExpandGraph = vi.fn();
     const { rerender } = render(
       <ActiveTab
         work={activeWorkOf([graph], [])}
@@ -452,7 +453,7 @@ describe("各处入口", () => {
         asks={[makeMessage({ id: 77, meta: { needsUser: true } })]}
         onOpenAsk={onOpenAsk}
         onOpenWorker={() => {}}
-        onExpandGraph={() => {}}
+        onExpandGraph={onExpandGraph}
       />,
     );
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
@@ -461,11 +462,9 @@ describe("各处入口", () => {
 
     await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
     expect(onOpenAsk).toHaveBeenCalledExactlyOnceWith(77);
+    expect(onExpandGraph).not.toHaveBeenCalled();
     expect(screen.queryByTestId("peel-gate-card")).toBeNull();
-    expect(document.querySelector("[data-deliverables]")).toBeNull();
-    expect(screen.queryByText(/做完了/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show in chat" }));
-    expect(onOpenAsk).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("[data-step-inspector]")).toBeNull();
 
     rerender(
       <ActiveTab
@@ -474,10 +473,12 @@ describe("各处入口", () => {
         asks={[]}
         onOpenAsk={onOpenAsk}
         onOpenWorker={() => {}}
-        onExpandGraph={() => {}}
+        onExpandGraph={onExpandGraph}
       />,
     );
-    expect(screen.getByTestId("peel-gate-card")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^实现, waiting on you$/ }));
+    expect(onExpandGraph).toHaveBeenCalledExactlyOnceWith(graph, "impl");
+    expect(screen.queryByTestId("peel-gate-card")).toBeNull();
   });
 
   it("全览弹窗的门禁卡：长正文完整展示不折叠", () => {
@@ -500,9 +501,9 @@ describe("各处入口", () => {
     graph.nodes[0] = { ...graph.nodes[0]!, gateQuestion: longWord, gateOptions: [longWord, "短"], gateRecommended: longWord, gateSummaryMd: "" };
     renderGateDialog(graph);
     const card = screen.getByTestId("peel-gate-card");
-    const longOption = within(card).getByRole("button", { name: new RegExp(`^${longWord}`) });
+    const longOption = within(card).getByRole("button", { name: new RegExp(`^A\\s*${longWord}`) });
     expect(longOption.parentElement).toHaveClass("grid-cols-1");
-    expect(longOption.firstElementChild).toHaveClass("wrap-anywhere");
+    expect(within(longOption).getByText(longWord)).toHaveClass("[overflow-wrap:anywhere]");
     expect(within(longOption).getByText("Recommended")).toHaveClass("shrink-0");
     expect(within(card).getAllByText(longWord)[0]).toHaveClass("wrap-anywhere");
   });

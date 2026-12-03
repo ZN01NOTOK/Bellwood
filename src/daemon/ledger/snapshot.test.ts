@@ -116,6 +116,22 @@ describe("初始快照只带界面现在要的", () => {
     expect(ledger.lookupConversations({ ids: [], workerIds: [] })).toEqual({ conversations: [], sessions: [] });
   });
 
+  it("ended Worker snapshots and lookups always include workerId even with zero PM worker-event lines", () => {
+    const s = seed();
+    const target = s.bound;
+    db.run("DELETE FROM messages WHERE kind = 'worker' AND worker_id = ?", target.workerId);
+    const snapEntry = ledger.snapshot().conversations.find((c) => c.conversation.id === target.conversationId);
+    expect(snapEntry?.workerLine).toBeUndefined();
+    expect(snapEntry?.messages).toEqual([]);
+    expect(snapEntry?.workerId).toBe(target.workerId);
+    expect(snapEntry?.workerEnded).toBe(true);
+
+    const lookupEntry = ledger.lookupConversations({ ids: [], workerIds: [target.workerId] }).conversations[0];
+    expect(lookupEntry?.workerLine).toBeUndefined();
+    expect(lookupEntry?.workerId).toBe(target.workerId);
+    expect(lookupEntry?.workerEnded).toBe(true);
+  });
+
   it("换过代的会话只带最新一代；每家厂商最新的会话照带（额度、按需查额度要看），哪怕它的对话不在快照里", () => {
     const s = seed();
     // 建项目经理时有了第 1 代：结束它，再换两代

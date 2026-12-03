@@ -1,5 +1,5 @@
 import { truncateChars } from "../../../shared/domain.ts";
-import type { TaskArtifact, WorkerId } from "../../../shared/domain.ts";
+import type { TaskArtifact, TaskNodeWaitReason, WorkerId } from "../../../shared/domain.ts";
 import { MAX_NODE_ARTIFACT_COMMIT_CHARS, MAX_NODE_ARTIFACT_SUMMARY_CHARS } from "../../../shared/limits.ts";
 import { reviewReportProblem, reviewVerifyFailedText, type ReviewTarget, type ReviewVerifyResult } from "../../../shared/review.ts";
 import {
@@ -115,6 +115,12 @@ function brakeReasonLabel(parsed: ParsedWorkerReport, forcedNote: string | null,
   return `步骤「${nodeKey}」做完了，等你审（检查点）`;
 }
 
+function brakeWaitReason(parsed: ParsedWorkerReport, forcedNote: string | null, reviewStop: ReviewStop | null): TaskNodeWaitReason {
+  if (reviewStop !== null) return "review_failed";
+  if (forcedNote !== null || parsed.kind !== "ok" || parsed.report.status === "gave_up") return "failed";
+  return "flagged";
+}
+
 function brakeToPmIn(
   g: TaskGraphCtx,
   p: Pending,
@@ -171,7 +177,7 @@ export function onWorkerTurnReportIn(
     }
     return cleanDoneIn(g, p, run, parsed.report);
   }
-  const waitReason = reviewStop !== null ? "review_failed" : "failed";
+  const waitReason = brakeWaitReason(parsed, forcedNote, reviewStop);
   const brakeRun = { ...run, artifactJson: serializeArtifact(mergedArtifact, false, undefined, waitReason) };
   return brakeToPmIn(g, p, brakeRun, worker.id, { parsed, rawBody, forcedNote, reviewStop });
 }

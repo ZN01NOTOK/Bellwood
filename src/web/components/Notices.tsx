@@ -74,7 +74,7 @@ export const Notices = memo(function Notices({
 
   if (health.length === 0 && !reconnecting && offline === null && !listFailed) return null;
   return (
-    <div className="chat-column flex shrink-0 flex-col items-start gap-2 pt-3 pb-2">
+    <div className="chat-column flex shrink-0 flex-wrap items-start gap-2 pt-3 pb-2">
       {health.map((entry) => {
         const key = healthEntryKey(entry);
         const failure = describeFailure(entry.lastError ?? "", { unknown: "raw", vendor: normalizeHealthVendor(entry.module, entry.vendor) });

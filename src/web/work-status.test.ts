@@ -1,16 +1,41 @@
 import { describe, expect, it } from "vitest";
 import type { TaskNode } from "../shared/index.ts";
-import { completedWorkStatusOf, graphDeliveryOf, graphProgressOf, graphSlotQueueOf, nodeWorkStatusOf, workerWorkStatusOf } from "./work-status.ts";
+import { completedWorkStatusOf, graphDeliveryOf, graphProgressOf, graphSlotQueueOf, nodeWorkStatusOf, stepStatusDetailLabelOf, workerWorkStatusOf } from "./work-status.ts";
 
 describe("nodeWorkStatusOf", () => {
-  it("maps done and skipped steps to done", () => {
+  it("maps done steps to done and skipped steps to distinct skipped status", () => {
     expect(nodeWorkStatusOf({ status: "done", waitingFor: null })).toBe("done");
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: false })).toBe("done");
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: true })).toBe("skipped");
+    expect(nodeWorkStatusOf({ status: "done", waitingFor: null, skipped: true }, "cancelled")).toBe("skipped");
+    expect(
+      stepStatusDetailLabelOf({
+        status: "done",
+        waitingFor: null,
+        skipped: true,
+        artifact: null,
+      }),
+    ).toBe("Skipped");
   });
 
   it("maps running steps to running and normal waiting-on-PM steps to waiting_pm", () => {
     expect(nodeWorkStatusOf({ status: "running", waitingFor: null })).toBe("running");
     expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm" })).toBe("waiting_pm");
     expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "stopped" })).toBe("waiting_pm");
+  });
+
+  it("maps flagged waiting-on-PM steps to non-red flagged (even if a prior review verdict was FAIL)", () => {
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "flagged" })).toBe("flagged");
+    expect(nodeWorkStatusOf({ status: "waiting", waitingFor: "pm", waitReason: "flagged", artifact: { reviewVerdict: "FAIL" } })).toBe("flagged");
+    expect(
+      stepStatusDetailLabelOf({
+        status: "waiting",
+        waitingFor: "pm",
+        skipped: false,
+        waitReason: "flagged",
+        artifact: null,
+      }),
+    ).toBe("Flagged for PM");
   });
 
   it("maps failed and review_failed waiting-on-PM steps (and legacy FAIL verdicts) to failed", () => {
@@ -32,20 +57,20 @@ describe("nodeWorkStatusOf", () => {
 
 describe("workerWorkStatusOf", () => {
   it("maps an ended Worker to done", () => {
-    expect(workerWorkStatusOf({ ended: true, tone: "warn", activity: "idle" })).toBe("done");
+    expect(workerWorkStatusOf({ ended: true, tone: "flagged", activity: "idle" })).toBe("done");
     expect(workerWorkStatusOf({ ended: true, tone: "danger", activity: "idle" })).toBe("done");
     expect(workerWorkStatusOf({ ended: true, tone: "success", activity: "working" })).toBe("done");
   });
 
-  it("maps an idle Worker with danger tone to failed and warn tone to waiting", () => {
+  it("maps an idle Worker with danger tone to failed and flagged tone to flagged", () => {
     expect(workerWorkStatusOf({ ended: false, tone: "danger", activity: "idle" })).toBe("failed");
-    expect(workerWorkStatusOf({ ended: false, tone: "warn", activity: "idle" })).toBe("waiting");
+    expect(workerWorkStatusOf({ ended: false, tone: "flagged", activity: "idle" })).toBe("flagged");
   });
 
-  it("maps any other live Worker to running", () => {
-    expect(workerWorkStatusOf({ ended: false, tone: "warn", activity: "working" })).toBe("running");
-    expect(workerWorkStatusOf({ ended: false, tone: "neutral", activity: "idle" })).toBe("running");
-    expect(workerWorkStatusOf({ ended: false, tone: "success", activity: "idle" })).toBe("running");
+  it("maps an idle open Worker without danger/flagged tone to waiting_pm and working Workers to running", () => {
+    expect(workerWorkStatusOf({ ended: false, tone: "flagged", activity: "working" })).toBe("running");
+    expect(workerWorkStatusOf({ ended: false, tone: "neutral", activity: "idle" })).toBe("waiting_pm");
+    expect(workerWorkStatusOf({ ended: false, tone: "success", activity: "idle" })).toBe("waiting_pm");
     expect(workerWorkStatusOf({ ended: false, tone: "danger", activity: "working" })).toBe("running");
   });
 });

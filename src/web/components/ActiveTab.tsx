@@ -1,134 +1,68 @@
-import { useMutation } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
-import { useClient } from "../device-scope.tsx";
-import { cleanWorkerTitle, errorText, type ErrorLike } from "../format.ts";
+import type { ConversationId, Message, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import { cleanWorkerTitle } from "../format.ts";
 import { graphFlowOf } from "../graph-flow.ts";
 import { HEADER_ICON } from "../limits.ts";
-import { useHubQueryClient } from "../query-client.ts";
-import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
+import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
-import type { ActiveWork } from "../work-panel-model.ts";
+import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
+import { chatCardIdOf, showStepUserCard, type ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
 import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
-import { chatCardIdOf, GraphStepInspector } from "./GraphStepInspector.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ActiveTabProps {
   work: ActiveWork;
-  /** Every Worker of the PM, so steps can resolve their bound Worker. */
   workers: readonly WorkerEntry[];
-  /** Pending asks of the PM, so blocker/gate steps without gateAskMessageId can locate their chat card. */
   asks?: readonly Message[];
   onOpenWorker: (id: ConversationId) => void;
+  onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  /** The expand icon on a graph section. */
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
-  /** Fetch bound Workers for a selected step if not yet in state. */
-  onNeedWorkers?: (ids: WorkerId[]) => void;
-  /** Inline quick-close action for open side chats in the Active list. */
+  onNeedWorkers?: NeedWorkersFn;
+  routeKey?: string;
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
-  /** Side-chat conversation IDs whose close request is currently in flight. */
   closingSideChatIds?: ReadonlySet<ConversationId>;
+  onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
+  skipDisabled?: boolean;
 }
 
 const GraphSection = memo(function GraphSection({
   graph,
-  workers,
-  asks,
-  onOpenWorker,
-  onOpenAsk,
+  workerByKey,
+  onActivateStep,
+  onOpenWorkerById,
+  onSkipStep,
+  skipDisabled,
   onExpandGraph,
-  onNeedWorkers,
 }: {
   graph: TaskGraph;
-  workers: readonly WorkerEntry[];
-  asks?: readonly Message[];
-  onOpenWorker: (id: ConversationId) => void;
-  onOpenAsk: (id: MessageId) => void;
+  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
+  onActivateStep: (graph: TaskGraph, key: TaskNodeKey) => void;
+  onOpenWorkerById: (workerId: WorkerId) => void;
+  onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
+  skipDisabled?: boolean;
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
-  onNeedWorkers?: (ids: WorkerId[]) => void;
 }) {
-  const client = useClient();
-  const qc = useHubQueryClient();
-  const [selectedKey, setSelectedKey] = useState<TaskNodeKey | null>(null);
-  const [scrollToSelectedNonce, setScrollToSelectedNonce] = useState(0);
-  const [skipError, setSkipError] = useState<ErrorLike | null>(null);
-  const seenGateDraftKeysRef = useRef(new Map<string, string>());
-  const inFlightRef = useRef(false);
-
   const flow = useMemo(() => graphFlowOf(graph), [graph]);
-  const nodeByKey = useMemo(() => new Map(graph.nodes.map((n) => [n.key, n])), [graph.nodes]);
-  const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
   const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
   const slotQueue = graphSlotQueueOf(graph);
-  const selectedNode = selectedKey === null ? null : (nodeByKey.get(selectedKey) ?? null);
-
-  useEffect(() => {
-    if (selectedKey !== null && !nodeByKey.has(selectedKey)) {
-      setSelectedKey(null);
-    }
-  }, [nodeByKey, selectedKey]);
-
-  useEffect(() => {
-    if (selectedNode === null || onNeedWorkers === undefined) return;
-    const { workerId, worker } = resolveBoundWorker(selectedNode, workerByKey);
-    if (workerId !== null && worker === null) onNeedWorkers([workerId]);
-  }, [selectedNode, workerByKey, onNeedWorkers]);
-
-  const skipMutation = useMutation(
-    {
-      mutationFn: async (nodeKey: string) => {
-        await client.postTaskGraphSkip(graph.id, nodeKey);
-      },
-      onMutate: () => setSkipError(null),
-      onError: (err) => setSkipError(errorText(err)),
-      onSettled: () => {
-        inFlightRef.current = false;
-      },
-    },
-    qc,
+  const handleSelectStep = useCallback((key: TaskNodeKey) => onActivateStep(graph, key), [onActivateStep, graph]);
+  const handleSkip = useCallback(
+    (key: TaskNodeKey) => onSkipStep?.(graph.id, key),
+    [onSkipStep, graph.id],
   );
-
-  const handleSelectStep = useCallback(
-    (key: TaskNodeKey) => {
-      setSkipError(null);
-      const node = nodeByKey.get(key);
-      const chatCardId = node !== undefined ? chatCardIdOf(node, graph.status, asks, graph.id) : null;
-      if (chatCardId !== null) {
-        onOpenAsk(chatCardId);
-        setSelectedKey(key);
-        return;
-      }
-      setSelectedKey((prev) => (prev === key ? null : key));
-    },
-    [nodeByKey, graph.status, asks, graph.id, onOpenAsk],
-  );
-
-  const handleJumpToStep = useCallback((key: TaskNodeKey) => {
-    setSkipError(null);
-    setSelectedKey(key);
-    setScrollToSelectedNonce((n) => n + 1);
-  }, []);
-
-  const handleSkipStep = useCallback(
-    (key: TaskNodeKey) => {
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      skipMutation.mutate(key);
-    },
-    [skipMutation],
-  );
+  const handleOpenQueuedStep = useCallback((key: TaskNodeKey) => onExpandGraph(graph, key), [onExpandGraph, graph]);
 
   return (
     <section aria-label={graph.title} className="work-panel-section">
-      <div className="mb-2.5 flex items-center justify-between gap-3">
+      <div className="mb-2 flex items-center justify-between gap-3">
         <h2 className="work-graph-title min-w-0 truncate text-minor font-medium" title={graph.title}>
           {graph.title}
         </h2>
@@ -139,7 +73,7 @@ const GraphSection = memo(function GraphSection({
             type="button"
             aria-label={`Expand ${graph.title}`}
             title={`Expand ${graph.title}`}
-            onClick={() => (selectedKey === null ? onExpandGraph(graph) : onExpandGraph(graph, selectedKey))}
+            onClick={() => onExpandGraph(graph)}
             className="work-expand-btn touch-target"
           >
             <Maximize2 className="size-3.5" aria-hidden="true" />
@@ -148,29 +82,15 @@ const GraphSection = memo(function GraphSection({
       </div>
       <GraphCanvas
         flow={flow}
-        selectedKey={selectedKey}
-        scrollToSelectedNonce={scrollToSelectedNonce}
+        graph={graph}
+        workerByKey={workerByKey}
+        hasDeliveryRow={delivery.row !== null}
         onSelectStep={handleSelectStep}
+        onOpenWorkerById={onOpenWorkerById}
+        onSkipStep={onSkipStep !== undefined ? handleSkip : undefined}
+        skipDisabled={skipDisabled}
       />
-      {selectedNode !== null && (
-        <GraphStepInspector
-          graph={graph}
-          node={selectedNode}
-          flow={flow}
-          workerByKey={workerByKey}
-          {...(asks !== undefined ? { asks } : {})}
-          seenGateDraftKeys={seenGateDraftKeysRef.current}
-          preferChatCard
-          onClose={() => setSelectedKey(null)}
-          onJumpToStep={handleJumpToStep}
-          onOpenWorker={onOpenWorker}
-          onOpenAsk={onOpenAsk}
-          onSkipStep={handleSkipStep}
-          skipDisabled={skipMutation.isPending}
-          skipError={skipError}
-        />
-      )}
-      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleJumpToStep} />}
+      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleOpenQueuedStep} />}
       {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
     </section>
   );
@@ -242,13 +162,61 @@ export const ActiveTab = memo(function ActiveTab({
   workers,
   asks,
   onOpenWorker,
+  onOpenGraphWorker,
   onOpenAsk,
   onExpandGraph,
   onNeedWorkers,
+  routeKey,
   onCloseSideChat,
   closingSideChatIds,
+  onSkipStep,
+  skipDisabled,
 }: ActiveTabProps): React.ReactElement {
   const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
+  const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
+
+  useEffect(() => {
+    if (onNeedWorkers === undefined || work.graphs.length === 0) return;
+    const missing = [...boundWorkerIdsOf(work.graphs)].filter((id) => !workerByKey.has(id));
+    if (missing.length > 0) void onNeedWorkers(missing);
+  }, [work.graphs, workerByKey, onNeedWorkers]);
+
+  const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
+  const { requestWorker, cancelPending } = usePendingWorkerNavigation({
+    workerByKey,
+    onOpenWorker: openGraphWorker,
+    onNeedWorkers,
+    scopeKey: routeKey,
+  });
+
+  const handleOpenWorkerById = useCallback(
+    (workerId: WorkerId) => {
+      requestWorker(workerId);
+    },
+    [requestWorker],
+  );
+
+  const handleActivateStep = useCallback(
+    (graph: TaskGraph, key: TaskNodeKey) => {
+      const node = graph.nodes.find((n) => n.key === key);
+      if (node === undefined) return;
+      if (showStepUserCard(node, graph.status)) {
+        cancelPending();
+        const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
+        if (chatCardId !== null) onOpenAsk(chatCardId);
+        else onExpandGraph(graph, key);
+        return;
+      }
+      const bound = resolveBoundWorker(node, workerByKey);
+      if (bound.workerId !== null && requestWorker(bound.workerId)) {
+        return;
+      }
+      cancelPending();
+      onExpandGraph(graph, key);
+    },
+    [asks, workerByKey, onOpenAsk, onExpandGraph, requestWorker, cancelPending],
+  );
+
   if (work.graphs.length === 0 && work.workers.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center px-5 py-8 text-minor work-panel-muted">
@@ -270,12 +238,12 @@ export const ActiveTab = memo(function ActiveTab({
         <GraphSection
           key={graph.id}
           graph={graph}
-          workers={workers}
-          {...(asks !== undefined ? { asks } : {})}
-          onOpenWorker={onOpenWorker}
-          onOpenAsk={onOpenAsk}
+          workerByKey={workerByKey}
+          onActivateStep={handleActivateStep}
+          onOpenWorkerById={handleOpenWorkerById}
+          {...(onSkipStep !== undefined ? { onSkipStep } : {})}
+          {...(skipDisabled !== undefined ? { skipDisabled } : {})}
           onExpandGraph={onExpandGraph}
-          {...(onNeedWorkers !== undefined ? { onNeedWorkers } : {})}
         />
       ))}
       <WorkerListSection

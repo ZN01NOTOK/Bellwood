@@ -8,6 +8,7 @@ import { cn } from "../lib/utils.ts";
 import { useHubQueryClient } from "../query-client.ts";
 import type { WorkerEntry } from "../selectors.ts";
 import { CardBody, CardNoteForm } from "./Deliverables.tsx";
+import { OptionRow } from "./OptionRow.tsx";
 
 function makeClientId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -81,7 +82,7 @@ export const GateDecisionCard = memo(function GateDecisionCard({
   return (
     <div
       data-testid="peel-gate-card"
-      className="overflow-hidden rounded-sm border border-select-line bg-open px-3.5 py-3 [contain:layout_style]"
+      className="overflow-hidden rounded-sm border border-chat-wait-line bg-chat-wait px-3.5 py-3 [contain:layout_style]"
     >
       {showQuestion && <p className="mb-1 text-minor font-medium wrap-anywhere text-foreground">{node.gateQuestion}</p>}
       <CardBody
@@ -93,19 +94,19 @@ export const GateDecisionCard = memo(function GateDecisionCard({
       />
       {hasOptions && (
         <div className="-mx-3.5 grid grid-cols-1 divide-y divide-border border-t border-border">
-          {node.gateOptions.map((opt) => {
+          {node.gateOptions.map((opt, idx) => {
             const isRec = node.gateRecommended !== null && opt === node.gateRecommended;
             return (
-              <button
+              <OptionRow
                 key={opt}
-                type="button"
+                index={idx}
+                recommended={isRec}
                 disabled={decideMutation.isPending}
                 onClick={() => submit(opt, getDecisionDraft(draftKey))}
-                className="flex min-h-9 pointer-coarse:min-h-11 w-full cursor-pointer items-baseline justify-between gap-2 rounded-none px-3.5 py-2 text-left text-minor font-medium transition-colors duration-150 hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none"
+                className="min-h-9 pointer-coarse:min-h-11 gap-2.5 px-3.5 py-2 text-minor font-medium"
               >
-                <span className="min-w-0 flex-1 wrap-anywhere">{opt}</span>
-                {isRec && <span className="tool-badge shrink-0 px-1.5 text-xs leading-5 font-medium">Recommended</span>}
-              </button>
+                {opt}
+              </OptionRow>
             );
           })}
         </div>

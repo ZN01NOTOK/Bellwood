@@ -128,7 +128,7 @@ export const AgentText = memo(function AgentText({
   const leanReport = useMemo(() => (leanReports && blocker?.blockerRef === undefined && askCard === null ? leanReportOf(message.text) : null), [leanReports, blocker, askCard, message.text]);
   return (
     <article
-      className={cn("flex w-full min-w-0 flex-col items-start gap-1.5", highlighted && "outline-2 outline-offset-4 outline-border-focus")}
+      className={cn("flex w-full min-w-0 flex-col items-start gap-1.5", highlighted && "rounded-sm outline-2 outline-offset-4 outline-border-focus")}
       data-side="left"
       data-message-id={message.id}
       data-highlighted={highlighted ? "true" : undefined}

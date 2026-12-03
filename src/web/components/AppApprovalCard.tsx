@@ -37,7 +37,7 @@ export function AppApprovalCardView({
 }: AppApprovalCardViewProps): ReactElement {
   const pending = status === "pending";
   return (
-    <article aria-label="Computer Use app approval" className={cn("rounded-sm border px-3.5 py-3", pending ? "border-select-line bg-open" : "border-border bg-background", className)}>
+    <article aria-label="Computer Use app approval" className={cn("rounded-sm border px-3.5 py-3", pending ? "border-chat-wait-line bg-chat-wait" : "border-border bg-background", className)}>
       <h3 className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere text-body font-semibold">
         <span>Let Computer Use control {appName}</span>
         {deviceName && <span className="font-normal text-muted-foreground">{deviceName}</span>}

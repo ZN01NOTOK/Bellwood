@@ -52,15 +52,15 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
             )
             .map((r) => ({ id: r.id, kind: r.kind as MessageKind, meta: parseMessageMeta(r.kind, r.meta), createdAt: r.created_at })),
     );
-    const workerBranches = new Map(
+    const workerMeta = new Map(
       workerConvIds.length === 0
         ? []
         : db
-            .all<{ id: number; branch: string | null }>(
-              `SELECT worker_conversation_id AS id, branch FROM workers WHERE worker_conversation_id ${IN_IDS}`,
+            .all<{ worker_id: WorkerId; id: number; branch: string | null }>(
+              `SELECT id AS worker_id, worker_conversation_id AS id, branch FROM workers WHERE worker_conversation_id ${IN_IDS}`,
               idList(workerConvIds),
             )
-            .map((r) => [r.id, r.branch]),
+            .map((r) => [r.id, { workerId: r.worker_id, branch: r.branch }]),
     );
     const endedWithMessages = new Set(
       ended.size === 0
@@ -75,11 +75,13 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
     return rows.map((row) => {
       const conversation = toConversation(row);
       const workerLine = row.kind === "worker" ? workerLines.get(row.id) : undefined;
-      const workerBranch = row.kind === "worker" ? workerBranches.get(row.id) : undefined;
+      const meta = row.kind === "worker" ? workerMeta.get(row.id) : undefined;
       const summary = {
+        ...(meta !== undefined ? { workerId: meta.workerId } : {}),
+        ...(ended.has(row.id) ? { workerEnded: true } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(workerLine !== undefined ? { workerLine } : {}),
-        ...(workerBranch !== undefined ? { workerBranch } : {}),
+        ...(meta !== undefined ? { workerBranch: meta.branch } : {}),
       };
       if (ended.has(row.id)) {
         return { conversation, messages: [], hasMore: row.purged_at == null && endedWithMessages.has(row.id), ...summary };

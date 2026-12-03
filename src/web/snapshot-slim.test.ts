@@ -138,7 +138,7 @@ describe("首屏瘦身：初始快照少带消息，界面算出来的一样", (
   it("拿着全部消息时（锁住现有行为）：分组、状态色、已收工、准备中、预览、提问、额度", () => {
     const d = derived(load(fullSnapshot()));
     expect(d.rail.map((w) => [w.conversationId, w.ended, w.tone])).toEqual([
-      [31, false, "warn"],
+      [31, false, "flagged"],
       [32, false, "danger"],
       [34, false, "neutral"],
       [35, false, "success"],

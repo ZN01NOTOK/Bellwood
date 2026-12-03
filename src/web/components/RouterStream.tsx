@@ -7,7 +7,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import {
   ROUTER_STREAM_LIVE_MAX,
   ROUTER_STREAM_MAX_PAGES,
@@ -370,6 +370,8 @@ export const RouterStream = memo(function RouterStream({
   selfId,
   pendingTurns,
   hasDecisions,
+  top,
+  resetScrollToken,
   clientForDevice,
   storeForDevice,
   retries,
@@ -382,6 +384,8 @@ export const RouterStream = memo(function RouterStream({
   selfId: string | undefined;
   pendingTurns: readonly RouterTurnEntry[];
   hasDecisions: boolean;
+  top?: ReactNode;
+  resetScrollToken?: number;
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
   retries: RouterRetries;
@@ -643,84 +647,113 @@ export const RouterStream = memo(function RouterStream({
     : "empty";
   const headKey = entries[0]?.key ?? "empty";
 
-  const { ref, contentRef, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const topRef = useRef<HTMLDivElement>(null);
+  const { ref, contentRef, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     ownCount,
     headKey,
-    canLoadOlder: hasMore && !anyFetching && !anyError,
+    startAtTop: hasDecisions,
+    topRegionRef: hasDecisions ? topRef : undefined,
+    canLoadOlder: !hasDecisions && hasMore && !anyFetching && !anyError,
     onLoadOlder: handleLoadEarlier,
   });
+
+  const prevResetScrollTokenRef = useRef(resetScrollToken ?? 0);
+  useEffect(() => {
+    const token = resetScrollToken ?? 0;
+    if (token === prevResetScrollTokenRef.current) return;
+    prevResetScrollTokenRef.current = token;
+    const el = ref.current;
+    if (el !== null) el.scrollTop = 0;
+    disengage();
+  }, [resetScrollToken, disengage, ref]);
 
   const empty = !hasDecisions && entries.length === 0 && !hasMore;
   const enterItemAt = (index: number): EnterItem => ({ key: entries[index]!.key, turn: false });
   useMessageEnter(() => childRows(contentRef.current, Number(hasMore) + Number(empty), entries.length, false), entries.length, enterItemAt, false, empty);
 
+  const body = (
+    <>
+      {hasMore && (
+        <button
+          type="button"
+          className="touch-target mb-2 cursor-pointer self-center px-3 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60"
+          disabled={anyFetching}
+          onClick={loadOlder}
+        >
+          {anyError ? "Couldn't load. Click to retry" : anyFetching ? "Loading…" : "Load earlier"}
+        </button>
+      )}
+
+      {empty && (
+        <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
+          <RouterAvatar size={36} className="opacity-40" />
+          <p className="text-minor text-muted-foreground">All clear</p>
+        </div>
+      )}
+
+      {entries.map((entry, index) => {
+        if (entry.kind === "turn") {
+          const { retryPending, retryError } = retryStateOf(entry, retries);
+          return (
+            <RouterTurnRow
+              key={entry.key}
+              entry={entry}
+              multiDevice={stream.multiDevice}
+              clientForDevice={clientForDevice}
+              storeForDevice={storeForDevice}
+              retryPending={retryPending}
+              retryError={retryError}
+              onRetryCommand={onRetryCommand}
+              onRetryUnsent={onRetryUnsent}
+              onOpenConversation={onOpenConversation}
+              onOpenWorker={onOpenWorker}
+            />
+          );
+        }
+        const prev = entries[index - 1];
+        const showNewDivider = newDividerKey !== null && entry.key === newDividerKey;
+        const head = !(
+          prev?.kind === "briefing" &&
+          prev.deviceKey === entry.deviceKey &&
+          prev.report.pmId === entry.report.pmId
+        );
+        return (
+          <BriefingRow
+            key={entry.key}
+            entry={entry}
+            head={head}
+            showNewDivider={showNewDivider}
+            multiDevice={stream.multiDevice}
+            onOpenConversation={onOpenConversation}
+            onOpenWorker={onOpenWorker}
+          />
+        );
+      })}
+    </>
+  );
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={ref}
-        role="log"
-        aria-label="Router timeline"
+        data-router-scroll=""
         onScroll={onScroll}
-        className="messages router-timeline min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+        className="right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
       >
-        <div ref={contentRef} className="flex min-h-full flex-col pt-8 pb-12">
-          {hasMore && (
-            <button
-              type="button"
-              className="touch-target mb-2 cursor-pointer self-center px-3 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60"
-              disabled={anyFetching}
-              onClick={loadOlder}
-            >
-              {anyError ? "Couldn't load. Click to retry" : anyFetching ? "Loading…" : "Load earlier"}
-            </button>
-          )}
-
-          {empty && (
-            <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
-              <RouterAvatar size={36} className="opacity-40" />
-              <p className="text-minor text-muted-foreground">All clear</p>
-            </div>
-          )}
-
-          {entries.map((entry, index) => {
-            if (entry.kind === "turn") {
-              const { retryPending, retryError } = retryStateOf(entry, retries);
-              return (
-                <RouterTurnRow
-                  key={entry.key}
-                  entry={entry}
-                  multiDevice={stream.multiDevice}
-                  clientForDevice={clientForDevice}
-                  storeForDevice={storeForDevice}
-                  retryPending={retryPending}
-                  retryError={retryError}
-                  onRetryCommand={onRetryCommand}
-                  onRetryUnsent={onRetryUnsent}
-                  onOpenConversation={onOpenConversation}
-                  onOpenWorker={onOpenWorker}
-                />
-              );
-            }
-            const prev = entries[index - 1];
-            const showNewDivider = newDividerKey !== null && entry.key === newDividerKey;
-            const head = !(
-              prev?.kind === "briefing" &&
-              prev.deviceKey === entry.deviceKey &&
-              prev.report.pmId === entry.report.pmId
-            );
-            return (
-              <BriefingRow
-                key={entry.key}
-                entry={entry}
-                head={head}
-                showNewDivider={showNewDivider}
-                multiDevice={stream.multiDevice}
-                onOpenConversation={onOpenConversation}
-                onOpenWorker={onOpenWorker}
-              />
-            );
-          })}
+        {top != null && (
+          <div ref={topRef} className="w-full shrink-0">
+            {top}
+          </div>
+        )}
+        <div
+          role="log"
+          aria-label="Router timeline"
+          className="chat-column router-timeline flex w-full flex-1 flex-col"
+        >
+          <div ref={contentRef} className={cn("flex min-h-full flex-1 flex-col pb-12", hasDecisions ? "pt-4" : "pt-6")}>
+            {body}
+          </div>
         </div>
       </div>
 

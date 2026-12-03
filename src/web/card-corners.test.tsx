@@ -257,7 +257,7 @@ describe("concentric inner corners acceptance suite (new and changed behavior)",
       />,
     );
     const card = screen.getByTestId("peel-gate-card");
-    expect(card).toHaveClass("overflow-hidden", "rounded-sm", "border", "border-select-line");
+    expect(card).toHaveClass("overflow-hidden", "rounded-sm", "border", "border-chat-wait-line", "bg-chat-wait");
     const row = within(card).getByRole("textbox", { name: "Your reply" }).closest<HTMLElement>("[data-card-reply]")!;
     expect(row).toHaveClass("card-reply-row", "-mx-3.5", "-mb-3", "pl-3.5");
     expect(row.className).not.toMatch(/shadow-\[inset_/);
@@ -469,7 +469,7 @@ describe("concentric inner corners regression suite (unchanged existing rules)",
     );
     const firstCard = document.querySelector('[data-message-id="11"] [data-ask-card]') as HTMLElement;
     const secondCard = document.querySelector('[data-message-id="12"] [data-ask-card]') as HTMLElement;
-    expect(firstCard).toHaveClass("overflow-hidden", "rounded-sm", "border", "border-border");
+    expect(firstCard).toHaveClass("overflow-hidden", "rounded-sm", "border", "border-chat-wait-line", "bg-chat-wait");
     for (const opt of within(firstCard).getAllByRole("button").filter((b) => b.hasAttribute("data-ask-option"))) {
       expect(opt).toHaveClass("rounded-none");
     }

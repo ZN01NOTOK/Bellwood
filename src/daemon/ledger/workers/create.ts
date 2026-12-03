@@ -118,7 +118,6 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
       t,
     )!,
   );
-  p.changes.push({ type: "conversation.created", data: { conversation, ...(n.workerKind ? { workerKind: n.workerKind } : {}) } });
   const id = w.db.run(
     `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, model, effort, readonly, workspace,
                           branch, worktree_path, base_commit, review_json, created_at, updated_at)
@@ -140,6 +139,10 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
     t,
     t,
   ).lastInsertRowid;
+  p.changes.push({
+    type: "conversation.created",
+    data: { conversation, workerId: id, ...(n.workerKind ? { workerKind: n.workerKind } : {}) },
+  });
   if (n.role !== null && n.role !== undefined) {
     w.db.run(
       "INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)",

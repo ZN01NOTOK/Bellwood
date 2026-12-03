@@ -806,7 +806,7 @@ export type TaskNodeStatus = (typeof TASK_NODE_STATUSES)[number];
 export const TASK_NODE_WAITING_FOR = ["user", "pm"] as const;
 export type TaskNodeWaitingFor = (typeof TASK_NODE_WAITING_FOR)[number];
 
-export const TASK_NODE_WAIT_REASONS = ["review_failed", "failed", "stopped"] as const;
+export const TASK_NODE_WAIT_REASONS = ["review_failed", "failed", "flagged", "stopped"] as const;
 export type TaskNodeWaitReason = (typeof TASK_NODE_WAIT_REASONS)[number];
 
 export interface TaskNodeState {

@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey } from "../../shared/index.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { cn } from "../lib/utils.ts";
 import { HEADER_ICON } from "../limits.ts";
+import { useHubQueryClient } from "../query-client.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ArrowLeft, X } from "../ui/icons.ts";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
 import { useCompletedWork } from "../useCompletedWork.ts";
+import type { NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { activeWorkOf, type WorkPanelTab } from "../work-panel-model.ts";
 import { errorText } from "../format.ts";
 import { useClient } from "../device-scope.tsx";
@@ -183,6 +186,7 @@ export function WorkPanelTabsSheet({
   layout,
   tab,
   pmId,
+  routeKey,
   graphs,
   workers,
   asks,
@@ -191,10 +195,12 @@ export function WorkPanelTabsSheet({
   onBack,
   backLabel,
   onOpenWorker,
+  onOpenGraphWorker,
   onOpenAsk,
   onNeedWorkers,
   onExpand,
   onExpandedGraphChange,
+  resetExpandedNonce,
   subscribeTaskGraphs,
   readOnly,
   info,
@@ -202,6 +208,7 @@ export function WorkPanelTabsSheet({
   layout: "side" | "sheet" | "page";
   tab: WorkPanelTab;
   pmId: PmId | null;
+  routeKey?: string;
   graphs: readonly TaskGraph[];
   workers: readonly WorkerEntry[];
   asks?: readonly Message[];
@@ -210,17 +217,43 @@ export function WorkPanelTabsSheet({
   onBack?: () => void;
   backLabel?: string;
   onOpenWorker: (id: ConversationId) => void;
+  onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  onNeedWorkers: (ids: WorkerId[]) => void;
+  onNeedWorkers: NeedWorkersFn;
   onExpand?: () => void;
   onExpandedGraphChange?: (expanded: boolean) => void;
+  resetExpandedNonce?: number;
   subscribeTaskGraphs: (listener: (graph: TaskGraph) => void) => () => void;
   readOnly?: boolean;
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
 }): React.ReactElement {
   const client = useClient();
+  const qc = useHubQueryClient();
   const [closing, setClosing] = useState<ReadonlySet<number>>(new Set());
   const [closeError, setCloseError] = useState("");
+  const skipInFlightRef = useRef(false);
+  const skipMutation = useMutation(
+    {
+      mutationFn: async (vars: { graphId: TaskGraphId; key: TaskNodeKey }) => {
+        await client.postTaskGraphSkip(vars.graphId, vars.key);
+      },
+      onMutate: () => setCloseError(""),
+      onError: (cause) => setCloseError(errorText(cause).text),
+      onSettled: () => {
+        skipInFlightRef.current = false;
+      },
+    },
+    qc,
+  );
+  const { mutate: skipStep, isPending: skipPending } = skipMutation;
+  const handleSkipStep = useCallback(
+    (graphId: TaskGraphId, key: TaskNodeKey) => {
+      if (skipInFlightRef.current) return;
+      skipInFlightRef.current = true;
+      skipStep({ graphId, key });
+    },
+    [skipStep],
+  );
   const closeSideChat = useCallback(async (id: number) => {
     setClosing(ids => new Set(ids).add(id));
     setCloseError("");
@@ -238,15 +271,31 @@ export function WorkPanelTabsSheet({
   }, [client]);
   const activeWork = useMemo(() => activeWorkOf(graphs, workers), [graphs, workers]);
   const completedQuery = useCompletedWork(pmId, info?.detailHeader === undefined);
-  const [expanded, setExpanded] = useState<{ id: TaskGraphId; title: string; terminal: TaskGraph | null; stepKey?: TaskNodeKey } | null>(null);
+  const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
+  const [expanded, setExpanded] = useState<{
+    id: TaskGraphId;
+    title: string;
+    terminal: TaskGraph | null;
+    sourceTab: "active" | "completed";
+    stepKey?: TaskNodeKey;
+  } | null>(null);
   const expandGraph = useCallback((graph: TaskGraph, stepKey?: TaskNodeKey) => {
     onExpand?.();
-    setExpanded({ id: graph.id, title: graph.title, terminal: null, ...(stepKey !== undefined ? { stepKey } : {}) });
-  }, [onExpand]);
+    setExpanded({
+      id: graph.id,
+      title: graph.title,
+      terminal: graph.status === "active" ? null : graph,
+      sourceTab: tab === "completed" ? "completed" : "active",
+      ...(stepKey !== undefined ? { stepKey } : {}),
+    });
+  }, [onExpand, tab]);
   const returnToTabs = useCallback(() => setExpanded(null), []);
   useEffect(() => {
-    if (tab !== "active") setExpanded(null);
-  }, [tab]);
+    if (expanded !== null && tab !== expanded.sourceTab) setExpanded(null);
+  }, [tab, expanded]);
+  useEffect(() => {
+    if (resetExpandedNonce !== undefined && resetExpandedNonce > 0) setExpanded(null);
+  }, [resetExpandedNonce]);
   useEffect(() => {
     onExpandedGraphChange?.(expanded !== null);
   }, [expanded, onExpandedGraphChange]);
@@ -267,7 +316,7 @@ export function WorkPanelTabsSheet({
     if (expandedGraph === null) return;
     const have = workersByWorkerId(workers);
     const missing = [...boundWorkerIdsOf([expandedGraph])].filter((id) => !have.has(id));
-    if (missing.length > 0) onNeedWorkers(missing);
+    if (missing.length > 0) void onNeedWorkers(missing);
   }, [expandedGraph, workers, onNeedWorkers]);
 
   if (expanded !== null) {
@@ -279,9 +328,12 @@ export function WorkPanelTabsSheet({
         {...(asks !== undefined ? { asks } : {})}
         initialStepKey={expanded.stepKey}
         terminal={dismissedGraph === null ? undefined : { title: dismissedGraph.title, outcome }}
+        {...(routeKey !== undefined ? { routeKey } : {})}
         onReturn={returnToTabs}
-        onOpenWorker={onOpenWorker}
+        onOpenWorker={openGraphWorker}
         onOpenAsk={onOpenAsk}
+        onNeedWorkers={onNeedWorkers}
+        {...(readOnly !== undefined ? { readOnly } : {})}
       />
     );
   }
@@ -309,17 +361,29 @@ export function WorkPanelTabsSheet({
         <ActiveTab
           onCloseSideChat={readOnly ? undefined : closeSideChat}
           closingSideChatIds={closing}
+          onSkipStep={readOnly ? undefined : handleSkipStep}
+          skipDisabled={skipPending}
           work={activeWork}
           workers={workers}
           {...(asks !== undefined ? { asks } : {})}
+          {...(routeKey !== undefined ? { routeKey } : {})}
           onOpenWorker={onOpenWorker}
+          onOpenGraphWorker={openGraphWorker}
           onOpenAsk={onOpenAsk}
           onExpandGraph={expandGraph}
           onNeedWorkers={onNeedWorkers}
         />
       </TabsContent>
       <TabsContent value="completed" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
-        <CompletedTab query={completedQuery} onOpenWorker={onOpenWorker} />
+        <CompletedTab
+          query={completedQuery}
+          workers={workers}
+          {...(routeKey !== undefined ? { routeKey } : {})}
+          onOpenWorker={onOpenWorker}
+          onOpenGraphWorker={openGraphWorker}
+          onExpandGraph={expandGraph}
+          onNeedWorkers={onNeedWorkers}
+        />
       </TabsContent>
       <TabsContent
         value="info"

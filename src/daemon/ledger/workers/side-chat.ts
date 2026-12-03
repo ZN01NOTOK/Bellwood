@@ -49,7 +49,7 @@ function assertOpen(w: WorkersCtx, worker: WorkerDbRow) {
 }
 
 function publishTitle(p: Pending, row: WorkerDbRow, title: string) {
-  p.changes.push({ type: "conversation.created", data: { workerKind: "side_chat", conversation: {
+  p.changes.push({ type: "conversation.created", data: { workerId: row.id, workerKind: "side_chat", conversation: {
     id: row.worker_conversation_id, kind: "worker", pmId: row.pm_id, projectId: row.project_id, title, createdAt: row.created_at,
   } } });
 }

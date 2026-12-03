@@ -150,7 +150,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   decisions,
   sandboxCards,
   closedDraft,
-  mobile,
   multiDevice,
   decisionErrors,
   onNoteFocus,
@@ -164,7 +163,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
   decisions: readonly FleetDecisionEntry[];
   sandboxCards: readonly ReactNode[];
   closedDraft: ClosedRouterDraft | null;
-  mobile: boolean;
   multiDevice: boolean;
   decisionErrors: Readonly<Record<string, ErrorLike>>;
   onNoteFocus: (decisionKey: string) => void;
@@ -190,16 +188,6 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
     closedDraft !== null
       ? null
       : ((selectedKey !== null ? decisions.find((d) => d.decision.key === selectedKey) : undefined) ?? decisions[0] ?? null);
-  const activeSlotKey = closedDraft !== null ? `closed:${closedDraft.draftKey}` : (expandedEntry?.decision.key ?? null);
-
-  const trayRef = useRef<HTMLDivElement>(null);
-  const prevSlotKeyRef = useRef<string | null>(activeSlotKey);
-  useEffect(() => {
-    if (prevSlotKeyRef.current === activeSlotKey) return;
-    prevSlotKeyRef.current = activeSlotKey;
-    const tray = trayRef.current;
-    if (tray !== null) tray.scrollTop = 0;
-  }, [activeSlotKey]);
 
   if (!hasContent) return null;
 
@@ -211,7 +199,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
 
   return (
     <Collapsible asChild open={!collapsed} onOpenChange={(open) => setCollapsed(!open)}>
-      <section aria-label="Needs You" className="chat-column w-full shrink-0 pb-3">
+      <section aria-label="Needs You" className="chat-column w-full shrink-0 pb-1">
         <div className="border-b border-border pt-2.5">
           <CollapsibleTrigger
             type="button"
@@ -227,13 +215,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
             <span className="shrink-0 font-normal text-muted-foreground tabular-nums">{decisions.length + sandboxCards.length}</span>
           </CollapsibleTrigger>
 
-          <CollapsibleContent
-            ref={trayRef}
-            className={cn(
-              "router-tray-scroll -mx-2.5 space-y-2 overflow-y-auto overscroll-y-contain px-2.5 pt-2 pb-5",
-              mobile ? "max-h-[45dvh]" : "max-h-[50dvh]",
-            )}
-          >
+          <CollapsibleContent className="space-y-2 pt-2 pb-3">
             {sandboxCards}
             {closedDraft !== null ? (
               <ClosedRouterDraftCard
@@ -351,6 +333,7 @@ function useRouterDecisions(
   const [hiddenDecisionTokens, setHiddenDecisionTokens] = useState<Readonly<Record<string, string>>>({});
   const [decisionErrors, setDecisionErrors] = useState<Readonly<Record<string, ErrorLike>>>({});
   const [selectedDecisionKey, setSelectedDecisionKey] = useState<string | null>(null);
+  const [scrollResetToken, setScrollResetToken] = useState(0);
   const [closedDraft, setClosedDraft] = useState<ClosedRouterDraft | null>(null);
   const [trackedExpanded, setTrackedExpanded] = useState<FleetDecisionEntry | null>(null);
   const decisionsRef = useRef(decisions);
@@ -443,8 +426,9 @@ function useRouterDecisions(
     (key: string) => {
       setClosedDraft(null);
       setSelectedDecisionKey(key);
+      setScrollResetToken((n) => n + 1);
     },
-    [setClosedDraft, setSelectedDecisionKey],
+    [],
   );
 
   const handleDismissClosedDraft = useCallback(() => {
@@ -497,6 +481,7 @@ function useRouterDecisions(
     closedDraft: activeClosedDraft,
     decisionErrors,
     selectedDecisionKey,
+    scrollResetToken,
     handleNoteFocus,
     handleNoteChange,
     handleSelectKey,
@@ -556,6 +541,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     closedDraft,
     decisionErrors,
     selectedDecisionKey,
+    scrollResetToken,
     handleNoteFocus,
     handleNoteChange,
     handleSelectKey,
@@ -673,6 +659,44 @@ export const RouterWorkbench = memo(function RouterWorkbench({
     [selectedTarget, view.multiDevice, draft],
   );
 
+  const hasDecisions = visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null;
+  const routerTop = useMemo(
+    () => (
+      <>
+        {notices}
+        <RouterNeedsYouTray
+          decisions={visibleDecisions}
+          sandboxCards={sandboxCards}
+          closedDraft={closedDraft}
+          multiDevice={view.multiDevice}
+          decisionErrors={decisionErrors}
+          onNoteFocus={handleNoteFocus}
+          onNoteChange={handleNoteChange}
+          onDismissClosedDraft={handleDismissClosedDraft}
+          onSubmit={handleDecisionSubmit}
+          onOpenConversation={onOpenConversation}
+          selectedKey={selectedDecisionKey}
+          onSelectKey={handleSelectKey}
+        />
+      </>
+    ),
+    [
+      notices,
+      visibleDecisions,
+      sandboxCards,
+      closedDraft,
+      view.multiDevice,
+      decisionErrors,
+      handleNoteFocus,
+      handleNoteChange,
+      handleDismissClosedDraft,
+      handleDecisionSubmit,
+      onOpenConversation,
+      selectedDecisionKey,
+      handleSelectKey,
+    ],
+  );
+
   return (
     <FleetDeviceScopes lookup={deviceScopeLookup}>
       <FleetLooks lookOf={view.lookOf}>
@@ -692,29 +716,13 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           </div>
         </header>
 
-        {notices}
-
-        <RouterNeedsYouTray
-          decisions={visibleDecisions}
-          sandboxCards={sandboxCards}
-          closedDraft={closedDraft}
-          mobile={mobile}
-          multiDevice={view.multiDevice}
-          decisionErrors={decisionErrors}
-          onNoteFocus={handleNoteFocus}
-          onNoteChange={handleNoteChange}
-          onDismissClosedDraft={handleDismissClosedDraft}
-          onSubmit={handleDecisionSubmit}
-          onOpenConversation={onOpenConversation}
-          selectedKey={selectedDecisionKey}
-          onSelectKey={handleSelectKey}
-        />
-
         <RouterStream
           stream={stream}
           selfId={resolvedSelfId}
           pendingTurns={commands.pendingTurns}
-          hasDecisions={visibleDecisions.length > 0 || sandboxCards.length > 0 || closedDraft !== null}
+          hasDecisions={hasDecisions}
+          top={routerTop}
+          resetScrollToken={scrollResetToken}
           clientForDevice={clientForDevice}
           storeForDevice={storeForDevice}
           retries={commands.retries}

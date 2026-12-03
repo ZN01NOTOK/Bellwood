@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groupMessages, listConversations, previewText, visibleMessages, workerOutcomesOf } from "./selectors.ts";
+import { groupMessages, listConversations, previewText, visibleMessages, workerOutcomesOf, workersOf } from "./selectors.ts";
+import { workerWorkStatusOf } from "./work-status.ts";
 import { initialState, type HubState } from "./state.ts";
 import {
   makeAttachment,
@@ -218,5 +219,14 @@ describe("workerOutcomesOf: PM-retained reports and failures", () => {
     };
     const state = stateWith([], { messageId: 9, at: 50_000, line, endedAt: 50_000 });
     expect(workerOutcomesOf(state, 30)).toEqual([{ id: 9, at: 50_000, line, reportBody: null }]);
+  });
+
+  it("maps standalone Workers reporting problem to non-red flagged tone and status (never failed)", () => {
+    const state = stateWith([
+      makeWorkerLine({ id: 2, conversationId: 1, line: { workerId: 3, workerConversationId: 30, event: "report", status: "problem", summary: "Need PM choice" } }),
+    ]);
+    const [entry] = workersOf(state, 1);
+    expect(entry).toMatchObject({ conversationId: 30, ended: false, activity: "idle", tone: "flagged" });
+    expect(workerWorkStatusOf(entry!)).toBe("flagged");
   });
 });

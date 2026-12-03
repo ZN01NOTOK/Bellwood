@@ -6,32 +6,39 @@ import {
   AGENT_VENDORS,
   DEFAULT_AGENT_VENDOR,
   PRODUCT_NAME,
+  SANDBOX_PLATFORMS,
   SETUP_TIMEOUT_MS,
   USER_TO_WORKER_TAG,
   WORKER_REPORT_FORMAT,
+  applyCapabilitiesPatch,
+  defaultCapabilityPolicy,
   utf8Bytes,
   vendorSpec,
   workerReportHeader,
   type AgentVendor,
   type SetupOutcome,
+  type WorkerCapabilities,
 } from "../shared/index.ts";
-import type { AgentSeat } from "../shared/agent-seat.ts";
+import { AGENT_SEAT_KINDS, agentSeatOf, type AgentSeat } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_USAGE } from "../hub/cli.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
 import { ENV_SETUP_ROOT_PATH } from "../shared/limits.ts";
+import { checkReadonlyWorkerSandbox, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import {
   AGENTS_NOTE,
-  WORKER_READONLY_NOTE,
   WORKER_BACKGROUND_COMMAND_NOTE,
   WORKER_BLOCKING_WAIT_NOTE,
   buildFingerprintPrompt,
   buildSystemPrompt,
+  deriveCapabilitiesBoundary,
+  deriveSandboxBoundary,
   personaUpdateNote,
   buildWorkerFirstMessage,
   needsAgentsNote,
   setupNote,
   workerWorkspaceSection,
+  type RuntimeEnvironmentBoundary,
 } from "./prompt.ts";
 import { TEST_MEMORY_DIR, noProjectContext, projectContext, systemPromptOf, workerContext } from "./test-helpers.ts";
 import type { LaunchContext } from "../shared/index.ts";
@@ -266,20 +273,20 @@ describe("personaUpdateNote", () => {
 });
 
 describe("提示词：Worker（M3）", () => {
-  it("静态前缀缓存优化：同一项目下不同任务、不同 worktree/主目录、只读与可写、换人接手的 Worker 系统提示词在全部 6 家厂商下字节级完全一致", () => {
+  it("静态前缀缓存优化：同一厂商下不同可写 Worker 共享 Sections 1-2 前缀，不同只读 Worker 共享 worker_readonly 前缀，且与 review 正交", () => {
     for (const vendor of AGENT_VENDORS) {
       const w1 = workerPrompt({ ...workerContext(), vendor }, dir);
       const w2 = workerPrompt(
         {
           ...workerContext({
             id: 99,
-            title: "只读排查内存泄漏",
-            task: "完全不同的超长任务说明正文，排查三万条消息下的内存占用。",
+            title: "实现导出功能",
+            task: "完全不同的超长任务说明正文，导出报表并补测。",
             workspace: "main",
             worktreePath: null,
             branch: null,
             baseCommit: null,
-            readonly: true,
+            readonly: false,
             takeoverOf: 42,
           }),
           vendor,
@@ -288,7 +295,40 @@ describe("提示词：Worker（M3）", () => {
       );
       expect(w2, vendor).toBe(w1);
       expect(Buffer.from(w2, "utf8").equals(Buffer.from(w1, "utf8"))).toBe(true);
+
+      const ro1 = workerPrompt({ ...workerContext({ id: 10, readonly: true }), vendor }, dir);
+      const ro2 = workerPrompt(
+        {
+          ...workerContext({
+            id: 99,
+            title: "只读排查内存泄漏",
+            task: "完全不同的超长只读任务说明。",
+            workspace: "main",
+            worktreePath: null,
+            branch: null,
+            baseCommit: null,
+            readonly: true,
+            review: { branch: "feat/x", snapshot: null },
+          }),
+          vendor,
+        },
+        dir,
+      );
+      expect(prefixBefore(ro2, WORKSPACE_HEADING), vendor).toBe(prefixBefore(ro1, WORKSPACE_HEADING));
+      expect(prefixBefore(ro1, WORKSPACE_HEADING), vendor).not.toBe(prefixBefore(w1, WORKSPACE_HEADING));
+      expect(ro1, vendor).toContain("**只读身份**");
+      expect(ro1, vendor).toContain(WORKER_REPORT_FORMAT);
+      expect(ro1, vendor).toContain(renderHubManual("worker_readonly", vendor));
+      expect(ro1, vendor).not.toContain("# 你的记忆");
+      expect(ro1, vendor).not.toContain("附加文件夹（也能读写）");
     }
+
+    expect(AGENT_SEAT_KINDS).toEqual(["pm", "side_chat", "worker", "worker_readonly"]);
+    expect(agentSeatOf(workerContext({ readonly: false }), TEST_MEMORY_DIR).kind).toBe("worker");
+    expect(agentSeatOf(workerContext({ readonly: true }), TEST_MEMORY_DIR).kind).toBe("worker_readonly");
+    expect(agentSeatOf(workerContext({ readonly: false, review: { branch: "feat/x", snapshot: null } }), TEST_MEMORY_DIR).kind).toBe("worker");
+    expect(agentSeatOf(workerContext({ readonly: true, review: { branch: "feat/x", snapshot: null } }), TEST_MEMORY_DIR).kind).toBe("worker_readonly");
+    expect(agentSeatOf({ ...workerContext({ readonly: true }), worker: { ...workerContext({ readonly: true }).worker!, kind: "side_chat" } }, TEST_MEMORY_DIR).kind).toBe("side_chat");
   });
 
   it("静态系统提示词含项目固定背景、八栏汇报模板与偏离/交棒规则、hub status 指引；动态任务与目录信息只进第一条开工消息且不重复出现两遍", () => {
@@ -375,11 +415,15 @@ describe("提示词：Worker（M3）", () => {
     expect(takeoverWs).toContain("它是前任 Worker #4 的工作目录和分支");
   });
 
-  it("只读：只读限制说明进入首条开工消息，静态系统提示词保持与可写 Worker 一致", () => {
+  it("只读：只读身份与边界收进 worker_readonly 系统提示词，首条开工消息不再重复只读或环境边界文案", () => {
     const roCtx = workerContext({ readonly: true });
-    expect(workerPrompt(roCtx, dir)).not.toContain(WORKER_READONLY_NOTE);
+    const roPrompt = workerPrompt(roCtx, dir);
+    expect(roPrompt).toContain("**只读身份**");
+    expect(roPrompt.split("只看、只查")).toHaveLength(2);
+    expect(roPrompt).not.toContain("附加文件夹（也能读写）");
     const roFirst = buildWorkerFirstMessage({ project: roCtx.project!, worker: roCtx.worker!, task: roCtx.worker!.task });
-    expect(roFirst).toContain(WORKER_READONLY_NOTE);
+    expect(roFirst).not.toContain("这次只读");
+    expect(roFirst).not.toContain("# 运行环境与边界");
   });
 
   it("新 worktree 的只读 Worker 不收到“依赖可能要重新装”，可写的照常收到", () => {
@@ -490,5 +534,229 @@ describe("准备命令（hub project setup，PR #47 审查后补的）", () => {
     expect(manual).toContain(`\`${hub} project create --folder <文件夹>\``);
     expect(manual).toContain(`参数跑 \`${hub} help project\` 看`);
     expect(manual).not.toContain(ENV_SETUP_ROOT_PATH);
+  });
+});
+
+describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", () => {
+  const workspace = { name: "foo", description: null, mainFolder: "/work/foo", otherFolders: ["/work/foo-docs"] };
+  const capVariants: ReadonlyArray<{ label: "inherit" | "none" | "custom_mcp" | "custom_skill_only"; caps: WorkerCapabilities }> = [
+    { label: "inherit", caps: { mode: "inherit" } },
+    { label: "none", caps: { mode: "none" } },
+    { label: "custom_mcp", caps: { mode: "custom", allow: ["mcp:docs", "skill:audit"] } },
+    { label: "custom_skill_only", caps: { mode: "custom", allow: ["skill:audit"] } },
+  ];
+
+  it("全注册厂商 × 三平台 × worker / worker_readonly / side_chat 与 vendorNeedsOuterReadonlySandbox / checkReadonlyWorkerSandbox 保持严格一致", () => {
+    let cases = 0;
+    for (const vendor of AGENT_VENDORS) {
+      for (const platform of SANDBOX_PLATFORMS) {
+        const needsOuterRo = vendorNeedsOuterReadonlySandbox(vendor, platform);
+        const roCheck = checkReadonlyWorkerSandbox({ vendor, platform, osSandboxed: true, readonlyKernelSandboxed: true });
+        expect(roCheck.ok, `${vendor}/${platform}`).toBe(true);
+        const expectedRoKind = roCheck.ok && roCheck.enforcement === "vendor_native" ? "vendor_native_readonly" : "outer_os_sandbox";
+
+        for (const seatKind of ["worker", "worker_readonly", "side_chat"] as const) {
+          cases++;
+          const readonly = seatKind !== "worker";
+          const tag = `${vendor}/${platform}/${seatKind}`;
+          const sandbox = deriveSandboxBoundary({ vendor, platform, readonly, osSandboxed: true, readonlyKernelSandboxed: true });
+          if (readonly) {
+            expect(sandbox.kind, tag).toBe(expectedRoKind);
+            expect(sandbox.kind === "outer_os_sandbox", tag).toBe(needsOuterRo);
+          } else {
+            expect(sandbox, tag).toEqual({ kind: "outer_os_sandbox", mode: "normal", platform });
+          }
+
+          const seat: AgentSeat =
+            seatKind === "side_chat"
+              ? { kind: "side_chat", pm: { id: 1, name: "小林" }, workspace, memory: { dir: "/tmp-copy/12", resident: "" } }
+              : { kind: seatKind, pm: { id: 1, name: "小林" }, workspace };
+          const runtime: RuntimeEnvironmentBoundary = {
+            ...(seatKind === "side_chat"
+              ? {}
+              : { workspace: { kind: "worktree", cwd: "/data/worktrees/1/5", mainFolder: "/work/foo", writableAddDirs: [] } }),
+            sandbox,
+            capabilities: deriveCapabilitiesBoundary({ mode: "inherit" }),
+          };
+          const prompt = buildSystemPrompt(seat, vendor, { cwd: seatKind === "side_chat" ? "/work/foo" : "/data/worktrees/1/5", runtime });
+          const wsBlock = prompt.slice(prompt.indexOf(WORKSPACE_HEADING));
+
+          if (readonly) {
+            expect(wsBlock, tag).toContain("全盘只读");
+            expect(wsBlock, tag).toContain("仅会话临时目录可写");
+            expect(wsBlock, tag).toContain("系统与其他厂商的凭据和敏感文件");
+            expect(wsBlock, tag).not.toContain("关闭工具内置沙箱");
+            expect(wsBlock, tag).not.toContain("附加文件夹（也能读写）");
+            if (seatKind === "side_chat") expect(wsBlock, tag).toContain("当前只读记忆副本除外");
+            if (!needsOuterRo) {
+              expect(wsBlock, tag).toContain("厂商内置只读沙箱");
+              expect(wsBlock, tag).not.toContain("`sandbox-exec`");
+              expect(wsBlock, tag).not.toContain("`bwrap`");
+              expect(wsBlock, tag).not.toContain("Windows MXC ProcessContainer");
+              expect(wsBlock, tag).not.toContain("OS 沙箱强制");
+            } else if (platform === "darwin") {
+              expect(wsBlock, tag).toContain("`sandbox-exec`");
+              expect(wsBlock, tag).toContain("退出码 71");
+              expect(wsBlock, tag).not.toContain("`bwrap`");
+            } else if (platform === "linux") {
+              expect(wsBlock, tag).toContain("`bwrap`");
+              expect(wsBlock, tag).toContain("user namespace");
+              expect(wsBlock, tag).not.toContain("`sandbox-exec`");
+            } else {
+              expect(wsBlock, tag).toContain("Windows MXC ProcessContainer");
+              expect(wsBlock, tag).not.toContain("Restricted Token");
+            }
+          } else {
+            expect(wsBlock, tag).not.toContain("全盘只读");
+            expect(wsBlock, tag).toContain("仅限在当前工作目录（/data/worktrees/1/5）与会话临时目录内写入");
+            expect(wsBlock, tag).not.toContain("、附加文件夹");
+            expect(wsBlock, tag).toContain("附加文件夹（未挂载为本次可写目录）");
+            expect(wsBlock, tag).toContain(`OS 沙箱禁止写入 ${PRODUCT_NAME} 数据目录`);
+            if (platform === "darwin") {
+              expect(wsBlock, tag).toContain("`sandbox-exec`");
+              expect(wsBlock, tag).toContain("关闭工具内置沙箱");
+            } else if (platform === "linux") {
+              expect(wsBlock, tag).toContain("`bwrap`");
+            } else {
+              expect(wsBlock, tag).toContain("Windows Restricted Token");
+              expect(wsBlock, tag).not.toContain("MXC ProcessContainer");
+            }
+          }
+        }
+      }
+    }
+    expect(cases).toBe(AGENT_VENDORS.length * SANDBOX_PLATFORMS.length * 3);
+  });
+
+  it("明确区分 host_unsandboxed（含 readonly+osSandboxed=false 与 win32 无 MXC）和用户批准的 --no-outer-sandbox", () => {
+    for (const vendor of AGENT_VENDORS) {
+      for (const platform of SANDBOX_PLATFORMS) {
+        const roNoOs = deriveSandboxBoundary({ vendor, platform, readonly: true, osSandboxed: false, readonlyKernelSandboxed: false });
+        expect(roNoOs, `${vendor}/${platform} readonly+osSandboxed=false`).toEqual({ kind: "host_unsandboxed", readonly: true });
+
+        const roPrompt = buildSystemPrompt(
+          { kind: "worker_readonly", pm: { id: 1, name: "小林" }, workspace },
+          vendor,
+          { cwd: "/work/foo", runtime: { sandbox: roNoOs } },
+        );
+        expect(roPrompt).toContain("当前宿主机未启用");
+        expect(roPrompt).toContain("无活跃的 OS 内核沙箱");
+        for (const kernelClaim of ["`sandbox-exec`", "`bwrap`", "Windows MXC ProcessContainer", "Restricted Token", "OS 沙箱强制"]) {
+          expect(roPrompt, `${vendor}/${platform}/${kernelClaim}`).not.toContain(kernelClaim);
+        }
+      }
+
+      const winNoMxc = deriveSandboxBoundary({ vendor, platform: "win32", readonly: true, osSandboxed: true, readonlyKernelSandboxed: false });
+      expect(winNoMxc, `${vendor}/win32 no MXC`).toEqual({ kind: "host_unsandboxed", readonly: true });
+    }
+
+    const approved = deriveSandboxBoundary({
+      vendor: "codex",
+      platform: "darwin",
+      readonly: false,
+      osSandboxed: true,
+      outerSandbox: "vendor_only",
+    });
+    const hostUnsandboxed = deriveSandboxBoundary({
+      vendor: "codex",
+      platform: "darwin",
+      readonly: false,
+      osSandboxed: false,
+      outerSandbox: "enforced",
+    });
+    expect(approved).toEqual({ kind: "outer_sandbox_disabled_by_approval" });
+    expect(hostUnsandboxed).toEqual({ kind: "host_unsandboxed", readonly: false });
+
+    const seat: AgentSeat = { kind: "worker", pm: { id: 1, name: "小林" }, workspace };
+    const ws = { kind: "worktree" as const, cwd: "/w/5", mainFolder: "/work/foo", writableAddDirs: [] };
+    const approvedPrompt = buildSystemPrompt(seat, "codex", { cwd: "/w/5", runtime: { workspace: ws, sandbox: approved } });
+    const unsandboxedPrompt = buildSystemPrompt(seat, "codex", { cwd: "/w/5", runtime: { workspace: ws, sandbox: hostUnsandboxed } });
+
+    expect(approvedPrompt).toContain("已按用户批准关闭");
+    expect(approvedPrompt).not.toContain("当前宿主机未启用");
+    expect(approvedPrompt).not.toContain("、附加文件夹");
+    expect(approvedPrompt).not.toContain("`sandbox-exec`");
+
+    expect(unsandboxedPrompt).toContain("当前宿主机未启用");
+    expect(unsandboxedPrompt).not.toContain("已按用户批准关闭");
+    expect(unsandboxedPrompt).not.toContain("`sandbox-exec`");
+  });
+
+  it("覆盖能力矩阵：只读 custom 仅挂 skill 时省略 MCP 只读后缀，项目禁用项准确标注，且非支持平台不输出平台限制行", () => {
+    const bareWorkspace = { name: "bare", description: null, mainFolder: "/work/bare", otherFolders: [] };
+    const roSeat: AgentSeat = { kind: "worker_readonly", pm: { id: 1, name: "小林" }, workspace: bareWorkspace };
+    const writableSeat: AgentSeat = { kind: "worker", pm: { id: 1, name: "小林" }, workspace: bareWorkspace };
+
+    for (const { label, caps } of capVariants) {
+      for (const readonly of [false, true]) {
+        const seat = readonly ? roSeat : writableSeat;
+        const prompt = buildSystemPrompt(seat, "agy", {
+          cwd: "/work/bare",
+          runtime: {
+            workspace: { kind: "main", cwd: "/work/bare", mainFolder: "/work/bare", writableAddDirs: [] },
+            sandbox: deriveSandboxBoundary({ vendor: "agy", platform: "darwin", readonly, osSandboxed: true }),
+            capabilities: deriveCapabilitiesBoundary(caps),
+          },
+        });
+        const tag = `${label}/${readonly ? "ro" : "rw"}`;
+        if (label === "inherit") {
+          expect(prompt, tag).toContain("继承当前项目启用的外部 MCP、Skill 与连接器");
+          expect(prompt.includes("只读模式下外部 MCP 仅放行只读工具"), tag).toBe(readonly);
+        } else if (label === "none") {
+          expect(prompt, tag).toContain("本次未挂载任何外部 MCP、Skill 或连接器");
+          expect(prompt, tag).toContain(readonly ? "只读查看、只读命令" : "工作区文件操作、终端");
+        } else if (label === "custom_mcp") {
+          expect(prompt, tag).toContain("仅挂载 mcp:docs、skill:audit");
+          expect(prompt.includes("只读模式下外部 MCP 仅放行只读工具"), tag).toBe(readonly);
+        } else {
+          expect(prompt, tag).toContain("仅挂载 skill:audit");
+          expect(prompt, tag).not.toContain("只读模式下外部 MCP 仅放行只读工具");
+        }
+      }
+    }
+
+    const partialPrompt = buildSystemPrompt(writableSeat, "agy", {
+      cwd: "/w/5",
+      runtime: {
+        workspace: { kind: "worktree", cwd: "/w/5", mainFolder: "/work/bare", writableAddDirs: [] },
+        sandbox: deriveSandboxBoundary({ vendor: "agy", platform: "freebsd", readonly: false, osSandboxed: true }),
+        capabilities: deriveCapabilitiesBoundary(
+          { mode: "custom", allow: ["mcp:docs", "skill:blocked"] },
+          applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { "skill:blocked": false } }),
+        ),
+      },
+    });
+    expect(partialPrompt).not.toContain("、附加文件夹");
+    expect(partialPrompt).not.toContain("沙箱限制（");
+    expect(partialPrompt).toContain("仅挂载 mcp:docs；skill:blocked 在项目设置中未开启，未挂载");
+
+    const allBlockedPrompt = buildSystemPrompt(writableSeat, "agy", {
+      cwd: "/w/5",
+      runtime: {
+        workspace: { kind: "worktree", cwd: "/w/5", mainFolder: "/work/bare", writableAddDirs: [] },
+        sandbox: deriveSandboxBoundary({ vendor: "agy", platform: "darwin", readonly: false, osSandboxed: true }),
+        capabilities: deriveCapabilitiesBoundary(
+          { mode: "custom", allow: ["mcp:blocked"] },
+          applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { "mcp:blocked": false } }),
+        ),
+      },
+    });
+    expect(allBlockedPrompt).toContain("点名的外接能力（mcp:blocked）在项目设置中未开启，本次未挂载任何外部 MCP、Skill 或连接器。");
+  });
+
+  it("PM 的 buildSystemPrompt 忽略 runtime 且在全注册厂商下保持字节级不变", () => {
+    const injectedRuntime: RuntimeEnvironmentBoundary = {
+      workspace: { kind: "worktree", cwd: "/w/5", mainFolder: "/work/foo", writableAddDirs: [] },
+      sandbox: deriveSandboxBoundary({ vendor: "agy", platform: "darwin", readonly: false, osSandboxed: true }),
+      capabilities: deriveCapabilitiesBoundary({ mode: "none" }),
+    };
+    for (const vendor of AGENT_VENDORS) {
+      const pmBase = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7" });
+      const pmWithRuntime = buildSystemPrompt(pmSeat(), vendor, { cwd: dir, launchDir: "/data/state/launch/7", runtime: injectedRuntime });
+      expect(Buffer.from(pmWithRuntime, "utf8").equals(Buffer.from(pmBase, "utf8")), `pm ${vendor}`).toBe(true);
+      for (const forbidden of ["写入边界：", "写入限制：", "读取限制：", "沙箱限制（", "sandbox-exec", "bwrap", "Restricted Token", "MXC ProcessContainer"]) {
+        expect(pmBase, `pm ${vendor} ${forbidden}`).not.toContain(forbidden);
+      }
+    }
   });
 });

@@ -3,6 +3,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import { AGENT_SEAT_KINDS } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { HUB_COMMANDS, HUB_HELP_ONLY_COMMANDS, type HubHelpOnlyCommand } from "../shared/hub.ts";
 import { HUB_COMMAND } from "../shared/names.ts";
@@ -54,7 +55,7 @@ describe("help-only hub commands (prompt cache safety + discoverability)", () =>
   const helpOnlyCommands = Object.keys(HUB_HELP_ONLY_COMMANDS) as HubHelpOnlyCommand[];
 
   it("regression: none of HUB_HELP_ONLY_COMMANDS appears in any seat's hub manual", () => {
-    const manuals = (["pm", "side_chat", "worker"] as const).map((seat) => renderHubManual(seat, "claude")).join("\n");
+    const manuals = AGENT_SEAT_KINDS.map((seat) => renderHubManual(seat, "claude")).join("\n");
     expect(helpOnlyCommands.length).toBeGreaterThan(0);
     for (const command of helpOnlyCommands) {
       expect(HUB_COMMANDS).toContain(command);

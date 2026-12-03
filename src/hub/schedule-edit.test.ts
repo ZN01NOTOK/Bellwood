@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAgentApi, startAgentApi, type RunningAgentApi } from "../daemon/agent-api/server.ts";
 import { createSessionTokens } from "../daemon/agent-api/tokens.ts";
 import { createLedger } from "../daemon/ledger/index.ts";
+import { AGENT_SEAT_KINDS } from "../shared/agent-seat.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
 import { buildRouterSystemPrompt } from "../daemon/router/prompt.ts";
 import { openTestDb } from "../daemon/store/test-helpers.ts";
@@ -334,7 +335,7 @@ describe("S7: CLI help discovery, limits line, and zero prompt-cache impact", ()
 
   it("S7.2 (regression): schedule.edit stays out of pinned system prompts across all roles", () => {
     expect(HUB_HELP_ONLY_COMMANDS["schedule.edit"]).toContain(`${HUB_COMMAND} schedule edit`);
-    for (const seat of ["pm", "side_chat", "worker"] as const) expect(renderHubManual(seat, "claude")).not.toContain(`${HUB_COMMAND} schedule edit`);
+    for (const seat of AGENT_SEAT_KINDS) expect(renderHubManual(seat, "claude")).not.toContain(`${HUB_COMMAND} schedule edit`);
     expect(buildRouterSystemPrompt()).not.toContain(`${HUB_COMMAND} schedule edit`);
   });
 });

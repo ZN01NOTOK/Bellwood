@@ -282,7 +282,7 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
 });
 
 describe("regression: unchanged platform guarantees (must pass before and after implementation)", () => {
-  it("R1: prompt-cache prefix stays byte-identical across Worker tasks and unchanged on PM memory edits", () => {
+  it("R1: prompt-cache prefix stays byte-identical across Worker tasks of the same seat and unchanged on PM memory edits", () => {
     const cwd = makeTempDir();
     for (const vendor of AGENT_VENDORS) {
       const w1 = systemPromptOf({ ...workerContext(), vendor }, cwd);
@@ -295,7 +295,7 @@ describe("regression: unchanged platform guarantees (must pass before and after 
             workspace: "main",
             worktreePath: null,
             branch: null,
-            readonly: true,
+            readonly: false,
             takeoverOf: 11,
           }),
           vendor,
@@ -303,6 +303,26 @@ describe("regression: unchanged platform guarantees (must pass before and after 
         cwd,
       );
       expect(w2, vendor).toBe(w1);
+
+      const ro1 = systemPromptOf({ ...workerContext({ id: 10, readonly: true }), vendor }, cwd);
+      const ro2 = systemPromptOf(
+        {
+          ...workerContext({
+            id: 78,
+            title: "different readonly task",
+            task: "Completely different readonly task body.",
+            workspace: "main",
+            worktreePath: null,
+            branch: null,
+            readonly: true,
+            takeoverOf: 12,
+          }),
+          vendor,
+        },
+        cwd,
+      );
+      expect(ro2, vendor).toBe(ro1);
+      expect(ro1, vendor).not.toBe(w1);
 
       const baseCtx = projectContext({ pm: { id: 1, name: "小林", vendor, persona: "" } });
       const editedCtx = projectContext({ pm: { id: 1, name: "小林", vendor, persona: "自定义流程偏好" } });

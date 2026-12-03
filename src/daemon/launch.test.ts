@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
@@ -8,6 +8,7 @@ import {
   ENV_HUB_TOKEN,
   REVIEW_HOOKS_DIR,
   REVIEW_PRE_PUSH_HOOK,
+  SANDBOX_PLATFORMS,
   TASK_GRAPH_SKILL_NAME,
   WORKER_BACKGROUND_HOLD_MAX_MS,
   applyCapabilitiesPatch,
@@ -20,11 +21,17 @@ import {
   type LaunchContext,
   type CapabilityPolicy,
 } from "../shared/index.ts";
+import { COMPUTER_USE, COMPUTER_USE_CAPS, COMPUTER_USE_INVENTORY, SANDBOX_APPROVAL } from "../../test/sandbox-approval-fixture.ts";
 import { WORKER_ENV, buildSessionSettings, stateDirDenyRule } from "../vendors/claude/settings.ts";
 import { launchFingerprint } from "../shared/launch.ts";
-import { readCodexLaunchConfig, codexReadonlyConfig } from "../vendors/codex/protocol.ts";
+import { buildSandboxPolicy, readCodexLaunchConfig, codexReadonlyConfig } from "../vendors/codex/protocol.ts";
 import { writeAgyPromptRules } from "../vendors/agy/rules.ts";
-import { readonlyBwrapArgs, readonlySeatbeltProfile, registerWin32MxcReadonlyProvider } from "./driver/write-scope.ts";
+import { vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
+import { bwrapArgs, readonlyBwrapArgs, readonlySeatbeltProfile, registerWin32MxcReadonlyProvider, seatbeltProfile } from "./driver/write-scope.ts";
+import { createLedger } from "./ledger/index.ts";
+import { createResolveFolder } from "./ledger/files.ts";
+import { getAgentSession } from "./store/index.ts";
+import { openTestDb } from "./store/test-helpers.ts";
 import { isPathInsideOrEqual } from "./platform/index.ts";
 import { piReadonlySandboxInput } from "../vendors/pi/readonly.ts";
 import { projectWorktreesDir } from "../shared/paths.ts";
@@ -32,7 +39,7 @@ import { createLaunchPreparer } from "./launch.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import { taskGraphSkillFile } from "./task-graph-skill.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
-import { buildFingerprintPrompt, buildSystemPrompt } from "./prompt.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, deriveCapabilitiesBoundary, deriveSandboxBoundary, type RuntimeEnvironmentBoundary } from "./prompt.ts";
 import { noProjectContext, projectContext, workerContext } from "./test-helpers.ts";
 
 let dir: string;
@@ -65,10 +72,10 @@ describe("prepareLaunch（M2、M3）", () => {
     },
   };
   const seatOf = (ctx: LaunchContext) => agentSeatOf(ctx, join(dir, "state", "pm-memory", String(ctx.pm.id)));
-  const promptOf = (ctx: LaunchContext, cwd: string, sessionDir?: string) =>
-    buildSystemPrompt(seatOf(ctx), launchVendorOf(ctx), sessionDir === undefined ? { cwd } : { cwd, launchDir: sessionDir });
-  const fingerprintOf = (ctx: LaunchContext, cwd: string, sessionDir?: string) =>
-    buildFingerprintPrompt(seatOf(ctx), launchVendorOf(ctx), sessionDir === undefined ? { cwd } : { cwd, launchDir: sessionDir });
+  const promptOf = (ctx: LaunchContext, cwd: string, sessionDir?: string, runtime?: RuntimeEnvironmentBoundary) =>
+    buildSystemPrompt(seatOf(ctx), launchVendorOf(ctx), { cwd, ...(sessionDir === undefined ? {} : { launchDir: sessionDir }), ...(runtime === undefined ? {} : { runtime }) });
+  const fingerprintOf = (ctx: LaunchContext, cwd: string, sessionDir?: string, runtime?: RuntimeEnvironmentBoundary) =>
+    buildFingerprintPrompt(seatOf(ctx), launchVendorOf(ctx), { cwd, ...(sessionDir === undefined ? {} : { launchDir: sessionDir }), ...(runtime === undefined ? {} : { runtime }) });
   const make = (basePath = "/usr/bin:/bin", osSandboxed = true, env?: NodeJS.ProcessEnv) =>
     createLaunchPreparer({ sessionTmp, env,
       launchDir,
@@ -258,7 +265,14 @@ describe("prepareLaunch（M2、M3）", () => {
     const prompt = readFileSync(files.promptFile, "utf8");
     expect(prompt).not.toContain("SKILL.md");
     expect(prompt).not.toContain(TASK_GRAPH_SKILL_NAME);
-    expect(files.fingerprint).toBe(launchFingerprint({ prompt: fingerprintOf(workerContext(), dir), settings: readFileSync(files.settingsFile!, "utf8") }));
+    const expectedRuntime: RuntimeEnvironmentBoundary = {
+      workspace: { kind: "worktree", cwd: dir, mainFolder: "/work/foo", writableAddDirs: [] },
+      sandbox: deriveSandboxBoundary({ vendor: "claude", readonly: false, osSandboxed: true }),
+      capabilities: deriveCapabilitiesBoundary(),
+    };
+    expect(files.fingerprint).toBe(
+      launchFingerprint({ prompt: fingerprintOf(workerContext(), dir, undefined, expectedRuntime), settings: readFileSync(files.settingsFile!, "utf8") }),
+    );
   });
 
   it("Worker 的会话不带性格设定的版本号", async () => {
@@ -317,7 +331,12 @@ describe("prepareLaunch（M2、M3）", () => {
     contexts.set(9, workerContext({ worktreePath: worktree }));
     const files = await make()(row(9, worktree, "worker"));
     const prompt = readFileSync(files.promptFile, "utf8");
-    expect(prompt).toBe(promptOf(workerContext({ worktreePath: worktree }), worktree));
+    const expectedRuntime: RuntimeEnvironmentBoundary = {
+      workspace: { kind: "worktree", cwd: worktree, mainFolder: "/work/foo", writableAddDirs: [] },
+      sandbox: deriveSandboxBoundary({ vendor: "claude", readonly: false, osSandboxed: true }),
+      capabilities: deriveCapabilitiesBoundary(),
+    };
+    expect(prompt).toBe(promptOf(workerContext({ worktreePath: worktree }), worktree, undefined, expectedRuntime));
     expect(prompt).not.toContain("先问用户的事");
     expect(JSON.parse(readFileSync(files.settingsFile!, "utf8"))).toEqual(buildSessionSettings({ role: "worker", hubSock, stateDir: join(dir, "state"), osSandboxed: true }));
     expect(files.env).toMatchObject({ ...WORKER_ENV, [ENV_HUB_TOKEN]: "token-of-9", [ENV_HUB_SOCK]: hubSock, PATH: `${join(launchDir, "9", "bin")}${delimiter}/agent-hub/run/bin${delimiter}/usr/bin:/bin` });
@@ -838,6 +857,17 @@ describe("prepareLaunch（M2、M3）", () => {
           expect(existsSync(join(copyDir, ".env")), platform).toBe(false);
           expect(prompt, platform).toContain(copyDir);
           expect(prompt, platform).not.toContain(join(pmMemoryDir, "1"));
+          expect(prompt, platform).toContain("全盘只读");
+          expect(prompt, platform).toContain("当前只读记忆副本除外");
+          expect(prompt, platform).not.toContain("关闭工具内置沙箱");
+          if (platform === "win32") {
+            expect(prompt, platform).toContain("Windows MXC ProcessContainer");
+            expect(prompt, platform).not.toContain("Restricted Token");
+          } else {
+            expect(prompt, platform).toContain("厂商内置只读沙箱");
+            expect(prompt, platform).not.toContain("`sandbox-exec`");
+            expect(prompt, platform).not.toContain("`bwrap`");
+          }
 
           const denied = files.readonly!.dataDirDenied ?? [];
           expect(denied, platform).toContain(stateDir);
@@ -1011,6 +1041,772 @@ describe("prepareLaunch（M2、M3）", () => {
       expect(c2.fingerprint).toBe(c1.fingerprint);
       expect(readFileSync(c2.promptFile, "utf8")).toBe(cPrompt1);
       expect(existsSync(join(copy46, "late.md"))).toBe(false);
+    });
+  });
+
+  describe("runtime environment boundaries unified in launch.ts Section 3", () => {
+    const stores: SideChatMemoryStore[] = [];
+    afterEach(async () => {
+      registerWin32MxcReadonlyProvider(null);
+      for (const store of stores.splice(0)) {
+        await store.sweepOrphans(new Set());
+        store.cleanupEmptyRoot();
+      }
+    });
+
+    it("models vendor_native vs outer_os_sandbox faithfully for all registered vendors across all three platforms (worker_readonly and side_chat)", async () => {
+      const stateDir = join(dir, "state");
+      const pmMemoryDir = join(stateDir, "pm-memory");
+      const repo = join(dir, "repo");
+      mkdirSync(join(pmMemoryDir, "1"), { recursive: true });
+      mkdirSync(repo, { recursive: true });
+      const sideChatMemory = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: `${dir}-session-tmp` });
+      stores.push(sideChatMemory);
+      registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
+
+      let sid = 200;
+      for (const platform of SANDBOX_PLATFORMS) {
+        for (const vendor of AGENT_VENDORS) {
+          for (const seatMode of ["worker_readonly", "side_chat"] as const) {
+            sid++;
+            const base = workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null });
+            const ctx: LaunchContext = {
+              ...base,
+              vendor,
+              worker: seatMode === "side_chat" ? { ...base.worker!, kind: "side_chat" } : base.worker!,
+            };
+            contexts.set(sid, ctx);
+            const prepare = createLaunchPreparer({
+              sessionTmp,
+              sideChatMemory,
+              launchDir,
+              dataDir: dir,
+              stateDir,
+              pmMemoryDir,
+              homeDir: "/Users/u",
+              osSandboxed: true,
+              workerPlatform: platform,
+              worktreesDir,
+              getLaunchContext: (id) => contexts.get(id)!,
+              tokens,
+              hubSock,
+              hubBinDir: "/agent-hub/run/bin",
+              basePath: "/usr/bin:/bin",
+              prepareOsSandbox: async () => {},
+            });
+            const files = await prepare({ ...row(sid, repo, "worker"), vendor });
+            const prompt = readFileSync(files.promptFile, "utf8");
+            const tag = `${seatMode}/${vendor}/${platform}`;
+            const needsOuter = vendorNeedsOuterReadonlySandbox(vendor, platform);
+
+            expect(prompt, tag).toContain("全盘只读");
+            expect(prompt, tag).not.toContain("关闭工具内置沙箱");
+            expect(prompt, tag).not.toContain("附加文件夹（也能读写）");
+
+            if (!needsOuter) {
+              expect(prompt, tag).toContain("厂商内置只读沙箱");
+              expect(prompt, tag).not.toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("`bwrap`");
+              expect(prompt, tag).not.toContain("Windows MXC ProcessContainer");
+              expect(prompt, tag).not.toContain("OS 沙箱强制");
+            } else if (platform === "darwin") {
+              expect(prompt, tag).toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("`bwrap`");
+              expect(prompt, tag).not.toContain("Windows MXC ProcessContainer");
+            } else if (platform === "linux") {
+              expect(prompt, tag).toContain("`bwrap`");
+              expect(prompt, tag).not.toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("Windows MXC ProcessContainer");
+            } else {
+              expect(prompt, tag).toContain("Windows MXC ProcessContainer");
+              expect(prompt, tag).not.toContain("Restricted Token");
+              expect(prompt, tag).not.toContain("`sandbox-exec`");
+              expect(prompt, tag).not.toContain("`bwrap`");
+            }
+          }
+        }
+      }
+    });
+
+    it("distinguishes host-without-OS-sandbox (including readonly+osSandboxed=false and win32 without MXC) from user-approved --no-outer-sandbox", async () => {
+      const stateDir = join(dir, "state");
+      const repo = join(dir, "repo");
+      mkdirSync(repo, { recursive: true });
+
+      const prepareWith = (opts: { osSandboxed: boolean; platform: NodeJS.Platform; ctx: LaunchContext }) => {
+        contexts.set(301, opts.ctx);
+        return createLaunchPreparer({
+          sessionTmp,
+          launchDir,
+          dataDir: dir,
+          stateDir,
+          homeDir: "/Users/u",
+          osSandboxed: opts.osSandboxed,
+          workerPlatform: opts.platform,
+          worktreesDir,
+          getLaunchContext: (id) => contexts.get(id)!,
+          tokens,
+          hubSock,
+          hubBinDir: "/agent-hub/run/bin",
+          basePath: "/usr/bin:/bin",
+          prepareOsSandbox: async () => {},
+          capabilityInventory: { get: async () => COMPUTER_USE_INVENTORY },
+          capabilityPolicies: {
+            getPmCapabilityPolicy: () => defaultCapabilityPolicy("pm"),
+            getRouterCapabilityPolicy: () => defaultCapabilityPolicy("router"),
+          },
+        });
+      };
+
+      const roUnsandboxed = await prepareWith({
+        osSandboxed: false,
+        platform: "darwin",
+        ctx: { ...workerContext({ readonly: true }), vendor: "agy" },
+      })({ ...row(301, repo, "worker"), vendor: "agy" });
+      const roUnsandboxedPrompt = readFileSync(roUnsandboxed.promptFile, "utf8");
+      expect(roUnsandboxedPrompt).toContain("当前宿主机未启用");
+      expect(roUnsandboxedPrompt).not.toContain("`sandbox-exec`");
+      expect(roUnsandboxedPrompt).not.toContain("`bwrap`");
+      expect(roUnsandboxedPrompt).not.toContain("Windows MXC ProcessContainer");
+      expect(roUnsandboxedPrompt).not.toContain("OS 沙箱强制");
+
+      registerWin32MxcReadonlyProvider({ available: () => false, wrapReadonly: (b) => b });
+      const winNoMxc = await prepareWith({
+        osSandboxed: true,
+        platform: "win32",
+        ctx: { ...workerContext({ readonly: true }), vendor: "claude" },
+      })({ ...row(301, repo, "worker"), vendor: "claude" });
+      const winNoMxcPrompt = readFileSync(winNoMxc.promptFile, "utf8");
+      expect(winNoMxcPrompt).toContain("当前宿主机未启用");
+      expect(winNoMxcPrompt).not.toContain("Windows MXC ProcessContainer");
+      expect(winNoMxcPrompt).not.toContain("OS 沙箱强制");
+
+      const normalUnsandboxed = await prepareWith({
+        osSandboxed: false,
+        platform: "darwin",
+        ctx: { ...workerContext({ readonly: false }), vendor: "codex" },
+      })({ ...row(301, repo, "worker"), vendor: "codex" });
+      const normalUnsandboxedPrompt = readFileSync(normalUnsandboxed.promptFile, "utf8");
+      expect(normalUnsandboxedPrompt).toContain("当前宿主机未启用");
+      expect(normalUnsandboxedPrompt).not.toContain("已按用户批准关闭");
+      expect(normalUnsandboxedPrompt).not.toContain("`sandbox-exec`");
+
+      const approvedBypass = await prepareWith({
+        osSandboxed: true,
+        platform: "darwin",
+        ctx: { ...workerContext({ readonly: false }), vendor: "codex", workerCapabilities: COMPUTER_USE_CAPS, outerSandboxApproval: SANDBOX_APPROVAL },
+      })({ ...row(301, repo, "worker"), vendor: "codex" });
+      const approvedBypassPrompt = readFileSync(approvedBypass.promptFile, "utf8");
+      expect(approvedBypassPrompt).toContain("已按用户批准关闭");
+      expect(approvedBypassPrompt).not.toContain("当前宿主机未启用");
+      expect(approvedBypassPrompt).not.toContain("`sandbox-exec`");
+    });
+
+    it("aligns review worktree, Codex --no-outer-sandbox worktree, and main-folder Worker write scope with real ledger session.addDirs and buildSandboxPolicy", async () => {
+      const db = openTestDb();
+      const dataHome = join(dir, "data-home");
+      const wtRoot = join(dataHome, "worktrees");
+      const repoDir = join(dir, "real-repo");
+      const extraDir = join(dir, "extra-docs");
+      mkdirSync(dataHome, { recursive: true });
+      mkdirSync(repoDir, { recursive: true });
+      mkdirSync(extraDir, { recursive: true });
+      const ledger = createLedger(db, {
+        pmHomeRoot: join(dataHome, "pm-home"),
+        userHome: dir,
+        worktreesDir: wtRoot,
+        resolveFolder: createResolveFolder({ dataHome, userHome: dir }),
+        osSandboxed: () => true,
+        readonlyKernelSandboxed: () => true,
+        workerPlatform: "darwin",
+      });
+      try {
+        const pm = ledger.createPm({ name: "边界PM", vendor: "codex", persona: "", folder: repoDir });
+        ledger.hubCall(pm.sessionId, "project.attach", { folder: extraDir });
+        const repoProbe = { kind: "ok" as const, isRepoWithCommit: true, hasUncommittedChanges: false };
+
+        const graph = ledger.hubCall(
+          pm.sessionId,
+          "graph.create",
+          {
+            specJson: JSON.stringify({
+              title: "审查写范围验证",
+              goal: "核对审查目录不把附加文件夹当可写目录",
+              steps: [{ key: "rev", title: "独立审查", brief: "审查改动", review: true, base: "feat/demo" }],
+            }),
+          },
+          { workspace: repoProbe },
+        ).data.graph;
+        const reviewWorkerId = graph.nodes[0]!.activeWorkerId!;
+        const reviewSession = getAgentSession(
+          db,
+          db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", reviewWorkerId)!.id,
+        )!;
+
+        const bypassWorker = ledger.hubCall(
+          pm.sessionId,
+          "worker.start",
+          {
+            title: "桌面操作工作树",
+            task: "Inspect desktop window.",
+            vendor: "codex",
+            noOuterSandbox: true,
+            caps: "custom",
+            allow: [COMPUTER_USE],
+          },
+          { workspace: repoProbe, capabilityInventory: COMPUTER_USE_INVENTORY },
+        ).data.worker;
+        const bypassSession = getAgentSession(
+          db,
+          db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", bypassWorker.id)!.id,
+        )!;
+        const approval = ledger.getLaunchContext(bypassSession.id).outerSandboxApproval!;
+        ledger.decideSandboxApproval!(approval.id, { decision: "approve", clientId: "approve-wt" });
+
+        const mainWorker = ledger.hubCall(
+          pm.sessionId,
+          "worker.start",
+          { title: "主目录可写", task: "Edit main repo.", vendor: "codex", noWorktree: true },
+        ).data.worker;
+        const mainSession = getAgentSession(
+          db,
+          db.get<{ id: number }>("SELECT id FROM agent_sessions WHERE worker_id = ?", mainWorker.id)!.id,
+        )!;
+
+        const prepare = createLaunchPreparer({
+          sessionTmp,
+          launchDir: join(dataHome, "state", "launch"),
+          dataDir: dataHome,
+          stateDir: join(dataHome, "state"),
+          homeDir: dir,
+          osSandboxed: true,
+          workerPlatform: "darwin",
+          worktreesDir: wtRoot,
+          getLaunchContext: (id) => ledger.getLaunchContext(id),
+          tokens,
+          hubSock,
+          hubBinDir: "/agent-hub/run/bin",
+          basePath: "/usr/bin:/bin",
+          prepareOsSandbox: async () => {},
+          capabilityInventory: { get: async () => COMPUTER_USE_INVENTORY },
+          capabilityPolicies: ledger,
+        });
+
+        const reviewFiles = await prepare(reviewSession);
+        const reviewPrompt = readFileSync(reviewFiles.promptFile, "utf8");
+        expect(reviewSession.addDirs).toEqual([]);
+        expect(buildSandboxPolicy(reviewSession, false, reviewFiles.writeScope ?? null, false)).toEqual({
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [reviewSession.cwd],
+        });
+        expect(reviewPrompt).toContain(reviewSession.cwd);
+        expect(reviewPrompt).not.toContain("附加文件夹（也能读写）");
+        expect(reviewPrompt).not.toContain("、附加文件夹");
+
+        const bypassFiles = await prepare(bypassSession);
+        const bypassPrompt = readFileSync(bypassFiles.promptFile, "utf8");
+        expect(bypassSession.addDirs).toEqual([]);
+        expect(bypassFiles.outerSandbox).toBe("vendor_only");
+        expect(buildSandboxPolicy(bypassSession, false, bypassFiles.writeScope ?? null, false)).toEqual({
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [bypassSession.cwd],
+        });
+        expect(bypassPrompt).toContain("已按用户批准关闭");
+        expect(bypassPrompt).toContain(bypassSession.cwd);
+        expect(bypassPrompt).not.toContain("附加文件夹（也能读写）");
+        expect(bypassPrompt).not.toContain("、附加文件夹");
+
+        const mainFiles = await prepare(mainSession);
+        const mainPrompt = readFileSync(mainFiles.promptFile, "utf8");
+        expect(mainSession.addDirs).toEqual([extraDir]);
+        expect(buildSandboxPolicy(mainSession, false, mainFiles.writeScope ?? null, false)).toEqual({
+          type: "workspaceWrite",
+          networkAccess: true,
+          writableRoots: [repoDir, extraDir],
+        });
+        expect(mainPrompt).toContain("附加文件夹（也能读写）");
+        expect(mainPrompt).toContain(extraDir);
+      } finally {
+        ledger.close();
+        db.close();
+      }
+    });
+
+    it("omits MCP-specific read-only wording when readonly custom capabilities mount only skills", async () => {
+      const repo = join(dir, "repo");
+      mkdirSync(repo, { recursive: true });
+      const prepareForCaps = (allow: string[]) => {
+        contexts.set(310, { ...workerContext({ readonly: true }), vendor: "agy", workerCapabilities: { mode: "custom", allow } });
+        return createLaunchPreparer({
+          sessionTmp,
+          launchDir,
+          dataDir: dir,
+          stateDir: join(dir, "state"),
+          homeDir: "/Users/u",
+          osSandboxed: true,
+          workerPlatform: "darwin",
+          worktreesDir,
+          getLaunchContext: (id) => contexts.get(id)!,
+          tokens,
+          hubSock,
+          hubBinDir: "/agent-hub/run/bin",
+          basePath: "/usr/bin:/bin",
+          prepareOsSandbox: async () => {},
+        })({ ...row(310, repo, "worker"), vendor: "agy" });
+      };
+
+      const skillOnlyPrompt = readFileSync((await prepareForCaps(["skill:audit"])).promptFile, "utf8");
+      expect(skillOnlyPrompt).toContain("仅挂载 skill:audit");
+      expect(skillOnlyPrompt).not.toContain("只读模式下外部 MCP 仅放行只读工具");
+
+      const mcpPrompt = readFileSync((await prepareForCaps(["mcp:docs"])).promptFile, "utf8");
+      expect(mcpPrompt).toContain("仅挂载 mcp:docs（只读模式下外部 MCP 仅放行只读工具）");
+    });
+
+    it("filters protected/denied roots, symlinks resolving into them (including missing tails), cwd aliases, and review addDirs from writableAddDirs", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const otherWt = join(wtRoot, "1", "99");
+      const extraProtected = join(dir, "extra-protected");
+      const outside = join(dir, "outside");
+      const okDocs = join(outside, "ok-docs");
+      const okDocs2 = join(outside, "ok-docs-2");
+      for (const p of [stateDir, ownWt, otherWt, extraProtected, okDocs, okDocs2]) mkdirSync(p, { recursive: true });
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const linkToState = join(outside, "link-to-state");
+      const linkToOtherWt = join(outside, "link-to-other-wt");
+      const linkToProtected = join(outside, "link-to-protected");
+      const linkToSideChat = join(outside, "link-to-sidechat");
+      const linkInsideDataToOutside = join(dataHome, "link-out-ok");
+      const linkToOwnWt = join(outside, "link-to-own-wt");
+      symlinkSync(stateDir, linkToState, linkType);
+      symlinkSync(otherWt, linkToOtherWt, linkType);
+      symlinkSync(extraProtected, linkToProtected, linkType);
+      symlinkSync(sideChatMemory.root, linkToSideChat, linkType);
+      symlinkSync(okDocs2, linkInsideDataToOutside, linkType);
+      symlinkSync(ownWt, linkToOwnWt, linkType);
+      const missingUnderLinkToState = join(linkToState, "nested-missing");
+
+      const baseProject = { ...projectContext().project!, otherFolders: [okDocs] };
+      contexts.set(320, { ...workerContext({ worktreePath: ownWt }), project: baseProject, vendor: "codex" });
+      contexts.set(321, {
+        ...workerContext({ worktreePath: ownWt, branch: null, review: { branch: "feat/demo", snapshot: null } }),
+        project: baseProject,
+        vendor: "codex",
+      });
+
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const blockedDirs = [
+        stateDir,
+        otherWt,
+        extraProtected,
+        sideChatMemory.root,
+        linkToState,
+        linkToOtherWt,
+        linkToProtected,
+        linkToSideChat,
+        missingUnderLinkToState,
+        linkInsideDataToOutside,
+        linkToOwnWt,
+      ];
+      const normalFiles = await prepare({ ...row(320, ownWt, "worker"), vendor: "codex", addDirs: [...blockedDirs, okDocs] });
+      const normalPrompt = readFileSync(normalFiles.promptFile, "utf8");
+      expect(normalPrompt).toContain(`附加文件夹（也能读写）：\n  - ${okDocs}`);
+      expect(normalPrompt).toContain(`、附加文件夹（${okDocs}）`);
+      for (const blocked of blockedDirs) {
+        expect(normalPrompt, `must not expose ${blocked} as writable`).not.toContain(blocked);
+      }
+
+      const reviewFiles = await prepare({ ...row(321, ownWt, "worker"), vendor: "codex", addDirs: [okDocs, linkToState] });
+      const reviewPrompt = readFileSync(reviewFiles.promptFile, "utf8");
+      expect(reviewPrompt).not.toContain("附加文件夹（也能读写）");
+      expect(reviewPrompt).not.toContain(`、附加文件夹（${okDocs}）`);
+      expect(reviewPrompt).toContain(`附加文件夹（未挂载为本次可写目录）：\n  - ${okDocs}`);
+      expect(reviewPrompt).not.toContain(linkToState);
+    });
+
+    it("never leaks external addDirs (direct, symlink, missing-tail, or dangling) into readScope, seatbelt/bwrap read rules, or readonly dataDirDenied", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const backupsDir = join(dataHome, "backups");
+      const pmHomeDir = join(dataHome, "pm-home");
+      const otherLaunchDir = join(stateDir, "launch", "999");
+      const pmMemoryDir = join(stateDir, "pm-memory");
+      const outside = join(dir, "outside");
+      const repo = join(outside, "repo");
+      const okDocs = join(outside, "ok-docs");
+      for (const p of [stateDir, ownWt, backupsDir, pmHomeDir, otherLaunchDir, join(pmMemoryDir, "1"), repo, okDocs]) {
+        mkdirSync(p, { recursive: true });
+      }
+      writeFileSync(join(stateDir, "hub.sqlite"), "db");
+      writeFileSync(join(stateDir, "ui-token"), "tok");
+      writeFileSync(join(pmMemoryDir, "1", "MEMORY.md"), "- [rule] keep static\n");
+      writeFileSync(join(otherLaunchDir, "prompt.md"), "secret");
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const linkToState = join(outside, "link-to-state");
+      const danglingToState = join(outside, "dangling-to-state");
+      const linkToBackups = join(outside, "link-to-backups");
+      const linkToPmHome = join(outside, "link-to-pm-home");
+      const linkToOtherLaunch = join(outside, "link-to-other-launch");
+      symlinkSync(stateDir, linkToState, linkType);
+      symlinkSync(join(stateDir, "future-secret-dir"), danglingToState, linkType);
+      symlinkSync(backupsDir, linkToBackups, linkType);
+      symlinkSync(pmHomeDir, linkToPmHome, linkType);
+      symlinkSync(otherLaunchDir, linkToOtherLaunch, linkType);
+
+      const adversarialAddDirs = [
+        stateDir,
+        linkToState,
+        join(linkToState, "nested-missing"),
+        danglingToState,
+        join(danglingToState, "sub"),
+        linkToBackups,
+        linkToPmHome,
+        linkToOtherLaunch,
+        okDocs,
+      ];
+
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        pmMemoryDir,
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const assertNoStateLeak = (readable: readonly string[], ownLaunch: string, label: string) => {
+        const underState = readable.filter((p) => isPathInsideOrEqual(stateDir, p));
+        expect(underState, `${label}: only own launchDir may be readable under state/`).toEqual([ownLaunch]);
+        expect(readable.some((p) => isPathInsideOrEqual(backupsDir, p)), `${label}: backups must not be readable`).toBe(false);
+        expect(readable.some((p) => isPathInsideOrEqual(pmHomeDir, p)), `${label}: pm-home must not be readable`).toBe(false);
+      };
+
+      contexts.set(330, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      for (const [caseName, addDirs] of [
+        ["all-adversarial", adversarialAddDirs],
+        ["missing-tail-only", [join(linkToState, "nested-missing"), okDocs]],
+        ["dangling-only", [danglingToState, join(danglingToState, "sub"), okDocs]],
+      ] as const) {
+        const normalFiles = await prepare({ ...row(330, ownWt, "worker"), vendor: "codex", addDirs: [...addDirs] });
+        const normalOwnLaunch = join(stateDir, "launch", "330");
+        const normalScope = normalFiles.writeScope!;
+        assertNoStateLeak(normalScope.readScope.readable, normalOwnLaunch, `normal worker (${caseName})`);
+        const sbpl = seatbeltProfile(normalScope);
+        const allowReadStateLines = sbpl
+          .split("\n")
+          .filter((line) => line.startsWith("(allow file-read* ") && line.includes(stateDir));
+        expect(allowReadStateLines, `normal worker (${caseName}) seatbelt`).toEqual([`(allow file-read* (subpath ${JSON.stringify(normalOwnLaunch)}))`]);
+        const bwrap = bwrapArgs({ command: "codex", args: [] }, normalScope, { uid: 1000, exists: () => true });
+        for (const forbidden of [stateDir, join(stateDir, "nested-missing"), join(stateDir, "future-secret-dir"), otherLaunchDir, backupsDir, pmHomeDir]) {
+          expect(bwrap, `bwrap (${caseName}) must not bind ${forbidden}`).not.toContain(forbidden);
+        }
+      }
+
+      for (const [sid, vendor] of [[331, "agy"], [332, "claude"]] as const) {
+        contexts.set(sid, { ...workerContext({ readonly: true, worktreePath: ownWt }), vendor });
+        for (const [caseName, addDirs] of [
+          ["all-adversarial", adversarialAddDirs],
+          ["missing-tail-only", [join(linkToState, "nested-missing"), okDocs]],
+          ["dangling-only", [danglingToState, join(danglingToState, "sub"), okDocs]],
+        ] as const) {
+          const roFiles = await prepare({ ...row(sid, ownWt, "worker"), vendor, addDirs: [...addDirs] });
+          const ownLaunch = join(stateDir, "launch", String(sid));
+          const roScope = roFiles.readonly!.dataDirScope!;
+          assertNoStateLeak(roScope.readable, ownLaunch, `readonly ${vendor} (${caseName})`);
+          const denied = roFiles.readonly!.dataDirDenied ?? [];
+          expect(denied, `readonly ${vendor} (${caseName}): state/ must remain one static denied entry`).toContain(stateDir);
+          expect(
+            denied.filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p)),
+            `readonly ${vendor} (${caseName}): state/ must not be split into per-entry siblings`,
+          ).toEqual([]);
+          expect(denied, `readonly ${vendor} (${caseName}): backups must stay denied`).toContain(backupsDir);
+          expect(denied, `readonly ${vendor} (${caseName}): pm-home must stay denied`).toContain(pmHomeDir);
+          const roSbpl = readonlySeatbeltProfile({
+            tmpDir: roFiles.tmpDir!,
+            writableDirs: [],
+            writableFileRegexes: [],
+            secretPaths: roFiles.readonly!.secretPaths,
+            secretGlobs: roFiles.readonly!.secretGlobs,
+            dataDirScope: roScope,
+          });
+          const roAllowReadStateLines = roSbpl
+            .split("\n")
+            .filter((line) => line.startsWith("(allow file-read* ") && line.includes(stateDir));
+          expect(roAllowReadStateLines, `readonly ${vendor} (${caseName}) seatbelt`).toEqual([`(allow file-read* (subpath ${JSON.stringify(ownLaunch)}))`]);
+
+          writeFileSync(join(stateDir, `hub.sqlite.bak-${sid}-${caseName}`), "later-backup");
+          const roFilesAgain = await prepare({ ...row(sid, ownWt, "worker"), vendor, addDirs: [...addDirs] });
+          expect(roFilesAgain.fingerprint, `readonly ${vendor} (${caseName}): fingerprint must stay stable across sibling edits`).toBe(roFiles.fingerprint);
+        }
+      }
+
+      const baseSideChat = workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null });
+      contexts.set(333, {
+        ...baseSideChat,
+        vendor: "claude",
+        worker: { ...baseSideChat.worker!, kind: "side_chat" },
+      });
+      const sideChatFiles = await prepare({ ...row(333, repo, "worker"), vendor: "claude", addDirs: adversarialAddDirs });
+      assertNoStateLeak(sideChatFiles.readonly!.dataDirScope!.readable, join(stateDir, "launch", "333"), "side_chat");
+      expect(sideChatFiles.readonly!.dataDirDenied).toContain(stateDir);
+      expect((sideChatFiles.readonly!.dataDirDenied ?? []).filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p))).toEqual([]);
+
+      contexts.set(334, { ...workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null }), vendor: "agy" });
+      const symlinkCwdFiles = await prepare({ ...row(334, linkToState, "worker"), vendor: "agy", addDirs: [] });
+      assertNoStateLeak(symlinkCwdFiles.readonly!.dataDirScope!.readable, join(stateDir, "launch", "334"), "readonly symlink cwd");
+      expect(symlinkCwdFiles.readonly!.dataDirDenied).toContain(stateDir);
+      expect((symlinkCwdFiles.readonly!.dataDirDenied ?? []).filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p))).toEqual([]);
+    });
+
+    it("resolves dangling symlinks, multi-hop chains, subpaths, loops, and dataDir aliases so protected targets stay out of writableAddDirs and readScope", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const otherWt = join(wtRoot, "1", "99");
+      const extraProtected = join(dir, "extra-protected");
+      const outside = join(dir, "outside");
+      const okDocs = join(outside, "ok-docs");
+      for (const p of [stateDir, ownWt, otherWt, extraProtected, okDocs]) mkdirSync(p, { recursive: true });
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const danglingToState = join(outside, "dangling-to-state");
+      const danglingToOtherWt = join(outside, "dangling-to-other-wt");
+      const danglingToProtected = join(outside, "dangling-to-protected");
+      const danglingToSideChat = join(outside, "dangling-to-sidechat");
+      const hop2ToState = join(outside, "hop2-to-state");
+      const hop1ToHop2 = join(outside, "hop1-to-hop2");
+      const loopA = join(outside, "loop-a");
+      const loopB = join(outside, "loop-b");
+      const aliasOutside = join(dir, "alias-outside");
+      const aliasDataHome = join(dir, "alias-data-home");
+      symlinkSync(join(stateDir, "future-secret-dir"), danglingToState, linkType);
+      symlinkSync(join(otherWt, "future-other-wt"), danglingToOtherWt, linkType);
+      symlinkSync(join(extraProtected, "future-protected"), danglingToProtected, linkType);
+      symlinkSync(join(sideChatMemory.root, "future-sidechat"), danglingToSideChat, linkType);
+      symlinkSync(join(stateDir, "multi-hop-future"), hop2ToState, linkType);
+      symlinkSync(hop2ToState, hop1ToHop2, linkType);
+      symlinkSync(loopB, loopA, linkType);
+      symlinkSync(loopA, loopB, linkType);
+      symlinkSync(outside, aliasOutside, linkType);
+      symlinkSync(dataHome, aliasDataHome, linkType);
+
+      const blockedAddDirs = [
+        danglingToState,
+        join(danglingToState, "sub"),
+        danglingToOtherWt,
+        join(danglingToOtherWt, "sub"),
+        danglingToProtected,
+        join(danglingToProtected, "sub"),
+        danglingToSideChat,
+        join(danglingToSideChat, "sub"),
+        hop1ToHop2,
+        join(hop1ToHop2, "sub"),
+        loopA,
+        join(loopA, "sub"),
+      ];
+      const okViaAlias = join(aliasOutside, "ok-docs");
+      const okFutureViaAlias = join(aliasOutside, "ok-future");
+
+      contexts.set(340, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const files = await prepare({
+        ...row(340, ownWt, "worker"),
+        vendor: "codex",
+        addDirs: [...blockedAddDirs, okViaAlias, okFutureViaAlias],
+      });
+      const prompt = readFileSync(files.promptFile, "utf8");
+      for (const blocked of blockedAddDirs) {
+        expect(prompt, `must reject ${blocked} from writableAddDirs`).not.toContain(blocked);
+      }
+      expect(prompt).toContain(`- ${okViaAlias}`);
+      expect(prompt).toContain(`- ${okFutureViaAlias}`);
+      expect(
+        files.writeScope!.readScope.readable.filter((p) => isPathInsideOrEqual(stateDir, p)),
+      ).toEqual([join(stateDir, "launch", "340")]);
+
+      contexts.set(341, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      const prepareAliasedData = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(aliasDataHome, "state", "launch"),
+        dataDir: aliasDataHome,
+        stateDir: join(aliasDataHome, "state"),
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: join(aliasDataHome, "worktrees"),
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+      const aliasedFiles = await prepareAliasedData({
+        ...row(341, ownWt, "worker"),
+        vendor: "codex",
+        addDirs: [danglingToState, join(danglingToState, "sub"), okViaAlias],
+      });
+      const aliasedPrompt = readFileSync(aliasedFiles.promptFile, "utf8");
+      expect(aliasedPrompt).not.toContain(danglingToState);
+      expect(aliasedPrompt).toContain(`- ${okViaAlias}`);
+      const aliasedOwnLaunch = join(stateDir, "launch", "341");
+      expect(
+        aliasedFiles.writeScope!.readScope.readable.filter(
+          (p) => p !== aliasedOwnLaunch && (isPathInsideOrEqual(stateDir, p) || isPathInsideOrEqual(join(aliasDataHome, "state"), p)),
+        ),
+      ).toEqual([]);
+    });
+
+    it.skipIf(process.platform === "win32")("resolves relative dangling and relative multi-hop symlinks on POSIX", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const otherWt = join(wtRoot, "1", "99");
+      const extraProtected = join(dir, "extra-protected");
+      const outside = join(dir, "outside");
+      const okDocs = join(outside, "ok-docs");
+      for (const p of [stateDir, ownWt, otherWt, extraProtected, okDocs]) mkdirSync(p, { recursive: true });
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const relToState = join(outside, "rel-dangling-state");
+      const relHop2 = join(outside, "rel-hop2");
+      const relHop1 = join(outside, "rel-hop1");
+      const relToOtherWt = join(outside, "rel-dangling-other-wt");
+      const relToProtected = join(outside, "rel-dangling-protected");
+      const relToSideChat = join(outside, "rel-dangling-sidechat");
+      symlinkSync(relative(outside, join(stateDir, "rel-future")), relToState);
+      symlinkSync(relative(outside, join(stateDir, "rel-hop-future")), relHop2);
+      symlinkSync("rel-hop2", relHop1);
+      symlinkSync(relative(outside, join(otherWt, "rel-other-future")), relToOtherWt);
+      symlinkSync(relative(outside, join(extraProtected, "rel-prot-future")), relToProtected);
+      symlinkSync(relative(outside, join(sideChatMemory.root, "rel-sc-future")), relToSideChat);
+
+      const blocked = [
+        relToState,
+        join(relToState, "sub"),
+        relHop1,
+        join(relHop1, "sub"),
+        relToOtherWt,
+        join(relToOtherWt, "sub"),
+        relToProtected,
+        join(relToProtected, "sub"),
+        relToSideChat,
+        join(relToSideChat, "sub"),
+      ];
+
+      contexts.set(342, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const files = await prepare({ ...row(342, ownWt, "worker"), vendor: "codex", addDirs: [...blocked, okDocs] });
+      const prompt = readFileSync(files.promptFile, "utf8");
+      for (const b of blocked) {
+        expect(prompt, `must reject relative dangling ${b}`).not.toContain(b);
+      }
+      expect(prompt).toContain(`- ${okDocs}`);
+      expect(files.writeScope!.readScope.readable.filter((p) => isPathInsideOrEqual(stateDir, p))).toEqual([join(stateDir, "launch", "342")]);
     });
   });
 });

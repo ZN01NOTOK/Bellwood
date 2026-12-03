@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -372,6 +372,64 @@ describe("文件安全打开、重试与目录链接回退（fs-safe）", () => 
     ).rejects.toThrow("占用进程：MSBuild.exe (PID 9876)");
     expect(rmPasses).toBe(3);
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "removeTreeWithRetry: preserves default EACCES on 0o555 dirs and repairs owned 0o100/0o500/0o000 dirs without following symlinks when opted in",
+    async () => {
+      const root = makeTempDir("remove-tree-posix-");
+      const defaultDir = join(root, "default-555");
+      const defaultSub = join(defaultDir, "pkg");
+      mkdirSync(defaultSub, { recursive: true });
+      writeFileSync(join(defaultSub, "index.js"), "module.exports = 1;\n");
+      chmodSync(defaultSub, 0o555);
+
+      const repairedDir = join(root, "repair-root");
+      const scmemDir = join(repairedDir, "bw-scmem-abcdef0123");
+      const nestedOuter = join(repairedDir, "outer-000");
+      const nestedInner = join(nestedOuter, "inner-500");
+      const externalDir = join(root, "external-500");
+      mkdirSync(scmemDir, { recursive: true });
+      writeFileSync(join(scmemDir, "secret.txt"), "x");
+      mkdirSync(nestedInner, { recursive: true });
+      writeFileSync(join(nestedInner, "file.txt"), "y");
+      mkdirSync(externalDir, { recursive: true });
+      writeFileSync(join(externalDir, "keep.txt"), "intact");
+      symlinkSync(externalDir, join(repairedDir, "ext-link"));
+      symlinkSync(externalDir, join(nestedInner, "deep-link"));
+
+      const topLink = join(root, "top-level-link");
+      symlinkSync(externalDir, topLink);
+
+      chmodSync(externalDir, 0o500);
+      chmodSync(scmemDir, 0o100);
+      chmodSync(nestedInner, 0o500);
+      chmodSync(nestedOuter, 0o000);
+      chmodSync(repairedDir, 0o000);
+
+      try {
+        await expect(removeTreeWithRetry(defaultDir)).rejects.toMatchObject({ code: "EACCES" });
+        await expect(removeTreeWithRetry(defaultDir, { repairPosixPermissions: false })).rejects.toMatchObject({ code: "EACCES" });
+        expect(existsSync(join(defaultSub, "index.js"))).toBe(true);
+
+        await removeTreeWithRetry(repairedDir, { repairPosixPermissions: true });
+        expect(existsSync(repairedDir)).toBe(false);
+        expect(existsSync(join(externalDir, "keep.txt"))).toBe(true);
+        expect(lstatSync(externalDir).mode & 0o777).toBe(0o500);
+
+        await removeTreeWithRetry(topLink, { repairPosixPermissions: true });
+        expect(existsSync(topLink)).toBe(false);
+        expect(existsSync(join(externalDir, "keep.txt"))).toBe(true);
+        expect(lstatSync(externalDir).mode & 0o777).toBe(0o500);
+      } finally {
+        for (const p of [defaultSub, repairedDir, scmemDir, nestedOuter, nestedInner, externalDir]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
 
   it("createDirectoryLinkOrManagedCopySync：网络/UNC 或不支持 junction 时回退生成带 .fusa-managed 的受控副本", () => {
     const dir = makeTempDir("managed-copy-");

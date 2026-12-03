@@ -357,6 +357,46 @@ export function isTransientWindowsDeleteError(error: unknown, platform: NodeJS.P
 
 type AsyncRmFn = (path: string, options: RmOptions) => Promise<void>;
 
+function isPosixPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EACCES" || code === "EPERM";
+}
+
+function repairPosixDirectoryPermissions(targetPath: string, signal?: AbortSignal): void {
+  const ownUid = process.getuid?.();
+  if (ownUid === undefined) return;
+  const stack: string[] = [targetPath];
+  while (stack.length > 0) {
+    signal?.throwIfAborted();
+    const cur = stack.pop()!;
+    let st;
+    try {
+      st = lstatSync(cur);
+    } catch {
+      continue;
+    }
+    // POSIX chmod follows symlinks, so verify via lstat before changing mode bits.
+    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== ownUid) continue;
+    if ((st.mode & 0o700) !== 0o700) {
+      try {
+        chmodSync(cur, (st.mode & 0o777) | 0o700);
+      } catch {
+        continue;
+      }
+    }
+    let entries;
+    try {
+      entries = readdirSync(cur, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || entry.isFile()) continue;
+      stack.push(join(cur, entry.name));
+    }
+  }
+}
+
 /** Never pass maxRetries to async fs.rm because it multiplies retries at every directory level. */
 export async function removeTreeWithRetry(
   targetPath: string,
@@ -366,12 +406,14 @@ export async function removeTreeWithRetry(
     platform?: NodeJS.Platform;
     passDelaysMs?: readonly number[];
     whoLocks?: (path: string) => string;
+    repairPosixPermissions?: boolean;
   },
 ): Promise<void> {
   const platform = options?.platform ?? process.platform;
   const rmFn = options?.rm ?? nodeAsyncRm;
   const passDelays = platform === "win32" ? (options?.passDelaysMs ?? WIN_REMOVE_PASS_DELAYS_MS) : [];
   const effectivePath = toWin32NamespacedPath(targetPath, platform);
+  let repairedPosix = false;
 
   for (let attempt = 0; ; attempt += 1) {
     options?.signal?.throwIfAborted();
@@ -379,6 +421,16 @@ export async function removeTreeWithRetry(
       await rmFn(effectivePath, { recursive: true, force: true });
       return;
     } catch (error) {
+      if (
+        platform !== "win32" &&
+        options?.repairPosixPermissions === true &&
+        !repairedPosix &&
+        isPosixPermissionError(error)
+      ) {
+        repairedPosix = true;
+        repairPosixDirectoryPermissions(effectivePath, options.signal);
+        continue;
+      }
       if (attempt >= passDelays.length || !isTransientWindowsDeleteError(error, platform)) {
         if (platform === "win32") {
           const lockSummary =

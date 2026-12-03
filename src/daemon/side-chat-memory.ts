@@ -203,12 +203,37 @@ async function removeManagedChild(
   log: (line: string) => void,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  if (!existsSync(childPath)) return true;
+  assertSafeRoot(root);
+  if (
+    normalizePathForComparison(dirname(childPath)) !== normalizePathForComparison(realpathOrSelf(root)) ||
+    !TOKEN_DIR_NAME.test(basename(childPath))
+  ) {
+    throw new Error(`Refusing to remove unmanaged side-chat memory path: ${childPath}`);
+  }
+  let st;
+  try {
+    st = lstatSync(childPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
+    throw err;
+  }
+  const ownUid = process.getuid?.();
+  if (st.isSymbolicLink() || !st.isDirectory() || (platform !== "win32" && ownUid !== undefined && st.uid !== ownUid)) {
+    throw new Error(`Refusing to remove non-owned or symlinked side-chat memory path: ${childPath}`);
+  }
   if (platform === "win32") {
     await removeTreeWithRetry(childPath, { signal });
     return true;
   }
   // Empty child contents first while root stays 0o100, then unlink the child dir under 0o300 without ever adding +r.
+  if ((st.mode & 0o700) !== 0o700) {
+    try {
+      chmodSync(childPath, (st.mode & 0o777) | 0o700);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
+      throw err;
+    }
+  }
   let names: string[];
   try {
     names = readdirSync(childPath);
@@ -217,14 +242,14 @@ async function removeManagedChild(
     throw err;
   }
   for (const name of names) {
-    await removeTreeWithRetry(join(childPath, name), { signal });
+    await removeTreeWithRetry(join(childPath, name), { signal, platform, repairPosixPermissions: true });
   }
   setPosixRootMode(root, 0o300, platform);
   try {
     rmdirSync(childPath);
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-      await removeTreeWithRetry(childPath, { signal });
+      await removeTreeWithRetry(childPath, { signal, platform, repairPosixPermissions: true });
     }
   } finally {
     tryRelockRoot(root, lockFn, log);

@@ -1,10 +1,10 @@
 // Invariant: every allocated session temp directory is a realpath-resolved 0700 directory under the OS temp root named with this data directory's owner prefix, persisted in state/session-tmp.json so crashes cannot orphan it, and sweeps never touch directories without that prefix.
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { SessionId } from "../shared/domain.ts";
 import { ENV_SESSION_OWNER_TAG, SESSION_TMP_DIR_PREFIX, SESSION_TMP_ORPHAN_RETENTION_MS } from "../shared/limits.ts";
 import { LOG_PREFIX } from "../shared/names.ts";
-import { isPathInsideOrEqual, makeSessionOwnerTag, removeTreeWithRetry } from "./platform/index.ts";
+import { isPathInsideOrEqual, makeSessionOwnerTag, normalizePathForComparison, removeTreeWithRetry } from "./platform/index.ts";
 import { dataDirOwnerId, realpathOrSelf, shortOsTmpRoot } from "./session-tmp-paths.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import type { Db } from "./store/index.ts";
@@ -95,14 +95,44 @@ function readEntries(file: string): Map<SessionId, SessionTmpEntry> {
   return map;
 }
 
-function isExistingManagedDir(dir: string, tmpRoot: string, ownerPrefix: string): boolean {
+function isManagedDirPath(dir: string, tmpRoot: string, ownerPrefix: string): boolean {
   if (!isPathInsideOrEqual(tmpRoot, dir) || dir === tmpRoot) return false;
-  if (!basename(dir).startsWith(ownerPrefix)) return false;
+  if (normalizePathForComparison(dirname(dir)) !== normalizePathForComparison(tmpRoot)) return false;
+  return basename(dir).startsWith(ownerPrefix);
+}
+
+function isExistingManagedDir(dir: string, tmpRoot: string, ownerPrefix: string): boolean {
+  if (!isManagedDirPath(dir, tmpRoot, ownerPrefix)) return false;
   try {
-    return lstatSync(dir).isDirectory();
+    const st = lstatSync(dir);
+    return !st.isSymbolicLink() && st.isDirectory();
   } catch {
     return false;
   }
+}
+
+async function removeManagedSessionDir(
+  dir: string,
+  tmpRoot: string,
+  ownerPrefix: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!isManagedDirPath(dir, tmpRoot, ownerPrefix)) {
+    throw new Error(`Refusing to remove unmanaged session temp path: ${dir}`);
+  }
+  let st;
+  try {
+    st = lstatSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return false;
+    throw error;
+  }
+  const ownUid = process.getuid?.();
+  if (st.isSymbolicLink() || !st.isDirectory() || (ownUid !== undefined && st.uid !== ownUid)) {
+    throw new Error(`Refusing to remove non-owned or symlinked session temp path: ${dir}`);
+  }
+  await removeTreeWithRetry(dir, { signal, repairPosixPermissions: true });
+  return true;
 }
 
 /**
@@ -160,7 +190,7 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
       const entry = entries.get(sessionId);
       if (entry === undefined) return false;
       try {
-        if (existsSync(entry.path)) await removeTreeWithRetry(entry.path, { signal });
+        await removeManagedSessionDir(entry.path, tmpRoot, ownerPrefix, signal);
         entries.delete(sessionId);
         persist();
         return true;
@@ -180,8 +210,7 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
           continue;
         }
         try {
-          const existed = existsSync(entry.path);
-          if (existed) await removeTreeWithRetry(entry.path, { signal });
+          const existed = await removeManagedSessionDir(entry.path, tmpRoot, ownerPrefix, signal);
           entries.delete(sid);
           if (existed) removedPaths.push(entry.path);
         } catch {
@@ -208,11 +237,11 @@ export function createSessionTmpStore(options: SessionTmpStoreOptions): SessionT
         } catch {
           continue;
         }
-        if (!st.isDirectory()) continue;
+        if (st.isSymbolicLink() || !st.isDirectory()) continue;
         if (ownUid !== undefined && st.uid !== ownUid) continue;
         if (st.mtimeMs > cutoff) continue;
         try {
-          await removeTreeWithRetry(candidate, { signal });
+          await removeTreeWithRetry(candidate, { signal, repairPosixPermissions: true });
           removedPaths.push(candidate);
         } catch {
           failedPaths.push(candidate);

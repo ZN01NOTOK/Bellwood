@@ -468,6 +468,7 @@ export const MEMORY_ROLE_TREE_MAX_BYTES = 256 * 1024;
 export const MEMORY_FILE_MAX_BYTES = 64 * 1024;
 export const MEMORY_MAX_FILES = 50;
 export const MEMORY_TREE_MAX_ITEMS = 256;
+export const MEMORY_FINDING_CLI_ITEMS_PER_KIND = 5;
 export const MEMORY_REMINDER_REPEAT_MS = 7 * 24 * 60 * 60 * 1000;
 export const MEMORY_AUDIT_TICK_MS = 60 * 60 * 1000;
 

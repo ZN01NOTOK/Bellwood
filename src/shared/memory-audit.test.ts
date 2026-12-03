@@ -4,6 +4,7 @@ import { utf8Bytes } from "./domain.ts";
 import {
   MEMORY_ENTRY_MAX_BYTES,
   MEMORY_FILE_MAX_BYTES,
+  MEMORY_FINDING_CLI_ITEMS_PER_KIND,
   MEMORY_HEADING_MAX_BYTES,
   MEMORY_MAX_FILES,
   MEMORY_PM_TREE_MAX_BYTES,
@@ -27,6 +28,7 @@ import {
   auditMemory,
   formatMemoryFindings,
   formatMemoryWriteRejection,
+  groupMemoryFindings,
   isMemoryFileIndexed,
   type MemoryFinding,
 } from "./memory-audit.ts";
@@ -456,6 +458,8 @@ describe("formatMemoryFindings", () => {
     const zh = formatMemoryFindings(allFindings, "zh");
     expect(zh.split("\n")).toHaveLength(allFindings.length);
     expect(zh).toContain("12.9 KB");
+    expect(zh).toContain("精简结论");
+    expect(zh).toContain("做什么前先读");
     expect(zh).toContain("第 3 行");
     expect(zh).toContain("并入上面条目");
     expect(zh).toContain("[index]");
@@ -466,6 +470,8 @@ describe("formatMemoryFindings", () => {
     const en = formatMemoryFindings(allFindings, "en");
     expect(en.split("\n")).toHaveLength(allFindings.length);
     expect(en).toContain("12.9 KB");
+    expect(en).toContain("keep only conclusions");
+    expect(en).toContain("Read <file> before");
     expect(en).toContain("Line 3");
     expect(en).toContain("merge it into the entry above");
     expect(en).toContain("[index]");
@@ -476,5 +482,73 @@ describe("formatMemoryFindings", () => {
     const rejected = formatMemoryWriteRejection(allFindings.slice(0, 2), "zh");
     expect(rejected).toContain("记忆没有保存");
     expect(rejected).toContain("只要全文比原来短");
+  });
+
+  it("groups findings in MEMORY_RULES order while preserving intra-group order", () => {
+    expect(groupMemoryFindings([])).toEqual([]);
+    const mixed: readonly MemoryFinding[] = [
+      { kind: "file_not_indexed", path: "a.md" },
+      { kind: "entry_untagged", line: 4 },
+      { kind: "loose_text", line: 2, bytes: 40 },
+      { kind: "entry_untagged", line: 9 },
+      { kind: "resident_over_budget", bytes: 9_000, limit: MEMORY_RESIDENT_MAX_BYTES },
+      { kind: "file_not_indexed", path: "b.md" },
+    ];
+    const groups = groupMemoryFindings(mixed);
+    expect(groups.map((g) => g.kind)).toEqual([
+      "resident_over_budget",
+      "loose_text",
+      "entry_untagged",
+      "file_not_indexed",
+    ]);
+    expect(groups.map((g) => g.blocksAgentWrite)).toEqual([true, true, true, false]);
+    expect(groups[2]!.findings).toEqual([
+      { kind: "entry_untagged", line: 4 },
+      { kind: "entry_untagged", line: 9 },
+    ]);
+    expect(groups[3]!.findings).toEqual([
+      { kind: "file_not_indexed", path: "a.md" },
+      { kind: "file_not_indexed", path: "b.md" },
+    ]);
+  });
+
+  it("deduplicates guidance per kind and caps CLI items per kind so 400+ findings stay compact", () => {
+    const longUntagged = Array.from({ length: 150 }, (_, i) => `- untagged long rule ${i + 1}: ${"detail ".repeat(55)}`);
+    const loose = Array.from({ length: 50 }, (_, i) => `\nLoose paragraph ${i + 1} outside an entry.`);
+    const resident = [...longUntagged, ...loose].join("\n");
+    const tree: MemoryTreeItem[] = Array.from({ length: 50 }, (_, i) => ({
+      path: `notes/orphan-${String(i + 1).padStart(2, "0")}.md`,
+      bytes: 128,
+      isDir: false,
+    }));
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+    expect(audit.findings.length).toBeGreaterThanOrEqual(400);
+
+    const zh = formatMemoryFindings(audit.findings, "zh");
+    expect(utf8Bytes(zh)).toBeLessThan(3_000);
+    expect(zh.split("\n").length).toBeLessThanOrEqual(12);
+    expect(zh).toContain(`前 ${MEMORY_FINDING_CLI_ITEMS_PER_KIND} 项：`);
+    expect(zh).toContain("其余 145 项已折叠，共 150 项");
+    expect(zh).toContain("其余 45 项已折叠，共 50 项");
+    expect(zh.match(/旧标记映射/g)).toHaveLength(1);
+    expect(zh).not.toContain("\u00b7");
+
+    const en = formatMemoryFindings(audit.findings, "en");
+    expect(utf8Bytes(en)).toBeLessThan(3_000);
+    expect(en).toContain(`First ${MEMORY_FINDING_CLI_ITEMS_PER_KIND}:`);
+    expect(en).toContain("145 more folded, 150 total");
+    expect(en.match(/legacy mapping/g)).toHaveLength(1);
+
+    const small: readonly MemoryFinding[] = [
+      { kind: "entry_untagged", line: 2 },
+      { kind: "entry_untagged", line: 5 },
+    ];
+    const smallZh = formatMemoryFindings(small, "zh");
+    expect(smallZh).toContain("缺少开头标记（2 处）");
+    expect(smallZh).toContain("涉及：第 2 行、第 5 行");
+    expect(smallZh).not.toContain("已折叠");
+
+    const cappedOne = formatMemoryFindings(small, "en", { maxItemsPerKind: 1 });
+    expect(cappedOne).toContain("First 1: Line 2 (1 more folded, 2 total)");
   });
 });

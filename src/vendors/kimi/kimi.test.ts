@@ -308,4 +308,65 @@ child.on("exit", (code) => process.exit(code ?? 0));
     expect(captured!.secretPaths).not.toContain(join(kimiHome, "credentials"));
     expect(captured!.readableFiles).toEqual(expect.arrayContaining([join(kimiHome, "credentials"), join(kimiHome, "config.toml")]));
   });
+
+  it("V-10: createKimiDriver evaluates function-typed options.env dynamically per launch", async () => {
+    const firstHome = join(dir, "kimi-home-1");
+    const secondHome = join(dir, "kimi-home-2");
+    mkdirSync(firstHome, { recursive: true });
+    mkdirSync(secondHome, { recursive: true });
+    let activeHome = firstHome;
+
+    const cwd = join(dir, "workspace-dyn");
+    mkdirSync(cwd, { recursive: true });
+    const promptFile = join(dir, "prompt-dyn.md");
+    writeFileSync(promptFile, "prompt");
+    const scriptFile = join(dir, "script-dyn.json");
+    writeFileSync(scriptFile, JSON.stringify({ turns: [{ textChunks: ["ok"] }] }));
+    const logFile = join(dir, "acp-dyn.log");
+    const wrapper = writeExecutableNodeScript(
+      join(dir, "kimi-dyn"),
+      `const { spawn } = require("node:child_process");
+const child = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(FAKE_ACP_AGENT)}, ...process.argv.slice(2)], { stdio: "inherit", env: process.env });
+child.on("exit", (code) => process.exit(code ?? 0));`,
+    );
+
+    const store = new MemorySessionStore();
+    const row: AgentSessionRow = {
+      id: 2, role: "worker", conversationId: 11, pmId: null, workerId: 2, vendor: "kimi", vendorSessionId: "", cwd, addDirs: [],
+      generation: 1, model: null, effort: null, pid: null, status: "idle", hasCompletedTurn: false, lastEventAt: null,
+      rateLimit: null, usage: { ...EMPTY_TOKEN_USAGE }, createdAt: Date.now(), updatedAt: Date.now(),
+    };
+    store.add(row);
+    let captured: ReadonlySandboxInput | null = null;
+    const driver = createKimiDriver({
+      store,
+      executablePath: wrapper,
+      log: () => {},
+      env: () => ({ KIMI_CODE_HOME: activeHome }),
+      prepareLaunch: async () => ({
+        promptFile,
+        fingerprint: "fp",
+        tmpDir: dir,
+        readonly: buildReadonlyPolicy({ homeDir: join(dir, "home"), stateDir: join(dir, "state"), env: { KIMI_CODE_HOME: activeHome } }),
+        env: { ...process.env, FAKE_ACP_SCRIPT: scriptFile, FAKE_ACP_LOG: logFile, FAKE_ACP_STATE: join(dir, "state") } as Record<string, string>,
+      }),
+      readonlySpawn: (base, input) => {
+        captured = input;
+        return { ...base, osSandboxed: true };
+      },
+    });
+    drivers.push(driver);
+
+    activeHome = secondHome;
+    const events: DriverEvent[] = [];
+    driver.onEvent((_id, ev) => events.push(ev));
+    await driver.send(2, { messageIds: [1], source: "user", text: "go" });
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline && !events.some((e) => e.type === "turn.ended")) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(captured).not.toBeNull();
+    expect(captured!.readableFiles).toEqual(expect.arrayContaining([join(secondHome, "credentials"), join(secondHome, "config.toml")]));
+    expect(captured!.readableFiles).not.toContain(join(firstHome, "credentials"));
+  });
 });

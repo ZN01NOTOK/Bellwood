@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { basename, win32 } from "node:path";
 import { constants } from "node:os";
 import { ENV_SESSION_OWNER_TAG } from "../../shared/limits.ts";
+import { envValueCaseInsensitive } from "../../shared/paths.ts";
 import { requireWinHelperBinary } from "./win32/helper-bins.ts";
 import type { TerminalDimensions } from "../../shared/terminal.ts";
 
@@ -47,12 +48,15 @@ export function resolveInteractiveShell(
   exists: (path: string) => boolean = existsSync,
 ): InteractiveShellSpec {
   if (platform === "win32") {
-    const system = win32.join(env.SystemRoot ?? "C:\\Windows", "System32");
+    const systemRoot = envValueCaseInsensitive(env, "SystemRoot") ?? "C:\\Windows";
+    const programFiles = envValueCaseInsensitive(env, "ProgramFiles") ?? "C:\\Program Files";
+    const comSpec = envValueCaseInsensitive(env, "ComSpec");
+    const system = win32.join(systemRoot, "System32");
     const programs = [
-      win32.join(env.ProgramFiles ?? "C:\\Program Files", "PowerShell", "7", "pwsh.exe"),
+      win32.join(programFiles, "PowerShell", "7", "pwsh.exe"),
       win32.join(system, "WindowsPowerShell", "v1.0", "powershell.exe"),
     ];
-    const program = programs.find(exists) ?? env.ComSpec ?? win32.join(system, "cmd.exe");
+    const program = programs.find(exists) ?? comSpec ?? win32.join(system, "cmd.exe");
     return { program, args: [], label: win32.basename(program) };
   }
   const fallback = platform === "darwin" ? "/bin/zsh" : "/bin/bash";

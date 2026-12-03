@@ -930,6 +930,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
 export interface AgentApiListenOptions extends AgentApiOptions {
   runDir: string;
   hubSock: string;
+  env?: Record<string, string | undefined>;
 }
 
 export interface RunningAgentApi {
@@ -948,6 +949,7 @@ export async function startAgentApi(opts: AgentApiListenOptions): Promise<Runnin
     opts.hubSock,
     (path) => app.listen({ path }).then(() => undefined),
     () => app.close(),
+    { log: opts.log, ...(opts.env ? { env: opts.env } : {}) },
   );
   activeSocketPath = socketPath;
   return { app, socketPath, close: () => app.close() };

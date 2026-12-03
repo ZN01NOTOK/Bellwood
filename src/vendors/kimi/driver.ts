@@ -22,6 +22,7 @@ import {
   KIMI_WIRE_TAIL_BYTES,
 } from "./limits.ts";
 import { resolveKimiHome } from "./paths.ts";
+import { mergeEnvCaseAware } from "../../shared/paths.ts";
 
 const LAUNCH_ARGS = ["acp"] as const;
 
@@ -116,10 +117,11 @@ export function classifyKimiTurnEnded(ended: KimiTurnEnded): { subtype: string; 
 }
 
 // Kimi Code (2.5 to 2.7.1) resolves a failed non-auth turn with end_turn; wire.jsonl records the real outcome.
-export function createKimiPromptOutcomeWatch(kimiHome: string): NonNullable<AcpDriverConfig["watchPromptOutcome"]> {
-  const sessionsDir = join(kimiHome, "sessions");
+export function createKimiPromptOutcomeWatch(kimiHome: string | (() => string)): NonNullable<AcpDriverConfig["watchPromptOutcome"]> {
+  const resolveSessionsDir = () => join(typeof kimiHome === "function" ? kimiHome() : kimiHome, "sessions");
   return ({ sessionId }): AcpPromptOutcomeCheck | null => {
     if (!NATIVE_SESSION_ID.test(sessionId)) return null;
+    const sessionsDir = resolveSessionsDir();
     const before = findKimiWire(sessionsDir, sessionId);
     let startOffset = 0;
     try {
@@ -162,7 +164,8 @@ function realKimiHome(homeDir: string, env: Readonly<Record<string, string | und
 }
 
 export function createKimiDriver(options: AcpDriverOptions): Driver {
-  const env = { ...process.env, ...(typeof options.env === "function" ? options.env() : options.env) };
+  const resolveEnv = (): NodeJS.ProcessEnv =>
+    mergeEnvCaseAware(process.env, typeof options.env === "function" ? options.env() : options.env);
   const config: AcpDriverConfig = {
     vendor: "kimi",
     launchArgs: LAUNCH_ARGS,
@@ -178,12 +181,12 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
     permissions: { decide: decideKimiPermission },
     readonlySandbox: {
       writableDirs: (homeDir) => {
-        const dirs = READONLY_RUNTIME_SUBDIRS.map((sub) => join(realKimiHome(homeDir, env), sub));
+        const dirs = READONLY_RUNTIME_SUBDIRS.map((sub) => join(realKimiHome(homeDir, resolveEnv()), sub));
         for (const dir of dirs) mkdirSync(dir, { recursive: true, mode: 0o700 });
         return dirs;
       },
-      writableFileGlobs: (homeDir) => READONLY_RUNTIME_FILES.map((file) => join(realKimiHome(homeDir, env), file)),
-      readableFiles: (homeDir) => OWN_READABLE.map((file) => join(realKimiHome(homeDir, env), file)),
+      writableFileGlobs: (homeDir) => READONLY_RUNTIME_FILES.map((file) => join(realKimiHome(homeDir, resolveEnv()), file)),
+      readableFiles: (homeDir) => OWN_READABLE.map((file) => join(realKimiHome(homeDir, resolveEnv()), file)),
       hiddenPaths: (_homeDir, cwd) => kimiProjectMcpFiles(cwd),
     },
     timeouts: {
@@ -191,7 +194,7 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
       shutdownGraceMs: KIMI_SHUTDOWN_GRACE_MS,
       interruptGraceMs: KIMI_INTERRUPT_GRACE_MS,
     },
-    watchPromptOutcome: createKimiPromptOutcomeWatch(resolveKimiHome(undefined, env)),
+    watchPromptOutcome: createKimiPromptOutcomeWatch(() => resolveKimiHome(undefined, resolveEnv())),
   };
   return createAcpDriver(config, options);
 }

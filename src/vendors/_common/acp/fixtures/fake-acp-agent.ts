@@ -299,7 +299,14 @@ function toAvailableCommands(
   }));
 }
 
-writeLog({ event: "spawn", argv: process.argv.slice(2) });
+writeLog({
+  event: "spawn",
+  argv: process.argv.slice(2),
+  env: {
+    HUB_TOKEN: process.env.HUB_TOKEN,
+    HUB_SESSION_GRANT: process.env.HUB_SESSION_GRANT,
+  },
+});
 
 process.on("SIGINT", () => {
   writeLog({ event: "signal", signal: "SIGINT" });

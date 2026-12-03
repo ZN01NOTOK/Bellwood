@@ -37,7 +37,16 @@ import {
   combineCodexTurnText,
   readCodexLaunchConfig,
 } from "./protocol.ts";
-import { spawnInWriteScope, type ScopedSpawn, type SpawnCommand } from "../../daemon/driver/write-scope.ts";
+import { readonlySandboxUnavailableMessage, vendorNeedsOuterReadonlySandbox } from "../../daemon/driver/kernel-readonly.ts";
+import { mergeEnvCaseAware } from "../../shared/paths.ts";
+import {
+  spawnInWriteScope,
+  wrapInReadonlyOsSandbox,
+  type ReadonlySandboxInput,
+  type ScopedSpawn,
+  type SpawnCommand,
+} from "../../daemon/driver/write-scope.ts";
+import { buildCodexWin32ReadonlySandboxInput } from "./readonly.ts";
 import { VendorSessionDriver } from "../_common/session-driver.ts";
 import {
   asObject,
@@ -61,22 +70,28 @@ export interface CodexDriverOptions extends Omit<DriverOptions, "executablePath"
   defaultModel?: () => Promise<string | null>;
   composer?: VendorComposerBase;
   platform?: NodeJS.Platform;
+  homeDir?: string;
   writeScopeSpawn?: (base: SpawnCommand, scope: WriteScope | null) => ScopedSpawn;
+  readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
 }
 
 export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
   readonly #codexPath: string | (() => string);
   readonly #platform: NodeJS.Platform;
+  readonly #homeDir?: string;
   readonly #writeScopeSpawn?: (base: SpawnCommand, scope: WriteScope | null) => ScopedSpawn;
+  readonly #readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
   readonly #defaultModel: () => Promise<string | null>;
   readonly #host: CodexDriverHost;
 
-  constructor({ executablePath, platform, writeScopeSpawn, defaultModel, composer, ...options }: CodexDriverOptions) {
+  constructor({ executablePath, platform, homeDir, writeScopeSpawn, readonlySpawn, defaultModel, composer, ...options }: CodexDriverOptions) {
     super("codex", { ...options, composer: composer ?? codexComposerBase });
     this.#defaultModel = defaultModel ?? (async () => null);
     this.#codexPath = executablePath ?? "codex";
     this.#platform = platform ?? process.platform;
+    this.#homeDir = homeDir;
     this.#writeScopeSpawn = writeScopeSpawn;
+    this.#readonlySpawn = readonlySpawn;
     this.#host = this.createHost();
   }
 
@@ -386,24 +401,50 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
 
   async #spawn(st: SessionState, resume: boolean, prepared: LaunchFiles | null): Promise<Proc> {
     const { row, files } = await this.resolveLaunchFiles(st, prepared);
-    const launchConfig = readCodexLaunchConfig(files);
     const defaultModel = row.model === null ? await this.#defaultModel().catch(() => null) : null;
-    this.assertRunning();
-    this.assertNotEnded(st);
-    // macOS sandboxes cannot nest; read-only codex relies on its own readOnly sandbox instead.
-    const wrapScope = launchConfig.readonly || files.outerSandbox === "vendor_only" ? null : (files.writeScope ?? null);
+    const outerReadonlySandbox = files.readonly !== undefined && vendorNeedsOuterReadonlySandbox("codex", this.#platform);
     const exePath = this.#resolveCodexPath();
     const args = [...checklistLaunchArgs(codexSpec), ...buildCodexArgs(files.capabilities)];
     const baseSpawn: SpawnCommand = { command: exePath, args };
-    const launch = this.#writeScopeSpawn
-      ? this.#writeScopeSpawn(baseSpawn, wrapScope)
-      : spawnInWriteScope("codex", baseSpawn, wrapScope, this.opts.log, `session ${st.id}`, this.#platform);
+    let childEnv: Record<string, string> = { ...files.env };
+    let launch: ScopedSpawn;
+
+    if (outerReadonlySandbox && files.readonly) {
+      const effectiveEnv = mergeEnvCaseAware(
+        mergeEnvCaseAware(process.env, typeof this.opts.env === "function" ? this.opts.env() : this.opts.env, this.#platform),
+        childEnv,
+        this.#platform,
+      );
+      const roInput = await buildCodexWin32ReadonlySandboxInput({
+        row,
+        files,
+        effectiveEnv,
+        platform: this.#platform,
+        homeDir: this.#homeDir,
+      });
+      const wrap = this.#readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
+      launch = wrap(baseSpawn, roInput);
+      if (!launch.osSandboxed) {
+        throw new DriverError("spawn_failed", readonlySandboxUnavailableMessage(this.#platform), "codex");
+      }
+      childEnv = { ...childEnv, TMPDIR: roInput.tmpDir, TEMP: roInput.tmpDir, TMP: roInput.tmpDir };
+    } else {
+      // macOS/Linux sandboxes cannot nest; read-only codex relies on its own readOnly sandbox instead.
+      const wrapScope = files.readonly !== undefined || files.outerSandbox === "vendor_only" ? null : (files.writeScope ?? null);
+      launch = this.#writeScopeSpawn
+        ? this.#writeScopeSpawn(baseSpawn, wrapScope)
+        : spawnInWriteScope("codex", baseSpawn, wrapScope, this.opts.log, `session ${st.id}`, this.#platform);
+    }
+
+    const launchConfig = readCodexLaunchConfig({ ...files, env: childEnv }, { outerReadonlySandbox });
+    this.assertRunning();
+    this.assertNotEnded(st);
     const child = await this.spawnDetachedChild(
       exePath,
       launch.command,
       launch.args,
       row.cwd,
-      files.env,
+      childEnv,
     );
     const { baseProc, resolveExited } = this.createBaseProc<StartupOutcome>(child, resume, row, files);
     const gate = this.opts.appApprovals;

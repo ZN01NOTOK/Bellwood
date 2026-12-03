@@ -234,7 +234,7 @@ it.runIf(executable).each(["codex_app", "cua_repl"])("opens a real app-server th
     expect(JSON.parse(cli([...listArgs, ...buildCodexArgs(w.caps).slice(3)]))).toContainEqual(expect.objectContaining({ name, enabled: false }));
     await startWorker(env, fixture.workDir, w);
   } finally {
-    fixture.cleanup();
+    await fixture.cleanup();
   }
 }, 45_000);
 
@@ -243,7 +243,7 @@ it.runIf(executable)("opens a real app-server thread with a disabled HTTP plugin
   try {
     await startWorker(env, fixture.workDir, worker(fixture.workDir, "codex_app", await inventory()));
   } finally {
-    fixture.cleanup();
+    await fixture.cleanup();
   }
 }, 45_000);
 
@@ -308,8 +308,8 @@ it.runIf(executable)("hides the read-only Worker's denied tools of an allowed pl
       });
     }
   } finally {
-    fixture.cleanup();
-    scripts.cleanup();
+    await fixture.cleanup();
+    await scripts.cleanup();
   }
 }, 60_000);
 
@@ -325,7 +325,7 @@ it.runIf(executable)("keeps a same-name standalone server disabled on a real app
       expect((await thread.call("cua_repl", "read_a")).error).toBeDefined();
     });
   } finally {
-    fixture.cleanup();
-    scripts.cleanup();
+    await fixture.cleanup();
+    await scripts.cleanup();
   }
 }, 60_000);

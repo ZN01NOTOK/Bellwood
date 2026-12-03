@@ -33,6 +33,8 @@ import {
   normalizeAgyAcpModelAndEffort,
 } from "./acp-config.ts";
 import { createAgyDriver } from "./driver.ts";
+import { agyReadonlySandboxInput } from "./readonly.ts";
+import { AGY_JETSKI_OAUTH_TOKEN_REL, AGY_OAUTH_TOKEN_REL } from "./spec.ts";
 
 const FAKE_ACP_AGENT = fileURLToPath(new URL("../_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
 const cleanupDirs: string[] = [];
@@ -1274,6 +1276,60 @@ describe("PR #501 round-1 review regression tests", () => {
       await done;
       const ended = events.find((e): e is Extract<DriverEvent, { type: "turn.ended" }> => e.type === "turn.ended");
       expect(ended).toMatchObject({ ok: false, error: { subtype: "account_blocked" } });
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("V-12: agy OAuth tokens are listed in global readonlySecrets and exempted as readableFiles only for agy itself", async () => {
+    const root = tempDir("agy-oauth-secrets-");
+    const fakeHome = join(root, "home");
+    const stateDir = join(root, "state");
+    const tmpDir = join(root, "tmp");
+    const launchDir = join(root, "launch");
+    const projectDir = join(root, "proj");
+    for (const d of [join(fakeHome, ".gemini", "antigravity-cli"), stateDir, tmpDir, launchDir, projectDir]) {
+      mkdirSync(d, { recursive: true });
+    }
+    const agyToken = join(fakeHome, AGY_OAUTH_TOKEN_REL);
+    const jetskiToken = join(fakeHome, AGY_JETSKI_OAUTH_TOKEN_REL);
+    writeFileSync(agyToken, "tok1");
+    writeFileSync(jetskiToken, "tok2");
+
+    const policy = buildReadonlyPolicy({ homeDir: fakeHome, stateDir });
+    expect(policy.secretPaths).toEqual(expect.arrayContaining([agyToken, jetskiToken]));
+
+    const roInput = agyReadonlySandboxInput({ homeDir: fakeHome, tmpDir, policy });
+    expect(roInput.readableFiles).toEqual(expect.arrayContaining([realpathSync(agyToken), realpathSync(jetskiToken)]));
+    expect(roInput.secretPaths).not.toContain(realpathSync(agyToken));
+    expect(roInput.secretPaths).not.toContain(realpathSync(jetskiToken));
+
+    const { env } = makeFakeAcpEnv(root, { turns: [{ textChunks: ["ok"] }] });
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 28 as SessionId, role: "worker", pmId: null, workerId: 28, cwd: projectDir });
+    store.add(row);
+    let captured: ReadonlySandboxInput | null = null;
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: fakeHome,
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env, readonly: policy, tmpDir }),
+      readonlySpawn: (base, input) => {
+        captured = input;
+        return { ...base, osSandboxed: true };
+      },
+      log: () => {},
+    });
+    const events: DriverEvent[] = [];
+    driver.onEvent((_id, ev) => events.push(ev));
+    try {
+      const done = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "check ro" });
+      await done;
+      expect(captured).not.toBeNull();
+      expect(captured!.readableFiles).toEqual(expect.arrayContaining([realpathSync(agyToken), realpathSync(jetskiToken)]));
+      expect(captured!.secretPaths).not.toContain(realpathSync(agyToken));
+      expect(captured!.secretPaths).not.toContain(realpathSync(jetskiToken));
     } finally {
       await driver.shutdown();
     }

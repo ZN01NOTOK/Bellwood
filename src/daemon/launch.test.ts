@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   AGENT_VENDORS,
@@ -27,7 +27,7 @@ import { launchFingerprint } from "../shared/launch.ts";
 import { buildSandboxPolicy, readCodexLaunchConfig, codexReadonlyConfig } from "../vendors/codex/protocol.ts";
 import { writeAgyPromptRules } from "../vendors/agy/rules.ts";
 import { vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
-import { readonlyBwrapArgs, readonlySeatbeltProfile, registerWin32MxcReadonlyProvider } from "./driver/write-scope.ts";
+import { bwrapArgs, readonlyBwrapArgs, readonlySeatbeltProfile, registerWin32MxcReadonlyProvider, seatbeltProfile } from "./driver/write-scope.ts";
 import { createLedger } from "./ledger/index.ts";
 import { createResolveFolder } from "./ledger/files.ts";
 import { getAgentSession } from "./store/index.ts";
@@ -1453,6 +1453,360 @@ describe("prepareLaunch（M2、M3）", () => {
       expect(reviewPrompt).not.toContain(`、附加文件夹（${okDocs}）`);
       expect(reviewPrompt).toContain(`附加文件夹（未挂载为本次可写目录）：\n  - ${okDocs}`);
       expect(reviewPrompt).not.toContain(linkToState);
+    });
+
+    it("never leaks external addDirs (direct, symlink, missing-tail, or dangling) into readScope, seatbelt/bwrap read rules, or readonly dataDirDenied", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const backupsDir = join(dataHome, "backups");
+      const pmHomeDir = join(dataHome, "pm-home");
+      const otherLaunchDir = join(stateDir, "launch", "999");
+      const pmMemoryDir = join(stateDir, "pm-memory");
+      const outside = join(dir, "outside");
+      const repo = join(outside, "repo");
+      const okDocs = join(outside, "ok-docs");
+      for (const p of [stateDir, ownWt, backupsDir, pmHomeDir, otherLaunchDir, join(pmMemoryDir, "1"), repo, okDocs]) {
+        mkdirSync(p, { recursive: true });
+      }
+      writeFileSync(join(stateDir, "hub.sqlite"), "db");
+      writeFileSync(join(stateDir, "ui-token"), "tok");
+      writeFileSync(join(pmMemoryDir, "1", "MEMORY.md"), "- [rule] keep static\n");
+      writeFileSync(join(otherLaunchDir, "prompt.md"), "secret");
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const linkToState = join(outside, "link-to-state");
+      const danglingToState = join(outside, "dangling-to-state");
+      const linkToBackups = join(outside, "link-to-backups");
+      const linkToPmHome = join(outside, "link-to-pm-home");
+      const linkToOtherLaunch = join(outside, "link-to-other-launch");
+      symlinkSync(stateDir, linkToState, linkType);
+      symlinkSync(join(stateDir, "future-secret-dir"), danglingToState, linkType);
+      symlinkSync(backupsDir, linkToBackups, linkType);
+      symlinkSync(pmHomeDir, linkToPmHome, linkType);
+      symlinkSync(otherLaunchDir, linkToOtherLaunch, linkType);
+
+      const adversarialAddDirs = [
+        stateDir,
+        linkToState,
+        join(linkToState, "nested-missing"),
+        danglingToState,
+        join(danglingToState, "sub"),
+        linkToBackups,
+        linkToPmHome,
+        linkToOtherLaunch,
+        okDocs,
+      ];
+
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        pmMemoryDir,
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const assertNoStateLeak = (readable: readonly string[], ownLaunch: string, label: string) => {
+        const underState = readable.filter((p) => isPathInsideOrEqual(stateDir, p));
+        expect(underState, `${label}: only own launchDir may be readable under state/`).toEqual([ownLaunch]);
+        expect(readable.some((p) => isPathInsideOrEqual(backupsDir, p)), `${label}: backups must not be readable`).toBe(false);
+        expect(readable.some((p) => isPathInsideOrEqual(pmHomeDir, p)), `${label}: pm-home must not be readable`).toBe(false);
+      };
+
+      contexts.set(330, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      for (const [caseName, addDirs] of [
+        ["all-adversarial", adversarialAddDirs],
+        ["missing-tail-only", [join(linkToState, "nested-missing"), okDocs]],
+        ["dangling-only", [danglingToState, join(danglingToState, "sub"), okDocs]],
+      ] as const) {
+        const normalFiles = await prepare({ ...row(330, ownWt, "worker"), vendor: "codex", addDirs: [...addDirs] });
+        const normalOwnLaunch = join(stateDir, "launch", "330");
+        const normalScope = normalFiles.writeScope!;
+        assertNoStateLeak(normalScope.readScope.readable, normalOwnLaunch, `normal worker (${caseName})`);
+        const sbpl = seatbeltProfile(normalScope);
+        const allowReadStateLines = sbpl
+          .split("\n")
+          .filter((line) => line.startsWith("(allow file-read* ") && line.includes(stateDir));
+        expect(allowReadStateLines, `normal worker (${caseName}) seatbelt`).toEqual([`(allow file-read* (subpath ${JSON.stringify(normalOwnLaunch)}))`]);
+        const bwrap = bwrapArgs({ command: "codex", args: [] }, normalScope, { uid: 1000, exists: () => true });
+        for (const forbidden of [stateDir, join(stateDir, "nested-missing"), join(stateDir, "future-secret-dir"), otherLaunchDir, backupsDir, pmHomeDir]) {
+          expect(bwrap, `bwrap (${caseName}) must not bind ${forbidden}`).not.toContain(forbidden);
+        }
+      }
+
+      for (const [sid, vendor] of [[331, "agy"], [332, "claude"]] as const) {
+        contexts.set(sid, { ...workerContext({ readonly: true, worktreePath: ownWt }), vendor });
+        for (const [caseName, addDirs] of [
+          ["all-adversarial", adversarialAddDirs],
+          ["missing-tail-only", [join(linkToState, "nested-missing"), okDocs]],
+          ["dangling-only", [danglingToState, join(danglingToState, "sub"), okDocs]],
+        ] as const) {
+          const roFiles = await prepare({ ...row(sid, ownWt, "worker"), vendor, addDirs: [...addDirs] });
+          const ownLaunch = join(stateDir, "launch", String(sid));
+          const roScope = roFiles.readonly!.dataDirScope!;
+          assertNoStateLeak(roScope.readable, ownLaunch, `readonly ${vendor} (${caseName})`);
+          const denied = roFiles.readonly!.dataDirDenied ?? [];
+          expect(denied, `readonly ${vendor} (${caseName}): state/ must remain one static denied entry`).toContain(stateDir);
+          expect(
+            denied.filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p)),
+            `readonly ${vendor} (${caseName}): state/ must not be split into per-entry siblings`,
+          ).toEqual([]);
+          expect(denied, `readonly ${vendor} (${caseName}): backups must stay denied`).toContain(backupsDir);
+          expect(denied, `readonly ${vendor} (${caseName}): pm-home must stay denied`).toContain(pmHomeDir);
+          const roSbpl = readonlySeatbeltProfile({
+            tmpDir: roFiles.tmpDir!,
+            writableDirs: [],
+            writableFileRegexes: [],
+            secretPaths: roFiles.readonly!.secretPaths,
+            secretGlobs: roFiles.readonly!.secretGlobs,
+            dataDirScope: roScope,
+          });
+          const roAllowReadStateLines = roSbpl
+            .split("\n")
+            .filter((line) => line.startsWith("(allow file-read* ") && line.includes(stateDir));
+          expect(roAllowReadStateLines, `readonly ${vendor} (${caseName}) seatbelt`).toEqual([`(allow file-read* (subpath ${JSON.stringify(ownLaunch)}))`]);
+
+          writeFileSync(join(stateDir, `hub.sqlite.bak-${sid}-${caseName}`), "later-backup");
+          const roFilesAgain = await prepare({ ...row(sid, ownWt, "worker"), vendor, addDirs: [...addDirs] });
+          expect(roFilesAgain.fingerprint, `readonly ${vendor} (${caseName}): fingerprint must stay stable across sibling edits`).toBe(roFiles.fingerprint);
+        }
+      }
+
+      const baseSideChat = workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null });
+      contexts.set(333, {
+        ...baseSideChat,
+        vendor: "claude",
+        worker: { ...baseSideChat.worker!, kind: "side_chat" },
+      });
+      const sideChatFiles = await prepare({ ...row(333, repo, "worker"), vendor: "claude", addDirs: adversarialAddDirs });
+      assertNoStateLeak(sideChatFiles.readonly!.dataDirScope!.readable, join(stateDir, "launch", "333"), "side_chat");
+      expect(sideChatFiles.readonly!.dataDirDenied).toContain(stateDir);
+      expect((sideChatFiles.readonly!.dataDirDenied ?? []).filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p))).toEqual([]);
+
+      contexts.set(334, { ...workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null }), vendor: "agy" });
+      const symlinkCwdFiles = await prepare({ ...row(334, linkToState, "worker"), vendor: "agy", addDirs: [] });
+      assertNoStateLeak(symlinkCwdFiles.readonly!.dataDirScope!.readable, join(stateDir, "launch", "334"), "readonly symlink cwd");
+      expect(symlinkCwdFiles.readonly!.dataDirDenied).toContain(stateDir);
+      expect((symlinkCwdFiles.readonly!.dataDirDenied ?? []).filter((p) => p !== stateDir && isPathInsideOrEqual(stateDir, p))).toEqual([]);
+    });
+
+    it("resolves dangling symlinks, multi-hop chains, subpaths, loops, and dataDir aliases so protected targets stay out of writableAddDirs and readScope", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const otherWt = join(wtRoot, "1", "99");
+      const extraProtected = join(dir, "extra-protected");
+      const outside = join(dir, "outside");
+      const okDocs = join(outside, "ok-docs");
+      for (const p of [stateDir, ownWt, otherWt, extraProtected, okDocs]) mkdirSync(p, { recursive: true });
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const danglingToState = join(outside, "dangling-to-state");
+      const danglingToOtherWt = join(outside, "dangling-to-other-wt");
+      const danglingToProtected = join(outside, "dangling-to-protected");
+      const danglingToSideChat = join(outside, "dangling-to-sidechat");
+      const hop2ToState = join(outside, "hop2-to-state");
+      const hop1ToHop2 = join(outside, "hop1-to-hop2");
+      const loopA = join(outside, "loop-a");
+      const loopB = join(outside, "loop-b");
+      const aliasOutside = join(dir, "alias-outside");
+      const aliasDataHome = join(dir, "alias-data-home");
+      symlinkSync(join(stateDir, "future-secret-dir"), danglingToState, linkType);
+      symlinkSync(join(otherWt, "future-other-wt"), danglingToOtherWt, linkType);
+      symlinkSync(join(extraProtected, "future-protected"), danglingToProtected, linkType);
+      symlinkSync(join(sideChatMemory.root, "future-sidechat"), danglingToSideChat, linkType);
+      symlinkSync(join(stateDir, "multi-hop-future"), hop2ToState, linkType);
+      symlinkSync(hop2ToState, hop1ToHop2, linkType);
+      symlinkSync(loopB, loopA, linkType);
+      symlinkSync(loopA, loopB, linkType);
+      symlinkSync(outside, aliasOutside, linkType);
+      symlinkSync(dataHome, aliasDataHome, linkType);
+
+      const blockedAddDirs = [
+        danglingToState,
+        join(danglingToState, "sub"),
+        danglingToOtherWt,
+        join(danglingToOtherWt, "sub"),
+        danglingToProtected,
+        join(danglingToProtected, "sub"),
+        danglingToSideChat,
+        join(danglingToSideChat, "sub"),
+        hop1ToHop2,
+        join(hop1ToHop2, "sub"),
+        loopA,
+        join(loopA, "sub"),
+      ];
+      const okViaAlias = join(aliasOutside, "ok-docs");
+      const okFutureViaAlias = join(aliasOutside, "ok-future");
+
+      contexts.set(340, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const files = await prepare({
+        ...row(340, ownWt, "worker"),
+        vendor: "codex",
+        addDirs: [...blockedAddDirs, okViaAlias, okFutureViaAlias],
+      });
+      const prompt = readFileSync(files.promptFile, "utf8");
+      for (const blocked of blockedAddDirs) {
+        expect(prompt, `must reject ${blocked} from writableAddDirs`).not.toContain(blocked);
+      }
+      expect(prompt).toContain(`- ${okViaAlias}`);
+      expect(prompt).toContain(`- ${okFutureViaAlias}`);
+      expect(
+        files.writeScope!.readScope.readable.filter((p) => isPathInsideOrEqual(stateDir, p)),
+      ).toEqual([join(stateDir, "launch", "340")]);
+
+      contexts.set(341, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      const prepareAliasedData = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(aliasDataHome, "state", "launch"),
+        dataDir: aliasDataHome,
+        stateDir: join(aliasDataHome, "state"),
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: join(aliasDataHome, "worktrees"),
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+      const aliasedFiles = await prepareAliasedData({
+        ...row(341, ownWt, "worker"),
+        vendor: "codex",
+        addDirs: [danglingToState, join(danglingToState, "sub"), okViaAlias],
+      });
+      const aliasedPrompt = readFileSync(aliasedFiles.promptFile, "utf8");
+      expect(aliasedPrompt).not.toContain(danglingToState);
+      expect(aliasedPrompt).toContain(`- ${okViaAlias}`);
+      const aliasedOwnLaunch = join(stateDir, "launch", "341");
+      expect(
+        aliasedFiles.writeScope!.readScope.readable.filter(
+          (p) => p !== aliasedOwnLaunch && (isPathInsideOrEqual(stateDir, p) || isPathInsideOrEqual(join(aliasDataHome, "state"), p)),
+        ),
+      ).toEqual([]);
+    });
+
+    it.skipIf(process.platform === "win32")("resolves relative dangling and relative multi-hop symlinks on POSIX", async () => {
+      const dataHome = join(dir, "data-home");
+      const stateDir = join(dataHome, "state");
+      const wtRoot = join(dataHome, "worktrees");
+      const ownWt = join(wtRoot, "1", "5");
+      const otherWt = join(wtRoot, "1", "99");
+      const extraProtected = join(dir, "extra-protected");
+      const outside = join(dir, "outside");
+      const okDocs = join(outside, "ok-docs");
+      for (const p of [stateDir, ownWt, otherWt, extraProtected, okDocs]) mkdirSync(p, { recursive: true });
+
+      const sideChatMemory = createSideChatMemoryStore({
+        ledgerFile: join(stateDir, "side-chat-memory.json"),
+        tmpRoot: `${dir}-session-tmp`,
+      });
+      stores.push(sideChatMemory);
+      sideChatMemory.ensureRoot();
+
+      const relToState = join(outside, "rel-dangling-state");
+      const relHop2 = join(outside, "rel-hop2");
+      const relHop1 = join(outside, "rel-hop1");
+      const relToOtherWt = join(outside, "rel-dangling-other-wt");
+      const relToProtected = join(outside, "rel-dangling-protected");
+      const relToSideChat = join(outside, "rel-dangling-sidechat");
+      symlinkSync(relative(outside, join(stateDir, "rel-future")), relToState);
+      symlinkSync(relative(outside, join(stateDir, "rel-hop-future")), relHop2);
+      symlinkSync("rel-hop2", relHop1);
+      symlinkSync(relative(outside, join(otherWt, "rel-other-future")), relToOtherWt);
+      symlinkSync(relative(outside, join(extraProtected, "rel-prot-future")), relToProtected);
+      symlinkSync(relative(outside, join(sideChatMemory.root, "rel-sc-future")), relToSideChat);
+
+      const blocked = [
+        relToState,
+        join(relToState, "sub"),
+        relHop1,
+        join(relHop1, "sub"),
+        relToOtherWt,
+        join(relToOtherWt, "sub"),
+        relToProtected,
+        join(relToProtected, "sub"),
+        relToSideChat,
+        join(relToSideChat, "sub"),
+      ];
+
+      contexts.set(342, { ...workerContext({ worktreePath: ownWt }), vendor: "codex" });
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        sideChatMemory,
+        launchDir: join(stateDir, "launch"),
+        dataDir: dataHome,
+        stateDir,
+        protectedRoots: () => [extraProtected],
+        homeDir: "/Users/u",
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        worktreesDir: wtRoot,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        prepareOsSandbox: async () => {},
+      });
+
+      const files = await prepare({ ...row(342, ownWt, "worker"), vendor: "codex", addDirs: [...blocked, okDocs] });
+      const prompt = readFileSync(files.promptFile, "utf8");
+      for (const b of blocked) {
+        expect(prompt, `must reject relative dangling ${b}`).not.toContain(b);
+      }
+      expect(prompt).toContain(`- ${okDocs}`);
+      expect(files.writeScope!.readScope.readable.filter((p) => isPathInsideOrEqual(stateDir, p))).toEqual([join(stateDir, "launch", "342")]);
     });
   });
 });

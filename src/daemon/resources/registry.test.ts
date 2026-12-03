@@ -1438,7 +1438,6 @@ describe("RESOURCE_REGISTRY structural guard", () => {
     const probeScript = [
       'import { createRequire, registerHooks } from "node:module";',
       'import { mkdtempSync, rmSync } from "node:fs";',
-      'import { tmpdir } from "node:os";',
       'import { join } from "node:path";',
       'import { pathToFileURL } from "node:url";',
       'const seen = [];',
@@ -1460,8 +1459,9 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       '});',
       'const root = process.cwd();',
       'const { startDaemon } = await import(pathToFileURL(join(root, "src/daemon/daemon.ts")).href);',
+      'const { shortOsTmpRoot } = await import(pathToFileURL(join(root, "src/daemon/session-tmp.ts")).href);',
       'const { ENV_HOME, ENV_PORT, VENDOR_LIST } = await import(pathToFileURL(join(root, "src/shared/index.ts")).href);',
-      'const dir = mkdtempSync(join(tmpdir(), "bw-sdk-"));',
+      'const dir = mkdtempSync(join(shortOsTmpRoot(), "bw-sdk-"));',
       'try {',
       '  const env = { ...process.env, [ENV_HOME]: join(dir, "h"), [ENV_PORT]: "0" };',
       '  for (const { id, cli } of VENDOR_LIST) env[cli.envVar] = join(dir, `missing-${id}`);',

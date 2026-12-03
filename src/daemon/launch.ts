@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, parse, sep } from "node:path";
 import {
   DriverError,
   ENV_HUB_SOCK,
@@ -16,6 +16,7 @@ import {
   dataDirReadScope,
   isAgentVendor,
   mcpPluginOwners,
+  protectedRootsOf,
   resolveOuterSandboxLaunchMode,
   resolveSessionCapabilities,
   reviewPushGuardEnv,
@@ -41,11 +42,12 @@ import type {
   SessionTokens,
   VendorAvailabilityMap,
   WorkerOuterSandboxMode,
+  WriteBounds,
   WriteScope,
 } from "../shared/index.ts";
 import { VENDOR_DAEMONS } from "../vendors/daemon-registry.ts";
 import { launchFingerprint } from "../shared/launch.ts";
-import { normalizePathForComparison } from "./platform/win32/path-key.ts";
+import { isPathInsideOrEqual, normalizePathForComparison, stripExtendedLengthPrefix } from "./platform/win32/path-key.ts";
 import { prepareSandboxRuntime, replacedEnv, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
 import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
@@ -99,21 +101,134 @@ export interface LaunchPreparerOptions {
   parentSessionTag?: string;
 }
 
-function realpathOr(path: string): string {
-  const tail: string[] = [];
-  let cur = path;
-  for (let depth = 0; depth < 32; depth++) {
+const MAX_SYMLINK_HOPS = 40;
+const MAX_PATH_SEGMENTS = 1024;
+const WORKER_DENIED_DATA_SUBDIRS = ["run", "backups", "pm-home", "pm-notes", "sent-files"] as const;
+
+interface ResolvedPath {
+  path: string;
+  unresolvable: boolean;
+}
+
+function expandLeadingHome(rawPath: string, homeDir?: string): string {
+  if (!homeDir) return rawPath;
+  if (rawPath === "~") return homeDir;
+  if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) return join(homeDir, rawPath.slice(2));
+  return rawPath;
+}
+
+function splitPath(rawPath: string): { root: string; segments: string[] } {
+  const clean = stripExtendedLengthPrefix(rawPath);
+  const root = parse(clean).root;
+  const sepRe = process.platform === "win32" ? /[\\/]+/ : /\/+/;
+  const segments = clean.slice(root.length).split(sepRe).filter((s) => s.length > 0);
+  return { root, segments };
+}
+
+function resolveCanonicalPath(
+  rawPath: string,
+  options?: { baseDir?: string; homeDir?: string },
+): ResolvedPath {
+  const trimmed = rawPath.trim();
+  if (trimmed === "") return { path: rawPath, unresolvable: false };
+  const expanded = stripExtendedLengthPrefix(expandLeadingHome(trimmed, options?.homeDir));
+  const anchored =
+    !isAbsolute(expanded) && options?.baseDir
+      ? `${stripExtendedLengthPrefix(options.baseDir).replace(/[\\/]+$/, "")}${sep}${expanded}`
+      : expanded;
+  try {
+    return { path: realpathSync(anchored), unresolvable: false };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") return { path: rawPath, unresolvable: true };
+  }
+  const { root, segments } = splitPath(anchored);
+  let current = root;
+  const stack = segments.reverse();
+  let hops = 0;
+  let missingDepth = 0;
+  while (stack.length > 0) {
+    const seg = stack.pop()!;
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (missingDepth > 0) {
+        current = dirname(current);
+        missingDepth--;
+      } else {
+        current = current === "" ? ".." : dirname(current);
+      }
+      continue;
+    }
+    if (missingDepth > 0) {
+      current = current === "" ? seg : join(current, seg);
+      missingDepth++;
+      continue;
+    }
+    const candidate = current === "" ? seg : join(current, seg);
+    let st: ReturnType<typeof lstatSync>;
     try {
-      const resolved = realpathSync(cur);
-      return tail.length === 0 ? resolved : join(resolved, ...tail.reverse());
+      st = lstatSync(candidate);
     } catch {
-      const parent = dirname(cur);
-      if (parent === cur || dirname(parent) === parent) return path;
-      tail.push(basename(cur));
-      cur = parent;
+      if (current !== "") {
+        try {
+          current = realpathSync(current);
+        } catch {
+        }
+      }
+      current = current === "" ? seg : join(current, seg);
+      missingDepth = 1;
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      hops++;
+      if (hops > MAX_SYMLINK_HOPS) return { path: rawPath, unresolvable: true };
+      let linkTarget: string;
+      try {
+        linkTarget = stripExtendedLengthPrefix(readlinkSync(candidate));
+      } catch {
+        return { path: rawPath, unresolvable: true };
+      }
+      const target = splitPath(linkTarget);
+      if (target.segments.length + stack.length > MAX_PATH_SEGMENTS) return { path: rawPath, unresolvable: true };
+      if (target.root !== "") {
+        // Drive-root-relative Windows symlink targets (\foo) stay on the current drive.
+        current =
+          process.platform === "win32" && /^[\\/]$/.test(target.root) && /^[A-Za-z]:[\\/]/.test(current)
+            ? parse(current).root
+            : target.root;
+      }
+      for (let i = target.segments.length - 1; i >= 0; i--) stack.push(target.segments[i]!);
+      continue;
+    }
+    current = candidate;
+  }
+  if (missingDepth === 0 && current !== "") {
+    try {
+      current = realpathSync(current);
+    } catch {
     }
   }
-  return path;
+  return { path: current || rawPath, unresolvable: false };
+}
+
+function realpathOr(path: string): string {
+  return resolveCanonicalPath(path).path;
+}
+
+// External addDirs must never punch read holes into <dataDir>/state or internal data subdirs.
+function workerExtraReadable(cwd: string, dataDir: string, stateDir: string, homeDir: string): string[] {
+  const resolved = resolveCanonicalPath(cwd, { homeDir });
+  if (resolved.unresolvable) return [];
+  const realDataDir = realpathOr(dataDir);
+  const realStateDir = realpathOr(stateDir);
+  const blockedRoots = [
+    stateDir,
+    realStateDir,
+    ...WORKER_DENIED_DATA_SUBDIRS.flatMap((sub) => [join(dataDir, sub), join(realDataDir, sub)]),
+  ];
+  if (blockedRoots.some((root) => isPathInsideOrEqual(root, cwd) || isPathInsideOrEqual(root, resolved.path))) {
+    return [];
+  }
+  return [resolved.path];
 }
 
 function sessionRole(ctx: LaunchContext): SessionRole {
@@ -211,6 +326,25 @@ async function prepareRouterLaunch(
   return files;
 }
 
+function canonicalWriteBounds(scope: WriteScope, homeDir?: string): WriteBounds {
+  const expandList = (list: readonly string[] | undefined): string[] => {
+    if (!list || list.length === 0) return [];
+    const out: string[] = [];
+    for (const item of list) {
+      out.push(item);
+      const real = resolveCanonicalPath(item, { homeDir }).path;
+      if (real !== item) out.push(real);
+    }
+    return out;
+  };
+  return {
+    dataDir: resolveCanonicalPath(scope.dataDir, { homeDir }).path,
+    protectedRoots: expandList(protectedRootsOf(scope)),
+    ...(scope.deniedRoots && scope.deniedRoots.length > 0 ? { deniedRoots: expandList(scope.deniedRoots) } : {}),
+    writableDirs: expandList(scope.writableDirs),
+  };
+}
+
 function effectiveWritableAddDirs(
   session: Pick<AgentSessionRow, "cwd" | "addDirs">,
   writeScope: WriteScope | null,
@@ -218,16 +352,26 @@ function effectiveWritableAddDirs(
   homeDir?: string,
 ): string[] {
   if (review) return [];
-  const seen = new Set<string>([normalizePathForComparison(realpathOr(session.cwd))]);
+  const resolvedCwd = resolveCanonicalPath(session.cwd, { homeDir });
+  const seen = new Set<string>([
+    normalizePathForComparison(session.cwd),
+    normalizePathForComparison(resolvedCwd.path),
+  ]);
+  const bounds = writeScope === null ? null : canonicalWriteBounds(writeScope, homeDir);
   const dirs: string[] = [];
   for (const dir of session.addDirs) {
     if (dir.trim() === "") continue;
-    const real = realpathOr(dir);
-    const key = normalizePathForComparison(real);
+    const resolved = resolveCanonicalPath(dir, { baseDir: session.cwd, homeDir });
+    if (resolved.unresolvable) continue;
+    const key = normalizePathForComparison(resolved.path);
     if (seen.has(key)) continue;
     if (
       writeScope !== null &&
-      !(scopeAllowsWrite(writeScope, dir, session.cwd, homeDir) && scopeAllowsWrite(writeScope, real, session.cwd, homeDir))
+      bounds !== null &&
+      !(
+        scopeAllowsWrite(writeScope, dir, session.cwd, homeDir) &&
+        scopeAllowsWrite(bounds, resolved.path, resolvedCwd.path, homeDir)
+      )
     ) {
       continue;
     }
@@ -338,7 +482,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     }
     const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
     const promptVendor = launchVendorOf(ctx);
-    const sessionReadable = { launchDir: realDir, extraReadable: [session.cwd, ...session.addDirs].map(realpathOr) };
+    const sessionReadable = { launchDir: realDir, extraReadable: workerExtraReadable(session.cwd, dataDir, stateDir, homeDir) };
     const dataDirScope = readonly ? dataDirReadScope({ dataDir, ...sessionReadable }) : undefined;
     const readCapabilities = agentCapabilityReader(options, vendor, ctx);
     const { capabilities, capabilityFingerprint, inventory } = (await readCapabilities?.()) ?? {};

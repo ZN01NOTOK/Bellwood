@@ -154,4 +154,13 @@ describe("HUB_MANUAL completeness", () => {
     const differing = new Set(AGENT_VENDORS.map((vendor) => renderHubManual("pm", vendor).replace(/\*\*任务图\*\*：[^\n]*/u, "")));
     expect(differing.size).toBe(1);
   });
+
+  it("requires PMs to use hub ask instead of only asking in text across every vendor", () => {
+    const rule = `必须用 \`${HUB_COMMAND} ask\` 挂卡，不要只在文字里问。`;
+    const ask = hubManualFor("pm").find((cap) => cap.id === "ask");
+    expect(ask?.when).toContain(rule);
+    for (const vendor of AGENT_VENDORS) {
+      expect(renderHubManual("pm", vendor), vendor).toContain(rule);
+    }
+  });
 });

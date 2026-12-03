@@ -260,7 +260,7 @@ export function createIsolatedHome(options?: {
     env,
     cleanup() {
       unlockWin32SideChatRootsForCleanup(join(homeDir, ".tmp"));
-      return removeTreeWithRetry(rootDir);
+      return removeTreeWithRetry(rootDir, { repairPosixPermissions: true });
     },
   };
 }

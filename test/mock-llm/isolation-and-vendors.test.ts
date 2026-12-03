@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -115,6 +115,24 @@ describe("HOME isolation and egress safety", () => {
     await iso.cleanup();
     createdHomes.pop();
     expect(existsSync(root)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("removes 0o100 side-chat memory roots left inside isolated .tmp during cleanup", async () => {
+    const iso = createIsolatedHome({ prefix: "bw-scmem-clean-" });
+    createdHomes.push(iso);
+    const scmemRoot = join(iso.homeDir, ".tmp", "bw-scmem-deadbeef01");
+    const snapshotDir = join(scmemRoot, "0123456789abcdef0123456789abcdef");
+    mkdirSync(snapshotDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(snapshotDir, "MEMORY.md"), "snapshot\n", { mode: 0o600 });
+    chmodSync(scmemRoot, 0o100);
+
+    try {
+      await iso.cleanup();
+      createdHomes.pop();
+      expect(existsSync(iso.rootDir)).toBe(false);
+    } finally {
+      if (existsSync(scmemRoot)) chmodSync(scmemRoot, 0o700);
+    }
   });
 
   it("scrubs every vendor credential env var and enforces loopback proxy blackhole across darwin, linux, and win32", () => {

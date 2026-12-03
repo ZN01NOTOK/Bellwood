@@ -508,6 +508,14 @@ export function pmMemoryIndexPath(pmMemoryDir: string, pmId: number): string {
   return joinForBase(pmMemoryDirPath(pmMemoryDir, pmId), PM_MEMORY_INDEX_FILE);
 }
 
+export function roleMemoryDirPath(roleMemoryDir: string, roleId: number): string {
+  return joinForBase(roleMemoryDir, String(roleId));
+}
+
+export function roleMemoryIndexPath(roleMemoryDir: string, roleId: number): string {
+  return joinForBase(roleMemoryDirPath(roleMemoryDir, roleId), PM_MEMORY_INDEX_FILE);
+}
+
 export function projectWorktreesDir(worktreesDir: string, projectId: number): string {
   return joinForBase(worktreesDir, String(projectId));
 }

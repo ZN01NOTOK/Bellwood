@@ -20,6 +20,7 @@ import {
 import { Button } from "../ui/button.tsx";
 import { ArrowUp } from "../ui/icons.ts";
 import { Popover, PopoverAnchor } from "../ui/popover.tsx";
+import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import type { DraftSlot } from "../upload.ts";
 import { RouterAvatar } from "./RouterAvatar.tsx";
 import { RouterTopBarPopover } from "./RouterTopBarPopover.tsx";
@@ -82,6 +83,7 @@ function QuickRouter({
   onOpenConversation,
   onOpenWorker,
 }: QuickRouterProps) {
+  const { guard } = useUnsavedGuard();
   const anchorRef = useRef<HTMLLabelElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState("");
@@ -111,27 +113,33 @@ function QuickRouter({
   };
   const close = useCallback(() => setSession(CLOSED_TOPBAR_SESSION), []);
   const expand = () => {
-    const handoff = handoffQuickDraft(draft, replyDraft, routerDraft.get());
-    if (handoff !== null) routerDraft.set(handoff);
-    setDraft("");
-    setReplyDraft("");
-    setInvalid(null);
-    close();
-    onExpand();
+    guard(() => {
+      const handoff = handoffQuickDraft(draft, replyDraft, routerDraft.get());
+      if (handoff !== null) routerDraft.set(handoff);
+      setDraft("");
+      setReplyDraft("");
+      setInvalid(null);
+      close();
+      onExpand();
+    });
   };
   const openConversation = useCallback(
     (deviceKey: string, conversationId: ConversationId) => {
-      close();
-      onOpenConversation(deviceKey, conversationId);
+      guard(() => {
+        close();
+        onOpenConversation(deviceKey, conversationId);
+      });
     },
-    [close, onOpenConversation],
+    [guard, close, onOpenConversation],
   );
   const openWorker = useCallback(
     (deviceKey: string, conversationId: ConversationId) => {
-      close();
-      onOpenWorker(deviceKey, conversationId);
+      guard(() => {
+        close();
+        onOpenWorker(deviceKey, conversationId);
+      });
     },
-    [close, onOpenWorker],
+    [guard, close, onOpenWorker],
   );
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;

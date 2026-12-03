@@ -156,6 +156,28 @@ describe("hub cli", () => {
       expect(ledger.calls).toEqual([{ sessionId: 42, command, args }]);
     });
 
+    it("prints raw memory on stdout and audit findings on stderr for memory show", async () => {
+      const orig = ledger.hubCall.bind(ledger);
+      ledger.hubCall = ((sessionId, command, args, context) => {
+        if (command === "memory.show") {
+          return {
+            text: "- [rule] ok\n\nloose line",
+            data: {
+              text: "- [rule] ok\n\nloose line",
+              findings: [{ kind: "loose_text", line: 3, bytes: 10 }],
+            },
+          } as never;
+        }
+        return orig(sessionId, command, args, context);
+      }) as typeof ledger.hubCall;
+
+      const withFindings = await hub(["memory", "show"]);
+      expect(withFindings.code).toBe(HUB_EXIT.ok);
+      expect(withFindings.stdout).toBe("- [rule] ok\n\nloose line\n");
+      expect(withFindings.stderr).toContain("记忆体检发现 1 项待整理");
+      expect(withFindings.stderr).toContain("第 3 行");
+    });
+
     it("prints help with exit 0 and does not call the daemon", async () => {
       const r = await hub(["--help"]);
       expect(r.code).toBe(0);

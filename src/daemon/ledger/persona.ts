@@ -1,6 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { LRUCache } from "lru-cache";
 import { normalizePathForComparison, unlinkDirectoryLinkSync } from "../platform/index.ts";
 import { normalizeName, utf8Bytes } from "../../shared/domain.ts";
 import type {
@@ -10,8 +9,6 @@ import type {
   PersonaChangeId,
   Pm,
   PmId,
-  PmMemoryFileDetail,
-  PmMemoryFilesList,
   SessionId,
 } from "../../shared/domain.ts";
 import type {
@@ -29,8 +26,18 @@ import {
   MAX_PERSONA_BYTES,
   PERSONA_CHANGES_LIMIT,
   PM_ARCHIVE_RETENTION_MS,
-  PM_MEMORY_HASH_CACHE_MAX,
 } from "../../shared/limits.ts";
+import {
+  localDayFromMs,
+  type MemoryFileDetail,
+  type MemoryOwner,
+  type MemoryTreeItem,
+} from "../../shared/memory.ts";
+import {
+  agentMemoryWriteVerdict,
+  auditMemory,
+  formatMemoryWriteRejection,
+} from "../../shared/memory-audit.ts";
 import {
   AGENT_VENDORS,
   checkAgentSetting,
@@ -45,19 +52,10 @@ import {
   vendorLabel,
 } from "../../shared/vendors.ts";
 import type { AgentSetting, AgentVendor } from "../../shared/vendors.ts";
-import { personaFilePath, pmMemoryDirPath, removeSessionLaunchDir } from "../../shared/paths.ts";
+import { personaFilePath, removeSessionLaunchDir } from "../../shared/paths.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { isJellyColorId, isPmFruit, pickNewPmLook, resolvePmLook, type PmLookSetting, type SlimeLook } from "../../shared/slimes.ts";
-import {
-  deletePmMemoryFile as deleteMemorySubfile,
-  countPmMemoryFiles,
-  listPmMemoryFiles as listMemorySubfiles,
-  quarantinePmMemoryIndex,
-  readPmMemoryFile as readMemorySubfile,
-  readPmMemoryIndex,
-  writePmMemoryFile as writeMemorySubfile,
-  writePmMemoryIndex,
-} from "../pm-memory.ts";
+import { createMemoryStore, type MemoryStore, type ReconcileMemoryIndexResult } from "../memory/store.ts";
 import { getAgentSession } from "../store/index.ts";
 import { assertHubLimit, fail } from "./context.ts";
 import type { LedgerContext, LedgerFiles, Pending } from "./context.ts";
@@ -147,6 +145,51 @@ export interface PersonaHandoverHooks {
   cancelHandoverIn?: (p: Pending, conversationId: ConversationId) => void;
   endOpenWorkersIn?: (p: Pending, pmId: PmId) => void;
   pauseSchedulesIn?: (p: Pending, pmId: PmId) => void;
+  onMemoryChanged?: (owner: MemoryOwner) => void;
+}
+
+const pmOwner = (pmId: PmId): MemoryOwner => ({ kind: "pm", pmId });
+
+function createPersonaMemoryFileAccessors(deps: {
+  memoryStore: MemoryStore;
+  requirePm: (pmId: PmId) => unknown;
+  assertPmNotArchived: (pmId: PmId) => void;
+  onMemoryChanged?: (owner: MemoryOwner) => void;
+}) {
+  const { memoryStore, requirePm, assertPmNotArchived, onMemoryChanged } = deps;
+
+  const assertMemoryOwner = (owner: MemoryOwner, mode: "read" | "write"): void => {
+    if (owner.kind !== "pm") throw fail("not_found", `Unknown memory owner: ${owner.kind}:${owner.roleId}`);
+    requirePm(owner.pmId);
+    if (mode === "write") assertPmNotArchived(owner.pmId);
+  };
+
+  return {
+    listMemoryTree(owner: MemoryOwner): MemoryTreeItem[] {
+      assertMemoryOwner(owner, "read");
+      return memoryStore.tree(owner);
+    },
+    getMemoryFile(owner: MemoryOwner, path: string): MemoryFileDetail {
+      assertMemoryOwner(owner, "read");
+      return memoryStore.readFile(owner, path);
+    },
+    putMemoryFile(
+      owner: MemoryOwner,
+      path: string,
+      content: string,
+      options?: { readonly createOnly?: boolean },
+    ): { file: MemoryFileDetail; totalBytes: number } {
+      assertMemoryOwner(owner, "write");
+      const written = memoryStore.writeFile(owner, path, content, options);
+      onMemoryChanged?.(owner);
+      return written;
+    },
+    deleteMemoryFile(owner: MemoryOwner, path: string): void {
+      assertMemoryOwner(owner, "write");
+      memoryStore.deleteFile(owner, path);
+      onMemoryChanged?.(owner);
+    },
+  };
 }
 
 export function createLedgerPersona(
@@ -155,19 +198,17 @@ export function createLedgerPersona(
   messages: LedgerMessages,
   files: LedgerFiles,
   hooks: PersonaHandoverHooks = {},
+  sharedMemoryStore?: MemoryStore,
 ) {
   const { db, now, write } = ctx;
   const { insertSession, dropRateLimitRejection, updateLive } = sessions;
   const { insertSystemMessage } = messages;
   const { pmHomeRoot, personasDir, pmMemoryDir, pmMemoryFallbackDir, writeFile } = files;
-  const subfilesRoot = pmMemoryDir ?? pmMemoryFallbackDir;
-  const knownMemoryIndexHash = new LRUCache<PmId, string>({ max: PM_MEMORY_HASH_CACHE_MAX });
+  const memoryStore = sharedMemoryStore ?? createMemoryStore({ pmMemoryDir: pmMemoryDir ?? pmMemoryFallbackDir });
 
   const persistPmMemoryIndex = (pmId: PmId, text: string): boolean => {
     if (pmMemoryDir === undefined) return false;
-    const ok = writePmMemoryIndex(pmMemoryDir, pmId, text);
-    if (ok) knownMemoryIndexHash.set(pmId, contentHash(text));
-    return ok;
+    return memoryStore.writeIndex(pmOwner(pmId), text);
   };
 
   const pmRow = (id: PmId) => db.get<PmDbRow>(`${PM_SELECT} WHERE p.id = ?`, id) ?? null;
@@ -232,14 +273,24 @@ export function createLedgerPersona(
     const changes = db
       .all<PersonaChangeDbRow>("SELECT * FROM persona_changes WHERE pm_id = ? ORDER BY id DESC LIMIT ?", pmId, PERSONA_CHANGES_LIMIT)
       .map(toPersonaChange);
+    const owner = pmOwner(pmId);
+    let tree: MemoryTreeItem[] | null = null;
+    try {
+      tree = memoryStore.tree(owner);
+    } catch {
+      tree = null;
+    }
+    const resident = pm.persona ?? "";
+    const { findings } = auditMemory({ owner: "pm", resident, tree, today: localDayFromMs(now()) });
     return {
       pmId,
-      text: pm.persona ?? "",
+      text: resident,
       ...agent,
       switchingToVendor: active !== null ? (active.to_vendor as AgentVendor) : null,
       changes,
       revertableChangeId: changes[0]?.id ?? null,
-      memoryFileCount: countPmMemoryFiles(subfilesRoot, pmId),
+      memoryFileCount: tree === null ? null : tree.filter((item) => !item.isDir).length,
+      findings,
     };
   };
 
@@ -360,62 +411,37 @@ export function createLedgerPersona(
     p.after.push(() => {
       persistPersonaFile(pm.id, next.text);
       persistPmMemoryIndex(pm.id, next.text);
+      if (next.text !== textBefore) hooks.onMemoryChanged?.(pmOwner(pm.id));
     });
     return change;
   };
 
-  function reconcilePmMemoryIndex(pmId: PmId, activePending?: Pending): "recorded" | "rewritten" | null {
+  function reconcilePmMemoryIndex(pmId: PmId, activePending?: Pending): ReconcileMemoryIndexResult | null {
     if (pmMemoryDir === undefined) return null;
     const pm = pmRow(pmId);
     if (pm === null) return null;
-    const dbText = pm.persona ?? "";
-    const disk = readPmMemoryIndex(pmMemoryDir, pmId);
-    if (disk === null) {
-      if (dbText !== "") {
-        persistPmMemoryIndex(pmId, dbText);
-        return "rewritten";
-      }
-      return null;
-    }
-    if ("oversize" in disk) {
-      // Oversized files must have been hand-edited, because our own writes never exceed MAX_PERSONA_BYTES.
-      if (isPmArchived(pmId)) return null;
-      const kept = quarantinePmMemoryIndex(pmMemoryDir, pmId, now());
-      if (kept === null) {
-        console.error(`${LOG_PREFIX} MEMORY.md 超过 ${MAX_PERSONA_BYTES} 字节且挪不走，暂按数据库加载、不覆盖：pm ${pmId}`);
-        return null;
-      }
-      console.error(`${LOG_PREFIX} MEMORY.md 超过 ${MAX_PERSONA_BYTES} 字节，原文已挪到 ${kept}，按数据库重写：pm ${pmId}`);
-      persistPmMemoryIndex(pmId, dbText);
-      return "rewritten";
-    }
-    const diskText = disk.text;
-    const hash = contentHash(diskText);
-    if (diskText === dbText) {
-      knownMemoryIndexHash.set(pmId, hash);
-      return null;
-    }
-    const lastKnown = knownMemoryIndexHash.get(pmId);
-    if (hash === lastKnown || (pm.persona_file_hash !== null && hash === pm.persona_file_hash)) {
-      persistPmMemoryIndex(pmId, dbText);
-      return "rewritten";
-    }
-    if (isPmArchived(pmId)) return null;
-    knownMemoryIndexHash.set(pmId, hash);
-    if (activePending !== undefined) {
-      editPersonaIn(activePending, pm, { text: diskText, agent: effectiveAgent(pm), reason: null }, { actor: "file" });
-      return "recorded";
-    }
-    if (!db.inTransaction) {
-      write((txPending) => {
-        const fresh = pmRow(pmId);
-        if (fresh !== null) {
-          editPersonaIn(txPending, fresh, { text: diskText, agent: effectiveAgent(fresh), reason: null }, { actor: "file" });
+    return memoryStore.reconcileIndex(pmOwner(pmId), {
+      dbText: pm.persona ?? "",
+      fallbackHash: pm.persona_file_hash,
+      readOnly: isPmArchived(pmId),
+      nowMs: now(),
+      onDiskEdit: (diskText) => {
+        if (activePending !== undefined) {
+          editPersonaIn(activePending, pm, { text: diskText, agent: effectiveAgent(pm), reason: null }, { actor: "file" });
+          return "staged";
         }
-      });
-      return "recorded";
-    }
-    return null;
+        if (!db.inTransaction) {
+          write((txPending) => {
+            const fresh = pmRow(pmId);
+            if (fresh !== null) {
+              editPersonaIn(txPending, fresh, { text: diskText, agent: effectiveAgent(fresh), reason: null }, { actor: "file" });
+            }
+          });
+          return "committed";
+        }
+        return false;
+      },
+    });
   }
 
   const editPersonaChecked = (p: Pending, pmId: PmId, input: EditPersonaInput, editor: PersonaEditor): PersonaChange | null => {
@@ -429,6 +455,10 @@ export function createLedgerPersona(
     }
     if (touchesAgent && editor.actor === "pm") throw fail("forbidden", "厂商、模型、思考程度只能由用户在资料页改");
     if (input.text !== undefined) validPersonaText(input.text);
+    if (editor.actor === "pm" && input.text !== undefined) {
+      const verdict = agentMemoryWriteVerdict(pm.persona ?? "", input.text, localDayFromMs(now()));
+      if (!verdict.ok) throw fail("invalid", formatMemoryWriteRejection(verdict.findings, "zh"));
+    }
     const current = effectiveAgent(pm);
     const agent = touchesAgent ? nextAgent(current, input, ctx.modelCatalog) : current;
     const reason = input.reason?.trim() || null;
@@ -605,7 +635,7 @@ export function createLedgerPersona(
       else if (outcome === "rewritten") result.rewrittenPmIds.push(pm.id);
       if (outcome !== "recorded") {
         const memOutcome = reconcilePmMemoryIndex(pm.id);
-        if (memOutcome === "recorded") result.recordedPmIds.push(pm.id);
+        if (memOutcome?.action === "recorded") result.recordedPmIds.push(pm.id);
       }
     }
     return result;
@@ -623,6 +653,7 @@ export function createLedgerPersona(
       }
       const t = now();
       db.run("INSERT INTO pm_archives (pm_id, archived_at) VALUES (?, ?)", pmId, t);
+      db.run("DELETE FROM memory_audit_state WHERE pm_id = ?", pmId);
       const conv = privateConversation(pmId);
       if (conv !== null) {
         const queued = db.all<{ id: number }>("SELECT id FROM messages WHERE conversation_id = ? AND status = 'queued' ORDER BY id", conv.id);
@@ -785,16 +816,16 @@ export function createLedgerPersona(
         if (conversationIds.length > 0) {
           db.run(`DELETE FROM conversations WHERE id IN ${inList(conversationIds)}`);
         }
+        db.run("DELETE FROM memory_audit_state WHERE pm_id = ?", pmId);
         db.run("DELETE FROM pm_archives WHERE pm_id = ?", pmId);
         db.run("DELETE FROM pms WHERE id = ?", pmId);
         p.changes.push({ type: "pm.removed", data: { pmId } });
 
         p.after.push(() => {
-          knownMemoryIndexHash.delete(pmId);
+          memoryStore.removeOwnerDir(pmOwner(pmId));
           if (personasDir !== undefined) {
             rmSync(personaFilePath(personasDir, pmId), { recursive: true, force: true });
           }
-          rmSync(pmMemoryDirPath(subfilesRoot, pmId), { recursive: true, force: true });
           rmSync(join(pmHomeRoot, String(pmId)), { recursive: true, force: true });
           const seenRoots = new Set<string>();
           const allWtRoots: string[] = [];
@@ -834,27 +865,12 @@ export function createLedgerPersona(
     });
   };
 
-  const listPmMemoryFiles = (pmId: PmId): PmMemoryFilesList => {
-    requirePm(pmId);
-    return listMemorySubfiles(subfilesRoot, pmId);
-  };
-
-  const getPmMemoryFile = (pmId: PmId, name: string): PmMemoryFileDetail => {
-    requirePm(pmId);
-    return readMemorySubfile(subfilesRoot, pmId, name);
-  };
-
-  const putPmMemoryFile = (pmId: PmId, name: string, content: string): { file: PmMemoryFileDetail; totalBytes: number } => {
-    requirePm(pmId);
-    assertPmNotArchived(pmId);
-    return writeMemorySubfile(subfilesRoot, pmId, name, content);
-  };
-
-  const deletePmMemoryFile = (pmId: PmId, name: string): void => {
-    requirePm(pmId);
-    assertPmNotArchived(pmId);
-    deleteMemorySubfile(subfilesRoot, pmId, name);
-  };
+  const memoryFiles = createPersonaMemoryFileAccessors({
+    memoryStore,
+    requirePm,
+    assertPmNotArchived,
+    ...(hooks.onMemoryChanged !== undefined ? { onMemoryChanged: hooks.onMemoryChanged } : {}),
+  });
 
   return {
     pmRow,
@@ -867,10 +883,7 @@ export function createLedgerPersona(
     validName,
     getPersona,
     reconcilePmMemoryIndex,
-    listPmMemoryFiles,
-    getPmMemoryFile,
-    putPmMemoryFile,
-    deletePmMemoryFile,
+    ...memoryFiles,
     personaRevision,
     personaUpdate,
     editPersonaChecked,

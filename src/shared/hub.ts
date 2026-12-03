@@ -34,6 +34,7 @@ import { API_ERRORS } from "./errors.ts";
 import { LEDGER_ERROR_HTTP_STATUS } from "./ledger.ts";
 import { HUB_COMMAND } from "./names.ts";
 import type { LedgerErrorCode } from "./ledger.ts";
+import type { MemoryFinding } from "./memory-audit.ts";
 
 export { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub-env.ts";
 
@@ -505,7 +506,7 @@ interface HubDataMap {
   "project.attach": { project: Project; folder: ProjectFolder };
   "project.detach": { project: Project; folder: ProjectFolder };
   "project.setup": { project: Project; setupCommand: string | null };
-  "memory.show": { text: string };
+  "memory.show": { text: string; findings?: readonly MemoryFinding[] };
   "memory.set": { change: PersonaChange | null };
   "worker.start": { worker: WorkerRecord };
   "worker.send": { worker: WorkerRecord; messageId: MessageId };

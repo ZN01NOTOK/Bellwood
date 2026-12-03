@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_MODEL,
@@ -16,7 +16,7 @@ import { useClient } from "./device-scope.tsx";
 import { ACTOR_LABELS, DEFAULT_CHOICE, errorText, formatTime, type ErrorInfo, type ErrorLike } from "./format.ts";
 import { useModelCatalog } from "./models.tsx";
 import { draftOf, settingOf, type AgentDraft, type AgentRowKey } from "./components/AgentRows.tsx";
-import { guardedQueryFn, queryGenerationOf, useHubQueryClient } from "./query-client.ts";
+import { guardedQueryFn, queryGenerationOf, useHubQueryClient, type QueryGeneration } from "./query-client.ts";
 
 export type PersonaLoad = { phase: "loading" } | { phase: "error"; info: ErrorInfo } | { phase: "ready"; persona: PersonaView };
 
@@ -35,10 +35,23 @@ export function useAliveRef(): AliveRef {
 
 export const personaQueryKey = (device: string | null, pmId: number) => ["persona", device ?? "", pmId] as const;
 
+export const personaGenId = (device: string | null, pmId: number) => `persona:${device ?? ""}:${pmId}`;
+
+function advancePersonaGeneration(state: QueryGeneration): void {
+  const next = Math.max(state.gen, state.latest) + 1;
+  state.gen = next;
+  state.latest = next;
+}
+
+export function invalidatePersona(qc: QueryClient, device: string | null, pmId: number): Promise<void> {
+  advancePersonaGeneration(queryGenerationOf(qc, personaGenId(device, pmId)));
+  return qc.invalidateQueries({ queryKey: personaQueryKey(device, pmId) });
+}
+
 export function usePersona(pmId: number, rev: number) {
   const client = useClient();
   const qc = useHubQueryClient();
-  const genId = `persona:${client.device ?? ""}:${pmId}`;
+  const genId = personaGenId(client.device, pmId);
   const queryKey = useMemo(() => personaQueryKey(client.device, pmId), [client.device, pmId]);
   const { data: persona, error, isFetching, refetch } = useQuery(
     {
@@ -60,7 +73,7 @@ export function usePersona(pmId: number, rev: number) {
   }, [refetch]);
   const set = useCallback(
     (next: PersonaView) => {
-      queryGenerationOf(qc, genId).gen++;
+      advancePersonaGeneration(queryGenerationOf(qc, genId));
       qc.setQueryData(queryKey, next);
     },
     [qc, genId, queryKey],
@@ -223,13 +236,17 @@ export function usePersonaText({
       ? "Only the latest change can be undone"
       : errorText(revertMutation.error)
     : undefined;
+  const { mutate: mutateText } = textMutation;
+  const { mutate: mutateRevert } = revertMutation;
+  const save = useCallback((nextText: string) => mutateText(nextText), [mutateText]);
+  const revert = useCallback((changeId: number) => mutateRevert(changeId), [mutateRevert]);
   return {
     savedText: persona.text,
     syncKey: `${persona.pmId}:${syncSeq}`,
     busy,
     textError,
     revertError,
-    save: (nextText: string) => textMutation.mutate(nextText),
-    revert: (changeId: number) => revertMutation.mutate(changeId),
+    save,
+    revert,
   };
 }

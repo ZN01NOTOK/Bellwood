@@ -10,7 +10,7 @@ import {
   ENV_DB_SHARED_ACCESS, ENV_DEFAULT_MODEL, ENV_GITHUB_CLIENT_ID, ENV_PORT, ENV_RELAY_URL,
   EXECUTOR_STOP_GRACE_MS, FEISHU_CONTROL_RETRY_MS, HANDOVER_STOP_GRACE_MS,
   LEDGER_SETTLE_ON_SHUTDOWN_MS, LedgerRequestError, MAX_VENDOR_SYNC_PROJECT_FOLDERS,
-  MESH_DEFAULT_RELAY_URL, MESH_GITHUB_CLIENT_ID, PM_AGENDA_REMINDER_TICK_MS,
+  MEMORY_AUDIT_TICK_MS, MESH_DEFAULT_RELAY_URL, MESH_GITHUB_CLIENT_ID, PM_AGENDA_REMINDER_TICK_MS,
   PM_ARCHIVE_CLEANUP_INTERVAL_MS, PROBE_SHUTDOWN_DRAIN_MS, PROCESS_LEDGER_SHUTDOWN_WAIT_MS,
   SCHEDULER_TICK_MS, vendorSpec,
   type ActionExecutor, type AgentVendor, type Driver, type Unsubscribe,
@@ -71,6 +71,7 @@ import { createRouterTurnPurposes, createRouterTurnRunner } from "./router/singl
 import { createLedger, type SqliteLedger } from "./ledger/index.ts";
 import { ensureFirstRunPm } from "./first-run-pm.ts";
 import { startAgendaReminderLoop, type AgendaReminderLoop } from "./ledger/pm-agenda-reminders.ts";
+import { startMemoryAuditLoop, type MemoryAuditLoop } from "./ledger/memory-audit-loop.ts";
 import { prepareSentFilesDir } from "./sent-files.ts";
 import { resolveUpload } from "./uploads.ts";
 import { createWatchCommandRunner } from "./watches/launch.ts";
@@ -190,7 +191,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // Setup commands stop first because they never call back into the ledger; the agent API closes after all agents exit because a last turn may still call hub.
   const parts: {
     scheduler?: NodeJS.Timeout;
-    agendaReminders?: AgendaReminderLoop;
+    agendaReminders?: AgendaReminderLoop; memoryAudit?: MemoryAuditLoop;
     autoRenew?: NodeJS.Timeout;
     archiveCleanup?: NodeJS.Timeout;
     worktreeCleanup?: WorktreeCleanup;
@@ -245,7 +246,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const closingCredentials = parts.credentials ? step("凭据版本检测", () => within(parts.credentials!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     await step("只读 MCP 探测", () => readonlyMcpCatalog.close());
     if (scheduler) clearInterval(scheduler);
-    parts.agendaReminders?.stop();
+    parts.agendaReminders?.stop(); parts.memoryAudit?.stop();
     if (autoRenew) clearInterval(autoRenew);
     if (archiveCleanup) clearInterval(archiveCleanup);
     if (worktreeCleanup) await step("worktree 自动清理", () => worktreeCleanup.stop());
@@ -612,11 +613,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     };
     runSchedulerTick();
     parts.scheduler = setInterval(runSchedulerTick, SCHEDULER_TICK_MS);
-    parts.agendaReminders = startAgendaReminderLoop({
-      run: (now) => ledger.runDueAgendaReminders(now),
-      tickMs: PM_AGENDA_REMINDER_TICK_MS,
-      log,
-    });
+    parts.agendaReminders = startAgendaReminderLoop({ run: (now) => ledger.runDueAgendaReminders(now), tickMs: PM_AGENDA_REMINDER_TICK_MS, log });
+    parts.memoryAudit = startMemoryAuditLoop({ run: (now) => ledger.runMemoryAudit(now), tickMs: MEMORY_AUDIT_TICK_MS, log });
     const purgeArchivedPms = () => {
       try {
         const purged = ledger.purgeExpiredArchivedPms(Date.now());

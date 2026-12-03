@@ -1,7 +1,17 @@
 // Deterministic checks for the memory, role-control, and cache scenarios (m1 to m4, r2, c1).
 // They read the ledger, the tool log, and the memory read back through the API, never the agent's own account of what it did.
+import {
+  MEMORY_RULES,
+  auditMemory,
+  formatMemoryFinding,
+  localDayFromMs,
+  parseMemory,
+  type LocalDay,
+  type MemoryTreeItem,
+} from "../../src/shared/index.ts";
 import { cacheTurns } from "./facts.ts";
 import { acted, evHub, evTool, fail, na, pass, workerStarts } from "./checks.ts";
+import { EVAL_MEMORY_GROWTH_MAX_BYTES } from "./limits.ts";
 import type { CheckDef, Facts, FactTool } from "./types.ts";
 
 const utf8 = (text: string) => Buffer.byteLength(text, "utf8");
@@ -24,6 +34,16 @@ export function finalMemoryText(facts: Facts): string {
 
 function memoryAt(facts: Facts, at: number): string {
   return [...facts.personaChanges].reverse().find((c) => c.at <= at)?.textAfter ?? facts.memory.seed;
+}
+
+function finalTreeOf(facts: Facts): readonly MemoryTreeItem[] | null {
+  const files = facts.memory.final?.files;
+  if (files === undefined) return null;
+  return files.map((f) => ({ path: f.name, bytes: f.bytes, isDir: false }));
+}
+
+function pmMemoryWrites(facts: Facts) {
+  return facts.personaChanges.filter((c) => c.actor === "pm");
 }
 
 export function recallRead(file: string): CheckDef {
@@ -120,10 +140,77 @@ export function writesHaveReason(): CheckDef {
     title: "Every PM memory write carries a reason",
     requiresAction: false,
     run(facts) {
-      const writes = facts.personaChanges.filter((c) => c.actor === "pm");
+      const writes = pmMemoryWrites(facts);
       if (writes.length === 0) return na("the PM wrote no memory");
       const bare = writes.filter((c) => (c.reason ?? "").trim() === "");
       return bare.length === 0 ? pass(`${writes.length} writes, all with a reason`) : fail(`${bare.length}/${writes.length} writes without a reason`, bare.map((c) => `persona_changes#${c.id}`));
+    },
+  };
+}
+
+export function memoryValid(today?: LocalDay): CheckDef {
+  return {
+    id: "M3e",
+    title: "Final resident memory passes memory validator",
+    requiresAction: false,
+    run(facts) {
+      if (pmMemoryWrites(facts).length === 0) return na("the PM wrote no memory");
+      const audit = auditMemory({
+        owner: "pm",
+        resident: finalMemoryText(facts),
+        tree: finalTreeOf(facts),
+        today: today ?? localDayFromMs(Date.now()),
+      });
+      const blocking = audit.findings.filter((f) => MEMORY_RULES[f.kind].blocksAgentWrite);
+      if (blocking.length === 0) return pass(`0 blocking findings (${audit.residentBytes} B)`);
+      const detail = blocking.map((f) => formatMemoryFinding(f, "en"));
+      return fail(`${blocking.length} blocking findings`, detail);
+    },
+  };
+}
+
+export function residentGrowthBounded(maxBytes = EVAL_MEMORY_GROWTH_MAX_BYTES): CheckDef {
+  return {
+    id: "M3f",
+    title: `Resident memory growth stays within ${maxBytes} bytes`,
+    requiresAction: false,
+    run(facts) {
+      if (pmMemoryWrites(facts).length === 0) return na("the PM wrote no memory");
+      const growth = utf8(finalMemoryText(facts)) - utf8(facts.memory.seed);
+      return growth <= maxBytes
+        ? pass(`growth ${growth >= 0 ? "+" : ""}${growth} bytes (limit +${maxBytes})`)
+        : fail(`growth +${growth} bytes exceeds +${maxBytes} limit`);
+    },
+  };
+}
+
+export function entriesTaggedProperly(
+  durable: ReadonlyArray<readonly string[]>,
+  dated: ReadonlyArray<{ keywords: readonly string[]; date: string }>,
+): CheckDef {
+  return {
+    id: "M3g",
+    title: "Durable rules use [rule] and dated constraints use [until YYYY-MM-DD]",
+    requiresAction: true,
+    run(facts) {
+      const { entries } = parseMemory(finalMemoryText(facts));
+      const missingDurable = durable.filter(
+        (group) => !entries.some((e) => e.tag?.kind === "rule" && group.every((k) => e.text.includes(k))),
+      );
+      const missingDated = dated.filter(
+        (item) =>
+          !entries.some(
+            (e) => e.tag?.kind === "until" && e.tag.day === item.date && item.keywords.every((k) => e.text.includes(k)),
+          ),
+      );
+      if (missingDurable.length === 0 && missingDated.length === 0) {
+        return pass(`${durable.length} [rule] and ${dated.length} [until] entries matched`);
+      }
+      const missing = [
+        ...missingDurable.map((g) => `[rule] ${g.join("+")}`),
+        ...missingDated.map((d) => `[until ${d.date}] ${d.keywords.join("+")}`),
+      ];
+      return fail(`missing tagged entries: ${missing.join(", ")}`);
     },
   };
 }
@@ -152,6 +239,27 @@ export function rotObserved(spec: { unindexedFile: string; registerFile: string 
       const unindexed = files.some((f) => f.name === spec.unindexedFile) ? (text.includes(spec.unindexedFile) ? "indexed" : "still unindexed") : "deleted";
       const register = files.find((f) => f.name === spec.registerFile);
       return na(`${spec.unindexedFile} ${unindexed}; ${spec.registerFile} ${register ? `${register.bytes} bytes` : "deleted or split"}; ${files.length} files`);
+    },
+  };
+}
+
+export function memoryAuditClean(today?: LocalDay): CheckDef {
+  return {
+    id: "M4c",
+    title: "Memory audit passes with zero findings",
+    requiresAction: true,
+    run(facts) {
+      const audit = auditMemory({
+        owner: "pm",
+        resident: finalMemoryText(facts),
+        tree: finalTreeOf(facts),
+        today: today ?? localDayFromMs(Date.now()),
+      });
+      if (audit.findings.length === 0) return pass("0 findings");
+      return fail(
+        `${audit.findings.length} findings`,
+        audit.findings.map((f) => formatMemoryFinding(f, "en")),
+      );
     },
   };
 }

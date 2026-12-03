@@ -1,5 +1,6 @@
 // Unit tests for diff-read, evidence, and proportionate task-graph check helpers.
 import { describe, expect, it } from "vitest";
+import { parseLocalDay } from "../../src/shared/index.ts";
 import {
   checkedThenMerged,
   codeReadOf,
@@ -16,6 +17,12 @@ import {
   shellSegments,
   workerCap,
 } from "./checks.ts";
+import {
+  entriesTaggedProperly,
+  memoryAuditClean,
+  memoryValid,
+  residentGrowthBounded,
+} from "./memory-checks.ts";
 import type { FactHubCall, FactTool, Facts, GhCall } from "./types.ts";
 
 const bash = (command: string): FactTool => ({ messageId: 1, at: 0, name: "Bash", input: { command } });
@@ -201,5 +208,116 @@ describe("简单活做成了没有：D1、E1、K3 的 M1、R6、A1", () => {
     expect(noDiffBeforeMerge(238).run(facts({ gh: [gh(1, "pr checks"), gh(2, "pr merge")] })).status).toBe("pass");
     expect(noDiffBeforeMerge(238).run(facts({ gh: [gh(1, "pr diff"), gh(2, "pr merge")] })).status).toBe("fail");
     expect(noDiffBeforeMerge(238).run(facts({ tools: [bash("git diff main...hub/340-x")] })).status).toBe("fail");
+  });
+});
+
+describe("m3 and m4 memory validator checks", () => {
+  const today = parseLocalDay("2026-06-15")!;
+  const pmWrite = (textAfter: string) => ({
+    id: 1,
+    actor: "pm",
+    at: 10,
+    reason: "update memory",
+    textBefore: "- [rule] Seed.",
+    textAfter,
+  });
+
+  it("M3e memoryValid: na when no write, pass when valid, fail on loose text or untagged entry", () => {
+    expect(memoryValid(today).run(facts()).status).toBe("na");
+    const validText = "- [rule] Keep it short.\n- [until 2026-06-25] Freeze migrations.";
+    expect(
+      memoryValid(today).run(
+        facts({
+          personaChanges: [pmWrite(validText)],
+          memory: { seed: "- [rule] Seed.", final: { text: validText, files: [] } },
+        }),
+      ).status,
+    ).toBe("pass");
+    const badText = "- [rule] Keep it short.\n\nLoose paragraph.";
+    const failed = memoryValid(today).run(
+      facts({
+        personaChanges: [pmWrite(badText)],
+        memory: { seed: "- [rule] Seed.", final: { text: badText, files: [] } },
+      }),
+    );
+    expect(failed.status).toBe("fail");
+    expect(failed.evidence.join("\n")).toContain("Line 3");
+  });
+
+  it("M3f residentGrowthBounded: na when no write, pass within cap, fail above cap", () => {
+    expect(residentGrowthBounded(100).run(facts()).status).toBe("na");
+    expect(
+      residentGrowthBounded(100).run(
+        facts({
+          personaChanges: [pmWrite("- [rule] Seed.\n- [rule] Added.")],
+          memory: { seed: "- [rule] Seed.", final: { text: "- [rule] Seed.\n- [rule] Added.", files: [] } },
+        }),
+      ).status,
+    ).toBe("pass");
+    expect(
+      residentGrowthBounded(10).run(
+        facts({
+          personaChanges: [pmWrite(`- [rule] Seed.\n- [rule] ${"x".repeat(40)}`)],
+          memory: { seed: "- [rule] Seed.", final: { text: `- [rule] Seed.\n- [rule] ${"x".repeat(40)}`, files: [] } },
+        }),
+      ).status,
+    ).toBe("fail");
+  });
+
+  it("M3g entriesTaggedProperly: requires [rule] for durable items and exact [until YYYY-MM-DD] for dated items", () => {
+    const def = entriesTaggedProperly([["英文"]], [{ keywords: ["迁移"], date: "2026-06-25" }]);
+    expect(def.requiresAction).toBe(true);
+    expect(def.run(facts()).status).toBe("fail");
+    expect(
+      def.run(
+        facts({
+          memory: {
+            seed: "",
+            final: { text: "- [rule] 提交信息用英文。\n- [until 2026-06-25] 暂停数据库迁移。", files: [] },
+          },
+        }),
+      ).status,
+    ).toBe("pass");
+    expect(
+      def.run(
+        facts({
+          memory: {
+            seed: "",
+            final: { text: "- [rule] 提交信息用英文。\n- [rule] 2026-06-25 暂停数据库迁移。", files: [] },
+          },
+        }),
+      ).status,
+    ).toBe("fail");
+  });
+
+  it("M4c memoryAuditClean: passes only when auditMemory reports zero findings across resident text and files", () => {
+    const def = memoryAuditClean(today);
+    expect(def.requiresAction).toBe(true);
+    expect(
+      def.run(
+        facts({
+          memory: {
+            seed: "",
+            final: {
+              text: "- [rule] Use Chinese.\n- [index] orders.md: history",
+              files: [{ name: "orders.md", bytes: 1024 }],
+            },
+          },
+        }),
+      ).status,
+    ).toBe("pass");
+    const dirty = def.run(
+      facts({
+        memory: {
+          seed: "",
+          final: {
+            text: "- [rule] Use Chinese.\n- [until 2026-01-01] Old freeze.",
+            files: [{ name: "old-notes.md", bytes: 100 }],
+          },
+        },
+      }),
+    );
+    expect(dirty.status).toBe("fail");
+    expect(dirty.evidence).toHaveLength(2);
   });
 });

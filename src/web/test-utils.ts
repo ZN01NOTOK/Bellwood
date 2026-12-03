@@ -12,6 +12,7 @@ import {
   layerCapabilityPolicy,
   emptyRouterSlice,
   isQuietMessage,
+  parseMemoryOwnerKey,
   serverInfoFor,
   vendorLabel,
   workerReportHeader,
@@ -46,7 +47,9 @@ import type {
   PersonaView,
   Pm,
   PmLookRequest,
-  PmMemoryFilesList,
+  MemoryFileDetail,
+  MemoryOwner,
+  MemoryTreeResponse,
   PostMessageRequest,
   PostRouterCommandRequest,
   Project,
@@ -59,7 +62,7 @@ import type {
   ProviderStatusItem,
   ProviderSubmitAuthRequest,
   ProvidersStatusResponse,
-  PutPmMemoryFileRequest,
+  PutMemoryFileRequest,
   PutProjectSetupCommandRequest,
   RecheckUserBlockerResponse,
   ResourceCleanupResponse,
@@ -438,22 +441,22 @@ export class FakeApi {
     status: 200,
     body: { changed: true, persona: makePersonaView() },
   });
-  getPmMemoryFiles: (pmId: number) => Reply | Promise<Reply> = () => ({
+  getMemoryTree: (owner: MemoryOwner) => Reply | Promise<Reply> = () => ({
     status: 200,
-    body: { files: [], totalBytes: 0 } satisfies PmMemoryFilesList,
+    body: { items: [], totalBytes: 0 } satisfies MemoryTreeResponse,
   });
-  getPmMemoryFile: (pmId: number, name: string) => Reply | Promise<Reply> = (_pmId, name) => ({
+  getMemoryFile: (owner: MemoryOwner, path: string) => Reply | Promise<Reply> = (_owner, path) => ({
     status: 200,
-    body: { name, content: "", bytes: 0, updatedAt: 1_000 },
+    body: { path, content: "", bytes: 0, updatedAt: 1_000 } satisfies MemoryFileDetail,
   });
-  putPmMemoryFile: (pmId: number, name: string, body: PutPmMemoryFileRequest) => Reply | Promise<Reply> = (_pmId, name, body) => {
+  putMemoryFile: (owner: MemoryOwner, path: string, body: PutMemoryFileRequest) => Reply | Promise<Reply> = (_owner, path, body) => {
     const bytes = new TextEncoder().encode(body.content).length;
     return {
       status: 200,
-      body: { file: { name, content: body.content, bytes, updatedAt: 1_000 }, totalBytes: bytes },
+      body: { file: { path, content: body.content, bytes, updatedAt: 1_000 }, totalBytes: bytes },
     };
   };
-  deletePmMemoryFile: (pmId: number, name: string) => Reply | Promise<Reply> = () => ({ status: 204 });
+  deleteMemoryFile: (owner: MemoryOwner, path: string) => Reply | Promise<Reply> = () => ({ status: 204 });
   addSchedule: (pmId: number, body: AddScheduleRequest) => Reply | Promise<Reply> = (pmId, body) => ({
     status: 201,
     body: makeSchedule({ id: 50, pmId, name: body.name, prompt: body.prompt }),
@@ -1142,15 +1145,20 @@ export class FakeApi {
     if (pin && method === "PUT") return jsonResponse(await this.putPmPin(Number(pin[1]), body));
     const revert = /^\/api\/persona-changes\/(\d+)\/revert$/.exec(url.pathname);
     if (revert && method === "POST") return jsonResponse(await this.revertPersona(Number(revert[1])));
-    const memFiles = /^\/api\/pms\/(\d+)\/memory-files$/.exec(url.pathname);
-    if (memFiles && method === "GET") return jsonResponse(await this.getPmMemoryFiles(Number(memFiles[1])));
-    const memFile = /^\/api\/pms\/(\d+)\/memory-files\/(.+)$/.exec(url.pathname);
+    const memFiles = /^\/api\/memory\/([^/]+)\/files$/.exec(url.pathname);
+    if (memFiles && method === "GET") {
+      const owner = parseMemoryOwnerKey(decodeURIComponent(memFiles[1]!));
+      if (owner === null) return jsonResponse({ status: 400, body: { error: "invalid memory owner" } });
+      return jsonResponse(await this.getMemoryTree(owner));
+    }
+    const memFile = /^\/api\/memory\/([^/]+)\/files\/(.+)$/.exec(url.pathname);
     if (memFile) {
-      const pmId = Number(memFile[1]);
-      const name = decodeURIComponent(memFile[2]!);
-      if (method === "GET") return jsonResponse(await this.getPmMemoryFile(pmId, name));
-      if (method === "PUT") return jsonResponse(await this.putPmMemoryFile(pmId, name, body));
-      if (method === "DELETE") return jsonResponse(await this.deletePmMemoryFile(pmId, name));
+      const owner = parseMemoryOwnerKey(decodeURIComponent(memFile[1]!));
+      if (owner === null) return jsonResponse({ status: 400, body: { error: "invalid memory owner" } });
+      const path = memFile[2]!.split("/").map(decodeURIComponent).join("/");
+      if (method === "GET") return jsonResponse(await this.getMemoryFile(owner, path));
+      if (method === "PUT") return jsonResponse(await this.putMemoryFile(owner, path, body));
+      if (method === "DELETE") return jsonResponse(await this.deleteMemoryFile(owner, path));
     }
     const addSched = /^\/api\/pms\/(\d+)\/schedules$/.exec(url.pathname);
     if (addSched && method === "POST") return jsonResponse(await this.addSchedule(Number(addSched[1]), body));

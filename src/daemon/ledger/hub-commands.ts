@@ -344,8 +344,8 @@ export function createLedgerHubCommands(
       case "project.setup":
         return setupIn(p, caller, args as HubArgs<"project.setup">);
       case "memory.show": {
-        const { text } = getPersona(caller.pmId, p);
-        return { text, data: { text } };
+        const { text, findings } = getPersona(caller.pmId, p);
+        return { text, data: findings !== undefined && findings.length > 0 ? { text, findings } : { text } };
       }
       case "memory.set": {
         const change = editPersonaChecked(p, caller.pmId, args as HubArgs<"memory.set">, { actor: "pm", session: caller });

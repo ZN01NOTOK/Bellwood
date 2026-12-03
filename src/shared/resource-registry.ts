@@ -35,6 +35,7 @@ import {
   MAX_PERSONA_BYTES,
   MAX_PUSH_SUBSCRIPTIONS,
   MAX_VENDOR_SYNC_BACKUPS,
+  MEMORY_REMINDER_REPEAT_MS,
   MESH_MAX_DEVICES_PER_ACCOUNT,
   PERSONA_CHANGES_LIMIT,
   PM_MEMORY_MAX_TOTAL_BYTES,
@@ -301,6 +302,9 @@ const SQLITE_TABLE_ENTRIES: readonly ResourceRegistryEntry[] = [
   table("session_persona_seen", "growing", "src/daemon/ledger/persona.ts", "src/daemon/ledger/worker-retention.ts, src/daemon/ledger/router.ts", "automatic", WORKER_RETENTION_LIMITS),
   table("session_preamble_seen", "growing", "src/daemon/ledger/handover.ts", "src/daemon/ledger/worker-retention.ts", "automatic", WORKER_RETENTION_LIMITS),
   table("pm_agenda_cursors", "retained_metadata", "src/daemon/ledger/pm-agenda.ts", "src/daemon/ledger/handover.ts, src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  table("memory_audit_state", "retained_metadata", "src/daemon/ledger/memory-audit-loop.ts", "src/daemon/ledger/memory-audit-loop.ts, src/daemon/ledger/persona.ts", "on_archive_or_delete", [
+    limit("MEMORY_REMINDER_REPEAT_MS", MEMORY_REMINDER_REPEAT_MS, "ms"),
+  ]),
   table("turn_completions", "growing", "src/daemon/ledger/turn-completions.ts", "src/daemon/ledger/turn-completions.ts", "automatic", [
     limit("TURN_COMPLETION_UNPERSISTED_MAX", TURN_COMPLETION_UNPERSISTED_MAX, "rows"),
   ]),
@@ -417,7 +421,7 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
   pathEntry("personasDir", "data_dir", "retained_metadata", "src/daemon/ledger/persona.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
     limit("MAX_PERSONA_BYTES", MAX_PERSONA_BYTES, "bytes"),
   ]),
-  pathEntry("pmMemoryDir", "data_dir", "retained_metadata", "src/daemon/pm-memory.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
+  pathEntry("pmMemoryDir", "data_dir", "retained_metadata", "src/daemon/memory/store.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
     limit("PM_MEMORY_MAX_TOTAL_BYTES", PM_MEMORY_MAX_TOTAL_BYTES, "bytes"),
   ]),
   pathEntry("runDir", "data_dir", "bounded_config", "src/daemon/daemon.ts", "src/daemon/daemon.ts", "overwrite"),

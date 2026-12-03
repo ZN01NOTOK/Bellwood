@@ -1,5 +1,5 @@
 import { MACOS_NESTED_SANDBOX_MESSAGE, isNestedMacOsSandboxError } from "../../shared/errors.ts";
-import { DriverError, type SessionExitReason, type WrittenAgendaFooter } from "../../shared/driver.ts";
+import { DriverError, type DeliveredMemoryReminderOwner, type SessionExitReason, type WrittenAgendaFooter } from "../../shared/driver.ts";
 import { vendorFailureOf, type AgentVendor } from "../../shared/vendors.ts";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
@@ -78,6 +78,7 @@ export interface BaseBatch {
   notes: BatchNotes;
   includeDeliverySuffix?: true;
   agenda?: { messageId: MessageId; footer: WrittenAgendaFooter };
+  memoryReminder?: { messageId: MessageId; owners: readonly DeliveredMemoryReminderOwner[] };
   delivered: boolean;
   processing: boolean;
   midTurn?: boolean;

@@ -1,6 +1,6 @@
 import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
+import { memoryAuditViewOf, memoryTreeNodesOf } from "./memory-model.ts";
 import { projectFileRowsOf, projectFilePreviewOf, breadcrumbSegmentsOf } from "./project-files-model.ts";
-import type { ProjectDirPage } from "../shared/index.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "./work-status.ts";
 // 网页 selector 的缓存守卫：按“跑了一个月”的规模（300 个 Worker、3 万条消息）算，重算要快，输入没变要返回同一个引用，
 // 相关数据变了要跟着变。规矩见 AGENTS.md“缓存和状态快照”那一条。
@@ -10,14 +10,17 @@ import {
   DEFAULT_AGENT_VENDOR,
   MAX_REWOUND_PENDING_KEYS,
   PM_CAPABILITY_INVENTORY_MAX_ITEMS,
+  parseLocalDay,
   workerEventOf,
   workerLineSummaries,
   MAX_CONVERSATION_LOOKUP_STATES,
   type CapabilityGroup,
   type CapabilityInventory,
   type CapabilityItem,
+  type MemoryTreeItem,
   type Message,
   type PersonaChangeId,
+  type ProjectDirPage,
   type RouterCommandRecord,
   type RouterItem,
   type SessionState,
@@ -1371,4 +1374,34 @@ it("keeps directory rows and previews stable until listing or device identity ch
   expect(projectFilePreviewOf(1, 2, entry, url)).toBe(preview);
   expect(projectFilePreviewOf(1, 3, entry, url).url).not.toBe(preview.url);
   expect(projectFilePreviewOf(1, 2, entry, path => "/d/remote" + path).url).toBe("/d/remote" + preview.url);
+});
+
+it("keeps memory tree rows and audit views stable until tree or indexed state changes", () => {
+  const today = parseLocalDay("2026-06-15")!;
+  const items: MemoryTreeItem[] = [
+    { path: "notes", bytes: 0, isDir: true, updatedAt: 10 },
+    { path: "notes/a", bytes: 0, isDir: true, updatedAt: 10 },
+    { path: "notes/a/b.md", bytes: 120, isDir: false, updatedAt: 10 },
+    { path: "guide.md", bytes: 80, isDir: false, updatedAt: 10 },
+  ];
+  const baseResident = "- [rule] Keep replies short.\n- [index] guide.md: overview";
+  const rows = memoryTreeNodesOf(items, baseResident);
+  expect(rows.map((r) => `${r.depth}:${r.isDir ? "d" : "f"}:${r.path}:${r.indexed ? 1 : 0}`)).toEqual([
+    "0:d:notes:0",
+    "1:d:notes/a:0",
+    "2:f:notes/a/b.md:0",
+    "0:f:guide.md:1",
+  ]);
+  expect(memoryTreeNodesOf(items, baseResident)).toBe(rows);
+  expect(memoryTreeNodesOf(items, `${baseResident}\n- [rule] Second rule.`)).toBe(rows);
+
+  const indexedRows = memoryTreeNodesOf(items, `${baseResident}\n- [index] notes/a/b.md: details`);
+  expect(indexedRows).not.toBe(rows);
+  expect(indexedRows.find((r) => r.path === "notes/a/b.md")?.indexed).toBe(true);
+
+  const audit = memoryAuditViewOf("pm", baseResident, items, today);
+  expect(memoryAuditViewOf("pm", baseResident, items, today)).toBe(audit);
+  expect(memoryAuditViewOf("pm", `${baseResident}\n- [index] notes/a/b.md: details`, items, today)).not.toBe(audit);
+  expect(memoryAuditViewOf("pm", baseResident, [...items], today)).not.toBe(audit);
+  expect(memoryAuditViewOf("pm", baseResident, null, today)).toBe(memoryAuditViewOf("pm", baseResident, null, today));
 });

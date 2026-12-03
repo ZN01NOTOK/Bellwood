@@ -14,6 +14,8 @@ export * from "./hub.ts";
 export * from "./hub-caps.ts";
 export * from "./ledger.ts";
 export * from "./limits.ts";
+export * from "./memory.ts";
+export * from "./memory-audit.ts";
 export * from "./mesh.ts";
 export * from "./names.ts";
 export * from "./pm-capabilities.ts";

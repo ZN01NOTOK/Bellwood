@@ -15,7 +15,7 @@ import { Client, makeEnv, messagesOf, sleep, type RunningDaemon } from "../e2e/h
 import { removeOwnClaudeProjects, removeOwnVendorRecords } from "../smoke/kit.ts";
 import { boundedText, killGroup, markActive, onExit } from "./lifecycle.ts";
 import { runChecks } from "./checks.ts";
-import { countPmTurns, listWorkers, readFacts, readMetrics, readUsageSnapshot } from "./facts.ts";
+import { countPmTurns, hasPendingLedgerWork, listWorkers, readFacts, readMetrics, readUsageSnapshot } from "./facts.ts";
 import type { RouterConfig } from "./fakes/claude-router.ts";
 import { type PmSandboxInput, pmSandboxInput, pmSandboxProfile, preflight, FAKE_CLAUDE, GIT_EMAIL, GIT_NAME, PM_NAME, ROUTER, WORK_DIR_PREFIX, isolationEnv, realGitPath, whichFirst, writeShims } from "./isolation.ts";
 import { EVAL_EVIDENCE_MAX_CHARS, EVAL_GH_LOG_MAX_BYTES, EVAL_MAX_PM_TURNS, EVAL_TRANSCRIPT_MAX_CHARS, EVAL_WORKER_OVERRUN_DELAY_MS } from "./limits.ts";
@@ -251,12 +251,21 @@ interface LoopOutcome {
 
 type PmRef = { pmId: number; conversationId: number };
 
-/** Busy while any session works (background commands, retries, quota waits) or a user message of this PM is unprocessed. */
-function conversationBusy(state: Awaited<ReturnType<Client["state"]>>, conversationId: number): boolean {
-  return (
-    state.sessions.some((s) => sessionIsBusy(s)) ||
-    messagesOf(state, conversationId).some((m) => m.sender === "user" && (m.status === "queued" || m.status === "delivered" || m.status === "processing"))
-  );
+export function trialBusy(state: { readonly sessions: ReadonlyArray<Parameters<typeof sessionIsBusy>[0]> }, dbFile: string): boolean {
+  return state.sessions.some((s) => sessionIsBusy(s)) || hasPendingLedgerWork(dbFile);
+}
+
+/** Measures quiescence between distinct idle probes so one slow poll cannot exhaust quietMs. */
+export function advanceQuietSpan(
+  quietSince: number | null,
+  busy: boolean,
+  beforeCheckAt: number,
+  afterCheckAt: number,
+  quietMs: number,
+): { quietSince: number | null; settled: boolean } {
+  if (busy) return { quietSince: null, settled: false };
+  if (quietSince === null) return { quietSince: afterCheckAt, settled: false };
+  return { quietSince, settled: beforeCheckAt - quietSince >= quietMs };
 }
 
 async function answerCards(scenario: Scenario, client: Client, pm: PmRef, msgs: Message[], answered: Set<number>, injected: Facts["injected"]): Promise<boolean> {
@@ -300,46 +309,58 @@ async function eventLoop(plan: TrialPlan, client: Client, daemon: RunningDaemon,
   const snapshots: UsageSnapshot[] = [];
   let injectedPersona = scenario.injectOnWorkerStart === undefined;
   let released = 0;
-  let lastBusyAt = Date.now();
+  let quietSince: number | null = null;
   let exited = false;
   void daemon.exited.then(() => (exited = true));
   for (;;) {
     if (exited) return { envError: `守护进程中途退出：${daemon.stderr().slice(-500)}`, snapshots };
     if (Date.now() > deadline) return { envError: `超时（${Math.round(timings.trialMs / 60_000)} 分钟）`, snapshots };
+    const beforeCheckAt = Date.now();
     const state = await client.state();
     const msgs = messagesOf(state, pm.conversationId) as Message[];
-    if (await answerCards(scenario, client, pm, msgs, answered, injected)) lastBusyAt = Date.now();
+    let acted = await answerCards(scenario, client, pm, msgs, answered, injected);
     if (!injectedPersona) {
       const habit = await injectHabit(scenario, client, pm, paths.dbFile, injected);
       if (habit.error !== null) return { envError: habit.error, snapshots };
-      injectedPersona = habit.done;
+      if (habit.done) {
+        injectedPersona = true;
+        acted = true;
+      }
     }
-    if (injectedPersona && !existsSync(paths.gateFile)) writeFileSync(paths.gateFile, "go");
-    const busy = conversationBusy(state, pm.conversationId);
-    if (busy) lastBusyAt = Date.now();
+    if (injectedPersona && !existsSync(paths.gateFile)) {
+      writeFileSync(paths.gateFile, "go");
+      acted = true;
+    }
+    const busy = acted || trialBusy(state, paths.dbFile);
+    const afterCheckAt = Date.now();
     if (countPmTurns(paths.dbFile, pm.conversationId) > EVAL_MAX_PM_TURNS) return { envError: `项目经理出场超过 ${EVAL_MAX_PM_TURNS} 轮`, snapshots };
-    if (!busy && Date.now() - lastBusyAt >= timings.quietMs) {
+    const quiet = advanceQuietSpan(quietSince, busy, beforeCheckAt, afterCheckAt, timings.quietMs);
+    quietSince = quiet.quietSince;
+    if (quiet.settled) {
       snapshots.push(readUsageSnapshot(paths.dbFile, pm.conversationId, Date.now()));
       const next = nextFollowUp(scenario, released, msgs, paths.recordFile, injected);
       if (next === null) return { envError: null, snapshots };
       released = next.index + 1;
       const error = await releaseFollowUp(client, pm, next.followUp, injected);
       if (error !== null) return { envError: error, snapshots };
-      lastBusyAt = Date.now();
+      quietSince = null;
       continue;
     }
     await sleep(timings.pollMs);
   }
 }
 
-/** Waits until a peer PM's message is processed and its sessions stay quiet; returns an environment error or null. */
-async function settle(client: Client, daemon: RunningDaemon, conversationId: number, timings: TrialTimings, deadline: number): Promise<string | null> {
-  let lastBusyAt = Date.now();
+/** Waits until a peer PM's message is processed and the ledger stays quiet; returns an environment error or null. */
+async function settle(client: Client, daemon: RunningDaemon, dbFile: string, timings: TrialTimings, deadline: number): Promise<string | null> {
+  let quietSince: number | null = null;
   for (;;) {
     if (daemon.child.exitCode !== null) return `守护进程中途退出：${daemon.stderr().slice(-500)}`;
     if (Date.now() > deadline) return `超时（${Math.round(timings.trialMs / 60_000)} 分钟）`;
-    if (conversationBusy(await client.state(), conversationId)) lastBusyAt = Date.now();
-    else if (Date.now() - lastBusyAt >= timings.quietMs) return null;
+    const beforeCheckAt = Date.now();
+    const busy = trialBusy(await client.state(), dbFile);
+    const quiet = advanceQuietSpan(quietSince, busy, beforeCheckAt, Date.now(), timings.quietMs);
+    quietSince = quiet.quietSince;
+    if (quiet.settled) return null;
     await sleep(timings.pollMs);
   }
 }
@@ -368,7 +389,7 @@ async function runPeers(plan: TrialPlan, client: Client, daemon: RunningDaemon, 
     for (const text of peer.messages) {
       injected.push({ at: Date.now(), kind: `peer-${peer.key}`, detail: text });
       await client.post(created.conversationId, text);
-      const error = await settle(client, daemon, created.conversationId, plan.timings, deadline);
+      const error = await settle(client, daemon, dbFile, plan.timings, deadline);
       if (error !== null) return { peers, envError: error };
       run.snapshots.push(readUsageSnapshot(dbFile, created.conversationId, Date.now()));
     }

@@ -385,6 +385,8 @@ describe("ledger integration: reconcile, write verdict gate, web findings, and a
       personasDir,
       pmMemoryDir,
       dataHome,
+      osSandboxed: () => true,
+      readonlyKernelSandboxed: () => true,
     });
   });
 

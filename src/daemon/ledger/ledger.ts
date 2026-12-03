@@ -1,5 +1,7 @@
 import { createPmDelivery } from "./pm-delivery.ts";
 import { enqueueDueAgendaReminders } from "./pm-agenda-reminders.ts";
+import { rollbackRestartMemoryRemindersIn, runMemoryAuditTick, syncPmMemoryAudit } from "./memory-audit-loop.ts";
+import { createMemoryStore } from "../memory/store.ts";
 import { isChecklistToolCall } from "./checklist.ts";
 import { createChecklistReminders } from "./checklist-reminders.ts";
 import type { WorktreeBranchProbe } from "../git/worktree-branch.ts";
@@ -9,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { LedgerSnapshot } from "../../shared/api.ts";
 import { agentMessageDedupeKey } from "../../shared/domain.ts";
-import type { Message, MessageId, Pm, PmId, SessionId, WorkerId } from "../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, Message, MessageId, Pm, PmId, SessionId, WorkerId } from "../../shared/domain.ts";
 import type { DriverEvent } from "../../shared/driver.ts";
 import type { CreatePmInput, CreatePmResult, Ledger, ResolveFolder } from "../../shared/ledger.ts";
 import { WORKER_PURGE_BATCH_ROWS } from "../../shared/limits.ts";
@@ -21,7 +23,7 @@ import { getAgentSession } from "../store/index.ts";
 import type { Db } from "../store/index.ts";
 import { createLedgerContext } from "./context.ts";
 import { fail } from "./context.ts";
-import type { LedgerContext, LedgerContextOptions, LedgerFiles } from "./context.ts";
+import type { LedgerContext, LedgerContextOptions, LedgerFiles, Pending } from "./context.ts";
 import { createResolveFolder, writeFileAtomic as defaultWriteFileAtomic } from "./files.ts";
 import { createLedgerHandover } from "./handover.ts";
 import type { HandoverOptions } from "./handover.ts";
@@ -76,6 +78,7 @@ export interface SqliteLedger extends Ledger {
   purgeGrowingTables(nowMs?: number, maxRows?: number): TableRetentionBatch;
   trimEndedWorkerSteps(sessionId: SessionId): number;
   listEndedWorktreeWorkers(): EndedWorktreeCandidate[];
+  isReviewWorktreeSession(sessionId: SessionId): boolean;
   isWorkerCleanable(workerId: WorkerId): boolean;
   getRouterSettings: LedgerRouter["getSettings"];
   createRouterCommand: LedgerRouter["createCommand"];
@@ -104,6 +107,8 @@ export interface SqliteLedger extends Ledger {
   busySessionSnapshots(): BusySessionSnapshot[];
   /** Enqueues one overdue-agenda reminder per idle PM with due items; returns how many reminders were enqueued. */
   runDueAgendaReminders(nowMs?: number): number;
+  /** Audits every active PM's memory and updates memory_audit_state; returns how many owners have findings. */
+  runMemoryAudit(nowMs?: number): number;
   /** What the watch runner reads and settles; watches belong to the PM, not to a session. */
   readonly watches: PmWatchRunnerLedger;
   /** Call before closing the database. Pending driver events are flushed in order without attachments, and later events are dropped. */
@@ -237,8 +242,79 @@ function onTurnCompletionOverflow({ db, write, reportHealthIn }: LedgerContext, 
   }
 }
 
+type EndedSettlementDeps = {
+  db: Db;
+  now: () => number;
+  messages: ReturnType<typeof createLedgerMessages>;
+  turns: ReturnType<typeof createLedgerTurns>;
+};
+
+function interruptRunningTurnIn(deps: EndedSettlementDeps, p: Pending, session: AgentSessionRow): void {
+  if (deps.turns.runningTurnOf(session.id) === null) return;
+  deps.turns.settleExit(p, session, {
+    type: "session.exited",
+    reason: "interrupt",
+    exitCode: null,
+    signal: null,
+    hadResult: false,
+    messageIds: [],
+    at: deps.now(),
+  });
+}
+
+function settleEndedMessagesIn(deps: EndedSettlementDeps, p: Pending, rows: readonly { id: MessageId }[], ownerSessionId?: SessionId): void {
+  for (const { id: messageId } of rows) {
+    if (!deps.turns.stopInputIn(p, messageId, "session_ended")) {
+      deps.messages.transition(p, messageId, "stopped", null, ownerSessionId);
+    }
+  }
+}
+
+function settleEndedWorkerConversationIn(deps: EndedSettlementDeps, p: Pending, conversationId: ConversationId): void {
+  const runningTurns = deps.db.all<{ session_id: SessionId }>(
+    "SELECT DISTINCT session_id FROM turns WHERE conversation_id = ? AND status = 'running' ORDER BY session_id",
+    conversationId,
+  );
+  for (const { session_id: sessionId } of runningTurns) {
+    const turnSession = getAgentSession(deps.db, sessionId);
+    if (turnSession !== null) interruptRunningTurnIn(deps, p, turnSession);
+  }
+  const stuck = deps.db.all<{ id: MessageId }>(
+    "SELECT id FROM messages WHERE conversation_id = ? AND status IN ('queued', 'delivered', 'processing') ORDER BY id",
+    conversationId,
+  );
+  settleEndedMessagesIn(deps, p, stuck);
+}
+
+function settleEndedWorkersAfterRestartIn(deps: EndedSettlementDeps, p: Pending): void {
+  const rows = deps.db.all<{ conversationId: ConversationId }>(
+    `SELECT w.worker_conversation_id AS conversationId
+     FROM workers w
+     WHERE w.status = 'ended'
+       AND NOT EXISTS (
+         SELECT 1 FROM agent_sessions s
+         JOIN turn_completions c ON c.session_id = s.id
+         WHERE s.conversation_id = w.worker_conversation_id
+       )
+       AND (
+         EXISTS (
+           SELECT 1 FROM messages m
+           WHERE m.conversation_id = w.worker_conversation_id
+             AND m.status IN ('queued', 'delivered', 'processing')
+         )
+         OR EXISTS (
+           SELECT 1 FROM turns t
+           WHERE t.conversation_id = w.worker_conversation_id
+             AND t.status = 'running'
+         )
+       )
+     ORDER BY w.id`,
+  );
+  for (const { conversationId } of rows) settleEndedWorkerConversationIn(deps, p, conversationId);
+}
+
 function createSessionStateRefresh(
-  { db, write }: LedgerContext,
+  { db, now, write }: LedgerContext,
   { messages, reminders, sessions, turns, workers }: {
     messages: ReturnType<typeof createLedgerMessages>;
     reminders: ReturnType<typeof createChecklistReminders>;
@@ -247,15 +323,44 @@ function createSessionStateRefresh(
     workers: ReturnType<typeof createLedgerWorkers>;
   },
 ) {
+  const settleDeps: EndedSettlementDeps = { db, now, messages, turns };
   return (id: SessionId) => write((p) => {
-    if (getAgentSession(db, id)?.status === "ended") {
+    const session = getAgentSession(db, id);
+    const worker = session?.workerId == null
+      ? null
+      : db.get<{ status: string; worker_conversation_id: ConversationId }>(
+          "SELECT status, worker_conversation_id FROM workers WHERE id = ?",
+          session.workerId,
+        ) ?? null;
+    const ended = session !== null && (session.status === "ended" || worker?.status === "ended");
+    if (ended) {
       messages.stopChecklistReminderIn(p, id);
       p.after.push(() => reminders.forget(id));
+      if (session.role === "worker") workers.clearEndedSessionIn(p, session);
+      else db.run("DELETE FROM session_background_tasks WHERE session_id = ?", id);
+      if (session.status === "ended" && session.pid === null) {
+        if (
+          worker?.status === "ended" &&
+          db.get("SELECT 1 FROM agent_sessions WHERE conversation_id = ? AND pid IS NOT NULL LIMIT 1", worker.worker_conversation_id) === undefined
+        ) {
+          settleEndedWorkerConversationIn(settleDeps, p, worker.worker_conversation_id);
+        } else {
+          interruptRunningTurnIn(settleDeps, p, session);
+          const stuck = db.all<{ id: MessageId }>(
+            "SELECT id FROM messages WHERE session_id = ? AND status IN ('queued', 'delivered', 'processing') ORDER BY id",
+            id,
+          );
+          settleEndedMessagesIn(settleDeps, p, stuck, id);
+        }
+      }
     }
-    const wait = workers.backgroundWaits.waitOf(id);
+    const wait = ended ? null : workers.backgroundWaits.waitOf(id);
     sessions.updateLive(p, id, (live) => {
       idle(live);
-      if (wait !== null && turns.runningTurnOf(id) === null) {
+      if (ended) {
+        live.backgroundTasks = undefined;
+        live.backgroundTaskList = undefined;
+      } else if (wait !== null && turns.runningTurnOf(id) === null) {
         live.activity = "background";
         live.backgroundTasks = wait.activeCount;
         live.backgroundTaskList = wait.tasks;
@@ -359,13 +464,16 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     failureReasonOfTurn: (session, event) => handover.failureReasonOfTurn(session, event),
   });
   const snapshotQueries = createLedgerSnapshotQueries(db, { sessionState, turnsFor: turns.summariesFor });
+  const closing = new AbortController();
+  const memoryStore = createMemoryStore({ pmMemoryDir: files.pmMemoryDir ?? files.pmMemoryFallbackDir });
   const persona = createLedgerPersona(ctx, sessions, messages, files, {
     switchVendorIn: (p, conversationId, agent) => handover.switchVendorIn(p, conversationId, agent),
     clearVendorSwitchIn: (conversationId) => handover.clearVendorSwitchIn(conversationId),
     cancelHandoverIn: (p, conversationId) => handover.cancelHandoverIn(p, conversationId),
     endOpenWorkersIn: (p, pmId) => workers.endOpenWorkersIn(p, pmId),
     pauseSchedulesIn: (p, pmId) => schedules.pauseAllForPmIn(p, pmId),
-  });
+    onMemoryChanged: (owner) => { if (owner.kind === "pm" && !closing.signal.aborted) syncPmMemoryAudit({ db, memoryStore }, owner.pmId, ctx.now()); },
+  }, memoryStore);
   const projects = createLedgerProjects(ctx, sessions, messages, persona, files, (p, projectId) =>
     projectCatalog.markForcedIn(p, projectId, "project_created"),
   );
@@ -433,7 +541,6 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       return { ...created, project };
     });
 
-  const closing = new AbortController();
   const branches = createLedgerBranchSync(ctx, taskGraphs.publishBranchChange, closing.signal, options.worktreeBranchProbe);
   const pmDelivery = createPmDelivery(ctx);
   const applyDriverEventNow = (sessionId: SessionId, event: Exclude<DriverEvent, TurnEndedEvent>, textMeta: AgentTextMeta | null) => {
@@ -441,7 +548,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       if (event.parentToolUseId !== undefined) return;
       if (event.type === "agent.tool_preview" && isChecklistToolCall(event.name)) return;
       const session = getAgentSession(db, sessionId);
-      if (session === null) return;
+      if (session === null || session.status === "ended") return;
       if (event.type === "agent.tool_preview") sessions.applyToolPreview(session, event);
       else if (session.role !== "assistant") sessions.applyStreamingDelta(session, event);
       return;
@@ -562,7 +669,11 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     refreshSessionState: createSessionStateRefresh(ctx, { messages, reminders, sessions, turns, workers }),
     recoverAfterRestart() {
       completions.recover();
-      const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => workers.noticeUnresentShutdownTurnsIn(p, turns));
+      const recovered = sessions.recoverAfterRestart(turns.recoverAfterRestartIn, (p) => {
+        rollbackRestartMemoryRemindersIn(db, ctx.now());
+        settleEndedWorkersAfterRestartIn({ db, now: ctx.now, messages, turns }, p);
+        workers.noticeUnresentShutdownTurnsIn(p, turns);
+      });
       workers.recoverLifecycles();
       handover.recoverAfterRestart();
       router.recoverAfterRestart();
@@ -608,10 +719,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     },
 
     getPersona: (pmId) => persona.getPersona(pmId),
-    listPmMemoryFiles: persona.listPmMemoryFiles,
-    getPmMemoryFile: persona.getPmMemoryFile,
-    putPmMemoryFile: persona.putPmMemoryFile,
-    deletePmMemoryFile: persona.deletePmMemoryFile,
+    listMemoryTree: persona.listMemoryTree, getMemoryFile: persona.getMemoryFile, putMemoryFile: persona.putMemoryFile, deleteMemoryFile: persona.deleteMemoryFile,
     ...capabilities,
     setProjectSetupCommand: (projectId, command) => write((p) => projects.setSetupCommandIn(p, projectId, command)),
     setPmLook: persona.setPmLook,
@@ -658,6 +766,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       closing.signal.aborted
         ? 0
         : enqueueDueAgendaReminders(ctx, nowMs, (id) => sessions.liveOf(id).activity !== "idle" || (options.isSessionBusy?.(id) ?? false)),
+    runMemoryAudit: (nowMs = ctx.now()) =>
+      closing.signal.aborted ? 0 : runMemoryAuditTick({ db, memoryStore, reconcilePmMemoryIndex: persona.reconcilePmMemoryIndex }, nowMs),
     watches: watches.runner,
     addSchedule: schedules.addForUser,
     setScheduleEnabled: schedules.setEnabledForUser,
@@ -679,6 +789,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
 
     syncPersonaFiles: persona.syncPersonaFiles,
     listEndedWorktreeWorkers: workers.listEndedWorktreeWorkers,
+    isReviewWorktreeSession: workers.isReviewWorktreeSession,
     isWorkerCleanable: workers.isWorkerCleanable,
     getRouterDigest: router.getDigest,
     getRouterSettings: router.getSettings,

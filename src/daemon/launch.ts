@@ -48,7 +48,7 @@ import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeeds
 import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
-import { snapshotPmMemoryDir } from "./pm-memory.ts";
+import { materializeMemorySnapshot } from "./memory/store.ts";
 import { pmMemoryDirPath, projectWorktreesDir, sessionLaunchDir } from "../shared/paths.ts";
 import { agentSeatOf, launchVendorOf } from "../shared/agent-seat.ts";
 import { buildFingerprintPrompt, buildSystemPrompt, personaUpdateNote } from "./prompt.ts";
@@ -248,7 +248,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
       const sandbox = checkReadonlyWorkerSandbox({ vendor, platform: options.workerPlatform, osSandboxed,
         readonlyKernelSandboxed: kernelReadonlySandboxAvailable(options.workerPlatform, { available: osSandboxed }) });
-      if (!sandbox.ok) throw new DriverError("spawn_failed", sandbox.message);
+      if (!sandbox.ok) throw new DriverError(sandbox.code, sandbox.message, vendor);
     }
     const sideChatMemory = resolveSideChatMemory();
     if (role === "worker" && !isSideChat) options.sideChatMemory?.ensureRoot();
@@ -256,7 +256,9 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const sideChatAlloc = isSideChat ? sideChatMemory.allocate(session.id) : null;
     const sideChatMemoryDir = sideChatAlloc?.path;
     const sideChatSnapshotReady = sideChatAlloc !== null && !sideChatAlloc.created && existsSync(promptFile);
-    if (sideChatMemoryDir !== undefined && !sideChatSnapshotReady) snapshotPmMemoryDir(pmMemoryRoot, ctx.pm.id, sideChatMemoryDir);
+    if (sideChatMemoryDir !== undefined && !sideChatSnapshotReady) {
+      materializeMemorySnapshot({ pmMemoryDir: pmMemoryRoot }, { kind: "pm", pmId: ctx.pm.id }, sideChatMemoryDir);
+    }
     const seat = agentSeatOf(ctx, sideChatMemoryDir ?? pmMemoryDirPath(pmMemoryRoot, ctx.pm.id));
     const promptVendor = launchVendorOf(ctx);
     const promptEnv = { cwd: session.cwd, ...(role === "pm" ? { launchDir: dir } : {}) };

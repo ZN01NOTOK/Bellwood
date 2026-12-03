@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import type { TaskGraphId, TaskNodeKey, WorkerId } from "../../../shared/domain.ts";
+import type { SessionId, TaskGraphId, TaskNodeKey, WorkerId } from "../../../shared/domain.ts";
 import { isPathStrictlyInside } from "../../platform/index.ts";
 import type { WorkerDbRow } from "../rows.ts";
 import { buildGraphMaps } from "../task-graphs/store.ts";
@@ -74,6 +74,28 @@ const activeGraphStillUsesWorktree = (w: WorkersCtx, workerIds: readonly WorkerI
   });
 };
 
+const isPreparingWorktree = (w: WorkersCtx, workerIds: readonly WorkerId[]): boolean => {
+  if (workerIds.length === 0) return false;
+  const idSet = new Set(workerIds);
+  const rows = w.db.all<{ params: string }>(
+    "SELECT params FROM actions WHERE type IN ('worktree.create', 'worktree.sync') AND status = 'running' AND json_valid(params)",
+  );
+  return rows.some(({ params }) => {
+    const parsed = JSON.parse(params) as { workerId?: unknown };
+    return typeof parsed.workerId === "number" && idSet.has(parsed.workerId);
+  });
+};
+
+export function isReviewWorktreeSession(w: WorkersCtx, sessionId: SessionId): boolean {
+  return (
+    w.db.get(
+      `SELECT 1 AS x FROM agent_sessions s JOIN workers w ON w.id = s.worker_id
+        WHERE s.id = ? AND w.workspace = 'worktree' AND (w.review_json IS NOT NULL OR w.branch IS NULL) LIMIT 1`,
+      sessionId,
+    ) !== undefined
+  );
+}
+
 export function isWorkerCleanable(w: WorkersCtx, workerId: WorkerId): boolean {
   const worker = workerRow(w, workerId);
   if (worker === null || worker.status !== "ended" || worker.workspace !== "worktree" || worker.worktree_path === null || worker.worktree_path === "") {
@@ -86,6 +108,8 @@ export function isWorkerCleanable(w: WorkersCtx, workerId: WorkerId): boolean {
     return s !== null && (s.pid !== null || w.sessions.liveOf(s.id).activity === "stopping");
   });
   if (busy) return false;
+  const sharingIds = sharing.map((x) => x.id);
+  if (isPreparingWorktree(w, sharingIds)) return false;
   // Review directories are single-use, so they do not wait for the task graph to finish.
-  return worker.review_json !== null || !activeGraphStillUsesWorktree(w, sharing.map((x) => x.id));
+  return worker.review_json !== null || worker.branch === null || !activeGraphStillUsesWorktree(w, sharingIds);
 }

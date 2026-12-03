@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { WorkspaceProbe } from "../../shared/ledger.ts";
 import { GIT_MAX_BUFFER_BYTES, GIT_PROBE_TIMEOUT_MS, GIT_TIMEOUT_MS, RESOURCES_SAMPLE_PATHS_MAX } from "../../shared/limits.ts";
 import { findExecutable } from "../../shared/paths.ts";
-import { firstEnvKey, normalizePathForComparison, resolveSpawn } from "../platform/index.ts";
+import { firstEnvKey, normalizePathForComparison, renameWithWindowsRetry, resolveSpawn } from "../platform/index.ts";
 
 /** A repo's core.fsmonitor can point at a script that git runs while reading the index, so untrusted repos are listed with it disabled and without optional locks. */
 export const GIT_READONLY_ARGS: readonly string[] = ["-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"];
@@ -721,9 +721,45 @@ export async function probeOrphanContent(
   }
 }
 
+const LOCKED_MOVE_ERROR = /cannot move a locked working tree/i;
+const SUBMODULE_MOVE_ERROR = /working trees containing submodules cannot be moved or removed/i;
+
+async function inspectRegisteredWorktree(repoFolder: string, worktreePath: string, options: GitOptions): Promise<WorktreeEntry | undefined> {
+  const listRun = await runGitBackground(repoFolder, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], options);
+  if (listRun.code !== 0) return undefined;
+  return findWorktree(parseWorktreeList(listRun.stdout), worktreePath);
+}
+
 export async function moveWorktree(repoFolder: string, worktreePath: string, intoDir: string, options: GitOptions = {}): Promise<void> {
-  const run = await runGitBackground(repoFolder, ["worktree", "move", worktreePath, intoDir], options);
-  if (run.code !== 0) throw failed("git worktree move", run);
+  let run = await runGitBackground(repoFolder, ["worktree", "move", worktreePath, intoDir], options);
+  if (run.code === 0) return;
+
+  if (LOCKED_MOVE_ERROR.test(run.stderr)) {
+    const entry = await inspectRegisteredWorktree(repoFolder, worktreePath, options);
+    if (entry?.locked === INITIALIZING_LOCK) {
+      const unlock = await runGitBackground(repoFolder, ["worktree", "unlock", entry.path], options);
+      if (unlock.code !== 0) throw failed("git worktree unlock", unlock);
+      run = await runGitBackground(repoFolder, ["worktree", "move", worktreePath, intoDir], options);
+      if (run.code === 0) return;
+    }
+  }
+
+  if (SUBMODULE_MOVE_ERROR.test(run.stderr)) {
+    const entry = await inspectRegisteredWorktree(repoFolder, worktreePath, options);
+    if (entry === undefined || (entry.locked !== null && entry.locked !== INITIALIZING_LOCK)) {
+      throw failed("git worktree move", run);
+    }
+    if (entry.locked === INITIALIZING_LOCK) {
+      const unlock = await runGitBackground(repoFolder, ["worktree", "unlock", entry.path], options);
+      if (unlock.code !== 0) throw failed("git worktree unlock", unlock);
+    }
+    options.signal?.throwIfAborted();
+    // git worktree move refuses worktrees with initialized submodules; moving the directory lets subsequent prune drop the registration.
+    await renameWithWindowsRetry(worktreePath, join(intoDir, basename(worktreePath)));
+    return;
+  }
+
+  throw failed("git worktree move", run);
 }
 
 export async function pruneWorktrees(repoFolder: string, options: GitOptions = {}): Promise<void> {

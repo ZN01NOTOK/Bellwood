@@ -75,6 +75,7 @@ export interface PiDriverOptions extends Omit<DriverOptions, "executablePath"> {
   executablePath?: string | (() => string);
   composer?: VendorComposerBase;
   homeDir?: string;
+  platform?: NodeJS.Platform;
   writeScopeSpawn?: (base: SpawnCommand, scope: WriteScope | null) => ScopedSpawn;
   readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
 }
@@ -82,6 +83,7 @@ export interface PiDriverOptions extends Omit<DriverOptions, "executablePath"> {
 export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
   readonly #piPath: string | (() => string);
   readonly #homeDir?: string;
+  readonly #platform: NodeJS.Platform;
   readonly #writeScopeSpawn?: (base: SpawnCommand, scope: WriteScope | null) => ScopedSpawn;
   readonly #readonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
   readonly #host: PiDriverHost;
@@ -90,6 +92,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
     super("pi", { ...options, composer: options.composer ?? piComposerBase });
     this.#piPath = options.executablePath ?? "pi";
     this.#homeDir = options.homeDir;
+    this.#platform = options.platform ?? process.platform;
     this.#writeScopeSpawn = options.writeScopeSpawn;
     this.#readonlySpawn = options.readonlySpawn;
     this.#host = this.createHost();
@@ -418,6 +421,7 @@ export class PiDriver extends VendorSessionDriver<Proc, Batch, SessionState> {
     const { sessionId, effectiveFiles, launch, tmpDir, childEnv } = await preparePiLaunch(row, files, resume, {
       exePath,
       homeDir: this.#homeDir,
+      platform: this.#platform,
       baseEnv: mergeEnv(process.env, resolvedDriverEnv ?? {}),
       writeScopeSpawn: this.#writeScopeSpawn,
       readonlySpawn: this.#readonlySpawn,

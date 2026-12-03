@@ -4,9 +4,7 @@ import {
   ASK_MAX_OPTIONS,
   ASK_MIN_OPTIONS,
   MAX_NAME_CHARS,
-  MAX_PM_MEMORY_FILE_NAME_CHARS,
   MAX_WORKER_TITLE_CHARS,
-  PM_MEMORY_INDEX_FILE,
 } from "./limits.ts";
 import { deliverablesOf, type Deliverable } from "./deliverables.ts";
 import type { ReviewTarget, StoredReviewVerdict } from "./review.ts";
@@ -950,37 +948,4 @@ export interface TaskGraph {
 
 export function isTaskGraphReadyToFinish(graph: Pick<TaskGraph, "status" | "nodes">): boolean {
   return graph.status === "active" && graph.nodes.length > 0 && graph.nodes.every((n) => n.status === "done");
-}
-
-export interface PmMemoryFileSummary {
-  name: string;
-  bytes: number;
-  updatedAt: number;
-}
-
-export interface PmMemoryFileDetail extends PmMemoryFileSummary {
-  content: string;
-}
-
-export interface PmMemoryFilesList {
-  files: PmMemoryFileSummary[];
-  totalBytes: number;
-}
-
-export function checkPmMemoryFileName(raw: string): string | null {
-  if (raw.trim() === "") return "Enter a file name ending in .md";
-  if (raw !== raw.trim()) return "File name can't start or end with spaces";
-  if ([...raw].length > MAX_PM_MEMORY_FILE_NAME_CHARS) {
-    return `File name must be ${MAX_PM_MEMORY_FILE_NAME_CHARS} characters or fewer`;
-  }
-  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029/\\:]/.test(raw)) {
-    return "Use a flat file name without slashes or control characters";
-  }
-  if (raw.includes("..")) return "File name can't contain ..";
-  if (raw.startsWith(".")) return "File name can't start with a dot";
-  if (!raw.endsWith(".md") || raw.length <= 3) return "File name must end in .md";
-  if (raw.toLowerCase() === PM_MEMORY_INDEX_FILE.toLowerCase()) {
-    return `${PM_MEMORY_INDEX_FILE} is managed in Persona above`;
-  }
-  return null;
 }

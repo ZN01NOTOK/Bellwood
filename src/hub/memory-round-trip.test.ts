@@ -56,20 +56,20 @@ async function personaFixture(text: string) {
 }
 
 it("writes back repeated show edits without adding headers or dropping body text", async () => {
-  const heading = "模式：只管理\n\nMode: Hands on\n模式：自己也干活\n";
-  const fixture = await personaFixture(`${heading}Original note\r\n`);
+  const heading = "- [rule] 模式：只管理\n- [rule] Mode: Hands on\n- [rule] 模式：自己也干活\n";
+  const fixture = await personaFixture(`${heading}- [rule] Original note\r\n`);
   try {
     for (const { before, after } of [
-      { before: "Original note", after: "Original note\nAdded note" },
-      { before: "Original note\nAdded note", after: "Added note" },
-      { before: "Added note", after: "Updated note" },
+      { before: "- [rule] Original note", after: "- [rule] Original note\n- [rule] Added note" },
+      { before: "- [rule] Original note\n- [rule] Added note", after: "- [rule] Added note" },
+      { before: "- [rule] Added note", after: "- [rule] Updated note" },
     ]) {
       const shown = await fixture.hub(["memory", "show"]);
       await fixture.hub(["memory", "set", "--stdin"], shown.replace(before, after));
       expect.soft(fixture.persona()).toMatchObject({ text: `${heading}${after}\r\n` });
     }
-    expect.soft(fixture.personaFile()).toBe(`${heading}Updated note\r\n`);
-    expect.soft(fixture.memoryIndex()).toBe(`${heading}Updated note\r\n`);
+    expect.soft(fixture.personaFile()).toBe(`${heading}- [rule] Updated note\r\n`);
+    expect.soft(fixture.memoryIndex()).toBe(`${heading}- [rule] Updated note\r\n`);
   } finally {
     await fixture.close();
   }
@@ -77,7 +77,7 @@ it("writes back repeated show edits without adding headers or dropping body text
 
 it("lets a PM remove legacy mode headers left in memory", async () => {
   const legacy = "模式：只管理\n\n模式：自己也干活\n\n模式：只管理\n\n";
-  const body = "Mode: Manage only\n\nKeep the example below.\n模式：自己也干活";
+  const body = "- [rule] Mode: Manage only\n- [rule] Keep the example below: 模式：自己也干活";
   const fixture = await personaFixture(legacy + body);
   try {
     const shown = await fixture.hub(["memory", "show"]);

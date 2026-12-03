@@ -374,6 +374,8 @@ describe(".github/workflows", () => {
     const coreUnitStep = coreSteps.find((step) => step.name === "Run cross-platform core unit tests on Windows");
     const coreTestFiles = coreUnitStep?.run?.match(/(?:src|scripts|test)\/\S+\.test\.ts/g) ?? [];
     expect(coreTestFiles.length).toBeGreaterThanOrEqual(20);
+    expect(coreTestFiles).toContain("src/daemon/driver/win32-readonly-boundary.test.ts");
+    expect(coreTestFiles).toContain("src/shared/describe-failure.test.ts");
     for (const file of coreTestFiles) {
       expect(matchStampPaths([file], prPaths), `windows.yml pull_request.paths missing ${file}`).toContain(file);
       expect(matchStampPaths([file], pushPaths), `windows.yml push.paths missing ${file}`).toContain(file);

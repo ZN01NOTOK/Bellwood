@@ -1,4 +1,4 @@
-import type { PersonaView, Pm, ProjectFolder, ScheduleRecord } from "../shared/index.ts";
+import { formatMemoryBytes, utf8Bytes, type PersonaView, type Pm, type ProjectFolder, type ScheduleRecord } from "../shared/index.ts";
 
 // Invariant: the Info tab is a list of rows that each open one existing editor; values here are display text only.
 
@@ -19,7 +19,7 @@ export interface InfoRow {
 
 export interface InfoRowsInput {
   pm: Pick<Pm, "archivedAt">;
-  persona: Pick<PersonaView, "text" | "changes">;
+  persona: Pick<PersonaView, "text" | "changes" | "findings">;
   modelText: string;
   folders: readonly Pick<ProjectFolder, "path" | "isMain">[];
   schedules: readonly Pick<ScheduleRecord, "id">[];
@@ -37,10 +37,25 @@ const INFO_PAGE_TITLES: Readonly<Record<InfoPage, string>> = {
   schedules: "Schedules",
   capabilities: "Capabilities",
   persona: "Memory",
-  memory: "Memory files",
+  memory: "Memory",
   worktree: "Worktree setup",
   history: "History",
 };
+
+function memorySummary(
+  persona: Pick<PersonaView, "text" | "findings">,
+  memoryFiles: number | null,
+): string {
+  const hasText = persona.text.trim() !== "";
+  const fileCount = memoryFiles ?? 0;
+  const issueCount = persona.findings?.length ?? 0;
+  if (!hasText && fileCount === 0 && issueCount === 0) return "Empty";
+  const parts: string[] = [];
+  if (hasText) parts.push(formatMemoryBytes(utf8Bytes(persona.text), "en"));
+  if (issueCount > 0) parts.push(issueCount === 1 ? "1 issue" : `${issueCount} issues`);
+  else if (fileCount > 0) parts.push(fileCount === 1 ? "1 file" : `${fileCount} files`);
+  return parts.join(", ");
+}
 
 export function folderBaseName(path: string): string {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
@@ -55,7 +70,7 @@ function foldersSummary(folders: readonly Pick<ProjectFolder, "path" | "isMain">
 /**
  * Postcondition: returns two groups. The first holds Model (model and effort, such as `Opus 5.5 Max`) and
  * Folders (the main folder's name, or the count when there are several). The second holds Schedules (count),
- * Capabilities (`enabled/total`, omitted for an archived PM), Memory (`Set` or `Empty`), Memory files (count),
+ * Capabilities (`enabled/total`, omitted for an archived PM), Memory (bytes and file or issue count, or `Empty`),
  * Worktree setup (`Configured` or `None`, only with a project), and History (change count). A value still loading is null.
  */
 export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[] {
@@ -71,10 +86,11 @@ export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[
       value: input.capabilities === null ? null : `${input.capabilities.enabled}/${input.capabilities.total}`,
     });
   }
-  second.push(
-    { page: "persona", label: "Memory", value: input.persona.text.trim() === "" ? "Empty" : "Set" },
-    { page: "memory", label: "Memory files", value: input.memoryFiles === null ? null : String(input.memoryFiles) },
-  );
+  second.push({
+    page: "memory",
+    label: "Memory",
+    value: memorySummary(input.persona, input.memoryFiles),
+  });
   if (input.hasProject) {
     second.push({
       page: "worktree",
@@ -86,7 +102,7 @@ export function infoRowsOf(input: InfoRowsInput): readonly (readonly InfoRow[])[
   return [first, second];
 }
 
-/** Postcondition: the header title of an Info page, such as `Memory files`. */
+/** Postcondition: the header title of an Info page, such as `Memory`. */
 export function infoPageTitle(page: InfoPage): string {
   return INFO_PAGE_TITLES[page];
 }

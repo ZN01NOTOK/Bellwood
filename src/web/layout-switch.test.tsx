@@ -328,13 +328,16 @@ describe("layout switch acceptance", () => {
 
   it.each(["new", "existing"])("keeps a %s memory file edit", async (kind) => {
     const { resize } = boot("#/pm/1/memory", {}, (api) => {
-      api.getPmMemoryFiles = () => ({ status: 200, body: { files: [{ name: "notes.md", bytes: 0, updatedAt: 1000 }], totalBytes: 0 } });
+      api.getMemoryTree = () => ({
+        status: 200,
+        body: { items: [{ path: "notes.md", bytes: 0, isDir: false, updatedAt: 1000 }], totalBytes: 0 },
+      });
     });
     const user = userEvent.setup();
     const existing = kind === "existing";
     await user.click(await screen.findByRole("button", { name: existing ? "Edit notes.md" : "New" }));
     const content = await screen.findByRole("textbox", { name: existing ? "notes.md content" : "Content" });
-    const name = existing ? null : screen.getByPlaceholderText("topic.md");
+    const name = existing ? null : screen.getByPlaceholderText("notes/topic.md");
     if (name !== null) await user.type(name, "decisions.md");
     await user.type(content, "Remember to review the docs");
     for (const width of ROUND_TRIPS) {

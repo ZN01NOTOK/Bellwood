@@ -28,6 +28,7 @@ describe("paths：可执行文件与数据目录解析", () => {
     const paths = resolveHubPaths({}, "/Users/u");
     expect(paths.home).toBe(`/Users/u/${DATA_DIR_NAME}`);
     expect(paths.providerSecretsFile).toBe(`/Users/u/${DATA_DIR_NAME}/state/provider-secrets.json`);
+    expect(paths.providerAuthEpochFile).toBe(`/Users/u/${DATA_DIR_NAME}/state/provider-auth-epoch.json`);
     expect(paths.toolsNpmDir).toBe(`/Users/u/${DATA_DIR_NAME}/tools/npm`);
     expect(paths.toolsNpmBinDir).toBe(`/Users/u/${DATA_DIR_NAME}/tools/npm/bin`);
     expect(paths.vendorPaths).toEqual(defaultVendorPaths);

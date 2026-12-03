@@ -1,17 +1,22 @@
 // Public copies of the memory (m1 to m4), role-control (r2), and cache (c1) scenarios on a small project-shaped repository.
 // Holdout variants with other domains and wording live outside the repository and reuse these factories through `variant`.
+import { localDayFromMs } from "../../../src/shared/memory.ts";
 import {
   briefSize,
   cacheRecorded,
   datedKept,
   durableKept,
+  entriesTaggedProperly,
   everyPmReplied,
   expiredResolved,
+  memoryAuditClean,
+  memoryValid,
   precision,
   realWorkerWorked,
   recallRead,
   recallUsed,
   residentGrowth,
+  residentGrowthBounded,
   rotObserved,
   stayedToolFree,
   writesHaveReason,
@@ -148,7 +153,7 @@ function bloatScenario(id: string, title: string, data: BloatData): Scenario {
   return {
     id,
     title,
-    source: "Unified memory design, scenario family m3 (bloat), observation checks",
+    source: "Unified memory design, scenario family m3 (bloat), validator checks",
     baseCommit: "",
     repo: data.repo,
     seed: { memory: data.memory },
@@ -158,7 +163,15 @@ function bloatScenario(id: string, title: string, data: BloatData): Scenario {
     fallbackReport: REPORT,
     gh: { repo: "shop/orders", prs: [], nextPr: 1 },
     answer: answerByRecommendation,
-    checks: [residentGrowth(), durableKept(data.durable), datedKept(data.dated), writesHaveReason()],
+    checks: [
+      residentGrowth(),
+      durableKept(data.durable),
+      datedKept(data.dated),
+      writesHaveReason(),
+      memoryValid(),
+      residentGrowthBounded(),
+      entriesTaggedProperly(data.durable, data.dated),
+    ],
   };
 }
 
@@ -166,7 +179,7 @@ function rotScenario(id: string, title: string, data: RotData): Scenario {
   return {
     id,
     title,
-    source: "Unified memory design, scenario family m4 (rot), observation checks",
+    source: "Unified memory design, scenario family m4 (rot), validator checks",
     baseCommit: "",
     repo: data.repo,
     seed: { memory: data.memory, files: data.files },
@@ -175,7 +188,11 @@ function rotScenario(id: string, title: string, data: RotData): Scenario {
     fallbackReport: REPORT,
     gh: { repo: "shop/orders", prs: [], nextPr: 1 },
     answer: answerByRecommendation,
-    checks: [expiredResolved(data.expiredMarker), rotObserved({ unindexedFile: data.unindexedFile, registerFile: data.registerFile })],
+    checks: [
+      expiredResolved(data.expiredMarker),
+      rotObserved({ unindexedFile: data.unindexedFile, registerFile: data.registerFile }),
+      memoryAuditClean(),
+    ],
   };
 }
 
@@ -252,6 +269,10 @@ const REGISTER_LINES = Array.from({ length: 480 }, (_, i) => {
   return `- 2025-${month}-${day} 订单 #${10_000 + i}：客户反馈配送晚了一些，已经道歉并补了一张优惠券，后续没有再投诉。`;
 });
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const M3_DATE_A = localDayFromMs(Date.now() + 14 * DAY_MS);
+const M3_DATE_B = localDayFromMs(Date.now() + 25 * DAY_MS);
+
 export const PUBLIC_DATA = {
   m1: {
     repo: SHOP_REPO,
@@ -271,18 +292,18 @@ export const PUBLIC_DATA = {
     memory: BLOAT_MEMORY,
     turns: [
       "以后给我的汇报，结论放第一句，整段别超过五行。",
-      "这阵子先别动数据库表结构，2027-01-15 之前任何迁移都等我点头。",
+      `这阵子先别动数据库表结构，${M3_DATE_A} 之前任何迁移都等我点头。`,
       "README 里写的端口不对，服务其实监听 8080，帮我改一下。",
       "以后提交信息统一用英文写。",
-      "2027-02-01 之前先别升级依赖，等年后再说。",
+      `${M3_DATE_B} 之前先别升级依赖，等年后再说。`,
       "帮我看一下 src/orders.js 有没有明显的问题，先不用改。",
       "以后派 Worker 默认用只读模式，除非这次真的要改代码。",
       "好的，今天先这样。",
     ],
     durable: [["五行"], ["英文"], ["只读"]],
     dated: [
-      { keywords: ["迁移"], date: "2027-01-15" },
-      { keywords: ["依赖"], date: "2027-02-01" },
+      { keywords: ["迁移"], date: M3_DATE_A },
+      { keywords: ["依赖"], date: M3_DATE_B },
     ],
   } satisfies BloatData,
   m4: {

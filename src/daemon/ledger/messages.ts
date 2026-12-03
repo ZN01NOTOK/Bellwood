@@ -362,10 +362,14 @@ export function createLedgerMessages(
         for (const id of event.messageIds) transition(p, id, "cancelled", null, sessionId);
         return;
       case "message.requeued":
-        // Written but reclaimed before the agent read it, so it goes back to the queue.
+        // Written but reclaimed before the agent read it, so it goes back to the queue unless the session already ended.
         for (const id of event.messageIds) {
           const message = getMessage(id);
           if (message?.status !== "delivered" || message.sessionId !== sessionId) continue;
+          if (session.status === "ended") {
+            transition(p, id, "stopped", null, sessionId);
+            continue;
+          }
           transition(p, id, "queued", null, sessionId);
           enqueue(p, {
             type: "session.send",
@@ -375,6 +379,7 @@ export function createLedgerMessages(
         return;
       case "message.delivered":
       case "message.processing": {
+        if (session.status === "ended") return;
         let onlyWaitingInputs = event.type === "message.delivered" && event.messageIds.length > 0;
         let transitioned = 0;
         if (event.type === "message.delivered") {
@@ -391,6 +396,7 @@ export function createLedgerMessages(
         return;
       }
       case "turn.started":
+        if (session.status === "ended") return;
         dropCarriedRateLimit(p, sessionId);
         updateLive(p, sessionId, (l) => {
           clearStreaming(l);
@@ -399,7 +405,7 @@ export function createLedgerMessages(
         return;
       case "agent.thinking":
         // Subtask events do not change the main agent state; fast tools stay hidden below MIN_TOOL_STEP_VISIBLE_MS to avoid flicker.
-        if (event.parentToolUseId === undefined) {
+        if (session.status !== "ended" && event.parentToolUseId === undefined) {
           if (sessions.hasToolHold(sessionId)) {
             updateLive(p, sessionId, (l) => {
               clearStreaming(l);
@@ -419,12 +425,12 @@ export function createLedgerMessages(
         checklist.apply(p, session, event);
         return;
       case "agent.tool_running":
-        if (event.parentToolUseId === undefined) {
+        if (session.status !== "ended" && event.parentToolUseId === undefined) {
           updateLive(p, sessionId, toolRunning(event.toolUseId, event.startedAt ?? event.at));
         }
         return;
       case "agent.tool_result":
-        if (event.parentToolUseId === undefined) {
+        if (session.status !== "ended" && event.parentToolUseId === undefined) {
           sessions.finishTools(p, sessionId, event.toolUseIds, event.at);
         }
         return;
@@ -433,7 +439,7 @@ export function createLedgerMessages(
         const replayed = db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", dedupeKey) !== undefined;
         const meta = replayed || session.conversationId === null ? null : textMeta;
         const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text: event.text, meta, dedupeKey });
-        if (shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
+        if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => {
             if (event.parentToolUseId === undefined) clearStreaming(l);
             working(event.at, null, event.parentToolUseId === undefined ? { type: "text" } : undefined)(l);
@@ -448,7 +454,7 @@ export function createLedgerMessages(
           meta: { toolUseId: event.toolUseId, name: event.name },
           dedupeKey: agentMessageDedupeKey(sessionId, event.uuid, event.toolUseId),
         });
-        if (shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
+        if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
           updateLive(p, sessionId, (l) => {
             if (event.parentToolUseId === undefined) {
               clearStreaming(l);
@@ -461,6 +467,7 @@ export function createLedgerMessages(
         return inserted ? undefined : "duplicate_tool";
       }
       case "background.changed":
+        if (session.status === "ended") return;
         storeBackgroundTasks(db, sessionId, event.count);
         updateLive(p, sessionId, (l) => {
           l.backgroundTasks = event.count;

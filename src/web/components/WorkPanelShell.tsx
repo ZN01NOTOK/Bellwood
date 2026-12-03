@@ -9,6 +9,7 @@ import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type
 import type { useShellModel } from "../shell-model.ts";
 import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
+import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { workerWorkStatusOf } from "../work-status.ts";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
@@ -126,7 +127,14 @@ export function WorkerHeaderSlot({
   );
 }
 
-function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: () => void, openFiles: (id?: number) => void) {
+function renderInfoTab(
+  model: ShellModel,
+  c: ShellContent,
+  pm: Pm,
+  onArchived: () => void,
+  openFiles: (id?: number) => void,
+  guard: (action: () => void) => void,
+) {
   const { state, current } = model;
   const entry = c.profileEntry;
   return (
@@ -140,7 +148,7 @@ function renderInfoTab(model: ShellModel, c: ShellContent, pm: Pm, onArchived: (
       renewing={entry !== undefined && isRenewing(state, entry.id)}
       page={c.profilePage}
       readOnly={isReadOnly(current.status)}
-      onNavigate={(page) => c.openProfile(pm.id, page ?? undefined)}
+      onNavigate={(page) => guard(() => c.openProfile(pm.id, page ?? undefined))}
       onBrowseFolder={openFiles}
       onArchived={onArchived}
       onTogglePin={(pinned) => c.togglePin(pm.id, pinned)}
@@ -176,55 +184,64 @@ export function PmWorkPanel({
   openFiles,
 }: WorkPanelShellProps) {
   const { navigate, current, route, hub } = model;
+  const { guard } = useUnsavedGuard();
   const mobile = layout === "page";
   const pm = c.profile;
   const pmId = pm?.id ?? c.active?.pm?.id ?? null;
 
   function closePanel() {
-    if (mobile) {
-      if (pm === null) onCloseMobile();
-      else onBack();
-      return;
-    }
-    c.toggleRail(false);
-    if (route?.view === "conversation") return;
-    if (c.active === null) c.routerSummary.onSelect();
-    else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+    guard(() => {
+      if (mobile) {
+        if (pm === null) onCloseMobile();
+        else onBack();
+        return;
+      }
+      c.toggleRail(false);
+      if (route?.view === "conversation") return;
+      if (c.active === null) c.routerSummary.onSelect();
+      else navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+    });
   }
 
   function selectTab(next: WorkPanelTab) {
-    if (next === "info") {
-      if (pmId !== null && pm === null) c.openProfile(pmId);
-    } else if (mobile && pm !== null) {
-      onSwitchMobileTab(next);
-    } else {
-      c.setWorkTab(next);
-      if (!mobile) {
-        c.toggleRail(true);
-        if (route?.view !== "conversation" && c.active !== null) {
-          navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+    guard(() => {
+      if (next === "info") {
+        if (pmId !== null && pm === null) c.openProfile(pmId);
+      } else if (mobile && pm !== null) {
+        onSwitchMobileTab(next);
+      } else {
+        c.setWorkTab(next);
+        if (!mobile) {
+          c.toggleRail(true);
+          if (route?.view !== "conversation" && c.active !== null) {
+            navigate({ view: "conversation", id: c.active.id, ...routeDeviceOf(current.key) });
+          }
         }
       }
-    }
+    });
   }
 
-  const { openAsk: focusAsk, toggleRail } = c;
+  const { openAsk: focusAsk, openWorkerConversation, toggleRail } = c;
   const openAsk = useCallback((id: number) => {
     if (layout === "page") onCloseMobile();
     if (layout === "sheet") toggleRail(false);
     focusAsk(id);
   }, [layout, onCloseMobile, toggleRail, focusAsk]);
+  const openWorker = useCallback(
+    (id: number) => guard(() => openWorkerConversation(id)),
+    [guard, openWorkerConversation],
+  );
   const keepPanelOpen = useCallback(() => toggleRail(true), [toggleRail]);
 
   const page = c.profilePage;
   const info = pm === null ? undefined : {
     label: `${pm.name}'s settings`,
-    body: renderInfoTab(model, c, pm, closePanel, openFiles),
+    body: renderInfoTab(model, c, pm, closePanel, openFiles, guard),
     detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
         title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}
         backLabel="Back to Info"
-        onBack={() => c.openProfile(pm.id)}
+        onBack={() => guard(() => c.openProfile(pm.id))}
         {...(mobile ? {} : { onClose: closePanel })}
       />
     ),
@@ -247,7 +264,7 @@ export function PmWorkPanel({
       {...(mobile ? { onBack: closePanel, backLabel: "Back to conversation" } : { onExpand: keepPanelOpen })}
       {...(onExpandedGraphChange !== undefined ? { onExpandedGraphChange } : {})}
       {...(resetExpandedNonce !== undefined ? { resetExpandedNonce } : {})}
-      onOpenWorker={c.openWorkerConversation}
+      onOpenWorker={openWorker}
       {...(onOpenGraphWorker !== undefined ? { onOpenGraphWorker } : {})}
       onOpenAsk={openAsk}
       onNeedWorkers={c.ensureWorkers}

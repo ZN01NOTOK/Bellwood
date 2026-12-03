@@ -321,7 +321,6 @@ process.exit(code);
     for (const source of [
       "src/web/components/ActiveTab.tsx",
       "src/web/components/GraphCanvas.tsx",
-      "src/web/components/StickyNoteParts.tsx",
     ]) {
       const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
       expect(plan.testFiles, source).toContain("src/web/user-blocker.test.tsx");

@@ -21,8 +21,6 @@ import { InfoTab, type InfoTabProps } from "./components/InfoTab.tsx";
 import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
-import { AccentScope } from "./lib/accent-scope.tsx";
-import { sendColorsOf } from "./lib/palette.ts";
 import { WorkStatusIcon } from "./components/WorkStatusIcon.tsx";
 import { WorkPanel, WorkPanelHeader } from "./components/WorkPanel.tsx";
 import { DeviceScope } from "./device-scope.tsx";
@@ -99,6 +97,72 @@ function makeWorker(overrides: Partial<WorkerEntry> & { conversationId: number }
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("Card #752 Overview mineral bar and filtered live white cards", () => {
+  it("renders mineral Overview without Focus active, Start, or lens, shows only running and attention white cards below, and lets completed Overview blocks open Workers", async () => {
+    const onOpenWorker = vi.fn();
+    const g = makeGraph(
+      752,
+      "Overview live filter",
+      [
+        makeNode({ key: "done_step", title: "Merged base", status: "done", workerIds: [301], sortOrder: 0 }),
+        makeNode({ key: "skip_step", title: "Skipped lint", status: "done", skipped: true, sortOrder: 1 }),
+        makeNode({ key: "run_step", title: "Build UI", status: "running", activeWorkerId: 302, workerIds: [302], sortOrder: 2 }),
+        makeNode({ key: "flag_step", title: "Flagged audit", status: "waiting", waitingFor: "pm", waitReason: "flagged", workerIds: [303, 304], sortOrder: 3 }),
+        makeNode({ key: "fail_step", title: "Failed check", status: "waiting", waitingFor: "pm", waitReason: "failed", workerIds: [305], sortOrder: 4 }),
+        makeNode({ key: "wait_step", title: "Approve ship", status: "waiting", waitingFor: "user", sortOrder: 5 }),
+        makeNode({ key: "pm_step", title: "Hold for CI", status: "waiting", waitingFor: "pm", sortOrder: 6 }),
+        makeNode({ key: "pend_step", title: "Upcoming deploy", status: "pending", sortOrder: 7 }),
+      ],
+      [
+        { fromKey: "done_step", toKey: "run_step" },
+        { fromKey: "run_step", toKey: "pend_step" },
+      ],
+    );
+    const workers = [
+      makeWorker({ conversationId: 901, workerId: 301, title: "Merged base worker", ended: true }),
+      makeWorker({ conversationId: 902, workerId: 302, title: "Build UI worker", ended: false }),
+      makeWorker({ conversationId: 903, workerId: 303, title: "Initial audit run", ended: true }),
+      makeWorker({ conversationId: 904, workerId: 304, title: "Retry audit run", ended: false, activity: "idle", tone: "flagged" }),
+    ];
+    const { container } = render(
+      <ActiveTab
+        work={activeWorkOf([g], [])}
+        workers={workers}
+        onOpenWorker={onOpenWorker}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
+    expect(screen.getByText("Overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Focus active" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(container.querySelector("[data-minimap-lens]")).toBeNull();
+    expect(container.querySelector(".sticky-note-btn")).toBeNull();
+
+    const flagBlock = container.querySelector<HTMLElement>('[data-overview-step="flag_step"]')!;
+    expect(flagBlock).not.toBeNull();
+    expect(flagBlock.style.backgroundColor).toBe("rgb(85, 118, 143)");
+
+    const liveKeys = [...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep);
+    expect(liveKeys).toEqual(["wait_step", "fail_step", "flag_step", "run_step", "pm_step"]);
+    expect(liveKeys).not.toContain("done_step");
+    expect(liveKeys).not.toContain("skip_step");
+    expect(liveKeys).not.toContain("pend_step");
+
+    fireEvent.pointerEnter(container.querySelector<HTMLElement>('[data-overview-step="done_step"]')!, { pointerType: "mouse" });
+    expect(document.body.querySelector('[data-overview-tooltip="done_step"]')).toHaveTextContent("Merged base");
+
+    fireEvent.click(container.querySelector<HTMLElement>('[data-overview-step="done_step"]')!);
+    expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(901);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 earlier Worker" }));
+    const earlierOption = await screen.findByRole("button", { name: /Open Worker #303/ });
+    expect(earlierOption).toHaveTextContent("Initial audit run");
+  });
 });
 
 describe("WorkPanelHeader", () => {
@@ -259,7 +323,7 @@ describe("ActiveTab", () => {
     expect(onExpand).toHaveBeenCalledWith(g1);
   });
 
-  it("renders narrow S1 folded sticky notes with zero Overview/Focus/Start toolbar and zero inline inspector", () => {
+  it("renders mineral Overview without Focus active, Start, or lens, hides GraphStepInspector, and filters white cards to running and needs-attention steps", () => {
     const branching = makeGraph(
       2,
       "Multi-branch workflow",
@@ -290,25 +354,26 @@ describe("ActiveTab", () => {
     );
     const canvas = container.querySelector<HTMLElement>("[data-graph-canvas]")!;
     expect(canvas).toHaveAttribute("data-graph-mode", "compact");
-    expect(container.querySelector("[data-minimap-bar]")).toBeNull();
-    expect(screen.queryByText("Overview")).toBeNull();
-    expect(screen.queryByText("Focus active")).toBeNull();
-    expect(screen.queryByText("Start")).toBeNull();
+    expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
+    expect(screen.getByText("Overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Focus active" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(container.querySelector("[data-minimap-lens]")).toBeNull();
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
 
-    expect(container.querySelector('[data-step-key="c"]')).toHaveAttribute("data-status", "flagged");
-    expect(container.querySelector('[data-step-key="d"]')).toHaveAttribute("data-status", "failed");
-    expect(container.querySelector('[data-step-key="b"] .sticky-note-shimmer-rect')).not.toBeNull();
-    const frontierRows = container.querySelectorAll("[data-frontier-key]");
-    expect(frontierRows).toHaveLength(2);
-    expect(frontierRows[0]).toHaveAttribute("data-frontier-key", "d");
-    expect(frontierRows[0]).toHaveTextContent("Failed");
-    expect(frontierRows[1]).toHaveAttribute("data-frontier-key", "c");
-    expect(frontierRows[1]).toHaveTextContent("Flagged");
-    expect(frontierRows[1]).toHaveTextContent("+1");
+    expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("data-status", "flagged");
+    expect(container.querySelector('[data-overview-step="d"]')).toHaveAttribute("data-status", "failed");
+
+    const liveCards = [...container.querySelectorAll<HTMLElement>("[data-live-step]")];
+    expect(liveCards.map((el) => el.dataset.liveStep)).toEqual(["d", "c", "b"]);
+    expect(liveCards[0]).toHaveTextContent("Failed");
+    expect(liveCards[1]).toHaveTextContent("Flagged");
+    expect(liveCards[2]).toHaveTextContent("Working");
+    expect(container.querySelector('[data-live-step="a"]')).toBeNull();
+    expect(container.querySelector('[data-live-step="e"]')).toBeNull();
   });
 
-  it("shows graph-level deliveryWatch in the frontier strip and hover popover when a step is waiting_pm", () => {
+  it("shows graph-level deliveryWatch inside the waiting_pm white card and opens the expanded pane on click", () => {
     const onExpandGraph = vi.fn();
     const g: TaskGraph = {
       ...makeGraph(
@@ -342,109 +407,78 @@ describe("ActiveTab", () => {
         onExpandGraph={onExpandGraph}
       />,
     );
-    const watchRow = container.querySelector<HTMLElement>('[data-frontier-watch="19"]')!;
-    expect(watchRow).not.toBeNull();
-    expect(watchRow).toHaveTextContent("Waiting for #19: PR #592 cloud checks");
+    const watchEl = container.querySelector<HTMLElement>('[data-frontier-watch="19"]')!;
+    expect(watchEl).not.toBeNull();
+    expect(watchEl).toHaveTextContent("Waiting for #19: PR #592 cloud checks");
+    expect(container.querySelector('[data-live-step="s1"]')).toBeNull();
+    expect(container.querySelector('[data-live-step="s3"]')).toBeNull();
+
     fireEvent.pointerEnter(screen.getByRole("button", { name: "Wait CI, waiting on PM" }), { pointerType: "mouse" });
-    const card = document.body.querySelector<HTMLElement>('[data-sticky-hover-card="s2"]')!;
-    expect(card).toHaveTextContent("Waiting for #19: PR #592 cloud checks");
-    expect(card).toHaveTextContent("Pushed patch, awaiting Windows shard");
-    fireEvent.click(watchRow);
+    expect(document.body.querySelector<HTMLElement>('[data-overview-tooltip="s2"]')).toHaveTextContent("Wait CI");
+
+    fireEvent.click(container.querySelector<HTMLElement>('[data-live-step="s2"] button.work-live-card-main')!);
     expect(onExpandGraph).toHaveBeenCalledExactlyOnceWith(g, "s2");
   });
 
-  it("renders non-red WorkStatusIcon CSS tokens, bare flag for flagged, and distinct skipped icon", () => {
+  it("renders solid mineral WorkStatusIcon tokens, PM-pastel waiting accent in chat, bare slate-blue flag for flagged, and distinct skipped icon", () => {
     const { container } = render(
       <div>
         <WorkStatusIcon status="done" />
         <WorkStatusIcon status="skipped" />
         <WorkStatusIcon status="running" />
         <WorkStatusIcon status="waiting" />
+        <WorkStatusIcon status="waiting" tone="accent" className="chat-accent" />
         <WorkStatusIcon status="flagged" />
         <WorkStatusIcon status="failed" />
       </div>,
     );
-    expect(container.querySelector('[data-status="done"] circle')).toHaveAttribute("fill", "var(--sticky-done-bg)");
-    expect(container.querySelector('[data-status="skipped"] circle')).toHaveAttribute("fill", "var(--sticky-skipped-bg)");
+    expect(container.querySelector('[data-status="done"] circle')).toHaveAttribute("fill", "#eef5f0");
+    expect(container.querySelector('[data-status="skipped"] circle')).toHaveAttribute("stroke", "#bdb4a6");
     expect(container.querySelector('[data-status="skipped"] path')).toBeTruthy();
-    expect(container.querySelector('[data-status="running"] circle')).toHaveAttribute("fill", "var(--sticky-run-bg)");
-    expect(container.querySelector('[data-status="waiting"] circle')).toHaveAttribute("fill", "var(--send)");
+    expect(container.querySelector('[data-status="running"] circle')).toHaveAttribute("stroke", "#3f3125");
+    expect(container.querySelector('[data-status="waiting"]:not(.chat-accent) circle')).toHaveAttribute("fill", "#fff4e0");
+    expect(container.querySelector('[data-status="waiting"].chat-accent circle')).toHaveAttribute("fill", "var(--send)");
+    expect(container.querySelector('[data-status="waiting"].chat-accent circle')).toHaveAttribute("stroke", "var(--send-ink)");
     expect(container.querySelector('[data-status="flagged"] circle')).toBeNull();
     const flagPaths = container.querySelectorAll('[data-status="flagged"] path');
-    expect(flagPaths[0]).toHaveAttribute("stroke", "var(--sticky-flagged-ink)");
-    expect(flagPaths[1]).toHaveAttribute("fill", "var(--sticky-flagged-flap)");
+    expect(flagPaths[0]).toHaveAttribute("stroke", "#214055");
+    expect(flagPaths[1]).toHaveAttribute("fill", "#b6cfe0");
     expect(flagPaths[1]).not.toHaveAttribute("fill-opacity");
-    expect(container.querySelector('[data-status="failed"] circle')).toHaveAttribute("fill", "var(--sticky-failed-bg)");
-    expect(container.innerHTML.toLowerCase()).not.toContain("#fff4e0");
-    expect(container.innerHTML.toLowerCase()).not.toContain("#8a4b00");
+    expect(container.querySelector('[data-status="failed"] circle')).toHaveAttribute("fill", "#faf0eb");
+    expect(container.innerHTML.toLowerCase()).not.toContain("#d92d20");
     expect(container.innerHTML).not.toContain("fill-opacity");
   });
 
-  it("renders left-aligned glyph + single-line title on wide right-rail sticky notes (including pending) and compact squares when narrow", () => {
-    const threeStep = makeGraph(
-      17,
-      "Labeled rail graph",
-      [
-        makeNode({ key: "a", title: "Audit tokens", status: "done", sortOrder: 0 }),
-        makeNode({ key: "b", title: "Implement UI", status: "running", activeWorkerId: 4, workerIds: [4], sortOrder: 1 }),
-        makeNode({ key: "c", title: "Ship build", status: "pending", sortOrder: 2 }),
-      ],
-      [
-        { fromKey: "a", toKey: "b" },
-        { fromKey: "b", toKey: "c" },
-      ],
-    );
+  it("hides the white card list when all steps are done and awaiting delivery, leaving only Overview and delivery row", () => {
+    const g: TaskGraph = {
+      ...makeGraph(
+        17,
+        "All done graph",
+        [
+          makeNode({ key: "a", title: "Audit tokens", status: "done", workerIds: [1], sortOrder: 0 }),
+          makeNode({ key: "b", title: "Skipped migration", status: "done", skipped: true, sortOrder: 1 }),
+        ],
+        [{ fromKey: "a", toKey: "b" }],
+      ),
+      readySince: 2_000,
+    };
     const { container } = render(
       <ActiveTab
-        work={activeWorkOf([threeStep], [])}
+        work={activeWorkOf([g], [])}
         workers={[]}
         onOpenWorker={vi.fn()}
         onOpenAsk={vi.fn()}
         onExpandGraph={vi.fn()}
       />,
     );
-    const noteA = container.querySelector<HTMLElement>('[data-step-key="a"]')!;
-    const noteC = container.querySelector<HTMLElement>('[data-step-key="c"]')!;
-    expect(noteA).toHaveAttribute("data-note-mode", "labeled");
-    expect(noteA).toHaveTextContent("Audit tokens");
-    expect(noteC).toHaveAttribute("data-note-mode", "labeled");
-    expect(noteC).toHaveTextContent("Ship build");
-
-    const sixStep = makeGraph(
-      18,
-      "Dense rail graph",
-      [
-        makeNode({ key: "s1", title: "Step 1", status: "done", sortOrder: 0 }),
-        makeNode({ key: "s2", title: "Step 2", status: "done", sortOrder: 1 }),
-        makeNode({ key: "s3", title: "Step 3", status: "running", sortOrder: 2 }),
-        makeNode({ key: "s4", title: "Step 4", status: "waiting", waitingFor: "pm", sortOrder: 3 }),
-        makeNode({ key: "s5", title: "Step 5", status: "pending", sortOrder: 4 }),
-        makeNode({ key: "s6", title: "Step 6", status: "pending", sortOrder: 5 }),
-      ],
-      [
-        { fromKey: "s1", toKey: "s2" },
-        { fromKey: "s2", toKey: "s3" },
-        { fromKey: "s3", toKey: "s4" },
-        { fromKey: "s4", toKey: "s5" },
-        { fromKey: "s5", toKey: "s6" },
-      ],
-    );
-    const dense = render(
-      <ActiveTab
-        work={activeWorkOf([sixStep], [])}
-        workers={[]}
-        onOpenWorker={vi.fn()}
-        onOpenAsk={vi.fn()}
-        onExpandGraph={vi.fn()}
-      />,
-    );
-    const sq = dense.container.querySelector<HTMLElement>('[data-step-key="s1"]')!;
-    expect(sq).toHaveAttribute("data-note-mode", "square");
-    expect(sq.style.width).toBe(sq.style.height);
-    expect(sq.querySelector(".sticky-note-title")).toBeNull();
+    expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
+    expect(container.querySelector("[data-live-list]")).toBeNull();
+    expect(screen.getByRole("button", { name: "Audit tokens, done" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skipped migration, skipped" })).toBeInTheDocument();
+    expect(screen.getByText("Awaiting delivery")).toBeInTheDocument();
   });
 
-  it("renders skipped steps with distinct status, aria-label, and dashed stroke while waiting stays solid", () => {
+  it("renders skipped Overview blocks with distinct mineral stone color and aria-label while hiding skipped/pending cards below", () => {
     const g = makeGraph(
       11,
       "Skip and wait graph",
@@ -469,18 +503,17 @@ describe("ActiveTab", () => {
     );
     const skippedBtn = screen.getByRole("button", { name: "Skipped migration, skipped" });
     expect(skippedBtn).toHaveAttribute("data-status", "skipped");
-    expect(skippedBtn.querySelector(".sticky-note-stroke")).toHaveAttribute("stroke-dasharray", "3 2.5");
-    const waitingBtn = screen.getByRole("button", { name: "User gate, waiting on you" });
-    expect(waitingBtn.querySelector(".sticky-note-stroke")).not.toHaveAttribute("stroke-dasharray");
-    expect(container.querySelector('[data-step-key="a"]')).toHaveAttribute("aria-label", "Done step, done");
+    expect(skippedBtn.style.backgroundColor).toBe("rgb(181, 173, 162)");
+    expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("aria-label", "Done step, done");
+    expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("aria-label", "User gate, waiting on you");
+    expect([...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep)).toEqual(["c"]);
   });
 
-  it("makes frontier +N overflow clickable to expand graph and counts waiting_pm steps without duplicating the watch row", () => {
-    const onExpandGraph = vi.fn();
+  it("shows every running and needs-attention step as its own white card without collapsing behind a frontier +N cap", () => {
     const g: TaskGraph = {
       ...makeGraph(
         12,
-        "Frontier overflow graph",
+        "All live cards graph",
         [
           makeNode({ key: "w", title: "Gate", status: "waiting", waitingFor: "user", sortOrder: 0 }),
           makeNode({ key: "r", title: "Build", status: "running", sortOrder: 1 }),
@@ -490,51 +523,56 @@ describe("ActiveTab", () => {
       ),
       deliveryWatch: { watchId: 7, body: "CI checks" },
     };
-    render(
-      <ActiveTab
-        work={activeWorkOf([g], [])}
-        workers={[]}
-        onOpenWorker={vi.fn()}
-        onOpenAsk={vi.fn()}
-        onExpandGraph={onExpandGraph}
-      />,
-    );
-    // 1 visible step row (Gate) + 1 watch row (for pm1) + 2 remaining active steps (Build, pm2) -> +2 button.
-    const moreBtn = screen.getByRole("button", { name: "Show 2 more active steps" });
-    expect(moreBtn).toHaveTextContent("+2");
-    fireEvent.click(moreBtn);
-    expect(onExpandGraph).toHaveBeenCalledExactlyOnceWith(g);
-  });
-
-  it("turns the compact mini-graph into a single tap-to-expand trigger on mobile touch shells", () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("coarse"),
-      addEventListener() {},
-      removeEventListener() {},
-    }));
-    const onExpandGraph = vi.fn();
-    const g = makeGraph(13, "Mobile mini-graph", [
-      makeNode({ key: "a", title: "Step A", status: "done", workerIds: [1], sortOrder: 0 }),
-      makeNode({ key: "b", title: "Step B", status: "running", workerIds: [2], sortOrder: 1 }),
-    ]);
     const { container } = render(
       <ActiveTab
         work={activeWorkOf([g], [])}
         workers={[]}
         onOpenWorker={vi.fn()}
         onOpenAsk={vi.fn()}
-        onExpandGraph={onExpandGraph}
+        onExpandGraph={vi.fn()}
       />,
     );
-    const stageBtn = container.querySelector<HTMLButtonElement>(".sticky-stage-touch-trigger");
-    expect(stageBtn).not.toBeNull();
-    expect(stageBtn!.querySelector("button")).toBeNull();
-    fireEvent.click(stageBtn!);
-    expect(onExpandGraph).toHaveBeenCalledExactlyOnceWith(g);
+    const keys = [...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep);
+    expect(keys).toEqual(["w", "r", "pm1", "pm2"]);
+    expect(container.querySelectorAll('[data-frontier-watch="7"]')).toHaveLength(1);
+    expect(container.querySelector('[data-live-step="pm1"] [data-frontier-watch="7"]')).toHaveTextContent(
+      "Waiting for #7: CI checks",
+    );
+  });
+
+  it("keeps Overview blocks and live white cards directly clickable on touch shells without a cover trigger", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("coarse"),
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const onOpenWorker = vi.fn();
+    const g = makeGraph(13, "Mobile Overview graph", [
+      makeNode({ key: "a", title: "Step A", status: "done", workerIds: [1], sortOrder: 0 }),
+      makeNode({ key: "b", title: "Step B", status: "running", activeWorkerId: 2, workerIds: [2], sortOrder: 1 }),
+    ]);
+    const workers = [
+      makeWorker({ conversationId: 101, workerId: 1, title: "Worker A", ended: true }),
+      makeWorker({ conversationId: 102, workerId: 2, title: "Worker B" }),
+    ];
+    const { container } = render(
+      <ActiveTab
+        work={activeWorkOf([g], workers)}
+        workers={workers}
+        onOpenWorker={onOpenWorker}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(".sticky-stage-touch-trigger")).toBeNull();
+    fireEvent.click(container.querySelector<HTMLElement>('[data-overview-step="a"]')!);
+    expect(onOpenWorker).toHaveBeenCalledWith(101);
+    fireEvent.click(container.querySelector<HTMLElement>('[data-live-step="b"] button.work-live-card-main')!);
+    expect(onOpenWorker).toHaveBeenLastCalledWith(102);
     vi.unstubAllGlobals();
   });
 
-  it("clamps StickyHoverPopover below canvas top so it never covers the graph title and clears on pointerdown", () => {
+  it("places OverviewTooltip below the Overview stage so it never occludes blocks or the Overview label, flips above bar near bottom, and clears on pointerdown", () => {
     const g = makeGraph(14, "Header guard graph", [
       makeNode({ key: "a", title: "Top step", status: "running", workerIds: [7], sortOrder: 0 }),
     ]);
@@ -550,23 +588,26 @@ describe("ActiveTab", () => {
       </aside>,
     );
     const panel = container.querySelector<HTMLElement>("aside.work-panel")!;
-    const canvas = container.querySelector<HTMLElement>("[data-graph-canvas]")!;
-    const note = screen.getByRole("button", { name: "Top step, running" });
+    const bar = container.querySelector<HTMLElement>("[data-minimap-bar]")!;
+    const stage = container.querySelector<HTMLElement>("[data-minimap-stage]")!;
+    const block = container.querySelector<HTMLElement>('[data-overview-step="a"]')!;
     vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 0, 320, 700));
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(610, 120, 300, 120));
-    vi.spyOn(note, "getBoundingClientRect").mockReturnValue(new DOMRect(640, 130, 60, 26));
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(610, 120, 300, 80));
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(610, 150, 300, 48));
+    vi.spyOn(block, "getBoundingClientRect").mockReturnValue(new DOMRect(640, 160, 40, 16));
 
-    fireEvent.pointerEnter(note, { pointerType: "mouse" });
-    const card = document.body.querySelector<HTMLElement>('[data-sticky-hover-card="a"]')!;
-    expect(card).not.toBeNull();
-    // Above note would cross above canvasTop (120), so it must flip below note.bottom (156 + 8 = 164).
-    expect(Number.parseFloat(card.style.top)).toBeGreaterThanOrEqual(156);
+    fireEvent.pointerEnter(block, { pointerType: "mouse" });
+    const tip = document.body.querySelector<HTMLElement>('[data-overview-tooltip="a"]')!;
+    expect(tip).not.toBeNull();
+    expect(tip).toHaveTextContent("Top step");
+    // Even with space above stage (150), tooltip stays below stage.bottom (198) so it never covers "Overview".
+    expect(Number.parseFloat(tip.style.top)).toBeGreaterThanOrEqual(198);
 
     fireEvent.pointerDown(document.body);
-    expect(document.body.querySelector("[data-sticky-hover-card]")).toBeNull();
+    expect(document.body.querySelector("[data-overview-tooltip]")).toBeNull();
   });
 
-  it("subtracts GraphStepInspector from TaskGraphExpandedPane, opens bound Workers directly on card click, exposes multi-worker chips, and keeps Skip reachable", async () => {
+  it("subtracts GraphStepInspector from TaskGraphExpandedPane, opens bound Workers directly on white card or Overview click, exposes multi-worker chips, and keeps Skip reachable", async () => {
     const onOpenWorker = vi.fn();
     const onNeedWorkers = vi.fn();
     const postTaskGraphSkip = vi.fn().mockResolvedValue({});
@@ -608,13 +649,14 @@ describe("ActiveTab", () => {
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
     expect(screen.queryByText("Depends on")).toBeNull();
     expect(screen.queryByText("Unlocks")).toBeNull();
+    expect(container.querySelector('[data-live-step="deploy"]')).toBeNull();
 
-    fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="review"]')!);
+    fireEvent.click(container.querySelector<HTMLElement>('[data-live-step="review"] button.work-live-card-main')!);
     expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(903);
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Show 1 earlier Worker" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open Worker #202" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Open Worker #202/ }));
     expect(onNeedWorkers).toHaveBeenCalledWith([202]);
 
     fireEvent.click(screen.getByRole("button", { name: "Skip Independent review" }));
@@ -622,13 +664,12 @@ describe("ActiveTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm skip Independent review" }));
     await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(15, "review"));
 
-    fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="deploy"]')!);
+    fireEvent.click(container.querySelector<HTMLElement>('[data-overview-step="deploy"]')!);
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
     expect(screen.queryByText("Depends on")).toBeNull();
-    expect(screen.getByRole("button", { name: "Skip Deploy release" })).toBeInTheDocument();
   });
 
-  it("shows only the latest 4/5-digit Worker ID inline plus an earlier-Workers popover and requires two-click inline Skip confirmation across all skippable variants", async () => {
+  it("shows only the latest 4/5-digit Worker ID inline plus an earlier-Workers popover with status/title and requires two-click inline Skip confirmation", async () => {
     const onOpenWorker = vi.fn();
     const onNeedWorkers = vi.fn();
     const postTaskGraphSkip = vi.fn().mockResolvedValue({});
@@ -699,13 +740,14 @@ describe("ActiveTab", () => {
       </QueryClientProvider>,
     );
 
-    const auditCard = container.querySelector<HTMLElement>('[data-step-key="audit"]')!;
-    const retryCard = container.querySelector<HTMLElement>('[data-step-key="retry"]')!;
-    const pmCard = container.querySelector<HTMLElement>('[data-step-key="pm_idle"]')!;
+    const auditCard = container.querySelector<HTMLElement>('[data-live-step="audit"]')!;
+    const retryCard = container.querySelector<HTMLElement>('[data-live-step="retry"]')!;
+    const pmCard = container.querySelector<HTMLElement>('[data-live-step="pm_idle"]')!;
+    expect(container.querySelector('[data-live-step="ship"]')).toBeNull();
 
     expect(within(auditCard).getByRole("button", { name: "Open Worker #2549" })).toBeInTheDocument();
-    expect(within(auditCard).queryByRole("button", { name: "Open Worker #2507" })).toBeNull();
-    expect(within(auditCard).queryByRole("button", { name: "Open Worker #2535" })).toBeNull();
+    expect(within(auditCard).queryByRole("button", { name: /^Open Worker #2507/ })).toBeNull();
+    expect(within(auditCard).queryByRole("button", { name: /^Open Worker #2535/ })).toBeNull();
     expect(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" })).toHaveTextContent("+2");
 
     expect(within(retryCard).getByRole("button", { name: "Open Worker #12005" })).toBeInTheDocument();
@@ -716,14 +758,16 @@ describe("ActiveTab", () => {
 
     fireEvent.click(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" }));
     expect(onOpenWorker).not.toHaveBeenCalled();
-    expect(await screen.findByRole("button", { name: "Open Worker #2507" })).toBeInTheDocument();
+    const firstBtn = await screen.findByRole("button", { name: /^Open Worker #2507/ });
+    expect(firstBtn).toHaveTextContent("First audit");
+    expect(firstBtn.querySelector('[data-status="done"]')).not.toBeNull();
     fireEvent.keyDown(document.body, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Open Worker #2507" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Open Worker #2507/ })).toBeNull());
     expect(onReturn).not.toHaveBeenCalled();
 
     fireEvent.click(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" }));
-    const olderBtn = await screen.findByRole("button", { name: "Open Worker #2507" });
-    expect(screen.getByRole("button", { name: "Open Worker #2535" })).toBeInTheDocument();
+    const olderBtn = await screen.findByRole("button", { name: /^Open Worker #2507/ });
+    expect(screen.getByRole("button", { name: /^Open Worker #2535/ })).toBeInTheDocument();
     fireEvent.click(olderBtn);
     expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(9507);
 
@@ -746,14 +790,13 @@ describe("ActiveTab", () => {
     fireEvent.click(within(auditCard).getByRole("button", { name: "Confirm skip Audit contrast" }));
     await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(31, "audit"));
 
-    fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="ship"]')!);
-    fireEvent.click(within(container.querySelector<HTMLElement>('[data-step-key="ship"]')!).getByRole("button", { name: "Skip Ship release" }));
+    fireEvent.click(within(retryCard).getByRole("button", { name: "Skip Verify matrix" }));
     expect(postTaskGraphSkip).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(container.querySelector<HTMLElement>('[data-step-key="ship"]')!).getByRole("button", { name: "Confirm skip Ship release" }));
-    await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(31, "ship"));
+    fireEvent.click(within(retryCard).getByRole("button", { name: "Confirm skip Verify matrix" }));
+    await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(31, "retry"));
   });
 
-  it("keeps 16-layer mobile compact SVG coordinate space aligned with sticky nodes without preserveAspectRatio='none'", () => {
+  it("keeps 16-layer mobile Overview SVG coordinate space aligned without preserveAspectRatio='none'", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("coarse"),
       addEventListener() {},
@@ -773,12 +816,10 @@ describe("ActiveTab", () => {
         onExpandGraph={vi.fn()}
       />,
     );
-    const svg = container.querySelector<SVGSVGElement>(".sticky-svg")!;
-    const stage = container.querySelector<HTMLElement>(".sticky-stage")!;
+    const svg = container.querySelector<SVGSVGElement>(".work-minimap-svg")!;
     expect(svg).not.toBeNull();
     expect(svg.getAttribute("preserveAspectRatio")).not.toBe("none");
-    expect(svg.getAttribute("width")).toBe(String(Number.parseFloat(stage.style.width)));
-    expect(svg.getAttribute("height")).toBe(String(Number.parseFloat(stage.style.height)));
+    expect(container.querySelectorAll("[data-overview-step]")).toHaveLength(16);
     vi.unstubAllGlobals();
   });
 
@@ -846,7 +887,7 @@ describe("ActiveTab", () => {
         if (surface === "completed") {
           fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
         }
-        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-step-key="c1"]' : '[data-step-key="s1"]')!);
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-overview-step="c1"]' : '[data-overview-step="s1"]')!);
         expect(onNeedWorkers).toHaveBeenCalledWith([101]);
 
         view.rerender(renderTree("hidden", []));
@@ -899,7 +940,7 @@ describe("ActiveTab", () => {
         if (surface === "completed") {
           fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
         }
-        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-step-key="c1"]' : '[data-step-key="s1"]')!);
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-overview-step="c1"]' : '[data-overview-step="s1"]')!);
         window.history.pushState(null, "", "/#/w/2020");
         window.dispatchEvent(new HashChangeEvent("hashchange"));
         await act(async () => { resolveLookup(); });
@@ -951,7 +992,7 @@ describe("ActiveTab", () => {
         if (surface === "completed") {
           fireEvent.click(within(view.container).getByRole("button", { name: "Pending completed, done" }));
         }
-        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-step-key="c1"]' : '[data-step-key="s1"]')!);
+        fireEvent.click(view.container.querySelector<HTMLElement>(surface === "completed" ? '[data-overview-step="c1"]' : '[data-overview-step="s1"]')!);
         await act(async () => { resolveLookup(); });
         view.rerender(renderTree([loaded101]));
         expect(onOpenWorker, `${surface}: unmatched lookup must clear pending state`).not.toHaveBeenCalled();
@@ -1070,7 +1111,7 @@ describe("ActiveTab", () => {
     expect(onOpenWorker).toHaveBeenLastCalledWith(602);
   });
 
-  it("mounts a document.body hover tooltip forwarding AccentScope --send* variables and spotlights causal links", () => {
+  it("mounts a lightweight Overview tooltip portal on mouse hover and spotlights causal links with solid opaque strokes", () => {
     const g = makeGraph(
       9,
       "Causal portal",
@@ -1095,50 +1136,40 @@ describe("ActiveTab", () => {
       ],
     );
     const { container } = render(
-      <AccentScope color="sky">
-        <ActiveTab
-          work={activeWorkOf([g], [])}
-          workers={[]}
-          onOpenWorker={vi.fn()}
-          onOpenAsk={vi.fn()}
-          onExpandGraph={vi.fn()}
-        />
-      </AccentScope>,
+      <ActiveTab
+        work={activeWorkOf([g], [])}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
     );
-    const noteB = screen.getByRole("button", { name: "Step B, flagged for PM" });
-    fireEvent.pointerEnter(noteB, { pointerType: "touch" });
-    expect(document.body.querySelector("[data-sticky-hover-card]")).toBeNull();
+    const blockB = screen.getByRole("button", { name: "Step B, flagged for PM" });
+    fireEvent.pointerEnter(blockB, { pointerType: "touch" });
+    expect(document.body.querySelector("[data-overview-tooltip]")).toBeNull();
 
-    fireEvent.pointerEnter(noteB, { pointerType: "mouse" });
-    const card = document.body.querySelector<HTMLElement>('[data-sticky-hover-card="b"]')!;
-    expect(card).not.toBeNull();
-    expect(card.parentElement).toBe(document.body);
-    const sky = sendColorsOf("sky");
-    expect(card.style.getPropertyValue("--send")).toBe(sky.rest);
-    expect(card.style.getPropertyValue("--send-hover")).toBe(sky.hover);
-    expect(card.style.getPropertyValue("--send-press")).toBe(sky.press);
-    expect(card.style.getPropertyValue("--send-ink")).toBe(sky.ink);
-    expect(card).toHaveTextContent("Step B");
-    expect(card).toHaveTextContent("Flagged for PM");
-    expect(card).toHaveTextContent("Worker #4");
-    expect(card).toHaveTextContent("Needs lease grace confirmation");
+    fireEvent.pointerEnter(blockB, { pointerType: "mouse" });
+    const tip = document.body.querySelector<HTMLElement>('[data-overview-tooltip="b"]')!;
+    expect(tip).not.toBeNull();
+    expect(tip.parentElement).toBe(document.body);
+    expect(tip).toHaveTextContent("Step B");
 
-    expect(container.querySelector('[data-step-key="b"]')).toHaveAttribute("data-causal", "focus");
-    expect(container.querySelector('[data-step-key="a"]')).toHaveAttribute("data-causal", "path");
-    expect(container.querySelector('[data-step-key="c"]')).toHaveAttribute("data-causal", "path");
-    expect(container.querySelector('[data-step-key="side"]')).not.toHaveAttribute("data-dimmed");
-    expect(container.querySelector('[data-step-key="side"]')).not.toHaveAttribute("data-causal");
-    for (const edge of container.querySelectorAll(".sticky-edge")) {
+    expect(container.querySelector('[data-overview-step="b"]')).toHaveAttribute("data-causal", "focus");
+    expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("data-causal", "path");
+    expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("data-causal", "path");
+    expect(container.querySelector('[data-overview-step="side"]')).not.toHaveAttribute("data-dimmed");
+    expect(container.querySelector('[data-overview-step="side"]')).not.toHaveAttribute("data-causal");
+    for (const edge of container.querySelectorAll(".work-minimap-svg path")) {
       expect(edge).not.toHaveAttribute("opacity");
       expect(edge).not.toHaveAttribute("data-dimmed");
     }
 
-    fireEvent.pointerLeave(noteB);
-    expect(document.body.querySelector("[data-sticky-hover-card]")).toBeNull();
+    fireEvent.pointerLeave(blockB);
+    expect(document.body.querySelector("[data-overview-tooltip]")).toBeNull();
   });
 
-  it("applies the computed narrow-panel cardW width inline on StickyHoverPopover so rendered width matches clamped placement", () => {
-    const g = makeGraph(10, "Narrow panel popover", [
+  it("clamps OverviewTooltip horizontally inside a narrow right rail so it never overflows panel bounds", () => {
+    const g = makeGraph(10, "Narrow panel tooltip", [
       makeNode({ key: "a", title: "Step A", status: "running", workerIds: [7], sortOrder: 0 }),
     ]);
     const { container } = render(
@@ -1153,17 +1184,18 @@ describe("ActiveTab", () => {
       </aside>,
     );
     const panel = container.querySelector<HTMLElement>("aside.work-panel")!;
+    const stage = container.querySelector<HTMLElement>("[data-minimap-stage]")!;
     vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 0, 250, 700));
-    const note = screen.getByRole("button", { name: "Step A, running" });
-    vi.spyOn(note, "getBoundingClientRect").mockReturnValue(new DOMRect(790, 120, 48, 26));
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(610, 120, 230, 48));
+    const block = container.querySelector<HTMLElement>('[data-overview-step="a"]')!;
+    vi.spyOn(block, "getBoundingClientRect").mockReturnValue(new DOMRect(790, 130, 48, 16));
 
-    fireEvent.pointerEnter(note, { pointerType: "mouse" });
-    const card = document.body.querySelector<HTMLElement>('[data-sticky-hover-card="a"]')!;
-    expect(card).not.toBeNull();
-    expect(card.style.width).toBe("226px");
-    const left = Number.parseFloat(card.style.left);
-    expect(left).toBeGreaterThanOrEqual(612);
-    expect(left + 226).toBeLessThanOrEqual(850 - 12);
+    fireEvent.pointerEnter(block, { pointerType: "mouse" });
+    const tip = document.body.querySelector<HTMLElement>('[data-overview-tooltip="a"]')!;
+    expect(tip).not.toBeNull();
+    const left = Number.parseFloat(tip.style.left);
+    expect(left).toBeGreaterThanOrEqual(610);
+    expect(left).toBeLessThanOrEqual(850 - 10);
   });
 
   it("jumps straight to a live sandbox approval chat card without an inspector, and expands the pane when absent", () => {
@@ -1298,7 +1330,7 @@ describe("CompletedTab", () => {
     expect(onOpenWorker).toHaveBeenCalledWith(10);
   });
 
-  it("expands a graph row into read-only folded sticky notes with hover tooltips", () => {
+  it("expands a completed graph row into a read-only Overview mineral bar with hover tooltips and zero live cards", () => {
     const items: CompletedWorkItem[] = [
       {
         kind: "graph",
@@ -1323,23 +1355,24 @@ describe("CompletedTab", () => {
 
     const trigger = screen.getByRole("button", { name: "Composer layout fix, done" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector('[data-step-key="s1"]')).toBeNull();
+    expect(container.querySelector('[data-overview-step="s1"]')).toBeNull();
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    const step1 = container.querySelector<HTMLElement>('[data-step-key="s1"]')!;
+    const step1 = container.querySelector<HTMLElement>('[data-overview-step="s1"]')!;
     expect(step1).toHaveAttribute("aria-label", "Find hotspot, done");
-    expect(container.querySelector('[data-step-key="s2"]')).toHaveAttribute("aria-label", "Implement and benchmark, done");
-    expect(container.querySelector('[data-step-key="s3"]')).toHaveAttribute("aria-label", "Independent review, done");
-    expect(container.querySelector("[data-minimap-bar]")).toBeNull();
+    expect(container.querySelector('[data-overview-step="s2"]')).toHaveAttribute("aria-label", "Implement and benchmark, done");
+    expect(container.querySelector('[data-overview-step="s3"]')).toHaveAttribute("aria-label", "Independent review, done");
+    expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
+    expect(container.querySelector("[data-live-list]")).toBeNull();
 
     fireEvent.pointerEnter(step1, { pointerType: "mouse" });
-    expect(document.body.querySelector('[data-sticky-hover-card="s1"]')).toHaveTextContent("Find hotspot");
+    expect(document.body.querySelector('[data-overview-tooltip="s1"]')).toHaveTextContent("Find hotspot");
     fireEvent.pointerLeave(step1);
 
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(container.querySelector('[data-step-key="s1"]')).toBeNull();
+    expect(container.querySelector('[data-overview-step="s1"]')).toBeNull();
   });
 
   it("exposes an Expand button on completed historical graphs and preserves skipped steps and worker entry", () => {

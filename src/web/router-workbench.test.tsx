@@ -489,10 +489,16 @@ describe("Needs You 托盘", () => {
     const routerHeader = screen.getByRole("heading", { level: 1, name: "Router" }).closest("header")!;
     expect(within(routerHeader).queryByText("4")).toBeNull();
     expect(within(routerHeader).queryByText(/Needs You/i)).toBeNull();
-    // 托盘和时间流、输入框左右对齐，桌面最高半屏（50dvh），超出在里面滚
+    // 托盘和时间流、输入框左右对齐，收敛为单一纵向滚动区（零 50dvh 嵌套滚动裁剪）
     expect(tray.className).toMatch(/chat-column/);
-    expect(tray.querySelector("[class*='max-h-[50dvh]']")).not.toBeNull();
+    expect(tray.querySelector("[class*='max-h-[50dvh]']")).toBeNull();
     expect(tray.querySelector("[class*='max-h-[45dvh]']")).toBeNull();
+    expect(tray.querySelector(".router-tray-scroll")).toBeNull();
+    const routerScroll = document.querySelector<HTMLElement>("[data-router-scroll]");
+    expect(routerScroll).not.toBeNull();
+    expect(routerScroll!.contains(tray)).toBe(true);
+    expect(routerScroll!.contains(timeline())).toBe(true);
+    expect(timeline().className).not.toContain("overflow-y-auto");
 
     // 只有第一张是卡片，其余每张一行（问题第一行截断，全文在 title）
     expect(tray.querySelectorAll("article")).toHaveLength(1);
@@ -897,17 +903,12 @@ describe("Needs You 托盘", () => {
     await openRouter();
     const tray = await screen.findByRole("region", { name: "Needs You" });
 
-    // 托盘本身不画横贯主区的线：线在对话列宽的内层；滚动区上下留出渐隐带的内边距，卡片底边不贴着裁剪边
+    // 托盘本身不画横贯主区的线：线在对话列宽的内层；与时间流共享单一纵向滚动，无内部嵌套裁剪
     expect(tray.className).not.toMatch(/\bborder-b\b/);
     expect(tray.firstElementChild!.className).toContain("border-b");
-    // 线下留 12px 空白再接时间流的视口，滚上来的字不贴着线
-    expect(tray.className).toContain("pb-3");
-    const scrollBox = tray.querySelector<HTMLElement>(".router-tray-scroll")!;
-    expect(scrollBox.className).toContain("pb-5");
-    expect(scrollBox.className).toContain("pt-2");
-    // 时间流顶边渐隐，内容上内边距和渐隐带一样高
+    expect(tray.querySelector(".router-tray-scroll")).toBeNull();
     expect(timeline().className).toContain("router-timeline");
-    expect(timeline().firstElementChild!.className).toContain("pt-8");
+    expect(timeline().className).not.toContain("overflow-y-auto");
     // 窄屏表格：最宽是消息列（长说明在列内折行，不在滚动边上切半个字），时间流里前几列短词不折；行内代码折行时两段各自带圆角
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\n\.markdown table\s*\{[^}]*max-width:\s*100%/);
@@ -969,10 +970,10 @@ describe("Needs You 托盘", () => {
     expect(tray.querySelector("[class*='max-h-[45dvh]']")).toBeNull();
     expect(tray.querySelector("[class*='max-h-[50dvh]']")).toBeNull();
     expect(tray.querySelector(".router-tray-scroll")).toBeNull();
-    const mobileScroll = document.querySelector<HTMLElement>("[data-router-mobile-scroll]");
-    expect(mobileScroll).not.toBeNull();
-    expect(mobileScroll!.contains(tray)).toBe(true);
-    expect(mobileScroll!.contains(timeline())).toBe(true);
+    const routerScroll = document.querySelector<HTMLElement>("[data-router-scroll]");
+    expect(routerScroll).not.toBeNull();
+    expect(routerScroll!.contains(tray)).toBe(true);
+    expect(routerScroll!.contains(timeline())).toBe(true);
     expect(timeline().className).toContain("chat-column");
     expect(timeline().className).not.toContain("overflow-y-auto");
 
@@ -1557,19 +1558,19 @@ describe("时间流：简报、已读、贴底和历史", () => {
     await openRouter();
     await waitFor(() => expect(turns()).toHaveLength(6));
 
-    const log = timeline();
-    const box = fakeLayout(log, { scrollHeight: 2_000, clientHeight: 400 });
-    log.scrollTop = 1_600;
-    fireEvent.scroll(log);
+    const scroller = document.querySelector<HTMLElement>("[data-router-scroll]")!;
+    const box = fakeLayout(scroller, { scrollHeight: 2_000, clientHeight: 400 });
+    scroller.scrollTop = 1_600;
+    fireEvent.scroll(scroller);
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
-    log.scrollTop = 1_000;
-    fireEvent.scroll(log);
+    scroller.scrollTop = 1_000;
+    fireEvent.scroll(scroller);
     expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
 
     box.scrollHeight = 2_200;
     await user.type(screen.getByPlaceholderText("Tell Router, or type @ to pick a project…"), "我自己发的{Enter}");
     await waitFor(() => expect(turnOf("我自己发的")).toBeInTheDocument());
-    await waitFor(() => expect(log.scrollTop).toBe(1_800));
+    await waitFor(() => expect(scroller.scrollTop).toBe(1_800));
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).toBeNull();
   });
 

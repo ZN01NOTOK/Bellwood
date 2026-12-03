@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 describe("要用户动手的提醒卡", () => {
-  it("右栏里这一步只是一个步骤节点，不出提醒卡和拍板卡；点折角便签让对话滚到那张提醒卡并高亮，不发请求", async () => {
+  it("右栏里这一步只是一个步骤节点，不出提醒卡和拍板卡；点 Overview 色块让对话滚到那张提醒卡并高亮，不发请求", async () => {
     const user = userEvent.setup();
     const originalScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
@@ -111,7 +111,7 @@ describe("要用户动手的提醒卡", () => {
     }
   });
 
-  it("点底部前沿摘要行同样让对话滚到那张提醒卡并高亮，不发请求", async () => {
+  it("点下方等待白卡同样让对话滚到那张提醒卡并高亮，不发请求", async () => {
     const user = userEvent.setup();
     const originalScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();

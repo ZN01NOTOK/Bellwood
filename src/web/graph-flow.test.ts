@@ -3,12 +3,12 @@ import type { CompletedWorkItem, TaskNode } from "../shared/index.ts";
 import {
   activeFrontierStepsOf,
   causalSetsOf,
-  compactStickyLayoutOf,
   completedFlowOf,
   edgeVisualOf,
   graphFlowOf,
   isEdgeHighlighted,
-  wideStickyLayoutOf,
+  overviewGeometryOf,
+  overviewHeightPxOf,
 } from "./graph-flow.ts";
 
 function makeNode(
@@ -95,8 +95,8 @@ describe("graphFlowOf", () => {
   });
 });
 
-describe("compactStickyLayoutOf", () => {
-  it("fits a multi-branch left-to-right DAG inside the narrow panel width with cached layout references", () => {
+describe("overviewGeometryOf & overviewHeightPxOf", () => {
+  it("fits a multi-branch left-to-right 2D DAG inside the Overview bar with mineral fills and cached references", () => {
     const flow = graphFlowOf({
       nodes: [
         makeNode("scope", { status: "done", sortOrder: 0 }),
@@ -116,119 +116,50 @@ describe("compactStickyLayoutOf", () => {
         { fromKey: "gate", toKey: "ship" },
       ],
     });
-    const layout = compactStickyLayoutOf(flow, 300);
-    expect(compactStickyLayoutOf(flow, 300)).toBe(layout);
-    expect(layout.width).toBe(300);
-    expect(layout.nodes).toHaveLength(6);
-    for (const n of layout.nodes) {
-      expect(n.x).toBeGreaterThanOrEqual(10);
+    const height = overviewHeightPxOf(flow, 16);
+    expect(height).toBeGreaterThan(46);
+    const geo = overviewGeometryOf(flow, 300, height, 6);
+    expect(overviewGeometryOf(flow, 300, height, 6)).toBe(geo);
+    expect(geo.width).toBe(300);
+    expect(geo.nodes).toHaveLength(6);
+    const byKey = new Map(geo.nodes.map((n) => [n.key, n]));
+    for (const n of geo.nodes) {
+      expect(n.x).toBeGreaterThanOrEqual(4);
       expect(n.x + n.w).toBeLessThanOrEqual(300);
+      expect(n.y).toBeGreaterThanOrEqual(0);
+      expect(n.y + n.h).toBeLessThanOrEqual(height);
     }
-    expect(layout.byKey.get("scope")!.x).toBeLessThan(layout.byKey.get("api")!.x);
-    expect(layout.byKey.get("api")!.x).toBeLessThan(layout.byKey.get("gate")!.x);
-    expect(layout.byKey.get("gate")!.x).toBeLessThan(layout.byKey.get("ship")!.x);
+    expect(byKey.get("scope")!.fill).toBe("#5a8c6c");
+    expect(byKey.get("ui")!.fill).toBe("#6e5d4e");
+    expect(byKey.get("flag")!.fill).toBe("#55768f");
+    expect(byKey.get("gate")!.fill).toBe("#c78828");
+    expect(byKey.get("ship")!.fill).toBe("#d9d2c8");
+    expect(byKey.get("scope")!.x).toBeLessThan(byKey.get("api")!.x);
+    expect(byKey.get("api")!.x).toBeLessThan(byKey.get("gate")!.x);
+    expect(byKey.get("gate")!.x).toBeLessThan(byKey.get("ship")!.x);
   });
 
-  it("uses labeled notes with scaled height when columns fit text, and switches to 1:1 compact squares when narrow", () => {
-    const threeCol = graphFlowOf({
-      nodes: [
-        makeNode("a", { title: "Build package", status: "done", sortOrder: 0 }),
-        makeNode("b", { title: "Run audit", status: "running", sortOrder: 1 }),
-        makeNode("c", { title: "Deploy release", status: "pending", sortOrder: 2 }),
-      ],
-      edges: [
-        { fromKey: "a", toKey: "b" },
-        { fromKey: "b", toKey: "c" },
-      ],
-    });
-    const wideDefault = compactStickyLayoutOf(threeCol, 360, 16);
-    expect(wideDefault.compactMode).toBe("labeled");
-    for (const n of wideDefault.nodes) {
-      expect(n.showLabel).toBe(true);
-      expect(n.w).toBeGreaterThanOrEqual(64);
-      expect(n.h).toBeGreaterThanOrEqual(28);
-    }
-
-    const wideXl = compactStickyLayoutOf(threeCol, 360, 20.5);
-    expect(wideXl.compactMode).toBe("labeled");
-    expect(wideXl.nodes[0]!.h).toBeGreaterThan(wideDefault.nodes[0]!.h);
-
-    const sixCol = graphFlowOf({
-      nodes: [
-        makeNode("s1", { status: "done", sortOrder: 0 }),
-        makeNode("s2", { status: "done", sortOrder: 1 }),
-        makeNode("s3", { status: "running", sortOrder: 2 }),
-        makeNode("s4", { status: "waiting", waitingFor: "user", sortOrder: 3 }),
-        makeNode("s5", { status: "pending", sortOrder: 4 }),
-        makeNode("s6", { status: "pending", sortOrder: 5 }),
-      ],
-      edges: [
-        { fromKey: "s1", toKey: "s2" },
-        { fromKey: "s2", toKey: "s3" },
-        { fromKey: "s3", toKey: "s4" },
-        { fromKey: "s4", toKey: "s5" },
-        { fromKey: "s5", toKey: "s6" },
-      ],
-    });
-    const narrow = compactStickyLayoutOf(sixCol, 280, 17.5);
-    expect(narrow.compactMode).toBe("square");
-    for (const n of narrow.nodes) {
-      expect(n.showLabel).toBe(false);
-      expect(n.w).toBe(n.h);
-      expect(n.w).toBeGreaterThanOrEqual(18);
-      expect(n.w).toBeLessThanOrEqual(28);
-    }
-  });
-});
-
-describe("wideStickyLayoutOf", () => {
-  it("separates multi-input target ports vertically in source y order so incoming arrowheads never overlap", () => {
-    const flow = graphFlowOf({
-      nodes: [
-        makeNode("p1", { status: "waiting", waitingFor: "pm", sortOrder: 0 }),
-        makeNode("p2", { status: "waiting", waitingFor: "pm", waitReason: "review_failed", sortOrder: 1 }),
-        makeNode("p3", { status: "running", sortOrder: 2 }),
-        makeNode("join", { status: "pending", sortOrder: 3 }),
-      ],
-      edges: [
-        { fromKey: "p1", toKey: "join" },
-        { fromKey: "p2", toKey: "join" },
-        { fromKey: "p3", toKey: "join" },
-      ],
-    });
-    const layout = wideStickyLayoutOf(flow, 16);
-    expect(wideStickyLayoutOf(flow, 16)).toBe(layout);
-    const incoming = layout.edges.filter((e) => e.toKey === "join");
-    expect(incoming).toHaveLength(3);
-    const portYs = incoming.map((e) => e.targetPortY);
-    expect(new Set(portYs).size).toBe(3);
-    const joinNode = layout.byKey.get("join")!;
-    for (const y of portYs) {
-      expect(y).toBeGreaterThan(joinNode.y);
-      expect(y).toBeLessThan(joinNode.y + joinNode.h);
-    }
-    const orderedBySource = [...incoming].sort(
-      (a, b) => layout.byKey.get(a.fromKey)!.y - layout.byKey.get(b.fromKey)!.y,
+  it("compresses long 16-step chains smoothly into 320px width with zero overlap and readable block height", () => {
+    const nodes = Array.from({ length: 16 }, (_, i) =>
+      makeNode(`s${i + 1}`, { status: i < 12 ? "done" : i === 12 ? "running" : "pending", sortOrder: i }),
     );
-    expect(orderedBySource[0]!.targetPortY).toBeLessThan(orderedBySource[1]!.targetPortY);
-    expect(orderedBySource[1]!.targetPortY).toBeLessThan(orderedBySource[2]!.targetPortY);
+    const edges = Array.from({ length: 15 }, (_, i) => ({ fromKey: `s${i + 1}`, toKey: `s${i + 2}` }));
+    const flow = graphFlowOf({ nodes, edges });
+    const h = overviewHeightPxOf(flow, 16);
+    expect(h).toBe(46);
+    const geo = overviewGeometryOf(flow, 320, h, 6);
+    for (let i = 0; i < geo.nodes.length; i++) {
+      const n = geo.nodes[i]!;
+      expect(n.h).toBeGreaterThanOrEqual(10);
+      expect(n.x + n.w).toBeLessThanOrEqual(320);
+      if (i > 0) {
+        const prev = geo.nodes[i - 1]!;
+        expect(prev.x + prev.w).toBeLessThan(n.x);
+      }
+    }
   });
 
-  it("scales wide sticky card geometry proportionally with root remPx for Compact through XL scales", () => {
-    const flow = graphFlowOf({
-      nodes: [makeNode("a", { status: "done", sortOrder: 0 }), makeNode("b", { status: "running", sortOrder: 1 })],
-      edges: [{ fromKey: "a", toKey: "b" }],
-    });
-    const compact = wideStickyLayoutOf(flow, 16);
-    const xl = wideStickyLayoutOf(flow, 20.5);
-    expect(compact.nodes[0]!.w).toBe(164);
-    expect(compact.nodes[0]!.h).toBe(66);
-    expect(xl.width).toBeGreaterThan(compact.width);
-    expect(xl.height).toBeGreaterThan(compact.height);
-    expect(xl.nodes[0]!.h).toBeGreaterThan(compact.nodes[0]!.h);
-  });
-
-  it("routes skip-column edges through an unobstructed horizontal channel without crossing intermediate cards", () => {
+  it("scales Overview height proportionally with root remPx and routes skip-column edges without crossing intermediate blocks", () => {
     const flow = graphFlowOf({
       nodes: [
         makeNode("merge", { status: "done", sortOrder: 0 }),
@@ -251,22 +182,21 @@ describe("wideStickyLayoutOf", () => {
         { fromKey: "docs_sync", toKey: "release_notes" },
       ],
     });
-    const layout = wideStickyLayoutOf(flow, 17.5);
-    const impl = layout.byKey.get("pr2_impl")!;
-    const review = layout.byKey.get("pr2_review")!;
-    const fix = layout.byKey.get("pr2_fix")!;
-    expect(review.y).toBe(impl.y);
-    expect(fix.y).toBe(impl.y);
+    const compactH = overviewHeightPxOf(flow, 16);
+    const xlH = overviewHeightPxOf(flow, 20.5);
+    expect(xlH).toBeGreaterThan(compactH);
 
-    const skipEdge = layout.edges.find((e) => e.fromKey === "docs_sync" && e.toKey === "release_notes")!;
+    const geo = overviewGeometryOf(flow, 520, compactH, 6);
+    const skipEdge = geo.edges.find((e) => e.fromKey === "docs_sync" && e.toKey === "release_notes")!;
     const match = /C[0-9.]+ [0-9.]+ [0-9.]+ ([0-9.]+) [0-9.]+ ([0-9.]+) H/.exec(skipEdge.d);
     expect(match).not.toBeNull();
     const channelY = Number(match![2]);
-    const fromCol = layout.byKey.get("docs_sync")!.col;
-    const toCol = layout.byKey.get("release_notes")!.col;
-    for (const node of layout.nodes) {
-      if (node.col <= fromCol || node.col >= toCol) continue;
-      expect(channelY < node.y - 2 || channelY > node.y + node.h + 2, `channelY=${channelY} hit ${node.key} [${node.y}, ${node.y + node.h}]`).toBe(true);
+    const byKey = new Map(geo.nodes.map((n) => [n.key, n]));
+    const fromX = byKey.get("docs_sync")!.x;
+    const toX = byKey.get("release_notes")!.x;
+    for (const node of geo.nodes) {
+      if (node.x <= fromX || node.x >= toX) continue;
+      expect(channelY < node.y || channelY > node.y + node.h).toBe(true);
     }
   });
 });

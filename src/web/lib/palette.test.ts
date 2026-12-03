@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { JELLY_COLOR_IDS, jellyColorOf } from "../../shared/slimes.ts";
+import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { accentStyleOf, avatarTileFillOf, CHART_CATEGORY_COLORS, contrastRatio, ROUTER_SEND_COLORS, sendColorsOf } from "./palette.ts";
 
 const WHITE = "#ffffff";
@@ -224,37 +225,18 @@ function resolveCssHex(expr: string, vars: Readonly<Record<string, string>>, see
   throw new Error(`Unsupported CSS color expression: ${trimmed}`);
 }
 
-describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colors + Router)", () => {
+describe("PM send-pastel chat waiting tokens and Task Graph mineral palette (24 PM colors + Router)", () => {
   const css = readFileSync("src/web/styles.css", "utf8");
   const rootMatch = /\n:root \{([\s\S]*?)\n\}/.exec(css);
   const scopedMatch = /\n\[style\*="--send"\] \{([\s\S]*?)\n\}/.exec(css);
   const rootVars = parseCssCustomProps(rootMatch?.[1] ?? "");
   const scopedVars = parseCssCustomProps(scopedMatch?.[1] ?? "");
 
-  const DERIVED_SEND_TOKENS = [
-    "--sticky-done-bg",
-    "--sticky-done-flap",
-    "--sticky-done-border",
-    "--sticky-done-ink",
-    "--sticky-run-bg",
-    "--sticky-run-flap",
-    "--sticky-run-border",
-    "--sticky-run-ink",
-    "--sticky-wait-bg",
-    "--sticky-wait-flap",
-    "--sticky-wait-border",
-    "--sticky-wait-ink",
+  const DERIVED_CHAT_SEND_TOKENS = [
     "--chat-wait-bg",
     "--chat-wait-border",
     "--chat-wait-reply-bg",
     "--chat-chosen-bg",
-    "--graph-done-bg",
-    "--graph-done-ink",
-    "--graph-running-bg",
-    "--graph-running-ink",
-    "--graph-waiting-bg",
-    "--graph-waiting-ink",
-    "--graph-waiting-border",
   ] as const;
 
   const ALL_25_PALETTES = [
@@ -262,60 +244,73 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
     ["router", ROUTER_SEND_COLORS] as const,
   ];
 
-  it("re-declares every --send-derived token inside [style*='--send'] so AccentScope and portals override :root", () => {
+  it("re-declares every --send-derived chat token inside [style*='--send'] and deletes all obsolete sticky-note CSS", () => {
     expect(rootMatch).not.toBeNull();
     expect(scopedMatch).not.toBeNull();
-    for (const prop of DERIVED_SEND_TOKENS) {
+    for (const prop of DERIVED_CHAT_SEND_TOKENS) {
       expect(rootVars[prop], `:root ${prop}`).toBeDefined();
       expect(scopedVars[prop], `[style*="--send"] ${prop}`).toBe(rootVars[prop]);
     }
     for (const themeProp of ["--color-flagged", "--color-chat-wait", "--color-chat-wait-line", "--color-chat-chosen"]) {
       expect(css, themeProp).toContain(`${themeProp}:`);
     }
+    expect(css).not.toContain("--sticky-");
+    expect(css).not.toContain(".sticky-");
+    expect(css).not.toContain(".router-tray-scroll");
   });
 
-  it("keeps static semantic tokens (flagged, waiting_pm, failed) high-contrast and ensures flagged stays non-red", () => {
+  it("keeps Task Graph mineral Overview fills and status pills high-contrast, non-red on flagged, and free of #d92d20", () => {
     const hex = (prop: string) => resolveCssHex(`var(${prop})`, rootVars);
-    const paper = hex("--graph-paper");
-    const bg = hex("--background");
-    const flaggedBorder = hex("--sticky-flagged-border");
-    const flaggedInk = hex("--sticky-flagged-ink");
+    const white = hex("--background");
 
-    expect(contrastRatio(flaggedInk, hex("--sticky-flagged-bg"))).toBeGreaterThanOrEqual(7.0);
-    expect(contrastRatio(hex("--sticky-flagged-pill-ink"), hex("--sticky-flagged-pill-bg"))).toBeGreaterThanOrEqual(7.0);
-    expect(contrastRatio(flaggedBorder, paper)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(flaggedBorder, bg)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-pm-ink"), hex("--sticky-pm-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-pending-ink"), hex("--sticky-pending-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-cancelled-ink"), hex("--sticky-cancelled-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-skipped-ink"), hex("--sticky-skipped-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(WORK_STATUS_META.done.minimapFill).toBe("#5a8c6c");
+    expect(WORK_STATUS_META.running.minimapFill).toBe("#6e5d4e");
+    expect(WORK_STATUS_META.waiting.minimapFill).toBe("#c78828");
+    expect(WORK_STATUS_META.failed.minimapFill).toBe("#c04d2b");
+    expect(WORK_STATUS_META.flagged.minimapFill).toBe("#55768f");
+    expect(WORK_STATUS_META.waiting_pm.minimapFill).toBe("#998f84");
+    expect(WORK_STATUS_META.pending.minimapFill).toBe("#d9d2c8");
+    expect(WORK_STATUS_META.cancelled.minimapFill).toBe("#ccc5bb");
+
+    const allStatuses: WorkStatus[] = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"];
+    for (const status of allStatuses) {
+      expect(WORK_STATUS_META[status].minimapFill).toMatch(/^#[0-9a-f]{6}$/);
+      expect(WORK_STATUS_META[status].minimapFill.toLowerCase()).not.toBe("#d92d20");
+    }
+
+    expect(contrastRatio(hex("--graph-done-ink"), hex("--graph-done-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--graph-skipped-ink"), hex("--graph-skipped-bg"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(hex("--sticky-failed-ink"), hex("--sticky-failed-bg"))).toBeGreaterThanOrEqual(7.0);
-    expect(contrastRatio(hex("--sticky-failed-pill-ink"), hex("--sticky-failed-pill-bg"))).toBeGreaterThanOrEqual(7.0);
+    expect(contrastRatio(hex("--graph-running-ink"), hex("--graph-running-bg"))).toBeGreaterThanOrEqual(7.0);
+    expect(contrastRatio(hex("--graph-waiting-ink"), hex("--graph-waiting-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--graph-flagged-ink"), hex("--graph-flagged-bg"))).toBeGreaterThanOrEqual(7.0);
+    expect(contrastRatio(hex("--graph-pm-ink"), hex("--graph-pm-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--graph-failed-ink"), hex("--graph-failed-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--graph-pending-ink"), hex("--graph-pending-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--graph-cancelled-ink"), hex("--graph-cancelled-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(WORK_STATUS_META.flagged.minimapFill, white)).toBeGreaterThanOrEqual(4.5);
 
     const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
-    const [fbR, , fbB] = rgb(flaggedBorder);
-    const [fiR, , fiB] = rgb(flaggedInk);
-    expect(fbB).toBeGreaterThan(fbR);
+    const [fmR, , fmB] = rgb(WORK_STATUS_META.flagged.minimapFill);
+    const [fiR, , fiB] = rgb(hex("--graph-flagged-ink"));
+    expect(fmB).toBeGreaterThan(fmR);
     expect(fiB).toBeGreaterThan(fiR);
-    expect(flaggedBorder).not.toBe(hex("--sticky-failed-bg"));
+    expect(WORK_STATUS_META.flagged.minimapFill).not.toBe(WORK_STATUS_META.failed.minimapFill);
   });
 
-  it("enforces 100% solid opaque Task Graph and sticky-note tokens, CSS rules, and SVG icons with zero opacity dimming or transparent color-mix", () => {
+  it("enforces 100% solid opaque Task Graph tokens, CSS rules, and SVG icons with zero opacity dimming or transparent mixes", () => {
     for (const [name, value] of [...Object.entries(rootVars), ...Object.entries(scopedVars)]) {
-      if (!/^--(sticky|graph|chat-wait)-/.test(name)) continue;
+      if (!/^--(graph|chat-wait)-/.test(name)) continue;
       expect(value, `${name} must not mix with transparent`).not.toMatch(/\btransparent\b/i);
       expect(value, `${name} must not use alpha rgb/rgba/hsl/hsla`).not.toMatch(/(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\//i);
     }
     expect(css).not.toContain("data-dimmed");
     expect(css).not.toContain(".work-inspector");
     expect(css).not.toContain(".work-jump-chip");
-    expect(css).not.toMatch(/\.sticky-[^{]*\{[^}]*\bopacity\s*:\s*0?\.\d+/);
-    expect(css).not.toMatch(/\.sticky-(?:note|wide|frontier)[^{]*\{[^}]*(?:(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\/)/i);
+    expect(css).not.toMatch(/\.work-(?:minimap|live|overview)[^{]*\{[^}]*\bopacity\s*:\s*0?\.\d+/);
+    expect(css).not.toMatch(/\.work-(?:minimap|live|overview)[^{]*\{[^}]*(?:(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\/)/i);
     expect(css).not.toMatch(/\[data-testid="peel-gate-card"\]\s+\.card-reply-row\s*\{[^}]*(?:(?:rgba|hsla)\(|(?:rgb|hsl)\([^)]*\/)/i);
 
     for (const file of [
-      "src/web/components/StickyNoteParts.tsx",
       "src/web/components/GraphCanvas.tsx",
       "src/web/components/WorkStatusIcon.tsx",
     ]) {
@@ -324,11 +319,12 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
       expect(source, `${file} must not use stopOpacity`).not.toMatch(/\bstopOpacity\b/);
       expect(source, `${file} must not use data-dimmed`).not.toContain("data-dimmed");
       expect(source, `${file} must not dim SVG edges with opacity`).not.toMatch(/\bopacity=\{/);
+      expect(source.toLowerCase(), `${file} must not use #d92d20`).not.toContain("#d92d20");
     }
   });
 
   it.each(ALL_25_PALETTES)(
-    "%s: passes WCAG contrast and failed-red separation across sticky notes, pills, and chat waiting cards",
+    "%s: passes WCAG contrast across chat waiting cards and settled selections",
     (_id, send) => {
       const vars: Record<string, string> = {
         ...rootVars,
@@ -340,40 +336,18 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
       };
       const hex = (prop: string) => resolveCssHex(`var(${prop})`, vars);
 
-      const paper = hex("--graph-paper");
       const fg = hex("--foreground");
       const muted = hex("--muted-foreground");
-      const failedBg = hex("--sticky-failed-bg");
-
-      const doneBg = hex("--sticky-done-bg");
-      const doneInk = hex("--sticky-done-ink");
-      const runBg = hex("--sticky-run-bg");
-      const runInk = hex("--sticky-run-ink");
-      const waitBg = hex("--sticky-wait-bg");
-      const waitFlap = hex("--sticky-wait-flap");
-      const waitBorder = hex("--sticky-wait-border");
-      const waitInk = hex("--sticky-wait-ink");
       const chatWaitBg = hex("--chat-wait-bg");
       const chatWaitReplyBg = hex("--chat-wait-reply-bg");
       const chatChosenBg = hex("--chat-chosen-bg");
 
-      expect(contrastRatio(doneInk, doneBg)).toBeGreaterThanOrEqual(7.0);
-      expect(contrastRatio(runInk, runBg)).toBeGreaterThanOrEqual(7.0);
-      expect(contrastRatio(waitInk, waitBg)).toBeGreaterThanOrEqual(7.0);
-      expect(contrastRatio(waitFlap, waitBg)).toBeGreaterThanOrEqual(2.1);
       expect(contrastRatio(fg, chatWaitBg)).toBeGreaterThanOrEqual(10.0);
       expect(contrastRatio(muted, chatWaitBg)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(fg, chatWaitReplyBg)).toBeGreaterThanOrEqual(12.0);
       expect(contrastRatio(muted, chatWaitReplyBg)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(fg, chatChosenBg)).toBeGreaterThanOrEqual(10.0);
-      expect(contrastRatio(runBg, failedBg)).toBeGreaterThanOrEqual(3.0);
-      expect(contrastRatio(waitBg, failedBg)).toBeGreaterThanOrEqual(2.6);
-      expect(contrastRatio(waitBorder, paper)).toBeGreaterThanOrEqual(5.5);
-
-      expect(contrastRatio(hex("--graph-done-ink"), hex("--graph-done-bg"))).toBeGreaterThanOrEqual(7.0);
-      expect(contrastRatio(hex("--graph-running-ink"), hex("--graph-running-bg"))).toBeGreaterThanOrEqual(7.0);
-      expect(contrastRatio(hex("--graph-waiting-ink"), hex("--graph-waiting-bg"))).toBeGreaterThanOrEqual(7.0);
-      expect(hex("--graph-waiting-border")).toMatch(/^#[0-9a-f]{6}$/);
+      expect(hex("--chat-wait-border")).toMatch(/^#[0-9a-f]{6}$/);
     },
   );
 });

@@ -3444,10 +3444,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -3470,6 +3469,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > agy 
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -3622,10 +3626,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -3648,6 +3651,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > clau
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -3800,10 +3808,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -3826,6 +3833,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > code
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -3978,10 +3990,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4004,6 +4015,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > curs
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -4156,10 +4172,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4182,6 +4197,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > deep
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -4334,10 +4354,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4360,6 +4379,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > kimi
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -4512,10 +4536,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4538,6 +4561,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > open
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。
@@ -4692,10 +4720,9 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
 直接在 shell 里运行 \`hub ...\`。**不要**在命令里写任何环境变量（hub 会自己读，写了会被权限检查拒绝），也**不要**在后面接 \`echo $?\`。传正文一律用 \`--stdin\`，原样传、不让 shell 展开：bash、zsh 用 \`--stdin <<'EOF'\`（引号不能省）；PowerShell 用单引号 here-string 管道传入：第一行写 \`$OutputEncoding = [Text.UTF8Encoding]::new($false); @'\`（不设编码的话，Windows PowerShell 5.1 会把中文等非 ASCII 字符变成问号），正文另起行，最后一行顶格写 \`'@ | hub … --stdin\`。
 
 - **派 Worker**：
-  - \`hub worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`hub worker end <编号>\`：收工（worktree 和分支留着）；\`hub worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`hub worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 20 步）、历史结论
+  - \`hub worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`hub help worker\`
+  - \`hub worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`hub worker end <编号>\`：收工；\`hub worker max-time <编号> <时长>\`：重计时
+  - \`hub worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 20 步）和历史
   - 做什么：开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。
   - 何时用：要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 200K 就收工，新派一个接手。
   - 用户看到：工作台多一张 Worker 卡片；它每干完一轮你会收到 \`【Worker #编号（标题）的汇报】\`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。
@@ -4718,6 +4745,11 @@ exports[`迁移前快照：提示词（每家 × 项目经理、Worker） > pi �
   - 做什么：你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 \`--reason\`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。
   - 何时用：用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 \`show\`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。
   - 用户看到：资料页的 Memory，用户能看、改和撤销。
+
+- **Worker 角色**：\`hub role list|show|set|remove\`，参数见 \`hub help role\`
+  - 做什么：按角色名保存一类 Worker 的记忆；派活传 \`--role <名>\` 或步骤写 \`role\`。
+  - 何时用：同类 Worker 反复守同一套规矩时；改前先 \`show\`。
+  - 用户看到：资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。
 
 - **给总助发汇报卡**：\`hub router report (--summary <摘要> | --stdin) [--file [标签=]路径...]\`
   - 做什么：给总助发一张汇报卡。

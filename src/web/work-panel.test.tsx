@@ -813,6 +813,8 @@ describe("InfoTab", () => {
       [/^Schedules\b/, "schedules"],
       [/^Capabilities\b/, "capabilities"],
       [/^Memory\b/, "memory"],
+      [/^Worker roles\b/, "roles"],
+      [/^Environment\b/, "environment"],
       [/^Worktree setup\b/, "worktree"],
       [/^History\b/, "history"],
     ] as const) {

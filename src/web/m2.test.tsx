@@ -662,7 +662,7 @@ describe("资料页", () => {
     const rowGroups = Array.from(nav.querySelectorAll<HTMLElement>("[data-info-group]"));
     expect(rowGroups.map((group) => within(group).getAllByRole("button").map((button) => button.getAttribute("aria-label")?.split(",")[0]))).toEqual([
       ["Model", "Folders"],
-      ["Schedules", "Capabilities", "Memory", "Worktree setup", "History"],
+      ["Schedules", "Capabilities", "Memory", "Worker roles", "Environment", "Worktree setup", "History"],
     ]);
     for (const title of ["Model", "Folders", "Schedules"]) {
       await openSettingsPage(user, page, new RegExp(`^${title}(?:,|$)`));

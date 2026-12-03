@@ -26,6 +26,7 @@ import {
   type ConversationId,
   type CreatePmRequest,
   type CreatePmResponse,
+  type CreateWorkerRoleRequest,
   type DeviceId,
   type DeviceInfo,
   type DevicesResponse,
@@ -66,6 +67,7 @@ import {
   type PersonaChangeId,
   type PersonaResponse,
   type PmId,
+  type MemoryEnvResponse,
   type MemoryFileResponse,
   type MemoryOwner,
   type MemoryTreeResponse,
@@ -83,11 +85,14 @@ import {
   type ProviderStatusItem,
   type ProviderSubmitAuthRequest,
   type ProvidersStatusResponse,
+  type PutMemoryEnvRequest,
+  type PutMemoryEnvResponse,
   type PutMemoryFileRequest,
   type PutMemoryFileResponse,
   type PutProjectSetupCommandRequest,
   type PutProjectSetupCommandResponse,
   type QuotaResponse,
+  type RemoveWorkerRoleResponse,
   type RenewSessionResponse,
   type ResourceCleanupResponse,
   type ResourceDecisionRequest,
@@ -112,10 +117,15 @@ import {
   type UpdateRouterSettingsRequest,
   type UpdateRouterSettingsResponse,
   type UpdateStatus,
+  type UpdateWorkerRoleRequest,
   type UserBlockerId,
   type VendorSyncApplyRequest,
   type VendorSyncApplyResponse,
   type VendorSyncPreviewResponse,
+  type WorkerRoleId,
+  type WorkerRoleMutationResponse,
+  type WorkerRoleResponse,
+  type WorkerRolesListResponse,
 } from "../shared/index.ts";
 import type { FeishuBindCodeResponse, FeishuChatPolicyRequest, FeishuChatView, FeishuCredentialsRequest, FeishuStatusView } from "../shared/feishu.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
@@ -319,6 +329,30 @@ export function createClient(device: DeviceId | null) {
       putJson<PutMemoryFileResponse>(at(API_PATHS.memoryFile(owner, path)), body),
     deleteMemoryFile: (owner: MemoryOwner, path: string) =>
       request<void>(at(API_PATHS.memoryFile(owner, path)), { method: "DELETE" }),
+    fetchMemoryEnv: (owner: MemoryOwner, signal?: AbortSignal) =>
+      request<MemoryEnvResponse>(at(API_PATHS.memoryEnv(owner)), signal ? { signal } : undefined),
+    putMemoryEnv: (owner: MemoryOwner, body: PutMemoryEnvRequest) =>
+      putJson<PutMemoryEnvResponse>(at(API_PATHS.memoryEnv(owner)), body),
+    fetchWorkerRoles: (projectId: ProjectId, options?: { includeArchived?: boolean }, signal?: AbortSignal) =>
+      request<WorkerRolesListResponse>(
+        at(API_PATHS.projectRoles(projectId, options?.includeArchived)),
+        signal ? { signal } : undefined,
+      ),
+    fetchWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, signal?: AbortSignal) =>
+      request<WorkerRoleResponse>(at(API_PATHS.projectRole(projectId, roleId)), signal ? { signal } : undefined),
+    postWorkerRole: (projectId: ProjectId, body: CreateWorkerRoleRequest) =>
+      postJson<WorkerRoleMutationResponse>(at(API_PATHS.projectRoles(projectId)), body),
+    putWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body: UpdateWorkerRoleRequest) =>
+      putJson<WorkerRoleMutationResponse>(at(API_PATHS.projectRole(projectId, roleId)), body),
+    deleteWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body?: { reason?: string }) =>
+      request<RemoveWorkerRoleResponse>(
+        at(API_PATHS.projectRole(projectId, roleId)),
+        body === undefined
+          ? { method: "DELETE" }
+          : { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+      ),
+    postRestoreWorkerRole: (projectId: ProjectId, roleId: WorkerRoleId, body?: { reason?: string }) =>
+      postJson<WorkerRoleResponse>(at(API_PATHS.projectRoleRestore(projectId, roleId)), body),
     postAddSchedule: (pmId: PmId, body: AddScheduleRequest) => postJson<ScheduleRecord>(at(API_PATHS.pmSchedules(pmId)), body),
     putScheduleEnabled: (scheduleId: ScheduleId, enabled: boolean) =>
       putJson<ScheduleRecord>(at(API_PATHS.schedule(scheduleId)), { enabled } satisfies SetScheduleEnabledRequest),

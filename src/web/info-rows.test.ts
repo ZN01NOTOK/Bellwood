@@ -6,7 +6,12 @@ import { makePersonaChange } from "./test-utils.ts";
 function baseInput(overrides: Partial<InfoRowsInput> = {}): InfoRowsInput {
   return {
     pm: { archivedAt: null },
-    persona: { text: "Keep changes small.", changes: [makePersonaChange({ id: 1 }), makePersonaChange({ id: 2 })] },
+    persona: {
+      text: "Keep changes small.",
+      changes: [makePersonaChange({ id: 1 }), makePersonaChange({ id: 2 })],
+      workerRoleCount: 2,
+      envKeyCount: 1,
+    },
     modelText: "Opus 5.5 Max",
     folders: [{ path: "/Users/me/code/payments-api", isMain: true }],
     schedules: [{ id: 1 }, { id: 2 }],
@@ -27,21 +32,31 @@ describe("infoRowsOf", () => {
     ]);
   });
 
-  it("returns Schedules, Capabilities, Memory, Worktree setup, and History in the second group", () => {
+  it("returns Schedules, Capabilities, Memory, Worker roles, Environment, Worktree setup, and History in the second group", () => {
     const [, second] = infoRowsOf(baseInput());
     expect(second).toEqual([
       { page: "schedules", label: "Schedules", value: "2" },
       { page: "capabilities", label: "Capabilities", value: "12/14" },
       { page: "memory", label: "Memory", value: "19 B, 3 files" },
+      { page: "roles", label: "Worker roles", value: "2" },
+      { page: "environment", label: "Environment", value: "1 var" },
       { page: "worktree", label: "Worktree setup", value: "Configured" },
       { page: "history", label: "History", value: "2" },
     ]);
   });
 
-  it("omits Worktree setup when the PM has no project", () => {
+  it("omits Worker roles and Worktree setup when the PM has no project", () => {
     const [, second] = infoRowsOf(baseInput({ hasProject: false, setupCommand: null }));
-    expect(second!.map((r) => r.page)).toEqual(["schedules", "capabilities", "memory", "history"]);
-    const [, withNone] = infoRowsOf(baseInput({ hasProject: true, setupCommand: null }));
+    expect(second!.map((r) => r.page)).toEqual(["schedules", "capabilities", "memory", "environment", "history"]);
+    const [, withNone] = infoRowsOf(
+      baseInput({
+        hasProject: true,
+        setupCommand: null,
+        persona: { text: "Keep changes small.", changes: [], workerRoleCount: 0, envKeyCount: 0 },
+      }),
+    );
+    expect(withNone!.find((r) => r.page === "roles")?.value).toBe("None");
+    expect(withNone!.find((r) => r.page === "environment")?.value).toBe("None");
     expect(withNone!.find((r) => r.page === "worktree")?.value).toBe("None");
   });
 
@@ -66,7 +81,7 @@ describe("infoRowsOf", () => {
 
   it("omits Capabilities for an archived PM", () => {
     const [, second] = infoRowsOf(baseInput({ pm: { archivedAt: 1_700_000_000_000 } }));
-    expect(second!.map((r) => r.page)).toEqual(["schedules", "memory", "worktree", "history"]);
+    expect(second!.map((r) => r.page)).toEqual(["schedules", "memory", "roles", "environment", "worktree", "history"]);
   });
 
   it("summarizes memory bytes, files, issues, or Empty", () => {

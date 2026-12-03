@@ -19,6 +19,7 @@ import {
   isWorkerEndLine,
   serverInfoFor,
   sessionOf,
+  systemEventOf,
   userMessageDedupeKey,
   workerEventOf,
   type Attachment,
@@ -406,8 +407,20 @@ export function applyChange(state: HubState, change: Change): HubState {
         },
         message,
       );
+      const roleChangedPmId =
+        change.type === "message.created" &&
+        message.sender === "system" &&
+        view.conversation.pmId !== null &&
+        systemEventOf(message)?.event === "worker_role.changed"
+          ? view.conversation.pmId
+          : null;
+      const personaRev =
+        roleChangedPmId === null
+          ? nextBase.personaRev
+          : { ...nextBase.personaRev, [roleChangedPmId]: (nextBase.personaRev[roleChangedPmId] ?? 0) + 1 };
       return {
         ...nextBase,
+        personaRev,
         sessions,
         conversations,
         pending: dropConfirmed(state.pending, [message]),

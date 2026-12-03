@@ -25,6 +25,8 @@ import {
   Copy as LucideCopy,
   Download as LucideDownload,
   ExternalLink as LucideExternalLink,
+  Eye as LucideEye,
+  EyeOff as LucideEyeOff,
   FileText as LucideFileText,
   Folder as LucideFolder,
   FolderMinus as LucideFolderMinus,
@@ -243,6 +245,8 @@ export const Code = smooth(LucideCode, "Code");
 export const Copy = smooth(LucideCopy, "Copy");
 export const Download = smooth(LucideDownload, "Download");
 export const ExternalLink = smooth(LucideExternalLink, "ExternalLink");
+export const Eye = smooth(LucideEye, "Eye");
+export const EyeOff = smooth(LucideEyeOff, "EyeOff");
 export const FileText = smooth(LucideFileText, "FileText");
 export const Folder = smooth(LucideFolder, "Folder");
 export const FolderMinus = smooth(LucideFolderMinus, "FolderMinus");

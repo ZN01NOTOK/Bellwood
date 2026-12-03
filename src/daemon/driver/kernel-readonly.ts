@@ -11,7 +11,7 @@ export type ReadonlySandboxEnforcement = "vendor_native" | "outer_os_sandbox";
 export type ReadonlySandboxRejectCode = "sandbox_unavailable" | "win32_mxc_unavailable";
 
 export const WIN32_READONLY_NEEDS_MXC_MESSAGE =
-  "当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持，或改用自带只读沙箱的 codex 运行此只读任务。";
+  "当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持。";
 
 export interface ReadonlyWorkerSandboxCheckInput {
   vendor: AgentVendor;
@@ -37,10 +37,8 @@ export function vendorNeedsOuterReadonlySandbox(
   vendor: AgentVendor,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  const mode = vendorSpec(vendor).capabilities.readonly;
-  if (mode === "driver") return false;
-  if (mode === "settings") return platform === "win32";
-  return true;
+  if (platform === "win32") return true;
+  return vendorSpec(vendor).capabilities.readonly === "os_sandbox";
 }
 
 export function checkReadonlyWorkerSandbox(

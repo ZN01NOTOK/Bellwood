@@ -206,6 +206,7 @@ interface VendorLaunchInput {
   hubSock?: string;
   stateDir: string;
   osSandboxed: boolean;
+  platform?: NodeJS.Platform;
   readonly?: { policy: ReadonlyPolicy; denyWrite: string[] };
   capabilities?: SessionCapabilities;
 }

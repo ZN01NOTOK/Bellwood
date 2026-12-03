@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENV_SESSION_OWNER_TAG, STDIO_DRAIN_MS, WATCH_OUTPUT_TAIL_BYTES, WATCH_OUTPUT_TAIL_LINES } from "../../shared/limits.ts";
@@ -17,7 +17,7 @@ import {
   type ReadonlySandboxInput,
   type SecretScanLimits,
 } from "../driver/write-scope.ts";
-import { makeWatchOwnerTag, spawnOwnedProcess } from "../platform/index.ts";
+import { makeWatchOwnerTag, removeTreeWithRetry, spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { credentialFreeEnv, outputTail, resolveSetupShell } from "../setup/setup.ts";
@@ -143,7 +143,7 @@ export function createWatchCommandRunner(options: WatchLaunchOptions): (job: Wat
         ...(isTransientLaunchError(error) ? { retryable: true } : {}),
       };
     } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
+      await removeTreeWithRetry(tmpDir, { repairPosixPermissions: true });
     }
   };
 }

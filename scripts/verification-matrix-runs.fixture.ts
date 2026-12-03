@@ -34,7 +34,7 @@ export const FIXTURE_METADATA: GitHubWorkflowRunMetadata = {
   path: ".github/workflows/windows.yml",
   status: "completed", conclusion: "success",
   jobs: [{
-    id: FIXTURE_JOB_ID, name: "windows (fusa-win-helper & integration)", labels: ["windows-latest"],
+    id: FIXTURE_JOB_ID, name: "windows (real-CLI mock-LLM)", labels: ["windows-latest"],
     status: "completed", conclusion: "success",
     steps: [WINDOWS_CORE_STEP, WINDOWS_MOCK_STEP].map((name) => ({ name, status: "completed", conclusion: "success" })),
   }],

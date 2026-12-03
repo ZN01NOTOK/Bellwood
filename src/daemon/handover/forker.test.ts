@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
+import { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "../../shared/hub.ts";
 import type { LaunchFiles } from "../../shared/driver.ts";
 import { AGENT_VENDORS } from "../../shared/vendors.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
@@ -43,16 +43,23 @@ describe("findForker：按 fork_ref 里记的 id 找回当初复制的那个办�
 });
 
 describe("withoutHubEnv：复制那份拿不到 hub 凭证", () => {
-  it("去掉 HUB_TOKEN、HUB_SOCK，别的照留，原对象不改", () => {
+  it("去掉 HUB_TOKEN、HUB_SESSION_GRANT、HUB_SOCK，别的照留，原对象不改", () => {
     const launch: LaunchFiles = {
       promptFile: "/p.md",
       settingsFile: "/s.json",
-      env: { [ENV_HUB_TOKEN]: "t", [ENV_HUB_SOCK]: "/run/hub.sock", PATH: "/run/bin:/usr/bin", FOO: "1" },
+      env: {
+        [ENV_HUB_TOKEN]: "t",
+        [ENV_HUB_SESSION_GRANT]: "g",
+        [ENV_HUB_SOCK]: "/run/hub.sock",
+        PATH: "/run/bin:/usr/bin",
+        FOO: "1",
+      },
       fingerprint: "fp",
     };
     const stripped = withoutHubEnv(launch);
     expect(stripped).toEqual({ ...launch, env: { PATH: "/run/bin:/usr/bin", FOO: "1" } });
     expect(launch.env[ENV_HUB_TOKEN]).toBe("t");
+    expect(launch.env[ENV_HUB_SESSION_GRANT]).toBe("g");
   });
 });
 

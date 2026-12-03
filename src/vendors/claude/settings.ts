@@ -10,10 +10,12 @@ const HUB_ALLOW_RULE = `Bash(${HUB_COMMAND}:*)`;
 export const DEFAULT_PERMISSION_MODE = "auto";
 type PermissionMode = typeof DEFAULT_PERMISSION_MODE | typeof CLAUDE_READONLY_PERMISSION_MODE;
 
-// Rules use gitignore syntax: absolute paths start with // and \ [ ] * ? are escaped.
+// Rules use gitignore syntax: absolute paths start with //, backslashes normalize to /, and [ ] * ? are escaped.
 export function stateDirDenyRule(stateDir: string): string {
-  const escaped = stateDir.replace(/\/+$/, "").replace(/[\\[\]*?]/g, "\\$&");
-  return `Edit(/${escaped}/**)`;
+  const normalized = stateDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  const escaped = normalized.replace(/[[\]*?]/g, "\\$&");
+  const prefixed = escaped.startsWith("/") ? `/${escaped}` : `//${escaped}`;
+  return `Edit(${prefixed}/**)`;
 }
 
 // All worktrees of a repo share one auto-memory dir, so Worker writes would reach the PM.
@@ -71,7 +73,10 @@ export function buildSessionSettings(input: SessionSettingsInput): SessionSettin
       ...capSettings,
     };
   }
-  const sandbox: PlainSandbox = { network: { allowUnixSockets: input.hubSock === undefined ? [] : [input.hubSock] } };
+  const platform = input.platform ?? process.platform;
+  const sandbox: PlainSandbox = {
+    network: { allowUnixSockets: platform === "win32" || input.hubSock === undefined ? [] : [input.hubSock] },
+  };
   const settings: SessionSettings = { permissions: { defaultMode: DEFAULT_PERMISSION_MODE, allow: hubAllow }, sandbox };
   if (input.role === "worker") {
     settings.permissions.deny = [...(settings.permissions.deny ?? []), stateDirDenyRule(input.stateDir)];
@@ -90,10 +95,14 @@ export function sessionEnv(role: SessionRole): Readonly<Record<string, string>> 
 export const FORK_PERMISSION_MODE = "dontAsk";
 // A whole-tool deny removes the tool from the list and breaks the prompt cache.
 export const FORK_DENY_RULES: readonly string[] = ["Edit(//**)"];
-// PreToolUse exit code 2 blocks the call and shows stderr to the model.
+// PreToolUse exit code 2 blocks the call and shows stderr to the model; base64 + node works identically across sh, cmd.exe, and pwsh.
+const FORK_DENY_MESSAGE_B64 = Buffer.from(
+  "这是复制出来只写交接的一份：不能调用任何工具，直接把交接写成这一轮的回复。\n",
+  "utf8",
+).toString("base64");
 export const FORK_DENY_ALL_HOOK = {
   matcher: "*",
-  hooks: [{ type: "command", command: "echo '这是复制出来只写交接的一份：不能调用任何工具，直接把交接写成这一轮的回复。' >&2; exit 2" }],
+  hooks: [{ type: "command", command: `node -e "process.stderr.write(Buffer.from('${FORK_DENY_MESSAGE_B64}','base64'));process.exit(2)"` }],
 } as const;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

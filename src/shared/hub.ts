@@ -35,7 +35,7 @@ import { LEDGER_ERROR_HTTP_STATUS } from "./ledger.ts";
 import { HUB_COMMAND } from "./names.ts";
 import type { LedgerErrorCode } from "./ledger.ts";
 
-export { ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub-env.ts";
+export { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN } from "./hub-env.ts";
 
 // Windows PowerShell 5.1 pipes text to native programs as ASCII unless $OutputEncoding says otherwise, so CJK arrives as "?".
 export const POWERSHELL_UTF8_PIPE = "$OutputEncoding = [Text.UTF8Encoding]::new($false)";

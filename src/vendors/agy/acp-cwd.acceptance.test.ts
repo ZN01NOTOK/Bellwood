@@ -284,8 +284,23 @@ describe("Antigravity ACP cwd acceptance tests (fail before implementation)", ()
 
     const winHooks = buildAgyWorkspaceHooks({ readonly: false, platform: "win32" });
     const winJson = JSON.stringify(winHooks);
-    expect(winJson).toContain("echo ");
+    expect(winJson).toContain("node -e ");
+    expect(winJson).not.toContain("echo ");
     expect(winJson).not.toContain("printf ");
+
+    const hooksDir = join(tempDir("agy-win-hooks-"), "hooks with spaces");
+    const winStaticHooks = buildAgyWorkspaceHooks({ readonly: true, capabilities: caps, hooksDir, platform: "win32" });
+    const winStaticCmds = Object.values(winStaticHooks).flatMap((group) =>
+      ((group as { PreToolUse: Array<{ hooks: Array<{ command: string }> }> }).PreToolUse ?? []).flatMap((rule) =>
+        rule.hooks.map((h) => h.command),
+      ),
+    );
+    expect(winStaticCmds.length).toBeGreaterThanOrEqual(4);
+    for (const cmd of winStaticCmds) {
+      expect(cmd.startsWith("node ")).toBe(true);
+      expect(cmd).toContain(".mjs");
+      expect(cmd.startsWith('"')).toBe(false);
+    }
   });
 
   it("S4c: extractAgyAcpMcpTool + decideAcpPermission rejects write-capable MCP calls and approves readOnlyHint calls on read-only Workers", async () => {

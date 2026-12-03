@@ -36,8 +36,15 @@ export function resolveDeepSeekHome(
   userHome: string = homedir(),
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  const configured = env.DSH_HOME?.trim();
-  return configured ? configured : joinByStyle(userHome, DEEPSEEK_HOME_REL);
+  const direct = env.DSH_HOME?.trim();
+  if (direct) return direct;
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === "dsh_home") {
+      const trimmed = v?.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return joinByStyle(userHome, DEEPSEEK_HOME_REL);
 }
 
 export const installCommand: VendorPathsModule["installCommand"] = "npm install -g @deepseek-ai/dsh@0.2.2-rc.1";

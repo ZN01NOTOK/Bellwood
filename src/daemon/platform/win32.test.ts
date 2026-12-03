@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,10 @@ import {
 import { installHubShim } from "../agent-api/shim.ts";
 import { buildChildEnv } from "../driver/protocol.ts";
 import { buildWindowsExplorerInvocation } from "../open-file.ts";
+import { resolveInteractiveShell } from "./pty.ts";
+import { buildWin32MxcRunnerConfig } from "./win32/mxc-readonly.ts";
+import { buildContainerEnv } from "./win32/mxc-runner.ts";
+import { createBrowserCaptureSession } from "../../vendors/_common/setup/browser-capture.ts";
 import { resolveSetupShell } from "../setup/setup.ts";
 import {
   FUSA_MANAGED_COPY_MARKER,
@@ -33,9 +37,11 @@ import {
   WIN32_KEEP_AWAKE_BIN,
   WindowsCmdLineBreakError,
   WindowsPowerShellScriptUnsupportedError,
+  allowWin32NamedPipeUserAccess,
   buildWindowsCmdShimCommandLine,
   createDirectoryLinkOrManagedCopySync,
   createSleepInhibitor,
+  hardenWin32PrivateDirAcl,
   isCrossPlatformAbsolutePath,
   isPathInsideOrEqual,
   isPathStrictlyInside,
@@ -274,6 +280,11 @@ describe("Windows 路径比较键、IPC 命名管道与 6 家厂商路径解析"
 
     // 跨语言（TS <-> Rust fusa-supervisor）100% 对齐的固定 <hash12> 对拍向量（盘符大小写、正反斜杠、末尾斜杠、空格与中文）
     expect(dataDirPipeHash("C:\\Users\\Alice\\.agent-hub")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\C:\\Users\\Alice\\.agent-hub")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\c:\\users\\alice\\.agent-hub\\")).toBe("6e74bd83902c");
+    expect(dataDirPipeHash("\\\\?\\UNC\\server\\share\\.agent-hub")).not.toBe(
+      dataDirPipeHash("UNC\\server\\share\\.agent-hub"),
+    );
     expect(dataDirPipeHash("c:\\users\\alice\\.agent-hub\\")).toBe("6e74bd83902c");
     expect(dataDirPipeHash("C:/Users/Alice/.agent-hub///")).toBe("6e74bd83902c");
     expect(dataDirPipeHash("D:\\Fusa Data\\hub-home\\")).toBe("f80e5ce8634e");
@@ -372,6 +383,143 @@ describe("文件安全打开、重试与目录链接回退（fs-safe）", () => 
     ).rejects.toThrow("占用进程：MSBuild.exe (PID 9876)");
     expect(rmPasses).toBe(3);
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "removeTreeWithRetry: preserves default EACCES on 0o555 dirs and repairs owned 0o100/0o500/0o000 dirs without following symlinks when opted in",
+    async () => {
+      const root = makeTempDir("remove-tree-posix-");
+      const defaultDir = join(root, "default-555");
+      const defaultSub = join(defaultDir, "pkg");
+      mkdirSync(defaultSub, { recursive: true });
+      writeFileSync(join(defaultSub, "index.js"), "module.exports = 1;\n");
+      chmodSync(defaultSub, 0o555);
+
+      const repairedDir = join(root, "repair-root");
+      const scmemDir = join(repairedDir, "bw-scmem-abcdef0123");
+      const nestedOuter = join(repairedDir, "outer-000");
+      const nestedInner = join(nestedOuter, "inner-500");
+      const externalDir = join(root, "external-500");
+      mkdirSync(scmemDir, { recursive: true });
+      writeFileSync(join(scmemDir, "secret.txt"), "x");
+      mkdirSync(nestedInner, { recursive: true });
+      writeFileSync(join(nestedInner, "file.txt"), "y");
+      mkdirSync(externalDir, { recursive: true });
+      writeFileSync(join(externalDir, "keep.txt"), "intact");
+      symlinkSync(externalDir, join(repairedDir, "ext-link"));
+      symlinkSync(externalDir, join(nestedInner, "deep-link"));
+
+      const topLink = join(root, "top-level-link");
+      symlinkSync(externalDir, topLink);
+
+      chmodSync(externalDir, 0o500);
+      chmodSync(scmemDir, 0o100);
+      chmodSync(nestedInner, 0o500);
+      chmodSync(nestedOuter, 0o000);
+      chmodSync(repairedDir, 0o000);
+
+      try {
+        await expect(removeTreeWithRetry(defaultDir)).rejects.toMatchObject({ code: "EACCES" });
+        await expect(removeTreeWithRetry(defaultDir, { repairPosixPermissions: false })).rejects.toMatchObject({ code: "EACCES" });
+        expect(existsSync(join(defaultSub, "index.js"))).toBe(true);
+
+        await removeTreeWithRetry(repairedDir, { repairPosixPermissions: true });
+        expect(existsSync(repairedDir)).toBe(false);
+        expect(existsSync(join(externalDir, "keep.txt"))).toBe(true);
+        expect(lstatSync(externalDir).mode & 0o777).toBe(0o500);
+
+        await removeTreeWithRetry(topLink, { repairPosixPermissions: true });
+        expect(existsSync(topLink)).toBe(false);
+        expect(existsSync(join(externalDir, "keep.txt"))).toBe(true);
+        expect(lstatSync(externalDir).mode & 0o777).toBe(0o500);
+      } finally {
+        for (const p of [defaultSub, repairedDir, scmemDir, nestedOuter, nestedInner, externalDir]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "removeTreeWithRetry: refuses to follow symlinks via trailing slashes or dot segments while still removing real trailing-slash dirs",
+    async () => {
+      const root = makeTempDir("remove-tree-trailing-slash-");
+      const external500 = join(root, "external-500");
+      const external000 = join(root, "external-000");
+      const external700 = join(root, "external-700");
+      mkdirSync(join(external500, "sub"), { recursive: true });
+      writeFileSync(join(external500, "keep.txt"), "intact-500");
+      mkdirSync(join(external000, "sub"), { recursive: true });
+      writeFileSync(join(external000, "keep.txt"), "intact-000");
+      mkdirSync(external700, { recursive: true });
+      writeFileSync(join(external700, "keep.txt"), "intact-700");
+
+      const link500 = join(root, "link-500");
+      const link000 = join(root, "link-000");
+      const link700 = join(root, "link-700");
+      symlinkSync(external500, link500);
+      symlinkSync(external000, link000);
+      symlinkSync(external700, link700);
+
+      const realDir = join(root, "real-500");
+      mkdirSync(realDir, { recursive: true });
+      writeFileSync(join(realDir, "temp.txt"), "ok");
+
+      const defaultReal555 = join(root, "default-real-555");
+      mkdirSync(defaultReal555, { recursive: true });
+      writeFileSync(join(defaultReal555, "stay.txt"), "stay");
+
+      chmodSync(external500, 0o500);
+      chmodSync(external000, 0o000);
+      chmodSync(realDir, 0o500);
+      chmodSync(defaultReal555, 0o555);
+
+      try {
+        for (const candidate of [
+          `${link500}/`,
+          `${link500}///`,
+          `${link500}/.`,
+          `${link500}/./`,
+          `${link000}/`,
+          `${link000}///`,
+          `${link000}/.`,
+          `${link700}/`,
+          `${link700}///`,
+          `${link700}/.`,
+        ]) {
+          await expect(removeTreeWithRetry(candidate, { repairPosixPermissions: true })).rejects.toMatchObject({
+            code: "ELOOP",
+          });
+        }
+        await expect(removeTreeWithRetry(`${link500}/sub/..`, { repairPosixPermissions: true })).rejects.toMatchObject({
+          code: "EINVAL",
+        });
+
+        expect(lstatSync(external500).mode & 0o777).toBe(0o500);
+        expect(lstatSync(external000).mode & 0o777).toBe(0o000);
+        expect(readFileSync(join(external500, "keep.txt"), "utf8")).toBe("intact-500");
+        expect(readFileSync(join(external700, "keep.txt"), "utf8")).toBe("intact-700");
+        chmodSync(external000, 0o700);
+        expect(readFileSync(join(external000, "keep.txt"), "utf8")).toBe("intact-000");
+        chmodSync(external000, 0o000);
+
+        await removeTreeWithRetry(`${realDir}/`, { repairPosixPermissions: true });
+        expect(existsSync(realDir)).toBe(false);
+
+        await expect(removeTreeWithRetry(`${defaultReal555}/`)).rejects.toMatchObject({ code: "EACCES" });
+        expect(existsSync(join(defaultReal555, "stay.txt"))).toBe(true);
+      } finally {
+        for (const p of [external500, external000, external700, realDir, defaultReal555]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
 
   it("createDirectoryLinkOrManagedCopySync：网络/UNC 或不支持 junction 时回退生成带 .fusa-managed 的受控副本", () => {
     const dir = makeTempDir("managed-copy-");
@@ -679,6 +827,124 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
       expect(stdout.trim().split(/\r?\n/)).toEqual(["cred-rev", "--exact", "gemini:antigravity"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hardenWin32PrivateDirAcl and allowWin32NamedPipeUserAccess surface real helper stderr via onError", () => {
+    const dir = makeTempDir("fusa-acl-err-");
+    const missingErrors: string[] = [];
+    expect(
+      hardenWin32PrivateDirAcl(dir, dir, {
+        env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        exists: () => false,
+        onError: (msg) => missingErrors.push(msg),
+      }),
+    ).toBe(false);
+    expect(missingErrors[0]).toContain("fusa-run.exe not found");
+
+    const pipeErrors: string[] = [];
+    expect(
+      allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
+        env: { AGENT_HUB_WIN_HELPERS: join(dir, "missing") },
+        exists: () => false,
+        onError: (msg) => pipeErrors.push(msg),
+      }),
+    ).toBe(false);
+    expect(pipeErrors[0]).toContain("fusa-run.exe not found");
+
+    if (process.platform === "win32") {
+      const blockingFile = join(dir, "blocking-file");
+      writeFileSync(blockingFile, "x");
+      const realDirErrors: string[] = [];
+      expect(
+        hardenWin32PrivateDirAcl(dir, join(blockingFile, "child"), {
+          onError: (msg) => realDirErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(realDirErrors[0]).toContain("acl harden");
+      expect(realDirErrors[0]).toMatch(/exit=\d+|not found/u);
+
+      const realPipeErrors: string[] = [];
+      expect(
+        allowWin32NamedPipeUserAccess(`\\\\.\\pipe\\fusa-missing-acl-${process.pid}`, {
+          onError: (msg) => realPipeErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(realPipeErrors[0]).toContain("acl allow-pipe");
+      expect(realPipeErrors[0]).toMatch(/exit=\d+|not found/u);
+    } else {
+      const helperDir = join(dir, "helpers");
+      mkdirSync(helperDir, { recursive: true });
+      const failingHelper = join(helperDir, "fusa-run.exe");
+      writeFileSync(failingHelper, "#!/bin/sh\necho 'WIN32_ACL_ACCESS_DENIED_SENTINEL' >&2\nexit 5\n", { mode: 0o755 });
+      chmodSync(failingHelper, 0o755);
+
+      const stderrErrors: string[] = [];
+      expect(
+        hardenWin32PrivateDirAcl(dir, dir, {
+          env: { AGENT_HUB_WIN_HELPERS: helperDir },
+          onError: (msg) => stderrErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(stderrErrors[0]).toContain("WIN32_ACL_ACCESS_DENIED_SENTINEL");
+      expect(stderrErrors[0]).toContain("exit=5");
+
+      const pipeStderrErrors: string[] = [];
+      expect(
+        allowWin32NamedPipeUserAccess("\\\\.\\pipe\\fusa-test", {
+          env: { AGENT_HUB_WIN_HELPERS: helperDir },
+          onError: (msg) => pipeStderrErrors.push(msg),
+        }),
+      ).toBe(false);
+      expect(pipeStderrErrors[0]).toContain("WIN32_ACL_ACCESS_DENIED_SENTINEL");
+      expect(pipeStderrErrors[0]).toContain("exit=5");
+    }
+  });
+
+  it("installHubShim('win32') honors custom env AGENT_HUB_WIN_HELPERS", () => {
+    const dir = makeTempDir("fusa-shim-env-");
+    const helpersDir = join(dir, "helpers");
+    const binDir = join(dir, "run", "bin");
+    mkdirSync(helpersDir, { recursive: true });
+    writeFileSync(join(helpersDir, "hub.exe"), "CUSTOM_ENV_HUB_EXE");
+
+    const target = installHubShim({
+      binDir,
+      platform: "win32",
+      env: { AGENT_HUB_WIN_HELPERS: helpersDir },
+    });
+    expect(readFileSync(target, "utf8")).toBe("CUSTOM_ENV_HUB_EXE");
+  });
+
+  it("V-10: Windows env dedup, MXC ownSandboxOffArgs dedup, PTY case-insensitive env, and browser-capture applyEnv", () => {
+    const merged = buildContainerEnv({ Path: "C:\\Windows", HUB_SOCK: "\\\\.\\pipe\\old" }, { PATH: "C:\\Bin", hub_sock: "\\\\.\\pipe\\new" }, "win32");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "path")).toEqual(["PATH"]);
+    expect(merged.PATH).toBe("C:\\Bin");
+    expect(Object.keys(merged).filter((k) => k.toLowerCase() === "hub_sock")).toEqual(["hub_sock"]);
+
+    const mxcCfg = buildWin32MxcRunnerConfig(
+      { command: "C:\\bin\\codex.exe", args: ["--sandbox", "danger-full-access", "app-server"] },
+      { tmpDir: "C:\\tmp", writableDirs: [], secretPaths: [] },
+      { ownSandboxOffArgs: ["--sandbox", "danger-full-access"], driveRoots: ["C:\\"], exists: () => false },
+    );
+    expect(mxcCfg.args).toEqual(["--sandbox", "danger-full-access", "app-server"]);
+
+    const shell = resolveInteractiveShell(
+      { SYSTEMROOT: "D:\\Win", PROGRAMFILES: "D:\\Programs", COMSPEC: "D:\\Win\\System32\\cmd.exe" },
+      "win32",
+      (p) => p === "D:\\Programs\\PowerShell\\7\\pwsh.exe",
+    );
+    expect(shell.program).toBe("D:\\Programs\\PowerShell\\7\\pwsh.exe");
+
+    const capture = createBrowserCaptureSession({ onUrl: () => {}, platform: "win32" });
+    try {
+      const env = capture.applyEnv({ browser: "old-browser", node_options: "--max-old-space-size=2048" }, { fakeNodeTty: true });
+      expect(Object.keys(env).filter((k) => k.toLowerCase() === "browser")).toEqual(["BROWSER"]);
+      expect(Object.keys(env).filter((k) => k.toLowerCase() === "node_options")).toEqual(["NODE_OPTIONS"]);
+      expect(env.NODE_OPTIONS).toContain("--max-old-space-size=2048");
+      expect(env.NODE_OPTIONS).toContain("--require");
+    } finally {
+      capture.dispose();
     }
   });
 });

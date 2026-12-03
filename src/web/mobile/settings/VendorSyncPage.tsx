@@ -1,28 +1,19 @@
 import { Loader2 } from "../../ui/icons.ts";
-import type { VendorSyncVendorBadge } from "../../../shared/index.ts";
 import { HostBoundNote } from "../../components/HostBoundNote.tsx";
 import { ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "../../components/SettingsList.tsx";
-import { VENDOR_STATUS_LABELS, visibleMcpVendorBadges, type VendorSyncModel } from "../../settings-model.ts";
+import { useVendorSyncConfirm, VendorSyncBadges } from "../../components/VendorSyncSettings.tsx";
+import type { VendorSyncModel } from "../../settings-model.ts";
+import {
+  formatVendorSyncRemovalConfirm,
+  mcpSyncDisplayBadges,
+  skillSyncDisplayBadges,
+  skillWillBeRemovedOnSync,
+} from "../../vendor-sync-view.ts";
 import { Button } from "../../ui/button.tsx";
 import { DRAWER_BUTTON } from "./SettingsDrawer.tsx";
 import { SwitchRow } from "./SettingsNavRow.tsx";
 
 const CHIP = "rounded-xs bg-panel px-2 py-0.5 text-xs text-muted-foreground";
-
-function VendorBadges({ badges }: { badges: readonly VendorSyncVendorBadge[] }) {
-  if (badges.length === 0) return null;
-  return (
-    <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-      {badges.map((badge) => (
-        <span key={badge.vendor} className="inline-flex items-center gap-1.5 rounded-xs bg-panel px-2.5 py-0.5 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{badge.label}</span>
-          <span>{VENDOR_STATUS_LABELS[badge.status]}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
 const Removed = () => <span className="text-xs text-danger">Will be removed on sync</span>;
 
 export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
@@ -34,7 +25,7 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
           <p className="text-minor leading-snug text-muted-foreground">{summary}</p>
           <Button variant={preview === null ? "default" : "outline"} className={DRAWER_BUTTON} disabled={scanning || applying} onClick={previewVendorSync}>
             {scanning && <Loader2 aria-hidden="true" />}
-            {scanning ? "Scanning…" : "Scan…"}
+            {scanning ? "Scanning…" : preview !== null ? "Rescan" : "Scan…"}
           </Button>
           {scanError && <RowError error={scanError} />}
         </div>
@@ -57,7 +48,7 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
                   <span className="flex flex-col gap-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className={`${CHIP} font-mono`}>{item.transport}</span>
-                      <span className="font-mono text-xs break-all">{item.maskedTarget}</span>
+                      <span className="font-mono text-xs break-words [overflow-wrap:anywhere]">{item.maskedTarget}</span>
                     </span>
                     {item.maskedAuth.length > 0 && (
                       <span className="flex flex-wrap items-center gap-1.5">
@@ -70,7 +61,7 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
                     )}
                     {item.hostBound && <HostBoundNote hostBound={item.hostBound} />}
                     {!checked && !item.hostBound && <Removed />}
-                    <VendorBadges badges={visibleMcpVendorBadges(item, checked)} />
+                    <VendorSyncBadges badges={mcpSyncDisplayBadges(item, checked)} />
                   </span>
                 }
               />
@@ -83,6 +74,7 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
         <SettingsGroup title="Skills">
           {preview.skills.map((item) => {
             const checked = checkedSkills.has(item.key);
+            const willRemove = skillWillBeRemovedOnSync(item);
             return (
               <SwitchRow
                 key={item.key}
@@ -94,10 +86,10 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
                   <span className="flex flex-col gap-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className={CHIP}>{item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")}</span>
-                      <span className="font-mono text-xs break-all">{item.sourcePath}</span>
+                      <span className="font-mono text-xs break-words [overflow-wrap:anywhere]">{item.sourcePath}</span>
                     </span>
-                    {!checked && <Removed />}
-                    <VendorBadges badges={item.vendors} />
+                    {!checked && (willRemove ? <Removed /> : <span className="text-xs text-muted-foreground">Skipped on sync</span>)}
+                    <VendorSyncBadges badges={skillSyncDisplayBadges(item, checked)} />
                   </span>
                 }
               />
@@ -129,14 +121,28 @@ export function VendorSyncPage({ vendor }: { vendor: VendorSyncModel }) {
 }
 
 export function VendorSyncFooter({ vendor }: { vendor: VendorSyncModel }) {
+  const { removals, confirming, requestSync, confirmSync, cancelConfirm } = useVendorSyncConfirm(vendor);
   if (vendor.preview === null) return null;
   return (
     <>
       {vendor.applyError && <RowError error={vendor.applyError} />}
-      <Button className={DRAWER_BUTTON} disabled={vendor.applying || !vendor.hasSyncableItems} onClick={vendor.applyVendorSync}>
-        {vendor.applying && <Loader2 aria-hidden="true" />}
-        Sync
-      </Button>
+      {confirming ? (
+        <div className="grid grid-cols-1 gap-2">
+          <p className="text-center text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</p>
+          <Button type="button" variant="destructive" className={DRAWER_BUTTON} disabled={vendor.applying} onClick={confirmSync}>
+            {vendor.applying && <Loader2 aria-hidden="true" />}
+            Remove & sync
+          </Button>
+          <Button type="button" variant="outline" className={DRAWER_BUTTON} disabled={vendor.applying} onClick={cancelConfirm}>
+            Cancel
+          </Button>
+        </div>
+      ) : (
+        <Button type="button" className={DRAWER_BUTTON} disabled={vendor.applying || !vendor.hasSyncableItems} onClick={requestSync}>
+          {vendor.applying && <Loader2 aria-hidden="true" />}
+          Sync
+        </Button>
+      )}
     </>
   );
 }

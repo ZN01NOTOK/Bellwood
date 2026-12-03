@@ -1,5 +1,5 @@
 import { Blocks, Cable, MessageSquare, Monitor, Server, Settings, Shield, X, type Icon } from "../ui/icons.ts";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ComputerRenameApi } from "../settings-drafts.ts";
 import type { NotifySettings } from "../notify.ts";
@@ -74,6 +74,7 @@ export function SettingsDialog({
   const sections = SECTIONS.filter((s) => s.id !== "computers" || devices !== null);
   const effectiveSection = section ?? (devices === null ? "general" : "computers");
   const resourcesSummary = useCachedResourcesSummary();
+  const mousedownWasActiveRef = useRef<boolean | null>(null);
 
   const content: Record<SettingsDialogSection, ReactNode> = {
     general: (
@@ -138,6 +139,16 @@ export function SettingsDialog({
                 <TabsTrigger
                   key={id}
                   value={id}
+                  onMouseDownCapture={() => {
+                    mousedownWasActiveRef.current = effectiveSection === id;
+                  }}
+                  onClick={() => {
+                    const wasActive = mousedownWasActiveRef.current ?? effectiveSection === id;
+                    mousedownWasActiveRef.current = null;
+                    if (id === "providers" && wasActive) {
+                      document.dispatchEvent(new CustomEvent("settings-providers-reset"));
+                    }
+                  }}
                   className="settings-cat relative flex h-6.5 shrink-0 cursor-pointer items-center gap-2 rounded-sm px-2 text-minor whitespace-nowrap text-list-ink transition-[background-color,box-shadow,color] duration-150 hover:bg-list-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] motion-reduce:transition-none max-[719px]:h-full max-[719px]:rounded-none max-[719px]:px-0 max-[719px]:font-medium max-[719px]:text-list-ink-soft max-[719px]:hover:bg-transparent max-[719px]:hover:text-list-ink max-[719px]:data-[state=active]:text-list-ink min-[720px]:data-[state=active]:row-selected"
                 >
                   <Icon className="size-4 shrink-0 text-list-ink-soft max-[719px]:hidden" aria-hidden="true" />

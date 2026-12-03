@@ -328,6 +328,7 @@ describe("子页", () => {
     expect(linear).toHaveAttribute("aria-checked", "false");
     expect(within(mcp).getByText("Will be removed on sync")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove & sync" }));
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)[0]!.body).toEqual({
       selectedMcpKeys: ["context7"],
@@ -700,7 +701,7 @@ describe("子页", () => {
       new Promise((resolve) => {
         resolveDelayedScan = resolve;
       });
-    fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await waitFor(() => expect(location.hash).toBe("#/settings"));
     fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
@@ -961,5 +962,52 @@ describe("Updates page", () => {
     expect(location.hash).toBe("#/settings/resources");
     expect(await screen.findByRole("heading", { level: 1, name: "Resources" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Needs review" })).toBeInTheDocument();
+  });
+
+  it("P1-2 mobile: Vendor sync switches top button to Rescan after scan, updates badges on toggle-off, and confirms before destructive Sync", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: {
+        scannedAt: 1,
+        truncated: false,
+        mcpServers: [
+          {
+            key: "filesystem",
+            name: "filesystem",
+            transport: "stdio",
+            maskedTarget: "npx -y @modelcontextprotocol/server-filesystem /tmp/workspace",
+            maskedAuth: [],
+            usesMcpRemoteBridge: false,
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "will_add" },
+              { vendor: "codex", label: "Codex", status: "present" },
+            ],
+          },
+        ],
+        skills: [],
+        nonSyncable: [],
+      },
+    });
+    api.install();
+    renderSettings("#/settings/vendor-sync");
+    fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
+    const mcp = await screen.findByRole("region", { name: "MCP servers" });
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeInTheDocument();
+    expect(mcp.querySelector(".break-all")).toBeNull();
+
+    fireEvent.click(within(mcp).getByRole("switch", { name: "filesystem" }));
+    expect(within(mcp).getByText("Remove")).toBeInTheDocument();
+    expect(within(mcp).queryByText("Synced")).toBeNull();
+    expect(within(mcp).queryByText("Add")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(0);
+    const confirmBtn = screen.getByRole("button", { name: "Remove & sync" });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(confirmBtn.compareDocumentPosition(cancelBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
   });
 });

@@ -87,6 +87,18 @@ function WorkbenchSettingsSurfaces({ mobile, defaultProviderDevice, onClose, ...
     selectionPage,
   });
   const vendor = useVendorSyncSetting(providers.targetClient, selectionPage);
+  const closePreviewRef = useRef(vendor.closePreview);
+  closePreviewRef.current = vendor.closePreview;
+  const wasOnProvidersRef = useRef(showProviders && !vendorSyncPage);
+
+  useEffect(() => {
+    const onProviders = showProviders && !vendorSyncPage;
+    if (wasOnProvidersRef.current && !onProviders && !vendorSyncPage) {
+      closePreviewRef.current();
+    }
+    wasOnProvidersRef.current = onProviders;
+  }, [showProviders, vendorSyncPage]);
+
   return (
     <>
       {props.section === "channels" && <Surface id="settings:channels"><ChannelsSettings /></Surface>}

@@ -23,10 +23,7 @@ import {
   type VendorAvailability,
   type VendorSyncApplyRequest,
   type VendorSyncApplyResponse,
-  type VendorSyncItemVendorStatus,
-  type VendorSyncMcpPreviewItem,
   type VendorSyncPreviewResponse,
-  type VendorSyncVendorBadge,
 } from "../shared/index.ts";
 import {
   ApiError,
@@ -50,7 +47,7 @@ import {
 import { COPIED_RESET_MS, copyText } from "./components/CodeBlock.tsx";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, isReadOnly, type DeviceKey, type DeviceView } from "./devices.ts";
-import { errorText, nameError, type ErrorLike } from "./format.ts";
+import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import { modelsQueryKey } from "./models.tsx";
 import type { NotifySettings } from "./notify.ts";
@@ -196,7 +193,7 @@ export function useDeviceRename(device: Pick<DeviceView, "info">, onChanged?: ()
       onChanged?.();
       return "saved";
     } catch (err) {
-      setError(errorText(err));
+      setError(webErrorText(err));
       setBusy(false);
       return false;
     }
@@ -218,7 +215,7 @@ export function useDeviceRemove(device: Pick<DeviceView, "info">, onChanged?: ()
       onChanged?.();
       return true;
     } catch (err) {
-      setError(errorText(err));
+      setError(webErrorText(err));
       setBusy(false);
       return false;
     }
@@ -247,7 +244,7 @@ export function useAccount() {
         if (mountedRef.current && next !== undefined) commitAccountStatus(qc, ticket, next);
         return true;
       } catch (err) {
-        if (mountedRef.current) setError(errorText(err));
+        if (mountedRef.current) setError(webErrorText(err));
         return false;
       } finally {
         if (mountedRef.current) setBusy(null);
@@ -257,7 +254,7 @@ export function useAccount() {
   );
   return {
     status: query.data ?? null,
-    loadError: query.error ? errorText(query.error) : null,
+    loadError: query.error ? webErrorText(query.error) : null,
     error,
     busy,
     signIn: (relayUrl?: string) => run("login", () => postAccountLogin(relayUrl ? { relayUrl } : {})),
@@ -497,16 +494,7 @@ export function useCachedBrowserSessionsSummary(): BrowserSessionsSummary {
   }, [data]);
 }
 
-export const VENDOR_STATUS_LABELS: Readonly<Record<VendorSyncItemVendorStatus, string>> = {
-  present: "Synced",
-  will_add: "Add",
-  kept: "Kept existing",
-  mcp_remote: "mcp-remote",
-  native: "Native",
-  symlink: "Linked",
-  will_link: "Link",
-  conflict: "Private preserved",
-};
+export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
 
 export const DEFAULT_VENDOR_SYNC_DETAIL = "Merge MCP servers and skills across installed providers";
 
@@ -522,19 +510,6 @@ export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-const uncheckedHostBoundBadgesCache = new WeakMap<readonly VendorSyncVendorBadge[], readonly VendorSyncVendorBadge[]>();
-
-export function visibleMcpVendorBadges(
-  item: VendorSyncMcpPreviewItem,
-  checked: boolean,
-): readonly VendorSyncVendorBadge[] {
-  if (!item.hostBound || checked) return item.vendors;
-  const cached = uncheckedHostBoundBadgesCache.get(item.vendors);
-  if (cached !== undefined) return cached;
-  const filtered = item.vendors.filter((badge) => badge.status !== "will_add" && badge.status !== "mcp_remote");
-  uncheckedHostBoundBadgesCache.set(item.vendors, filtered);
-  return filtered;
-}
 
 function toggledSet(prev: ReadonlySet<string>, key: string, nextChecked: boolean): ReadonlySet<string> {
   const next = new Set(prev);
@@ -622,17 +597,20 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
   const scanMutation = useMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("scan", targetDevice),
-      mutationFn: (_scope: VendorSyncScope) => client.fetchVendorSyncPreview(),
+      mutationFn: (_vars: VendorSyncScope & { gen: number }) => client.fetchVendorSyncPreview(),
     },
     qc,
   );
-  const { mutate: mutateScan } = scanMutation;
+  const scanGenRef = useRef(0);
+  const { mutate: mutateScan, reset: resetScan } = scanMutation;
   const { mutate: mutateApply, reset: resetApply } = applyMutation;
 
   const previewVendorSync = useCallback(() => {
     const scope: VendorSyncScope = { device: targetDevice, entry };
-    mutateScan(scope, {
+    const gen = ++scanGenRef.current;
+    mutateScan({ ...scope, gen }, {
       onSuccess: (data) => {
+        if (scanGenRef.current !== gen) return;
         resetApply();
         setSession({
           ...scope,
@@ -668,15 +646,18 @@ export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSy
     [entry, targetDevice],
   );
 
-  const scanMatches = sameScope(scanMutation.variables, targetDevice, entry);
+  const scanMatches = sameScope(scanMutation.variables, targetDevice, entry) && scanMutation.variables?.gen === scanGenRef.current;
   const applyMatches = sameScope(applyMutation.variables, targetDevice, entry);
   const applying = applyMutation.isPending && applyMatches;
   const closePreview = useCallback(() => {
-    if (!applying) setSession((prev) => (sameScope(prev, targetDevice, entry) ? null : prev));
-  }, [applying, entry, targetDevice]);
+    if (applying) return;
+    scanGenRef.current += 1;
+    resetScan();
+    setSession((prev) => (sameScope(prev, targetDevice, entry) ? null : prev));
+  }, [applying, entry, resetScan, targetDevice]);
 
-  const scanError: ErrorLike | null = scanMatches && scanMutation.error ? errorText(scanMutation.error) : null;
-  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? errorText(applyMutation.error) : null;
+  const scanError: ErrorLike | null = scanMatches && scanMutation.error ? webErrorText(scanMutation.error) : null;
+  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? webErrorText(applyMutation.error) : null;
   const hasSyncableItems = preview !== null && (preview.mcpServers.length > 0 || preview.skills.length > 0);
   const isEmptyPreview = preview !== null && preview.mcpServers.length === 0 && preview.skills.length === 0 && preview.nonSyncable.length === 0;
 
@@ -798,6 +779,13 @@ export function extractProviderAuthTargets(
     }
   }
   return null;
+}
+
+export function defaultProviderAuthTargetId(
+  targets: readonly ProviderAuthTarget[] | null,
+): string | undefined {
+  if (!targets || targets.length === 0) return undefined;
+  return (targets.find((target) => !target.configured) ?? targets[0])?.id;
 }
 
 export function visibleAuthMethodsForTarget(
@@ -958,7 +946,7 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], ta
         return item;
       } catch (err) {
         if (options.rethrow) throw err;
-        setRowErrors((prev) => ({ ...prev, [vendor]: errorText(err) }));
+        setRowErrors((prev) => ({ ...prev, [vendor]: webErrorText(err) }));
         return null;
       } finally {
         setBusyKey((cur) => (cur === token ? null : cur));
@@ -1016,7 +1004,7 @@ function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], targetC
       qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
       return next;
     } catch (err) {
-      setGitError(errorText(err));
+      setGitError(webErrorText(err));
       return null;
     } finally {
       setBusyKey((cur) => (cur === "git" ? null : cur));
@@ -1069,7 +1057,7 @@ export function useProvidersSetting({
     [setGitError, setRowErrors, setSelectedDeviceKey],
   );
 
-  const loadError: ErrorLike | null = enabled && queryError && !status ? errorText(queryError) : null;
+  const loadError: ErrorLike | null = enabled && queryError && !status ? webErrorText(queryError) : null;
 
   return useMemo(
     () => ({

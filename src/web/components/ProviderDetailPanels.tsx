@@ -6,13 +6,13 @@ import {
   type ProviderJobSnapshot,
   type ProviderStatusItem,
 } from "../../shared/index.ts";
-import { ApiError } from "../client.ts";
-import { errorText, type ErrorLike } from "../format.ts";
+import { splitAccountSummaryParts, webErrorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { NO_AUTOCORRECT, TOUCH_INPUT } from "../mobile/settings/SettingsNavRow.tsx";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
 import {
   defaultProviderAuthMethodId,
+  defaultProviderAuthTargetId,
   extractProviderAuthTargets,
   isProviderAuthFlowActive,
   useCopyFeedback,
@@ -26,26 +26,26 @@ import { InfoTabs } from "./InfoTabs.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
 
-const TRANSPORT_OR_AUTH_CODES = new Set([
-  "network",
-  "timeout",
-  "device_offline",
-  "unauthorized",
-  "forbidden_origin",
-  "forbidden_host",
-]);
-const CODE_ONLY_ERROR_RE = /^[a-z_]+$/;
-
-function providerActionError(err: unknown): ErrorLike {
-  if (
-    err instanceof ApiError &&
-    err.raw.trim() !== "" &&
-    !CODE_ONLY_ERROR_RE.test(err.raw) &&
-    (err.code === null || !TRANSPORT_OR_AUTH_CODES.has(err.code))
-  ) {
-    return err.raw;
+export function AccountSummaryValue({ text, className }: { text: string; className?: string }) {
+  const parts = splitAccountSummaryParts(text);
+  const title = parts.join(" ");
+  if (parts.length === 1) {
+    return (
+      <span title={title} className={cn("info-val min-w-0 truncate text-minor", className)}>
+        {parts[0]}
+      </span>
+    );
   }
-  return errorText(err);
+  return (
+    <span title={title} className={cn("info-val flex min-w-0 items-center gap-2 text-minor", className)}>
+      <span className="min-w-0 truncate">{parts[0]}</span>
+      {parts.slice(1).map((part, index) => (
+        <span key={index} className="shrink-0">
+          {part}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 function openExternalBrowserPage(url: string): void {
@@ -90,7 +90,7 @@ type CopyFeedback = ReturnType<typeof useCopyFeedback>;
 
 function useAuthMethodSelection(item: ProviderStatusItem, isRemoteTarget: boolean) {
   const targets = useMemo(() => extractProviderAuthTargets(item.authMethods), [item.authMethods]);
-  const [targetId, setTargetId] = useState<string | undefined>(() => targets?.[0]?.id);
+  const [targetId, setTargetId] = useState<string | undefined>(() => defaultProviderAuthTargetId(targets));
   const visibleMethods = useMemo(
     () => visibleAuthMethodsForTarget(item.authMethods, targetId),
     [item.authMethods, targetId],
@@ -237,12 +237,12 @@ function SignInPrimaryAction({ mobile, children }: { mobile: boolean; children: 
   return <div className={mobile ? "grid grid-cols-1" : "flex justify-end"}>{children}</div>;
 }
 
-function WaitingRow({ onCancelFlow }: { onCancelFlow: () => void }) {
+function WaitingRow({ label = "Waiting for browser…", onCancelFlow }: { label?: string; onCancelFlow: () => void }) {
   return (
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-2 text-minor text-muted-foreground">
         <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
-        <StatusShimmer text="Waiting for browser…" />
+        <StatusShimmer text={label} />
       </div>
       <InfoAction onClick={onCancelFlow}>Cancel</InfoAction>
     </div>
@@ -361,7 +361,7 @@ function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
         {error !== null && <RowError error={error} />}
         <SignInPrimaryAction mobile={mobile}>
           <Button type="button" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={submitting} onClick={props.onStart}>
-            <SubmitLabel submitting={submitting}>Continue in browser</SubmitLabel>
+            <SubmitLabel submitting={submitting}>Get device code</SubmitLabel>
           </Button>
         </SignInPrimaryAction>
       </div>
@@ -381,7 +381,7 @@ function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
           </span>
         </div>
       ) : (
-        <WaitingRow onCancelFlow={props.onCancelFlow} />
+        <WaitingRow label="Getting device code…" onCancelFlow={props.onCancelFlow} />
       )}
       {verificationUrl && (
         <SignInPrimaryAction mobile={mobile}>
@@ -470,7 +470,7 @@ export function ProviderSignInBody({
     try {
       await task();
     } catch (err) {
-      setLocalError(errorText(err));
+      setLocalError(webErrorText(err));
     } finally {
       setSubmitting(false);
     }
@@ -687,7 +687,7 @@ export function ProviderAccountBody({
       }
     } catch (err) {
       setConfirmRemoveId(null);
-      setError(providerActionError(err));
+      setError(webErrorText(err));
     } finally {
       setBusyAction(null);
     }
@@ -706,7 +706,7 @@ export function ProviderAccountBody({
       onClose();
     } catch (err) {
       setConfirmingSignOut(false);
-      setError(providerActionError(err));
+      setError(webErrorText(err));
     } finally {
       setBusyAction(null);
     }
@@ -719,9 +719,7 @@ export function ProviderAccountBody({
           <span className="shrink-0 text-minor text-foreground">Account</span>
           <span className="flex min-w-0 items-center gap-2">
             <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
-            <span title={accountLabel} className="info-val truncate text-minor">
-              {accountLabel}
-            </span>
+            <AccountSummaryValue text={accountLabel} />
           </span>
         </div>
 
@@ -808,9 +806,6 @@ export function ProviderAccountBody({
               {() =>
                 confirmRemoveId === t.id ? (
                   <span className="info-actions">
-                    <InfoAction disabled={busyAction !== null} onClick={() => setConfirmRemoveId(null)}>
-                      Cancel
-                    </InfoAction>
                     <InfoAction
                       danger
                       aria-label={`Confirm remove ${t.label}`}
@@ -819,6 +814,9 @@ export function ProviderAccountBody({
                     >
                       {busyAction === `remove:${t.id}` && <Loader2 className="size-3.5" aria-hidden="true" />}
                       Remove
+                    </InfoAction>
+                    <InfoAction disabled={busyAction !== null} onClick={() => setConfirmRemoveId(null)}>
+                      Cancel
                     </InfoAction>
                   </span>
                 ) : (

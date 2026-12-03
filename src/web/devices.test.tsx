@@ -442,6 +442,20 @@ describe("设置 → 设备", () => {
     expect(rows[0]).toHaveTextContent("macOS");
     expect(rows[1]).toHaveTextContent("Linux");
     expect(rows[1]).toHaveTextContent("Online");
+
+    const remoteRow = within(others).getByTestId("device-row");
+    const settingsRow = remoteRow.querySelector("[data-slot='settings-row']") as HTMLElement;
+    const leadSlot = settingsRow.children[0] as HTMLElement;
+    const actionsSlot = settingsRow.children[1] as HTMLElement;
+    expect(leadSlot).toHaveTextContent("Linux");
+    expect(leadSlot).toHaveTextContent("Online");
+    expect(actionsSlot).not.toHaveTextContent("Linux");
+    expect(remoteRow.parentElement).toHaveClass("divide-y");
+
+    await userEvent.click(within(remoteRow).getByRole("button", { name: "Remove 东京" }));
+    const confirmRemove = within(remoteRow).getByRole("button", { name: "Remove" });
+    const cancelRemove = within(remoteRow).getByRole("button", { name: "Cancel" });
+    expect(confirmRemove.compareDocumentPosition(cancelRemove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("老守护进程（没有 /api/devices）：设置里没有“电脑”分类，默认打开“通用”", async () => {

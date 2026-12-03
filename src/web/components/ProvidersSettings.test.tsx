@@ -402,7 +402,7 @@ describe("桌面端 Settings → Providers", () => {
     const methodGroup = within(detail).getByRole("tablist", { name: "Sign-in method" });
     expect(within(methodGroup).getByRole("tab", { name: "Device code" })).toHaveAttribute("aria-selected", "true");
 
-    await user.click(within(detail).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(detail).getByRole("button", { name: "Get device code" }));
     expect(await within(detail).findByTestId("device-user-code")).toHaveTextContent("WXYZ-5678");
     expect(within(detail).getByRole("button", { name: "Open verification page" })).toBeVisible();
     expect(api.callsTo("POST", new RegExp(`^/d/${TOKYO_ID}/api/providers/${v2}/auth/start$`))[0]!.body).toEqual({
@@ -941,7 +941,7 @@ describe("桌面端 Settings → Providers", () => {
     expect(await within(targetsGroup).findByText("1 configured")).toBeVisible();
 
     await user.click(within(targetsGroup).getByRole("button", { name: "Add…" }));
-    const addPane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v3)}` });
+    const addPane = await within(panel).findByRole("region", { name: `Add to ${vendorLabel(v3)}` });
     await user.click(within(addPane).getByRole("button", { name: vendorLabel(v3) }));
     expect(await within(panel).findByRole("region", { name: vendorLabel(v3) })).toBeVisible();
 
@@ -1931,5 +1931,227 @@ describe("桌面端 Settings → Providers", () => {
     });
     expect(openSpy).not.toHaveBeenCalled();
     await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-sync-interrupt" }));
+  });
+
+  it("P1-1: Device code tab primary button says Get device code initially and after cancelling", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v2 = AGENT_VENDORS[2]!;
+    const start = api.providerAuthStart;
+    const cancel = api.providerAuthCancel;
+    api.providerAuthStart = async (...args) => {
+      const reply = await start(...args);
+      const updated = reply.body as ProviderStatusItem;
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === updated.vendor ? updated : p)) };
+      return reply;
+    };
+    api.providerAuthCancel = async (...args) => {
+      const reply = await cancel(...args);
+      const updated = reply.body as ProviderStatusItem;
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === updated.vendor ? updated : p)) };
+      return reply;
+    };
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.install();
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Sign in/ }));
+    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` });
+
+    await user.click(within(detail).getByRole("tab", { name: "Device code" }));
+    expect(within(detail).getByRole("button", { name: "Get device code" })).toBeVisible();
+    expect(within(detail).queryByRole("button", { name: "Continue in browser" })).toBeNull();
+
+    await user.click(within(detail).getByRole("button", { name: "Get device code" }));
+    expect(await within(detail).findByTestId("device-user-code")).toBeVisible();
+    await user.click(within(detail).getByRole("button", { name: "Cancel" }));
+    expect(await within(detail).findByRole("button", { name: "Get device code" })).toBeVisible();
+    expect(within(detail).queryByRole("button", { name: "Continue in browser" })).toBeNull();
+  });
+
+  it("P1-5: narrow desktop left-nav Providers click resets drill-down and cancels active sign-in; switching tabs closes Vendor sync", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    let mixed = makeMixedProviders();
+    const v1 = AGENT_VENDORS[1]!;
+    const start = api.providerAuthStart;
+    api.providerAuthStart = async (...args) => {
+      const reply = await start(...args);
+      const updated = reply.body as ProviderStatusItem;
+      mixed = { ...mixed, providers: mixed.providers.map((p) => (p.vendor === updated.vendor ? updated : p)) };
+      return reply;
+    };
+    api.providersStatus = () => ({ status: 200, body: mixed });
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: { scannedAt: 1, truncated: false, mcpServers: [], skills: [], nonSyncable: [] },
+    });
+    api.install();
+    vi.spyOn(window, "open").mockImplementation(() => null);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-providers-sheet")) {
+        return { width: 680, height: 700, top: 0, left: 0, bottom: 700, right: 680, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)],
+      onChanged: vi.fn(),
+    };
+
+    function StatefulSettings() {
+      const [section, setSection] = useState<SettingsDialogSection>("providers");
+      return (
+        <SettingsDialogFixture
+          open
+          section={section}
+          onSectionChange={setSection}
+          onOpenChange={() => {}}
+          notify={notify}
+          devices={devices}
+        />
+      );
+    }
+
+    render(<StatefulSettings />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const signInDetail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(signInDetail).getByRole("button", { name: "Continue in browser" }));
+    expect(await within(signInDetail).findByPlaceholderText("Paste code or redirect URL…")).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`))).toHaveLength(1));
+
+    await user.click(within(panel).getByRole("button", { name: "Scan…" }));
+    expect(await within(panel).findByRole("region", { name: "Vendor sync" })).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Computers" }));
+    expect(await screen.findByRole("tabpanel", { name: "Computers" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
+    const providersAgain = await screen.findByRole("tabpanel", { name: "Providers" });
+    expect(within(providersAgain).queryByRole("region", { name: "Vendor sync" })).toBeNull();
+    expect(await within(providersAgain).findByTestId(`provider-row-${v1}`)).toBeVisible();
+  });
+
+  it("P1-6: surfaces specific English 400 API-key errors and English unknown-computer error without Chinese fallback", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v1 = AGENT_VENDORS[1]!;
+    api.providersStatus = (opts) =>
+      opts?.device === TOKYO_ID
+        ? { status: 404, body: { code: "device_not_found", error: "没有这台设备" } }
+        : { status: 200, body: makeMixedProviders() };
+    let attempt = 0;
+    api.providerAuthApiKey = () => {
+      attempt += 1;
+      return attempt === 1
+        ? { status: 400, body: { error: "API key must start with sk-" } }
+        : { status: 400, body: { code: "invalid", error: "DeepSeek rejected the API key" } };
+    };
+    api.install();
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)],
+      onChanged: vi.fn(),
+    };
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} devices={devices} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const detail = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(detail).getByRole("tab", { name: "API key" }));
+    const input = within(detail).getByLabelText("API key", { selector: "input" });
+    await user.type(input, "bad");
+    await user.click(within(detail).getByRole("button", { name: "Save" }));
+    const alert1 = await within(detail).findByRole("alert");
+    expect(alert1).toHaveTextContent("API key must start with sk-");
+    expect(alert1.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    await user.click(within(detail).getByRole("button", { name: "Save" }));
+    const alert2 = await within(detail).findByRole("alert");
+    expect(alert2).toHaveTextContent("DeepSeek rejected the API key");
+    expect(alert2.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "Tokyo" }));
+    const computerAlert = await within(panel).findByRole("alert");
+    expect(computerAlert).toHaveTextContent(/Computer not found/i);
+    expect(computerAlert.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+  });
+
+  it("P2-1 & P2-5 & zero middle dot: Pi Add defaults to first unconfigured target with Add title, Remove confirm puts Remove left of Cancel, and strips U+00B7 in accountSummary", async () => {
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const v3 = AGENT_VENDORS[3]!;
+    const mixed = makeMixedProviders();
+    const status: ProvidersStatusResponse = {
+      ...mixed,
+      providers: mixed.providers.map((item) => {
+        if (item.vendor === v0) {
+          return { ...item, accountSummary: "alex.chen@acme-studio.dev \u00b7 Max" };
+        }
+        if (item.vendor === v3) {
+          return {
+            ...item,
+            availability: "available",
+            accountSummary: "2 configured",
+            canSignOut: true,
+            authMethods: [
+              {
+                id: "api_key",
+                kind: "api_key",
+                label: "API key",
+                placeholder: "sk-...",
+                targets: [
+                  { id: "deepseek", label: "DeepSeek", configured: true },
+                  { id: "anthropic", label: "Anthropic", configured: true },
+                  { id: "google", label: "Google", configured: false },
+                ],
+              },
+            ],
+          };
+        }
+        return item;
+      }),
+    };
+    api.providersStatus = () => ({ status: 200, body: status });
+    api.install();
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+
+    const v0Row = await within(panel).findByTestId(`provider-row-${v0}`);
+    expect(v0Row.textContent).toContain("alex.chen@acme-studio.dev");
+    expect(v0Row.textContent).toContain("Max");
+    expect(v0Row.textContent).not.toContain("\u00b7");
+    await user.click(within(v0Row).getByRole("button", { name: /Account/ }));
+    const v0Pane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    expect(v0Pane.textContent).toContain("alex.chen@acme-studio.dev");
+    expect(v0Pane.textContent).toContain("Max");
+    expect(v0Pane.textContent).not.toContain("\u00b7");
+    for (const el of v0Pane.querySelectorAll("[title]")) {
+      expect(el.getAttribute("title")).not.toContain("\u00b7");
+    }
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v3}`)).getByRole("button", { name: /Account/ }));
+    const multiPane = await within(panel).findByRole("region", { name: vendorLabel(v3) });
+    const targetsGroup = within(multiPane).getByRole("region", { name: "Model providers" });
+
+    await user.click(within(targetsGroup).getByRole("button", { name: "Remove DeepSeek" }));
+    const confirmRemove = within(targetsGroup).getByRole("button", { name: "Confirm remove DeepSeek" });
+    const cancelRemove = within(targetsGroup).getByRole("button", { name: "Cancel" });
+    expect(confirmRemove.compareDocumentPosition(cancelRemove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(within(targetsGroup).getByRole("button", { name: "Add…" }));
+    const addPane = await within(panel).findByRole("region", { name: `Add to ${vendorLabel(v3)}` });
+    expect(within(addPane).getByRole("heading", { name: "Add" })).toBeVisible();
+    expect(within(addPane).queryByRole("heading", { name: "Sign in" })).toBeNull();
+    expect(within(addPane).getByRole("combobox", { name: "Model provider" })).toHaveTextContent("Google");
   });
 });

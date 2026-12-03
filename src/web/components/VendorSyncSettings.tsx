@@ -1,24 +1,35 @@
 import { Loader2 } from "../ui/icons.ts";
-import type { RefObject } from "react";
-import type { VendorSyncVendorBadge } from "../../shared/index.ts";
+import { useEffect, useState, type RefObject } from "react";
+import { cn } from "../lib/utils.ts";
 import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
-import { VENDOR_STATUS_LABELS, visibleMcpVendorBadges, type VendorSyncModel } from "../settings-model.ts";
+import type { VendorSyncModel } from "../settings-model.ts";
+import {
+  formatVendorSyncRemovalConfirm,
+  mcpSyncDisplayBadges,
+  skillSyncDisplayBadges,
+  skillWillBeRemovedOnSync,
+  vendorSyncRemovalSummary,
+  type VendorSyncDisplayBadge,
+} from "../vendor-sync-view.ts";
 import { Button } from "../ui/button.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { HostBoundNote } from "./HostBoundNote.tsx";
 import { InfoAction, ReadonlyValue, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
-function VendorBadges({ badges }: { badges: readonly VendorSyncVendorBadge[] }) {
+export function VendorSyncBadges({ badges }: { badges: readonly VendorSyncDisplayBadge[] }) {
   if (badges.length === 0) return null;
   return (
     <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
       {badges.map((badge) => (
         <span
           key={badge.vendor}
-          className="inline-flex items-center gap-1.5 rounded-xs bg-panel px-2.5 py-0.5 text-xs text-muted-foreground"
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-xs px-2.5 py-0.5 text-xs",
+            badge.tone === "danger" ? "bg-danger-soft text-danger" : "bg-panel text-muted-foreground",
+          )}
         >
-          <span className="font-medium text-foreground">{badge.label}</span>
-          <span>{VENDOR_STATUS_LABELS[badge.status]}</span>
+          <span className={cn("font-medium", badge.tone === "danger" ? "text-danger" : "text-foreground")}>{badge.label}</span>
+          <span>{badge.statusText}</span>
         </span>
       ))}
     </span>
@@ -77,7 +88,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                   <span className="rounded-xs bg-panel px-2 py-0.5 font-mono text-xs text-muted-foreground">
                     {item.transport}
                   </span>
-                  <span className="font-mono text-xs break-all">{item.maskedTarget}</span>
+                  <span className="font-mono text-xs break-words [overflow-wrap:anywhere]">{item.maskedTarget}</span>
                 </div>
                 {item.maskedAuth.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -93,7 +104,7 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
                 )}
                 {item.hostBound && <HostBoundNote hostBound={item.hostBound} />}
                 {!isChecked && !item.hostBound && <span className="text-xs text-danger">Will be removed on sync</span>}
-                <VendorBadges badges={visibleMcpVendorBadges(item, isChecked)} />
+                <VendorSyncBadges badges={mcpSyncDisplayBadges(item, isChecked)} />
               </div>
             );
             return (
@@ -117,16 +128,23 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
         <SettingsGroup title="Skills">
           {preview.skills.map((item) => {
             const isChecked = checkedSkills.has(item.key);
+            const willRemove = skillWillBeRemovedOnSync(item);
             const detail = (
               <div className="flex flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-xs bg-panel px-2 py-0.5 text-xs text-muted-foreground">
                     {item.scope === "global" ? "Global" : (item.projectLabel ?? "Project")}
                   </span>
-                  <span className="font-mono text-xs break-all">{item.sourcePath}</span>
+                  <span className="font-mono text-xs break-words [overflow-wrap:anywhere]">{item.sourcePath}</span>
                 </div>
-                {!isChecked && <span className="text-xs text-danger">Will be removed on sync</span>}
-                <VendorBadges badges={item.vendors} />
+                {!isChecked && (
+                  willRemove ? (
+                    <span className="text-xs text-danger">Will be removed on sync</span>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">Skipped on sync</span>
+                  )
+                )}
+                <VendorSyncBadges badges={skillSyncDisplayBadges(item, isChecked)} />
               </div>
             );
             return (
@@ -169,24 +187,88 @@ export function VendorSyncDetailBody({ vendor }: { vendor: VendorSyncModel }) {
   );
 }
 
+export function useVendorSyncConfirm(
+  vendor: VendorSyncModel,
+  onRegisterEscape?: (handler: (() => boolean) | null) => void,
+) {
+  const [confirmState, setConfirmState] = useState<{
+    preview: VendorSyncModel["preview"];
+    checkedMcp: VendorSyncModel["checkedMcp"];
+    checkedSkills: VendorSyncModel["checkedSkills"];
+  } | null>(null);
+  const removals = vendorSyncRemovalSummary(vendor.preview, vendor.checkedMcp, vendor.checkedSkills);
+  const confirming =
+    removals.total > 0 &&
+    confirmState !== null &&
+    confirmState.preview === vendor.preview &&
+    confirmState.checkedMcp === vendor.checkedMcp &&
+    confirmState.checkedSkills === vendor.checkedSkills;
+
+  useEffect(() => {
+    if (!onRegisterEscape) return;
+    onRegisterEscape(() => {
+      if (!confirming) return false;
+      setConfirmState(null);
+      return true;
+    });
+    return () => onRegisterEscape(null);
+  }, [confirming, onRegisterEscape]);
+
+  const requestSync = () => {
+    if (removals.total > 0) {
+      setConfirmState({
+        preview: vendor.preview,
+        checkedMcp: vendor.checkedMcp,
+        checkedSkills: vendor.checkedSkills,
+      });
+      return;
+    }
+    vendor.applyVendorSync();
+  };
+
+  const confirmSync = () => {
+    vendor.applyVendorSync();
+  };
+
+  const cancelConfirm = () => {
+    setConfirmState(null);
+  };
+
+  return { removals, confirming, requestSync, confirmSync, cancelConfirm };
+}
+
 export function VendorSyncDetailFooter({
   vendor,
   mobile,
-  onCancel,
+  onRegisterEscape,
 }: {
   vendor: VendorSyncModel;
   mobile: boolean;
-  onCancel: () => void;
+  onRegisterEscape?: (handler: (() => boolean) | null) => void;
 }) {
-  const { applying, applyError, hasSyncableItems, applyVendorSync } = vendor;
+  const { applying, applyError, hasSyncableItems } = vendor;
+  const { removals, confirming, requestSync, confirmSync, cancelConfirm } = useVendorSyncConfirm(vendor, onRegisterEscape);
   if (mobile) {
     return (
       <div className="grid shrink-0 grid-cols-1 gap-2 border-t border-border px-4 pt-3 pb-[calc(var(--bottom-inset)+0.75rem)]">
         {applyError !== null && <RowError error={applyError} />}
-        <Button type="button" className={DRAWER_BUTTON} disabled={applying || !hasSyncableItems} onClick={applyVendorSync}>
-          {applying && <Loader2 aria-hidden="true" />}
-          Sync
-        </Button>
+        {confirming ? (
+          <>
+            <p className="text-center text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</p>
+            <Button type="button" variant="destructive" className={DRAWER_BUTTON} disabled={applying} onClick={confirmSync}>
+              {applying && <Loader2 aria-hidden="true" />}
+              Remove & sync
+            </Button>
+            <Button type="button" variant="outline" className={DRAWER_BUTTON} disabled={applying} onClick={cancelConfirm}>
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <Button type="button" className={DRAWER_BUTTON} disabled={applying || !hasSyncableItems} onClick={requestSync}>
+            {applying && <Loader2 aria-hidden="true" />}
+            Sync
+          </Button>
+        )}
       </div>
     );
   }
@@ -198,15 +280,27 @@ export function VendorSyncDetailFooter({
             <RowError error={applyError} />
           </div>
         )}
-        <div className="flex items-center justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" disabled={applying} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button type="button" size="sm" disabled={applying || !hasSyncableItems} onClick={applyVendorSync}>
-            {applying && <Loader2 aria-hidden="true" />}
-            Sync
-          </Button>
-        </div>
+        {confirming ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-minor text-foreground">{formatVendorSyncRemovalConfirm(removals)}</span>
+            <div className="ml-auto flex items-center gap-2">
+              <Button type="button" variant="destructive" size="sm" disabled={applying} onClick={confirmSync}>
+                {applying && <Loader2 aria-hidden="true" />}
+                Remove & sync
+              </Button>
+              <Button type="button" variant="ghost" size="sm" disabled={applying} onClick={cancelConfirm}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            <Button type="button" size="sm" disabled={applying || !hasSyncableItems} onClick={requestSync}>
+              {applying && <Loader2 aria-hidden="true" />}
+              Sync
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

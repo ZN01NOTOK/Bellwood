@@ -108,8 +108,9 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     expect(linearSwitch).toHaveAttribute("aria-checked", "false");
     expect(within(detail).getByText("Will be removed on sync")).toBeVisible();
 
-    // 点击 Sync 提交
+    // 点击 Sync 进入删除确认，点 Remove & sync 提交
     await user.click(within(detail).getByRole("button", { name: "Sync" }));
+    await user.click(within(detail).getByRole("button", { name: "Remove & sync" }));
 
     const applyCalls = api.callsTo("POST", /\/api\/vendor-sync\/apply$/);
     expect(applyCalls).toHaveLength(1);
@@ -199,5 +200,65 @@ describe("设置弹窗：Vendor sync 扫描预览、取消勾选移除与执行�
     await user.click(sw);
     expect(sw).toHaveAttribute("aria-checked", "true");
     expect(within(detail).getByText("Add")).toBeVisible();
+  });
+
+  it("P1-2: toggling off updates badges to Remove/skip, requires inline Remove & sync confirmation, omits redundant Cancel, and avoids break-all", async () => {
+    const user = userEvent.setup();
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: {
+        ...samplePreview,
+        skills: [
+          {
+            key: "global:code-review",
+            name: "code-review",
+            scope: "global",
+            sourcePath: "/Users/dev/.agents/skills/code-review",
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "symlink" },
+              { vendor: "agy", label: "Antigravity", status: "will_link" },
+              { vendor: "codex", label: "Codex", status: "native" },
+              { vendor: "cursor", label: "Cursor", status: "conflict" },
+            ],
+          },
+        ],
+      },
+    });
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    await user.click(screen.getByRole("button", { name: "Scan…" }));
+    const detail = await screen.findByRole("region", { name: "Vendor sync" });
+
+    expect(within(detail).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(detail.querySelector(".break-all")).toBeNull();
+
+    const mcpGroup = within(detail).getByRole("region", { name: "MCP servers" });
+    const ctxRow = within(mcpGroup).getByRole("switch", { name: "context7" }).closest("[data-slot='settings-row']") as HTMLElement;
+    await user.click(within(ctxRow).getByRole("switch", { name: "context7" }));
+    expect(within(ctxRow).getByText("Remove")).toBeVisible();
+    expect(within(ctxRow).queryByText("Synced")).toBeNull();
+    expect(within(ctxRow).queryByText("Add")).toBeNull();
+
+    const skillGroup = within(detail).getByRole("region", { name: "Skills" });
+    const skillRow = within(skillGroup).getByRole("switch", { name: "code-review" }).closest("[data-slot='settings-row']") as HTMLElement;
+    await user.click(within(skillRow).getByRole("switch", { name: "code-review" }));
+    expect(within(skillRow).getByText("Remove")).toBeVisible();
+    expect(within(skillRow).queryByText("Linked")).toBeNull();
+    expect(within(skillRow).queryByText("Link")).toBeNull();
+    expect(within(skillRow).getByText("Native")).toBeVisible();
+    expect(within(skillRow).getByText("Private preserved")).toBeVisible();
+
+    await user.click(within(detail).getByRole("button", { name: "Sync" }));
+    expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
+    const confirmBtn = within(detail).getByRole("button", { name: "Remove & sync" });
+    const cancelBtn = within(detail).getByRole("button", { name: "Cancel" });
+    expect(confirmBtn.compareDocumentPosition(cancelBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(cancelBtn);
+    expect(within(detail).queryByRole("button", { name: "Remove & sync" })).toBeNull();
+    expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(0);
+
+    await user.click(within(detail).getByRole("button", { name: "Sync" }));
+    await user.click(within(detail).getByRole("button", { name: "Remove & sync" }));
+    expect(api.callsTo("POST", /\/api\/vendor-sync\/apply$/)).toHaveLength(1);
   });
 });

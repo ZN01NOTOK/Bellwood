@@ -10,6 +10,7 @@ import {
   type ProviderSheetTarget,
 } from "../settings-drafts.ts";
 import {
+  extractProviderAuthTargets,
   isProviderAuthFlowActive,
   type ProvidersSettingModel,
   type VendorSyncModel,
@@ -18,6 +19,7 @@ import { providersSheetFitsSplit, useRootRemPx } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import {
+  AccountSummaryValue,
   DOT_CLASS,
   JobLogDisclosure,
   ProviderAccountBody,
@@ -132,9 +134,7 @@ function ProviderItemRow({
     </>
   );
   const valueText = value !== null && (
-    <span title={value} className="info-val ml-auto max-w-44 min-w-0 shrink truncate text-minor tabular-nums">
-      {value}
-    </span>
+    <AccountSummaryValue text={value} className="ml-auto max-w-44 shrink tabular-nums" />
   );
 
   return (
@@ -332,6 +332,16 @@ function detailLabelsOf(detail: ActiveDetail): {
       splitBackLabel: null,
       drillBackLabel: "Providers",
       drillTitle: detail.item.label,
+    };
+  }
+  const isMultiTargetAdd = detail.returnToAccount && extractProviderAuthTargets(detail.item.authMethods) !== null;
+  if (isMultiTargetAdd) {
+    return {
+      ariaLabel: `Add to ${detail.item.label}`,
+      splitTitle: "Add",
+      splitBackLabel: detail.item.label,
+      drillBackLabel: detail.item.label,
+      drillTitle: "Add",
     };
   }
   return {
@@ -674,10 +684,52 @@ function ProvidersDetailPane({
         </div>
       </div>
       {activeDetail.kind === "vendor-sync" && (
-        <VendorSyncDetailFooter vendor={vendor} mobile={mobile} onCancel={onCloseDetail} />
+        <VendorSyncDetailFooter vendor={vendor} mobile={mobile} onRegisterEscape={onRegisterEscape} />
       )}
     </section>
   );
+}
+
+function useProvidersKeyboardAndReset({
+  activeDetail,
+  mobile,
+  childEscapeRef,
+  stepBack,
+  closeDetail,
+}: {
+  activeDetail: ActiveDetail | null;
+  mobile: boolean;
+  childEscapeRef: RefObject<(() => boolean) | null>;
+  stepBack: (restoreFocus?: boolean) => void;
+  closeDetail: (restoreFocus?: boolean) => void;
+}) {
+  useEffect(() => {
+    const handleEscape = (): boolean => {
+      if (childEscapeRef.current?.()) return true;
+      if (activeDetail === null) return false;
+      stepBack(true);
+      return true;
+    };
+    const onSettingsEscape = (event: Event) => {
+      if (handleEscape()) event.preventDefault();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!mobile || event.key !== "Escape") return;
+      if (document.querySelector('[data-slot="select-content"], [data-slot="popover-content"]')) return;
+      if (handleEscape()) event.preventDefault();
+    };
+    const onProvidersReset = () => {
+      closeDetail(false);
+    };
+    document.addEventListener("settings-escape", onSettingsEscape);
+    document.addEventListener("settings-providers-reset", onProvidersReset);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("settings-escape", onSettingsEscape);
+      document.removeEventListener("settings-providers-reset", onProvidersReset);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeDetail, childEscapeRef, closeDetail, mobile, stepBack]);
 }
 
 export function ProvidersSettings({
@@ -842,28 +894,7 @@ export function ProvidersSettings({
     childEscapeRef.current = handler;
   }, []);
 
-  useEffect(() => {
-    const handleEscape = (): boolean => {
-      if (childEscapeRef.current?.()) return true;
-      if (activeDetail === null) return false;
-      stepBack(true);
-      return true;
-    };
-    const onSettingsEscape = (event: Event) => {
-      if (handleEscape()) event.preventDefault();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!mobile || event.key !== "Escape") return;
-      if (document.querySelector('[data-slot="select-content"], [data-slot="popover-content"]')) return;
-      if (handleEscape()) event.preventDefault();
-    };
-    document.addEventListener("settings-escape", onSettingsEscape);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("settings-escape", onSettingsEscape);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [activeDetail, mobile, stepBack]);
+  useProvidersKeyboardAndReset({ activeDetail, mobile, childEscapeRef, stepBack, closeDetail });
 
   const completeSignIn = useCallback(
     (target: ProviderSheetTarget, returnToAccount: boolean) => {

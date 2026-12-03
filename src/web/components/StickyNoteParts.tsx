@@ -36,13 +36,9 @@ export function stickyNotePaths(
   return { bodyD, flapD };
 }
 
-function InlineStepGlyph({ status, cx, cy, size }: { status: WorkStatus; cx: number; cy: number; size: number }): React.ReactElement | null {
-  if (status === "pending") return null;
-  const scale = size / 12;
-  const tx = cx - size / 2;
-  const ty = cy - size / 2;
+function InlineStepGlyphPaths({ status }: { status: WorkStatus }): React.ReactElement {
   return (
-    <g transform={`translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${scale.toFixed(3)})`} className="sticky-note-glyph">
+    <>
       {status === "done" && (
         <path d="M2.4 6.4 L5.0 8.9 L9.7 3.4" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
       )}
@@ -64,7 +60,7 @@ function InlineStepGlyph({ status, cx, cy, size }: { status: WorkStatus; cx: num
       {status === "flagged" && (
         <>
           <path d="M3.4 10.2 V2.3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          <path d="M3.4 2.5 L9.5 4.8 L3.4 7.1 Z" fill="currentColor" fillOpacity="0.24" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+          <path d="M3.4 2.5 L9.5 4.8 L3.4 7.1 Z" fill="var(--sticky-flagged-flap)" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
         </>
       )}
       {status === "waiting_pm" && (
@@ -76,9 +72,23 @@ function InlineStepGlyph({ status, cx, cy, size }: { status: WorkStatus; cx: num
           <circle cx="6" cy="9.2" r="1.0" fill="currentColor" />
         </>
       )}
+      {status === "pending" && (
+        <circle cx="6" cy="6" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      )}
       {status === "cancelled" && (
         <path d="M3.7 8.3 L8.3 3.7" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
       )}
+    </>
+  );
+}
+
+function InlineStepGlyph({ status, cx, cy, size }: { status: WorkStatus; cx: number; cy: number; size: number }): React.ReactElement {
+  const scale = size / 12;
+  const tx = cx - size / 2;
+  const ty = cy - size / 2;
+  return (
+    <g transform={`translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${scale.toFixed(3)})`} className="sticky-note-glyph">
+      <InlineStepGlyphPaths status={status} />
     </g>
   );
 }
@@ -105,29 +115,18 @@ function StickyNoteSurfaceSvg({
   glyph?: { cx: number; cy: number; size: number } | undefined;
 }): React.ReactElement {
   const clipId = useId();
-  const gradId = useId();
+  const barW = Math.max(10, Math.round(w * 0.42));
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className={className} aria-hidden="true">
       <defs>
         <clipPath id={clipId}>
           <path d={bodyD} />
         </clipPath>
-        {status === "running" && (
-          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="35%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
-            <stop offset="30%" stopColor="#ffffff" stopOpacity="0" />
-            <stop offset="44%" stopColor="#ffffff" stopOpacity="0.16" />
-            <stop offset="50%" stopColor="#ffffff" stopOpacity="0.48" />
-            <stop offset="56%" stopColor="#ffffff" stopOpacity="0.16" />
-            <stop offset="70%" stopColor="#ffffff" stopOpacity="0" />
-            <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-          </linearGradient>
-        )}
       </defs>
       <path d={bodyD} className="sticky-note-body" />
       {status === "running" && (
         <g clipPath={`url(#${clipId})`}>
-          <rect x={-w * 0.5} y={0} width={w * 2} height={h} fill={`url(#${gradId})`} className="sticky-note-shimmer-rect" />
+          <rect x={0} y={0} width={barW} height={2.5} rx={1.25} className="sticky-note-shimmer-rect" />
         </g>
       )}
       <path d={flapD} className="sticky-note-flap" />
@@ -144,10 +143,12 @@ function StickyNoteSurfaceSvg({
   );
 }
 
+export type CausalRole = "focus" | "path";
+
 export function CompactStickyNote({
   node,
   hovered,
-  dimmed,
+  causalRole,
   interactive,
   decorative = false,
   onEnter,
@@ -158,7 +159,7 @@ export function CompactStickyNote({
 }: {
   node: PlacedDagNode;
   hovered: boolean;
-  dimmed: boolean;
+  causalRole?: CausalRole | undefined;
   interactive: boolean;
   decorative?: boolean;
   onEnter: (ev: React.PointerEvent<HTMLElement>) => void;
@@ -168,27 +169,39 @@ export function CompactStickyNote({
   onClick?: (() => void) | undefined;
 }): React.ReactElement {
   const { w, h, status } = node;
-  const r = h >= 24 ? 5 : h >= 20 ? 4.2 : 3.6;
-  const f = Math.min(h >= 24 ? 6.5 : h >= 20 ? 5.8 : 5.2, Math.max(4, w * 0.28));
-  const strokeW = status === "waiting" ? 1.5 : status === "flagged" ? 1.35 : 1;
+  const showLabel = node.showLabel === true;
+  const r = h >= 28 ? 5.5 : h >= 24 ? 5 : 4;
+  const f = Math.min(showLabel ? 7 : 6.5, Math.max(4.5, Math.min(w, h) * 0.26));
+  const baseStrokeW = status === "waiting" ? 1.5 : status === "flagged" ? 1.35 : 1;
+  const strokeW = causalRole === "focus" ? Math.max(1.75, baseStrokeW + 0.45) : causalRole === "path" ? Math.max(1.35, baseStrokeW + 0.25) : baseStrokeW;
   const inset = strokeW / 2 + 0.25;
-  const { bodyD, flapD } = stickyNotePaths(w, h, r, f, 1.25, inset);
-  const canFitGlyph = w >= 16 && h >= 15;
-  const glyphSize = Math.min(11, Math.max(8, Math.min(h * 0.54, (w - f) * 0.7)));
-  const glyph = canFitGlyph ? { cx: (w - f * 0.36) / 2, cy: h / 2, size: glyphSize } : undefined;
+  const { bodyD, flapD } = stickyNotePaths(w, h, r, f, 1.35, inset);
+  const canFitGlyph = !showLabel && w >= 16 && h >= 15;
+  const glyphSize = Math.min(12, Math.max(8, Math.min(h * 0.52, (w - f) * 0.72)));
+  const glyph = canFitGlyph ? { cx: (w - f * 0.34) / 2, cy: h / 2, size: glyphSize } : undefined;
   const label = `${node.title}, ${WORK_STATUS_LABEL[status]}`;
-  const svg = (
-    <StickyNoteSurfaceSvg
-      w={w}
-      h={h}
-      bodyD={bodyD}
-      flapD={flapD}
-      status={status}
-      strokeW={strokeW}
-      dash={status === "cancelled" || status === "skipped" ? "3 2.5" : undefined}
-      className="sticky-note-svg"
-      glyph={glyph}
-    />
+  const content = (
+    <>
+      <StickyNoteSurfaceSvg
+        w={w}
+        h={h}
+        bodyD={bodyD}
+        flapD={flapD}
+        status={status}
+        strokeW={strokeW}
+        dash={status === "cancelled" || status === "skipped" ? "3 2.5" : undefined}
+        className="sticky-note-svg"
+        glyph={glyph}
+      />
+      {showLabel && (
+        <span className="sticky-note-content" style={{ paddingRight: Math.ceil(f + 4) }}>
+          <svg viewBox="0 0 12 12" className="sticky-note-glyph sticky-note-glyph-icon" aria-hidden="true">
+            <InlineStepGlyphPaths status={status} />
+          </svg>
+          <span className="sticky-note-title">{node.title}</span>
+        </span>
+      )}
+    </>
   );
 
   if (decorative) {
@@ -196,12 +209,13 @@ export function CompactStickyNote({
       <span
         data-step-key={node.key}
         data-status={status}
-        data-dimmed={dimmed ? "true" : undefined}
+        data-note-mode={showLabel ? "labeled" : "square"}
+        data-causal={causalRole}
         aria-hidden="true"
         className="sticky-note-btn sticky-note-readonly pointer-events-none"
         style={{ left: node.x, top: node.y, width: w, height: h }}
       >
-        {svg}
+        {content}
       </span>
     );
   }
@@ -209,8 +223,9 @@ export function CompactStickyNote({
   const commonProps = {
     "data-step-key": node.key,
     "data-status": status,
+    "data-note-mode": showLabel ? "labeled" : "square",
     "data-hovered": hovered ? "true" : undefined,
-    "data-dimmed": dimmed ? "true" : undefined,
+    "data-causal": causalRole,
     "aria-label": label,
     style: { left: node.x, top: node.y, width: w, height: h },
     onPointerEnter: onEnter,
@@ -224,46 +239,60 @@ export function CompactStickyNote({
   if (interactive && onClick !== undefined) {
     return (
       <button type="button" {...commonProps} className="sticky-note-btn" onClick={onClick}>
-        {svg}
+        {content}
       </button>
     );
   }
 
   return (
     <div {...commonProps} tabIndex={0} className="sticky-note-btn sticky-note-readonly">
-      {svg}
+      {content}
     </div>
   );
 }
 
 export function WideStickyCard({
   node,
-  workerId,
+  workerIds,
   selected,
-  dimmed,
+  causalRole,
+  showSkip = false,
+  skipDisabled = false,
   onEnter,
   onLeave,
   onFocusVisible,
   onBlur,
   onClick,
-  onOpenWorkerClick,
+  onOpenWorkerById,
+  onSkip,
 }: {
   node: PlacedDagNode;
-  workerId: WorkerId | null;
+  workerIds: readonly WorkerId[];
   selected: boolean;
-  dimmed: boolean;
+  causalRole?: CausalRole | undefined;
+  showSkip?: boolean;
+  skipDisabled?: boolean;
   onEnter: (ev: React.PointerEvent<HTMLDivElement>) => void;
   onLeave: () => void;
   onFocusVisible: (el: HTMLElement) => void;
   onBlur: () => void;
   onClick: () => void;
-  onOpenWorkerClick?: (() => void) | undefined;
+  onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
+  onSkip?: (() => void) | undefined;
 }): React.ReactElement {
   const { w, h, status } = node;
   const f = 10;
-  const strokeW = selected ? 1.65 : status === "waiting" ? 1.5 : status === "flagged" ? 1.35 : 1;
+  const baseStrokeW = status === "waiting" ? 1.5 : status === "flagged" ? 1.35 : 1;
+  const strokeW =
+    selected || causalRole === "focus"
+      ? 2
+      : causalRole === "path"
+        ? Math.max(1.5, baseStrokeW + 0.35)
+        : baseStrokeW;
   const inset = strokeW / 2 + 0.25;
   const { bodyD, flapD } = stickyNotePaths(w, h, 7, f, 2.2, inset);
+  const visibleWorkers = workerIds.length > 3 ? workerIds.slice(-3) : workerIds;
+  const hasMeta = visibleWorkers.length > 0 || (showSkip && onSkip !== undefined);
 
   return (
     <div
@@ -272,7 +301,7 @@ export function WideStickyCard({
       data-step-key={node.key}
       data-status={status}
       data-selected={selected ? "true" : undefined}
-      data-dimmed={dimmed ? "true" : undefined}
+      data-causal={causalRole}
       aria-label={`${node.title}, ${WORK_STATUS_LABEL[status]}`}
       aria-pressed={selected}
       className="sticky-wide-card"
@@ -308,22 +337,43 @@ export function WideStickyCard({
         <WorkStatusIcon status={status} className="sticky-wide-icon" />
         <div className="sticky-wide-text">
           <span className="sticky-wide-title">{node.title}</span>
-          {workerId !== null && (
-            onOpenWorkerClick !== undefined ? (
-              <button
-                type="button"
-                className="sticky-wide-worker-tag"
-                aria-label={`Open Worker #${workerId}`}
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  onOpenWorkerClick();
-                }}
-              >
-                #{workerId}
-              </button>
-            ) : (
-              <span className="sticky-wide-worker-tag sticky-wide-worker-static">#{workerId}</span>
-            )
+          {hasMeta && (
+            <div className="sticky-wide-meta">
+              {visibleWorkers.map((wid) =>
+                onOpenWorkerById !== undefined ? (
+                  <button
+                    key={wid}
+                    type="button"
+                    className="sticky-wide-worker-tag"
+                    aria-label={`Open Worker #${wid}`}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      onOpenWorkerById(wid);
+                    }}
+                  >
+                    #{wid}
+                  </button>
+                ) : (
+                  <span key={wid} className="sticky-wide-worker-tag sticky-wide-worker-static">
+                    #{wid}
+                  </span>
+                ),
+              )}
+              {showSkip && onSkip !== undefined && (
+                <button
+                  type="button"
+                  className="sticky-wide-skip"
+                  aria-label={`Skip ${node.title}`}
+                  disabled={skipDisabled}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onSkip();
+                  }}
+                >
+                  Skip
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

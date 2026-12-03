@@ -1118,10 +1118,12 @@ describe("P0-1 & P1-3: ended Worker entry across all 4 graph surfaces + back con
     await user.click(screen.getByRole("button", { name: "Back to 小林" }));
     await waitFor(() => expect(window.location.hash).toBe("#/c/1"));
 
-    // 3) Expanded card #203 + Back restores Expanded Task Graph (P1-3 desktop!)
     await user.click(within(sidePanel()).getByRole("button", { name: "Expand 历史收工验收" }));
     const pane = await waitFor(() => expandedPane("历史收工验收"));
-    await user.click(within(pane).getByRole("button", { name: "Open Worker #203" }));
+    expect(pane.querySelector("[data-step-inspector]")).toBeNull();
+    expect(within(pane).queryByText("Depends on")).toBeNull();
+    expect(within(pane).queryByText("Unlocks")).toBeNull();
+    await user.click(pane.querySelector<HTMLElement>('[data-step-key="fail_step"]')!);
     await waitFor(() => expect(window.location.hash).toBe("#/w/503"));
     expect(document.querySelector('[data-shell="desktop"]')).not.toHaveAttribute("data-graph-expanded");
 
@@ -1130,21 +1132,19 @@ describe("P0-1 & P1-3: ended Worker entry across all 4 graph surfaces + back con
     expect(await waitFor(() => expandedPane("历史收工验收"))).toBeInTheDocument();
     expect(document.querySelector('[data-shell="desktop"]')).toHaveAttribute("data-graph-expanded", "true");
 
-    // 4) Expanded inspector multi-worker buttons (#202 via lookup + #203 loaded)
-    await user.click(within(expandedPane("历史收工验收")).getByRole("button", { name: "审查打回, failed" }));
-    const earlierBtn = await within(expandedPane("历史收工验收")).findByRole("button", { name: "Worker #202" });
-    expect(within(expandedPane("历史收工验收")).getByRole("button", { name: "Worker #203" })).toBeInTheDocument();
+    const earlierBtn = within(expandedPane("历史收工验收")).getByRole("button", { name: "Open Worker #202" });
+    expect(within(expandedPane("历史收工验收")).getByRole("button", { name: "Open Worker #203" })).toBeInTheDocument();
     await user.click(earlierBtn);
     await waitFor(() => expect(window.location.hash).toBe("#/w/502"));
     await user.click(screen.getByRole("button", { name: "Back to 小林" }));
     await waitFor(() => expect(expandedPane("历史收工验收")).toBeInTheDocument());
 
-    // Return to tabs, switch to Completed, expand historical graph with ⤢, open its ended Worker #204
     await user.click(within(expandedPane("历史收工验收")).getByRole("button", { name: "Return to side panel" }));
     await user.click(await within(sidePanel()).findByRole("tab", { name: "Completed 1" }));
     await user.click(await within(sidePanel()).findByRole("button", { name: "Expand 昨日已完成图" }));
     const histPane = await waitFor(() => expandedPane("昨日已完成图"));
-    await user.click(within(histPane).getByRole("button", { name: "Open Worker #204" }));
+    expect(histPane.querySelector("[data-step-inspector]")).toBeNull();
+    await user.click(histPane.querySelector<HTMLElement>('[data-step-key="h1"]')!);
     await waitFor(() => expect(window.location.hash).toBe("#/w/504"));
     await user.click(screen.getByRole("button", { name: "Back to 小林" }));
     await waitFor(() => expect(expandedPane("昨日已完成图")).toBeInTheDocument());

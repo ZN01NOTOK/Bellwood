@@ -128,6 +128,57 @@ describe("compactStickyLayoutOf", () => {
     expect(layout.byKey.get("api")!.x).toBeLessThan(layout.byKey.get("gate")!.x);
     expect(layout.byKey.get("gate")!.x).toBeLessThan(layout.byKey.get("ship")!.x);
   });
+
+  it("uses labeled notes with scaled height when columns fit text, and switches to 1:1 compact squares when narrow", () => {
+    const threeCol = graphFlowOf({
+      nodes: [
+        makeNode("a", { title: "Build package", status: "done", sortOrder: 0 }),
+        makeNode("b", { title: "Run audit", status: "running", sortOrder: 1 }),
+        makeNode("c", { title: "Deploy release", status: "pending", sortOrder: 2 }),
+      ],
+      edges: [
+        { fromKey: "a", toKey: "b" },
+        { fromKey: "b", toKey: "c" },
+      ],
+    });
+    const wideDefault = compactStickyLayoutOf(threeCol, 360, 16);
+    expect(wideDefault.compactMode).toBe("labeled");
+    for (const n of wideDefault.nodes) {
+      expect(n.showLabel).toBe(true);
+      expect(n.w).toBeGreaterThanOrEqual(64);
+      expect(n.h).toBeGreaterThanOrEqual(28);
+    }
+
+    const wideXl = compactStickyLayoutOf(threeCol, 360, 20.5);
+    expect(wideXl.compactMode).toBe("labeled");
+    expect(wideXl.nodes[0]!.h).toBeGreaterThan(wideDefault.nodes[0]!.h);
+
+    const sixCol = graphFlowOf({
+      nodes: [
+        makeNode("s1", { status: "done", sortOrder: 0 }),
+        makeNode("s2", { status: "done", sortOrder: 1 }),
+        makeNode("s3", { status: "running", sortOrder: 2 }),
+        makeNode("s4", { status: "waiting", waitingFor: "user", sortOrder: 3 }),
+        makeNode("s5", { status: "pending", sortOrder: 4 }),
+        makeNode("s6", { status: "pending", sortOrder: 5 }),
+      ],
+      edges: [
+        { fromKey: "s1", toKey: "s2" },
+        { fromKey: "s2", toKey: "s3" },
+        { fromKey: "s3", toKey: "s4" },
+        { fromKey: "s4", toKey: "s5" },
+        { fromKey: "s5", toKey: "s6" },
+      ],
+    });
+    const narrow = compactStickyLayoutOf(sixCol, 280, 17.5);
+    expect(narrow.compactMode).toBe("square");
+    for (const n of narrow.nodes) {
+      expect(n.showLabel).toBe(false);
+      expect(n.w).toBe(n.h);
+      expect(n.w).toBeGreaterThanOrEqual(18);
+      expect(n.w).toBeLessThanOrEqual(28);
+    }
+  });
 });
 
 describe("wideStickyLayoutOf", () => {

@@ -3,6 +3,7 @@ import {
   askOf,
   isTaskNodeUserBlocked,
   isTaskNodeAwaitingUserAction,
+  isTaskNodeWaitingPm,
   type CompletedWorkItem,
   type CompletedWorkPage,
   type ConversationId,
@@ -11,6 +12,7 @@ import {
   type TaskGraph,
   type TaskGraphId,
   type TaskNode,
+  type TaskNodeKey,
   type WorkerId,
 } from "../shared/index.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
@@ -187,6 +189,39 @@ export function boundWorkerIdsOfNode(node: Pick<TaskNode, "activeWorkerId" | "wo
     ids.push(node.activeWorkerId);
   }
   return ids;
+}
+
+const NO_WORKERS: readonly WorkerEntry[] = [];
+
+export function showStepUserCard(node: TaskNode, status: TaskGraph["status"]): boolean {
+  return status !== "cancelled" && (node.gateAskPending === true || (status === "active" && isTaskNodeAwaitingUserAction(node)));
+}
+
+export function chatCardIdOf(
+  node: TaskNode,
+  status: TaskGraph["status"],
+  asks: readonly Message[] | undefined,
+  graphId: TaskGraphId,
+): MessageId | null {
+  if (!showStepUserCard(node, status)) return null;
+  const target = stepTargetOf(node, NO_WORKERS, asks, graphId);
+  return target.kind === "ask" ? target.messageId : null;
+}
+
+export function isStepSkippable(node: TaskNode, status: TaskGraph["status"]): boolean {
+  return status === "active" && (node.status === "pending" || (isTaskNodeWaitingPm(node) && node.activeWorkerId === null));
+}
+
+export type ExpandedStepAction =
+  | { kind: "focus_user_card"; key: TaskNodeKey }
+  | { kind: "open_worker"; workerId: WorkerId }
+  | { kind: "toggle_select"; key: TaskNodeKey };
+
+export function expandedStepActionOf(node: TaskNode, status: TaskGraph["status"]): ExpandedStepAction {
+  if (showStepUserCard(node, status)) return { kind: "focus_user_card", key: node.key };
+  const workerId = node.activeWorkerId ?? node.workerIds.at(-1) ?? null;
+  if (workerId !== null) return { kind: "open_worker", workerId };
+  return { kind: "toggle_select", key: node.key };
 }
 
 export function completedGraphToTaskGraph(item: Extract<CompletedWorkItem, { kind: "graph" }>): TaskGraph {

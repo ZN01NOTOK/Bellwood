@@ -246,6 +246,7 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
     "--sticky-wait-ink",
     "--chat-wait-bg",
     "--chat-wait-border",
+    "--chat-wait-reply-bg",
     "--chat-chosen-bg",
     "--graph-done-bg",
     "--graph-done-ink",
@@ -285,6 +286,8 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
     expect(contrastRatio(flaggedBorder, paper)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(flaggedBorder, bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--sticky-pm-ink"), hex("--sticky-pm-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-pending-ink"), hex("--sticky-pending-bg"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(hex("--sticky-cancelled-ink"), hex("--sticky-cancelled-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--sticky-skipped-ink"), hex("--sticky-skipped-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--graph-skipped-ink"), hex("--graph-skipped-bg"))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(hex("--sticky-failed-ink"), hex("--sticky-failed-bg"))).toBeGreaterThanOrEqual(7.0);
@@ -296,6 +299,32 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
     expect(fbB).toBeGreaterThan(fbR);
     expect(fiB).toBeGreaterThan(fiR);
     expect(flaggedBorder).not.toBe(hex("--sticky-failed-bg"));
+  });
+
+  it("enforces 100% solid opaque Task Graph and sticky-note tokens, CSS rules, and SVG icons with zero opacity dimming or transparent color-mix", () => {
+    for (const [name, value] of [...Object.entries(rootVars), ...Object.entries(scopedVars)]) {
+      if (!/^--(sticky|graph|chat-wait)-/.test(name)) continue;
+      expect(value, `${name} must not mix with transparent`).not.toMatch(/\btransparent\b/i);
+      expect(value, `${name} must not use alpha rgb/rgba`).not.toMatch(/rgba?\([^)]*\//i);
+    }
+    expect(css).not.toContain("data-dimmed");
+    expect(css).not.toContain(".work-inspector");
+    expect(css).not.toContain(".work-jump-chip");
+    expect(css).not.toMatch(/\.sticky-[^{]*\{[^}]*\bopacity\s*:\s*0?\.\d+/);
+    expect(css).not.toMatch(/\.sticky-(?:note|wide|frontier)[^{]*\{[^}]*rgb\([^)]*\//);
+    expect(css).not.toMatch(/\[data-testid="peel-gate-card"\]\s+\.card-reply-row\s*\{[^}]*rgb\([^)]*\//);
+
+    for (const file of [
+      "src/web/components/StickyNoteParts.tsx",
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/WorkStatusIcon.tsx",
+    ]) {
+      const source = readFileSync(file, "utf8");
+      expect(source, `${file} must not use fillOpacity`).not.toMatch(/\bfillOpacity\b/);
+      expect(source, `${file} must not use stopOpacity`).not.toMatch(/\bstopOpacity\b/);
+      expect(source, `${file} must not use data-dimmed`).not.toContain("data-dimmed");
+      expect(source, `${file} must not dim SVG edges with opacity`).not.toMatch(/\bopacity=\{/);
+    }
   });
 
   it.each(ALL_25_PALETTES)(
@@ -325,6 +354,7 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
       const waitBorder = hex("--sticky-wait-border");
       const waitInk = hex("--sticky-wait-ink");
       const chatWaitBg = hex("--chat-wait-bg");
+      const chatWaitReplyBg = hex("--chat-wait-reply-bg");
       const chatChosenBg = hex("--chat-chosen-bg");
 
       expect(contrastRatio(doneInk, doneBg)).toBeGreaterThanOrEqual(7.0);
@@ -333,6 +363,8 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
       expect(contrastRatio(waitFlap, waitBg)).toBeGreaterThanOrEqual(2.1);
       expect(contrastRatio(fg, chatWaitBg)).toBeGreaterThanOrEqual(10.0);
       expect(contrastRatio(muted, chatWaitBg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(fg, chatWaitReplyBg)).toBeGreaterThanOrEqual(12.0);
+      expect(contrastRatio(muted, chatWaitReplyBg)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(fg, chatChosenBg)).toBeGreaterThanOrEqual(10.0);
       expect(contrastRatio(runBg, failedBg)).toBeGreaterThanOrEqual(3.0);
       expect(contrastRatio(waitBg, failedBg)).toBeGreaterThanOrEqual(2.6);
@@ -341,6 +373,7 @@ describe("PM send-pastel derived sticky-note and chat waiting tokens (24 PM colo
       expect(contrastRatio(hex("--graph-done-ink"), hex("--graph-done-bg"))).toBeGreaterThanOrEqual(7.0);
       expect(contrastRatio(hex("--graph-running-ink"), hex("--graph-running-bg"))).toBeGreaterThanOrEqual(7.0);
       expect(contrastRatio(hex("--graph-waiting-ink"), hex("--graph-waiting-bg"))).toBeGreaterThanOrEqual(7.0);
+      expect(hex("--graph-waiting-border")).toMatch(/^#[0-9a-f]{6}$/);
     },
   );
 });

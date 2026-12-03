@@ -40,8 +40,7 @@ export function WorkStatusIcon({ status, className }: { status: WorkStatus; clas
           <path d="M4.2 13.2 V2.8" stroke="var(--sticky-flagged-ink)" strokeWidth="1.55" strokeLinecap="round" />
           <path
             d="M4.2 3.1 L12.4 5.9 L4.2 8.7 Z"
-            fill="var(--sticky-flagged-border)"
-            fillOpacity="0.24"
+            fill="var(--sticky-flagged-flap)"
             stroke="var(--sticky-flagged-ink)"
             strokeWidth="1.4"
             strokeLinejoin="round"

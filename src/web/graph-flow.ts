@@ -1,6 +1,15 @@
 import { LRUCache } from "lru-cache";
 import type { CompletedWorkItem, TaskEdge, TaskGraph, TaskNodeKey } from "../shared/index.ts";
-import { GRAPH_FLOW_REM, LAYOUT_CACHE_PER_ARRAY_MAX } from "./limits.ts";
+import {
+  GRAPH_FLOW_REM,
+  LAYOUT_CACHE_PER_ARRAY_MAX,
+  STICKY_COMPACT_LABEL_MAX_REM,
+  STICKY_COMPACT_LABEL_MIN_PX,
+  STICKY_COMPACT_LABEL_MIN_REM,
+  STICKY_COMPACT_LABEL_SINGLE_MAX_REM,
+  STICKY_COMPACT_SQUARE_MAX_PX,
+  STICKY_COMPACT_SQUARE_MIN_PX,
+} from "./limits.ts";
 import { nodeWorkStatusOf, type WorkStatus } from "./work-status.ts";
 
 // Invariant: graph layout, edge styling, frontier ordering, and causal spotlight are pure WeakMap-cached functions.
@@ -34,6 +43,8 @@ export interface EdgeVisual {
   readonly dash: string;
 }
 
+export type CompactNoteMode = "labeled" | "square";
+
 export interface PlacedDagNode {
   readonly key: TaskNodeKey;
   readonly title: string;
@@ -44,6 +55,7 @@ export interface PlacedDagNode {
   readonly h: number;
   readonly col: number;
   readonly track: number;
+  readonly showLabel?: boolean;
 }
 
 export interface PlacedDagEdge {
@@ -62,6 +74,7 @@ export interface DagLayout {
   readonly edges: readonly PlacedDagEdge[];
   readonly byKey: ReadonlyMap<TaskNodeKey, PlacedDagNode>;
   readonly gapX: number;
+  readonly compactMode?: CompactNoteMode;
 }
 
 export interface CausalSets {
@@ -417,38 +430,72 @@ function getLayoutCache(
   return cache;
 }
 
-export function compactStickyLayoutOf(flow: GraphFlow, availWidthPx: number): DagLayout {
+export function compactStickyLayoutOf(flow: GraphFlow, availWidthPx: number, remPx = 16): DagLayout {
   const safeW = Math.max(200, Math.floor(Number.isFinite(availWidthPx) && availWidthPx > 0 ? availWidthPx : 300));
+  const safeRem = Number.isFinite(remPx) && remPx > 0 ? remPx : 16;
+  const cacheKey = safeW * 1000 + Math.round(safeRem * 10);
   const cache = getLayoutCache(compactStickyCache, flow);
-  const hit = cache.get(safeW);
+  const hit = cache.get(cacheKey);
   if (hit !== undefined) return hit;
 
   const L = Math.max(1, flow.layers.length);
   const T = Math.max(1, flow.maxInLayer);
   const padX = 10;
   const padY = 9;
-  const gapX = L <= 4 ? 13 : L === 5 ? 11 : L <= 8 ? 8 : 5;
-  const gapY = T === 2 ? 7 : 6;
   const innerW = Math.max(180, safeW - padX * 2);
 
   if (flow.layers.length === 0) {
-    const empty: DagLayout = { width: safeW, height: padY * 2, nodes: [], edges: [], byKey: new Map(), gapX };
-    cache.set(safeW, empty);
+    const empty: DagLayout = {
+      width: safeW,
+      height: padY * 2,
+      nodes: [],
+      edges: [],
+      byKey: new Map(),
+      gapX: 12,
+      compactMode: "labeled",
+    };
+    cache.set(cacheKey, empty);
     return empty;
   }
 
-  const rawW = (innerW - (L - 1) * gapX) / L;
-  const maxW = L <= 2 ? 96 : L === 3 ? 98 : 80;
-  const w = Math.max(16, Math.min(maxW, Math.floor(rawW)));
-  const h = T === 1 ? 26 : T === 2 ? 22 : 19;
-  const totalContentH = T * h + (T - 1) * gapY;
+  const labelGapX = L <= 3 ? 12 : L === 4 ? 10 : 8;
+  const labelMinW = Math.max(STICKY_COMPACT_LABEL_MIN_PX, Math.round(STICKY_COMPACT_LABEL_MIN_REM * safeRem));
+  const rawLabelW = (innerW - (L - 1) * labelGapX) / L;
+  const compactMode: CompactNoteMode = rawLabelW >= labelMinW ? "labeled" : "square";
 
+  let w: number;
+  let h: number;
+  let gapX: number;
+  let gapY: number;
+  let startX: number;
+
+  if (compactMode === "labeled") {
+    gapX = labelGapX;
+    gapY = Math.max(6, Math.round(0.4 * safeRem));
+    const maxW = Math.round((L === 1 ? STICKY_COMPACT_LABEL_SINGLE_MAX_REM : STICKY_COMPACT_LABEL_MAX_REM) * safeRem);
+    w = Math.min(maxW, Math.floor(rawLabelW));
+    h = Math.round((T <= 2 ? 1.875 : 1.75) * safeRem);
+    startX = padX;
+  } else {
+    const maxSquare = T === 1 ? STICKY_COMPACT_SQUARE_MAX_PX : T === 2 ? 26 : 24;
+    const baseGap = L <= 6 ? 12 : L <= 8 ? 8 : 6;
+    const rawSide = Math.floor((innerW - (L - 1) * baseGap) / L);
+    const side = Math.max(STICKY_COMPACT_SQUARE_MIN_PX, Math.min(maxSquare, rawSide));
+    w = side;
+    h = side;
+    gapX = L <= 1 ? 0 : Math.max(baseGap, Math.min(24, Math.floor((innerW - L * side) / (L - 1))));
+    gapY = T === 2 ? 8 : 6;
+    const totalW = L * side + Math.max(0, L - 1) * gapX;
+    startX = Math.max(padX, Math.round((safeW - totalW) / 2));
+  }
+
+  const totalContentH = T * h + (T - 1) * gapY;
   const nodes: PlacedDagNode[] = [];
   const byKey = new Map<TaskNodeKey, PlacedDagNode>();
   flow.layers.forEach((layer, colIdx) => {
     const colH = layer.length * h + (layer.length - 1) * gapY;
     let cy = Math.round(padY + (totalContentH - colH) / 2);
-    const x = padX + colIdx * (w + gapX);
+    const x = startX + colIdx * (w + gapX);
     layer.forEach((step) => {
       const placed: PlacedDagNode = {
         key: step.key,
@@ -460,6 +507,7 @@ export function compactStickyLayoutOf(flow: GraphFlow, availWidthPx: number): Da
         h,
         col: colIdx,
         track: step.track,
+        showLabel: compactMode === "labeled",
       };
       nodes.push(placed);
       byKey.set(step.key, placed);
@@ -512,8 +560,16 @@ export function compactStickyLayoutOf(flow: GraphFlow, availWidthPx: number): Da
   const width = Math.max(safeW, padX * 2 + L * w + (L - 1) * gapX);
   const contentBottom = Math.max(padY + totalContentH, maxEdgeY + 4);
   const height = Math.round(contentBottom + shiftY + padY);
-  const layout: DagLayout = { width, height, nodes: finalNodes, edges: finalEdges, byKey: finalByKey, gapX };
-  cache.set(safeW, layout);
+  const layout: DagLayout = {
+    width,
+    height,
+    nodes: finalNodes,
+    edges: finalEdges,
+    byKey: finalByKey,
+    gapX,
+    compactMode,
+  };
+  cache.set(cacheKey, layout);
   return layout;
 }
 

@@ -8,13 +8,12 @@ import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../select
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
-import type { ActiveWork } from "../work-panel-model.ts";
+import { chatCardIdOf, showStepUserCard, type ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
 import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
-import { chatCardIdOf, showStepUserCard } from "./GraphStepInspector.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 export interface ActiveTabProps {

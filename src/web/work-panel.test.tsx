@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,11 +16,10 @@ import { createClient, localClient, type HubClient } from "./client.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { CompletedTab } from "./components/CompletedTab.tsx";
 import { GateDecisionCard } from "./components/GateDecisionCard.tsx";
-import { GraphStepInspector } from "./components/GraphStepInspector.tsx";
 import { InfoTab, type InfoTabProps } from "./components/InfoTab.tsx";
+import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
-import { graphFlowOf } from "./graph-flow.ts";
 import { AccentScope } from "./lib/accent-scope.tsx";
 import { sendColorsOf } from "./lib/palette.ts";
 import { WorkStatusIcon } from "./components/WorkStatusIcon.tsx";
@@ -368,12 +367,79 @@ describe("ActiveTab", () => {
     expect(container.querySelector('[data-status="skipped"] path')).toBeTruthy();
     expect(container.querySelector('[data-status="running"] circle')).toHaveAttribute("fill", "var(--sticky-run-bg)");
     expect(container.querySelector('[data-status="waiting"] circle')).toHaveAttribute("fill", "var(--send)");
-    // P1-7: flagged renders a crisp bare flag silhouette without an outer circle that reads like P.
     expect(container.querySelector('[data-status="flagged"] circle')).toBeNull();
-    expect(container.querySelector('[data-status="flagged"] path')).toHaveAttribute("stroke", "var(--sticky-flagged-ink)");
+    const flagPaths = container.querySelectorAll('[data-status="flagged"] path');
+    expect(flagPaths[0]).toHaveAttribute("stroke", "var(--sticky-flagged-ink)");
+    expect(flagPaths[1]).toHaveAttribute("fill", "var(--sticky-flagged-flap)");
+    expect(flagPaths[1]).not.toHaveAttribute("fill-opacity");
     expect(container.querySelector('[data-status="failed"] circle')).toHaveAttribute("fill", "var(--sticky-failed-bg)");
     expect(container.innerHTML.toLowerCase()).not.toContain("#fff4e0");
     expect(container.innerHTML.toLowerCase()).not.toContain("#8a4b00");
+    expect(container.innerHTML).not.toContain("fill-opacity");
+  });
+
+  it("renders left-aligned glyph + single-line title on wide right-rail sticky notes (including pending) and compact squares when narrow", () => {
+    const threeStep = makeGraph(
+      17,
+      "Labeled rail graph",
+      [
+        makeNode({ key: "a", title: "Audit tokens", status: "done", sortOrder: 0 }),
+        makeNode({ key: "b", title: "Implement UI", status: "running", activeWorkerId: 4, workerIds: [4], sortOrder: 1 }),
+        makeNode({ key: "c", title: "Ship build", status: "pending", sortOrder: 2 }),
+      ],
+      [
+        { fromKey: "a", toKey: "b" },
+        { fromKey: "b", toKey: "c" },
+      ],
+    );
+    const { container } = render(
+      <ActiveTab
+        work={activeWorkOf([threeStep], [])}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    const noteA = container.querySelector<HTMLElement>('[data-step-key="a"]')!;
+    const noteC = container.querySelector<HTMLElement>('[data-step-key="c"]')!;
+    expect(noteA).toHaveAttribute("data-note-mode", "labeled");
+    expect(noteA).toHaveTextContent("Audit tokens");
+    expect(noteC).toHaveAttribute("data-note-mode", "labeled");
+    expect(noteC).toHaveTextContent("Ship build");
+
+    const sixStep = makeGraph(
+      18,
+      "Dense rail graph",
+      [
+        makeNode({ key: "s1", title: "Step 1", status: "done", sortOrder: 0 }),
+        makeNode({ key: "s2", title: "Step 2", status: "done", sortOrder: 1 }),
+        makeNode({ key: "s3", title: "Step 3", status: "running", sortOrder: 2 }),
+        makeNode({ key: "s4", title: "Step 4", status: "waiting", waitingFor: "pm", sortOrder: 3 }),
+        makeNode({ key: "s5", title: "Step 5", status: "pending", sortOrder: 4 }),
+        makeNode({ key: "s6", title: "Step 6", status: "pending", sortOrder: 5 }),
+      ],
+      [
+        { fromKey: "s1", toKey: "s2" },
+        { fromKey: "s2", toKey: "s3" },
+        { fromKey: "s3", toKey: "s4" },
+        { fromKey: "s4", toKey: "s5" },
+        { fromKey: "s5", toKey: "s6" },
+      ],
+    );
+    const dense = render(
+      <ActiveTab
+        work={activeWorkOf([sixStep], [])}
+        workers={[]}
+        onOpenWorker={vi.fn()}
+        onOpenAsk={vi.fn()}
+        onExpandGraph={vi.fn()}
+      />,
+    );
+    const sq = dense.container.querySelector<HTMLElement>('[data-step-key="s1"]')!;
+    expect(sq).toHaveAttribute("data-note-mode", "square");
+    expect(sq.style.width).toBe(sq.style.height);
+    expect(sq.querySelector(".sticky-note-title")).toBeNull();
   });
 
   it("renders skipped steps with distinct status, aria-label, and dashed stroke while waiting stays solid", () => {
@@ -498,42 +564,63 @@ describe("ActiveTab", () => {
     expect(document.body.querySelector("[data-sticky-hover-card]")).toBeNull();
   });
 
-  it("renders all workers on a multi-worker step as clickable links in GraphStepInspector even before lookup resolves", () => {
+  it("subtracts GraphStepInspector from TaskGraphExpandedPane, opens bound Workers directly on card click, exposes multi-worker chips, and keeps Skip reachable", async () => {
     const onOpenWorker = vi.fn();
-    const onOpenWorkerById = vi.fn();
-    const node = makeNode({
+    const onNeedWorkers = vi.fn();
+    const postTaskGraphSkip = vi.fn().mockResolvedValue({});
+    const client = { ...localClient, postTaskGraphSkip };
+    const reviewNode = makeNode({
       key: "review",
       title: "Independent review",
-      status: "done",
+      status: "waiting",
+      waitingFor: "pm",
+      waitReason: "flagged",
       workerIds: [202, 203],
       sortOrder: 0,
     });
-    const g = makeGraph(15, "Multi worker graph", [node]);
+    const deployNode = makeNode({
+      key: "deploy",
+      title: "Deploy release",
+      status: "pending",
+      sortOrder: 1,
+    });
+    const g = makeGraph(15, "Expanded direct graph", [reviewNode, deployNode], [{ fromKey: "review", toKey: "deploy" }]);
     const loadedRetry = makeWorker({ conversationId: 903, workerId: 203, title: "Retry review", ended: true });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const { container } = render(
       <QueryClientProvider client={qc}>
-        <DeviceScope client={localClient} server={serverInfoFor("darwin")}>
-          <GraphStepInspector
+        <DeviceScope client={client} server={serverInfoFor("darwin")}>
+          <TaskGraphExpandedPane
+            layout="side"
             graph={g}
-            node={node}
-            flow={graphFlowOf(g)}
-            workerByKey={new Map([[203, loadedRetry]])}
-            seenGateDraftKeys={new Map()}
-            onClose={vi.fn()}
-            onJumpToStep={vi.fn()}
+            workers={[loadedRetry]}
+            onReturn={vi.fn()}
             onOpenWorker={onOpenWorker}
-            onOpenWorkerById={onOpenWorkerById}
+            onOpenAsk={vi.fn()}
+            onNeedWorkers={onNeedWorkers}
           />
         </DeviceScope>
       </QueryClientProvider>,
     );
-    const earlierBtn = screen.getByRole("button", { name: "Worker #202" });
-    const latestBtn = screen.getByRole("button", { name: "Worker #203" });
-    fireEvent.click(earlierBtn);
-    expect(onOpenWorkerById).toHaveBeenCalledExactlyOnceWith(202);
-    fireEvent.click(latestBtn);
+
+    expect(container.querySelector("[data-step-inspector]")).toBeNull();
+    expect(screen.queryByText("Depends on")).toBeNull();
+    expect(screen.queryByText("Unlocks")).toBeNull();
+
+    fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="review"]')!);
     expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(903);
+    expect(container.querySelector("[data-step-inspector]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Worker #202" }));
+    expect(onNeedWorkers).toHaveBeenCalledWith([202]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip Independent review" }));
+    await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(15, "review"));
+
+    fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="deploy"]')!);
+    expect(container.querySelector("[data-step-inspector]")).toBeNull();
+    expect(screen.queryByText("Depends on")).toBeNull();
+    expect(screen.getByRole("button", { name: "Skip Deploy release" })).toBeInTheDocument();
   });
 
   it("renders GateDecisionCard options with A/B letters and inline Recommended badge matching AskCard", () => {
@@ -699,9 +786,15 @@ describe("ActiveTab", () => {
     expect(card).toHaveTextContent("Worker #4");
     expect(card).toHaveTextContent("Needs lease grace confirmation");
 
-    expect(container.querySelector('[data-step-key="a"]')).not.toHaveAttribute("data-dimmed");
-    expect(container.querySelector('[data-step-key="c"]')).not.toHaveAttribute("data-dimmed");
-    expect(container.querySelector('[data-step-key="side"]')).toHaveAttribute("data-dimmed", "true");
+    expect(container.querySelector('[data-step-key="b"]')).toHaveAttribute("data-causal", "focus");
+    expect(container.querySelector('[data-step-key="a"]')).toHaveAttribute("data-causal", "path");
+    expect(container.querySelector('[data-step-key="c"]')).toHaveAttribute("data-causal", "path");
+    expect(container.querySelector('[data-step-key="side"]')).not.toHaveAttribute("data-dimmed");
+    expect(container.querySelector('[data-step-key="side"]')).not.toHaveAttribute("data-causal");
+    for (const edge of container.querySelectorAll(".sticky-edge")) {
+      expect(edge).not.toHaveAttribute("opacity");
+      expect(edge).not.toHaveAttribute("data-dimmed");
+    }
 
     fireEvent.pointerLeave(noteB);
     expect(document.body.querySelector("[data-sticky-hover-card]")).toBeNull();

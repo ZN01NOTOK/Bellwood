@@ -22,13 +22,31 @@ import {
 import type { WorkerEntry } from "../selectors.ts";
 import { readRootRemPx, useMobileShell } from "../shell-layout.ts";
 import { subscribeUiScale } from "../ui-scale.ts";
+import { boundWorkerIdsOfNode, chatCardIdOf, isStepSkippable } from "../work-panel-model.ts";
 import { WORK_STATUS_META } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
-import { chatCardIdOf } from "./GraphStepInspector.tsx";
-import { CompactStickyNote, StickyHoverPopover, WideStickyCard } from "./StickyNoteParts.tsx";
+import { CompactStickyNote, StickyHoverPopover, WideStickyCard, type CausalRole } from "./StickyNoteParts.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
+const NON_CAUSAL_EDGE_COLOR = "#ddd6cc";
+
+function causalRoleOf(key: TaskNodeKey, causal: CausalSets): CausalRole | undefined {
+  if (causal.active === null) return undefined;
+  if (causal.focus === key) return "focus";
+  return causal.active.has(key) ? "path" : undefined;
+}
+
+function orderEdgesForCausal(edges: DagLayout["edges"], causal: CausalSets): DagLayout["edges"] {
+  if (causal.active === null) return edges;
+  const muted: typeof edges[number][] = [];
+  const active: typeof edges[number][] = [];
+  for (const edge of edges) {
+    if (isEdgeHighlighted(edge.fromKey, edge.toKey, causal)) active.push(edge);
+    else muted.push(edge);
+  }
+  return [...muted, ...active];
+}
 
 let lastPointerDown: { x: number; y: number; at: number } | null = null;
 let pointerTrackerInstalled = false;
@@ -59,6 +77,8 @@ export interface GraphCanvasProps {
   hasDeliveryRow?: boolean;
   onSelectStep?: (key: TaskNodeKey) => void;
   onOpenWorkerById?: (workerId: WorkerId) => void;
+  onSkipStep?: (key: TaskNodeKey) => void;
+  skipDisabled?: boolean;
   onExpandGraph?: () => void;
   expandLabel?: string;
 }
@@ -103,8 +123,8 @@ function useCanvasMetrics(box: HTMLDivElement | null): { width: number; remPx: n
 function WideStickyStage({
   layout,
   causal,
+  graphStatus,
   nodeByKey,
-  workerByKey,
   selectedKey,
   scrollerRef,
   onEnter,
@@ -113,11 +133,13 @@ function WideStickyStage({
   onBlur,
   onActivateStep,
   onOpenWorkerById,
+  onSkipStep,
+  skipDisabled = false,
 }: {
   layout: DagLayout;
   causal: CausalSets;
+  graphStatus: TaskGraph["status"];
   nodeByKey: ReadonlyMap<TaskNodeKey, TaskNode> | null;
-  workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   selectedKey: TaskNodeKey | null;
   scrollerRef: React.RefObject<HTMLDivElement | null>;
   onEnter: (key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => void;
@@ -126,7 +148,10 @@ function WideStickyStage({
   onBlur: () => void;
   onActivateStep: (key: TaskNodeKey) => void;
   onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
+  onSkipStep?: ((key: TaskNodeKey) => void) | undefined;
+  skipDisabled?: boolean;
 }): React.ReactElement {
+  const orderedEdges = orderEdgesForCausal(layout.edges, causal);
   return (
     <div ref={scrollerRef} data-graph-scroller className="sticky-wide-scroller">
       <div className="sticky-wide-canvas" style={{ width: layout.width, height: layout.height }}>
@@ -137,21 +162,20 @@ function WideStickyStage({
           viewBox={`0 0 ${layout.width} ${layout.height}`}
           className="sticky-svg"
         >
-          {layout.edges.map((edge) => {
+          {orderedEdges.map((edge) => {
             const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
-            const dimmed = causal.active !== null && !highlighted;
             const activeStroke = causal.active !== null && highlighted;
-            const stroke = activeStroke ? "var(--send-ink)" : edge.visual.color;
-            const strokeWidth = activeStroke ? edge.visual.width + 0.35 : edge.visual.width;
+            const nonCausal = causal.active !== null && !highlighted;
+            const stroke = activeStroke ? "var(--send-ink)" : nonCausal ? NON_CAUSAL_EDGE_COLOR : edge.visual.color;
+            const strokeWidth = activeStroke ? edge.visual.width + 0.65 : edge.visual.width;
             return (
               <g
                 key={`${edge.fromKey}->${edge.toKey}`}
                 data-edge-from={edge.fromKey}
                 data-edge-to={edge.toKey}
                 data-edge-tone={edge.visual.tone}
-                data-dimmed={dimmed ? "true" : undefined}
+                data-causal={activeStroke ? "path" : undefined}
                 className="sticky-edge"
-                opacity={dimmed ? 0.18 : 1}
               >
                 <path
                   d={edge.d}
@@ -177,22 +201,25 @@ function WideStickyStage({
         </svg>
         {layout.nodes.map((placed) => {
           const realNode = nodeByKey?.get(placed.key) ?? null;
-          const bound = realNode !== null ? resolveBoundWorker(realNode, workerByKey) : { workerId: null, worker: null };
-          const dimmed = causal.active !== null && !causal.active.has(placed.key);
-          const canOpenWorker = bound.workerId !== null && onOpenWorkerById !== undefined;
+          const workerIds = realNode !== null ? boundWorkerIdsOfNode(realNode) : [];
+          const skippable = realNode !== null && onSkipStep !== undefined && isStepSkippable(realNode, graphStatus);
+          const showSkip = skippable && (realNode.status !== "pending" || selectedKey === placed.key);
           return (
             <WideStickyCard
               key={placed.key}
               node={placed}
-              workerId={bound.workerId}
+              workerIds={workerIds}
               selected={selectedKey === placed.key}
-              dimmed={dimmed}
+              causalRole={causalRoleOf(placed.key, causal)}
+              showSkip={showSkip}
+              skipDisabled={skipDisabled}
               onEnter={(ev) => onEnter(placed.key, ev)}
               onLeave={onLeave}
               onFocusVisible={(el) => onFocusVisible(placed.key, el)}
               onBlur={onBlur}
               onClick={() => onActivateStep(placed.key)}
-              onOpenWorkerClick={canOpenWorker ? () => onOpenWorkerById(bound.workerId!) : undefined}
+              onOpenWorkerById={onOpenWorkerById}
+              onSkip={onSkipStep !== undefined ? () => onSkipStep(placed.key) : undefined}
             />
           );
         })}
@@ -328,6 +355,8 @@ export const GraphCanvas = memo(function GraphCanvas({
   hasDeliveryRow = false,
   onSelectStep,
   onOpenWorkerById,
+  onSkipStep,
+  skipDisabled = false,
   onExpandGraph,
   expandLabel,
 }: GraphCanvasProps): React.ReactElement {
@@ -361,7 +390,7 @@ export const GraphCanvas = memo(function GraphCanvas({
     [graph],
   );
   const wideLayout = useMemo(() => (wide ? wideStickyLayoutOf(flow, remPx) : null), [wide, flow, remPx]);
-  const compactLayout = useMemo(() => (wide ? null : compactStickyLayoutOf(flow, paperWidth)), [wide, flow, paperWidth]);
+  const compactLayout = useMemo(() => (wide ? null : compactStickyLayoutOf(flow, paperWidth, remPx)), [wide, flow, paperWidth, remPx]);
   const hoverKey = popover?.key ?? spotlightKey;
   const focusKey = hoverKey ?? selectedKey;
   const causal = useMemo(() => causalSetsOf(flow, focusKey), [flow, focusKey]);
@@ -494,8 +523,8 @@ export const GraphCanvas = memo(function GraphCanvas({
         <WideStickyStage
           layout={wideLayout}
           causal={causal}
+          graphStatus={graph?.status ?? "completed"}
           nodeByKey={nodeByKey}
-          workerByKey={workerByKey}
           selectedKey={selectedKey}
           scrollerRef={scrollerRef}
           onEnter={handleNoteEnter}
@@ -504,6 +533,8 @@ export const GraphCanvas = memo(function GraphCanvas({
           onBlur={clearHover}
           onActivateStep={handleStepActivate}
           onOpenWorkerById={onOpenWorkerById !== undefined ? handleOpenWorkerById : undefined}
+          onSkipStep={onSkipStep}
+          skipDisabled={skipDisabled}
         />
         {hoverPopover}
       </div>
@@ -524,6 +555,7 @@ export const GraphCanvas = memo(function GraphCanvas({
   const frontierOverflow = activeGraph ? Math.max(0, displayFrontier.length - visibleFrontier.length) : 0;
   const needsCompactScroll = !touchExpandOnly && layout.width > paperWidth + 1;
 
+  const orderedCompactEdges = orderEdgesForCausal(layout.edges, causal);
   const stageBody = (
     <div className="sticky-stage" style={{ width: needsCompactScroll ? layout.width : "100%", height: layout.height }}>
       <svg
@@ -532,47 +564,43 @@ export const GraphCanvas = memo(function GraphCanvas({
         preserveAspectRatio="none"
         className="sticky-svg"
       >
-        {layout.edges.map((edge) => {
+        {orderedCompactEdges.map((edge) => {
           const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
-          const dimmed = causal.active !== null && !highlighted;
           const activeStroke = causal.active !== null && highlighted;
+          const nonCausal = causal.active !== null && !highlighted;
           return (
             <path
               key={`${edge.fromKey}->${edge.toKey}`}
               data-edge-from={edge.fromKey}
               data-edge-to={edge.toKey}
               data-edge-tone={edge.visual.tone}
-              data-dimmed={dimmed ? "true" : undefined}
+              data-causal={activeStroke ? "path" : undefined}
               d={edge.d}
               fill="none"
-              stroke={activeStroke ? "var(--send-ink)" : edge.visual.color}
-              strokeWidth={activeStroke ? edge.visual.width + 0.35 : edge.visual.width}
+              stroke={activeStroke ? "var(--send-ink)" : nonCausal ? NON_CAUSAL_EDGE_COLOR : edge.visual.color}
+              strokeWidth={activeStroke ? edge.visual.width + 0.65 : edge.visual.width}
               strokeDasharray={edge.visual.dash || undefined}
               strokeLinecap="round"
               className="sticky-edge"
-              opacity={dimmed ? 0.18 : 1}
             />
           );
         })}
       </svg>
-      {layout.nodes.map((placed) => {
-        const dimmed = causal.active !== null && !causal.active.has(placed.key);
-        return (
-          <CompactStickyNote
-            key={placed.key}
-            node={placed}
-            hovered={hoverKey === placed.key}
-            dimmed={dimmed}
-            interactive={interactive}
-            decorative={touchExpandOnly}
-            onEnter={(ev) => handleNoteEnter(placed.key, ev)}
-            onLeave={clearHover}
-            onFocusVisible={(el) => handleNoteFocus(placed.key, el)}
-            onBlur={clearHover}
-            onClick={interactive && !touchExpandOnly ? () => handleStepActivate(placed.key) : undefined}
-          />
-        );
-      })}
+      {layout.nodes.map((placed) => (
+        <CompactStickyNote
+          key={placed.key}
+          node={placed}
+          hovered={hoverKey === placed.key}
+          causalRole={causalRoleOf(placed.key, causal)}
+          interactive={interactive}
+          decorative={touchExpandOnly}
+          onEnter={(ev) => handleNoteEnter(placed.key, ev)}
+          onLeave={clearHover}
+          onFocusVisible={(el) => handleNoteFocus(placed.key, el)}
+          onBlur={clearHover}
+          onClick={interactive && !touchExpandOnly ? () => handleStepActivate(placed.key) : undefined}
+        />
+      ))}
     </div>
   );
 

@@ -716,9 +716,11 @@ describe("hub.exe 垫片安装、Git Bash MSYSTEM 斜杠拦截、准备命令 sh
     expect(pipeErrors[0]).toContain("fusa-run.exe not found");
 
     if (process.platform === "win32") {
+      const blockingFile = join(dir, "blocking-file");
+      writeFileSync(blockingFile, "x");
       const realDirErrors: string[] = [];
       expect(
-        hardenWin32PrivateDirAcl(dir, join(dir, "does-not-exist"), {
+        hardenWin32PrivateDirAcl(dir, join(blockingFile, "child"), {
           onError: (msg) => realDirErrors.push(msg),
         }),
       ).toBe(false);

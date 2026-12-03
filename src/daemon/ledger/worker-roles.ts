@@ -512,11 +512,7 @@ function updateWorkerRoleById(
     if (existing === null || existing.project_id !== projectId) throw fail("not_found", `项目里没有编号 ${roleId} 的角色`);
     if (existing.archived_at !== null) throw fail("conflict", "这个角色已归档，请先恢复");
     const nextName = input.name === undefined ? existing.name : requireValidRoleName(input.name);
-    if (existing !== null && input.createOnly) {
-    throw fail("conflict", `项目里已经有同名角色“${existing.name}”`);
-  }
-
-  const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
+    const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
     const nextText = input.text === undefined ? existing.memory : validRoleMemoryText(input.text);
     const reason = parseReason(input.reason, editor.actor === "pm");
     const t = now();

@@ -81,6 +81,12 @@ describe("WorkerRolesRow", () => {
     const form = screen.getByRole("form", { name: "Create Worker role" });
     const nameInput = within(form).getByLabelText("Name");
     const summaryInput = within(form).getByLabelText("Summary");
+    const memoryInput = within(form).getByLabelText("Memory");
+    expect(summaryInput).toHaveAttribute("placeholder", "Use when reviewing PRs");
+    expect(memoryInput).toHaveAttribute(
+      "placeholder",
+      "- [rule] Check regressions first.\n- [index] Read checklist.md before review.",
+    );
 
     await user.type(nameInput, "bad（name）");
     expect(within(form).getByText("Role name can't contain parentheses or brackets")).toBeInTheDocument();
@@ -158,6 +164,7 @@ describe("WorkerRolesRow", () => {
 
     await user.click(await screen.findByRole("button", { name: /reviewer/ }));
 
+    expect(await screen.findByLabelText("Summary")).toHaveAttribute("placeholder", "Use when reviewing PRs");
     expect(await screen.findByRole("progressbar", { name: "Resident memory usage" })).toBeInTheDocument();
     expect(await screen.findByText("list.md")).toBeInTheDocument();
     expect((await screen.findByLabelText("Value for REVIEW_TOKEN") as HTMLInputElement).type).toBe("password");

@@ -22,6 +22,7 @@ import {
   ENV_SETUP_ROOT_PATH,
   ENV_SETUP_WORKTREE_PATH,
   HUB_ERROR_SUGGESTIONS_MAX,
+  MEMORY_UNTIL_MAX_DAYS,
   MIN_SCHEDULE_EVERY_MINUTES,
   SELF_RELOAD_DRAIN_MAX_MS,
   SETUP_TIMEOUT_MS,
@@ -175,7 +176,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "show",
     cli: "memory show",
     summary: "输出当前记忆正文",
-    usage: `  ${hub} memory show                                         输出记忆正文，可增删后用 memory set --stdin 写回`,
+    usage: `  ${hub} memory show                                         输出记忆正文（有待整理项时按类输出到 stderr），可增删后用 memory set --stdin 写回`,
     allowedFlags: [],
     minPositionals: 0,
     maxPositionals: 0,
@@ -188,7 +189,9 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     cli: "memory set",
     summary: "写回完整记忆",
     usage: `  ${hub} memory set [--reason <理由>] (--stdin | --text <新的完整记忆>)
-                                                          正文是改完以后的完整记忆，不是增量；改完马上生效`,
+                                                          正文是改完以后的完整记忆，不是增量；改完马上生效。
+                                                          每条须以 - [rule]、- [index] 或 - [until YYYY-MM-DD]（${MEMORY_UNTIL_MAX_DAYS} 天内）开头，长材料存记忆目录并用 - [index] 做什么前先读 <文件> 索引；
+                                                          旧超限记忆只要全文变短且不新增不合格项，可分步缩减保存`,
     allowedFlags: ["reason", "stdin", "text"],
     minPositionals: 0,
     maxPositionals: 0,
@@ -226,7 +229,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     cli: "role set",
     summary: "新建或更新角色完整记忆",
     usage: `  ${hub} role set <名字> [--summary <简介>] --reason <理由> (--stdin | --text <正文>)
-                                                          幂等新建或更新角色记忆（新建必传 --summary），下一次派活生效`,
+                                                          幂等新建或更新角色记忆（新建必传 --summary，写何时选用且不含括号），记忆格式同 memory set，下一次派活生效`,
     allowedFlags: ["summary", "reason", "stdin", "text"],
     minPositionals: 1,
     maxPositionals: 1,
@@ -545,7 +548,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
                                                           让后台替你等外部条件（检查通过、部署完成等），满足、失败或超时都叫醒你；正文是结果出来后你要做的事。
                                                           --until 的命令在项目主文件夹里、只读沙箱中跑（能联网，不能改文件），按这台电脑的 shell 写：
                                                           不带 --every 只跑一次，退出码 0 算满足、其他算失败；带 --every（最短 ${formatDurationShort(WATCH_EVERY_MIN_MS)}）就每隔一段跑一次，直到退出码为 0。
-                                                          --after 不跑命令，到点叫醒你。--max 是最多等多久（默认 ${formatDurationShort(WATCH_MAX_DEFAULT_MS)}，最长 ${formatDurationShort(WATCH_MAX_CAP_MS)}）。
+                                                          --after 不跑命令，到点叫醒你（同样最长 ${formatDurationShort(WATCH_MAX_CAP_MS)}）。--max 是最多等多久（默认 ${formatDurationShort(WATCH_MAX_DEFAULT_MS)}，最长 ${formatDurationShort(WATCH_MAX_CAP_MS)}）。
                                                           --graph / --worker 把它挂到图或 Worker 上：在盯期间那一项不算等你处理；图结束或 Worker 收工后，结果不再叫醒你`,
     allowedFlags: ["until", "every", "after", "max", "graph", "worker", "stdin"],
     minPositionals: 0,
@@ -899,7 +902,7 @@ ${reloadEntry.usage}
 长文本用 --stdin 从标准输入原样读，标准输入最多 ${hubLimitMaximum("stdin")}。下面的例子照抄时保持顶格，结束标记前不能有空格。
 bash、zsh 用 heredoc（引号不能省），例如：
 ${hub} memory set --stdin <<'EOF'
-新的完整记忆
+- [rule] 新的完整记忆
 EOF
 ${hub} worker start --title "修 X" --stdin <<'EOF'
 任务说明：目标、验收标准

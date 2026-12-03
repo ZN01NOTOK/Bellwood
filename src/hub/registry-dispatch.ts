@@ -12,7 +12,7 @@ export const DISPATCH_CLI_ENTRIES: readonly HubCliEntry[] = [
     action: "pm",
     cli: "dispatch pm",
     summary: "总助向目标项目经理派发消息",
-    usage: `  ${hub} dispatch pm --device <self|deviceId> --pm <pmId> [--verbatim | --stdin]`,
+    usage: `  ${hub} dispatch pm --device <self|deviceId> (--pm <pmId> | --project <projectId>) [--verbatim | --stdin]`,
     allowedFlags: ["device", "pm", "project", "verbatim", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,

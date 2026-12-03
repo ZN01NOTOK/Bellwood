@@ -1079,7 +1079,11 @@ export abstract class BaseSessionDriver<
       throw new DriverError("internal_error", `reading agent session ${st.id} failed: ${errorMessage(error)}`, this.vendor);
     }
     if (!row) throw new DriverError("internal_error", `no agent session ${st.id}`, this.vendor);
-    return withMemoryAddDirs(row, this.opts.pmMemoryDir);
+    const roleIds = row.role === "pm" && row.pmId !== null ? this.opts.activeRoleIdsForPm?.(row.pmId) : undefined;
+    return withMemoryAddDirs(row, this.opts.pmMemoryDir, {
+      ...(this.opts.roleMemoryDir === undefined ? {} : { roleMemoryDir: this.opts.roleMemoryDir }),
+      ...(roleIds === undefined ? {} : { roleIds }),
+    });
   }
 
   protected row(st: TState): AgentSessionRow | null {

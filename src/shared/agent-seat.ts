@@ -2,6 +2,7 @@ import type { PmId } from "./domain.ts";
 import type { ProjectCard } from "./hub.ts";
 import type { LaunchContext } from "./ledger.ts";
 import { DEFAULT_AGENT_VENDOR, type AgentVendor } from "./vendors.ts";
+import type { RoleCatalogLine } from "./worker-roles.ts";
 
 // Invariant: a seat is what the system prompt reads. Kind decides the shared sections; workspace and memory are per-seat attributes, never part of the identity.
 
@@ -24,10 +25,23 @@ export interface SeatMemory {
   readonly resident: string;
 }
 
+export interface SeatRole {
+  readonly name: string;
+  readonly revision: number;
+  readonly snapshotDir: string;
+  readonly resident: string;
+}
+
 export type AgentSeat =
-  | { readonly kind: "pm"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly memory: SeatMemory }
+  | {
+      readonly kind: "pm";
+      readonly pm: SeatPm;
+      readonly workspace: SeatWorkspace | null;
+      readonly memory: SeatMemory;
+      readonly roles?: readonly RoleCatalogLine[];
+    }
   | { readonly kind: "side_chat"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly memory: SeatMemory }
-  | { readonly kind: "worker"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null };
+  | { readonly kind: "worker"; readonly pm: SeatPm; readonly workspace: SeatWorkspace | null; readonly role?: SeatRole | null };
 
 export function seatWorkspaceOf(project: ProjectCard | null): SeatWorkspace | null {
   if (project === null) return null;
@@ -35,13 +49,17 @@ export function seatWorkspaceOf(project: ProjectCard | null): SeatWorkspace | nu
 }
 
 /** `memoryDir` is the directory this seat reads memory files from: the PM's own directory, or the side chat's launch copy. */
-export function agentSeatOf(ctx: Pick<LaunchContext, "role" | "pm" | "project" | "worker">, memoryDir: string): AgentSeat {
+export function agentSeatOf(
+  ctx: Pick<LaunchContext, "role" | "pm" | "project" | "worker" | "roles">,
+  memoryDir: string,
+  role: SeatRole | null = null,
+): AgentSeat {
   const pm = { id: ctx.pm.id, name: ctx.pm.name };
   const workspace = seatWorkspaceOf(ctx.project);
   const memory = { dir: memoryDir, resident: ctx.pm.persona };
-  if (ctx.role === "pm") return { kind: "pm", pm, workspace, memory };
+  if (ctx.role === "pm") return { kind: "pm", pm, workspace, memory, roles: ctx.roles ?? [] };
   if (ctx.worker?.kind === "side_chat") return { kind: "side_chat", pm, workspace, memory };
-  return { kind: "worker", pm, workspace };
+  return { kind: "worker", pm, workspace, role };
 }
 
 export function launchVendorOf(ctx: Pick<LaunchContext, "role" | "pm" | "vendor">): AgentVendor {

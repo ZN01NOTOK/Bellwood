@@ -156,13 +156,19 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
   if (sideChat) w.persona.reconcilePmMemoryIndex(worker.pm_id);
   const pm = w.persona.pmRow(worker.pm_id)!;
   const approval = w.sandboxApprovals.getByWorkerId(worker.id);
+  const workerRole =
+    !sideChat && worker.role_id !== null && worker.role_revision !== null
+      ? (w.options.workerRoles?.resolveForSession(worker.role_id, worker.role_revision) ?? null)
+      : null;
+  const baseWorker = sideChat ? { ...toWorkerRecord(worker), kind: "side_chat" as const } : withTakeoverOf(w, worker);
   return {
     sessionId: session.id,
     role: "worker",
     conversationId: worker.worker_conversation_id,
     pm: { id: pm.id, name: pm.name, persona: pm.persona ?? "" },
     project: w.projects.projectCard(projectRow(w, worker.project_id)),
-    worker: sideChat ? { ...toWorkerRecord(worker), kind: "side_chat" } : withTakeoverOf(w, worker),
+    worker: workerRole === null ? baseWorker : { ...baseWorker, roleName: workerRole.name },
+    ...(workerRole === null ? {} : { workerRole }),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),
     ...workerCapabilitiesOfRow(w, worker.id),
     ...(isAgentVendor(session.vendor) ? { vendor: session.vendor } : {}),

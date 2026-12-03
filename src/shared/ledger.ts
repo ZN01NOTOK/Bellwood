@@ -196,7 +196,9 @@ export interface LaunchContext {
   conversationId: ConversationId;
   pm: { id: PmId; name: string; vendor?: AgentVendor; persona: string; personaRevision?: number };
   project: ProjectCard | null;
+  roles?: readonly RoleCatalogLine[];
   worker: WorkerRecord | null;
+  workerRole?: SessionWorkerRole | null;
   workerCapabilities?: WorkerCapabilities;
   outerSandboxApproval?: SandboxApprovalRecord | null;
   vendor?: AgentVendor;

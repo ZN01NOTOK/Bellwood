@@ -1,8 +1,8 @@
 import type { AgendaFooter } from "./pm-agenda.ts";
-import type { MemoryOwnerKey } from "./memory.ts";
+import type { MemoryOwnerKey, WorkerRoleId } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
 import type { ChecklistUpdate } from "./checklist.ts";
-import type { AgentSessionRow, AgentStep, ApiRetryInfo, MessageId, RateLimitInfo, SessionId, Unsubscribe } from "./domain.ts";
+import type { AgentSessionRow, AgentStep, ApiRetryInfo, MessageId, PmId, RateLimitInfo, SessionId, Unsubscribe } from "./domain.ts";
 import type { SessionCapabilities } from "./pm-capabilities.ts";
 import type { ReadonlyPolicy } from "./readonly-policy.ts";
 import type { WorkerOuterSandboxMode } from "./sandbox-approval.ts";
@@ -386,6 +386,8 @@ export interface DriverOptions {
   appApprovals?: AppApprovalGate;
   env?: Record<string, string> | (() => Record<string, string>);
   pmMemoryDir?: string;
+  roleMemoryDir?: string;
+  activeRoleIdsForPm?: (pmId: PmId) => readonly WorkerRoleId[];
   redact?: (text: string) => string;
   log?: (line: string) => void;
   idleCloseMs?: number;

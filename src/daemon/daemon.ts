@@ -490,6 +490,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       dataDir,
       stateDir,
       pmMemoryDir,
+      roleMemoryDir,
       memoryEnv,
       worktreesDir,
       protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir),
@@ -505,7 +506,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, sessionTagNonce: sessionScope.tagNonce, parentSessionTag: sessionScope.parentTag,
     });
     const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since));
-    const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, redact: memoryEnv.redact, prepareLaunch, personaNote, pmMemoryDir, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
+    const launch = { appApprovals: ledger.appApprovals, canDeliverSystemMessage: canDeliverSystemMessage.bind(null, ledger), store: sessions, log, redact: memoryEnv.redact, prepareLaunch, personaNote, pmMemoryDir, roleMemoryDir, activeRoleIdsForPm: ledger.activeRoleIdsForPm, sessionPreamble: (sessionId: number, options?: { readonly reservedBytes?: number }) => ledger.sessionPreamble(sessionId, options), deliverySuffix: ledger.deliverySuffix, onSessionQuiescent: (sessionId: number) => ledger.onSessionQuiescent?.(sessionId) };
     const driver = createMultiVendorDriver({
       store: sessions,
       drivers: createVendorDrivers(
@@ -657,6 +658,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       prepareLaunch,
       executablePaths: dynamicExecutablePaths,
       pmMemoryDir,
+      roleMemoryDir,
+      activeRoleIdsForPm: ledger.activeRoleIdsForPm,
       log,
     });
     parts.handoverRunner = handoverRunner;

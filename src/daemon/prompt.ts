@@ -13,8 +13,11 @@ import {
   USER_TO_WORKER_TAG,
   VENDOR_LIST,
   WORKER_REPORT_FORMAT,
+  WORKER_ROLES_MAX_PER_PROJECT,
+  WORKER_ROLE_CATALOG_MAX_BYTES,
+  utf8Bytes,
 } from "../shared/index.ts";
-import type { AgentVendor, PersonaUpdate, ProjectCard, SetupOutcome, VendorSpec, WorkerRecord } from "../shared/index.ts";
+import type { AgentVendor, PersonaUpdate, ProjectCard, RoleCatalogLine, SetupOutcome, VendorSpec, WorkerRecord } from "../shared/index.ts";
 import type { AgentSeat, AgentSeatKind, SeatWorkspace } from "../shared/agent-seat.ts";
 import { HUB_CHECKLIST_COMMAND } from "../shared/hub-checklist.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
@@ -180,6 +183,39 @@ function memoryDirLine(dir: string, copy: boolean): string {
   return `- 记忆目录${copy ? "（只读副本）" : ""}：${dir}。记忆里提到的文件，不带前缀的路径在这个目录里，带 \`repo:\` 前缀的相对你的工作目录。`;
 }
 
+function trimToChars(text: string, maxChars: number): string {
+  const chars = [...text];
+  if (chars.length <= maxChars) return text;
+  if (maxChars <= 1) return chars.slice(0, Math.max(0, maxChars)).join("");
+  return `${chars.slice(0, maxChars - 1).join("")}…`;
+}
+
+function formatRoleCatalogLine(roles: readonly RoleCatalogLine[] | undefined): string | null {
+  const capped = (roles ?? []).slice(0, WORKER_ROLES_MAX_PER_PROJECT);
+  if (capped.length === 0) return null;
+  const prefix = "- 可用 Worker 角色：";
+  const suffix = "。派发时加 `--role <名字>` 或在任务图步骤里写 `role`。";
+  const render = (items: readonly string[]) => `${prefix}${items.join("、")}${suffix}`;
+  const full = render(capped.map((r) => `${r.name}（${r.summary}）`));
+  if (utf8Bytes(full) <= WORKER_ROLE_CATALOG_MAX_BYTES) return full;
+
+  // Shrink summaries uniformly first so every role name remains visible within the 1 KB prompt budget.
+  for (let maxSummaryChars = 20; maxSummaryChars >= 0; maxSummaryChars -= 2) {
+    const candidate = render(
+      capped.map((r) => (maxSummaryChars === 0 ? r.name : `${r.name}（${trimToChars(r.summary, maxSummaryChars)}）`)),
+    );
+    if (utf8Bytes(candidate) <= WORKER_ROLE_CATALOG_MAX_BYTES) return candidate;
+  }
+
+  const kept: string[] = [];
+  for (const r of capped) {
+    const next = render([...kept, r.name]);
+    if (utf8Bytes(next) > WORKER_ROLE_CATALOG_MAX_BYTES) break;
+    kept.push(r.name);
+  }
+  return kept.length === 0 ? null : render(kept);
+}
+
 export interface SystemPromptEnv {
   cwd: string;
   /** This session's launch directory, where the PM's task graph manual is written. */
@@ -193,6 +229,8 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
     lines.push(`- 你是项目经理“${seat.pm.name}”。`);
     lines.push(...(workspace === null ? ["- 还没有项目。"] : workspaceLines(workspace, "主文件夹（工作目录）")));
     lines.push(memoryDirLine(seat.memory.dir, false));
+    const roleCatalog = formatRoleCatalogLine(seat.roles);
+    if (roleCatalog !== null) lines.push(roleCatalog);
     lines.push(`- 任务图手册：${env.launchDir === undefined ? `运行 \`${HUB} help graph\` 查看` : taskGraphSkillFile(env.launchDir)}`);
   } else if (seat.kind === "side_chat") {
     lines.push(`- 你是项目经理“${seat.pm.name}”的侧聊分身，工作目录是 ${env.cwd}。`);
@@ -201,6 +239,10 @@ function workspaceSection(seat: AgentSeat, vendor: AgentVendor, env: SystemPromp
   } else {
     lines.push(`- 项目经理“${seat.pm.name}”派你来干活。`);
     if (workspace !== null) lines.push(...workspaceLines(workspace, "项目主文件夹"));
+    if (seat.role != null) {
+      lines.push(`- 你的角色：${seat.role.name}（r${seat.role.revision}）。`);
+      lines.push(memoryDirLine(seat.role.snapshotDir, true));
+    }
   }
   if (needsAgentsNote(env.cwd, specOf(vendor).prompt.instructionFile)) lines.push(`- ${AGENTS_NOTE}`);
   return `# 你的工作区\n\n${lines.join("\n")}`;
@@ -212,7 +254,8 @@ function memoryBody(resident: string): string | null {
 }
 
 function memorySection(seat: AgentSeat): string | null {
-  return seat.kind === "worker" ? null : memoryBody(seat.memory.resident);
+  if (seat.kind === "worker") return seat.role == null ? null : memoryBody(seat.role.resident);
+  return memoryBody(seat.memory.resident);
 }
 
 /** Sections 1 and 2 depend only on the seat kind and vendor, so every agent of a kind shares them as one cached prefix. */
@@ -223,7 +266,13 @@ export function buildSystemPrompt(seat: AgentSeat, vendor: AgentVendor, env: Sys
 
 /** Memory edits reach a live session as a note before the next message, so the fingerprint ignores memory text. */
 export function buildFingerprintPrompt(seat: AgentSeat, vendor: AgentVendor, env: SystemPromptEnv): string {
-  return buildSystemPrompt(seat.kind === "worker" ? seat : { ...seat, memory: { ...seat.memory, resident: "" } }, vendor, env);
+  if (seat.kind === "worker") {
+    return buildSystemPrompt(seat.role == null ? seat : { ...seat, role: { ...seat.role, resident: "" } }, vendor, env);
+  }
+  if (seat.kind === "pm") {
+    return buildSystemPrompt({ ...seat, roles: [], memory: { ...seat.memory, resident: "" } }, vendor, env);
+  }
+  return buildSystemPrompt({ ...seat, memory: { ...seat.memory, resident: "" } }, vendor, env);
 }
 
 export function personaUpdateNote(update: PersonaUpdate): string | null {

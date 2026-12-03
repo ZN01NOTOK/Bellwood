@@ -210,6 +210,33 @@ describe("commandMayWriteOutsideScope", () => {
     expect(commandMayWriteOutsideScope("rm -rf ../../.agent-hub/state/pm-memory/1", mainScope, mainWorkerCwd, home)).toBe(true);
   });
 
+  it("denies writes to state/role-memory, state/pm-env, state/role-env, and isolatedReadDir role snapshots", () => {
+    const snapRoot = "/tmp/bw-scmem-owner";
+    const snapDir = `${snapRoot}/abcdef0123456789`;
+    const roleScope = workerWriteScope({
+      role: "worker",
+      dataDir,
+      deniedRoots: [snapRoot],
+      isolatedReadDir: { root: snapRoot, allow: snapDir },
+      cwd,
+      launchDir: `${dataDir}/state/launch/7`,
+    })!;
+    for (const target of [
+      `${dataDir}/state/role-memory/1/MEMORY.md`,
+      `${dataDir}/state/role-memory/1/checklist.md`,
+      `${dataDir}/state/pm-env/1.env`,
+      `${dataDir}/state/role-env/1.env`,
+      `${snapRoot}/other-session/MEMORY.md`,
+      `${snapDir}/MEMORY.md`,
+      `${snapDir}/checklist.md`,
+    ]) {
+      expect(scopeAllowsWrite(roleScope, target, cwd, home), target).toBe(false);
+    }
+    expect(roleScope.readScope.readable.some((p) => p.includes("role-memory") || p.includes("-env"))).toBe(false);
+    expect(commandMayWriteOutsideScope(`echo hacked > ${snapDir}/MEMORY.md`, roleScope, cwd, home)).toBe(true);
+    expect(commandMayWriteOutsideScope(`cat ${snapDir}/MEMORY.md`, roleScope, cwd, home)).toBe(false);
+  });
+
   it("拆段、跟踪 cd 后，正常的写法不误拦", () => {
     for (const c of [
       "ls ~/.agent-hub; echo x > a.txt",

@@ -349,87 +349,94 @@ export function applyTurnUpdate(state: HubState, turn: TurnSummary): HubState {
   return { ...state, conversations: { ...state.conversations, [turn.conversationId]: { ...view, turns } } };
 }
 
+function applyMessageChange(
+  state: HubState,
+  next: HubState,
+  change: Extract<Change, { type: "message.created" | "message.updated" }>,
+): HubState {
+  const raw = change.data.message;
+  const wasRewoundPending = state.rewoundKeys?.includes(raw.dedupeKey) === true;
+  const message = wasRewoundPending ? withRewoundMeta(raw) : raw;
+  const prepared = withAppCard(withSandboxCard(next, message), message);
+  const nextBase = wasRewoundPending ? { ...prepared, rewoundKeys: state.rewoundKeys!.filter((k) => k !== raw.dedupeKey) } : prepared;
+  const afterStreaming =
+    change.type === "message.created" &&
+    message.sender === "agent" &&
+    message.sessionId !== null &&
+    state.sessions.some((s) => s.sessionId === message.sessionId && s.streamingText !== undefined)
+      ? state.sessions.map((s) => {
+          if (s.sessionId !== message.sessionId || s.streamingText === undefined) return s;
+          const { streamingText: _, ...clean } = s;
+          return clean;
+        })
+      : state.sessions;
+  const sessions =
+    change.type === "message.created" &&
+    message.status === "queued" &&
+    (message.sender === "user" || message.sender === "pm")
+      ? dropSessionQuotaRejection(afterStreaming, message.conversationId, message.sessionId)
+      : afterStreaming;
+  const view = state.conversations[message.conversationId];
+  if (!view) return { ...nextBase, sessions };
+  if (
+    view.conversation.kind === "worker" &&
+    view.messages.length === 0 &&
+    view.hasMore &&
+    state.older[message.conversationId] !== "loading"
+  ) {
+    return {
+      ...nextBase,
+      sessions,
+      pending: dropConfirmed(state.pending, [message]),
+      retry: dropRetryIfSettled(state.retry, message),
+    };
+  }
+  if (view.hasMore && view.messages.length > 0 && message.id < view.messages[0]!.id) {
+    const advanced = advanceWorkerLine(state.conversations, message);
+    const conversations = { ...advanced, [message.conversationId]: { ...view, outsideRev: (view.outsideRev ?? 0) + 1 } };
+    return { ...nextBase, sessions, conversations, pending: dropConfirmed(state.pending, [message]), retry: dropRetryIfSettled(state.retry, message) };
+  }
+  const updated = upsertMessage(view.messages, message);
+  const trim =
+    !state.olderLoaded?.[message.conversationId] &&
+    state.older[message.conversationId] !== "loading" &&
+    updated.length > MAX_LIVE_MESSAGES;
+  const messages = trim ? updated.slice(-MAX_LIVE_MESSAGES) : updated;
+  const conversations = advanceWorkerLine(
+    {
+      ...state.conversations,
+      [message.conversationId]: { ...view, messages, hasMore: view.hasMore || trim },
+    },
+    message,
+  );
+  const roleChangedPmId =
+    change.type === "message.created" &&
+    message.sender === "system" &&
+    view.conversation.pmId !== null &&
+    systemEventOf(message)?.event === "worker_role.changed"
+      ? view.conversation.pmId
+      : null;
+  const personaRev =
+    roleChangedPmId === null
+      ? nextBase.personaRev
+      : { ...nextBase.personaRev, [roleChangedPmId]: (nextBase.personaRev[roleChangedPmId] ?? 0) + 1 };
+  return {
+    ...nextBase,
+    personaRev,
+    sessions,
+    conversations,
+    pending: dropConfirmed(state.pending, [message]),
+    retry: dropRetryIfSettled(state.retry, message),
+  };
+}
+
 export function applyChange(state: HubState, change: Change): HubState {
   if (change.seq <= state.seq) return state;
   const next = { ...state, seq: change.seq };
   switch (change.type) {
     case "message.created":
-    case "message.updated": {
-      const raw = change.data.message;
-      const wasRewoundPending = state.rewoundKeys?.includes(raw.dedupeKey) === true;
-      const message = wasRewoundPending ? withRewoundMeta(raw) : raw;
-      const prepared = withAppCard(withSandboxCard(next, message), message);
-      const nextBase = wasRewoundPending ? { ...prepared, rewoundKeys: state.rewoundKeys!.filter((k) => k !== raw.dedupeKey) } : prepared;
-      const afterStreaming =
-        change.type === "message.created" &&
-        message.sender === "agent" &&
-        message.sessionId !== null &&
-        state.sessions.some((s) => s.sessionId === message.sessionId && s.streamingText !== undefined)
-          ? state.sessions.map((s) => {
-              if (s.sessionId !== message.sessionId || s.streamingText === undefined) return s;
-              const { streamingText: _, ...clean } = s;
-              return clean;
-            })
-          : state.sessions;
-      const sessions =
-        change.type === "message.created" &&
-        message.status === "queued" &&
-        (message.sender === "user" || message.sender === "pm")
-          ? dropSessionQuotaRejection(afterStreaming, message.conversationId, message.sessionId)
-          : afterStreaming;
-      const view = state.conversations[message.conversationId];
-      if (!view) return { ...nextBase, sessions };
-      if (
-        view.conversation.kind === "worker" &&
-        view.messages.length === 0 &&
-        view.hasMore &&
-        state.older[message.conversationId] !== "loading"
-      ) {
-        return {
-          ...nextBase,
-          sessions,
-          pending: dropConfirmed(state.pending, [message]),
-          retry: dropRetryIfSettled(state.retry, message),
-        };
-      }
-      if (view.hasMore && view.messages.length > 0 && message.id < view.messages[0]!.id) {
-        const advanced = advanceWorkerLine(state.conversations, message);
-        const conversations = { ...advanced, [message.conversationId]: { ...view, outsideRev: (view.outsideRev ?? 0) + 1 } };
-        return { ...nextBase, sessions, conversations, pending: dropConfirmed(state.pending, [message]), retry: dropRetryIfSettled(state.retry, message) };
-      }
-      const updated = upsertMessage(view.messages, message);
-      const trim =
-        !state.olderLoaded?.[message.conversationId] &&
-        state.older[message.conversationId] !== "loading" &&
-        updated.length > MAX_LIVE_MESSAGES;
-      const messages = trim ? updated.slice(-MAX_LIVE_MESSAGES) : updated;
-      const conversations = advanceWorkerLine(
-        {
-          ...state.conversations,
-          [message.conversationId]: { ...view, messages, hasMore: view.hasMore || trim },
-        },
-        message,
-      );
-      const roleChangedPmId =
-        change.type === "message.created" &&
-        message.sender === "system" &&
-        view.conversation.pmId !== null &&
-        systemEventOf(message)?.event === "worker_role.changed"
-          ? view.conversation.pmId
-          : null;
-      const personaRev =
-        roleChangedPmId === null
-          ? nextBase.personaRev
-          : { ...nextBase.personaRev, [roleChangedPmId]: (nextBase.personaRev[roleChangedPmId] ?? 0) + 1 };
-      return {
-        ...nextBase,
-        personaRev,
-        sessions,
-        conversations,
-        pending: dropConfirmed(state.pending, [message]),
-        retry: dropRetryIfSettled(state.retry, message),
-      };
-    }
+    case "message.updated":
+      return applyMessageChange(state, next, change);
     case "session.status":
       return { ...next, sessions: upsertBy(state.sessions, change.data.session, (a, b) => a.sessionId === b.sessionId) };
     case "health.updated":

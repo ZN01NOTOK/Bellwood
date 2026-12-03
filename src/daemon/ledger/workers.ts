@@ -8,7 +8,7 @@ import { isReviewWorktreeSession, isWorkerCleanable, isWorktreeCleaned, listEnde
 import { createWorkersCtx, ownWorker, workerRow, workerSession } from "./workers/ctx.ts";
 import { isWorkerInFlight } from "./workers/lines.ts";
 import { dispatchStepWorkerIn } from "./workers/dispatch.ts";
-import { afterDriverEvent, settleTurn, turnFactsOf } from "./workers/driver-events.ts";
+import { afterDriverEvent, clearEndedSessionIn, settleTurn, turnFactsOf } from "./workers/driver-events.ts";
 import {
   deliverToWorkerIn,
   endIn,
@@ -98,6 +98,7 @@ export function createLedgerWorkers(
     list: bind(list),
     status: bind(status),
     afterDriverEvent: bind(afterDriverEvent),
+    clearEndedSessionIn: bind(clearEndedSessionIn),
     settleTurn: bind(settleTurn),
     turnFactsOf: bind(turnFactsOf),
     backgroundWaits: w.backgroundWaits,

@@ -293,71 +293,91 @@ async function recordReviewStart(deps: WorktreeHandlerDeps, workerId: WorkerId, 
 export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHandler<"worktree.create"> {
   return async (action) => {
     const { workerId } = action.params;
-    await deps.ledger.reconcileWorkerGraph?.(workerId);
-    const task = deps.ledger.getWorktreeTask(workerId);
-    if (task === null || task.status === "ended") return { kind: "done" };
-    const placement = deps.resolveWorktreePlacement
-      ? await deps.resolveWorktreePlacement({
-          workerId,
-          sessionId: task.sessionId,
-          repo: task.repo,
-          worktreePath: task.worktreePath,
-        })
-      : { worktreePath: task.worktreePath };
-    const effectiveWorktreePath = placement.worktreePath;
-    const { checkout } = task;
-    let baseCommit: string;
-    let start: { branch: string; tip: BranchTip } | null;
+    let initialTask: WorktreeTask | null = null;
+    let notifyOnExit = true;
+    let threw = false;
+    const notifyEndedReview = (): void => {
+      if (deps.onReviewWorktreeEnded === undefined) return;
+      if (initialTask !== null && initialTask.checkout.kind !== "review") return;
+      const latest = initialTask?.status === "ended" ? initialTask : deps.ledger.getWorktreeTask(workerId);
+      if (latest?.checkout.kind === "review" && latest.status === "ended") {
+        deps.onReviewWorktreeEnded(workerId);
+      }
+    };
     try {
-      start = await startingTip(deps, task.repo, checkout);
-      ({ baseCommit } = await deps.addWorktree({
+      await deps.ledger.reconcileWorkerGraph?.(workerId);
+      const task = deps.ledger.getWorktreeTask(workerId);
+      initialTask = task;
+      if (task === null || task.status === "ended") return { kind: "done" };
+      const placement = deps.resolveWorktreePlacement
+        ? await deps.resolveWorktreePlacement({
+            workerId,
+            sessionId: task.sessionId,
+            repo: task.repo,
+            worktreePath: task.worktreePath,
+          })
+        : { worktreePath: task.worktreePath };
+      const effectiveWorktreePath = placement.worktreePath;
+      const { checkout } = task;
+      const start = await startingTip(deps, task.repo, checkout);
+      const { baseCommit } = await deps.addWorktree({
         repoFolder: task.repo,
         worktreePath: effectiveWorktreePath,
         branch: checkout.kind === "review" ? null : checkout.branch,
         ...(start === null ? {} : { base: start.tip.commit }),
         ...(placement.prepareDir ? { prepareDir: placement.prepareDir } : {}),
-      }));
+      });
       if (start !== null) {
         if (checkout.kind === "review") await recordReviewStart(deps, workerId, task.repo, start.branch, baseCommit, start.tip);
         deps.ledger.noteWorkspaceCheckout(workerId, { branch: start.branch, commit: baseCommit, findings: start.tip.findings });
       }
-    } catch (error) {
-      if (checkout.kind === "review" && deps.onReviewWorktreeEnded !== undefined && deps.ledger.getWorktreeTask(workerId)?.status === "ended") {
-        deps.onReviewWorktreeEnded(workerId);
+      if (task.setupCommand === null) {
+        deps.ledger.onWorktreeCreated(workerId, baseCommit);
+        return { kind: "done" };
       }
-      throw error;
-    }
-    if (task.setupCommand === null) {
-      deps.ledger.onWorktreeCreated(workerId, baseCommit);
-      if (checkout.kind === "review" && deps.onReviewWorktreeEnded !== undefined && deps.ledger.getWorktreeTask(workerId)?.status === "ended") {
-        deps.onReviewWorktreeEnded(workerId);
-      }
-      return { kind: "done" };
-    }
-    // The Worker may have ended while the worktree was being created; onSetupStarted checks again.
-    if (!deps.ledger.onSetupStarted(workerId)) {
-      if (checkout.kind === "review") deps.onReviewWorktreeEnded?.(workerId);
-      return { kind: "done" };
-    }
-    const tmpDir = deps.sessionTmp?.allocate(task.sessionId);
-    const sessionTagEnv = deps.sessionTagEnv?.(task.sessionId);
-    deps.setup.start({
-      workerId,
-      sessionId: task.sessionId,
-      command: task.setupCommand,
-      cwd: effectiveWorktreePath,
-      rootPath: task.repo,
-      logPath: deps.setupLogPath(workerId),
-      ...(tmpDir === undefined ? {} : { tmpDir }),
-      ...(sessionTagEnv === undefined ? {} : { sessionTagEnv }),
-      onDone: (outcome) => {
-        deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
-        if (checkout.kind === "review" && deps.onReviewWorktreeEnded !== undefined && deps.ledger.getWorktreeTask(workerId)?.status === "ended") {
-          deps.onReviewWorktreeEnded(workerId);
+      // The Worker may have ended while the worktree was being created; onSetupStarted checks again.
+      if (!deps.ledger.onSetupStarted(workerId)) {
+        if (checkout.kind === "review") {
+          deps.onReviewWorktreeEnded?.(workerId);
+          notifyOnExit = false;
         }
-      },
-    });
-    return { kind: "done" };
+        return { kind: "done" };
+      }
+      const tmpDir = deps.sessionTmp?.allocate(task.sessionId);
+      const sessionTagEnv = deps.sessionTagEnv?.(task.sessionId);
+      const started = deps.setup.start({
+        workerId,
+        sessionId: task.sessionId,
+        command: task.setupCommand,
+        cwd: effectiveWorktreePath,
+        rootPath: task.repo,
+        logPath: deps.setupLogPath(workerId),
+        ...(tmpDir === undefined ? {} : { tmpDir }),
+        ...(sessionTagEnv === undefined ? {} : { sessionTagEnv }),
+        onDone: (outcome) => {
+          try {
+            deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
+          } finally {
+            notifyEndedReview();
+          }
+        },
+      });
+      if (started) notifyOnExit = false;
+      return { kind: "done" };
+    } catch (error) {
+      threw = true;
+      throw error;
+    } finally {
+      if (notifyOnExit) {
+        if (threw) {
+          try {
+            notifyEndedReview();
+          } catch {}
+        } else {
+          notifyEndedReview();
+        }
+      }
+    }
   };
 }
 

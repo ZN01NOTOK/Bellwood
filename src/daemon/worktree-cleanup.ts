@@ -135,7 +135,7 @@ async function moveCandidateToTrash(
     // Only remove stage when nothing moved into it; partial moves keep .repo so the next round prunes git metadata.
     try {
       const entries = readdirSync(stage);
-      if (entries.every((entry) => entry === TRASH_REPO_FILE)) await removeTreeWithRetry(stage);
+      if (entries.every((entry) => entry === TRASH_REPO_FILE)) await removeTreeWithRetry(stage, { signal: git?.signal });
     } catch {}
     throw error;
   }
@@ -538,12 +538,16 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     if (!stopped) await emptyTrash(timedOut);
   };
 
+  const yieldToMacrotask = (): Promise<void> =>
+    new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
+
   const startReviewDrain = (): void => {
     if (stopped || reviewDrain !== null || fullRun !== null || !reviewQueued) return;
     const task = (async () => {
-      // Yield one turn so ActionExecutor marks worktree.create done and same-tick endings coalesce into one prune.
-      await new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
       while (reviewQueued && !stopped && fullRun === null) {
+        // Yield on every iteration so ActionExecutor marks worktree.create done and same-tick endings coalesce into one prune.
+        await yieldToMacrotask();
+        if (stopped || fullRun !== null || !reviewQueued) break;
         reviewQueued = false;
         await doCleanReviewsOnce();
       }
@@ -571,6 +575,10 @@ export function createWorktreeCleanup(options: WorktreeCleanupOptions): Worktree
     const task = (async () => {
       if (reviewDrain !== null) await reviewDrain;
       if (stopped) return [];
+      if (reviewQueued) {
+        await yieldToMacrotask();
+        if (stopped) return [];
+      }
       reviewQueued = false;
       return await doRunOnce();
     })().finally(() => {

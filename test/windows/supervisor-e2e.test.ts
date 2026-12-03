@@ -174,14 +174,19 @@ describe.runIf(process.platform === "win32")("Windows fusa-supervisor end-to-end
         folder: workDir,
       });
       await client.post(pm.conversationId, "boot pm once");
-      await waitUntil("fake claude env recorded", () => {
+      const envEntry = await waitUntil("fake claude PM session env recorded", () => {
         const entries = readJsonLog<FakeLogEntry>(logFile);
-        return entries.find((e) => e.kind === "env");
+        return entries.find(
+          (e): e is Extract<FakeLogEntry, { kind: "env" }> =>
+            e.kind === "env" &&
+            typeof e.env[ENV_HUB_TOKEN] === "string" &&
+            e.env[ENV_HUB_TOKEN] !== "" &&
+            typeof e.env[ENV_HUB_SOCK] === "string" &&
+            e.env[ENV_HUB_SOCK] !== "",
+        );
       });
 
-      const envEntry = readJsonLog<FakeLogEntry>(logFile).find((e) => e.kind === "env")!;
-      expect(envEntry.kind).toBe("env");
-      const pmEnv = envEntry.kind === "env" ? envEntry.env : {};
+      const pmEnv = envEntry.env;
       const pmPath = pmEnv.PATH ?? pmEnv.Path ?? "";
       const pathEntries = pmPath.split(";").filter(Boolean).map(normalizeWinPathEntry);
       const normHelpers = normalizeWinPathEntry(winHelpersDir!);

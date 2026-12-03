@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -173,4 +173,178 @@ describe("SideChatMemoryStore", () => {
     expect(restarted.allocate(55)).toEqual({ path: first.path, created: false });
     expect(() => readdirSync(store.root)).toThrow();
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "removes and sweeps snapshots containing 0o100/0o500/0o000 subdirs or read-only snapshot dirs while keeping root locked and external symlinks untouched",
+    async () => {
+      const store = makeStore();
+      const removed = store.allocate(61);
+      const swept = store.allocate(62);
+      const externalDir = join(work, "external-ro");
+      mkdirSync(externalDir, { recursive: true });
+      writeFileSync(join(externalDir, "keep.txt"), "safe");
+
+      const removedSub = join(removed.path, "ro-100");
+      mkdirSync(removedSub, { recursive: true });
+      writeFileSync(join(removedSub, "a.txt"), "a");
+      symlinkSync(externalDir, join(removed.path, "ext-link"));
+
+      const sweptNested = join(swept.path, "outer-000", "inner-500");
+      mkdirSync(sweptNested, { recursive: true });
+      writeFileSync(join(sweptNested, "b.txt"), "b");
+      symlinkSync(externalDir, join(swept.path, "ext-link"));
+
+      chmodSync(externalDir, 0o500);
+      chmodSync(removedSub, 0o100);
+      chmodSync(removed.path, 0o500);
+      chmodSync(sweptNested, 0o500);
+      chmodSync(join(swept.path, "outer-000"), 0o000);
+      chmodSync(swept.path, 0o100);
+
+      try {
+        expect(await store.remove(61)).toBe(true);
+        expect(existsSync(removed.path)).toBe(false);
+
+        const res = await store.sweepOrphans(new Set());
+        expect(res.failedPaths).toEqual([]);
+        expect(res.removedPaths).toContain(swept.path);
+        expect(existsSync(swept.path)).toBe(false);
+        expect(() => readdirSync(store.root)).toThrow();
+        expect(existsSync(join(externalDir, "keep.txt"))).toBe(true);
+        expect(lstatSync(externalDir).mode & 0o777).toBe(0o500);
+      } finally {
+        for (const p of [removed.path, removedSub, swept.path, join(swept.path, "outer-000"), sweptNested, externalDir]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "rejects trailing-slash and dot-segment symlinked child paths while keeping root locked and cleaning real 0o000 snapshots",
+    async () => {
+      const seed = makeStore();
+      seed.ensureRoot();
+
+      const external500 = join(work, "scmem-ext-500");
+      const external000 = join(work, "scmem-ext-000");
+      mkdirSync(external500, { recursive: true });
+      writeFileSync(join(external500, "keep.txt"), "safe-500");
+      mkdirSync(external000, { recursive: true });
+      writeFileSync(join(external000, "keep.txt"), "safe-000");
+
+      const sym500 = join(seed.root, "a".repeat(32));
+      const sym000 = join(seed.root, "b".repeat(32));
+      const real000 = join(seed.root, "c".repeat(32));
+
+      chmodSync(seed.root, 0o300);
+      symlinkSync(external500, sym500);
+      symlinkSync(external000, sym000);
+      mkdirSync(real000, { mode: 0o700 });
+      writeFileSync(join(real000, "MEMORY.md"), "bye");
+      chmodSync(real000, 0o000);
+      chmodSync(seed.root, 0o100);
+
+      chmodSync(external500, 0o500);
+      chmodSync(external000, 0o000);
+
+      const variants = [
+        `${sym500}/`,
+        `${sym500}///`,
+        `${sym500}/.`,
+        `${seed.root}/./${"a".repeat(32)}`,
+        `${seed.root}//${"a".repeat(32)}`,
+        `${sym000}/`,
+        `${sym000}///`,
+        `${sym000}/.`,
+      ];
+      writeFileSync(
+        ledgerFile,
+        JSON.stringify({
+          version: 1,
+          entries: [
+            ...variants.map((path, idx) => ({ sessionId: 300 + idx, path, createdAt: 7_000 })),
+            { sessionId: 400, path: real000, createdAt: 7_000 },
+            { sessionId: 401, path: `${sym500}/`, createdAt: 7_000 },
+          ],
+        }),
+      );
+
+      const store = makeStore();
+      try {
+        const allocated = store.allocate(401);
+        expect(allocated.created).toBe(true);
+        expect(allocated.path).not.toBe(`${sym500}/`);
+
+        for (let i = 0; i < variants.length; i++) {
+          expect(await store.remove(300 + i)).toBe(false);
+        }
+
+        const res = await store.sweepOrphans(new Set([401]));
+        for (const variant of variants) {
+          expect(res.failedPaths).toContain(variant);
+        }
+        expect(res.removedPaths).toContain(real000);
+        expect(existsSync(real000)).toBe(false);
+        expect(store.listTracked().map((e) => e.sessionId).sort((a, b) => a - b)).toEqual([
+          ...variants.map((_, idx) => 300 + idx),
+          401,
+        ]);
+        expect(() => readdirSync(store.root)).toThrow();
+
+        expect(lstatSync(external500).mode & 0o777).toBe(0o500);
+        expect(lstatSync(external000).mode & 0o777).toBe(0o000);
+        expect(readFileSync(join(external500, "keep.txt"), "utf8")).toBe("safe-500");
+        chmodSync(external000, 0o700);
+        expect(readFileSync(join(external000, "keep.txt"), "utf8")).toBe("safe-000");
+        chmodSync(external000, 0o000);
+      } finally {
+        for (const p of [seed.root, external500, external000, real000]) {
+          try {
+            chmodSync(p, 0o700);
+          } catch {
+          }
+        }
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports dangling symlinks in sweepOrphans and preserves their ledger entry just like remove while dropping absent entries",
+    async () => {
+      const seed = makeStore();
+      seed.ensureRoot();
+
+      const dangling = join(seed.root, "d".repeat(32));
+      const absent = join(seed.root, "e".repeat(32));
+      chmodSync(seed.root, 0o300);
+      symlinkSync(join(work, "missing-target"), dangling);
+      chmodSync(seed.root, 0o100);
+
+      writeFileSync(
+        ledgerFile,
+        JSON.stringify({
+          version: 1,
+          entries: [
+            { sessionId: 501, path: dangling, createdAt: 8_000 },
+            { sessionId: 502, path: absent, createdAt: 8_000 },
+          ],
+        }),
+      );
+
+      const store = makeStore();
+      expect(await store.remove(501)).toBe(false);
+      expect(store.get(501)).toBe(dangling);
+
+      const res = await store.sweepOrphans(new Set());
+      expect(res.failedPaths).toEqual([dangling]);
+      expect(res.removedPaths).toEqual([]);
+      expect(store.listTracked().map((e) => e.sessionId)).toEqual([501]);
+      expect(lstatSync(dangling).isSymbolicLink()).toBe(true);
+      expect(() => readdirSync(store.root)).toThrow();
+    },
+  );
 });

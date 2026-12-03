@@ -7,7 +7,7 @@ import { TAKEOVER_PREDECESSORS_MAX } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { reviewTakeoverWorkspaceNote } from "../../../shared/review.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
-import { SETUP_RECEIPT_NOTE, WORKER_READONLY_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
+import { SETUP_RECEIPT_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
 import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../driver/write-scope.ts";
 import {
@@ -257,9 +257,8 @@ function takeoverMessage(
   takeover: Takeover,
   predecessors: TakeoverPredecessor[],
 ): string | null {
-  const { worker, session, agent, brief, space } = start;
-  const baseWorkspaceNote = takeoverWorkspaceNote(worker, start.card, start.args, space, bindTarget, takeover);
-  const workspaceNote = agent.readonly ? `${baseWorkspaceNote}\n${WORKER_READONLY_NOTE}` : baseWorkspaceNote;
+  const { worker, session, brief, space } = start;
+  const workspaceNote = takeoverWorkspaceNote(worker, start.card, start.args, space, bindTarget, takeover);
   const upstreamHandoff = bindTarget.buildUpstreamHandoff(session.id, space.effectiveInherit?.fromWorkerId ?? null);
   return (
     w.options.takeover?.takeoverMessage({

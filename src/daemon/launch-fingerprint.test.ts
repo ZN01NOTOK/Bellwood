@@ -1,17 +1,20 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { agentSeatOf } from "../shared/agent-seat.ts";
 import { HUB_HELP_ONLY_COMMANDS } from "../shared/hub.ts";
 import { launchFingerprint } from "../shared/launch.ts";
 import { taskGraphSkillCatalogEntry } from "../shared/task-graph-skill.ts";
 import { renderHubManual } from "../shared/hub-manual.ts";
-import { fingerprintPromptOf, projectContext, workerContext } from "./test-helpers.ts";
+import { AGENT_VENDORS } from "../shared/vendors.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, deriveCapabilitiesBoundary, deriveSandboxBoundary } from "./prompt.ts";
+import { fingerprintPromptOf, projectContext, TEST_MEMORY_DIR, workerContext } from "./test-helpers.ts";
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
-const PINNED_PM_HUB_MANUAL_SHA = "43b1b161bd4676c2238e5766b98e8102215636ea4f5c3aa6723eb0d78c5f7d33";
+const PINNED_PM_HUB_MANUAL_SHA = "feb9d552898e39dbecc75d7c8b6b4089a08b740683118856be0ad7cffb568d6d";
 const PINNED_SKILL_CATALOG_SHA = "f9de34b4ffdfa1328f458de709cfe2a8da8cb701c26e8ff4db7408f8434be5a2";
-const PINNED_PM_FINGERPRINT_PROMPT_SHA = "344917215d26b7a384157cd66710689fe5180c6ecb18370d847f45473043959e";
+const PINNED_PM_FINGERPRINT_PROMPT_SHA = "65d78586d981af4812b138b8e3ed28b4f741833087a13f713762407645a3a158";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "22977d852fe59b0b552203c11ed8186db22f7ea355e1e0ea82dd69c03fc5ffe6";
 
 const CACHE_REBUILD_HINT =
@@ -42,5 +45,59 @@ describe("S8: launch fingerprint prefix guard (prompt cache stability)", () => {
 
     const workerBase = fingerprintPromptOf(workerContext(), "/data/worktrees/1/5");
     expect(sha256(workerBase), CACHE_REBUILD_HINT).toBe(PINNED_WORKER_FINGERPRINT_PROMPT_SHA);
+  });
+
+  it("keeps worker_readonly static prefix shared across sessions and keeps buildFingerprintPrompt stable across capability policy edits", () => {
+    for (const vendor of AGENT_VENDORS) {
+      const seatA = agentSeatOf(workerContext({ readonly: true, id: 10, title: "A" }), TEST_MEMORY_DIR);
+      const seatB = agentSeatOf(
+        {
+          ...workerContext({ readonly: true, id: 20, title: "B", workspace: "main", worktreePath: null, branch: null }),
+          pm: { id: 2, name: "阿周", persona: "" },
+          project: null,
+        },
+        TEST_MEMORY_DIR,
+      );
+      expect(seatA.kind, vendor).toBe("worker_readonly");
+      expect(seatB.kind, vendor).toBe("worker_readonly");
+      const a = buildSystemPrompt(seatA, vendor, { cwd: "/w/a" });
+      const b = buildSystemPrompt(seatB, vendor, { cwd: "/w/b" });
+      expect(a.slice(0, a.indexOf("# 你的工作区")), vendor).toBe(b.slice(0, b.indexOf("# 你的工作区")));
+      expect(a.slice(0, a.indexOf("# 你的工作区")), vendor).not.toBe(
+        buildSystemPrompt(agentSeatOf(workerContext({ readonly: false }), TEST_MEMORY_DIR), vendor, { cwd: "/w/a" }).slice(
+          0,
+          buildSystemPrompt(agentSeatOf(workerContext({ readonly: false }), TEST_MEMORY_DIR), vendor, { cwd: "/w/a" }).indexOf("# 你的工作区"),
+        ),
+      );
+    }
+
+    const seat = agentSeatOf(workerContext(), TEST_MEMORY_DIR);
+    const baseRuntime = {
+      workspace: { kind: "worktree" as const, cwd: "/data/worktrees/1/5", mainFolder: "/work/foo", writableAddDirs: [] },
+      sandbox: deriveSandboxBoundary({ vendor: "claude", platform: "darwin", readonly: false, osSandboxed: true }),
+    };
+    const fpInherit = buildFingerprintPrompt(seat, "claude", {
+      cwd: "/data/worktrees/1/5",
+      runtime: { ...baseRuntime, capabilities: deriveCapabilitiesBoundary({ mode: "inherit" }) },
+    });
+    const fpNone = buildFingerprintPrompt(seat, "claude", {
+      cwd: "/data/worktrees/1/5",
+      runtime: { ...baseRuntime, capabilities: deriveCapabilitiesBoundary({ mode: "none" }) },
+    });
+    const fpCustom = buildFingerprintPrompt(seat, "claude", {
+      cwd: "/data/worktrees/1/5",
+      runtime: { ...baseRuntime, capabilities: deriveCapabilitiesBoundary({ mode: "custom", allow: ["mcp:docs"] }) },
+    });
+    expect(fpNone).toBe(fpInherit);
+    expect(fpCustom).toBe(fpInherit);
+
+    const fpUnsandboxed = buildFingerprintPrompt(seat, "claude", {
+      cwd: "/data/worktrees/1/5",
+      runtime: {
+        ...baseRuntime,
+        sandbox: deriveSandboxBoundary({ vendor: "claude", platform: "darwin", readonly: false, osSandboxed: false }),
+      },
+    });
+    expect(fpUnsandboxed).not.toBe(fpInherit);
   });
 });

@@ -155,6 +155,24 @@ describe("createBrowserSessions", () => {
     const again = createBrowserSessions(db, { now: () => now });
     expect(again.authenticate(token)).toEqual({ id });
   });
+
+  it("isActive reflects create, revoke, revokeAll, and max-age expiry", () => {
+    const a = sessions.create({ userAgent: "A", entry: "x" });
+    const b = sessions.create({ userAgent: "B", entry: "x" });
+    expect(sessions.isActive("")).toBe(false);
+    expect(sessions.isActive("missing")).toBe(false);
+    expect(sessions.isActive(a.id)).toBe(true);
+    expect(sessions.isActive(b.id)).toBe(true);
+    sessions.revoke(a.id);
+    expect(sessions.isActive(a.id)).toBe(false);
+    expect(sessions.isActive(b.id)).toBe(true);
+    now += SESSION_MAX_AGE_MS + 1;
+    expect(sessions.isActive(b.id)).toBe(false);
+    const c = sessions.create({ userAgent: "C", entry: "x" });
+    expect(sessions.isActive(c.id)).toBe(true);
+    sessions.revokeAll();
+    expect(sessions.isActive(c.id)).toBe(false);
+  });
 });
 
 describe("createLoginLinks", () => {

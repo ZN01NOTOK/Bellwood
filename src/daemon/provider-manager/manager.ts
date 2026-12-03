@@ -43,6 +43,7 @@ import {
   type VendorVersionCache,
 } from "../../vendors/_common/setup/version-probe.ts";
 import type { ModelCatalogs } from "../driver/model-catalog.ts";
+import { createAuthRevisionTracker } from "./auth-revision.ts";
 import {
   executeInstallRecipe,
   executeUpdateRecipe,
@@ -139,7 +140,12 @@ export interface ProviderManager {
   update(vendor: AgentVendor, ownerKey: string): Promise<ProviderStatusItem>;
   cancelJob(vendor: AgentVendor, req: ProviderCancelJobRequest, ownerKey: string): Promise<ProviderStatusItem>;
   installGit(ownerKey: string): Promise<ProvidersStatusResponse>;
-  startAuth(vendor: AgentVendor, req: ProviderStartAuthRequest, ownerKey: string): Promise<ProviderStatusItem>;
+  startAuth(
+    vendor: AgentVendor,
+    req: ProviderStartAuthRequest,
+    ownerKey: string,
+    options?: { loopbackBridge?: boolean },
+  ): Promise<ProviderStatusItem>;
   submitAuth(vendor: AgentVendor, req: ProviderSubmitAuthRequest, ownerKey: string): Promise<ProviderStatusItem>;
   cancelAuth(vendor: AgentVendor, req: ProviderCancelAuthRequest, ownerKey: string): Promise<ProviderStatusItem>;
   saveApiKey(vendor: AgentVendor, req: ProviderSaveApiKeyRequest, ownerKey: string): Promise<ProviderStatusItem>;
@@ -156,25 +162,62 @@ function isFlowInProgress(phase: ProviderAuthFlowPhase): boolean {
   );
 }
 
+function createAuthFlowHooks(
+  flow: ActiveAuthFlowSlot,
+  onMutate: () => void,
+  onReady: () => void,
+): AuthFlowHooks {
+  return {
+    onAuthorizeUrl(url) {
+      if (!isFlowInProgress(flow.phase) || flow.cancelledByUser || flow.expiredByTimer) return;
+      flow.authorizeUrl = url;
+      flow.loopbackContract = parseLoopbackCallbackContract(url);
+      if (flow.phase === "starting") {
+        flow.phase = "waiting_browser";
+      }
+      onMutate();
+      onReady();
+    },
+    onDeviceCode({ verificationUrl, userCode }) {
+      if (!isFlowInProgress(flow.phase) || flow.cancelledByUser || flow.expiredByTimer) return;
+      flow.verificationUrl = verificationUrl;
+      flow.userCode = userCode;
+      if (flow.phase === "starting") {
+        flow.phase = "waiting_device_code";
+      }
+      onMutate();
+      onReady();
+    },
+    onUserInput(handler) {
+      flow.inputHandler = handler;
+    },
+  };
+}
+
 async function settleAuthFlowFailure(
   flow: ActiveAuthFlowSlot,
   err: unknown,
   isClosed: () => boolean,
   refresh: () => Promise<void>,
+  onMutate: () => void,
 ): Promise<void> {
   if (flow.cancelledByUser || isClosed()) {
     flow.phase = "cancelled";
     flow.error = null;
+    onMutate();
     return;
   }
   if (flow.expiredByTimer) {
     flow.phase = "expired";
     flow.error = "Sign-in session expired after 5 minutes";
+    onMutate();
     return;
   }
   await refresh().catch(() => undefined);
-  flow.phase = isClosed() ? "cancelled" : "failed";
-  flow.error = isClosed() ? null : redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 300);
+  const cancelled = flow.cancelledByUser || isClosed();
+  flow.phase = cancelled ? "cancelled" : "failed";
+  flow.error = cancelled ? null : redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 300);
+  onMutate();
 }
 
 function snapshotOfJob(job: ActiveJobSlot | null): ProviderJobSnapshot | null {
@@ -288,6 +331,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
   let closed = false;
   let closing: Promise<void> | undefined;
   let gitJob: ActiveJobSlot | null = null;
+  const authRevision = createAuthRevisionTracker({ epochFile: runtime.paths.providerAuthEpochFile, now, log });
 
   const slots = new Map<AgentVendor, VendorSlot>(
     AGENT_VENDORS.map((vendor) => [vendor, { job: null, authFlow: null }]),
@@ -345,6 +389,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         authMethods: [],
         job: snapshotOfJob(slot.job),
         authFlow: snapshotOfAuthFlow(slot.authFlow, viewerOwnerKey),
+        authRevision: authRevision.current(),
       };
     }
 
@@ -364,6 +409,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       authMethods: authInfo.methods,
       job: snapshotOfJob(slot.job),
       authFlow: snapshotOfAuthFlow(slot.authFlow, viewerOwnerKey),
+      authRevision: authRevision.current(),
     };
   };
 
@@ -471,12 +517,23 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
     return buildVendorItem(vendor, ownerKey);
   };
 
-  const abortAndWaitAuthFlow = async (slot: VendorSlot): Promise<void> => {
+  const abortAndWaitAuthFlow = async (slot: VendorSlot): Promise<boolean> => {
     const current = slot.authFlow;
-    if (!current || !isFlowInProgress(current.phase)) return;
+    if (!current || !isFlowInProgress(current.phase)) return false;
     current.cancelledByUser = true;
+    authRevision.touch();
     current.controller.abort();
     await current.promise.catch(() => undefined);
+    return true;
+  };
+
+  const clearActiveFlow = async (slot: VendorSlot, ownerKey: string): Promise<void> => {
+    while (slot.authFlow && isFlowInProgress(slot.authFlow.phase)) {
+      if (slot.authFlow.ownerKey !== ownerKey) {
+        throw new ProviderRequestError(409, "Sign-in is already in progress in another window");
+      }
+      await abortAndWaitAuthFlow(slot);
+    }
   };
 
   return {
@@ -588,7 +645,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       return this.getStatus({ ownerKey });
     },
 
-    async startAuth(vendor, req, ownerKey) {
+    async startAuth(vendor, req, ownerKey, startOptions) {
       assertOpen();
       const adapter = adapterOf(vendor);
       if (!adapter?.startAuthFlow) {
@@ -601,18 +658,16 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (!runtime.installed(vendor)) {
         throw new ProviderRequestError(400, `${vendorSpec(vendor).label} is not installed yet`);
       }
-      if (slot.authFlow && isFlowInProgress(slot.authFlow.phase)) {
-        if (slot.authFlow.ownerKey !== ownerKey) {
-          throw new ProviderRequestError(409, "Sign-in is already in progress in another window");
-        }
-        await abortAndWaitAuthFlow(slot);
-      }
+      await clearActiveFlow(slot, ownerKey);
 
       const inspected = await adapter.inspectAuth(buildSetupContext(vendor));
+      assertOpen();
       const descriptor = inspected.methods.find((m) => m.id === req.methodId);
       if (!descriptor || descriptor.kind === "api_key") {
         throw new ProviderRequestError(400, `Unknown interactive sign-in method: ${req.methodId}`);
       }
+      await clearActiveFlow(slot, ownerKey);
+      assertOpen();
       const manualInput: ProviderAuthManualInput =
         descriptor.kind === "browser_oauth" ? descriptor.manualInput : "none";
 
@@ -642,36 +697,18 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         promise: Promise.resolve(),
       };
       slot.authFlow = flow;
+      authRevision.touch();
 
       const expiryTimer = setTimeout(() => {
         if (isFlowInProgress(flow.phase)) {
           flow.expiredByTimer = true;
+          authRevision.touch();
           controller.abort();
         }
       }, authFlowTimeoutMs);
       expiryTimer.unref();
 
-      const hooks: AuthFlowHooks = {
-        onAuthorizeUrl(url) {
-          flow.authorizeUrl = url;
-          flow.loopbackContract = parseLoopbackCallbackContract(url);
-          if (flow.phase === "starting") {
-            flow.phase = "waiting_browser";
-          }
-          readySignalResolve();
-        },
-        onDeviceCode({ verificationUrl, userCode }) {
-          flow.verificationUrl = verificationUrl;
-          flow.userCode = userCode;
-          if (flow.phase === "starting") {
-            flow.phase = "waiting_device_code";
-          }
-          readySignalResolve();
-        },
-        onUserInput(handler) {
-          flow.inputHandler = handler;
-        },
-      };
+      const hooks = createAuthFlowHooks(flow, authRevision.touch, readySignalResolve);
 
       flow.promise = (async () => {
         try {
@@ -682,16 +719,25 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
               ...(req.variantId !== undefined ? { variantId: req.variantId } : {}),
               ...(req.targetId !== undefined ? { targetId: req.targetId } : {}),
               ...(req.remoteHint !== undefined ? { remoteHint: req.remoteHint } : {}),
+              ...(startOptions?.loopbackBridge !== undefined ? { loopbackBridge: startOptions.loopbackBridge } : {}),
             },
             hooks,
             controller.signal,
           );
           flow.phase = "verifying";
+          authRevision.touch();
           await refreshVendorAfterChange(vendor, false);
           flow.phase = "succeeded";
           flow.error = null;
+          authRevision.touch();
         } catch (err) {
-          await settleAuthFlowFailure(flow, err, () => closed, () => refreshVendorAfterChange(vendor, false));
+          await settleAuthFlowFailure(
+            flow,
+            err,
+            () => closed,
+            () => refreshVendorAfterChange(vendor, false),
+            authRevision.touch,
+          );
         } finally {
           clearTimeout(expiryTimer);
           readySignalResolve();
@@ -732,11 +778,13 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
           throw new ProviderRequestError(400, validation.reason);
         }
         flow.phase = "verifying";
+        authRevision.touch();
         try {
           await forwardLoopback(validation.url, { signal: flow.controller.signal });
         } catch (err) {
           if (flow.phase === "verifying") {
             flow.phase = prevPhase;
+            authRevision.touch();
           }
           const msg = redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 240);
           throw new ProviderRequestError(400, msg);
@@ -746,11 +794,13 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
           throw new ProviderRequestError(409, "Sign-in process is not ready for code input yet");
         }
         flow.phase = "verifying";
+        authRevision.touch();
         try {
           await flow.inputHandler(trimmed);
         } catch (err) {
           if (flow.phase === "verifying") {
             flow.phase = prevPhase;
+            authRevision.touch();
           }
           const msg = redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 240);
           throw new ProviderRequestError(400, msg);
@@ -772,7 +822,8 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (flow.ownerKey !== ownerKey) {
         throw new ProviderRequestError(403, "Sign-in session belongs to another client");
       }
-      await abortAndWaitAuthFlow(slot);
+      const aborted = await abortAndWaitAuthFlow(slot);
+      if (!aborted) authRevision.touch();
       return buildVendorItem(vendor, ownerKey);
     },
 
@@ -790,12 +841,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (trimmedKey === "" || trimmedKey.length > PROVIDER_API_KEY_MAX_CHARS || /[\r\n\0]/u.test(trimmedKey)) {
         throw new ProviderRequestError(400, "Invalid API key");
       }
-      if (slot.authFlow && isFlowInProgress(slot.authFlow.phase)) {
-        if (slot.authFlow.ownerKey !== ownerKey) {
-          throw new ProviderRequestError(409, "Sign-in is currently in progress in another window");
-        }
-        await abortAndWaitAuthFlow(slot);
-      }
+      await clearActiveFlow(slot, ownerKey);
       try {
         await adapter.saveApiKey(buildSetupContext(vendor), {
           ...(req.targetId !== undefined ? { targetId: req.targetId } : {}),
@@ -805,6 +851,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         const msg = redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 240);
         throw new ProviderRequestError(400, msg);
       }
+      authRevision.touch();
       await refreshVendorAfterChange(vendor, false);
       return buildVendorItem(vendor, ownerKey);
     },
@@ -819,12 +866,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
       if (slot.job?.phase === "running") {
         throw new ProviderRequestError(409, "Installation is currently in progress");
       }
-      if (slot.authFlow && isFlowInProgress(slot.authFlow.phase)) {
-        if (slot.authFlow.ownerKey !== ownerKey) {
-          throw new ProviderRequestError(409, "Sign-in is currently in progress in another window");
-        }
-        await abortAndWaitAuthFlow(slot);
-      }
+      await clearActiveFlow(slot, ownerKey);
       try {
         await adapter.signOut(
           buildSetupContext(vendor),
@@ -832,12 +874,14 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         );
       } catch (err) {
         slot.authFlow = null;
+        authRevision.touch();
         await refreshVendorAfterChange(vendor, false).catch(() => undefined);
         const msg = redactProviderLog(err instanceof Error ? err.message : String(err)).slice(0, 240);
         log(`[providers] ${vendor} sign-out failed: ${msg}`);
         throw new ProviderRequestError(500, msg || `${vendorSpec(vendor).label} sign-out failed`);
       }
       slot.authFlow = null;
+      authRevision.touch();
       await refreshVendorAfterChange(vendor, false);
       const item = await buildVendorItem(vendor, ownerKey);
       assertSignedOutAfterRefresh(vendor, item, req.targetId);
@@ -862,6 +906,7 @@ export function createProviderManager(options: ProviderManagerOptions): Provider
         }
         if (slot.authFlow && isFlowInProgress(slot.authFlow.phase)) {
           slot.authFlow.cancelledByUser = true;
+          authRevision.touch();
           slot.authFlow.controller.abort();
           pending.push(slot.authFlow.promise.catch(() => undefined));
         }

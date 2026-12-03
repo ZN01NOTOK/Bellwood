@@ -100,11 +100,20 @@ export interface LaunchPreparerOptions {
 }
 
 function realpathOr(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
+  const tail: string[] = [];
+  let cur = path;
+  for (let depth = 0; depth < 32; depth++) {
+    try {
+      const resolved = realpathSync(cur);
+      return tail.length === 0 ? resolved : join(resolved, ...tail.reverse());
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur || dirname(parent) === parent) return path;
+      tail.push(basename(cur));
+      cur = parent;
+    }
   }
+  return path;
 }
 
 function sessionRole(ctx: LaunchContext): SessionRole {
@@ -206,15 +215,22 @@ function effectiveWritableAddDirs(
   session: Pick<AgentSessionRow, "cwd" | "addDirs">,
   writeScope: WriteScope | null,
   review: boolean,
+  homeDir?: string,
 ): string[] {
   if (review) return [];
   const seen = new Set<string>([normalizePathForComparison(realpathOr(session.cwd))]);
   const dirs: string[] = [];
   for (const dir of session.addDirs) {
     if (dir.trim() === "") continue;
-    const key = normalizePathForComparison(realpathOr(dir));
+    const real = realpathOr(dir);
+    const key = normalizePathForComparison(real);
     if (seen.has(key)) continue;
-    if (writeScope !== null && !scopeAllowsWrite(writeScope, dir)) continue;
+    if (
+      writeScope !== null &&
+      !(scopeAllowsWrite(writeScope, dir, session.cwd, homeDir) && scopeAllowsWrite(writeScope, real, session.cwd, homeDir))
+    ) {
+      continue;
+    }
     seen.add(key);
     dirs.push(dir);
   }
@@ -230,9 +246,10 @@ function deriveLaunchRuntimeBoundary(input: {
   readonlyKernelSandboxed: boolean;
   outerSandbox: WorkerOuterSandboxMode;
   writeScope: WriteScope | null;
+  homeDir?: string;
   projectPolicy?: CapabilityPolicy;
 }): RuntimeEnvironmentBoundary {
-  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, projectPolicy } = input;
+  const { ctx, session, vendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir, projectPolicy } = input;
   const readonly = ctx.worker?.readonly === true;
   const review = ctx.worker?.review !== undefined;
   const sandbox = deriveSandboxBoundary({ vendor, platform, readonly, osSandboxed, readonlyKernelSandboxed, outerSandbox });
@@ -243,7 +260,7 @@ function deriveLaunchRuntimeBoundary(input: {
       kind: ctx.worker?.workspace === "worktree" ? (review ? "review" : "worktree") : "main",
       cwd: session.cwd,
       mainFolder: ctx.project?.mainFolder ?? null,
-      writableAddDirs: readonly ? [] : effectiveWritableAddDirs(session, writeScope, review),
+      writableAddDirs: readonly ? [] : effectiveWritableAddDirs(session, writeScope, review, homeDir),
     },
     sandbox,
     capabilities,
@@ -417,7 +434,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
       : {
           cwd: session.cwd,
           runtime: deriveLaunchRuntimeBoundary({
-            ctx, session, vendor: vendor ?? promptVendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope,
+            ctx, session, vendor: vendor ?? promptVendor, platform, osSandboxed, readonlyKernelSandboxed, outerSandbox, writeScope, homeDir,
             projectPolicy: options.capabilityPolicies?.getPmCapabilityPolicy(ctx.pm.id),
           }),
         };

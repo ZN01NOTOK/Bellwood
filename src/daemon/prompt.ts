@@ -102,7 +102,7 @@ ${NO_SUBAGENT_RULE}`;
 
 function workerIdentity(readonly: boolean): string {
   const intro = readonly
-    ? `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来的只读子 Agent（只读 Worker）。只看、只查，不改文件，也不跑会改东西的命令，把第一条消息交代给你的调研或查证任务一口气做完，向项目经理汇报。`
+    ? `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来的只读子 Agent（只读 Worker）。把第一条消息交代给你的调研或查证任务一口气做完，向项目经理汇报。`
     : `你在 **${PRODUCT_NAME}**（用户的本地 Agent 工作台）里，是项目经理派出来干具体活的子 Agent（Worker）。把第一条消息交代给你的任务（或你负责的那一步）一口气做完，向项目经理汇报。`;
   const bullets = [
     ...(readonly

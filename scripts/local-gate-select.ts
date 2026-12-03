@@ -110,7 +110,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   },
   {
     testFile: "src/web/stick-to-bottom.test.tsx",
-    include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
+    include: ["src/web/components/MessageList.tsx", "src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
   },
   {
     testFile: "src/web/streaming-rendering.acceptance.test.tsx",
@@ -123,6 +123,27 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
   {
     testFile: "src/web/App.test.tsx",
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
+  },
+  {
+    testFile: "src/web/user-blocker.test.tsx",
+    include: [
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/UserBlockerCard.tsx",
+    ],
+  },
+  {
+    testFile: "src/web/ask.test.tsx",
+    include: [
+      "src/web/components/GraphCanvas.tsx",
+      "src/web/components/ActiveTab.tsx",
+      "src/web/components/AskCard.tsx",
+      "src/web/components/GateDecisionCard.tsx",
+    ],
+  },
+  {
+    testFile: "src/web/task-graph-app.test.tsx",
+    include: ["src/web/components/GraphCanvas.tsx", "src/web/components/ActiveTab.tsx"],
   },
   {
     testFile: "src/web/charts.test.tsx",

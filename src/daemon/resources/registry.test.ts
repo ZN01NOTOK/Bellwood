@@ -297,6 +297,135 @@ function findRawOwnerTagBuilders(sources: ReadonlyMap<string, string>): string[]
   return offenders.sort();
 }
 
+const RAW_CHILD_PROCESS_ALLOWLIST = new Set([
+  "src/daemon/driver/process.ts",
+  "src/daemon/git/gh.ts",
+  "src/daemon/git/git.ts",
+  "src/daemon/open-file.ts",
+  "src/daemon/pick-folder.ts",
+  "src/daemon/platform/process-tag.ts",
+  "src/daemon/platform/sleep.ts",
+  "src/daemon/platform/win32/acl.ts",
+  "src/daemon/platform/win32/process-tree.ts",
+]);
+const ASYNC_CHILD_PROCESS_EXPORTS = new Set(["spawn", "execFile", "exec", "fork"]);
+const CHILD_PROCESS_SPECIFIERS = new Set(["node:child_process", "child_process"]);
+const FEISHU_SDK_FILE = "src/daemon/feishu/sdk.ts";
+const FEISHU_SDK_PKG = "@larksuiteoapi/node-sdk";
+
+function isChildProcessRuntimeImport(stmt: AstNode): boolean {
+  if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") return false;
+  const spec = (stmt.source as { value?: string } | undefined)?.value;
+  if (!spec || !CHILD_PROCESS_SPECIFIERS.has(spec)) return false;
+  const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+  if (specifiers.length === 0) return false;
+  return specifiers.some((item) => {
+    if (item.type === "ImportNamespaceSpecifier" || item.type === "ImportDefaultSpecifier") return true;
+    if (item.type !== "ImportSpecifier" || item.importKind === "type" || !isAstNode(item.imported)) return false;
+    const imported = (item.imported.name ?? item.imported.value) as string | undefined;
+    return imported !== undefined && ASYNC_CHILD_PROCESS_EXPORTS.has(imported);
+  });
+}
+
+function hasDynamicOrRequireChildProcess(program: AstNode): boolean {
+  let found = false;
+  const visit = (node: unknown): void => {
+    if (found) return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!isAstNode(node)) return;
+    if (node.type === "ImportExpression" && isAstNode(node.source) && node.source.type === "Literal" && typeof node.source.value === "string" && CHILD_PROCESS_SPECIFIERS.has(node.source.value)) {
+      found = true;
+      return;
+    }
+    if (node.type === "CallExpression" && isIdent(node.callee, "require")) {
+      const first = (node.arguments as AstNode[] | undefined)?.[0];
+      if (first?.type === "Literal" && typeof first.value === "string" && CHILD_PROCESS_SPECIFIERS.has(first.value)) {
+        found = true;
+        return;
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "type" || key === "start" || key === "end") continue;
+      visit(value);
+    }
+  };
+  visit(program);
+  return found;
+}
+
+function findRawAsyncChildProcessModules(sources: ReadonlyMap<string, string>): string[] {
+  const hits: string[] = [];
+  for (const [file, source] of sources) {
+    if ((!file.startsWith("src/daemon/") && !file.startsWith("src/vendors/")) || file.includes("/fixtures/")) continue;
+    if (!source.includes("child_process")) continue;
+    const { program, errors } = parseSync(file, source);
+    if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
+    const body = (program.body as unknown as AstNode[]) ?? [];
+    if (body.some(isChildProcessRuntimeImport) || hasDynamicOrRequireChildProcess(program as unknown as AstNode)) {
+      hits.push(file);
+    }
+  }
+  return hits.sort();
+}
+
+function resolvesToFeishuSdk(file: string, spec: string | undefined): boolean {
+  if (!spec || (!spec.startsWith("./") && !spec.startsWith("../"))) return false;
+  const target = relative(REPO_ROOT, join(REPO_ROOT, dirname(file), spec)).split(sep).join("/");
+  return target === FEISHU_SDK_FILE || target === "src/daemon/feishu/sdk" || target === "src/daemon/feishu/sdk.js";
+}
+
+function hasRuntimeImportSpecifiers(stmt: AstNode): boolean {
+  const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+  return specifiers.length === 0 || specifiers.some((item) => item.type !== "ImportSpecifier" || item.importKind !== "type");
+}
+
+function findFeishuSdkBoundaryViolations(sources: ReadonlyMap<string, string>): string[] {
+  const violations: string[] = [];
+  for (const [file, source] of sources) {
+    if (!source.includes(FEISHU_SDK_PKG) && !source.includes("/sdk")) continue;
+    const { program, errors } = parseSync(file, source);
+    if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]!.message}`);
+    const body = (program.body as unknown as AstNode[]) ?? [];
+    for (const stmt of body) {
+      if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type" && hasRuntimeImportSpecifiers(stmt)) {
+        const spec = (stmt.source as { value?: string } | undefined)?.value;
+        if (spec === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} imports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+        if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} statically imports ${FEISHU_SDK_FILE}; use dynamic import() so daemons without Feishu skip loading the SDK`);
+      } else if (stmt.type === "ExportNamedDeclaration" && stmt.exportKind !== "type" && stmt.source) {
+        const spec = (stmt.source as { value?: string } | undefined)?.value;
+        const specifiers = (stmt.specifiers as AstNode[] | undefined) ?? [];
+        if (specifiers.some((item) => item.exportKind !== "type")) {
+          if (spec === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} re-exports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+          if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} statically re-exports ${FEISHU_SDK_FILE}`);
+        }
+      } else if (stmt.type === "ExportAllDeclaration" && stmt.exportKind !== "type") {
+        const spec = (stmt.source as { value?: string } | undefined)?.value;
+        if (spec === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} re-exports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+        if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} statically re-exports ${FEISHU_SDK_FILE}`);
+      }
+    }
+    const visit = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!isAstNode(node)) return;
+      if (node.type === "ImportExpression" && isAstNode(node.source) && node.source.type === "Literal" && node.source.value === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) {
+        violations.push(`${file} dynamically imports ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+      } else if (node.type === "CallExpression" && isIdent(node.callee, "require")) {
+        const first = (node.arguments as AstNode[] | undefined)?.[0];
+        if (first?.type === "Literal" && typeof first.value === "string") {
+          if (first.value === FEISHU_SDK_PKG && file !== FEISHU_SDK_FILE) violations.push(`${file} requires ${FEISHU_SDK_PKG} outside ${FEISHU_SDK_FILE}`);
+          if (resolvesToFeishuSdk(file, first.value)) violations.push(`${file} requires ${FEISHU_SDK_FILE}`);
+        }
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "type" || key === "start" || key === "end") continue;
+        visit(value);
+      }
+    };
+    visit(program);
+  }
+  return violations.sort();
+}
+
 describe("RESOURCE_REGISTRY structural guard", () => {
   it("registers every module that creates a temp directory, so each one names who removes it", () => {
     const owners = new Set(
@@ -468,6 +597,55 @@ describe("RESOURCE_REGISTRY structural guard", () => {
         "unregistered_path",
       ]),
     );
+  });
+
+  it("routes async daemon and vendor child processes through tracked spawn helpers outside the shrinking low-level allowlist", () => {
+    const sources = new Map(productionSourceFiles().map((file) => [file, readFileSync(join(REPO_ROOT, file), "utf8")]));
+    const hits = findRawAsyncChildProcessModules(sources);
+    expect(hits.filter((file) => !RAW_CHILD_PROCESS_ALLOWLIST.has(file))).toEqual([]);
+    expect([...RAW_CHILD_PROCESS_ALLOWLIST].filter((file) => !hits.includes(file))).toEqual([]);
+  });
+
+  it("flags raw async child_process imports and requires while allowing type-only and sync imports", () => {
+    const sample = new Map<string, string>([
+      ["src/daemon/provider-manager/raw-exec.ts", 'import { execFile } from "node:child_process"; export const run = execFile;'],
+      ["src/daemon/quota/raw-alias.ts", 'import { spawn as s } from "child_process"; export const run = s;'],
+      ["src/vendors/codex/raw-ns.ts", 'import * as cp from "node:child_process"; export const run = cp.spawn;'],
+      ["src/daemon/setup/raw-req.ts", 'const cp = require("node:child_process"); export const run = cp;'],
+      ["src/daemon/watches/raw-dyn.ts", 'export const load = () => import("node:child_process");'],
+      ["src/daemon/provider-manager/ok-types.ts", 'import type { ChildProcess } from "node:child_process"; export type P = ChildProcess;'],
+      ["src/daemon/driver/ok-sync.ts", 'import { execFileSync, spawnSync } from "node:child_process"; export { execFileSync, spawnSync };'],
+      ["src/daemon/driver/ok-comment.ts", '// import { execFile } from "node:child_process";\nexport const x = 1;'],
+    ]);
+    expect(findRawAsyncChildProcessModules(sample)).toEqual([
+      "src/daemon/provider-manager/raw-exec.ts",
+      "src/daemon/quota/raw-alias.ts",
+      "src/daemon/setup/raw-req.ts",
+      "src/daemon/watches/raw-dyn.ts",
+      "src/vendors/codex/raw-ns.ts",
+    ]);
+  });
+
+  it("keeps @larksuiteoapi/node-sdk confined to src/daemon/feishu/sdk.ts behind lazy dynamic imports", () => {
+    const sources = new Map(productionSourceFiles().map((file) => [file, readFileSync(join(REPO_ROOT, file), "utf8")]));
+    expect(findFeishuSdkBoundaryViolations(sources)).toEqual([]);
+  });
+
+  it("flags direct Feishu SDK imports and static sdk.ts runtime imports while allowing type-only and dynamic imports", () => {
+    const sample = new Map<string, string>([
+      ["src/daemon/feishu/sdk.ts", 'import * as lark from "@larksuiteoapi/node-sdk"; export const ok = lark;'],
+      ["src/daemon/feishu/context.ts", 'import type { registerFeishuApp } from "./sdk.ts"; export const load = async () => (await import("./sdk.ts")).createFeishuSdkTransport;'],
+      ["src/daemon/feishu/bad-pkg.ts", 'import * as lark from "@larksuiteoapi/node-sdk"; export const x = lark;'],
+      ["src/daemon/feishu/bad-static.ts", 'import { createFeishuSdkTransport } from "./sdk.ts"; export const x = createFeishuSdkTransport;'],
+      ["src/daemon/feishu/bad-reexport.ts", 'export { createFeishuSdkTransport } from "./sdk.ts";'],
+      ["src/daemon/daemon.ts", 'import { registerFeishuApp } from "./feishu/sdk.ts"; export const x = registerFeishuApp;'],
+    ]);
+    expect(findFeishuSdkBoundaryViolations(sample)).toEqual([
+      "src/daemon/daemon.ts statically imports src/daemon/feishu/sdk.ts; use dynamic import() so daemons without Feishu skip loading the SDK",
+      "src/daemon/feishu/bad-pkg.ts imports @larksuiteoapi/node-sdk outside src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-reexport.ts statically re-exports src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-static.ts statically imports src/daemon/feishu/sdk.ts; use dynamic import() so daemons without Feishu skip loading the SDK",
+    ]);
   });
 
   it("finds registered entries by kind and target via findResourceEntry", () => {

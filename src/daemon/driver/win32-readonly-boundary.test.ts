@@ -1,26 +1,62 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AGENT_VENDORS, type AgentVendor } from "../../shared/vendors.ts";
+import { describeFailure } from "../../shared/errors.ts";
+import {
+  AGENT_VENDORS,
+  DriverError,
+  EMPTY_TOKEN_USAGE,
+  buildReadonlyPolicy,
+  bundledModelCatalog,
+  workerWriteScope,
+  type AgentSessionRow,
+  type AgentVendor,
+  type Driver,
+  type LaunchFiles,
+  type SessionId,
+  type SessionStore,
+} from "../../shared/index.ts";
+import { createAgyDriver } from "../../vendors/agy/driver.ts";
+import { createClaudeDriver } from "../../vendors/claude/driver.ts";
+import { createCodexDriver } from "../../vendors/codex/driver.ts";
+import { createCursorDriver } from "../../vendors/cursor/driver.ts";
+import { createDeepSeekDriver } from "../../vendors/deepseek/driver.ts";
+import { createKimiDriver } from "../../vendors/kimi/driver.ts";
+import { createOpenCodeDriver } from "../../vendors/opencode/driver.ts";
+import { createPiDriver } from "../../vendors/pi/driver.ts";
+import { createSessionTokens } from "../agent-api/tokens.ts";
+import { turnFailed } from "../feishu/stream-cards.ts";
+import type { FeishuContext } from "../feishu/context.ts";
+import { createLaunchPreparer } from "../launch.ts";
 import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger } from "../ledger/ledger.ts";
-import { migrate, openDatabase, type Db } from "../store/index.ts";
+import { createRouterDispatcher } from "../router/dispatcher.ts";
+import { createRouterSandboxGuard, prepareRouterSandboxLaunch } from "../router/sandbox.ts";
+import { createRouterTurnPurposes, createRouterTurnRunner } from "../router/single-turn.ts";
+import { createLocalTargetPort, createRouterTargetRegistry } from "../router/target-port.ts";
+import { createSideChatMemoryStore } from "../side-chat-memory.ts";
+import { createSessionStore, migrate, openDatabase, type Db } from "../store/index.ts";
+import { workerContext } from "../test-helpers.ts";
 import { watchSandboxLaunch } from "../watches/launch.ts";
 import {
+  WIN32_READONLY_NEEDS_MXC_MESSAGE,
   checkReadonlyWorkerSandbox,
   kernelReadonlySandboxAvailable,
   readonlySandboxUnavailableMessage,
   vendorNeedsOuterReadonlySandbox,
 } from "./kernel-readonly.ts";
+import { MemorySessionStore } from "./test-helpers.ts";
 import {
   BWRAP,
   SANDBOX_EXEC,
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
   registerWin32MxcReadonlyProvider,
   resetOsSandboxCacheForTest,
+  spawnInWriteScope,
   wrapInReadonlyOsSandbox,
   type ReadonlySandboxInput,
+  type ScopedSpawn,
   type SpawnCommand,
 } from "./write-scope.ts";
 
@@ -413,5 +449,424 @@ describe("Windows strict read-only sandbox boundary (unchanged-rule regressions)
       join(root, "tmp"),
     );
     expect(launch).toBeNull();
+  });
+});
+
+async function withIsolatedHome<T>(homeDir: string, fn: () => Promise<T>): Promise<T> {
+  const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
+  process.env.HOME = homeDir;
+  process.env.USERPROFILE = homeDir;
+  try {
+    return await fn();
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+  }
+}
+
+interface RealDriverFixtureInput {
+  homeDir: string;
+  executablePath: string;
+  store: SessionStore;
+  prepareLaunch: (session: AgentSessionRow) => Promise<LaunchFiles>;
+  readonlySpawn: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
+  env: Record<string, string>;
+}
+
+const REAL_DRIVER_FACTORIES: Record<AgentVendor, (input: RealDriverFixtureInput) => Driver> = {
+  claude: (i) =>
+    createClaudeDriver({
+      executablePath: i.executablePath,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      platform: "win32",
+      env: i.env,
+      log: () => {},
+    }),
+  codex: (i) =>
+    createCodexDriver({
+      executablePath: i.executablePath,
+      homeDir: i.homeDir,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      platform: "win32",
+      env: i.env,
+      log: () => {},
+    }),
+  pi: (i) =>
+    createPiDriver({
+      executablePath: i.executablePath,
+      homeDir: i.homeDir,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      env: i.env,
+      log: () => {},
+    }),
+  agy: (i) =>
+    createAgyDriver({
+      executablePath: i.executablePath,
+      homeDir: i.homeDir,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      env: i.env,
+      log: () => {},
+    }),
+  cursor: (i) =>
+    createCursorDriver({
+      executablePath: i.executablePath,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      env: i.env,
+      log: () => {},
+    }),
+  deepseek: (i) =>
+    createDeepSeekDriver({
+      executablePath: i.executablePath,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      env: i.env,
+      log: () => {},
+    }),
+  kimi: (i) =>
+    createKimiDriver({
+      executablePath: i.executablePath,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      env: i.env,
+      log: () => {},
+    }),
+  opencode: (i) =>
+    createOpenCodeDriver({
+      executablePath: i.executablePath,
+      store: i.store,
+      prepareLaunch: i.prepareLaunch,
+      readonlySpawn: i.readonlySpawn,
+      env: i.env,
+      log: () => {},
+    }),
+};
+
+describe("Cross-layer end-to-end contract: real drivers and Router -> describeFailure -> user-visible text (all 8 vendors)", () => {
+  it("preserves real readonly sandbox rejection through describeFailure across all 8 real vendor drivers without degrading to 没能启动 or 出错了", async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-8vendor-e2e-")));
+    tempDirs.push(root);
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "state");
+    const launchDir = join(root, "launch");
+    const projectDir = join(root, "repo");
+    const dshHome = join(homeDir, ".deepseek");
+    const kimiHome = join(homeDir, ".kimi-code");
+    for (const d of [homeDir, stateDir, launchDir, projectDir, join(dshHome, "profiles", "acp"), kimiHome]) {
+      mkdirSync(d, { recursive: true });
+    }
+    writeFileSync(join(dshHome, "profiles", "acp", "package.json"), "{}");
+    const promptFile = join(launchDir, "prompt.md");
+    writeFileSync(promptFile, "只读审查提示词");
+    const policy = buildReadonlyPolicy({ homeDir, stateDir });
+
+    await withIsolatedHome(homeDir, async () => {
+      let sid = 700;
+      for (const vendor of AGENT_VENDORS) {
+        sid++;
+        const tmpSessionDir = join(root, `tmp-${vendor}`);
+        mkdirSync(tmpSessionDir, { recursive: true });
+        const store = new MemorySessionStore();
+        const row: AgentSessionRow = {
+          id: sid as SessionId,
+          role: "worker",
+          conversationId: sid,
+          pmId: null,
+          workerId: sid,
+          vendor,
+          vendorSessionId: "",
+          cwd: projectDir,
+          addDirs: [],
+          model: null,
+          effort: null,
+          status: "idle",
+          pid: null,
+          generation: 1,
+          hasCompletedTurn: false,
+          lastEventAt: null,
+          rateLimit: null,
+          usage: EMPTY_TOKEN_USAGE,
+          createdAt: 1,
+          updatedAt: 1,
+        };
+        store.add(row);
+
+        const driver = REAL_DRIVER_FACTORIES[vendor]({
+          homeDir,
+          executablePath: join(root, `nonexistent-${vendor}`),
+          store,
+          prepareLaunch: async () => ({
+            promptFile,
+            env: {},
+            fingerprint: `fp-${vendor}`,
+            readonly: policy,
+            tmpDir: tmpSessionDir,
+          }),
+          readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+          env: { HOME: homeDir, USERPROFILE: homeDir, DEEPSEEK_HOME: dshHome, KIMI_CODE_HOME: kimiHome },
+        });
+        try {
+          const thrown = await driver
+            .send(row.id, { messageIds: [1], source: "user", text: "只读检查" })
+            .then(() => null, (err: unknown) => err);
+          expect(thrown, vendor).toBeInstanceOf(DriverError);
+          const raw = (thrown as DriverError).message;
+          for (const unknown of [undefined, "raw"] as const) {
+            const described = describeFailure(raw, { vendor, ...(unknown ? { unknown } : {}) });
+            expect(described.text, `${vendor} (${unknown ?? "default"})`).not.toContain("没能启动");
+            expect(described.text, `${vendor} (${unknown ?? "default"})`).not.toBe("出错了");
+            expect(described.text, `${vendor} (${unknown ?? "default"})`).not.toContain("@设备名/项目名");
+            expect(described.text, `${vendor} (${unknown ?? "default"})`).toMatch(/MXC|OS 沙箱/u);
+          }
+        } finally {
+          await driver.shutdown();
+        }
+      }
+    });
+  });
+
+  it("surfaces Windows MXC reason plus @设备名/项目名 fallback on Router Track B while keeping catalog clean and Track A working", async () => {
+    const { db, ledger, root } = createWin32LedgerFixture({
+      osSandboxed: () => true,
+      readonlyKernelSandboxed: () => false,
+    });
+    const homeDir = join(root, "home");
+    const stateDir = join(root, "hub-data", "state");
+    const launchDir = join(stateDir, "launch");
+    const tmpDir = join(root, "router-tmp");
+    for (const d of [homeDir, stateDir, launchDir, tmpDir]) mkdirSync(d, { recursive: true });
+
+    const tokens = createSessionTokens();
+    const purposes = createRouterTurnPurposes();
+    const store = createSessionStore(db);
+    const sandboxGuard = createRouterSandboxGuard();
+    const targetRegistry = createRouterTargetRegistry({
+      localPort: createLocalTargetPort({ deviceId: "self-dev", deviceName: "WinPC", ledger }),
+      uploadsDir: root,
+    });
+
+    await withIsolatedHome(homeDir, async () => {
+      for (const vendor of ["claude", "codex"] as const) {
+        ledger.updateRouterSettings({ vendor, model: null, effort: null });
+        const driver = REAL_DRIVER_FACTORIES[vendor]({
+          homeDir,
+          executablePath: join(root, `nonexistent-${vendor}`),
+          store,
+          prepareLaunch: async (session) =>
+            prepareRouterSandboxLaunch(session, {
+              launchDir,
+              dataDir: join(root, "hub-data"),
+              stateDir,
+              homeDir,
+              platform: "win32",
+              osSandboxed: true,
+              tokens,
+              hubSock: join(root, "hub.sock"),
+              hubBinDir: join(root, "bin"),
+              basePath: "",
+              purpose: purposes.of(session.id),
+              tmpDir,
+            }),
+          readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+          env: { HOME: homeDir, USERPROFILE: homeDir },
+        });
+        const runTurn = createRouterTurnRunner({
+          ledger,
+          driver,
+          tokens,
+          purposes,
+          stateDir,
+          launchDir,
+          cleanupGraceMs: 50,
+        });
+        const dispatcher = createRouterDispatcher({
+          ledger,
+          runTurn,
+          sandboxGuard,
+          targetRegistry,
+          models: {
+            list: async () => [{ ...bundledModelCatalog(vendor), availability: "available" }],
+          },
+          resolveAttachment: () => null,
+        });
+        try {
+          const trackB = await dispatcher.submitCommand({ clientId: `mxc-b-${vendor}`, text: "帮我看下项目进度" });
+          expect(trackB.status, vendor).toBe("failed");
+          expect(trackB.error, vendor).toContain(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+          expect(trackB.error, vendor).toContain("@设备名/项目名");
+          expect(trackB.error, vendor).toContain("项目经理");
+          expect(trackB.error, vendor).not.toContain("没能启动");
+          expect(trackB.plan?.errorRaw, vendor).toContain(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+
+          const catalog = await runTurn({
+            purpose: "catalog",
+            vendor,
+            model: bundledModelCatalog(vendor).models[0]?.id ?? "default",
+            effort: "low",
+            text: "catalog",
+            timeoutMs: 1_000,
+          });
+          expect(catalog.ok, vendor).toBe(false);
+          if (!catalog.ok) {
+            expect(catalog.error, vendor).toBe(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+            expect(catalog.error, vendor).not.toContain("@设备名/项目名");
+          }
+
+          const trackA = await dispatcher.submitCommand({ clientId: `mxc-a-${vendor}`, text: "@本机/Repo 继续干活" });
+          expect(trackA.status, vendor).toBe("dispatched");
+        } finally {
+          await dispatcher.close();
+          await driver.shutdown();
+        }
+      }
+    });
+  });
+
+  it("preserves side chat MXC rejection through createLaunchPreparer -> real driver -> describeFailure and Feishu turnFailed without leaking Router guidance", async () => {
+    const { db, ledger, pmSessionId, projectDir, root } = createWin32LedgerFixture({
+      osSandboxed: () => true,
+      readonlyKernelSandboxed: () => false,
+    });
+    const dataDir = join(root, "hub-data");
+    const stateDir = join(dataDir, "state");
+    const launchDir = join(stateDir, "launch");
+    const homeDir = join(root, "home");
+    const tmpDir = join(root, "sc-tmp");
+    for (const d of [stateDir, launchDir, homeDir, tmpDir]) mkdirSync(d, { recursive: true });
+    const snap = ledger.snapshot();
+    const pm = snap.pms[0]!;
+    const project = snap.projects[0]!;
+    const sideChatMemory = createSideChatMemoryStore({ ledgerFile: join(stateDir, "side-chat-memory.json"), tmpRoot: join(root, "sc-mem") });
+
+    const baseCtx = workerContext({ readonly: true, workspace: "main", branch: null, worktreePath: null });
+    const prepare = createLaunchPreparer({
+      launchDir,
+      dataDir,
+      stateDir,
+      homeDir,
+      worktreesDir: join(dataDir, "worktrees"),
+      osSandboxed: true,
+      workerPlatform: "win32",
+      getLaunchContext: (sessionId) => ({
+        ...baseCtx,
+        sessionId,
+        vendor: "agy",
+        pm: { id: pm.id, name: pm.name, vendor: pm.vendor, persona: "" },
+        project: { id: project.id, name: project.name, mainFolder: projectDir, otherFolders: [], description: null },
+        worker: { ...baseCtx.worker!, id: 901, kind: "side_chat", readonly: true, workspace: "main", worktreePath: null, branch: null },
+      }),
+      tokens: createSessionTokens(),
+      hubSock: join(root, "hub.sock"),
+      hubBinDir: join(root, "bin"),
+      sessionTmp: { allocate: () => tmpDir },
+      sideChatMemory,
+      prepareOsSandbox: async () => {},
+    });
+
+    const store = new MemorySessionStore();
+    const row: AgentSessionRow = {
+      id: 901 as SessionId,
+      role: "worker",
+      conversationId: 901,
+      pmId: null,
+      workerId: 901,
+      vendor: "agy",
+      vendorSessionId: "",
+      cwd: projectDir,
+      addDirs: [],
+      model: null,
+      effort: null,
+      status: "idle",
+      pid: null,
+      generation: 1,
+      hasCompletedTurn: false,
+      lastEventAt: null,
+      rateLimit: null,
+      usage: EMPTY_TOKEN_USAGE,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    store.add(row);
+    const driver = createAgyDriver({
+      executablePath: join(root, "nonexistent-agy"),
+      homeDir,
+      store,
+      prepareLaunch: prepare,
+      readonlySpawn: (cmd) => ({ ...cmd, osSandboxed: false }),
+      log: () => {},
+    });
+    try {
+      const thrown = await driver
+        .send(row.id, { messageIds: [1], source: "user", text: "侧聊问题" })
+        .then(() => null, (err: unknown) => err);
+      expect(thrown).toBeInstanceOf(DriverError);
+      const raw = (thrown as DriverError).message;
+      expect(raw).not.toContain("prepareLaunch failed");
+      const described = describeFailure(raw, { vendor: "agy" });
+      expect(described.text).toBe(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+      expect(described.text).not.toContain("@设备名/项目名");
+
+      const feishuEv = turnFailed(
+        { db, activeTurns: new Set() } as unknown as FeishuContext,
+        {
+          id: 1,
+          conversationId: 1,
+          sessionId: pmSessionId,
+          workerId: null,
+          sender: "user",
+          kind: "text",
+          text: "侧聊问题",
+          collapsed: false,
+          status: "failed",
+          failureReason: raw,
+          dedupeKey: "m-1",
+          createdAt: 1,
+          updatedAt: 2,
+          meta: null,
+        },
+      );
+      expect(feishuEv.kind).toBe("turn_failed");
+      if (feishuEv.kind === "turn_failed") {
+        expect(feishuEv.failure.note).toContain(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+        expect(feishuEv.failure.note).not.toContain("没能启动");
+      }
+    } finally {
+      await driver.shutdown();
+    }
+  });
+
+  it("preserves normal Worker spawnInWriteScope OS sandbox rejection through describeFailure across all 8 vendors", () => {
+    const scope = workerWriteScope({
+      role: "worker",
+      dataDir: "/data/hub",
+      cwd: "/data/hub/worktrees/1/2",
+      launchDir: "/data/hub/state/launch/2",
+    });
+    for (const vendor of AGENT_VENDORS) {
+      let caught: unknown;
+      try {
+        spawnInWriteScope(vendor, BASE_CMD, scope, undefined, "session 1", "linux", { available: false });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, vendor).toBeInstanceOf(DriverError);
+      const described = describeFailure((caught as DriverError).message, { vendor });
+      expect(described.text, vendor).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
+      expect(described.text, vendor).not.toContain("没能启动");
+    }
   });
 });

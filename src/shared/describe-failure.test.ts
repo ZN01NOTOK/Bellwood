@@ -1,7 +1,10 @@
 // 出错的说法：按通用类型分，厂商的错误特征在 shared/vendors.ts。
 import { describe, expect, it } from "vitest";
+import { WIN32_READONLY_NEEDS_MXC_MESSAGE } from "../daemon/driver/kernel-readonly.ts";
+import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../daemon/driver/write-scope.ts";
+import { DriverError } from "./driver.ts";
 import { describeFailure, isNestedMacOsSandboxError, MACOS_NESTED_SANDBOX_MESSAGE } from "./errors.ts";
-import { AGENT_VENDORS } from "./vendors.ts";
+import { AGENT_VENDORS, VENDOR_FAILURE_SIGNS } from "./vendors.ts";
 
 describe("describeFailure：错误分类", () => {
   it("服务繁忙：529 / overloaded / 5xx", () => {
@@ -108,5 +111,50 @@ describe("describeFailure：错误分类", () => {
       text: "Claude 账号受限或无权限（403）",
       raw: "account_blocked: Your organization does not have access to this model",
     });
+  });
+
+  it("preserves Windows MXC and OS sandbox rejection messages across all 8 vendors without degrading to generic start or unknown text", () => {
+    for (const vendor of AGENT_VENDORS) {
+      const mxcInputs = [
+        new DriverError("spawn_failed", WIN32_READONLY_NEEDS_MXC_MESSAGE, vendor).message,
+        WIN32_READONLY_NEEDS_MXC_MESSAGE,
+      ];
+      for (const raw of mxcInputs) {
+        for (const unknown of [undefined, "generic", "raw"] as const) {
+          const described = describeFailure(raw, { vendor, ...(unknown ? { unknown } : {}) });
+          expect(described.text, `${vendor} (${unknown ?? "default"})`).toBe(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+          expect(described.text, vendor).not.toContain("没能启动");
+          expect(described.text, vendor).not.toBe("出错了");
+          expect(described.text, vendor).not.toMatch(/codex/iu);
+          expect(described.raw, vendor).toBe(raw);
+        }
+      }
+
+      const osSandboxInputs = [
+        new DriverError("spawn_failed", WORKER_NEEDS_OS_SANDBOX_MESSAGE, vendor).message,
+        WORKER_NEEDS_OS_SANDBOX_MESSAGE,
+      ];
+      for (const raw of osSandboxInputs) {
+        for (const unknown of [undefined, "generic", "raw"] as const) {
+          const described = describeFailure(raw, { vendor, ...(unknown ? { unknown } : {}) });
+          expect(described.text, `${vendor} (${unknown ?? "default"})`).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
+          expect(described.text, vendor).not.toContain("没能启动");
+          expect(described.text, vendor).not.toBe("出错了");
+          expect(described.raw, vendor).toBe(raw);
+        }
+      }
+
+      for (const genericSpawnRaw of [
+        "spawn_failed: process exited (code=1)",
+        "spawn_failed: EACCES",
+        "spawn_failed: ACP process exited before initialization (code=1, signal=null)",
+      ]) {
+        expect(describeFailure(genericSpawnRaw, { vendor }), `${vendor}: ${genericSpawnRaw}`).toEqual({
+          kind: "start",
+          text: `${VENDOR_FAILURE_SIGNS[vendor].serviceName} 没能启动`,
+          raw: genericSpawnRaw,
+        });
+      }
+    }
   });
 });

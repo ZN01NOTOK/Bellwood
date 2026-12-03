@@ -1,12 +1,15 @@
 // Hand-written instead of @fastify/http-proxy because upstreams are looked up per device over mesh agents. Only allowlisted headers pass both ways, and responses get a sandbox CSP so peer content cannot script the entry origin.
 import type { Agent } from "node:http";
 import { Readable } from "node:stream";
+import { gunzipSync } from "node:zlib";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { WebSocket } from "ws";
 import {
   DEVICE_OFFLINE_REASON,
   DEVICE_OFFLINE_WS_CLOSE_CODE,
   PEER_CLIENT_SCOPE_HEADER,
+  PEER_LOOPBACK_BRIDGE_HEADER,
+  REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES,
   TERMINAL_WS_BACKPRESSURE_MAX_BYTES,
   PEER_PROXY_HEADERS_TIMEOUT_MS,
   PEER_WS_CONNECT_TIMEOUT_MS,
@@ -53,6 +56,8 @@ function offlineBody(name: string): ApiErrorBody {
 
 export interface ProxyContext {
   clientScope?: string;
+  loopbackBridge?: boolean;
+  onResponse?: (status: number, responseBody: unknown) => Promise<void> | void;
   pingMs?: number;
   heartbeatMs?: number;
 }
@@ -103,6 +108,7 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   const headers: Record<string, string> = {
     "accept-encoding": wantGzip ? "gzip" : "identity",
     ...(ctx.clientScope ? { [PEER_CLIENT_SCOPE_HEADER]: ctx.clientScope } : {}),
+    ...(ctx.loopbackBridge ? { [PEER_LOOPBACK_BRIDGE_HEADER]: "1" } : {}),
   };
   for (const name of FORWARD_REQUEST_HEADERS) {
     const value = req.headers[name];
@@ -149,7 +155,16 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
   reply
     .header("content-security-policy", contentSecurityPolicyFor(type, new URL(rest, "http://peer").searchParams.get("inline") === "1"))
     .header("x-content-type-options", "nosniff");
-  if (res.body === null) return reply.send();
+  if (res.body === null) {
+    reply.raw.off("close", onClientGone);
+    if (ctx.onResponse !== undefined) {
+      try {
+        await ctx.onResponse(res.status, undefined);
+      } catch {
+      }
+    }
+    return reply.send();
+  }
   if (
     res.headers.get("content-encoding")?.trim().toLowerCase() === "gzip" ||
     (res.status !== 206 &&
@@ -165,6 +180,22 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
       return reply.code(502).send(offlineBody(target.name));
     }
     reply.raw.off("close", onClientGone);
+    if (ctx.onResponse !== undefined) {
+      let parsed: unknown;
+      if (type === "application/json" || type.endsWith("+json")) {
+        try {
+          const raw = isGzipBuffer(buf) ? gunzipSync(buf, { maxOutputLength: REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES }) : buf;
+          if (raw.byteLength <= REMOTE_OAUTH_BRIDGE_INSPECT_MAX_BYTES) {
+            parsed = JSON.parse(raw.toString("utf8"));
+          }
+        } catch {
+        }
+      }
+      try {
+        await ctx.onResponse(res.status, parsed);
+      } catch {
+      }
+    }
     if (isGzipBuffer(buf)) {
       reply.header("content-encoding", "gzip").header("vary", "Accept-Encoding").header("content-length", buf.length);
     } else {
@@ -172,6 +203,12 @@ export async function proxyHttp(req: FastifyRequest, reply: FastifyReply, target
       reply.removeHeader("content-length");
     }
     return reply.send(buf);
+  }
+  if (ctx.onResponse !== undefined) {
+    try {
+      await ctx.onResponse(res.status, undefined);
+    } catch {
+    }
   }
   req.headers["x-no-compression"] = "1";
   return reply.send(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]));

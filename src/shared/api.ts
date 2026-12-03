@@ -533,6 +533,7 @@ export function devicePath(device: DeviceId | null, path: string): string {
 }
 
 export const PEER_CLIENT_SCOPE_HEADER = "x-agent-hub-client-scope";
+export const PEER_LOOPBACK_BRIDGE_HEADER = "x-agent-hub-loopback-bridge";
 
 export const ENTRY_ONLY_API_PREFIXES: readonly string[] = ["/api/devices", "/api/account", "/api/sessions", "/api/login-links", "/api/push/", "/api/auth/", "/api/health", "/api/self-reload", "/api/update", "/api/desktop/"];
 

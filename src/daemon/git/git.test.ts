@@ -424,6 +424,41 @@ describe("isBranchMergedToMain、moveWorktree、pruneWorktrees", () => {
     expect(git(repo, "show-ref", "--verify", "refs/heads/hub/1-mv")).toContain("refs/heads/hub/1-mv");
   });
 
+  it("moveWorktree unlocks initializing locks and moves submodule worktrees while keeping user-locked submodule worktrees intact", async () => {
+    const sub = makeRepo("sub-mod");
+    const repo = makeRepo("mv-sub-lock");
+    git(repo, "-c", "protocol.file.allow=always", "submodule", "add", sub, "ext");
+    git(repo, "commit", "-q", "-m", "add sub");
+
+    const wtInitLock = join(root, "wt", "init-lock");
+    const wtSub = join(root, "wt", "sub-wt");
+    const wtSubUserLocked = join(root, "wt", "sub-user-locked");
+    const into = join(root, "wt", ".trash", "s-edge");
+    mkdirSync(into, { recursive: true });
+
+    await addWorktree({ repoFolder: repo, worktreePath: wtInitLock, branch: null });
+    git(repo, "worktree", "lock", "--reason", "initializing", wtInitLock);
+    await moveWorktree(repo, wtInitLock, into);
+    expect(existsSync(wtInitLock)).toBe(false);
+    rmSync(join(into, "init-lock"), { recursive: true, force: true });
+    await pruneWorktrees(repo);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain("init-lock");
+
+    await addWorktree({ repoFolder: repo, worktreePath: wtSub, branch: null });
+    git(wtSub, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
+    await moveWorktree(repo, wtSub, into);
+    expect(existsSync(wtSub)).toBe(false);
+    rmSync(join(into, "sub-wt"), { recursive: true, force: true });
+    await pruneWorktrees(repo);
+    expect(git(repo, "worktree", "list", "--porcelain")).not.toContain("sub-wt");
+
+    await addWorktree({ repoFolder: repo, worktreePath: wtSubUserLocked, branch: null });
+    git(wtSubUserLocked, "-c", "protocol.file.allow=always", "submodule", "update", "--init");
+    git(repo, "worktree", "lock", "--reason", "manual lock", wtSubUserLocked);
+    await expect(moveWorktree(repo, wtSubUserLocked, into)).rejects.toThrow(GitError);
+    expect(existsSync(wtSubUserLocked)).toBe(true);
+  });
+
   it("probeDiffNumstat 与 parseDiffNumstatZ：正确解析带空格/中文路径与二进制文件，分支不存在返回 null", async () => {
     expect(parseDiffNumstatZ("12\t3\tsrc/中文 文件.ts\0-\t-\tassets/logo.png\0")).toEqual([
       { file: "src/中文 文件.ts", added: 12, deleted: 3 },

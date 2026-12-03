@@ -117,6 +117,9 @@ END;`);
 /** True when a watching watch is linked to task graph `g`: its delivery waits on the watch instead of on the PM. */
 export const GRAPH_WATCHED_SQL = "EXISTS (SELECT 1 FROM pm_watches w WHERE w.graph_id = g.id AND w.status = 'watching')";
 
+/** True when a watching watch is linked to Worker `w`: its report waits on the watch instead of on the PM. */
+export const WORKER_WATCHED_SQL = "EXISTS (SELECT 1 FROM pm_watches pw WHERE pw.worker_id = w.id AND pw.status = 'watching')";
+
 /** Postcondition: this PM's watching rows first, then its latest settled rows not yet closed, newest first. */
 export function listPmWatches(db: Db, pmId: PmId): PmWatchRecord[] {
   return db.all<PmWatchDbRow>(

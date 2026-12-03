@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import {
   DESKTOP_WINDOW_DPI_MARGIN_PX,
   DESKTOP_WINDOW_MIN_PX,
+  PROVIDERS_SPLIT_MIN_REM,
   SHELL_CHAT_MIN_REM,
   SHELL_FRAME_PX,
   SHELL_GAP_PX,
@@ -31,7 +32,7 @@ export function readRootRemPx(): number {
 }
 
 /** Postcondition: returns the root font size in px, updated when the interface scale changes. */
-function useRootRemPx(): number {
+export function useRootRemPx(): number {
   const [remPx, setRemPx] = useState<number>(() => readRootRemPx());
   useEffect(() => {
     const syncScale = () => setRemPx(readRootRemPx());
@@ -126,6 +127,11 @@ function observeViewport(listener: () => void) {
   const observer = new ResizeObserver(listener);
   observer.observe(document.documentElement);
   return () => observer.disconnect();
+}
+
+export function providersSheetFitsSplit(sheetWidthPx: number, remPx: number): boolean {
+  if (!Number.isFinite(sheetWidthPx) || sheetWidthPx <= 0) return true;
+  return sheetWidthPx >= PROVIDERS_SPLIT_MIN_REM * safeRemPx(remPx);
 }
 
 export function useDesktopViewportFit(remPx: number): DesktopViewportFit {

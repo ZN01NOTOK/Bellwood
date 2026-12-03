@@ -9,9 +9,6 @@ import {
   type DeviceId,
   type LoginLinkResponse,
   type ModelCatalog,
-  type ProviderAuthFlowPhase,
-  type ProviderAuthMethodDescriptor,
-  type ProviderAuthTarget,
   type ProviderCancelAuthRequest,
   type ProviderCancelJobRequest,
   type ProviderLogoutRequest,
@@ -23,10 +20,7 @@ import {
   type VendorAvailability,
   type VendorSyncApplyRequest,
   type VendorSyncApplyResponse,
-  type VendorSyncItemVendorStatus,
-  type VendorSyncMcpPreviewItem,
   type VendorSyncPreviewResponse,
-  type VendorSyncVendorBadge,
 } from "../shared/index.ts";
 import {
   ApiError,
@@ -50,11 +44,30 @@ import {
 import { COPIED_RESET_MS, copyText } from "./components/CodeBlock.tsx";
 import { useClient } from "./device-scope.tsx";
 import { LOCAL_DEVICE, isReadOnly, type DeviceKey, type DeviceView } from "./devices.ts";
-import { errorText, nameError, type ErrorLike } from "./format.ts";
+import { errorText, nameError, webErrorText, type ErrorLike } from "./format.ts";
 import { SECOND_TICK_MS } from "./limits.ts";
 import { modelsQueryKey } from "./models.tsx";
 import type { NotifySettings } from "./notify.ts";
 import { ACCOUNT_QUERY_KEY, accountQueryFn, claimAccountTicket, commitAccountStatus, useHubQueryClient } from "./query-client.ts";
+import {
+  claimProviderAuthFlowAutoOpen,
+  clearCancelledAuthFlow,
+  clearProviderAuthFlowTracking,
+  hasActiveProviderWork,
+  isProviderAuthFlowActive,
+  isProviderAuthFlowCancelled,
+  markProviderAuthFlowCancelled,
+  preserveNewerActiveAuthFlow,
+  stripCancelledAuthFlowItem,
+  stripCancelledAuthFlows,
+} from "./provider-auth-flow.ts";
+export {
+  defaultProviderAuthMethodId,
+  defaultProviderAuthTargetId,
+  extractProviderAuthTargets,
+  isProviderAuthFlowActive,
+  visibleAuthMethodsForTarget,
+} from "./provider-auth-flow.ts";
 import { refreshProviderData } from "./quota.ts";
 
 export { ACCOUNT_QUERY_KEY };
@@ -196,7 +209,7 @@ export function useDeviceRename(device: Pick<DeviceView, "info">, onChanged?: ()
       onChanged?.();
       return "saved";
     } catch (err) {
-      setError(errorText(err));
+      setError(webErrorText(err));
       setBusy(false);
       return false;
     }
@@ -218,7 +231,7 @@ export function useDeviceRemove(device: Pick<DeviceView, "info">, onChanged?: ()
       onChanged?.();
       return true;
     } catch (err) {
-      setError(errorText(err));
+      setError(webErrorText(err));
       setBusy(false);
       return false;
     }
@@ -247,7 +260,7 @@ export function useAccount() {
         if (mountedRef.current && next !== undefined) commitAccountStatus(qc, ticket, next);
         return true;
       } catch (err) {
-        if (mountedRef.current) setError(errorText(err));
+        if (mountedRef.current) setError(webErrorText(err));
         return false;
       } finally {
         if (mountedRef.current) setBusy(null);
@@ -257,7 +270,7 @@ export function useAccount() {
   );
   return {
     status: query.data ?? null,
-    loadError: query.error ? errorText(query.error) : null,
+    loadError: query.error ? webErrorText(query.error) : null,
     error,
     busy,
     signIn: (relayUrl?: string) => run("login", () => postAccountLogin(relayUrl ? { relayUrl } : {})),
@@ -497,18 +510,8 @@ export function useCachedBrowserSessionsSummary(): BrowserSessionsSummary {
   }, [data]);
 }
 
-export const VENDOR_STATUS_LABELS: Readonly<Record<VendorSyncItemVendorStatus, string>> = {
-  present: "Synced",
-  will_add: "Add",
-  kept: "Kept existing",
-  mcp_remote: "mcp-remote",
-  native: "Native",
-  symlink: "Linked",
-  will_link: "Link",
-  conflict: "Private preserved",
-};
-
-export const DEFAULT_VENDOR_SYNC_DETAIL = "Merge MCP servers and skills across installed providers";
+import { hasVendorSyncChanges } from "./vendor-sync-view.ts";
+export { visibleMcpVendorBadges } from "./vendor-sync-view.ts";
 
 export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string {
   const parts: string[] = [];
@@ -522,19 +525,6 @@ export function formatVendorSyncSummary(result: VendorSyncApplyResponse): string
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
-const uncheckedHostBoundBadgesCache = new WeakMap<readonly VendorSyncVendorBadge[], readonly VendorSyncVendorBadge[]>();
-
-export function visibleMcpVendorBadges(
-  item: VendorSyncMcpPreviewItem,
-  checked: boolean,
-): readonly VendorSyncVendorBadge[] {
-  if (!item.hostBound || checked) return item.vendors;
-  const cached = uncheckedHostBoundBadgesCache.get(item.vendors);
-  if (cached !== undefined) return cached;
-  const filtered = item.vendors.filter((badge) => badge.status !== "will_add" && badge.status !== "mcp_remote");
-  uncheckedHostBoundBadgesCache.set(item.vendors, filtered);
-  return filtered;
-}
 
 function toggledSet(prev: ReadonlySet<string>, key: string, nextChecked: boolean): ReadonlySet<string> {
   const next = new Set(prev);
@@ -543,12 +533,17 @@ function toggledSet(prev: ReadonlySet<string>, key: string, nextChecked: boolean
   return next;
 }
 
-interface VendorSyncSession {
-  readonly device: DeviceKey;
+export type VendorSyncEntry = "providers" | "vendor-sync";
+type VendorSyncScope = { readonly device: DeviceKey; readonly entry: VendorSyncEntry };
+
+interface VendorSyncSession extends VendorSyncScope {
   readonly preview: VendorSyncPreviewResponse;
   readonly checkedMcp: ReadonlySet<string>;
   readonly checkedSkills: ReadonlySet<string>;
 }
+
+const sameScope = (a: VendorSyncScope | null | undefined, device: DeviceKey, entry: VendorSyncEntry) =>
+  a !== null && a !== undefined && a.device === device && a.entry === entry;
 
 interface VendorSyncSummary {
   readonly device: DeviceKey;
@@ -588,7 +583,7 @@ function buildApplyRequest(session: VendorSyncSession): VendorSyncApplyRequest {
   };
 }
 
-export function useVendorSyncSetting(explicitClient?: HubClient) {
+export function useVendorSyncSetting(explicitClient?: HubClient, entry: VendorSyncEntry = "providers") {
   const qc = useHubQueryClient();
   const contextClient = useClient();
   const client = explicitClient ?? contextClient;
@@ -597,7 +592,7 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const [summary, setSummary] = useState<VendorSyncSummary | null>(null);
   if (session !== null && session.device !== targetDevice) setSession(null);
   if (summary !== null && summary.device !== targetDevice) setSummary(null);
-  const current = session?.device === targetDevice ? session : null;
+  const current = sameScope(session, targetDevice, entry) ? session : null;
   const preview = current?.preview ?? null;
   const checkedMcp = current?.checkedMcp ?? EMPTY_STRING_SET;
   const checkedSkills = current?.checkedSkills ?? EMPTY_STRING_SET;
@@ -606,9 +601,9 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const applyMutation = useMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("apply", targetDevice),
-      mutationFn: (scanned: VendorSyncSession | null) => {
-        if (!scanned) throw new Error("No preview loaded");
-        return client.postVendorSyncApply(buildApplyRequest(scanned));
+      mutationFn: (vars: VendorSyncScope & { readonly session: VendorSyncSession | null }) => {
+        if (!vars.session) throw new Error("No preview loaded");
+        return client.postVendorSyncApply(buildApplyRequest(vars.session));
       },
     },
     qc,
@@ -617,70 +612,82 @@ export function useVendorSyncSetting(explicitClient?: HubClient) {
   const scanMutation = useMutation(
     {
       mutationKey: VENDOR_SYNC_MUTATION_KEY("scan", targetDevice),
-      mutationFn: () => client.fetchVendorSyncPreview(),
+      mutationFn: (_vars: VendorSyncScope & { gen: number }) => client.fetchVendorSyncPreview(),
     },
     qc,
   );
-  const { mutate: mutateScan } = scanMutation;
+  const scanGenRef = useRef(0);
+  const { mutate: mutateScan, reset: resetScan } = scanMutation;
   const { mutate: mutateApply, reset: resetApply } = applyMutation;
 
   const previewVendorSync = useCallback(() => {
-    const device = targetDevice;
-    mutateScan(undefined, {
+    const scope: VendorSyncScope = { device: targetDevice, entry };
+    const gen = ++scanGenRef.current;
+    mutateScan({ ...scope, gen }, {
       onSuccess: (data) => {
+        if (scanGenRef.current !== gen) return;
         resetApply();
         setSession({
-          device,
+          ...scope,
           preview: data,
           checkedMcp: new Set(data.mcpServers.filter((item) => !item.hostBound).map((item) => item.key)),
           checkedSkills: new Set(data.skills.map((item) => item.key)),
         });
       },
     });
-  }, [mutateScan, resetApply, targetDevice]);
+  }, [entry, mutateScan, resetApply, targetDevice]);
 
   const applyVendorSync = useCallback(() => {
-    mutateApply(current, {
-      onSuccess: (result, scanned) => {
-        if (!scanned) return;
-        setSummary({ device: scanned.device, text: formatVendorSyncSummary(result) });
-        setSession((prev) => (prev?.preview === scanned.preview ? null : prev));
+    mutateApply(
+      { device: targetDevice, entry, session: current },
+      {
+        onSuccess: (result, vars) => {
+          if (!vars.session) return;
+          setSummary({ device: vars.session.device, text: formatVendorSyncSummary(result) });
+          setSession((prev) => (prev?.preview === vars.session?.preview ? null : prev));
+        },
       },
-    });
-  }, [current, mutateApply]);
+    );
+  }, [current, entry, mutateApply, targetDevice]);
 
-  const toggleMcp = useCallback((key: string, nextChecked: boolean) => {
-    setSession((prev) => (prev ? { ...prev, checkedMcp: toggledSet(prev.checkedMcp, key, nextChecked) } : prev));
-  }, []);
+  const toggleMcp = useCallback(
+    (key: string, nextChecked: boolean) =>
+      setSession((prev) => (sameScope(prev, targetDevice, entry) ? { ...prev!, checkedMcp: toggledSet(prev!.checkedMcp, key, nextChecked) } : prev)),
+    [entry, targetDevice],
+  );
+  const toggleSkill = useCallback(
+    (key: string, nextChecked: boolean) =>
+      setSession((prev) => (sameScope(prev, targetDevice, entry) ? { ...prev!, checkedSkills: toggledSet(prev!.checkedSkills, key, nextChecked) } : prev)),
+    [entry, targetDevice],
+  );
 
-  const toggleSkill = useCallback((key: string, nextChecked: boolean) => {
-    setSession((prev) => (prev ? { ...prev, checkedSkills: toggledSet(prev.checkedSkills, key, nextChecked) } : prev));
-  }, []);
-
+  const scanMatches = sameScope(scanMutation.variables, targetDevice, entry) && scanMutation.variables?.gen === scanGenRef.current;
+  const applyMatches = sameScope(applyMutation.variables, targetDevice, entry);
+  const applying = applyMutation.isPending && applyMatches;
   const closePreview = useCallback(() => {
-    if (!applyMutation.isPending) setSession(null);
-  }, [applyMutation.isPending]);
+    if (applying) return;
+    scanGenRef.current += 1;
+    resetScan();
+    setSession((prev) => (sameScope(prev, targetDevice, entry) ? null : prev));
+  }, [applying, entry, resetScan, targetDevice]);
 
-  const scanError: ErrorLike | null = scanMutation.error ? errorText(scanMutation.error) : null;
-  const applyError: ErrorLike | null = applyMutation.error ? errorText(applyMutation.error) : null;
+  const scanError: ErrorLike | null = scanMatches && scanMutation.error ? webErrorText(scanMutation.error) : null;
+  const applyError: ErrorLike | null = applyMatches && applyMutation.error ? webErrorText(applyMutation.error) : null;
   const hasSyncableItems = preview !== null && (preview.mcpServers.length > 0 || preview.skills.length > 0);
-  const isEmptyPreview =
-    preview !== null &&
-    preview.mcpServers.length === 0 &&
-    preview.skills.length === 0 &&
-    preview.nonSyncable.length === 0;
+  const hasPendingChanges = hasVendorSyncChanges(preview, checkedMcp, checkedSkills);
+  const isEmptyPreview = preview !== null && preview.mcpServers.length === 0 && preview.skills.length === 0 && preview.nonSyncable.length === 0;
 
   return {
     preview,
     checkedMcp,
     checkedSkills,
     lastSummary,
-    summary: lastSummary ?? DEFAULT_VENDOR_SYNC_DETAIL,
-    scanning: scanMutation.isPending,
-    applying: applyMutation.isPending,
+    scanning: scanMutation.isPending && scanMatches,
+    applying,
     scanError,
     applyError,
     hasSyncableItems,
+    hasPendingChanges,
     isEmptyPreview,
     previewVendorSync,
     applyVendorSync,
@@ -760,59 +767,6 @@ export function useCachedProvidersSummary(): ProvidersSummary {
 
 export function isLoopbackHostname(hostname: string): boolean {
   return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "::1" || hostname === "[::1]";
-}
-
-export function isProviderAuthFlowActive(phase: ProviderAuthFlowPhase): boolean {
-  return (
-    phase === "starting" ||
-    phase === "waiting_browser" ||
-    phase === "waiting_device_code" ||
-    phase === "verifying"
-  );
-}
-
-export function hasActiveProviderWork(status: ProvidersStatusResponse | null | undefined): boolean {
-  if (!status) return false;
-  if (status.gitJob?.phase === "running") return true;
-  return status.providers.some(
-    (item) => item.job?.phase === "running" || (item.authFlow !== null && isProviderAuthFlowActive(item.authFlow.phase)),
-  );
-}
-
-export function extractProviderAuthTargets(
-  methods: readonly ProviderAuthMethodDescriptor[],
-): readonly ProviderAuthTarget[] | null {
-  for (const method of methods) {
-    if (method.kind === "api_key" && method.targets && method.targets.length > 0) {
-      return method.targets;
-    }
-  }
-  return null;
-}
-
-export function visibleAuthMethodsForTarget(
-  methods: readonly ProviderAuthMethodDescriptor[],
-  targetId: string | undefined,
-): readonly ProviderAuthMethodDescriptor[] {
-  return methods.filter(
-    (method) =>
-      method.kind === "api_key" ||
-      method.targetIds === undefined ||
-      (targetId !== undefined && method.targetIds.includes(targetId)),
-  );
-}
-
-export function defaultProviderAuthMethodId(
-  methods: readonly ProviderAuthMethodDescriptor[],
-  isRemoteTarget: boolean,
-): string | null {
-  if (methods.length === 0) return null;
-  const first = methods[0]!;
-  if (isRemoteTarget && first.kind === "browser_oauth" && first.preferDeviceCodeWhenRemote) {
-    const deviceCode = methods.find((m) => m.kind === "device_code");
-    if (deviceCode) return deviceCode.id;
-  }
-  return first.id;
 }
 
 export function resolveSelectableProviderComputers(
@@ -906,7 +860,11 @@ function useRefreshProviderDataWhenWorkFinishes(qc: QueryClient, status: Provide
 }
 
 type SetBusyKey = React.Dispatch<React.SetStateAction<string | null>>;
-type VendorActionOptions = { syncModelsImmediately?: boolean; rethrow?: boolean };
+type VendorActionOptions = {
+  syncModelsImmediately?: boolean;
+  rethrow?: boolean;
+  mergeItem?: (existing: ProviderStatusItem, incoming: ProviderStatusItem) => ProviderStatusItem;
+};
 type RunVendorAction = (
   vendor: AgentVendor,
   actionName: string,
@@ -914,7 +872,13 @@ type RunVendorAction = (
   options?: VendorActionOptions,
 ) => Promise<ProviderStatusItem | null>;
 
-function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], targetClient: HubClient, setBusyKey: SetBusyKey) {
+function useVendorActionRunner(
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+  deviceKey: DeviceKey,
+  targetClient: HubClient,
+  setBusyKey: SetBusyKey,
+) {
   const [rowErrors, setRowErrors] = useState<Partial<Record<AgentVendor, ErrorLike>>>({});
 
   const clearVendorError = useCallback((vendor: AgentVendor) => {
@@ -926,14 +890,21 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], ta
   }, []);
 
   const upsertItem = useCallback(
-    (item: ProviderStatusItem) => {
+    (item: ProviderStatusItem, mergeItem?: VendorActionOptions["mergeItem"]) => {
+      const sanitized = stripCancelledAuthFlowItem(qc, deviceKey, item);
       qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) =>
         prev === undefined
           ? undefined
-          : { ...prev, providers: prev.providers.map((existing) => (existing.vendor === item.vendor ? item : existing)) },
+          : {
+              ...prev,
+              providers: prev.providers.map((existing) =>
+                existing.vendor === sanitized.vendor ? (mergeItem ? mergeItem(existing, sanitized) : sanitized) : existing,
+              ),
+            },
       );
+      return sanitized;
     },
-    [qc, queryKey],
+    [deviceKey, qc, queryKey],
   );
 
   const run = useCallback<RunVendorAction>(
@@ -942,13 +913,12 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], ta
       setBusyKey(token);
       clearVendorError(vendor);
       try {
-        const item = await fn();
-        upsertItem(item);
+        const item = upsertItem(await fn(), options.mergeItem);
         if (options.syncModelsImmediately || item.authFlow?.phase === "succeeded") refreshProviderData(qc, targetClient);
         return item;
       } catch (err) {
         if (options.rethrow) throw err;
-        setRowErrors((prev) => ({ ...prev, [vendor]: errorText(err) }));
+        setRowErrors((prev) => ({ ...prev, [vendor]: webErrorText(err) }));
         return null;
       } finally {
         setBusyKey((cur) => (cur === token ? null : cur));
@@ -960,7 +930,13 @@ function useVendorActionRunner(qc: QueryClient, queryKey: readonly unknown[], ta
   return { rowErrors, setRowErrors, run };
 }
 
-function useVendorActions(run: RunVendorAction, client: HubClient) {
+function useVendorActions(
+  run: RunVendorAction,
+  client: HubClient,
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+  deviceKey: DeviceKey,
+) {
   return useMemo(() => {
     const synced: VendorActionOptions = { syncModelsImmediately: true, rethrow: true };
     return {
@@ -969,26 +945,46 @@ function useVendorActions(run: RunVendorAction, client: HubClient) {
       cancelJob: (vendor: AgentVendor, body: ProviderCancelJobRequest) =>
         run(vendor, "cancel-job", () => client.postProviderJobCancel(vendor, body)),
       startAuth: (vendor: AgentVendor, body: ProviderStartAuthRequest) =>
-        run(vendor, "auth-start", () => client.postProviderAuthStart(vendor, body), { rethrow: true }),
+        run(
+          vendor,
+          "auth-start",
+          async () => {
+            const item = await client.postProviderAuthStart(vendor, body);
+            if (item.authFlow !== null) clearProviderAuthFlowTracking(qc, deviceKey, vendor, item.authFlow.flowId);
+            return item;
+          },
+          { rethrow: true },
+        ),
       submitAuth: (vendor: AgentVendor, body: ProviderSubmitAuthRequest) =>
         run(vendor, "auth-submit", () => client.postProviderAuthSubmit(vendor, body), synced),
-      cancelAuth: (vendor: AgentVendor, body: ProviderCancelAuthRequest) =>
-        run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, body)),
+      cancelAuth: (vendor: AgentVendor, body: ProviderCancelAuthRequest) => {
+        markProviderAuthFlowCancelled(qc, deviceKey, vendor, body.flowId);
+        qc.setQueryData<ProvidersStatusResponse>(queryKey, (prev) => clearCancelledAuthFlow(prev, vendor, body.flowId));
+        return run(vendor, "auth-cancel", () => client.postProviderAuthCancel(vendor, body), {
+          mergeItem: (existing, incoming) => preserveNewerActiveAuthFlow(existing, incoming, body.flowId),
+        });
+      },
       saveApiKey: (vendor: AgentVendor, body: ProviderSaveApiKeyRequest) =>
         run(vendor, "auth-api-key", () => client.postProviderAuthApiKey(vendor, body), synced),
       logout: (vendor: AgentVendor, body: ProviderLogoutRequest = {}) =>
         run(vendor, "auth-logout", () => client.postProviderAuthLogout(vendor, body), synced),
     };
-  }, [run, client]);
+  }, [client, deviceKey, qc, queryKey, run]);
 }
 
-function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], targetClient: HubClient, setBusyKey: SetBusyKey) {
+function useStatusActions(
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+  deviceKey: DeviceKey,
+  targetClient: HubClient,
+  setBusyKey: SetBusyKey,
+) {
   const [gitError, setGitError] = useState<ErrorLike | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
     setBusyKey("refresh");
     try {
-      const next = await targetClient.fetchProviders({ refresh: true });
+      const next = stripCancelledAuthFlows(qc, deviceKey, await targetClient.fetchProviders({ refresh: true }));
       qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
       refreshProviderData(qc, targetClient);
     } catch {
@@ -996,22 +992,22 @@ function useStatusActions(qc: QueryClient, queryKey: readonly unknown[], targetC
     } finally {
       setBusyKey((cur) => (cur === "refresh" ? null : cur));
     }
-  }, [qc, queryKey, setBusyKey, targetClient]);
+  }, [deviceKey, qc, queryKey, setBusyKey, targetClient]);
 
   const installGit = useCallback(async (): Promise<ProvidersStatusResponse | null> => {
     setBusyKey("git");
     setGitError(null);
     try {
-      const next = await targetClient.postProviderGitInstall();
+      const next = stripCancelledAuthFlows(qc, deviceKey, await targetClient.postProviderGitInstall());
       qc.setQueryData<ProvidersStatusResponse>(queryKey, next);
       return next;
     } catch (err) {
-      setGitError(errorText(err));
+      setGitError(webErrorText(err));
       return null;
     } finally {
       setBusyKey((cur) => (cur === "git" ? null : cur));
     }
-  }, [qc, queryKey, setBusyKey, targetClient]);
+  }, [deviceKey, qc, queryKey, setBusyKey, targetClient]);
 
   return { gitError, setGitError, refresh, installGit };
 }
@@ -1036,7 +1032,7 @@ export function useProvidersSetting({
   } = useQuery(
     {
       queryKey,
-      queryFn: () => targetClient.fetchProviders(),
+      queryFn: async () => stripCancelledAuthFlows(qc, effectiveDeviceKey, await targetClient.fetchProviders()),
       enabled,
       staleTime: 0,
       refetchInterval: (query) =>
@@ -1046,9 +1042,17 @@ export function useProvidersSetting({
   );
   useRefreshProviderDataWhenWorkFinishes(qc, status, targetClient);
 
-  const { rowErrors, setRowErrors, run } = useVendorActionRunner(qc, queryKey, targetClient, setBusyKey);
-  const vendorActions = useVendorActions(run, targetClient);
-  const { gitError, setGitError, refresh, installGit } = useStatusActions(qc, queryKey, targetClient, setBusyKey);
+  const { rowErrors, setRowErrors, run } = useVendorActionRunner(qc, queryKey, effectiveDeviceKey, targetClient, setBusyKey);
+  const vendorActions = useVendorActions(run, targetClient, qc, queryKey, effectiveDeviceKey);
+  const { gitError, setGitError, refresh, installGit } = useStatusActions(qc, queryKey, effectiveDeviceKey, targetClient, setBusyKey);
+  const isAuthFlowCancelled = useCallback(
+    (vendor: AgentVendor, flowId: string) => isProviderAuthFlowCancelled(qc, effectiveDeviceKey, vendor, flowId),
+    [effectiveDeviceKey, qc],
+  );
+  const claimAuthFlowAutoOpen = useCallback(
+    (vendor: AgentVendor, flowId: string) => claimProviderAuthFlowAutoOpen(qc, effectiveDeviceKey, vendor, flowId),
+    [effectiveDeviceKey, qc],
+  );
 
   const selectDevice = useCallback(
     (nextKey: DeviceKey) => {
@@ -1059,7 +1063,7 @@ export function useProvidersSetting({
     [setGitError, setRowErrors, setSelectedDeviceKey],
   );
 
-  const loadError: ErrorLike | null = enabled && queryError && !status ? errorText(queryError) : null;
+  const loadError: ErrorLike | null = enabled && queryError && !status ? webErrorText(queryError) : null;
 
   return useMemo(
     () => ({
@@ -1077,14 +1081,18 @@ export function useProvidersSetting({
       isRemoteTarget,
       refresh,
       installGit,
+      isAuthFlowCancelled,
+      claimAuthFlowAutoOpen,
       ...vendorActions,
     }),
     [
       busyKey,
+      claimAuthFlowAutoOpen,
       effectiveDeviceKey,
       enabled,
       gitError,
       installGit,
+      isAuthFlowCancelled,
       isFetching,
       isRemoteTarget,
       loadError,

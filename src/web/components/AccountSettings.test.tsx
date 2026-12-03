@@ -154,4 +154,18 @@ describe("AccountSettings", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("请在其他设备上手动移除本机");
     expect(api.callsTo("POST", /^\/api\/account\/logout$/)).toHaveLength(1);
   });
+
+  it("P1-3: expanding Relay… places Relay URL inside the sign-in form above Sign in with GitHub and submits on Enter", async () => {
+    const api = withAccount({ state: "signed_out", lastError: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Relay…" }));
+    const relayInput = screen.getByLabelText("Relay URL");
+    const submitBtn = screen.getByRole("button", { name: "Sign in with GitHub" });
+    expect(relayInput.compareDocumentPosition(submitBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Default relay" })).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.change(relayInput, { target: { value: "https://custom-relay.test" } });
+    fireEvent.submit(relayInput.closest("form")!);
+    expect(await screen.findByText("Enter WDJB-MJHT on GitHub")).toBeInTheDocument();
+    expect(api.callsTo("POST", /^\/api\/account\/login$/)[0]?.body).toEqual({ relayUrl: "https://custom-relay.test" });
+  });
 });

@@ -95,13 +95,11 @@ function ManageView({ device, onChanged, close, onRename }: { device: DeviceView
       <p className="flex justify-center text-minor text-muted-foreground">
         <DeviceDetail device={device} />
       </p>
-      <div className="grid grid-cols-1 gap-2">
-        <Button variant="outline" className={DRAWER_BUTTON} onClick={onRename}>
-          Rename…
-        </Button>
-        <Button variant="outline" className={`${DRAWER_BUTTON} text-danger`} onClick={() => setView("remove")}>
-          Remove computer…
-        </Button>
+      <div className="info-list grid grid-cols-1">
+        <SettingsGroup>
+          <SettingsNavRow label="Rename…" className="h-11" onClick={onRename} />
+          <SettingsNavRow label="Remove computer…" danger className="h-11" onClick={() => setView("remove")} />
+        </SettingsGroup>
       </div>
     </>
   );

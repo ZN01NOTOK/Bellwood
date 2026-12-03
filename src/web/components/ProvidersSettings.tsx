@@ -1,97 +1,36 @@
-import { ChevronRight, Loader2 } from "../ui/icons.ts";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  isSelectable,
-  type AgentVendor,
-  type ProviderJobSnapshot,
-  type ProviderStatusItem,
-} from "../../shared/index.ts";
-import { ApiError } from "../client.ts";
-import { errorText, type ErrorLike } from "../format.ts";
+import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, X } from "../ui/icons.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { AgentVendor, ProviderStatusItem } from "../../shared/index.ts";
+import type { DeviceKey } from "../devices.ts";
+import type { ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import {
-  FieldBlock,
-  NO_AUTOCORRECT,
-  TOUCH_INPUT,
-} from "../mobile/settings/SettingsNavRow.tsx";
-import { DRAWER_BUTTON } from "../mobile/settings/SettingsDrawer.tsx";
+  matchesProviderSheet,
+  useProviderSheet,
+  type ProviderSheetApi,
+  type ProviderSheetTarget,
+} from "../settings-drafts.ts";
 import {
-  defaultProviderAuthMethodId,
   extractProviderAuthTargets,
   isProviderAuthFlowActive,
-  useCopyFeedback,
-  visibleAuthMethodsForTarget,
   type ProvidersSettingModel,
+  type VendorSyncModel,
 } from "../settings-model.ts";
+import { providersSheetFitsSplit, useRootRemPx } from "../shell-layout.ts";
 import { Button } from "../ui/button.tsx";
-import { DialogFooter } from "../ui/dialog.tsx";
-import { Input } from "../ui/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
-import { InfoTabs } from "./InfoTabs.tsx";
+import {
+  AccountSummaryValue,
+  DOT_CLASS,
+  JobLogDisclosure,
+  ProviderAccountBody,
+  ProviderSignInBody,
+  isProviderAuthenticated,
+  resolveItemTone,
+} from "./ProviderDetailPanels.tsx";
 import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 import { StatusShimmer } from "./StatusShimmer.tsx";
-import { useProviderSheet } from "../settings-drafts.ts";
-import { ProviderSheetChrome } from "./ProviderSheetChrome.tsx";
-
-const TRANSPORT_OR_AUTH_CODES = new Set([
-  "network",
-  "timeout",
-  "device_offline",
-  "unauthorized",
-  "forbidden_origin",
-  "forbidden_host",
-]);
-const CODE_ONLY_ERROR_RE = /^[a-z_]+$/;
-
-function providerActionError(err: unknown): ErrorLike {
-  if (
-    err instanceof ApiError &&
-    err.raw.trim() !== "" &&
-    !CODE_ONLY_ERROR_RE.test(err.raw) &&
-    (err.code === null || !TRANSPORT_OR_AUTH_CODES.has(err.code))
-  ) {
-    return err.raw;
-  }
-  return errorText(err);
-}
-
-function openExternalBrowserPage(url: string): void {
-  try {
-    window.open(url, "_blank", "noopener,noreferrer");
-  } catch {
-  }
-}
-
-type DotTone = "ready" | "caution" | "muted";
-
-export function isProviderAuthenticated(item: ProviderStatusItem): boolean {
-  return item.installed && item.availability === "available";
-}
-
-function resolveItemTone(item: ProviderStatusItem): DotTone {
-  if (item.job?.phase === "running") return "caution";
-  if (!item.installed) return "muted";
-  if (isProviderAuthenticated(item)) return "ready";
-  return "caution";
-}
-
-const DOT_CLASS: Readonly<Record<DotTone, string>> = {
-  ready: "bg-success",
-  caution: "bg-caution",
-  muted: "bg-muted-foreground/40",
-};
-
-function JobLogDisclosure({ job, open }: { job: ProviderJobSnapshot | null; open: boolean }) {
-  if (!open || !job || !job.logTail.trim()) return null;
-  return (
-    <pre
-      data-testid="provider-job-log"
-      className="mt-2.5 max-h-48 overflow-auto rounded-sm bg-panel p-3 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-all"
-    >
-      {job.logTail}
-    </pre>
-  );
-}
+import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRescanAction, VendorSyncRow } from "./VendorSyncSettings.tsx";
 
 function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   const status = model.status;
@@ -110,18 +49,23 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
   return (
     <SettingsGroup title="Environment">
       <div data-slot="settings-row">
-        <div className={cn(INFO_ROW, "h-7.5")}>
-          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", running ? "bg-caution" : "bg-muted-foreground/40")} />
-          <span className="min-w-0 flex-1 truncate text-minor text-foreground">Git</span>
-          {running ? (
-            <span className="flex min-w-0 shrink items-center gap-1.5 text-minor text-muted-foreground">
-              <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
-              <StatusShimmer text={gitJob.progressLine ?? "Installing…"} />
-            </span>
-          ) : (
-            <span className="info-val shrink-0 text-minor">Not installed</span>
-          )}
-          <span className="info-actions shrink-0">
+        <div className={cn(INFO_ROW, running ? "flex-wrap items-center gap-x-3 gap-y-1 py-1" : "h-7.5")}>
+          <span className={cn("flex min-w-0 items-center gap-2", running ? "grow basis-56" : "flex-1")}>
+            <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", running ? "bg-caution" : "bg-muted-foreground/40")} />
+            <span className="shrink-0 text-minor text-foreground">Git</span>
+            {running ? (
+              <span
+                title={gitJob.progressLine ?? "Installing…"}
+                className="ml-auto flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
+              >
+                <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
+                <StatusShimmer className="min-w-0 truncate" text={gitJob.progressLine ?? "Installing…"} />
+              </span>
+            ) : (
+              <span className="info-val ml-auto shrink-0 text-minor">Not installed</span>
+            )}
+          </span>
+          <span className="info-actions ml-auto shrink-0">
             {hasLog && (
               <InfoAction aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
                 {logOpen ? "Hide log" : "Show log"}
@@ -143,8 +87,10 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
 
 function ProviderItemRow({
   item,
+  selected,
   rowError,
   busyKey,
+  buttonRef,
   onInstall,
   onUpdate,
   onCancelJob,
@@ -152,8 +98,10 @@ function ProviderItemRow({
   onOpenAccount,
 }: {
   item: ProviderStatusItem;
+  selected: boolean;
   rowError?: ErrorLike;
   busyKey: string | null;
+  buttonRef?: (el: HTMLButtonElement | null) => void;
   onInstall: () => void;
   onUpdate: () => void;
   onCancelJob: (jobId: string) => void;
@@ -174,66 +122,83 @@ function ProviderItemRow({
   const opens = item.installed && !jobRunning ? (canOpenAccount ? "account" : "signin") : null;
   const value = jobRunning ? null : !item.installed ? "Not installed" : authenticated ? (item.accountSummary ?? "Signed in") : "Not signed in";
   const lead = (
-    <>
+    <span className="provider-item-lead flex min-w-0 items-center gap-2">
       <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
-      <span title={item.label} className="min-w-0 truncate text-minor text-foreground">
+      <span title={item.label} className="max-w-40 shrink-0 truncate text-minor text-foreground">
         {item.label}
       </span>
-      {item.version && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.version}</span>}
-      <span className="min-w-0 flex-1" />
-    </>
+      {item.version && (
+        <span title={item.version} className="provider-row-version min-w-0 shrink truncate text-xs text-muted-foreground tabular-nums">
+          {item.version}
+        </span>
+      )}
+    </span>
   );
   const valueText = value !== null && (
-    <span title={value} className="info-val max-w-44 shrink truncate text-minor tabular-nums">
-      {value}
-    </span>
+    <AccountSummaryValue text={value} className="provider-item-val ml-auto max-w-44 shrink tabular-nums" />
   );
 
   return (
     <div data-slot="settings-row" data-testid={`provider-row-${item.vendor}`}>
       {opens !== null ? (
         <button
+          ref={buttonRef}
           type="button"
           aria-label={opens === "account" ? `Account for ${item.label}` : `Sign in to ${item.label}`}
-          className={cn(INFO_ROW, "h-7.5")}
+          aria-current={selected ? "true" : undefined}
+          data-selected={selected || undefined}
+          className={cn(INFO_ROW, "provider-item-row h-7.5")}
           onClick={opens === "account" ? onOpenAccount : onOpenSignIn}
         >
           {lead}
           {valueText}
-          <ChevronRight className="info-chevron size-3.5 shrink-0" aria-hidden="true" />
+          <ChevronRight className="provider-item-end info-chevron size-3.5 shrink-0" aria-hidden="true" />
         </button>
-      ) : (
-        <div className={cn(INFO_ROW, "h-7.5")}>
-          {lead}
-          {jobRunning ? (
-            <span className="flex min-w-0 shrink items-center gap-1.5 text-minor text-muted-foreground">
-              <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
-              <StatusShimmer text={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")} />
+      ) : jobRunning ? (
+        <div data-selected={selected || undefined} className={cn(INFO_ROW, "flex-wrap items-center gap-x-3 gap-y-1 py-1")}>
+          <span className="flex min-w-0 grow basis-56 items-center gap-2">
+            <span aria-hidden="true" data-tone={tone} className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tone])} />
+            <span title={item.label} className="max-w-40 shrink-0 truncate text-minor text-foreground">
+              {item.label}
             </span>
-          ) : (
-            valueText
-          )}
-          <span className="info-actions shrink-0">
+            <span
+              title={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")}
+              className="ml-auto flex min-w-0 items-center gap-1.5 text-minor text-muted-foreground"
+            >
+              <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
+              <StatusShimmer className="min-w-0 truncate" text={job.progressLine ?? (job.kind === "update" ? "Updating…" : "Installing…")} />
+            </span>
+          </span>
+          <span className="info-actions ml-auto shrink-0">
             {hasLog && (
               <InfoAction aria-label={`${logOpen ? "Hide log" : "Show log"} for ${item.label}`} aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
                 {logOpen ? "Hide log" : "Show log"}
               </InfoAction>
             )}
-            {jobRunning ? (
-              <InfoAction aria-label={`Cancel ${item.label}`} disabled={busyKey === `cancel-job:${item.vendor}`} onClick={() => onCancelJob(job.jobId)}>
-                Cancel
+            <InfoAction aria-label={`Cancel ${item.label}`} disabled={busyKey === `cancel-job:${item.vendor}`} onClick={() => onCancelJob(job.jobId)}>
+              Cancel
+            </InfoAction>
+          </span>
+        </div>
+      ) : (
+        <div data-selected={selected || undefined} className={cn(INFO_ROW, "provider-item-row h-7.5")}>
+          {lead}
+          {valueText}
+          <span className="provider-item-end info-actions shrink-0">
+            {hasLog && (
+              <InfoAction aria-label={`${logOpen ? "Hide log" : "Show log"} for ${item.label}`} aria-expanded={logOpen} onClick={() => setLogOpen((v) => !v)}>
+                {logOpen ? "Hide log" : "Show log"}
               </InfoAction>
-            ) : (
-              !item.installed && (
-                <InfoAction
-                  aria-label={`${jobFailed ? "Retry" : "Install"} ${item.label}`}
-                  disabled={!item.canInstall || busyKey === `install:${item.vendor}`}
-                  onClick={onInstall}
-                >
-                  {busyKey === `install:${item.vendor}` && <Loader2 className="size-3.5" aria-hidden="true" />}
-                  {jobFailed ? "Retry" : "Install"}
-                </InfoAction>
-              )
+            )}
+            {!item.installed && (
+              <InfoAction
+                aria-label={`${jobFailed ? "Retry" : "Install"} ${item.label}`}
+                disabled={!item.canInstall || busyKey === `install:${item.vendor}`}
+                onClick={onInstall}
+              >
+                {busyKey === `install:${item.vendor}` && <Loader2 className="size-3.5" aria-hidden="true" />}
+                {jobFailed ? "Retry" : "Install"}
+              </InfoAction>
             )}
           </span>
         </div>
@@ -258,715 +223,18 @@ function ProviderItemRow({
   );
 }
 
-type CopyFeedback = ReturnType<typeof useCopyFeedback>;
-
-function useAuthMethodSelection(item: ProviderStatusItem, isRemoteTarget: boolean) {
-  const targets = useMemo(() => extractProviderAuthTargets(item.authMethods), [item.authMethods]);
-  const [targetId, setTargetId] = useState<string | undefined>(() => targets?.[0]?.id);
-  const visibleMethods = useMemo(
-    () => visibleAuthMethodsForTarget(item.authMethods, targetId),
-    [item.authMethods, targetId],
-  );
-  const [methodId, setMethodId] = useState<string | null>(() => {
-    const flow = item.authFlow;
-    if (flow && isProviderAuthFlowActive(flow.phase) && visibleMethods.some((m) => m.id === flow.methodId)) {
-      return flow.methodId;
-    }
-    return defaultProviderAuthMethodId(visibleMethods, isRemoteTarget);
-  });
-  const selectedMethod = useMemo(
-    () => visibleMethods.find((m) => m.id === methodId) ?? visibleMethods[0] ?? null,
-    [methodId, visibleMethods],
-  );
-  const [variantId, setVariantId] = useState<string | undefined>(() =>
-    selectedMethod?.kind === "browser_oauth" ? selectedMethod.variants?.[0]?.id : undefined,
-  );
-  useEffect(() => {
-    if (selectedMethod?.kind !== "browser_oauth") return;
-    const variants = selectedMethod.variants;
-    if (variants && variants.length > 0 && !variants.some((v) => v.id === variantId)) {
-      setVariantId(variants[0]!.id);
-    }
-  }, [selectedMethod, variantId]);
-  return { targets, targetId, setTargetId, visibleMethods, methodId, setMethodId, selectedMethod, variantId, setVariantId };
-}
-
-function useAuthFlowWatcher(item: ProviderStatusItem, onDone: () => void) {
-  const watchedFlowIdRef = useRef<string | null>(
-    item.authFlow && isProviderAuthFlowActive(item.authFlow.phase) && !item.authFlow.ownedByOtherClient
-      ? item.authFlow.flowId
-      : null,
-  );
-  const autoOpenedFlowRef = useRef<string | null>(null);
-  useEffect(() => {
-    const flow = item.authFlow;
-    if (!flow || watchedFlowIdRef.current !== flow.flowId) return;
-    if (flow.phase === "succeeded") {
-      onDone();
-      return;
-    }
-    if (flow.phase === "waiting_browser" && flow.authorizeUrl && autoOpenedFlowRef.current !== flow.flowId) {
-      autoOpenedFlowRef.current = flow.flowId;
-      openExternalBrowserPage(flow.authorizeUrl);
-    }
-  }, [item.authFlow, onDone]);
-  return { watchedFlowIdRef, autoOpenedFlowRef };
-}
-
-type SignInMethod = NonNullable<ReturnType<typeof useAuthMethodSelection>["selectedMethod"]>;
-type SignInFlow = NonNullable<ProviderStatusItem["authFlow"]>;
-
-function flowStateFor(item: ProviderStatusItem, method: SignInMethod | null) {
-  const flow = method !== null && item.authFlow?.methodId === method.id ? item.authFlow : null;
-  const activeFlow = flow !== null && isProviderAuthFlowActive(flow.phase) ? flow : null;
-  const terminalFlowError = flow !== null && (flow.phase === "failed" || flow.phase === "expired") && flow.error ? flow.error : null;
-  return { activeFlow, terminalFlowError };
-}
-
-export function ProviderSignInBody({
-  item,
-  model,
-  mobile = false,
-  onDone,
-  onCancel,
-}: {
-  item: ProviderStatusItem;
-  model: ProvidersSettingModel;
-  mobile?: boolean;
-  onDone: () => void;
-  onCancel: () => void;
-}) {
-  const selection = useAuthMethodSelection(item, model.isRemoteTarget);
-  const { targets, targetId, selectedMethod, variantId } = selection;
-  const { watchedFlowIdRef, autoOpenedFlowRef } = useAuthFlowWatcher(item, onDone);
-  const [apiKey, setApiKey] = useState("");
-  const [manualInput, setManualInput] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [localError, setLocalError] = useState<ErrorLike | null>(null);
-  const manualFormId = useId();
-  const linkCopy = useCopyFeedback();
-  const codeCopy = useCopyFeedback();
-  const { activeFlow, terminalFlowError } = flowStateFor(item, selectedMethod);
-  const displayedError = localError ?? terminalFlowError;
-
-  const cancelCurrentFlowIfOwned = useCallback(async () => {
-    const flow = item.authFlow;
-    if (flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient) {
-      await model.cancelAuth(item.vendor, { flowId: flow.flowId }).catch(() => null);
-    }
-  }, [item.authFlow, item.vendor, model]);
-
-  const handleCancelClick = async () => {
-    await cancelCurrentFlowIfOwned();
-    onCancel();
-  };
-
-  const handleTargetChange = (nextTargetId: string) => {
-    selection.setTargetId(nextTargetId);
-    setLocalError(null);
-    setApiKey("");
-    const nextVisible = visibleAuthMethodsForTarget(item.authMethods, nextTargetId);
-    if (!nextVisible.some((m) => m.id === selection.methodId)) {
-      selection.setMethodId(defaultProviderAuthMethodId(nextVisible, model.isRemoteTarget));
-    }
-  };
-
-  const handleMethodChange = (nextMethodId: string) => {
-    if (nextMethodId === selectedMethod?.id) return;
-    setLocalError(null);
-    setManualInput("");
-    selection.setMethodId(nextMethodId);
-    void cancelCurrentFlowIfOwned();
-  };
-
-  const runSubmit = async (task: () => Promise<void>) => {
-    setSubmitting(true);
-    setLocalError(null);
-    try {
-      await task();
-    } catch (err) {
-      setLocalError(errorText(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleStartInteractive = async () => {
-    if (!selectedMethod || selectedMethod.kind === "api_key" || submitting) return;
-    await runSubmit(async () => {
-      const updated = await model.startAuth(item.vendor, {
-        methodId: selectedMethod.id,
-        ...(selectedMethod.kind === "browser_oauth" && variantId !== undefined ? { variantId } : {}),
-        ...(targetId !== undefined ? { targetId } : {}),
-        remoteHint: model.isRemoteTarget,
-      });
-      const nextFlow = updated?.authFlow ?? null;
-      if (!nextFlow) return;
-      watchedFlowIdRef.current = nextFlow.flowId;
-      if (nextFlow.phase === "succeeded") {
-        onDone();
-        return;
-      }
-      if (nextFlow.phase === "waiting_browser" && nextFlow.authorizeUrl) {
-        autoOpenedFlowRef.current = nextFlow.flowId;
-        openExternalBrowserPage(nextFlow.authorizeUrl);
-      }
-    });
-  };
-
-  const handleSubmitManual = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeFlow || !manualInput.trim() || submitting) return;
-    await runSubmit(async () => {
-      const updated = await model.submitAuth(item.vendor, { flowId: activeFlow.flowId, input: manualInput.trim() });
-      setManualInput("");
-      if (updated?.authFlow?.phase === "succeeded" || (updated && updated.authFlow?.phase !== "failed" && updated.authFlow?.phase !== "expired" && updated.availability === "available")) onDone();
-    });
-  };
-
-  const handleSaveApiKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!apiKey.trim() || submitting) return;
-    await runSubmit(async () => {
-      await model.saveApiKey(item.vendor, { ...(targetId !== undefined ? { targetId } : {}), apiKey: apiKey.trim() });
-      onDone();
-    });
-  };
-
-  const panel: SignInPanelProps = {
-    mobile,
-    submitting,
-    error: displayedError,
-    activeFlow,
-    onCancel,
-    onCancelFlow: () => void handleCancelClick(),
-    onStart: () => void handleStartInteractive(),
-  };
-
-  const isDeviceCodeActive =
-    activeFlow !== null &&
-    (activeFlow.phase === "waiting_device_code" || (activeFlow.userCode !== null && activeFlow.authorizeUrl === null));
-  const variants = selectedMethod?.kind === "browser_oauth" && (selectedMethod.variants?.length ?? 0) > 1 ? selectedMethod.variants! : null;
-  const oauthPanel = isDeviceCodeActive ? (
-    <DeviceCodePanel {...panel} codeCopy={codeCopy} />
-  ) : (
-    <BrowserOAuthPanel
-      {...panel}
-      remote={model.isRemoteTarget}
-      linkCopy={linkCopy}
-      manualFormId={manualFormId}
-      manualInput={manualInput}
-      onManualInputChange={setManualInput}
-      onSubmitManual={(e) => void handleSubmitManual(e)}
-    />
-  );
-  const methodBody =
-    selectedMethod?.kind === "api_key" ? (
-      <ApiKeyForm
-        {...panel}
-        label={selectedMethod.label}
-        placeholder={selectedMethod.placeholder}
-        value={apiKey}
-        onChange={setApiKey}
-        onSubmit={(e) => void handleSaveApiKey(e)}
-      />
-    ) : selectedMethod?.kind === "browser_oauth" ? (
-      variants !== null && variantId !== undefined ? (
-        <InfoTabs
-          label="Account type"
-          value={variantId}
-          options={variants.map((v) => ({ value: v.id, label: v.label }))}
-          onChange={(next) => {
-            if (activeFlow === null) selection.setVariantId(next);
-          }}
-          className="gap-4"
-        >
-          {oauthPanel}
-        </InfoTabs>
-      ) : (
-        oauthPanel
-      )
-    ) : selectedMethod?.kind === "device_code" ? (
-      <DeviceCodePanel {...panel} codeCopy={codeCopy} />
-    ) : null;
-
-  return (
-    <div className="grid grid-cols-1 gap-4">
-      {targets !== null && (
-        <AuthTargetPicker
-          targets={targets}
-          value={targetId}
-          mobile={mobile}
-          disabled={activeFlow !== null || submitting}
-          onChange={handleTargetChange}
-        />
-      )}
-
-      {selection.visibleMethods.length > 1 && selectedMethod ? (
-        <InfoTabs
-          label="Sign-in method"
-          value={selectedMethod.id}
-          options={selection.visibleMethods.map((m) => ({ value: m.id, label: m.label }))}
-          onChange={handleMethodChange}
-          className="gap-4"
-        >
-          {methodBody}
-        </InfoTabs>
-      ) : (
-        methodBody
-      )}
-    </div>
-  );
-}
-
-interface SignInPanelProps {
-  mobile: boolean;
-  submitting: boolean;
-  error: ErrorLike | null;
-  activeFlow: SignInFlow | null;
-  onCancel: () => void;
-  onCancelFlow: () => void;
-  onStart: () => void;
-}
-
-function AuthTargetPicker({
-  targets,
-  value,
-  mobile,
-  disabled,
-  onChange,
-}: {
-  targets: NonNullable<ReturnType<typeof extractProviderAuthTargets>>;
-  value: string | undefined;
-  mobile: boolean;
-  disabled: boolean;
-  onChange: (targetId: string) => void;
-}) {
-  const select = (id: string) => (
-    <Select value={value} disabled={disabled} onValueChange={onChange}>
-      <SelectTrigger id={id} aria-label="Model provider" {...(mobile ? { className: TOUCH_INPUT } : { variant: "plain" as const })}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {targets.map((t) => (
-          <SelectItem key={t.id} value={t.id}>
-            {t.configured ? `${t.label} (Configured)` : t.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-  if (mobile) {
-    return (
-      <FieldBlock label="Model provider" bare>
-        {select}
-      </FieldBlock>
-    );
-  }
-  return (
-    <SettingsGroup label="Model provider">
-      <SettingsRow label="Model provider">{select}</SettingsRow>
-    </SettingsGroup>
-  );
-}
-
-function SubmitLabel({ submitting, children }: { submitting: boolean; children: React.ReactNode }) {
-  return (
-    <>
-      {submitting && <Loader2 aria-hidden="true" />}
-      {children}
-    </>
-  );
-}
-
-function CancelButton({ mobile, disabled, onClick }: { mobile: boolean; disabled?: boolean; onClick: () => void }) {
-  return (
-    <Button type="button" variant={mobile ? "outline" : "ghost"} size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={disabled} onClick={onClick}>
-      Cancel
-    </Button>
-  );
-}
-
-function SignInActions({ mobile, primary, cancel }: { mobile: boolean; primary?: React.ReactNode; cancel: React.ReactNode }) {
-  if (!mobile) {
-    return (
-      <DialogFooter>
-        {cancel}
-        {primary}
-      </DialogFooter>
-    );
-  }
-  if (!primary) return cancel;
-  return (
-    <div className="grid grid-cols-1 gap-2">
-      {primary}
-      {cancel}
-    </div>
-  );
-}
-
-function StartActions({ mobile, submitting, onStart, onCancelFlow, label }: SignInPanelProps & { label: string }) {
-  return (
-    <SignInActions
-      mobile={mobile}
-      primary={
-        <Button type="button" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={submitting} onClick={onStart}>
-          <SubmitLabel submitting={submitting}>{label}</SubmitLabel>
-        </Button>
-      }
-      cancel={<CancelButton mobile={mobile} disabled={submitting} onClick={onCancelFlow} />}
-    />
-  );
-}
-
-function OtherWindowNotice({ mobile, onCancel }: { mobile: boolean; onCancel: () => void }) {
-  return (
-    <>
-      <p className="text-minor text-muted-foreground">Sign-in in progress in another window</p>
-      <SignInActions mobile={mobile} cancel={<CancelButton mobile={mobile} onClick={onCancel} />} />
-    </>
-  );
-}
-
-function WaitingForBrowser() {
-  return (
-    <div className="flex items-center gap-2 text-minor text-muted-foreground">
-      <Loader2 className="size-3.5 shrink-0" aria-hidden="true" />
-      <StatusShimmer text="Waiting for browser…" />
-    </div>
-  );
-}
-
-function ApiKeyForm({
-  mobile,
-  submitting,
-  error,
-  onCancelFlow,
-  label,
-  placeholder,
-  value,
-  onChange,
-  onSubmit,
-}: SignInPanelProps & {
-  label: string;
-  placeholder: string | undefined;
-  value: string;
-  onChange: (value: string) => void;
-  onSubmit: (e: React.FormEvent) => void;
-}) {
-  return (
-    <form className="grid grid-cols-1 gap-4" onSubmit={onSubmit}>
-      <Input
-        type="password"
-        aria-label={label}
-        placeholder={placeholder}
-        value={value}
-        autoFocus={!mobile}
-        disabled={submitting}
-        {...NO_AUTOCORRECT}
-        className={mobile ? TOUCH_INPUT : "h-7.5 w-full text-minor"}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {error !== null && <RowError error={error} />}
-      <SignInActions
-        mobile={mobile}
-        primary={
-          <Button type="submit" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={!value.trim() || submitting}>
-            <SubmitLabel submitting={submitting}>Save</SubmitLabel>
-          </Button>
-        }
-        cancel={<CancelButton mobile={mobile} disabled={submitting} onClick={onCancelFlow} />}
-      />
-    </form>
-  );
-}
-
-function BrowserOAuthPanel(
-  props: SignInPanelProps & {
-    remote: boolean;
-    linkCopy: CopyFeedback;
-    manualFormId: string;
-    manualInput: string;
-    onManualInputChange: (value: string) => void;
-    onSubmitManual: (e: React.FormEvent) => void;
-  },
-) {
-  const { mobile, submitting, error, activeFlow, remote, linkCopy, manualFormId, manualInput } = props;
-  const startLabel = remote ? "Open sign-in page" : "Continue in browser";
-  if (activeFlow?.ownedByOtherClient) {
-    return (
-      <div className="grid grid-cols-1 gap-4">
-        <OtherWindowNotice mobile={mobile} onCancel={props.onCancel} />
-      </div>
-    );
-  }
-  if (activeFlow === null) {
-    return (
-      <div className="grid grid-cols-1 gap-4">
-        {error !== null && <RowError error={error} />}
-        <StartActions {...props} label={startLabel} />
-      </div>
-    );
-  }
-  const authorizeUrl = activeFlow.authorizeUrl;
-  const hasManualInput = activeFlow.manualInput !== "none";
-  const manualSubmit = (
-    <Button type="submit" form={manualFormId} size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : undefined} disabled={!manualInput.trim() || submitting}>
-      <SubmitLabel submitting={submitting}>Submit</SubmitLabel>
-    </Button>
-  );
-  return (
-    <div className="grid grid-cols-1 gap-4">
-      <WaitingForBrowser />
-      {authorizeUrl && (
-        mobile ? (
-          <div className="grid grid-cols-1 gap-2">
-            <Button type="button" variant={remote ? "default" : "outline"} className={DRAWER_BUTTON} onClick={() => openExternalBrowserPage(authorizeUrl)}>
-              Open sign-in page
-            </Button>
-            <Button type="button" variant="outline" className={DRAWER_BUTTON} onClick={() => linkCopy.copy(authorizeUrl)}>
-              {linkCopy.copied ? "Copied" : "Copy link"}
-            </Button>
-          </div>
-        ) : (
-          <div className="info-actions">
-            <InfoAction onClick={() => openExternalBrowserPage(authorizeUrl)}>Open sign-in page</InfoAction>
-            <InfoAction onClick={() => linkCopy.copy(authorizeUrl)}>{linkCopy.copied ? "Copied" : "Copy link"}</InfoAction>
-          </div>
-        )
-      )}
-      {hasManualInput && (
-        <form id={manualFormId} className="grid grid-cols-1 gap-2" onSubmit={props.onSubmitManual}>
-          <Input
-            aria-label="Paste code or redirect URL"
-            placeholder="Paste code or redirect URL…"
-            value={manualInput}
-            disabled={submitting}
-            {...NO_AUTOCORRECT}
-            className={mobile ? TOUCH_INPUT : "h-7.5 text-minor"}
-            onChange={(e) => props.onManualInputChange(e.target.value)}
-          />
-          {mobile && manualSubmit}
-        </form>
-      )}
-      {error !== null && <RowError error={error} />}
-      <SignInActions
-        mobile={mobile}
-        primary={!mobile && hasManualInput ? manualSubmit : undefined}
-        cancel={<CancelButton mobile={mobile} onClick={props.onCancelFlow} />}
-      />
-    </div>
-  );
-}
-
-function DeviceCodePanel(props: SignInPanelProps & { codeCopy: CopyFeedback }) {
-  const { mobile, error, activeFlow, codeCopy } = props;
-  if (activeFlow?.ownedByOtherClient) {
-    return (
-      <div className="grid grid-cols-1 gap-4">
-        <OtherWindowNotice mobile={mobile} onCancel={props.onCancel} />
-      </div>
-    );
-  }
-  if (activeFlow === null) {
-    return (
-      <div className="grid grid-cols-1 gap-4">
-        {error !== null && <RowError error={error} />}
-        <StartActions {...props} label="Continue in browser" />
-      </div>
-    );
-  }
-  const { userCode, verificationUrl } = activeFlow;
-  return (
-    <div className="grid grid-cols-1 gap-4">
-      {userCode ? (
-        <div className="flex items-center justify-between gap-3 py-1">
-          <code data-testid="device-user-code" className="font-mono text-title font-semibold tracking-wider select-all">
-            {userCode}
-          </code>
-          <InfoAction onClick={() => codeCopy.copy(userCode)}>{codeCopy.copied ? "Copied" : "Copy code"}</InfoAction>
-        </div>
-      ) : (
-        <WaitingForBrowser />
-      )}
-      {verificationUrl && (
-        <Button type="button" size={mobile ? "default" : "sm"} className={mobile ? DRAWER_BUTTON : "justify-self-start"} onClick={() => openExternalBrowserPage(verificationUrl)}>
-          Open verification page
-        </Button>
-      )}
-      {error !== null && <RowError error={error} />}
-      <SignInActions mobile={mobile} cancel={<CancelButton mobile={mobile} onClick={props.onCancelFlow} />} />
-    </div>
-  );
-}
-
-export function ProviderAccountBody({
-  item,
-  model,
-  mobile = false,
-  onSwitchAccount,
-  onClose,
-}: {
-  item: ProviderStatusItem;
-  model: ProvidersSettingModel;
-  mobile?: boolean;
-  onSwitchAccount: () => void;
-  onClose: () => void;
-}) {
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [error, setError] = useState<ErrorLike | null>(null);
-  const configuredTargets = useMemo(
-    () => extractProviderAuthTargets(item.authMethods)?.filter((t) => t.configured) ?? [],
-    [item.authMethods],
-  );
-
-  const handleUpdate = async () => {
-    setBusyAction("update");
-    setError(null);
-    const res = await model.update(item.vendor);
-    setBusyAction(null);
-    if (res !== null) {
-      onClose();
-    } else {
-      const latestErr = model.rowErrors[item.vendor];
-      if (latestErr !== undefined) setError(latestErr);
-      else onClose();
-    }
-  };
-
-  const handleRemoveTarget = async (targetId: string) => {
-    setBusyAction(`remove:${targetId}`);
-    setError(null);
-    try {
-      const updated = await model.logout(item.vendor, { targetId });
-      if (updated && !isSelectable(updated.availability) && !updated.canSignOut) {
-        onClose();
-      }
-    } catch (err) {
-      setError(providerActionError(err));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleSignOutAll = async () => {
-    setBusyAction("signout");
-    setError(null);
-    try {
-      const updated = await model.logout(item.vendor);
-      if (updated && updated.installed && updated.canSignOut) {
-        setError(`${item.label} is still signed in. Check CLI credentials or environment variables.`);
-        return;
-      }
-      onClose();
-    } catch (err) {
-      setError(providerActionError(err));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  return (
-    <div className="grid grid-cols-1 gap-4">
-      <SettingsGroup label={item.label}>
-        <div data-slot="settings-row" className={cn(INFO_ROW, "h-7.5")}>
-          <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[resolveItemTone(item)])} />
-          <span className="min-w-0 truncate text-minor text-foreground">{item.accountSummary ?? (isProviderAuthenticated(item) ? "Signed in" : "Not signed in")}</span>
-          {item.version && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{item.version}</span>}
-          <span className="min-w-0 flex-1" />
-          {item.canUpdate && (
-            <InfoAction disabled={busyAction !== null} onClick={() => void handleUpdate()}>
-              {busyAction === "update" && <Loader2 className="size-3.5" aria-hidden="true" />}
-              Update
-            </InfoAction>
-          )}
-        </div>
-      </SettingsGroup>
-
-      {configuredTargets.length > 0 && (
-        <SettingsGroup title="Model provider">
-          {configuredTargets.map((t) => (
-            <SettingsRow key={t.id} label={t.label}>
-              {() => (
-                <InfoAction danger disabled={busyAction !== null} onClick={() => void handleRemoveTarget(t.id)}>
-                  {busyAction === `remove:${t.id}` && <Loader2 className="size-3.5" aria-hidden="true" />}
-                  Remove
-                </InfoAction>
-              )}
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
-      )}
-
-      {error !== null && <RowError error={error} />}
-
-      {mobile ? (
-        <div className="grid grid-cols-1 gap-2">
-          {item.authMethods.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              className={DRAWER_BUTTON}
-              disabled={busyAction !== null}
-              onClick={onSwitchAccount}
-            >
-              Sign in with another account…
-            </Button>
-          )}
-          {item.canSignOut && (
-            <Button
-              type="button"
-              variant="destructive"
-              className={DRAWER_BUTTON}
-              disabled={busyAction !== null}
-              onClick={() => void handleSignOutAll()}
-            >
-              {busyAction === "signout" && <Loader2 aria-hidden="true" />}
-              Sign out
-            </Button>
-          )}
-          <Button type="button" variant="outline" className={DRAWER_BUTTON} disabled={busyAction !== null} onClick={onClose}>
-            Cancel
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {item.canSignOut ? (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={busyAction !== null}
-              onClick={() => void handleSignOutAll()}
-            >
-              {busyAction === "signout" && <Loader2 aria-hidden="true" />}
-              Sign out
-            </Button>
-          ) : (
-            <span />
-          )}
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="sm" disabled={busyAction !== null} onClick={onClose}>
-              Cancel
-            </Button>
-            {item.authMethods.length > 0 && (
-              <Button type="button" variant="outline" size="sm" disabled={busyAction !== null} onClick={onSwitchAccount}>
-                Sign in with another account…
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function ProvidersListSection({
   model,
+  selectedVendor,
+  registerRowButton,
+  onSelectDevice,
   onOpenSignIn,
   onOpenAccount,
 }: {
   model: ProvidersSettingModel;
+  selectedVendor: AgentVendor | null;
+  registerRowButton?: (vendor: AgentVendor, el: HTMLButtonElement | null) => void;
+  onSelectDevice?: (deviceKey: DeviceKey) => void;
   onOpenSignIn: (vendor: AgentVendor) => void;
   onOpenAccount: (vendor: AgentVendor) => void;
 }) {
@@ -977,7 +245,7 @@ export function ProvidersListSection({
         <SettingsGroup label="Computer">
           <SettingsRow label="Computer">
             {(id) => (
-              <Select value={model.deviceKey} onValueChange={(next) => model.selectDevice(next)}>
+              <Select value={model.deviceKey} onValueChange={(next) => (onSelectDevice ?? model.selectDevice)(next)}>
                 <SelectTrigger id={id} aria-label="Computer" variant="plain">
                   <SelectValue />
                 </SelectTrigger>
@@ -1020,8 +288,10 @@ export function ProvidersListSection({
             <ProviderItemRow
               key={item.vendor}
               item={item}
+              selected={selectedVendor === item.vendor}
               rowError={model.rowErrors[item.vendor]}
               busyKey={model.busyKey}
+              buttonRef={registerRowButton ? (el) => registerRowButton(item.vendor, el) : undefined}
               onInstall={() => void model.install(item.vendor)}
               onUpdate={() => void model.update(item.vendor)}
               onCancelJob={(jobId) => void model.cancelJob(item.vendor, { jobId })}
@@ -1035,38 +305,723 @@ export function ProvidersListSection({
   );
 }
 
-export function ProvidersSettings({ mobile, model, vendorSync }: {
+type ActiveDetail =
+  | { kind: "account"; id: number; item: ProviderStatusItem }
+  | { kind: "signin"; id: number; item: ProviderStatusItem; returnToAccount: boolean }
+  | { kind: "vendor-sync" };
+
+function detailLabelsOf(detail: ActiveDetail): {
+  ariaLabel: string;
+  splitTitle: string;
+  splitBackLabel: string | null;
+  drillBackLabel: string;
+  drillTitle: string;
+} {
+  if (detail.kind === "vendor-sync") {
+    return {
+      ariaLabel: "Vendor sync",
+      splitTitle: "Vendor sync",
+      splitBackLabel: null,
+      drillBackLabel: "Providers",
+      drillTitle: "Vendor sync",
+    };
+  }
+  if (detail.kind === "account") {
+    return {
+      ariaLabel: detail.item.label,
+      splitTitle: detail.item.label,
+      splitBackLabel: null,
+      drillBackLabel: "Providers",
+      drillTitle: detail.item.label,
+    };
+  }
+  const isMultiTargetAdd = detail.returnToAccount && extractProviderAuthTargets(detail.item.authMethods) !== null;
+  if (isMultiTargetAdd) {
+    return {
+      ariaLabel: `Add to ${detail.item.label}`,
+      splitTitle: "Add",
+      splitBackLabel: detail.item.label,
+      drillBackLabel: detail.item.label,
+      drillTitle: "Add",
+    };
+  }
+  return {
+    ariaLabel: `Sign in to ${detail.item.label}`,
+    splitTitle: detail.returnToAccount ? "Sign in" : `Sign in to ${detail.item.label}`,
+    splitBackLabel: detail.returnToAccount ? detail.item.label : null,
+    drillBackLabel: detail.returnToAccount ? detail.item.label : "Providers",
+    drillTitle: detail.returnToAccount ? "Sign in" : `Sign in to ${detail.item.label}`,
+  };
+}
+
+function DesktopProvidersHeader({
+  drillBackLabel,
+  drillTitle,
+  action,
+  onDrillBack,
+  onClose,
+}: {
+  drillBackLabel: string | null;
+  drillTitle: string | null;
+  action?: ReactNode;
+  onDrillBack: () => void;
+  onClose?: () => void;
+}) {
+  const drilled = drillBackLabel !== null && drillTitle !== null;
+  return (
+    <header
+      data-window-drag
+      className={cn("providers-header flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3", drilled ? "pl-2" : "pl-5 max-[719px]:pl-4")}
+    >
+      {drilled ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <button
+            type="button"
+            data-no-drag
+            aria-label={drillBackLabel}
+            title={drillBackLabel}
+            className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-1.5 px-1.5 py-1"
+            onClick={onDrillBack}
+          >
+            <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="providers-header-crumb truncate">{drillBackLabel}</span>
+          </button>
+          <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-muted-foreground/50">
+            /
+          </span>
+          <h2
+            title={drillTitle}
+            className={cn(
+              "text-title font-semibold",
+              drillBackLabel !== "Providers" ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 truncate",
+            )}
+          >
+            {drillTitle}
+          </h2>
+        </div>
+      ) : (
+        <h2 className="min-w-0 flex-1 truncate text-title font-semibold">Providers</h2>
+      )}
+      {action}
+      {onClose !== undefined && (
+        <Button type="button" data-no-drag variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
+          <X aria-hidden="true" />
+        </Button>
+      )}
+    </header>
+  );
+}
+
+function MobileProvidersHeader({
+  backLabel,
+  title,
+  drilled,
+  preserveTitle = false,
+  action,
+  onBack,
+}: {
+  backLabel: string;
+  title: string;
+  drilled: boolean;
+  preserveTitle?: boolean;
+  action?: ReactNode;
+  onBack?: () => void;
+}) {
+  if (!drilled) {
+    return (
+      <header className="grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-1 border-b border-border px-2">
+        <div className="min-w-0 max-w-full justify-self-start">
+          <Button
+            type="button"
+            variant="ghost"
+            title={backLabel}
+            className="min-w-0 max-w-full gap-0.5 px-1.5 text-body font-normal"
+            onClick={onBack ?? (() => {})}
+          >
+            <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
+            <span className="truncate">{backLabel}</span>
+          </Button>
+        </div>
+        <h1 title={title} className="min-w-0 truncate text-center text-title font-semibold">
+          {title}
+        </h1>
+        <div aria-hidden="true" />
+      </header>
+    );
+  }
+  return (
+    <header className="flex h-14 min-w-0 shrink-0 items-center gap-1.5 border-b border-border pr-4 pl-2">
+      <Button
+        type="button"
+        variant="ghost"
+        title={backLabel}
+        className={cn(
+          "min-w-0 shrink gap-0.5 px-1.5 text-body font-normal text-muted-foreground hover:text-foreground",
+          !preserveTitle && "max-w-[44%]",
+        )}
+        onClick={onBack ?? (() => {})}
+      >
+        <ChevronLeft className="size-pixel-sm shrink-0" aria-hidden="true" />
+        <span className="truncate">{backLabel}</span>
+      </Button>
+      <h1
+        title={title}
+        className={cn(
+          "min-w-0 truncate text-title font-semibold",
+          preserveTitle ? "shrink-0 whitespace-nowrap" : "flex-1",
+        )}
+      >
+        {title}
+      </h1>
+      {action !== undefined && <span className="ml-auto shrink-0">{action}</span>}
+    </header>
+  );
+}
+
+function SplitDetailHeader({
+  title,
+  backLabel,
+  action,
+  onBack,
+  onDone,
+}: {
+  title: string;
+  backLabel: string | null;
+  action?: ReactNode;
+  onBack: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <header className={cn("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#efeae2] pr-4", backLabel ? "pl-3" : "pl-5")}>
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {backLabel !== null && (
+          <>
+            <button
+              type="button"
+              title={backLabel}
+              className="info-action touch-target inline-flex min-w-0 max-w-40 shrink items-center gap-1.5 px-2 py-1"
+              onClick={onBack}
+            >
+              <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{backLabel}</span>
+            </button>
+            <span aria-hidden="true" className="shrink-0 text-minor text-muted-foreground/50">
+              /
+            </span>
+          </>
+        )}
+        <h3
+          title={title}
+          className={cn(
+            "text-minor font-semibold text-foreground",
+            backLabel !== null ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate",
+          )}
+        >
+          {title}
+        </h3>
+      </div>
+      <div className="flex shrink-0 items-center gap-4">
+        {action}
+        <InfoAction className="shrink-0" onClick={onDone}>
+          Done
+        </InfoAction>
+      </div>
+    </header>
+  );
+}
+
+export interface ProvidersHostSession {
+  isMounted: () => boolean;
+  registerCancel: (cancel: (() => void) | null) => void;
+}
+
+function useOwnedAuthCancellation(
+  inSignIn: boolean,
+  sheetItem: ProviderStatusItem | undefined,
+  deviceKey: string,
+  cancelAuth: ProvidersSettingModel["cancelAuth"],
+  session?: ProvidersHostSession,
+): () => void {
+  const activeRef = useRef<{ vendor: AgentVendor; flowId: string; cancel: ProvidersSettingModel["cancelAuth"] } | null>(null);
+  const prevDeviceKeyRef = useRef(deviceKey);
+
+  const cancel = useCallback(() => {
+    const active = activeRef.current;
+    if (active === null) return;
+    activeRef.current = null;
+    void active.cancel(active.vendor, { flowId: active.flowId }).catch(() => null);
+  }, []);
+
+  const flow = sheetItem?.authFlow;
+  const flowId = inSignIn && flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient ? flow.flowId : null;
+  const vendor = flowId !== null && sheetItem !== undefined ? sheetItem.vendor : null;
+
+  useEffect(() => {
+    session?.registerCancel(cancel);
+  }, [cancel, session]);
+
+  useEffect(() => {
+    if (prevDeviceKeyRef.current !== deviceKey) {
+      prevDeviceKeyRef.current = deviceKey;
+      cancel();
+    }
+    activeRef.current = vendor !== null && flowId !== null ? { vendor, flowId, cancel: cancelAuth } : null;
+  }, [cancel, cancelAuth, deviceKey, flowId, vendor]);
+
+  return cancel;
+}
+
+const readElementWidth = (el: HTMLElement | null): number => {
+  if (el === null) return 0;
+  const rectWidth = el.getBoundingClientRect().width;
+  return rectWidth > 0 ? rectWidth : el.clientWidth;
+};
+
+function useProvidersSheetSplit(sheetRef: RefObject<HTMLDivElement | null>, mobile: boolean): boolean {
+  const remPx = useRootRemPx();
+  const remPxRef = useRef(remPx);
+  remPxRef.current = remPx;
+  const widthRef = useRef(0);
+  const [fits, setFits] = useState(true);
+
+  useLayoutEffect(() => {
+    if (mobile) return;
+    const el = sheetRef.current;
+    if (el === null) return;
+    const sync = (measured?: number) => {
+      const nextWidth = measured !== undefined && measured > 0 ? measured : readElementWidth(el);
+      if (nextWidth <= 0) return;
+      widthRef.current = nextWidth;
+      setFits(providersSheetFitsSplit(nextWidth, remPxRef.current));
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      sync(entries[0]?.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mobile, sheetRef]);
+
+  useLayoutEffect(() => {
+    if (mobile) return;
+    const liveWidth = readElementWidth(sheetRef.current);
+    const effectiveWidth = liveWidth > 0 ? liveWidth : widthRef.current;
+    if (effectiveWidth <= 0) return;
+    widthRef.current = effectiveWidth;
+    setFits(providersSheetFitsSplit(effectiveWidth, remPx));
+  }, [mobile, remPx, sheetRef]);
+
+  return !mobile && fits;
+}
+
+function ProvidersDetailPane({
+  activeDetail,
+  labels,
+  split,
+  mobile,
+  model,
+  vendor,
+  isSignInActive,
+  onStepBack,
+  onCloseDetail,
+  onCompleteSignIn,
+  onSwitchAccount,
+  onCompleteAccountClose,
+  onRegisterEscape,
+}: {
+  activeDetail: ActiveDetail;
+  labels: ReturnType<typeof detailLabelsOf>;
+  split: boolean;
   mobile: boolean;
   model: ProvidersSettingModel;
-  vendorSync: ReactNode;
+  vendor: VendorSyncModel;
+  isSignInActive: (target: ProviderSheetTarget) => boolean;
+  onStepBack: () => void;
+  onCloseDetail: () => void;
+  onCompleteSignIn: (target: ProviderSheetTarget, returnToAccount: boolean) => void;
+  onSwitchAccount: (target: ProviderSheetTarget) => void;
+  onCompleteAccountClose: (target: ProviderSheetTarget) => void;
+  onRegisterEscape: (handler: (() => boolean) | null) => void;
 }) {
-  const { sheet, open, close, setMode } = useProviderSheet();
-  const item = sheet !== null && sheet.deviceKey === model.deviceKey
-    ? model.status?.providers.find((provider) => provider.vendor === sheet.vendor) : undefined;
-  const closeByUser = () => {
-    const flow = item?.authFlow;
-    if (sheet?.mode === "signin" && item && flow && isProviderAuthFlowActive(flow.phase) && !flow.ownedByOtherClient) {
-      void model.cancelAuth(item.vendor, { flowId: flow.flowId }).catch(() => null);
-    }
-    close();
-  };
   return (
-    <>
-      <ProvidersListSection
-        model={model}
-        onOpenSignIn={(vendor) => open({ mode: "signin", vendor, deviceKey: model.deviceKey })}
-        onOpenAccount={(vendor) => open({ mode: "account", vendor, deviceKey: model.deviceKey })}
-      />
-      {vendorSync}
-      {sheet !== null && item !== undefined && (
-        <ProviderSheetChrome mobile={mobile} title={sheet.mode === "signin" ? `Sign in to ${item.label}` : item.label} onClose={closeByUser}>
-          {sheet.mode === "signin" ? (
-            <ProviderSignInBody key={`${item.vendor}:${model.deviceKey}`} item={item} model={model} mobile={mobile} onDone={close} onCancel={close} />
-          ) : (
-            <ProviderAccountBody key={`${item.vendor}:${model.deviceKey}`} item={item} model={model} mobile={mobile} onSwitchAccount={() => setMode("signin")} onClose={close} />
-          )}
-        </ProviderSheetChrome>
+    <section
+      aria-label={labels.ariaLabel}
+      data-providers-detail={activeDetail.kind}
+      className={cn(
+        "flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
+        split ? "providers-split-detail shrink-0 border-l border-[#efeae2]" : "flex-1",
       )}
-    </>
+    >
+      {split && (
+        <SplitDetailHeader
+          title={labels.splitTitle}
+          backLabel={labels.splitBackLabel}
+          action={activeDetail.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
+          onBack={onStepBack}
+          onDone={onCloseDetail}
+        />
+      )}
+      <div
+        className={cn(
+          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
+          mobile
+            ? cn("px-4 pt-2", activeDetail.kind === "vendor-sync" ? "pb-6" : "pb-[calc(var(--bottom-inset)+2rem)]")
+            : "dialog-body-fade px-5 pt-2 pb-6 max-[719px]:px-4",
+        )}
+      >
+        <div className={cn("info-list grid grid-cols-1 content-start", !split && !mobile && "mx-auto max-w-160")}>
+          {activeDetail.kind === "vendor-sync" ? (
+            <VendorSyncDetailBody vendor={vendor} />
+          ) : activeDetail.kind === "signin" ? (
+            <ProviderSignInBody
+              key={activeDetail.id}
+              item={activeDetail.item}
+              model={model}
+              mobile={mobile}
+              isActive={() =>
+                isSignInActive({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "signin" })
+              }
+              onDone={() =>
+                onCompleteSignIn({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor }, activeDetail.returnToAccount)
+              }
+            />
+          ) : (
+            <ProviderAccountBody
+              key={activeDetail.id}
+              item={activeDetail.item}
+              model={model}
+              onSwitchAccount={() =>
+                onSwitchAccount({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "account" })
+              }
+              onClose={() => onCompleteAccountClose({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor })}
+              onRegisterEscape={onRegisterEscape}
+            />
+          )}
+        </div>
+      </div>
+      {activeDetail.kind === "vendor-sync" && (
+        <VendorSyncDetailFooter vendor={vendor} mobile={mobile} onRegisterEscape={onRegisterEscape} />
+      )}
+    </section>
+  );
+}
+
+function useProvidersKeyboardAndReset({
+  activeDetail,
+  mobile,
+  childEscapeRef,
+  stepBack,
+  closeDetail,
+}: {
+  activeDetail: ActiveDetail | null;
+  mobile: boolean;
+  childEscapeRef: RefObject<(() => boolean) | null>;
+  stepBack: (restoreFocus?: boolean) => void;
+  closeDetail: (restoreFocus?: boolean) => void;
+}) {
+  useEffect(() => {
+    const handleEscape = (): boolean => {
+      if (childEscapeRef.current?.()) return true;
+      if (activeDetail === null) return false;
+      stepBack(true);
+      return true;
+    };
+    const onSettingsEscape = (event: Event) => {
+      if (handleEscape()) event.preventDefault();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!mobile || event.key !== "Escape") return;
+      if (document.querySelector('[data-slot="select-content"], [data-slot="popover-content"]')) return;
+      if (handleEscape()) event.preventDefault();
+    };
+    const onProvidersReset = () => {
+      closeDetail(false);
+    };
+    document.addEventListener("settings-escape", onSettingsEscape);
+    document.addEventListener("settings-providers-reset", onProvidersReset);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("settings-escape", onSettingsEscape);
+      document.removeEventListener("settings-providers-reset", onProvidersReset);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeDetail, childEscapeRef, closeDetail, mobile, stepBack]);
+}
+
+export function ProvidersSettings({
+  mobile,
+  model,
+  vendor,
+  sheet: externalSheet,
+  session,
+  onBack,
+  onClose,
+}: {
+  mobile: boolean;
+  model: ProvidersSettingModel;
+  vendor: VendorSyncModel;
+  sheet?: ProviderSheetApi;
+  session?: ProvidersHostSession;
+  onBack?: () => void;
+  onClose?: () => void;
+}) {
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const split = useProvidersSheetSplit(sheetRef, mobile);
+  const localSheet = useProviderSheet();
+  const { sheet, getCurrent: getCurrentSheet, open, close, setMode } = externalSheet ?? localSheet;
+  const deviceKeyRef = useRef<DeviceKey>(model.deviceKey);
+  deviceKeyRef.current = model.deviceKey;
+  const childEscapeRef = useRef<(() => boolean) | null>(null);
+  const rowButtonsRef = useRef(new Map<AgentVendor, HTMLButtonElement>());
+  const syncTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const lastTriggerRef = useRef<{ kind: "provider"; vendor: AgentVendor } | { kind: "vendor-sync" } | null>(null);
+  const pendingRestoreFocusRef = useRef(false);
+
+  const registerRowButton = useCallback((v: AgentVendor, el: HTMLButtonElement | null) => {
+    if (el === null) rowButtonsRef.current.delete(v);
+    else rowButtonsRef.current.set(v, el);
+  }, []);
+
+  const sheetItem =
+    sheet !== null && sheet.deviceKey === model.deviceKey
+      ? model.status?.providers.find((provider) => provider.vendor === sheet.vendor)
+      : undefined;
+
+  const cancelActiveSignInIfOwned = useOwnedAuthCancellation(
+    sheet?.mode === "signin",
+    sheetItem,
+    model.deviceKey,
+    model.cancelAuth,
+    session,
+  );
+
+  useEffect(() => {
+    const current = getCurrentSheet();
+    if (current !== null && current.deviceKey !== model.deviceKey) {
+      close(current);
+    }
+  }, [close, getCurrentSheet, model.deviceKey]);
+
+  const activeDetail = useMemo<ActiveDetail | null>(
+    () =>
+      sheet !== null && sheetItem !== undefined
+        ? sheet.mode === "signin"
+          ? { kind: "signin", id: sheet.id, item: sheetItem, returnToAccount: sheet.returnToAccount }
+          : { kind: "account", id: sheet.id, item: sheetItem }
+        : vendor.preview !== null
+          ? { kind: "vendor-sync" }
+          : null,
+    [sheet, sheetItem, vendor.preview],
+  );
+
+  useEffect(() => {
+    if (activeDetail !== null || !pendingRestoreFocusRef.current) return;
+    pendingRestoreFocusRef.current = false;
+    const target = lastTriggerRef.current;
+    if (target === null) return;
+    const el = target.kind === "vendor-sync" ? syncTriggerRef.current : rowButtonsRef.current.get(target.vendor) ?? null;
+    if (el?.isConnected) el.focus();
+  }, [activeDetail]);
+
+  const closeDetail = useCallback(
+    (restoreFocus = false) => {
+      if (activeDetail === null) return;
+      if (activeDetail.kind === "vendor-sync") {
+        if (vendor.applying) return;
+        lastTriggerRef.current = { kind: "vendor-sync" };
+        pendingRestoreFocusRef.current = restoreFocus;
+        vendor.closePreview();
+      } else {
+        cancelActiveSignInIfOwned();
+        lastTriggerRef.current = { kind: "provider", vendor: activeDetail.item.vendor };
+        pendingRestoreFocusRef.current = restoreFocus;
+        close();
+      }
+    },
+    [activeDetail, cancelActiveSignInIfOwned, close, vendor],
+  );
+
+  const stepBack = useCallback(
+    (restoreFocus = false) => {
+      if (activeDetail === null) return;
+      if (activeDetail.kind === "signin" && activeDetail.returnToAccount) {
+        cancelActiveSignInIfOwned();
+        setMode("account", false, {
+          id: activeDetail.id,
+          deviceKey: model.deviceKey,
+          vendor: activeDetail.item.vendor,
+          mode: "signin",
+        });
+        return;
+      }
+      closeDetail(restoreFocus);
+    },
+    [activeDetail, cancelActiveSignInIfOwned, closeDetail, model.deviceKey, setMode],
+  );
+
+  const handleSelectDevice = useCallback(
+    (nextDeviceKey: DeviceKey) => {
+      if (nextDeviceKey !== deviceKeyRef.current) {
+        cancelActiveSignInIfOwned();
+        close();
+        deviceKeyRef.current = nextDeviceKey;
+      }
+      model.selectDevice(nextDeviceKey);
+    },
+    [cancelActiveSignInIfOwned, close, model],
+  );
+
+  const openProvider = (targetVendor: AgentVendor, mode: "account" | "signin") => {
+    if (activeDetail?.kind === "vendor-sync" && vendor.applying) return;
+    const current = getCurrentSheet();
+    if (current?.vendor === targetVendor && current.deviceKey === model.deviceKey && current.mode === mode) return;
+    if (current?.mode === "signin" && (current.vendor !== targetVendor || mode !== "signin")) {
+      cancelActiveSignInIfOwned();
+    }
+    if (vendor.preview !== null && !vendor.applying) vendor.closePreview();
+    lastTriggerRef.current = { kind: "provider", vendor: targetVendor };
+    open(
+      mode === "account"
+        ? { mode: "account", vendor: targetVendor, deviceKey: model.deviceKey }
+        : { mode: "signin", vendor: targetVendor, deviceKey: model.deviceKey, returnToAccount: false },
+    );
+  };
+
+  const handleVendorSyncTrigger = () => {
+    lastTriggerRef.current = { kind: "vendor-sync" };
+    vendor.previewVendorSync();
+  };
+
+  const handleCloseSettings = onClose
+    ? () => {
+        cancelActiveSignInIfOwned();
+        close();
+        onClose();
+      }
+    : undefined;
+
+  const registerChildEscape = useCallback((handler: (() => boolean) | null) => {
+    childEscapeRef.current = handler;
+  }, []);
+
+  useProvidersKeyboardAndReset({ activeDetail, mobile, childEscapeRef, stepBack, closeDetail });
+
+  const completeSignIn = useCallback(
+    (target: ProviderSheetTarget, returnToAccount: boolean) => {
+      if (session !== undefined && !session.isMounted()) return;
+      if (deviceKeyRef.current !== target.deviceKey) return;
+      const expected: ProviderSheetTarget = { ...target, mode: "signin" };
+      if (!matchesProviderSheet(getCurrentSheet(), expected)) return;
+      if (returnToAccount) {
+        setMode("account", false, expected);
+        return;
+      }
+      lastTriggerRef.current = { kind: "provider", vendor: target.vendor };
+      pendingRestoreFocusRef.current = true;
+      close(expected);
+    },
+    [close, getCurrentSheet, session, setMode],
+  );
+
+  const completeAccountClose = useCallback(
+    (target: ProviderSheetTarget) => {
+      if (session !== undefined && !session.isMounted()) return;
+      if (deviceKeyRef.current !== target.deviceKey) return;
+      const expected: ProviderSheetTarget = { ...target, mode: "account" };
+      if (!matchesProviderSheet(getCurrentSheet(), expected)) return;
+      lastTriggerRef.current = { kind: "provider", vendor: target.vendor };
+      pendingRestoreFocusRef.current = true;
+      close(expected);
+    },
+    [close, getCurrentSheet, session],
+  );
+
+  const drillActive = !split && activeDetail !== null;
+  const labels = activeDetail !== null ? detailLabelsOf(activeDetail) : null;
+  const selectedVendor = split && activeDetail !== null && activeDetail.kind !== "vendor-sync" ? activeDetail.item.vendor : null;
+  const syncSelected = split && activeDetail?.kind === "vendor-sync";
+
+  return (
+    <div
+      ref={sheetRef}
+      data-providers-sheet
+      data-layout={mobile ? "mobile" : split ? "split" : "drill"}
+      data-split-open={split && activeDetail !== null ? "true" : undefined}
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+        mobile && "h-full w-full bg-background pt-[var(--safe-top)]",
+      )}
+    >
+      {mobile ? (
+        <MobileProvidersHeader
+          backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
+          title={drillActive && labels ? labels.drillTitle : "Providers"}
+          drilled={drillActive}
+          preserveTitle={activeDetail?.kind === "signin" && activeDetail.returnToAccount}
+          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} /> : undefined}
+          onBack={drillActive ? () => stepBack(true) : onBack}
+        />
+      ) : (
+        <DesktopProvidersHeader
+          drillBackLabel={drillActive && labels ? labels.drillBackLabel : null}
+          drillTitle={drillActive && labels ? labels.drillTitle : null}
+          action={drillActive && activeDetail?.kind === "vendor-sync" ? <VendorSyncRescanAction vendor={vendor} noDrag /> : undefined}
+          onDrillBack={() => stepBack(true)}
+          onClose={handleCloseSettings}
+        />
+      )}
+
+      <div role={mobile ? "main" : undefined} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div
+          className={cn(
+            "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
+            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "dialog-body-fade px-5 pt-2 pb-6 max-[719px]:px-4",
+            drillActive && "hidden",
+          )}
+        >
+          <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "mx-auto max-w-160")}>
+            <ProvidersListSection
+              model={model}
+              selectedVendor={selectedVendor}
+              registerRowButton={registerRowButton}
+              onSelectDevice={handleSelectDevice}
+              onOpenSignIn={(v) => openProvider(v, "signin")}
+              onOpenAccount={(v) => openProvider(v, "account")}
+            />
+            {!mobile && (
+              <VendorSyncRow
+                vendor={vendor}
+                selected={syncSelected}
+                triggerRef={syncTriggerRef}
+                onTrigger={handleVendorSyncTrigger}
+              />
+            )}
+          </div>
+        </div>
+
+        {activeDetail !== null && labels !== null && (
+          <ProvidersDetailPane
+            activeDetail={activeDetail}
+            labels={labels}
+            split={split}
+            mobile={mobile}
+            model={model}
+            vendor={vendor}
+            isSignInActive={(target) =>
+              (session?.isMounted() ?? true) &&
+              deviceKeyRef.current === target.deviceKey &&
+              matchesProviderSheet(getCurrentSheet(), target)
+            }
+            onStepBack={() => stepBack(false)}
+            onCloseDetail={() => closeDetail(true)}
+            onCompleteSignIn={completeSignIn}
+            onSwitchAccount={(target) => setMode("signin", true, target)}
+            onCompleteAccountClose={completeAccountClose}
+            onRegisterEscape={registerChildEscape}
+          />
+        )}
+      </div>
+    </div>
   );
 }

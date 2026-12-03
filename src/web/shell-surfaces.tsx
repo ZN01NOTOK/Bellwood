@@ -1,7 +1,7 @@
 import { Activity, createContext, use, useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-export type SettingsSurface = "channels" | "capabilities" | "resources" | "account" | "providers" | "provider-sheet";
+export type SettingsSurface = "channels" | "capabilities" | "resources" | "account" | "providers";
 export type SurfaceId = "topbar" | "list" | "router" | "conversation" | "panel" | "worker" | "preview" | "files" | "settings:mobile" | `settings:${SettingsSurface}`;
 
 function createSurface() {

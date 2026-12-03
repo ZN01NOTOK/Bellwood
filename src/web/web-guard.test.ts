@@ -4,6 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import { VENDOR_LIST } from "../vendors/registry.ts";
+import { buttonVariants } from "./ui/button.tsx";
 
 const WEB_DIR = resolve("src/web");
 // Common CSS/UI terms (`cursor`, `pi`) would false-positive unquoted, so they are guarded when quoted.
@@ -633,6 +634,19 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
   return hits;
 }
 
+const FORBIDDEN_BRIGHT_RED_RE =
+  /#(?:d92d20|feeeec|dc2626|ef4444|b91c1c|f43f5e|e11d48|ff0000|f00|c4281c|e02424|ff3b30)(?![0-9a-f])|\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|decoration)-red-\d{2,3}\b|\bbtn-solid\b/i;
+
+function findForbiddenBrightRed(file: string, source: string, isCss: boolean): string[] {
+  const cleaned = isCss ? stripCssComments(source) : stripComments(source);
+  const hits: string[] = [];
+  cleaned.split("\n").forEach((line, index) => {
+    const match = FORBIDDEN_BRIGHT_RED_RE.exec(line);
+    if (match !== null) hits.push(`${file}:${index + 1}: ${match[0]}`);
+  });
+  return hits;
+}
+
 describe("web-guard：src/web 代码守卫", () => {
   const files = collectSourceFiles(WEB_DIR);
   const cssFiles = collectCssFiles(WEB_DIR);
@@ -865,5 +879,57 @@ describe("web-guard：src/web 代码守卫", () => {
       const e = <button className="focus-visible:outline-solid focus-visible:outline-2" />;
     `;
     expect(findOutlineFocusConflicts("bad.tsx", bad).map((h) => h.line)).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  it("permanently bans #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons", () => {
+    const hits: string[] = [];
+    for (const file of files) {
+      hits.push(...findForbiddenBrightRed(relative(WEB_DIR, file), readFileSync(file, "utf8"), false));
+    }
+    for (const file of cssFiles) {
+      hits.push(...findForbiddenBrightRed(relative(WEB_DIR, file), readFileSync(file, "utf8"), true));
+    }
+    expect(hits).toEqual([]);
+
+    const destructiveClasses = buttonVariants({ variant: "destructive" }).split(/\s+/);
+    expect(destructiveClasses).toEqual(
+      expect.arrayContaining([
+        "border",
+        "border-danger-line",
+        "bg-danger-soft",
+        "text-danger",
+        "hover:bg-danger-hover",
+        "active:bg-danger-press",
+      ]),
+    );
+    expect(destructiveClasses).not.toContain("bg-danger");
+    expect(destructiveClasses).not.toContain("btn-solid");
+    expect(destructiveClasses).not.toContain("text-primary-foreground");
+    expect(destructiveClasses).not.toContain("text-white");
+
+    expect(findForbiddenBrightRed("ok.css", "--danger: #9c3b2e;\n--danger-soft: #f6ebe7;", true)).toEqual([]);
+    expect(
+      findForbiddenBrightRed(
+        "bad.tsx",
+        [
+          'const a = "#D92D20";',
+          'const b = "#feeeec";',
+          'const c = "#dc2626";',
+          'const d = "#ef4444";',
+          'const e = "#b91c1c";',
+          'const f = "bg-red-600 text-white";',
+          'const g = "btn-solid bg-danger";',
+        ].join("\n"),
+        false,
+      ),
+    ).toEqual([
+      "bad.tsx:1: #D92D20",
+      "bad.tsx:2: #feeeec",
+      "bad.tsx:3: #dc2626",
+      "bad.tsx:4: #ef4444",
+      "bad.tsx:5: #b91c1c",
+      "bad.tsx:6: bg-red-600",
+      "bad.tsx:7: btn-solid",
+    ]);
   });
 });

@@ -1,6 +1,7 @@
 import {
   MAX_NAME_CHARS,
   PM_ARCHIVE_RETENTION_MS,
+  PRODUCT_NAME,
   truncateChars,
   WORKER_LINE_SUMMARY_CHARS,
   type PersonaChange,
@@ -10,7 +11,7 @@ import {
   type WorkerLineStatus,
 } from "../shared/index.ts";
 import type { ModelCatalog } from "../shared/vendors.ts";
-import { GENERIC_ERROR_TEXT } from "../shared/errors.ts";
+import { API_ERRORS, GENERIC_ERROR_TEXT, LOCAL_ERRORS, type ErrorCode } from "../shared/errors.ts";
 import { ApiError } from "./client.ts";
 import { formatCount } from "../shared/count-format.ts";
 
@@ -123,6 +124,87 @@ export interface ErrorInfo {
 export function errorText(err: unknown): ErrorInfo {
   if (err instanceof ApiError) return { text: err.message, ...(err.hint === undefined ? {} : { hint: err.hint }), raw: err.raw };
   return { text: GENERIC_ERROR_TEXT, raw: err instanceof Error ? err.message : "" };
+}
+
+const WEB_ERROR_TEXT: Readonly<Record<ErrorCode, string>> = {
+  invalid: "Invalid request",
+  not_found: "Item not found. Refresh the page and try again",
+  forbidden: "You don't have permission for this action",
+  conflict: "State changed. Refresh the page and try again",
+  unauthorized: "Session expired. Sign in again",
+  forbidden_host: `This address can't open ${PRODUCT_NAME}. Open it from the local ${PRODUCT_NAME} address`,
+  forbidden_origin: `Blocked cross-origin request. Perform this action inside ${PRODUCT_NAME}`,
+  forbidden_identity: "This device belongs to another account",
+  forbidden_peer: "Another computer can't call this endpoint",
+  peer_unauthorized: "This computer isn't paired or was removed. Pair it again in Computers",
+  device_not_found: "Computer not found. Refresh the list in Computers",
+  device_offline: "Can't reach this computer. Check that it's powered on and online",
+  too_large: "Content is too large to send",
+  busy: "Too busy right now. Try again shortly",
+  unavailable: "This computer doesn't support this action",
+  git_failed: "Git command failed. Try again",
+  internal: "Unexpected daemon error. Try again or check the daemon log",
+  shutting_down: "Daemon is shutting down. Try again after it restarts",
+  network: "Can't reach the daemon. Check that it's running",
+  timeout: "Request timed out. Check your connection and try again",
+  port_in_use: "Port is already in use",
+  bad_port: "Invalid port number",
+  ledger_locked: "Database is locked by another process",
+  socket_path_too_long: "Socket path is too long",
+  sandbox_unavailable: "OS sandbox is unavailable on this computer",
+};
+
+const TRANSPORT_OR_DEVICE_CODES = new Set<ErrorCode>([
+  "network",
+  "timeout",
+  "device_not_found",
+  "device_offline",
+  "unauthorized",
+  "peer_unauthorized",
+  "forbidden_origin",
+  "forbidden_host",
+]);
+const LEGACY_TEXT_TO_CODE = new Map<string, ErrorCode>([
+  ...Object.entries(API_ERRORS).map(([code, entry]) => [entry.text, code as ErrorCode] as const),
+  ...Object.entries(LOCAL_ERRORS).map(([code, entry]) => [entry.text, code as ErrorCode] as const),
+]);
+const CODE_ONLY_ERROR_RE = /^[a-z_]+$/;
+const HTML_OR_JSON_ERROR_RE = /^(?:<!doctype\b|<html\b|[[{])/i;
+
+export function webErrorText(err: unknown): ErrorInfo {
+  if (err instanceof ApiError) {
+    const raw = err.raw.trim();
+    const codeFromLegacyText = LEGACY_TEXT_TO_CODE.get(raw) ?? null;
+    const effectiveCode = err.code ?? codeFromLegacyText;
+    const isReadableDetail =
+      raw !== "" &&
+      !CODE_ONLY_ERROR_RE.test(raw) &&
+      !HTML_OR_JSON_ERROR_RE.test(raw) &&
+      codeFromLegacyText === null;
+    if (isReadableDetail && (effectiveCode === null || !TRANSPORT_OR_DEVICE_CODES.has(effectiveCode))) {
+      return { text: raw, raw: err.raw };
+    }
+    if (effectiveCode !== null) {
+      return { text: WEB_ERROR_TEXT[effectiveCode], raw: err.raw };
+    }
+    return {
+      text: err.status > 0 ? `Request failed (${err.status})` : "Something went wrong",
+      raw: err.raw,
+    };
+  }
+  const raw = err instanceof Error ? err.message : "";
+  return { text: raw.trim() !== "" ? raw.trim() : "Something went wrong", raw };
+}
+
+const LEGACY_MIDDLE_DOT = String.fromCharCode(0xb7);
+
+export function splitAccountSummaryParts(summary: string): readonly string[] {
+  if (!summary.includes(LEGACY_MIDDLE_DOT)) return [summary];
+  const parts = summary
+    .split(LEGACY_MIDDLE_DOT)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  return parts.length > 0 ? parts : [summary.replaceAll(LEGACY_MIDDLE_DOT, " ").trim()];
 }
 
 export class ErrorNotice extends Error {

@@ -10,7 +10,7 @@ export const buttonVariants = cva(
       variant: {
         default: "btn-pastel disabled:opacity-100",
         destructive:
-          "btn-solid bg-danger text-primary-foreground disabled:border-border disabled:bg-send-disabled disabled:text-muted-foreground disabled:opacity-100",
+          "border border-danger-line bg-danger-soft text-danger hover:bg-danger-hover active:bg-danger-press disabled:border-border disabled:bg-send-disabled disabled:text-muted-foreground disabled:opacity-100",
         outline: "btn-raised",
         ghost: "text-muted-foreground hover:bg-hover hover:text-foreground active:bg-[rgb(110_74_0_/_0.08)] aria-expanded:bg-hover aria-expanded:text-foreground",
         slot: "btn-honey",

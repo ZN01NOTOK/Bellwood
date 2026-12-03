@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp, ExternalLink, Loader2 } from "../ui/icons.ts";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DeviceId, MeshApprovalView, MeshDeviceView, RelayConnectionState } from "../../shared/index.ts";
 import { platformLabel } from "../devices.ts";
 import { movePriority, useAccount } from "../settings-model.ts";
+import type { RelayDraftApi } from "../settings-drafts.ts";
 import { Button } from "../ui/button.tsx";
 import { Input } from "../ui/input.tsx";
 import { PlatformIcon } from "./DeviceBadges.tsx";
@@ -57,29 +58,53 @@ function ApprovalRow({ account, approval, joining }: { account: Account; approva
   );
 }
 
-function SignInRow({ account, lastError }: { account: Account; lastError: string | null }) {
-  const [relayUrl, setRelayUrl] = useState("");
-  const [custom, setCustom] = useState(false);
+function SignInRow({ account, lastError, draft }: { account: Account; lastError: string | null; draft?: RelayDraftApi }) {
+  const [localUrl, setLocalUrl] = useState("");
+  const [localCustom, setLocalCustom] = useState(false);
+  const custom = draft ? draft.open : localCustom;
+  const setCustom = draft ? draft.setOpen : setLocalCustom;
+  const relayUrl = draft ? draft.url : localUrl;
+  const setRelayUrl = draft ? draft.setUrl : setLocalUrl;
+  const relayInputId = useId();
+  const signInError = account.error ?? lastError;
+
+  const submitSignIn = () => {
+    if (account.busy !== null) return;
+    void account.signIn(custom && relayUrl.trim() !== "" ? relayUrl.trim() : undefined).then((ok) => {
+      if (ok) draft?.reset();
+    });
+  };
+
   return (
-    <>
-      <SettingsRow label="GitHub" error={account.error ?? lastError}>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        submitSignIn();
+      }}
+    >
+      <SettingsRow label="GitHub" error={!custom ? signInError : null}>
         {() => (
-          <span className="info-actions justify-end pointer-coarse:gap-y-3.5">
-            <InfoAction aria-expanded={custom} onClick={() => setCustom((v) => !v)}>
-              Relay…
+          <span className="info-actions justify-end py-0.5 pointer-coarse:gap-y-2.5">
+            <InfoAction aria-expanded={custom} onClick={() => setCustom(!custom)}>
+              {custom ? "Default relay" : "Relay…"}
             </InfoAction>
-            <Button size="sm" className="h-7" disabled={account.busy !== null} onClick={() => void account.signIn(custom && relayUrl.trim() !== "" ? relayUrl.trim() : undefined)}>
-              {account.busy === "login" && <Loader2 aria-hidden="true" />}
-              Sign in with GitHub
-            </Button>
+            {!custom && (
+              <Button type="submit" size="sm" className="h-7" disabled={account.busy !== null}>
+                {account.busy === "login" && <Loader2 aria-hidden="true" />}
+                Sign in with GitHub
+              </Button>
+            )}
           </span>
         )}
       </SettingsRow>
       {custom && (
-        <SettingsRow label="Relay URL" wide>
-          {(id) => (
+        <div className="grid grid-cols-1 gap-3 pt-2 pb-1">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+            <label htmlFor={relayInputId} className="shrink-0 text-minor text-foreground">
+              Relay URL
+            </label>
             <Input
-              id={id}
+              id={relayInputId}
               type="url"
               inputMode="url"
               autoCapitalize="none"
@@ -87,13 +112,25 @@ function SignInRow({ account, lastError }: { account: Account; lastError: string
               spellCheck={false}
               value={relayUrl}
               placeholder="https://relay.example.com"
-              className="h-7.5 text-minor sm:w-64"
+              className="h-7.5 w-full text-minor sm:w-64"
               onChange={(e) => setRelayUrl(e.target.value)}
             />
-          )}
-        </SettingsRow>
+          </div>
+          {signInError && <RowError error={signInError} />}
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              size="sm"
+              className="h-7 max-sm:h-11 max-sm:w-full"
+              disabled={account.busy !== null}
+            >
+              {account.busy === "login" && <Loader2 aria-hidden="true" />}
+              Sign in with GitHub
+            </Button>
+          </div>
+        </div>
       )}
-    </>
+    </form>
   );
 }
 
@@ -145,7 +182,7 @@ function PriorityGroup({
   );
 }
 
-export function AccountSettings() {
+export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
   const account = useAccount();
   const { status } = account;
   if (status === null) {
@@ -158,7 +195,7 @@ export function AccountSettings() {
   if (status.state === "signed_out") {
     return (
       <SettingsGroup title="Account">
-        <SignInRow account={account} lastError={status.lastError} />
+        <SignInRow account={account} lastError={status.lastError} draft={draft} />
       </SettingsGroup>
     );
   }

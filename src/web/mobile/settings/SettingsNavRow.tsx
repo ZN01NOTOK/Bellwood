@@ -1,8 +1,7 @@
 import { ChevronRight } from "../../ui/icons.ts";
 import { useId, type ReactNode } from "react";
-import type { ErrorLike } from "../../format.ts";
 import { cn } from "../../lib/utils.ts";
-import { INFO_ROW, RowError } from "../../components/SettingsList.tsx";
+import { INFO_ROW } from "../../components/SettingsList.tsx";
 import { Switch } from "../../ui/switch.tsx";
 
 const ROW_ICON = "flex shrink-0 text-muted-foreground [&_svg]:size-4";
@@ -79,19 +78,6 @@ export function SwitchRow({
         {detail && <div className="text-xs leading-snug text-muted-foreground">{detail}</div>}
       </div>
       <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
-    </div>
-  );
-}
-
-export function FieldBlock({ label, error, bare = false, children }: { label: string; error?: ErrorLike | null; bare?: boolean; children: (id: string) => ReactNode }) {
-  const id = useId();
-  return (
-    <div className={cn("grid grid-cols-1 gap-1.5", !bare && "py-1.5")}>
-      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">
-        {label}
-      </label>
-      {children(id)}
-      {error && <RowError error={error} />}
     </div>
   );
 }

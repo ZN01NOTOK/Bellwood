@@ -9,6 +9,7 @@ import {
   vendorLabel,
   type BrowserSessionInfo,
   type DeviceInfo,
+  type ProviderStatusItem,
   type ProvidersStatusResponse,
   type UpdateStatus,
   type VendorSyncPreviewResponse,
@@ -315,18 +316,25 @@ describe("子页", () => {
     api.install();
     renderSettings("#/settings/vendor-sync");
     expect(api.calls).toEqual([]);
+    expect(screen.queryByText("Merge MCP servers and skills across installed providers")).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
     const mcp = await screen.findByRole("region", { name: "MCP servers" });
     expect(screen.getByRole("region", { name: "Skills" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Cloud connectors" })).toHaveTextContent("Not syncable");
-    expect(within(mcp).getByText("Codex")).toBeInTheDocument();
+    expect(within(mcp).getByText("Add to Codex")).toBeInTheDocument();
+    expect(within(mcp).queryByText("npx -y @upstash/context7-mcp")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     const linear = within(mcp).getByRole("switch", { name: "linear" });
     fireEvent.click(linear);
     expect(linear).toHaveAttribute("aria-checked", "false");
-    expect(within(mcp).getByText("Unchecked — will be removed")).toBeInTheDocument();
+    expect(within(mcp).getByText("Remove on sync")).toHaveClass("text-danger");
     fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    const mobileCancel = screen.getByRole("button", { name: "Cancel" });
+    const mobileConfirm = screen.getByRole("button", { name: "Remove & sync" });
+    expect(mobileCancel.compareDocumentPosition(mobileConfirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mobileCancel.className.split(/\s+/)).not.toContain("btn-raised");
+    fireEvent.click(mobileConfirm);
     await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
     expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)[0]!.body).toEqual({
       selectedMcpKeys: ["context7"],
@@ -377,15 +385,20 @@ describe("子页", () => {
     const mcp = await screen.findByRole("region", { name: "MCP servers" });
     const sw = within(mcp).getByRole("switch", { name: "node_repl" });
     expect(sw).toHaveAttribute("aria-checked", "false");
-    expect(within(mcp).getByText("From Codex")).toBeInTheDocument();
-    expect(within(mcp).getByText("ChatGPT app")).toBeInTheDocument();
-    expect(within(mcp).queryByText("Unchecked — will be removed")).toBeNull();
+    expect(within(mcp).getByText("Not synced (ChatGPT app)")).toBeInTheDocument();
+    expect(within(mcp).queryByText("From Codex, ChatGPT app")).toBeNull();
+    fireEvent.click(within(mcp).getByRole("button", { name: /node_repl/ }));
+    expect(within(mcp).getByText("From Codex, ChatGPT app")).toBeInTheDocument();
     expect(within(mcp).getByText("Synced")).toBeInTheDocument();
     expect(within(mcp).queryByText("Add")).toBeNull();
 
     fireEvent.click(sw);
     expect(sw).toHaveAttribute("aria-checked", "true");
+    expect(within(mcp).getByText("Add to Claude Code")).toBeInTheDocument();
     expect(within(mcp).getByText("Add")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync" })).toBeEnabled();
+    fireEvent.click(sw);
+    expect(screen.getByRole("button", { name: "Sync" })).toBeDisabled();
   });
 
   describe("电脑", () => {
@@ -405,7 +418,11 @@ describe("子页", () => {
       open();
       fireEvent.click(screen.getByRole("button", { name: /Tokyo/ }));
       let drawer = await screen.findByRole("dialog", { name: "Tokyo" });
-      fireEvent.click(within(drawer).getByRole("button", { name: "Rename…" }));
+      const renameRow = within(drawer).getByRole("button", { name: "Rename…" });
+      expect(renameRow).toHaveAttribute("data-slot", "settings-nav-row");
+      expect(renameRow.className).toContain("h-11");
+      expect(renameRow.className).not.toContain("btn-raised");
+      fireEvent.click(renameRow);
       const input = within(drawer).getByRole("textbox", { name: "Computer name" });
       fireEvent.change(input, { target: { value: "Tokyo box" } });
       fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
@@ -415,10 +432,16 @@ describe("子页", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Tokyo/ }));
       drawer = await screen.findByRole("dialog", { name: "Tokyo" });
-      fireEvent.click(within(drawer).getByRole("button", { name: "Remove computer…" }));
+      const removeRow = within(drawer).getByRole("button", { name: "Remove computer…" });
+      expect(removeRow).toHaveAttribute("data-slot", "settings-nav-row");
+      expect(removeRow.className).toContain("h-11");
+      expect(removeRow.className).not.toContain("btn-raised");
+      fireEvent.click(removeRow);
       const remove = within(drawer).getByRole("button", { name: "Remove" });
-      expect(remove.className).toContain("bg-danger");
-      expect(remove.className).toContain("h-11");
+      const removeClasses = remove.className.split(/\s+/);
+      expect(removeClasses).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line", "h-11"]));
+      expect(removeClasses).not.toContain("bg-danger");
+      expect(removeClasses).not.toContain("btn-solid");
       expect(within(drawer).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
       fireEvent.click(remove);
       await waitFor(() => expect(calls).toContainEqual({ method: "DELETE", path: `/api/devices/${TOKYO_ID}`, body: undefined }));
@@ -588,18 +611,20 @@ describe("子页", () => {
     await act(() => vi.advanceTimersByTimeAsync(PROVIDER_ACTIVE_POLL_MS * 3));
     expect(api.callsTo("GET", /^\/api\/providers$/)).toHaveLength(getCountOnHome);
 
-    // 重新进入 #/settings/providers，点 Sign in… 拉起底部抽屉保存 API Key
+    // 重新进入 #/settings/providers，点 Sign in… 页内钻取保存 API Key（无底部抽屉）
     fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
     const row0Again = await screen.findByTestId(`provider-row-${v0}`);
     fireEvent.click(within(row0Again).getByRole("button", { name: /Sign in/ }));
-    const drawer = await screen.findByRole("dialog", { name: `Sign in to ${vendorLabel(v0)}` });
-    const keyInput = within(drawer).getByPlaceholderText("sk-...");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Providers" })).toBeInTheDocument();
+    const detail = await screen.findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    const keyInput = within(detail).getByPlaceholderText("sk-...");
     expect(keyInput.className).toContain("h-11");
     expect(keyInput.className).toContain("w-full");
     expect(keyInput).toHaveAttribute("autocapitalize", "none");
     expect(keyInput).toHaveAttribute("autocorrect", "off");
     expect(keyInput).toHaveAttribute("spellcheck", "false");
-    const saveBtn = within(drawer).getByRole("button", { name: "Save" });
+    const saveBtn = within(detail).getByRole("button", { name: "Save" });
     expect(saveBtn.className).toContain("h-11");
     expect(saveBtn.className).toContain("w-full");
     expect(saveBtn).toBeDisabled();
@@ -607,12 +632,254 @@ describe("子页", () => {
     fireEvent.change(keyInput, { target: { value: "sk-mobile-test" } });
     fireEvent.click(saveBtn);
     await waitFor(() => expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/api-key$`))).toHaveLength(1));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: `Sign in to ${vendorLabel(v0)}` })).toBeNull());
 
     // 回到一级主页，摘要已变为 "1 ready" 且琥珀点消失
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^Providers/ })).toHaveTextContent("1 ready"));
     expect(screen.queryByTestId("providers-attention")).toBeNull();
+  });
+
+  it("scanning in Vendor sync and navigating back to Providers does not hijack Providers into Vendor sync", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    api.providersStatus = () => ({
+      status: 200,
+      body: {
+        platform: "darwin",
+        gitInstalled: true,
+        canInstallGit: false,
+        gitJob: null,
+        providers: [
+          {
+            vendor: v0,
+            label: vendorLabel(v0),
+            installed: true,
+            version: "2.1.333",
+            availability: "available",
+            accountSummary: "alice@example.com",
+            canInstall: false,
+            canUpdate: true,
+            canSignOut: true,
+            authMethods: [],
+            job: null,
+            authFlow: null,
+          },
+        ],
+      },
+    });
+    let resolveDelayedScan: ((value: { status: number; body: VendorSyncPreviewResponse }) => void) | null = null;
+    const samplePreview: VendorSyncPreviewResponse = {
+      scannedAt: 1,
+      truncated: false,
+      mcpServers: [
+        {
+          key: "context7",
+          name: "context7",
+          transport: "stdio",
+          maskedTarget: "npx -y @upstash/context7-mcp",
+          maskedAuth: [],
+          usesMcpRemoteBridge: false,
+          vendors: [{ vendor: "claude", label: "Claude Code", status: "present" }],
+        },
+      ],
+      skills: [],
+      nonSyncable: [],
+    };
+    api.vendorSyncPreview = () => ({ status: 200, body: samplePreview });
+    api.install();
+
+    renderSettings("#/settings");
+    fireEvent.click(screen.getByRole("button", { name: /Vendor sync/ }));
+    expect(location.hash).toBe("#/settings/vendor-sync");
+    fireEvent.click(await screen.findByRole("button", { name: "Scan…" }));
+    expect(await screen.findByRole("region", { name: "MCP servers" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
+    expect(location.hash).toBe("#/settings/providers");
+
+    expect(await screen.findByTestId(`provider-row-${v0}`)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Providers" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Vendor sync" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("button", { name: /Vendor sync/ }));
+    expect(await screen.findByRole("region", { name: "MCP servers" })).toBeInTheDocument();
+
+    api.vendorSyncPreview = () =>
+      new Promise((resolve) => {
+        resolveDelayedScan = resolve;
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
+    expect(await screen.findByTestId(`provider-row-${v0}`)).toBeVisible();
+
+    await act(async () => {
+      resolveDelayedScan?.({ status: 200, body: { ...samplePreview, scannedAt: 2 } });
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Providers" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Vendor sync" })).toBeNull();
+  });
+
+  it("renders non-overlapping mobile Providers headers across root, Account, direct Sign in, and Switch account", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const v1 = AGENT_VENDORS[1]!;
+    api.providersStatus = () => ({
+      status: 200,
+      body: {
+        platform: "darwin",
+        gitInstalled: true,
+        canInstallGit: false,
+        gitJob: null,
+        providers: [
+          {
+            vendor: v0,
+            label: "GitHub Copilot",
+            installed: true,
+            version: "1.0.0",
+            availability: "available",
+            accountSummary: "octocat@github.com",
+            canInstall: false,
+            canUpdate: true,
+            canSignOut: true,
+            authMethods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "none" }],
+            job: null,
+            authFlow: null,
+          },
+          {
+            vendor: v1,
+            label: "GitHub Copilot Enterprise",
+            installed: true,
+            version: "1.0.0",
+            availability: "signed_out",
+            accountSummary: null,
+            canInstall: false,
+            canUpdate: false,
+            canSignOut: false,
+            authMethods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "none" }],
+            job: null,
+            authFlow: null,
+          },
+        ],
+      },
+    });
+    api.install();
+
+    renderSettings("#/settings/providers");
+    await screen.findByTestId(`provider-row-${v0}`);
+
+    const rootHeader = screen.getByRole("heading", { level: 1, name: "Providers" }).closest("header")!;
+    expect(rootHeader.className).toContain("grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)]");
+    const rootBack = within(rootHeader).getByRole("button", { name: "Settings" });
+    expect(rootBack.parentElement!.className).toContain("max-w-full");
+    expect(rootBack.className).toContain("min-w-0");
+
+    fireEvent.click(within(screen.getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    const accountTitle = await screen.findByRole("heading", { level: 1, name: "GitHub Copilot" });
+    const accountHeader = accountTitle.closest("header")!;
+    expect(accountHeader.className).not.toContain("grid-cols-[1fr_minmax(0,auto)_1fr]");
+    expect(accountHeader.className).toContain("flex");
+    expect(accountTitle.className).toContain("min-w-0");
+    expect(accountTitle.className).toContain("truncate");
+    const accountBack = within(accountHeader).getByRole("button", { name: "Providers" });
+    expect(accountBack.className).toContain("min-w-0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch account" }));
+    const switchTitle = await screen.findByRole("heading", { level: 1, name: "Sign in" });
+    const switchHeader = switchTitle.closest("header")!;
+    expect(switchHeader.className).toContain("flex");
+    expect(switchTitle.className).toContain("shrink-0");
+    const switchBack = within(switchHeader).getByRole("button", { name: "GitHub Copilot" });
+    expect(switchBack.className).toContain("min-w-0");
+    expect(switchBack.className).toContain("shrink");
+
+    fireEvent.click(switchBack);
+    fireEvent.click(await screen.findByRole("button", { name: "Providers" }));
+    fireEvent.click(within(screen.getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const directTitle = await screen.findByRole("heading", { level: 1, name: "Sign in to GitHub Copilot Enterprise" });
+    const directHeader = directTitle.closest("header")!;
+    expect(directHeader.className).toContain("flex");
+    expect(directTitle.className).toContain("min-w-0");
+    expect(directTitle.className).toContain("flex-1");
+    expect(directTitle.className).toContain("truncate");
+    expect(within(directHeader).getByRole("button", { name: "Providers" }).className).toContain("min-w-0");
+  });
+
+  it("cancels in-flight mobile OAuth start without opening the browser after leaving Providers", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const baseItem: ProviderStatusItem = {
+      vendor: v0,
+      label: vendorLabel(v0),
+      installed: true,
+      version: "1.0.0",
+      availability: "signed_out",
+      accountSummary: null,
+      canInstall: false,
+      canUpdate: false,
+      canSignOut: false,
+      authMethods: [{ id: "browser", kind: "browser_oauth", label: "Browser", manualInput: "none" }],
+      job: null,
+      authFlow: null,
+    };
+    api.providersStatus = () => ({
+      status: 200,
+      body: { platform: "darwin", gitInstalled: true, canInstallGit: false, gitJob: null, providers: [baseItem] },
+    });
+    let resolveStart!: (res: { status: number; body: ProviderStatusItem }) => void;
+    api.providerAuthStart = () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      });
+    api.providerAuthCancel = () => ({ status: 200, body: baseItem });
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    renderSettings("#/settings");
+    fireEvent.click(screen.getByRole("button", { name: /^Providers/ }));
+    fireEvent.click(within(await screen.findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Sign in/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue in browser" }));
+
+    act(() => {
+      history.replaceState(null, "", "/#/settings");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible());
+
+    await act(async () => {
+      resolveStart({
+        status: 200,
+        body: {
+          ...baseItem,
+          authFlow: {
+            flowId: "flow-mobile-leave",
+            methodId: "browser",
+            phase: "waiting_browser",
+            authorizeUrl: "https://example.test/mobile-leave",
+            verificationUrl: null,
+            userCode: null,
+            manualInput: "none",
+            ownedByOtherClient: false,
+            error: null,
+            expiresAt: Date.now() + 300_000,
+          },
+        },
+      });
+    });
+
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(api.callsTo("POST", new RegExp(`^/api/providers/${v0}/auth/cancel$`)).map((c) => c.body)).toContainEqual({
+        flowId: "flow-mobile-leave",
+      }),
+    );
   });
 });
 
@@ -708,5 +975,57 @@ describe("Updates page", () => {
     expect(location.hash).toBe("#/settings/resources");
     expect(await screen.findByRole("heading", { level: 1, name: "Resources" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Needs review" })).toBeInTheDocument();
+  });
+
+  it("P1-2 mobile: Vendor sync switches top button to Rescan after scan, updates badges on toggle-off, and confirms before destructive Sync", async () => {
+    const api = new FakeApi(makeSnapshot({}));
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: {
+        scannedAt: 1,
+        truncated: false,
+        mcpServers: [
+          {
+            key: "filesystem",
+            name: "filesystem",
+            transport: "stdio",
+            maskedTarget: "npx -y @modelcontextprotocol/server-filesystem /tmp/workspace",
+            maskedAuth: [],
+            usesMcpRemoteBridge: false,
+            vendors: [
+              { vendor: "claude", label: "Claude Code", status: "will_add" },
+              { vendor: "codex", label: "Codex", status: "present" },
+            ],
+          },
+        ],
+        skills: [],
+        nonSyncable: [],
+      },
+    });
+    api.install();
+    renderSettings("#/settings/vendor-sync");
+    fireEvent.click(screen.getByRole("button", { name: "Scan…" }));
+    const mcp = await screen.findByRole("region", { name: "MCP servers" });
+    expect(screen.getByRole("button", { name: "Rescan" })).toBeInTheDocument();
+    expect(mcp.querySelector(".break-all")).toBeNull();
+
+    fireEvent.click(within(mcp).getByRole("switch", { name: "filesystem" }));
+    expect(within(mcp).getByText("Remove from Codex")).toHaveClass("text-danger");
+    fireEvent.click(within(mcp).getByRole("button", { name: /filesystem/ }));
+    expect(within(mcp).getByText("Remove")).toBeInTheDocument();
+    expect(within(mcp).queryByText("Synced")).toBeNull();
+    expect(within(mcp).queryByText("Add")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(0);
+    const confirmBtn = screen.getByRole("button", { name: "Remove & sync" });
+    expect(confirmBtn.className.split(/\s+/)).toEqual(expect.arrayContaining(["bg-danger-soft", "text-danger", "border-danger-line"]));
+    expect(confirmBtn.className.split(/\s+/)).not.toContain("bg-danger");
+    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
+    expect(cancelBtn.compareDocumentPosition(confirmBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cancelBtn.className.split(/\s+/)).not.toContain("btn-raised");
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(api.callsTo("POST", /^\/api\/vendor-sync\/apply$/)).toHaveLength(1));
   });
 });

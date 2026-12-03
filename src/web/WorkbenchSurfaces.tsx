@@ -17,6 +17,7 @@ import { AccentScope } from "./lib/accent-scope.tsx";
 import { failingHealthForConversation, pendingOf, visibleSessionOf } from "./selectors.ts";
 import { railComputerKeyOrFallback } from "./shell-actions.ts";
 import { ROUTER_DRAFT_KEY } from "./shell-model.ts";
+import type { RelayDraftApi } from "./settings-drafts.ts";
 import { Surface } from "./shell-surfaces.tsx";
 import { surfaceSetOf } from "./surface-set.ts";
 import { useUnsavedGuard } from "./unsaved-guard.tsx";
@@ -49,6 +50,7 @@ interface WorkbenchSurfacesProps {
   mobile: boolean;
   chrome: SurfaceChrome;
   sideChat: SideChatNavigation;
+  relayDraft?: RelayDraftApi;
   onManageLocalProviders: () => void;
   onManageCurrentProviders: () => void;
 }
@@ -197,7 +199,7 @@ function useNotices(model: ShellModel, c: ShellContent, id: number | null, onMan
   );
 }
 
-export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
+export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat, relayDraft, onManageLocalProviders, onManageCurrentProviders }: WorkbenchSurfacesProps) {
   const { current, fleet, navigation, state } = model;
   const { guard } = useUnsavedGuard();
   const { nav } = navigation;
@@ -342,7 +344,7 @@ export function WorkbenchSurfaces({ model, content: c, mobile, chrome, sideChat,
       )}
       {set.settings.includes("account") && (
         <Surface id="settings:account">
-          <AccountSettings />
+          <AccountSettings draft={relayDraft} />
         </Surface>
       )}
     </>

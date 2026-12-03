@@ -171,6 +171,17 @@ describe("zone palette and contrast (styles.css, docs/ui-standard.md sections 2.
     const sources = readdirSync("src/web", { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".tsx") && !f.includes(".test."));
     for (const file of sources) expect(readFileSync(`src/web/${file}`, "utf8"), file).not.toContain("text-caution");
   });
+
+  it("keeps muted brick --danger readable on white, paper, and all opaque destructive button surfaces", () => {
+    const danger = token("danger");
+    expect(danger).toBe("#9c3b2e");
+    expect(token("danger-soft")).toBe("#f6ebe7");
+    expect(contrastRatio(danger, WHITE)).toBeGreaterThanOrEqual(6.4);
+    expect(contrastRatio(danger, token("panel"))).toBeGreaterThanOrEqual(4.5);
+    for (const surface of ["danger-soft", "danger-hover", "danger-press"] as const) {
+      expect(contrastRatio(danger, token(surface)), surface).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 });
 
 function parseCssCustomProps(blockBody: string): Record<string, string> {

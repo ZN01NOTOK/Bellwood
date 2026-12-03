@@ -87,6 +87,7 @@ export function SettingsRow({
   detail,
   icon,
   error,
+  selected,
   wide,
   stacked,
   children,
@@ -96,6 +97,7 @@ export function SettingsRow({
   detail?: ReactNode;
   icon?: ReactNode;
   error?: ErrorLike | null;
+  selected?: boolean;
   wide?: boolean;
   stacked?: boolean;
   children: (id: string) => ReactNode;
@@ -109,6 +111,7 @@ export function SettingsRow({
   return (
     <div
       data-slot="settings-row"
+      data-selected={selected || undefined}
       className={cn(
         INFO_ROW,
         "flex-wrap justify-between gap-x-4",

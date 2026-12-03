@@ -29,8 +29,8 @@ export function InfoTabs<T extends string>({
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         <TabsList aria-label={label} className="info-tabs min-w-0 flex-auto">
           {options.map((o) => (
-            <TabsTrigger key={o.value} value={o.value} title={o.label} className="info-tab touch-target min-w-0">
-              <span className="truncate">{o.label}</span>
+            <TabsTrigger key={o.value} value={o.value} title={o.label} className="info-tab touch-target shrink-0 whitespace-nowrap">
+              <span>{o.label}</span>
             </TabsTrigger>
           ))}
         </TabsList>

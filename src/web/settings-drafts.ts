@@ -1,21 +1,109 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 
-interface ProviderSheet {
-  deviceKey: DeviceKey;
-  vendor: AgentVendor;
-  mode: "signin" | "account";
+export interface ProviderSheetTarget {
+  readonly id: number;
+  readonly deviceKey: DeviceKey;
+  readonly vendor: AgentVendor;
+  readonly mode?: ProviderSheet["mode"];
+}
+
+type ProviderSheetInput =
+  | {
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "account";
+    }
+  | {
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "signin";
+      returnToAccount: boolean;
+    };
+
+type ProviderSheet =
+  | {
+      readonly id: number;
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "account";
+    }
+  | {
+      readonly id: number;
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "signin";
+      returnToAccount: boolean;
+    };
+
+export function matchesProviderSheet(sheet: ProviderSheet | null, target: ProviderSheetTarget): boolean {
+  return (
+    sheet !== null &&
+    sheet.id === target.id &&
+    sheet.deviceKey === target.deviceKey &&
+    sheet.vendor === target.vendor &&
+    (target.mode === undefined || sheet.mode === target.mode)
+  );
 }
 
 export function useProviderSheet() {
-  const [sheet, open] = useState<ProviderSheet | null>(null);
-  const setMode = useCallback((mode: ProviderSheet["mode"]) => {
-    open((current) => current === null || current.mode === mode ? current : { ...current, mode });
+  const [sheet, setSheet] = useState<ProviderSheet | null>(null);
+  const sheetRef = useRef<ProviderSheet | null>(null);
+  const nextIdRef = useRef(0);
+
+  const commit = useCallback((next: ProviderSheet | null): ProviderSheet | null => {
+    sheetRef.current = next;
+    setSheet(next);
+    return next;
   }, []);
-  const close = useCallback(() => open(null), []);
-  return useMemo(() => ({ sheet, open, setMode, close }), [sheet, setMode, close]);
+
+  const open = useCallback(
+    (next: ProviderSheetInput): ProviderSheet => {
+      const id = nextIdRef.current + 1;
+      nextIdRef.current = id;
+      const created: ProviderSheet = { ...next, id };
+      commit(created);
+      return created;
+    },
+    [commit],
+  );
+
+  const setMode = useCallback(
+    (mode: ProviderSheet["mode"], returnToAccount = false, target?: ProviderSheetTarget): ProviderSheet | null => {
+      const current = sheetRef.current;
+      if (current === null) return null;
+      if (target !== undefined && !matchesProviderSheet(current, target)) return current;
+      if (mode === "account") {
+        if (current.mode === "account") return current;
+        const id = nextIdRef.current + 1;
+        nextIdRef.current = id;
+        return commit({ id, deviceKey: current.deviceKey, vendor: current.vendor, mode: "account" });
+      }
+      if (current.mode === "signin" && current.returnToAccount === returnToAccount) return current;
+      const id = nextIdRef.current + 1;
+      nextIdRef.current = id;
+      return commit({ id, deviceKey: current.deviceKey, vendor: current.vendor, mode: "signin", returnToAccount });
+    },
+    [commit],
+  );
+
+  const close = useCallback(
+    (target?: ProviderSheetTarget): ProviderSheet | null => {
+      const current = sheetRef.current;
+      if (current === null) return null;
+      if (target !== undefined && !matchesProviderSheet(current, target)) return current;
+      return commit(null);
+    },
+    [commit],
+  );
+
+  const getCurrent = useCallback(() => sheetRef.current, []);
+
+  return useMemo(() => ({ sheet, getCurrent, open, setMode, close }), [sheet, getCurrent, open, setMode, close]);
 }
+
+export type ProviderSheetApi = ReturnType<typeof useProviderSheet>;
 
 interface ComputerRename {
   deviceKey: DeviceKey;
@@ -33,3 +121,15 @@ export function useComputerRename() {
 }
 
 export type ComputerRenameApi = ReturnType<typeof useComputerRename>;
+
+export function useRelayDraft() {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const reset = useCallback(() => {
+    setOpen(false);
+    setUrl("");
+  }, []);
+  return useMemo(() => ({ open, url, setOpen, setUrl, reset }), [open, url, reset]);
+}
+
+export type RelayDraftApi = ReturnType<typeof useRelayDraft>;

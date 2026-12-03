@@ -13,7 +13,7 @@ import { NewPmDialog } from "./components/NewPmDialog.tsx";
 import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { WorkPanelToggle } from "./components/WorkPanel.tsx";
 import type { ShellContent, ShellModel } from "./components/WorkPanelShell.tsx";
-import { useComputerRename, type ComputerRenameApi } from "./settings-drafts.ts";
+import { useComputerRename, useRelayDraft, type ComputerRenameApi } from "./settings-drafts.ts";
 import { Surface, SurfaceOutlet, SurfaceScope } from "./shell-surfaces.tsx";
 import { settingsBodies, WorkbenchSettings } from "./WorkbenchSettings.tsx";
 import { FullPage, WorkbenchSurfaces } from "./WorkbenchSurfaces.tsx";
@@ -257,11 +257,20 @@ function Workbench({
   const { route, current, state, replace, navigate } = model;
   const { guard } = useUnsavedGuard();
   const rename = useComputerRename();
+  const relayDraft = useRelayDraft();
   const settings = model.navigation.nav.settings;
-  const computersOpen = c.deviceSettings !== null && settings !== null && (settings.section === undefined || settings.section === "computers");
+  const computersDraftAlive =
+    c.deviceSettings !== null && settings !== null && (!mobile || settings.section === "computers");
   useEffect(() => {
-    if (!computersOpen || (rename.rename !== null && !c.deviceSettings?.devices.some((device) => device.key === rename.rename?.deviceKey))) rename.finish();
-  }, [computersOpen, rename, c.deviceSettings]);
+    if (!computersDraftAlive) {
+      rename.finish();
+      relayDraft.reset();
+      return;
+    }
+    if (rename.rename !== null && !c.deviceSettings?.devices.some((device) => device.key === rename.rename?.deviceKey)) {
+      rename.finish();
+    }
+  }, [computersDraftAlive, rename, relayDraft, c.deviceSettings]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const keepPanelOpen = useRef(false);
   useEffect(() => {
@@ -457,6 +466,7 @@ function Workbench({
             defaultProviderDevice={c.defaultProviderDevice}
             onOpen={c.openSettingsSection}
             onBack={model.navigation.settingsBack}
+            onClose={model.navigation.closeSettings}
             rename={rename}
           />
         </FleetLooks>
@@ -465,6 +475,7 @@ function Workbench({
         model={model}
         content={c}
         mobile={mobile}
+        relayDraft={relayDraft}
         onManageLocalProviders={openLocalProviders}
         onManageCurrentProviders={openCurrentProviders}
         sideChat={sideChat}

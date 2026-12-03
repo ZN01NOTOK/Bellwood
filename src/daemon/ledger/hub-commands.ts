@@ -32,6 +32,8 @@ import { scheduleShowIn } from "./schedule-runs.ts";
 import type { LedgerSchedules } from "./schedules.ts";
 import type { LedgerPmWatches } from "./pm-watch-commands.ts";
 import type { LedgerTaskGraphs } from "./task-graphs.ts";
+import type { LedgerWorkerRoles } from "./worker-roles.ts";
+import { runRoleHubCommand } from "./hub-role-commands.ts";
 import type { createLedgerWorkerView } from "./worker-view.ts";
 import type { LedgerWorkers } from "./workers.ts";
 import { formatHubCapabilities } from "../../shared/hub-caps.ts";
@@ -297,6 +299,7 @@ export function createLedgerHubCommands(
   router: LedgerRouter,
   taskGraphs: LedgerTaskGraphs,
   watches: LedgerPmWatches,
+  workerRoles: LedgerWorkerRoles,
   taskGraphManual: (sessionId: SessionId) => string = () => "",
   workerPlatform: string = process.platform,
 ) {
@@ -353,6 +356,8 @@ export function createLedgerHubCommands(
           change === null ? "记忆和现在一样，没有改动。" : "已改好记忆，马上生效，聊过的不会丢；用户可以在资料页撤销。";
         return { text, data: { change } };
       }
+      case "role.list": case "role.show": case "role.set": case "role.remove":
+        return runRoleHubCommand({ projects, workerRoles }, p, caller, command, args);
       case "worker.start":
         return workers.startIn(p, caller, args as HubArgs<"worker.start">, context);
       case "worker.send":

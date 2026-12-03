@@ -7,6 +7,7 @@ import { workerWorktreePath } from "../../../shared/paths.ts";
 import { UserBlockedError, userBlockerKindOf } from "../../../shared/user-blockers.ts";
 import { AGENT_VENDORS, checkEffort, checkModel, checkModelEffort, isAgentVendor, modelEffortsOf, normalizeEffortInput, splitModelEffort, type AgentVendor } from "../../../shared/vendors.ts";
 import { workerBranchName } from "../../../shared/worker.ts";
+import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { writeWorkerCapabilities } from "../capability-rows.ts";
 import { fail } from "../context.ts";
 import type { Pending } from "../context.ts";
@@ -102,6 +103,7 @@ export type NewWorkerRows = {
   inherit: InheritedWorkspace | null;
   review: boolean;
   reviewJson: string | null;
+  role?: ResolvedWorkerRole | null;
 };
 
 /** The id is needed to derive branch and directory, so insert a placeholder that satisfies the CHECK and update it right away. */
@@ -119,8 +121,8 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
   p.changes.push({ type: "conversation.created", data: { conversation, ...(n.workerKind ? { workerKind: n.workerKind } : {}) } });
   const id = w.db.run(
     `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, model, effort, readonly, workspace,
-                          branch, worktree_path, base_commit, review_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                          branch, worktree_path, base_commit, review_json, role_id, role_revision, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     n.project.id,
     n.pmId,
     n.project.conversation_id,
@@ -135,6 +137,8 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
     n.inherit !== null ? n.inherit.worktreePath : n.workspace === "worktree" ? "" : null,
     null,
     n.reviewJson,
+    n.role?.roleId ?? null,
+    n.role?.revision ?? null,
     t,
     t,
   ).lastInsertRowid;

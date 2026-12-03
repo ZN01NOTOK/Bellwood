@@ -194,6 +194,58 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
   }),
   cmdEntry({
+    id: "role.list",
+    category: "memory",
+    group: "role",
+    action: "list",
+    cli: "role list",
+    summary: "列出项目的 Worker 角色",
+    usage: `  ${hub} role list                                           列出当前项目的活跃 Worker 角色、修订号、大小和最近 Worker 状态`,
+    allowedFlags: [],
+    minPositionals: 0,
+    maxPositionals: 0,
+  }),
+  cmdEntry({
+    id: "role.show",
+    category: "memory",
+    group: "role",
+    action: "show",
+    cli: "role show",
+    summary: "查看角色记忆、文件、变量名与最近 Worker",
+    usage: `  ${hub} role show <名字>                                    查看角色正文、待整理项、文件、已配私有环境变量名（不含值）及最近 Worker`,
+    allowedFlags: [],
+    minPositionals: 1,
+    maxPositionals: 1,
+    positionalHint: "<名字>",
+  }),
+  cmdEntry({
+    id: "role.set",
+    category: "memory",
+    group: "role",
+    action: "set",
+    cli: "role set",
+    summary: "新建或更新角色完整记忆",
+    usage: `  ${hub} role set <名字> [--summary <简介>] --reason <理由> (--stdin | --text <正文>)
+                                                          幂等新建或更新角色记忆（新建必传 --summary），下一次派活生效`,
+    allowedFlags: ["summary", "reason", "stdin", "text"],
+    minPositionals: 1,
+    maxPositionals: 1,
+    positionalHint: "<名字>",
+  }),
+  cmdEntry({
+    id: "role.remove",
+    category: "memory",
+    group: "role",
+    action: "remove",
+    cli: "role remove",
+    summary: "归档不再使用的角色",
+    usage: `  ${hub} role remove <名字> --reason <理由>                  归档角色（目录保留，用户可在资料页恢复；已在跑的 Worker 不受影响）`,
+    allowedFlags: ["reason"],
+    minPositionals: 1,
+    maxPositionals: 1,
+    positionalHint: "<名字>",
+  }),
+  cmdEntry({
     id: "models",
     category: "core",
     group: "models",
@@ -223,19 +275,19 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "start",
     cli: "worker start",
     summary: "派一个 Worker（或绑定任务图节点换人接手）",
-    usage: `  ${hub} worker start --title <标题> [--vendor ${AGENT_VENDORS.join("|")}] [--model <模型>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-outer-sandbox] [--no-worktree] [--node <节点> [--graph <图编号>]] --stdin
-                                                          派一个 Worker，任务说明从标准输入读（--max-time 时间预算，默认 30m，从派活时起算、重启不重置，超了叫醒项目经理、不打断 Worker；
+    usage: `  ${hub} worker start --title <标题> [--role <角色>] [--vendor ${AGENT_VENDORS.join("|")}] [--model <模型>] [--effort ${ALL_EFFORTS.join("|")}] [--clear-effort] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-outer-sandbox] [--no-worktree] [--node <节点> [--graph <图编号>]] --stdin
+                                                          派一个 Worker，任务说明从标准输入读（--role 指定项目 Worker 角色，派发时锁定版本；--max-time 时间预算，默认 30m，从派活时起算、重启不重置，超了叫醒项目经理、不打断 Worker；
                                                           --caps 外接能力：inherit 照项目能力设置挂（默认），none 一个不带，custom 只挂 --allow 点名的
                                                           skill:<名>、mcp:<名>、connector:<厂商>:<编号>（项目里关掉的点名了也挂不上，可用 ${hub} caps 查看）；读写文件、终端和 hub 永远都在；
                                                           --node 绑到任务图里的节点上，不带就是不绑图的临时 Worker）；
                                                           需要隔离检出与防篡改核对的独立审查，可在任务图中使用审查步骤（"review": true）
   --clear-effort：不继承思考程度，不能与 --effort 同时用。
   --no-outer-sandbox：仅明确挂载 Computer Use 时可申请，Worker 等用户在工作台确认后才开工。Computer Use 控制每个应用前都要等用户在工作台确认；用户拒绝时，换个办法或汇报。
-  ${hub} worker start --node <节点> [--graph <图编号>] [--vendor …] [--model …] [--clear-effort] [--stdin]
+  ${hub} worker start --node <节点> [--graph <图编号>] [--role <角色>] [--vendor …] [--model …] [--clear-effort] [--stdin]
                                                           手动开工或换人接手。节点已有 brief 或有 Worker 经手时，可省略 --title 和 --stdin，正文可补充说明。
                                                           节点上还挂着没收工的旧 Worker 会先按“没做完”收工，新 Worker 接着用前任的 worktree 和分支，
                                                           第一条消息自动带最近几个前任的汇报、最后的文字、最后几步操作和原始记录路径`,
-    allowedFlags: ["title", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+    allowedFlags: ["title", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
     minPositionals: 0,
     maxPositionals: 0,
   }),
@@ -285,8 +337,8 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     action: "list",
     cli: "worker list",
     summary: "列出未收工和最近收工的 Worker",
-    usage: `  ${hub} worker list [--vendor <厂商>]                         我派出去的 Worker（未收工的和最近收工的）：状态、在哪干活、厂商、模型和思考程度`,
-    allowedFlags: ["vendor"],
+    usage: `  ${hub} worker list [--vendor <厂商>] [--role <角色>]         我派出去的 Worker（未收工的和最近收工的）：状态、角色、在哪干活、厂商、模型和思考程度`,
+    allowedFlags: ["vendor", "role"],
     minPositionals: 0,
     maxPositionals: 0,
   }),

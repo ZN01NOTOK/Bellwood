@@ -43,6 +43,7 @@ export interface TaskNodeDbRow {
   node_key: string;
   title: string;
   brief: string | null;
+  role: string | null;
   vendor: string | null;
   model: string | null;
   effort: string | null;
@@ -125,6 +126,7 @@ export interface WorkerBindTarget {
   graphGoal: string | null;
   nodeTitle: string;
   brief: string | null;
+  role: string | null;
   vendor: string | null;
   model: string | null;
   effort: string | null;
@@ -161,6 +163,7 @@ export interface TaskGraphWorkersBridge {
       pmEffort: string | null;
       title: string;
       task: string;
+      role?: string | null;
       vendor: AgentVendor | null;
       model: string | null;
       effort: string | null;

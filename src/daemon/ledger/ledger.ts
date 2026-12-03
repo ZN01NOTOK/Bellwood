@@ -566,7 +566,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     isWorktreeCleaned: workers.isWorktreeCleaned,
   });
   const watches = createLedgerPmWatches(ctx, sessions, persona, taskGraphs.publishBranchChange);
-  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, schedules, workerView, router, taskGraphs, watches, taskGraphManual, options.workerPlatform ?? process.platform);
+  const hub = createLedgerHubCommands(ctx, persona, projects, workers, messages, schedules, workerView, router, taskGraphs, watches, workerRoles, taskGraphManual, options.workerPlatform ?? process.platform);
   const launch = createLedgerLaunchContext(db, persona, projects, workers, workerRoles);
   const { assertStart, init, ...capabilities } = createLedgerPmCapabilities(ctx);
 

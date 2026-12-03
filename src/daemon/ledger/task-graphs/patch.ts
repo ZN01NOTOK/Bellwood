@@ -38,6 +38,7 @@ import {
   validateStepBrief,
   validateStepCapabilities,
   validateStepMaxTime,
+  validateStepRole,
   validateStepSlot,
   type NewStep,
 } from "./spec.ts";
@@ -58,6 +59,7 @@ interface PreparedUpdate {
   cur: TaskNodeDbRow;
   nextTitle: string;
   nextBrief: string | null;
+  nextRole: string | null;
   agent: { vendor: AgentVendor | null; model: string | null; effort: string | null };
   nextMaxTimeMs: number | null;
   nextBase: string | null;
@@ -213,6 +215,7 @@ function prepareUpdate(
 ): PreparedUpdate {
   const nextTitle = u.title !== undefined ? validateNodeTitle(u.title) : cur.title;
   const nextBrief = u.brief !== undefined ? validateStepBrief(u.brief, cur.node_key) : cur.brief;
+  const nextRole = u.role !== undefined ? validateStepRole(u.role, cur.node_key) : cur.role;
   const vendorChanged = u.vendor !== undefined && (u.vendor?.trim() || null) !== cur.vendor;
   const agent = validateStepAgentSetting(
     {
@@ -235,18 +238,19 @@ function prepareUpdate(
     noOuterSandbox: nextNoOuterSandbox, vendor: agent.vendor, readonly: nextReadonly, review: nextReview,
     capabilities: nextCapabilities ?? readWorkerCapabilities(g.db, { table: "task_graph_step_capabilities", stepId: cur.id }),
   }, inventory);
-  return { cur, nextTitle, nextBrief, agent, nextMaxTimeMs, nextBase, nextReadonly, nextNoOuterSandbox, nextCapabilities, nextConfirm, nextReview, nextSlot };
+  return { cur, nextTitle, nextBrief, nextRole, agent, nextMaxTimeMs, nextBase, nextReadonly, nextNoOuterSandbox, nextCapabilities, nextConfirm, nextReview, nextSlot };
 }
 
 function writeUpdateIn(g: TaskGraphCtx, u: PreparedUpdate, t: number): void {
   const { cur } = u;
   g.db.run(
     `UPDATE task_graph_steps
-        SET title = ?, brief = ?, vendor = ?, model = ?, effort = ?, readonly = ?, max_time_ms = ?,
+        SET title = ?, brief = ?, role = ?, vendor = ?, model = ?, effort = ?, readonly = ?, max_time_ms = ?,
             confirm = ?, review = ?, base = ?, updated_at = ?
       WHERE id = ?`,
     u.nextTitle,
     u.nextBrief,
+    u.nextRole,
     u.agent.vendor,
     u.agent.model,
     u.agent.effort,

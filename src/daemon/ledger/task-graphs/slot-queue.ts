@@ -12,6 +12,7 @@ type StartArgs = HubArgs<"worker.start">;
 const START_OVERRIDES: ReadonlyArray<[keyof StartArgs, string]> = [
   ["title", "--title"],
   ["task", "补充的任务说明"],
+  ["role", "--role"],
   ["vendor", "--vendor"],
   ["model", "--model"],
   ["effort", "--effort"],

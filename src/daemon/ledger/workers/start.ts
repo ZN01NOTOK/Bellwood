@@ -7,6 +7,7 @@ import { TAKEOVER_PREDECESSORS_MAX } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
 import { reviewTakeoverWorkspaceNote } from "../../../shared/review.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
+import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { SETUP_RECEIPT_NOTE, WORKER_READONLY_NOTE, buildWorkerFirstMessage } from "../../prompt.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
 import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../driver/write-scope.ts";
@@ -291,12 +292,13 @@ function startReceipt(
   project: ProjectDbRow,
   card: ProjectCard,
   args: StartArgs,
-  start: { agent: StartAgent; brief: StartTask; space: StartWorkspace },
+  start: { agent: StartAgent; brief: StartTask; space: StartWorkspace; role: ResolvedWorkerRole | null },
   handover: { bindTarget: WorkerBindTarget | undefined; takeover: Takeover | null; endedOld: EndedWorker[] },
 ): string {
   const { id, title } = worker;
-  const { agent, brief, space } = start;
+  const { agent, brief, space, role } = start;
   const { bindTarget, takeover, endedOld } = handover;
+  const roleTag = role === null ? "" : `（角色：${role.name} r${role.revision}）`;
   const notes: string[] = [];
   if (takeover !== null && bindTarget !== undefined) {
     const old =
@@ -304,12 +306,12 @@ function startReceipt(
         ? ""
         : `已先把节点上还挂着的 ${endedOld.map((e) => `Worker #${e.ended.id}${e.interrupted ? "（打断了它正在跑的那一轮）" : ""}`).join("、")} 收工，节点不标完成；`;
     notes.push(
-      `${old}已派出 Worker #${id}“${title}”接手任务图 #${bindTarget.graphId} 的节点「${bindTarget.nodeKey}」，${describeWorkspace(worker, card.mainFolder)}` +
+      `${old}已派出 Worker #${id}“${title}”${roleTag}接手任务图 #${bindTarget.graphId} 的节点「${bindTarget.nodeKey}」，${describeWorkspace(worker, card.mainFolder)}` +
         `。前任（最近 ${takeover.predecessors.length} 个）的汇报、最后的文字、最后几步操作和原始记录路径已自动放进它的第一条消息${brief.pmNote === null ? "" : "，你的正文作为补充放在最后"}`,
     );
     if (space.inherit !== null) notes.push(`；它接着用前任 Worker #${space.inherit.id} 的工作目录和分支，前任会话结束后它才开工`);
   } else {
-    notes.push(`已派出 Worker #${id}“${title}”，${describeWorkspace(worker, card.mainFolder)}`);
+    notes.push(`已派出 Worker #${id}“${title}”${roleTag}，${describeWorkspace(worker, card.mainFolder)}`);
   }
   if (space.workspace === "main" && args.noWorktree !== true) notes.push("（主文件夹不是有提交的 git 仓库，所以没建 worktree）");
   if (agent.readonly) notes.push("。它是只读的，只看不改");
@@ -323,7 +325,7 @@ function startReceipt(
 
 function firstMessageOf(
   w: WorkersCtx,
-  start: { worker: WorkerDbRow; session: AgentSessionRow; card: ProjectCard; args: StartArgs; agent: StartAgent; brief: StartTask; space: StartWorkspace },
+  start: { worker: WorkerDbRow; session: AgentSessionRow; card: ProjectCard; args: StartArgs; agent: StartAgent; brief: StartTask; space: StartWorkspace; role: ResolvedWorkerRole | null },
   bindTarget: WorkerBindTarget | undefined,
   takeover: Takeover | null,
   predecessors: TakeoverPredecessor[] | null,
@@ -331,8 +333,9 @@ function firstMessageOf(
   const takeoverText =
     takeover !== null && bindTarget !== undefined && predecessors !== null ? takeoverMessage(w, start, bindTarget, takeover, predecessors) : null;
   if (takeoverText !== null) return takeoverText;
-  const { brief } = start;
-  const workerRecord = toWorkerRecord(start.worker);
+  const { brief, role } = start;
+  const baseRecord = toWorkerRecord(start.worker);
+  const workerRecord = role === null ? baseRecord : { ...baseRecord, roleName: role.name };
   if (bindTarget === undefined) return buildWorkerFirstMessage({ project: start.card, worker: workerRecord, task: brief.task });
   return bindTarget.buildFirstMessage(start.session.id, {
     inheritedFromWorkerId: start.space.effectiveInherit?.fromWorkerId ?? null,
@@ -356,6 +359,12 @@ export function startIn(
     bindTarget !== undefined && bindTarget.workerIds.length > 0 ? planTakeover(w, bindTarget, project.id, args.noWorktree === true) : null;
   const brief = resolveStartTask(args, bindTarget, takeover);
   const maxTimeMs = validMaxTimeMs(args.maxTimeMs ?? bindTarget?.maxTimeMs ?? undefined);
+  const requestedRole = args.role !== undefined ? args.role : (bindTarget?.role ?? null);
+  let resolvedRole: ResolvedWorkerRole | null = null;
+  if (requestedRole !== null) {
+    if (w.options.workerRoles === undefined) throw fail("invalid", "角色功能未启用");
+    resolvedRole = w.options.workerRoles.resolveForDispatch(project.id, requestedRole);
+  }
   const agent = resolveStartAgent(w, caller, args, bindTarget);
   const sandboxRequest = args.noOuterSandbox === true || bindTarget?.noOuterSandbox === true;
   if (!sandboxRequest) {
@@ -393,9 +402,10 @@ export function startIn(
     inherit: space.effectiveInherit,
     review: space.reviewPlan !== null,
     reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
+    role: resolvedRole,
   });
   const session = insertWorkerSessionIn(w, p, worker, card, { vendor: agent.vendor, ...agent.setting.effective });
-  const start = { worker, session, card, args, agent, brief, space };
+  const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {
     worker,
@@ -408,6 +418,8 @@ export function startIn(
         ? undefined
         : () => w.options.taskGraphs?.bindWorkerStartedIn(p, bindTarget, worker.id, { vendor: agent.vendor, model: session.model, effort: session.effort }),
   });
-  const text = startReceipt(w, worker, project, card, args, { agent, brief, space }, { bindTarget, takeover, endedOld });
-  return { text: computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`, data: { worker: toWorkerRecord(worker) } };
+  const text = startReceipt(w, worker, project, card, args, { agent, brief, space, role: resolvedRole }, { bindTarget, takeover, endedOld });
+  const baseWorkerRecord = toWorkerRecord(worker);
+  const workerRecord = resolvedRole === null ? baseWorkerRecord : { ...baseWorkerRecord, roleName: resolvedRole.name };
+  return { text: computerUse === null ? text : `Worker #${worker.id}“${worker.title}”正在等用户确认取消外层沙箱，批准后才开工。`, data: { worker: workerRecord } };
 }

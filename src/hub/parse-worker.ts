@@ -3,6 +3,7 @@ import { checkHubLimitAmount, formatHubLimitViolations } from "../shared/hub-lim
 import { HUB_COMMAND } from "../shared/names.ts";
 import { workerCapabilitiesOf } from "../shared/pm-capabilities.ts";
 import { AGENT_VENDORS, isAgentVendor } from "../shared/vendors.ts";
+import { checkWorkerRoleName, normalizeWorkerRoleName } from "../shared/worker-role-name.ts";
 import {
   UsageError,
   type Parsed,
@@ -23,12 +24,16 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
   if (group === "worker" && action === "start") {
     allowOnly(
       values,
-      ["title", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
+      ["title", "role", "vendor", "model", "effort", "clear-effort", "max-time", "readonly", "caps", "allow", "no-outer-sandbox", "no-worktree", "node", "graph", "stdin"],
       "worker start",
     );
     expectPositionals(rest, 0, "worker start");
     const takeover = values.node !== undefined;
     if (values.title === undefined && !takeover) throw new UsageError(`${hub} worker start 要 --title <标题>`);
+    if (values.role !== undefined) {
+      const roleErr = checkWorkerRoleName(values.role);
+      if (roleErr !== null) throw new UsageError(roleErr);
+    }
     if (values.vendor !== undefined && !isAgentVendor(values.vendor)) {
       throw new UsageError(`--vendor 只能是 ${AGENT_VENDORS.join("、")}`);
     }
@@ -38,6 +43,7 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
       throw new UsageError(`${hub} worker start 传 --graph 时要同时传 --node <节点>`);
     }
     const body: Record<string, unknown> = values.title === undefined ? {} : { title: values.title };
+    if (values.role !== undefined) body.role = normalizeWorkerRoleName(values.role);
     if (values.vendor !== undefined) body.vendor = values.vendor;
     if (values.model !== undefined) body.model = values.model;
     if (normalizedEffort !== undefined) body.effort = normalizedEffort;
@@ -84,11 +90,18 @@ export function parseWorkerCommand({ group, action, rest, values }: GroupArgs): 
     return { command: "worker.end", body, textSource: null };
   }
   if (group === "worker" && action === "list") {
-    allowOnly(values, ["vendor"], "worker list");
+    allowOnly(values, ["vendor", "role"], "worker list");
     expectPositionals(rest, 0, "worker list");
-    const { vendor } = values;
+    const { vendor, role } = values;
     if (vendor !== undefined && !isAgentVendor(vendor)) throw new UsageError(`--vendor 只能是 ${AGENT_VENDORS.join("、")}`);
-    return { command: "worker.list", body: vendor === undefined ? {} : { vendor }, textSource: null };
+    const body: Record<string, unknown> = {};
+    if (vendor !== undefined) body.vendor = vendor;
+    if (role !== undefined) {
+      const roleErr = checkWorkerRoleName(role);
+      if (roleErr !== null) throw new UsageError(roleErr);
+      body.role = normalizeWorkerRoleName(role);
+    }
+    return { command: "worker.list", body, textSource: null };
   }
   if (group === "worker" && action === "show") {
     allowOnly(values, ["task", "report"], "worker show");

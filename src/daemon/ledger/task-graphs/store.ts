@@ -217,7 +217,7 @@ export function hydrateGraphs(g: TaskGraphCtx, rows: readonly TaskGraphDbRow[], 
   for (const [i, node] of nodes.entries()) {
     const n = nodeRows[i]!;
     const children = byId.get(n.graph_id);
-    children?.nodes.push(includeAgentSettings ? { ...node, vendor: n.vendor, model: n.model, effort: n.effort } : node);
+    children?.nodes.push(includeAgentSettings ? { ...node, role: n.role, vendor: n.vendor, model: n.model, effort: n.effort } : node);
     children?.rows.push(n);
   }
   const edgeRows = g.db.all<TaskEdgeDbRow>(
@@ -276,16 +276,17 @@ export function insertStepRow(db: Db, graphId: TaskGraphId, n: NewStep, sortOrde
   const stepId = db.run(
     `INSERT INTO task_graph_steps (
        graph_id, node_key, title,
-       brief, vendor, model, effort, readonly, max_time_ms, confirm, review, base, pm_note,
+       brief, role, vendor, model, effort, readonly, max_time_ms, confirm, review, base, pm_note,
        status, waiting_for, skipped, sort_order,
        active_worker_id, worker_ids_json, artifact_json,
        gate_question, gate_options_json, gate_summary_md, gate_recommended, gate_ask_message_id, decision_json,
        created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', NULL, 0, ?, NULL, '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', NULL, 0, ?, NULL, '[]', NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
     graphId,
     n.key,
     n.title,
     n.brief,
+    n.role,
     n.vendor,
     n.model,
     n.effort,

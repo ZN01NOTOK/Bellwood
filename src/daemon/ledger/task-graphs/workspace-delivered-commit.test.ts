@@ -30,6 +30,7 @@ function makeStepMaps(steps: readonly SpecStep[]): StepMaps {
       node_key: s.key,
       title: s.key,
       brief: `brief for ${s.key}`,
+      role: null,
       vendor: null,
       model: null,
       effort: null,

@@ -9,9 +9,9 @@ import { fingerprintPromptOf, projectContext, workerContext } from "./test-helpe
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // Updating any pinned hash restarts live sessions and triggers a one-time full cache write per session.
-const PINNED_PM_HUB_MANUAL_SHA = "43b1b161bd4676c2238e5766b98e8102215636ea4f5c3aa6723eb0d78c5f7d33";
+const PINNED_PM_HUB_MANUAL_SHA = "d76dd1802e57ff08210553388d8042d93d6474651b6a468a466544e700a3ab57";
 const PINNED_SKILL_CATALOG_SHA = "f9de34b4ffdfa1328f458de709cfe2a8da8cb701c26e8ff4db7408f8434be5a2";
-const PINNED_PM_FINGERPRINT_PROMPT_SHA = "344917215d26b7a384157cd66710689fe5180c6ecb18370d847f45473043959e";
+const PINNED_PM_FINGERPRINT_PROMPT_SHA = "91415381d62a4e25b09faf22586f976a0926d196c022fd241ba6ff944b18a73a";
 const PINNED_WORKER_FINGERPRINT_PROMPT_SHA = "22977d852fe59b0b552203c11ed8186db22f7ea355e1e0ea82dd69c03fc5ffe6";
 
 const CACHE_REBUILD_HINT =
@@ -42,5 +42,15 @@ describe("S8: launch fingerprint prefix guard (prompt cache stability)", () => {
 
     const workerBase = fingerprintPromptOf(workerContext(), "/data/worktrees/1/5");
     expect(sha256(workerBase), CACHE_REBUILD_HINT).toBe(PINNED_WORKER_FINGERPRINT_PROMPT_SHA);
+
+    const roleWorkerA = fingerprintPromptOf(
+      { ...workerContext(), workerRole: { roleId: 1, name: "审查", revision: 1, resident: "- [rule] v1" } },
+      "/data/worktrees/1/5",
+    );
+    const roleWorkerB = fingerprintPromptOf(
+      { ...workerContext(), workerRole: { roleId: 1, name: "审查", revision: 1, resident: "- [rule] completely changed" } },
+      "/data/worktrees/1/5",
+    );
+    expect(roleWorkerB).toBe(roleWorkerA);
   });
 });

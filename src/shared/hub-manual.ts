@@ -36,10 +36,9 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     commands: ["worker.start", "worker.send", "worker.end", "worker.max-time", "worker.list", "worker.show", "worker.log", "worker.search"],
     seats: ["pm"],
     usage: () => `
-  - \`${HUB} worker start --title <标题> [--vendor <厂商>] [--model <模型>] [--effort <思考程度>] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文是任务说明。\`--max-time\` 是单轮时长上限（默认 \`30m\`），超了只提醒你。\`--caps none\` 不挂 MCP、Skill 等外接能力，\`custom\` 配 \`--allow mcp:<名>\` 或 \`skill:<名>\`。Git 仓库里默认建独立 worktree 和分支，\`--no-worktree\` 直接在主文件夹干。\`--no-outer-sandbox\` 只给挂载 Computer Use 的 Worker，用户确认后才开工。
-  - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：回答问题或打回，原 Worker 接着干
-  - \`${HUB} worker end <编号>\`：收工（worktree 和分支留着）；\`${HUB} worker max-time <编号> <时长>\`：给这一轮重新计时
-  - \`${HUB} worker list\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：看状态、任务与汇报原文、最近步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）、历史结论`,
+  - \`${HUB} worker start --title <标题> [--role <角色>] [--vendor …] [--model …] [--effort …] [--max-time <时长>] [--readonly] [--caps inherit|none|custom [--allow <能力>...]] [--no-worktree] [--no-outer-sandbox] --stdin\`：正文写任务说明；参数说明见 \`${HUB} help worker\`
+  - \`${HUB} worker send <编号> [--max-time <时长>] --stdin\`：续发或打回；\`${HUB} worker end <编号>\`：收工；\`${HUB} worker max-time <编号> <时长>\`：重计时
+  - \`${HUB} worker list [--role <角色>]\` / \`show <编号> [--task | --report [N]]\` / \`log <编号> [--last N | --stats]\` / \`search <关键词…>\`：查状态、原文、步骤（默认 ${WORKER_LOG_DEFAULT_STEPS} 步）和历史`,
     what: "开一个独立会话的子 Agent 干一件事。它看不到你和用户的聊天，任务说明里写清目标、背景、不做什么、怎么算做完，长材料存成文件给路径。",
     when: `要单独一个会话做完的事。出错、超时或额度用完时先 \`show\` 再 \`log\` 看原因；对话超过 ${WORKER_SEND_MAX_TOKENS / 1_000}K 就收工，新派一个接手。`,
     visible: "工作台多一张 Worker 卡片；它每干完一轮你会收到 `【Worker #编号（标题）的汇报】`。用户可以直接和 Worker 聊，你之后会收到直聊摘要，指示冲突以用户最后一条为准。",
@@ -77,6 +76,16 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     what: "你跨会话、跨厂商的长期记忆，每次会话加载在「你的记忆」。一条一行只写结论，理由写进 `--reason`；长材料放进记忆目录的文件，在记忆里写一条什么时候读它。",
     when: "用户给了以后都要守的规矩，或有以后要用的事实、文件入口时；改之前先 `show`。Worker 读不到你的记忆，要它遵守的写进任务说明或项目的规矩文件。",
     visible: "资料页的 Memory，用户能看、改和撤销。",
+  },
+  {
+    id: "role",
+    title: "Worker 角色",
+    commands: ["role.list", "role.show", "role.set", "role.remove"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} role list|show|set|remove\`，参数见 \`${HUB} help role\``,
+    what: "按角色名保存一类 Worker 的记忆；派活传 `--role <名>` 或步骤写 `role`。",
+    when: "同类 Worker 反复守同一套规矩时；改前先 `show`。",
+    visible: "资料页的 Worker roles，用户可看改、恢复并配角色私有环境变量。",
   },
   {
     id: "router",
@@ -130,10 +139,10 @@ export const HUB_MANUAL: readonly HubCapability[] = [
   {
     id: "progress",
     title: "看主对话的进展",
-    commands: ["worker.list", "worker.show", "worker.log", "worker.search", "graph.list", "graph.show", "schedule.list", "watch.list", "memory.show"],
+    commands: ["worker.list", "worker.show", "worker.log", "worker.search", "graph.list", "graph.show", "schedule.list", "watch.list", "memory.show", "role.list", "role.show"],
     seats: ["side_chat"],
-    usage: () => `\`${HUB} worker list|show|log|search\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} watch list\`、\`${HUB} memory show\``,
-    what: "查阅项目经理派的 Worker、任务图、定时任务、在盯条件和当前记忆。",
+    usage: () => `\`${HUB} worker list|show|log|search\`、\`${HUB} graph list|show\`、\`${HUB} schedule list\`、\`${HUB} watch list\`、\`${HUB} memory show\`、\`${HUB} role list|show\``,
+    what: "查阅项目经理派的 Worker、任务图、定时任务、在盯条件、当前记忆和角色。",
     when: "用户问到主对话的工作进展时。",
   },
   {

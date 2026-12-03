@@ -109,6 +109,7 @@ function dispatchWorkerIn(
     pmEffort: pmSession?.effort ?? pm.effort ?? null,
     title: node.title,
     task: renderedTask,
+    role: node.role,
     vendor: (node.vendor as AgentVendor | null) ?? null,
     model: node.model,
     effort: node.effort,

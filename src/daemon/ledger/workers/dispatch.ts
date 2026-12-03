@@ -1,5 +1,6 @@
 import { normalizeWorkerTitle, type WorkerRecord } from "../../../shared/domain.ts";
 import type { AgentVendor } from "../../../shared/vendors.ts";
+import type { ResolvedWorkerRole } from "../../../shared/worker-roles.ts";
 import { checkReadonlyWorkerSandbox } from "../../driver/kernel-readonly.ts";
 import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../driver/write-scope.ts";
 import { fail } from "../context.ts";
@@ -32,6 +33,11 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
   if (title === null) throw fail("invalid", "步骤标题不能为空或含控制字符");
   const task = validTask(input.task, "步骤任务说明");
   const maxTimeMs = validMaxTimeMs(input.maxTimeMs ?? undefined);
+  let resolvedRole: ResolvedWorkerRole | null = null;
+  if (input.role != null && input.role.trim() !== "") {
+    if (w.options.workerRoles === undefined) throw fail("invalid", "角色功能未启用");
+    resolvedRole = w.options.workerRoles.resolveForDispatch(project.id, input.role);
+  }
 
   const vendor: AgentVendor = input.vendor ?? input.pmVendor;
   assertAgentVendor(vendor);
@@ -82,10 +88,12 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
     inherit: inheritedPlan,
     review: plan.kind === "review",
     reviewJson: newReviewJson(plan),
+    role: resolvedRole,
   });
   const session = insertWorkerSessionIn(w, p, worker, card, { vendor, ...effective });
 
-  const workerRecord = toWorkerRecord(worker);
+  const baseRecord = toWorkerRecord(worker);
+  const workerRecord = resolvedRole === null ? baseRecord : { ...baseRecord, roleName: resolvedRole.name };
   const firstMessageText = input.buildFirstMessage(session.id, inheritedPlan?.fromWorkerId ?? null, workerRecord, card);
   kickOffWorkerIn(w, p, { worker, session, firstMessageText, maxTimeMs,
     sandbox: capabilities === null ? undefined : { capabilities, stepId: input.sandboxStepId ?? null },

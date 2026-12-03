@@ -354,6 +354,119 @@ function insertRoleChangeIn(
   );
 }
 
+function setWorkerRoleCoreIn(
+  env: RolesEnv,
+  p: Pending,
+  actor: LedgerActor,
+  projectId: ProjectId,
+  rawName: string,
+  input: SetWorkerRoleInput,
+): { roleId: WorkerRoleId; change: WorkerRoleChange | null; created: boolean } {
+  const { db, now } = env.ctx;
+  const project = requireActiveProject(db, projectId);
+  env.persona.assertPmNotArchived(project.pm_id);
+  const editor = resolveRoleEditor(db, actor, project);
+  const name = requireValidRoleName(rawName);
+  const text = validRoleMemoryText(input.text);
+  const reason = parseReason(input.reason, editor.actor === "pm");
+  const existing = activeRoleByName(db, projectId, name);
+  const pm = env.persona.requirePm(project.pm_id);
+  const t = now();
+  if (existing === null) {
+    assertActiveRoleQuota(db, projectId);
+    if (input.summary === undefined) throw fail("invalid", "新建角色需要提供 --summary 简介");
+    const summary = requireValidRoleSummary(input.summary);
+    if (editor.actor === "pm") {
+      const verdict = agentMemoryWriteVerdict("", text, localDayFromMs(t));
+      if (!verdict.ok) throw fail("invalid", formatMemoryWriteRejection(verdict.findings, "zh"));
+    }
+    const row = db.get<WorkerRoleDbRow>(
+      `INSERT INTO worker_roles (project_id, name, summary, memory, revision, archived_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, NULL, ?, ?) RETURNING *`,
+      projectId,
+      name,
+      summary,
+      text,
+      t,
+      t,
+    )!;
+    const change = insertRoleChangeIn(db, {
+      roleId: row.id,
+      revision: 1,
+      editor,
+      textBefore: "",
+      textAfter: text,
+      summaryBefore: "",
+      summaryAfter: summary,
+      reason,
+      createdAt: t,
+    });
+    env.messages.insertSystemMessage(
+      p,
+      project.conversation_id,
+      { event: "worker_role.changed", projectId, roleId: row.id, changeId: change.id, action: "created" },
+      formatRoleNotice(editor.actor, pm.name, "created", name, reason),
+    );
+    p.after.push(() => {
+      env.memoryStore.writeIndex(roleOwner(row.id), text);
+      env.hooks.onMemoryChanged?.(roleOwner(row.id));
+    });
+    return { roleId: row.id, change, created: true };
+  }
+
+  const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
+  if (editor.actor === "pm") {
+    const verdict = agentMemoryWriteVerdict(existing.memory, text, localDayFromMs(t));
+    if (!verdict.ok) throw fail("invalid", formatMemoryWriteRejection(verdict.findings, "zh"));
+  }
+  if (existing.memory === text && existing.summary === nextSummary) {
+    return { roleId: existing.id, change: null, created: false };
+  }
+  const nextRevision = existing.revision + 1;
+  db.run("UPDATE worker_roles SET summary = ?, memory = ?, revision = ?, updated_at = ? WHERE id = ?", nextSummary, text, nextRevision, t, existing.id);
+  const change = insertRoleChangeIn(db, {
+    roleId: existing.id,
+    revision: nextRevision,
+    editor,
+    textBefore: existing.memory,
+    textAfter: text,
+    summaryBefore: existing.summary,
+    summaryAfter: nextSummary,
+    reason,
+    createdAt: t,
+  });
+  env.messages.insertSystemMessage(
+    p,
+    project.conversation_id,
+    { event: "worker_role.changed", projectId, roleId: existing.id, changeId: change.id, action: "updated" },
+    formatRoleNotice(editor.actor, pm.name, "updated", existing.name, reason),
+  );
+  p.after.push(() => {
+    env.memoryStore.writeIndex(roleOwner(existing.id), text);
+    env.hooks.onMemoryChanged?.(roleOwner(existing.id));
+  });
+  return { roleId: existing.id, change, created: false };
+}
+
+function setWorkerRoleIn(
+  env: RolesEnv,
+  p: Pending,
+  actor: LedgerActor,
+  projectId: ProjectId,
+  rawName: string,
+  input: SetWorkerRoleInput,
+): SetWorkerRoleResult {
+  const { db } = env.ctx;
+  const project = requireActiveProject(db, projectId);
+  env.persona.assertPmNotArchived(project.pm_id);
+  resolveRoleEditor(db, actor, project);
+  const name = requireValidRoleName(rawName);
+  const preExisting = activeRoleByName(db, projectId, name);
+  if (preExisting !== null) reconcileRoleMemory(env, preExisting.id, p);
+  const outcome = setWorkerRoleCoreIn(env, p, actor, projectId, name, input);
+  return { role: buildRoleDetail(env, roleRowById(db, outcome.roleId)!), change: outcome.change, created: outcome.created };
+}
+
 function setWorkerRole(
   env: RolesEnv,
   actor: LedgerActor,
@@ -361,96 +474,14 @@ function setWorkerRole(
   rawName: string,
   input: SetWorkerRoleInput,
 ): SetWorkerRoleResult {
-  const { db, now, write } = env.ctx;
+  const { db, write } = env.ctx;
   const project = requireActiveProject(db, projectId);
   env.persona.assertPmNotArchived(project.pm_id);
-  const editor = resolveRoleEditor(db, actor, project);
+  resolveRoleEditor(db, actor, project);
   const name = requireValidRoleName(rawName);
-  const text = validRoleMemoryText(input.text);
-  const reason = parseReason(input.reason, editor.actor === "pm");
   const preExisting = activeRoleByName(db, projectId, name);
   if (preExisting !== null) reconcileRoleMemory(env, preExisting.id);
-
-  const outcome = write((p) => {
-    const existing = activeRoleByName(db, projectId, name);
-    const pm = env.persona.requirePm(project.pm_id);
-    const t = now();
-    if (existing === null) {
-      assertActiveRoleQuota(db, projectId);
-      if (input.summary === undefined) throw fail("invalid", "新建角色需要提供 --summary 简介");
-      const summary = requireValidRoleSummary(input.summary);
-      if (editor.actor === "pm") {
-        const verdict = agentMemoryWriteVerdict("", text, localDayFromMs(t));
-        if (!verdict.ok) throw fail("invalid", formatMemoryWriteRejection(verdict.findings, "zh"));
-      }
-      const row = db.get<WorkerRoleDbRow>(
-        `INSERT INTO worker_roles (project_id, name, summary, memory, revision, archived_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 1, NULL, ?, ?) RETURNING *`,
-        projectId,
-        name,
-        summary,
-        text,
-        t,
-        t,
-      )!;
-      const change = insertRoleChangeIn(db, {
-        roleId: row.id,
-        revision: 1,
-        editor,
-        textBefore: "",
-        textAfter: text,
-        summaryBefore: "",
-        summaryAfter: summary,
-        reason,
-        createdAt: t,
-      });
-      env.messages.insertSystemMessage(
-        p,
-        project.conversation_id,
-        { event: "worker_role.changed", projectId, roleId: row.id, changeId: change.id, action: "created" },
-        formatRoleNotice(editor.actor, pm.name, "created", name, reason),
-      );
-      p.after.push(() => {
-        env.memoryStore.writeIndex(roleOwner(row.id), text);
-        env.hooks.onMemoryChanged?.(roleOwner(row.id));
-      });
-      return { roleId: row.id, change, created: true };
-    }
-
-    const nextSummary = input.summary === undefined ? existing.summary : requireValidRoleSummary(input.summary);
-    if (editor.actor === "pm") {
-      const verdict = agentMemoryWriteVerdict(existing.memory, text, localDayFromMs(t));
-      if (!verdict.ok) throw fail("invalid", formatMemoryWriteRejection(verdict.findings, "zh"));
-    }
-    if (existing.memory === text && existing.summary === nextSummary) {
-      return { roleId: existing.id, change: null, created: false };
-    }
-    const nextRevision = existing.revision + 1;
-    db.run("UPDATE worker_roles SET summary = ?, memory = ?, revision = ?, updated_at = ? WHERE id = ?", nextSummary, text, nextRevision, t, existing.id);
-    const change = insertRoleChangeIn(db, {
-      roleId: existing.id,
-      revision: nextRevision,
-      editor,
-      textBefore: existing.memory,
-      textAfter: text,
-      summaryBefore: existing.summary,
-      summaryAfter: nextSummary,
-      reason,
-      createdAt: t,
-    });
-    env.messages.insertSystemMessage(
-      p,
-      project.conversation_id,
-      { event: "worker_role.changed", projectId, roleId: existing.id, changeId: change.id, action: "updated" },
-      formatRoleNotice(editor.actor, pm.name, "updated", existing.name, reason),
-    );
-    p.after.push(() => {
-      env.memoryStore.writeIndex(roleOwner(existing.id), text);
-      env.hooks.onMemoryChanged?.(roleOwner(existing.id));
-    });
-    return { roleId: existing.id, change, created: false };
-  });
-
+  const outcome = write((p) => setWorkerRoleCoreIn(env, p, actor, projectId, name, input));
   return { role: buildRoleDetail(env, roleRowById(db, outcome.roleId)!), change: outcome.change, created: outcome.created };
 }
 
@@ -606,12 +637,12 @@ export function createLedgerWorkerRoles(
     return db.all<WorkerRoleDbRow>(sql, projectId).map((row) => buildRoleView(env, row, today));
   };
 
-  const show = (projectId: ProjectId, rawName: string): WorkerRoleDetail => {
+  const show = (projectId: ProjectId, rawName: string, activePending?: Pending): WorkerRoleDetail => {
     requireActiveProject(db, projectId);
     const name = normalizeWorkerRoleName(rawName);
     const existing = activeRoleByName(db, projectId, name);
     if (existing === null) throw missingRoleError(db, projectId, name);
-    reconcileRoleMemory(env, existing.id);
+    reconcileRoleMemory(env, existing.id, activePending);
     const fresh = roleRowById(db, existing.id);
     if (fresh === null || fresh.archived_at !== null) throw missingRoleError(db, projectId, name);
     return buildRoleDetail(env, fresh);
@@ -625,18 +656,19 @@ export function createLedgerWorkerRoles(
     return buildRoleDetail(env, roleRowById(db, roleId)!);
   };
 
-  const remove = (actor: LedgerActor, projectId: ProjectId, rawName: string, rawReason?: string | null): RemoveWorkerRoleResult => {
+  const removeIn = (p: Pending, actor: LedgerActor, projectId: ProjectId, rawName: string, rawReason?: string | null): RemoveWorkerRoleResult => {
     const project = requireActiveProject(db, projectId);
     persona.assertPmNotArchived(project.pm_id);
     const editor = resolveRoleEditor(db, actor, project);
     const name = requireValidRoleName(rawName);
     const reason = parseReason(rawReason, editor.actor === "pm");
-    return write((p) => {
-      const existing = activeRoleByName(db, projectId, name);
-      if (existing === null) throw missingRoleError(db, projectId, name);
-      return archiveRoleRowIn(env, p, project, editor, existing, reason);
-    });
+    const existing = activeRoleByName(db, projectId, name);
+    if (existing === null) throw missingRoleError(db, projectId, name);
+    return archiveRoleRowIn(env, p, project, editor, existing, reason);
   };
+
+  const remove = (actor: LedgerActor, projectId: ProjectId, rawName: string, rawReason?: string | null): RemoveWorkerRoleResult =>
+    write((p) => removeIn(p, actor, projectId, rawName, rawReason));
 
   const archiveById = (actor: LedgerActor, projectId: ProjectId, roleId: WorkerRoleId, rawReason?: string | null): RemoveWorkerRoleResult => {
     const project = requireActiveProject(db, projectId);
@@ -699,6 +731,8 @@ export function createLedgerWorkerRoles(
     }
   };
 
+  const setIn = (p: Pending, actor: LedgerActor, projectId: ProjectId, name: string, input: SetWorkerRoleInput) =>
+    setWorkerRoleIn(env, p, actor, projectId, name, input);
   const set = (actor: LedgerActor, projectId: ProjectId, name: string, input: SetWorkerRoleInput) =>
     setWorkerRole(env, actor, projectId, name, input);
   const updateById = (actor: LedgerActor, projectId: ProjectId, roleId: WorkerRoleId, input: UpdateWorkerRoleInput) =>
@@ -712,8 +746,10 @@ export function createLedgerWorkerRoles(
     list,
     show,
     showById,
+    setIn,
     set,
     updateById,
+    removeIn,
     remove,
     archiveById,
     restore,

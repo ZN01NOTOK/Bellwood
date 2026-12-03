@@ -17,6 +17,7 @@ import {
 } from "../../../shared/vendors.ts";
 import { STEP_SLOT_NAME_MAX_CHARS } from "../../../shared/limits.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
+import { checkWorkerRoleName, normalizeWorkerRoleName } from "../../../shared/worker-role-name.ts";
 import { assertHubLimit, fail } from "../context.ts";
 import { formatGraphSpecIssues, type GraphSpecKind } from "./spec-errors.ts";
 import { resolveImplicitReviewTarget, type LineageMaps, type LineageNode } from "./workspace.ts";
@@ -87,6 +88,14 @@ export function validateStepSlot(raw: string | null | undefined, key: TaskNodeKe
     throw fail("invalid", `步骤「${key}」的名额「${raw}」不合法：只能用 1～${STEP_SLOT_NAME_MAX_CHARS} 个小写字母、数字或 -`);
   }
   return slot;
+}
+
+export function validateStepRole(raw: string | null | undefined, key: TaskNodeKey): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (raw.trim() === "") return null;
+  const err = checkWorkerRoleName(raw);
+  if (err !== null) throw fail("invalid", `步骤「${key}」的角色不合法：${err}`);
+  return normalizeWorkerRoleName(raw);
 }
 
 /**
@@ -288,6 +297,7 @@ export interface NewStep {
   key: TaskNodeKey;
   title: string;
   brief: string | null;
+  role: string | null;
   vendor: AgentVendor | null;
   model: string | null;
   effort: string | null;
@@ -321,6 +331,7 @@ export function normalizeNewStep(
     key,
     title,
     brief,
+    role: validateStepRole(n.role, key),
     vendor: agent.vendor,
     model: agent.model,
     effort: agent.effort,
@@ -366,6 +377,7 @@ const createStepItemSchema = z.preprocess(withoutAuthoredDecision, z.object({
   key: z.string(),
   title: z.string(),
   brief: z.string().optional(),
+  role: z.string().optional(),
   vendor: z.string().optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
@@ -397,6 +409,7 @@ const patchUpdateItemSchema = z.preprocess(withoutAuthoredDecision, z.object({
   key: z.string(),
   title: z.string().optional(),
   brief: z.string().nullable().optional(),
+  role: z.string().nullable().optional(),
   vendor: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),

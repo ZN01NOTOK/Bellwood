@@ -1644,4 +1644,292 @@ describe("桌面端 Settings → Providers", () => {
     await user.click(screen.getByRole("tab", { name: "General" }));
     await waitFor(() => expect(cancelBodies()).toContainEqual({ flowId: "flow-active-leave" }));
   });
+
+  it("cancels abandoned in-flight OAuth starts after closing or stepping back and reopening the same provider", async () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const v1 = AGENT_VENDORS[1]!;
+    let status = makeMixedProviders();
+    const makeFlowItem = (
+      vendor: (typeof AGENT_VENDORS)[number],
+      flowId: string,
+      phase: "waiting_browser" | "succeeded",
+      authorizeUrl: string | null,
+    ): ProviderStatusItem => ({
+      ...status.providers.find((p) => p.vendor === vendor)!,
+      ...(phase === "succeeded" ? { availability: "available" as const, accountSummary: "done@example.com", canSignOut: true } : {}),
+      authFlow: {
+        flowId,
+        methodId: "browser",
+        phase,
+        authorizeUrl,
+        verificationUrl: null,
+        userCode: null,
+        manualInput: "code_or_callback",
+        ownedByOtherClient: false,
+        error: null,
+        expiresAt: Date.now() + 300_000,
+      },
+    });
+    const gateDirectApiKey = deferred<{ status: number; body: ProviderStatusItem }>();
+    const gateDirectBrowser = deferred<{ status: number; body: ProviderStatusItem }>();
+    const gateSwitchAccount = deferred<{ status: number; body: ProviderStatusItem }>();
+    let v1StartCount = 0;
+    api.providersStatus = () => ({ status: 200, body: status });
+    api.providerAuthStart = (vendor) => {
+      if (vendor === v0) return gateSwitchAccount.promise;
+      v1StartCount += 1;
+      if (v1StartCount === 1) return gateDirectApiKey.promise;
+      if (v1StartCount === 2) return gateDirectBrowser.promise;
+      const fresh = makeFlowItem(v1, "flow-fresh-browser", "waiting_browser", "https://example.test/fresh-browser");
+      status = { ...status, providers: status.providers.map((p) => (p.vendor === v1 ? fresh : p)) };
+      return { status: 200, body: fresh };
+    };
+    api.providerAuthCancel = (vendor) => {
+      const cleared: ProviderStatusItem = { ...status.providers.find((p) => p.vendor === vendor)!, authFlow: null };
+      status = { ...status, providers: status.providers.map((p) => (p.vendor === vendor ? cleared : p)) };
+      return { status: 200, body: cleared };
+    };
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    const cancelBodiesFor = (vendor: (typeof AGENT_VENDORS)[number]) =>
+      api.callsTo("POST", new RegExp(`^/api/providers/${vendor}/auth/cancel$`)).map((call) => call.body);
+
+    const openV1SignIn = async () => {
+      await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+      return within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    };
+
+    const first = await openV1SignIn();
+    await user.click(within(first).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(first).getByRole("button", { name: "Done" }));
+    const reopenedApiKey = await openV1SignIn();
+    await user.click(within(reopenedApiKey).getByRole("tab", { name: "API key" }));
+    await act(async () => {
+      gateDirectApiKey.resolve({
+        status: 200,
+        body: makeFlowItem(v1, "flow-direct-reopen-apikey", "waiting_browser", "https://example.test/stale-direct-apikey"),
+      });
+      await gateDirectApiKey.promise;
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-apikey" }));
+    expect(within(reopenedApiKey).getByRole("tab", { name: "API key" })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(within(reopenedApiKey).getByRole("button", { name: "Done" }));
+    const second = await openV1SignIn();
+    await user.click(within(second).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(second).getByRole("button", { name: "Done" }));
+    const reopenedBrowser = await openV1SignIn();
+    await act(async () => {
+      gateDirectBrowser.resolve({
+        status: 200,
+        body: makeFlowItem(v1, "flow-direct-reopen-browser", "waiting_browser", "https://example.test/stale-direct-browser"),
+      });
+      await gateDirectBrowser.promise;
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(cancelBodiesFor(v1)).toContainEqual({ flowId: "flow-direct-reopen-browser" }));
+
+    await user.click(await within(reopenedBrowser).findByRole("button", { name: "Continue in browser" }));
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith("https://example.test/fresh-browser", "_blank", "noopener,noreferrer");
+    status = {
+      ...status,
+      providers: status.providers.map((p) => (p.vendor === v1 ? makeFlowItem(v1, "flow-fresh-browser", "succeeded", null) : p)),
+    };
+    await user.click(within(panel).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+
+    openSpy.mockClear();
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    const accountPane = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await user.click(within(accountPane).getByRole("button", { name: "Switch account" }));
+    const switchPane1 = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await user.click(within(switchPane1).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(switchPane1).getByRole("button", { name: vendorLabel(v0) }));
+    const accountAgain = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await user.click(within(accountAgain).getByRole("button", { name: "Switch account" }));
+    const switchPane2 = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v0)}` });
+    await user.click(within(switchPane2).getByRole("tab", { name: "API key" }));
+    await act(async () => {
+      gateSwitchAccount.resolve({
+        status: 200,
+        body: makeFlowItem(v0, "flow-switch-back-reopen", "waiting_browser", "https://example.test/stale-switch"),
+      });
+      await gateSwitchAccount.promise;
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(cancelBodiesFor(v0)).toContainEqual({ flowId: "flow-switch-back-reopen" }));
+    expect(within(switchPane2).getByRole("tab", { name: "API key" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("cancels abandoned in-flight OAuth starts across vendor or computer round-trips and ignores stale completions on reopened sheets", async () => {
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    };
+    const user = userEvent.setup();
+    const api = new FakeApi(makeSnapshot({}));
+    const v0 = AGENT_VENDORS[0]!;
+    const v1 = AGENT_VENDORS[1]!;
+    const v2 = AGENT_VENDORS[2]!;
+    const statusByDevice: Record<string, ProvidersStatusResponse> = {
+      "": makeMixedProviders(),
+      [TOKYO_ID]: makeMixedProviders(),
+    };
+    const makeFlowItem = (flowId: string, authorizeUrl: string): ProviderStatusItem => ({
+      ...statusByDevice[""]!.providers.find((p) => p.vendor === v1)!,
+      authFlow: {
+        flowId,
+        methodId: "browser",
+        phase: "waiting_browser",
+        authorizeUrl,
+        verificationUrl: null,
+        userCode: null,
+        manualInput: "code_or_callback",
+        ownedByOtherClient: false,
+        error: null,
+        expiresAt: Date.now() + 300_000,
+      },
+    });
+    const gateVendorRoundTrip = deferred<{ status: number; body: ProviderStatusItem }>();
+    const gateComputerRoundTrip = deferred<{ status: number; body: ProviderStatusItem }>();
+    const gateVendorSyncInterrupt = deferred<{ status: number; body: ProviderStatusItem }>();
+    const gateStaleApiKey = deferred<{ status: number; body: ProviderStatusItem }>();
+    const gateStaleLogout = deferred<{ status: number; body: ProviderStatusItem }>();
+    let startCount = 0;
+    api.providersStatus = (opts) => ({ status: 200, body: statusByDevice[opts?.device ?? ""]! });
+    api.providerAuthStart = () => {
+      startCount += 1;
+      if (startCount === 1) return gateVendorRoundTrip.promise;
+      if (startCount === 2) return gateComputerRoundTrip.promise;
+      return gateVendorSyncInterrupt.promise;
+    };
+    api.vendorSyncPreview = () => ({
+      status: 200,
+      body: { scannedAt: 1, truncated: false, mcpServers: [], skills: [], nonSyncable: [] },
+    });
+    api.providerAuthCancel = (vendor, _body, device) => {
+      const deviceKey = device ?? "";
+      const cleared: ProviderStatusItem = { ...statusByDevice[deviceKey]!.providers.find((p) => p.vendor === vendor)!, authFlow: null };
+      statusByDevice[deviceKey] = {
+        ...statusByDevice[deviceKey]!,
+        providers: statusByDevice[deviceKey]!.providers.map((p) => (p.vendor === vendor ? cleared : p)),
+      };
+      return { status: 200, body: cleared };
+    };
+    api.providerAuthApiKey = () => gateStaleApiKey.promise;
+    api.providerAuthLogout = () => gateStaleLogout.promise;
+    api.install();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    const devices: DeviceSettings = {
+      devices: [makeDeviceView(macInfo), makeDeviceView(tokyoInfo)],
+      onChanged: vi.fn(),
+    };
+    render(<SettingsDialogFixture open section="providers" onOpenChange={() => {}} notify={notify} devices={devices} />);
+    const panel = await screen.findByRole("tabpanel", { name: "Providers" });
+    const localCancelBodies = () =>
+      api.callsTo("POST", new RegExp(`^/api/providers/${v1}/auth/cancel$`)).map((call) => call.body);
+
+    await user.click(within(await within(panel).findByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const v1Pane = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(v1Pane).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(within(panel).getByTestId(`provider-row-${v2}`)).getByRole("button", { name: /Sign in/ }));
+    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v2)}` })).toBeVisible();
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const v1Reopened = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(v1Reopened).getByRole("tab", { name: "API key" }));
+    await act(async () => {
+      gateVendorRoundTrip.resolve({
+        status: 200,
+        body: makeFlowItem("flow-vendor-roundtrip", "https://example.test/stale-vendor-roundtrip"),
+      });
+      await gateVendorRoundTrip.promise;
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-roundtrip" }));
+
+    await user.click(within(v1Reopened).getByRole("tab", { name: "Google Account" }));
+    await user.click(within(v1Reopened).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "Tokyo" }));
+    await waitFor(() => expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull());
+    await user.click(within(panel).getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "This computer" }));
+    expect(within(panel).queryByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeNull();
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    const v1AfterComputer = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(v1AfterComputer).getByRole("tab", { name: "API key" }));
+    await act(async () => {
+      gateComputerRoundTrip.resolve({
+        status: 200,
+        body: makeFlowItem("flow-computer-roundtrip", "https://example.test/stale-computer-roundtrip"),
+      });
+      await gateComputerRoundTrip.promise;
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-computer-roundtrip" }));
+    expect(api.callsTo("POST", new RegExp(`^/d/${TOKYO_ID}/api/providers/${v1}/auth/cancel$`))).toHaveLength(0);
+
+    await user.type(within(v1AfterComputer).getByPlaceholderText("AIza..."), "AIza-stale");
+    await user.click(within(v1AfterComputer).getByRole("button", { name: "Save" }));
+    await user.click(within(v1AfterComputer).getByRole("button", { name: "Done" }));
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Sign in/ }));
+    expect(await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+    await act(async () => {
+      gateStaleApiKey.resolve({
+        status: 200,
+        body: { ...statusByDevice[""]!.providers.find((p) => p.vendor === v1)!, availability: "available", accountSummary: "API key", canSignOut: true },
+      });
+      await gateStaleApiKey.promise;
+    });
+    expect(within(panel).getByRole("region", { name: `Sign in to ${vendorLabel(v1)}` })).toBeVisible();
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    const v0Account = await within(panel).findByRole("region", { name: vendorLabel(v0) });
+    await user.click(within(v0Account).getByRole("button", { name: "Sign out" }));
+    await user.click(within(v0Account).getByRole("button", { name: "Sign out" }));
+    await user.click(within(v0Account).getByRole("button", { name: "Done" }));
+    await user.click(within(within(panel).getByTestId(`provider-row-${v0}`)).getByRole("button", { name: /Account/ }));
+    expect(await within(panel).findByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+    await act(async () => {
+      gateStaleLogout.resolve({
+        status: 200,
+        body: { ...statusByDevice[""]!.providers.find((p) => p.vendor === v0)!, availability: "signed_out", accountSummary: null, canSignOut: false },
+      });
+      await gateStaleLogout.promise;
+    });
+    expect(within(panel).getByRole("region", { name: vendorLabel(v0) })).toBeVisible();
+
+    await user.click(within(within(panel).getByTestId(`provider-row-${v1}`)).getByRole("button", { name: /Account/ }));
+    await user.click(within(await within(panel).findByRole("region", { name: vendorLabel(v1) })).getByRole("button", { name: "Switch account" }));
+    const v1BeforeSync = await within(panel).findByRole("region", { name: `Sign in to ${vendorLabel(v1)}` });
+    await user.click(within(v1BeforeSync).getByRole("button", { name: "Continue in browser" }));
+    await user.click(within(panel).getByRole("button", { name: "Scan…" }));
+    expect(await within(panel).findByRole("region", { name: "Vendor sync" })).toBeVisible();
+    await act(async () => {
+      gateVendorSyncInterrupt.resolve({
+        status: 200,
+        body: makeFlowItem("flow-vendor-sync-interrupt", "https://example.test/stale-vendor-sync"),
+      });
+      await gateVendorSyncInterrupt.promise;
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(localCancelBodies()).toContainEqual({ flowId: "flow-vendor-sync-interrupt" }));
+  });
 });

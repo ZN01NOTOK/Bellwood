@@ -7,7 +7,6 @@ import { cn } from "../lib/utils.ts";
 import {
   matchesProviderSheet,
   useProviderSheet,
-  type ProviderSheet,
   type ProviderSheetTarget,
 } from "../settings-drafts.ts";
 import {
@@ -227,12 +226,14 @@ export function ProvidersListSection({
   model,
   selectedVendor,
   registerRowButton,
+  onSelectDevice,
   onOpenSignIn,
   onOpenAccount,
 }: {
   model: ProvidersSettingModel;
   selectedVendor: AgentVendor | null;
   registerRowButton?: (vendor: AgentVendor, el: HTMLButtonElement | null) => void;
+  onSelectDevice?: (deviceKey: DeviceKey) => void;
   onOpenSignIn: (vendor: AgentVendor) => void;
   onOpenAccount: (vendor: AgentVendor) => void;
 }) {
@@ -243,7 +244,7 @@ export function ProvidersListSection({
         <SettingsGroup label="Computer">
           <SettingsRow label="Computer">
             {(id) => (
-              <Select value={model.deviceKey} onValueChange={(next) => model.selectDevice(next)}>
+              <Select value={model.deviceKey} onValueChange={(next) => (onSelectDevice ?? model.selectDevice)(next)}>
                 <SelectTrigger id={id} aria-label="Computer" variant="plain">
                   <SelectValue />
                 </SelectTrigger>
@@ -304,8 +305,8 @@ export function ProvidersListSection({
 }
 
 type ActiveDetail =
-  | { kind: "account"; item: ProviderStatusItem }
-  | { kind: "signin"; item: ProviderStatusItem; returnToAccount: boolean }
+  | { kind: "account"; id: number; item: ProviderStatusItem }
+  | { kind: "signin"; id: number; item: ProviderStatusItem; returnToAccount: boolean }
   | { kind: "vendor-sync" };
 
 function detailLabelsOf(detail: ActiveDetail): {
@@ -647,24 +648,26 @@ function ProvidersDetailPane({
             <VendorSyncDetailBody vendor={vendor} />
           ) : activeDetail.kind === "signin" ? (
             <ProviderSignInBody
-              key={`${activeDetail.item.vendor}:${model.deviceKey}`}
+              key={activeDetail.id}
               item={activeDetail.item}
               model={model}
               mobile={mobile}
-              isActive={() => isSignInActive({ deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "signin" })}
+              isActive={() =>
+                isSignInActive({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "signin" })
+              }
               onDone={() =>
-                onCompleteSignIn({ deviceKey: model.deviceKey, vendor: activeDetail.item.vendor }, activeDetail.returnToAccount)
+                onCompleteSignIn({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor }, activeDetail.returnToAccount)
               }
             />
           ) : (
             <ProviderAccountBody
-              key={`${activeDetail.item.vendor}:${model.deviceKey}`}
+              key={activeDetail.id}
               item={activeDetail.item}
               model={model}
               onSwitchAccount={() =>
-                onSwitchAccount({ deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "account" })
+                onSwitchAccount({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor, mode: "account" })
               }
-              onClose={() => onCompleteAccountClose({ deviceKey: model.deviceKey, vendor: activeDetail.item.vendor })}
+              onClose={() => onCompleteAccountClose({ id: activeDetail.id, deviceKey: model.deviceKey, vendor: activeDetail.item.vendor })}
               onRegisterEscape={onRegisterEscape}
             />
           )}
@@ -694,12 +697,9 @@ export function ProvidersSettings({
 }) {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const split = useProvidersSheetSplit(sheetRef, mobile);
-  const { sheet, open, close, setMode } = useProviderSheet();
-  const currentSheetRef = useRef<{ sheet: ProviderSheet | null; deviceKey: DeviceKey }>({
-    sheet,
-    deviceKey: model.deviceKey,
-  });
-  currentSheetRef.current = { sheet, deviceKey: model.deviceKey };
+  const { sheet, getCurrent: getCurrentSheet, open, close, setMode } = useProviderSheet();
+  const deviceKeyRef = useRef<DeviceKey>(model.deviceKey);
+  deviceKeyRef.current = model.deviceKey;
   const childEscapeRef = useRef<(() => boolean) | null>(null);
   const rowButtonsRef = useRef(new Map<AgentVendor, HTMLButtonElement>());
   const syncTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -725,6 +725,13 @@ export function ProvidersSettings({
     session,
   );
 
+  useEffect(() => {
+    const current = getCurrentSheet();
+    if (current !== null && current.deviceKey !== model.deviceKey) {
+      close(current);
+    }
+  }, [close, getCurrentSheet, model.deviceKey]);
+
   // Open Vendor sync detail automatically when a new scan preview arrives (including across a viewport resize).
   useEffect(() => {
     if (vendor.preview !== null && vendor.preview !== prevPreviewRef.current) {
@@ -739,8 +746,8 @@ export function ProvidersSettings({
     () =>
       sheet !== null && sheetItem !== undefined
         ? sheet.mode === "signin"
-          ? { kind: "signin", item: sheetItem, returnToAccount: sheet.returnToAccount }
-          : { kind: "account", item: sheetItem }
+          ? { kind: "signin", id: sheet.id, item: sheetItem, returnToAccount: sheet.returnToAccount }
+          : { kind: "account", id: sheet.id, item: sheetItem }
         : vendor.preview !== null
           ? { kind: "vendor-sync" }
           : null,
@@ -765,12 +772,11 @@ export function ProvidersSettings({
         vendor.closePreview();
       } else {
         cancelActiveSignInIfOwned();
-        currentSheetRef.current = { sheet: null, deviceKey: model.deviceKey };
         pendingRestoreFocusRef.current = restoreFocus;
         close();
       }
     },
-    [activeDetail, cancelActiveSignInIfOwned, close, model.deviceKey, vendor],
+    [activeDetail, cancelActiveSignInIfOwned, close, vendor],
   );
 
   const stepBack = useCallback(
@@ -778,11 +784,12 @@ export function ProvidersSettings({
       if (activeDetail === null) return;
       if (activeDetail.kind === "signin" && activeDetail.returnToAccount) {
         cancelActiveSignInIfOwned();
-        currentSheetRef.current = {
-          sheet: { mode: "account", vendor: activeDetail.item.vendor, deviceKey: model.deviceKey },
+        setMode("account", false, {
+          id: activeDetail.id,
           deviceKey: model.deviceKey,
-        };
-        setMode("account");
+          vendor: activeDetail.item.vendor,
+          mode: "signin",
+        });
         return;
       }
       closeDetail(restoreFocus);
@@ -790,20 +797,32 @@ export function ProvidersSettings({
     [activeDetail, cancelActiveSignInIfOwned, closeDetail, model.deviceKey, setMode],
   );
 
+  const handleSelectDevice = useCallback(
+    (nextDeviceKey: DeviceKey) => {
+      if (nextDeviceKey !== deviceKeyRef.current) {
+        cancelActiveSignInIfOwned();
+        close();
+        deviceKeyRef.current = nextDeviceKey;
+      }
+      model.selectDevice(nextDeviceKey);
+    },
+    [cancelActiveSignInIfOwned, close, model],
+  );
+
   const openProvider = (targetVendor: AgentVendor, mode: "account" | "signin") => {
     if (activeDetail?.kind === "vendor-sync" && vendor.applying) return;
-    if (sheet?.vendor === targetVendor && sheet.deviceKey === model.deviceKey && sheet.mode === mode) return;
-    if (sheet?.mode === "signin" && (sheet.vendor !== targetVendor || mode !== "signin")) {
+    const current = getCurrentSheet();
+    if (current?.vendor === targetVendor && current.deviceKey === model.deviceKey && current.mode === mode) return;
+    if (current?.mode === "signin" && (current.vendor !== targetVendor || mode !== "signin")) {
       cancelActiveSignInIfOwned();
     }
     if (vendor.preview !== null && !vendor.applying) vendor.closePreview();
     lastTriggerRef.current = { kind: "provider", vendor: targetVendor };
-    const nextSheet: ProviderSheet =
+    open(
       mode === "account"
         ? { mode: "account", vendor: targetVendor, deviceKey: model.deviceKey }
-        : { mode: "signin", vendor: targetVendor, deviceKey: model.deviceKey, returnToAccount: false };
-    currentSheetRef.current = { sheet: nextSheet, deviceKey: model.deviceKey };
-    open(nextSheet);
+        : { mode: "signin", vendor: targetVendor, deviceKey: model.deviceKey, returnToAccount: false },
+    );
   };
 
   const handleVendorSyncTrigger = () => {
@@ -814,7 +833,6 @@ export function ProvidersSettings({
   const handleCloseSettings = onClose
     ? () => {
         cancelActiveSignInIfOwned();
-        currentSheetRef.current = { sheet: null, deviceKey: model.deviceKey };
         close();
         onClose();
       }
@@ -850,33 +868,29 @@ export function ProvidersSettings({
   const completeSignIn = useCallback(
     (target: ProviderSheetTarget, returnToAccount: boolean) => {
       if (session !== undefined && !session.isMounted()) return;
-      const live = currentSheetRef.current;
+      if (deviceKeyRef.current !== target.deviceKey) return;
       const expected: ProviderSheetTarget = { ...target, mode: "signin" };
-      if (!matchesProviderSheet(live.sheet, expected)) return;
+      if (!matchesProviderSheet(getCurrentSheet(), expected)) return;
       if (returnToAccount) {
         setMode("account", false, expected);
         return;
       }
-      if (live.deviceKey === target.deviceKey) {
-        pendingRestoreFocusRef.current = true;
-      }
+      pendingRestoreFocusRef.current = true;
       close(expected);
     },
-    [close, session, setMode],
+    [close, getCurrentSheet, session, setMode],
   );
 
   const completeAccountClose = useCallback(
     (target: ProviderSheetTarget) => {
       if (session !== undefined && !session.isMounted()) return;
-      const live = currentSheetRef.current;
+      if (deviceKeyRef.current !== target.deviceKey) return;
       const expected: ProviderSheetTarget = { ...target, mode: "account" };
-      if (!matchesProviderSheet(live.sheet, expected)) return;
-      if (live.deviceKey === target.deviceKey) {
-        pendingRestoreFocusRef.current = true;
-      }
+      if (!matchesProviderSheet(getCurrentSheet(), expected)) return;
+      pendingRestoreFocusRef.current = true;
       close(expected);
     },
-    [close, session],
+    [close, getCurrentSheet, session],
   );
 
   const drillActive = !split && activeDetail !== null;
@@ -925,6 +939,7 @@ export function ProvidersSettings({
               model={model}
               selectedVendor={selectedVendor}
               registerRowButton={registerRowButton}
+              onSelectDevice={handleSelectDevice}
               onOpenSignIn={(v) => openProvider(v, "signin")}
               onOpenAccount={(v) => openProvider(v, "account")}
             />
@@ -949,8 +964,8 @@ export function ProvidersSettings({
             vendor={vendor}
             isSignInActive={(target) =>
               (session?.isMounted() ?? true) &&
-              currentSheetRef.current.deviceKey === target.deviceKey &&
-              matchesProviderSheet(currentSheetRef.current.sheet, target)
+              deviceKeyRef.current === target.deviceKey &&
+              matchesProviderSheet(getCurrentSheet(), target)
             }
             onStepBack={() => stepBack(false)}
             onCloseDetail={() => closeDetail(true)}

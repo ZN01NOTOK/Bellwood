@@ -433,6 +433,7 @@ export function ProviderSignInBody({
   }, [item.authFlow, item.vendor, model]);
 
   const handleCancelFlow = async () => {
+    watchedFlowIdRef.current = null;
     setLocalError(null);
     setManualInput("");
     await cancelCurrentFlowIfOwned();
@@ -443,13 +444,20 @@ export function ProviderSignInBody({
     setLocalError(null);
     setApiKey("");
     const nextVisible = visibleAuthMethodsForTarget(item.authMethods, nextTargetId);
-    if (!nextVisible.some((m) => m.id === selection.methodId)) {
-      selection.setMethodId(defaultProviderAuthMethodId(nextVisible, model.isRemoteTarget));
+    const nextMethodId = nextVisible.some((m) => m.id === selection.methodId)
+      ? selection.methodId
+      : defaultProviderAuthMethodId(nextVisible, model.isRemoteTarget);
+    if (nextMethodId !== selection.methodId) {
+      selection.setMethodId(nextMethodId);
     }
+    activeSelectionRef.current = { methodId: nextMethodId ?? nextVisible[0]?.id ?? null, targetId: nextTargetId };
+    watchedFlowIdRef.current = null;
   };
 
   const handleMethodChange = (nextMethodId: string) => {
     if (nextMethodId === selectedMethod?.id) return;
+    activeSelectionRef.current = { ...activeSelectionRef.current, methodId: nextMethodId };
+    watchedFlowIdRef.current = null;
     setLocalError(null);
     setManualInput("");
     selection.setMethodId(nextMethodId);

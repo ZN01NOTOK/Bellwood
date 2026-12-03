@@ -1,14 +1,15 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { AgentVendor } from "../shared/index.ts";
 import type { DeviceKey } from "./devices.ts";
 
 export interface ProviderSheetTarget {
+  readonly id: number;
   readonly deviceKey: DeviceKey;
   readonly vendor: AgentVendor;
   readonly mode?: ProviderSheet["mode"];
 }
 
-export type ProviderSheet =
+type ProviderSheetInput =
   | {
       deviceKey: DeviceKey;
       vendor: AgentVendor;
@@ -21,9 +22,25 @@ export type ProviderSheet =
       returnToAccount: boolean;
     };
 
+type ProviderSheet =
+  | {
+      readonly id: number;
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "account";
+    }
+  | {
+      readonly id: number;
+      deviceKey: DeviceKey;
+      vendor: AgentVendor;
+      mode: "signin";
+      returnToAccount: boolean;
+    };
+
 export function matchesProviderSheet(sheet: ProviderSheet | null, target: ProviderSheetTarget): boolean {
   return (
     sheet !== null &&
+    sheet.id === target.id &&
     sheet.deviceKey === target.deviceKey &&
     sheet.vendor === target.vendor &&
     (target.mode === undefined || sheet.mode === target.mode)
@@ -31,29 +48,59 @@ export function matchesProviderSheet(sheet: ProviderSheet | null, target: Provid
 }
 
 export function useProviderSheet() {
-  const [sheet, open] = useState<ProviderSheet | null>(null);
-  const setMode = useCallback(
-    (mode: ProviderSheet["mode"], returnToAccount = false, target?: ProviderSheetTarget) => {
-      open((current) => {
-        if (current === null) return null;
-        if (target !== undefined && !matchesProviderSheet(current, target)) return current;
-        if (mode === "account") {
-          return current.mode === "account" ? current : { deviceKey: current.deviceKey, vendor: current.vendor, mode: "account" };
-        }
-        if (current.mode === "signin" && current.returnToAccount === returnToAccount) return current;
-        return { deviceKey: current.deviceKey, vendor: current.vendor, mode: "signin", returnToAccount };
-      });
+  const [sheet, setSheet] = useState<ProviderSheet | null>(null);
+  const sheetRef = useRef<ProviderSheet | null>(null);
+  const nextIdRef = useRef(0);
+
+  const commit = useCallback((next: ProviderSheet | null): ProviderSheet | null => {
+    sheetRef.current = next;
+    setSheet(next);
+    return next;
+  }, []);
+
+  const open = useCallback(
+    (next: ProviderSheetInput): ProviderSheet => {
+      const id = nextIdRef.current + 1;
+      nextIdRef.current = id;
+      const created: ProviderSheet = { ...next, id };
+      commit(created);
+      return created;
     },
-    [],
+    [commit],
   );
-  const close = useCallback((target?: ProviderSheetTarget) => {
-    open((current) => {
+
+  const setMode = useCallback(
+    (mode: ProviderSheet["mode"], returnToAccount = false, target?: ProviderSheetTarget): ProviderSheet | null => {
+      const current = sheetRef.current;
       if (current === null) return null;
       if (target !== undefined && !matchesProviderSheet(current, target)) return current;
-      return null;
-    });
-  }, []);
-  return useMemo(() => ({ sheet, open, setMode, close }), [sheet, setMode, close]);
+      if (mode === "account") {
+        if (current.mode === "account") return current;
+        const id = nextIdRef.current + 1;
+        nextIdRef.current = id;
+        return commit({ id, deviceKey: current.deviceKey, vendor: current.vendor, mode: "account" });
+      }
+      if (current.mode === "signin" && current.returnToAccount === returnToAccount) return current;
+      const id = nextIdRef.current + 1;
+      nextIdRef.current = id;
+      return commit({ id, deviceKey: current.deviceKey, vendor: current.vendor, mode: "signin", returnToAccount });
+    },
+    [commit],
+  );
+
+  const close = useCallback(
+    (target?: ProviderSheetTarget): ProviderSheet | null => {
+      const current = sheetRef.current;
+      if (current === null) return null;
+      if (target !== undefined && !matchesProviderSheet(current, target)) return current;
+      return commit(null);
+    },
+    [commit],
+  );
+
+  const getCurrent = useCallback(() => sheetRef.current, []);
+
+  return useMemo(() => ({ sheet, getCurrent, open, setMode, close }), [sheet, getCurrent, open, setMode, close]);
 }
 
 interface ComputerRename {

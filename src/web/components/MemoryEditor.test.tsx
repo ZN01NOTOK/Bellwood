@@ -14,7 +14,12 @@ import {
 } from "../../shared/index.ts";
 import { createClient, type HubClient } from "../client.ts";
 import { DeviceScope } from "../device-scope.tsx";
-import { memoryAuditViewOf, memoryMeterOf, memoryTreeNodesOf } from "../memory-model.ts";
+import {
+  formatWebMemoryFinding,
+  memoryAuditViewOf,
+  memoryMeterOf,
+  memoryTreeNodesOf,
+} from "../memory-model.ts";
 import { MemoryEditor, type MemoryEditorProps } from "./MemoryEditor.tsx";
 
 const TEST_SERVER = serverInfoFor("darwin");
@@ -117,7 +122,8 @@ describe("MemoryEditor", () => {
     await user.type(box, "\n\nLoose paragraph outside an entry");
 
     const findingsList = screen.getByRole("list", { name: "Memory findings" });
-    expect(findingsList).toHaveTextContent(/Line 3: put text in a tagged item/);
+    expect(findingsList).toHaveTextContent("Line 3: start with - [rule], - [index], or - [until YYYY-MM-DD]");
+    expect(findingsList.textContent).not.toContain("shorten headings");
     expect(findingsList.textContent).not.toContain("--reason");
     expect(findingsList.textContent).not.toContain("legacy mapping");
 
@@ -222,6 +228,14 @@ describe("MemoryEditor", () => {
 
     await user.type(box, " extra");
     await user.click(screen.getByRole("button", { name: "Discard" }));
+    const keepDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(keepDialog).getByRole("button", { name: "Keep editing" }));
+    expect(box).toHaveValue("- [rule] Initial rule extra");
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    const discardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(discardDialog).getByRole("button", { name: "Discard" }));
     expect(box).toHaveValue("- [rule] Initial rule");
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 
@@ -270,11 +284,12 @@ describe("MemoryEditor", () => {
     await within(filesRegion).findByText("guide.md");
 
     await user.click(within(filesRegion).getByRole("button", { name: "Delete notes/guide.md" }));
-    expect(within(filesRegion).getByText(/Referenced by MEMORY\.md/)).toBeInTheDocument();
+    expect(within(filesRegion).getByText("Referenced by Memory. Deleting breaks that [index] link.")).toBeInTheDocument();
+    expect(filesRegion.textContent).not.toContain("MEMORY.md");
     expect(within(filesRegion).getAllByRole("button", { name: "Delete file" })).toHaveLength(1);
 
     await user.click(within(filesRegion).getByRole("button", { name: "Delete notes/orphan.md" }));
-    expect(within(filesRegion).queryByText(/Referenced by MEMORY\.md/)).toBeNull();
+    expect(within(filesRegion).queryByText(/Referenced by Memory/)).toBeNull();
     expect(within(filesRegion).getAllByRole("button", { name: "Delete file" })).toHaveLength(1);
     await user.click(within(filesRegion).getByRole("button", { name: "Cancel" }));
 
@@ -364,7 +379,8 @@ describe("MemoryEditor", () => {
     expect(indexedBox).toHaveClass("grid", "grid-cols-1");
     expect(indexedCopy).toHaveClass("text-danger", "break-words", "[overflow-wrap:anywhere]");
     expect(indexedCopy).not.toHaveClass("flex-1");
-    expect(indexedCopy).toHaveTextContent("Referenced by MEMORY.md. Deleting breaks that [index] link.");
+    expect(indexedCopy).toHaveTextContent("Referenced by Memory. Deleting breaks that [index] link.");
+    expect(indexedCopy.textContent).not.toContain("MEMORY.md");
 
     await user.click(within(filesRegion).getByRole("button", { name: "New" }));
     await user.type(within(filesRegion).getByLabelText("File path"), `${longPath}/child.md`);
@@ -425,5 +441,99 @@ describe("MemoryEditor", () => {
 
     rerender(wrap({ ...baseProps, owner: { kind: "pm", pmId: 2 }, savedText: "- [rule] Second PM", syncKey: "2:0", saving: false }));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("splits loose_text findings between over-60-B headings and plain stray text, and lists findings in ascending line order", () => {
+    const longHeading = `## ${"Very long section heading ".repeat(3).trim()}`;
+    const longPlain = "Remember to double-check webhook signing secret after every key rotation.";
+    const longRule = `- [rule] ${"very long rule detail ".repeat(20)}`;
+    const resident = [
+      longHeading,
+      longRule,
+      "- [until 2026-01-01] Expired rule",
+      "",
+      longPlain,
+      "- [todo] Untagged rule",
+    ].join("\n");
+
+    const view = memoryAuditViewOf("pm", resident, null, TODAY);
+    expect(view.items.map((item) => item.line)).toEqual([1, 2, 3, 5, 6]);
+    expect(view.items[0]!.text).toMatch(/^Line 1: heading is \d+ B \(limit 60 B\); shorten it$/);
+    expect(view.items[3]!.text).toBe("Line 5: start with - [rule], - [index], or - [until YYYY-MM-DD]");
+    expect(formatWebMemoryFinding({ kind: "loose_text", line: 1, bytes: 37 }, "Production database is PostgreSQL 16.")).toBe(
+      "Line 1: start with - [rule], - [index], or - [until YYYY-MM-DD]",
+    );
+  });
+
+  it("prunes empty shell folders from tree rows, collapses inline edit on delete without stacked Cancel buttons, and keeps New touch-sized", async () => {
+    const user = userEvent.setup();
+    const items: MemoryTreeItem[] = [
+      { path: "architecture", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "architecture/database", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "architecture/payments", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "architecture/payments/settlement.md", bytes: 120, isDir: false, updatedAt: 1_000 },
+      { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "notes/中文名.md", bytes: 42, isDir: false, updatedAt: 1_000 },
+      { path: "notes/space name.md", bytes: 42, isDir: false, updatedAt: 1_000 },
+      { path: "notes/no-extension", bytes: 42, isDir: false, updatedAt: 1_000 },
+    ];
+    const fetchMemoryFile = vi.fn().mockImplementation(async (_owner, path: string) => ({
+      path,
+      content: `# ${path}`,
+      bytes: path.length + 2,
+      updatedAt: 1_000,
+    }));
+    renderEditor(
+      {
+        savedText: [
+          "- [index] architecture/payments/settlement.md: settlement",
+          "- [index] notes/中文名.md：中文笔记",
+          "- [index] notes/space name.md — spaced note",
+          "- [index] notes/no-extension — extensionless",
+        ].join("\n"),
+      },
+      { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 246 }), fetchMemoryFile },
+    );
+
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText("settlement.md");
+    expect(within(filesRegion).queryByText("database")).toBeNull();
+    expect(within(filesRegion).queryByText("not indexed")).toBeNull();
+    expect(within(filesRegion).getByRole("button", { name: "New" })).toHaveClass("pointer-coarse:min-h-11", "pointer-coarse:min-w-11");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Edit architecture/payments/settlement.md" }));
+    const editor = await within(filesRegion).findByRole("textbox", { name: "architecture/payments/settlement.md content" });
+    expect(editor).toHaveValue("# architecture/payments/settlement.md");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete architecture/payments/settlement.md" }));
+    expect(within(filesRegion).queryByRole("textbox", { name: "architecture/payments/settlement.md content" })).toBeNull();
+    expect(within(filesRegion).getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    await user.click(within(filesRegion).getByRole("button", { name: "Cancel" }));
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Edit architecture/payments/settlement.md" }));
+    const dirtyEditor = await within(filesRegion).findByRole("textbox", { name: "architecture/payments/settlement.md content" });
+    await user.type(dirtyEditor, "\nunsaved edit");
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete architecture/payments/settlement.md" }));
+    const guardDialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(guardDialog).getByRole("button", { name: "Keep editing" }));
+    expect(within(filesRegion).getByRole("textbox", { name: "architecture/payments/settlement.md content" })).toHaveValue(
+      "# architecture/payments/settlement.md\nunsaved edit",
+    );
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Delete architecture/payments/settlement.md" }));
+    const guardDialog2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    await user.click(within(guardDialog2).getByRole("button", { name: "Discard" }));
+    expect(within(filesRegion).queryByRole("textbox", { name: "architecture/payments/settlement.md content" })).toBeNull();
+    expect(within(filesRegion).getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+    expect(within(filesRegion).getByRole("button", { name: "Delete file" })).toBeInTheDocument();
+
+    await user.click(within(filesRegion).getByRole("button", { name: "New" }));
+    const pathInput = within(filesRegion).getByLabelText("File path");
+    for (const invalid of ["notes/bad?.md", "notes/trail."]) {
+      await user.clear(pathInput);
+      await user.type(pathInput, invalid);
+      expect(within(filesRegion).getByRole("alert"), invalid).toBeInTheDocument();
+      expect(within(filesRegion).getByRole("button", { name: "Save" }), invalid).toBeDisabled();
+    }
   });
 });

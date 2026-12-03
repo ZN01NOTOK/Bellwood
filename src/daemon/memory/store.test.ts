@@ -99,6 +99,14 @@ describe("MemoryStore paths, owner keys, subdirectories, and bounds", () => {
     expect(store.tree(roleOwner)).toEqual([
       expect.objectContaining({ path: "checklist.md", bytes: utf8Bytes("ROLE_CHECKLIST"), isDir: false }),
     ]);
+
+    const portablePaths = ["notes/中文名.md", "notes/space name.md", "notes/no-extension", "notes/plain.txt"];
+    for (const rel of portablePaths) {
+      store.writeFile(pmOwner, rel, `# ${rel}`);
+      expect(store.readFile(pmOwner, rel).content).toBe(`# ${rel}`);
+    }
+    const pmTreePaths = store.tree(pmOwner).filter((i) => !i.isDir).map((i) => i.path);
+    for (const rel of portablePaths) expect(pmTreePaths).toContain(rel);
   });
 
   it("lists, reads, writes, and deletes nested subdirectories up to MEMORY_TREE_MAX_DEPTH and prunes empty parents", () => {
@@ -127,7 +135,9 @@ describe("MemoryStore paths, owner keys, subdirectories, and bounds", () => {
     const deepDir = join(dir, "d1", "d2", "d3");
     mkdirSync(deepDir, { recursive: true });
     writeFileSync(join(deepDir, "too-deep.md"), "skip");
+    mkdirSync(join(dir, "empty-folder"), { recursive: true });
     expect(store.tree(owner).some((i) => i.path.includes("too-deep.md"))).toBe(false);
+    expect(store.tree(owner).some((i) => i.path === "d1" || i.path === "d1/d2" || i.path === "empty-folder")).toBe(false);
     expect(() => store.writeFile(owner, "d1/d2/d3/too-deep.md", "x")).toThrow(LedgerRequestError);
 
     store.deleteFile(owner, "notes/a/b.md");
@@ -141,13 +151,30 @@ describe("MemoryStore paths, owner keys, subdirectories, and bounds", () => {
     const outside = join(root, "outside-secret.md");
     writeFileSync(outside, "TOP_SECRET");
 
-    for (const attack of ["../outside-secret.md", "notes/../secret.md", "MEMORY.md", "memory.md", ".env", "notes/id_rsa"]) {
+    for (const attack of [
+      "../outside-secret.md",
+      "notes/../secret.md",
+      "MEMORY.md",
+      "memory.md",
+      ".env",
+      "notes/id_rsa",
+      "notes/bad?.md",
+      "notes/a*b.md",
+      "notes/trail.",
+      "notes./a.md",
+      "notes/trail ",
+      "CON.md",
+    ]) {
       expect(() => store.writeFile(owner, attack, "x"), attack).toThrow(LedgerRequestError);
       expect(() => store.readFile(owner, attack), attack).toThrow(LedgerRequestError);
       expect(() => store.deleteFile(owner, attack), attack).toThrow(LedgerRequestError);
     }
 
     const dir = store.ensureDir(owner);
+    if (process.platform !== "win32") {
+      writeFileSync(join(dir, "bad?.md"), "invalid on windows");
+      writeFileSync(join(dir, "trail."), "trailing dot");
+    }
     symlinkSync(outside, join(dir, "escape.md"));
     expect(store.tree(owner)).toEqual([]);
     expect(store.countFiles(owner)).toBe(0);

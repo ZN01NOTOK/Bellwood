@@ -113,6 +113,16 @@ describe("HTTP /api/memory/:ownerKey/files routes", () => {
     });
     expect(traversal.statusCode).toBe(400);
 
+    for (const badPath of ["notes/bad?.md", "notes/trail.", "notes/a*b.md"]) {
+      const badWrite = await app.inject({
+        method: "PUT",
+        url: API_PATHS.memoryFile(owner, badPath),
+        headers: headers(),
+        payload: { content: "x" },
+      });
+      expect(badWrite.statusCode, badPath).toBe(400);
+    }
+
     const legacy = await app.inject({ method: "GET", url: `/api/pms/${pm.id}/memory-files`, headers: headers() });
     expect(legacy.statusCode).toBe(404);
 

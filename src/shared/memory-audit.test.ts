@@ -110,6 +110,9 @@ describe("MemoryOwner, LocalDay, and path validation", () => {
       "",
       "   ",
       " notes.md",
+      "notes.md ",
+      "notes /a.md",
+      "notes/a .md ",
       "/notes.md",
       "notes/",
       "notes//a.md",
@@ -123,9 +126,32 @@ describe("MemoryOwner, LocalDay, and path validation", () => {
       "MEMORY.md",
       "memory.md",
       "bad:file.md",
+      "notes/bad?.md",
+      "notes/a<b.md",
+      "notes/a>b.md",
+      'notes/a"b.md',
+      "notes/a|b.md",
+      "notes/a*b.md",
+      "notes/trail.",
+      "notes./a.md",
+      "CON",
+      "notes/nul.md",
+      "aux/topic.md",
+      "bad\t.md",
       "bad\n.md",
     ]) {
       expect(checkMemoryFilePath(bad), JSON.stringify(bad)).not.toBeNull();
+    }
+    for (const ok of [
+      "notes/中文名.md",
+      "notes/space name.md",
+      "notes/no-extension",
+      "notes/plain.txt",
+      "中文目录/带空格 文件",
+      "notes/a/说明 v1.md",
+      "notes/café.md",
+    ]) {
+      expect(checkMemoryFilePath(ok), JSON.stringify(ok)).toBeNull();
     }
   });
 });
@@ -256,6 +282,73 @@ describe("auditMemory finding coverage", () => {
       bytes: 17 * MEMORY_FILE_MAX_BYTES,
       limit: MEMORY_PM_TREE_MAX_BYTES,
     });
+  });
+
+  it("matches Unicode, spaced, extensionless, non-.md, percent-encoded, and NFD/NFC paths bidirectionally without false-positive prefix matches", () => {
+    const validPaths = [
+      "notes/中文名.md",
+      "notes/space name.md",
+      "notes/no-extension",
+      "notes/plain.txt",
+      "中文目录/带空格 文件",
+      "notes/café.md",
+    ] as const;
+
+    for (const relPath of validPaths) {
+      expect(checkMemoryFilePath(relPath), relPath).toBeNull();
+      const encoded = relPath.split("/").map(encodeURIComponent).join("/");
+      const forms = [
+        `- [index] ${relPath}`,
+        `- [index] ${relPath}：说明`,
+        `- [index] ./${relPath}`,
+        `- [index] \`${relPath}\` — summary`,
+        `- [index] <${relPath}>`,
+        `- [index] [note](${encoded})`,
+      ];
+      for (const line of forms) {
+        expect(isMemoryFileIndexed(line, relPath), `${relPath} in ${line}`).toBe(true);
+      }
+      const tree: MemoryTreeItem[] = [{ path: relPath, bytes: 64, isDir: false }];
+      const audit = auditMemory({ owner: "pm", resident: `- [index] ${relPath}`, tree, today: TODAY });
+      expect(audit.findings, relPath).toEqual([]);
+    }
+
+    expect(isMemoryFileIndexed("- [index] notes/caf\u00e9.md", "notes/cafe\u0301.md")).toBe(true);
+    expect(isMemoryFileIndexed("- [index] notes/cafe\u0301.md", "notes/caf\u00e9.md")).toBe(true);
+
+    expect(isMemoryFileIndexed("- [index] repo:notes/中文名.md", "notes/中文名.md")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] repo:notes/space name.md", "notes/space name.md")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/中文名", "notes/中文")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/中文.备份", "notes/中文")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] 中文名.md", "名.md")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/no-extension.md", "notes/no-extension")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] notes/no-extension-2", "notes/no-extension")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] `notes/space name.md`", "notes/space")).toBe(false);
+    expect(isMemoryFileIndexed("- [index] <notes/space name.md>", "notes/space")).toBe(false);
+    expect(isMemoryFileIndexed('- [index] "notes/space name.md"', "notes/space")).toBe(false);
+  });
+
+  it("orders line-numbered findings in ascending line order between resident budget and tree findings", () => {
+    const longRule = `- [rule] ${"detail ".repeat(55)}`;
+    const resident = [
+      "# Core Rules",
+      longRule,
+      "- [rule] Short rule",
+      "- [until 2026-10-15] Expired item",
+      "",
+      "Loose paragraph on line 6",
+      "- [todo] Untagged item on line 7",
+    ].join("\n");
+    const tree: MemoryTreeItem[] = [{ path: "notes/orphan.md", bytes: 40, isDir: false }];
+    const audit = auditMemory({ owner: "pm", resident, tree, today: TODAY });
+
+    expect(audit.findings.map((f) => ("line" in f ? `${f.kind}@${f.line}` : f.kind))).toEqual([
+      "entry_too_long@2",
+      "until_expired@4",
+      "loose_text@6",
+      "entry_untagged@7",
+      "file_not_indexed",
+    ]);
   });
 });
 

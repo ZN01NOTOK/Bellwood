@@ -157,7 +157,7 @@ describe("Memory page lazy file loading, CRUD, and caps", () => {
     expect(store.get("notes/conventions.md")?.content).toBe("# Conventions\nUse strict TypeScript");
 
     await user.click(within(memoryGroup).getByRole("button", { name: "Delete architecture.md" }));
-    expect(within(memoryGroup).getByText(/Referenced by MEMORY\.md/)).toBeInTheDocument();
+    expect(within(memoryGroup).getByText("Referenced by Memory. Deleting breaks that [index] link.")).toBeInTheDocument();
     expect(within(memoryGroup).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
     await user.click(within(memoryGroup).getByRole("button", { name: "Delete file" }));
     await waitFor(() => expect(within(memoryGroup).queryByText("architecture.md")).not.toBeInTheDocument());

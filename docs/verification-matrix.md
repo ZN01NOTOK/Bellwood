@@ -22,7 +22,7 @@ Static workflows and benches configured in the repository (having a configured s
 | --- | --- | --- | --- | --- | --- |
 | PR check and verify-smoke | `linux` | `fake` | `fake` | `.github/workflows/check.yml` | Ubuntu 4-shard unit/e2e suite and pnpm verify smoke using test/fake-claude/fake-claude.ts. |
 | macOS CI test suite | `macos` | `fake` | `fake` | `.github/workflows/macos.yml` | Full pnpm test:ci on macos-15 with offline driver protocol tests and no real vendor CLIs (runs on nightly and release tags). |
-| Windows integration and real-CLI mock-LLM | `windows` | `real` | `mock_llm` | `.github/workflows/windows.yml` | Real codex and pi CLIs inside fusa-run.exe against loopback mock LLM, plus core unit and sandbox integration tests. |
+| Windows integration and real-CLI mock-LLM | `windows` | `real` | `mock_llm` | `.github/workflows/windows.yml` | Real codex, pi, claude, and deepseek CLIs via fusa-supervisor and fusa-run.exe against loopback mock LLM, plus fusa-supervisor/fusa-win-helper Rust tests, core unit tests, and Windows ACL/sandbox integration tests. |
 | Nightly Ubuntu real-CLI mock-LLM | `linux` | `real` | `mock_llm` | `.github/workflows/nightly.yml` | Scheduled nightly Ubuntu run with real claude, codex, pi, and deepseek CLIs in Linux bwrap against loopback mock LLM, plus Codex schema drift check. |
 | Resident live-service bench | `multi` | `real` | `live_service` | `pnpm tester` | Real Feishu, real relay, and real vendor turns on owner Mac (claude, agy, codex) and Tokyo Linux host (claude); ingested on demand. |
 

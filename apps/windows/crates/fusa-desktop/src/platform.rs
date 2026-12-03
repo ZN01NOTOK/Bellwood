@@ -175,8 +175,8 @@ fn try_packaged_runtime_root(
     if !daemon_dir.join("src/daemon/main.ts").is_file() {
         return None;
     }
-    let manifest_candidate = base.join("runtime-manifest.json");
-    let manifest_path = manifest_candidate.is_file().then_some(manifest_candidate);
+    // Packaged runtimes fail closed on missing runtime-manifest.json during integrity verification.
+    let manifest_path = Some(base.join("runtime-manifest.json"));
     Some(NativeRuntimeConfig {
         app_data_dir: app_data_dir.to_path_buf(),
         hub_home_dir: hub_home_dir.to_path_buf(),
@@ -405,5 +405,50 @@ pub fn open_log_file_or_dir(log_path: &Path) -> Result<(), String> {
             .spawn()
             .map(|_| ())
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fusa_supervisor::{DaemonRuntime, NativeDaemonRuntime};
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn packaged_runtime_requires_manifest_and_fails_closed_when_missing() {
+        let tmp = TempDir::new().unwrap();
+        let base = tmp.path();
+        fs::create_dir_all(base.join("node")).unwrap();
+        fs::create_dir_all(base.join("bin")).unwrap();
+        fs::create_dir_all(base.join("daemon/src/daemon")).unwrap();
+        fs::write(base.join("node/node.exe"), b"stub").unwrap();
+        fs::write(base.join("bin/fusa-run.exe"), b"stub").unwrap();
+        fs::write(base.join("bin/hub.exe"), b"stub").unwrap();
+        fs::write(base.join("daemon/src/daemon/main.ts"), b"").unwrap();
+
+        let cfg = try_packaged_runtime_root(base, &base.join("app"), &base.join("hub"), &[])
+            .expect("packaged layout should match");
+        assert_eq!(cfg.manifest_path, Some(base.join("runtime-manifest.json")));
+
+        let runtime = NativeDaemonRuntime::new(cfg);
+        assert!(
+            runtime.verify_runtime_integrity().is_err(),
+            "missing runtime-manifest.json must fail closed"
+        );
+    }
+
+    #[test]
+    fn normalize_hub_home_override_aligns_tilde_and_trailing_slashes_with_node() {
+        let home = Path::new(r"C:\Users\Alice");
+        let cwd = Path::new(r"D:\Work");
+        let p_tilde = normalize_hub_home_override(r"~\.agent-hub\", Some(home), Some(cwd));
+        assert_eq!(
+            fusa_supervisor::data_dir_pipe_hash(&p_tilde.to_string_lossy()),
+            "6e74bd83902c"
+        );
+        let p_rel = normalize_hub_home_override("fusa-local/", Some(home), Some(cwd));
+        assert!(p_rel.to_string_lossy().contains("Work"));
+        assert!(!p_rel.to_string_lossy().ends_with('/'));
     }
 }

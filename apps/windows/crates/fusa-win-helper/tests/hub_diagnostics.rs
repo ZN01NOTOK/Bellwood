@@ -90,4 +90,61 @@ fn invalid_hub_json_reports_parse_error_and_missing_env() {
         stderr.contains("HUB_TOKEN=missing"),
         "expected HUB_TOKEN=missing in stderr, got:\n{stderr}"
     );
+    assert!(
+        stderr.contains("HUB_SESSION_GRANT=missing"),
+        "expected HUB_SESSION_GRANT=missing in stderr, got:\n{stderr}"
+    );
+}
+
+#[test]
+fn hub_session_grant_reports_presence_and_never_leaks_canary() {
+    let tmp = TempDir::new().unwrap();
+    let bare_exe = tmp
+        .path()
+        .join(if cfg!(windows) { "hub.exe" } else { "hub" });
+    fs::copy(env!("CARGO_BIN_EXE_hub"), &bare_exe).unwrap();
+
+    let canary_grant = "canary_secret_hub_session_grant_do_not_leak_54321";
+    let missing_pipe = r"\\.\pipe\fusa-nonexistent-grant-diag-test-000000";
+
+    let out = Command::new(&bare_exe)
+        .arg("status")
+        .env("HUB_SOCK", missing_pipe)
+        .env_remove("HUB_TOKEN")
+        .env("HUB_SESSION_GRANT", canary_grant)
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("HUB_TOKEN=missing"),
+        "expected HUB_TOKEN=missing in stderr, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("HUB_SESSION_GRANT=present"),
+        "expected HUB_SESSION_GRANT=present in stderr, got:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains(canary_grant),
+        "stderr must never leak HUB_SESSION_GRANT plaintext, got:\n{stderr}"
+    );
+
+    let out_empty = Command::new(&bare_exe)
+        .arg("status")
+        .env("HUB_SOCK", missing_pipe)
+        .env("HUB_TOKEN", "")
+        .env("HUB_SESSION_GRANT", "")
+        .output()
+        .unwrap();
+    assert_eq!(out_empty.status.code(), Some(3));
+    let stderr_empty = String::from_utf8_lossy(&out_empty.stderr);
+    assert!(
+        stderr_empty.contains("HUB_TOKEN=empty"),
+        "expected HUB_TOKEN=empty in stderr, got:\n{stderr_empty}"
+    );
+    assert!(
+        stderr_empty.contains("HUB_SESSION_GRANT=empty"),
+        "expected HUB_SESSION_GRANT=empty in stderr, got:\n{stderr_empty}"
+    );
 }

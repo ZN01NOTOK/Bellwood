@@ -12,7 +12,7 @@ This plan closes two security boundary gaps. First, Feishu project groups curren
 - [`src/shared/feishu.ts`](../src/shared/feishu.ts): adds the single-source guest tier resolver (`resolveFeishuGuestTier`), tier policy descriptors (`feishuGuestTierPolicy`, `feishuGuestTierOrder`), and expanded command block list specification.
 - [`src/daemon/driver/kernel-readonly.ts`](../src/daemon/driver/kernel-readonly.ts): adds `vendorNeedsOuterReadonlySandbox`, `checkReadonlyWorkerSandbox`, and `readonlySandboxUnavailableMessage` as the unified dispatch and launch gate across all eight vendors and three platforms.
 - [`src/daemon/feishu/guest-boundary.test.ts`](../src/daemon/feishu/guest-boundary.test.ts): executable acceptance tests for Feishu fail-closed defaults, upgrade migration expectations, policy card ordering and host-privilege warnings, CLI display, and expanded guest command blocks.
-- [`src/daemon/driver/win32-readonly-boundary.test.ts`](../src/daemon/driver/win32-readonly-boundary.test.ts): executable acceptance tests for Windows fail-closed read-only wrapping, MXC happy path, cross-vendor dispatch rules, Codex native read-only preservation, and macOS plus Linux regressions.
+- [`src/daemon/driver/win32-readonly-boundary.test.ts`](../src/daemon/driver/win32-readonly-boundary.test.ts): executable acceptance tests for Windows fail-closed read-only wrapping, MXC happy path, cross-vendor dispatch rules across all eight vendors (including `codex` MXC enforcement on Windows), and macOS plus Linux regressions.
 
 ### Project Manager plan review
 
@@ -49,13 +49,13 @@ Concrete example of what the owner sees in the Feishu `/群设置` card under th
 
 On Windows 11 24H2 or later with Node 24.21.0 or later and `base-container` or `appcontainer-bfs` support, outer-sandboxed read-only Workers run inside an MXC ProcessContainer. On Windows 10, Windows 11 builds before 24H2, and Windows Server without MXC, Bellwood currently falls back to `fusa-run.exe --readonly-fallback` (restricted token plus protected-root and data-directory NTFS ACLs plus tool-layer checks) and logs `driver.warning`.
 
-- **Option A (Recommended): Fail closed and delete `--readonly-fallback`.** `wrapInReadonlyOsSandbox` returns `osSandboxed: false` when MXC is unavailable on Windows, matching Linux when `bwrap` is missing. Worker start (`hub worker start --readonly`) and Task Graph auto-dispatch reject non-Codex read-only launches immediately with a remediation message. Router sessions on Windows without MXC using non-Codex vendors also fail closed because Router relies on the same read-only sandbox. `codex` read-only Workers keep working on older Windows builds through Codex's native read-only sandbox, and normal read-write Workers continue using `fusa-run.exe` Job Objects, restricted tokens, and NTFS ACLs.
+- **Option A (Recommended): Fail closed and delete `--readonly-fallback`.** `wrapInReadonlyOsSandbox` returns `osSandboxed: false` when MXC is unavailable on Windows, matching Linux when `bwrap` is missing. Worker start (`hub worker start --readonly`), side chats, Task Graph auto-dispatch, and Router sessions reject all Windows read-only launches (including `codex` and `claude`, since non-elevated Windows Codex refuses direct `deny-read` rules) immediately with a remediation message. Normal read-write Workers continue using `fusa-run.exe` Job Objects, restricted tokens, and NTFS ACLs.
 - **Option B: Fail closed by default, plus add a human-only Web workbench approval card per degraded run.** Keeps Windows 10 compatibility for non-Codex read-only Workers after explicit user approval on each run, but preserves the weak `--readonly-fallback` path in `fusa-run.exe`, `write-scope.ts`, and every driver, and adds a second approval lifecycle alongside Computer Use.
 
-Concrete example of what the user and PM see under Option A when starting a non-Codex read-only Worker on Windows without MXC:
+Concrete example of what the user and PM see under Option A when starting a read-only Worker on Windows without MXC:
 
 ```text
-当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持，或改用自带只读沙箱的 codex 运行此只读任务。
+当前 Windows 环境缺少 MXC ProcessContainer 支持（需要 Windows 11 24H2+、Node >= 24.21.0 且启用容器支持），无法在操作系统层强制全盘只读并阻断外部凭据读取，已拒绝启动只读会话（不降级为规则兜底）。请升级到 Windows 11 24H2+ 并启用容器支持。
 ```
 
 ---
@@ -115,7 +115,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   Req["Read-only Worker or Router launch"] --> Gate["kernel-readonly.ts: checkReadonlyWorkerSandbox"]
-  Gate -->|"codex (all OS) or claude (macOS/Linux)"| Native["Vendor native read-only sandbox"]
+  Gate -->|"codex or claude (macOS/Linux)"| Native["Vendor native read-only sandbox"]
   Gate -->|"Outer sandbox required"| Wrap["write-scope.ts: wrapInReadonlyOsSandbox"]
   Wrap -->|"macOS"| Seatbelt["sandbox-exec readonlySeatbeltProfile"]
   Wrap -->|"Linux"| Bwrap["bwrap readonlyBwrapArgs"]
@@ -156,7 +156,7 @@ flowchart LR
 
 | Candidate | Architecture | Full-disk read-only and credential-read guarantee | Complexity and platform trade-offs |
 | --- | --- | --- | --- |
-| **2A (Recommended): Fail closed when MXC is unavailable and delete `--readonly-fallback`** | `wrapInReadonlyOsSandbox` returns `osSandboxed: false` on `win32` without MXC; delete `fallback_write_restricted`, `WIN32_READONLY_FALLBACK_WARNING`, `win32ReadonlyFallbackSandboxArgs`, driver warning branches, and `--readonly-fallback` in `fusa-run.exe`; gate read-only dispatch early via `checkReadonlyWorkerSandbox` in `kernel-readonly.ts`. | True OS-kernel full-disk read-only and credential-read denial for every launched read-only Worker across macOS, Linux, and Windows (MXC or Codex native). Zero silent degradation. | Deletes dead fallback code and aligns Windows with Linux `bwrap` and `hub watch`. Non-Codex read-only Workers and non-Codex Router sessions cannot run on Windows builds lacking MXC (Windows 10, Win11 < 24H2, Windows Server); users must upgrade to Win11 24H2+ or use `codex`. |
+| **2A (Recommended): Fail closed when MXC is unavailable and delete `--readonly-fallback`** | `wrapInReadonlyOsSandbox` returns `osSandboxed: false` on `win32` without MXC; delete `fallback_write_restricted`, `WIN32_READONLY_FALLBACK_WARNING`, `win32ReadonlyFallbackSandboxArgs`, driver warning branches, and `--readonly-fallback` in `fusa-run.exe`; gate read-only dispatch early via `checkReadonlyWorkerSandbox` in `kernel-readonly.ts`. | True OS-kernel full-disk read-only and credential-read denial for every launched read-only Worker across macOS, Linux, and Windows (MXC on Windows). Zero silent degradation. | Deletes dead fallback code and aligns Windows with Linux `bwrap` and `hub watch`. Read-only Workers, side chats, and Router sessions cannot run on Windows builds lacking MXC (Windows 10, Win11 < 24H2, Windows Server); users must upgrade to Win11 24H2+ with container support. |
 | **2B: Fail-closed default + per-run Web workbench approval card for degraded fallback** | Keep `--readonly-fallback` behind a human-only Web workbench approval flow similar to macOS Computer Use `--no-outer-sandbox`. | Prevents silent degradation, but still permits a weaker non-OS-enforced read-only mode when approved. | Keeps `--readonly-fallback` across Rust, daemon, and drivers; adds new approval state, cards, and tests; conflicts with deleting superseded degradation paths. |
 | **2C: Windows Low-Integrity (MIC) token in `fusa-run.exe`** | Drop the restricted token's mandatory integrity level to Low (`S-1-16-4096`) and label private `tmpDir` Low Integrity so `NO_WRITE_UP` blocks writes to Medium-integrity objects without MXC. | Blocks writes to Medium/High NTFS paths, but does **not** block reading `~/.ssh` or `.env` (no `NO_READ_UP` on Medium files), leaves FAT/exFAT and Low-integrity dirs writable, and breaks vendor CLIs writing to Medium-integrity home dirs without unsafe host ACL or label mutation. | High native Windows maintenance cost for an incomplete boundary that still leaks credentials and breaks real CLIs. |
 
@@ -188,7 +188,7 @@ No new caches, queues, tables, or growing in-memory collections are introduced. 
 
 | Vendor | `capabilities.readonly` | macOS (`darwin`) | Linux (`linux`) | Windows (`win32`) |
 | --- | --- | --- | --- | --- |
-| `codex` | `"driver"` | Codex native read-only sandbox | Codex native read-only sandbox | Codex native read-only sandbox (works without MXC) |
+| `codex` | `"driver"` | Codex native read-only sandbox | Codex native read-only sandbox | Outer MXC ProcessContainer (fails closed without MXC) |
 | `claude` | `"settings"` | Claude native sandbox (`sandbox-exec`) | Claude native sandbox (`bwrap`) | Outer MXC ProcessContainer (fails closed without MXC) |
 | `agy` | `"os_sandbox"` | Outer `sandbox-exec` | Outer `bwrap` | Outer MXC ProcessContainer (fails closed without MXC) |
 | `cursor` | `"os_sandbox"` | Outer `sandbox-exec` | Outer `bwrap` | Outer MXC ProcessContainer (fails closed without MXC) |
@@ -276,13 +276,13 @@ Every quoted user sentence and settled rule maps to concrete scenarios below.
 - **Expected (Feishu):** The new message routes against the updated `observer` tier immediately and does not wake the PM.
 - **First (Windows MXC):** A Task Graph has a pending `readonly: true` step queued behind an active step on Windows. While the upstream step runs, MXC becomes unavailable (or available).
 - **Next (Windows MXC):** The upstream step finishes and Task Graph auto-dispatch evaluates the `readonly: true` step.
-- **Expected (Windows MXC):** Auto-dispatch calls `checkReadonlyWorkerSandbox` with live `readonlyKernelSandboxed()` state: if MXC is unavailable for a non-Codex vendor, dispatch fails closed with `WIN32_READONLY_NEEDS_MXC_MESSAGE` instead of launching in degraded mode; if MXC became available after the 30-second negative TTL, dispatch succeeds with MXC.
+- **Expected (Windows MXC):** Auto-dispatch calls `checkReadonlyWorkerSandbox` with live `readonlyKernelSandboxed()` state: if MXC is unavailable for any vendor on Windows, dispatch fails closed with `WIN32_READONLY_NEEDS_MXC_MESSAGE` instead of launching in degraded mode; if MXC became available after the 30-second negative TTL, dispatch succeeds with MXC.
 
 #### S6. Windows read-only sandbox fails closed without MXC and succeeds with MXC (maps to user quote on `write-scope.ts`)
 
 - **First:** A Windows host has `fusa-run.exe` available (`osSandboxAvailable("win32") === true`) but MXC ProcessContainer is unavailable (`disableWin32Mxc: true` or probe returns `available: false`).
-- **Next:** Call `wrapInReadonlyOsSandbox(base, input, "win32", ...)` and attempt to start a read-only Worker via `hub worker start --readonly` or Task Graph auto-dispatch for a non-Codex vendor (`pi`, `claude`, `agy`, `cursor`, `deepseek`, `kimi`, `opencode`), and separately for `codex`. Then repeat with an available MXC provider.
-- **Expected:** Without MXC, `wrapInReadonlyOsSandbox` returns `{ ...base, osSandboxed: false }` with no `readonlyFallbackWarning` and no `fallback_write_restricted`; non-Codex read-only Workers fail closed at both ledger dispatch and driver spawn with `WIN32_READONLY_NEEDS_MXC_MESSAGE`; `codex` read-only Workers pass `checkReadonlyWorkerSandbox` with `enforcement: "vendor_native"`. With MXC available, `wrapInReadonlyOsSandbox` returns `osSandboxed: true` and `readonlyMode: "mxc"`.
+- **Next:** Call `wrapInReadonlyOsSandbox(base, input, "win32", ...)` and attempt to start a read-only Worker via `hub worker start --readonly` or Task Graph auto-dispatch across all eight registered vendors (`codex`, `claude`, `pi`, `agy`, `cursor`, `deepseek`, `kimi`, `opencode`). Then repeat with an available MXC provider.
+- **Expected:** Without MXC, `wrapInReadonlyOsSandbox` returns `{ ...base, osSandboxed: false }` with no `readonlyFallbackWarning` and no `fallback_write_restricted`; all eight vendors fail closed at both ledger dispatch and driver spawn with `WIN32_READONLY_NEEDS_MXC_MESSAGE`. With MXC available, `wrapInReadonlyOsSandbox` returns `osSandboxed: true` and `readonlyMode: "mxc"`, and `checkReadonlyWorkerSandbox` returns `{ ok: true, enforcement: "outer_os_sandbox" }`.
 
 #### S7. Existing rules and `origin/main:REVIEW.md` audit
 
@@ -328,7 +328,7 @@ Not applicable to a Web UI view because Feishu group guest policy has no dedicat
 
 - **First:** Iterate across all eight registered vendors in `AGENT_VENDORS` (`agy`, `claude`, `codex`, `cursor`, `deepseek`, `kimi`, `opencode`, `pi`) on `darwin`, `linux`, and `win32`.
 - **Next:** Evaluate `vendorNeedsOuterReadonlySandbox(vendor, platform)` and `checkReadonlyWorkerSandbox(...)` with `readonlyKernelSandboxed: false` and `readonlyKernelSandboxed: true`.
-- **Expected:** On `win32` without MXC, only `codex` returns `{ ok: true, enforcement: "vendor_native" }`; the other seven vendors fail closed with `code: "win32_mxc_unavailable"`. On `darwin` and `linux` with `osSandboxed: true`, all eight vendors pass (`claude` and `codex` native, the other six outer sandbox).
+- **Expected:** On `win32` without MXC, all eight vendors fail closed with `code: "win32_mxc_unavailable"`. On `darwin` and `linux` with `osSandboxed: true`, all eight vendors pass (`claude` and `codex` native, the other six outer sandbox).
 - **Prompt-cache impact:** Zero. This change does not modify system prompts (`src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`), tool or MCP definitions, or previously sent messages mid-session, and never prepends content mid-session. Because no session prompt, message format, tool list, or MCP definition changes, the prompt-cache `TokenUsage.cacheRead` hard gate is not triggered unless implementation deviates into prompt files.
 
 #### S12. Cross-platform coverage (macOS, Windows, and Linux)
@@ -341,7 +341,7 @@ Not applicable to a Web UI view because Feishu group guest policy has no dedicat
 
 - **Web:** `PUT /api/feishu/chats/:pmId/policy` rejects invalid tiers with 400 and rejects peer mesh requests with `forbidden_peer`; `pnpm verify` confirms the workbench renders cleanly at wide and narrow (`390px`) viewports with no console or runtime errors.
 - **Feishu:** Both project group `/群设置` cards and `node src/feishu/main.ts policy` enforce owner-only updates and show the host-privilege warning; guest `@bot` mentions in default `observer` groups stay silent and buffer passive context.
-- **`hub` CLI:** `hub worker start --readonly` and `hub graph create` auto-dispatch return `WIN32_READONLY_NEEDS_MXC_MESSAGE` on Windows without MXC for non-Codex vendors; guest-triggered PM turns block `schedule.pause`, `schedule.resume`, `schedule.remove`, `watch.add`, and `watch.close` in addition to existing owner-only commands.
+- **`hub` CLI:** `hub worker start --readonly` and `hub graph create` auto-dispatch return `WIN32_READONLY_NEEDS_MXC_MESSAGE` on Windows without MXC for all vendors; guest-triggered PM turns block `schedule.pause`, `schedule.resume`, `schedule.remove`, `watch.add`, and `watch.close` in addition to existing owner-only commands.
 - **Multi-computer mesh:** Each computer owns its own local PMs and `feishu_chats` bindings, and the Feishu lease holder routes inbound messages for each PM group using that group's stored `guestTier` (`observer` by default).
 
 ### Real-environment and real-CLI verification

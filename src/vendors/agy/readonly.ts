@@ -5,6 +5,7 @@ import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import { realpathSync } from "node:fs";
 import type { ReadonlyPolicy } from "../../shared/index.ts";
 import { agyHomePaths } from "./paths.ts";
+import { AGY_OAUTH_CREDENTIAL_RELS } from "./spec.ts";
 import type { ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
 
 export const AGY_RUNTIME_DIRS: readonly string[] = [
@@ -77,7 +78,11 @@ export function agyReadonlySandboxInput(input: {
   const home = trimSlash(real(input.homeDir));
   const { cliDir: cli, legacyDir: legacy } = agyHomePaths(home);
   const cmpKey = (p: string) => trimSlash(p).replace(/\\/g, "/").toLowerCase();
-  const needed = new Set(AGY_READABLE_SECRET_HOME_PATHS.map((d) => cmpKey(`${home}/${d}`)));
+  const readableFiles = [
+    ...AGY_OAUTH_CREDENTIAL_RELS.map((rel) => real(join(home, rel))),
+    ...AGY_READABLE_SECRET_HOME_PATHS.map((rel) => real(join(home, rel))),
+  ];
+  const needed = new Set(readableFiles.map(cmpKey));
   const writableFileGlobs = [
     ...AGY_RUNTIME_FILES.map((f) => `${cli}/${f}`),
     ...AGY_RUNTIME_FILES_LEGACY.map((f) => `${legacy}/${f}`),
@@ -92,6 +97,7 @@ export function agyReadonlySandboxInput(input: {
     ],
     writableFileGlobs,
     writableFileRegexes: writableFileGlobs.map(fileRegex),
+    readableFiles,
     secretPaths: input.policy.secretPaths.map(real).filter((p) => !needed.has(cmpKey(p))),
     secretGlobs: [...input.policy.secretGlobs],
     ...(input.policy.dataDirScope ? { dataDirScope: input.policy.dataDirScope } : {}),

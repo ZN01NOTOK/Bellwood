@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   ACTION_RETRY,
   DRIVER_ERROR_CODES,
+  ENV_HUB_SESSION_GRANT,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
   HUB_COMMANDS,
@@ -560,6 +561,7 @@ describe("M2：agent 接口", () => {
     ]);
     expect(hubPath("project.create")).toBe("/v1/project.create");
     expect(ENV_HUB_TOKEN).toBe("HUB_TOKEN");
+    expect(ENV_HUB_SESSION_GRANT).toBe("HUB_SESSION_GRANT");
     expect(ENV_HUB_SOCK).toBe("HUB_SOCK");
   });
 

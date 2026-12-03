@@ -1,14 +1,26 @@
-import { request as httpRequest } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { isAuxiliaryBackgroundRequest, withAuxiliaryMatchers } from "./harness.ts";
+import { isAuxiliaryBackgroundRequest, sendWindowsShutdown, withAuxiliaryMatchers } from "./harness.ts";
 import {
   MOCK_LLM_DEFAULT_WAIT_TIMEOUT_MS,
   MOCK_LLM_MAX_CONCURRENT_REQUESTS,
   MOCK_LLM_MAX_RECORDED_REQUESTS,
   MOCK_LLM_MAX_REQUEST_BODY_BYTES,
 } from "./limits.ts";
-import { createMockLlmServer, detectDialect } from "./server.ts";
-import type { MockLlmScript, MockLlmServer, MockLlmToolCall, MockLlmTurn, MockLlmUsage } from "./types.ts";
+import {
+  buildShellToolCall,
+  createMockLlmServer,
+  detectDialect,
+  expectHubToolSucceeded,
+  extractObservedToolNames,
+  extractObservedToolSchemas,
+  extractToolResults,
+} from "./server.ts";
+import type { MockLlmScript, MockLlmServer, MockLlmToolCall, MockLlmTurn, MockLlmUsage, RecordedLlmRequest } from "./types.ts";
 
 const servers: MockLlmServer[] = [];
 
@@ -406,5 +418,299 @@ describe("createMockLlmServer", () => {
       "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
       "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
     ]);
+  });
+
+  it("extracts tool results across all four dialects and supports whenToolCallIdReturned / dynamic turn builders", async () => {
+    expect(
+      extractToolResults("openai-responses", {
+        input: [
+          { type: "function_call_output", call_id: "c_resp", output: "Process exited with code 0\nOutput:\n你是项目经理“mock-codex”" },
+        ],
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        callId: "c_resp",
+        isError: false,
+        exitCode: 0,
+        dialect: "openai-responses",
+      }),
+    ]);
+
+    expect(
+      extractToolResults("anthropic-messages", {
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "c_anth_str", content: "plain ok" },
+              {
+                type: "tool_result",
+                tool_use_id: "c_anth_arr",
+                is_error: false,
+                content: [{ type: "text", text: "line 1" }, { type: "text", text: "line 2" }],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toEqual([
+      expect.objectContaining({ callId: "c_anth_str", output: "plain ok", isError: false }),
+      expect.objectContaining({ callId: "c_anth_arr", output: "line 1\nline 2", isError: false }),
+    ]);
+
+    expect(
+      extractToolResults("openai-chat-completions", {
+        messages: [{ role: "tool", tool_call_id: "c_chat", content: "你是 Worker #9" }],
+      }),
+    ).toEqual([
+      expect.objectContaining({ callId: "c_chat", output: "你是 Worker #9", isError: false, dialect: "openai-chat-completions" }),
+    ]);
+
+    expect(
+      extractToolResults("gemini-generate-content", {
+        contents: [
+          {
+            role: "user",
+            parts: [{ functionResponse: { name: "run_command", response: { output: "ok-gemini", exitCode: 0 } } }],
+          },
+          {
+            role: "user",
+            parts: [{ functionResponse: { name: "run_command_err", response: { error: "Access is denied" } } }],
+          },
+        ],
+      }),
+    ).toEqual([
+      expect.objectContaining({ callId: "run_command", output: "ok-gemini", isError: false, exitCode: 0 }),
+      expect.objectContaining({ callId: "run_command_err", isError: true }),
+    ]);
+
+    const server = await bootServer({
+      matchers: [
+        {
+          whenToolCallIdReturned: "dyn_call_1",
+          turn: { text: "after-tool-result" },
+        },
+      ],
+      turns: [
+        (req) => ({
+          toolCalls: [
+            buildShellToolCall("pi", "hub status", extractObservedToolNames(req), {
+              id: "dyn_call_1",
+              toolSchemas: extractObservedToolSchemas(req.dialect, req.body),
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const first = await fetch(`${server.url}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "mock/mock-model",
+        stream: true,
+        tools: [{ type: "function", name: "powershell", parameters: { properties: { command: { type: "string" } } } }],
+        input: [{ role: "user", content: "check status" }],
+      }),
+    });
+    const firstBody = await first.text();
+    expect(firstBody).toContain('"name":"powershell"');
+    expect(firstBody).toContain("hub status");
+
+    const second = await fetch(`${server.url}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "mock/mock-model",
+        stream: true,
+        input: [{ type: "function_call_output", call_id: "dyn_call_1", output: "你是项目经理“mock-pi”" }],
+      }),
+    });
+    expect(await second.text()).toContain("after-tool-result");
+  });
+
+  it("NC-3: expectHubToolSucceeded rejects hub errors, OS errors, non-zero exit codes, and SQLite mismatches across all 4 dialects", () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "bw-tool-assert-"));
+    const dbPath = join(tmpDir, "hub.sqlite");
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(
+        "CREATE TABLE hub_calls (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, command TEXT NOT NULL, args TEXT NOT NULL, ok INTEGER NOT NULL, error_code TEXT, result TEXT NOT NULL, created_at INTEGER NOT NULL)",
+      );
+      db.prepare("INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        11,
+        "status",
+        "{}",
+        1,
+        null,
+        "你是项目经理“mock-codex”\n状态正常",
+        Date.now(),
+      );
+      db.prepare("INSERT INTO hub_calls (session_id, command, args, ok, error_code, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        12,
+        "status",
+        "{}",
+        0,
+        "forbidden",
+        "forbidden",
+        Date.now(),
+      );
+    } finally {
+      db.close();
+    }
+
+    try {
+      const makeReq = (dialect: RecordedLlmRequest["dialect"], body: unknown): RecordedLlmRequest => ({
+        seq: 2,
+        receivedAt: Date.now(),
+        method: "POST",
+        path: "/v1/mock",
+        dialect,
+        headers: {},
+        body,
+        rawBytes: 10,
+        truncated: false,
+      });
+
+      const okReqs = [
+        makeReq("openai-responses", {
+          input: [
+            {
+              type: "function_call_output",
+              call_id: "ok_1",
+              output: "Process exited with code 0\r\nOutput:\r\n你是项目经理“mock-codex”\r\n状态正常\r\n",
+            },
+          ],
+        }),
+      ];
+      const verified = expectHubToolSucceeded(okReqs, {
+        callId: "ok_1",
+        expectedSubstrings: ["你是项目经理“mock-codex”"],
+        dbPath,
+        expectedCommand: "status",
+        sessionId: 11,
+      });
+      expect(verified.hubCall?.ok).toBe(1);
+
+      const failingCases: Array<{ name: string; req: RecordedLlmRequest; callId: string }> = [
+        {
+          name: "openai-responses bare hub.exe error",
+          callId: "bad_1",
+          req: makeReq("openai-responses", {
+            input: [{ type: "function_call_output", call_id: "bad_1", output: "hub：未找到同目录下的 hub.json" }],
+          }),
+        },
+        {
+          name: "openai-responses non-zero exit code",
+          callId: "bad_2",
+          req: makeReq("openai-responses", {
+            input: [{ type: "function_call_output", call_id: "bad_2", output: "Process exited with code 3\nOutput:\n你是项目经理" }],
+          }),
+        },
+        {
+          name: "anthropic-messages array tool_result Access is denied",
+          callId: "bad_3",
+          req: makeReq("anthropic-messages", {
+            messages: [
+              {
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: "bad_3", content: [{ type: "text", text: "Access is denied." }] }],
+              },
+            ],
+          }),
+        },
+        {
+          name: "anthropic-messages is_error=true",
+          callId: "bad_4",
+          req: makeReq("anthropic-messages", {
+            messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "bad_4", is_error: true, content: "ok" }] }],
+          }),
+        },
+        {
+          name: "openai-chat-completions hub: prefix",
+          callId: "bad_5",
+          req: makeReq("openai-chat-completions", {
+            messages: [{ role: "tool", tool_call_id: "bad_5", content: "hub: EACCES permission denied" }],
+          }),
+        },
+        {
+          name: "gemini-generate-content error payload",
+          callId: "run_command",
+          req: makeReq("gemini-generate-content", {
+            contents: [{ role: "user", parts: [{ functionResponse: { name: "run_command", response: { error: "os_error=5" } } }] }],
+          }),
+        },
+      ];
+
+      for (const tc of failingCases) {
+        expect(() => expectHubToolSucceeded([tc.req], { callId: tc.callId }), tc.name).toThrow();
+      }
+
+      expect(() =>
+        expectHubToolSucceeded(okReqs, { callId: "ok_1", dbPath, expectedCommand: "status", sessionId: 12 }),
+      ).toThrow(/failed: ok=0/i);
+      expect(() => expectHubToolSucceeded(okReqs, { callId: "missing_call_id" })).toThrow(/missing_call_id/i);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("buildShellToolCall adapts dynamically to vendor shell tool names and parameter keys", () => {
+    expect(buildShellToolCall("codex", "hub status", ["exec_command"])).toEqual({
+      name: "exec_command",
+      arguments: { cmd: "hub status" },
+    });
+    expect(buildShellToolCall("claude", "hub status", ["Bash"])).toEqual({
+      name: "Bash",
+      arguments: { command: "hub status" },
+    });
+    expect(buildShellToolCall("pi", "hub status", ["powershell"])).toEqual({
+      name: "powershell",
+      arguments: { command: "hub status" },
+    });
+    expect(buildShellToolCall("pi", "hub status", ["bash"])).toEqual({
+      name: "bash",
+      arguments: { command: "hub status" },
+    });
+    expect(buildShellToolCall("deepseek", "hub status", ["pwsh"])).toEqual({
+      name: "pwsh",
+      arguments: { command: "hub status", description: "Run hub command" },
+    });
+    expect(buildShellToolCall("deepseek", "hub status", ["bash"])).toEqual({
+      name: "bash",
+      arguments: { command: "hub status", description: "Run hub command" },
+    });
+    expect(buildShellToolCall("opencode", "hub status", ["shell"])).toEqual({
+      name: "shell",
+      arguments: { command: "hub status" },
+    });
+    expect(buildShellToolCall("kimi", "hub status", ["Shell"])).toEqual({
+      name: "Shell",
+      arguments: { command: "hub status" },
+    });
+  });
+
+  it("NC-5: sendWindowsShutdown rejects non-200 HTTP responses and broken endpoints instead of silently succeeding", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "bw-shutdown-"));
+    const sockPath = process.platform === "win32" ? `\\\\.\\pipe\\bw-test-shutdown-${process.pid}` : join(dir, "admin.sock");
+    const missingSock = process.platform === "win32" ? `\\\\.\\pipe\\bw-missing-shutdown-${process.pid}` : join(dir, "missing.sock");
+
+    await expect(sendWindowsShutdown({ socketPath: missingSock, uiToken: "tok", timeoutMs: 2_000 })).rejects.toThrow(/failed/i);
+
+    let responseStatus = 401;
+    const srv = createHttpServer((_req, res) => {
+      res.writeHead(responseStatus, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: responseStatus === 200 }));
+    });
+    await new Promise<void>((resolve) => srv.listen(sockPath, () => resolve()));
+    try {
+      await expect(sendWindowsShutdown({ socketPath: sockPath, uiToken: "wrong-tok", timeoutMs: 2_000 })).rejects.toThrow(/HTTP 401/);
+      responseStatus = 200;
+      const ok = await sendWindowsShutdown({ socketPath: sockPath, uiToken: "good-tok", timeoutMs: 2_000 });
+      expect(ok.statusCode).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

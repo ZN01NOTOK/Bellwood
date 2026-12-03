@@ -1,6 +1,6 @@
 import type { Readable } from "node:stream";
 import { LOCAL_ERRORS } from "../shared/errors.ts";
-import { ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, SELF_RELOAD_AGENT_PATH, hubPath } from "../shared/hub.ts";
+import { ENV_HUB_SESSION_GRANT, ENV_HUB_SOCK, ENV_HUB_TOKEN, HUB_EXIT, SELF_RELOAD_AGENT_PATH, hubPath } from "../shared/hub.ts";
 import { HUB_CLI_STDIN_IDLE_MS, HUB_CLI_TIMEOUT_MS } from "../shared/limits.ts";
 import { ROUTER_DISPATCH_AGENT_PATH } from "../shared/router.ts";
 import { HUB_COMMAND, PRODUCT_ID } from "../shared/names.ts";
@@ -84,10 +84,13 @@ export async function runHub(io: HubIo): Promise<number> {
     throw err;
   }
 
-  const token = io.env[ENV_HUB_TOKEN];
+  const rawToken = io.env[ENV_HUB_TOKEN];
+  const useFallbackGrant = rawToken === undefined || rawToken === "";
+  const tokenSource = useFallbackGrant ? ENV_HUB_SESSION_GRANT : ENV_HUB_TOKEN;
+  const token = useFallbackGrant ? io.env[ENV_HUB_SESSION_GRANT] : rawToken;
   const socketPath = io.env[ENV_HUB_SOCK];
   if (token === undefined || token === "") return usage(`没有设 ${ENV_HUB_TOKEN}：${hub} 只能在 ${PRODUCT_ID} 启动的会话里用`, false);
-  if (!TOKEN_CHARS.test(token)) return usage(`${ENV_HUB_TOKEN} 里有不该有的字符，不是 ${PRODUCT_ID} 发的令牌`, false);
+  if (!TOKEN_CHARS.test(token)) return usage(`${tokenSource} 里有不该有的字符，不是 ${PRODUCT_ID} 发的令牌`, false);
   if (socketPath === undefined || socketPath === "") return usage(`没有设 ${ENV_HUB_SOCK}：${hub} 只能在 ${PRODUCT_ID} 启动的会话里用`, false);
   const endpointTarget = parseHubEndpoint(socketPath);
   if (endpointTarget === null) {

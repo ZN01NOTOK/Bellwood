@@ -1,11 +1,13 @@
 use crate::cli::SandboxMode;
 use crate::cmdline::build_windows_command_line;
+use crate::sids::sids_file_path;
+use crate::win::acl::{build_worker_denied_pipe_security, PipeSecurity};
 use crate::win::job::SessionJob;
 use crate::win::token::create_worker_restricted_token;
 use crate::win::util::{last_os_error, to_wide, OwnedHandle};
 use std::ffi::c_void;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use windows_sys::Win32::Foundation::{
@@ -85,7 +87,19 @@ fn handle_ctrl_command(raw_line: &[u8], job: Option<&Arc<SessionJob>>) -> bool {
     }
 }
 
-fn start_ctrl_pipe_listener(pipe_name: &str, job: Option<Arc<SessionJob>>) -> io::Result<()> {
+fn start_ctrl_pipe_listener(
+    pipe_name: &str,
+    ctrl_state_dir: Option<&Path>,
+    job: Option<Arc<SessionJob>>,
+) -> io::Result<()> {
+    let mut pipe_security = match ctrl_state_dir {
+        Some(dir) => Some(build_worker_denied_pipe_security(dir)?),
+        None => None,
+    };
+    let sa = pipe_security
+        .as_mut()
+        .map(PipeSecurity::as_security_attributes);
+    let sa_ptr = sa.as_ref().map_or(std::ptr::null(), |s| s as *const _);
     let wide = to_wide(pipe_name);
     let raw_pipe = unsafe {
         CreateNamedPipeW(
@@ -96,7 +110,7 @@ fn start_ctrl_pipe_listener(pipe_name: &str, job: Option<Arc<SessionJob>>) -> io
             1024,
             1024,
             0,
-            std::ptr::null(),
+            sa_ptr,
         )
     };
     if raw_pipe.is_null() || raw_pipe == INVALID_HANDLE_VALUE {
@@ -265,12 +279,29 @@ impl Drop for AttrList {
 
 pub struct RunSessionSpec<'a> {
     pub sandbox: &'a SandboxMode,
+    pub ctrl_state_dir: Option<&'a Path>,
     pub terminal: bool,
     pub ctrl_pipe: Option<&'a str>,
     pub cwd: Option<&'a Path>,
     pub raw_tail: Option<&'a str>,
     pub program: &'a str,
     pub args: &'a [String],
+}
+
+fn resolve_ctrl_pipe_state_dir(spec: &RunSessionSpec<'_>) -> Option<PathBuf> {
+    if let SandboxMode::Worker { state_dir, .. } = spec.sandbox {
+        return Some(state_dir.clone());
+    }
+    if let Some(dir) = spec.ctrl_state_dir {
+        return Some(dir.to_path_buf());
+    }
+    [
+        std::env::var_os("AGENT_HUB_HOME").map(|h| PathBuf::from(h).join("state")),
+        std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".agent-hub").join("state")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|env_dir| sids_file_path(env_dir).is_file())
 }
 
 pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
@@ -288,8 +319,13 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     let mut unique_handles: Vec<HANDLE> = Vec::with_capacity(3);
     for h in [stdin_h, stdout_h, stderr_h] {
         if !spec.terminal && !h.is_null() && h != INVALID_HANDLE_VALUE {
-            unsafe {
-                let _ = SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+            let ok = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+            if ok == 0 {
+                eprintln!(
+                    "[fusa-run] warning: SetHandleInformation(HANDLE_FLAG_INHERIT) failed: {}",
+                    io::Error::last_os_error()
+                );
+                continue;
             }
             if !unique_handles.contains(&h) {
                 unique_handles.push(h);
@@ -298,17 +334,28 @@ pub fn run_session(spec: RunSessionSpec<'_>) -> io::Result<i32> {
     }
 
     let is_worker_sandbox = matches!(spec.sandbox, SandboxMode::Worker { .. });
-    let job = SessionJob::create(is_worker_sandbox).ok().map(Arc::new);
     let requires_job = is_worker_sandbox || spec.terminal;
-    if requires_job && job.is_none() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "failed to create required Job Object",
-        ));
-    }
+    let job = match SessionJob::create(is_worker_sandbox) {
+        Ok(j) => Some(Arc::new(j)),
+        Err(err) if requires_job => {
+            return Err(io::Error::new(
+                err.kind(),
+                format!("failed to create required Job Object: {err}"),
+            ));
+        }
+        Err(err) => {
+            eprintln!("[fusa-run] warning: SessionJob::create failed in non-sandbox mode: {err}");
+            None
+        }
+    };
 
     if let Some(pipe_name) = spec.ctrl_pipe {
-        let _ = start_ctrl_pipe_listener(pipe_name, job.as_ref().map(Arc::clone));
+        let ctrl_state_dir = resolve_ctrl_pipe_state_dir(&spec);
+        start_ctrl_pipe_listener(
+            pipe_name,
+            ctrl_state_dir.as_deref(),
+            job.as_ref().map(Arc::clone),
+        )?;
     }
 
     let restricted_token = match spec.sandbox {

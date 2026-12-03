@@ -3,20 +3,20 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fusa_win_helper::pipe_http::{format_http_post, read_http_response};
 use serde::{Deserialize, Serialize};
 
 use crate::contract::DesktopContract;
 use crate::env_path::{build_refreshed_path_env, child_path_prepend_dirs};
 use crate::error::SupervisorError;
 use crate::log::{RotatingLogWriter, StderrTailCollector};
-#[cfg(windows)]
-use crate::manifest::admin_named_pipe_path;
 use crate::manifest::{compute_file_sha256_hex, RuntimeManifest};
+use crate::native_helpers::{
+    is_pid_probably_alive, matches_local_lock_file, send_admin_shutdown_request, write_runtime_log,
+};
 use crate::probe::{
     DaemonIdentity, HostHttpClient, ProbeOutcome, SecretUiToken, SessionCookie, UreqHostHttpClient,
 };
@@ -82,6 +82,8 @@ struct NativeOwnedSlot {
     pid: u32,
     child: Arc<Mutex<Option<Child>>>,
     exit_code: Arc<Mutex<Option<Option<i32>>>>,
+    log_writer: Arc<Mutex<RotatingLogWriter>>,
+    last_shutdown_err: Mutex<Option<String>>,
     #[cfg(windows)]
     job: Arc<Mutex<Option<fusa_win_helper::win::job::SessionJob>>>,
 }
@@ -300,87 +302,8 @@ impl NativeDaemonRuntime {
         Ok(())
     }
 
-    fn send_admin_shutdown(&self, shutdown_path: &str, token: &str) -> bool {
-        let Ok(wire) = format_http_post(shutdown_path, token, b"{}") else {
-            return false;
-        };
-
-        #[cfg(windows)]
-        {
-            use std::io::Write as _;
-            let pipe_path = admin_named_pipe_path(&self.config.hub_home_dir);
-            let Ok(mut stream) = fusa_win_helper::win::pipe::connect_named_pipe(
-                &pipe_path,
-                Duration::from_millis(800),
-                Duration::from_secs(5),
-            ) else {
-                return false;
-            };
-            if stream.write_all(&wire).is_err() || stream.flush().is_err() {
-                return false;
-            }
-            matches!(read_http_response(stream), Ok((200, _)))
-        }
-
-        #[cfg(unix)]
-        {
-            use std::io::Write as _;
-            use std::os::unix::net::UnixStream;
-            let sock_path = self.config.hub_home_dir.join("run").join("admin.sock");
-            let Ok(mut stream) = UnixStream::connect(&sock_path) else {
-                return false;
-            };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-            if stream.write_all(&wire).is_err() || stream.flush().is_err() {
-                return false;
-            }
-            matches!(read_http_response(stream), Ok((200, _)))
-        }
-
-        #[cfg(all(not(windows), not(unix)))]
-        {
-            let _ = wire;
-            false
-        }
-    }
-
     pub fn is_pid_probably_alive(pid: u32) -> bool {
-        if pid == 0 {
-            return false;
-        }
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-            use windows_sys::Win32::System::Threading::{
-                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-            };
-            unsafe {
-                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                if h.is_null() {
-                    return false;
-                }
-                let mut code = 0u32;
-                let ok = GetExitCodeProcess(h, &mut code);
-                let _ = CloseHandle(h);
-                ok != 0 && code == (STILL_ACTIVE as u32)
-            }
-        }
-        #[cfg(unix)]
-        {
-            Command::new("/bin/kill")
-                .args(["-0", &pid.to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        }
-        #[cfg(all(not(windows), not(unix)))]
-        {
-            false
-        }
+        is_pid_probably_alive(pid)
     }
 }
 
@@ -418,18 +341,7 @@ impl DaemonRuntime for NativeDaemonRuntime {
     }
 
     fn matches_local_hub_home(&self, _identity: &DaemonIdentity) -> bool {
-        let lock_path = self.config.hub_home_dir.join("state").join("lock");
-        let Ok(raw) = fs::read_to_string(lock_path) else {
-            return false;
-        };
-        let Some(pid) = raw
-            .lines()
-            .next()
-            .and_then(|line| line.trim().parse::<u32>().ok())
-        else {
-            return false;
-        };
-        Self::is_pid_probably_alive(pid)
+        matches_local_lock_file(&self.config.hub_home_dir)
     }
 
     fn spawn_owned_daemon(
@@ -485,15 +397,45 @@ impl DaemonRuntime for NativeDaemonRuntime {
         let job_arc = {
             use fusa_win_helper::win::job::SessionJob;
             use std::os::windows::io::AsRawHandle;
-            let ok = |j: &SessionJob| unsafe { j.assign(child.as_raw_handle()).is_ok() };
-            Arc::new(Mutex::new(SessionJob::create(false).ok().filter(ok)))
+            let bound = match SessionJob::create(false) {
+                Ok(job) => match unsafe { job.assign(child.as_raw_handle()) } {
+                    Ok(()) => Some(job),
+                    Err(err) => {
+                        write_runtime_log(
+                            &log_writer,
+                            &format!(
+                                "Failed to assign daemon pid={pid} run_id={run_id} to SessionJob: {err}"
+                            ),
+                        );
+                        None
+                    }
+                },
+                Err(err) => {
+                    write_runtime_log(
+                        &log_writer,
+                        &format!("Failed to create SessionJob for daemon pid={pid} run_id={run_id}: {err}"),
+                    );
+                    None
+                }
+            };
+            Arc::new(Mutex::new(bound))
         };
 
         #[cfg(windows)]
-        let wait_for_exit = process_exit_waiter(&child).map_err(|source| SupervisorError::Io {
-            path: self.config.node_exe_path.clone(),
-            source,
-        })?;
+        let wait_for_exit = match process_exit_waiter(&child) {
+            Ok(waiter) => waiter,
+            Err(source) => {
+                if let Some(job) = job_arc.lock().unwrap().take() {
+                    job.terminate(1);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(SupervisorError::Io {
+                    path: self.config.node_exe_path.clone(),
+                    source,
+                });
+            }
+        };
 
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
@@ -506,6 +448,8 @@ impl DaemonRuntime for NativeDaemonRuntime {
                 pid,
                 child: Arc::clone(&shared_child),
                 exit_code: Arc::clone(&exit_code_slot),
+                log_writer: Arc::clone(&log_writer),
+                last_shutdown_err: Mutex::new(None),
                 #[cfg(windows)]
                 job: Arc::clone(&job_arc),
             },
@@ -646,10 +590,30 @@ impl DaemonRuntime for NativeDaemonRuntime {
 
         match signal {
             OwnedSignal::Term => {
-                if let Ok(token) = self.read_ui_token() {
-                    if self.send_admin_shutdown(&contract.shutdown_path, token.expose_secret()) {
-                        return Ok(true);
+                let record_shutdown_err = |msg: String| {
+                    let slots = self.slots.lock().unwrap();
+                    if let Some(slot) = slots.get(run_id) {
+                        let mut last = slot.last_shutdown_err.lock().unwrap();
+                        if last.as_deref() != Some(msg.as_str()) {
+                            *last = Some(msg.clone());
+                            write_runtime_log(&slot.log_writer, &msg);
+                        }
                     }
+                };
+                match self.read_ui_token() {
+                    Ok(token) => match send_admin_shutdown_request(
+                        &self.config.hub_home_dir,
+                        &contract.shutdown_path,
+                        token.expose_secret(),
+                    ) {
+                        Ok(()) => return Ok(true),
+                        Err(err) => record_shutdown_err(format!(
+                            "Admin shutdown failed run_id={run_id} pid={slot_pid}: {err}"
+                        )),
+                    },
+                    Err(err) => record_shutdown_err(format!(
+                        "Admin shutdown skipped run_id={run_id} pid={slot_pid}: {err}"
+                    )),
                 }
                 #[cfg(unix)]
                 {
@@ -1000,6 +964,10 @@ where
         snap
     }
 
+    pub fn log_event(&self, message: &str) {
+        self.log_supervisor_event(message);
+    }
+
     fn log_supervisor_event(&self, message: &str) {
         if let Ok(mut w) = self.log_writer.lock() {
             let ts = self.clock.now_epoch_ms();
@@ -1296,8 +1264,8 @@ where
         let run_id = format!("fusa-{generation}-{}", self.clock.now_epoch_ms());
         let sup_weak = Arc::downgrade(self);
         let run_id_for_cb = run_id.clone();
-        let exit_flag = Arc::new(Mutex::new(None::<Option<i32>>));
-        let exit_flag_cb = Arc::clone(&exit_flag);
+        let exit_signal = Arc::new((Mutex::new(None::<Option<i32>>), Condvar::new()));
+        let exit_signal_cb = Arc::clone(&exit_signal);
 
         let process_handle = match self.runtime.spawn_owned_daemon(
             &run_id,
@@ -1306,7 +1274,11 @@ where
             Arc::clone(&self.log_writer),
             Arc::clone(&self.stderr_tail),
             Box::new(move |exit_code| {
-                *exit_flag_cb.lock().unwrap() = Some(exit_code);
+                {
+                    let (lock, cvar) = &*exit_signal_cb;
+                    *lock.lock().unwrap() = Some(exit_code);
+                    cvar.notify_all();
+                }
                 if let Some(sup) = sup_weak.upgrade() {
                     sup.on_owned_process_exited(generation, &run_id_for_cb, exit_code);
                 }
@@ -1476,13 +1448,28 @@ where
                 ProbeOutcome::Failed(_) => {}
             }
 
-            let exited_now = exit_flag.lock().unwrap().is_some();
+            let exited_now = exit_signal.0.lock().unwrap().is_some();
             if (exited_now || saw_process) && !proc_status.any_alive() {
-                let exit_code = exit_flag.lock().unwrap().flatten();
+                // Wait briefly for the watcher thread to finish draining stderr_tail and deliver the exit code.
+                let exit_code = {
+                    let (lock, cvar) = &*exit_signal;
+                    let mut guard = lock.lock().unwrap();
+                    if guard.is_none() {
+                        let (g, _) = cvar
+                            .wait_timeout_while(guard, Duration::from_millis(250), |v| v.is_none())
+                            .unwrap();
+                        guard = g;
+                    }
+                    guard.flatten()
+                };
                 let orphan = self.inner.lock().unwrap().owned.take();
-                if let Some(mut entry) = orphan {
+                let exit_code = if let Some(mut entry) = orphan {
+                    let reaped = exit_code.or_else(|| entry.process_handle.try_reap());
                     entry.process_handle.cleanup_owned_resources();
-                }
+                    reaped
+                } else {
+                    exit_code
+                };
                 let reason = self.record_crash_and_maybe_schedule_restart(generation, exit_code);
                 return Err(SupervisorError::PrematureExit { detail: reason });
             }

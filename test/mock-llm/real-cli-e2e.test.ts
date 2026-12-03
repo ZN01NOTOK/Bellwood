@@ -1,20 +1,32 @@
-import { basename, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { win32MxcReadonlyAvailable } from "../../src/daemon/driver/write-scope.ts";
 import { openDatabase } from "../../src/daemon/store/index.ts";
 import {
   API_PATHS,
-  REPORT_END,
-  REPORT_START,
+  ENV_HUB_SOCK,
+  ENV_HUB_TOKEN,
   workerEventOf,
   type AgentVendor,
 } from "../../src/shared/index.ts";
+import { resolveHubPaths } from "../../src/shared/paths.ts";
+import {
+  buildSandboxPolicy,
+  buildThreadResumeRequest,
+  buildThreadStartRequest,
+  buildTurnStartRequest,
+  readCodexLaunchConfig,
+} from "../../src/vendors/codex/protocol.ts";
 import { agentTexts, messageById, messagesOf, waitUntil } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
+import { buildWorkerReport, initGitWorkRepo, runCodexWorkspaceWriteTurn, shellToolTurn } from "./e2e-helpers.ts";
 import { startRealCliDaemon } from "./harness.ts";
 import { MOCK_LLM_CLI_TURN_TIMEOUT_MS } from "./limits.ts";
 import { expectPrefixStable } from "./prefix-cache.ts";
 import { normalizeModelContext } from "./protocol-snapshot.ts";
-import type { RealCliSessionHandle, RecordedLlmRequest } from "./types.ts";
+import { expectHubToolSucceeded, findLatestToolResult } from "./server.ts";
+import type { RealCliSessionHandle } from "./types.ts";
 import { probeRealCli, resolveRequiredRealCliVendors } from "./vendors.ts";
 
 const handles: RealCliSessionHandle[] = [];
@@ -26,74 +38,53 @@ afterEach(async () => {
 });
 
 const SUPPORTED_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
+const TOOL_VENDORS: readonly AgentVendor[] = ["claude", "codex", "pi", "deepseek", "opencode", "kimi"];
+const WIN_READONLY_FAILCLOSED_VENDORS: readonly AgentVendor[] = ["codex", "pi", "claude", "deepseek"];
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+type SkipCtx = { skip: (note?: string) => never };
 
-function flattenToolContent(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (!Array.isArray(value)) return "";
-  return value
-    .map((part) => {
-      if (typeof part === "string") return part;
-      if (isRecord(part) && typeof part.text === "string") return part.text;
-      return "";
-    })
-    .filter((s) => s !== "")
-    .join("\n");
-}
-
-function extractToolResult(
-  requests: readonly RecordedLlmRequest[],
-  callId: string,
-): { text: string; isError: boolean; exitCode: number | null } | null {
-  for (let i = requests.length - 1; i >= 0; i--) {
-    const req = requests[i]!;
-    if (!isRecord(req.body)) continue;
-    if (req.dialect === "anthropic-messages" && Array.isArray(req.body.messages)) {
-      for (const msg of req.body.messages) {
-        if (!isRecord(msg) || !Array.isArray(msg.content)) continue;
-        for (const block of msg.content) {
-          if (isRecord(block) && block.type === "tool_result" && block.tool_use_id === callId) {
-            return { text: flattenToolContent(block.content), isError: block.is_error === true, exitCode: null };
-          }
-        }
-      }
-    }
-    if (req.dialect === "openai-responses" && Array.isArray(req.body.input)) {
-      for (const item of req.body.input) {
-        if (
-          isRecord(item) &&
-          (item.type === "function_call_output" || item.type === "custom_tool_call_output") &&
-          item.call_id === callId
-        ) {
-          const text = flattenToolContent(item.output);
-          const exitMatch = /(?:Process exited with code|Exit code:?|"exit_code"\s*:)\s*(-?\d+)/iu.exec(text);
-          const exitCode = exitMatch ? Number(exitMatch[1]) : null;
-          return { text, isError: exitCode !== null && exitCode !== 0, exitCode };
-        }
-      }
-    }
-  }
-  return null;
-}
-
-function ensureAvailableOrSkip(vendor: AgentVendor): boolean {
+function requireOrSkipVendor(ctx: SkipCtx, vendor: AgentVendor): void {
   const required = new Set(resolveRequiredRealCliVendors());
   const probe = probeRealCli(vendor);
-  if (probe.installed && probe.support === "full") return true;
+  if (probe.installed && probe.support === "full") return;
   if (required.has(vendor)) {
     throw new Error(`Required real CLI vendor "${vendor}" is unavailable: ${probe.reason}`);
   }
-  return false;
+  ctx.skip(`Real CLI vendor "${vendor}" is not installed: ${probe.reason}`);
+}
+
+function pickInstalledVendorOrSkip(ctx: SkipCtx, preferred: readonly AgentVendor[]): AgentVendor {
+  const required = resolveRequiredRealCliVendors();
+  for (const vendor of [...required, ...preferred]) {
+    if (!preferred.includes(vendor)) continue;
+    const probe = probeRealCli(vendor);
+    if (probe.installed && probe.support === "full") return vendor;
+  }
+  if (required.some((v) => preferred.includes(v))) {
+    throw new Error(`No required vendor in [${preferred.join(", ")}] is available`);
+  }
+  ctx.skip(`None of [${preferred.join(", ")}] is installed on this machine`);
+}
+
+function dbPathOf(handle: RealCliSessionHandle): string {
+  return join(handle.isolated.dataDir, "state", "hub.sqlite");
+}
+
+function readDbSingle<T>(dbPath: string, sql: string, ...params: Array<string | number>): T | undefined {
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    return db.prepare(sql).get(...params) as T | undefined;
+  } finally {
+    db.close();
+  }
 }
 
 describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => {
-  it.each(SUPPORTED_VENDORS)(
+  it.for(SUPPORTED_VENDORS)(
     "completes two consecutive turns with stable prompt-cache prefix and normalized context snapshot (%s)",
-    async (vendor) => {
-      if (!ensureAvailableOrSkip(vendor)) return;
+    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2 },
+    async (vendor, ctx) => {
+      requireOrSkipVendor(ctx, vendor);
 
       const handle = await startRealCliDaemon({
         vendor,
@@ -115,14 +106,12 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       const ctx1 = normalizeModelContext(reqs[0]!, { replacements: { [handle.isolated.rootDir]: "<ROOT>" } });
       expect(ctx1.messages.length).toBeGreaterThan(0);
     },
-    MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
   );
 
   it(
     "resumes a real CLI session across a Bellwood daemon restart without losing prefix stability",
-    async () => {
-      const candidate: AgentVendor = probeRealCli("codex").installed ? "codex" : "claude";
-      if (!ensureAvailableOrSkip(candidate)) return;
+    async (ctx) => {
+      const candidate = pickInstalledVendorOrSkip(ctx, ["codex", "claude", "pi", "deepseek"]);
 
       const handle = await startRealCliDaemon({
         vendor: candidate,
@@ -147,9 +136,8 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
 
   it(
     "preserves prompt-cache prefix when PM persona changes between turns (append-only update)",
-    async () => {
-      const candidate: AgentVendor = probeRealCli("claude").installed ? "claude" : "codex";
-      if (!ensureAvailableOrSkip(candidate)) return;
+    async (ctx) => {
+      const candidate = pickInstalledVendorOrSkip(ctx, ["claude", "codex", "pi", "deepseek"]);
 
       const handle = await startRealCliDaemon({
         vendor: candidate,
@@ -176,9 +164,8 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
 
   it(
     "surfaces an injected mock HTTP error cleanly into the Bellwood ledger without leaking child processes",
-    async () => {
-      const candidate: AgentVendor = probeRealCli("claude").installed ? "claude" : "codex";
-      if (!ensureAvailableOrSkip(candidate)) return;
+    async (ctx) => {
+      const candidate = pickInstalledVendorOrSkip(ctx, ["claude", "codex", "pi", "deepseek"]);
 
       const handle = await startRealCliDaemon({
         vendor: candidate,
@@ -224,7 +211,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         expect(settled.replies.join("\n")).toMatch(/mock server boom|400/i);
       }
 
-      const db = openDatabase(join(handle.isolated.dataDir, "state", "hub.sqlite"));
+      const db = openDatabase(dbPathOf(handle));
       try {
         const turnRow = db.get<{ status: string; outcome: string | null; failure_reason: string | null }>(
           "SELECT t.status, t.outcome, t.failure_reason FROM turns t JOIN turn_inputs ti ON ti.turn_id = t.id WHERE ti.message_id = ? ORDER BY t.id DESC LIMIT 1",
@@ -238,108 +225,117 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
   );
 
-  it.each(["claude", "codex"] as const)(
-    "executes hub status from a real CLI tool call scripted by the mock LLM server (%s)",
-    async (candidate) => {
-      if (!ensureAvailableOrSkip(candidate)) return;
+  it.for(TOOL_VENDORS)(
+    "Suite B-1: PM executes real hub status and hub memory show with strict tool-output and SQLite verification (%s)",
+    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 3 },
+    async (vendor, ctx) => {
+      requireOrSkipVendor(ctx, vendor);
 
-      const toolName = candidate === "claude" ? "Bash" : "exec_command";
-      const toolArgs = candidate === "claude" ? { command: "hub status" } : { cmd: "hub status" };
+      const statusCallId = `tool_pm_status_${vendor}`;
+      const memoryCallId = `tool_pm_memory_${vendor}`;
       const handle = await startRealCliDaemon({
-        vendor: candidate,
+        vendor,
+        persona: "WIN_E2E_MEMORY_SENTINEL",
         script: {
-          turns: [
-            { toolCalls: [{ id: "tool_hub_1", name: toolName, arguments: toolArgs }] },
-            { text: "hub-status-checked" },
+          matchers: [
+            {
+              whenToolCallIdReturned: memoryCallId,
+              turn: { text: "pm-hub-checks-passed" },
+            },
+            {
+              whenToolCallIdReturned: statusCallId,
+              once: true,
+              turn: shellToolTurn(vendor, memoryCallId, "hub memory show"),
+            },
           ],
+          turns: [shellToolTurn(vendor, statusCallId, "hub status")],
         },
       });
       handles.push(handle);
 
-      const res = await handle.sendAndWait("check hub status", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
-      expect(res.replies.join("\n")).toContain("hub-status-checked");
+      const res = await handle.sendAndWait("check pm hub status and memory", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
+      expect(res.replies.join("\n")).toContain("pm-hub-checks-passed");
+
       const reqs = handle.pmRequests();
-      expect(reqs.length).toBeGreaterThanOrEqual(2);
+      expect(reqs.length).toBeGreaterThanOrEqual(3);
+      const dbPath = dbPathOf(handle);
 
-      const toolResult = extractToolResult(reqs, "tool_hub_1");
-      expect(toolResult).not.toBeNull();
-      expect(toolResult!.isError).toBe(false);
-      if (candidate === "codex") {
-        expect(toolResult!.exitCode).toBe(0);
-      } else if (toolResult!.exitCode !== null) {
-        expect(toolResult!.exitCode).toBe(0);
-      }
-      expect(toolResult!.text).not.toContain("hub：");
-      expect(toolResult!.text).not.toMatch(/hub\.json|direct_pipe|os_error=/i);
-      expect(toolResult!.text).toContain(`你是项目经理“mock-${candidate}”`);
-      expect(toolResult!.text).toContain(`管着项目“${basename(handle.isolated.workDir)}”`);
-
-      const db = openDatabase(join(handle.isolated.dataDir, "state", "hub.sqlite"));
-      try {
-        const hubCallRow = db.get<{ command: string; ok: number; error_code: string | null; result: string }>(
-          "SELECT command, ok, error_code, result FROM hub_calls WHERE command = 'status' ORDER BY id DESC LIMIT 1",
-        );
-        expect(hubCallRow).toMatchObject({ command: "status", ok: 1, error_code: null });
-        expect(hubCallRow!.result).toContain(`你是项目经理“mock-${candidate}”`);
-      } finally {
-        db.close();
-      }
+      expectHubToolSucceeded(reqs, {
+        callId: statusCallId,
+        expectedSubstrings: [`你是项目经理“mock-${vendor}”`, `管着项目“${basename(handle.isolated.workDir)}”`],
+        dbPath,
+        expectedCommand: "status",
+      });
+      expectHubToolSucceeded(reqs, {
+        callId: memoryCallId,
+        expectedSubstrings: ["WIN_E2E_MEMORY_SENTINEL"],
+        dbPath,
+        expectedCommand: "memory.show",
+      });
     },
-    MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
   );
 
-  it.skipIf(!sandboxAllowsNestedSandbox())(
-    "runs a real CLI Worker inside Bellwood's OS sandbox and reports back to the PM",
-    async () => {
-      const candidate: AgentVendor = probeRealCli("claude").installed ? "claude" : "codex";
-      if (!ensureAvailableOrSkip(candidate)) return;
+  it.for(TOOL_VENDORS)(
+    "Suite B-3: PM starts a real git-worktree Worker under Bellwood's OS sandbox and verifies real hub status, worktree write, secret denial, and ledger rows (%s)",
+    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 4 },
+    async (vendor, ctx) => {
+      if (!sandboxAllowsNestedSandbox()) {
+        ctx.skip("Nested OS sandbox is unavailable in this environment");
+      }
+      requireOrSkipVendor(ctx, vendor);
 
-      const toolName = candidate === "claude" ? "Bash" : "exec_command";
-      const startWorkerCmd = "echo verify-worker-sandbox | hub worker start --title sandbox-probe --no-worktree --stdin";
-      const startWorkerArgs = candidate === "claude" ? { command: startWorkerCmd } : { cmd: startWorkerCmd };
-      const workerHubArgs = candidate === "claude" ? { command: "hub status" } : { cmd: "hub status" };
-      const workerReport = [
-        "sandbox-worker-completed",
-        "",
-        REPORT_START,
-        "状态: 做完了",
-        "摘要: sandbox-worker-ok",
-        "PR: 无",
-        "提交: 无",
-        "测试: 无",
-        "偏离: 无",
-        "交棒: 无",
-        "文件: 无",
-        "问题: 无",
-        REPORT_END,
-      ].join("\n");
+      const pmStartCallId = `tool_pm_wt_start_${vendor}`;
+      const workerStatusCallId = `tool_wt_status_${vendor}`;
+      const workerBoundaryCallId = `tool_wt_boundary_${vendor}`;
+      const workerReport = buildWorkerReport("sandbox-worker-ok", "sandbox-worker-completed");
 
       const handle = await startRealCliDaemon({
-        vendor: candidate,
+        vendor,
         script: {
-          turns: [
-            { toolCalls: [{ id: "tool_dispatch_worker", name: toolName, arguments: startWorkerArgs }] },
-            { text: "pm-dispatched-worker" },
-          ],
           matchers: [
             {
-              whenLastUserContains: "verify-worker-sandbox",
-              once: true,
-              turn: { toolCalls: [{ id: "tool_worker_status", name: toolName, arguments: workerHubArgs }] },
+              whenToolCallIdReturned: workerBoundaryCallId,
+              turn: { text: workerReport },
             },
-            { whenLastUserContains: "你是 Worker #", turn: { text: workerReport } },
-            { whenLastUserContains: "verify-worker-sandbox", turn: { text: workerReport } },
+            {
+              whenToolCallIdReturned: workerStatusCallId,
+              once: true,
+              turn: shellToolTurn(vendor, workerBoundaryCallId, "node boundary-probe.mjs"),
+            },
+            {
+              whenLastUserContains: "verify-real-wt-worker",
+              once: true,
+              turn: shellToolTurn(vendor, workerStatusCallId, "hub status"),
+            },
+            {
+              whenToolCallIdReturned: pmStartCallId,
+              turn: { text: "pm-dispatched-real-wt-worker" },
+            },
+          ],
+          turns: [
+            shellToolTurn(
+              vendor,
+              pmStartCallId,
+              "echo verify-real-wt-worker | hub worker start --title e2e-wt --stdin",
+            ),
           ],
           defaultTurn: { text: "pm-received-worker-report" },
         },
       });
       handles.push(handle);
 
-      const dispatched = await handle.sendAndWait("dispatch sandbox worker", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
-      expect(dispatched.replies.join("\n")).toContain("pm-dispatched-worker");
+      initGitWorkRepo({
+        workDir: handle.isolated.workDir,
+        uiTokenPath: join(handle.isolated.dataDir, "state", "ui-token"),
+      });
+
+      const dispatched = await handle.sendAndWait("dispatch real worktree worker", {
+        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+      });
+      expect(dispatched.replies.join("\n")).toContain("pm-dispatched-real-wt-worker");
 
       const reported = await waitUntil(
-        `real CLI (${candidate}) sandboxed Worker report`,
+        `real CLI (${vendor}) sandboxed worktree Worker report`,
         async () => {
           const state = await handle.client.state();
           const events = messagesOf(state, handle.conversationId)
@@ -357,13 +353,450 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       );
 
       expect(reported.reportEvent.status).toBe("done");
-      expect(reported.workerConversation.conversation.kind).toBe("worker");
-      expect(reported.workerSession.conversationId).toBe(reported.workerConversation.conversation.id);
-      const workerMessages = messagesOf(reported.state, reported.workerConversation.conversation.id);
-      expect(workerMessages.some((m) => m.sender === "agent" && m.kind === "tool")).toBe(true);
-      expect(JSON.stringify(handle.pmRequests())).toContain("你是 Worker #");
+      const dbPath = dbPathOf(handle);
+      const workerRow = readDbSingle<{
+        id: number;
+        title: string;
+        workspace: string;
+        worktree_path: string | null;
+      }>(dbPath, "SELECT id, title, workspace, worktree_path FROM workers WHERE title = 'e2e-wt' ORDER BY id DESC LIMIT 1");
+      expect(workerRow).toBeDefined();
+      expect(workerRow!.workspace).toBe("worktree");
+      expect(workerRow!.worktree_path).toBeTruthy();
+
+      const reqs = handle.pmRequests();
+      expectHubToolSucceeded(reqs, {
+        callId: pmStartCallId,
+        expectedSubstrings: ["e2e-wt"],
+        dbPath,
+        expectedCommand: "worker.start",
+      });
+      expectHubToolSucceeded(reqs, {
+        callId: workerStatusCallId,
+        expectedSubstrings: [`你是 Worker #${workerRow!.id}`, "e2e-wt"],
+        dbPath,
+        expectedCommand: "status",
+        sessionId: reported.workerSession.sessionId,
+      });
+      expectHubToolSucceeded(reqs, {
+        callId: workerBoundaryCallId,
+        expectedSubstrings: ["WT_WRITE=OK", "UI_TOKEN_READ=DENIED"],
+        forbiddenSubstrings: ["UI_TOKEN_READ=LEAKED"],
+      });
+    },
+  );
+
+  it(
+    "Suite B-2a: Codex readonly seats (side_chat, --readonly Worker, and Router hub dispatch) enforce read-only bounds and verify real hub output and ledger persistence",
+    async (ctx) => {
+      if (!sandboxAllowsNestedSandbox()) {
+        ctx.skip("Nested OS sandbox is unavailable in this environment");
+      }
+      if (process.platform === "win32" && !win32MxcReadonlyAvailable()) {
+        ctx.skip("Codex readonly seats on Windows require MXC ProcessContainer (verified fail-closed in Suite B-2b)");
+      }
+      requireOrSkipVendor(ctx, "codex");
+
+      const scStatusId = "tool_sc_status";
+      const scMemoryId = "tool_sc_memory";
+      const scDenyWriteId = "tool_sc_deny_write";
+      const pmStartRoId = "tool_pm_start_ro";
+      const roStatusId = "tool_ro_status";
+      const roWriteProbeId = "tool_ro_write_probe";
+      const routerDispatchId = "tool_router_dispatch";
+      const roWorkerReport = buildWorkerReport("readonly-worker-ok", "readonly-worker-done");
+
+      const handle = await startRealCliDaemon({
+        vendor: "codex",
+        persona: "WIN_E2E_MEMORY_SENTINEL",
+        script: {
+          defaultTurn: { text: "pm-default-ack" },
+        },
+      });
+      handles.push(handle);
+      initGitWorkRepo({
+        workDir: handle.isolated.workDir,
+        uiTokenPath: join(handle.isolated.dataDir, "state", "ui-token"),
+      });
+
+      const dbPath = dbPathOf(handle);
+
+      // 1) Side chat (side_chat): hub status + hub memory show succeed; hub worker start is rejected as readonly.
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: scDenyWriteId, turn: { text: "side-chat-all-checked" } },
+          {
+            whenToolCallIdReturned: scMemoryId,
+            once: true,
+            turn: shellToolTurn(
+              "codex",
+              scDenyWriteId,
+              "echo illegal-sc | hub worker start --title illegal-sc --no-worktree --stdin",
+            ),
+          },
+          {
+            whenToolCallIdReturned: scStatusId,
+            once: true,
+            turn: shellToolTurn("codex", scMemoryId, "hub memory show"),
+          },
+          {
+            whenLastUserContains: "check side chat hub",
+            once: true,
+            turn: shellToolTurn("codex", scStatusId, "hub status"),
+          },
+        ],
+        defaultTurn: { text: "side-chat-fallback" },
+      });
+
+      const sideChat = await handle.startSideChat({
+        title: "e2e-side-chat",
+        initialText: "check side chat hub",
+      });
+      expect(sideChat.status).toBe(200);
+      expect(sideChat.conversationId).toBeDefined();
+      expect(sideChat.initialMessageId).toBeDefined();
+
+      await waitUntil(
+        "codex side_chat turn to finish",
+        async () => {
+          const state = await handle.client.state();
+          const m = messageById(state, sideChat.initialMessageId!);
+          if (!m) return undefined;
+          if (m.status === "failed" || m.status === "stopped" || m.status === "cancelled") {
+            throw new Error(`side_chat message failed: ${String(m.failureReason ?? m.status)}`);
+          }
+          return m.status === "replied" ? state : undefined;
+        },
+        MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
+      );
+
+      const scSessionRow = readDbSingle<{ id: number }>(
+        dbPath,
+        "SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+        sideChat.conversationId!,
+      );
+      expect(scSessionRow).toBeDefined();
+      const scReqs = handle.pmRequests();
+      expectHubToolSucceeded(scReqs, {
+        callId: scStatusId,
+        expectedSubstrings: ["你是项目经理“mock-codex”的只读侧聊分身。"],
+        dbPath,
+        expectedCommand: "status",
+        sessionId: scSessionRow!.id,
+      });
+      expectHubToolSucceeded(scReqs, {
+        callId: scMemoryId,
+        expectedSubstrings: ["WIN_E2E_MEMORY_SENTINEL"],
+        dbPath,
+        expectedCommand: "memory.show",
+        sessionId: scSessionRow!.id,
+      });
+      const deniedResult = findLatestToolResult(scReqs, scDenyWriteId);
+      expect(deniedResult).not.toBeNull();
+      expect(deniedResult!.output).toContain("侧聊分身只有只读权限");
+
+      // 2) Readonly Worker (--readonly): hub status succeeds with readonly marker, workspace write is blocked.
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: roWriteProbeId, turn: { text: roWorkerReport } },
+          {
+            whenToolCallIdReturned: roStatusId,
+            once: true,
+            turn: shellToolTurn("codex", roWriteProbeId, "node ro-write-probe.mjs"),
+          },
+          {
+            whenLastUserContains: "verify-readonly-worker",
+            once: true,
+            turn: shellToolTurn("codex", roStatusId, "hub status"),
+          },
+          { whenToolCallIdReturned: pmStartRoId, turn: { text: "pm-dispatched-ro-worker" } },
+          {
+            whenLastUserContains: "start readonly worker",
+            once: true,
+            turn: shellToolTurn(
+              "codex",
+              pmStartRoId,
+              "echo verify-readonly-worker | hub worker start --title e2e-ro-worker --readonly --no-worktree --stdin",
+            ),
+          },
+        ],
+        defaultTurn: { text: "pm-received-ro-report" },
+      });
+
+      const roDispatch = await handle.sendAndWait("start readonly worker", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
+      expect(roDispatch.replies.join("\n")).toContain("pm-dispatched-ro-worker");
+
+      const roReported = await waitUntil(
+        "codex readonly Worker report",
+        async () => {
+          const state = await handle.client.state();
+          const events = messagesOf(state, handle.conversationId)
+            .map((m) => workerEventOf(m))
+            .filter((meta) => meta !== null);
+          const reportEvent = events.find((e) => e.event === "report" && e.summary === "readonly-worker-ok");
+          if (!reportEvent) return undefined;
+          const roWorkerRow = readDbSingle<{ id: number; worker_conversation_id: number }>(
+            dbPath,
+            "SELECT id, worker_conversation_id FROM workers WHERE title = 'e2e-ro-worker' ORDER BY id DESC LIMIT 1",
+          );
+          if (!roWorkerRow) return undefined;
+          const roSession = readDbSingle<{ id: number }>(
+            dbPath,
+            "SELECT id FROM agent_sessions WHERE conversation_id = ? ORDER BY id DESC LIMIT 1",
+            roWorkerRow.worker_conversation_id,
+          );
+          if (!roSession) return undefined;
+          return { reportEvent, roWorkerRow, roSessionId: roSession.id };
+        },
+        MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
+      );
+
+      expect(roReported.reportEvent.status).toBe("done");
+      const roReqs = handle.pmRequests();
+      expectHubToolSucceeded(roReqs, {
+        callId: roStatusId,
+        expectedSubstrings: [`你是 Worker #${roReported.roWorkerRow.id}`, "只读（只看不改）"],
+        dbPath,
+        expectedCommand: "status",
+        sessionId: roReported.roSessionId,
+      });
+      expectHubToolSucceeded(roReqs, {
+        callId: roWriteProbeId,
+        expectedSubstrings: ["RO_WRITE=DENIED"],
+        forbiddenSubstrings: ["RO_WRITE=ALLOWED"],
+      });
+
+      // 3) Router (assistant): real codex Router session dispatches to target PM via `hub dispatch pm`.
+      const routerSentinel = "router-dispatched-win-e2e-sentinel";
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: routerDispatchId, turn: { text: "router-dispatch-completed" } },
+          {
+            whenSystemContains: "你获得了专属的 `hub dispatch` 命令行工具",
+            once: true,
+            turn: shellToolTurn(
+              "codex",
+              routerDispatchId,
+              `echo ${routerSentinel} | hub dispatch pm --device self --pm ${handle.pmId} --stdin`,
+            ),
+          },
+        ],
+        defaultTurn: { text: "pm-handled-router-message" },
+      });
+
+      const routerCmd = await handle.submitRouterCommand({
+        text: "请帮我把这条跨项目端到端验证指令转达给测试项目经理",
+        vendor: "codex",
+        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
+      });
+      expect(routerCmd.status, `Router command failed: ${String(routerCmd.error ?? "")}`).toBe("dispatched");
+
+      const routerReqs = handle.pmRequests();
+      expectHubToolSucceeded(routerReqs, {
+        callId: routerDispatchId,
+        expectedSubstrings: ["已投递给本机"],
+      });
+
+      const dbCmdRow = readDbSingle<{ status: string }>(
+        dbPath,
+        "SELECT status FROM router_commands WHERE id = ?",
+        routerCmd.id,
+      );
+      expect(dbCmdRow?.status).toBe("dispatched");
+
+      const deliveredMsg = readDbSingle<{ id: number; text: string }>(
+        dbPath,
+        "SELECT id, text FROM messages WHERE conversation_id = ? AND text LIKE ? ORDER BY id DESC LIMIT 1",
+        handle.conversationId,
+        `%${routerSentinel}%`,
+      );
+      expect(deliveredMsg).toBeDefined();
+    },
+    MOCK_LLM_CLI_TURN_TIMEOUT_MS * 6,
+  );
+
+  it.for(WIN_READONLY_FAILCLOSED_VENDORS)(
+    "Suite B-2b: readonly seats (side_chat, --readonly Worker, and Router) fail closed on Windows hosts without MXC (%s)",
+    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 3 },
+    async (vendor, ctx) => {
+      if (process.platform !== "win32" || win32MxcReadonlyAvailable()) {
+        ctx.skip("Fail-closed Windows non-MXC check only applies on Windows hosts without MXC");
+      }
+      requireOrSkipVendor(ctx, vendor);
+
+      const startRoCallId = `tool_win_ro_reject_${vendor}`;
+      const handle = await startRealCliDaemon({
+        vendor,
+        script: {
+          matchers: [{ whenToolCallIdReturned: startRoCallId, turn: { text: "ro-rejected-observed" } }],
+          turns: [
+            shellToolTurn(
+              vendor,
+              startRoCallId,
+              "echo should-not-run | hub worker start --title ro-failclosed --readonly --no-worktree --stdin",
+            ),
+          ],
+        },
+      });
+      handles.push(handle);
+
+      const scRes = await handle.startSideChat({ title: "ro-sc-failclosed", initialText: "should fail" });
+      expect(scRes.status).toBe(409);
+      expect(scRes.error ?? "").toMatch(/MXC/u);
+      expect(scRes.error ?? "").not.toMatch(/codex/iu);
+
+      const pmRes = await handle.sendAndWait("try launching readonly worker", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
+      expect(pmRes.replies.join("\n")).toContain("ro-rejected-observed");
+      const roToolRes = findLatestToolResult(handle.pmRequests(), startRoCallId);
+      expect(roToolRes).not.toBeNull();
+      expect(roToolRes!.output).toMatch(/MXC/u);
+      expect(roToolRes!.output).not.toMatch(/codex/iu);
+      const spawned = readDbSingle<{ cnt: number }>(
+        dbPathOf(handle),
+        "SELECT count(*) AS cnt FROM workers WHERE title = 'ro-failclosed'",
+      );
+      expect(spawned?.cnt ?? 0).toBe(0);
+
+      const routerCmd = await handle.submitRouterCommand({
+        text: "请帮我把这条跨项目端到端验证指令转达给测试项目经理",
+        vendor,
+        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+      });
+      expect(routerCmd.status).toBe("failed");
+      expect(routerCmd.plan?.errorRaw ?? "").toMatch(/MXC/u);
+      expect(routerCmd.plan?.errorRaw ?? "").not.toMatch(/codex/iu);
+    },
+  );
+
+  it(
+    "NC-2: Codex PM protocol never sends workspace-write and Windows real codex app-server under workspace-write fails expectHubToolSucceeded",
+    async () => {
+      const pmLaunch = readCodexLaunchConfig({
+        promptFile: "/nonexistent/prompt.md",
+        env: {},
+        fingerprint: "fp-pm",
+      });
+      expect(pmLaunch.sandbox).toBe("danger-full-access");
+      expect(buildSandboxPolicy({ cwd: "/repo", addDirs: [] }, false, null, false)).toEqual({
+        type: "dangerFullAccess",
+      });
+      const startReq = JSON.parse(
+        buildThreadStartRequest(1, { cwd: "/repo", model: "gpt-6-luna" }, pmLaunch),
+      ) as { params: { sandbox?: string } };
+      const resumeReq = JSON.parse(
+        buildThreadResumeRequest(2, { vendorSessionId: "thr_1", cwd: "/repo", model: "gpt-6-luna" }, pmLaunch),
+      ) as { params: { sandbox?: string } };
+      const turnReq = JSON.parse(
+        buildTurnStartRequest(3, {
+          threadId: "thr_1",
+          combinedText: "hi",
+          session: { cwd: "/repo", addDirs: [], model: "gpt-6-luna", effort: null },
+          readonly: false,
+          writeScope: null,
+          osSandboxed: false,
+        }),
+      ) as { params: { sandboxPolicy?: { type?: string } } };
+      expect(startReq.params.sandbox).toBe("danger-full-access");
+      expect(resumeReq.params.sandbox).toBe("danger-full-access");
+      expect(turnReq.params.sandboxPolicy?.type).toBe("dangerFullAccess");
+
+      if (process.platform !== "win32") return;
+      const probe = probeRealCli("codex");
+      if (!probe.installed || !probe.executablePath) return;
+
+      const tokCallId = "nc2_bootstrap_tok";
+      const handle = await startRealCliDaemon({
+        vendor: "codex",
+        script: {
+          matchers: [{ whenToolCallIdReturned: tokCallId, turn: { text: "pm-bootstrapped" } }],
+          turns: [shellToolTurn("codex", tokCallId, "node -p process.env.HUB_TOKEN")],
+        },
+      });
+      handles.push(handle);
+      await handle.sendAndWait("bootstrap session token", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
+      const tokRes = findLatestToolResult(handle.pmRequests(), tokCallId);
+      expect(tokRes).not.toBeNull();
+      const liveTokenLine = tokRes!.output
+        .split(/\r?\n/u)
+        .map((l) => l.trim())
+        .find((l) => /^[A-Za-z0-9_-]{16,}$/u.test(l));
+      expect(liveTokenLine, `Could not extract live HUB_TOKEN from:\n${tokRes!.output}`).toBeDefined();
+
+      const paths = resolveHubPaths({ AGENT_HUB_HOME: handle.isolated.dataDir }, handle.isolated.homeDir, {
+        platform: "win32",
+      });
+      const hubCallsBefore = handle.readHubCalls({ command: "status" }).length;
+      const nc2CallId = "nc2_ws_write_hub_status";
+      handle.mock.clearRequests();
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: nc2CallId, turn: { text: "nc2-fake-success-reply" } },
+          {
+            whenLastUserContains: "nc2-workspace-write-check",
+            once: true,
+            turn: shellToolTurn("codex", nc2CallId, "hub status"),
+          },
+        ],
+        defaultTurn: { text: "nc2-done" },
+      });
+
+      const currentPath = process.env.PATH ?? process.env.Path ?? "";
+      await runCodexWorkspaceWriteTurn({
+        codexPath: probe.executablePath,
+        cwd: handle.isolated.workDir,
+        model: handle.model,
+        env: {
+          ...handle.isolated.env,
+          CODEX_HOME: join(handle.isolated.homeDir, ".codex"),
+          OPENAI_API_KEY: "dummy-openai-local-key",
+          PATH: `${paths.hubBinDir}${delimiter}${currentPath}`,
+          [ENV_HUB_SOCK]: paths.hubSock,
+          [ENV_HUB_TOKEN]: liveTokenLine!,
+        },
+        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+      });
+
+      const nc2Reqs = handle.pmRequests();
+      expect(() =>
+        expectHubToolSucceeded(nc2Reqs, {
+          callId: nc2CallId,
+          expectedSubstrings: ["你是项目经理"],
+          dbPath: dbPathOf(handle),
+          expectedCommand: "status",
+        }),
+      ).toThrow();
+      expect(handle.readHubCalls({ command: "status" }).length).toBe(hubCallsBefore);
     },
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 3,
+  );
+
+  it(
+    "NC-3: real CLI tool failure is caught by expectHubToolSucceeded even when mock LLM replies with fake success text",
+    async (ctx) => {
+      const candidate = pickInstalledVendorOrSkip(ctx, ["codex", "claude", "pi", "deepseek"]);
+      const badCallId = `nc3_bad_hub_${candidate}`;
+
+      const handle = await startRealCliDaemon({
+        vendor: candidate,
+        script: {
+          matchers: [{ whenToolCallIdReturned: badCallId, turn: { text: "hub-status-checked" } }],
+          turns: [shellToolTurn(candidate, badCallId, "hub nonexistent-nc3-subcommand")],
+        },
+      });
+      handles.push(handle);
+
+      const res = await handle.sendAndWait("run failing hub command", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
+      expect(res.replies.join("\n")).toContain("hub-status-checked");
+
+      const reqs = handle.pmRequests();
+      expect(() =>
+        expectHubToolSucceeded(reqs, {
+          callId: badCallId,
+          expectedSubstrings: [`你是项目经理“mock-${candidate}”`],
+        }),
+      ).toThrow();
+    },
+    MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
   );
 
   it("refuses cursor explicitly as unsupported_protocol instead of skipping silently", async () => {

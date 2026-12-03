@@ -7,7 +7,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { ChevronDown, ExternalLink } from "../ui/icons.ts";
-import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import {
   ROUTER_STREAM_LIVE_MAX,
   ROUTER_STREAM_MAX_PAGES,
@@ -370,7 +370,8 @@ export const RouterStream = memo(function RouterStream({
   selfId,
   pendingTurns,
   hasDecisions,
-  embedded = false,
+  top,
+  resetScrollKey,
   clientForDevice,
   storeForDevice,
   retries,
@@ -383,7 +384,8 @@ export const RouterStream = memo(function RouterStream({
   selfId: string | undefined;
   pendingTurns: readonly RouterTurnEntry[];
   hasDecisions: boolean;
-  embedded?: boolean;
+  top?: ReactNode;
+  resetScrollKey?: string | null;
   clientForDevice: (deviceKey: string) => HubClient;
   storeForDevice: DeviceStoreLookup;
   retries: RouterRetries;
@@ -645,13 +647,24 @@ export const RouterStream = memo(function RouterStream({
     : "empty";
   const headKey = entries[0]?.key ?? "empty";
 
-  const { ref, contentRef, away, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
+  const { ref, contentRef, away, disengage, scrollToBottom, loadOlder, onScroll } = useStickToBottom({
     lastKey,
     ownCount,
     headKey,
-    canLoadOlder: hasMore && !anyFetching && !anyError,
+    startAtTop: hasDecisions,
+    canLoadOlder: !hasDecisions && hasMore && !anyFetching && !anyError,
     onLoadOlder: handleLoadEarlier,
   });
+
+  const prevResetScrollKeyRef = useRef<string | null | undefined>(resetScrollKey);
+  useEffect(() => {
+    const prev = prevResetScrollKeyRef.current;
+    prevResetScrollKeyRef.current = resetScrollKey;
+    if (resetScrollKey == null || resetScrollKey === prev) return;
+    disengage();
+    const el = ref.current;
+    if (el !== null) el.scrollTop = 0;
+  }, [resetScrollKey, disengage, ref]);
 
   const empty = !hasDecisions && entries.length === 0 && !hasMore;
   const enterItemAt = (index: number): EnterItem => ({ key: entries[index]!.key, turn: false });
@@ -719,24 +732,26 @@ export const RouterStream = memo(function RouterStream({
   );
 
   return (
-    <div className={embedded ? "flex w-full flex-1 flex-col" : "router-timeline-shell relative flex min-h-0 flex-1 flex-col"}>
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={ref}
-        role="log"
-        aria-label="Router timeline"
-        onScroll={embedded ? undefined : onScroll}
-        className={
-          embedded
-            ? "chat-column flex w-full flex-1 flex-col"
-            : "messages router-timeline min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
-        }
+        data-router-scroll=""
+        onScroll={onScroll}
+        className="right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
       >
-        <div ref={contentRef} className={embedded ? "flex min-h-full flex-1 flex-col pt-3 pb-12" : "flex min-h-full flex-col pt-8 pb-12"}>
-          {body}
+        {top}
+        <div
+          role="log"
+          aria-label="Router timeline"
+          className="chat-column router-timeline flex w-full flex-1 flex-col"
+        >
+          <div ref={contentRef} className={cn("flex min-h-full flex-1 flex-col pb-12", hasDecisions ? "pt-4" : "pt-6")}>
+            {body}
+          </div>
         </div>
       </div>
 
-      {!embedded && away && (
+      {away && (
         <div className="messages pointer-events-none absolute inset-x-0 bottom-9 flex justify-center" data-back-to-bottom>
           <Button
             variant="outline"

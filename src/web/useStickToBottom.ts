@@ -11,19 +11,20 @@ export interface UseStickToBottomOptions {
   canLoadOlder: boolean;
   onLoadOlder: () => void;
   onNavigate?: () => void;
+  startAtTop?: boolean;
 }
 
-export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onNavigate }: UseStickToBottomOptions) {
+export function useStickToBottom({ lastKey, ownCount, headKey, streaming = false, canLoadOlder, onLoadOlder, onNavigate, startAtTop = false }: UseStickToBottomOptions) {
   const ref = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  const stick = useRef(!startAtTop);
   const lastTop = useRef(0);
   const lastLayout = useRef<ScrollLayout | undefined>(undefined);
   const intent = useRef<ScrollIntent>(null);
   const navigating = useRef(false);
   const streamingRef = useRef(streaming);
   streamingRef.current = streaming;
-  const [position, setPosition] = useState<"following" | "near" | "away">("following");
+  const [position, setPosition] = useState<"following" | "near" | "away">(() => (startAtTop ? "near" : "following"));
   const anchorHeight = useRef<number | null>(null);
   const prevOwnCount = useRef(ownCount);
 

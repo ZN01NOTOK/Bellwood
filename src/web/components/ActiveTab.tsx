@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle } from "../format.ts";
@@ -8,6 +8,7 @@ import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../select
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
+import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { chatCardIdOf, showStepUserCard, type ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
@@ -24,7 +25,8 @@ export interface ActiveTabProps {
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
   onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
-  onNeedWorkers?: (ids: WorkerId[]) => void;
+  onNeedWorkers?: NeedWorkersFn;
+  routeKey?: string;
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
   closingSideChatIds?: ReadonlySet<ConversationId>;
 }
@@ -155,56 +157,46 @@ export const ActiveTab = memo(function ActiveTab({
   onOpenAsk,
   onExpandGraph,
   onNeedWorkers,
+  routeKey,
   onCloseSideChat,
   closingSideChatIds,
 }: ActiveTabProps): React.ReactElement {
   const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
-  const [pendingWorkerId, setPendingWorkerId] = useState<WorkerId | null>(null);
 
   useEffect(() => {
     if (onNeedWorkers === undefined || work.graphs.length === 0) return;
     const missing = [...boundWorkerIdsOf(work.graphs)].filter((id) => !workerByKey.has(id));
-    if (missing.length > 0) onNeedWorkers(missing);
+    if (missing.length > 0) void onNeedWorkers(missing);
   }, [work.graphs, workerByKey, onNeedWorkers]);
 
   const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
-
-  useEffect(() => {
-    if (pendingWorkerId === null) return;
-    const loaded = workerByKey.get(pendingWorkerId);
-    if (loaded !== undefined) {
-      setPendingWorkerId(null);
-      openGraphWorker(loaded.conversationId);
-    }
-  }, [pendingWorkerId, workerByKey, openGraphWorker]);
+  const { requestWorker, cancelPending } = usePendingWorkerNavigation({
+    workerByKey,
+    onOpenWorker: openGraphWorker,
+    onNeedWorkers,
+    scopeKey: routeKey,
+  });
 
   const handleActivateStep = useCallback(
     (graph: TaskGraph, key: TaskNodeKey) => {
       const node = graph.nodes.find((n) => n.key === key);
       if (node === undefined) return;
       if (showStepUserCard(node, graph.status)) {
-        setPendingWorkerId(null);
+        cancelPending();
         const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
         if (chatCardId !== null) onOpenAsk(chatCardId);
         else onExpandGraph(graph, key);
         return;
       }
       const bound = resolveBoundWorker(node, workerByKey);
-      if (bound.worker !== null) {
-        setPendingWorkerId(null);
-        openGraphWorker(bound.worker.conversationId);
+      if (bound.workerId !== null && requestWorker(bound.workerId)) {
         return;
       }
-      if (bound.workerId !== null && onNeedWorkers !== undefined) {
-        setPendingWorkerId(bound.workerId);
-        onNeedWorkers([bound.workerId]);
-        return;
-      }
-      setPendingWorkerId(null);
+      cancelPending();
       onExpandGraph(graph, key);
     },
-    [asks, workerByKey, onOpenAsk, openGraphWorker, onNeedWorkers, onExpandGraph],
+    [asks, workerByKey, onOpenAsk, onExpandGraph, requestWorker, cancelPending],
   );
 
   if (work.graphs.length === 0 && work.workers.length === 0) {

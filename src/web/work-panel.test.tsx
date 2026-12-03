@@ -613,10 +613,13 @@ describe("ActiveTab", () => {
     expect(onOpenWorker).toHaveBeenCalledExactlyOnceWith(903);
     expect(container.querySelector("[data-step-inspector]")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Worker #202" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 earlier Worker" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Worker #202" }));
     expect(onNeedWorkers).toHaveBeenCalledWith([202]);
 
     fireEvent.click(screen.getByRole("button", { name: "Skip Independent review" }));
+    expect(postTaskGraphSkip).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm skip Independent review" }));
     await waitFor(() => expect(postTaskGraphSkip).toHaveBeenCalledWith(15, "review"));
 
     fireEvent.click(container.querySelector<HTMLElement>('[data-step-key="deploy"]')!);
@@ -679,6 +682,7 @@ describe("ActiveTab", () => {
       makeWorker({ conversationId: 9511, workerId: 2511, title: "Idle pm worker", ended: true }),
     ];
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onReturn = vi.fn();
     const { container } = render(
       <QueryClientProvider client={qc}>
         <DeviceScope client={client} server={serverInfoFor("darwin")}>
@@ -686,7 +690,7 @@ describe("ActiveTab", () => {
             layout="side"
             graph={g}
             workers={workers}
-            onReturn={vi.fn()}
+            onReturn={onReturn}
             onOpenWorker={onOpenWorker}
             onOpenAsk={vi.fn()}
             onNeedWorkers={onNeedWorkers}
@@ -712,6 +716,12 @@ describe("ActiveTab", () => {
 
     fireEvent.click(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" }));
     expect(onOpenWorker).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: "Open Worker #2507" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Open Worker #2507" })).toBeNull());
+    expect(onReturn).not.toHaveBeenCalled();
+
+    fireEvent.click(within(auditCard).getByRole("button", { name: "Show 2 earlier Workers" }));
     const olderBtn = await screen.findByRole("button", { name: "Open Worker #2507" });
     expect(screen.getByRole("button", { name: "Open Worker #2535" })).toBeInTheDocument();
     fireEvent.click(olderBtn);

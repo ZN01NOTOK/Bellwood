@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type * as React from "react";
 import { createPortal } from "react-dom";
 import type { TaskGraph, TaskNode, WorkerId } from "../../shared/index.ts";
@@ -10,6 +10,7 @@ import {
   STICKY_POPOVER_TOP_GUARD_PX,
   STICKY_POPOVER_WIDTH_PX,
 } from "../limits.ts";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import {
   slotQueueTextOf,
   stepStatusDetailLabelOf,
@@ -251,6 +252,72 @@ export function CompactStickyNote({
   );
 }
 
+function EarlierWorkersPopover({
+  workerIds,
+  onOpenWorkerById,
+  onOpened,
+}: {
+  workerIds: readonly WorkerId[];
+  onOpenWorkerById?: ((workerId: WorkerId) => void) | undefined;
+  onOpened: () => void;
+}): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  const count = workerIds.length;
+  const plural = count === 1 ? "Worker" : "Workers";
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) onOpened();
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="sticky-wide-more"
+          aria-label={`Show ${count} earlier ${plural}`}
+          title={`${count} earlier ${plural}`}
+          onClick={(ev) => ev.stopPropagation()}
+        >
+          +{count}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        className="w-max min-w-36 max-w-52 p-1.5"
+        onClick={(ev) => ev.stopPropagation()}
+        onPointerDown={(ev) => ev.stopPropagation()}
+      >
+        <div className="flex flex-col gap-0.5">
+          {workerIds.map((wid) =>
+            onOpenWorkerById !== undefined ? (
+              <button
+                key={wid}
+                type="button"
+                aria-label={`Open Worker #${wid}`}
+                className="flex w-full cursor-pointer items-center rounded-xs px-2 py-1 text-left text-xs font-medium text-foreground tabular-nums transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus pointer-coarse:min-h-11"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setOpen(false);
+                  onOpenWorkerById(wid);
+                }}
+              >
+                Worker #{wid}
+              </button>
+            ) : (
+              <span key={wid} className="px-2 py-1 text-xs font-medium text-muted-foreground tabular-nums">
+                Worker #{wid}
+              </span>
+            ),
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function WideStickyCard({
   node,
   workerIds,
@@ -291,8 +358,36 @@ export function WideStickyCard({
         : baseStrokeW;
   const inset = strokeW / 2 + 0.25;
   const { bodyD, flapD } = stickyNotePaths(w, h, 7, f, 2.2, inset);
-  const visibleWorkers = workerIds.length > 3 ? workerIds.slice(-3) : workerIds;
-  const hasMeta = visibleWorkers.length > 0 || (showSkip && onSkip !== undefined);
+  const latestWorkerId = workerIds.length > 0 ? workerIds[workerIds.length - 1]! : null;
+  const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
+  const canSkip = showSkip && onSkip !== undefined;
+  const hasMeta = latestWorkerId !== null || canSkip;
+  const [confirmingSkip, setConfirmingSkip] = useState(false);
+  const skipBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!canSkip || skipDisabled) setConfirmingSkip(false);
+  }, [canSkip, skipDisabled, node.key]);
+
+  useEffect(() => {
+    if (!confirmingSkip) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (skipBtnRef.current !== null && ev.target instanceof Node && skipBtnRef.current.contains(ev.target)) return;
+      setConfirmingSkip(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      setConfirmingSkip(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown, { capture: true });
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+    };
+  }, [confirmingSkip]);
 
   return (
     <div
@@ -314,11 +409,15 @@ export function WideStickyCard({
         }
       }}
       onBlur={onBlur}
-      onClick={onClick}
+      onClick={() => {
+        setConfirmingSkip(false);
+        onClick();
+      }}
       onKeyDown={(ev) => {
         if (ev.target !== ev.currentTarget) return;
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
+          setConfirmingSkip(false);
           onClick();
         }
       }}
@@ -333,49 +432,67 @@ export function WideStickyCard({
         dash={status === "cancelled" || status === "skipped" ? "3.5 2.5" : undefined}
         className="sticky-wide-bg"
       />
-      <div className="sticky-wide-content">
-        <WorkStatusIcon status={status} className="sticky-wide-icon" />
-        <div className="sticky-wide-text">
+      <div className="sticky-wide-content" data-has-meta={hasMeta ? "true" : undefined}>
+        <div className="sticky-wide-head">
+          <WorkStatusIcon status={status} className="sticky-wide-icon" />
           <span className="sticky-wide-title">{node.title}</span>
-          {hasMeta && (
-            <div className="sticky-wide-meta">
-              {visibleWorkers.map((wid) =>
-                onOpenWorkerById !== undefined ? (
+        </div>
+        {hasMeta && (
+          <div className="sticky-wide-meta">
+            {latestWorkerId !== null && (
+              <div className="sticky-wide-workers">
+                {onOpenWorkerById !== undefined ? (
                   <button
-                    key={wid}
                     type="button"
                     className="sticky-wide-worker-tag"
-                    aria-label={`Open Worker #${wid}`}
+                    aria-label={`Open Worker #${latestWorkerId}`}
                     onClick={(ev) => {
                       ev.stopPropagation();
-                      onOpenWorkerById(wid);
+                      setConfirmingSkip(false);
+                      onOpenWorkerById(latestWorkerId);
                     }}
                   >
-                    #{wid}
+                    #{latestWorkerId}
                   </button>
                 ) : (
-                  <span key={wid} className="sticky-wide-worker-tag sticky-wide-worker-static">
-                    #{wid}
-                  </span>
-                ),
-              )}
-              {showSkip && onSkip !== undefined && (
-                <button
-                  type="button"
-                  className="sticky-wide-skip"
-                  aria-label={`Skip ${node.title}`}
-                  disabled={skipDisabled}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    onSkip();
-                  }}
-                >
-                  Skip
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+                  <span className="sticky-wide-worker-tag sticky-wide-worker-static">#{latestWorkerId}</span>
+                )}
+                {earlierWorkerIds.length > 0 && (
+                  <EarlierWorkersPopover
+                    workerIds={earlierWorkerIds}
+                    onOpenWorkerById={onOpenWorkerById}
+                    onOpened={() => {
+                      setConfirmingSkip(false);
+                      onLeave();
+                    }}
+                  />
+                )}
+              </div>
+            )}
+            {canSkip && (
+              <button
+                ref={skipBtnRef}
+                type="button"
+                className="sticky-wide-skip"
+                data-confirming={confirmingSkip ? "true" : undefined}
+                aria-label={confirmingSkip ? `Confirm skip ${node.title}` : `Skip ${node.title}`}
+                disabled={skipDisabled}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  if (!confirmingSkip) {
+                    onLeave();
+                    setConfirmingSkip(true);
+                    return;
+                  }
+                  setConfirmingSkip(false);
+                  onSkip();
+                }}
+              >
+                {confirmingSkip ? "Skip?" : "Skip"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

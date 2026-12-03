@@ -22,6 +22,7 @@ import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { Loader2, Minimize2 } from "../ui/icons.ts";
+import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { chatCardIdOf, expandedStepActionOf, showStepUserCard } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "../work-status.ts";
 import { UnsentDraftBanner } from "./Deliverables.tsx";
@@ -44,7 +45,8 @@ export interface TaskGraphExpandedPaneProps {
   onReturn: () => void;
   onOpenWorker: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  onNeedWorkers?: (ids: WorkerId[]) => void;
+  onNeedWorkers?: NeedWorkersFn;
+  routeKey?: string;
 }
 
 function initialSelection(target: TaskGraph | null, key: TaskNodeKey | undefined): TaskNodeKey | null {
@@ -134,19 +136,34 @@ function useEscapeReturn(
   onReturn: () => void,
 ): void {
   useEffect(() => {
+    // Track whether a Radix dialog/popover/listbox was open before bubble-phase dismissal consumes Escape.
+    let overlayOpenOnEscape = false;
+    const hasOverlay = () =>
+      document.querySelector("[role='dialog'], [role='listbox'], [data-slot='popover-content']") !== null;
+    const onCapture = (event: KeyboardEvent) => {
+      if (event.key === "Escape") overlayOpenOnEscape = hasOverlay();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || blocked) return;
+      if (event.key !== "Escape" || event.defaultPrevented || blocked) return;
+      if (overlayOpenOnEscape) {
+        overlayOpenOnEscape = false;
+        return;
+      }
       const pane = paneRef.current;
       if (pane === null || !pane.isConnected) return;
-      if (document.querySelector("[role='dialog'], [role='listbox']") !== null) return;
+      if (hasOverlay()) return;
       const target = event.target as HTMLElement | null;
       const insidePane = target !== null && pane.contains(target);
       if (!insidePane && target !== null && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
       event.preventDefault();
       onReturn();
     };
+    window.addEventListener("keydown", onCapture, { capture: true });
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onCapture, { capture: true });
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [paneRef, blocked, onReturn]);
 }
 
@@ -196,6 +213,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   onOpenWorker,
   onOpenAsk,
   onNeedWorkers,
+  routeKey,
 }: TaskGraphExpandedPaneProps): React.ReactElement {
   const client = useClient();
   const qc = useHubQueryClient();
@@ -212,7 +230,6 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
   const [scrollToSelectedNonce, setScrollToSelectedNonce] = useState(() =>
     initialSelection(graph, initialStepKey) !== null ? 1 : 0,
   );
-  const [pendingWorkerId, setPendingWorkerId] = useState<WorkerId | null>(null);
   const prevInitRef = useRef<{ graphId: number | null; initialStepKey: TaskNodeKey | undefined }>({
     graphId: graph?.id ?? null,
     initialStepKey,
@@ -285,36 +302,18 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
     run();
   }, []);
 
-  const handleOpenWorker = useCallback(
-    (id: ConversationId) => {
-      setPendingWorkerId(null);
-      onOpenWorker(id);
-    },
-    [onOpenWorker],
-  );
-
-  useEffect(() => {
-    if (pendingWorkerId === null) return;
-    const loaded = workerByKey.get(pendingWorkerId);
-    if (loaded !== undefined) {
-      setPendingWorkerId(null);
-      onOpenWorker(loaded.conversationId);
-    }
-  }, [pendingWorkerId, workerByKey, onOpenWorker]);
+  const { requestWorker, cancelPending } = usePendingWorkerNavigation({
+    workerByKey,
+    onOpenWorker,
+    onNeedWorkers,
+    scopeKey: `${routeKey ?? ""}:${graph?.id ?? ""}`,
+  });
 
   const handleOpenWorkerById = useCallback(
     (workerId: WorkerId) => {
-      const loaded = workerByKey.get(workerId);
-      if (loaded !== undefined) {
-        handleOpenWorker(loaded.conversationId);
-        return;
-      }
-      if (onNeedWorkers !== undefined) {
-        setPendingWorkerId(workerId);
-        onNeedWorkers([workerId]);
-      }
+      requestWorker(workerId);
     },
-    [workerByKey, handleOpenWorker, onNeedWorkers],
+    [requestWorker],
   );
 
   const handleActivateStep = useCallback(
@@ -327,6 +326,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
         handleOpenWorkerById(action.workerId);
         return;
       }
+      cancelPending();
       if (action.kind === "focus_user_card") {
         setSelectedKey(action.key);
         const cardEl = paneRef.current?.querySelector<HTMLElement>(`[data-decision-key="${CSS.escape(action.key)}"]`);
@@ -336,7 +336,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
       }
       setSelectedKey((prev) => (prev === action.key ? null : action.key));
     },
-    [graph, nodeByKey, handleOpenWorkerById],
+    [graph, nodeByKey, handleOpenWorkerById, cancelPending],
   );
 
   const handleJumpToStep = useCallback((key: TaskNodeKey) => {

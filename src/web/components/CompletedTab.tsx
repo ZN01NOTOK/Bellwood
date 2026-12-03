@@ -10,6 +10,7 @@ import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { Loader2, Maximize2 } from "../ui/icons.ts";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
+import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { completedDayLabel, completedGraphToTaskGraph, completedKeyOf, prLabelOf, type CompletedDay } from "../work-panel-model.ts";
 import { completedWorkStatusOf } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
@@ -24,7 +25,8 @@ export interface CompletedTabProps {
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onExpandGraph?: (graph: TaskGraph, stepKey?: TaskNodeKey) => void;
-  onNeedWorkers?: (ids: WorkerId[]) => void;
+  onNeedWorkers?: NeedWorkersFn;
+  routeKey?: string;
 }
 
 type FlatRow =
@@ -187,22 +189,19 @@ export const CompletedTab = memo(function CompletedTab({
   onOpenGraphWorker,
   onExpandGraph,
   onNeedWorkers,
+  routeKey,
 }: CompletedTabProps): React.ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [unsized, setUnsized] = useState(false);
-  const [pendingWorkerId, setPendingWorkerId] = useState<WorkerId | null>(null);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
   const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
-
-  useEffect(() => {
-    if (pendingWorkerId === null) return;
-    const loaded = workerByKey.get(pendingWorkerId);
-    if (loaded !== undefined) {
-      setPendingWorkerId(null);
-      openGraphWorker(loaded.conversationId);
-    }
-  }, [pendingWorkerId, workerByKey, openGraphWorker]);
+  const { requestWorker, cancelPending } = usePendingWorkerNavigation({
+    workerByKey,
+    onOpenWorker: openGraphWorker,
+    onNeedWorkers,
+    scopeKey: routeKey,
+  });
 
   useEffect(() => {
     if (onNeedWorkers === undefined || expandedKeys.size === 0) return;
@@ -217,7 +216,7 @@ export const CompletedTab = memo(function CompletedTab({
         }
       }
     }
-    if (missing.size > 0) onNeedWorkers([...missing]);
+    if (missing.size > 0) void onNeedWorkers([...missing]);
   }, [query.days, expandedKeys, workerByKey, onNeedWorkers]);
 
   const handleActivateStep = useCallback(
@@ -225,20 +224,13 @@ export const CompletedTab = memo(function CompletedTab({
       const node = graph.nodes.find((n) => n.key === stepKey);
       if (node === undefined) return;
       const bound = resolveBoundWorker(node, workerByKey);
-      if (bound.worker !== null) {
-        setPendingWorkerId(null);
-        openGraphWorker(bound.worker.conversationId);
+      if (bound.workerId !== null && requestWorker(bound.workerId)) {
         return;
       }
-      if (bound.workerId !== null && onNeedWorkers !== undefined) {
-        setPendingWorkerId(bound.workerId);
-        onNeedWorkers([bound.workerId]);
-        return;
-      }
-      setPendingWorkerId(null);
+      cancelPending();
       onExpandGraph?.(graph, stepKey);
     },
-    [workerByKey, openGraphWorker, onNeedWorkers, onExpandGraph],
+    [workerByKey, onExpandGraph, requestWorker, cancelPending],
   );
 
   const toggleGraph = useCallback((key: string) => {

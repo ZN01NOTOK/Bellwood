@@ -396,12 +396,12 @@ describe("DeviceHub 按需拉取", () => {
   it("ensureWorkers 超过接口单次上限的 Worker 编号分批拉：每批不超过上限，合起来一个不漏、不重复", async () => {
     const { api, hub } = await bootHub();
     const ids = Array.from({ length: CONVERSATION_LOOKUP_MAX_IDS + 5 }, (_, i) => 1000 + i);
-    hub.ensureWorkers(ids);
+    void hub.ensureWorkers(ids);
     await vi.waitFor(() => expect(api.calls.filter((c) => c.path === "/api/conversations/lookup")).toHaveLength(2));
     const batches = api.calls.filter((c) => c.path === "/api/conversations/lookup").map((c) => (c.query.get("workerIds") ?? "").split(",").map(Number));
     expect(batches.map((b) => b.length)).toEqual([CONVERSATION_LOOKUP_MAX_IDS, 5]);
     expect(batches.flat()).toEqual(ids);
-    hub.ensureWorkers(ids);
+    void hub.ensureWorkers(ids);
     expect(api.calls.filter((c) => c.path === "/api/conversations/lookup")).toHaveLength(2);
     hub.dispose();
   });

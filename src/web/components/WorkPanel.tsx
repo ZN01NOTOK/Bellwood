@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
-import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey } from "../../shared/index.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { cn } from "../lib/utils.ts";
 import { HEADER_ICON } from "../limits.ts";
@@ -9,6 +9,7 @@ import { Button } from "../ui/button.tsx";
 import { ArrowLeft, X } from "../ui/icons.ts";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
 import { useCompletedWork } from "../useCompletedWork.ts";
+import type { NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { activeWorkOf, type WorkPanelTab } from "../work-panel-model.ts";
 import { errorText } from "../format.ts";
 import { useClient } from "../device-scope.tsx";
@@ -183,6 +184,7 @@ export function WorkPanelTabsSheet({
   layout,
   tab,
   pmId,
+  routeKey,
   graphs,
   workers,
   asks,
@@ -204,6 +206,7 @@ export function WorkPanelTabsSheet({
   layout: "side" | "sheet" | "page";
   tab: WorkPanelTab;
   pmId: PmId | null;
+  routeKey?: string;
   graphs: readonly TaskGraph[];
   workers: readonly WorkerEntry[];
   asks?: readonly Message[];
@@ -214,7 +217,7 @@ export function WorkPanelTabsSheet({
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  onNeedWorkers: (ids: WorkerId[]) => void;
+  onNeedWorkers: NeedWorkersFn;
   onExpand?: () => void;
   onExpandedGraphChange?: (expanded: boolean) => void;
   resetExpandedNonce?: number;
@@ -287,7 +290,7 @@ export function WorkPanelTabsSheet({
     if (expandedGraph === null) return;
     const have = workersByWorkerId(workers);
     const missing = [...boundWorkerIdsOf([expandedGraph])].filter((id) => !have.has(id));
-    if (missing.length > 0) onNeedWorkers(missing);
+    if (missing.length > 0) void onNeedWorkers(missing);
   }, [expandedGraph, workers, onNeedWorkers]);
 
   if (expanded !== null) {
@@ -299,6 +302,7 @@ export function WorkPanelTabsSheet({
         {...(asks !== undefined ? { asks } : {})}
         initialStepKey={expanded.stepKey}
         terminal={dismissedGraph === null ? undefined : { title: dismissedGraph.title, outcome }}
+        {...(routeKey !== undefined ? { routeKey } : {})}
         onReturn={returnToTabs}
         onOpenWorker={openGraphWorker}
         onOpenAsk={onOpenAsk}
@@ -333,6 +337,7 @@ export function WorkPanelTabsSheet({
           work={activeWork}
           workers={workers}
           {...(asks !== undefined ? { asks } : {})}
+          {...(routeKey !== undefined ? { routeKey } : {})}
           onOpenWorker={onOpenWorker}
           onOpenGraphWorker={openGraphWorker}
           onOpenAsk={onOpenAsk}
@@ -344,6 +349,7 @@ export function WorkPanelTabsSheet({
         <CompletedTab
           query={completedQuery}
           workers={workers}
+          {...(routeKey !== undefined ? { routeKey } : {})}
           onOpenWorker={onOpenWorker}
           onOpenGraphWorker={openGraphWorker}
           onExpandGraph={expandGraph}

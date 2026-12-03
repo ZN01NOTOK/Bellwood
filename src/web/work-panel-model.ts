@@ -181,11 +181,11 @@ export function boundWorkerIdsOfNode(node: Pick<TaskNode, "activeWorkerId" | "wo
   const ids: WorkerId[] = [];
   const seen = new Set<WorkerId>();
   for (const id of node.workerIds) {
-    if (seen.has(id)) continue;
+    if (id === node.activeWorkerId || seen.has(id)) continue;
     seen.add(id);
     ids.push(id);
   }
-  if (node.activeWorkerId !== null && !seen.has(node.activeWorkerId)) {
+  if (node.activeWorkerId !== null) {
     ids.push(node.activeWorkerId);
   }
   return ids;

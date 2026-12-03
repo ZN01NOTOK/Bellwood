@@ -1132,8 +1132,9 @@ describe("P0-1 & P1-3: ended Worker entry across all 4 graph surfaces + back con
     expect(await waitFor(() => expandedPane("历史收工验收"))).toBeInTheDocument();
     expect(document.querySelector('[data-shell="desktop"]')).toHaveAttribute("data-graph-expanded", "true");
 
-    const earlierBtn = within(expandedPane("历史收工验收")).getByRole("button", { name: "Open Worker #202" });
     expect(within(expandedPane("历史收工验收")).getByRole("button", { name: "Open Worker #203" })).toBeInTheDocument();
+    await user.click(within(expandedPane("历史收工验收")).getByRole("button", { name: "Show 1 earlier Worker" }));
+    const earlierBtn = await screen.findByRole("button", { name: "Open Worker #202" });
     await user.click(earlierBtn);
     await waitFor(() => expect(window.location.hash).toBe("#/w/502"));
     await user.click(screen.getByRole("button", { name: "Back to 小林" }));

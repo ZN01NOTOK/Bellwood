@@ -93,6 +93,7 @@ export class DeviceHub {
   private loading: AbortController | null = null;
   private readonly olderInFlight = new Set<ConversationId>();
   private readonly requestedWorkers = new Set<WorkerId>();
+  private readonly inFlightWorkerLookups = new Map<WorkerId, Promise<void>>();
   private readonly inFlightPosts = new Map<string, { conversationId: ConversationId; after: "none" | "stop" | "rewind" }>();
   private readonly rewindBarriers = new Map<ConversationId, number>();
   private readonly taskGraphListeners = new Set<(graph: TaskGraph) => void>();
@@ -156,7 +157,10 @@ export class DeviceHub {
   }
 
   private dispatch(action: Action): void {
-    if (action.type === "loaded") this.requestedWorkers.clear();
+    if (action.type === "loaded") {
+      this.requestedWorkers.clear();
+      this.inFlightWorkerLookups.clear();
+    }
     const before = this.state;
     this.state = reducer(this.state, action);
     if (this.state.phase !== "ready" && before.phase === "ready") this.stopStream();
@@ -595,13 +599,36 @@ export class DeviceHub {
     void this.lookup([conversationId], []);
   };
 
-  ensureWorkers = (workerIds: readonly WorkerId[]): void => {
-    if (this.state.phase !== "ready") return;
-    const fresh = workerIds.filter((id) => !this.requestedWorkers.has(id));
-    if (fresh.length === 0) return;
-    if (this.requestedWorkers.size + fresh.length > MAX_CONVERSATION_LOOKUP_STATES) this.requestedWorkers.clear();
-    for (const id of fresh) this.requestedWorkers.add(id);
-    for (let i = 0; i < fresh.length; i += CONVERSATION_LOOKUP_MAX_IDS) void this.lookup([], fresh.slice(i, i + CONVERSATION_LOOKUP_MAX_IDS));
+  ensureWorkers = (workerIds: readonly WorkerId[]): Promise<void> => {
+    if (this.state.phase !== "ready") return Promise.resolve();
+    const pending: Promise<void>[] = [];
+    const fresh: WorkerId[] = [];
+    const seen = new Set<WorkerId>();
+    for (const id of workerIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const existing = this.inFlightWorkerLookups.get(id);
+      if (existing !== undefined) {
+        pending.push(existing);
+        continue;
+      }
+      if (!this.requestedWorkers.has(id)) fresh.push(id);
+    }
+    if (fresh.length > 0) {
+      if (this.requestedWorkers.size + fresh.length > MAX_CONVERSATION_LOOKUP_STATES) this.requestedWorkers.clear();
+      for (const id of fresh) this.requestedWorkers.add(id);
+      for (let i = 0; i < fresh.length; i += CONVERSATION_LOOKUP_MAX_IDS) {
+        const batch = fresh.slice(i, i + CONVERSATION_LOOKUP_MAX_IDS);
+        const req = this.lookup([], batch).finally(() => {
+          for (const id of batch) {
+            if (this.inFlightWorkerLookups.get(id) === req) this.inFlightWorkerLookups.delete(id);
+          }
+        });
+        for (const id of batch) this.inFlightWorkerLookups.set(id, req);
+        pending.push(req);
+      }
+    }
+    return pending.length === 0 ? Promise.resolve() : Promise.all(pending).then(() => undefined);
   };
 
   private async lookup(ids: ConversationId[], workerIds: WorkerId[]): Promise<void> {

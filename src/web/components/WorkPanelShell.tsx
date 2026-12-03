@@ -4,6 +4,7 @@ import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState } from 
 import { isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
+import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
 import type { useShellModel } from "../shell-model.ts";
 import { workPanelExitsOf } from "../side-panel.ts";
@@ -229,12 +230,15 @@ export function PmWorkPanel({
     ),
   };
 
+  const routeKey = `${route ? routeHash(route) : ""}/${current.key}/${c.active?.id ?? ""}`;
+
   return (
     <WorkPanelTabsSheet
       layout={layout}
       readOnly={isReadOnly(current.status)}
       tab={pm === null ? c.workTab : "info"}
       pmId={pmId}
+      routeKey={routeKey}
       graphs={c.railGraphs}
       workers={c.railWorkers}
       asks={c.railAsks}

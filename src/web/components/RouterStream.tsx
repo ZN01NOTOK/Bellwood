@@ -718,29 +718,25 @@ export const RouterStream = memo(function RouterStream({
     </>
   );
 
-  if (embedded) {
-    return (
-      <div role="log" aria-label="Router timeline" className="chat-column flex w-full flex-1 flex-col pt-3 pb-12">
-        {body}
-      </div>
-    );
-  }
-
   return (
-    <div className="router-timeline-shell relative flex min-h-0 flex-1 flex-col">
+    <div className={embedded ? "flex w-full flex-1 flex-col" : "router-timeline-shell relative flex min-h-0 flex-1 flex-col"}>
       <div
         ref={ref}
         role="log"
         aria-label="Router timeline"
-        onScroll={onScroll}
-        className="messages router-timeline min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+        onScroll={embedded ? undefined : onScroll}
+        className={
+          embedded
+            ? "chat-column flex w-full flex-1 flex-col"
+            : "messages router-timeline min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+        }
       >
-        <div ref={contentRef} className="flex min-h-full flex-col pt-8 pb-12">
+        <div ref={contentRef} className={embedded ? "flex min-h-full flex-1 flex-col pt-3 pb-12" : "flex min-h-full flex-col pt-8 pb-12"}>
           {body}
         </div>
       </div>
 
-      {away && (
+      {!embedded && away && (
         <div className="messages pointer-events-none absolute inset-x-0 bottom-9 flex justify-center" data-back-to-bottom>
           <Button
             variant="outline"

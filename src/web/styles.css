@@ -2370,8 +2370,8 @@ input[type="search"]::-webkit-search-cancel-button {
   margin: 0 auto;
 }
 .sticky-wide-card {
-  --sticky-tag-bg: #e4ded4;
-  --sticky-tag-hover-bg: #d6cec2;
+  --sticky-tag-bg: #dcd4c8;
+  --sticky-tag-hover-bg: #cfc6b8;
   position: absolute;
   cursor: pointer;
   outline: none;
@@ -2380,22 +2380,39 @@ input[type="search"]::-webkit-search-cancel-button {
 .sticky-wide-card[data-status="done"] {
   --sticky-tag-bg: color-mix(in srgb, var(--sticky-done-ink) 10%, var(--sticky-done-bg));
   --sticky-tag-hover-bg: color-mix(in srgb, var(--sticky-done-ink) 18%, var(--sticky-done-bg));
+  color: var(--sticky-done-ink);
 }
 .sticky-wide-card[data-status="running"] {
   --sticky-tag-bg: color-mix(in srgb, var(--sticky-run-ink) 10%, var(--sticky-run-bg));
   --sticky-tag-hover-bg: color-mix(in srgb, var(--sticky-run-ink) 18%, var(--sticky-run-bg));
+  color: var(--sticky-run-ink);
 }
 .sticky-wide-card[data-status="waiting"] {
   --sticky-tag-bg: color-mix(in srgb, var(--sticky-wait-ink) 10%, var(--sticky-wait-bg));
   --sticky-tag-hover-bg: color-mix(in srgb, var(--sticky-wait-ink) 18%, var(--sticky-wait-bg));
+  color: var(--sticky-wait-ink);
 }
 .sticky-wide-card[data-status="flagged"] {
   --sticky-tag-bg: var(--sticky-flagged-pill-bg);
   --sticky-tag-hover-bg: var(--sticky-flagged-flap);
+  color: var(--sticky-flagged-ink);
+}
+.sticky-wide-card[data-status="waiting_pm"] {
+  color: var(--sticky-pm-ink);
+}
+.sticky-wide-card[data-status="pending"] {
+  color: var(--sticky-pending-ink);
+}
+.sticky-wide-card[data-status="skipped"] {
+  color: var(--sticky-skipped-ink);
+}
+.sticky-wide-card[data-status="cancelled"] {
+  color: var(--sticky-cancelled-ink);
 }
 .sticky-wide-card[data-status="failed"] {
   --sticky-tag-bg: #7a1511;
   --sticky-tag-hover-bg: #5e0e0b;
+  color: var(--sticky-failed-ink);
 }
 .sticky-wide-card:hover {
   transform: translateY(-1px);
@@ -2418,24 +2435,30 @@ input[type="search"]::-webkit-search-cancel-button {
   z-index: 1;
   width: 100%;
   height: 100%;
-  padding: 4px 10px 4px 8px;
+  padding: 6px 10px 6px 8px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+.sticky-wide-content[data-has-meta="true"] {
+  justify-content: space-between;
+}
+.sticky-wide-head {
+  display: flex;
+  align-items: flex-start;
   gap: 6px;
+  min-width: 0;
 }
 .sticky-wide-icon {
   width: 15px;
   height: 15px;
+  margin-top: 1px;
   flex-shrink: 0;
 }
-.sticky-wide-text {
+.sticky-wide-title {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.sticky-wide-title {
   font-size: 0.75rem;
   line-height: 1.22;
   font-weight: 500;
@@ -2480,11 +2503,20 @@ input[type="search"]::-webkit-search-cancel-button {
 .sticky-wide-meta {
   display: flex;
   align-items: center;
-  gap: 3px;
+  justify-content: space-between;
+  gap: 6px;
   min-width: 0;
+  padding-right: 4px;
   overflow: hidden;
 }
+.sticky-wide-workers {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
 .sticky-wide-worker-tag,
+.sticky-wide-more,
 .sticky-wide-skip {
   flex-shrink: 0;
   appearance: none;
@@ -2500,11 +2532,20 @@ input[type="search"]::-webkit-search-cancel-button {
   cursor: pointer;
   outline: none;
 }
+.sticky-wide-skip {
+  margin-left: auto;
+}
+.sticky-wide-skip[data-confirming="true"] {
+  background: var(--sticky-tag-hover-bg);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
 .sticky-wide-worker-tag:hover,
+.sticky-wide-more:hover,
 .sticky-wide-skip:hover:not(:disabled) {
   background: var(--sticky-tag-hover-bg);
 }
 .sticky-wide-worker-tag:focus-visible,
+.sticky-wide-more:focus-visible,
 .sticky-wide-skip:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 1px;
@@ -2519,6 +2560,7 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--sticky-tag-bg);
 }
 .sticky-wide-card[data-status="failed"] .sticky-wide-worker-tag,
+.sticky-wide-card[data-status="failed"] .sticky-wide-more,
 .sticky-wide-card[data-status="failed"] .sticky-wide-skip {
   color: var(--sticky-failed-ink);
 }

@@ -121,6 +121,13 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts"],
   },
   {
+    testFile: "src/web/layout-switch.test.tsx",
+    include: [
+      "src/web/components/RouterWorkbench.tsx",
+      "src/web/components/RouterStream.tsx",
+    ],
+  },
+  {
     testFile: "src/web/App.test.tsx",
     include: ["src/web/stick-scroll.ts", "src/web/useStickToBottom.ts", "src/web/useVirtualRows.ts"],
   },
@@ -149,6 +156,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "src/web/components/GraphCanvas.tsx",
       "src/web/components/StickyNoteParts.tsx",
       "src/web/components/TaskGraphExpandedPane.tsx",
+      "src/web/usePendingWorkerNavigation.ts",
     ],
   },
   {
@@ -158,6 +166,8 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "src/web/components/CompletedTab.tsx",
       "src/web/components/GraphCanvas.tsx",
       "src/web/components/StickyNoteParts.tsx",
+      "src/web/components/TaskGraphExpandedPane.tsx",
+      "src/web/usePendingWorkerNavigation.ts",
     ],
   },
   {

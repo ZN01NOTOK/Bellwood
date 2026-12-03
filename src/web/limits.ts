@@ -34,8 +34,8 @@ export const DESKTOP_WINDOW_DPI_MARGIN_PX = 2;
 export const COMPLETED_WORK_MAX_PAGES = 8;
 // Expanded Task Graph folded sticky-note geometry in rem so cards scale across all four interface scales.
 export const GRAPH_FLOW_REM = {
-  nodeW: 8.875,
-  nodeH: 3.5,
+  nodeW: 10.25,
+  nodeH: 4.125,
   gapX: 1.25,
   gapY: 0.75,
   padX: 0.625,

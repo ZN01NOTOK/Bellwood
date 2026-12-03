@@ -750,23 +750,19 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           </div>
         </header>
 
-        {mobile ? (
-          <div
-            ref={mobileScrollRef}
-            data-router-mobile-scroll
-            className="right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
-          >
-            {notices}
-            {needsYouTray}
-            {routerStream}
-          </div>
-        ) : (
-          <>
-            {notices}
-            {needsYouTray}
-            {routerStream}
-          </>
-        )}
+        <div
+          ref={mobileScrollRef}
+          data-router-mobile-scroll={mobile ? "" : undefined}
+          className={
+            mobile
+              ? "right-rail-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-contain"
+              : "flex min-h-0 flex-1 flex-col"
+          }
+        >
+          {notices}
+          {needsYouTray}
+          {routerStream}
+        </div>
 
         <div className="chat-column pointer-events-none relative z-10 -mt-6.5 w-full shrink-0 composer-dock *:pointer-events-auto">
           <DraftComposer

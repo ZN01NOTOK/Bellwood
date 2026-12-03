@@ -228,6 +228,117 @@ function WideStickyStage({
   );
 }
 
+function CompactStickyStage({
+  layout,
+  causal,
+  paperWidth,
+  hoverKey,
+  interactive,
+  touchExpandOnly,
+  expandLabel,
+  graphTitle,
+  onEnter,
+  onLeave,
+  onFocusVisible,
+  onBlur,
+  onActivateStep,
+  onExpandGraph,
+}: {
+  layout: DagLayout;
+  causal: CausalSets;
+  paperWidth: number;
+  hoverKey: TaskNodeKey | null;
+  interactive: boolean;
+  touchExpandOnly: boolean;
+  expandLabel?: string | undefined;
+  graphTitle?: string | undefined;
+  onEnter: (key: TaskNodeKey, ev: React.PointerEvent<HTMLElement>) => void;
+  onLeave: () => void;
+  onFocusVisible: (key: TaskNodeKey, el: HTMLElement) => void;
+  onBlur: () => void;
+  onActivateStep: (key: TaskNodeKey) => void;
+  onExpandGraph: () => void;
+}): React.ReactElement {
+  const needsCompactScroll = !touchExpandOnly && layout.width > paperWidth + 1;
+  const touchScale = touchExpandOnly && layout.width > paperWidth + 1 ? paperWidth / layout.width : 1;
+  const orderedCompactEdges = orderEdgesForCausal(layout.edges, causal);
+  const stageBody = (
+    <div
+      className="sticky-stage"
+      style={{
+        width: layout.width,
+        height: layout.height,
+        ...(touchScale < 1
+          ? { transform: `scale(${touchScale})`, transformOrigin: "top left" }
+          : !needsCompactScroll
+            ? { margin: "0 auto" }
+            : undefined),
+      }}
+    >
+      <svg
+        aria-hidden="true"
+        width={layout.width}
+        height={layout.height}
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        className="sticky-svg"
+      >
+        {orderedCompactEdges.map((edge) => {
+          const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
+          const activeStroke = causal.active !== null && highlighted;
+          const nonCausal = causal.active !== null && !highlighted;
+          return (
+            <path
+              key={`${edge.fromKey}->${edge.toKey}`}
+              data-edge-from={edge.fromKey}
+              data-edge-to={edge.toKey}
+              data-edge-tone={edge.visual.tone}
+              data-causal={activeStroke ? "path" : undefined}
+              d={edge.d}
+              fill="none"
+              stroke={activeStroke ? "var(--send-ink)" : nonCausal ? NON_CAUSAL_EDGE_COLOR : edge.visual.color}
+              strokeWidth={activeStroke ? edge.visual.width + 0.65 : edge.visual.width}
+              strokeDasharray={edge.visual.dash || undefined}
+              strokeLinecap="round"
+              className="sticky-edge"
+            />
+          );
+        })}
+      </svg>
+      {layout.nodes.map((placed) => (
+        <CompactStickyNote
+          key={placed.key}
+          node={placed}
+          hovered={hoverKey === placed.key}
+          causalRole={causalRoleOf(placed.key, causal)}
+          interactive={interactive}
+          decorative={touchExpandOnly}
+          onEnter={(ev) => onEnter(placed.key, ev)}
+          onLeave={onLeave}
+          onFocusVisible={(el) => onFocusVisible(placed.key, el)}
+          onBlur={onBlur}
+          onClick={interactive && !touchExpandOnly ? () => onActivateStep(placed.key) : undefined}
+        />
+      ))}
+    </div>
+  );
+
+  if (touchExpandOnly) {
+    return (
+      <button
+        type="button"
+        className="sticky-stage-touch-trigger"
+        aria-label={expandLabel ?? (graphTitle !== undefined ? `Expand ${graphTitle}` : "Expand task graph")}
+        onClick={onExpandGraph}
+      >
+        <div className="overflow-hidden" style={touchScale < 1 ? { height: Math.ceil(layout.height * touchScale) } : undefined}>
+          {stageBody}
+        </div>
+      </button>
+    );
+  }
+  return <div className={needsCompactScroll ? "sticky-stage-scroll" : undefined}>{stageBody}</div>;
+}
+
 function OverflowControl({ overflow, onExpandGraph }: { overflow: number; onExpandGraph?: (() => void) | undefined }) {
   if (overflow <= 0) return null;
   if (onExpandGraph !== undefined) {
@@ -553,71 +664,25 @@ export const GraphCanvas = memo(function GraphCanvas({
   const maxStepRows = watchWait !== null ? STICKY_FRONTIER_MAX_ROWS - 1 : STICKY_FRONTIER_MAX_ROWS;
   const visibleFrontier = activeGraph ? displayFrontier.slice(0, maxStepRows) : [];
   const frontierOverflow = activeGraph ? Math.max(0, displayFrontier.length - visibleFrontier.length) : 0;
-  const needsCompactScroll = !touchExpandOnly && layout.width > paperWidth + 1;
-
-  const orderedCompactEdges = orderEdgesForCausal(layout.edges, causal);
-  const stageBody = (
-    <div className="sticky-stage" style={{ width: needsCompactScroll ? layout.width : "100%", height: layout.height }}>
-      <svg
-        aria-hidden="true"
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        preserveAspectRatio="none"
-        className="sticky-svg"
-      >
-        {orderedCompactEdges.map((edge) => {
-          const highlighted = isEdgeHighlighted(edge.fromKey, edge.toKey, causal);
-          const activeStroke = causal.active !== null && highlighted;
-          const nonCausal = causal.active !== null && !highlighted;
-          return (
-            <path
-              key={`${edge.fromKey}->${edge.toKey}`}
-              data-edge-from={edge.fromKey}
-              data-edge-to={edge.toKey}
-              data-edge-tone={edge.visual.tone}
-              data-causal={activeStroke ? "path" : undefined}
-              d={edge.d}
-              fill="none"
-              stroke={activeStroke ? "var(--send-ink)" : nonCausal ? NON_CAUSAL_EDGE_COLOR : edge.visual.color}
-              strokeWidth={activeStroke ? edge.visual.width + 0.65 : edge.visual.width}
-              strokeDasharray={edge.visual.dash || undefined}
-              strokeLinecap="round"
-              className="sticky-edge"
-            />
-          );
-        })}
-      </svg>
-      {layout.nodes.map((placed) => (
-        <CompactStickyNote
-          key={placed.key}
-          node={placed}
-          hovered={hoverKey === placed.key}
-          causalRole={causalRoleOf(placed.key, causal)}
-          interactive={interactive}
-          decorative={touchExpandOnly}
-          onEnter={(ev) => handleNoteEnter(placed.key, ev)}
-          onLeave={clearHover}
-          onFocusVisible={(el) => handleNoteFocus(placed.key, el)}
-          onBlur={clearHover}
-          onClick={interactive && !touchExpandOnly ? () => handleStepActivate(placed.key) : undefined}
-        />
-      ))}
-    </div>
-  );
 
   return (
     <div ref={setBox} data-graph-canvas data-graph-mode="compact" className="work-graph-paper">
-      {touchExpandOnly ? (
-        <button
-          type="button"
-          className="sticky-stage-touch-trigger"
-          aria-label={expandLabel ?? (graph !== undefined ? `Expand ${graph.title}` : "Expand task graph")}
-          onClick={handleExpandGraph}
-        >
-          {stageBody}
-        </button>
-      ) : (
-        <div className={needsCompactScroll ? "sticky-stage-scroll" : undefined}>{stageBody}</div>
-      )}
+      <CompactStickyStage
+        layout={layout}
+        causal={causal}
+        paperWidth={paperWidth}
+        hoverKey={hoverKey}
+        interactive={interactive}
+        touchExpandOnly={touchExpandOnly}
+        expandLabel={expandLabel}
+        graphTitle={graph?.title}
+        onEnter={handleNoteEnter}
+        onLeave={clearHover}
+        onFocusVisible={handleNoteFocus}
+        onBlur={clearHover}
+        onActivateStep={handleStepActivate}
+        onExpandGraph={handleExpandGraph}
+      />
 
       <StickyFrontierStrip
         visibleFrontier={visibleFrontier}

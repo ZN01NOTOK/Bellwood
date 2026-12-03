@@ -29,6 +29,7 @@ export interface HubPaths {
   sideChatMemoryFile: string;
   uiTokenFile: string;
   providerSecretsFile: string;
+  providerAuthEpochFile: string;
   feishuSecretsFile: string;
   feishuInboundFile: string;
   deviceFile: string;
@@ -122,6 +123,7 @@ export function resolveHubPaths(
     sideChatMemoryFile: joinForBase(stateDir, "side-chat-memory.json"),
     uiTokenFile: joinForBase(stateDir, "ui-token"),
     providerSecretsFile: joinForBase(stateDir, "provider-secrets.json"),
+    providerAuthEpochFile: joinForBase(stateDir, "provider-auth-epoch.json"),
     feishuSecretsFile: joinForBase(stateDir, "feishu-secrets.json"),
     feishuInboundFile: joinForBase(stateDir, "feishu-inbound.json"),
     deviceFile: joinForBase(stateDir, "device.json"),

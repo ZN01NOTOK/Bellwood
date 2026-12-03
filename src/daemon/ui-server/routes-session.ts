@@ -18,8 +18,9 @@ import {
   broadcastResync,
   clientAddress,
   clientOwnerKeyOf,
-  closeSockets,
+  closeSessionResources,
   contextOf,
+  listeningPort,
   peerOf,
   sessionCookie,
   sessionOf,
@@ -39,7 +40,7 @@ function registerLoginRoutes(routes: FastifyInstance, c: UiCtx): void {
     const { token, link } = req.query as { token?: unknown; link?: unknown };
     if (token === undefined && link === undefined) return reply.type("text/html; charset=utf-8").header("referrer-policy", "no-referrer").send(LOGIN_LINK_PAGE);
     if (token === undefined || link !== undefined || !tokenEquals(c.auth.expectedToken, token)) return fail(reply, "unauthorized");
-    startSession(c, req, reply);
+    await startSession(c, req, reply);
     return reply.redirect("/", 302);
   });
 
@@ -47,11 +48,11 @@ function registerLoginRoutes(routes: FastifyInstance, c: UiCtx): void {
     const body = (req.body ?? {}) as { link?: unknown; token?: unknown };
     if (body.token !== undefined && body.link === undefined) {
       if (!tokenEquals(c.auth.expectedToken, body.token)) return fail(reply, "unauthorized");
-      startSession(c, req, reply);
+      await startSession(c, req, reply);
       return reply.code(204).send();
     }
     if (!loginLinks.consume(body.link)) return fail(reply, "unauthorized");
-    startSession(c, req, reply);
+    await startSession(c, req, reply);
     return reply.code(204).send();
   });
 
@@ -81,7 +82,7 @@ function registerLoginRoutes(routes: FastifyInstance, c: UiCtx): void {
   routes.delete("/api/sessions/:id", async (req, reply) => {
     const id = String((req.params as { id?: unknown }).id ?? "");
     if (!sessions.revoke(id)) return fail(reply, "not_found");
-    closeSockets(c, id);
+    await closeSessionResources(c, id);
     if (id === sessionOf(c, req)) reply.header("set-cookie", sessionCookie(req, "", 0));
     return reply.code(204).send();
   });
@@ -92,7 +93,7 @@ function registerLoginRoutes(routes: FastifyInstance, c: UiCtx): void {
     c.auth.expectedToken = digest(next);
     sessions.revokeAll();
     loginLinks.clear();
-    closeSockets(c);
+    await closeSessionResources(c);
     return reply.header("set-cookie", sessionCookie(req, "", 0)).code(204).send();
   });
 
@@ -125,6 +126,16 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
       ...(opts.feishuPeer ? { feishuPeer: opts.feishuPeer } : {}),
       peerOf: (req) => peerOf(c, req),
       clientScopeOf: (req) => createHash("sha256").update(clientOwnerKeyOf(c, req)).digest("hex").slice(0, 24),
+      sameMachineOf: (req) => contextOf(c, req)?.rule.sameMachine === true,
+      sessionOf: (req) => sessionOf(c, req),
+      isSessionActive: (sessionId) => c.sessions.isActive(sessionId),
+      selfPortOf: () => listeningPort(c),
+      onSessionClosed: (listener) => {
+        c.sessionCloseListeners.add(listener);
+        return () => {
+          c.sessionCloseListeners.delete(listener);
+        };
+      },
       trackSocket: (req, socket) => trackSocket(c, req, socket),
       onChange: () => broadcastResync(c),
       ...(opts.peerProxy ? { proxy: opts.peerProxy } : {}),

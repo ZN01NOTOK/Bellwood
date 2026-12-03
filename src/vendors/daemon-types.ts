@@ -123,7 +123,7 @@ export interface VendorSetupAdapter {
   }>;
   startAuthFlow?(
     ctx: VendorSetupContext,
-    input: { methodId: string; variantId?: string; targetId?: string; remoteHint?: boolean },
+    input: { methodId: string; variantId?: string; targetId?: string; remoteHint?: boolean; loopbackBridge?: boolean },
     hooks: AuthFlowHooks,
     signal: AbortSignal,
   ): Promise<void>;

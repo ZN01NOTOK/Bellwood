@@ -1,9 +1,12 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { osSandboxAvailable } from "../../src/daemon/driver/write-scope.ts";
+import { createLedger } from "../../src/daemon/ledger/index.ts";
+import { openDatabase } from "../../src/daemon/store/db.ts";
+import { migrate } from "../../src/daemon/store/migrate.ts";
 import { shortTmp } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
 import { ROUTER } from "./isolation.ts";
@@ -96,6 +99,52 @@ describe("eval trial quiescence", { timeout: EVAL_SCRIPTED_TRIAL_TIMEOUT_MS + 30
     }
     expect(trialBusy(idleState, dbFile)).toBe(false);
     expect(trialBusy({ sessions: [{ activity: "working", apiRetry: null, rateLimit: null }] }, dbFile)).toBe(true);
+  });
+
+  it("keeps trialBusy true when an idle PM still has active session_background_tasks", async () => {
+    const dir = mkdtempSync(join(root, "pm-bg-busy-"));
+    const dbFile = join(dir, "hub.sqlite");
+    const projDir = join(dir, "repo");
+    mkdirSync(projDir, { recursive: true });
+    let clock = 20_000;
+    const db = openDatabase(dbFile);
+    migrate(db);
+    const ledger = createLedger(db, { pmHomeRoot: join(dir, "pm-home"), dataHome: join(dir, "data"), now: () => clock });
+    try {
+      const pm = ledger.createPm({ name: "PM", vendor: "claude", persona: "", folder: projDir });
+      const posted = ledger.postUserMessage({ conversationId: pm.conversation.id, clientId: "pm-bg-trial", text: "watch" });
+      db.run("UPDATE actions SET status = 'done'");
+      ledger.applyDriverEvent(pm.sessionId, { type: "message.delivered", at: ++clock, messageIds: [posted.messageId] });
+      ledger.applyDriverEvent(pm.sessionId, { type: "message.processing", at: ++clock, messageIds: [posted.messageId] });
+      ledger.applyDriverEvent(pm.sessionId, { type: "turn.started", at: ++clock });
+      ledger.applyDriverEvent(pm.sessionId, {
+        type: "background.changed",
+        at: ++clock,
+        count: 1,
+        tasks: [{ id: "bg-pm", label: "poll", startedAt: clock }],
+      });
+      ledger.applyDriverEvent(pm.sessionId, { type: "agent.text", at: ++clock, uuid: "pm-reply", text: "running" });
+      ledger.applyDriverEvent(pm.sessionId, {
+        type: "turn.ended",
+        at: ++clock,
+        ok: true,
+        interrupted: false,
+        messageIds: [posted.messageId],
+        durationMs: 10,
+      });
+      await ledger.settleDriverEvents();
+
+      const busySnap = ledger.snapshot();
+      expect(busySnap.sessions.every((s) => s.activity === "idle")).toBe(true);
+      expect(trialBusy(busySnap, dbFile)).toBe(true);
+
+      ledger.applyDriverEvent(pm.sessionId, { type: "background.changed", at: ++clock, count: 0, tasks: [] });
+      await ledger.settleDriverEvents();
+      expect(trialBusy(ledger.snapshot(), dbFile)).toBe(false);
+    } finally {
+      ledger.close();
+      db.close();
+    }
   });
 
   it("requires quietMs to elapse between two idle checks so one slow poll cannot settle early", () => {

@@ -1,9 +1,14 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Pm, OpenTerminalResponse } from "../shared/index.ts";
-import { localClient } from "./client.ts";
+import type { Pm, OpenTerminalResponse, ProjectFolder } from "../shared/index.ts";
+import { ApiError, localClient } from "./client.ts";
 import { ConversationTerminal, ConversationTerminalSlot } from "./components/ConversationTerminal.tsx";
+import { DeviceHub } from "./device-hub.ts";
+import { queryGenerationOf } from "./query-client.ts";
+import { projectTerminalGenId, projectTerminalKey } from "./terminal-model.ts";
+import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -42,7 +47,7 @@ async function openPane(mobile: boolean) {
     }
     close() {}
   });
-  const terminal = { id: "first", pmId: 1, folderId: 2, status: "running" } as OpenTerminalResponse["terminal"];
+  const terminal = { id: "first", pmId: 1, folderId: 2, folderName: "project", cwd: "/project", status: "running" } as OpenTerminalResponse["terminal"];
   render(<ConversationTerminal pm={{ id: 1 } as Pm} folders={[{ id: 2, projectId: 3, path: "/project", isMain: true, addedAt: 0, removedAt: null }]}
     readOnly={false} mobile={mobile}><ConversationTerminalSlot slot="trigger" /><ConversationTerminalSlot slot="pane" /></ConversationTerminal>);
   const user = userEvent.setup();
@@ -104,4 +109,141 @@ it("rejects the whole pending batch when the shell cannot protect a multiline pa
   await pane.ready();
   await pane.user.keyboard("pwd{Enter}");
   expect(pane.input.join("")).toBe("pwd\r");
+});
+
+it("omits folderId on the wire when opening a home terminal for mTLS backwards compatibility", async () => {
+  const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
+    new Response(
+      JSON.stringify({
+        terminal: { id: "home-1", pmId: 1, folderId: null, folderName: "~", cwd: "/Users/dev", status: "running" },
+        reused: false,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchSpy);
+  await localClient.openTerminal(1, { kind: "home" }, "cid-home");
+  const homeBody = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+  expect(homeBody).toEqual({ clientId: "cid-home" });
+  expect("folderId" in homeBody).toBe(false);
+
+  await localClient.openTerminal(1, { kind: "folder", folderId: 9 }, "cid-folder");
+  const folderBody = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body));
+  expect(folderBody).toEqual({ folderId: 9, clientId: "cid-folder" });
+});
+
+it("opens ~ for a folderless PM, switches to a hot-bound folder via End and switch, and falls back to ~ after full detach", async () => {
+  let socket: WebSocket | undefined;
+  vi.stubGlobal("WebSocket", class {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() { socket = this as unknown as WebSocket; }
+    send() {}
+    close() {}
+  });
+  const homeTerm = {
+    id: "t-home", pmId: 1, folderId: null, folderName: "~", cwd: "/Users/dev", status: "running",
+    cols: 80, rows: 24, exitCode: null, signal: null, closeReason: null, createdAt: 1, updatedAt: 1, exitedAt: null,
+  } as OpenTerminalResponse["terminal"];
+  const folderTerm = {
+    id: "t-folder", pmId: 1, folderId: 7, folderName: "app", cwd: "/work/app", status: "running",
+    cols: 80, rows: 24, exitCode: null, signal: null, closeReason: null, createdAt: 2, updatedAt: 2, exitedAt: null,
+  } as OpenTerminalResponse["terminal"];
+  const openSpy = vi.spyOn(localClient, "openTerminal")
+    .mockResolvedValueOnce({ terminal: homeTerm, reused: false })
+    .mockResolvedValueOnce({ terminal: folderTerm, reused: false })
+    .mockResolvedValueOnce({ terminal: { ...homeTerm, id: "t-home-2" }, reused: false });
+  const endSpy = vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const ui = (folders: ProjectFolder[]) => (
+    <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false} mobile={false}>
+      <ConversationTerminalSlot slot="trigger" />
+      <ConversationTerminalSlot slot="pane" />
+    </ConversationTerminal>
+  );
+  const { rerender } = render(ui([]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await waitFor(() => expect(socket?.onmessage).toBeTypeOf("function"));
+  await act(() => socket!.onmessage!(new MessageEvent("message", { data: JSON.stringify({ type: "ready", terminal: homeTerm, replay: "" }) })));
+  expect(openSpy).toHaveBeenNthCalledWith(1, 1, { kind: "home" }, expect.any(String));
+  expect(screen.getByText("~")).toHaveAttribute("title", "/Users/dev");
+  expect(screen.queryByRole("combobox", { name: "Project folder" })).toBeNull();
+
+  // Hot-binding a folder keeps ~ running and upgrades header to Select with End and switch confirmation.
+  const bound: ProjectFolder = { id: 7, projectId: 2, path: "/work/app", isMain: true, addedAt: 1, removedAt: null };
+  rerender(ui([bound]));
+  const trigger = screen.getByRole("combobox", { name: "Project folder" });
+  expect(trigger).toHaveTextContent("~");
+  await user.click(trigger);
+  await user.click(await screen.findByRole("option", { name: "app" }));
+  expect(screen.getByText("End this shell to switch folders?")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "End and switch" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+  expect(endSpy).toHaveBeenCalledWith("t-home");
+  expect(openSpy).toHaveBeenNthCalledWith(2, 1, { kind: "folder", folderId: 7 }, expect.any(String));
+  await waitFor(() => expect(socket?.onmessage).toBeTypeOf("function"));
+  await act(() => socket!.onmessage!(new MessageEvent("message", { data: JSON.stringify({ type: "ready", terminal: folderTerm, replay: "" }) })));
+
+  // Detaching all folders keeps old folder name on the exited pane and Restart falls back to ~.
+  rerender(ui([]));
+  await act(() => socket!.onmessage!(new MessageEvent("message", {
+    data: JSON.stringify({ type: "exited", terminalId: "t-folder", exitCode: null, signal: "SIGTERM", reason: "folder_detached" }),
+  })));
+  expect(screen.getByText("app")).toHaveAttribute("title", "/work/app");
+  expect(screen.getByText("Project folder was detached")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Restart" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(3));
+  expect(openSpy).toHaveBeenNthCalledWith(3, 1, { kind: "home" }, expect.any(String));
+});
+
+it("shows Home directory unavailable on 404 when opening ~ for a folderless PM", async () => {
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+  vi.spyOn(localClient, "openTerminal").mockRejectedValue(new ApiError(404, { code: "not_found", text: "missing", raw: "" }));
+  render(
+    <ConversationTerminal pm={{ id: 1 } as Pm} folders={[]} readOnly={false} mobile={false}>
+      <ConversationTerminalSlot slot="trigger" />
+      <ConversationTerminalSlot slot="pane" />
+    </ConversationTerminal>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  expect(await screen.findByText("Home directory unavailable")).toBeInTheDocument();
+});
+
+it("invalidates the project-terminal query cache on folders.updated and PM archive events", async () => {
+  const qc = new QueryClient();
+  const api = new FakeApi(makeSnapshot({
+    pms: [makePm({ id: 1, name: "Colab" })],
+    projects: [makeProject({ id: 10, pmId: 1, conversationId: 1 })],
+    folders: [makeFolder({ id: 5, projectId: 10 })],
+    conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "Colab" } })],
+  }));
+  api.install();
+  installFakeWebSocket();
+  const hub = new DeviceHub("", localClient, () => {}, qc);
+  hub.start();
+  try {
+    await waitFor(() => expect(hub.state.phase).toBe("ready"));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    FakeWebSocket.last.open();
+    const key = projectTerminalKey(hub.client.device, 1);
+    const gen = queryGenerationOf(qc, projectTerminalGenId(hub.client.device, 1));
+    qc.setQueryData(key, { terminals: [] });
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+    const beforeGen = gen.gen;
+
+    FakeWebSocket.last.push(changeOf(11, "folders.updated", { projectId: 10, folders: [] }));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: key, exact: true }));
+    expect(gen.gen).toBeGreaterThan(beforeGen);
+
+    const afterFoldersGen = gen.gen;
+    invalidateSpy.mockClear();
+    FakeWebSocket.last.push(changeOf(12, "pm.updated", { pm: makePm({ id: 1, name: "Colab", archivedAt: 1000 }) }));
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: key, exact: true }));
+    expect(gen.gen).toBeGreaterThan(afterFoldersGen);
+  } finally {
+    hub.dispose();
+  }
 });

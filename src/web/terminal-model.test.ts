@@ -14,8 +14,12 @@ import {
   isTerminalToggleShortcut,
   readTerminalPaneHeightRem,
   reduceTerminalState,
+  resolveNextTerminalTarget,
   shouldForwardEscapeToTerminal,
   TERMINAL_HEIGHT_STORAGE_KEY,
+  terminalExitMessage,
+  terminalHeaderModel,
+  terminalOpenErrorMessage,
   terminalTriggerStateOf,
   terminalWarmTheme,
 } from "./terminal-model.ts";
@@ -85,15 +89,15 @@ describe("terminal warm-paper theme contrast (Section 27)", () => {
 });
 
 describe("terminal eligibility and trigger state (T1, T12)", () => {
-  it("hides the trigger on Router, archived PMs, and folderless PMs", () => {
-    expect(isTerminalEligible({ routerActive: true, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false })).toBe(false);
-    expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: 1000 }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false })).toBe(false);
-    expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: null }, folders: [], readOnly: false })).toBe(false);
-    expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false })).toBe(true);
+  it("hides the trigger on Router and archived PMs, and allows unarchived PMs with or without folders", () => {
+    expect(isTerminalEligible({ routerActive: true, pm: { id: 1, archivedAt: null }, readOnly: false })).toBe(false);
+    expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: 1000 }, readOnly: false })).toBe(false);
+    expect(isTerminalEligible({ routerActive: false, pm: null, readOnly: false })).toBe(false);
+    expect(isTerminalEligible({ routerActive: false, pm: { id: 1, archivedAt: null }, readOnly: false })).toBe(true);
   });
 
   it("shows the green running dot only when collapsed with an active shell, and disables when offline", () => {
-    const eligible = { routerActive: false, pm: { id: 1, archivedAt: null }, folders: [{ id: 1, path: "/repo", isMain: true }], readOnly: false };
+    const eligible = { routerActive: false, pm: { id: 1, archivedAt: null }, readOnly: false };
     const offline = terminalTriggerStateOf({ ...eligible, readOnly: true }, { open: false, running: false });
     expect(offline.visible).toBe(true);
     expect(offline.disabled).toBe(true);
@@ -106,6 +110,77 @@ describe("terminal eligibility and trigger state (T1, T12)", () => {
     const expandedRunning = terminalTriggerStateOf(eligible, { open: true, running: true });
     expect(expandedRunning.expanded).toBe(true);
     expect(expandedRunning.runningDot).toBe(false);
+  });
+});
+
+describe("target resolution, header model, and exit copy for folderless and hot-bound PMs", () => {
+  const mainFolder = { id: 101, projectId: 1, path: "/Users/alex/work/harborpay", isMain: true, addedAt: 1, removedAt: null };
+  const extraFolder = { id: 102, projectId: 1, path: "/Users/alex/work/docs", isMain: false, addedAt: 2, removedAt: null };
+
+  it("resolves preferred attached folder, else main folder, else home", () => {
+    expect(resolveNextTerminalTarget([], null)).toEqual({ kind: "home" });
+    expect(resolveNextTerminalTarget([], { kind: "folder", folderId: 101 })).toEqual({ kind: "home" });
+    expect(resolveNextTerminalTarget([mainFolder, extraFolder], { kind: "folder", folderId: 102 })).toEqual({ kind: "folder", folderId: 102 });
+    expect(resolveNextTerminalTarget([mainFolder], { kind: "folder", folderId: 102 })).toEqual({ kind: "folder", folderId: 101 });
+    expect(resolveNextTerminalTarget([mainFolder], { kind: "home" })).toEqual({ kind: "folder", folderId: 101 });
+  });
+
+  it("renders static ~ when folderless, upgrades to Select on hot bind, and preserves detached folder names", () => {
+    const homeRunning = {
+      ...INITIAL_TERMINAL_PANE_STATE,
+      open: true,
+      phase: "running" as const,
+      pmId: 1,
+      terminalId: "t-home",
+      target: { kind: "home" as const },
+      folderName: "~",
+      cwd: "/Users/alex",
+      status: "running" as const,
+      requestSeq: 1,
+    };
+    expect(terminalHeaderModel(homeRunning, [])).toEqual({ kind: "label", label: "~", title: "/Users/alex" });
+    expect(terminalHeaderModel(homeRunning, [mainFolder])).toEqual({
+      kind: "select",
+      selectedKey: "home",
+      options: [
+        { key: "home", label: "~", title: "/Users/alex" },
+        { key: "101", label: "harborpay", title: "/Users/alex/work/harborpay" },
+      ],
+    });
+    expect(terminalHeaderModel({ ...homeRunning, phase: "exited", status: "exited" }, [mainFolder])).toEqual({
+      kind: "label",
+      label: "~",
+      title: "/Users/alex",
+    });
+
+    const folderRunning = {
+      ...homeRunning,
+      target: { kind: "folder" as const, folderId: 101 },
+      folderName: "harborpay",
+      cwd: "/Users/alex/work/harborpay",
+    };
+    expect(terminalHeaderModel(folderRunning, [mainFolder])).toEqual({ kind: "label", label: "harborpay", title: "/Users/alex/work/harborpay" });
+    expect(terminalHeaderModel(folderRunning, [mainFolder, extraFolder])).toEqual({
+      kind: "select",
+      selectedKey: "101",
+      options: [
+        { key: "101", label: "harborpay", title: "/Users/alex/work/harborpay" },
+        { key: "102", label: "docs", title: "/Users/alex/work/docs" },
+      ],
+    });
+    expect(terminalHeaderModel({ ...folderRunning, phase: "exited", status: "exited", closeReason: "folder_detached" }, [])).toEqual({
+      kind: "label",
+      label: "harborpay",
+      title: "/Users/alex/work/harborpay",
+    });
+  });
+
+  it("distinguishes home and folder 404 messages and detached folder exit copy", () => {
+    expect(terminalOpenErrorMessage("not_found", { kind: "home" })).toBe("Home directory unavailable");
+    expect(terminalOpenErrorMessage("not_found", { kind: "folder", folderId: 101 })).toBe("Project folder not found");
+    expect(terminalOpenErrorMessage("busy", { kind: "home" })).toBe("Too many active terminals");
+    expect(terminalExitMessage({ errorMessage: null, closeReason: "folder_detached", exitCode: null })).toBe("Project folder was detached");
+    expect(terminalExitMessage({ errorMessage: null, closeReason: "process_exited", exitCode: 1 })).toBe("Shell exited with code 1");
   });
 });
 
@@ -155,11 +230,20 @@ describe("terminal state machine and keyboard rules (T2, T6, T9)", () => {
     const connecting = reduceTerminalState(INITIAL_TERMINAL_PANE_STATE, {
       type: "open_requested",
       pmId: 7,
-      folderId: 201,
+      target: { kind: "folder", folderId: 201 },
       requestSeq: 2,
     });
     expect(connecting.open).toBe(true);
     expect(connecting.phase).toBe("connecting");
+    expect(connecting.target).toEqual({ kind: "folder", folderId: 201 });
+
+    const homeConnecting = reduceTerminalState(INITIAL_TERMINAL_PANE_STATE, {
+      type: "open_requested",
+      pmId: 7,
+      target: { kind: "home" },
+      requestSeq: 1,
+    });
+    expect(homeConnecting.folderName).toBe("~");
 
     const ignored = reduceTerminalState(connecting, {
       type: "opened",
@@ -175,6 +259,8 @@ describe("terminal state machine and keyboard rules (T2, T6, T9)", () => {
     });
     expect(running.phase).toBe("running");
     expect(running.terminalId).toBe("term-42");
+    expect(running.folderName).toBe("harborpay");
+    expect(running.cwd).toBe("/Users/alex/work/harborpay");
 
     const hidden = reduceTerminalState(running, { type: "hide" });
     expect(hidden.open).toBe(false);
@@ -199,6 +285,8 @@ describe("terminal state machine and keyboard rules (T2, T6, T9)", () => {
     });
     expect(exited.phase).toBe("exited");
     expect(exited.exitCode).toBe(1);
+    expect(exited.folderName).toBe("harborpay");
+    expect(exited.cwd).toBe("/Users/alex/work/harborpay");
   });
 
   it("forwards Escape to the shell only while running with focus inside the terminal surface", () => {

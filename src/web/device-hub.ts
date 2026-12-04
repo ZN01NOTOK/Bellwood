@@ -1,4 +1,5 @@
 import { createLiveStreamStore } from "./stream-store.ts";
+import { invalidateProjectTerminal, projectTerminalKey } from "./terminal-model.ts";
 import { invalidateProjectFiles } from "./useProjectFiles.ts";
 import type { QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
@@ -309,6 +310,13 @@ export class DeviceHub {
       if (project && this.qc.getQueryCache().find({ queryKey: ["project-files", this.key, project.pmId], exact: false })) {
         void invalidateProjectFiles(this.qc, this.key, project.pmId);
       }
+      if (project && this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, project.pmId), exact: true })) {
+        void invalidateProjectTerminal(this.qc, this.client.device, project.pmId);
+      }
+    }
+    if (change.type === "pm.updated" && change.data.pm.archivedAt != null &&
+        this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, change.data.pm.id), exact: true })) {
+      void invalidateProjectTerminal(this.qc, this.client.device, change.data.pm.id);
     }
     if (change.type === "task_graph.updated") for (const listener of this.taskGraphListeners) listener(change.data.graph);
     if (pmId !== null) {

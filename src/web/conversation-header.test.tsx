@@ -43,11 +43,12 @@ describe("conversation header slots", () => {
     expect(toggle.closest("header")?.querySelector(".chat-head-tools")).toBeEmptyDOMElement();
   });
 
-  it("shows Side chat and hides Browse project files for an unarchived PM with no project", async () => {
+  it("shows Side chat and Open terminal and hides Browse project files for an unarchived PM with no project", async () => {
     boot(false, { withProject: false });
     const toggle = await screen.findByRole("button", { name: "Show work panel" });
     const tools = toggle.closest("header")?.querySelector(".chat-head-tools") as HTMLElement;
     expect(within(tools).getByRole("button", { name: "Side chat" })).toBeInTheDocument();
+    expect(within(tools).getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
     expect(within(tools).queryByRole("button", { name: "Browse project files" })).toBeNull();
   });
 

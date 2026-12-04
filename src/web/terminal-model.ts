@@ -1,16 +1,37 @@
-import type {
-  Pm,
-  PmId,
-  ProjectFolder,
-  TerminalCloseReason,
-  TerminalId,
-  TerminalSessionStatus,
-  TerminalSessionSummary,
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  terminalTargetOf,
+  type DeviceId,
+  type Pm,
+  type PmId,
+  type ProjectFolder,
+  type TerminalCloseReason,
+  type TerminalId,
+  type TerminalSessionStatus,
+  type TerminalSessionSummary,
+  type TerminalTarget,
 } from "../shared/index.ts";
 
 import { TERMINAL_CHAT_MIN_REM, TERMINAL_PANE_HEIGHT_REM, TERMINAL_PANE_DEFAULT_MAX_RATIO, TERMINAL_PANE_DRAG_MAX_RATIO } from "./limits.ts";
+import { queryGenerationOf } from "./query-client.ts";
 
 export const TERMINAL_HEIGHT_STORAGE_KEY = "agent-hub.terminalHeight";
+
+export const projectTerminalKey = (device: DeviceId | null, pmId: PmId) =>
+  ["project-terminal", device, pmId] as const;
+
+export const projectTerminalGenId = (device: DeviceId | null, pmId: PmId) =>
+  `project-terminal:${device ?? ""}:${pmId}`;
+
+export async function invalidateProjectTerminal(qc: QueryClient, device: DeviceId | null, pmId: PmId): Promise<void> {
+  const state = queryGenerationOf(qc, projectTerminalGenId(device, pmId));
+  const next = Math.max(state.gen, state.latest) + 1;
+  state.gen = next;
+  state.latest = next;
+  const filter = { queryKey: projectTerminalKey(device, pmId), exact: true };
+  await qc.cancelQueries(filter);
+  await qc.invalidateQueries(filter);
+}
 
 export interface TerminalThemePalette {
   readonly background: string;
@@ -51,7 +72,6 @@ export function terminalWarmTheme(): TerminalThemePalette {
 export interface TerminalEligibilityInput {
   readonly routerActive: boolean;
   readonly pm: Pick<Pm, "id" | "archivedAt"> | null;
-  readonly folders: readonly Pick<ProjectFolder, "id" | "path" | "isMain">[];
   readonly readOnly: boolean;
 }
 
@@ -70,7 +90,9 @@ export interface TerminalPaneState {
   readonly phase: TerminalViewPhase;
   readonly pmId: PmId | null;
   readonly terminalId: TerminalId | null;
-  readonly folderId: number | null;
+  readonly target: TerminalTarget | null;
+  readonly folderName: string | null;
+  readonly cwd: string | null;
   readonly status: TerminalSessionStatus | null;
   readonly exitCode: number | null;
   readonly signal: string | null;
@@ -79,8 +101,16 @@ export interface TerminalPaneState {
   readonly requestSeq: number;
 }
 
+export type TerminalHeaderModel =
+  | { readonly kind: "label"; readonly label: string; readonly title: string | undefined }
+  | {
+      readonly kind: "select";
+      readonly selectedKey: string;
+      readonly options: readonly { readonly key: string; readonly label: string; readonly title?: string }[];
+    };
+
 export type TerminalUiEvent =
-  | { readonly type: "open_requested"; readonly pmId: PmId; readonly folderId: number; readonly requestSeq: number }
+  | { readonly type: "open_requested"; readonly pmId: PmId; readonly target: TerminalTarget; readonly requestSeq: number }
   | { readonly type: "attaching"; readonly terminal: TerminalSessionSummary; readonly requestSeq: number }
   | { readonly type: "opened"; readonly terminal: TerminalSessionSummary; readonly requestSeq: number }
   | { readonly type: "open_failed"; readonly message: string; readonly requestSeq: number }
@@ -100,7 +130,9 @@ export const INITIAL_TERMINAL_PANE_STATE: TerminalPaneState = {
   phase: "closed",
   pmId: null,
   terminalId: null,
-  folderId: null,
+  target: null,
+  folderName: null,
+  cwd: null,
   status: null,
   exitCode: null,
   signal: null,
@@ -123,7 +155,71 @@ export interface TerminalPaneHeightBounds {
 }
 
 export function isTerminalEligible(input: TerminalEligibilityInput): boolean {
-  return !input.routerActive && input.pm !== null && input.pm.archivedAt == null && input.folders.length > 0;
+  return !input.routerActive && input.pm !== null && input.pm.archivedAt == null;
+}
+
+function folderLabelOf(folder: Pick<ProjectFolder, "path">): string {
+  return folder.path.split(/[\\/]/).filter(Boolean).at(-1) ?? folder.path;
+}
+
+export function resolveNextTerminalTarget(
+  folders: readonly Pick<ProjectFolder, "id" | "isMain">[],
+  preferred?: TerminalTarget | null,
+): TerminalTarget {
+  if (preferred?.kind === "folder" && folders.some((f) => f.id === preferred.folderId)) return preferred;
+  const main = folders.find((f) => f.isMain) ?? folders[0];
+  return main ? { kind: "folder", folderId: main.id } : { kind: "home" };
+}
+
+export function terminalHeaderModel(state: TerminalPaneState, folders: readonly ProjectFolder[]): TerminalHeaderModel {
+  if (state.target?.kind === "home") {
+    const homeLabel = state.folderName ?? "~";
+    const homeTitle = state.cwd ?? undefined;
+    if ((state.phase === "connecting" || state.phase === "running") && folders.length > 0) {
+      return {
+        kind: "select",
+        selectedKey: "home",
+        options: [
+          { key: "home", label: homeLabel, ...(homeTitle !== undefined ? { title: homeTitle } : {}) },
+          ...folders.map((f) => ({ key: String(f.id), label: folderLabelOf(f), title: f.path })),
+        ],
+      };
+    }
+    return { kind: "label", label: homeLabel, title: homeTitle };
+  }
+  if (state.target?.kind === "folder") {
+    const folderId = state.target.folderId;
+    const current = folders.find((f) => f.id === folderId);
+    if (folders.length > 1 && current) {
+      return {
+        kind: "select",
+        selectedKey: String(current.id),
+        options: folders.map((f) => ({ key: String(f.id), label: folderLabelOf(f), title: f.path })),
+      };
+    }
+    if (current) return { kind: "label", label: folderLabelOf(current), title: current.path };
+    return { kind: "label", label: state.folderName ?? "", title: state.cwd ?? undefined };
+  }
+  const fallback = folders[0];
+  if (fallback) return { kind: "label", label: state.folderName ?? folderLabelOf(fallback), title: state.cwd ?? fallback.path };
+  return { kind: "label", label: state.folderName ?? "~", title: state.cwd ?? undefined };
+}
+
+export function terminalExitMessage(state: Pick<TerminalPaneState, "errorMessage" | "closeReason" | "exitCode">): string {
+  if (state.errorMessage) return state.errorMessage;
+  if (state.closeReason === "folder_detached") return "Project folder was detached";
+  if (state.closeReason === "idle_timeout") return "Terminal closed after inactivity";
+  if (state.closeReason === "daemon_shutdown") return "Daemon restarted";
+  if (state.closeReason === "spawn_failed") return "Could not start shell";
+  return state.exitCode === null ? "Shell exited" : `Shell exited with code ${state.exitCode}`;
+}
+
+export function terminalOpenErrorMessage(code: unknown, target: TerminalTarget): string {
+  if (code === "busy") return "Too many active terminals";
+  if (code === "not_found") return target.kind === "home" ? "Home directory unavailable" : "Project folder not found";
+  if (code === "conflict") return "The project or terminal has changed";
+  if (code === "network") return "Computer is offline";
+  return "Could not open terminal";
 }
 
 export function terminalTriggerStateOf(input: TerminalEligibilityInput, { open, running }: { open: boolean; running: boolean }): TerminalTriggerState {
@@ -154,13 +250,32 @@ export function readTerminalPaneHeightRem(storage: Pick<Storage, "getItem"> | un
 export function reduceTerminalState(state: TerminalPaneState, event: TerminalUiEvent): TerminalPaneState {
   switch (event.type) {
     case "open_requested":
-      return { ...INITIAL_TERMINAL_PANE_STATE, open: true, phase: "connecting", pmId: event.pmId, folderId: event.folderId, requestSeq: event.requestSeq };
+      return {
+        ...INITIAL_TERMINAL_PANE_STATE,
+        open: true,
+        phase: "connecting",
+        pmId: event.pmId,
+        target: event.target,
+        folderName: event.target.kind === "home" ? "~" : null,
+        requestSeq: event.requestSeq,
+      };
     case "attaching":
     case "opened": {
       const t = event.terminal;
       if (event.requestSeq !== state.requestSeq || t.pmId !== state.pmId) return state;
-      return { ...state, terminalId: t.id, folderId: t.folderId, phase: event.type === "attaching" || t.status === "starting" ? "connecting" : t.status,
-        status: t.status, exitCode: t.exitCode, signal: t.signal, closeReason: t.closeReason, errorMessage: null };
+      return {
+        ...state,
+        terminalId: t.id,
+        target: terminalTargetOf(t),
+        folderName: t.folderName,
+        cwd: t.cwd,
+        phase: event.type === "attaching" || t.status === "starting" ? "connecting" : t.status,
+        status: t.status,
+        exitCode: t.exitCode,
+        signal: t.signal,
+        closeReason: t.closeReason,
+        errorMessage: null,
+      };
     }
     case "open_failed":
       return event.requestSeq === state.requestSeq ? { ...state, phase: "error", errorMessage: event.message } : state;

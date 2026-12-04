@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createStore, useStore } from "zustand";
 import { useQuery } from "@tanstack/react-query";
-import type { Pm, ProjectFolder } from "../../shared/index.ts";
+import { terminalTargetOf, type ListTerminalsResponse, type Pm, type ProjectFolder, type TerminalTarget } from "../../shared/index.ts";
 import { useClient } from "../device-scope.tsx";
-import { useHubQueryClient } from "../query-client.ts";
+import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { newClientId } from "../format.ts";
 import { readRootRemPx } from "../shell-layout.ts";
 import {
-  clampTerminalPaneHeightPx, INITIAL_TERMINAL_PANE_STATE, isTerminalEligible, isTerminalToggleShortcut, readTerminalPaneHeightRem,
-  reduceTerminalState, TERMINAL_HEIGHT_STORAGE_KEY, terminalTriggerStateOf, type TerminalUiEvent,
+  clampTerminalPaneHeightPx, INITIAL_TERMINAL_PANE_STATE, invalidateProjectTerminal, isTerminalEligible, isTerminalToggleShortcut,
+  projectTerminalGenId, projectTerminalKey, readTerminalPaneHeightRem, reduceTerminalState, resolveNextTerminalTarget,
+  TERMINAL_HEIGHT_STORAGE_KEY, terminalOpenErrorMessage, terminalTriggerStateOf, type TerminalUiEvent,
 } from "../terminal-model.ts";
 import { ProjectTerminalPane, ProjectTerminalTrigger } from "./ProjectTerminalPane.tsx";
 import { TERMINAL_STATUS_REFRESH_MS } from "../limits.ts";
@@ -54,22 +55,25 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const [preferred, setPreferred] = useState<number | null>(null);
   const [pendingFolder, setPendingFolder] = useState<number | null>(null);
   const [dragged, setDragged] = useState(false);
-  const queryKey = ["project-terminal", client.device, pm.id] as const;
-  const list = useQuery({
-    queryKey, queryFn: () => client.listTerminals(pm.id), enabled: !readOnly && !state.open,
-    staleTime: 0, refetchOnWindowFocus: true,
+  const queryKey = projectTerminalKey(client.device, pm.id);
+  const list = useQuery<ListTerminalsResponse>({
+    queryKey,
+    queryFn: guardedQueryFn(qc, projectTerminalGenId(client.device, pm.id), queryKey, () => client.listTerminals(pm.id)),
+    enabled: !readOnly && !state.open,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     refetchInterval: (q) => !state.open && q.state.data?.terminals.some((s) => s.status === "running") ? TERMINAL_STATUS_REFRESH_MS : false,
   }, qc);
   const running = list.data?.terminals.find((t) => t.status === "running");
-  const trigger = terminalTriggerStateOf({ routerActive: false, pm, folders, readOnly }, { open: state.open, running: !!running });
+  const trigger = terminalTriggerStateOf({ routerActive: false, pm, readOnly }, { open: state.open, running: !!running });
   const hide = () => {
     buffer.current?.close();
     setPendingFolder(null);
     dispatch({ type: "hide" });
-    void qc.invalidateQueries({ queryKey });
+    void invalidateProjectTerminal(qc, client.device, pm.id);
     scope.current?.closest(".chat-text")?.querySelector<HTMLButtonElement>("[data-terminal-trigger]")?.focus();
   };
-  const open = async (folderId: number, previousId?: string, restart = false) => {
+  const open = async (target: TerminalTarget, previousId?: string, restart = false) => {
     setPendingFolder(null);
     const requestSeq = ++seq.current;
     buffer.current?.close();
@@ -82,20 +86,18 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
       () => dispatch({ type: "open_failed", requestSeq, message: "Could not load terminal" }),
     );
     setComposing(false);
-    dispatch({ type: "open_requested", pmId: pm.id, folderId, requestSeq });
+    dispatch({ type: "open_requested", pmId: pm.id, target, requestSeq });
     try {
       if (restart && previousId) await client.endTerminal(previousId).catch((err) => { if (err?.status !== 404) throw err; });
       if (seq.current !== requestSeq) return;
       const previous = !restart && previousId ? (await client.listTerminals(pm.id)).terminals.find((t) => t.id === previousId) : null;
       if (seq.current !== requestSeq) return;
-      const terminal = previous ?? (await client.openTerminal(pm.id, folderId, newClientId())).terminal;
+      const terminal = previous ?? (await client.openTerminal(pm.id, target, newClientId())).terminal;
       if (store.getState().phase !== "error") dispatch({ type: "attaching", terminal, requestSeq });
-      void qc.invalidateQueries({ queryKey });
+      void invalidateProjectTerminal(qc, client.device, pm.id);
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? err.code : null;
-      const text = code === "busy" ? "Too many active terminals" : code === "not_found" ? "Project folder not found" :
-        code === "conflict" ? "The project or terminal has changed" : code === "network" ? "Computer is offline" : "Could not open terminal";
-      dispatch({ type: "open_failed", requestSeq, message: text });
+      dispatch({ type: "open_failed", requestSeq, message: terminalOpenErrorMessage(code, target) });
     }
   };
   const toggle = () => {
@@ -105,8 +107,12 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     try { saved = readTerminalPaneHeightRem(window.localStorage); } catch {}
     setPreferred(saved);
     setDragged(saved !== null);
-    const folderId = running?.folderId ?? (folders.find((f) => f.id === state.folderId) ?? folders.find((f) => f.isMain) ?? folders[0]!).id;
-    void open(folderId, running?.id ?? state.terminalId ?? undefined);
+    const target = running
+      ? terminalTargetOf(running)
+      : state.status === "running" && state.terminalId && state.target
+        ? state.target
+        : resolveNextTerminalTarget(folders, state.target);
+    void open(target, running?.id ?? state.terminalId ?? undefined);
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -158,10 +164,11 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
   const end = async () => {
     const id = state.terminalId;
     if (!id) return;
+    setPendingFolder(null);
     try {
       await client.endTerminal(id);
       dispatch({ type: "ended", terminalId: id });
-      void qc.invalidateQueries({ queryKey });
+      void invalidateProjectTerminal(qc, client.device, pm.id);
     } catch {
       dispatch({ type: "disconnected", terminalId: id, message: "Could not end terminal" });
     }
@@ -170,20 +177,24 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     buffer.current?.send(data);
     input.current?.focus();
   };
+  const restartTarget =
+    state.phase === "error" && state.terminalId && state.target
+      ? state.target
+      : resolveNextTerminalTarget(folders, state.target);
   const pane = state.open && <div ref={scope} className="contents">
     <ProjectTerminalPane state={state} folders={folders} mobile={mobile} {...height}
       onResizeHeightPx={(px) => changeHeight(px, false)} onCommitHeightPx={(px) => changeHeight(px, true)}
       onResetHeight={() => { setPreferred(null); setDragged(false); try { localStorage.removeItem(TERMINAL_HEIGHT_STORAGE_KEY); } catch {} }}
       onHide={hide} onSelectFolder={(id) => {
         if (state.status === "running") setPendingFolder(id);
-        else void open(id);
+        else void open({ kind: "folder", folderId: id });
       }}
-      onEnd={() => void end()} onRestart={() => void open(state.folderId ?? folders[0]!.id, state.terminalId ?? undefined, state.phase !== "error")}
+      onEnd={() => void end()} onRestart={() => void open(restartTarget, state.terminalId ?? undefined, state.phase !== "error")}
       onInput={sendInput} onClear={() => input.current?.clear()}>
-      {pendingFolder !== null && <div role="alert" className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-background px-3 py-2 text-minor">
+      {pendingFolder !== null && state.status === "running" && <div role="alert" className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-background px-3 py-2 text-minor">
         <span className="mr-auto">End this shell to switch folders?</span>
         <button className="info-action" onClick={() => setPendingFolder(null)}>Cancel</button>
-        <button className="info-action info-action-danger" onClick={() => void open(pendingFolder, state.terminalId ?? undefined, true)}>End and switch</button>
+        <button className="info-action info-action-danger" onClick={() => void open({ kind: "folder", folderId: pendingFolder }, state.terminalId ?? undefined, true)}>End and switch</button>
       </div>}
       {Surface && buffer.current && !composing && state.phase !== "error"
         ? <Surface key={state.requestSeq} id={state.terminalId} buffer={buffer.current} requestSeq={state.requestSeq} onInputReady={onInputReady} dispatch={dispatch} />

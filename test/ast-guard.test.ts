@@ -161,7 +161,7 @@ describe("ast-guard helpers", () => {
     expect(keys).toEqual(["a", "b", "c", "d", null]);
   });
 
-  it("rejects inline AST wrapper sets, equality checks, switch cases, objects, and set mutations in oxc-parser guards", () => {
+  it("rejects inline AST wrapper sets, equality checks, switch cases, objects, and collection calls in oxc-parser guards", () => {
     const synthetic = new Map<string, string>([
       ["src/good.test.ts", 'import { parseSync } from "oxc-parser"; import { unwrapExpression } from "../test/ast-guard.ts"; it("unwraps TSAsExpression", () => { unwrapExpression(parseSync("a.ts", "x")); });'],
       ["src/non-oxc.test.ts", 'const x = ["TSAsExpression"]; expect(x).toHaveLength(1);'],
@@ -170,10 +170,14 @@ describe("ast-guard helpers", () => {
       ["src/bad-switch.test.ts", 'import { parseSync } from "oxc-parser"; function f(t: string) { switch (t) { case "ChainExpression": return true; default: return false; } } parseSync("a.ts", "");'],
       ["src/bad-obj.test.ts", 'import { parseSync } from "oxc-parser"; const W = { TSInstantiationExpression: true }; parseSync("a.ts", "");'],
       ["src/bad-add.test.ts", 'import { parseSync } from "oxc-parser"; const s = new Set<string>(); s.add("TSSatisfiesExpression"); parseSync("a.ts", "");'],
+      ["src/bad-has.test.ts", 'import { parseSync } from "oxc-parser"; const isWrapper = (s: ReadonlySet<string>) => s.has("TSTypeAssertion"); parseSync("a.ts", "");'],
+      ["src/bad-map-set.test.ts", 'import { parseSync } from "oxc-parser"; const m = new Map<string, boolean>(); m.set("TSAsExpression", true); parseSync("a.ts", "");'],
     ]);
     expect(findInlineAstWrapperGuards(synthetic)).toEqual([
       'src/bad-add.test.ts: inline AST wrapper "TSSatisfiesExpression" in .add(); import AST_EXPRESSION_WRAPPERS from test/ast-guard.ts',
       'src/bad-cmp.test.ts: inline AST wrapper check "TSAsExpression"; use unwrapExpression or AST_EXPRESSION_WRAPPERS from test/ast-guard.ts',
+      'src/bad-has.test.ts: inline AST wrapper "TSTypeAssertion" in .has(); import AST_EXPRESSION_WRAPPERS from test/ast-guard.ts',
+      'src/bad-map-set.test.ts: inline AST wrapper "TSAsExpression" in .set(); import AST_EXPRESSION_WRAPPERS from test/ast-guard.ts',
       'src/bad-obj.test.ts: inline AST wrapper key "TSInstantiationExpression"; import AST_EXPRESSION_WRAPPERS from test/ast-guard.ts',
       'src/bad-set.test.ts: inline AST wrapper "ParenthesizedExpression" in array/set; import AST_EXPRESSION_WRAPPERS or unwrapExpression from test/ast-guard.ts',
       'src/bad-set.test.ts: inline AST wrapper "TSAsExpression" in array/set; import AST_EXPRESSION_WRAPPERS or unwrapExpression from test/ast-guard.ts',

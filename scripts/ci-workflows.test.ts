@@ -745,8 +745,20 @@ describe(".github/workflows", () => {
         'import * as ws from "../driver/write-scope.ts"; export const run = () => ws["wrapInReadonlyOsSandbox"]();',
       ],
       [
+        "src/daemon/jobs/concat-member.ts",
+        'import * as ws from "../driver/write-scope.ts"; export const run = () => ws["wrapInReadonly" + "OsSandbox"]();',
+      ],
+      [
+        "src/daemon/jobs/concat-param-member.ts",
+        'export const run = (ws: Record<string, () => void>) => ws["wrapInReadonly" + "OsSandbox"]();',
+      ],
+      [
         "src/daemon/jobs/string-destructure.ts",
         'import * as ws from "../driver/write-scope.ts"; const { "wrapInReadonlyOsSandbox": wrap } = ws; export const run = () => wrap();',
+      ],
+      [
+        "src/daemon/jobs/concat-destructure.ts",
+        'import * as ws from "../driver/write-scope.ts"; const { ["wrapInReadonly" + "OsSandbox"]: wrap } = ws; export const run = () => wrap();',
       ],
     ]);
     expect(findUncoveredSandboxCallers(synthetic, prPaths, pushPaths, stampGlobs)).toEqual([
@@ -777,9 +789,18 @@ describe(".github/workflows", () => {
       "windows.yml pull_request.paths missing src/daemon/jobs/computed-member.ts",
       "windows.yml push.paths missing src/daemon/jobs/computed-member.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/computed-member.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/concat-member.ts",
+      "windows.yml push.paths missing src/daemon/jobs/concat-member.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/concat-member.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/concat-param-member.ts",
+      "windows.yml push.paths missing src/daemon/jobs/concat-param-member.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/concat-param-member.ts",
       "windows.yml pull_request.paths missing src/daemon/jobs/string-destructure.ts",
       "windows.yml push.paths missing src/daemon/jobs/string-destructure.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/string-destructure.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/concat-destructure.ts",
+      "windows.yml push.paths missing src/daemon/jobs/concat-destructure.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/concat-destructure.ts",
     ]);
   });
 

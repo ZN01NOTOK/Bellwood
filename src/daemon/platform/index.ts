@@ -3,6 +3,7 @@ export {
   makeSessionOwnerTag,
   makeTerminalOwnerTag,
   makeWatchOwnerTag,
+  parseTerminalOwnerTag,
   reapTaggedProcesses,
   runsInsideRoots,
   scanTaggedProcesses,

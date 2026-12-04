@@ -1,7 +1,16 @@
 import { statSync } from "node:fs";
 import type { Db } from "../store/index.ts";
 import { randomInt, randomUUID } from "node:crypto";
-import { clampTerminalDimensions, TERMINAL_OPEN_REQUESTS_MAX, TERMINAL_MAX_PER_PM, TERMINAL_MAX_CONCURRENT, TERMINAL_MAX_EXITED_RETAINED, TERMINAL_EXIT_RETAIN_MS } from "../../shared/index.ts";
+import {
+  clampTerminalDimensions,
+  sameTerminalTarget,
+  terminalTargetOf,
+  TERMINAL_OPEN_REQUESTS_MAX,
+  TERMINAL_MAX_PER_PM,
+  TERMINAL_MAX_CONCURRENT,
+  TERMINAL_MAX_EXITED_RETAINED,
+  TERMINAL_EXIT_RETAIN_MS,
+} from "../../shared/index.ts";
 import { makeTerminalOwnerTag } from "../platform/process-tag.ts";
 import { buildTerminalEnv, resolveInteractiveShell } from "../platform/pty.ts";
 import { TerminalSession } from "./session.ts";
@@ -13,20 +22,25 @@ import type {
   TerminalCloseReason,
   TerminalId,
   TerminalSessionSummary,
+  TerminalTarget,
 } from "../../shared/index.ts";
 import type { PtyDriver, PtyProcess } from "../platform/pty.ts";
 import type { ProcessLedger } from "../process-ledger.ts";
 
-export interface ResolvedTerminalFolder {
+export type TerminalReapScope =
+  | { readonly kind: "roots"; readonly roots: readonly string[] }
+  | { readonly kind: "exclusive_tag" };
+
+export interface ResolvedTerminalTarget {
   readonly pmId: PmId;
-  readonly folderId: number;
+  readonly target: TerminalTarget;
   readonly folderName: string;
   readonly cwd: string;
   readonly archived: boolean;
 }
 
-export interface TerminalFolderResolver {
-  resolve(pmId: PmId, folderId?: number): ResolvedTerminalFolder | null;
+export interface TerminalTargetResolver {
+  resolve(pmId: PmId, requested?: TerminalTarget, opts?: { allowExistingHome?: boolean }): ResolvedTerminalTarget | null;
 }
 
 export interface TerminalSocket {
@@ -52,13 +66,13 @@ export class TerminalManagerError extends Error {
 
 export interface TerminalManagerOptions {
   readonly db: Db;
-  readonly folders: TerminalFolderResolver;
+  readonly targets: TerminalTargetResolver;
   readonly ptyDriver: PtyDriver;
   readonly tagNonce: string;
   readonly parentTag?: string;
   readonly baseEnv?: Record<string, string | undefined>;
   readonly processLedger?: Pick<ProcessLedger, "track">;
-  readonly reapTagged?: (tag: string, roots: readonly string[]) => Promise<void>;
+  readonly reapTagged?: (tag: string, scope: TerminalReapScope) => Promise<void>;
   readonly now?: () => number;
   readonly idleTtlMs?: number;
   readonly exitRetainMs?: number;
@@ -153,11 +167,23 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
     async open(pmId, input = {}) {
       if (closing) throw new TerminalManagerError("shutting_down", 503, "Terminal service is stopping");
       const sessions = forPm(pmId);
-      const folder = options.folders.resolve(pmId, input.folderId ?? sessions[0]?.summary.folderId);
-      if (!folder || !statSync(folder.cwd, { throwIfNoEntry: false })?.isDirectory()) throw new TerminalManagerError("not_found", 404, "Project folder is unavailable");
-      if (folder.archived) throw new TerminalManagerError("conflict", 409, "Project is archived");
+      const liveTarget = sessions[0] ? terminalTargetOf(sessions[0].summary) : undefined;
+      const requested: TerminalTarget | undefined =
+        input.folderId === undefined
+          ? liveTarget
+          : input.folderId === null
+            ? { kind: "home" }
+            : { kind: "folder", folderId: input.folderId };
+      const resolved = options.targets.resolve(pmId, requested, { allowExistingHome: liveTarget?.kind === "home" });
+      if (!resolved) throw new TerminalManagerError("not_found", 404, "Project folder is unavailable");
+      if (resolved.archived) throw new TerminalManagerError("conflict", 409, "Project is archived");
+      if (!statSync(resolved.cwd, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new TerminalManagerError("not_found", 404, resolved.target.kind === "home" ? "Home directory is unavailable" : "Project folder is unavailable");
+      }
       const { clientId } = input;
-      const reuse = sessions.find((s) => s.summary.folderId === folder.folderId && !s.stopping && s.summary.status === "running");
+      const reuse = sessions.find(
+        (s) => sameTerminalTarget(terminalTargetOf(s.summary), resolved.target) && !s.stopping && s.summary.status === "running",
+      );
       if (clientId !== undefined) {
         db.run("DELETE FROM terminal_open_requests WHERE expires_at <= ?", now());
         const receipt = db.get<{ terminal_id: string }>("SELECT terminal_id FROM terminal_open_requests WHERE pm_id = ? AND client_id = ?", pmId, clientId);
@@ -177,20 +203,20 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       if (active.size >= (options.maxConcurrent ?? TERMINAL_MAX_CONCURRENT)) throw new TerminalManagerError("busy", 429, "Too many active terminals");
       const id = randomUUID();
       const tagId = randomInt(1, 2 ** 47);
-      const tag = makeTerminalOwnerTag(tagId, options.tagNonce, undefined, folder.folderId);
+      const tag = makeTerminalOwnerTag(tagId, options.tagNonce, undefined, resolved.target);
       const base = options.baseEnv ?? process.env;
       const shell = resolveInteractiveShell(base);
-      const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag, folder.folderId) });
+      const env = buildTerminalEnv(base, { ownerTag: makeTerminalOwnerTag(tagId, options.tagNonce, options.parentTag, resolved.target) });
       const dims = clampTerminalDimensions(input.cols, input.rows);
       const createdAt = now();
       const summary: TerminalSessionSummary = {
-        id, pmId, folderId: folder.folderId, folderName: folder.folderName, cwd: folder.cwd, status: "running", ...dims,
+        id, pmId, folderId: resolved.target.kind === "folder" ? resolved.target.folderId : null, folderName: resolved.folderName, cwd: resolved.cwd, status: "running", ...dims,
         exitCode: null, signal: null, closeReason: null, createdAt, updatedAt: createdAt, exitedAt: null,
       };
       record(pmId, clientId, id);
       let proc: PtyProcess;
       try {
-        proc = options.ptyDriver.spawn({ ...shell, cwd: folder.cwd, env, ...dims });
+        proc = options.ptyDriver.spawn({ ...shell, cwd: resolved.cwd, env, ...dims });
       } catch (error) {
         db.run("DELETE FROM terminal_open_requests WHERE terminal_id = ?", id);
         options.log?.(`Could not start project terminal: ${String(error)}`);

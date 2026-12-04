@@ -7,7 +7,7 @@ import { trackSocket, type UiCtx } from "./context.ts";
 import { fail, idParam, MAX_CLIENT_ID_LENGTH, parseWithSchema } from "./http.ts";
 
 const openRequest = z.strictObject({
-  folderId: z.number().int().positive().optional(),
+  folderId: z.number().int().positive().nullable().optional(),
   cols: z.number().optional(),
   rows: z.number().optional(),
   clientId: z.string().max(MAX_CLIENT_ID_LENGTH).optional(),

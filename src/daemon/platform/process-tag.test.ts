@@ -10,8 +10,10 @@ import {
   envContainsSessionTag,
   listTaggedProcesses,
   makeSessionOwnerTag,
+  makeTerminalOwnerTag,
   makeWatchOwnerTag,
   parseLsofCwd,
+  parseTerminalOwnerTag,
   reapTaggedProcesses,
   runsInsideRoots,
   scanTaggedProcesses,
@@ -316,6 +318,44 @@ describe("session owner process tagging and reaping", () => {
     expect(result.reapedPids).toEqual([devServer]);
     expect(await waitForExit(devServer, 2_000)).toBe(true);
     expect(isAlive(sharedDaemon)).toBe(true);
+  });
+
+  it("encodes and parses folder, home, and unscoped terminal owner tags", () => {
+    expect(makeTerminalOwnerTag(42, "nonceA", undefined, { kind: "folder", folderId: 7 })).toBe("term42:7:nonceA");
+    expect(makeTerminalOwnerTag(42, "nonceA", undefined, { kind: "home" })).toBe("term42:home:nonceA");
+    expect(makeTerminalOwnerTag(42, "nonceA")).toBe("term42:nonceA");
+    expect(makeTerminalOwnerTag(42, "nonceA", "s1:root", { kind: "home" })).toBe("s1:root,term42:home:nonceA");
+    expect(() => makeTerminalOwnerTag(42, "nonceA", undefined, { kind: "folder", folderId: 0 })).toThrow(/Invalid terminal folder ID/u);
+
+    expect(parseTerminalOwnerTag("term42:7:nonceA")).toEqual({ terminalId: 42, scope: { kind: "folder", folderId: 7 }, nonce: "nonceA" });
+    expect(parseTerminalOwnerTag("term42:home:nonceA")).toEqual({ terminalId: 42, scope: { kind: "home" }, nonce: "nonceA" });
+    expect(parseTerminalOwnerTag("term42:nonceA")).toEqual({ terminalId: 42, scope: null, nonce: "nonceA" });
+    expect(parseTerminalOwnerTag("s42:nonceA")).toBeNull();
+    expect(parseTerminalOwnerTag("term0:home:nonceA")).toBeNull();
+    expect(parseTerminalOwnerTag("term42:other:nonceA")).toBeNull();
+    expect(parseTerminalOwnerTag("term42:home:nonceA,s1:x")).toBeNull();
+  });
+
+  it("reports survivingPids and skips uncheckedCwd when individualPids is set without select", async () => {
+    const tag = "term99:home:nonce1";
+    const uid = process.getuid?.() ?? 501;
+    let calls = 0;
+    const result = await reapTaggedProcesses(tag, {
+      platform: "darwin",
+      ownPid: 100,
+      ownUid: uid,
+      individualPids: true,
+      killWaitMs: 0,
+      runPs: async () => {
+        calls++;
+        // Empty on kill scan rounds, then reports a still-alive tagged process on the final check with unknown cwd.
+        if (calls === 1) return "";
+        return `  999999     1  999999   ${uid} sleep 60 ${ENV_SESSION_OWNER_TAG}=${tag}\n`;
+      },
+      cwdOf: async () => new Map(),
+    });
+    expect(result.survivingPids).toEqual([999999]);
+    expect(result.uncheckedCwd).toBeUndefined();
   });
 
   it("returns empty list on win32 where fusa-run Job Objects own the process tree", async () => {

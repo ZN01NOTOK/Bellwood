@@ -1,8 +1,12 @@
 // Invariant: terminal wire frames and dimensions are validated at this shared boundary before reaching any PTY or UI canvas.
 import { TERMINAL_COLS_MAX, TERMINAL_COLS_MIN, TERMINAL_ROWS_MAX, TERMINAL_ROWS_MIN, TERMINAL_WS_FRAME_MAX_BYTES, TERMINAL_WS_INPUT_MAX_BYTES } from "./limits.ts";
-import type { PmId } from "./domain.ts";
+import type { PmId, ProjectFolderId } from "./domain.ts";
 
 export type TerminalId = string;
+
+export type TerminalTarget =
+  | { readonly kind: "folder"; readonly folderId: ProjectFolderId }
+  | { readonly kind: "home" };
 
 export const TERMINAL_STATUSES = ["starting", "running", "exited"] as const;
 export type TerminalSessionStatus = (typeof TERMINAL_STATUSES)[number];
@@ -24,7 +28,7 @@ export interface TerminalDimensions {
 export interface TerminalSessionSummary {
   readonly id: TerminalId;
   readonly pmId: PmId;
-  readonly folderId: number;
+  readonly folderId: ProjectFolderId | null;
   readonly folderName: string;
   readonly cwd: string;
   readonly status: TerminalSessionStatus;
@@ -39,10 +43,18 @@ export interface TerminalSessionSummary {
 }
 
 export interface OpenTerminalRequest {
-  readonly folderId?: number;
+  readonly folderId?: ProjectFolderId | null;
   readonly cols?: number;
   readonly rows?: number;
   readonly clientId?: string;
+}
+
+export function terminalTargetOf(summary: Pick<TerminalSessionSummary, "folderId">): TerminalTarget {
+  return summary.folderId === null ? { kind: "home" } : { kind: "folder", folderId: summary.folderId };
+}
+
+export function sameTerminalTarget(a: TerminalTarget, b: TerminalTarget): boolean {
+  return a.kind === "home" ? b.kind === "home" : b.kind === "folder" && a.folderId === b.folderId;
 }
 
 export interface OpenTerminalResponse {

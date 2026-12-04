@@ -164,3 +164,84 @@ it("reports incomplete cleanup if a process in the project has an unreadable env
     await expect(f.terminals.end(terminal.id)).rejects.toThrow(/environment/i);
   } finally { await f.close(); }
 });
+
+it("uses exclusive_tag reaping for ~ terminals (no select or home-dir unreadable check) and recovers term<id>:home:<nonce> orphans on startup", async () => {
+  const root = mkdtempSync(join(tmpdir(), "terminal-home-reap-"));
+  const userHome = join(root, "home");
+  mkdirSync(userHome);
+  const children = createProcessLedger({ file: join(root, "children.json") });
+  const nonce = "homenonce1";
+  const db = openDatabase(join(root, "ledger.sqlite"));
+  migrate(db);
+  const ledger = createLedger(db, { dataHome: join(root, "data"), pmHomeRoot: join(root, "data", "pm-home"), personasDir: join(root, "data", "personas"), userHome });
+  const scan = vi.spyOn(platform, "scanTaggedProcesses").mockResolvedValue([
+    { pid: 7001, ppid: 1, pgid: 7001, tag: `term55:home:${nonce}`, command: "sleep 60", cwd: "/tmp" },
+    { pid: 7002, ppid: 1, pgid: 7002, tag: `term56:${nonce}`, command: "legacy", cwd: "/tmp" },
+  ]);
+  const reap = vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [7001], survivingPids: [] });
+  const terminals = await startProjectTerminals(db, ledger, children, nonce, () => {}, userHome);
+  try {
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(reap).toHaveBeenCalledTimes(1);
+    expect(reap).toHaveBeenCalledWith(`term55:home:${nonce}`, { individualPids: true });
+
+    const pm = ledger.createPm({ name: "HomeOnly", persona: "" });
+    const { terminal } = await terminals.open(pm.pm.id);
+    expect(terminal.folderId).toBeNull();
+    reap.mockClear();
+    await terminals.end(terminal.id);
+    expect(reap).toHaveBeenCalledTimes(1);
+    const [tag, opts] = reap.mock.calls[0]!;
+    expect(tag).toMatch(new RegExp(`^term[1-9]\\d*:home:${nonce}$`));
+    expect(opts).toEqual({ individualPids: true });
+  } finally {
+    await terminals.shutdown();
+    await children.shutdown();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("ends the running folder terminal when all folders are detached and falls back to ~ on next open", async () => {
+  vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [] });
+  const root = mkdtempSync(join(tmpdir(), "terminal-detach-all-"));
+  const userHome = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(userHome);
+  mkdirSync(repo);
+  const children = createProcessLedger({ file: join(root, "children.json") });
+  const db = openDatabase(join(root, "ledger.sqlite"));
+  migrate(db);
+  const ledger = createLedger(db, { dataHome: join(root, "data"), pmHomeRoot: join(root, "data", "pm-home"), personasDir: join(root, "data", "personas"), userHome });
+  let onChangeListener: Parameters<typeof ledger.onChange>[0] | undefined;
+  const wrappedLedger: typeof ledger = {
+    ...ledger,
+    onChange(fn) {
+      onChangeListener = fn;
+      return ledger.onChange(fn);
+    },
+  };
+  const terminals = await startProjectTerminals(db, wrappedLedger, children, "detachall1", () => {}, userHome);
+  try {
+    const pm = ledger.createPm({ name: "DetachAll", persona: "" });
+    const created = ledger.hubCall(pm.sessionId, "project.create", { folder: repo });
+    const projectId = (created.data as { project: { id: number } }).project.id;
+    const first = await terminals.open(pm.pm.id);
+    expect(first.terminal.folderId).not.toBeNull();
+
+    db.run("UPDATE project_folders SET is_main = 0, removed_at = ? WHERE project_id = ?", Date.now(), projectId);
+    onChangeListener?.({ seq: 999, type: "folders.updated", data: { projectId, folders: [] } });
+    await expect.poll(() => terminals.get(first.terminal.id)?.closeReason).toBe("folder_detached");
+
+    const next = await terminals.open(pm.pm.id);
+    expect(next.reused).toBe(false);
+    expect(next.terminal.folderId).toBeNull();
+    expect(next.terminal.folderName).toBe("~");
+    expect(next.terminal.cwd).toBe(userHome);
+  } finally {
+    await terminals.shutdown();
+    await children.shutdown();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

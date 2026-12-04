@@ -16,9 +16,12 @@ const outside = join(root, "sibling");
 if (role === "owner") {
   const native = createDefaultPtyDriver();
   const ledger = createProcessLedger({ file: join(root, "children.json") });
+  const target = folder === "home"
+    ? { pmId: 1, target: { kind: "home" as const }, folderName: "~", cwd: inside, archived: false }
+    : { pmId: 1, target: { kind: "folder" as const, folderId: Number(folder) }, folderName: "project", cwd: inside, archived: false };
   const manager = createTerminalManager({
     db: openTestDb(),
-    folders: { resolve: () => ({ pmId: 1, folderId: Number(folder), folderName: "project", cwd: inside, archived: false }) },
+    targets: { resolve: () => target },
     tagNonce: nonce, processLedger: ledger,
     ptyDriver: { spawn: (opts) => native.spawn({ ...opts, program: process.execPath, args: [script, "pty", root, nonce, folder] }) },
   });

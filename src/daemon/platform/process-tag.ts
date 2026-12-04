@@ -99,14 +99,52 @@ export function makeWatchOwnerTag(watchId: number, nonce: string, parentTag?: st
   return appendOwnerTag(`watch${watchId}:${nonce}`, parentTag);
 }
 
+export type TerminalOwnerScope =
+  | { readonly kind: "folder"; readonly folderId: number }
+  | { readonly kind: "home" };
+
+export interface ParsedTerminalOwnerTag {
+  readonly terminalId: number;
+  readonly scope: TerminalOwnerScope | null;
+  readonly nonce: string;
+}
+
 /**
- * Terminal tags include the ledger folder ID so restart recovery can resolve the original root.
+ * Terminal tags carry their scope (ledger folder ID or home) so restart recovery selects the right reap boundary.
  */
-export function makeTerminalOwnerTag(terminalId: number, nonce: string, parentTag?: string, folderId?: number): string {
+export function makeTerminalOwnerTag(terminalId: number, nonce: string, parentTag?: string, scope?: TerminalOwnerScope): string {
   if (!Number.isSafeInteger(terminalId) || terminalId <= 0 || !VALID_NONCE.test(nonce)) throw new Error("Invalid terminal owner tag");
-  if (folderId === undefined) return appendOwnerTag(`term${terminalId}:${nonce}`, parentTag);
-  if (!Number.isSafeInteger(folderId) || folderId <= 0) throw new Error("Invalid terminal folder ID");
-  return appendOwnerTag(`term${terminalId}:${folderId}:${nonce}`, parentTag);
+  if (scope === undefined) return appendOwnerTag(`term${terminalId}:${nonce}`, parentTag);
+  if (scope.kind === "home") return appendOwnerTag(`term${terminalId}:home:${nonce}`, parentTag);
+  if (!Number.isSafeInteger(scope.folderId) || scope.folderId <= 0) throw new Error("Invalid terminal folder ID");
+  return appendOwnerTag(`term${terminalId}:${scope.folderId}:${nonce}`, parentTag);
+}
+
+const TERMINAL_FOLDER_TAG = /^term([1-9]\d*):([1-9]\d*):([A-Za-z0-9_-]+)$/;
+const TERMINAL_HOME_TAG = /^term([1-9]\d*):home:([A-Za-z0-9_-]+)$/;
+const TERMINAL_UNSCOPED_TAG = /^term([1-9]\d*):([A-Za-z0-9_-]+)$/;
+
+export function parseTerminalOwnerTag(tag: string): ParsedTerminalOwnerTag | null {
+  const folder = TERMINAL_FOLDER_TAG.exec(tag);
+  if (folder !== null) {
+    const terminalId = Number(folder[1]);
+    const folderId = Number(folder[2]);
+    if (!Number.isSafeInteger(terminalId) || !Number.isSafeInteger(folderId)) return null;
+    return { terminalId, scope: { kind: "folder", folderId }, nonce: folder[3]! };
+  }
+  const home = TERMINAL_HOME_TAG.exec(tag);
+  if (home !== null) {
+    const terminalId = Number(home[1]);
+    if (!Number.isSafeInteger(terminalId)) return null;
+    return { terminalId, scope: { kind: "home" }, nonce: home[2]! };
+  }
+  const unscoped = TERMINAL_UNSCOPED_TAG.exec(tag);
+  if (unscoped !== null) {
+    const terminalId = Number(unscoped[1]);
+    if (!Number.isSafeInteger(terminalId)) return null;
+    return { terminalId, scope: null, nonce: unscoped[2]! };
+  }
+  return null;
 }
 
 /**
@@ -402,9 +440,9 @@ export async function reapTaggedProcesses(
     if (!remaining) scanFailed = true;
     else {
       for (const proc of remaining) {
-        if (options.select?.(proc) && !survivingPids.includes(proc.pid)) survivingPids.push(proc.pid);
+        if ((options.select === undefined || options.select(proc)) && !survivingPids.includes(proc.pid)) survivingPids.push(proc.pid);
       }
-      if (remaining.some((proc) => proc.cwd === null)) return { reapedPids, survivingPids, uncheckedCwd: true };
+      if (options.select !== undefined && remaining.some((proc) => proc.cwd === null)) return { reapedPids, survivingPids, uncheckedCwd: true };
     }
   }
   return { reapedPids, survivingPids, ...(scanFailed ? { scanFailed: true } : {}) };

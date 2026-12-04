@@ -571,7 +571,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const executor = createActionExecutor(db, ledger);
     const setup = createSetupRunner({ log });
     parts.setup = setup;
-    const terminals = await startProjectTerminals(db, ledger, processLedger, sessionScope.tagNonce, log);
+    const terminals = await startProjectTerminals(db, ledger, processLedger, sessionScope.tagNonce, log, options.userHome);
     parts.terminals = terminals;
     const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
     const deps = {

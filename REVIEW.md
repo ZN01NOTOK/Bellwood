@@ -41,7 +41,7 @@ Use the [per-fix, second-occurrence and nightly maintenance policy](docs/review-
 
 ## Paths that require a review stamp
 
-Before a PR that changes any path below can merge into `main`, its head commit needs a `bellwood/review` status of `success`. After the independent verdict on that head is `PASS`, the Project Manager posts the status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]`. Branch protection requires this status. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `bellwood/review` as `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries it when the head is the clean merge of the previous stamped head and `main` and the PR patch has the same changes. Otherwise, when the patch id still matches the verdict SHA ([a verdict covers a patch](docs/review-and-merge.md#independent-verdict)), the Project Manager posts the stamp on the new head without a new verdict. Patterns match like `Trigger:` patterns.
+Before a PR that changes any path below can merge into `main`, branch protection requires a `bellwood/review` status of `success` on its head commit. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries a prior stamp when the head is the clean merge of the previous stamped head and `main` with the same PR patch. Otherwise, follow [the review stamp policy](docs/review-and-merge.md#merging-and-post-merge) and [a verdict covers a patch](docs/review-and-merge.md#independent-verdict). Patterns match like `Trigger:` patterns.
 
 - Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
@@ -118,7 +118,7 @@ Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #508, #523, #573
 
 ### Front-end selectors return stable references
 
-Trigger: `src/web/App.tsx`, `src/web/selectors.ts`, `src/web/shell-model.ts`, `src/web/device-hub.ts`, `src/web/*-model.ts`, `src/web/**/use*.ts`, `src/web/**/use*.tsx`
+Trigger: `src/web/App.tsx`, `src/web/selectors.ts`, `src/web/device-hub.ts`, `src/web/*-model.ts`, `src/web/**/use*.ts`, `src/web/**/use*.tsx`
 
 Check: With unchanged inputs, follow references from selectors and JSX slots through pane wrappers to memoized children. Check that a background Worker pulse leaves unrelated components idle and that changed inputs invalidate the cached result.
 
@@ -144,9 +144,9 @@ Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552,
 
 Trigger: `src/web/**`
 
-Check: When replacing, moving, or rebuilding a component, hook, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), desktop/mobile breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `docs/ui-standard.md`, sibling test assertions/names, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
+Check: When replacing, moving, or rebuilding a component, hook, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), cached local target revalidation against current entities on reopen or retry, breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `docs/ui-standard.md`, sibling tests, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611
 
 ### Feishu operations route through transport.ts and settle error and replay state
 
@@ -246,11 +246,11 @@ Seen in: #386, #501, #504, #537, #572, #576, #584
 
 ### A guard detects changes to the behavior it protects
 
-Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`
+Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`
 
-Check: When changing a guard or regression test, run a negative control on a fixture or temporary copy of the guarded input (for example removing the copy step, index, or inspected branch) and verify each guarded branch fails in isolation rather than being masked by another branch or a catch-all `settle()`/`runControl` pass. Comments, duplicated queries, keywords elsewhere, regexes crossing `}` block boundaries (use balanced parsing or AST), filesystem order, or un-unwrapped TS wrappers (`TSInstantiationExpression`) and import/namespace aliases must not bypass an AST guard. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded. For growing release or evidence histories, also test appending a valid record.
+Check: When changing a guard or regression test, run a negative control on a fixture or temporary copy of the guarded input (for example removing the copy step, index, or inspected branch) and verify each guarded branch fails in isolation rather than being masked by another branch or a catch-all `settle()` or `runControl` pass. Use per-file count caps that only decrease for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper sets, comparisons, and branches in `oxc-parser` guards, not missing `unwrapExpression` calls. Verify that new or changed AST guards unwrap every inspected expression, argument, option, and member read through `test/ast-guard.ts`, including TypeScript wrappers such as `TSInstantiationExpression`. Also verify that AST guards cover destructured and default function `params`, nested callbacks, sibling APIs, import or namespace aliases, comments, duplicated queries, keywords elsewhere, balanced block parsing, and filesystem order. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded. For growing release or evidence histories, also test appending a valid record.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609
 
 ### A passing verification result identifies the check that ran
 

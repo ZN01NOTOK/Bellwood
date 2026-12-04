@@ -4,6 +4,15 @@ import { dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import {
+  AST_EXPRESSION_WRAPPERS as WRAPPERS,
+  isAstNode,
+  memberPropertyName,
+  objectPropertyKeyName,
+  staticStringValue,
+  unwrapExpression as unwrap,
+  type AstNode,
+} from "../../../test/ast-guard.ts";
 import * as limits from "../../shared/limits.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import {
@@ -57,25 +66,7 @@ const OWNER_TAG_MODULES = new Set(["src/daemon/platform/process-tag.ts", "src/da
 const OWNER_TAG_BUILDER_EXPORT = /^make[A-Z]\w*OwnerTag$/u;
 const FORBIDDEN_BUILDER_DECL = /^(?:make[A-Z]\w*OwnerTag|\w*OwnerToken)$/u;
 const OWNER_TAG_PREFILTER = /ENV_SESSION_OWNER_TAG|OwnerTag|OwnerToken|:\$\{[^}]*nonce/iu;
-const WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "TSAsExpression",
-  "TSInstantiationExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-  "ChainExpression",
-]);
 const FUNC_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
-
-type AstNode = { type: string; [key: string]: unknown };
-const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
-
-function unwrap(node: unknown): AstNode | undefined {
-  let current = isAstNode(node) ? node : undefined;
-  while (current && WRAPPERS.has(current.type)) current = current.expression as AstNode | undefined;
-  return current;
-}
 
 function isIdent(node: unknown, name: string): boolean {
   const expr = unwrap(node);
@@ -342,60 +333,16 @@ function isSpawnOwnedModule(target: string | null): target is string {
   );
 }
 
-function resolveRelativeModule(file: string, spec: string | undefined): string | null {
+function resolveRelativeModule(file: string, spec: string | null | undefined): string | null {
   if (!spec || (!spec.startsWith("./") && !spec.startsWith("../"))) return null;
   const clean = spec.split(/[?#]/, 1)[0]!;
   return relative(REPO_ROOT, join(REPO_ROOT, dirname(file), clean)).split(sep).join("/");
 }
 
-function staticStringValue(node: unknown): string | undefined {
-  const expr = unwrap(node);
-  if (!expr) return undefined;
-  if (expr.type === "Literal" && typeof expr.value === "string") return expr.value;
-  if (expr.type === "TemplateLiteral") {
-    const expressions = (expr.expressions as unknown[] | undefined) ?? [];
-    const quasis = (expr.quasis as AstNode[] | undefined) ?? [];
-    let out = "";
-    for (let i = 0; i < quasis.length; i++) {
-      const val = quasis[i]?.value as { cooked?: string | null; raw?: string } | undefined;
-      const chunk = val?.cooked ?? val?.raw;
-      if (chunk === undefined) return undefined;
-      out += chunk;
-      if (i < expressions.length) {
-        const part = staticStringValue(expressions[i]);
-        if (part === undefined) return undefined;
-        out += part;
-      }
-    }
-    return out;
-  }
-  if (expr.type === "BinaryExpression" && expr.operator === "+") {
-    const left = staticStringValue(expr.left);
-    const right = staticStringValue(expr.right);
-    return left !== undefined && right !== undefined ? left + right : undefined;
-  }
-  return undefined;
-}
-
-function memberPropertyName(member: AstNode): string | undefined {
-  if (member.computed) return staticStringValue(member.property);
-  const prop = member.property as AstNode | undefined;
-  return prop?.type === "Identifier" ? (prop.name as string) : undefined;
-}
-
-function objectPropertyKeyName(prop: AstNode): string | undefined {
-  if (prop.computed) return staticStringValue(prop.key);
-  const key = prop.key as AstNode | undefined;
-  if (!key) return undefined;
-  if (key.type === "Identifier") return key.name as string;
-  if (key.type === "Literal" && typeof key.value === "string") return key.value;
-  return undefined;
-}
-
 interface ParsedModule {
   program: AstNode;
-  imports: { spec: string | undefined; topLevel: boolean }[];
-  requires: (string | undefined)[];
+  imports: { spec: string | null; topLevel: boolean }[];
+  requires: (string | null)[];
   hasGetBuiltinModule: boolean;
 }
 
@@ -416,8 +363,8 @@ function runtimeReexportSpecifiers(stmt: AstNode): { spec: string; names: string
 }
 
 function scanModuleRuntime(program: AstNode): Omit<ParsedModule, "program"> {
-  const imports: { spec: string | undefined; topLevel: boolean }[] = [];
-  const requires: (string | undefined)[] = [];
+  const imports: { spec: string | null; topLevel: boolean }[] = [];
+  const requires: (string | null)[] = [];
   let hasGetBuiltinModule = false;
   const visit = (node: unknown, inLazyFunction: boolean, isCallee: boolean): void => {
     if (Array.isArray(node)) {
@@ -437,7 +384,7 @@ function scanModuleRuntime(program: AstNode): Omit<ParsedModule, "program"> {
         && staticStringValue(node) === "getBuiltinModule"
       ) {
         hasGetBuiltinModule = true;
-      } else if (node.type === "MemberExpression" && node.computed && staticStringValue(node.property) === undefined) {
+      } else if (node.type === "MemberExpression" && node.computed && staticStringValue(node.property) === null) {
         const obj = unwrap(node.object);
         if (isIdent(obj, "process") || (obj?.type === "MemberExpression" && memberPropertyName(obj) === "process")) {
           hasGetBuiltinModule = true;
@@ -590,9 +537,9 @@ function findDynamicModuleLoaderViolations(
       }
     }
     for (const { spec } of imports) {
-      if (spec === undefined && !dynamicImportAllowlist.has(file)) {
+      if (spec === null && !dynamicImportAllowlist.has(file)) {
         violations.push(`${file} uses a non-static dynamic import() outside DYNAMIC_IMPORT_EXPRESSION_ALLOWLIST`);
-      } else if (spec !== undefined && NODE_MODULE_SPECIFIERS.has(spec)) {
+      } else if (spec !== null && NODE_MODULE_SPECIFIERS.has(spec)) {
         violations.push(`${file} dynamically imports ${spec}`);
       }
     }
@@ -628,8 +575,8 @@ function findRawAsyncChildProcessModules(sources: ReadonlyMap<string, string>): 
     const { program, imports, requires } = getParsedModule(sources, file, source);
     const body = (program.body as AstNode[] | undefined) ?? [];
     const hasDynamic =
-      imports.some((entry) => entry.spec !== undefined && CHILD_PROCESS_SPECIFIERS.has(entry.spec))
-      || requires.some((spec) => spec !== undefined && CHILD_PROCESS_SPECIFIERS.has(spec));
+      imports.some((entry) => entry.spec !== null && CHILD_PROCESS_SPECIFIERS.has(entry.spec))
+      || requires.some((spec) => spec !== null && CHILD_PROCESS_SPECIFIERS.has(spec));
     if (body.some(isChildProcessRuntimeImportOrReexport) || hasDynamic) hits.push(file);
   }
   return hits.sort();
@@ -880,7 +827,7 @@ function collectSpawnOwnedUsages(
     if (node.type === "MemberExpression") {
       if (isUnshadowedNamespace(node.object, imports.spawnOwnedNamespaces, shadowed)) {
         const prop = memberPropertyName(node);
-        if (prop === undefined || prop === "default") escapedNamespaces.push(node);
+        if (prop === null || prop === "default") escapedNamespaces.push(node);
         else if (prop === "spawnOwnedProcess" && !isCallee) escapedRefs.push(node);
       } else {
         visit(node.object, shadowed, false);
@@ -1023,11 +970,11 @@ function findUntrackedSpawnOwnedProcessCalls(sources: ReadonlyMap<string, string
   return violations.sort();
 }
 
-function isFeishuSdkPackage(spec: string | undefined): spec is string {
-  return spec !== undefined && (spec === FEISHU_SDK_PKG || spec.startsWith(`${FEISHU_SDK_PKG}/`));
+function isFeishuSdkPackage(spec: string | null | undefined): spec is string {
+  return typeof spec === "string" && (spec === FEISHU_SDK_PKG || spec.startsWith(`${FEISHU_SDK_PKG}/`));
 }
 
-function resolvesToFeishuSdk(file: string, spec: string | undefined): boolean {
+function resolvesToFeishuSdk(file: string, spec: string | null | undefined): boolean {
   const target = resolveRelativeModule(file, spec);
   return target !== null && (target === FEISHU_SDK_FILE || target === "src/daemon/feishu/sdk" || /^src\/daemon\/feishu\/sdk\.[cm]?[jt]s$/u.test(target));
 }

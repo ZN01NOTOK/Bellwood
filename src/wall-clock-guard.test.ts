@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import { isAstNode, memberPropertyName, unwrapExpression, type AstNode } from "../test/ast-guard.ts";
 
 const SCAN_ROOTS = ["src", "scripts", "test"];
 const TEST_FILE = /\.test\.tsx?$/;
@@ -33,38 +34,19 @@ const BASELINE: Readonly<Record<string, number>> = {
   "test/windows/job-process-tree.test.ts": 1,
 };
 
-type AstNode = { type: string; start: number; end: number; [key: string]: unknown };
 type Hit = { line: number; text: string };
 
-const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
-const WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "ChainExpression",
-  "TSAsExpression",
-  "TSInstantiationExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-]);
-
-function unwrap(node: unknown): AstNode | undefined {
-  let current = isAstNode(node) ? node : undefined;
-  while (current && WRAPPERS.has(current.type)) current = current.expression as AstNode;
-  return current;
-}
-
 function isClockRead(node: unknown): boolean {
-  const call = unwrap(node);
+  const call = unwrapExpression(node);
   if (call?.type !== "CallExpression" || (call.arguments as unknown[]).length > 0) return false;
-  const callee = unwrap(call.callee);
+  const callee = unwrapExpression(call.callee);
   if (callee?.type !== "MemberExpression") return false;
-  const object = unwrap(callee.object);
-  const property = callee.property as AstNode;
-  return object?.type === "Identifier" && ["Date", "performance"].includes(object.name as string) && property.type === "Identifier" && property.name === "now";
+  const object = unwrapExpression(callee.object);
+  return object?.type === "Identifier" && ["Date", "performance"].includes(object.name as string) && memberPropertyName(callee) === "now";
 }
 
 function isElapsed(node: unknown): boolean {
-  const expr = unwrap(node);
+  const expr = unwrapExpression(node);
   return expr?.type === "BinaryExpression" && expr.operator === "-" && isClockRead(expr.left);
 }
 
@@ -92,9 +74,9 @@ function findElapsedAssertions(fileName: string, source: string): Hit[] {
   const hits: Hit[] = [];
   walk(program, (node) => {
     if (node.type !== "CallExpression") return;
-    const callee = unwrap(node.callee);
+    const callee = unwrapExpression(node.callee);
     if (callee?.type !== "Identifier" || callee.name !== "expect") return;
-    const subject = unwrap((node.arguments as unknown[])[0]);
+    const subject = unwrapExpression((node.arguments as unknown[])[0]);
     const viaLocal = subject?.type === "Identifier" && names.has(subject.name as string);
     if (!viaLocal && !isElapsed(subject)) return;
     hits.push({ line: source.slice(0, node.start).split("\n").length, text: source.slice(node.start, node.end) });
@@ -151,8 +133,10 @@ describe("wall-clock guard", () => {
       "expect<number>(((Date.now as <T>() => number)<void>)() - started).toBeLessThan(50);",
       "expect(Date.now?.() - started).toBeLessThan(50);",
       "expect(Date?.now() - started).toBeLessThan(50);",
+      'expect(Date["now"]() - started).toBeLessThan(50);',
+      'expect(performance["no" + "w"]() - started).toBeLessThan(50);',
     ].join("\n");
-    expect(findElapsedAssertions("a.test.ts", source).map((h) => h.line)).toEqual([2, 5, 6, 7, 8]);
+    expect(findElapsedAssertions("a.test.ts", source).map((h) => h.line)).toEqual([2, 5, 6, 7, 8, 9, 10]);
   });
 
   it("ignores elapsed time that is only logged and clock reads that are not durations", () => {

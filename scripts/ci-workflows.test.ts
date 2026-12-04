@@ -1,9 +1,16 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { MESH_DEFAULT_RELAY_URL } from "../src/shared/limits.ts";
+import {
+  AST_EXPRESSION_WRAPPERS,
+  isAstNode,
+  memberPropertyName,
+  objectPropertyKeyName,
+  type AstNode,
+} from "../test/ast-guard.ts";
 import { matchStampPaths, parseStampPaths } from "./review-stamp-gate.ts";
 import { REPO_ROOT, STAGED_RUNTIME_INPUTS } from "./stage-runtime-common.ts";
 import { countWorkflowPlatformJobs } from "./verification-matrix-runs.ts";
@@ -71,19 +78,25 @@ const SANDBOX_BOUNDARY_ENTRIES = [
 ] as const;
 const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
 const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^_/][^/]*\/(?:readonly[^/]*|acp-config|settings)\.ts$/u;
-const SANDBOX_SYMBOL_PREFILTER = new RegExp(`\\b(?:${[...SANDBOX_RUNTIME_SYMBOLS].join("|")})\\b`, "u");
-const WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "ChainExpression",
-  "TSAsExpression",
-  "TSInstantiationExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-]);
-
-type AstNode = { type: string; [key: string]: unknown };
-const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
+const SANDBOX_BOUNDARY_MODULES = SANDBOX_BOUNDARY_ENTRIES.map((entry) => basename(entry, ".ts"));
+const SANDBOX_SYMBOL_STEMS = [
+  "Sandbox",
+  "SANDBOX",
+  "Readonly",
+  "WriteScope",
+  "ReadScope",
+  "Scope",
+  "DenyList",
+  "Secret",
+  "Globs",
+  "Mxc",
+  "ENFORCERS",
+  "BACKENDS",
+];
+const SANDBOX_SYMBOL_PREFILTER = new RegExp(
+  `(?:${[...SANDBOX_RUNTIME_SYMBOLS, ...SANDBOX_BOUNDARY_MODULES, ...SANDBOX_SYMBOL_STEMS].join("|")})`,
+  "u",
+);
 
 function referencesSandboxRuntimeSymbol(file: string, source: string): boolean {
   if (!SANDBOX_SYMBOL_PREFILTER.test(source)) return false;
@@ -129,11 +142,27 @@ function referencesSandboxRuntimeSymbol(file: string, source: string): boolean {
       visit(node.parameter);
       return;
     }
-    if (WRAPPERS.has(node.type)) {
+    if (AST_EXPRESSION_WRAPPERS.has(node.type)) {
       visit(node.expression);
       return;
     }
     if (node.type.startsWith("TS")) return;
+    if (node.type === "MemberExpression" && node.computed) {
+      const prop = memberPropertyName(node);
+      if (prop && SANDBOX_RUNTIME_SYMBOLS.has(prop)) {
+        found = true;
+        return;
+      }
+    }
+    if (node.type === "ObjectPattern") {
+      for (const prop of (node.properties as unknown[] | undefined) ?? []) {
+        const key = objectPropertyKeyName(prop);
+        if (key && SANDBOX_RUNTIME_SYMBOLS.has(key)) {
+          found = true;
+          return;
+        }
+      }
+    }
     if (node.type === "Identifier" && SANDBOX_RUNTIME_SYMBOLS.has(node.name as string)) {
       found = true;
       return;
@@ -729,6 +758,26 @@ describe(".github/workflows", () => {
         "src/daemon/jobs/param-prop.ts",
         'export class Runner { constructor(public readonly wrap = wrapInReadonlyOsSandbox) {} }',
       ],
+      [
+        "src/daemon/jobs/computed-member.ts",
+        'import * as ws from "../driver/write-scope.ts"; export const run = () => ws["wrapInReadonlyOsSandbox"]();',
+      ],
+      [
+        "src/daemon/jobs/concat-member.ts",
+        'import * as ws from "../driver/write-scope.ts"; export const run = () => ws["wrapInReadonly" + "OsSandbox"]();',
+      ],
+      [
+        "src/daemon/jobs/concat-param-member.ts",
+        'export const run = (ws: Record<string, () => void>) => ws["wrapInReadonly" + "OsSandbox"]();',
+      ],
+      [
+        "src/daemon/jobs/string-destructure.ts",
+        'import * as ws from "../driver/write-scope.ts"; const { "wrapInReadonlyOsSandbox": wrap } = ws; export const run = () => wrap();',
+      ],
+      [
+        "src/daemon/jobs/concat-destructure.ts",
+        'import * as ws from "../driver/write-scope.ts"; const { ["wrapInReadonly" + "OsSandbox"]: wrap } = ws; export const run = () => wrap();',
+      ],
     ]);
     expect(findUncoveredSandboxCallers(synthetic, prPaths, pushPaths, stampGlobs)).toEqual([
       "windows.yml pull_request.paths missing src/daemon/jobs/launch.ts",
@@ -755,6 +804,21 @@ describe(".github/workflows", () => {
       "windows.yml pull_request.paths missing src/daemon/jobs/param-prop.ts",
       "windows.yml push.paths missing src/daemon/jobs/param-prop.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/param-prop.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/computed-member.ts",
+      "windows.yml push.paths missing src/daemon/jobs/computed-member.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/computed-member.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/concat-member.ts",
+      "windows.yml push.paths missing src/daemon/jobs/concat-member.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/concat-member.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/concat-param-member.ts",
+      "windows.yml push.paths missing src/daemon/jobs/concat-param-member.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/concat-param-member.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/string-destructure.ts",
+      "windows.yml push.paths missing src/daemon/jobs/string-destructure.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/string-destructure.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/concat-destructure.ts",
+      "windows.yml push.paths missing src/daemon/jobs/concat-destructure.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/concat-destructure.ts",
     ]);
   });
 

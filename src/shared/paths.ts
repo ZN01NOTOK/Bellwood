@@ -43,6 +43,7 @@ export interface HubPaths {
   logsDir: string;
   setupLogsDir: string;
   pmHomeDir: string;
+  sideChatHomeDir: string;
   personasDir: string;
   pmMemoryDir: string;
   roleMemoryDir: string;
@@ -140,6 +141,7 @@ export function resolveHubPaths(
     logsDir,
     setupLogsDir: joinForBase(logsDir, "setup"),
     pmHomeDir: joinForBase(home, "pm-home"),
+    sideChatHomeDir: joinForBase(home, "side-chat-home"),
     personasDir: joinForBase(stateDir, "personas"),
     pmMemoryDir: joinForBase(stateDir, "pm-memory"),
     roleMemoryDir: joinForBase(stateDir, "role-memory"),

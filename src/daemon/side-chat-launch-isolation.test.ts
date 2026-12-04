@@ -506,4 +506,55 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     });
     expect(routerFiles.writeScope?.deniedRoots).toContain(sideChatMemory.root);
   });
+
+  it("project-less side chat recreates side-chat-home, keeps writableDirs empty for all non-Claude vendors, and preserves R2-1/R2-2 across all 8 vendors", async () => {
+    registerWin32MxcReadonlyProvider({ available: () => true, wrapReadonly: (b) => b });
+    const sideChatHome = join(dataDir, "side-chat-home");
+    expect(existsSync(sideChatHome)).toBe(false);
+    const projectlessCtx = (vendor: LaunchContext["vendor"]): LaunchContext => ({
+      ...sideChatCtx(vendor, 1),
+      project: null,
+    });
+
+    let sid = 200;
+    for (const vendor of AGENT_VENDORS) {
+      sid++;
+      rmSync(sideChatHome, { recursive: true, force: true });
+      const prepare = createLaunchPreparer({
+        launchDir,
+        dataDir,
+        stateDir,
+        sideChatHomeDir: sideChatHome,
+        pmMemoryDir,
+        homeDir,
+        worktreesDir,
+        osSandboxed: true,
+        workerPlatform: "darwin",
+        getLaunchContext: () => projectlessCtx(vendor),
+        tokens: { issue: (id) => `tok-${id}` },
+        hubSock,
+        hubBinDir: join(dataDir, "run", "bin"),
+        sessionTmp: makeSessionTmp(),
+        sideChatMemory,
+        prepareOsSandbox: async () => {},
+      });
+      const session = { ...sessionRow(sid, vendor, 51), cwd: sideChatHome };
+      const turn1 = await prepare(session);
+      expect(existsSync(sideChatHome), `${vendor}: prepareLaunch must ensure side-chat-home exists`).toBe(true);
+      if (vendor === "claude") {
+        expect(turn1.writeScope).toBeUndefined();
+      } else {
+        expect(turn1.writeScope?.writableDirs, `${vendor}: readonly writeScope must have empty writableDirs`).toEqual([]);
+      }
+      expect(turn1.readonly!.dataDirDenied, vendor).toContain(stateDir);
+      expect(turn1.readonly!.dataDirDenied, vendor).not.toContain(sideChatHome);
+      expect(turn1.readonly!.dataDirScope!.readable, vendor).toContain(sideChatHome);
+
+      writeFileSync(join(stateDir, `hub.sqlite.bak-67-${sid}`), "bak");
+      mkdirSync(join(launchDir, `${sid + 500}`), { recursive: true });
+      const turn2 = await prepare(session);
+      expect(turn2.readonly!.dataDirDenied, vendor).toEqual(turn1.readonly!.dataDirDenied);
+      expect(turn2.fingerprint, `${vendor}: fingerprint drifted for project-less side chat`).toBe(turn1.fingerprint);
+    }
+  });
 });

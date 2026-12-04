@@ -119,8 +119,8 @@ export function isShareable(
     if (scope.privateDataExceptions !== undefined && reals(scope.privateDataExceptions).some((dir) => within(real, dir))) {
       return true;
     }
-    // Shares from the data dir may not exceed the Worker read boundary.
-    const readable = reals(DATA_DIR_READABLE_ENTRIES.map((entry) => join(dataHome, entry)));
+    // Shares from the data dir may not exceed the Worker read boundary or the empty side-chat-home dir.
+    const readable = reals(DATA_DIR_READABLE_ENTRIES.filter((entry) => entry !== "side-chat-home").map((entry) => join(dataHome, entry)));
     return readable.some((dir) => within(real, dir)) && reals(scope.dataExceptions).some((dir) => within(real, dir));
   }
   return reals(scope.roots).some((dir) => within(real, dir));

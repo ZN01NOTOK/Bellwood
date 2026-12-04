@@ -490,6 +490,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       launchDir: paths.launchDir,
       dataDir,
       stateDir,
+      sideChatHomeDir: paths.sideChatHomeDir,
       pmMemoryDir,
       roleMemoryDir,
       memoryEnv,

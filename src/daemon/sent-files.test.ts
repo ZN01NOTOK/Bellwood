@@ -193,10 +193,18 @@ describe("安全：不在可分享的文件夹里的一律拒绝、不拷", () =
     expect((await share("[n](~/notes.md)", homeScope))[0]!.status).toBe("saved");
   });
 
-  it("数据目录里分享不超出 Worker 的读边界：state/ 哪怕被配进例外也不分享，uploads、worktrees 照常", async () => {
-    const leaked = { ...scope, dataExceptions: [...scope.dataExceptions, join(dataHome, "state")] };
+  it("数据目录里分享不超出 Worker 的读边界：state/ 与 side-chat-home 哪怕被配进例外也不分享，uploads、worktrees 照常", async () => {
+    const sideChatHome = join(dataHome, "side-chat-home");
+    const dropped = write(join(sideChatHome, "note.txt"), "LEAK");
+    const leaked = {
+      ...scope,
+      roots: [...scope.roots, sideChatHome],
+      dataExceptions: [...scope.dataExceptions, join(dataHome, "state"), sideChatHome],
+    };
     await rejected(`[t](${join(dataHome, "state", "ui-token")})`, leaked);
     expect(isShareable(realpathSync.native(join(dataHome, "state", "ui-token")), leaked)).toBe(false);
+    await rejected(`[s](${dropped})`, leaked);
+    expect(isShareable(realpathSync.native(dropped), leaked)).toBe(false);
     const upload = write(join(uploads, "u.txt"));
     expect(isShareable(realpathSync.native(upload), leaked)).toBe(true);
   });

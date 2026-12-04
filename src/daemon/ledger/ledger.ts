@@ -68,6 +68,7 @@ import { createDbTableRetention, type TableRetentionBatch } from "./db-table-ret
 import { createLedgerWorkerView } from "./worker-view.ts";
 import { createLedgerWorkerRoles } from "./worker-roles.ts";
 import { assertWorkerOpenForUser, createLedgerWorkers, notStarted } from "./workers.ts";
+import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
@@ -441,8 +442,7 @@ function buildMemoryEnvStore(files: LedgerFiles, existing?: MemoryEnvStore): Mem
 }
 
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
-  installSlotAdmission(db);
-  installWatchLinkClose(db);
+  installSlotAdmission(db); installWatchLinkClose(db); installWorkerKindGuards(db);
   const ctx = createLedgerContext(db, options);
   const { log, write, subscribe, reportHealthIn, changeListeners, actionListeners, stopListeners } = ctx;
   const userHome = options.userHome ?? homedir();

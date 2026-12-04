@@ -77,6 +77,7 @@ export interface LaunchPreparerOptions {
   launchDir: string;
   dataDir: string;
   stateDir: string;
+  sideChatHomeDir?: string;
   /** Root of every PM's memory directory; defaults to `<stateDir>/pm-memory`. */
   pmMemoryDir?: string;
   /** Root of every Worker role's memory directory; defaults to `<stateDir>/role-memory`. */
@@ -465,6 +466,14 @@ function deriveLaunchRuntimeBoundary(input: {
   };
 }
 
+// Hooks live in the launch dir so Workers can execute them (git needs to) but cannot modify them.
+function writeReviewPushHook(dir: string): Record<string, string> {
+  const hooksDir = join(dir, REVIEW_HOOKS_DIR);
+  mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
+  writeExecutableFileAtomicSync(join(hooksDir, "pre-push"), REVIEW_PRE_PUSH_HOOK, { mode: 0o755 });
+  return reviewPushGuardEnv(hooksDir, process.env);
+}
+
 /** Launch files are rewritten on every start so they always match the current settings. */
 export function createLaunchPreparer(options: LaunchPreparerOptions): (session: AgentSessionRow) => Promise<LaunchFiles> {
   const { launchDir, dataDir, stateDir, worktreesDir, getLaunchContext, tokens, hubSock, hubBinDir } = options;
@@ -518,6 +527,7 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const pmMemoryRoot = options.pmMemoryDir ?? join(stateDir, "pm-memory");
     const roleMemoryRoot = options.roleMemoryDir ?? join(stateDir, "role-memory");
     const isSideChat = ctx.worker?.kind === "side_chat";
+    if (isSideChat && ctx.project === null) mkdirSync(options.sideChatHomeDir ?? join(dataDir, "side-chat-home"), { recursive: true, mode: 0o700 });
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     const readonlyKernelSandboxed = readonly ? kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) : false;
@@ -618,19 +628,12 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     let skillsDir: string | undefined;
     if (role === "pm") skillsDir = writeProductSkills(dir);
     else removeProductSkills(dir);
-    // Hooks live in the launch dir so Workers can execute them (git needs to) but cannot modify them.
-    let reviewEnv: Record<string, string> = {};
-    if (role === "worker" && ctx.worker?.review !== undefined) {
-      const hooksDir = join(dir, REVIEW_HOOKS_DIR);
-      mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
-      const hook = join(hooksDir, "pre-push");
-      writeExecutableFileAtomicSync(hook, REVIEW_PRE_PUSH_HOOK, { mode: 0o755 });
-      reviewEnv = reviewPushGuardEnv(hooksDir, process.env);
-    }
+    const reviewEnv = role === "worker" && ctx.worker?.review !== undefined ? writeReviewPushHook(dir) : {};
     const writeScope = nativeReadonly
       ? null
       : workerWriteScope({
           role,
+          readonly,
           dataDir,
           ...(extraRoots && extraRoots.length > 0 ? { protectedRoots: extraRoots } : {}),
           deniedRoots: [sideChatMemory.root],

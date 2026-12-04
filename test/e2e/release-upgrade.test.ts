@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { RELEASE_DB_DIR, RELEASE_SAMPLE, captureSampleLedger, headerUserVersion } from "../../scripts/release-db-fixture.ts";
 import { installWatchLinkClose } from "../../src/daemon/ledger/pm-watches.ts";
 import { installSlotAdmission } from "../../src/daemon/ledger/task-graphs/slots.ts";
+import { installWorkerKindGuards } from "../../src/daemon/ledger/workers/kind.ts";
 import { loadMigrations, openStore } from "../../src/daemon/store/index.ts";
 import { API_PATHS, ENV_DB_SHARED_ACCESS } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
@@ -56,6 +57,7 @@ function freshSchema(): unknown[] {
   // The daemon's ledger adds its code-built triggers after migrating, so the fresh schema has them too.
   installSlotAdmission(db);
   installWatchLinkClose(db);
+  installWorkerKindGuards(db);
   db.close();
   return inspect(paths.dbFile, schemaOf);
 }

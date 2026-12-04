@@ -72,7 +72,9 @@ const SANDBOX_BOUNDARY_ENTRIES = [
 const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
 const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^_/][^/]*\/(?:readonly[^/]*|acp-config|settings)\.ts$/u;
 const SANDBOX_SYMBOL_PREFILTER = new RegExp(`\\b(?:${[...SANDBOX_RUNTIME_SYMBOLS].join("|")})\\b`, "u");
-const RUNTIME_TS_WRAPPERS = new Set([
+const WRAPPERS = new Set([
+  "ParenthesizedExpression",
+  "ChainExpression",
   "TSAsExpression",
   "TSInstantiationExpression",
   "TSNonNullExpression",
@@ -123,7 +125,11 @@ function referencesSandboxRuntimeSymbol(file: string, source: string): boolean {
       return;
     }
     if (node.type === "ExportAllDeclaration") return;
-    if (RUNTIME_TS_WRAPPERS.has(node.type)) {
+    if (node.type === "TSParameterProperty") {
+      visit(node.parameter);
+      return;
+    }
+    if (WRAPPERS.has(node.type)) {
       visit(node.expression);
       return;
     }
@@ -715,6 +721,14 @@ describe(".github/workflows", () => {
         "src/daemon/jobs/instantiated.ts",
         'export const wrap = (fn: <T>() => T) => (wrapInReadonlyOsSandbox as unknown as <T>() => T)<void>;',
       ],
+      [
+        "src/daemon/jobs/optional-chain.ts",
+        'export const wrap = (mod: { wrapInReadonlyOsSandbox?: () => void }) => (mod?.wrapInReadonlyOsSandbox as unknown as <T>() => T)<void>();',
+      ],
+      [
+        "src/daemon/jobs/param-prop.ts",
+        'export class Runner { constructor(public readonly wrap = wrapInReadonlyOsSandbox) {} }',
+      ],
     ]);
     expect(findUncoveredSandboxCallers(synthetic, prPaths, pushPaths, stampGlobs)).toEqual([
       "windows.yml pull_request.paths missing src/daemon/jobs/launch.ts",
@@ -735,6 +749,12 @@ describe(".github/workflows", () => {
       "windows.yml pull_request.paths missing src/daemon/jobs/instantiated.ts",
       "windows.yml push.paths missing src/daemon/jobs/instantiated.ts",
       "REVIEW.md stamp paths missing src/daemon/jobs/instantiated.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/optional-chain.ts",
+      "windows.yml push.paths missing src/daemon/jobs/optional-chain.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/optional-chain.ts",
+      "windows.yml pull_request.paths missing src/daemon/jobs/param-prop.ts",
+      "windows.yml push.paths missing src/daemon/jobs/param-prop.ts",
+      "REVIEW.md stamp paths missing src/daemon/jobs/param-prop.ts",
     ]);
   });
 

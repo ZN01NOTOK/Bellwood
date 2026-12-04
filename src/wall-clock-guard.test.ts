@@ -39,6 +39,7 @@ type Hit = { line: number; text: string };
 const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
 const WRAPPERS = new Set([
   "ParenthesizedExpression",
+  "ChainExpression",
   "TSAsExpression",
   "TSInstantiationExpression",
   "TSNonNullExpression",
@@ -140,7 +141,7 @@ describe("wall-clock guard", () => {
     expect(checkElapsedAssertions(counts, BASELINE)).toEqual([]);
   });
 
-  it("finds elapsed time asserted directly, through a local, or wrapped in TS instantiation expressions", () => {
+  it("finds elapsed time asserted directly, through a local, or wrapped in TS instantiation or chain expressions", () => {
     const source = [
       "const started = Date.now();",
       "expect(Date.now() - started).toBeLessThan(400);",
@@ -148,8 +149,10 @@ describe("wall-clock guard", () => {
       "const elapsedMs = (performance.now() - t0) as number;",
       "expect(elapsedMs).toBeLessThan(100);",
       "expect<number>(((Date.now as <T>() => number)<void>)() - started).toBeLessThan(50);",
+      "expect(Date.now?.() - started).toBeLessThan(50);",
+      "expect(Date?.now() - started).toBeLessThan(50);",
     ].join("\n");
-    expect(findElapsedAssertions("a.test.ts", source).map((h) => h.line)).toEqual([2, 5, 6]);
+    expect(findElapsedAssertions("a.test.ts", source).map((h) => h.line)).toEqual([2, 5, 6, 7, 8]);
   });
 
   it("ignores elapsed time that is only logged and clock reads that are not durations", () => {

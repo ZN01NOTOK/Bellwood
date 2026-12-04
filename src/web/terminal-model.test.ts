@@ -173,6 +173,26 @@ describe("target resolution, header model, and exit copy for folderless and hot-
       label: "harborpay",
       title: "/Users/alex/work/harborpay",
     });
+
+    const erroredDetached = {
+      ...INITIAL_TERMINAL_PANE_STATE,
+      open: true,
+      phase: "error" as const,
+      pmId: 1,
+      target: { kind: "folder" as const, folderId: 102 },
+      errorMessage: "Project folder not found",
+      requestSeq: 1,
+    };
+    expect(terminalHeaderModel(erroredDetached, [mainFolder])).toEqual({
+      kind: "label",
+      label: "harborpay",
+      title: "/Users/alex/work/harborpay",
+    });
+    expect(terminalHeaderModel(erroredDetached, [])).toEqual({
+      kind: "label",
+      label: "~",
+      title: undefined,
+    });
   });
 
   it("distinguishes home and folder 404 messages and detached folder exit copy", () => {

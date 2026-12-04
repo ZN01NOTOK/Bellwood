@@ -6,7 +6,7 @@ import type { Pm, OpenTerminalResponse, ProjectFolder } from "../shared/index.ts
 import { ApiError, localClient } from "./client.ts";
 import { ConversationTerminal, ConversationTerminalSlot } from "./components/ConversationTerminal.tsx";
 import { DeviceHub } from "./device-hub.ts";
-import { queryGenerationOf } from "./query-client.ts";
+import { queryGenerationOf, resetQueryClient } from "./query-client.ts";
 import { projectTerminalGenId, projectTerminalKey } from "./terminal-model.ts";
 import { changeOf, FakeApi, FakeWebSocket, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
@@ -28,7 +28,7 @@ vi.mock("@xterm/xterm", () => ({
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetQueryClient(); });
 
 async function openPane(mobile: boolean) {
   let resolveOpen!: (response: OpenTerminalResponse) => void;
@@ -210,6 +210,209 @@ it("shows Home directory unavailable on 404 when opening ~ for a folderless PM",
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Open terminal" }));
   expect(await screen.findByText("Home directory unavailable")).toBeInTheDocument();
+});
+
+function makeSummary(overrides: Partial<OpenTerminalResponse["terminal"]>): OpenTerminalResponse["terminal"] {
+  return {
+    id: "t-1", pmId: 1, folderId: 10, folderName: "main", cwd: "/work/main", status: "running",
+    cols: 80, rows: 24, exitCode: null, signal: null, closeReason: null, createdAt: 1, updatedAt: 1, exitedAt: null,
+    ...overrides,
+  };
+}
+
+function stubSocket() {
+  let socket: WebSocket | undefined;
+  vi.stubGlobal("WebSocket", class {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() { socket = this as unknown as WebSocket; }
+    send() {}
+    close() {}
+  });
+  return {
+    async ready(terminal: OpenTerminalResponse["terminal"]) {
+      await waitFor(() => expect(socket?.onmessage).toBeTypeOf("function"));
+      await act(() => socket!.onmessage!(new MessageEvent("message", { data: JSON.stringify({ type: "ready", terminal, replay: "" }) })));
+    },
+  };
+}
+
+function renderTerminal(folders: ProjectFolder[]) {
+  return (
+    <ConversationTerminal pm={{ id: 1 } as Pm} folders={folders} readOnly={false} mobile={false}>
+      <ConversationTerminalSlot slot="trigger" />
+      <ConversationTerminalSlot slot="pane" />
+    </ConversationTerminal>
+  );
+}
+
+it("reopens in the remaining main folder when a hidden auxiliary folder terminal is detached and gone", async () => {
+  const sock = stubSocket();
+  const mainFolder: ProjectFolder = { id: 10, projectId: 2, path: "/work/main", isMain: true, addedAt: 1, removedAt: null };
+  const extraFolder: ProjectFolder = { id: 11, projectId: 2, path: "/work/extra", isMain: false, addedAt: 2, removedAt: null };
+  const mainTerm = makeSummary({ id: "t-main", folderId: 10, folderName: "main", cwd: "/work/main" });
+  const extraTerm = makeSummary({ id: "t-extra", folderId: 11, folderName: "extra", cwd: "/work/extra" });
+  const reopenedMain = makeSummary({ id: "t-main-2", folderId: 10, folderName: "main", cwd: "/work/main" });
+  const openSpy = vi.spyOn(localClient, "openTerminal")
+    .mockResolvedValueOnce({ terminal: mainTerm, reused: false })
+    .mockResolvedValueOnce({ terminal: extraTerm, reused: false })
+    .mockResolvedValueOnce({ terminal: reopenedMain, reused: false });
+  vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const { rerender } = render(renderTerminal([mainFolder, extraFolder]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await sock.ready(mainTerm);
+
+  await user.click(screen.getByRole("combobox", { name: "Project folder" }));
+  await user.click(await screen.findByRole("option", { name: "extra" }));
+  await user.click(screen.getByRole("button", { name: "End and switch" }));
+  await sock.ready(extraTerm);
+
+  await user.click(screen.getAllByRole("button", { name: "Hide terminal" })[0]!);
+  rerender(renderTerminal([mainFolder]));
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(3));
+  expect(openSpy).toHaveBeenNthCalledWith(3, 1, { kind: "folder", folderId: 10 }, expect.any(String));
+  await sock.ready(reopenedMain);
+  expect(screen.getByText("main")).toHaveAttribute("title", "/work/main");
+});
+
+it("falls back to ~ when a hidden single-folder terminal is detached and gone", async () => {
+  const sock = stubSocket();
+  const mainFolder: ProjectFolder = { id: 10, projectId: 2, path: "/work/main", isMain: true, addedAt: 1, removedAt: null };
+  const mainTerm = makeSummary({ id: "t-main", folderId: 10, folderName: "main", cwd: "/work/main" });
+  const homeTerm = makeSummary({ id: "t-home", folderId: null, folderName: "~", cwd: "/Users/dev" });
+  const openSpy = vi.spyOn(localClient, "openTerminal")
+    .mockResolvedValueOnce({ terminal: mainTerm, reused: false })
+    .mockResolvedValueOnce({ terminal: homeTerm, reused: false });
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const { rerender } = render(renderTerminal([mainFolder]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await sock.ready(mainTerm);
+
+  await user.click(screen.getAllByRole("button", { name: "Hide terminal" })[0]!);
+  rerender(renderTerminal([]));
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+  expect(openSpy).toHaveBeenNthCalledWith(2, 1, { kind: "home" }, expect.any(String));
+  await sock.ready(homeTerm);
+  expect(screen.getByText("~")).toHaveAttribute("title", "/Users/dev");
+});
+
+it("translates 404 as Project folder not found after a hidden ~ terminal expires and a missing folder is hot-bound", async () => {
+  const sock = stubSocket();
+  const homeTerm = makeSummary({ id: "t-home", folderId: null, folderName: "~", cwd: "/Users/dev" });
+  const missingFolder: ProjectFolder = { id: 7, projectId: 2, path: "/work/missing", isMain: true, addedAt: 1, removedAt: null };
+  const openSpy = vi.spyOn(localClient, "openTerminal")
+    .mockResolvedValueOnce({ terminal: homeTerm, reused: false })
+    .mockRejectedValueOnce(new ApiError(404, { code: "not_found", text: "missing", raw: "" }));
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const { rerender } = render(renderTerminal([]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await sock.ready(homeTerm);
+
+  await user.click(screen.getAllByRole("button", { name: "Hide terminal" })[0]!);
+  rerender(renderTerminal([missingFolder]));
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+  expect(openSpy).toHaveBeenNthCalledWith(2, 1, { kind: "folder", folderId: 7 }, expect.any(String));
+  expect(await screen.findByText("Project folder not found")).toBeInTheDocument();
+  expect(screen.queryByText("Home directory unavailable")).toBeNull();
+  expect(screen.getByText("missing")).toHaveAttribute("title", "/work/missing");
+});
+
+it("reconnects losslessly to a running hidden ~ terminal after hot-binding a project folder", async () => {
+  const sock = stubSocket();
+  const homeTerm = makeSummary({ id: "t-home", folderId: null, folderName: "~", cwd: "/Users/dev" });
+  const boundFolder: ProjectFolder = { id: 7, projectId: 2, path: "/work/app", isMain: true, addedAt: 1, removedAt: null };
+  const openSpy = vi.spyOn(localClient, "openTerminal").mockResolvedValueOnce({ terminal: homeTerm, reused: false });
+  const endSpy = vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
+  const listSpy = vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const { rerender } = render(renderTerminal([]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await sock.ready(homeTerm);
+
+  listSpy.mockResolvedValue({ terminals: [homeTerm] });
+  await user.click(screen.getAllByRole("button", { name: "Hide terminal" })[0]!);
+  rerender(renderTerminal([boundFolder]));
+  await user.click(await screen.findByRole("button", { name: "Open terminal (running)" }));
+  await sock.ready(homeTerm);
+  expect(openSpy).toHaveBeenCalledTimes(1);
+  expect(endSpy).not.toHaveBeenCalled();
+  expect(screen.getByRole("combobox", { name: "Project folder" })).toHaveTextContent("~");
+
+  listSpy.mockResolvedValue({ terminals: [] });
+  await user.click(screen.getAllByRole("button", { name: "Hide terminal" })[0]!);
+  const trigger = await screen.findByRole("button", { name: "Open terminal" });
+  listSpy.mockResolvedValue({ terminals: [homeTerm] });
+  await user.click(trigger);
+  await sock.ready(homeTerm);
+  expect(openSpy).toHaveBeenCalledTimes(1);
+  expect(endSpy).not.toHaveBeenCalled();
+  expect(screen.getByRole("combobox", { name: "Project folder" })).toHaveTextContent("~");
+});
+
+it("retries on the next valid target when an errored terminal loses its detached folder and old shell", async () => {
+  const sock = stubSocket();
+  const mainFolder: ProjectFolder = { id: 2, projectId: 3, path: "/project", isMain: true, addedAt: 0, removedAt: null };
+  const folderTerm = makeSummary({ id: "first", folderId: 2, folderName: "project", cwd: "/project" });
+  const homeTerm = makeSummary({ id: "t-home", folderId: null, folderName: "~", cwd: "/Users/dev" });
+  const openSpy = vi.spyOn(localClient, "openTerminal")
+    .mockResolvedValueOnce({ terminal: folderTerm, reused: false })
+    .mockResolvedValueOnce({ terminal: homeTerm, reused: false });
+  const endSpy = vi.spyOn(localClient, "endTerminal").mockResolvedValue(undefined);
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const { rerender } = render(renderTerminal([mainFolder]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+  await user.keyboard("p");
+  await user.paste("wd\n");
+  await user.keyboard("{Enter}");
+  await sock.ready(folderTerm);
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+  rerender(renderTerminal([]));
+  expect(screen.getByText("project")).toHaveAttribute("title", "/project");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+  expect(endSpy).not.toHaveBeenCalled();
+  expect(openSpy).toHaveBeenNthCalledWith(2, 1, { kind: "home" }, expect.any(String));
+  await sock.ready(homeTerm);
+  expect(screen.getByText("~")).toHaveAttribute("title", "/Users/dev");
+});
+
+it("keeps a non-blank header and retries on ~ when an initial open error loses its detached folder", async () => {
+  const sock = stubSocket();
+  const mainFolder: ProjectFolder = { id: 2, projectId: 3, path: "/project", isMain: true, addedAt: 0, removedAt: null };
+  const homeTerm = makeSummary({ id: "t-home", folderId: null, folderName: "~", cwd: "/Users/dev" });
+  const openSpy = vi.spyOn(localClient, "openTerminal")
+    .mockRejectedValueOnce(new ApiError(404, { code: "not_found", text: "missing", raw: "" }))
+    .mockResolvedValueOnce({ terminal: homeTerm, reused: false });
+  vi.spyOn(localClient, "listTerminals").mockResolvedValue({ terminals: [] });
+
+  const { rerender } = render(renderTerminal([mainFolder]));
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Open terminal" }));
+  expect(await screen.findByText("Project folder not found")).toBeInTheDocument();
+  expect(screen.getByText("project")).toHaveAttribute("title", "/project");
+
+  rerender(renderTerminal([]));
+  expect(screen.getByText("~")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(2));
+  expect(openSpy).toHaveBeenNthCalledWith(2, 1, { kind: "home" }, expect.any(String));
+  await sock.ready(homeTerm);
+  expect(screen.getByText("~")).toHaveAttribute("title", "/Users/dev");
 });
 
 it("invalidates the project-terminal query cache on folders.updated and PM archive events", async () => {

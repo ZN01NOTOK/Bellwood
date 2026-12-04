@@ -408,4 +408,69 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     expect(reapedTags).toEqual([{ tag: expect.stringMatching(/^term[1-9]\d*:home:boot99$/), scope: { kind: "exclusive_tag" } }]);
     await manager.shutdown();
   });
+
+  it("ignores stopping sessions when computing liveTarget in open", async () => {
+    let holdExit = true;
+    const heldDriver: PtyDriver = {
+      spawn(options: PtySpawnOptions): PtyProcess {
+        const proc = new FakePtyProcess(42000 + ptyDriver.spawned.length, options);
+        const origKill = proc.kill.bind(proc);
+        proc.kill = (signal?: NodeJS.Signals) => {
+          proc.kills.push(signal);
+          if (!holdExit) origKill(signal);
+        };
+        ptyDriver.spawned.push(proc);
+        return proc;
+      },
+    };
+    let folderAttached = false;
+    const resolveCalls: Array<{ requested: unknown; allowExistingHome: boolean | undefined }> = [];
+    const dynamicResolver: TerminalTargetResolver = {
+      resolve(pmId, requested, opts) {
+        resolveCalls.push({ requested, allowExistingHome: opts?.allowExistingHome });
+        if (pmId !== 7) return null;
+        if (requested?.kind === "home") {
+          if (folderAttached && !opts?.allowExistingHome) {
+            throw new TerminalManagerError("conflict", 409, "Project folder is attached");
+          }
+          return { pmId: 7, target: { kind: "home" }, folderName: "~", cwd: tmpDir, archived: false };
+        }
+        if (folderAttached) {
+          return { pmId: 7, target: { kind: "folder", folderId: 201 }, folderName: "proj-a", cwd: projectDirA, archived: false };
+        }
+        return { pmId: 7, target: { kind: "home" }, folderName: "~", cwd: tmpDir, archived: false };
+      },
+    };
+    const manager = createTerminalManager({
+      db,
+      targets: dynamicResolver,
+      ptyDriver: heldDriver,
+      tagNonce: "boot99",
+      killGraceMs: 60_000,
+    });
+
+    const opened = await manager.open(7);
+    folderAttached = true;
+    const ending = manager.end(opened.terminal.id);
+    resolveCalls.length = 0;
+
+    await expect(manager.open(7, { folderId: null })).rejects.toMatchObject({
+      code: "conflict",
+      statusCode: 409,
+      message: "Project folder is attached",
+    });
+    expect(resolveCalls.at(-1)).toEqual({ requested: { kind: "home" }, allowExistingHome: false });
+
+    await expect(manager.open(7)).rejects.toMatchObject({
+      code: "conflict",
+      statusCode: 409,
+      message: "End the current terminal first",
+    });
+    expect(resolveCalls.at(-1)).toEqual({ requested: undefined, allowExistingHome: false });
+
+    holdExit = false;
+    ptyDriver.spawned[0]!.emitExit(null, "SIGHUP");
+    await ending;
+    await manager.shutdown();
+  });
 });

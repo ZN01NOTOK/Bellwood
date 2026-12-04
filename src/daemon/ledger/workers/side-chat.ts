@@ -1,4 +1,5 @@
 // Invariant: side_chat Workers are always workspace='main', readonly=true, excluded from task timers and PM agenda, and never write host state.
+import { mkdirSync } from "node:fs";
 import type { Attachment } from "../../../shared/attachments.ts";
 import type { AgentSessionRow, ConversationId, PmId } from "../../../shared/domain.ts";
 import type { HubResult } from "../../../shared/hub.ts";
@@ -65,23 +66,35 @@ export function startSideChatIn(w: WorkersCtx, p: Pending, input: StartSideChatL
     return initialMessageId === undefined ? previous : { ...previous, initialMessageId };
   }
   const project = w.projects.activeProjectOf(pmId);
-  if (!project) throw fail("invalid", "Connect a project to start a side chat");
+  const pmConversationId = project?.conversation_id ?? w.persona.privateConversation(pmId)?.id;
+  if (pmConversationId === undefined) throw fail("conflict", "PM conversation unavailable");
   const count = w.db.get<{ n: number }>("SELECT count(*) AS n FROM worker_side_chats s JOIN workers w ON w.id = s.worker_id WHERE s.pm_id = ? AND w.status = 'open'", pmId)!.n;
   if (count >= MAX_OPEN_SIDE_CHATS_PER_PM) throw fail("conflict", "End an open side chat first");
-  const source = w.sessions.currentSession(project.conversation_id);
+  const source = w.sessions.currentSession(pmConversationId);
   if (!source || !isAgentVendor(source.vendor)) throw fail("conflict", "PM session unavailable");
   const sandbox = checkReadonlyWorkerSandbox({ vendor: source.vendor, platform: w.options.platform,
     osSandboxed: w.ctx.osSandboxed(), readonlyKernelSandboxed: w.ctx.readonlyKernelSandboxed() });
   if (!sandbox.ok) throw fail("conflict", sandbox.message);
   const title = deriveSideChatTitleFromMessage(input.title || input.initialText || "");
   const worker = insertWorkerRowsIn(w, p, {
-    pmId, project, title, task: "", workerKind: "side_chat", model: source.model, effort: source.effort, readonly: true,
-    capabilities: { mode: "inherit" }, workspace: "main", inherit: null, review: false, reviewJson: null,
+    kind: "side_chat",
+    pmId,
+    pmConversationId,
+    project,
+    title,
+    model: source.model,
+    effort: source.effort,
   });
   const conversationId = worker.worker_conversation_id;
   w.db.run(`INSERT INTO worker_side_chats(worker_id, pm_id, client_id, source_session_id, fork_cut_message_id, created_at)
-    VALUES (?, ?, ?, ?, (SELECT coalesce(max(id),0) FROM messages WHERE conversation_id = ?), ?)`, worker.id, pmId, clientId, source.id, project.conversation_id, w.now());
-  insertWorkerSessionIn(w, p, worker, w.projects.projectCard(project), { ...source, vendor: source.vendor });
+    VALUES (?, ?, ?, ?, (SELECT coalesce(max(id),0) FROM messages WHERE conversation_id = ?), ?)`, worker.id, pmId, clientId, source.id, pmConversationId, w.now());
+  const card = project === null ? null : w.projects.projectCard(project);
+  const sideChatHomeDir = w.options.sideChatHomeDir;
+  if (card === null) p.after.push(() => mkdirSync(sideChatHomeDir, { recursive: true, mode: 0o700 }));
+  insertWorkerSessionIn(w, p, worker, {
+    cwd: card?.mainFolder ?? sideChatHomeDir,
+    addDirs: card?.otherFolders ?? [],
+  }, { ...source, vendor: source.vendor });
   const first = input.initialText?.trim() || input.attachments?.length ? w.messages.postUserMessageIn(p, {
     conversationId, clientId, text: input.initialText ?? "", ...(input.attachments ? { attachments: input.attachments } : {}),
   }) : undefined;

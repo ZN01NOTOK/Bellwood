@@ -390,6 +390,7 @@ export function startIn(
     endOpenUpstreamIn(w, p, space.reviewPlan);
   }
   const worker = insertWorkerRowsIn(w, p, {
+    kind: "task",
     pmId: caller.pmId,
     project,
     title: brief.title,
@@ -403,7 +404,13 @@ export function startIn(
     reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
     role: resolvedRole,
   });
-  const session = insertWorkerSessionIn(w, p, worker, card, { vendor: agent.vendor, ...agent.setting.effective });
+  const session = insertWorkerSessionIn(
+    w,
+    p,
+    worker,
+    { cwd: worker.worktree_path ?? card.mainFolder, addDirs: worker.workspace === "worktree" ? [] : card.otherFolders },
+    { vendor: agent.vendor, ...agent.setting.effective },
+  );
   const start = { worker, session, card, args, agent, brief, space, role: resolvedRole };
   const firstMessageText = firstMessageOf(w, start, bindTarget, takeover, predecessors);
   kickOffWorkerIn(w, p, {

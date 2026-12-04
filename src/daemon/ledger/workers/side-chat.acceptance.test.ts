@@ -1,4 +1,4 @@
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -457,4 +457,108 @@ it("S8 purges expired return receipts in bounded batches and preserves every PM 
   expect(removed).toBeGreaterThanOrEqual(80_400);
   expect(db.all("SELECT id FROM worker_side_chat_returns")).toEqual([]);
   for (const id of cards) expect(ledger.getMessage(id)?.meta?.event).toBe("side_chat_returned");
+});
+
+describe("project-less PM side chats and project-binding freeze", () => {
+  it("allows project-less PM side chats in side-chat-home while still rejecting project-less task Workers", () => {
+    const { pm, conversation: pmConv, sessionId: pmSessionId } = ledger.createPm({
+      name: "Colab",
+      persona: "Analyze experiments carefully.",
+    });
+
+    expect(() => ledger.hubCall(pmSessionId, "worker.start", { title: "Task", task: "Do work" })).toThrow();
+
+    const started = ledger.startSideChat({
+      pmId: pm.id,
+      clientId: "projectless-1",
+      initialText: "先帮我核对实验配置",
+    });
+    const workerRow = db.get<{ project_id: number | null; kind: string; readonly: number; workspace: string }>(
+      "SELECT project_id, kind, readonly, workspace FROM workers WHERE id = ?",
+      started.workerId,
+    );
+    expect(workerRow).toEqual({ project_id: null, kind: "side_chat", readonly: 1, workspace: "main" });
+
+    const sideSession = db.get<{ id: number; cwd: string; add_dirs: string }>(
+      "SELECT id, cwd, add_dirs FROM agent_sessions WHERE worker_id = ?",
+      started.workerId,
+    )!;
+    const expectedHome = join(root, "side-chat-home");
+    expect(sideSession.cwd).toBe(expectedHome);
+    expect(JSON.parse(sideSession.add_dirs)).toEqual([]);
+    expect(existsSync(expectedHome)).toBe(true);
+
+    const ctx = ledger.getLaunchContext(sideSession.id);
+    expect(ctx.project).toBeNull();
+    expect(ctx.worker?.projectId).toBeNull();
+    expect(ctx.worker?.kind).toBe("side_chat");
+    const prompt = systemPromptOf(ctx, sideSession.cwd);
+    expect(prompt).toContain("Analyze experiments carefully.");
+    expect(prompt).not.toContain("=== 汇报 ===");
+    expect(prompt).not.toContain("主文件夹");
+
+    const hubStatus = ledger.hubCall(sideSession.id, "status", {});
+    expect(hubStatus.data.role).toBe("worker");
+    if (hubStatus.data.role === "worker") {
+      expect(hubStatus.data.project).toBeNull();
+      expect(hubStatus.data.worker.kind).toBe("side_chat");
+    }
+
+    const listed = ledger.hubCall(pmSessionId, "worker.list", {});
+    expect(listed.text).toContain("未绑定项目（只读侧聊）");
+    expect(listed.text).not.toContain("主文件夹");
+
+    const shown = ledger.hubCall(pmSessionId, "worker.show", { workerId: started.workerId });
+    expect(shown.text).toContain("未绑定项目文件夹（只读侧聊隔离目录）");
+    expect(shown.text).not.toContain("主文件夹");
+
+    const returned = ledger.returnSideChatToPm({
+      conversationId: started.conversationId,
+      clientId: "ret-pl-1",
+      summary: "结论：先跑对照组。",
+      endAfterSend: true,
+    });
+    expect(returned.ended).toBe(true);
+    expect(ledger.getMessage(returned.pmMessageId)?.conversationId).toBe(pmConv.id);
+    expect(completedWorkPage(db, pm.id, null, 20).items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: "worker", workerId: started.workerId, workerKind: "side_chat" })]),
+    );
+  });
+
+  it("freezes existing project-less side chats when hub project create binds a project, while new side chats bind the new project", () => {
+    const { pm, conversation: pmConv, sessionId: pmSessionId } = ledger.createPm({
+      name: "ColabBind",
+      persona: "Keep context clean.",
+    });
+    const endedSc = ledger.startSideChat({ pmId: pm.id, clientId: "before-ended", initialText: "旧问题" });
+    ledger.returnSideChatToPm({ conversationId: endedSc.conversationId, clientId: "ret-ended", summary: "旧结论", endAfterSend: true });
+    const openSc = ledger.startSideChat({ pmId: pm.id, clientId: "before-open", initialText: "进行中问题" });
+
+    const repoDir = mkdtempSync(join(tmpdir(), "agent-hub-bound-repo-"));
+    try {
+      const created = ledger.hubCall(pmSessionId, "project.create", { name: "bound-repo", folder: repoDir });
+      const projectId = created.data.project.id;
+      const expectedHome = join(root, "side-chat-home");
+
+      for (const id of [endedSc.workerId, openSc.workerId]) {
+        expect(db.get<{ project_id: number | null }>("SELECT project_id FROM workers WHERE id = ?", id)?.project_id).toBeNull();
+        expect(db.get<{ cwd: string }>("SELECT cwd FROM agent_sessions WHERE worker_id = ?", id)?.cwd).toBe(expectedHome);
+      }
+
+      const retOpen = ledger.returnSideChatToPm({
+        conversationId: openSc.conversationId,
+        clientId: "ret-after-bind",
+        summary: "绑定后回流照常送达主 PM",
+        endAfterSend: true,
+      });
+      expect(ledger.getMessage(retOpen.pmMessageId)?.conversationId).toBe(pmConv.id);
+
+      const afterBind = ledger.startSideChat({ pmId: pm.id, clientId: "after-bind", initialText: "看下代码" });
+      expect(db.get<{ project_id: number | null }>("SELECT project_id FROM workers WHERE id = ?", afterBind.workerId)?.project_id).toBe(projectId);
+      const afterSession = db.get<{ cwd: string }>("SELECT cwd FROM agent_sessions WHERE worker_id = ?", afterBind.workerId)!;
+      expect(afterSession.cwd).toBe(realpathSync.native(repoDir));
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
+  });
 });

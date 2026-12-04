@@ -55,6 +55,7 @@ export interface LedgerWorkersTaskGraphHooks {
 
 export interface LedgerWorkersOptions {
   worktreesDir: string;
+  sideChatHomeDir: string;
   platform?: NodeJS.Platform;
   extraWorktreeRoots?: () => readonly string[];
   taskGraphs?: LedgerWorkersTaskGraphHooks;

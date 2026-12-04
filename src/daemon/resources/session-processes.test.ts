@@ -124,6 +124,28 @@ describe("session process reaper", () => {
     expect(await waitForExit(shared, 2_000)).toBe(true);
   });
 
+  it.skipIf(process.platform === "win32")("excludes active home-scoped terminals and reports ended home-scoped terminals as non-private", async () => {
+    const ledgerFile = join(root, "state", "session-tmp.json");
+    mkdirSync(join(root, "state"));
+    const scope = createDaemonSessionScope({ ledgerFile, env: {} });
+    const tag = `term12:home:${scope.tagNonce}`;
+    const child = spawnTagged(tag);
+    let activeTags = new Set<number>([12]);
+    const reaper = createSessionProcessReaper({
+      db: sessionDb({}),
+      activeTerminalTags: () => activeTags,
+      tagNonce: scope.tagNonce,
+      ownerTag: scope.ownerTag,
+      sessionTmp: scope.tmp,
+      platform: fakeProcessTable([{ pid: child, envTag: tag, cwd: worktree }]),
+    });
+    expect(await reaper.listEnded(new Set(), new Set())).toEqual([]);
+    activeTags = new Set();
+    expect(await reaper.listEnded(new Set(), new Set())).toEqual([
+      expect.objectContaining({ pid: child, sessionId: null, tag, sessionPrivate: false }),
+    ]);
+  });
+
   it("returns null instead of an empty list when the process table cannot be read", async () => {
     const scope = createDaemonSessionScope({ ledgerFile: join(root, "state", "session-tmp.json"), env: {} });
     const reaper = reaperFor(scope, { platform: "darwin", runPs: async () => null });

@@ -420,7 +420,7 @@ export interface WorkerHubStatus {
   sessionId: SessionId;
   conversationId: ConversationId;
   worker: WorkerRecord;
-  project: ProjectCard;
+  project: ProjectCard | null;
   taskGraph?: {
     id: TaskGraphId;
     title: string;

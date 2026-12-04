@@ -1,4 +1,3 @@
-import { isSideChatWorkerRow } from "./kind.ts";
 import type { AgentSessionRow, WorkerId, WorkerRecord } from "../../../shared/domain.ts";
 import type { HubArgs, HubResult, WorkerHubStatus } from "../../../shared/hub.ts";
 import type { LaunchContext } from "../../../shared/ledger.ts";
@@ -82,7 +81,7 @@ export function list(w: WorkersCtx, caller: PmCaller, args?: HubArgs<"worker.lis
   const now = w.now();
   const lines = rows.map((x, index) => {
     const session = sessions[index]!;
-    const where = x.workspace === "worktree" ? worktreeLabel(x) : "主文件夹";
+    const where = x.workspace === "worktree" ? worktreeLabel(x) : x.project_id === null ? "未绑定项目（只读侧聊）" : "主文件夹";
     const state = formatWorkerState({
       status: x.status, notStarted: notStarted(x), live: w.sessions.liveOf(session.id),
       sandboxApprovalPending: x.status !== "ended" && w.sandboxApprovals.isPendingForWorker(x.id),
@@ -122,7 +121,7 @@ function upstreamLines(upstream: NonNullable<WorkerHubStatus["taskGraph"]>["upst
 export function status(w: WorkersCtx, caller: AgentSessionRow): HubResult<"status"> {
   const worker = workerRow(w, caller.workerId!)!;
   const pm = w.persona.pmRow(worker.pm_id)!;
-  const card = w.projects.projectCard(projectRow(w, worker.project_id));
+  const card = worker.project_id === null ? null : w.projects.projectCard(projectRow(w, worker.project_id));
   const graphInfo = w.options.taskGraphs?.workerGraphStatus(worker.id, caller.id);
   const roleName =
     worker.role_id === null
@@ -140,7 +139,8 @@ export function status(w: WorkersCtx, caller: AgentSessionRow): HubResult<"statu
   };
   const readonly = worker.readonly === 1 ? "只读（只看不改），" : "";
   const roleTag = roleName === undefined ? "" : `角色：${roleName} r${worker.role_revision ?? 0}，`;
-  const head = `你是 Worker #${worker.id}“${worker.title}”，项目经理“${pm.name}”派的，${roleTag}${readonly}${describeWorkspace(worker, card.mainFolder)}。`;
+  const workspaceDesc = card === null ? "在未绑定项目的只读侧聊隔离目录里" : describeWorkspace(worker, card.mainFolder);
+  const head = `你是 Worker #${worker.id}“${worker.title}”，项目经理“${pm.name}”派的，${roleTag}${readonly}${workspaceDesc}。`;
   if (graphInfo === undefined) {
     return { text: `${head}\n\n任务说明：\n${worker.task}`, data };
   }
@@ -164,7 +164,7 @@ export function workerPrTarget(w: WorkersCtx, session: AgentSessionRow | null, w
   const pmId = inspectionOwner(w, session);
   if (pmId === null) return null;
   const worker = workerRow(w, workerId);
-  if (worker === null || worker.pm_id !== pmId || worker.workspace !== "worktree") return null;
+  if (worker === null || worker.pm_id !== pmId || worker.workspace !== "worktree" || worker.project_id === null) return null;
   if (worker.worktree_path === null || worker.branch === null || worker.base_commit === null) return null;
   const cwd = isWorktreeCleaned(w, worker) ? mainFolderOf(w, worker.project_id) : worker.worktree_path;
   return cwd === "" ? null : { cwd, branch: worker.branch };
@@ -206,7 +206,7 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
   if (session.role !== "worker" || session.workerId === null) return null;
   const worker = workerRow(w, session.workerId);
   if (worker === null) return null;
-  const sideChat = isSideChatWorkerRow(w.db, worker.id);
+  const sideChat = worker.kind === "side_chat";
   if (sideChat) w.persona.reconcilePmMemoryIndex(worker.pm_id);
   const pm = w.persona.pmRow(worker.pm_id)!;
   const approval = w.sandboxApprovals.getByWorkerId(worker.id);
@@ -214,13 +214,13 @@ export function launchContextFor(w: WorkersCtx, session: AgentSessionRow): Launc
     !sideChat && worker.role_id !== null && worker.role_revision !== null
       ? (w.options.workerRoles?.resolveForSession(worker.role_id, worker.role_revision) ?? null)
       : null;
-  const baseWorker = sideChat ? { ...toWorkerRecord(worker), kind: "side_chat" as const } : withTakeoverOf(w, worker);
+  const baseWorker = sideChat ? toWorkerRecord(worker) : withTakeoverOf(w, worker);
   return {
     sessionId: session.id,
     role: "worker",
     conversationId: worker.worker_conversation_id,
     pm: { id: pm.id, name: pm.name, persona: pm.persona ?? "" },
-    project: w.projects.projectCard(projectRow(w, worker.project_id)),
+    project: worker.project_id === null ? null : w.projects.projectCard(projectRow(w, worker.project_id)),
     worker: workerRole === null ? baseWorker : { ...baseWorker, roleName: workerRole.name },
     ...(workerRole === null ? {} : { workerRole }),
     ...(approval === null ? {} : { outerSandboxApproval: approval }),

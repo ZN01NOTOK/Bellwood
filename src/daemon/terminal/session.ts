@@ -7,7 +7,7 @@ import {
   type TerminalCloseReason, type TerminalServerFrame, type TerminalSessionSummary,
 } from "../../shared/index.ts";
 import type { PtyProcess, PtyExitEvent } from "../platform/pty.ts";
-import type { TerminalManagerOptions, TerminalSocket } from "./manager.ts";
+import type { TerminalManagerOptions, TerminalReapScope, TerminalSocket } from "./manager.ts";
 
 class ReplayBuffer {
   private readonly bytes: Buffer;
@@ -133,9 +133,13 @@ export class TerminalSession {
     return this.reason !== undefined;
   }
 
+  private reapScope(): TerminalReapScope {
+    return this.summary.folderId === null ? { kind: "exclusive_tag" } : { kind: "roots", roots: [this.summary.cwd] };
+  }
+
   end(reason: TerminalCloseReason): Promise<void> {
     if (this.cleanupError) {
-      return this.retry ??= Promise.resolve().then(() => this.options.reapTagged?.(this.tag, [this.summary.cwd])).then(() => {
+      return this.retry ??= Promise.resolve().then(() => this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
         this.cleanupError = undefined;
       }).finally(() => { this.retry = undefined; });
     }
@@ -169,7 +173,7 @@ export class TerminalSession {
     this.send({ type: "exited", terminalId: this.summary.id, ...event, reason });
     this.socket?.close(1000);
     this.detach?.();
-    Promise.resolve(this.options.reapTagged?.(this.tag, [this.summary.cwd])).then(() => {
+    Promise.resolve(this.options.reapTagged?.(this.tag, this.reapScope())).then(() => {
       this.retained(this);
       this.settle();
     }, (err: unknown) => {

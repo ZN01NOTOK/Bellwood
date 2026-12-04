@@ -30,7 +30,7 @@ export function createLedgerSentFiles(db: Db, opts: SentFilesOptions) {
   const ioSlots = createSentFileIoSlots();
   const projectOf = (session: AgentSessionRow): number | null => {
     if (session.workerId !== null) {
-      return db.get<{ project_id: number }>("SELECT project_id FROM workers WHERE id = ?", session.workerId)?.project_id ?? null;
+      return db.get<{ project_id: number | null }>("SELECT project_id FROM workers WHERE id = ?", session.workerId)?.project_id ?? null;
     }
     if (session.pmId !== null) {
       return db.get<{ id: number }>("SELECT id FROM projects WHERE pm_id = ? AND status = 'active'", session.pmId)?.id ?? null;

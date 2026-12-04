@@ -61,6 +61,88 @@ describe("migration set integrity", () => {
     expect(tableExists(db, "router_capability_policies")).toBe(true);
   });
 
+  it("0068 upgrades v67 workers, backfills kind, allows project-less side chats, enforces CHECK constraints, and rebuilds all 4 indexes", () => {
+    db = openDatabase(join(dir, "hub-0068.sqlite"));
+    expect(migrate(db, releasedMigrations(67)).to).toBe(67);
+    const now = 1_700_000_000_000;
+    db.run("INSERT INTO pms (id, name, created_at) VALUES (1, 'pm-one', ?)", now);
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (1, 'pm', 1, NULL, 'pm-one', ?)", now);
+    db.run("INSERT INTO projects (id, name, pm_id, conversation_id, created_at, updated_at) VALUES (1, 'proj-one', 1, 1, ?, ?)", now, now);
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (2, 'worker', 1, 1, 'task-w', ?)", now);
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (3, 'worker', 1, 1, 'sc-w', ?)", now);
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (4, 'worker', 1, NULL, 'projectless-sc', ?)", now);
+    db.run(
+      `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, status, created_at, updated_at)
+       VALUES (1, 1, 1, 1, 2, 'task-w', 'do work', 0, 'main', 'open', ?, ?)`,
+      now, now,
+    );
+    db.run(
+      `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, status, created_at, updated_at)
+       VALUES (2, 1, 1, 1, 3, 'sc-w', '', 1, 'main', 'open', ?, ?)`,
+      now, now,
+    );
+    db.run(
+      `INSERT INTO agent_sessions (id, role, conversation_id, pm_id, vendor_session_id, cwd, created_at, updated_at)
+       VALUES (1, 'pm', 1, 1, 'vs-1', '.', ?, ?)`,
+      now, now,
+    );
+    db.run(
+      `INSERT INTO worker_side_chats (worker_id, pm_id, client_id, source_session_id, fork_cut_message_id, created_at)
+       VALUES (2, 1, 'cid-1', 1, 0, ?)`,
+      now,
+    );
+
+    const upgraded = migrate(db, DEFAULT_MIGRATIONS_DIR);
+    expect(upgraded.to).toBeGreaterThanOrEqual(68);
+    expect(upgraded.applied).toContain(68);
+    expect(db.all<{ id: number; kind: string }>("SELECT id, kind FROM workers ORDER BY id")).toEqual([
+      { id: 1, kind: "task" },
+      { id: 2, kind: "side_chat" },
+    ]);
+
+    db.run(
+      `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, status, created_at, updated_at, kind)
+       VALUES (3, NULL, 1, 1, 4, 'projectless-sc', '', 1, 'main', 'open', ?, ?, 'side_chat')`,
+      now, now,
+    );
+    expect(db.get<{ project_id: number | null; kind: string }>("SELECT project_id, kind FROM workers WHERE id = 3")).toEqual({
+      project_id: null,
+      kind: "side_chat",
+    });
+
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (5, 'worker', 1, NULL, 'bad-task', ?)", now);
+    expect(() =>
+      db!.run(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, created_at, updated_at, kind)
+         VALUES (NULL, 1, 1, 5, 'bad-task', 'x', 1, 'main', ?, ?, 'task')`,
+        now, now,
+      ),
+    ).toThrow(/CHECK constraint failed/);
+
+    expect(() =>
+      db!.run(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, created_at, updated_at, kind)
+         VALUES (NULL, 1, 1, 5, 'bad-writable-sc', '', 0, 'main', ?, ?, 'side_chat')`,
+        now, now,
+      ),
+    ).toThrow(/CHECK constraint failed/);
+
+    expect(() =>
+      db!.run(
+        `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, branch, worktree_path, created_at, updated_at, kind)
+         VALUES (1, 1, 1, 5, 'bad-wt-sc', '', 1, 'worktree', 'b', '/tmp/wt', ?, ?, 'side_chat')`,
+        now, now,
+      ),
+    ).toThrow(/CHECK constraint failed/);
+
+    const indexes = db
+      .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'workers' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .map((r) => r.name);
+    expect(indexes).toEqual(["workers_pm", "workers_pm_open", "workers_project", "workers_worktree_path"]);
+    expect(db.get("PRAGMA integrity_check")).toEqual({ integrity_check: "ok" });
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+
   const tamperings: { name: string; tamper: (migrations: string) => void; error: RegExp }[] = [
     {
       name: "a file the manifest does not list",

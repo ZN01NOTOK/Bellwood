@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
-import type { AgentSessionRow, PmId } from "../../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, PmId } from "../../../shared/domain.ts";
 import type { CapabilityKey, WorkerCapabilities } from "../../../shared/pm-capabilities.ts";
-import type { ProjectCard } from "../../../shared/hub.ts";
 import type { HubCallContext } from "../../../shared/ledger.ts";
 import { workerWorktreePath } from "../../../shared/paths.ts";
 import { UserBlockedError, userBlockerKindOf } from "../../../shared/user-blockers.ts";
@@ -89,61 +88,80 @@ export function resolveWorkerModelEffort(w: WorkersCtx, input: {
   return { overrides, effective };
 }
 
-export type NewWorkerRows = {
-  pmId: PmId;
-  project: ProjectDbRow;
-  title: string;
-  task: string;
-  workerKind?: "side_chat";
-  model: string | null;
-  effort: string | null;
-  readonly: boolean;
-  capabilities: WorkerCapabilities;
-  workspace: "worktree" | "main";
-  inherit: InheritedWorkspace | null;
-  review: boolean;
-  reviewJson: string | null;
-  role?: ResolvedWorkerRole | null;
-};
+export type NewWorkerRows =
+  | {
+      kind: "task";
+      pmId: PmId;
+      project: ProjectDbRow;
+      title: string;
+      task: string;
+      model: string | null;
+      effort: string | null;
+      readonly: boolean;
+      capabilities: WorkerCapabilities;
+      workspace: "worktree" | "main";
+      inherit: InheritedWorkspace | null;
+      review: boolean;
+      reviewJson: string | null;
+      role?: ResolvedWorkerRole | null;
+    }
+  | {
+      kind: "side_chat";
+      pmId: PmId;
+      pmConversationId: ConversationId;
+      project: ProjectDbRow | null;
+      title: string;
+      model: string | null;
+      effort: string | null;
+    };
 
 /** The id is needed to derive branch and directory, so insert a placeholder that satisfies the CHECK and update it right away. */
 export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows): WorkerDbRow {
   const t = w.now();
+  const projectId = n.project?.id ?? null;
+  const pmConversationId = n.kind === "side_chat" ? n.pmConversationId : n.project.conversation_id;
+  const workspace = n.kind === "side_chat" ? "main" : n.workspace;
+  const readonly = n.kind === "side_chat" ? 1 : (n.readonly ? 1 : 0);
+  const task = n.kind === "side_chat" ? "" : n.task;
+  const inherit = n.kind === "side_chat" ? null : n.inherit;
+  const reviewJson = n.kind === "side_chat" ? null : n.reviewJson;
+  const capabilities: WorkerCapabilities = n.kind === "side_chat" ? { mode: "inherit" } : n.capabilities;
   const conversation = toConversation(
     w.db.get<ConversationDbRow>(
       "INSERT INTO conversations (kind, pm_id, project_id, title, created_at) VALUES ('worker', ?, ?, ?, ?) RETURNING *",
       n.pmId,
-      n.project.id,
+      projectId,
       n.title,
       t,
     )!,
   );
   const id = w.db.run(
     `INSERT INTO workers (project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, model, effort, readonly, workspace,
-                          branch, worktree_path, base_commit, review_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    n.project.id,
+                          branch, worktree_path, base_commit, review_json, created_at, updated_at, kind)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    projectId,
     n.pmId,
-    n.project.conversation_id,
+    pmConversationId,
     conversation.id,
     n.title,
-    n.task,
+    task,
     n.model,
     n.effort,
-    n.readonly ? 1 : 0,
-    n.workspace,
-    n.inherit !== null ? n.inherit.branch : n.workspace === "worktree" ? "" : null,
-    n.inherit !== null ? n.inherit.worktreePath : n.workspace === "worktree" ? "" : null,
+    readonly,
+    workspace,
+    inherit !== null ? inherit.branch : workspace === "worktree" ? "" : null,
+    inherit !== null ? inherit.worktreePath : workspace === "worktree" ? "" : null,
     null,
-    n.reviewJson,
+    reviewJson,
     t,
     t,
+    n.kind,
   ).lastInsertRowid;
   p.changes.push({
     type: "conversation.created",
-    data: { conversation, workerId: id, ...(n.workerKind ? { workerKind: n.workerKind } : {}) },
+    data: { conversation, workerId: id, ...(n.kind === "side_chat" ? { workerKind: "side_chat" as const } : {}) },
   });
-  if (n.role !== null && n.role !== undefined) {
+  if (n.kind === "task" && n.role !== null && n.role !== undefined) {
     w.db.run(
       "INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)",
       id,
@@ -151,8 +169,8 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
       n.role.revision,
     );
   }
-  writeWorkerCapabilities(w.db, { table: "worker_capabilities", workerId: id }, n.capabilities);
-  if (n.workspace === "worktree" && n.inherit === null) {
+  writeWorkerCapabilities(w.db, { table: "worker_capabilities", workerId: id }, capabilities);
+  if (n.kind === "task" && n.workspace === "worktree" && n.inherit === null) {
     w.db.run(
       "UPDATE workers SET branch = ?, worktree_path = ? WHERE id = ?",
       n.review ? null : workerBranchName(id, n.title),
@@ -167,7 +185,7 @@ export function insertWorkerSessionIn(
   w: WorkersCtx,
   p: Pending,
   worker: WorkerDbRow,
-  card: ProjectCard,
+  workspace: { cwd: string; addDirs: readonly string[] },
   agent: ModelEffort & { vendor: AgentVendor },
 ): AgentSessionRow {
   return w.sessions.insertSession(p, {
@@ -175,8 +193,8 @@ export function insertWorkerSessionIn(
     conversationId: worker.worker_conversation_id,
     pmId: null,
     workerId: worker.id,
-    cwd: worker.worktree_path ?? card.mainFolder,
-    addDirs: worker.workspace === "worktree" ? [] : card.otherFolders,
+    cwd: workspace.cwd,
+    addDirs: [...workspace.addDirs],
     generation: 1,
     vendor: agent.vendor,
     model: agent.model,

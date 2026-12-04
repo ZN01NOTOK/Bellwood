@@ -430,6 +430,7 @@ const HUB_PATH_ENTRIES: readonly ResourceRegistryEntry[] = [
     limit("SETUP_LOG_MAX_BYTES", SETUP_LOG_MAX_BYTES, "bytes"),
   ]),
   pathEntry("pmHomeDir", "data_dir", "retained_metadata", "src/daemon/ledger/persona.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete"),
+  pathEntry("sideChatHomeDir", "data_dir", "bounded_config", "src/daemon/ledger/workers/side-chat.ts", "src/daemon/launch.ts", "overwrite"),
   pathEntry("personasDir", "data_dir", "retained_metadata", "src/daemon/ledger/persona.ts", "src/daemon/ledger/persona.ts", "on_archive_or_delete", [
     limit("MAX_PERSONA_BYTES", MAX_PERSONA_BYTES, "bytes"),
   ]),

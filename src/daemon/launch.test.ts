@@ -471,7 +471,7 @@ describe("prepareLaunch（M2、M3）", () => {
     const normal = await make2()({ ...row(9, wt, "worker"), vendor: "agy" });
     expect(normal.writeScope?.readScope).toEqual({
       dataDir: dir,
-      readable: [join(dir, "worktrees"), join(dir, "uploads"), join(dir, "tools"), join(dir, "run", "bin"), ownLaunch],
+      readable: [join(dir, "worktrees"), join(dir, "uploads"), join(dir, "tools"), join(dir, "side-chat-home"), join(dir, "run", "bin"), ownLaunch],
       connectable: [join(dir, "run", "hub.sock")],
     });
     contexts.set(9, workerContext({ readonly: true }));

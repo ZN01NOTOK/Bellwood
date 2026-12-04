@@ -188,6 +188,10 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/shared/hub.ts", "src/shared/hub-manual.ts", "src/shared/side-chat.ts"],
   },
   {
+    testFile: "src/daemon/task-graph-skill.test.ts",
+    include: ["src/shared/task-graph-skill.ts", "src/shared/hub.ts", "src/hub/registry.ts"],
+  },
+  {
     testFile: "scripts/staged-lockfile.test.ts",
     include: ["pnpm-lock.yaml"],
   },

@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
+import { unwrapExpression } from "../test/ast-guard.ts";
 import {
   DAEMON_SOURCE_SUBDIRS,
   FEISHU_CLI_ENTRY_FILE,
@@ -46,11 +47,14 @@ function stagesFeishuSource(stageCommon: string, feishuSubdir: string): boolean 
     if (declaration?.type !== "VariableDeclaration") continue;
     for (const { id, init } of declaration.declarations) {
       if (id.type !== "Identifier" || id.name !== "DAEMON_SOURCE_SUBDIRS") continue;
-      const list = init?.type === "TSAsExpression" ? init.expression : init;
-      return list?.type === "ArrayExpression" && list.elements.some((item) =>
-        (item?.type === "Identifier" && item.name === "FEISHU_SOURCE_SUBDIR") ||
-        (item?.type === "Literal" && item.value === feishuSubdir),
-      );
+      const list = unwrapExpression(init);
+      return list?.type === "ArrayExpression" && ((list.elements as unknown[] | undefined) ?? []).some((item) => {
+        const elem = unwrapExpression(item);
+        return (
+          (elem?.type === "Identifier" && elem.name === "FEISHU_SOURCE_SUBDIR") ||
+          (elem?.type === "Literal" && elem.value === feishuSubdir)
+        );
+      });
     }
   }
   return false;

@@ -3,6 +3,15 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import {
+  AST_EXPRESSION_WRAPPERS,
+  isAstNode,
+  memberPropertyName,
+  objectPropertyKeyName,
+  staticStringValue,
+  unwrapExpression,
+  type AstNode,
+} from "../../test/ast-guard.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 import { buttonVariants } from "./ui/button.tsx";
 
@@ -63,26 +72,6 @@ function stripComments(source: string): string {
     .join("\n");
 }
 
-/** oxc-parser 给出的 ESTree 节点：只用到 type、起止位置和子节点。 */
-type AstNode = { type: string; start: number; end: number; [key: string]: unknown };
-const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
-
-const AST_WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "ChainExpression",
-  "TSAsExpression",
-  "TSInstantiationExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-]);
-
-function unwrapAst(node: AstNode): AstNode {
-  let current = node;
-  while (AST_WRAPPERS.has(current.type)) current = current.expression as AstNode;
-  return current;
-}
-
 /**
  * 用 oxc-parser 的语法树找 setTimeout/setInterval（含 window./globalThis. 前缀）的调用，
  * 返回第二个参数是数字字面量（含 -1、`as` 断言、括号包裹）的位置。按调用节点切范围，不会像正则那样跨调用误吞。
@@ -92,13 +81,14 @@ function findNumericTimerCalls(fileName: string, source: string): { line: number
   if (errors.length > 0) throw new Error(`${fileName} 解析失败：${errors[0]!.message}`);
   const hits: { line: number; text: string }[] = [];
   const timerName = (rawCallee: AstNode): string => {
-    const callee = unwrapAst(rawCallee);
+    const callee = unwrapExpression(rawCallee);
+    if (!callee) return "";
     if (callee.type === "Identifier") return callee.name as string;
-    if (callee.type === "MemberExpression" && (callee.property as AstNode).type === "Identifier") return (callee.property as AstNode).name as string;
-    return "";
+    return memberPropertyName(callee) ?? "";
   };
   const isNumeric = (rawNode: AstNode): boolean => {
-    const node = unwrapAst(rawNode);
+    const node = unwrapExpression(rawNode);
+    if (!node) return false;
     if (node.type === "Literal") return typeof node.value === "number";
     if (node.type === "UnaryExpression") return isNumeric(node.argument as AstNode);
     return false;
@@ -432,25 +422,6 @@ function parseCssAnimations(file: string, rawCss: string): { keyframes: Map<stri
   return { keyframes, infiniteRefs };
 }
 
-function staticStringValue(rawNode: AstNode | undefined): string | null {
-  if (rawNode === undefined) return null;
-  const node = unwrapAst(rawNode);
-  if (node.type === "Literal" && typeof node.value === "string") return node.value;
-  if (node.type === "TemplateLiteral" && (node.expressions as unknown[]).length === 0) {
-    return (node.quasis as AstNode[]).map((q) => (q.value as { raw: string; cooked?: string }).cooked ?? (q.value as { raw: string }).raw).join("");
-  }
-  return null;
-}
-
-function objectPropKeyName(prop: AstNode): string | null {
-  if (prop.type !== "Property" && prop.type !== "ObjectProperty") return null;
-  const key = prop.key as AstNode | undefined;
-  if (key === undefined) return null;
-  if (key.type === "Identifier") return key.name as string;
-  if (key.type === "Literal" && typeof key.value === "string") return key.value;
-  return null;
-}
-
 function findInfiniteAnimationsInScript(file: string, source: string): InfiniteAnimRef[] {
   const { program, errors } = parseSync(file, source);
   if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
@@ -467,9 +438,9 @@ function findInfiniteAnimationsInScript(file: string, source: string): InfiniteA
       let iterInfiniteStart: number | null = null;
 
       for (const prop of props) {
-        const key = objectPropKeyName(prop);
+        const key = objectPropertyKeyName(prop);
         if (key === null) continue;
-        const val = staticStringValue(prop.value as AstNode | undefined);
+        const val = staticStringValue(prop.value);
         if (key === "animation" && val !== null) animVal = { value: val, start: prop.start };
         if (key === "animationName" && val !== null) animNameVal = { value: val, start: prop.start };
         if (key === "animationIterationCount" && val !== null && /\binfinite\b/i.test(val)) {
@@ -575,7 +546,7 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
       return;
     }
     if (!isAstNode(node)) return;
-    if (AST_WRAPPERS.has(node.type)) {
+    if (AST_EXPRESSION_WRAPPERS.has(node.type)) {
       collectStrings(node.expression, out);
       return;
     }
@@ -689,8 +660,10 @@ describe("web-guard：src/web 代码守卫", () => {
       setTimeout(() => { inner(); }, 5 as number);
       ((setTimeout as <T>(...args: unknown[]) => number)<void>)(fn, 25);
       (window?.setTimeout)(fn, 25);
+      window["setTimeout"](fn, 25);
+      globalThis["set" + "Interval"](fn, 50);
     `;
-    expect(findNumericTimerCalls("a.ts", bad).map((h) => h.line)).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(findNumericTimerCalls("a.ts", bad).map((h) => h.line)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it("非测试、非注释代码里不写死单家厂商名（含全部已接入厂商字面量）", () => {
@@ -814,16 +787,19 @@ describe("web-guard：src/web 代码守卫", () => {
     const tsxBad = `
       export const A = () => <div style={{ animation: "bad-tsx 1s infinite" }} />;
       export const B = () => <div style={{ animationName: "bad-tsx-2", animationIterationCount: "infinite" }} />;
+      export const C = () => <div style={{ ["animation" as const]: ("bad-tsx-3 1s infinite" as string) }} />;
     `;
     const tsxCss = `
       @keyframes bad-tsx { to { color: red; } }
       @keyframes bad-tsx-2 { to { box-shadow: 0 0 8px #000; } }
+      @keyframes bad-tsx-3 { to { border-color: blue; } }
     `;
     expect(
       checkInfiniteAnimations([{ file: "styles.css", content: tsxCss }], [{ file: "App.tsx", content: tsxBad }]).violations,
     ).toEqual([
       'styles.css:2: @keyframes bad-tsx (infinite) animates "color" (only transform, opacity, animation-timing-function allowed)',
       'styles.css:3: @keyframes bad-tsx-2 (infinite) animates "box-shadow" (only transform, opacity, animation-timing-function allowed)',
+      'styles.css:4: @keyframes bad-tsx-3 (infinite) animates "border-color" (only transform, opacity, animation-timing-function allowed)',
     ]);
 
     const missingKf = `.ghost { animation: unknown-spin 1s linear infinite; }`;

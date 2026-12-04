@@ -3,6 +3,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import {
+  AST_EXPRESSION_WRAPPERS as WRAPPERS,
+  isAstNode,
+  memberPropertyName,
+  objectPropertyKeyName as objectPatternPropKey,
+  unwrapExpression as unwrap,
+  type AstNode,
+} from "../../test/ast-guard.ts";
 import type { AccountStatusView } from "../shared/index.ts";
 import { ACCOUNT_QUERY_KEY, claimAccountTicket, commitAccountStatus, invalidateAccount, queryGenerationOf } from "./query-client.ts";
 
@@ -16,53 +24,7 @@ const LEGACY_UNGUARDED_WRITERS: Readonly<Record<string, number>> = {
 };
 
 const CACHE_WRITE_METHODS = new Set(["setQueryData", "setQueriesData"]);
-
-type AstNode = { type: string; start: number; end: number; [key: string]: unknown };
-const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
-const WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "TSAsExpression",
-  "TSInstantiationExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-  "ChainExpression",
-]);
 const FUNC_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
-
-function unwrap(node: unknown): AstNode | undefined {
-  let current = isAstNode(node) ? node : undefined;
-  while (current && WRAPPERS.has(current.type)) current = current.expression as AstNode;
-  return current;
-}
-
-function staticStringValue(node: unknown): string | null {
-  const expr = unwrap(node);
-  if (!expr) return null;
-  if (expr.type === "Literal" && typeof expr.value === "string") return expr.value;
-  if (expr.type === "TemplateLiteral") {
-    const quasis = (expr.quasis as AstNode[] | undefined) ?? [];
-    const expressions = (expr.expressions as unknown[] | undefined) ?? [];
-    let out = "";
-    for (let i = 0; i < quasis.length; i++) {
-      const value = quasis[i]?.value as { raw: string; cooked?: string } | undefined;
-      if (!value) return null;
-      out += value.cooked ?? value.raw;
-      if (i < expressions.length) {
-        const part = staticStringValue(expressions[i]);
-        if (part === null) return null;
-        out += part;
-      }
-    }
-    return out;
-  }
-  if (expr.type === "BinaryExpression" && expr.operator === "+") {
-    const left = staticStringValue(expr.left);
-    const right = staticStringValue(expr.right);
-    return left !== null && right !== null ? left + right : null;
-  }
-  return null;
-}
 
 function staticNumericValue(node: unknown): number | null {
   const expr = unwrap(node);
@@ -73,22 +35,6 @@ function staticNumericValue(node: unknown): number | null {
     if (inner === null) return null;
     return expr.operator === "-" ? -inner : inner;
   }
-  return null;
-}
-
-function memberPropertyName(expr: AstNode): string | null {
-  if (expr.type !== "MemberExpression") return null;
-  if (!expr.computed) {
-    return isAstNode(expr.property) && expr.property.type === "Identifier" ? (expr.property.name as string) : null;
-  }
-  return staticStringValue(expr.property);
-}
-
-function objectPatternPropKey(prop: AstNode): string | null {
-  if (prop.type !== "Property" || !isAstNode(prop.key)) return null;
-  if (prop.computed) return staticStringValue(prop.key);
-  if (prop.key.type === "Identifier") return prop.key.name as string;
-  if (prop.key.type === "Literal" && typeof prop.key.value === "string") return prop.key.value;
   return null;
 }
 
@@ -111,13 +57,15 @@ function collectPatternNames(pattern: unknown, out: Set<string>): void {
 interface QueryGenBindings {
   readonly locals: ReadonlySet<string>;
   readonly namespaces: ReadonlySet<string>;
+  readonly typeNames: ReadonlySet<string>;
+  readonly typeNamespaces: ReadonlySet<string>;
 }
 
 interface NameLookup {
   has(name: string): boolean;
 }
 
-const EMPTY_BINDINGS: QueryGenBindings = { locals: new Set(), namespaces: new Set() };
+const EMPTY_BINDINGS: QueryGenBindings = { locals: new Set(), namespaces: new Set(), typeNames: new Set(), typeNamespaces: new Set() };
 
 function isQueryClientImport(file: string, sourceSpec: string): boolean {
   if (!sourceSpec.startsWith("./") && !sourceSpec.startsWith("../")) return false;
@@ -129,23 +77,29 @@ function isQueryClientImport(file: string, sourceSpec: string): boolean {
 function collectQueryGenBindings(file: string, program: AstNode, allowAmbient = false): QueryGenBindings {
   const locals = new Set<string>(allowAmbient || file === "query-client.ts" ? ["queryGenerationOf"] : []);
   const namespaces = new Set<string>();
+  const typeNames = new Set<string>(allowAmbient || file === "query-client.ts" ? ["QueryGeneration"] : []);
+  const typeNamespaces = new Set<string>();
   for (const stmt of (program.body as AstNode[] | undefined) ?? []) {
-    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue;
+    if (stmt.type !== "ImportDeclaration") continue;
     const sourceSpec = isAstNode(stmt.source) && typeof stmt.source.value === "string" ? stmt.source.value : "";
     if (!isQueryClientImport(file, sourceSpec)) continue;
     for (const spec of (stmt.specifiers as AstNode[] | undefined) ?? []) {
       if (spec.type === "ImportNamespaceSpecifier") {
         const local = isAstNode(spec.local) ? (spec.local.name as string | undefined) : undefined;
-        if (local) namespaces.add(local);
+        if (local) {
+          typeNamespaces.add(local);
+          if (stmt.importKind !== "type") namespaces.add(local);
+        }
         continue;
       }
-      if (spec.type !== "ImportSpecifier" || spec.importKind === "type") continue;
+      if (spec.type !== "ImportSpecifier") continue;
       const imported = isAstNode(spec.imported) ? ((spec.imported.name ?? spec.imported.value) as string | undefined) : undefined;
       const local = isAstNode(spec.local) ? (spec.local.name as string | undefined) : undefined;
-      if (imported === "queryGenerationOf" && local) locals.add(local);
+      if (imported === "QueryGeneration" && local) typeNames.add(local);
+      if (stmt.importKind !== "type" && spec.importKind !== "type" && imported === "queryGenerationOf" && local) locals.add(local);
     }
   }
-  return { locals, namespaces };
+  return { locals, namespaces, typeNames, typeNamespaces };
 }
 
 function isQueryGenCall(node: unknown, bindings: QueryGenBindings): boolean {
@@ -160,12 +114,24 @@ function isQueryGenCall(node: unknown, bindings: QueryGenBindings): boolean {
   return false;
 }
 
-function isQueryGenParam(param: unknown): string | null {
+function isQueryGenParam(param: unknown, bindings: QueryGenBindings): string | null {
   const node = isAstNode(param) ? param : undefined;
   if (node?.type !== "Identifier") return null;
   const ann = (node.typeAnnotation as AstNode | undefined)?.typeAnnotation as AstNode | undefined;
   const typeName = ann?.type === "TSTypeReference" ? (ann.typeName as AstNode | undefined) : undefined;
-  return typeName?.type === "Identifier" && typeName.name === "QueryGeneration" ? (node.name as string) : null;
+  if (typeName?.type === "Identifier" && bindings.typeNames.has(typeName.name as string)) return node.name as string;
+  if (
+    typeName?.type === "TSQualifiedName" &&
+    isAstNode(typeName.left) &&
+    typeName.left.type === "Identifier" &&
+    bindings.typeNamespaces.has(typeName.left.name as string) &&
+    isAstNode(typeName.right) &&
+    typeName.right.type === "Identifier" &&
+    typeName.right.name === "QueryGeneration"
+  ) {
+    return node.name as string;
+  }
+  return null;
 }
 
 function memberProp(node: unknown, names: ReadonlySet<string>): { object: string; prop: string } | null {
@@ -357,7 +323,12 @@ function trackDeclaratorBindings(
   queryGenNamespaces: Set<string>,
   genAdvancers?: Map<string, ReadonlySet<number>>,
 ): { boundGen: boolean; identifierName: string | null } {
-  const bindings: QueryGenBindings = { locals: queryGenFns, namespaces: queryGenNamespaces };
+  const bindings: QueryGenBindings = {
+    locals: queryGenFns,
+    namespaces: queryGenNamespaces,
+    typeNames: EMPTY_BINDINGS.typeNames,
+    typeNamespaces: EMPTY_BINDINGS.typeNamespaces,
+  };
   if (!isAstNode(decl.id)) return { boundGen: false, identifierName: null };
   if (decl.id.type === "Identifier") {
     const name = decl.id.name as string;
@@ -451,7 +422,7 @@ function nonMonotonicGenerationWrites(file: string, source: string): string[] {
             nextFns.delete(name);
             nextNamespaces.delete(name);
           }
-          const genParam = isQueryGenParam(p);
+          const genParam = isQueryGenParam(p, initialBindings);
           if (genParam) nextGen.add(genParam);
         }
         scanScope(current, nextGen, nextFns, nextNamespaces);
@@ -583,7 +554,12 @@ function unguardedCacheWriteViolations(file: string, source: string): string[] {
     const queryGenNamespaces = new Set(inherited.queryGenNamespaces);
     const genAdvancers = new Map(inherited.genAdvancers);
     const nonAdvancingLocals = new Set<string>();
-    const scopeBindings: QueryGenBindings = { locals: queryGenFns, namespaces: queryGenNamespaces };
+    const scopeBindings: QueryGenBindings = {
+      locals: queryGenFns,
+      namespaces: queryGenNamespaces,
+      typeNames: initialBindings.typeNames,
+      typeNamespaces: initialBindings.typeNamespaces,
+    };
     const nestedFunctions: AstNode[] = [];
     const writeHits: CacheWriteHit[] = [];
     let advancesGen = false;
@@ -712,7 +688,7 @@ function unguardedCacheWriteViolations(file: string, source: string): string[] {
           nextNamespaces.delete(name);
           nextAdvancers.delete(name);
         }
-        const genParam = isQueryGenParam(left);
+        const genParam = isQueryGenParam(left, scopeBindings);
         if (genParam) {
           nextGen.add(genParam);
         } else if (isAstNode(left) && left.type === "Identifier" && defaultVal && isQueryGenCall(defaultVal, scopeBindings)) {
@@ -988,6 +964,22 @@ describe("query cache writes share one generation per query", () => {
         ].join("\n"),
       ],
       [
+        "bad-fake-type.ts",
+        [
+          "type QueryGeneration = { gen: number };",
+          "export function save(qc: QueryClient, s: QueryGeneration, v: unknown) { s.gen += 1; qc.setQueryData(KEY, v); }",
+        ].join("\n"),
+      ],
+      [
+        "good-type-import.ts",
+        [
+          'import type { QueryGeneration as QG } from "./query-client.ts";',
+          'import type * as qcTypes from "./query-client.ts";',
+          "export function saveA(qc: QueryClient, s: QG, v: unknown) { s.gen += 1; qc.setQueryData(KEY, v); }",
+          "export function saveB(qc: QueryClient, s: qcTypes.QueryGeneration, v: unknown) { s.gen += 1; qc.setQueryData(KEY, v); }",
+        ].join("\n"),
+      ],
+      [
         "good-namespace-and-writes.ts",
         [
           'import * as qcMod from "./query-client.ts";',
@@ -1006,6 +998,10 @@ describe("query cache writes share one generation per query", () => {
       [
         "bad-fake-spec.ts",
         ["bad-fake-spec.ts:2 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"],
+      ],
+      [
+        "bad-fake-type.ts",
+        ["bad-fake-type.ts:2 writes the query cache via setQueryData without advancing queryGenerationOf in the same scope"],
       ],
       [
         "bad-gen-direction.ts",

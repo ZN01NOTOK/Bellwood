@@ -4,6 +4,12 @@ import { dirname, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import {
+  AST_EXPRESSION_WRAPPERS as WRAPPERS,
+  isAstNode,
+  unwrapExpression as unwrap,
+  type AstNode,
+} from "../../../test/ast-guard.ts";
 import * as limits from "../../shared/limits.ts";
 import { resolveHubPaths } from "../../shared/paths.ts";
 import {
@@ -57,25 +63,7 @@ const OWNER_TAG_MODULES = new Set(["src/daemon/platform/process-tag.ts", "src/da
 const OWNER_TAG_BUILDER_EXPORT = /^make[A-Z]\w*OwnerTag$/u;
 const FORBIDDEN_BUILDER_DECL = /^(?:make[A-Z]\w*OwnerTag|\w*OwnerToken)$/u;
 const OWNER_TAG_PREFILTER = /ENV_SESSION_OWNER_TAG|OwnerTag|OwnerToken|:\$\{[^}]*nonce/iu;
-const WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "TSAsExpression",
-  "TSInstantiationExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion",
-  "ChainExpression",
-]);
 const FUNC_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
-
-type AstNode = { type: string; [key: string]: unknown };
-const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
-
-function unwrap(node: unknown): AstNode | undefined {
-  let current = isAstNode(node) ? node : undefined;
-  while (current && WRAPPERS.has(current.type)) current = current.expression as AstNode | undefined;
-  return current;
-}
 
 function isIdent(node: unknown, name: string): boolean {
   const expr = unwrap(node);

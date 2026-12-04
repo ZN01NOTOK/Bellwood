@@ -33,7 +33,6 @@ it("opens the attached ledger folder in a native PTY and ends it when its PM is 
     expect(terminals.get(terminal.id)?.closeReason).toBe("pm_archived");
     await expect(terminals.open(pm.pm.id)).rejects.toMatchObject({ statusCode: 409 });
   } finally {
-    vi.restoreAllMocks();
     await terminals.shutdown();
     await processLedger.shutdown();
     db.close();
@@ -65,7 +64,6 @@ it("opens a ~ terminal in userHome for a folderless PM, preserves it across hot 
     expect(first.terminal.cwd).toBe(userHome);
     expect(first.terminal.cwd).not.toContain("pm-home");
 
-    // Hot-binding a project folder keeps the running ~ terminal alive and reusable on omitted folderId.
     ledger.hubCall(pm.sessionId, "project.create", { folder: repo });
     const mainFolder = db.get<{ id: number }>("SELECT id FROM project_folders WHERE is_main = 1")!;
     expect(terminals.get(first.terminal.id)?.status).toBe("running");
@@ -78,14 +76,20 @@ it("opens a ~ terminal in userHome for a folderless PM, preserves it across hot 
     await expect(terminals.open(pm.pm.id, { folderId: mainFolder.id })).rejects.toMatchObject({ statusCode: 409 });
 
     await terminals.end(first.terminal.id);
-    // Once a project folder is bound and no ~ shell is running, explicit folderId: null is rejected (T9) and omitted opens main folder.
     await expect(terminals.open(pm.pm.id, { folderId: null })).rejects.toMatchObject({ statusCode: 409 });
-    const bound = await terminals.open(pm.pm.id, { clientId: "bound-1" });
-    expect(bound.terminal.folderId).toBe(mainFolder.id);
-    expect(bound.terminal.cwd).toBe(repo);
-    await terminals.end(bound.terminal.id);
+    // Isolate roots-scoped cleanup from concurrent non-dumpable host processes while keeping ~ terminal reaping real.
+    const boundReap = sandboxAllowsPs()
+      ? vi.spyOn(platform, "reapTaggedProcesses").mockResolvedValue({ reapedPids: [], survivingPids: [] })
+      : undefined;
+    try {
+      const bound = await terminals.open(pm.pm.id, { clientId: "bound-1" });
+      expect(bound.terminal.folderId).toBe(mainFolder.id);
+      expect(bound.terminal.cwd).toBe(repo);
+      await terminals.end(bound.terminal.id);
+    } finally {
+      boundReap?.mockRestore();
+    }
 
-    // Archived folderless PM returns 409 even when userHome is missing on disk (archive check precedes statSync).
     const pm2 = ledger.createPm({ name: "ArchivedHome", persona: "" });
     const t2 = await terminals.open(pm2.pm.id);
     ledger.archivePm(pm2.pm.id);
@@ -93,11 +97,14 @@ it("opens a ~ terminal in userHome for a folderless PM, preserves it across hot 
     rmSync(userHome, { recursive: true, force: true });
     await expect(terminals.open(pm2.pm.id)).rejects.toMatchObject({ statusCode: 409 });
   } finally {
-    vi.restoreAllMocks();
-    await terminals.shutdown();
-    await processLedger.shutdown();
-    db.close();
-    rmSync(root, { recursive: true, force: true });
+    try {
+      await terminals.shutdown();
+    } finally {
+      vi.restoreAllMocks();
+      await processLedger.shutdown();
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 

@@ -109,9 +109,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     setDragged(saved !== null);
     const target = running
       ? terminalTargetOf(running)
-      : state.status === "running" && state.terminalId && state.target
-        ? state.target
-        : resolveNextTerminalTarget(folders, state.target);
+      : resolveNextTerminalTarget(folders, state.target);
     void open(target, running?.id ?? state.terminalId ?? undefined);
   };
   useEffect(() => {
@@ -177,10 +175,7 @@ function TerminalController({ pm, folders, readOnly, mobile, children }: Props &
     buffer.current?.send(data);
     input.current?.focus();
   };
-  const restartTarget =
-    state.phase === "error" && state.terminalId && state.target
-      ? state.target
-      : resolveNextTerminalTarget(folders, state.target);
+  const restartTarget = resolveNextTerminalTarget(folders, state.target);
   const pane = state.open && <div ref={scope} className="contents">
     <ProjectTerminalPane state={state} folders={folders} mobile={mobile} {...height}
       onResizeHeightPx={(px) => changeHeight(px, false)} onCommitHeightPx={(px) => changeHeight(px, true)}

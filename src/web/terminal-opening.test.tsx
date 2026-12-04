@@ -171,7 +171,6 @@ it("opens ~ for a folderless PM, switches to a hot-bound folder via End and swit
   expect(screen.getByText("~")).toHaveAttribute("title", "/Users/dev");
   expect(screen.queryByRole("combobox", { name: "Project folder" })).toBeNull();
 
-  // Hot-binding a folder keeps ~ running and upgrades header to Select with End and switch confirmation.
   const bound: ProjectFolder = { id: 7, projectId: 2, path: "/work/app", isMain: true, addedAt: 1, removedAt: null };
   rerender(ui([bound]));
   const trigger = screen.getByRole("combobox", { name: "Project folder" });
@@ -186,7 +185,6 @@ it("opens ~ for a folderless PM, switches to a hot-bound folder via End and swit
   await waitFor(() => expect(socket?.onmessage).toBeTypeOf("function"));
   await act(() => socket!.onmessage!(new MessageEvent("message", { data: JSON.stringify({ type: "ready", terminal: folderTerm, replay: "" }) })));
 
-  // Detaching all folders keeps old folder name on the exited pane and Restart falls back to ~.
   rerender(ui([]));
   await act(() => socket!.onmessage!(new MessageEvent("message", {
     data: JSON.stringify({ type: "exited", terminalId: "t-folder", exitCode: null, signal: "SIGTERM", reason: "folder_detached" }),

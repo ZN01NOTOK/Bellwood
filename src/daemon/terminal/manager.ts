@@ -86,8 +86,8 @@ export interface TerminalManagerOptions {
 
 export interface TerminalManager {
   /**
-   * Precondition: pmId identifies an active unarchived PM with at least one existing project folder.
-   * Postcondition: returns the PM's live terminal (reusing it when cwd matches) or spawns a new PTY within daemon concurrency caps; throws TerminalManagerError with conflict, not_found, busy, or shutting_down otherwise.
+   * Precondition: pmId identifies an active unarchived PM (with attached project folders, or folderless using the user's home directory).
+   * Postcondition: returns the PM's live terminal (reusing it when the resolved target matches) or spawns a new PTY within daemon concurrency caps; throws TerminalManagerError with conflict, not_found, busy, unavailable, or shutting_down otherwise.
    */
   open(pmId: PmId, input?: OpenTerminalRequest): Promise<OpenTerminalResponse>;
 
@@ -167,7 +167,8 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
     async open(pmId, input = {}) {
       if (closing) throw new TerminalManagerError("shutting_down", 503, "Terminal service is stopping");
       const sessions = forPm(pmId);
-      const liveTarget = sessions[0] ? terminalTargetOf(sessions[0].summary) : undefined;
+      const liveSessions = sessions.filter((s) => !s.stopping && s.summary.status === "running");
+      const liveTarget = liveSessions[0] ? terminalTargetOf(liveSessions[0].summary) : undefined;
       const requested: TerminalTarget | undefined =
         input.folderId === undefined
           ? liveTarget
@@ -181,9 +182,7 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         throw new TerminalManagerError("not_found", 404, resolved.target.kind === "home" ? "Home directory is unavailable" : "Project folder is unavailable");
       }
       const { clientId } = input;
-      const reuse = sessions.find(
-        (s) => sameTerminalTarget(terminalTargetOf(s.summary), resolved.target) && !s.stopping && s.summary.status === "running",
-      );
+      const reuse = liveSessions.find((s) => sameTerminalTarget(terminalTargetOf(s.summary), resolved.target));
       if (clientId !== undefined) {
         db.run("DELETE FROM terminal_open_requests WHERE expires_at <= ?", now());
         const receipt = db.get<{ terminal_id: string }>("SELECT terminal_id FROM terminal_open_requests WHERE pm_id = ? AND client_id = ?", pmId, clientId);

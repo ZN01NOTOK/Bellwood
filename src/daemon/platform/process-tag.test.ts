@@ -348,7 +348,6 @@ describe("session owner process tagging and reaping", () => {
       killWaitMs: 0,
       runPs: async () => {
         calls++;
-        // Empty on kill scan rounds, then reports a still-alive tagged process on the final check with unknown cwd.
         if (calls === 1) return "";
         return `  999999     1  999999   ${uid} sleep 60 ${ENV_SESSION_OWNER_TAG}=${tag}\n`;
       },

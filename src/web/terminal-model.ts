@@ -173,7 +173,7 @@ export function resolveNextTerminalTarget(
 
 export function terminalHeaderModel(state: TerminalPaneState, folders: readonly ProjectFolder[]): TerminalHeaderModel {
   if (state.target?.kind === "home") {
-    const homeLabel = state.folderName ?? "~";
+    const homeLabel = state.folderName || "~";
     const homeTitle = state.cwd ?? undefined;
     if ((state.phase === "connecting" || state.phase === "running") && folders.length > 0) {
       return {
@@ -198,11 +198,11 @@ export function terminalHeaderModel(state: TerminalPaneState, folders: readonly 
       };
     }
     if (current) return { kind: "label", label: folderLabelOf(current), title: current.path };
-    return { kind: "label", label: state.folderName ?? "", title: state.cwd ?? undefined };
+    if (state.folderName) return { kind: "label", label: state.folderName, title: state.cwd ?? undefined };
   }
-  const fallback = folders[0];
-  if (fallback) return { kind: "label", label: state.folderName ?? folderLabelOf(fallback), title: state.cwd ?? fallback.path };
-  return { kind: "label", label: state.folderName ?? "~", title: state.cwd ?? undefined };
+  const fallback = folders.find((f) => f.isMain) ?? folders[0];
+  if (fallback) return { kind: "label", label: state.folderName || folderLabelOf(fallback), title: state.cwd ?? fallback.path };
+  return { kind: "label", label: state.folderName || "~", title: state.cwd ?? undefined };
 }
 
 export function terminalExitMessage(state: Pick<TerminalPaneState, "errorMessage" | "closeReason" | "exitCode">): string {

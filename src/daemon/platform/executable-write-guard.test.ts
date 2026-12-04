@@ -15,19 +15,36 @@ const SHARED_HARNESS_FILES = [
 
 type AstNode = { type: string; [key: string]: unknown };
 const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
+const WRAPPERS = new Set([
+  "ParenthesizedExpression",
+  "ChainExpression",
+  "TSAsExpression",
+  "TSInstantiationExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
+
+function unwrap(node: unknown): AstNode | undefined {
+  let current = isAstNode(node) ? node : undefined;
+  while (current && WRAPPERS.has(current.type)) current = current.expression as AstNode | undefined;
+  return current;
+}
 
 function numericValue(node: unknown, constants: ReadonlyMap<string, number>): number | undefined {
-  if (!isAstNode(node)) return undefined;
-  if (node.type === "Literal" && typeof node.value === "number") return node.value;
-  if (node.type === "Identifier" && typeof node.name === "string") return constants.get(node.name);
+  const expr = unwrap(node);
+  if (!expr) return undefined;
+  if (expr.type === "Literal" && typeof expr.value === "number") return expr.value;
+  if (expr.type === "Identifier" && typeof expr.name === "string") return constants.get(expr.name);
   return undefined;
 }
 
 function hasShebang(node: unknown): boolean {
-  if (!isAstNode(node)) return false;
-  if (node.type === "Literal" && typeof node.value === "string") return node.value.startsWith("#!");
-  if (node.type === "TemplateLiteral") {
-    const first = (node.quasis as AstNode[] | undefined)?.[0];
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (expr.type === "Literal" && typeof expr.value === "string") return expr.value.startsWith("#!");
+  if (expr.type === "TemplateLiteral") {
+    const first = (expr.quasis as AstNode[] | undefined)?.[0];
     const cooked = isAstNode(first?.value) ? first.value.cooked : undefined;
     return typeof cooked === "string" && cooked.startsWith("#!");
   }
@@ -35,23 +52,33 @@ function hasShebang(node: unknown): boolean {
 }
 
 function calleeName(node: unknown): string | undefined {
-  if (!isAstNode(node)) return undefined;
-  if (node.type === "Identifier" && typeof node.name === "string") return node.name;
-  if (node.type === "MemberExpression" && isAstNode(node.property) && node.property.type === "Identifier") {
-    return node.property.name as string;
+  const expr = unwrap(node);
+  if (!expr) return undefined;
+  if (expr.type === "Identifier" && typeof expr.name === "string") return expr.name;
+  if (expr.type === "MemberExpression") {
+    if (!expr.computed && isAstNode(expr.property) && expr.property.type === "Identifier") {
+      return expr.property.name as string;
+    }
+    if (expr.computed) {
+      const prop = unwrap(expr.property);
+      if (prop?.type === "Literal" && typeof prop.value === "string") return prop.value;
+    }
   }
   return undefined;
 }
 
 function targetId(node: unknown): string | undefined {
-  return isAstNode(node) && node.type === "Identifier" && typeof node.name === "string" ? node.name : undefined;
+  const expr = unwrap(node);
+  return expr?.type === "Identifier" && typeof expr.name === "string" ? expr.name : undefined;
 }
 
 function modeFromWriteOptions(node: unknown, constants: ReadonlyMap<string, number>): number | undefined {
-  if (!isAstNode(node) || node.type !== "ObjectExpression") return undefined;
-  for (const prop of (node.properties as AstNode[] | undefined) ?? []) {
+  const expr = unwrap(node);
+  if (expr?.type !== "ObjectExpression") return undefined;
+  for (const prop of (expr.properties as AstNode[] | undefined) ?? []) {
     if (prop.type !== "Property" || !isAstNode(prop.key)) continue;
-    const key = prop.key.type === "Identifier" ? prop.key.name : prop.key.type === "Literal" ? prop.key.value : undefined;
+    const keyNode = prop.computed ? unwrap(prop.key) : prop.key;
+    const key = !prop.computed && keyNode?.type === "Identifier" ? keyNode.name : keyNode?.type === "Literal" ? keyNode.value : undefined;
     if (key === "mode") return numericValue(prop.value, constants);
   }
   return undefined;
@@ -79,8 +106,9 @@ export function findDirectExecutableWrites(sources: ReadonlyMap<string, string>)
       }
       if (!isAstNode(node)) return;
       if (node.type === "VariableDeclarator" && isAstNode(node.id) && node.id.type === "Identifier") {
-        if (isAstNode(node.init) && node.init.type === "Literal" && typeof node.init.value === "number") {
-          constants.set(node.id.name as string, node.init.value);
+        const init = unwrap(node.init);
+        if (init?.type === "Literal" && typeof init.value === "number") {
+          constants.set(node.id.name as string, init.value);
         }
       }
       for (const [k, v] of Object.entries(node)) {
@@ -158,6 +186,28 @@ describe("executable script write guard", () => {
       "src/daemon/bad-mode.ts: writeFileSync with executable mode 0o755",
       "src/daemon/bad-shebang.ts: chmod on written script script with mode 0o755",
       "src/daemon/bad-shebang.ts: writeFileSync with shebang script",
+    ]);
+  });
+
+  it("unwraps TS wrappers and optional chaining across callees, modes, shebangs, targets, and constants", () => {
+    const synthetic = new Map<string, string>([
+      ["src/daemon/bad-instantiated.ts", '((writeFileSync as <T>(...a: unknown[]) => void)<void>)(hook, "#!/bin/sh\\n", { mode: 0o755 });'],
+      ["src/daemon/bad-wrapped-args.ts", 'writeFileSync(hook, "#!/bin/sh\\n" as string, { mode: 0o755 as number });'],
+      ["src/daemon/bad-wrapped-shebang.ts", 'writeFileSync(hook, "#!/bin/sh\\n" as string);'],
+      ["src/daemon/bad-wrapped-opts.ts", 'writeFileSync(hook, "x", { mode: 0o755 } as const);'],
+      ["src/daemon/bad-wrapped-const-chmod.ts", 'const M = (0o755 satisfies number); writeFileSync(script as string, "x"); chmodSync(script!, M as number);'],
+      ["src/daemon/bad-optional-chain.ts", 'fs?.writeFileSync(hook, "#!/bin/sh\\n", { mode: 0o755 });'],
+      ["src/daemon/bad-paren-chain.ts", '(fs?.writeFileSync)(hook, "#!/bin/sh\\n", { mode: 0o755 });'],
+    ]);
+
+    expect(findDirectExecutableWrites(synthetic)).toEqual([
+      "src/daemon/bad-instantiated.ts: writeFileSync with executable mode 0o755",
+      "src/daemon/bad-optional-chain.ts: writeFileSync with executable mode 0o755",
+      "src/daemon/bad-paren-chain.ts: writeFileSync with executable mode 0o755",
+      "src/daemon/bad-wrapped-args.ts: writeFileSync with executable mode 0o755",
+      "src/daemon/bad-wrapped-const-chmod.ts: chmod on written script script with mode 0o755",
+      "src/daemon/bad-wrapped-opts.ts: writeFileSync with executable mode 0o755",
+      "src/daemon/bad-wrapped-shebang.ts: writeFileSync with shebang script",
     ]);
   });
 

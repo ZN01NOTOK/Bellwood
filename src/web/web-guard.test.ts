@@ -67,6 +67,22 @@ function stripComments(source: string): string {
 type AstNode = { type: string; start: number; end: number; [key: string]: unknown };
 const isAstNode = (v: unknown): v is AstNode => typeof v === "object" && v !== null && typeof (v as AstNode).type === "string";
 
+const AST_WRAPPERS = new Set([
+  "ParenthesizedExpression",
+  "ChainExpression",
+  "TSAsExpression",
+  "TSInstantiationExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+]);
+
+function unwrapAst(node: AstNode): AstNode {
+  let current = node;
+  while (AST_WRAPPERS.has(current.type)) current = current.expression as AstNode;
+  return current;
+}
+
 /**
  * 用 oxc-parser 的语法树找 setTimeout/setInterval（含 window./globalThis. 前缀）的调用，
  * 返回第二个参数是数字字面量（含 -1、`as` 断言、括号包裹）的位置。按调用节点切范围，不会像正则那样跨调用误吞。
@@ -75,25 +91,17 @@ function findNumericTimerCalls(fileName: string, source: string): { line: number
   const { program, errors } = parseSync(fileName, source);
   if (errors.length > 0) throw new Error(`${fileName} 解析失败：${errors[0]!.message}`);
   const hits: { line: number; text: string }[] = [];
-  const timerName = (callee: AstNode): string => {
+  const timerName = (rawCallee: AstNode): string => {
+    const callee = unwrapAst(rawCallee);
     if (callee.type === "Identifier") return callee.name as string;
     if (callee.type === "MemberExpression" && (callee.property as AstNode).type === "Identifier") return (callee.property as AstNode).name as string;
     return "";
   };
-  const isNumeric = (node: AstNode): boolean => {
-    switch (node.type) {
-      case "Literal":
-        return typeof node.value === "number";
-      case "UnaryExpression":
-        return isNumeric(node.argument as AstNode);
-      case "ParenthesizedExpression":
-      case "TSAsExpression":
-      case "TSNonNullExpression":
-      case "TSSatisfiesExpression":
-        return isNumeric(node.expression as AstNode);
-      default:
-        return false;
-    }
+  const isNumeric = (rawNode: AstNode): boolean => {
+    const node = unwrapAst(rawNode);
+    if (node.type === "Literal") return typeof node.value === "number";
+    if (node.type === "UnaryExpression") return isNumeric(node.argument as AstNode);
+    return false;
   };
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(visit);
@@ -424,8 +432,9 @@ function parseCssAnimations(file: string, rawCss: string): { keyframes: Map<stri
   return { keyframes, infiniteRefs };
 }
 
-function staticStringValue(node: AstNode | undefined): string | null {
-  if (node === undefined) return null;
+function staticStringValue(rawNode: AstNode | undefined): string | null {
+  if (rawNode === undefined) return null;
+  const node = unwrapAst(rawNode);
   if (node.type === "Literal" && typeof node.value === "string") return node.value;
   if (node.type === "TemplateLiteral" && (node.expressions as unknown[]).length === 0) {
     return (node.quasis as AstNode[]).map((q) => (q.value as { raw: string; cooked?: string }).cooked ?? (q.value as { raw: string }).raw).join("");
@@ -566,6 +575,10 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
       return;
     }
     if (!isAstNode(node)) return;
+    if (AST_WRAPPERS.has(node.type)) {
+      collectStrings(node.expression, out);
+      return;
+    }
     if (node.type === "Literal" && typeof node.value === "string") {
       out.push(node.value);
       return;
@@ -674,8 +687,10 @@ describe("web-guard：src/web 代码守卫", () => {
       window.setInterval(tick, 1_000);
       setTimeout(fn, -1);
       setTimeout(() => { inner(); }, 5 as number);
+      ((setTimeout as <T>(...args: unknown[]) => number)<void>)(fn, 25);
+      (window?.setTimeout)(fn, 25);
     `;
-    expect(findNumericTimerCalls("a.ts", bad).map((h) => h.line)).toEqual([2, 3, 4, 5]);
+    expect(findNumericTimerCalls("a.ts", bad).map((h) => h.line)).toEqual([2, 3, 4, 5, 6, 7]);
   });
 
   it("非测试、非注释代码里不写死单家厂商名（含全部已接入厂商字面量）", () => {

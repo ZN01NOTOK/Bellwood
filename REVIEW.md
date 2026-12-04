@@ -43,7 +43,7 @@ Use the [per-fix, second-occurrence and nightly maintenance policy](docs/review-
 
 Before a PR that changes any path below can merge into `main`, its head commit needs a `bellwood/review` status of `success`. After the independent verdict on that head is `PASS`, the Project Manager posts the status with `node scripts/post-review-stamp.ts <PR> --sha <HEAD_SHA> [--account <login>]`. Branch protection requires this status. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `bellwood/review` as `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries it when the head is the clean merge of the previous stamped head and `main` and the PR patch has the same changes. Otherwise, when the patch id still matches the verdict SHA ([a verdict covers a patch](docs/review-and-merge.md#independent-verdict)), the Project Manager posts the stamp on the new head without a new verdict. Patterns match like `Trigger:` patterns.
 
-- Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/launch.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
+- Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
 - Ledger storage and schema: `src/daemon/store/**`, `migrations/**`
 - Device trust, relay, and Feishu: `src/daemon/mesh/**`, `src/relay/**`, `src/daemon/feishu/**`
@@ -54,11 +54,11 @@ Before a PR that changes any path below can merge into `main`, its head commit n
 
 ### Worker sandboxes keep the data directory out of reach
 
-Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/launch.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
+Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 
-Check: Normal and read-only Workers still cannot read `state/` (tokens, keys, the database, memory, logs, backups, other sessions' launch directories), `~/.npmrc`, or `run/admin.sock`, on macOS, Linux `bwrap`, and Windows alike. Keep `dataDirDenied` static (never split `state/` into per-launch sibling listings that miss sessions or backups created later). Expand `~/` and match Windows env var names case-insensitively on overridden vendor config paths, and reject symlinks, hardlinks (`nlink > 1`), and `secretGlobs` when snapshotting read-only files outside `state/`. If the deny list cannot be built, or if MXC is unavailable for an outer read-only sandbox on Windows, the launch fails closed (`osSandboxed: false`) instead of running degraded or without the deny list, and callers forward `baseEnv` to sandbox preparation. Read-only probes and Workers keep package caches and logs inside the session temp directory while resolving the same npm installation as native `npx` on PATH. Run `src/shared/write-scope.test.ts`, and keep Linux `bwrap` or Windows cloud jobs green.
+Check: Normal and read-only Workers cannot read `state/`, `~/.npmrc`, or `run/admin.sock` on macOS, Linux `bwrap`, or Windows. Keep `dataDirDenied` static (never split `state/` into per-launch sibling listings). Resolve symlinks, missing tails, and dangling links before `scopeAllowsWrite` or `extraReadable` checks so links to `state/` cannot enter writable prompts or carve exceptions out of `state/`. Expand `~/` and match Windows env var names case-insensitively on overridden config paths; reject symlinks, hardlinks (`nlink > 1`), and `secretGlobs` when snapshotting read-only files outside `state/`. Fail closed (`osSandboxed: false`) when the deny list cannot be built or Windows MXC is unavailable, forward `baseEnv` to sandbox preparation, and align sandbox prompt boundary text with actual OS vs `vendor_native` enforcement and effective writable `addDirs`. Keep read-only package caches and logs inside the session temp dir while resolving the same npm installation as native `npx` on PATH. Run `src/shared/write-scope.test.ts` and keep Linux `bwrap` and Windows CI green.
 
-Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588
+Seen in: `c2806c41`/`18936aa8`, `c6eb1731`/`638516a7`, #497, #539, #560, #573, #576, #588, #602
 
 ### Vendor launch arguments never widen the permission tier
 
@@ -86,11 +86,11 @@ Seen in: `c69b3b94`, `d23209c2`/`796273fe`, `e5b55fa6`, `2bdf6ff9`/`3ecff0d4`, `
 
 ### Restart recovery finishes what the last run left
 
-Trigger: `src/daemon/daemon.ts`, `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/sessions.ts`, `src/daemon/ledger/turn-completions.ts`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/schedules.ts`, `src/daemon/session-tmp.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/process-ledger.ts`, `src/daemon/quota/**`, `src/daemon/store/session-store.ts`, `src/daemon/terminal/**`
+Trigger: `src/daemon/daemon.ts`, `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/sessions.ts`, `src/daemon/ledger/turn-completions.ts`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/schedules.ts`, `src/daemon/session-tmp.ts`, `src/daemon/session-tmp-paths.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/process-ledger.ts`, `src/daemon/quota/**`, `src/daemon/store/session-store.ts`, `src/daemon/terminal/**`
 
-Check: Anything the next daemon run needs to finish, deduplicate, or clean up this run's work (a pending receipt, a background wait, an active client-id dedupe window, a process tag nonce, a temp-dir prefix) is persisted or derived from the data directory, never minted fresh on each start. Startup recovery settles every pending record, not one batch or page, before timers, schedules, or new sessions start. Recovery does not re-enqueue dependent work (such as `session.send`) while a prerequisite prep action (such as `worktree.create` or `worktree.sync`) is unfinished, and replaying a prep action after a mid-step crash is idempotent. A test restarts the daemon mid-operation and shows the work completes, preserves its active dedupe window, or reaps its leftovers. For partial quota updates, compare active windows and deadlines before and after reopening the same database.
+Check: Persist or derive from the data directory everything the next run needs to finish, deduplicate, or reap this run's work (receipts, waits, active client-id dedupe windows, tag nonces, temp-dir prefixes), never minting it fresh on startup. Settle every pending record (including stranded queued/in-flight messages on ended Workers), not a single batch, before starting timers, schedules, or sessions. Do not re-enqueue dependent work (such as `session.send`) while prep actions (`worktree.create`, `worktree.sync`) remain unfinished, and keep prep replay idempotent. Test restarting mid-operation, and for partial quota updates compare active windows and deadlines across a database reopen.
 
-Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549
+Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
 
 ### Database transactions stay synchronous
 
@@ -102,7 +102,7 @@ Seen in: #34, #369
 
 ### Caches key on identity, have a limit, and retry failures soon
 
-Trigger: `src/daemon/commands-catalog.ts`, `src/daemon/driver/model-catalog.ts`, `src/daemon/skill-files.ts`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/platform/win32/**`, `src/daemon/quota/**`, `src/shared/paths.ts`, `src/shared/limits.ts`, `src/web/*-model.ts`
+Trigger: `src/daemon/commands-catalog.ts`, `src/daemon/driver/model-catalog.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/skill-files.ts`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/platform/win32/**`, `src/daemon/quota/**`, `src/shared/paths.ts`, `src/web/*-model.ts`
 
 Check: Trace each cache key to the identity of its source, including replacement during an in-flight read. Check the size limit and whether a failed or empty lookup uses the short retry backoff. Apply the [cache bounds](AGENTS.md#caches-and-state-bounds) to new entries.
 
@@ -118,7 +118,7 @@ Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #508, #523, #573
 
 ### Front-end selectors return stable references
 
-Trigger: `src/web/App.tsx`, `src/web/selectors.ts`, `src/web/shell-model.ts`, `src/web/device-hub.ts`, `src/web/**/use*.ts`, `src/web/**/use*.tsx`
+Trigger: `src/web/App.tsx`, `src/web/selectors.ts`, `src/web/shell-model.ts`, `src/web/device-hub.ts`, `src/web/*-model.ts`, `src/web/**/use*.ts`, `src/web/**/use*.tsx`
 
 Check: With unchanged inputs, follow references from selectors and JSX slots through pane wrappers to memoized children. Check that a background Worker pulse leaves unrelated components idle and that changed inputs invalidate the cached result.
 
@@ -126,27 +126,27 @@ Seen in: `43d70fad`, `473db164`, `0fc0e181`, `f52e5e95`, `9dd20f40`, #541
 
 ### Stale in-flight requests never overwrite newer state or navigation
 
-Trigger: `src/web/**`, `src/daemon/actions/**`, `src/daemon/handlers.ts`, `src/daemon/mesh/**`, `src/daemon/peers/**`
+Trigger: `src/web/**`, `src/daemon/actions/**`, `src/daemon/handlers.ts`, `src/daemon/mesh/**`, `src/daemon/peers/**`, `src/daemon/worktree-cleanup.ts`
 
-Check: Trace web query cache writes through `queryGenerationOf` or `guardedQueryFn`, verifying that refresh, save, invalidation, and retry advance or validate the same generation even when stale data returns. For async UI continuations (scroll jumps, `onClose`/`onDone`, `window.open`, focus restore), recheck that the target item, device, tab, and surface are still active before mutating UI or triggering side effects, and cancel orphaned flows on leave or unmount. On the daemon and peer proxies, claim the invalidation or generation token *before* awaiting upstream calls, recheck session, peer, target liveness, and `flowId` before committing or tearing down state, never let a stale or rejected (4xx/5xx) action tear down a newer flow, and serialize actions or protocol handlers that share a target.
+Check: Verify that every web query refresh, invalidation, retry, and `save`, `.setQueryData`, or `.setQueriesData` path advances or validates the matching `queryGenerationOf` key for the exact query it updates, including multi-cache writes and conditional branches. `src/web/query-write-guard.test.ts` enforces only that each non-legacy cache-writing scope advances a generation, not key matching or branch coverage. In async UI callbacks and continuations (mutation `onSuccess`/`onError`, scroll jumps, `onClose`/`onDone`, `window.open`, focus restore), recheck component liveness, active target (`device`, `projectId`, `roleId`, `owner`), and a monotonic sheet/open instance id rather than just entity keys after close-and-reopen, and cancel orphaned flows or pending navigations on leave, unmount, or `<Activity mode="hidden">` effect cleanup. On daemons and peer proxies, claim generation or invalidation tokens before awaiting upstream calls, advance cutoff watermarks even when no bridge is currently bound, check terminal phase before retiring from response fallbacks, recheck session/peer/flow liveness before committing or tearing down state, and serialize handlers sharing a target.
 
-Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593
+Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, #410, #491, #551, #592, #593, #594, #600, #605
 
 ### Interface changes come with a real-browser render
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: Inspect the changed screen at wide and narrow widths and across font scales (`Default` and `XL`) against the [UI standard](docs/ui-standard.md) in a real-browser render of the isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Verify that dynamic labels, long unbreakable filenames or versions (`overflow-wrap: anywhere` or `min-w-0 truncate`), counts, dialogs, narrow-header grids (`minmax(0, 1fr)`), split-pane thresholds at `XL` scale, and hit targets do not clip or overlap even without horizontal overflow, that focus indicators stay visible, and that mounting an async panel or closing a drawer does not steal focus from another active input. For scroll-follow or virtual-list changes, check initial send, small upward scroll or key navigation, jump targets, and window resize on both Chromium and WebKit.
+Check: Inspect the changed screen at wide and narrow widths and at `Default` and `XL` font scales against the [UI standard](docs/ui-standard.md) in a real-browser render of an isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Check that dynamic labels, realistic multi-digit IDs, unbreakable filenames/versions, narrow-header grids (`minmax(0, 1fr)`), and split-pane thresholds at `XL` never clip or overlap, destructive or submit controls never sit inside or overlap the primary click/tap center of a card or toggle, focus rings stay visible, async mounts or drawer closes do not steal focus, and disclosure/expansion states reset as specified in `docs/ui-standard.md`. For scroll-follow, virtual-list, or single-scroll changes, verify initial send, small upward scroll or key navigation, input focus not resetting scroll, jump targets, and resize on Chromium and WebKit.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #590, #593
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608
 
 ### A rewrite keeps what the old code guaranteed
 
 Trigger: `src/web/**`
 
-Check: When a PR replaces, moves, or rebuilds a component, hook, or layout path, every guarantee of the old version survives or the PR body names it as intentionally dropped: fallbacks for unknown values (such as an unknown vendor), read-only and archived states, unsaved-draft guards across every navigation surface (including persistent top bars), return-target and preview navigation across route changes, existing actions (such as a diff view), scroll-follow contracts, and the performance limits its guards enforced. Trace affected assertions in sibling suites when a contract changes. Replace deleted tests and guards with equivalent coverage for every retained guarantee. Bringing back a technique that a guard banned comes with before and after numbers showing that the regression the guard blocked does not return.
+Check: When replacing, moving, or rebuilding a component, hook, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), desktop/mobile breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `docs/ui-standard.md`, sibling test assertions/names, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #594
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594
 
 ### Feishu operations route through transport.ts and settle error and replay state
 
@@ -182,11 +182,11 @@ Seen in: `01ec18ad`, `9c3254de`, #541
 
 ### Detached child processes and temp dirs stay inside the session boundary
 
-Trigger: `src/daemon/launch.ts`, `src/daemon/handlers.ts`, `src/daemon/setup/**`, `src/daemon/driver/**`, `src/daemon/terminal/**`, `src/daemon/git/branches.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/session-tmp.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/resources/**`, `scripts/**`, `src/daemon/git/relay-carry.ts`
+Trigger: `src/daemon/launch.ts`, `src/daemon/handlers.ts`, `src/daemon/setup/**`, `src/daemon/driver/**`, `src/daemon/terminal/**`, `src/daemon/git/branches.ts`, `src/daemon/platform/process-tag.ts`, `src/daemon/platform/win32/fs-safe.ts`, `src/daemon/session-tmp.ts`, `src/daemon/session-tmp-paths.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/resources/**`, `scripts/**`, `src/daemon/git/relay-carry.ts`
 
-Check: Trace each detached descendant to its session tag, private temp directory and, on Windows, its kill-on-close job. Recovery must distinguish data directories across restarts. Reap only verified session-owned objects, recheck identity at deletion, and distinguish an absent repository from a failed scan when settling cleanup decisions. For git cleanup, verify merge evidence survives reverts and custom merge drivers without executing repository code. Surface failures and retained dirty worktrees to the user.
+Check: Trace each detached descendant to its session tag, private temp dir, and Windows kill-on-close job. Recovery must distinguish data directories across restarts. Reap only verified session-owned targets: strip POSIX trailing slashes before `lstatSync` (trailing `/` follows symlinks), avoid `existsSync` pre-checks that skip dangling symlinks past symlink guards, recheck identity at deletion, and distinguish an absent repo from a failed scan. For git cleanup, verify merge evidence survives reverts and custom merge drivers without running repo code, and surface failures or dirty worktrees to the user.
 
-Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`12815bc8`, `e3da4c13`, #497, #523, #536, #549
+Seen in: `600067d6`, `60e0ab75`, `ac55c10f`, `ba599181`/`ea9ff72f`, `ba599181`/`12815bc8`, `e3da4c13`, #497, #523, #536, #549, #598, #600
 
 ### Launch fingerprints stay stable across unrelated sessions and background edits
 
@@ -194,11 +194,11 @@ Trigger: `src/daemon/launch.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/dri
 
 Check: Verify that every input hashed into `launchFingerprint` (prompt prefix, settings, skills, `readonlyPolicy`, `dataDirDenied`) depends only on this session's own configuration, never on sibling sessions, directory listings under `state/`, or routine background edits (such as memory or external plugin updates) that would kill and relaunch live sessions on the next `deliverNext`.
 
-Seen in: #434, #573
+Seen in: #434, #573, #602
 
 ### Text shipped to agents holds in any project
 
-Trigger: `src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/project-catalog/prompt.ts`, `src/daemon/handover/**`, `src/daemon/ledger/**`, `src/shared/review.ts`, `src/shared/task-graph-skill.ts`, `src/shared/worker.ts`, `src/hub/**`, `src/vendors/*/spec.ts`, `src/vendors/*/handover.ts`, `src/vendors/*/driver.ts`
+Trigger: `src/daemon/prompt.ts`, `src/daemon/router/prompt.ts`, `src/daemon/project-catalog/prompt.ts`, `src/daemon/handover/**`, `src/daemon/ledger/**`, `src/shared/hub-manual.ts`, `src/shared/review.ts`, `src/shared/task-graph-skill.ts`, `src/shared/worker.ts`, `src/hub/**`, `src/vendors/*/spec.ts`, `src/vendors/*/handover.ts`, `src/vendors/*/driver.ts`
 
 Check: Read changed agent-facing instructions as a user of another toolchain, shell, or project with no git or CI. Check that each prerequisite is explicit and examples leave other supported workflows possible. Keep unconditional Bellwood development rules in the repository instructions.
 
@@ -208,33 +208,33 @@ Seen in: `2ede7cc6`, `7eaeea84`, #402
 
 Trigger: `src/web/**`, `src/daemon/**`
 
-Check: Code that decides whether a request, retry, or round has finished, or which request or round an event, row, or snapshot belongs to, matches an id or monotonic sequence that the request or writer carries and every result echoes: the HTTP reply, change events, and snapshots. It never infers the answer from timestamps such as `updatedAt`, from change `seq`, from display or error text equality (where distinct failures share the same message), from versions or counters the page assigns itself, or from whether the reply or the event arrived first. A request the user can repeat carries a client-generated id that the daemon accepts once and rejects on repeat across retries, close, and daemon restarts while its window is active. Tests cover the result arriving before the HTTP reply, after it, and through a resync that returns unchanged data. Ordering guards on cache writes and in-flight continuations follow "Stale in-flight requests never overwrite newer state or navigation" instead.
+Check: Match request, retry, restart-epoch, and round outcomes by an id or monotonic causal sequence carried by the request or writer and echoed by every HTTP reply, event, and snapshot. Never infer recency or ownership from timestamps (`updatedAt`), change `seq`, display/error text equality, unordered random IDs across restarts, client-local counters, or arrival order. Repeatable requests carry a client-generated id rejected on repeat across retries, close, and restarts while active. Test arrival before reply, after reply, and unchanged resync. Ordering of cache writes and UI continuations follows "Stale in-flight requests never overwrite newer state or navigation".
 
-Seen in: #449, #453, #514, #549, #581, #583
+Seen in: #449, #453, #514, #549, #581, #583, #592
 
 ### PM-owned queues and background jobs handle archive, unarchive, and owner teardown
 
-Trigger: `src/daemon/ledger/persona.ts`, `src/daemon/ledger/schedules.ts`, `src/daemon/ledger/task-graphs/**`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/pm-*.ts`
+Trigger: `src/daemon/ledger/persona.ts`, `src/daemon/ledger/schedules.ts`, `src/daemon/ledger/memory-audit-loop.ts`, `src/daemon/ledger/task-graphs/**`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/pm-*.ts`
 
-Check: Every ledger-backed queue, schedule, or background runner owned by a PM, task graph, or Worker excludes archived PMs from selection, ordering, and wakeups. When `archivePm` aborts in-flight background work, it leaves a clean resumable state (such as restoring `next_run_at`) so `unarchivePm` does not leave the item stuck. When a parent task graph finishes or cancels or a Worker ends, child background work bound to it closes in the same transaction instead of continuing to poll or hold quota. Tests cover archiving while active or queued, unarchiving afterward, and finishing or cancelling the owning graph or Worker.
+Check: Every ledger-backed queue, schedule, or background runner owned by a PM, task graph, or Worker excludes archived PMs from selection, ordering, and wakeups. When `archivePm` aborts in-flight background work, leave a resumable state (such as restoring `next_run_at`) so `unarchivePm` does not stall. When a parent task graph finishes or cancels or a Worker ends, close bound background work in the same transaction. Test archiving while active or queued, unarchiving afterward, and owner teardown.
 
 Seen in: `59358e6e`, #497
 
 ### Ledger state invariants hold across every transition and reader path
 
-Trigger: `src/daemon/ledger/**`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`
+Trigger: `src/daemon/ledger/**`, `src/daemon/handlers.ts`, `src/shared/pm-agenda.ts`, `src/daemon/first-run-pm.ts`, `src/daemon/agent-api/server.ts`, `test/eval/facts.ts`
 
-Check: When a PR adds or tightens a ledger state rule (such as slot admission, `notStarted` message queueing, watch suppression, memory reconciliation, or seat-kind gating between `side_chat` and task `worker`), list every sibling transition and reader path over that state and verify none bypasses it. Prefer one shared helper, predicate, or SQLite trigger over duplicating the condition across callers (such as auto-dispatch vs resume, sandbox approval, decision, or `worker send`; `onWorktreeCreated` vs `worktreeSyncedIn`; `launch-context.ts` vs `workers/queries.ts`; or `pmAgendaOf` SQL ordering vs `agendaLinesOf` and `isPmAgendaItemOpen`).
+Check: When adding or tightening a ledger state rule (slot admission, pre-start message queueing, watch suppression, steer cancellation/failure handoff, cleanup readiness, or `side_chat` vs task `worker` gating), list every sibling transition, error/early-return exit, and reader path over that state (including eval idle-check SQL) and verify none bypasses it. Share one helper, predicate, or SQLite trigger instead of duplicating conditions across callers.
 
-Seen in: `59358e6e`, #491, #497, #494, #502, #509, #541, #573
+Seen in: `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607
 
 ### Later events never overwrite an earlier stop, failure, or source classification
 
-Trigger: `src/daemon/ledger/workers/**`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/quota/**`, `src/vendors/_common/acp/**`, `src/vendors/*/driver.ts`, `src/vendors/*/protocol.ts`
+Trigger: `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/quota/**`, `src/vendors/_common/acp/**`, `src/vendors/*/driver.ts`, `src/vendors/*/protocol.ts`
 
-Check: Trace state that records why a turn stopped or failed, where a persisted entry originated, or which quota/auth errors remain active on a bucket across trailing and interleaved events (a tool completion between or after text chunks of the same message, `max_tokens`, shutdown or crash after a user stop, or a later model read of a user-sourced item). Verify that a later event never clears or overwrites an earlier classification before settlement, while a newer bucket transition clears only the state it supersedes (for example a fresh quota or rate-limit clears an older `auth_failed` on the same bucket, whereas short-window recovery preserves a still-active long-window rejection).
+Check: Trace stop/failure causes, persisted item provenance, steer-cancel notes, and per-bucket quota/auth state across trailing and interleaved events (tool completions between text chunks, `max_tokens`, trailing driver events on already-ended Workers, shutdown/crash or manual Stop after a steer or user stop, or later reads of user-sourced items). Verify later events never clear or resurrect superseded state before settlement, while newer bucket transitions clear only what they supersede (fresh quota/rate-limit clears older `auth_failed`, while short-window recovery preserves an active long-window rejection).
 
-Seen in: #480, #505, #519, #561, #579
+Seen in: #480, #505, #519, #561, #579, #600, #607
 
 ### Vendor drivers and test doubles match the real CLI contract
 
@@ -248,9 +248,9 @@ Seen in: #386, #501, #504, #537, #572, #576, #584
 
 Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`
 
-Check: When a PR changes a guard, verify a negative control in a fixture or a temporary copy of the guarded input. For example, remove the actual copy step from a packaging script or remove the index from the actual query. A matching comment, a second copy of the query, a keyword elsewhere in the document, a regex crossing `}` block boundaries (parse balanced blocks or AST instead), filesystem iteration order, or asserting only after a catch-all `settle()`/`runControl` pass must not make the guard pass. Retiring a manual review rule requires a negative control showing automated tests fail when the guarded default or behavior breaks. For checks over a growing release or evidence history, also try appending a valid record.
+Check: When changing a guard or regression test, run a negative control on a fixture or temporary copy of the guarded input (for example removing the copy step, index, or inspected branch) and verify each guarded branch fails in isolation rather than being masked by another branch or a catch-all `settle()`/`runControl` pass. Comments, duplicated queries, keywords elsewhere, regexes crossing `}` block boundaries (use balanced parsing or AST), filesystem order, or un-unwrapped TS wrappers (`TSInstantiationExpression`) and import/namespace aliases must not bypass an AST guard. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded. For growing release or evidence histories, also test appending a valid record.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601
 
 ### A passing verification result identifies the check that ran
 

@@ -228,10 +228,18 @@ it("ends the running folder terminal when all folders are detached and falls bac
     const projectId = (created.data as { project: { id: number } }).project.id;
     const first = await terminals.open(pm.pm.id);
     expect(first.terminal.folderId).not.toBeNull();
+    const closed = new Promise<void>((resolve) => {
+      expect(terminals.attach(first.terminal.id, {
+        bufferedAmount: 0, readyState: 1, send() {}, close() { resolve(); },
+        onMessage: () => () => {}, onClose: () => () => {},
+      })).toBe(true);
+    });
 
     db.run("UPDATE project_folders SET is_main = 0, removed_at = ? WHERE project_id = ?", Date.now(), projectId);
     onChangeListener?.({ seq: 999, type: "folders.updated", data: { projectId, folders: [] } });
-    await expect.poll(() => terminals.get(first.terminal.id)?.closeReason).toBe("folder_detached");
+    await closed;
+    expect(terminals.get(first.terminal.id)?.closeReason).toBe("folder_detached");
+    await expect.poll(() => terminals.activeTagIds().size, { timeout: 10_000 }).toBe(0);
 
     const next = await terminals.open(pm.pm.id);
     expect(next.reused).toBe(false);

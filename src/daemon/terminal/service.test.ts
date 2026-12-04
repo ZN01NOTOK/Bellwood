@@ -92,8 +92,16 @@ it("opens a ~ terminal in userHome for a folderless PM, preserves it across hot 
 
     const pm2 = ledger.createPm({ name: "ArchivedHome", persona: "" });
     const t2 = await terminals.open(pm2.pm.id);
+    const closed = new Promise<void>((resolve) => {
+      expect(terminals.attach(t2.terminal.id, {
+        bufferedAmount: 0, readyState: 1, send() {}, close() { resolve(); },
+        onMessage: () => () => {}, onClose: () => () => {},
+      })).toBe(true);
+    });
     ledger.archivePm(pm2.pm.id);
-    await expect.poll(() => terminals.get(t2.terminal.id)?.closeReason).toBe("pm_archived");
+    await closed;
+    expect(terminals.get(t2.terminal.id)?.closeReason).toBe("pm_archived");
+    await expect.poll(() => terminals.activeTagIds().size, { timeout: 10_000 }).toBe(0);
     rmSync(userHome, { recursive: true, force: true });
     await expect(terminals.open(pm2.pm.id)).rejects.toMatchObject({ statusCode: 409 });
   } finally {

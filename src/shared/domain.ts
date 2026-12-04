@@ -134,7 +134,7 @@ export type WorkerWorkspace = (typeof WORKER_WORKSPACES)[number];
 
 export interface WorkerRecord {
   id: WorkerId;
-  projectId: ProjectId;
+  projectId: ProjectId | null;
   pmId: PmId;
   pmConversationId: ConversationId;
   workerConversationId: ConversationId;

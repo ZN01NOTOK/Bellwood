@@ -514,6 +514,7 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     const projectlessCtx = (vendor: LaunchContext["vendor"]): LaunchContext => ({
       ...sideChatCtx(vendor, 1),
       project: null,
+      worker: { ...sideChatCtx(vendor, 1).worker!, projectId: null },
     });
 
     let sid = 200;

@@ -191,6 +191,7 @@ describe("派活：在 worktree 里干（主文件夹是有提交的 git 仓库�
       pmId: lin.pmId,
       pmConversationId: lin.conversationId,
       workerConversationId: expect.any(Number),
+      kind: "task",
       title: "修 X",
       task: "把 X 修好，测试要过",
       model: "claude-haiku-5-5",

@@ -20,6 +20,11 @@ import { notStarted, taskDedupeKey, toReportMessage } from "./text.ts";
 import { clearMaxTime, startMaxTime, turnTimeoutOf } from "./timers.ts";
 import type { ReportMessageRow, WorkersCtx } from "./types.ts";
 
+function requireWorkerProjectId(worker: WorkerDbRow): number {
+  if (worker.project_id === null) throw new Error(`worktree worker #${worker.id} is missing project_id`);
+  return worker.project_id;
+}
+
 function refreshPendingReviewBranch(w: WorkersCtx, workerId: WorkerId, path: string, previous: string, branch: string): void {
   w.write((p) => {
     w.db.run(
@@ -59,16 +64,17 @@ export function getWorktreeTask(w: WorkersCtx, workerId: WorkerId): WorktreeTask
     refreshPendingReviewBranch(w, workerId, worktreePath, review.branch, plan.branch);
     reviewBranch = plan.branch;
   }
+  const projectId = requireWorkerProjectId(worker);
   return {
     workerId,
     sessionId: workerSession(w, workerId).id,
-    repo: mainFolderOf(w, worker.project_id),
+    repo: mainFolderOf(w, projectId),
     worktreePath,
     checkout: reviewBranch !== undefined
       ? { kind: "review", branch: reviewBranch, ...expectedField }
       : { kind: "branch", branch: worker.branch!, ...(plan?.kind === "fork" ? { base: plan.baseBranch, ...expectedField } : {}) },
     status: worker.status as WorktreeTask["status"],
-    setupCommand: projectRow(w, worker.project_id).setup_command,
+    setupCommand: projectRow(w, projectId).setup_command,
   };
 }
 
@@ -104,7 +110,7 @@ export function enqueueWorkspacePrepIn(w: WorkersCtx, p: Pending, worker: Worker
     return;
   }
   w.enqueue(p, { type: "worktree.create", params: { workerId: worker.id } });
-  w.projects.syncSessionFolders(projectRow(w, worker.project_id));
+  w.projects.syncSessionFolders(projectRow(w, requireWorkerProjectId(worker)));
 }
 
 /** base_commit stays null until the sync finished, so an already-started Worker gets null and nothing runs twice. */
@@ -115,7 +121,7 @@ export function getWorktreeSyncTask(w: WorkersCtx, workerId: WorkerId): Worktree
   if (!worker.branch || !worker.worktree_path) return null;
   return {
     kind: "sync",
-    repo: mainFolderOf(w, worker.project_id),
+    repo: mainFolderOf(w, requireWorkerProjectId(worker)),
     worktreePath: worker.worktree_path,
     branch: worker.branch,
     expected: w.options.taskGraphs?.workerGraphUpstreamCommit(workerId) ?? null,
@@ -227,7 +233,7 @@ export function getReviewVerifyTask(w: WorkersCtx, workerId: WorkerId): { repo: 
   const worker = workerRow(w, workerId);
   const review = worker === null || worker.status === "ended" ? null : parseReviewTarget(worker.review_json);
   if (review === null || review.snapshot === null) return null;
-  return { repo: mainFolderOf(w, worker!.project_id), branch: review.branch, snapshot: review.snapshot };
+  return { repo: mainFolderOf(w, requireWorkerProjectId(worker!)), branch: review.branch, snapshot: review.snapshot };
 }
 
 function reviewVerifiedIn(w: WorkersCtx, p: Pending, params: ReviewVerifyParams, result: ReviewVerifyResult): void {

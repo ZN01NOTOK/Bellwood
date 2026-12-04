@@ -422,6 +422,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       deviceName: () => device.name,
       knownCommands: (session) => parts.commands?.cached(session) ?? null,
       pmHomeRoot: paths.pmHomeDir,
+      sideChatHomeDir: paths.sideChatHomeDir,
       personasDir: paths.personasDir,
       pmMemoryDir,
       roleMemoryDir,

@@ -131,6 +131,7 @@ export interface LedgerOptions {
   readonlyKernelSandboxed?: LedgerContextOptions["readonlyKernelSandboxed"];
   workerPlatform?: NodeJS.Platform;
   pmHomeRoot: string;
+  sideChatHomeDir?: string;
   personasDir?: string;
   pmMemoryDir?: string;
   roleMemoryDir?: string;
@@ -161,6 +162,7 @@ export interface LedgerOptions {
 function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: string): LedgerFiles {
   return {
     pmHomeRoot: options.pmHomeRoot,
+    sideChatHomeDir: options.sideChatHomeDir ?? join(dataHome, "side-chat-home"),
     personasDir: options.personasDir,
     pmMemoryDir: options.pmMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "pm-memory") : undefined),
     roleMemoryDir: options.roleMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "role-memory") : undefined),
@@ -532,7 +534,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
     turns,
     workerRoles,
-    worktreesDir: files.worktreesDir, platform: options.workerPlatform,
+    worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs,
     userBlockers,

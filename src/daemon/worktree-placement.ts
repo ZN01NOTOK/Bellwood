@@ -33,8 +33,8 @@ export function createWorktreePlacementResolver(deps: {
           : {}),
       });
       if (normalizePathForComparison(selected.root) !== normalizePathForComparison(worktreesDir)) {
-        const projectRow = db.get<{ project_id: number }>("SELECT project_id FROM workers WHERE id = ?", workerId);
-        if (projectRow) {
+        const projectRow = db.get<{ project_id: number | null }>("SELECT project_id FROM workers WHERE id = ?", workerId);
+        if (projectRow?.project_id != null) {
           const actualProjDir = projectWorktreesDir(selected.root, projectRow.project_id);
           const defaultProjDir = projectWorktreesDir(worktreesDir, projectRow.project_id);
           ensureProjectWorktreeBridge(defaultProjDir, actualProjDir);

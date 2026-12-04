@@ -94,6 +94,7 @@ export interface LedgerContext {
 
 export interface LedgerFiles {
   pmHomeRoot: string;
+  sideChatHomeDir: string;
   personasDir: string | undefined;
   pmMemoryDir?: string;
   roleMemoryDir?: string;

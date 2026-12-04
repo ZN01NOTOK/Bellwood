@@ -10,7 +10,6 @@ export interface PartitionedActiveWorkers {
 export interface MoveDraftToSideChatEligibility {
   pmBusy: boolean;
   hasDraft: boolean;
-  hasProject: boolean;
   archived: boolean;
   readOnly: boolean;
   openSideChatCount: number;
@@ -36,5 +35,5 @@ export function openSideChatsOfPm(state: HubState, pmId: PmId): readonly WorkerE
 }
 
 export function canMoveDraftToSideChat(input: MoveDraftToSideChatEligibility): boolean {
-  return input.pmBusy && input.hasDraft && input.hasProject && !input.archived && !input.readOnly && input.openSideChatCount < MAX_OPEN_SIDE_CHATS_PER_PM;
+  return input.pmBusy && input.hasDraft && !input.archived && !input.readOnly && input.openSideChatCount < MAX_OPEN_SIDE_CHATS_PER_PM;
 }

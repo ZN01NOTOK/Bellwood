@@ -87,12 +87,11 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
     expect(open).toHaveLength(1);
   });
 
-  it("S1/S12: gates busy-composer draft handoff on PM busy state, draft content, project presence, and open cap", () => {
+  it("S1/S12: gates busy-composer draft handoff on PM busy state, draft content, archive/read-only state, and open cap without requiring a project", () => {
     expect(
       canMoveDraftToSideChat({
         pmBusy: true,
         hasDraft: true,
-        hasProject: true,
         archived: false,
         readOnly: false,
         openSideChatCount: 0,
@@ -102,7 +101,6 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
       canMoveDraftToSideChat({
         pmBusy: false,
         hasDraft: true,
-        hasProject: true,
         archived: false,
         readOnly: false,
         openSideChatCount: 0,
@@ -112,7 +110,15 @@ describe("side chat web acceptance scenarios (pre-implementation failing)", () =
       canMoveDraftToSideChat({
         pmBusy: true,
         hasDraft: true,
-        hasProject: true,
+        archived: true,
+        readOnly: false,
+        openSideChatCount: 0,
+      }),
+    ).toBe(false);
+    expect(
+      canMoveDraftToSideChat({
+        pmBusy: true,
+        hasDraft: true,
         archived: false,
         readOnly: false,
         openSideChatCount: MAX_OPEN_SIDE_CHATS_PER_PM,

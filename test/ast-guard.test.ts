@@ -185,7 +185,7 @@ describe("ast-guard helpers", () => {
     ]);
   });
 
-  it("enforces shared AST expression unwrapping across every oxc-parser guard in the repo", () => {
+  it("forbids inline AST wrapper sets, comparisons, and branches across oxc-parser guards in the repo", () => {
     expect(findInlineAstWrapperGuards(collectRepoTsSources())).toEqual([]);
   });
 

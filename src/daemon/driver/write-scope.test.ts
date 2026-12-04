@@ -255,6 +255,7 @@ describe("seatbeltProfile", () => {
         '(allow file-read* (subpath "/Users/u/.agent-hub/worktrees"))',
         '(allow file-read* (subpath "/Users/u/.agent-hub/uploads"))',
         '(allow file-read* (subpath "/Users/u/.agent-hub/tools"))',
+        '(allow file-read* (subpath "/Users/u/.agent-hub/side-chat-home"))',
         '(allow file-read* (subpath "/Users/u/.agent-hub/run/bin"))',
         '(allow file-read* (literal "/Users/u/.agent-hub/run/hub.sock"))',
         '(deny network-outbound (regex #"^/Users/u/\\.agent-hub/"))',
@@ -320,7 +321,14 @@ describe("数据目录读边界：seatbelt 与 bwrap 规则（纯函数）", () 
   const dataDir = "/Users/u/.agent-hub";
   const launchDir = `${dataDir}/state/launch/7`;
   const own = `${dataDir}/worktrees/1/2`;
-  const readable = [`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/run/bin`, launchDir];
+  const readable = [
+    `${dataDir}/worktrees`,
+    `${dataDir}/uploads`,
+    `${dataDir}/tools`,
+    `${dataDir}/side-chat-home`,
+    `${dataDir}/run/bin`,
+    launchDir,
+  ];
   const scoped = () => workerWriteScope({ role: "worker", dataDir, cwd: own, launchDir })!;
   const readScope = { dataDir, readable, connectable: [`${dataDir}/run/hub.sock`] };
   const boundaryRules = [

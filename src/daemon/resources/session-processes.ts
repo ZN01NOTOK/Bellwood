@@ -1,6 +1,7 @@
 // Invariant: automatic reaping only stops a session's descendants that run inside that session's own folders; anything else it started stays running until the user decides in Resources.
 import type { SessionId } from "../../shared/domain.ts";
 import {
+  parseTerminalOwnerTag,
   reapTaggedProcesses,
   runsInsideRoots,
   scanTaggedProcesses,
@@ -93,7 +94,7 @@ export function createSessionProcessReaper(options: SessionProcessReaperOptions)
       return found.flatMap((proc): SessionProcess[] => {
         const sessionId = parseSessionIdFromTag(proc.tag);
         if (sessionId !== null && activeSessionIds.has(sessionId)) return [];
-        const terminalId = parseIdFromTag(proc.tag, /^term([1-9]\d*):/);
+        const terminalId = parseTerminalOwnerTag(proc.tag)?.terminalId ?? null;
         if (terminalId !== null && options.activeTerminalTags?.().has(terminalId)) return [];
         const watchId = parseWatchIdFromTag(proc.tag);
         if (watchId !== null && runningWatchIds.has(watchId)) return [];

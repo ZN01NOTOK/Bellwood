@@ -142,7 +142,7 @@ export const Conversation = memo(function Conversation({
   const source = useMemo(() => conversationSource(id, client.url, isPm ? HUB_COMPOSER_COMMANDS : undefined), [id, client, isPm]);
   const messages = useMemo(() => visibleMessages(view.messages), [view.messages]);
   const archived = entry.pm?.archivedAt != null;
-  const sideChatPm = isPm && entry.project && !archived ? entry.pm?.id ?? null : null;
+  const sideChatPm = isPm && !archived ? entry.pm?.id ?? null : null;
   const { guard } = useUnsavedGuard();
   const { submit, busy, error } = useSideChatSend(onSideChatSend);
   const move = useCallback(async () => {

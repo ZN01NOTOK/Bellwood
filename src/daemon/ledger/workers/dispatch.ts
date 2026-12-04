@@ -77,6 +77,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
   const workspace = probe.isRepoWithCommit ? "worktree" : "main";
 
   const worker = insertWorkerRowsIn(w, p, {
+    kind: "task",
     pmId: input.pmId,
     project,
     title,
@@ -90,7 +91,13 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
     reviewJson: newReviewJson(plan),
     role: resolvedRole,
   });
-  const session = insertWorkerSessionIn(w, p, worker, card, { vendor, ...effective });
+  const session = insertWorkerSessionIn(
+    w,
+    p,
+    worker,
+    { cwd: worker.worktree_path ?? card.mainFolder, addDirs: worker.workspace === "worktree" ? [] : card.otherFolders },
+    { vendor, ...effective },
+  );
 
   const baseRecord = toWorkerRecord(worker);
   const workerRecord = resolvedRole === null ? baseRecord : { ...baseRecord, roleName: resolvedRole.name };

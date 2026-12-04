@@ -133,6 +133,35 @@ describe("terminal ui-server routes, auth, CSRF, and mesh scope (T7, T8, T9, T12
     });
     expect(res.statusCode).toBe(400);
     expect(stub.open).not.toHaveBeenCalled();
+
+    const extra = await app.inject({
+      method: "POST",
+      url: API_PATHS.pmTerminals(1),
+      headers: { host: HOST, cookie, origin: `http://${HOST}` },
+      payload: { target: "home" },
+    });
+    expect(extra.statusCode).toBe(400);
+    expect(stub.open).not.toHaveBeenCalled();
+  });
+
+  it("accepts omitted folderId and explicit null folderId for home-scoped terminal requests", async () => {
+    const omitted = await app.inject({
+      method: "POST",
+      url: API_PATHS.pmTerminals(1),
+      headers: { host: HOST, cookie, origin: `http://${HOST}` },
+      payload: { clientId: "home-omit" },
+    });
+    expect(omitted.statusCode).toBe(200);
+    expect(stub.open).toHaveBeenCalledWith(1, { clientId: "home-omit" });
+
+    const explicitNull = await app.inject({
+      method: "POST",
+      url: API_PATHS.pmTerminals(1),
+      headers: { host: HOST, cookie, origin: `http://${HOST}` },
+      payload: { folderId: null, clientId: "home-null" },
+    });
+    expect(explicitNull.statusCode).toBe(200);
+    expect(stub.open).toHaveBeenCalledWith(1, { folderId: null, clientId: "home-null" });
   });
 
   it("maps TerminalManagerError busy (429) and conflict (409) to typed API responses (T7, T9)", async () => {

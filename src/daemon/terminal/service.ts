@@ -1,12 +1,20 @@
+import { homedir } from "node:os";
 import { basename } from "node:path";
 import type { Ledger } from "../../shared/index.ts";
 import { ENV_SESSION_OWNER_TAG, TERMINAL_REAP_RETRY_MS } from "../../shared/limits.ts";
-import { createDefaultPtyDriver, scanTaggedProcesses, reapTaggedProcesses, runsInsideRoots } from "../platform/index.ts";
+import { createDefaultPtyDriver, parseTerminalOwnerTag, scanTaggedProcesses, reapTaggedProcesses, runsInsideRoots } from "../platform/index.ts";
 import type { ProcessLedger } from "../process-ledger.ts";
 import type { Db } from "../store/index.ts";
-import { createTerminalManager, TerminalManagerError } from "./manager.ts";
+import { createTerminalManager, TerminalManagerError, type TerminalReapScope } from "./manager.ts";
 
-export async function startProjectTerminals(db: Db, ledger: Ledger, processLedger: ProcessLedger, tagNonce: string, log: (line: string) => void) {
+export async function startProjectTerminals(
+  db: Db,
+  ledger: Ledger,
+  processLedger: ProcessLedger,
+  tagNonce: string,
+  log: (line: string) => void,
+  userHome: string = homedir(),
+) {
   let retry: NodeJS.Timeout | undefined;
   let recovery: Promise<void> | undefined;
   let closing = false;
@@ -21,15 +29,18 @@ export async function startProjectTerminals(db: Db, ledger: Ledger, processLedge
     log(error instanceof Error ? error.message : String(error));
     scheduleRetry();
   }
-  const reapTagged = async (tag: string, roots: readonly string[]) => {
+  const reapTagged = async (tag: string, scope: TerminalReapScope) => {
     let incomplete = false;
-    const result = await reapTaggedProcesses(tag, {
-      individualPids: true,
-      select: (proc) => runsInsideRoots(proc, roots),
-      onUnreadableEnvironment(_pid, cwd) {
-        if (cwd === null || runsInsideRoots({ cwd }, roots)) incomplete = true;
-      },
-    });
+    const result =
+      scope.kind === "roots"
+        ? await reapTaggedProcesses(tag, {
+            individualPids: true,
+            select: (proc) => runsInsideRoots(proc, scope.roots),
+            onUnreadableEnvironment(_pid, cwd) {
+              if (cwd === null || runsInsideRoots({ cwd }, scope.roots)) incomplete = true;
+            },
+          })
+        : await reapTaggedProcesses(tag, { individualPids: true });
     if (!incomplete && !result.scanFailed && !result.uncheckedCwd && !result.survivingPids.length) return;
     scheduleRetry();
     if (result.scanFailed) throw new Error("Terminal cleanup could not read the process table");
@@ -45,24 +56,54 @@ export async function startProjectTerminals(db: Db, ledger: Ledger, processLedge
     if (!stale) throw new Error("Terminal recovery could not read the process table");
     const active = manager.activeTagIds();
     for (const tag of new Set(stale.map((proc) => proc.tag))) {
-      const match = /^term([1-9]\d*):([1-9]\d*):/.exec(tag);
-      if (!match || active.has(Number(match[1]))) continue;
-      const row = db.get<{ path: string }>("SELECT path FROM project_folders WHERE id = ?", Number(match[2]));
-      if (row) await reapTagged(tag, [row.path]).catch(onFailure);
+      const parsed = parseTerminalOwnerTag(tag);
+      if (!parsed || active.has(parsed.terminalId)) continue;
+      if (parsed.scope?.kind === "folder") {
+        const row = db.get<{ path: string }>("SELECT path FROM project_folders WHERE id = ?", parsed.scope.folderId);
+        if (row) await reapTagged(tag, { kind: "roots", roots: [row.path] }).catch(onFailure);
+      } else if (parsed.scope?.kind === "home") {
+        await reapTagged(tag, { kind: "exclusive_tag" }).catch(onFailure);
+      }
     }
     if (incomplete) throw new Error("Terminal recovery could not verify all process environments");
   }
   const manager = createTerminalManager({
     db,
-    folders: {
-      resolve(pmId, folderId) {
-        const row = db.get<{ folderId: number; cwd: string; archived: number | null; removed: number | null }>(
-          `SELECT f.id AS folderId, f.path AS cwd, a.archived_at AS archived, f.removed_at AS removed
-           FROM project_folders f JOIN projects p ON p.id = f.project_id LEFT JOIN pm_archives a ON a.pm_id = p.pm_id
-           WHERE p.pm_id = ? AND ((? IS NULL AND f.removed_at IS NULL) OR f.id = ?)
-           ORDER BY f.is_main DESC, f.id LIMIT 1`, pmId, folderId ?? null, folderId ?? null);
-        if (row && row.removed !== null) throw new TerminalManagerError("conflict", 409, "Project folder was detached");
-        return row ? { pmId, ...row, folderName: basename(row.cwd), archived: row.archived !== null } : null;
+    targets: {
+      resolve(pmId, requested, opts) {
+        const pm = db.get<{ id: number; archived: number | null }>(
+          "SELECT p.id, a.archived_at AS archived FROM pms p LEFT JOIN pm_archives a ON a.pm_id = p.id WHERE p.id = ?",
+          pmId,
+        );
+        if (!pm) return null;
+        const archived = pm.archived !== null;
+        if (requested?.kind === "folder") {
+          const row = db.get<{ folderId: number; cwd: string; removed: number | null }>(
+            `SELECT f.id AS folderId, f.path AS cwd, f.removed_at AS removed
+             FROM project_folders f JOIN projects p ON p.id = f.project_id
+             WHERE p.pm_id = ? AND f.id = ? LIMIT 1`,
+            pmId,
+            requested.folderId,
+          );
+          if (!row) return null;
+          if (row.removed !== null) throw new TerminalManagerError("conflict", 409, "Project folder was detached");
+          return { pmId, target: { kind: "folder", folderId: row.folderId }, folderName: basename(row.cwd), cwd: row.cwd, archived };
+        }
+        const activeMain = db.get<{ folderId: number; cwd: string }>(
+          `SELECT f.id AS folderId, f.path AS cwd
+           FROM project_folders f JOIN projects p ON p.id = f.project_id
+           WHERE p.pm_id = ? AND p.status = 'active' AND f.removed_at IS NULL
+           ORDER BY f.is_main DESC, f.id LIMIT 1`,
+          pmId,
+        );
+        if (requested?.kind === "home") {
+          if (activeMain && !opts?.allowExistingHome) throw new TerminalManagerError("conflict", 409, "Project folder is attached");
+          return { pmId, target: { kind: "home" }, folderName: "~", cwd: userHome, archived };
+        }
+        if (activeMain) {
+          return { pmId, target: { kind: "folder", folderId: activeMain.folderId }, folderName: basename(activeMain.cwd), cwd: activeMain.cwd, archived };
+        }
+        return { pmId, target: { kind: "home" }, folderName: "~", cwd: userHome, archived };
       },
     },
     ptyDriver: createDefaultPtyDriver(), tagNonce, processLedger, reapTagged, log,
@@ -77,7 +118,9 @@ export async function startProjectTerminals(db: Db, ledger: Ledger, processLedge
       const { projectId, folders } = change.data;
       const pm = db.get<{ pm_id: number }>("SELECT pm_id FROM projects WHERE id = ?", projectId);
       for (const t of pm ? manager.list(pm.pm_id) : []) {
-        if (t.status === "running" && !folders.some((f) => f.id === t.folderId)) void manager.onFolderDetached(t.pmId, t.folderId).catch((err) => log(String(err)));
+        if (t.status === "running" && t.folderId !== null && !folders.some((f) => f.id === t.folderId)) {
+          void manager.onFolderDetached(t.pmId, t.folderId).catch((err) => log(String(err)));
+        }
       }
     }
   });

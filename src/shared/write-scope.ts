@@ -32,7 +32,7 @@ export interface DataDirReadScope {
   connectable: string[];
 }
 
-export const DATA_DIR_READABLE_ENTRIES: readonly string[] = ["worktrees", "uploads", "tools"];
+export const DATA_DIR_READABLE_ENTRIES: readonly string[] = ["worktrees", "uploads", "tools", "side-chat-home"];
 export const RUN_DIR_READABLE_ENTRIES: readonly string[] = ["bin"];
 export const RUN_DIR_CONNECTABLE_ENTRIES: readonly string[] = ["hub.sock"];
 
@@ -58,6 +58,7 @@ export function dataDirReadScope(input: { dataDir: string; launchDir?: string; e
 
 export function workerWriteScope(input: {
   role: AgentRole;
+  readonly?: boolean;
   dataDir: string;
   protectedRoots?: readonly string[];
   deniedRoots?: readonly string[];
@@ -108,7 +109,7 @@ export function workerWriteScope(input: {
     protectedRoots: roots,
     ...(deniedRoots.length > 0 ? { deniedRoots } : {}),
     ...(isolatedReadDir === undefined ? {} : { isolatedReadDir }),
-    writableDirs: insideAnyRoot ? [cwd] : [],
+    writableDirs: input.readonly ? [] : insideAnyRoot ? [cwd] : [],
     readScope: dataDirReadScope({
       dataDir,
       ...(input.launchDir === undefined ? {} : { launchDir: input.launchDir }),

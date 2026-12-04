@@ -62,6 +62,24 @@ describe("workerWriteScope", () => {
     expect(commandMayWriteOutsideScope(`cd /d ${ownWt}\\src && echo x > a.txt`, winScope, ownWt, winHome)).toBe(false);
   });
 
+  it("readonly: true 永远不把 dataDir 内的 cwd（如 side-chat-home 或只读 worktree）放进 writableDirs", () => {
+    const sideChatHome = `${dataDir}/side-chat-home`;
+    const roSideChat = workerWriteScope({ role: "worker", readonly: true, dataDir, cwd: sideChatHome, launchDir: `${dataDir}/state/launch/7` })!;
+    expect(roSideChat.writableDirs).toEqual([]);
+    expect(scopeAllowsWrite(roSideChat, `${sideChatHome}/pwn.txt`, sideChatHome, home)).toBe(false);
+    expect(roSideChat.readScope.readable.filter((p) => p === sideChatHome)).toEqual([sideChatHome]);
+
+    const roWt = workerWriteScope({ role: "worker", readonly: true, dataDir, cwd })!;
+    expect(roWt.writableDirs).toEqual([]);
+    expect(scopeAllowsWrite(roWt, `${cwd}/pwn.txt`, cwd, home)).toBe(false);
+
+    const winDataDir = "C:\\Users\\alice\\.agent-hub";
+    const winSideChatHome = `${winDataDir}\\side-chat-home`;
+    const winRo = workerWriteScope({ role: "worker", readonly: true, dataDir: winDataDir, cwd: winSideChatHome })!;
+    expect(winRo.writableDirs).toEqual([]);
+    expect(scopeAllowsWrite(winRo, `${winSideChatHome}\\pwn.txt`, winSideChatHome, "C:\\Users\\alice")).toBe(false);
+  });
+
   it("deniedRoots（如侧聊记忆副本根）永不可写，即使 cwd 落在其中也不放行", () => {
     const scmemRoot = "/private/tmp/bw-scmem-1234567890";
     const scoped = workerWriteScope({ role: "worker", dataDir, cwd, deniedRoots: [scmemRoot] })!;
@@ -75,10 +93,10 @@ describe("workerWriteScope", () => {
 describe("workerWriteScope：数据目录读边界（readScope）", () => {
   const launchDir = `${dataDir}/state/launch/7`;
 
-  it("整个数据目录禁读，只放行 worktrees、uploads、tools、run/bin 与这次会话自己的启动目录；只能连 run/hub.sock", () => {
+  it("整个数据目录禁读，只放行 worktrees、uploads、tools、side-chat-home、run/bin 与这次会话自己的启动目录；只能连 run/hub.sock", () => {
     expect(workerWriteScope({ role: "worker", dataDir, cwd, launchDir })?.readScope).toEqual({
       dataDir,
-      readable: [`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/run/bin`, launchDir],
+      readable: [`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/side-chat-home`, `${dataDir}/run/bin`, launchDir],
       connectable: [`${dataDir}/run/hub.sock`],
     });
   });
@@ -86,7 +104,7 @@ describe("workerWriteScope：数据目录读边界（readScope）", () => {
   it("cwd、addDirs 落在禁读区里的（总助的 state/router-home）单独放行；在放行项下面、数据目录外面的不重复列", () => {
     const routerHome = `${dataDir}/state/router-home`;
     const scoped = workerWriteScope({ role: "worker", dataDir, cwd: routerHome, launchDir, addDirs: [`${dataDir}/worktrees/1`, "/Users/u/code/app"] });
-    expect(scoped?.readScope.readable).toEqual([`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/run/bin`, launchDir, routerHome]);
+    expect(scoped?.readScope.readable).toEqual([`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/side-chat-home`, `${dataDir}/run/bin`, launchDir, routerHome]);
   });
 
   it("Windows 路径照样按反斜杠拼", () => {

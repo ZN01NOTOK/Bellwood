@@ -16,7 +16,9 @@ const RUNNING_STATE: TerminalPaneState = {
   phase: "running",
   pmId: 1,
   terminalId: "term-1",
-  folderId: 101,
+  target: { kind: "folder", folderId: 101 },
+  folderName: "harborpay",
+  cwd: "/Users/alex/work/harborpay",
   status: "running",
   exitCode: null,
   signal: null,
@@ -206,5 +208,86 @@ describe("ProjectTerminalPane desktop inline bottom pane and 390x844 mobile shee
     expect(onInput).toHaveBeenLastCalledWith("\x1b");
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders static ~ header with cwd tooltip when folderless, upgrades to Select on hot-bound folder, and retains detached folder name on exit", () => {
+    const homeRunning: TerminalPaneState = {
+      ...RUNNING_STATE,
+      target: { kind: "home" },
+      folderName: "~",
+      cwd: "/Users/alex",
+    };
+    const { rerender } = render(
+      <ProjectTerminalPane
+        state={homeRunning}
+        folders={[]}
+        mobile={false}
+        heightPx={280}
+        minHeightPx={166}
+        maxHeightPx={520}
+        outputLines={["~ $ pwd", "/Users/alex"]}
+        onResizeHeightPx={vi.fn()}
+        onCommitHeightPx={vi.fn()}
+        onResetHeight={vi.fn()}
+        onHide={vi.fn()}
+        onEnd={vi.fn()}
+        onRestart={vi.fn()}
+        onClear={vi.fn()}
+        onSelectFolder={vi.fn()}
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: "Project folder" })).toBeNull();
+    const tilde = screen.getByText("~");
+    expect(tilde).toHaveAttribute("title", "/Users/alex");
+
+    rerender(
+      <ProjectTerminalPane
+        state={homeRunning}
+        folders={[FOLDERS[0]!]}
+        mobile={false}
+        heightPx={280}
+        minHeightPx={166}
+        maxHeightPx={520}
+        outputLines={["~ $ pwd"]}
+        onResizeHeightPx={vi.fn()}
+        onCommitHeightPx={vi.fn()}
+        onResetHeight={vi.fn()}
+        onHide={vi.fn()}
+        onEnd={vi.fn()}
+        onRestart={vi.fn()}
+        onClear={vi.fn()}
+        onSelectFolder={vi.fn()}
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("combobox", { name: "Project folder" })).toHaveTextContent("~");
+
+    rerender(
+      <ProjectTerminalPane
+        state={{ ...RUNNING_STATE, phase: "exited", status: "exited", closeReason: "folder_detached" }}
+        folders={[]}
+        mobile={false}
+        heightPx={280}
+        minHeightPx={166}
+        maxHeightPx={520}
+        outputLines={[]}
+        onResizeHeightPx={vi.fn()}
+        onCommitHeightPx={vi.fn()}
+        onResetHeight={vi.fn()}
+        onHide={vi.fn()}
+        onEnd={vi.fn()}
+        onRestart={vi.fn()}
+        onClear={vi.fn()}
+        onSelectFolder={vi.fn()}
+        onInput={vi.fn()}
+        onResize={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: "Project folder" })).toBeNull();
+    expect(screen.getByText("harborpay")).toHaveAttribute("title", "/Users/alex/work/harborpay");
+    expect(screen.getByText("Project folder was detached")).toBeInTheDocument();
   });
 });

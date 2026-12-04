@@ -482,7 +482,7 @@ export const Composer = memo(function Composer({
           </Button>
           {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <div className={ACTIONS_CLASS}>
-            {sideChat && <BusyDraftSideChatButton visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent, hasProject: true,
+            {sideChat && <BusyDraftSideChatButton visible={canMoveDraftToSideChat({ pmBusy: sideChat.pmBusy, hasDraft: hasContent,
               archived: false, readOnly: disabled, openSideChatCount: sideChat.openCount })} disabled={!canSend || picking || sideChat.busy} onMoveDraftToSideChat={sideChat.move} />}
             {showStop ? (
               <StopButton stop={stop} />

@@ -285,6 +285,10 @@ describe("数据目录", () => {
     expect(paths.uiTokenFile).toBe("/tmp/x/state/ui-token");
     expect(paths.launchDir).toBe("/tmp/x/state/launch");
     expect(paths.pmHomeDir).toBe("/tmp/x/pm-home");
+    expect(paths.sideChatHomeDir).toBe("/tmp/x/side-chat-home");
+    expect(resolveHubPaths({ AGENT_HUB_HOME: "C:\\Users\\a\\.agent-hub" }, "C:\\Users\\a", { platform: "win32" }).sideChatHomeDir).toBe(
+      "C:\\Users\\a\\.agent-hub\\side-chat-home",
+    );
   });
 
   it("聊天框上传的文件放在 uploads/，不放进项目文件夹", () => {

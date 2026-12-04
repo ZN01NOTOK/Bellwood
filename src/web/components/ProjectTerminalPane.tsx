@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { cn } from "../lib/utils.ts";
 import { HEADER_ICON, HEADER_TOOL_CLASS, TERMINAL_PANE_KEY_STEP_PX } from "../limits.ts";
 import type { ProjectFolder, TerminalDimensions } from "../../shared/index.ts";
-import { shouldForwardEscapeToTerminal, type TerminalPaneState, type TerminalTriggerState } from "../terminal-model.ts";
+import { shouldForwardEscapeToTerminal, terminalExitMessage, terminalHeaderModel, type TerminalPaneState, type TerminalTriggerState } from "../terminal-model.ts";
 
 export interface ProjectTerminalTriggerProps {
   readonly state: TerminalTriggerState;
@@ -74,15 +74,14 @@ function HeightHandle(p: ProjectTerminalPaneProps) {
 }
 
 function TerminalHeader(p: ProjectTerminalPaneProps) {
-  const folder = p.folders.find((f) => f.id === p.state.folderId) ?? p.folders[0];
-  const name = (f: ProjectFolder) => f.path.split(/[\\/]/).filter(Boolean).at(-1) ?? f.path;
+  const header = terminalHeaderModel(p.state, p.folders);
   return <div className={cn("flex shrink-0 items-center gap-3 border-b border-border bg-panel px-4", p.mobile ? "h-14" : "h-9")}>
     <Terminal {...HEADER_ICON} className={`${HEADER_ICON.className} shrink-0`} />
-    {p.folders.length > 1 && folder ?
-      <Select value={String(folder.id)} onValueChange={(id) => p.onSelectFolder(Number(id))}>
+    {header.kind === "select" ?
+      <Select value={header.selectedKey} onValueChange={(value) => { if (value !== "home") p.onSelectFolder(Number(value)); }}>
         <SelectTrigger variant="plain" aria-label="Project folder"><SelectValue /></SelectTrigger>
-        <SelectContent>{p.folders.map((f) => <SelectItem key={f.id} value={String(f.id)}>{name(f)}</SelectItem>)}</SelectContent>
-      </Select> : <span title={folder?.path} className="min-w-0 truncate text-minor font-semibold">{folder && name(folder)}</span>}
+        <SelectContent>{header.options.map((opt) => <SelectItem key={opt.key} value={opt.key} title={opt.title}>{opt.label}</SelectItem>)}</SelectContent>
+      </Select> : <span title={header.title} className="min-w-0 truncate text-minor font-semibold">{header.label}</span>}
     {p.state.phase === "connecting" && <span className="truncate text-xs text-muted-foreground">Connectingâ€¦</span>}
     <div className="ml-auto flex shrink-0 items-center gap-2">
       {!p.mobile && <button className="info-action" onClick={p.onClear}>Clear</button>}
@@ -96,7 +95,7 @@ const ACCESSORY_KEYS = [["Ctrl+C", "\x03"], ["Tab", "\t"], ["Esc", "\x1b"], ["â†
 
 export function ProjectTerminalPane(p: ProjectTerminalPaneProps): ReactElement | null {
   if (!p.state.open) return null;
-  const { phase, exitCode, errorMessage } = p.state;
+  const { phase, exitCode } = p.state;
   const recovery = phase === "exited" || phase === "disconnected" || phase === "error";
   const contents = <>
     <div data-terminal-surface className="relative min-h-0 min-w-0 flex-1 overflow-hidden px-3 py-2">
@@ -104,7 +103,7 @@ export function ProjectTerminalPane(p: ProjectTerminalPaneProps): ReactElement |
     </div>
     {recovery && <div role="status" className={cn("flex shrink-0 items-center gap-2 border-t border-border px-4 py-2 text-minor", phase === "exited" && exitCode === 0 ? "bg-background" : "bg-danger-soft")}>
       <CircleAlert className="size-4 shrink-0" />
-      <span className="flex-1">{errorMessage ?? (exitCode === null ? "Shell exited" : `Shell exited with code ${exitCode}`)}</span>
+      <span className="flex-1">{terminalExitMessage(p.state)}</span>
       <Button size="sm" onClick={p.onRestart}>{phase === "error" ? "Retry" : "Restart"}</Button>
     </div>}
     {p.mobile && <div className="flex shrink-0 gap-1.5 border-t border-border bg-background px-2 py-1.5">

@@ -34,9 +34,10 @@ import { createProcessLedger } from "../process-ledger.ts";
 import {
   createTerminalManager,
   TerminalManagerError,
-  type ResolvedTerminalFolder,
-  type TerminalFolderResolver,
+  type ResolvedTerminalTarget,
+  type TerminalReapScope,
   type TerminalSocket,
+  type TerminalTargetResolver,
 } from "./manager.ts";
 
 class FakePtyProcess implements PtyProcess {
@@ -223,9 +224,9 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
   let projectDirA: string;
   let projectDirB: string;
   let ptyDriver: FakePtyDriver;
-  let reapedTags: Array<{ tag: string; roots: readonly string[] }>;
-  let folderMap: Map<number, ResolvedTerminalFolder>;
-  let resolver: TerminalFolderResolver;
+  let reapedTags: Array<{ tag: string; scope: TerminalReapScope }>;
+  let targetMap: Map<number, ResolvedTerminalTarget>;
+  let resolver: TerminalTargetResolver;
 
   beforeEach(() => {
     db = openTestDb();
@@ -234,19 +235,23 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     projectDirB = mkdtempSync(join(tmpDir, "proj-b-"));
     ptyDriver = new FakePtyDriver();
     reapedTags = [];
-    folderMap = new Map<number, ResolvedTerminalFolder>([
-      [1, { pmId: 1, folderId: 101, folderName: "harborpay", cwd: projectDirA, archived: false }],
-      [2, { pmId: 2, folderId: 102, folderName: "blog", cwd: projectDirB, archived: false }],
-      [3, { pmId: 3, folderId: 103, folderName: "paper", cwd: projectDirA, archived: false }],
-      [4, { pmId: 4, folderId: 104, folderName: "media", cwd: projectDirA, archived: false }],
-      [5, { pmId: 5, folderId: 105, folderName: "extra", cwd: projectDirA, archived: false }],
-      [6, { pmId: 6, folderId: 106, folderName: "archived-proj", cwd: projectDirA, archived: true }],
+    targetMap = new Map<number, ResolvedTerminalTarget>([
+      [1, { pmId: 1, target: { kind: "folder", folderId: 101 }, folderName: "harborpay", cwd: projectDirA, archived: false }],
+      [2, { pmId: 2, target: { kind: "folder", folderId: 102 }, folderName: "blog", cwd: projectDirB, archived: false }],
+      [3, { pmId: 3, target: { kind: "folder", folderId: 103 }, folderName: "paper", cwd: projectDirA, archived: false }],
+      [4, { pmId: 4, target: { kind: "folder", folderId: 104 }, folderName: "media", cwd: projectDirA, archived: false }],
+      [5, { pmId: 5, target: { kind: "folder", folderId: 105 }, folderName: "extra", cwd: projectDirA, archived: false }],
+      [6, { pmId: 6, target: { kind: "folder", folderId: 106 }, folderName: "archived-proj", cwd: projectDirA, archived: true }],
+      [7, { pmId: 7, target: { kind: "home" }, folderName: "~", cwd: tmpDir, archived: false }],
     ]);
     resolver = {
-      resolve: (pmId, folderId) => {
-        const entry = folderMap.get(pmId) ?? null;
+      resolve: (pmId, requested) => {
+        const entry = targetMap.get(pmId) ?? null;
         if (entry === null) return null;
-        if (folderId !== undefined && entry.folderId !== folderId) return null;
+        if (requested !== undefined) {
+          if (requested.kind !== entry.target.kind) return null;
+          if (requested.kind === "folder" && entry.target.kind === "folder" && requested.folderId !== entry.target.folderId) return null;
+        }
         return entry;
       },
     };
@@ -266,12 +271,12 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     });
     const manager = createTerminalManager({
       db,
-      folders: resolver,
+      targets: resolver,
       ptyDriver,
       tagNonce: "boot99",
       processLedger: ledger,
-      reapTagged: async (tag, roots) => {
-        reapedTags.push({ tag, roots });
+      reapTagged: async (tag, scope) => {
+        reapedTags.push({ tag, scope });
       },
     });
 
@@ -306,7 +311,7 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
   it("enforces daemon-wide concurrency cap, scrollback ring cap, and backpressure pause/resume (T7)", async () => {
     const manager = createTerminalManager({
       db,
-      folders: resolver,
+      targets: resolver,
       ptyDriver,
       tagNonce: "boot99",
       maxConcurrent: TERMINAL_MAX_CONCURRENT,
@@ -347,12 +352,12 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     vi.useFakeTimers();
     const manager = createTerminalManager({
       db,
-      folders: resolver,
+      targets: resolver,
       ptyDriver,
       tagNonce: "boot99",
       idleTtlMs: TERMINAL_IDLE_TTL_MS,
-      reapTagged: async (tag, roots) => {
-        reapedTags.push({ tag, roots });
+      reapTagged: async (tag, scope) => {
+        reapedTags.push({ tag, scope });
       },
     });
 
@@ -382,5 +387,90 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     expect(manager.activeTagIds().size).toBe(0);
     expect(openedD.terminal.id).toBeTruthy();
     await expect(manager.open(4)).rejects.toMatchObject({ code: "shutting_down", statusCode: 503 });
+  });
+
+  it("tags home-scoped terminals with :home: and reaps them via exclusive_tag", async () => {
+    const manager = createTerminalManager({
+      db,
+      targets: resolver,
+      ptyDriver,
+      tagNonce: "boot99",
+      reapTagged: async (tag, scope) => {
+        reapedTags.push({ tag, scope });
+      },
+    });
+    const opened = await manager.open(7);
+    expect(opened.terminal.folderId).toBeNull();
+    expect(opened.terminal.folderName).toBe("~");
+    expect(opened.terminal.cwd).toBe(tmpDir);
+    expect(ptyDriver.spawned[0]!.spawnOptions.env[ENV_SESSION_OWNER_TAG]).toMatch(/^term[1-9]\d*:home:boot99$/);
+    await manager.end(opened.terminal.id);
+    expect(reapedTags).toEqual([{ tag: expect.stringMatching(/^term[1-9]\d*:home:boot99$/), scope: { kind: "exclusive_tag" } }]);
+    await manager.shutdown();
+  });
+
+  it("ignores stopping sessions when computing liveTarget in open", async () => {
+    let holdExit = true;
+    const heldDriver: PtyDriver = {
+      spawn(options: PtySpawnOptions): PtyProcess {
+        const proc = new FakePtyProcess(42000 + ptyDriver.spawned.length, options);
+        const origKill = proc.kill.bind(proc);
+        proc.kill = (signal?: NodeJS.Signals) => {
+          proc.kills.push(signal);
+          if (!holdExit) origKill(signal);
+        };
+        ptyDriver.spawned.push(proc);
+        return proc;
+      },
+    };
+    let folderAttached = false;
+    const resolveCalls: Array<{ requested: unknown; allowExistingHome: boolean | undefined }> = [];
+    const dynamicResolver: TerminalTargetResolver = {
+      resolve(pmId, requested, opts) {
+        resolveCalls.push({ requested, allowExistingHome: opts?.allowExistingHome });
+        if (pmId !== 7) return null;
+        if (requested?.kind === "home") {
+          if (folderAttached && !opts?.allowExistingHome) {
+            throw new TerminalManagerError("conflict", 409, "Project folder is attached");
+          }
+          return { pmId: 7, target: { kind: "home" }, folderName: "~", cwd: tmpDir, archived: false };
+        }
+        if (folderAttached) {
+          return { pmId: 7, target: { kind: "folder", folderId: 201 }, folderName: "proj-a", cwd: projectDirA, archived: false };
+        }
+        return { pmId: 7, target: { kind: "home" }, folderName: "~", cwd: tmpDir, archived: false };
+      },
+    };
+    const manager = createTerminalManager({
+      db,
+      targets: dynamicResolver,
+      ptyDriver: heldDriver,
+      tagNonce: "boot99",
+      killGraceMs: 60_000,
+    });
+
+    const opened = await manager.open(7);
+    folderAttached = true;
+    const ending = manager.end(opened.terminal.id);
+    resolveCalls.length = 0;
+
+    await expect(manager.open(7, { folderId: null })).rejects.toMatchObject({
+      code: "conflict",
+      statusCode: 409,
+      message: "Project folder is attached",
+    });
+    expect(resolveCalls.at(-1)).toEqual({ requested: { kind: "home" }, allowExistingHome: false });
+
+    await expect(manager.open(7)).rejects.toMatchObject({
+      code: "conflict",
+      statusCode: 409,
+      message: "End the current terminal first",
+    });
+    expect(resolveCalls.at(-1)).toEqual({ requested: undefined, allowExistingHome: false });
+
+    holdExit = false;
+    ptyDriver.spawned[0]!.emitExit(null, "SIGHUP");
+    await ending;
+    await manager.shutdown();
   });
 });

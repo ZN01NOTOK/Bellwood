@@ -14,11 +14,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function boot(coarse: boolean, withProject = true) {
+function boot(coarse: boolean, opts: { withProject?: boolean; archived?: boolean } = {}) {
+  const { withProject = true, archived = false } = opts;
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: coarse && query.includes("coarse"), addEventListener() {}, removeEventListener() {} }));
   history.replaceState(null, "", "/#/c/1");
   const project = withProject ? { projects: [makeProject({ id: 1, pmId: 1, conversationId: 1 })], folders: [makeFolder({ projectId: 1 })] } : {};
-  new FakeApi(makeSnapshot({ ...project, pms: [makePm({ id: 1, name: "Fern" })], conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "Fern" } })] })).install();
+  new FakeApi(makeSnapshot({ ...project, pms: [makePm({ id: 1, name: "Fern", archivedAt: archived ? 1 : null })], conversations: [makeConvSnapshot([], { conversation: { id: 1, pmId: 1, title: "Fern" } })] })).install();
   installFakeWebSocket();
   return render(<App />);
 }
@@ -36,10 +37,19 @@ describe("conversation header slots", () => {
     for (const name of ["Side chat", "Browse project files"]) expect(within(tools as HTMLElement).getByRole("button", { name })).toBeInTheDocument();
   });
 
-  it("leaves the tools slot empty when the conversation has no tools, so the compact grid adds no second row", async () => {
-    boot(false, false);
+  it("leaves the tools slot empty when an archived conversation has no tools, so the compact grid adds no second row", async () => {
+    boot(false, { withProject: false, archived: true });
     const toggle = await screen.findByRole("button", { name: "Show work panel" });
     expect(toggle.closest("header")?.querySelector(".chat-head-tools")).toBeEmptyDOMElement();
+  });
+
+  it("shows Side chat and Open terminal and hides Browse project files for an unarchived PM with no project", async () => {
+    boot(false, { withProject: false });
+    const toggle = await screen.findByRole("button", { name: "Show work panel" });
+    const tools = toggle.closest("header")?.querySelector(".chat-head-tools") as HTMLElement;
+    expect(within(tools).getByRole("button", { name: "Side chat" })).toBeInTheDocument();
+    expect(within(tools).getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
+    expect(within(tools).queryByRole("button", { name: "Browse project files" })).toBeNull();
   });
 
   it("keeps one flat row on a touch phone with the toggle last", async () => {

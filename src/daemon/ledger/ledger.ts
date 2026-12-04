@@ -68,6 +68,7 @@ import { createDbTableRetention, type TableRetentionBatch } from "./db-table-ret
 import { createLedgerWorkerView } from "./worker-view.ts";
 import { createLedgerWorkerRoles } from "./worker-roles.ts";
 import { assertWorkerOpenForUser, createLedgerWorkers, notStarted } from "./workers.ts";
+import { installWorkerKindGuards } from "./workers/kind.ts";
 import type { EndedWorktreeCandidate } from "./workers.ts";
 
 export interface SqliteLedger extends Ledger {
@@ -130,6 +131,7 @@ export interface LedgerOptions {
   readonlyKernelSandboxed?: LedgerContextOptions["readonlyKernelSandboxed"];
   workerPlatform?: NodeJS.Platform;
   pmHomeRoot: string;
+  sideChatHomeDir?: string;
   personasDir?: string;
   pmMemoryDir?: string;
   roleMemoryDir?: string;
@@ -160,6 +162,7 @@ export interface LedgerOptions {
 function buildLedgerFiles(options: LedgerOptions, userHome: string, dataHome: string): LedgerFiles {
   return {
     pmHomeRoot: options.pmHomeRoot,
+    sideChatHomeDir: options.sideChatHomeDir ?? join(dataHome, "side-chat-home"),
     personasDir: options.personasDir,
     pmMemoryDir: options.pmMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "pm-memory") : undefined),
     roleMemoryDir: options.roleMemoryDir ?? (options.dataHome !== undefined ? join(options.dataHome, "state", "role-memory") : undefined),
@@ -441,8 +444,7 @@ function buildMemoryEnvStore(files: LedgerFiles, existing?: MemoryEnvStore): Mem
 }
 
 export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
-  installSlotAdmission(db);
-  installWatchLinkClose(db);
+  installSlotAdmission(db); installWatchLinkClose(db); installWorkerKindGuards(db);
   const ctx = createLedgerContext(db, options);
   const { log, write, subscribe, reportHealthIn, changeListeners, actionListeners, stopListeners } = ctx;
   const userHome = options.userHome ?? homedir();
@@ -532,7 +534,7 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
   const workers = createLedgerWorkers(ctx, sessions, messages, persona, projects, {
     turns,
     workerRoles,
-    worktreesDir: files.worktreesDir, platform: options.workerPlatform,
+    worktreesDir: files.worktreesDir, sideChatHomeDir: files.sideChatHomeDir, platform: options.workerPlatform,
     ...(files.extraWorktreeRoots ? { extraWorktreeRoots: files.extraWorktreeRoots } : {}),
     taskGraphs,
     userBlockers,

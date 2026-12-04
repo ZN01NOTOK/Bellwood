@@ -15,6 +15,7 @@ import type {
   Project,
   ProjectFolder,
   ProjectStatus,
+  WorkerKind,
   WorkerRecord,
   WorkerStatus,
   WorkerWorkspace,
@@ -111,10 +112,11 @@ export interface MessageDbRow {
 
 export interface WorkerDbRow {
   id: number;
-  project_id: number;
+  project_id: number | null;
   pm_id: number;
   pm_conversation_id: number;
   worker_conversation_id: number;
+  kind: WorkerKind;
   title: string;
   task: string;
   model: string | null;
@@ -319,6 +321,7 @@ export function toWorkerRecord(row: WorkerDbRow): WorkerRecord {
     pmId: row.pm_id,
     pmConversationId: row.pm_conversation_id,
     workerConversationId: row.worker_conversation_id,
+    kind: row.kind,
     title: row.title,
     task: row.task,
     model: row.model,

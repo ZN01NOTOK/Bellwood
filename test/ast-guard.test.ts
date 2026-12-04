@@ -86,7 +86,7 @@ export function findInlineAstWrapperGuards(sources: ReadonlyMap<string, string>)
       } else if (node.type === "CallExpression") {
         const method = memberPropertyName(node.callee);
         const firstArg = ((node.arguments as unknown[] | undefined) ?? [])[0];
-        if ((method === "add" || method === "has") && firstArg !== undefined) {
+        if ((method === "add" || method === "has" || method === "set") && firstArg !== undefined) {
           const matched = wrapperLiteralName(firstArg);
           if (matched) hits.add(`${file}: inline AST wrapper "${matched}" in .${method}(); import AST_EXPRESSION_WRAPPERS from test/ast-guard.ts`);
         }

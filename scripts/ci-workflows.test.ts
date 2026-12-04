@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -78,7 +78,25 @@ const SANDBOX_BOUNDARY_ENTRIES = [
 ] as const;
 const SANDBOX_RULE_HEADING = "### Worker sandboxes keep the data directory out of reach";
 const VENDOR_SANDBOX_MODULE = /^src\/vendors\/[^_/][^/]*\/(?:readonly[^/]*|acp-config|settings)\.ts$/u;
-const SANDBOX_SYMBOL_PREFILTER = new RegExp(`\\b(?:${[...SANDBOX_RUNTIME_SYMBOLS].join("|")})\\b`, "u");
+const SANDBOX_BOUNDARY_MODULES = SANDBOX_BOUNDARY_ENTRIES.map((entry) => basename(entry, ".ts"));
+const SANDBOX_SYMBOL_STEMS = [
+  "Sandbox",
+  "SANDBOX",
+  "Readonly",
+  "WriteScope",
+  "ReadScope",
+  "Scope",
+  "DenyList",
+  "Secret",
+  "Globs",
+  "Mxc",
+  "ENFORCERS",
+  "BACKENDS",
+];
+const SANDBOX_SYMBOL_PREFILTER = new RegExp(
+  `(?:${[...SANDBOX_RUNTIME_SYMBOLS, ...SANDBOX_BOUNDARY_MODULES, ...SANDBOX_SYMBOL_STEMS].join("|")})`,
+  "u",
+);
 
 function referencesSandboxRuntimeSymbol(file: string, source: string): boolean {
   if (!SANDBOX_SYMBOL_PREFILTER.test(source)) return false;

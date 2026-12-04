@@ -5,7 +5,6 @@
 // 孤儿目录（外部解绑残留）/ 审查目录收工即删（走同样的两步删除，挪到一半中断下一轮接着删）/ detached HEAD 与另开的分支 / 0 提交探索目录 / rebase 中途 / status.showUntrackedFiles=no 时未跟踪文件照样拦 / 被忽略的文件随目录删 / 相对路径不删。
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PmId, SessionId, WorkerId, WorkerRecord } from "../shared/domain.ts";
@@ -25,7 +24,7 @@ import { ensureProjectWorktreeBridge, loadManagedWorktreeRoots, normalizePathFor
 import { createBranchCleanup } from "./resources/branch-cleanup.ts";
 import { createResourceDecisionsStore } from "./resources/decisions.ts";
 import { createResourceInspector } from "./resources/inspector.ts";
-import { createSessionTmpStore } from "./session-tmp.ts";
+import { createSessionTmpStore, shortOsTmpRoot } from "./session-tmp.ts";
 import { openTestDb } from "./store/test-helpers.ts";
 import { openStore, type Db } from "./store/index.ts";
 import { createWorktreeCleanup, startWorktreeCleanup } from "./worktree-cleanup.ts";
@@ -61,7 +60,7 @@ let pm: { pmId: PmId; sessionId: SessionId };
 
 beforeEach(() => {
   db = openTestDb();
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-hub-wt-cleanup-")));
+  root = realpathSync.native(mkdtempSync(join(shortOsTmpRoot(), "ah-wtc-")));
   emptyGitConfig = join(root, ".empty-gitconfig");
   writeFileSync(emptyGitConfig, "");
   dataHome = join(root, ".agent-hub");

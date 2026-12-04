@@ -140,10 +140,13 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
     expect(Object.values(fs).every((v) => v === "none")).toBe(true);
   });
 
-  it("数据目录和外层沙箱同一套读边界：整个数据目录 none，放行项（含自己的启动目录）和 hub.sock 再放开 read；运行期才建的文件也落在 none 的子树里", () => {
+  it("数据目录和外层沙箱同一套读边界：macOS 下整个数据目录 none，放行项（含自己的启动目录）和 hub.sock 再放开 read", () => {
     const dataDir = "/Users/u/.agent-hub";
     const dataDirScope = dataDirReadScope({ dataDir, launchDir: `${dataDir}/state/launch/7` });
-    const cfg = codexReadonlyConfig({ ...policy(), dataDirScope, dataDirDenied: [`${dataDir}/state`, `${dataDir}/run/admin.sock`] });
+    const cfg = codexReadonlyConfig(
+      { ...policy(), dataDirScope, dataDirDenied: [`${dataDir}/state`, `${dataDir}/run/admin.sock`] },
+      { platform: "darwin" },
+    );
     const fs = cfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
     expect(fs[dataDir]).toBe("none");
     for (const p of [...dataDirScope.readable, ...dataDirScope.connectable]) expect(fs[p], p).toBe("read");
@@ -154,6 +157,60 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
     expect(fs[`${dataDir}/run/admin.sock`]).toBeUndefined();
     expect(fs["/Users/u/.ssh"]).toBe("none");
     expect(fs["/Users/u/.codex/auth.json"]).toBe("none");
+  });
+
+  it("Linux bwrap 不支持在 none 父目录下用 read 放行子路径：改用扁平 dataDirDenied，无 allow 时禁读 isolatedReadDir.root，有 allow 时留给 0o100 目录防列举", () => {
+    const dataDir = "/tmp/bw-cod-test/d";
+    const dataDirScope = dataDirReadScope({ dataDir, launchDir: `${dataDir}/state/launch/7` });
+    const dataDirDenied = [`${dataDir}/state`, `${dataDir}/run/admin.sock`, `${dataDir}/pm-home`];
+    const isoRoot = "/tmp/bw-cod-test/h/.tmp/bw-scmem-abc1234567";
+    const isoAllow = `${isoRoot}/0123456789abcdef0123456789abcdef`;
+
+    const sideChatCfg = codexReadonlyConfig(
+      { ...policy(), dataDirScope, dataDirDenied, isolatedReadDir: { root: isoRoot, allow: isoAllow } },
+      { platform: "linux" },
+    );
+    const sideChatFs = sideChatCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(sideChatFs[dataDir]).toBeUndefined();
+    expect(sideChatFs[`${dataDir}/run/bin`]).toBeUndefined();
+    expect(sideChatFs[`${dataDir}/run/hub.sock`]).toBeUndefined();
+    expect(sideChatFs[`${dataDir}/state`]).toBe("none");
+    expect(sideChatFs[`${dataDir}/run/admin.sock`]).toBe("none");
+    expect(sideChatFs[`${dataDir}/pm-home`]).toBe("none");
+    expect(sideChatFs[isoRoot]).toBeUndefined();
+    expect(sideChatFs[isoAllow]).toBeUndefined();
+    expect(sideChatFs["/Users/u/.codex/auth.json"]).toBe("none");
+
+    const workerCfg = codexReadonlyConfig(
+      { ...policy(), dataDirScope, dataDirDenied, isolatedReadDir: { root: isoRoot } },
+      { platform: "linux" },
+    );
+    const workerFs = workerCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(workerFs[dataDir]).toBeUndefined();
+    expect(workerFs[`${dataDir}/state`]).toBe("none");
+    expect(workerFs[isoRoot]).toBe("none");
+
+    const routerDataDirScope = dataDirReadScope({
+      dataDir,
+      launchDir: `${dataDir}/state/launch/8`,
+      extraReadable: [`${dataDir}/state/router-home`],
+    });
+    const routerDenied = [`${dataDir}/state/hub.sqlite`, `${dataDir}/state/ui-token`, `${dataDir}/run/admin.sock`];
+    const routerCfg = codexReadonlyConfig(
+      { ...policy(), dataDirScope: routerDataDirScope, dataDirDenied: routerDenied, isolatedReadDir: { root: isoRoot } },
+      { platform: "linux" },
+    );
+    const routerFs = routerCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(routerFs[dataDir]).toBeUndefined();
+    expect(routerFs[`${dataDir}/state/router-home`]).toBeUndefined();
+    expect(routerFs[`${dataDir}/state/hub.sqlite`]).toBe("none");
+    expect(routerFs[`${dataDir}/state/ui-token`]).toBe("none");
+    expect(routerFs[`${dataDir}/run/admin.sock`]).toBe("none");
+    expect(routerFs[isoRoot]).toBe("none");
+
+    const fallbackCfg = codexReadonlyConfig({ ...policy(), dataDirScope }, { platform: "linux" });
+    const fallbackFs = fallbackCfg["permissions.hub_readonly.filesystem"] as Record<string, string>;
+    expect(fallbackFs[dataDir]).toBe("none");
   });
 
   it("连接器补充：approval_mode=approve；排除：disabled_tools；排除整个服务器：enabled=false", () => {

@@ -2,21 +2,25 @@
 // 覆盖普通 Worker 写范围强制、只读 Worker 全盘只读与敏感文件/目录遮蔽、SIGINT 穿透内层 CLI 与退出码透传、
 // 进程退出/强杀/cleanupStale 清空 PID namespace 与新进程组孤儿进程。
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { AGENT_VENDORS, buildReadonlyPolicy, dataDirReadScope, workerWriteScope } from "../../shared/index.ts";
 import { agyReadonlySandboxInput } from "../../vendors/agy/readonly.ts";
+import { codexReadonlyConfig } from "../../vendors/codex/protocol.ts";
 import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
 import { EXPECTED_PROBE_OUTPUT, makeSandboxDataDir, readProbeScript, writeProbeCli } from "./data-dir-fixture.ts";
 import { forceKill, isAlive, signalChild, signalTarget, termGroupAfterExit } from "./process.ts";
 import { FAKE_CLAUDE, makeHarness, realSleep, type Harness } from "./test-helpers.ts";
 import { createSideChatMemoryStore } from "../side-chat-memory.ts";
 import {
+  BWRAP,
+  dataDirDenyList,
   osSandboxAvailable,
   scanSecretGlobs,
   spawnInWriteScope,
+  toolLayerReadScope,
   wrapInOsSandbox,
   wrapInReadonlyOsSandbox,
 } from "./write-scope.ts";
@@ -497,6 +501,128 @@ describe.runIf(process.platform === "linux" && osSandboxAvailable("linux"))("真
       await store.sweepOrphans(new Set());
       store.cleanupEmptyRoot();
       rmSync(isoBase, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps hub, hub.sock, router-home, and side-chat snapshots usable under Codex Linux bwrap while masking state and admin.sock", async () => {
+    const codexBase = realpathSync.native(mkdtempSync(join("/tmp", "ah-codex-bwrap-")));
+    const fakeHome = join(codexBase, "user");
+    const scmemTmp = join(codexBase, "scmem-tmp");
+    mkdirSync(join(fakeHome, ".codex"), { recursive: true });
+    mkdirSync(scmemTmp, { recursive: true });
+    writeFileSync(join(fakeHome, ".codex", "auth.json"), "CODEX_SECRET\n");
+    const fixture = await makeSandboxDataDir(codexBase);
+    const store = createSideChatMemoryStore({ ledgerFile: join(fixture.stateDir, "side-chat-memory.json"), tmpRoot: scmemTmp });
+    const runCodexBwrap = async (filesystem: Record<string, string>, script: string, env: NodeJS.ProcessEnv): Promise<string[]> => {
+      const args = ["--unshare-user", "--disable-userns", "--unshare-pid", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"];
+      const fds: number[] = [];
+      const denied = Object.entries(filesystem)
+        .filter(([, mode]) => mode === "none")
+        .map(([p]) => p)
+        .sort((a, b) => a.split("/").length - b.split("/").length);
+      try {
+        for (const target of denied) {
+          if (!existsSync(target)) continue;
+          if (statSync(target).isDirectory()) {
+            args.push("--perms", "000", "--tmpfs", target, "--remount-ro", target);
+          } else {
+            const fd = openSync("/dev/null", "r");
+            const fdNum = 3 + fds.length;
+            fds.push(fd);
+            args.push("--perms", "000", "--ro-bind-data", String(fdNum), target);
+          }
+        }
+        args.push("--", "/bin/sh", "-c", script);
+        const child = spawn(BWRAP, args, {
+          env,
+          stdio: ["ignore", "pipe", "pipe", ...fds],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+        const code = await new Promise<number | null>((resolve, reject) => {
+          child.once("error", reject);
+          child.once("close", (status) => resolve(status));
+        });
+        expect(code, `bwrap stderr: ${stderr}`).toBe(0);
+        return stdout.trim().split("\n").filter(Boolean);
+      } finally {
+        for (const fd of fds) closeSync(fd);
+      }
+    };
+    const connectCheck =
+      'const net = require("node:net"); ' +
+      'const targets = [["HUB_CONNECTED", process.env.D + "/run/hub.sock"], ["ADMIN_CONNECTED", process.env.D + "/run/admin.sock"]]; ' +
+      "let left = targets.length; " +
+      'for (const [m, p] of targets) { const s = net.connect(p); s.on("connect", () => { console.log(m); s.destroy(); if (--left === 0) process.exit(0); }); s.on("error", () => { if (--left === 0) process.exit(0); }); }';
+    try {
+      const s1 = store.allocate(1);
+      writeFileSync(join(s1.path, "MEMORY.md"), "SC_SNAPSHOT");
+      const scScope = dataDirReadScope({ dataDir: fixture.dataDir, launchDir: fixture.launchDir });
+      const scPolicy = buildReadonlyPolicy({
+        homeDir: fakeHome,
+        stateDir: fixture.stateDir,
+        dataDirScope: scScope,
+        dataDirDenied: dataDirDenyList(toolLayerReadScope(scScope, fixture.launchDir)),
+        isolatedReadDir: { root: store.root, allow: s1.path },
+      });
+      const scFs = codexReadonlyConfig(scPolicy, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+      const scScript = [
+        'PATH="$D/run/bin:$PATH" hub',
+        `"$N" -e '${connectCheck}'`,
+        'cat "$S1/MEMORY.md"; echo ""',
+        'cat "$D/state/ui-token" 2>/dev/null && echo LEAK_UI_TOKEN',
+        'cat "$H/.codex/auth.json" 2>/dev/null && echo LEAK_AUTH',
+        'ls -A "$R" 2>/dev/null | grep -q . && echo LEAK_SCMEM_LIST',
+        'echo hack > "$O/bad.txt" 2>/dev/null && echo LEAK_WRITE',
+        "echo SC_DONE",
+      ].join("; ");
+      const scOut = await runCodexBwrap(scFs, scScript, {
+        ...process.env,
+        ...fixture.env,
+        H: fakeHome,
+        R: store.root,
+        S1: s1.path,
+      });
+      expect(scOut).toEqual(["HUB_RAN", "HUB_CONNECTED", "SC_SNAPSHOT", "SC_DONE"]);
+
+      const routerHome = join(fixture.stateDir, "router-home");
+      const rtScope = dataDirReadScope({ dataDir: fixture.dataDir, launchDir: fixture.launchDir, extraReadable: [routerHome] });
+      const rtPolicy = buildReadonlyPolicy({
+        homeDir: fakeHome,
+        stateDir: fixture.stateDir,
+        dataDirScope: rtScope,
+        dataDirDenied: dataDirDenyList(toolLayerReadScope(rtScope, fixture.launchDir)),
+        isolatedReadDir: { root: store.root },
+      });
+      const rtFs = codexReadonlyConfig(rtPolicy, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+      const rtScript = [
+        'cd "$RH" && test "$(pwd -P)" = "$RH" && echo ROUTER_CWD_OK',
+        'PATH="$D/run/bin:$PATH" hub',
+        `"$N" -e '${connectCheck}'`,
+        'cat "$D/state/ui-token" 2>/dev/null && echo LEAK_UI_TOKEN',
+        'cat "$D/state/hub.sqlite" 2>/dev/null && echo LEAK_DB',
+        'cat "$S1/MEMORY.md" 2>/dev/null && echo LEAK_SCMEM',
+        'echo hack > "$RH/bad.txt" 2>/dev/null && echo LEAK_WRITE',
+        "echo RT_DONE",
+      ].join("; ");
+      const rtOut = await runCodexBwrap(rtFs, rtScript, {
+        ...process.env,
+        ...fixture.env,
+        RH: routerHome,
+        S1: s1.path,
+      });
+      expect(rtOut).toEqual(["ROUTER_CWD_OK", "HUB_RAN", "HUB_CONNECTED", "RT_DONE"]);
+    } finally {
+      await store.sweepOrphans(new Set());
+      store.cleanupEmptyRoot();
+      await fixture.close();
+      rmSync(codexBase, { recursive: true, force: true });
     }
   });
 });

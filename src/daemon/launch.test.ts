@@ -939,10 +939,15 @@ describe("prepareLaunch（M2、M3）", () => {
         expect((files.readonly!.dataDirDenied ?? []).filter((p) => isPathInsideOrEqual(p, copyDir)), vendor).toEqual([]);
         expect(files.readonly!.dataDirDenied, vendor).toContain(stateDir);
         if (vendor === "codex") {
-          const fs = codexReadonlyConfig(files.readonly!)["permissions.hub_readonly.filesystem"] as Record<string, string>;
-          expect(fs[dir]).toBe("none");
-          expect(fs[sideChatMemory.root]).toBe("none");
-          expect(fs[copyDir]).toBe("read");
+          const darwinFs = codexReadonlyConfig(files.readonly!, { platform: "darwin" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+          expect(darwinFs[dir]).toBe("none");
+          expect(darwinFs[sideChatMemory.root]).toBe("none");
+          expect(darwinFs[copyDir]).toBe("read");
+          const linuxFs = codexReadonlyConfig(files.readonly!, { platform: "linux" })["permissions.hub_readonly.filesystem"] as Record<string, string>;
+          expect(linuxFs[dir]).toBeUndefined();
+          expect(linuxFs[stateDir]).toBe("none");
+          expect(linuxFs[sideChatMemory.root]).toBeUndefined();
+          expect(linuxFs[copyDir]).toBeUndefined();
         }
         if (vendor === "pi") {
           const piInput = piReadonlySandboxInput({ homeDir: "/Users/u", tmpDir: files.tmpDir!, policy: files.readonly! });

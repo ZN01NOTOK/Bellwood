@@ -436,7 +436,10 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
         : spawnInWriteScope("codex", baseSpawn, wrapScope, this.opts.log, `session ${st.id}`, this.#platform);
     }
 
-    const launchConfig = readCodexLaunchConfig({ ...files, env: childEnv }, { outerReadonlySandbox });
+    const launchConfig = readCodexLaunchConfig(
+      { ...files, env: childEnv },
+      { outerReadonlySandbox, platform: this.#platform },
+    );
     this.assertRunning();
     this.assertNotEnded(st);
     const child = await this.spawnDetachedChild(

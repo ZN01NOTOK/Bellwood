@@ -48,6 +48,7 @@ export interface AcpProc extends BaseProc<StartupOutcome> {
   reinjectPromptFile: string | null;
   baseUsage: TokenUsage;
   latestContextUsed: number | null;
+  lastUsageUsed: number | null;
   turnSeq: number;
   textSegmentSeq: number;
   standaloneReply: { messageKey: string | number | null; text: string; bytes: number } | null;

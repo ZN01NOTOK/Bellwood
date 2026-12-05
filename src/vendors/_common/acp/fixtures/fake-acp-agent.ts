@@ -42,11 +42,41 @@ export interface FakeAcpToolStep {
   rawOutput?: unknown;
 }
 
+export type FakeAcpWireEvent =
+  | { kind: "usage_update"; used: number; size?: number }
+  | {
+      kind: "tool_call";
+      toolCallId: string;
+      title: string;
+      name?: string;
+      toolKind?: ToolKind;
+      status?: "pending" | "in_progress" | "completed" | "failed";
+      rawInput?: unknown;
+      rawOutput?: unknown;
+      content?: unknown;
+      failOnCancel?: boolean;
+    }
+  | {
+      kind: "tool_call_update";
+      toolCallId: string;
+      title?: string;
+      name?: string;
+      toolKind?: ToolKind;
+      status: "in_progress" | "completed" | "failed";
+      rawInput?: unknown;
+      rawOutput?: unknown;
+      content?: unknown;
+    }
+  | { kind: "thought_chunk"; text: string }
+  | { kind: "message_chunk"; text: string; messageId?: string }
+  | { kind: "wait_gate"; file: string };
+
 export interface FakeAcpTurnScript {
   thoughtChunks?: string[];
   textChunks?: Array<string | { text: string; messageId?: string }>;
   unterminatedOutputBytes?: number;
   toolCalls?: FakeAcpToolStep[];
+  wireEvents?: FakeAcpWireEvent[];
   extensionRequests?: Array<{ method: string; params?: unknown }>;
   elicitation?: boolean;
   customUpdates?: Array<{ sessionUpdate: string; payload?: Record<string, unknown> }>;
@@ -433,6 +463,83 @@ function probeWrite(path: string): void {
   }
 }
 
+async function waitForGateOrAbort(file: string, signal: AbortSignal): Promise<void> {
+  while (!signal.aborted && !existsSync(file)) {
+    await sleepWithAbort(10, signal);
+  }
+}
+
+async function playWireEvents(
+  client: AgentContext,
+  sessionId: string,
+  wireEvents: readonly FakeAcpWireEvent[],
+  signal: AbortSignal,
+  openFailOnCancelIds: Set<string>,
+): Promise<void> {
+  for (const ev of wireEvents) {
+    if (signal.aborted) return;
+    switch (ev.kind) {
+      case "usage_update":
+        await notifyUpdate(client, sessionId, {
+          sessionUpdate: "usage_update",
+          used: ev.used,
+          size: ev.size ?? 1_048_576,
+        });
+        break;
+      case "tool_call": {
+        const status = ev.status ?? "in_progress";
+        if (ev.failOnCancel && status !== "completed" && status !== "failed") {
+          openFailOnCancelIds.add(ev.toolCallId);
+        }
+        await notifyUpdate(client, sessionId, {
+          sessionUpdate: "tool_call",
+          toolCallId: ev.toolCallId,
+          title: ev.title,
+          ...(ev.name !== undefined ? { name: ev.name } : {}),
+          ...(ev.toolKind !== undefined ? { kind: ev.toolKind } : {}),
+          status,
+          ...(ev.rawInput !== undefined ? { rawInput: ev.rawInput } : {}),
+          ...(ev.rawOutput !== undefined ? { rawOutput: ev.rawOutput } : {}),
+          ...(ev.content !== undefined ? { content: ev.content } : {}),
+        } as SessionNotification["update"]);
+        break;
+      }
+      case "tool_call_update":
+        if (ev.status === "completed" || ev.status === "failed") {
+          openFailOnCancelIds.delete(ev.toolCallId);
+        }
+        await notifyUpdate(client, sessionId, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: ev.toolCallId,
+          ...(ev.title !== undefined ? { title: ev.title } : {}),
+          ...(ev.name !== undefined ? { name: ev.name } : {}),
+          ...(ev.toolKind !== undefined ? { kind: ev.toolKind } : {}),
+          status: ev.status,
+          ...(ev.rawInput !== undefined ? { rawInput: ev.rawInput } : {}),
+          ...(ev.rawOutput !== undefined ? { rawOutput: ev.rawOutput } : {}),
+          ...(ev.content !== undefined ? { content: ev.content } : {}),
+        } as SessionNotification["update"]);
+        break;
+      case "thought_chunk":
+        await notifyUpdate(client, sessionId, {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: ev.text },
+        });
+        break;
+      case "message_chunk":
+        await notifyUpdate(client, sessionId, {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: ev.text },
+          ...(ev.messageId !== undefined ? { messageId: ev.messageId } : {}),
+        });
+        break;
+      case "wait_gate":
+        await waitForGateOrAbort(ev.file, signal);
+        break;
+    }
+  }
+}
+
 async function playToolCall(client: AgentContext, sessionId: string, tool: FakeAcpToolStep): Promise<void> {
   const allowed = await askToolPermission(client, sessionId, tool);
 
@@ -778,25 +885,31 @@ const app = agent({ name: "fake-acp-agent" })
         process.stdout.write("x".repeat(turnScript.unterminatedOutputBytes));
         await new Promise(() => {});
       }
+      const openFailOnCancelIds = new Set<string>(
+        (turnScript.toolCalls ?? []).filter((t) => t.leaveOpen && t.failOnCancel).map((t) => t.toolCallId),
+      );
+      const onCancel = () => {
+        for (const toolCallId of openFailOnCancelIds) {
+          void notifyUpdate(ctx.client, sessionId, {
+            sessionUpdate: "tool_call_update",
+            toolCallId,
+            status: "failed",
+          });
+        }
+      };
+      cancelCtrl.signal.addEventListener("abort", onCancel, { once: true });
+
       await playPrelude(ctx.client, sessionId, turnScript);
       for (const tool of turnScript.toolCalls ?? []) {
         await playToolCall(ctx.client, sessionId, tool);
+      }
+      if (turnScript.wireEvents && turnScript.wireEvents.length > 0) {
+        await playWireEvents(ctx.client, sessionId, turnScript.wireEvents, cancelCtrl.signal, openFailOnCancelIds);
       }
       await playReply(ctx.client, sessionId, turnScript);
       if (turnScript.appendAgySteps && turnScript.appendAgySteps.length > 0) {
         appendFakeAgySteps(sessionId, turnScript.appendAgySteps);
       }
-      const openFailOnCancel = (turnScript.toolCalls ?? []).filter((t) => t.leaveOpen && t.failOnCancel);
-      const onCancel = () => {
-        for (const tool of openFailOnCancel) {
-          void notifyUpdate(ctx.client, sessionId, {
-            sessionUpdate: "tool_call_update",
-            toolCallId: tool.toolCallId,
-            status: "failed",
-          });
-        }
-      };
-      if (openFailOnCancel.length > 0) cancelCtrl.signal.addEventListener("abort", onCancel, { once: true });
       const result = await endScriptedTurn(turnScript, cancelCtrl);
       if (result.stopReason === "cancelled" && turnScript.postCancelToolUpdate) {
         const lateTool = turnScript.postCancelToolUpdate;

@@ -3,14 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption, ToolCall, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
+import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { errorMessage } from "../../daemon/driver/base-driver.ts";
-import { redactSecrets } from "../../daemon/ledger/redact.ts";
 import {
-  BACKGROUND_TASK_ID_MAX_CHARS,
-  BACKGROUND_TASK_LABEL_MAX_CHARS,
-  SKILL_LOAD_SCAN_MAX_CHARS,
-  truncateChars,
   vendorFailureOf,
   type AgentSessionRow,
   type ConnectorToolAnnotations,
@@ -26,7 +21,6 @@ import {
   createAcpDriver,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
-  type AcpBackgroundTaskAction,
   type AcpConfigOptionsConfig,
   type AcpDriverConfig,
   type AcpDriverOptions,
@@ -416,136 +410,12 @@ export function isAgySessionNotFoundError(error: unknown): boolean {
     /: (?:file is not a database|database disk image is malformed|trajectory db is not initialized)$/i.test(detail);
 }
 
-type AgyTaskToolName = "run_command" | "manage_task";
+const AGY_RUN_COMMAND_TOOL_RE = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?run_command$/;
 
-const AGY_TASK_TOOL_NAME_RE = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?(run_command|manage_task)$/;
-const AGY_SYNC_COMMAND_EXIT_RE =
-  /^\s*(?:Created At:[ \t]*\S[^\r\n]*\r?\n[ \t]*)?(?:Completed At:[ \t]*\S[^\r\n]*\r?\n[ \t]*)?(?:The\s+)?Command exited with code\b/i;
-// Antigravity ACP prepends at most a single-line Created At header before a backgrounded run_command receipt.
-const AGY_BACKGROUND_TASK_RECEIPT_RE =
-  /^\s*(?:Created At:[ \t]*\S[^\r\n]*\r?\n[ \t]*)?Tool is running as a background task with task id:[ \t]*([A-Za-z0-9_-]+(?:[.:/][A-Za-z0-9_-]+)*)[ \t]*\.?[ \t]*(?:\r?\n|$)/i;
-
-function parseAgyTaskToolName(toolName: string): AgyTaskToolName | null {
+export function isAgyBackgroundCommandTool(toolName: string): boolean {
   const trimmed = toolName.trim();
-  if (/^mcp(?:_|[:/.]|$)/i.test(trimmed)) return null;
-  const name = AGY_TASK_TOOL_NAME_RE.exec(trimmed)?.[1];
-  return name === "run_command" || name === "manage_task" ? name : null;
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function hasNumericExitCode(value: unknown): boolean {
-  const stack: unknown[] = [value];
-  let visited = 0;
-  while (stack.length > 0 && visited < 16) {
-    const item = stack.pop();
-    visited += 1;
-    if (Array.isArray(item)) {
-      for (let i = item.length - 1; i >= 0; i--) stack.push(item[i]);
-      continue;
-    }
-    const obj = asRecord(item);
-    if (!obj) continue;
-    if (isFiniteNumber(obj.exit_code) || isFiniteNumber(obj.exitCode)) return true;
-    for (const nested of [obj.result, obj.data, obj.output]) {
-      if (typeof nested === "object" && nested !== null) stack.push(nested);
-    }
-  }
-  return false;
-}
-
-function extractAgyResultText(value: unknown): string {
-  const parts: string[] = [];
-  let size = 0;
-  const stack: unknown[] = [value];
-  while (stack.length > 0 && size < SKILL_LOAD_SCAN_MAX_CHARS) {
-    const item = stack.pop();
-    if (typeof item === "string") {
-      if (item !== "") {
-        parts.push(item);
-        size += item.length + 1;
-      }
-    } else if (Array.isArray(item)) {
-      for (let i = item.length - 1; i >= 0; i--) stack.push(item[i]);
-    } else if (item !== null && typeof item === "object") {
-      const obj = item as Record<string, unknown>;
-      for (const field of [obj.stdout, obj.message, obj.output, obj.content, obj.text]) {
-        if (field !== undefined) stack.push(field);
-      }
-    }
-  }
-  return parts.join("\n").slice(0, SKILL_LOAD_SCAN_MAX_CHARS);
-}
-
-function hasSyncCommandExit(toolCall: ToolCall | ToolCallUpdate): boolean {
-  if (hasNumericExitCode(toolCall.rawOutput)) return true;
-  for (const source of [toolCall.content, toolCall.rawOutput]) {
-    const text = extractAgyResultText(source);
-    if (text !== "" && AGY_SYNC_COMMAND_EXIT_RE.test(text)) return true;
-  }
-  const rawObj = asRecord(toolCall.rawOutput);
-  if (rawObj) {
-    for (const field of [rawObj.output, rawObj.stdout, rawObj.message, rawObj.text]) {
-      if (typeof field === "string" && AGY_SYNC_COMMAND_EXIT_RE.test(field)) return true;
-    }
-  }
-  return false;
-}
-
-function matchAgyBackgroundTaskId(toolCall: ToolCall | ToolCallUpdate): string | null {
-  for (const source of [toolCall.content, toolCall.rawOutput]) {
-    const text = extractAgyResultText(source);
-    if (text === "") continue;
-    const match = AGY_BACKGROUND_TASK_RECEIPT_RE.exec(text);
-    if (match) {
-      const taskId = match[1]?.trim() ?? "";
-      return taskId !== "" && taskId.length <= BACKGROUND_TASK_ID_MAX_CHARS ? taskId : null;
-    }
-  }
-  return null;
-}
-
-function firstNonEmptyString(values: readonly unknown[]): string {
-  for (const value of values) {
-    if (typeof value === "string" && value.trim() !== "") return value;
-  }
-  return "";
-}
-
-export function extractAgyBackgroundTaskAction(context: {
-  readonly toolName: string;
-  readonly input: unknown;
-  readonly toolCall: ToolCall | ToolCallUpdate;
-}): AcpBackgroundTaskAction | null {
-  if (context.toolCall.status !== "completed") return null;
-  const tool = parseAgyTaskToolName(context.toolName);
-  if (tool === null) return null;
-  const args = asRecord(context.input);
-  if (tool === "manage_task") {
-    const action = firstNonEmptyString([args?.Action, args?.action]).trim().toLowerCase();
-    const taskId = firstNonEmptyString([args?.TaskId, args?.taskId, args?.task_id]).trim();
-    return action === "kill" && taskId !== "" && taskId.length <= BACKGROUND_TASK_ID_MAX_CHARS
-      ? { kind: "remove", id: taskId }
-      : null;
-  }
-  if (hasSyncCommandExit(context.toolCall)) return null;
-  const taskId = matchAgyBackgroundTaskId(context.toolCall);
-  if (taskId === null) return null;
-  const rawLabel = firstNonEmptyString([
-    args?.CommandLine,
-    args?.command,
-    args?.cmd,
-    args?.toolSummary,
-    context.toolCall.title,
-    tool,
-  ]);
-  const label = truncateChars(
-    redactSecrets(rawLabel).replace(/\s+/g, " ").trim(),
-    BACKGROUND_TASK_LABEL_MAX_CHARS,
-  );
-  return { kind: "add", id: taskId, label };
+  if (/^mcp(?:_|[:/.]|$)/i.test(trimmed)) return false;
+  return AGY_RUN_COMMAND_TOOL_RE.test(trimmed);
 }
 
 export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
@@ -625,7 +495,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     checklist: {
       fromToolCall: agyChecklistFromStep,
     },
-    extractBackgroundTaskAction: extractAgyBackgroundTaskAction,
+    isBackgroundCommandTool: isAgyBackgroundCommandTool,
     readonlySandbox: {
       writableDirs: (resolvedHome, _cwd, launch) => {
         const { cliDir } = agyHomePaths(effectiveHome(resolvedHome));

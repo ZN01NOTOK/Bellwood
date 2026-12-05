@@ -3,25 +3,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 import { readJsonLog } from "../../../test/append-log.ts";
 import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
-import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
+import { createLedger } from "../../daemon/ledger/index.ts";
+import { createSessionStore } from "../../daemon/store/index.ts";
+import { openTestDb } from "../../daemon/store/test-helpers.ts";
 import {
   BACKGROUND_TASK_ID_MAX_CHARS,
-  EMPTY_TOKEN_USAGE,
   STEER_INTERRUPT_NOTE,
-  type AgentSessionRow,
   type DriverEvent,
   type LaunchFiles,
-  type SessionId,
+  type SessionState,
 } from "../../shared/index.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "../_common/acp/fixtures/fake-acp-agent.ts";
-import { createAgyAcpDriver, extractAgyBackgroundTaskAction } from "./acp-config.ts";
+import { createAgyAcpDriver, isAgyBackgroundCommandTool } from "./acp-config.ts";
 
 const FAKE_ACP_AGENT = fileURLToPath(new URL("../_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
-let nextSessionId = 950;
 const cleanups: Array<() => Promise<void>> = [];
+let clientSeq = 0;
 
 afterEach(async () => {
   for (const fn of cleanups.splice(0)) await fn();
@@ -32,9 +31,11 @@ function makeAgyHarness(script: FakeAcpScript, interruptGraceMs = 2_000) {
   const cwd = join(dir, "workspace");
   const homeDir = join(dir, "home");
   const stateDir = join(dir, "state");
+  const pmHomeRoot = join(dir, "pm-home");
   mkdirSync(cwd, { recursive: true });
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
+  mkdirSync(pmHomeRoot, { recursive: true });
 
   const scriptFile = join(dir, "script.json");
   const logFile = join(dir, "acp.jsonl");
@@ -42,30 +43,14 @@ function makeAgyHarness(script: FakeAcpScript, interruptGraceMs = 2_000) {
   writeFileSync(scriptFile, JSON.stringify(script), "utf8");
   writeFileSync(promptFile, "Follow rules.", "utf8");
 
-  const store = new MemorySessionStore();
-  const row: AgentSessionRow = {
-    id: ++nextSessionId as SessionId,
-    role: "pm",
-    conversationId: 1,
-    pmId: 1,
-    workerId: null,
-    vendor: "agy",
-    vendorSessionId: "",
-    cwd,
-    addDirs: [],
-    generation: 1,
-    model: null,
-    effort: null,
-    pid: null,
-    status: "idle",
-    hasCompletedTurn: false,
-    lastEventAt: null,
-    rateLimit: null,
-    usage: { ...EMPTY_TOKEN_USAGE },
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  };
-  store.add(row);
+  const dataHome = join(dir, "data-home");
+  mkdirSync(dataHome, { recursive: true });
+  const db = openTestDb();
+  const ledger = createLedger(db, { pmHomeRoot, dataHome });
+  const created = ledger.createPm({ name: "PM", persona: "", vendor: "agy", folder: cwd });
+  const store = createSessionStore(db);
+  const row = store.get(created.sessionId)!;
+  const conversationId = created.conversation.id;
 
   const driver = createAgyAcpDriver({
     executablePath: wrapScriptAsPlatformCli(FAKE_ACP_AGENT, dir, "fake-agy"),
@@ -93,7 +78,15 @@ function makeAgyHarness(script: FakeAcpScript, interruptGraceMs = 2_000) {
   });
 
   const events: DriverEvent[] = [];
-  driver.onEvent((_id, ev) => events.push(ev));
+  const stateWaiters = new Set<() => void>();
+  driver.onEvent((sid, ev) => {
+    events.push(ev);
+    ledger.applyDriverEvent(sid, ev);
+    for (const notify of stateWaiters) notify();
+  });
+
+  const sessionState = (): SessionState =>
+    ledger.snapshot().sessions.find((s) => s.sessionId === row.id)!;
 
   const waitFor = <T extends DriverEvent["type"]>(
     type: T,
@@ -111,7 +104,7 @@ function makeAgyHarness(script: FakeAcpScript, interruptGraceMs = 2_000) {
       const timer = setTimeout(() => {
         unsub();
         reject(new Error(`Timed out waiting for ${type} #${count}`));
-      }, 10_000);
+      }, 4_000);
       const unsub = driver.onEvent((_id, ev) => {
         if (ev.type !== type) return;
         const matched = find();
@@ -123,16 +116,65 @@ function makeAgyHarness(script: FakeAcpScript, interruptGraceMs = 2_000) {
       });
     });
 
+  const waitForSession = (pred: (s: SessionState) => boolean): Promise<SessionState> =>
+    new Promise((resolve, reject) => {
+      const cur = sessionState();
+      if (pred(cur)) {
+        resolve(cur);
+        return;
+      }
+      const check = () => {
+        const next = sessionState();
+        if (pred(next)) {
+          clearTimeout(timer);
+          stateWaiters.delete(check);
+          resolve(next);
+        }
+      };
+      const timer = setTimeout(() => {
+        stateWaiters.delete(check);
+        reject(new Error(`Timed out waiting for session state (current: ${JSON.stringify(sessionState())})`));
+      }, 4_000);
+      stateWaiters.add(check);
+    });
+
+  const sendUser = async (text: string, interruptIfBusy = false) => {
+    const { messageId } = ledger.postUserMessage({
+      conversationId,
+      clientId: `c-${++clientSeq}`,
+      text,
+    });
+    await driver.send(row.id, {
+      messageIds: [messageId],
+      source: "user",
+      text,
+      ...(interruptIfBusy ? { interruptIfBusy: true } : {}),
+    });
+    return messageId;
+  };
+
+  const steerNotices = () =>
+    ledger
+      .messagesBefore(conversationId, Number.MAX_SAFE_INTEGER)
+      .messages.filter((m) => m.sender === "system" && m.meta?.event === "turn.steer_interrupted");
+
   cleanups.push(async () => {
     await driver.shutdown();
+    ledger.close();
+    db.close();
     rmSync(dir, { recursive: true, force: true });
   });
 
   return {
+    dir,
     driver,
     row,
     events,
+    sessionState,
     waitFor,
+    waitForSession,
+    sendUser,
+    steerNotices,
     prompts: () =>
       readJsonLog<FakeAcpLogEntry>(logFile)
         .filter((e) => e.event === "session/prompt")
@@ -140,353 +182,455 @@ function makeAgyHarness(script: FakeAcpScript, interruptGraceMs = 2_000) {
   };
 }
 
-describe("extractAgyBackgroundTaskAction", () => {
-  it("detects run_command background receipts from content blocks and rawOutput, preferring redacted CommandLine over toolSummary", () => {
-    const fromContent = extractAgyBackgroundTaskAction({
-      toolName: "run_command",
-      input: { CommandLine: "aws login\n--token=ghp_12345678901234567890123456", toolSummary: "AWS login" },
-      toolCall: {
-        toolCallId: "tc-1",
-        status: "completed",
-        content: [
-          {
-            type: "content",
-            content: {
-              type: "text",
-              text: "Tool is running as a background task with task id: conv-1/task-25\nTask logs are available.",
-            },
-          },
-        ],
-      } as ToolCallUpdate,
-    });
-    expect(fromContent).toEqual({
-      kind: "add",
-      id: "conv-1/task-25",
-      label: "aws login --token=***",
-    });
-
-    const fromRawOutputObj = extractAgyBackgroundTaskAction({
-      toolName: "run_command",
-      input: { toolSummary: "Wait for browser login" },
-      toolCall: {
-        toolCallId: "tc-2",
-        status: "completed",
-        rawOutput: { output: "Tool is running as a background task with task id: bg-456." },
-      } as ToolCallUpdate,
-    });
-    expect(fromRawOutputObj).toEqual({
-      kind: "add",
-      id: "bg-456",
-      label: "Wait for browser login",
-    });
-
-    const fromRawOutputString = extractAgyBackgroundTaskAction({
-      toolName: "run_command",
-      input: {},
-      toolCall: {
-        toolCallId: "tc-3",
-        title: "aws sso login",
-        status: "completed",
-        rawOutput: "Tool is running as a background task with task id: bg-789",
-      } as ToolCallUpdate,
-    });
-    expect(fromRawOutputString).toEqual({
-      kind: "add",
-      id: "bg-789",
-      label: "aws sso login",
-    });
-  });
-
-  it("removes a background task only when manage_task kill completes", () => {
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "manage_task",
-        input: { Action: "kill", TaskId: "conv-1/task-25" },
-        toolCall: { toolCallId: "tc-k1", status: "completed" } as ToolCallUpdate,
-      }),
-    ).toEqual({ kind: "remove", id: "conv-1/task-25" });
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "manage_task",
-        input: { Action: "kill", TaskId: "conv-1/task-25" },
-        toolCall: { toolCallId: "tc-k2", status: "failed" } as ToolCallUpdate,
-      }),
-    ).toBeNull();
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "default_api:manage_task",
-        input: { Action: "kill", TaskId: "conv-1/task-25" },
-        toolCall: { toolCallId: "tc-k3", status: "completed" } as ToolCallUpdate,
-      }),
-    ).toEqual({ kind: "remove", id: "conv-1/task-25" });
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "manage_task",
-        input: { Action: "status", TaskId: "conv-1/task-25" },
-        toolCall: {
-          toolCallId: "tc-s1",
-          status: "completed",
-          rawOutput: "Tool is running as a background task with task id: conv-1/task-25",
-        } as ToolCallUpdate,
-      }),
-    ).toBeNull();
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "default_api:manage_task",
-        input: { Action: "status", TaskId: "conv-1/task-25" },
-        toolCall: {
-          toolCallId: "tc-s2",
-          status: "completed",
-          rawOutput: "Tool is running as a background task with task id: conv-1/task-25",
-        } as ToolCallUpdate,
-      }),
-    ).toBeNull();
-  });
-
-  it("allows optional built-in prefix on run_command while rejecting all non-run_command and MCP tools even with receipt text", () => {
-    for (const toolName of [
+describe("isAgyBackgroundCommandTool", () => {
+  it("accepts built-in run_command and non-MCP API prefixes while rejecting MCP and other tools", () => {
+    for (const allowed of ["run_command", "  run_command  ", "default_api:run_command", "antigravity:run_command"]) {
+      expect(isAgyBackgroundCommandTool(allowed), allowed).toBe(true);
+    }
+    for (const rejected of [
+      "",
+      "manage_task",
+      "default_api:manage_task",
       "read_file",
       "default_api:read_file",
-      "view_file",
-      "grep_search",
       "write_file",
       "bash",
       "shell",
       "call_mcp_tool",
       "mcp__shell__run_command",
       "mcp_shell_run_command",
+      "mcp_shell:run_command",
       "mcp:shell/run_command",
       "mcp:run_command",
       "MCP:run_command",
+      "mcp.shell:run_command",
+      "mcp/run_command",
+      ":run_command",
+      "a:b:run_command",
+      "run_command_extra",
     ]) {
-      expect(
-        extractAgyBackgroundTaskAction({
-          toolName,
-          input: { CommandLine: "aws login", Path: "/repo/acp-config.ts" },
-          toolCall: {
-            toolCallId: `tc-reject-${toolName}`,
-            status: "completed",
-            rawOutput: "Tool is running as a background task with task id: fake-from-non-run-command",
-          } as ToolCallUpdate,
-        }),
-        `expected ${toolName} to return null`,
-      ).toBeNull();
+      expect(isAgyBackgroundCommandTool(rejected), rejected).toBe(false);
     }
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "mcp__shell__manage_task",
-        input: { Action: "kill", TaskId: "conv-1/task-25" },
-        toolCall: { toolCallId: "tc-mcp-kill", status: "completed" } as ToolCallUpdate,
-      }),
-    ).toBeNull();
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "default_api:run_command",
-        input: {},
-        toolCall: {
-          toolCallId: "tc-prefixed-ok",
-          status: "completed",
-          rawOutput: "Tool is running as a background task with task id: bg-prefixed-1",
-        } as ToolCallUpdate,
-      }),
-    ).toEqual({
-      kind: "add",
-      id: "bg-prefixed-1",
-      label: "run_command",
-    });
-  });
-
-  it("rejects synchronously exited run_command with numeric exit_code or exitCode while keeping null exit_code", () => {
-    for (const rawOutput of [
-      { output: "Tool is running as a background task with task id: fake-exit-0", exit_code: 0 },
-      { output: "Tool is running as a background task with task id: fake-exit-1", exit_code: 1 },
-      { stdout: "Tool is running as a background task with task id: fake-camel", exitCode: 0 },
-      { result: { output: "Tool is running as a background task with task id: fake-nested", exitCode: 127 } },
-    ]) {
-      expect(
-        extractAgyBackgroundTaskAction({
-          toolName: "run_command",
-          input: { CommandLine: "echo receipt" },
-          toolCall: {
-            toolCallId: "tc-sync-num",
-            status: "completed",
-            rawOutput,
-          } as ToolCallUpdate,
-        }),
-      ).toBeNull();
-    }
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "run_command",
-        input: { CommandLine: "aws login" },
-        toolCall: {
-          toolCallId: "tc-async-null-code",
-          status: "completed",
-          rawOutput: { output: "Tool is running as a background task with task id: bg-null-code", exit_code: null },
-        } as ToolCallUpdate,
-      }),
-    ).toEqual({
-      kind: "add",
-      id: "bg-null-code",
-      label: "aws login",
-    });
-  });
-
-  it("rejects synchronously exited run_command whose output starts with Command exited with code", () => {
-    for (const text of [
-      "Command exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-cmd-0",
-      "  Command exited with code 1.\n\nCommand output:\nTool is running as a background task with task id: fake-cmd-1",
-      "Created At: 2026-12-05T12:00:00+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-created",
-      "Created At: 2026-12-05T12:00:00+08:00\nCompleted At: 2026-12-05T12:00:01+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-completed",
-    ]) {
-      expect(
-        extractAgyBackgroundTaskAction({
-          toolName: "run_command",
-          input: { CommandLine: "git grep background" },
-          toolCall: {
-            toolCallId: "tc-sync-text",
-            status: "completed",
-            rawOutput: text,
-          } as ToolCallUpdate,
-        }),
-      ).toBeNull();
-    }
-
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "run_command",
-        input: { CommandLine: "printf receipt" },
-        toolCall: {
-          toolCallId: "tc-sync-split",
-          status: "completed",
-          content: [
-            {
-              type: "content",
-              content: {
-                type: "text",
-                text: "Created At: 2026-12-05T12:00:00+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-split",
-              },
-            },
-          ],
-          rawOutput: { stdout: "Tool is running as a background task with task id: fake-split" },
-        } as ToolCallUpdate,
-      }),
-    ).toBeNull();
-  });
-
-  it("anchors receipt matching to output head with optional single-line Created At header and rejects mid-body matches", () => {
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "run_command",
-        input: { CommandLine: "aws login" },
-        toolCall: {
-          toolCallId: "tc-head-created",
-          status: "completed",
-          content: [
-            {
-              type: "content",
-              content: {
-                type: "text",
-                text: "  Created At: 2026-12-05T12:00:00+08:00\r\nTool is running as a background task with task id: conv-9/task-8\r\nTask logs are available.",
-              },
-            },
-          ],
-        } as ToolCallUpdate,
-      }),
-    ).toEqual({
-      kind: "add",
-      id: "conv-9/task-8",
-      label: "aws login",
-    });
-
-    for (const text of [
-      "Log: Tool is running as a background task with task id: fake-inline",
-      "Starting server...\nTool is running as a background task with task id: fake-line2",
-      "Created At: 2026-12-05T12:00:00+08:00\nStarting server...\nTool is running as a background task with task id: fake-line3",
-      "Created At: 2026-12-05T12:00:00Z\nCreated At: 2026-12-05T12:00:01Z\nTool is running as a background task with task id: fake-dup-created",
-      "Created At: 2026-12-05T12:00:00Z\nCompleted At: 2026-12-05T12:00:01Z\nTool is running as a background task with task id: fake-completed-meta",
-      "Tool is running as a background task with task id: not really a task id",
-    ]) {
-      expect(
-        extractAgyBackgroundTaskAction({
-          toolName: "run_command",
-          input: { CommandLine: "cat log.txt" },
-          toolCall: {
-            toolCallId: "tc-mid-body",
-            status: "completed",
-            rawOutput: text,
-          } as ToolCallUpdate,
-        }),
-      ).toBeNull();
-    }
-
-    const overlongId = "x".repeat(BACKGROUND_TASK_ID_MAX_CHARS + 1);
-    expect(
-      extractAgyBackgroundTaskAction({
-        toolName: "run_command",
-        input: { CommandLine: "aws login" },
-        toolCall: {
-          toolCallId: "tc-overlong",
-          status: "completed",
-          content: [
-            {
-              type: "content",
-              content: {
-                type: "text",
-                text: `Tool is running as a background task with task id: ${overlongId}`,
-              },
-            },
-          ],
-          rawOutput: "Tool is running as a background task with task id: bg-fallback-should-not-win",
-        } as ToolCallUpdate,
-      }),
-    ).toBeNull();
   });
 });
 
-describe("agy ACP driver background task integration", () => {
-  it("emits background.changed on async run_command, removes on manage_task kill, and clears remaining tasks on turn end", async () => {
+describe("agy 1.5.24 ACP wire lifecycle for background run_command", () => {
+  it("promotes open run_command on agent_message_chunk, flushes waiting text to background state, and clears on completed update without duplicate tool_result", async () => {
+    const gateDir = realpathSync(mkdtempSync(join(tmpdir(), "agy-gate-")));
+    cleanups.push(async () => rmSync(gateDir, { recursive: true, force: true }));
+    const gateFile = join(gateDir, "finish-cmd");
+
     const h = makeAgyHarness({
       turns: [
         {
-          toolCalls: [
+          wireEvents: [
+            { kind: "usage_update", used: 16202, size: 1048576 },
             {
-              toolCallId: "tc-bg-1",
+              kind: "tool_call",
+              toolCallId: "call_12495419196489120969",
               name: "run_command",
-              title: "aws login",
-              rawInput: { CommandLine: "aws login", toolSummary: "AWS login" },
-              resultContent: [
-                { type: "content", content: { type: "text", text: "Tool is running as a background task with task id: task-1" } },
+              toolKind: "execute",
+              title: "sleep 6 && echo BG_OK",
+              rawInput: {
+                CommandLine: "sleep 6 && echo BG_OK\n--token=ghp_12345678901234567890123456",
+                NotificationTimeoutSeconds: 15,
+                WaitMsBeforeAsync: 500,
+                toolSummary: "Sleep and echo BG_OK",
+              },
+            },
+            { kind: "message_chunk", text: "WAITING" },
+            { kind: "usage_update", used: 16442, size: 1048576 },
+            { kind: "wait_gate", file: gateFile },
+            {
+              kind: "tool_call_update",
+              toolCallId: "call_12495419196489120969",
+              name: "run_command",
+              toolKind: "execute",
+              title: "sleep 6 && echo BG_OK",
+              status: "completed",
+              rawOutput: {
+                output: "Duration: 6s\nCommand exited with code 0.\n\nCommand output:\nBG_OK\r\n",
+                exit_code: 0,
+              },
+              content: [
+                {
+                  type: "content",
+                  content: { type: "text", text: "Duration: 6s\nCommand exited with code 0.\n\nCommand output:\nBG_OK\r\n" },
+                },
               ],
             },
-            {
-              toolCallId: "tc-bg-2",
-              name: "run_command",
-              title: "dev server",
-              rawInput: { CommandLine: "npm run dev" },
-              rawOutput: { output: "Tool is running as a background task with task id: task-2" },
-            },
-            {
-              toolCallId: "tc-kill-1",
-              name: "manage_task",
-              title: "manage_task",
-              rawInput: { Action: "kill", TaskId: "task-1" },
-              rawOutput: "killed",
-            },
+            { kind: "message_chunk", text: "\n\nThe background command has finished with exit code 0." },
+            { kind: "usage_update", used: 18177, size: 1048576 },
           ],
-          textChunks: ["done"],
         },
       ],
     });
 
-    await h.driver.send(h.row.id, { messageIds: [201 as never], source: "user", text: "start tasks" });
+    await h.sendUser("run sleep");
+    const promoted = await h.waitFor("background.changed", (e) => e.count === 1);
+    expect(promoted.tasks).toEqual([
+      expect.objectContaining({
+        id: "call_12495419196489120969",
+        label: "sleep 6 && echo BG_OK --token=***",
+      }),
+    ]);
+
+    const flushed = await h.waitFor("agent.text", (e) => e.text === "WAITING");
+    expect(flushed.text).toBe("WAITING");
+    const bgState = await h.waitForSession((s) => s.activity === "background");
+    expect(bgState.step).toBeNull();
+
+    writeFileSync(gateFile, "ok", "utf8");
+    await h.waitFor("turn.ended");
+
+    const bgEvents = h.events.filter((e): e is Extract<DriverEvent, { type: "background.changed" }> => e.type === "background.changed");
+    expect(bgEvents.map((e) => ({ count: e.count, labels: (e.tasks ?? []).map((t) => t.label) }))).toEqual([
+      { count: 1, labels: ["sleep 6 && echo BG_OK --token=***"] },
+      { count: 0, labels: [] },
+    ]);
+
+    const toolResults = h.events.filter((e): e is Extract<DriverEvent, { type: "agent.tool_result" }> => e.type === "agent.tool_result");
+    expect(toolResults).toHaveLength(1);
+    await h.waitForSession((s) => s.activity === "idle");
+  });
+
+  it("promotes open default_api:run_command on agent_thought_chunk and returns to background state on silent usage_update instead of sticking on Thinking", async () => {
+    const gateDir = realpathSync(mkdtempSync(join(tmpdir(), "agy-thought-gate-")));
+    cleanups.push(async () => rmSync(gateDir, { recursive: true, force: true }));
+    const gateFile = join(gateDir, "finish-thought");
+
+    const h = makeAgyHarness({
+      turns: [
+        {
+          wireEvents: [
+            { kind: "usage_update", used: 12000 },
+            {
+              kind: "tool_call",
+              toolCallId: "tc-thought-bg",
+              name: "default_api:run_command",
+              title: "aws login",
+              rawInput: { toolSummary: "Wait for browser login" },
+            },
+            { kind: "thought_chunk", text: "Waiting silently for browser OAuth callback." },
+            { kind: "usage_update", used: 12350 },
+            { kind: "wait_gate", file: gateFile },
+            {
+              kind: "tool_call_update",
+              toolCallId: "tc-thought-bg",
+              name: "default_api:run_command",
+              status: "completed",
+              rawOutput: { output: "Logged in", exit_code: 0 },
+            },
+            { kind: "message_chunk", text: "Signed in." },
+          ],
+        },
+      ],
+    });
+
+    await h.sendUser("aws login");
+    await h.waitFor("background.changed", (e) => e.count === 1);
+    const waitingState = await h.waitForSession((s) => s.activity === "background");
+    expect(waitingState.step).toBeNull();
+
+    writeFileSync(gateFile, "ok", "utf8");
+    await h.waitFor("turn.ended");
+
+    const bgEvents = h.events.filter((e): e is Extract<DriverEvent, { type: "background.changed" }> => e.type === "background.changed");
+    expect(bgEvents.map((e) => ({ count: e.count, labels: (e.tasks ?? []).map((t) => t.label) }))).toEqual([
+      { count: 1, labels: ["Wait for browser login"] },
+      { count: 0, labels: [] },
+    ]);
+  });
+
+  it("promotes open run_command on rising usage_update only when usageAtStart is known and truncates overlong toolCallId consistently", async () => {
+    const gateDir = realpathSync(mkdtempSync(join(tmpdir(), "agy-usage-gate-")));
+    cleanups.push(async () => rmSync(gateDir, { recursive: true, force: true }));
+    const gateFile = join(gateDir, "finish-usage");
+    const overlongCallId = `call_${"x".repeat(BACKGROUND_TASK_ID_MAX_CHARS + 20)}`;
+
+    const h = makeAgyHarness({
+      turns: [
+        {
+          wireEvents: [
+            {
+              kind: "tool_call",
+              toolCallId: "tc-no-prior-usage",
+              name: "run_command",
+              title: "sync cmd without prior usage",
+              rawInput: { CommandLine: "echo first" },
+            },
+            { kind: "usage_update", used: 10000 },
+            {
+              kind: "tool_call_update",
+              toolCallId: "tc-no-prior-usage",
+              status: "completed",
+              rawOutput: { output: "first", exit_code: 0 },
+            },
+            {
+              kind: "tool_call",
+              toolCallId: overlongCallId,
+              name: "run_command",
+              title: "aws sso login",
+              rawInput: {},
+            },
+            { kind: "usage_update", used: 10000 },
+            { kind: "usage_update", used: 10450 },
+            { kind: "wait_gate", file: gateFile },
+            {
+              kind: "tool_call_update",
+              toolCallId: overlongCallId,
+              status: "completed",
+              rawOutput: { output: "sso ok", exit_code: 0 },
+            },
+            { kind: "message_chunk", text: "SSO complete." },
+          ],
+        },
+      ],
+    });
+
+    await h.sendUser("run sso");
+    const promoted = await h.waitFor("background.changed", (e) => e.count === 1);
+    expect(promoted.tasks).toHaveLength(1);
+    expect(promoted.tasks![0]!.id.length).toBeLessThanOrEqual(BACKGROUND_TASK_ID_MAX_CHARS);
+    expect(promoted.tasks![0]!.label).toBe("aws sso login");
+
+    const waitingState = await h.waitForSession((s) => s.activity === "background");
+    expect(waitingState.step).toBeNull();
+
+    writeFileSync(gateFile, "ok", "utf8");
+    await h.waitFor("turn.ended");
+
+    const bgEvents = h.events.filter((e): e is Extract<DriverEvent, { type: "background.changed" }> => e.type === "background.changed");
+    expect(bgEvents.map((e) => e.count)).toEqual([1, 0]);
+  });
+
+  it("never promotes synchronous run_command (even containing receipt text), parallel run_commands, pending run_command, non-run_command tools, or MCP tools", async () => {
+    const h = makeAgyHarness({
+      turns: [
+        {
+          wireEvents: [
+            { kind: "usage_update", used: 15000 },
+            {
+              kind: "tool_call",
+              toolCallId: "sync-receipt",
+              name: "run_command",
+              title: "echo receipt",
+              rawInput: { CommandLine: "echo fake receipt" },
+            },
+            {
+              kind: "tool_call_update",
+              toolCallId: "sync-receipt",
+              status: "completed",
+              rawOutput: "Tool is running as a background task with task id: fake-sync-receipt",
+            },
+            {
+              kind: "tool_call",
+              toolCallId: "parallel-1",
+              name: "run_command",
+              title: "parallel 1",
+              rawInput: { CommandLine: "echo p1" },
+            },
+            {
+              kind: "tool_call",
+              toolCallId: "parallel-2",
+              name: "run_command",
+              title: "parallel 2",
+              rawInput: { CommandLine: "echo p2" },
+            },
+            {
+              kind: "tool_call_update",
+              toolCallId: "parallel-1",
+              status: "completed",
+              rawOutput: { output: "p1", exit_code: 0 },
+            },
+            {
+              kind: "tool_call_update",
+              toolCallId: "parallel-2",
+              status: "completed",
+              rawOutput: { output: "p2", exit_code: 0 },
+            },
+            {
+              kind: "tool_call",
+              toolCallId: "pending-cmd",
+              name: "run_command",
+              title: "pending permission",
+              status: "pending",
+              rawInput: { CommandLine: "rm -rf /tmp/x" },
+            },
+            {
+              kind: "tool_call",
+              toolCallId: "open-read",
+              name: "read_file",
+              title: "read file",
+              rawInput: { Path: "/repo/a.ts" },
+            },
+            {
+              kind: "tool_call",
+              toolCallId: "open-mcp-1",
+              name: "mcp__shell__run_command",
+              title: "mcp shell",
+              rawInput: { CommandLine: "aws login" },
+            },
+            {
+              kind: "tool_call",
+              toolCallId: "open-mcp-2",
+              name: "mcp:run_command",
+              title: "mcp colon",
+              rawInput: { CommandLine: "aws login" },
+            },
+            { kind: "message_chunk", text: "Inspected everything." },
+            { kind: "usage_update", used: 15900 },
+          ],
+        },
+      ],
+    });
+
+    await h.sendUser("check tools");
+    await h.waitFor("turn.ended");
+
+    expect(h.events.filter((e) => e.type === "background.changed")).toEqual([]);
+  });
+
+  it("reports deduplicated interruptedTools and persists turn.steer_interrupted when steered during background wait (with and without failOnCancel)", async () => {
+    for (const failOnCancel of [false, true]) {
+      const h = makeAgyHarness({
+        turns: [
+          {
+            waitForCancel: true,
+            wireEvents: [
+              { kind: "usage_update", used: 16202 },
+              {
+                kind: "tool_call",
+                toolCallId: "tc-bg-steer",
+                name: "run_command",
+                title: "aws login",
+                rawInput: { CommandLine: "aws login --profile prod" },
+                failOnCancel,
+              },
+              { kind: "message_chunk", text: "Please finish login in browser." },
+              { kind: "usage_update", used: 16442 },
+            ],
+          },
+          { textChunks: ["Got your screenshot."] },
+        ],
+      });
+
+      await h.sendUser("run aws login");
+      await h.waitFor("background.changed", (e) => e.count === 1);
+      await h.waitForSession((s) => s.activity === "background");
+
+      await h.sendUser("look at this screenshot", true);
+
+      const turn1 = await h.waitFor("turn.ended", () => true, 1);
+      expect(turn1.supersededBySteer).toBe(true);
+      expect(turn1.interruptedTools).toEqual(["aws login --profile prod"]);
+
+      const bgZero = await h.waitFor("background.changed", (e) => e.count === 0);
+      expect(bgZero.tasks).toEqual([]);
+
+      await h.waitFor("turn.ended", () => true, 2);
+      expect(h.prompts()[1]).toContain(STEER_INTERRUPT_NOTE.slice(0, 10));
+      expect(h.prompts()[1]).toContain("aws login --profile prod");
+      expect(h.steerNotices()).toMatchObject([
+        {
+          text: "Stopped running command (aws login --profile prod) after new message",
+          meta: { event: "turn.steer_interrupted", tools: ["aws login --profile prod"] },
+        },
+      ]);
+    }
+  });
+
+  it("reports running background command in session.exited and clears background count on SIGINT escalation", async () => {
+    const h = makeAgyHarness(
+      {
+        globalTurnCounter: true,
+        resumeCapability: true,
+        turns: [
+          {
+            waitForCancel: true,
+            ignoreCancel: true,
+            wireEvents: [
+              { kind: "usage_update", used: 16202 },
+              {
+                kind: "tool_call",
+                toolCallId: "tc-bg-exit",
+                name: "run_command",
+                title: "aws login",
+                rawInput: { CommandLine: "aws login" },
+              },
+              { kind: "message_chunk", text: "Waiting in browser." },
+              { kind: "usage_update", used: 16442 },
+            ],
+          },
+          { textChunks: ["respawned"] },
+        ],
+      },
+      100,
+    );
+
+    await h.sendUser("login");
+    await h.waitFor("background.changed", (e) => e.count === 1);
+
+    const msg2 = await h.sendUser("interrupt", true);
+
+    const exited = await h.waitFor("session.exited");
+    expect(exited.supersededBySteer).toBe(true);
+    expect(exited.interruptedTools).toEqual(["aws login"]);
+    expect(h.events.some((e) => e.type === "background.changed" && e.count === 0)).toBe(true);
+
+    await h.waitFor("turn.ended", (e) => e.messageIds.includes(msg2));
+    expect(h.prompts()[1]).toContain("aws login");
+    expect(h.steerNotices()).toMatchObject([
+      {
+        text: "Stopped running command (aws login) after new message",
+        meta: { event: "turn.steer_interrupted", tools: ["aws login"] },
+      },
+    ]);
+  });
+
+  it("tracks multiple concurrent background commands and removes each independently as completed or failed updates arrive", async () => {
+    const h = makeAgyHarness({
+      turns: [
+        {
+          wireEvents: [
+            { kind: "usage_update", used: 14000 },
+            {
+              kind: "tool_call",
+              toolCallId: "bg-a",
+              name: "run_command",
+              title: "aws login",
+              rawInput: { CommandLine: "aws login" },
+            },
+            { kind: "message_chunk", text: "Started first." },
+            { kind: "usage_update", used: 14200 },
+            {
+              kind: "tool_call",
+              toolCallId: "bg-b",
+              name: "run_command",
+              title: "dev server",
+              rawInput: { CommandLine: "npm run dev" },
+            },
+            { kind: "message_chunk", text: "Started second." },
+            { kind: "usage_update", used: 14400 },
+            {
+              kind: "tool_call_update",
+              toolCallId: "bg-a",
+              status: "in_progress",
+              rawOutput: "still running",
+            },
+            {
+              kind: "tool_call_update",
+              toolCallId: "bg-a",
+              status: "failed",
+              rawOutput: "killed",
+            },
+            { kind: "message_chunk", text: "First stopped, second still running." },
+          ],
+        },
+      ],
+    });
+
+    await h.sendUser("start two");
     await h.waitFor("turn.ended");
 
     const bgEvents = h.events.filter((e): e is Extract<DriverEvent, { type: "background.changed" }> => e.type === "background.changed");
@@ -496,149 +640,5 @@ describe("agy ACP driver background task integration", () => {
       { count: 1, labels: ["npm run dev"] },
       { count: 0, labels: [] },
     ]);
-  });
-
-  it("reports running agy background tasks in interruptedTools and clears them on steer cancel", async () => {
-    const h = makeAgyHarness({
-      turns: [
-        {
-          waitForCancel: true,
-          toolCalls: [
-            {
-              toolCallId: "tc-bg-steer",
-              name: "run_command",
-              title: "aws login",
-              rawInput: { CommandLine: "aws login --profile prod" },
-              resultContent: [
-                { type: "content", content: { type: "text", text: "Tool is running as a background task with task id: bg-steer-1" } },
-              ],
-            },
-          ],
-          textChunks: ["Please finish login in browser."],
-        },
-        { textChunks: ["Got your screenshot."] },
-      ],
-    });
-
-    await h.driver.send(h.row.id, { messageIds: [211 as never], source: "user", text: "run aws login" });
-    await h.waitFor("background.changed", (e) => e.count === 1);
-    const flushed = await h.waitFor("agent.text", (e) => e.text.includes("Please finish login in browser."));
-    expect(flushed.text).toBe("Please finish login in browser.");
-
-    await h.driver.send(h.row.id, { messageIds: [212 as never], source: "user", text: "look at this screenshot", interruptIfBusy: true });
-
-    const turn1 = await h.waitFor("turn.ended", () => true, 1);
-    expect(turn1.supersededBySteer).toBe(true);
-    expect(turn1.interruptedTools).toEqual(["aws login --profile prod"]);
-
-    const bgZero = await h.waitFor("background.changed", (e) => e.count === 0);
-    expect(bgZero.tasks).toEqual([]);
-
-    await h.waitFor("turn.ended", () => true, 2);
-    expect(h.prompts()[1]).toContain("aws login --profile prod");
-  });
-
-  it("reports running agy background tasks in session.exited and emits count 0 on SIGINT escalation", async () => {
-    const h = makeAgyHarness(
-      {
-        globalTurnCounter: true,
-        resumeCapability: true,
-        turns: [
-          {
-            waitForCancel: true,
-            ignoreCancel: true,
-            toolCalls: [
-              {
-                toolCallId: "tc-bg-exit",
-                name: "run_command",
-                title: "aws login",
-                rawInput: { CommandLine: "aws login" },
-                rawOutput: "Tool is running as a background task with task id: bg-exit-1",
-              },
-            ],
-          },
-          { textChunks: ["respawned"] },
-        ],
-      },
-      100,
-    );
-
-    await h.driver.send(h.row.id, { messageIds: [221 as never], source: "user", text: "login" });
-    await h.waitFor("background.changed", (e) => e.count === 1);
-
-    await h.driver.send(h.row.id, { messageIds: [222 as never], source: "user", text: "interrupt", interruptIfBusy: true });
-
-    const exited = await h.waitFor("session.exited");
-    expect(exited.supersededBySteer).toBe(true);
-    expect(exited.interruptedTools).toEqual(["aws login"]);
-    expect(h.events.some((e) => e.type === "background.changed" && e.count === 0)).toBe(true);
-
-    await h.waitFor("turn.ended", (e) => e.messageIds.includes(222 as never));
-    expect(h.prompts()[1]).toContain("aws login");
-  });
-
-  it("ignores receipt text inside read_file, synchronously exited run_command, and non-kill manage_task on steer cancel", async () => {
-    const h = makeAgyHarness({
-      turns: [
-        {
-          waitForCancel: true,
-          toolCalls: [
-            {
-              toolCallId: "tc-fp-read",
-              name: "read_file",
-              title: "read acp-config.ts",
-              rawInput: { Path: "/repo/src/vendors/agy/acp-config.ts" },
-              rawOutput: "Tool is running as a background task with task id: fake-read-1",
-            },
-            {
-              toolCallId: "tc-fp-sync",
-              name: "run_command",
-              title: "git grep receipt",
-              rawInput: { CommandLine: "git grep 'Tool is running' src/" },
-              rawOutput: {
-                output: "Command exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-grep-1",
-                exit_code: 0,
-              },
-              resultContent: [
-                {
-                  type: "content",
-                  content: {
-                    type: "text",
-                    text: "Created At: 2026-12-05T12:00:00+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-grep-1",
-                  },
-                },
-              ],
-            },
-            {
-              toolCallId: "tc-fp-status",
-              name: "default_api:manage_task",
-              title: "manage_task status",
-              rawInput: { Action: "status", TaskId: "task-99" },
-              rawOutput: "Tool is running as a background task with task id: task-99",
-            },
-          ],
-          textChunks: ["Finished inspecting files."],
-        },
-        { textChunks: ["Continuing cleanly."] },
-      ],
-    });
-
-    await h.driver.send(h.row.id, { messageIds: [231 as never], source: "user", text: "inspect code" });
-    await h.waitFor("agent.text_delta", (e) => e.delta.includes("Finished inspecting files."));
-
-    expect(h.events.filter((e) => e.type === "background.changed")).toEqual([]);
-
-    await h.driver.send(h.row.id, { messageIds: [232 as never], source: "user", text: "new instructions", interruptIfBusy: true });
-
-    const turn1 = await h.waitFor("turn.ended", () => true, 1);
-    expect(turn1.supersededBySteer).toBe(true);
-    expect(turn1).not.toHaveProperty("interruptedTools");
-
-    await h.waitFor("turn.ended", () => true, 2);
-    const secondPrompt = h.prompts()[1]!;
-    expect(secondPrompt).toContain(STEER_INTERRUPT_NOTE);
-    expect(secondPrompt).not.toContain("read_file");
-    expect(secondPrompt).not.toContain("git grep");
-    expect(secondPrompt).not.toContain("manage_task");
   });
 });

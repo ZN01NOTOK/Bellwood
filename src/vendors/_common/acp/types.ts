@@ -211,16 +211,16 @@ export interface AcpTrackedToolCall {
   toolCallId: string;
   name: string;
   input: unknown;
+  title?: string | null;
   kind?: ToolKind | null;
+  usageAtStart: number | null;
   resultEmitted: boolean;
+  backgrounded?: boolean;
+  backgroundLabel?: string;
   failedDuringSteerCancel?: boolean;
   pending?: boolean;
   lastChecklistJson?: string;
 }
-
-export type AcpBackgroundTaskAction =
-  | { readonly kind: "add"; readonly id: string; readonly label: string }
-  | { readonly kind: "remove"; readonly id: string };
 
 export interface AcpDriverConfig {
   vendor: AgentVendor;
@@ -246,11 +246,7 @@ export interface AcpDriverConfig {
     toolCall: ToolCall | ToolCallUpdate,
     previous?: AcpTrackedToolCall,
   ) => { name: string; input: unknown };
-  extractBackgroundTaskAction?: (context: {
-    readonly toolName: string;
-    readonly input: unknown;
-    readonly toolCall: ToolCall | ToolCallUpdate;
-  }) => AcpBackgroundTaskAction | null;
+  isBackgroundCommandTool?: (toolName: string) => boolean;
   checklist?: AcpChecklistConfig;
 }
 

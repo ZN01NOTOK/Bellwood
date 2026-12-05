@@ -631,6 +631,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       reinjectPromptFile: null,
       baseUsage: { ...(row.usage ?? ZERO_USAGE) },
       latestContextUsed: null,
+      lastUsageUsed: null,
       turnSeq: 0,
       textSegmentSeq: 0,
       standaloneReply: null,

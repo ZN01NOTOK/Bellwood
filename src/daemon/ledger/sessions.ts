@@ -42,6 +42,8 @@ export interface LiveSession {
   backgroundTasks?: number;
   backgroundTaskList?: readonly BackgroundTaskInfo[];
   streaming?: boolean;
+  thinkingActive?: boolean;
+  inTurnBackground?: boolean;
   toolStepAt?: number;
   stopId?: StopId | null;
   settledStopId?: StopId;
@@ -96,11 +98,25 @@ function sameToolStep(a: AgentStep | null | undefined, b: AgentStep | null | und
 /** Stopping and preparing states are never overwritten. */
 export const working = (at: number | null, currentTool: string | null, step?: AgentStep) => (l: LiveSession) => {
   if (l.activity !== "stopping" && l.activity !== "preparing") l.activity = "working";
+  l.inTurnBackground = false;
   l.currentTool = currentTool;
   l.apiRetry = null;
   const next = step ?? l.step ?? THINKING;
   if (l.step?.type !== next.type || l.stepStartedAt === undefined) l.stepStartedAt = at;
   l.step = next;
+};
+
+export const backgroundWaiting = (at: number) => (l: LiveSession) => {
+  if (l.activity !== "working" && l.activity !== "background") return;
+  if ((l.backgroundTasks ?? 0) <= 0 || (l.openTools?.length ?? 0) > 0 || l.streaming) return;
+  if (l.activity !== "background") l.stepStartedAt = at;
+  l.activity = "background";
+  l.inTurnBackground = true;
+  l.thinkingActive = false;
+  l.currentTool = null;
+  l.apiRetry = null;
+  l.step = null;
+  l.toolStepAt = undefined;
 };
 
 function shownTool(tools: readonly LiveTool[] | undefined): LiveTool | undefined {
@@ -139,6 +155,8 @@ export const idle = (l: LiveSession) => {
   l.stepStartedAt = null;
   l.openTools = [];
   l.toolStepAt = undefined;
+  l.thinkingActive = false;
+  l.inTurnBackground = false;
   l.stopId = null;
   clearStreaming(l);
 };
@@ -344,13 +362,13 @@ export function createLedgerSessions(
     const sessionId = session.id;
     const prev = liveOf(sessionId);
     // Only upgrade a running turn; stopping, preparing and idle stay as they are.
-    if (prev.activity !== "working") return;
+    if (prev.activity !== "working" && prev.activity !== "background") return;
 
     clearStream(sessionId);
     cancelToolHoldTimer(sessionId);
 
     const step = stepOfTool(preview.name, preview.input);
-    const next: LiveSession = { ...prev };
+    const next: LiveSession = { ...prev, thinkingActive: false };
     clearStreaming(next);
 
     if (preview.toolUseId !== undefined && next.openTools?.some((t) => t.toolUseId === preview.toolUseId)) {
@@ -414,7 +432,15 @@ export function createLedgerSessions(
           const row = safeGetSession(sessionId);
           if (row === null) return;
           // A dwell timer is not a new event, so other states such as apiRetry stay untouched.
-          live.set(sessionId, { ...cur, step: THINKING, stepStartedAt: now(), toolStepAt: undefined });
+          const next: LiveSession = { ...cur };
+          if ((next.backgroundTasks ?? 0) > 0 && !next.thinkingActive) {
+            backgroundWaiting(now())(next);
+          } else {
+            next.step = THINKING;
+            next.stepStartedAt = now();
+            next.toolStepAt = undefined;
+          }
+          live.set(sessionId, next);
           flushSessionStatusNow(sessionId, row);
         }, delay),
       );
@@ -424,7 +450,11 @@ export function createLedgerSessions(
     updateLive(p, sessionId, (l) => {
       clearStreaming(l);
       l.openTools = [];
-      working(at, l.currentTool, THINKING)(l);
+      if ((l.backgroundTasks ?? 0) > 0 && !l.thinkingActive) {
+        backgroundWaiting(at)(l);
+      } else {
+        working(at, l.currentTool, THINKING)(l);
+      }
     });
   };
 
@@ -438,6 +468,7 @@ export function createLedgerSessions(
       if (next.streaming || startedAt !== undefined) {
         cancelToolHoldTimer(session.id);
         next.toolStepAt = undefined;
+        next.thinkingActive = false;
         working(at, null, { type: "text" })(next);
         if (startedAt !== undefined) next.stepStartedAt = startedAt;
       }

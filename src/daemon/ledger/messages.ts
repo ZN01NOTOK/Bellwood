@@ -11,9 +11,9 @@ import type { AnyActionRow } from "../../shared/actions.ts";
 import type { MessagesPage } from "../../shared/api.ts";
 import type { UserMessageMeta } from "../../shared/attachments.ts";
 import { mergeDeliverables, type Deliverable, type HubFileArg } from "../../shared/deliverables.ts";
-import { agentMessageDedupeKey, canTransitionMessage, isChecklistReminder, normalizeHealthVendor, systemMessageDedupeKey, userMessageDedupeKey } from "../../shared/domain.ts";
+import { agentMessageDedupeKey, canTransitionMessage, formatSteerInterruptedNotice, isChecklistReminder, normalizeHealthVendor, systemMessageDedupeKey, userMessageDedupeKey } from "../../shared/domain.ts";
 import type { AgentRole, AgentSessionRow, AskMeta, BlockerRef, ConversationId, GateRef, Message, MessageId, MessageStatus, SessionId, SystemMessageMeta } from "../../shared/domain.ts";
-import type { AgentChecklistEvent, DriverEvent, SessionExitedEvent } from "../../shared/driver.ts";
+import type { AgentChecklistEvent, BackgroundChangedEvent, DriverEvent, SessionExitedEvent } from "../../shared/driver.ts";
 import type { HubChecklistRequest } from "../../shared/hub-checklist.ts";
 import { ConversationNotFoundError } from "../../shared/ledger.ts";
 import type { ComposerTarget, PostUserMessageInput, PostUserMessageResult, StopId } from "../../shared/ledger.ts";
@@ -26,7 +26,7 @@ import { fail } from "./context.ts";
 import type { LedgerContext, Pending } from "./context.ts";
 import { WEB_MESSAGE_COLUMNS, toMessage } from "./rows.ts";
 import type { MessageDbRow } from "./rows.ts";
-import { clearStreaming, idle, toolRunning, toolStarted, working } from "./sessions.ts";
+import { backgroundWaiting, clearStreaming, idle, toolRunning, toolStarted, working } from "./sessions.ts";
 import { isPathInsideOrEqual } from "../platform/index.ts";
 import { getAgentSession, getSessionVendor, type Db } from "../store/index.ts";
 import type { LedgerSessions, LiveSession } from "./sessions.ts";
@@ -52,6 +52,71 @@ export type LedgerMessages = ReturnType<typeof createLedgerMessages>;
 function clearBackgroundTasks(live: LiveSession): void {
   live.backgroundTasks = undefined;
   live.backgroundTaskList = undefined;
+}
+
+function insertSystemMessageIn(
+  { db, now }: Pick<LedgerContext, "db" | "now">,
+  p: Pending,
+  conversationId: ConversationId,
+  meta: SystemMessageMeta,
+  text: string,
+): Message {
+  const t = now();
+  const row = db.get<MessageDbRow>(
+    `INSERT INTO messages (conversation_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
+     VALUES (?, 'system', 'text', ?, ?, ?, ?, ?) RETURNING *`,
+    conversationId,
+    text,
+    JSON.stringify(meta),
+    systemMessageDedupeKey(conversationId, meta),
+    t,
+    t,
+  )!;
+  const message = toMessage(row);
+  p.changes.push({ type: "message.created", data: { message } });
+  return message;
+}
+
+function recordSteerInterruptedIn(
+  ctx: Pick<LedgerContext, "db" | "now">,
+  p: Pending,
+  session: AgentSessionRow,
+  event: { supersededBySteer?: true; interruptedTools?: readonly string[]; messageIds: readonly MessageId[] },
+): void {
+  if (event.supersededBySteer !== true || session.conversationId === null || !event.interruptedTools?.length) return;
+  const triggerMessageId = event.messageIds[0];
+  if (triggerMessageId === undefined) return;
+  const meta: SystemMessageMeta = {
+    event: "turn.steer_interrupted",
+    sessionId: session.id,
+    triggerMessageId,
+    tools: event.interruptedTools,
+  };
+  if (ctx.db.get("SELECT 1 AS x FROM messages WHERE dedupe_key = ?", systemMessageDedupeKey(session.conversationId, meta)) === undefined) {
+    insertSystemMessageIn(ctx, p, session.conversationId, meta, formatSteerInterruptedNotice(event.interruptedTools));
+  }
+}
+
+function applyAgentTextLive(l: LiveSession, at: number, isMain: boolean): void {
+  if (isMain) {
+    clearStreaming(l);
+    l.thinkingActive = false;
+    if ((l.backgroundTasks ?? 0) > 0 && (l.openTools?.length ?? 0) === 0 && (l.activity === "working" || l.activity === "background")) {
+      backgroundWaiting(at)(l);
+      return;
+    }
+  }
+  working(at, null, isMain ? { type: "text" } : undefined)(l);
+}
+
+function applyBackgroundChangedLive(l: LiveSession, event: BackgroundChangedEvent): void {
+  l.backgroundTasks = event.count;
+  l.backgroundTaskList = event.tasks;
+  if (event.count > 0 && l.activity === "working" && (l.openTools?.length ?? 0) === 0 && !l.streaming && !l.thinkingActive) {
+    backgroundWaiting(event.at)(l);
+  } else if (event.count === 0 && l.activity === "background" && l.inTurnBackground) {
+    working(event.at, null, { type: "thinking" })(l);
+  }
 }
 
 /** Step slots read the stored count, so it changes in the same write as the live one. */
@@ -323,22 +388,14 @@ export function createLedgerMessages(
     return enqueueSystemWakeupIn(ctx, p, session, input);
   };
 
-  const insertSystemMessage = (p: Pending, conversationId: ConversationId, meta: SystemMessageMeta, text: string): Message => {
-    const t = now();
-    const row = db.get<MessageDbRow>(
-      `INSERT INTO messages (conversation_id, sender, kind, text, meta, dedupe_key, created_at, updated_at)
-       VALUES (?, 'system', 'text', ?, ?, ?, ?, ?) RETURNING *`,
-      conversationId,
-      text,
-      JSON.stringify(meta),
-      systemMessageDedupeKey(conversationId, meta),
-      t,
-      t,
-    )!;
-    const message = toMessage(row);
-    p.changes.push({ type: "message.created", data: { message } });
-    return message;
-  };
+  const insertSystemMessage = (p: Pending, conversationId: ConversationId, meta: SystemMessageMeta, text: string): Message =>
+    insertSystemMessageIn(ctx, p, conversationId, meta, text);
+
+  const recordSteerInterrupted = (
+    p: Pending,
+    session: AgentSessionRow,
+    event: { supersededBySteer?: true; interruptedTools?: readonly string[]; messageIds: readonly MessageId[] },
+  ): void => recordSteerInterruptedIn(ctx, p, session, event);
 
   const checklist = createLedgerChecklist(ctx, (p, session, fields) => insertAgentMessage(ctx, p, session, fields));
   const checklistFromHub = (p: Pending, session: AgentSessionRow, request: HubChecklistRequest) => {
@@ -418,6 +475,7 @@ export function createLedgerMessages(
         dropCarriedRateLimit(p, sessionId);
         updateLive(p, sessionId, (l) => {
           clearStreaming(l);
+          l.thinkingActive = false;
           working(event.at, null, { type: "thinking" })(l);
         });
         return;
@@ -427,10 +485,12 @@ export function createLedgerMessages(
           if (sessions.hasToolHold(sessionId)) {
             updateLive(p, sessionId, (l) => {
               clearStreaming(l);
+              l.thinkingActive = true;
             });
           } else {
             updateLive(p, sessionId, (l) => {
               clearStreaming(l);
+              l.thinkingActive = true;
               working(event.at, liveOf(sessionId).currentTool, { type: "thinking" })(l);
             });
           }
@@ -458,10 +518,7 @@ export function createLedgerMessages(
         const meta = replayed || session.conversationId === null ? null : textMeta;
         const inserted = insertAgentMessage(ctx, p, session, { kind: "text", text: event.text, meta, dedupeKey });
         if (session.status !== "ended" && shouldApplyLiveToolStart(inserted, liveOf(sessionId).activity)) {
-          updateLive(p, sessionId, (l) => {
-            if (event.parentToolUseId === undefined) clearStreaming(l);
-            working(event.at, null, event.parentToolUseId === undefined ? { type: "text" } : undefined)(l);
-          });
+          updateLive(p, sessionId, (l) => applyAgentTextLive(l, event.at, event.parentToolUseId === undefined));
         }
         return;
       }
@@ -476,6 +533,7 @@ export function createLedgerMessages(
           updateLive(p, sessionId, (l) => {
             if (event.parentToolUseId === undefined) {
               clearStreaming(l);
+              l.thinkingActive = false;
               toolStarted(event.toolUseId, stepOfTool(event.name, event.input), event.pending ? null : event.startedAt ?? event.at)(l);
             } else {
               working(event.at, event.name)(l);
@@ -487,10 +545,7 @@ export function createLedgerMessages(
       case "background.changed":
         if (session.status === "ended") return;
         storeBackgroundTasks(db, sessionId, event.count);
-        updateLive(p, sessionId, (l) => {
-          l.backgroundTasks = event.count;
-          l.backgroundTaskList = event.tasks;
-        });
+        updateLive(p, sessionId, (l) => applyBackgroundChangedLive(l, event));
         return;
       case "rate_limit":
         updateLive(p, sessionId, (l) => {
@@ -509,6 +564,7 @@ export function createLedgerMessages(
           if (event.reason === "interrupt" || event.reason === "shutdown") transition(p, id, "stopped", null, sessionId);
           else if (event.reason === "crash" || event.reason === "startup_failed") transition(p, id, "failed", exitFailureReason(event), sessionId);
         }
+        recordSteerInterrupted(p, session, event);
         storeBackgroundTasks(db, sessionId, 0);
         updateLive(p, sessionId, (l) => {
           idle(l);
@@ -569,7 +625,8 @@ export function createLedgerMessages(
     const blocked = ctx.commandBlockReason(session, input.text);
     if (blocked !== null) throw fail("invalid", blocked);
     const t = now();
-    const sentWhileBusy = session.role === "pm" && liveOf(session.id).activity === "working";
+    const activity = liveOf(session.id).activity;
+    const sentWhileBusy = session.role === "pm" && (activity === "working" || activity === "background");
     const meta = userMessageMetaOf(input, sentWhileBusy);
     const row = db.get<MessageDbRow>(
       `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
@@ -736,6 +793,7 @@ export function createLedgerMessages(
     checklistFromHub,
     stopChecklistReminderIn,
     settleTurn,
+    recordSteerInterrupted,
     insertSystemMessage,
     insertAskMessage,
     settleAskIn,

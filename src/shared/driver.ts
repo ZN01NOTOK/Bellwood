@@ -178,6 +178,10 @@ export interface AgentThinkingEvent extends DriverEventBase, SubtaskField {
   uuid: string;
 }
 
+export interface AgentThinkingDoneEvent extends DriverEventBase, SubtaskField {
+  type: "agent.thinking_done";
+}
+
 export interface AgentToolResultEvent extends DriverEventBase, SubtaskField {
   type: "agent.tool_result";
   toolUseIds: string[];
@@ -327,6 +331,7 @@ export type DriverEvent =
   | AgentTextEvent
   | AgentTextDeltaEvent
   | AgentThinkingEvent
+  | AgentThinkingDoneEvent
   | AgentToolEvent
   | AgentToolRunningEvent
   | AgentChecklistEvent

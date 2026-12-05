@@ -109,6 +109,13 @@ function applyAgentTextLive(l: LiveSession, at: number, isMain: boolean): void {
   working(at, null, isMain ? { type: "text" } : undefined)(l);
 }
 
+function applyThinkingDoneLive(l: LiveSession, at: number): void {
+  l.thinkingActive = false;
+  if ((l.backgroundTasks ?? 0) > 0 && (l.openTools?.length ?? 0) === 0 && !l.streaming) {
+    backgroundWaiting(at)(l);
+  }
+}
+
 function applyBackgroundChangedLive(l: LiveSession, event: BackgroundChangedEvent): void {
   l.backgroundTasks = event.count;
   l.backgroundTaskList = event.tasks;
@@ -494,6 +501,11 @@ export function createLedgerMessages(
               working(event.at, liveOf(sessionId).currentTool, { type: "thinking" })(l);
             });
           }
+        }
+        return;
+      case "agent.thinking_done":
+        if (session.status !== "ended" && event.parentToolUseId === undefined) {
+          updateLive(p, sessionId, (l) => applyThinkingDoneLive(l, event.at));
         }
         return;
       case "agent.text_delta":

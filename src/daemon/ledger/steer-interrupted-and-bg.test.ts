@@ -190,6 +190,12 @@ describe("ledger live activity transitions for active background tasks", () => {
     ev({ type: "agent.thinking", uuid: "th-1", at: (now += 10) });
     expect(sessionOf()).toMatchObject({ activity: "working", step: { type: "thinking" } });
 
+    ev({ type: "agent.thinking_done", at: (now += 10) });
+    expect(sessionOf()).toMatchObject({ activity: "background", step: null });
+
+    ev({ type: "agent.thinking", uuid: "th-2", at: (now += 10) });
+    expect(sessionOf()).toMatchObject({ activity: "working", step: { type: "thinking" } });
+
     ev({
       type: "background.changed",
       count: 2,

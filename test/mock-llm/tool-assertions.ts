@@ -10,7 +10,7 @@ import type {
   RecordedLlmRequest,
 } from "./types.ts";
 
-const EXIT_CODE_RE = /(?:Process exited with code|Exit code:?|"exit_code"\s*:|\bexit_code\s*=)\s*(-?\d+)/iu;
+const EXIT_CODE_RE = /(?:(?:Process|Command) exited with code|Exit code:?|"exit_code"\s*:|\bexit_code\s*=)\s*(-?\d+)/iu;
 
 const HUB_TOOL_ERROR_PATTERNS: readonly { label: string; pattern: RegExp }[] = [
   { label: "hub error prefix", pattern: /(?:^|[\s"'([])hub[：:]/u },
@@ -24,7 +24,7 @@ const HUB_TOOL_ERROR_PATTERNS: readonly { label: string; pattern: RegExp }[] = [
   },
   {
     label: "non-zero tool exit code",
-    pattern: /(?:Process exited with code|Exit code:?|"exit_code"\s*:|\bexit_code\s*=)\s*(?:-?[1-9]\d*)/iu,
+    pattern: /(?:(?:Process|Command) exited with code|Exit code:?|"exit_code"\s*:|\bexit_code\s*=)\s*(?:-?[1-9]\d*)/iu,
   },
 ];
 
@@ -200,7 +200,7 @@ export function extractObservedToolSchemas(
     if (dialect === "gemini-generate-content" && Array.isArray(tool.functionDeclarations)) {
       for (const decl of tool.functionDeclarations) {
         if (isRecord(decl) && typeof decl.name === "string" && decl.name !== "") {
-          map.set(decl.name, schemaPropertyKeys(decl.parameters));
+          map.set(decl.name, schemaPropertyKeys(decl.parameters ?? decl.parametersJsonSchema));
         }
       }
       continue;
@@ -241,6 +241,9 @@ export function buildShellToolCall(
     id?: string;
     toolSchemas?: ReadonlyMap<string, readonly string[]>;
     platform?: NodeJS.Platform;
+    waitMsBeforeAsync?: number;
+    notificationTimeoutSeconds?: number;
+    toolSummary?: string;
   },
 ): MockLlmToolCall {
   const names = observedToolNames ?? (options?.toolSchemas ? [...options.toolSchemas.keys()] : []);
@@ -312,9 +315,20 @@ export function buildShellToolCall(
       return withId(name, { [key]: command });
     }
     case "agy": {
-      const name = has("run_command") ? "run_command" : "run_command";
-      const key = pickParamKey(schemas?.get(name), ["CommandLine", "command"], "CommandLine");
-      return withId(name, { [key]: command, WaitMsBeforeAsync: 5000 });
+      const name = "run_command";
+      const schemaKeys = schemas?.get(name);
+      const key = pickParamKey(schemaKeys, ["CommandLine", "command"], "CommandLine");
+      const args: Record<string, unknown> = {
+        [key]: command,
+        WaitMsBeforeAsync: options?.waitMsBeforeAsync ?? 5000,
+      };
+      if (!schemaKeys || schemaKeys.length === 0 || schemaKeys.includes("toolSummary")) {
+        args.toolSummary = options?.toolSummary ?? "Run command";
+      }
+      if (options?.notificationTimeoutSeconds !== undefined) {
+        args.NotificationTimeoutSeconds = options.notificationTimeoutSeconds;
+      }
+      return withId(name, args);
     }
     case "cursor": {
       const name = has("Shell") ? "Shell" : "Shell";

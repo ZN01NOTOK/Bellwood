@@ -101,13 +101,18 @@ export function extractLastUserText(dialect: MockLlmDialect, body: unknown): str
     return "";
   }
   const contents = Array.isArray(body.contents) ? body.contents : [];
+  const trailingUserTexts: string[] = [];
   for (let i = contents.length - 1; i >= 0; i--) {
     const entry = contents[i];
-    if (isRecord(entry) && (entry.role === "user" || entry.role === undefined)) {
-      return flattenTextParts(entry.parts);
+    if (!isRecord(entry)) continue;
+    if (entry.role === "user" || entry.role === undefined) {
+      const text = flattenTextParts(entry.parts);
+      if (text !== "") trailingUserTexts.push(text);
+    } else if (trailingUserTexts.length > 0) {
+      break;
     }
   }
-  return "";
+  return trailingUserTexts.reverse().join("\n");
 }
 
 export function extractSystemText(dialect: MockLlmDialect, body: unknown): string {
@@ -528,7 +533,13 @@ function encodeGeminiSse(turn: MockLlmTurn): string[] {
           {
             content: {
               role: "model",
-              parts: toolCalls.map((tc) => ({ functionCall: { name: tc.name, args: tc.arguments } })),
+              parts: toolCalls.map((tc) => ({
+                functionCall: {
+                  ...(tc.id !== undefined ? { id: tc.id } : {}),
+                  name: tc.name,
+                  args: tc.arguments,
+                },
+              })),
             },
             index: 0,
             finishReason: "STOP",

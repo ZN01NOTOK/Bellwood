@@ -21,12 +21,22 @@ import {
 } from "./server.ts";
 import type { MockLlmTurnSource } from "./types.ts";
 
-export function shellToolTurn(vendor: AgentVendor, id: string, command: string): MockLlmTurnSource {
+export function shellToolTurn(
+  vendor: AgentVendor,
+  id: string,
+  command: string,
+  options?: {
+    waitMsBeforeAsync?: number;
+    notificationTimeoutSeconds?: number;
+    toolSummary?: string;
+  },
+): MockLlmTurnSource {
   return (req) => ({
     toolCalls: [
       buildShellToolCall(vendor, command, extractObservedToolNames(req), {
         id,
         toolSchemas: extractObservedToolSchemas(req.dialect, req.body),
+        ...options,
       }),
     ],
   });
@@ -116,6 +126,55 @@ export function initGitWorkRepo(options: {
   runGit(["config", "user.email", "test@example.com"]);
   runGit(["add", "README.md", "boundary-probe.mjs", "ro-write-probe.mjs"]);
   runGit(["-c", "commit.gpgsign=false", "commit", "-m", "init"]);
+}
+
+export function writeAgyBackgroundProbeScripts(workDir: string): {
+  syncStartedFile: string;
+  syncReleaseFile: string;
+  bgPidFile: string;
+} {
+  mkdirSync(workDir, { recursive: true });
+  const syncStartedFile = join(workDir, "sync-started.txt");
+  const syncReleaseFile = join(workDir, "sync-release.txt");
+  const bgPidFile = join(workDir, "bg-pid.txt");
+
+  writeFileSync(
+    join(workDir, "sync-gate.mjs"),
+    [
+      'import { existsSync, writeFileSync } from "node:fs";',
+      'import { join } from "node:path";',
+      'const started = join(process.cwd(), "sync-started.txt");',
+      'const release = join(process.cwd(), "sync-release.txt");',
+      'writeFileSync(started, "started", "utf8");',
+      "const deadline = Date.now() + 8000;",
+      "const poll = () => {",
+      "  if (existsSync(release) || Date.now() >= deadline) {",
+      '    console.log("Tool is running as a background task with task id: fake-sync-receipt");',
+      '    console.log("SYNC_GATE_OK");',
+      "    process.exit(0);",
+      "  }",
+      "  setTimeout(poll, 25);",
+      "};",
+      "poll();",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  writeFileSync(
+    join(workDir, "bg-callback-wait.mjs"),
+    [
+      'import { writeFileSync } from "node:fs";',
+      'import { join } from "node:path";',
+      'writeFileSync(join(process.cwd(), "bg-pid.txt"), String(process.pid), "utf8");',
+      'console.log("CALLBACK_PORT_LISTENING");',
+      "setInterval(() => {}, 1000);",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  return { syncStartedFile, syncReleaseFile, bgPidFile };
 }
 
 /**

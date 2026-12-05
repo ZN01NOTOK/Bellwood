@@ -8,7 +8,9 @@ import { readJsonLog } from "../../../test/append-log.ts";
 import { wrapScriptAsPlatformCli } from "../../../test/fake-cli-shim.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
 import {
+  BACKGROUND_TASK_ID_MAX_CHARS,
   EMPTY_TOKEN_USAGE,
+  STEER_INTERRUPT_NOTE,
   type AgentSessionRow,
   type DriverEvent,
   type LaunchFiles,
@@ -214,9 +216,236 @@ describe("extractAgyBackgroundTaskAction", () => {
 
     expect(
       extractAgyBackgroundTaskAction({
+        toolName: "default_api:manage_task",
+        input: { Action: "kill", TaskId: "conv-1/task-25" },
+        toolCall: { toolCallId: "tc-k3", status: "completed" } as ToolCallUpdate,
+      }),
+    ).toEqual({ kind: "remove", id: "conv-1/task-25" });
+
+    expect(
+      extractAgyBackgroundTaskAction({
         toolName: "manage_task",
         input: { Action: "status", TaskId: "conv-1/task-25" },
-        toolCall: { toolCallId: "tc-s1", status: "completed" } as ToolCallUpdate,
+        toolCall: {
+          toolCallId: "tc-s1",
+          status: "completed",
+          rawOutput: "Tool is running as a background task with task id: conv-1/task-25",
+        } as ToolCallUpdate,
+      }),
+    ).toBeNull();
+
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "default_api:manage_task",
+        input: { Action: "status", TaskId: "conv-1/task-25" },
+        toolCall: {
+          toolCallId: "tc-s2",
+          status: "completed",
+          rawOutput: "Tool is running as a background task with task id: conv-1/task-25",
+        } as ToolCallUpdate,
+      }),
+    ).toBeNull();
+  });
+
+  it("allows optional built-in prefix on run_command while rejecting all non-run_command and MCP tools even with receipt text", () => {
+    for (const toolName of [
+      "read_file",
+      "default_api:read_file",
+      "view_file",
+      "grep_search",
+      "write_file",
+      "bash",
+      "shell",
+      "call_mcp_tool",
+      "mcp__shell__run_command",
+      "mcp_shell_run_command",
+      "mcp:shell/run_command",
+      "mcp:run_command",
+      "MCP:run_command",
+    ]) {
+      expect(
+        extractAgyBackgroundTaskAction({
+          toolName,
+          input: { CommandLine: "aws login", Path: "/repo/acp-config.ts" },
+          toolCall: {
+            toolCallId: `tc-reject-${toolName}`,
+            status: "completed",
+            rawOutput: "Tool is running as a background task with task id: fake-from-non-run-command",
+          } as ToolCallUpdate,
+        }),
+        `expected ${toolName} to return null`,
+      ).toBeNull();
+    }
+
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "mcp__shell__manage_task",
+        input: { Action: "kill", TaskId: "conv-1/task-25" },
+        toolCall: { toolCallId: "tc-mcp-kill", status: "completed" } as ToolCallUpdate,
+      }),
+    ).toBeNull();
+
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "default_api:run_command",
+        input: {},
+        toolCall: {
+          toolCallId: "tc-prefixed-ok",
+          status: "completed",
+          rawOutput: "Tool is running as a background task with task id: bg-prefixed-1",
+        } as ToolCallUpdate,
+      }),
+    ).toEqual({
+      kind: "add",
+      id: "bg-prefixed-1",
+      label: "run_command",
+    });
+  });
+
+  it("rejects synchronously exited run_command with numeric exit_code or exitCode while keeping null exit_code", () => {
+    for (const rawOutput of [
+      { output: "Tool is running as a background task with task id: fake-exit-0", exit_code: 0 },
+      { output: "Tool is running as a background task with task id: fake-exit-1", exit_code: 1 },
+      { stdout: "Tool is running as a background task with task id: fake-camel", exitCode: 0 },
+      { result: { output: "Tool is running as a background task with task id: fake-nested", exitCode: 127 } },
+    ]) {
+      expect(
+        extractAgyBackgroundTaskAction({
+          toolName: "run_command",
+          input: { CommandLine: "echo receipt" },
+          toolCall: {
+            toolCallId: "tc-sync-num",
+            status: "completed",
+            rawOutput,
+          } as ToolCallUpdate,
+        }),
+      ).toBeNull();
+    }
+
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "run_command",
+        input: { CommandLine: "aws login" },
+        toolCall: {
+          toolCallId: "tc-async-null-code",
+          status: "completed",
+          rawOutput: { output: "Tool is running as a background task with task id: bg-null-code", exit_code: null },
+        } as ToolCallUpdate,
+      }),
+    ).toEqual({
+      kind: "add",
+      id: "bg-null-code",
+      label: "aws login",
+    });
+  });
+
+  it("rejects synchronously exited run_command whose output starts with Command exited with code", () => {
+    for (const text of [
+      "Command exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-cmd-0",
+      "  Command exited with code 1.\n\nCommand output:\nTool is running as a background task with task id: fake-cmd-1",
+      "Created At: 2026-12-05T12:00:00+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-created",
+      "Created At: 2026-12-05T12:00:00+08:00\nCompleted At: 2026-12-05T12:00:01+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-completed",
+    ]) {
+      expect(
+        extractAgyBackgroundTaskAction({
+          toolName: "run_command",
+          input: { CommandLine: "git grep background" },
+          toolCall: {
+            toolCallId: "tc-sync-text",
+            status: "completed",
+            rawOutput: text,
+          } as ToolCallUpdate,
+        }),
+      ).toBeNull();
+    }
+
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "run_command",
+        input: { CommandLine: "printf receipt" },
+        toolCall: {
+          toolCallId: "tc-sync-split",
+          status: "completed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: "Created At: 2026-12-05T12:00:00+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-split",
+              },
+            },
+          ],
+          rawOutput: { stdout: "Tool is running as a background task with task id: fake-split" },
+        } as ToolCallUpdate,
+      }),
+    ).toBeNull();
+  });
+
+  it("anchors receipt matching to output head with optional single-line Created At header and rejects mid-body matches", () => {
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "run_command",
+        input: { CommandLine: "aws login" },
+        toolCall: {
+          toolCallId: "tc-head-created",
+          status: "completed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: "  Created At: 2026-12-05T12:00:00+08:00\r\nTool is running as a background task with task id: conv-9/task-8\r\nTask logs are available.",
+              },
+            },
+          ],
+        } as ToolCallUpdate,
+      }),
+    ).toEqual({
+      kind: "add",
+      id: "conv-9/task-8",
+      label: "aws login",
+    });
+
+    for (const text of [
+      "Log: Tool is running as a background task with task id: fake-inline",
+      "Starting server...\nTool is running as a background task with task id: fake-line2",
+      "Created At: 2026-12-05T12:00:00+08:00\nStarting server...\nTool is running as a background task with task id: fake-line3",
+      "Created At: 2026-12-05T12:00:00Z\nCreated At: 2026-12-05T12:00:01Z\nTool is running as a background task with task id: fake-dup-created",
+      "Created At: 2026-12-05T12:00:00Z\nCompleted At: 2026-12-05T12:00:01Z\nTool is running as a background task with task id: fake-completed-meta",
+      "Tool is running as a background task with task id: not really a task id",
+    ]) {
+      expect(
+        extractAgyBackgroundTaskAction({
+          toolName: "run_command",
+          input: { CommandLine: "cat log.txt" },
+          toolCall: {
+            toolCallId: "tc-mid-body",
+            status: "completed",
+            rawOutput: text,
+          } as ToolCallUpdate,
+        }),
+      ).toBeNull();
+    }
+
+    const overlongId = "x".repeat(BACKGROUND_TASK_ID_MAX_CHARS + 1);
+    expect(
+      extractAgyBackgroundTaskAction({
+        toolName: "run_command",
+        input: { CommandLine: "aws login" },
+        toolCall: {
+          toolCallId: "tc-overlong",
+          status: "completed",
+          content: [
+            {
+              type: "content",
+              content: {
+                type: "text",
+                text: `Tool is running as a background task with task id: ${overlongId}`,
+              },
+            },
+          ],
+          rawOutput: "Tool is running as a background task with task id: bg-fallback-should-not-win",
+        } as ToolCallUpdate,
       }),
     ).toBeNull();
   });
@@ -346,5 +575,70 @@ describe("agy ACP driver background task integration", () => {
 
     await h.waitFor("turn.ended", (e) => e.messageIds.includes(222 as never));
     expect(h.prompts()[1]).toContain("aws login");
+  });
+
+  it("ignores receipt text inside read_file, synchronously exited run_command, and non-kill manage_task on steer cancel", async () => {
+    const h = makeAgyHarness({
+      turns: [
+        {
+          waitForCancel: true,
+          toolCalls: [
+            {
+              toolCallId: "tc-fp-read",
+              name: "read_file",
+              title: "read acp-config.ts",
+              rawInput: { Path: "/repo/src/vendors/agy/acp-config.ts" },
+              rawOutput: "Tool is running as a background task with task id: fake-read-1",
+            },
+            {
+              toolCallId: "tc-fp-sync",
+              name: "run_command",
+              title: "git grep receipt",
+              rawInput: { CommandLine: "git grep 'Tool is running' src/" },
+              rawOutput: {
+                output: "Command exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-grep-1",
+                exit_code: 0,
+              },
+              resultContent: [
+                {
+                  type: "content",
+                  content: {
+                    type: "text",
+                    text: "Created At: 2026-12-05T12:00:00+08:00\nCommand exited with code 0.\n\nCommand output:\nTool is running as a background task with task id: fake-grep-1",
+                  },
+                },
+              ],
+            },
+            {
+              toolCallId: "tc-fp-status",
+              name: "default_api:manage_task",
+              title: "manage_task status",
+              rawInput: { Action: "status", TaskId: "task-99" },
+              rawOutput: "Tool is running as a background task with task id: task-99",
+            },
+          ],
+          textChunks: ["Finished inspecting files."],
+        },
+        { textChunks: ["Continuing cleanly."] },
+      ],
+    });
+
+    await h.driver.send(h.row.id, { messageIds: [231 as never], source: "user", text: "inspect code" });
+    await h.waitFor("agent.text_delta", (e) => e.delta.includes("Finished inspecting files."));
+
+    expect(h.events.filter((e) => e.type === "background.changed")).toEqual([]);
+
+    await h.driver.send(h.row.id, { messageIds: [232 as never], source: "user", text: "new instructions", interruptIfBusy: true });
+
+    const turn1 = await h.waitFor("turn.ended", () => true, 1);
+    expect(turn1.supersededBySteer).toBe(true);
+    expect(turn1).not.toHaveProperty("interruptedTools");
+
+    await h.waitFor("turn.ended", () => true, 2);
+    const secondPrompt = h.prompts()[1]!;
+    expect(secondPrompt).toContain(STEER_INTERRUPT_NOTE);
+    expect(secondPrompt).not.toContain("read_file");
+    expect(secondPrompt).not.toContain("git grep");
+    expect(secondPrompt).not.toContain("manage_task");
   });
 });

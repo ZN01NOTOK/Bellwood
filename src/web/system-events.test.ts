@@ -68,9 +68,57 @@ describe("system-events", () => {
     expect(first[2]).toMatchObject({ kind: "event_group", family: "worker", key: "events:4-5" });
   });
 
-  it("keeps worker report cards and collapsible system notices ungrouped", () => {
+  it("keeps worker report cards, steer interruption notices, and collapsible system notices ungrouped", () => {
     expect(eventGroupFamily(makeWorkerLine({ id: 1, line: { event: "report", status: "done", summary: "ok" } }))).toBeNull();
     expect(eventGroupFamily(makeSystemMessage({ id: 2, text: "handover", event: { event: "session.renewed", sessionId: 2, fromSessionId: 1 } }))).toBeNull();
     expect(eventGroupFamily(makeSystemMessage({ id: 3, text: "【定时任务】跑一下", event: { event: "schedule.run", scheduleId: 1, name: "a", scheduledAt: 0, catchUp: false } }))).toBeNull();
+    expect(
+      eventGroupFamily(
+        makeSystemMessage({
+          id: 4,
+          text: "Stopped running command (aws login) after new message",
+          event: { event: "turn.steer_interrupted", sessionId: 1, triggerMessageId: 10, tools: ["aws login"] },
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("describes turn.steer_interrupted as neutral Interrupted English row and never collapses it with neighboring system events", () => {
+    const single = describeSystemEvent(
+      makeSystemMessage({
+        id: 10,
+        text: "fallback",
+        event: { event: "turn.steer_interrupted", sessionId: 1, triggerMessageId: 2, tools: ["aws login"] },
+      }),
+    );
+    expect(single).toEqual({
+      family: "system",
+      icon: "info",
+      tag: "Interrupted",
+      text: "Stopped running command (aws login) after new message",
+      tone: "neutral",
+    });
+
+    const multi = describeSystemEvent(
+      makeSystemMessage({
+        id: 11,
+        text: "fallback",
+        event: { event: "turn.steer_interrupted", sessionId: 1, triggerMessageId: 3, tools: ["aws login", "npm run dev"] },
+      }),
+    );
+    expect(multi.tag).toBe("Interrupted");
+    expect(multi.text).toBe("Stopped running commands (aws login, npm run dev) after new message");
+    expect(multi.text).not.toContain("·");
+
+    const items = groupMessages([
+      makeSystemMessage({ id: 1, text: "挂上了文件夹：/repo", event: { event: "folder.attached", projectId: 1, folderId: 1, path: "/repo" } }),
+      makeSystemMessage({
+        id: 2,
+        text: "Stopped running command (aws login) after new message",
+        event: { event: "turn.steer_interrupted", sessionId: 1, triggerMessageId: 10, tools: ["aws login"] },
+      }),
+      makeSystemMessage({ id: 3, text: "阿青改了自己的做事习惯", event: { event: "persona.changed", pmId: 1, personaChangeId: 5, revertOf: null } }),
+    ]).items;
+    expect(groupMessageRows(items).map((r) => r.kind)).toEqual(["message", "message", "message"]);
   });
 });

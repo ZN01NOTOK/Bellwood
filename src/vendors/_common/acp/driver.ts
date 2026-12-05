@@ -782,7 +782,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         this.forgetWritten(st, batches);
       }
       if (isSteer && batches.length > 0) {
-        st.steerNote = true;
+        st.steerNotice = { tools: [] };
       }
       shouldRespawnForSteer = isSteer;
 

@@ -27,12 +27,16 @@ export interface PendingEntry {
   afterStopEpoch?: number;
 }
 
+export interface SteerNotice {
+  readonly tools: readonly string[];
+}
+
 export interface BatchNotes {
   recovery: boolean;
   crash: boolean;
   relaunch: string | null;
   killed: string | null;
-  steer: boolean;
+  steer: SteerNotice | null;
   persona: PersonaNoteTaken | null;
   preamble: PreambleTaken | null;
 }
@@ -42,7 +46,7 @@ export const NO_NOTES: BatchNotes = {
   crash: false,
   relaunch: null,
   killed: null,
-  steer: false,
+  steer: null,
   persona: null,
   preamble: null,
 };
@@ -125,7 +129,7 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   stopRequested: boolean;
   stopEpoch: number;
   steerInterruptPending: boolean;
-  steerNote: boolean;
+  steerNotice: SteerNotice | null;
   pending: PendingEntry[];
   /** Removed when a turn errors or the process crashes so the message can be resent. */
   written: Set<MessageId>;
@@ -167,7 +171,7 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
     stopRequested: false,
     stopEpoch: 0,
     steerInterruptPending: false,
-    steerNote: false,
+    steerNotice: null,
     pending: [],
     written: new Set(),
     personaSeen: null,

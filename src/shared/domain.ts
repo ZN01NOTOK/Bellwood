@@ -5,6 +5,8 @@ import {
   ASK_MIN_OPTIONS,
   MAX_NAME_CHARS,
   MAX_WORKER_TITLE_CHARS,
+  STEER_INTERRUPTED_TOOLS_MAX,
+  STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
 } from "./limits.ts";
 import { deliverablesOf, type Deliverable } from "./deliverables.ts";
 import type { ReviewTarget, StoredReviewVerdict } from "./review.ts";
@@ -243,6 +245,8 @@ export function systemMessageDedupeKey(conversationId: ConversationId, meta: Sys
         return `${meta.graphId}:${meta.seq}`;
       case "pm.wakeup":
         return meta.ref;
+      case "turn.steer_interrupted":
+        return `${meta.sessionId}:${meta.triggerMessageId}`;
     }
   })();
   return `system:${conversationId}:${meta.event}:${ref}`;
@@ -267,6 +271,7 @@ export const SYSTEM_EVENTS = [
   "worker.background_wait",
   "task_graph.ready_to_finish",
   "pm.wakeup",
+  "turn.steer_interrupted",
   CHECKLIST_REMINDER_EVENT,
 ] as const;
 
@@ -295,6 +300,7 @@ export type SystemMessageMeta =
   | { event: "worker.background_wait"; workerId: WorkerId; workerConversationId: ConversationId; turnId: TurnId; reminder: number }
   | { event: "task_graph.ready_to_finish"; graphId: TaskGraphId; seq: number; diffProbed?: boolean }
   | { event: "pm.wakeup"; source: PmWakeupSource; ref: string; subject?: PmNoticeSubject }
+  | { event: "turn.steer_interrupted"; sessionId: SessionId; triggerMessageId: MessageId; tools: readonly string[] }
   | { event: typeof CHECKLIST_REMINDER_EVENT; sessionId: SessionId; uuid: string; toolUseId: string };
 
 export const PM_WAKEUP_SOURCES = ["task_graph", "router", "app_approval"] as const;
@@ -507,11 +513,28 @@ export function systemEventOf(message: Pick<Message, "sender" | "meta">): System
 
 export const SESSION_RENEWED_NOTICE = "Handed off to a new session";
 
+export function formatSteerInterruptedNotice(tools: readonly string[]): string {
+  const cleaned = tools
+    .map((item) => truncateChars(item.replace(/\s+/g, " ").trim(), STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS))
+    .filter((item) => item !== "");
+  if (cleaned.length === 0) return "Stopped running commands after new message";
+  const shown = cleaned.slice(0, STEER_INTERRUPTED_TOOLS_MAX);
+  const more = cleaned.length - shown.length;
+  const list = more > 0 ? `${shown.join(", ")}, +${more} more` : shown.join(", ");
+  const noun = cleaned.length === 1 ? "command" : "commands";
+  return `Stopped running ${noun} (${list}) after new message`;
+}
+
 export function systemNoticeText(message: Pick<Message, "sender" | "meta" | "text">): string {
-  switch (systemEventOf(message)?.event) {
+  const event = systemEventOf(message);
+  switch (event?.event) {
     case "handover.requested":
     case "session.renewed":
       return SESSION_RENEWED_NOTICE;
+    case "turn.steer_interrupted":
+      return Array.isArray(event.tools) && event.tools.length > 0
+        ? formatSteerInterruptedNotice(event.tools)
+        : stripSystemPrefix(message.text);
     default:
       return stripSystemPrefix(message.text);
   }

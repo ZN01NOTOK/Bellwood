@@ -130,7 +130,7 @@ function finishAcpTurn(
   st.stopRequested = false;
   st.steerInterruptPending = false;
   st.cancelSent = false;
-  if (isSteer) st.steerNote = true;
+  if (isSteer) st.steerNotice = { tools: [] };
 
   const event: Extract<DriverEvent, { type: "turn.ended" }> = {
     type: "turn.ended",

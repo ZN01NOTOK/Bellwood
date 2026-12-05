@@ -2,7 +2,18 @@ import type { AgendaFooter } from "./pm-agenda.ts";
 import type { MemoryOwnerKey, WorkerRoleId } from "./memory.ts";
 import type { ComposerCommand } from "./api.ts";
 import type { ChecklistUpdate } from "./checklist.ts";
-import type { AgentSessionRow, AgentStep, ApiRetryInfo, MessageId, PmId, RateLimitInfo, SessionId, Unsubscribe } from "./domain.ts";
+import {
+  truncateChars,
+  type AgentSessionRow,
+  type AgentStep,
+  type ApiRetryInfo,
+  type MessageId,
+  type PmId,
+  type RateLimitInfo,
+  type SessionId,
+  type Unsubscribe,
+} from "./domain.ts";
+import { STEER_INTERRUPTED_TOOLS_MAX, STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS } from "./limits.ts";
 import type { SessionCapabilities } from "./pm-capabilities.ts";
 import type { ReadonlyPolicy } from "./readonly-policy.ts";
 import type { WorkerOuterSandboxMode } from "./sandbox-approval.ts";
@@ -53,6 +64,17 @@ export function backgroundTasksKilledNote(reason: "relaunch" | "hold_max" | "sto
 export const CRASH_RECOVERY_NOTE = "【系统】你的进程上一轮意外退出了，那一轮可能没做完。请先看一下工作区现在的状态，再接着做。";
 export const STEER_INTERRUPT_NOTE =
   "【系统】你上一轮被下面这条新消息打断了（上一轮已完成的操作已保留，未完成的工具调用已中止）。请先按新消息调整或回应；如果原任务仍需继续，处理完后接着完成并照常汇报。";
+
+export function steerInterruptNote(interruptedTools?: readonly string[]): string {
+  const cleaned = (interruptedTools ?? [])
+    .map((item) => truncateChars(item.replace(/\s+/g, " ").trim(), STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS))
+    .filter((item) => item !== "");
+  if (cleaned.length === 0) return STEER_INTERRUPT_NOTE;
+  const shown = cleaned.slice(0, STEER_INTERRUPTED_TOOLS_MAX);
+  const more = cleaned.length - shown.length;
+  const list = `${shown.join("；")}${more > 0 ? `；等共 ${cleaned.length} 个` : ""}`;
+  return `【系统】你上一轮被下面这条新消息打断了（上一轮已完成的操作已保留，正在运行的命令或工具已中止：${list}）。请先按新消息调整或回应；如果原任务或上述命令仍需继续，处理完后请重新启动并照常汇报。`;
+}
 
 interface DriverEventBase {
   uuid?: string;
@@ -201,6 +223,7 @@ interface TurnEndedEvent extends DriverEventBase {
   interrupted: boolean;
   shutdown?: true;
   supersededBySteer?: true;
+  interruptedTools?: readonly string[];
   messageIds: MessageId[];
   durationMs: number | null;
   error?: { subtype: string; message: string };
@@ -230,6 +253,7 @@ export interface SessionExitedEvent extends DriverEventBase {
   signal: string | null;
   hadResult: boolean;
   supersededBySteer?: true;
+  interruptedTools?: readonly string[];
   messageIds: MessageId[];
 }
 

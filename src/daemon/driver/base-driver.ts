@@ -22,11 +22,11 @@ import {
   START_TIMEOUT_MS,
   STDERR_TAIL_CHARS,
   STDIO_DRAIN_MS,
-  STEER_INTERRUPT_NOTE,
   USAGE_PUSH_MS,
   backgroundTasksKilledNote,
   isSandboxDriverErrorCode,
   notFoundCode,
+  steerInterruptNote,
   type AgentSessionPatch,
   type AgentSessionRow,
   type AgentVendor,
@@ -183,7 +183,7 @@ export abstract class BaseSessionDriver<
     const st = this.state(sessionId);
     st.ended = true;
     st.pending = [];
-    st.recoveryNote = false; st.crashNote = false; st.steerInterruptPending = false; st.steerNote = false;
+    st.recoveryNote = false; st.crashNote = false; st.steerInterruptPending = false; st.steerNotice = null;
     st.relaunchNote = null; st.killedNote = null;
     this.#pendingLaunchAuth.delete(st.id);
     this.clearTimer(st, "idleTimer");
@@ -398,7 +398,7 @@ export abstract class BaseSessionDriver<
       st.crashNote ? CRASH_RECOVERY_NOTE : null,
       st.relaunchNote,
       st.killedNote,
-      st.steerNote ? STEER_INTERRUPT_NOTE : null,
+      st.steerNotice !== null ? steerInterruptNote(st.steerNotice.tools) : null,
       persona?.note ?? null,
     ].filter((p): p is string => p !== null);
     const preambleOptions: SessionPreambleOptions | undefined =
@@ -416,11 +416,11 @@ export abstract class BaseSessionDriver<
           };
     const preamble = this.takeSessionPreamble(st, preambleOptions);
     const notes: BatchNotes = {
-      recovery: st.recoveryNote, crash: st.crashNote, relaunch: st.relaunchNote, killed: st.killedNote, steer: st.steerNote,
+      recovery: st.recoveryNote, crash: st.crashNote, relaunch: st.relaunchNote, killed: st.killedNote, steer: st.steerNotice,
       persona, preamble,
     };
     const prefixes = preamble === null || preamble.note === null ? otherPrefixes : [preamble.note, ...otherPrefixes];
-    st.recoveryNote = false; st.crashNote = false; st.steerNote = false;
+    st.recoveryNote = false; st.crashNote = false; st.steerNotice = null;
     st.relaunchNote = null; st.killedNote = null;
     return { notes, prefixes };
   }
@@ -458,8 +458,8 @@ export abstract class BaseSessionDriver<
     if (batch.notes.crash) st.crashNote = true;
     if (batch.notes.relaunch !== null) st.relaunchNote = batch.notes.relaunch;
     if (batch.notes.killed !== null) st.killedNote = batch.notes.killed;
-    if (options?.clearSteerNote) st.steerNote = false;
-    else if (batch.notes.steer) st.steerNote = true;
+    if (options?.clearSteerNote) st.steerNotice = null;
+    else if (batch.notes.steer !== null) st.steerNotice = batch.notes.steer;
     batch.notes.persona?.restore();
     batch.notes.preamble?.restore();
   }

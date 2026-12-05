@@ -36,6 +36,8 @@ export interface FakeAcpToolStep {
     options?: PermissionOption[];
   };
   probeWritePath?: string;
+  leaveOpen?: boolean;
+  failOnCancel?: boolean;
   resultContent?: unknown;
   rawOutput?: unknown;
 }
@@ -52,6 +54,7 @@ export interface FakeAcpTurnScript {
   usageUpdate?: { used: number; size: number };
   waitForCancel?: boolean;
   cancelGateFile?: string;
+  cancelThrowRpcError?: { code: number; message: string; data?: unknown };
   ignoreCancel?: boolean;
   /** Emits a duplicate failed tool_call_update after session/prompt resolves on cancel, matching real agy 1.5.18. */
   postCancelToolUpdate?: FakeAcpToolStep;
@@ -445,6 +448,7 @@ async function playToolCall(client: AgentContext, sessionId: string, tool: FakeA
   });
 
   if (allowed && tool.probeWritePath) probeWrite(tool.probeWritePath);
+  if (tool.leaveOpen) return;
 
   await notifyUpdate(client, sessionId, {
     sessionUpdate: "tool_call_update",
@@ -502,6 +506,13 @@ async function endScriptedTurn(
       while (!existsSync(turnScript.cancelGateFile)) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
+    }
+    if (turnScript.cancelThrowRpcError) {
+      throw new RequestError(
+        turnScript.cancelThrowRpcError.code,
+        turnScript.cancelThrowRpcError.message,
+        turnScript.cancelThrowRpcError.data,
+      );
     }
     return { stopReason: turnScript.stopReason ?? "cancelled" };
   }
@@ -775,6 +786,17 @@ const app = agent({ name: "fake-acp-agent" })
       if (turnScript.appendAgySteps && turnScript.appendAgySteps.length > 0) {
         appendFakeAgySteps(sessionId, turnScript.appendAgySteps);
       }
+      const openFailOnCancel = (turnScript.toolCalls ?? []).filter((t) => t.leaveOpen && t.failOnCancel);
+      const onCancel = () => {
+        for (const tool of openFailOnCancel) {
+          void notifyUpdate(ctx.client, sessionId, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: tool.toolCallId,
+            status: "failed",
+          });
+        }
+      };
+      if (openFailOnCancel.length > 0) cancelCtrl.signal.addEventListener("abort", onCancel, { once: true });
       const result = await endScriptedTurn(turnScript, cancelCtrl);
       if (result.stopReason === "cancelled" && turnScript.postCancelToolUpdate) {
         const lateTool = turnScript.postCancelToolUpdate;

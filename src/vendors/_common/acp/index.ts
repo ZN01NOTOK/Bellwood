@@ -20,6 +20,7 @@ export {
   resolveModelConfigDecision,
 } from "./protocol.ts";
 export type {
+  AcpBackgroundTaskAction,
   AcpConfigOptionsConfig,
   AcpDriverConfig,
   AcpDriverOptions,

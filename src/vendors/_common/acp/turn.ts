@@ -3,11 +3,12 @@ import { clearKillTimer } from "../../../daemon/driver/base-driver.ts";
 import type { AgentSessionPatch, DriverEvent } from "../../../shared/index.ts";
 import { ZERO_USAGE, type AcpBatch, type AcpDriverHost, type AcpProc, type AcpSessionState } from "./driver-state.ts";
 import { buildAcpPromptBlocks, classifyAcpTurnError, mergeAcpPromptUsage } from "./protocol.ts";
-import { closeOpenTools, flushTextBuffer } from "./turn-stream.ts";
+import { clearAcpBackgroundTasks, closeOpenTools, collectInterruptedTools, flushTextBuffer } from "./turn-stream.ts";
 
 interface AcpTurnOutcome {
   ok: boolean;
   interrupted: boolean;
+  interruptedTools: readonly string[];
   durationMs: number;
   usage?: Parameters<typeof mergeAcpPromptUsage>[2];
   error?: { subtype: string; message: string };
@@ -41,6 +42,7 @@ export async function runAcpPromptTurn(
     if (proc.streamEnded || st.proc !== proc) return;
 
     const at = Date.now();
+    const interruptedTools = collectInterruptedTools(proc, st.background.descriptions());
     host.markProcessing(st, batch, at);
     flushTextBuffer(host, st, proc, at);
     closeOpenTools(host, st, proc, at);
@@ -64,6 +66,7 @@ export async function runAcpPromptTurn(
     finishAcpTurn(host, st, proc, batch, {
       ok,
       interrupted,
+      interruptedTools,
       durationMs: Math.max(0, at - startedAt),
       usage: res.usage,
       error,
@@ -75,6 +78,7 @@ export async function runAcpPromptTurn(
     if (proc.streamEnded || st.proc !== proc) return;
 
     const at = Date.now();
+    const interruptedTools = collectInterruptedTools(proc, st.background.descriptions());
     flushTextBuffer(host, st, proc, at);
     closeOpenTools(host, st, proc, at);
 
@@ -87,6 +91,7 @@ export async function runAcpPromptTurn(
       finishAcpTurn(host, st, proc, batch, {
         ok: false,
         interrupted: true,
+        interruptedTools,
         durationMs: Math.max(0, at - startedAt),
         usage: null,
         at,
@@ -100,6 +105,7 @@ export async function runAcpPromptTurn(
     finishAcpTurn(host, st, proc, batch, {
       ok: false,
       interrupted: false,
+      interruptedTools,
       durationMs: Math.max(0, at - startedAt),
       usage: null,
       error: classified,
@@ -130,7 +136,9 @@ function finishAcpTurn(
   st.stopRequested = false;
   st.steerInterruptPending = false;
   st.cancelSent = false;
-  if (isSteer) st.steerNotice = { tools: [] };
+  clearAcpBackgroundTasks(host, st, proc, outcome.at);
+  const steerInterruptedTools = isSteer ? outcome.interruptedTools : [];
+  if (isSteer) st.steerNotice = { tools: steerInterruptedTools };
 
   const event: Extract<DriverEvent, { type: "turn.ended" }> = {
     type: "turn.ended",
@@ -142,6 +150,7 @@ function finishAcpTurn(
       ? { shutdown: true as const }
       : {}),
     ...(isSteer ? { supersededBySteer: true as const } : {}),
+    ...(steerInterruptedTools.length > 0 ? { interruptedTools: steerInterruptedTools } : {}),
     ...(outcome.error ? { error: outcome.error } : {}),
     at: outcome.at,
   };

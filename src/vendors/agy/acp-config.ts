@@ -3,9 +3,14 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
+import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption, ToolCall, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 import { errorMessage } from "../../daemon/driver/base-driver.ts";
+import { redactSecrets } from "../../daemon/ledger/redact.ts";
 import {
+  BACKGROUND_TASK_ID_MAX_CHARS,
+  BACKGROUND_TASK_LABEL_MAX_CHARS,
+  SKILL_LOAD_SCAN_MAX_CHARS,
+  truncateChars,
   vendorFailureOf,
   type AgentSessionRow,
   type ConnectorToolAnnotations,
@@ -21,6 +26,7 @@ import {
   createAcpDriver,
   defaultIsAcpSessionNotFoundError,
   flattenConfigSelectOptions,
+  type AcpBackgroundTaskAction,
   type AcpConfigOptionsConfig,
   type AcpDriverConfig,
   type AcpDriverOptions,
@@ -410,6 +416,70 @@ export function isAgySessionNotFoundError(error: unknown): boolean {
     /: (?:file is not a database|database disk image is malformed|trajectory db is not initialized)$/i.test(detail);
 }
 
+const AGY_BACKGROUND_TASK_RECEIPT_RE =
+  /Tool is running as a background task with task id:\s*([A-Za-z0-9_-]+(?:[.:/][A-Za-z0-9_-]+)*)/i;
+
+function extractAgyResultText(value: unknown): string {
+  const parts: string[] = [];
+  let size = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0 && size < SKILL_LOAD_SCAN_MAX_CHARS) {
+    const item = stack.pop();
+    if (typeof item === "string") {
+      parts.push(item);
+      size += item.length + 1;
+    } else if (Array.isArray(item)) {
+      for (let i = item.length - 1; i >= 0; i--) stack.push(item[i]);
+    } else if (item !== null && typeof item === "object") {
+      const obj = item as Record<string, unknown>;
+      for (const field of [obj.stdout, obj.message, obj.output, obj.content, obj.text]) {
+        if (field !== undefined) stack.push(field);
+      }
+    }
+  }
+  return parts.join("\n").slice(0, SKILL_LOAD_SCAN_MAX_CHARS);
+}
+
+function firstNonEmptyString(values: readonly unknown[]): string {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return "";
+}
+
+export function extractAgyBackgroundTaskAction(context: {
+  readonly toolName: string;
+  readonly input: unknown;
+  readonly toolCall: ToolCall | ToolCallUpdate;
+}): AcpBackgroundTaskAction | null {
+  if (context.toolCall.status !== "completed") return null;
+  const args = asRecord(context.input);
+  if (context.toolName === "manage_task") {
+    const action = firstNonEmptyString([args?.Action, args?.action]).trim().toLowerCase();
+    const taskId = firstNonEmptyString([args?.TaskId, args?.taskId, args?.task_id]).trim();
+    return action === "kill" && taskId !== "" && taskId.length <= BACKGROUND_TASK_ID_MAX_CHARS
+      ? { kind: "remove", id: taskId }
+      : null;
+  }
+  const outputText = extractAgyResultText([context.toolCall.content, context.toolCall.rawOutput]);
+  const match = AGY_BACKGROUND_TASK_RECEIPT_RE.exec(outputText);
+  const taskId = match?.[1]?.trim() ?? "";
+  if (taskId === "" || taskId.length > BACKGROUND_TASK_ID_MAX_CHARS) return null;
+  const rawLabel = firstNonEmptyString([
+    args?.CommandLine,
+    args?.command,
+    args?.cmd,
+    args?.toolSummary,
+    context.toolCall.title,
+    context.toolName,
+  ]);
+  const label = truncateChars(
+    redactSecrets(rawLabel).replace(/\s+/g, " ").trim(),
+    BACKGROUND_TASK_LABEL_MAX_CHARS,
+  );
+  return { kind: "add", id: taskId, label };
+}
+
 export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
   const { executablePath, homeDir, composer, ...rest } = options;
   const workspaceByFiles = new WeakMap<LaunchFiles, string>();
@@ -487,6 +557,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     checklist: {
       fromToolCall: agyChecklistFromStep,
     },
+    extractBackgroundTaskAction: extractAgyBackgroundTaskAction,
     readonlySandbox: {
       writableDirs: (resolvedHome, _cwd, launch) => {
         const { cliDir } = agyHomePaths(effectiveHome(resolvedHome));

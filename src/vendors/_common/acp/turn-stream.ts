@@ -2,7 +2,17 @@ import { acpChecklistFromSessionUpdate, acpChecklistFromToolUpdate } from "./che
 import { positiveContextTokens } from "../../../daemon/driver/usage.ts";
 import type { SessionNotification, ToolCall, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 import { pickStepInput, toolStepSignature } from "../../../daemon/driver/protocol.ts";
-import { MAX_MESSAGE_BYTES, SESSION_STEPS_KEEP, vendorSpec, type ChecklistUpdate } from "../../../shared/index.ts";
+import { redactSecrets } from "../../../daemon/ledger/redact.ts";
+import {
+  ACP_BACKGROUND_TEXT_FLUSH_MS,
+  MAX_MESSAGE_BYTES,
+  SESSION_STEPS_KEEP,
+  STEER_INTERRUPTED_TOOLS_MAX,
+  STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
+  truncateChars,
+  vendorSpec,
+  type ChecklistUpdate,
+} from "../../../shared/index.ts";
 import { toolResultOutputs } from "../tool-output.ts";
 import { ZERO_USAGE, type AcpDriverHost, type AcpProc, type AcpSessionState } from "./driver-state.ts";
 import {
@@ -11,7 +21,7 @@ import {
   defaultExtractAcpToolUse,
   parseAcpAvailableCommands,
 } from "./protocol.ts";
-import type { AcpTrackedToolCall } from "./types.ts";
+import type { AcpBackgroundTaskAction, AcpTrackedToolCall } from "./types.ts";
 
 export const ACP_TURN_SCOPED_SESSION_UPDATES: ReadonlySet<string> = new Set([
   "agent_message_chunk",
@@ -37,7 +47,15 @@ export function shouldProcessTurnSessionUpdate(input: {
   return !input.initSeen || input.busy;
 }
 
+function clearBgTextFlushTimer(proc: AcpProc): void {
+  if (proc.bgTextFlushTimer !== null) {
+    clearTimeout(proc.bgTextFlushTimer);
+    proc.bgTextFlushTimer = null;
+  }
+}
+
 export function resetTurnBuffers(st: AcpSessionState, proc: AcpProc): void {
+  clearBgTextFlushTimer(proc);
   proc.turnSeq += 1;
   proc.textSegmentSeq = 0;
   proc.thinkingSeq = 0;
@@ -63,6 +81,7 @@ export function emitAcpChecklist(host: AcpDriverHost, st: AcpSessionState, proc:
 }
 
 export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, at: number): void {
+  clearBgTextFlushTimer(proc);
   const text = proc.textBuffer;
   proc.textBuffer = "";
   proc.textBufferBytes = 0;
@@ -131,6 +150,88 @@ function appendTextDelta(
       host.emit(st.id, { type: "agent.text_delta", delta: chunk, at });
     }
   }
+  if (st.background.active && proc.textBuffer !== "") {
+    clearBgTextFlushTimer(proc);
+    proc.bgTextFlushTimer = setTimeout(() => {
+      proc.bgTextFlushTimer = null;
+      if (st.proc !== proc || proc.streamEnded || !st.background.active || proc.textBuffer === "") return;
+      flushTextBuffer(host, st, proc, Date.now());
+    }, ACP_BACKGROUND_TEXT_FLUSH_MS);
+    proc.bgTextFlushTimer.unref();
+  }
+}
+
+function commandDescriptionOf(input: unknown): string | null {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return null;
+  const args = input as Record<string, unknown>;
+  for (const key of ["CommandLine", "command", "cmd"] as const) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return null;
+}
+
+export function collectInterruptedTools(
+  proc: AcpProc,
+  backgroundDescriptions: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string): void => {
+    if (out.length >= STEER_INTERRUPTED_TOOLS_MAX) return;
+    const normalized = truncateChars(
+      redactSecrets(raw).replace(/\s+/g, " ").trim(),
+      STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
+    );
+    if (normalized === "" || seen.has(normalized)) return;
+    seen.add(normalized);
+    out.push(normalized);
+  };
+  for (const tool of proc.activeTools.values()) {
+    if (!tool.resultEmitted || tool.failedDuringSteerCancel) {
+      push(commandDescriptionOf(tool.input) ?? tool.name);
+    }
+  }
+  for (const desc of backgroundDescriptions) push(desc);
+  return out;
+}
+
+export function clearAcpBackgroundTasks(
+  host: AcpDriverHost,
+  st: AcpSessionState,
+  proc: AcpProc,
+  at: number,
+): void {
+  if (st.proc !== proc || !st.background.active) return;
+  st.background.clear();
+  host.emit(st.id, { type: "background.changed", count: 0, tasks: [], at });
+}
+
+function applyAcpBackgroundTaskAction(
+  host: AcpDriverHost,
+  st: AcpSessionState,
+  proc: AcpProc,
+  action: AcpBackgroundTaskAction,
+  at: number,
+): void {
+  const current = st.background.snapshot();
+  if (action.kind === "add") {
+    const next = [
+      ...current
+        .filter((t) => t.id !== action.id)
+        .map((t) => ({ task_id: t.id, description: t.label, started_at: t.startedAt })),
+      { task_id: action.id, description: action.label, started_at: at },
+    ];
+    host.onBackgroundTasksChanged(st, proc, next);
+    return;
+  }
+  const remaining = current.filter((t) => t.id !== action.id);
+  if (remaining.length === current.length) return;
+  host.onBackgroundTasksChanged(
+    st,
+    proc,
+    remaining.map((t) => ({ task_id: t.id, description: t.label, started_at: t.startedAt })),
+  );
 }
 
 export function closeOpenTools(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, at: number): void {
@@ -236,6 +337,9 @@ function handleToolUpdate(
     (toolCall.status === "completed" || toolCall.status === "failed")
   ) {
     tracked.resultEmitted = true;
+    if (toolCall.status === "failed" && st.steerInterruptPending && !st.stopRequested) {
+      tracked.failedDuringSteerCancel = true;
+    }
     const signals = vendorSpec(host.vendor).skillSignals;
     const emptyCompletedReadByPath =
       toolCall.status === "completed" &&
@@ -252,6 +356,12 @@ function handleToolUpdate(
       ...toolResultOutputs(host.vendor, [[toolUseId, resultPayload]]),
       at,
     });
+    const bgAction = host.config.extractBackgroundTaskAction?.({
+      toolName: tracked.name,
+      input: tracked.input,
+      toolCall,
+    });
+    if (bgAction) applyAcpBackgroundTaskAction(host, st, proc, bgAction, at);
   }
 }
 

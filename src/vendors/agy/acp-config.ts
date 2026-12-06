@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import type { RequestPermissionOutcome, RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { errorMessage } from "../../daemon/driver/base-driver.ts";
 import {
+  DriverError,
   vendorFailureOf,
   type AgentSessionRow,
   type ConnectorToolAnnotations,
@@ -16,6 +17,7 @@ import {
   type SessionCapabilities,
   type SessionId,
 } from "../../shared/index.ts";
+import { envValueCaseInsensitive } from "../../shared/paths.ts";
 import {
   acpErrorDetail,
   createAcpDriver,
@@ -35,6 +37,7 @@ import { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 export { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
 import { agyComposerBase } from "./composer.ts";
+import { prepareAgyGeminiDir, type PreparedAgyGeminiDir } from "./gemini-dir.ts";
 import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace, writeAgyHookScript } from "./launch-workspace.ts";
 import { AGY_EMPTY_MODEL_HANDSHAKE_RETRIES, AGY_EMPTY_MODEL_RETRY_DELAY_MS } from "./limits.ts";
 import { agyHomePaths } from "./paths.ts";
@@ -174,10 +177,12 @@ function readonlyMcpGuardCommand(
   return nodeEvalHookCommand(script, platform);
 }
 
-export function buildAgyAcpLaunchArgs(context: AcpLaunchContext): string[] {
-  return context.files.readonly === undefined
-    ? ["acp", "--sandbox=false", "--dangerously-skip-permissions"]
-    : ["acp", "--sandbox=false"];
+export function buildAgyAcpLaunchArgs(context: AcpLaunchContext, geminiDir?: string | null): string[] {
+  const base =
+    context.files.readonly === undefined
+      ? ["acp", "--sandbox=false", "--dangerously-skip-permissions"]
+      : ["acp", "--sandbox=false"];
+  return geminiDir ? [...base, "--gemini-dir", geminiDir] : base;
 }
 
 export function buildAgyAcpAdditionalDirs(context: AcpLaunchContext, launchWorkspace: string): string[] {
@@ -481,13 +486,23 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     for (const listener of listeners) listener(sessionId, event);
   };
 
-  const envHome = (): string | undefined => {
-    const resolved = typeof rest.env === "function" ? rest.env() : rest.env;
-    const candidate = resolved?.HOME?.trim() || resolved?.USERPROFILE?.trim();
-    return candidate ? realpathOrSelf(candidate) : undefined;
+  const platform = rest.platform ?? process.platform;
+  const readHomeFromEnv = (env: Record<string, string | undefined> | undefined): string | undefined => {
+    if (!env) return undefined;
+    const home = (platform === "win32" ? envValueCaseInsensitive(env, "HOME") : env.HOME)?.trim();
+    if (home) return home;
+    const profile = (platform === "win32" ? envValueCaseInsensitive(env, "USERPROFILE") : env.USERPROFILE)?.trim();
+    return profile || undefined;
   };
-  const effectiveHome = (fallback: string): string =>
-    homeDir !== undefined ? realpathOrSelf(homeDir) : (envHome() ?? fallback);
+  const envHome = (extraEnv?: Record<string, string | undefined>): string | undefined => {
+    const fromExtra = readHomeFromEnv(extraEnv);
+    if (fromExtra) return realpathOrSelf(fromExtra);
+    const resolved = typeof rest.env === "function" ? rest.env() : rest.env;
+    const fromDriver = readHomeFromEnv(resolved);
+    return fromDriver ? realpathOrSelf(fromDriver) : undefined;
+  };
+  const effectiveHome = (fallback: string, extraEnv?: Record<string, string | undefined>): string =>
+    homeDir !== undefined ? realpathOrSelf(homeDir) : (envHome(extraEnv) ?? fallback);
 
   const prepareWorkspace = (ctx: AcpLaunchContext): string => {
     const target = join(dirname(ctx.files.promptFile), AGY_RULES_WORKSPACE_DIR);
@@ -497,6 +512,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       readonly: ctx.files.readonly !== undefined,
       readonlyPolicy: ctx.files.readonly,
       capabilities: ctx.files.capabilities,
+      platform,
     });
     const workspace = prepareAgyLaunchWorkspace(ctx.files.promptFile, ctx.files.skillsDir, hooks);
     if (ctx.files.readonly) writeAgyReadonlyMcpPlan(workspace, ctx.files.readonly, ctx.files.capabilities);
@@ -504,7 +520,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
 
     let warning: string | null;
     try {
-      warning = agyRuleBudgetWarning(effectiveHome(homedir()), [ctx.row.cwd, ...ctx.row.addDirs, workspace]);
+      warning = agyRuleBudgetWarning(effectiveHome(homedir(), ctx.files.env), [ctx.row.cwd, ...ctx.row.addDirs, workspace]);
     } catch (error) {
       warning = `agy 规则预算检查失败：${errorMessage(error)}。无法确认规则是否会被截断。`;
     }
@@ -519,7 +535,20 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     vendor: "agy",
     launchArgs: (ctx) => {
       prepareWorkspace(ctx);
-      return buildAgyAcpLaunchArgs(ctx);
+      let prepared: PreparedAgyGeminiDir | null;
+      try {
+        prepared = prepareAgyGeminiDir({
+          homeDir: effectiveHome(homedir(), ctx.files.env),
+          launchDir: dirname(ctx.files.promptFile),
+          files: ctx.files,
+          platform,
+        });
+      } catch (error) {
+        if (error instanceof DriverError) throw error;
+        throw new DriverError("spawn_failed", `准备 agy MCP 隔离目录失败：${errorMessage(error)}`, "agy");
+      }
+      if (prepared?.warning) emitWarning(ctx.row.id, prepared.warning);
+      return buildAgyAcpLaunchArgs(ctx, prepared?.geminiDir);
     },
     authenticate: { enabled: false },
     continuation: {

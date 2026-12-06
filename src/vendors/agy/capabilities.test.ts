@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionCapabilities } from "../../shared/pm-capabilities.ts";
 import { buildAgyWorkspaceHooks } from "./acp-config.ts";
 import { agyCapabilityDenyRules } from "./capabilities.ts";
+import agySpec from "./spec.ts";
 
 function emptyCaps(): SessionCapabilities {
   return {
@@ -48,5 +49,9 @@ describe("agyCapabilityDenyRules", () => {
     expect(hooks["bellwood-mcp-deny"]).toBeDefined();
     expect(JSON.stringify(hooks["bellwood-mcp-deny"])).toContain("codegraph");
     expect(JSON.stringify(hooks["bellwood-mcp-deny"])).toContain("call_mcp_tool");
+  });
+
+  it("declares session-level MCP isolation on agySpec", () => {
+    expect(agySpec.capabilities.isolation.mcp).toBe("session");
   });
 });

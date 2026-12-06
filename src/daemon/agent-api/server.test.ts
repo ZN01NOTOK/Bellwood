@@ -89,6 +89,10 @@ const VALID_ARGS: { [C in HubCommand]: HubArgsMap[C] } = {
   "graph.skip": { nodeKey: "n1", graphId: 1, reason: "不再需要" },
   "graph.cancel": { graphId: 1, reason: "取消任务图" },
   "graph.finish": { graphId: 1, unmergedOk: true, summary: "里程碑已合并交付" },
+  "terminal.run": { command: "echo hi", waitMs: 0 },
+  "terminal.read": { lines: 20, waitMs: 0 },
+  "terminal.send": { text: "yes", waitMs: 0 },
+  "terminal.end": {},
 };
 
 describe("agent api over inject", () => {

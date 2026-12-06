@@ -432,12 +432,17 @@ export class DeviceHub {
         void invalidateAccount(this.qc);
         this.onAccountUpdated?.();
       }
+    } else if (message.type === "terminal.changed") {
+      if (this.qc.getQueryCache().find({ queryKey: projectTerminalKey(this.client.device, message.pmId), exact: true })) {
+        void invalidateProjectTerminal(this.qc, this.client.device, message.pmId);
+      }
     } else if (message.type === "session.stream") {
       // Stream frames have no ledger cursor. A fresh subscription replays the current prefix.
       if (this.recovery?.connection === connection) this.recovery.buffered = null;
       this.streams.applyStreamEvent(message);
     } else if (message.type === "resync") {
       if (!this.remote) void invalidateAccount(this.qc);
+      this.invalidateCachedTerminals();
       void this.resync(connection);
     } else if (this.recovery?.connection === connection) {
       const buffered = this.recovery.buffered;
@@ -457,18 +462,28 @@ export class DeviceHub {
       reportPresence: !this.remote,
       getCursor: () => this.cursor!,
       onStatus: (status, connection) => {
-        const reconnected = !this.remote && status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
+        const reconnected = status === "open" && this.state.phase === "ready" && this.state.connection === "reconnecting";
         if (status === "reconnecting") this.streams.clearAll();
         this.connection = connection;
         this.recovery = null;
         this.dispatch({ type: "connection", status });
         if (reconnected) {
-          void invalidateAccount(this.qc);
-          this.onAccountUpdated?.();
+          if (!this.remote) {
+            void invalidateAccount(this.qc);
+            this.onAccountUpdated?.();
+          }
+          this.invalidateCachedTerminals();
         }
       },
       onMessage: (message, connection) => this.receive(message, connection),
     });
+  }
+
+  private invalidateCachedTerminals(): void {
+    for (const q of this.qc.getQueryCache().findAll({ queryKey: ["project-terminal", this.client.device] })) {
+      const pmId = q.queryKey[2];
+      if (typeof pmId === "number") void invalidateProjectTerminal(this.qc, this.client.device, pmId);
+    }
   }
 
   private stopStream(): void {

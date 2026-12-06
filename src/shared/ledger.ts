@@ -37,6 +37,7 @@ import type {
   PmId,
   Project,
   ProjectFolder,
+  ProjectFolderId,
   ProjectId,
   RouterItemId,
   SessionId,
@@ -267,6 +268,14 @@ export type WorkspaceProbe =
   | { kind: "ok"; isRepoWithCommit: boolean; hasUncommittedChanges: boolean }
   | { kind: "failed"; error: string };
 
+export type ResolvedTerminalHubTarget =
+  | { readonly ok: true; readonly pmId: PmId; readonly folderId?: ProjectFolderId | null }
+  | { readonly ok: false; readonly code: LedgerErrorCode; readonly message: string };
+
+export type TerminalHubOutcome =
+  | { readonly ok: true; readonly text: string; readonly data: unknown }
+  | { readonly ok: false; readonly code: LedgerErrorCode; readonly message: string };
+
 export interface HubCallContext {
   routerDeliveryId?: string;
   capabilityInventory?: import("./pm-capabilities.ts").CapabilityInventory;
@@ -279,6 +288,7 @@ export interface HubCallContext {
   graphPrs?: Readonly<Record<string, WorkerPr>>;
   selfReload?: SelfReloadStatus;
   sharedFiles?: readonly SentFile[];
+  terminalOutcome?: TerminalHubOutcome;
 }
 
 export type GraphPrTarget = { cwd: string; branch: string } | { cwd: string; prUrl: string };
@@ -370,6 +380,7 @@ export interface Ledger extends LedgerHandoverWork {
   waitsForHandover(messageId: MessageId): boolean;
 
   hubCall<C extends HubCommand>(sessionId: SessionId, command: C, args: HubArgs<C>, context?: HubCallContext): HubResult<C>;
+  resolveTerminalHubTarget?(sessionId: SessionId, command: HubCommand, folder?: string): ResolvedTerminalHubTarget;
   sessionWorkerKind?(sessionId: SessionId): import("./domain.ts").WorkerKind;
   sessionRole(sessionId: SessionId): AgentRole | null;
   workerStartFolder(sessionId: SessionId): string | null;

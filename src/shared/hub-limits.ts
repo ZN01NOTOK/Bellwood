@@ -60,6 +60,8 @@ import {
   WATCH_BODY_MAX_CHARS,
   WATCH_COMMAND_MAX_CHARS,
   WATCHES_OPEN_PER_PM_MAX,
+  TERMINAL_HUB_INPUT_MAX_BYTES,
+  TERMINAL_HUB_LINES_MAX,
 } from "./limits.ts";
 
 // Invariant: every length, size, or count limit an agent can hit through a hub command is one rule here,
@@ -86,7 +88,7 @@ export const HUB_LIMITS = {
   cliRequest: { label: "请求体", unit: "bytes", max: 4 * HUB_MAX_BODY_BYTES, commands: [] },
   "project.name": { label: "项目名", unit: "chars", max: MAX_NAME_CHARS, commands: ["project.create"] },
   "project.description": { label: "项目说明", unit: "chars", max: MAX_DESCRIPTION_CHARS, commands: ["project.create"] },
-  "project.folder": { label: "文件夹路径", unit: "bytes", max: MAX_PATH_BYTES, commands: ["project.create", "project.attach", "project.detach"] },
+  "project.folder": { label: "文件夹路径", unit: "bytes", max: MAX_PATH_BYTES, commands: ["project.create", "project.attach", "project.detach", "terminal.run"] },
   "project.setup": { label: "准备命令", unit: "bytes", max: MAX_SETUP_COMMAND_BYTES, commands: ["project.setup"] },
   "memory.text": { label: "记忆", unit: "bytes", max: MAX_PERSONA_BYTES, commands: [] },
   "memory.resident": { label: "常驻记忆", unit: "bytes", max: MEMORY_RESIDENT_MAX_BYTES, commands: ["memory.set", "role.set"] },
@@ -147,6 +149,8 @@ export const HUB_LIMITS = {
   "graph.finishSummary": { label: "交付摘要", unit: "chars", max: ROUTER_REPORT_SUMMARY_MAX_CHARS, commands: ["graph.finish"], tip: "细节写进各步骤的汇报或文件" },
   "checklist.items": { label: "步骤", unit: "items", max: CHECKLIST_MAX_ITEMS, commands: ["checklist"] },
   "checklist.title": { label: "每个步骤", unit: "chars", max: CHECKLIST_TITLE_MAX_CHARS, commands: ["checklist"] },
+  "terminal.input": { label: "终端输入", unit: "bytes", max: TERMINAL_HUB_INPUT_MAX_BYTES, commands: ["terminal.run", "terminal.send"] },
+  "terminal.lines": { label: "--lines", unit: "items", max: TERMINAL_HUB_LINES_MAX, commands: ["terminal.read"] },
 } as const satisfies Record<string, HubLimitRule>;
 
 export type HubLimitId = keyof typeof HUB_LIMITS;

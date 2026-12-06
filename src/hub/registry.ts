@@ -38,6 +38,7 @@ import { formatDurationShort } from "../shared/schedule.ts";
 import { TASK_GRAPH_MANUAL_SUMMARY } from "../shared/task-graph-skill.ts";
 import { AGENT_VENDORS, ALL_EFFORTS } from "../shared/vendors.ts";
 import { DISPATCH_CLI_ENTRIES } from "./registry-dispatch.ts";
+import { TERMINAL_CLI_ENTRIES } from "./terminal.ts";
 
 const hub = HUB_COMMAND;
 const FILE_ARG_PATH_HINT = "标签含斜杠时，用绝对路径或以 ./ 开头的相对路径；不带标签的相对路径若含 =，可在路径前加 ./";
@@ -731,6 +732,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     maxPositionals: 0,
     roles: ["pm"],
   },
+  ...TERMINAL_CLI_ENTRIES,
   ...DISPATCH_CLI_ENTRIES,
 ];
 

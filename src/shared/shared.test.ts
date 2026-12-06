@@ -575,6 +575,10 @@ describe("M2：agent 接口", () => {
       "graph.skip",
       "graph.cancel",
       "graph.finish",
+      "terminal.run",
+      "terminal.read",
+      "terminal.send",
+      "terminal.end",
     ]);
     expect(hubPath("project.create")).toBe("/v1/project.create");
     expect(ENV_HUB_TOKEN).toBe("HUB_TOKEN");
@@ -889,14 +893,22 @@ describe("M3：hub 命令按角色放行", () => {
       "graph.skip": ["pm"],
       "graph.cancel": ["pm"],
       "graph.finish": ["pm"],
+      "terminal.run": ["pm"],
+      "terminal.read": ["pm"],
+      "terminal.send": ["pm"],
+      "terminal.end": ["pm"],
     });
     expect(hubCommandAllowed("worker", "status")).toBe(true);
     expect(hubCommandAllowed("worker", "memory.set")).toBe(false);
     expect(hubCommandAllowed("worker", "worker.start")).toBe(false);
     expect(hubCommandAllowed("worker", "schedule.add")).toBe(false);
+    expect(hubCommandAllowed("worker", "terminal.run")).toBe(false);
+    expect(hubCommandAllowed("worker", "terminal.read", "side_chat")).toBe(false);
     expect(hubCommandAllowed("pm", "schedule.add")).toBe(true);
     expect(hubCommandAllowed("pm", "worker.start")).toBe(true);
+    expect(hubCommandAllowed("pm", "terminal.run")).toBe(true);
     expect(hubCommandAllowed("assistant", "status")).toBe(false);
+    expect(hubCommandAllowed("assistant", "terminal.run")).toBe(false);
   });
 
   it("worker.* 的参数", () => {

@@ -1,7 +1,10 @@
 import { openTestDb } from "../store/test-helpers.ts";
+import { getEventListeners } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clampTerminalDimensions,
@@ -471,6 +474,125 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     holdExit = false;
     ptyDriver.spawned[0]!.emitExit(null, "SIGHUP");
     await ending;
+    await manager.shutdown();
+  });
+
+  it("supports read, write, waitForActivity, onChange, and refreshes idle TTL on unattached write/reuse without extending on output", async () => {
+    vi.useFakeTimers();
+    const changedPmIds: number[] = [];
+    const manager = createTerminalManager({
+      db,
+      targets: resolver,
+      ptyDriver,
+      tagNonce: "boot-hub",
+      idleTtlMs: 1_000,
+    });
+    const offChange = manager.onChange((pmId) => changedPmIds.push(pmId));
+
+    const opened = await manager.open(1);
+    expect(opened.reused).toBe(false);
+    expect(changedPmIds).toEqual([1]);
+
+    const proc = ptyDriver.spawned[0]!;
+    proc.emitData("prompt$ ");
+    expect(manager.read(opened.terminal.id)).toBe("prompt$ ");
+    expect(changedPmIds).toEqual([1]);
+
+    vi.advanceTimersByTime(600);
+    proc.emitData("tick\r\n");
+    expect(manager.get(opened.terminal.id)?.status, "output alone must not extend idle TTL").toBe("running");
+
+    expect(manager.write(opened.terminal.id, "aws login\r")).toBe(true);
+    expect(proc.writes).toEqual(["aws login\r"]);
+    vi.advanceTimersByTime(700);
+    expect(manager.get(opened.terminal.id)?.status, "unattached write refreshes idle TTL").toBe("running");
+
+    const reused = await manager.open(1);
+    expect(reused.reused).toBe(true);
+    expect(changedPmIds).toEqual([1]);
+    vi.advanceTimersByTime(700);
+    proc.emitData("noisy output\r\n");
+    expect(manager.get(opened.terminal.id)?.status, "unattached open reuse refreshes idle TTL").toBe("running");
+
+    const waitingData = manager.waitForActivity(opened.terminal.id, 500, { wakeOnData: true, settleMs: 50 });
+    proc.emitData("Visit https://auth.example/code");
+    vi.advanceTimersByTime(50);
+    await waitingData;
+    expect(manager.read(opened.terminal.id)).toContain("Visit https://auth.example/code");
+
+    const abort = new AbortController();
+    const waitingAbort = manager.waitForActivity(opened.terminal.id, 5_000, { signal: abort.signal });
+    abort.abort();
+    await waitingAbort;
+    expect(manager.get(opened.terminal.id)?.status, "abort leaves terminal running").toBe("running");
+
+    vi.advanceTimersByTime(1_000);
+    await Promise.resolve();
+    expect(manager.get(opened.terminal.id)?.status).toBe("exited");
+    expect(changedPmIds).toEqual([1, 1]);
+
+    offChange();
+    await manager.shutdown();
+  });
+
+  it("unsubscribes waitForActivity listeners on timeout, data, and abort without retaining closures on a long-lived session", async () => {
+    v8.setFlagsFromString("--expose_gc");
+    const gc = vm.runInNewContext("gc") as () => void;
+
+    const manager = createTerminalManager({
+      db,
+      targets: resolver,
+      ptyDriver,
+      tagNonce: "boot-leak-check",
+    });
+    const opened = await manager.open(1);
+    const id = opened.terminal.id;
+    const proc = ptyDriver.spawned[0]!;
+    const sharedAbort = new AbortController();
+
+    const runCompletedWaits = async (): Promise<Array<WeakRef<AbortSignal>>> => {
+      const refs: Array<WeakRef<AbortSignal>> = [];
+      for (let i = 0; i < 10; i++) {
+        const cTimeout = new AbortController();
+        refs.push(new WeakRef(cTimeout.signal));
+        await manager.waitForActivity(id, 5, { signal: cTimeout.signal });
+
+        const cImmediate = new AbortController();
+        refs.push(new WeakRef(cImmediate.signal));
+        const pImmediate = manager.waitForActivity(id, 5_000, { signal: cImmediate.signal, wakeOnData: true, settleMs: 0 });
+        proc.emitData("a");
+        await pImmediate;
+
+        const cSettled = new AbortController();
+        refs.push(new WeakRef(cSettled.signal));
+        const pSettled = manager.waitForActivity(id, 5_000, { signal: cSettled.signal, wakeOnData: true, settleMs: 3 });
+        proc.emitData("b");
+        await pSettled;
+
+        const cAbort = new AbortController();
+        refs.push(new WeakRef(cAbort.signal));
+        const pAbort = manager.waitForActivity(id, 5_000, { signal: cAbort.signal, wakeOnData: true, settleMs: 1_000 });
+        cAbort.abort();
+        await pAbort;
+
+        await manager.waitForActivity(id, 2, { signal: sharedAbort.signal, wakeOnData: true, settleMs: 500 });
+      }
+      return refs;
+    };
+
+    const refs = await runCompletedWaits();
+    expect(getEventListeners(sharedAbort.signal, "abort")).toHaveLength(0);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    gc();
+    gc();
+    expect(refs.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
+
+    const waitingExit = manager.waitForActivity(id, 60_000, { signal: sharedAbort.signal });
+    proc.emitExit(0, null);
+    await waitingExit;
+    expect(getEventListeners(sharedAbort.signal, "abort")).toHaveLength(0);
+
     await manager.shutdown();
   });
 });

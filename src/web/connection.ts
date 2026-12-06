@@ -64,6 +64,10 @@ export function parseServerMessage(data: unknown): WsServerMessage | null {
   const { type, seq } = value as { type?: unknown; seq?: unknown };
   if (type === "resync") return { type: "resync" };
   if (type === "account.updated") return { type: "account.updated" };
+  if (type === "terminal.changed") {
+    const pmId = (value as { pmId?: unknown }).pmId;
+    return isChangeSequence(pmId) && pmId >= 1 ? { type: "terminal.changed", pmId } : null;
+  }
   if (type === "session.stream") {
     const frame = value as Partial<Extract<WsServerMessage, { type: "session.stream" }>>;
     if (!isChangeSequence(frame.sessionId) || !isChangeSequence(frame.conversationId) || !isChangeSequence(frame.streamSeq)) return null;

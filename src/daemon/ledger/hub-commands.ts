@@ -9,13 +9,12 @@ import { sideChatKindOfSession } from "./workers/kind.ts";
 import { ASK_CARD_TELL_USER, ASK_CARD_WHERE, hubCommandAllowed } from "../../shared/hub.ts";
 import { HUB_CHECKLIST_COMMAND, HUB_CHECKLIST_USAGE, hubChecklistRequestSchema } from "../../shared/hub-checklist.ts";
 import type { HubArgs, HubBucketQuota, HubCommand, HubModelQuota, HubResult, HubVendorModels, ProjectCard, WorkerStartQueuedResult } from "../../shared/hub.ts";
-import { LedgerRequestError } from "../../shared/ledger.ts";
+import { LedgerRequestError, type HubCallContext, type ResolvedTerminalHubTarget } from "../../shared/ledger.ts";
 import { HUB_CALL_RESULT_MAX_BYTES } from "../../shared/limits.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
 import type { SentFile } from "../../shared/sent-files.ts";
 import { deliverablesOfFileArgs, fileArgsProblem } from "../deliverables.ts";
 import { HUB_COMMAND, LOG_PREFIX } from "../../shared/names.ts";
-import type { HubCallContext } from "../../shared/ledger.ts";
 import { AGENT_VENDORS, WILDCARD_QUOTA_BUCKET, bundledModelCatalog, effortLabel, effortsFor, isAgentVendor, resolveQuotaBucket } from "../../shared/vendors.ts";
 import type { AgentVendor, ModelCatalog } from "../../shared/vendors.ts";
 import { getAgentSession } from "../store/index.ts";
@@ -288,6 +287,41 @@ function sharedFileArgs(raw: unknown, context: HubCallContext): { args: HubFileA
   return { args, files: [...files] };
 }
 
+function resolvePmTerminalTarget(
+  deps: {
+    pmSession: LedgerPersona["pmSession"];
+    guestTurnBlockReason: (session: AgentSessionRow, command: HubCommand) => string | null;
+    resolveTerminalFolderId: LedgerProjects["resolveTerminalFolderId"];
+  },
+  sessionId: SessionId,
+  command: HubCommand,
+  folder?: string,
+): ResolvedTerminalHubTarget {
+  const caller = deps.pmSession(sessionId);
+  if (caller === null) return { ok: false, code: "forbidden", message: "这个会话不是项目经理的会话，不能用 hub" };
+  const guestBlock = deps.guestTurnBlockReason(caller, command);
+  if (guestBlock !== null) return { ok: false, code: "forbidden", message: guestBlock };
+  try {
+    const folderId = deps.resolveTerminalFolderId(caller.pmId, folder);
+    return { ok: true, pmId: caller.pmId, ...(folderId !== undefined ? { folderId } : {}) };
+  } catch (error) {
+    if (error instanceof LedgerRequestError) return { ok: false, code: error.code, message: error.message };
+    throw error;
+  }
+}
+
+function terminalHubResultIn<C extends "terminal.run" | "terminal.read" | "terminal.send" | "terminal.end">(
+  assertPmNotArchived: LedgerPersona["assertPmNotArchived"],
+  caller: AgentSessionRow & { pmId: PmId },
+  context: HubCallContext,
+): HubResult<C> {
+  assertPmNotArchived(caller.pmId);
+  const outcome = context.terminalOutcome;
+  if (!outcome) throw fail("conflict", "项目终端服务尚未就绪");
+  if (!outcome.ok) throw fail(outcome.code, outcome.message);
+  return { text: outcome.text, data: outcome.data as HubResult<C>["data"] };
+}
+
 export function createLedgerHubCommands(
   ctx: LedgerContext,
   persona: LedgerPersona,
@@ -486,6 +520,8 @@ export function createLedgerHubCommands(
         return taskGraphs.cancelIn(p, caller, args as HubArgs<"graph.cancel">);
       case "graph.finish":
         return taskGraphs.finishIn(p, caller, args as HubArgs<"graph.finish">, context);
+      case "terminal.run": case "terminal.read": case "terminal.send": case "terminal.end":
+        return terminalHubResultIn(assertPmNotArchived, caller, context);
     }
   };
 
@@ -575,5 +611,8 @@ export function createLedgerHubCommands(
     }
   };
 
-  return { hubCall };
+  const resolveTerminalHubTarget = (sessionId: SessionId, command: HubCommand, folder?: string): ResolvedTerminalHubTarget =>
+    resolvePmTerminalTarget({ pmSession, guestTurnBlockReason, resolveTerminalFolderId: projects.resolveTerminalFolderId }, sessionId, command, folder);
+
+  return { hubCall, resolveTerminalHubTarget };
 }

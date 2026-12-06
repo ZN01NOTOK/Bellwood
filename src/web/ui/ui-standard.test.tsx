@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { SCROLLBAR_IDLE_HIDE_MS } from "../limits.ts";
 import { useAutoHideScrollbars } from "../useAutoHideScrollbars.ts";
 import { Button } from "./button.tsx";
+import { Dialog, DialogContent } from "./dialog.tsx";
 import { Drawer, DrawerContent, DrawerTitle } from "./drawer.tsx";
 import { Input, Textarea } from "./input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select.tsx";
@@ -272,6 +273,52 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).toMatch(/\.shell-topbar \{\s*height: var\(--topbar-height\);/);
     const swift = readFileSync("apps/macos/MainWindowController.swift", "utf8");
     expect(swift).toMatch(/static let webTopBarHeight: CGFloat = 40\b/);
+  });
+
+  it("Desktop top bar input (section 21.1): .topbar-router leaves --frame-inset above and below inside .shell-topbar at every scale and caps its nested send button", () => {
+    expect(css).toMatch(/\.topbar-router \{[^}]*height: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\)\);/);
+    expect(css).toMatch(/\.topbar-router \[data-topbar-send\] \{[^}]*max-width: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\) - 6px\);[^}]*max-height: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\) - 6px\);/s);
+  });
+
+  it("Desktop shell frame (sections 1, 16): .shell-frame adds zero extra top padding under .shell-topbar", () => {
+    expect(css).toMatch(/\.shell-frame \{\s*padding: 0 var\(--frame-inset\) var\(--frame-inset\) 0;\s*\}/);
+  });
+
+  it("DialogOverlay (section 10): modal dialogs dim the full viewport, workspace pages stay transparent, and workspace drawers scope the scrim to the inlaid workspace without cutting the rail wood at 40px", () => {
+    const { unmount: unmountModal } = render(
+      <Dialog open>
+        <DialogContent title="Modal">Body</DialogContent>
+      </Dialog>,
+    );
+    const modalOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    expect(classOf(modalOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-[rgb(28_25_23_/_0.3)]"]));
+    expect(classOf(modalOverlay)).not.toContain("drawer-scrim");
+    unmountModal();
+
+    const { unmount: unmountPage } = render(
+      <Dialog open>
+        <DialogContent workspace="page" title="Page">Body</DialogContent>
+      </Dialog>,
+    );
+    const pageOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    expect(classOf(pageOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-[var(--topbar-height)]", "bottom-0", "bg-transparent"]));
+    expect(classOf(pageOverlay)).not.toContain("drawer-scrim");
+    expect(classOf(pageOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
+    unmountPage();
+
+    const { unmount: unmountDrawer } = render(
+      <Dialog open>
+        <DialogContent workspace="drawer" title="Drawer">Body</DialogContent>
+      </Dialog>,
+    );
+    const drawerOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+    expect(classOf(drawerOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-[var(--topbar-height)]", "bottom-0", "bg-transparent", "drawer-scrim"]));
+    expect(classOf(drawerOverlay)).not.toContain("bg-[rgb(28_25_23_/_0.3)]");
+    unmountDrawer();
+
+    expect(css).toMatch(
+      /\.drawer-scrim::before \{[^}]*inset: 0 var\(--frame-inset\) var\(--frame-inset\) 4\.5rem;[^}]*border-radius: var\(--radius-panel\);[^}]*background-color: rgb\(28 25 23 \/ 0\.3\);[^}]*pointer-events: none;/s,
+    );
   });
 
   it("触屏（pointer: coarse）下 input / textarea / select 一律 16px，防 iOS 聚焦放大；电脑上仍是组件自己的 15px", () => {

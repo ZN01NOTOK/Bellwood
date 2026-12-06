@@ -52,8 +52,8 @@ export function DialogContent({
         data-slot="dialog-overlay"
         className={cn(
           "fixed inset-x-0 bottom-0 z-50",
-          workspace ? "top-[var(--topbar-height)]" : "top-0",
-          workspace === "page" ? "bg-transparent" : "bg-[rgb(28_25_23_/_0.3)]",
+          workspace ? "top-[var(--topbar-height)] bg-transparent" : "top-0 bg-[rgb(28_25_23_/_0.3)]",
+          workspace === "drawer" && "drawer-scrim",
         )}
       />
       <DialogPrimitive.Content

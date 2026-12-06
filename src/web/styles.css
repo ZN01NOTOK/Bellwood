@@ -1541,6 +1541,14 @@ input[type="search"]::-webkit-search-cancel-button {
   .shell-frame {
     padding: 0 var(--frame-inset) var(--frame-inset) 0;
   }
+  .drawer-scrim::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--frame-inset) var(--frame-inset) 4.5rem;
+    border-radius: var(--radius-panel);
+    background-color: rgb(28 25 23 / 0.3);
+    pointer-events: none;
+  }
   .shell-group {
     border-radius: var(--radius-panel);
     box-shadow: var(--inlay-shadow);

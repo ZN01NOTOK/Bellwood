@@ -119,6 +119,10 @@ export interface FakeAcpScript {
   // OpenCode 2.3+ returns no modes field and exposes the mode only as a config option.
   omitModes?: boolean;
   initialConfigOptions?: SessionConfigOption[];
+  /** Per-attempt configOptions for sequential session/new calls (simulates transient empty handshake catalog). */
+  configOptionsOnNew?: SessionConfigOption[][];
+  /** Throws agy's "plan model not specified" error on session/prompt if no valid model is active. */
+  requireValidModelOnPrompt?: boolean;
   // OpenCode answers an unlisted select value with -32602.
   rejectUnlistedConfigValues?: boolean;
   /** Replaces configOptions after switching model to a matching key (calibrated to real agy 1.5.20). */
@@ -688,6 +692,10 @@ const app = agent({ name: "fake-acp-agent" })
       await new Promise(() => {});
     }
     sessionSeq += 1;
+    if (script.configOptionsOnNew && script.configOptionsOnNew.length > 0) {
+      const idx = Math.min(sessionSeq - 1, script.configOptionsOnNew.length - 1);
+      currentConfigOptions = structuredClone(script.configOptionsOnNew[idx]!);
+    }
     const sessionId = `fake-sess-${process.pid}-${sessionSeq}`;
     saveSession(sessionId, { cwd: ctx.params.cwd, createdAt: Date.now() });
     writeLog({ event: "session/new", sessionId, params: ctx.params });
@@ -874,6 +882,15 @@ const app = agent({ name: "fake-acp-agent" })
 
     const blocks = prompt.map((b) => (b.type === "text" ? b.text : `[${b.type}]`));
     writeLog({ event: "session/prompt", sessionId, turnIdx, blocks });
+    if (script.requireValidModelOnPrompt) {
+      const modelOpt = currentConfigOptions.find((opt) => opt.id === "model" && opt.type === "select");
+      const current = modelOpt?.type === "select" ? modelOpt.currentValue.trim() : "";
+      const choices = modelOpt?.type === "select" ? flattenSelectValues(modelOpt) : [];
+      const valid = current !== "" && (choices.length === 0 || choices.includes(current));
+      if (!valid) {
+        throw new RequestError(-32603, "failed to construct executor: plan model not specified; you must specify a valid model");
+      }
+    }
 
     const cancelCtrl = new AbortController();
     if (!turnScript.ignoreCancel) {

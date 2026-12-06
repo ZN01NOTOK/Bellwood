@@ -121,6 +121,11 @@ export interface AcpConfigOptionsConfig {
     allOptions: readonly SessionConfigOption[],
   ) => string | null;
   allowModelUpdateWhenUnlisted?: boolean;
+  unlistedModelCandidates?: (params: {
+    requestedModel: string | null;
+    normalizedModel: string | null;
+    effort: string | null;
+  }) => readonly string[];
   defaultModel?: () => Promise<string | null>;
   emptyModelRetry?: {
     maxRetries: number;

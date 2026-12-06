@@ -377,6 +377,24 @@ export function fallbackAgyAcpModelValue(
   return choices.find((c) => c.value.trim() !== "")?.value ?? null;
 }
 
+export function unlistedAgyAcpModelCandidates(params: {
+  requestedModel: string | null;
+  normalizedModel: string | null;
+  effort: string | null;
+}): string[] {
+  const candidates: string[] = [];
+  const base = params.normalizedModel?.trim() || null;
+  const effort = params.effort?.trim().toLowerCase() || null;
+  const raw = params.requestedModel?.trim() || null;
+  if (base && effort && !base.toLowerCase().endsWith(`-${effort}`)) {
+    candidates.push(`${base}-${effort}`);
+  }
+  if (raw) {
+    candidates.push(raw);
+  }
+  return candidates;
+}
+
 export function agyAcpConfigOptions(
   options?: {
     defaultModel?: () => Promise<string | null>;
@@ -390,6 +408,7 @@ export function agyAcpConfigOptions(
     resolveModelValue: resolveAgyAcpModelValue,
     fallbackModelValue: fallbackAgyAcpModelValue,
     allowModelUpdateWhenUnlisted: true,
+    unlistedModelCandidates: unlistedAgyAcpModelCandidates,
     ...(options?.defaultModel ? { defaultModel: options.defaultModel } : {}),
     emptyModelRetry: options?.emptyModelRetry ?? {
       maxRetries: AGY_EMPTY_MODEL_HANDSHAKE_RETRIES,

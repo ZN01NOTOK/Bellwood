@@ -107,8 +107,28 @@ export interface AcpConfigApplyResult {
   readonly appliedModel: string | null;
 }
 
-function isHandshakeAborted(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc): boolean {
-  return proc.streamEnded || proc.closing !== null || st.stopRequested || st.ended || host.isShuttingDown();
+const MAX_LISTED_MODEL_FALLBACK_ATTEMPTS = 3;
+
+function finishAbortedHandshake(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc): boolean {
+  if (proc.streamEnded || st.proc !== proc) return true;
+  if (proc.closing !== null) {
+    proc.resolveReady({ kind: "closed", reason: proc.closing });
+    return true;
+  }
+  if (st.stopRequested) {
+    host.sigintForInterrupt(st, proc);
+    proc.resolveReady({ kind: "closed", reason: "interrupt" });
+    return true;
+  }
+  if (host.isShuttingDown()) {
+    proc.resolveReady({ kind: "closed", reason: "shutdown" });
+    return true;
+  }
+  if (st.ended) {
+    proc.resolveReady({ kind: "closed", reason: "idle" });
+    return true;
+  }
+  return false;
 }
 
 async function sleepHandshakeRetry(delayMs: number, proc: AcpProc): Promise<void> {
@@ -159,27 +179,37 @@ export async function runAcpHandshake(
     let configResult = await configureOpenedSession(opened);
     const retryCfg = host.config.configOptions?.emptyModelRetry;
     if (retryCfg && !configResult.modelEstablished) {
-      if (!opened.resumed) {
+      if (opened.resumed) {
+        if (finishAbortedHandshake(host, st, proc)) return;
+        host.logSession(
+          st.id,
+          `ACP 恢复会话 ${opened.sessionId} 未获得有效模型配置，中止本次握手以保留会话历史`,
+        );
+      } else {
         for (let attempt = 1; attempt <= retryCfg.maxRetries; attempt++) {
-          if (isHandshakeAborted(host, st, proc)) break;
+          if (finishAbortedHandshake(host, st, proc)) return;
           host.logSession(
             st.id,
             `ACP 握手未获得有效模型配置，${retryCfg.delayMs}ms 后重试新建会话（${attempt}/${retryCfg.maxRetries}）`,
           );
           await sleepHandshakeRetry(retryCfg.delayMs, proc);
-          if (isHandshakeAborted(host, st, proc)) break;
+          if (finishAbortedHandshake(host, st, proc)) return;
           if (init.agentCapabilities?.sessionCapabilities?.close) {
             await proc.acpConn.agent.request(methods.agent.session.close, { sessionId: opened.sessionId }).catch(() => {});
           }
+          if (finishAbortedHandshake(host, st, proc)) return;
           opened = await createFreshAcpSession(proc, row, params);
           configResult = await configureOpenedSession(opened);
           if (configResult.modelEstablished) break;
         }
       }
-      if (!configResult.modelEstablished && !isHandshakeAborted(host, st, proc)) {
+      if (!configResult.modelEstablished) {
+        if (finishAbortedHandshake(host, st, proc)) return;
         throw new Error("ACP handshake failed to establish a valid model configuration");
       }
     }
+
+    if (finishAbortedHandshake(host, st, proc)) return;
 
     st.hasConversation = true;
     if (!params.supportsNativeSystemPrompt && params.injection !== "never") proc.reinjectPromptFile = files.promptFile;
@@ -546,17 +576,30 @@ export async function applyAcpConfigOptions(
         if (choice.value.trim() === "") continue;
         if (triedModels.has(choice.value.trim().toLowerCase())) continue;
         attempts += 1;
-        if (await tryModel(option.id, choice.value) || attempts >= 3) break;
+        if (await tryModel(option.id, choice.value) || attempts >= MAX_LISTED_MODEL_FALLBACK_ATTEMPTS) break;
       }
     } else if (cfg?.allowModelUpdateWhenUnlisted) {
-      if (rawRequestedModel && rawRequestedModel.toLowerCase() !== (model?.trim().toLowerCase() ?? "")) {
-        await tryModel(targetConfigId, rawRequestedModel);
+      const unlistedCandidates = cfg.unlistedModelCandidates
+        ? cfg.unlistedModelCandidates({ requestedModel: rawRequestedModel, normalizedModel: model, effort })
+        : rawRequestedModel
+          ? [rawRequestedModel]
+          : [];
+      for (const candidate of unlistedCandidates) {
+        if (await tryModel(targetConfigId, candidate)) break;
       }
       if (appliedModel === null && !hasValidActiveModel(proc.configOptions, cfg) && cfg.defaultModel) {
         const defaultModel = (await cfg.defaultModel().catch(() => null))?.trim() || null;
         if (defaultModel) {
           log(`ACP 握手未返回可用模型列表，尝试使用默认模型 ${defaultModel}`);
-          await tryModel(targetConfigId, defaultModel);
+          if (!(await tryModel(targetConfigId, defaultModel)) && cfg.unlistedModelCandidates) {
+            for (const candidate of cfg.unlistedModelCandidates({
+              requestedModel: defaultModel,
+              normalizedModel: defaultModel,
+              effort,
+            })) {
+              if (await tryModel(targetConfigId, candidate)) break;
+            }
+          }
         }
       }
     }
@@ -577,17 +620,7 @@ function markHandshakeReady(
   opened: OpenedAcpSession,
   appliedModel: string | null = null,
 ): void {
-  if (proc.streamEnded || st.proc !== proc) return;
-  if (proc.closing !== null) {
-    proc.resolveReady({ kind: "closed", reason: proc.closing });
-    return;
-  }
-
-  if (st.stopRequested) {
-    host.sigintForInterrupt(st, proc);
-    proc.resolveReady({ kind: "closed", reason: "interrupt" });
-    return;
-  }
+  if (finishAbortedHandshake(host, st, proc)) return;
   host.clearTimer(st, "startTimer");
   proc.initSeen = true;
   st.resumeHint = true;
@@ -614,16 +647,7 @@ function markHandshakeReady(
 }
 
 function failHandshake(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, error: unknown): void {
-  if (proc.streamEnded) return;
-  if (proc.closing !== null) {
-    proc.resolveReady({ kind: "closed", reason: proc.closing });
-    return;
-  }
-  if (st.stopRequested) {
-    host.sigintForInterrupt(st, proc);
-    proc.resolveReady({ kind: "closed", reason: "interrupt" });
-    return;
-  }
+  if (finishAbortedHandshake(host, st, proc)) return;
   const rawDetail = acpErrorDetail(error);
   const detail =
     error instanceof RequestError && error.code === -32000 && !/auth/i.test(rawDetail)

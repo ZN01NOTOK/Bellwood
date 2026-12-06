@@ -473,4 +473,62 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     await ending;
     await manager.shutdown();
   });
+
+  it("supports read, write, waitForActivity, onChange, and refreshes idle TTL on unattached write/reuse without extending on output", async () => {
+    vi.useFakeTimers();
+    const changedPmIds: number[] = [];
+    const manager = createTerminalManager({
+      db,
+      targets: resolver,
+      ptyDriver,
+      tagNonce: "boot-hub",
+      idleTtlMs: 1_000,
+    });
+    const offChange = manager.onChange((pmId) => changedPmIds.push(pmId));
+
+    const opened = await manager.open(1);
+    expect(opened.reused).toBe(false);
+    expect(changedPmIds).toEqual([1]);
+
+    const proc = ptyDriver.spawned[0]!;
+    proc.emitData("prompt$ ");
+    expect(manager.read(opened.terminal.id)).toBe("prompt$ ");
+    expect(changedPmIds).toEqual([1]);
+
+    vi.advanceTimersByTime(600);
+    proc.emitData("tick\r\n");
+    expect(manager.get(opened.terminal.id)?.status, "output alone must not extend idle TTL").toBe("running");
+
+    expect(manager.write(opened.terminal.id, "aws login\r")).toBe(true);
+    expect(proc.writes).toEqual(["aws login\r"]);
+    vi.advanceTimersByTime(700);
+    expect(manager.get(opened.terminal.id)?.status, "unattached write refreshes idle TTL").toBe("running");
+
+    const reused = await manager.open(1);
+    expect(reused.reused).toBe(true);
+    expect(changedPmIds).toEqual([1]);
+    vi.advanceTimersByTime(700);
+    proc.emitData("noisy output\r\n");
+    expect(manager.get(opened.terminal.id)?.status, "unattached open reuse refreshes idle TTL").toBe("running");
+
+    const waitingData = manager.waitForActivity(opened.terminal.id, 500, { wakeOnData: true, settleMs: 50 });
+    proc.emitData("Visit https://auth.example/code");
+    vi.advanceTimersByTime(50);
+    await waitingData;
+    expect(manager.read(opened.terminal.id)).toContain("Visit https://auth.example/code");
+
+    const abort = new AbortController();
+    const waitingAbort = manager.waitForActivity(opened.terminal.id, 5_000, { signal: abort.signal });
+    abort.abort();
+    await waitingAbort;
+    expect(manager.get(opened.terminal.id)?.status, "abort leaves terminal running").toBe("running");
+
+    vi.advanceTimersByTime(1_000);
+    await Promise.resolve();
+    expect(manager.get(opened.terminal.id)?.status).toBe("exited");
+    expect(changedPmIds).toEqual([1, 1]);
+
+    offChange();
+    await manager.shutdown();
+  });
 });

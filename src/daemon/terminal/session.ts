@@ -3,11 +3,11 @@ import { KILL_WAIT_MS } from "../../shared/limits.ts";
 import { EventEmitter } from "node:events";
 import {
   parseTerminalClientFrame, serializeTerminalServerFrame, trimUtf8ReplayHead,
-  TERMINAL_IDLE_TTL_MS, TERMINAL_KILL_GRACE_MS, TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_WS_BACKPRESSURE_MAX_BYTES,
-  type TerminalCloseReason, type TerminalServerFrame, type TerminalSessionSummary,
+  TERMINAL_IDLE_TTL_MS, TERMINAL_KILL_GRACE_MS, TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_WS_BACKPRESSURE_MAX_BYTES, TERMINAL_WS_INPUT_MAX_BYTES,
+  type PmId, type TerminalCloseReason, type TerminalServerFrame, type TerminalSessionSummary,
 } from "../../shared/index.ts";
 import type { PtyProcess, PtyExitEvent } from "../platform/pty.ts";
-import type { TerminalManagerOptions, TerminalReapScope, TerminalSocket } from "./manager.ts";
+import type { TerminalActivityWaitOptions, TerminalManagerOptions, TerminalReapScope, TerminalSocket } from "./manager.ts";
 
 class ReplayBuffer {
   private readonly bytes: Buffer;
@@ -40,6 +40,8 @@ export class TerminalSession {
   private readonly options: TerminalManagerOptions;
   private readonly tag: string;
   private readonly retained: (session: TerminalSession) => void;
+  private readonly onStatusChange?: (pmId: PmId) => void;
+  private readonly activityListeners = new Set<() => void>();
   private settle!: () => void;
   private readonly exited = new Promise<void>((resolve) => { this.settle = resolve; });
   private cleanupError?: Error;
@@ -52,19 +54,21 @@ export class TerminalSession {
   private reason: TerminalCloseReason | undefined;
   private detach?: () => void;
 
-  constructor(summary: TerminalSessionSummary, proc: PtyProcess, options: TerminalManagerOptions, tagId: number, tag: string, retained: (s: TerminalSession) => void) {
+  constructor(summary: TerminalSessionSummary, proc: PtyProcess, options: TerminalManagerOptions, tagId: number, tag: string, retained: (s: TerminalSession) => void, onStatusChange?: (pmId: PmId) => void) {
     this.summary = summary;
     this.proc = proc;
     this.options = options;
     this.tagId = tagId;
     this.tag = tag;
     this.retained = retained;
+    this.onStatusChange = onStatusChange;
     this.replay = new ReplayBuffer(options.scrollbackMaxBytes ?? TERMINAL_SCROLLBACK_MAX_BYTES);
     const tracked = Object.assign(new EventEmitter(), { pid: proc.pid, exitCode: null as number | null, signalCode: null });
     options.processLedger?.track(tracked, `terminal ${tag}`, { leaderOnly: true });
     const stopOutput = proc.onData((data) => {
       this.replay.write(data);
       this.send({ type: "output", data });
+      for (const fn of this.activityListeners) fn();
       const socket = this.socket;
       if (!this.paused && socket && socket.bufferedAmount > (options.backpressureMaxBytes ?? TERMINAL_WS_BACKPRESSURE_MAX_BYTES)) {
         this.paused = true;
@@ -129,6 +133,58 @@ export class TerminalSession {
     if (this.summary.status === "exited") socket.close(1000);
   }
 
+  read(): string {
+    return this.replay.read();
+  }
+
+  touchIdle(): void {
+    if (!this.socket) this.armIdle();
+  }
+
+  write(data: string): boolean {
+    if (this.summary.status !== "running" || this.reason) return false;
+    if (Buffer.byteLength(data, "utf8") > TERMINAL_WS_INPUT_MAX_BYTES) return false;
+    this.proc.write(data);
+    this.summary = { ...this.summary, updatedAt: (this.options.now ?? Date.now)() };
+    if (!this.socket) this.armIdle();
+    return true;
+  }
+
+  waitForActivity(waitMs: number, options?: TerminalActivityWaitOptions): Promise<void> {
+    const signal = options?.signal;
+    if (waitMs <= 0 || this.summary.status !== "running" || this.reason || signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      let settleTimer: NodeJS.Timeout | undefined;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(maxTimer);
+        clearTimeout(settleTimer);
+        offData?.();
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const maxTimer = setTimeout(finish, waitMs);
+      maxTimer.unref?.();
+      let offData: (() => void) | undefined;
+      if (options?.wakeOnData) {
+        const settleMs = Math.max(0, options.settleMs ?? 0);
+        const onData = () => {
+          if (settleMs === 0) return finish();
+          if (!settleTimer) {
+            settleTimer = setTimeout(finish, settleMs);
+            settleTimer.unref?.();
+          }
+        };
+        this.activityListeners.add(onData);
+        offData = () => { this.activityListeners.delete(onData); };
+      }
+      signal?.addEventListener("abort", finish, { once: true });
+      void this.exited.then(finish);
+    });
+  }
+
   get stopping(): boolean {
     return this.reason !== undefined;
   }
@@ -170,6 +226,7 @@ export class TerminalSession {
     const reason = this.reason ?? "process_exited";
     const now = (this.options.now ?? Date.now)();
     this.summary = { ...this.summary, ...event, status: "exited", closeReason: reason, updatedAt: now, exitedAt: now };
+    this.onStatusChange?.(this.summary.pmId);
     this.send({ type: "exited", terminalId: this.summary.id, ...event, reason });
     this.socket?.close(1000);
     this.detach?.();

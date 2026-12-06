@@ -84,6 +84,12 @@ export interface TerminalManagerOptions {
   readonly log?: (line: string) => void;
 }
 
+export interface TerminalActivityWaitOptions {
+  readonly signal?: AbortSignal;
+  readonly wakeOnData?: boolean;
+  readonly settleMs?: number;
+}
+
 export interface TerminalManager {
   /**
    * Precondition: pmId identifies an active unarchived PM (with attached project folders, or folderless using the user's home directory).
@@ -106,6 +112,14 @@ export interface TerminalManager {
    * Postcondition: sends a ready frame with bounded UTF-8 replay, streams live output with backpressure pause/resume, forwards validated input/resize/ping frames, and cancels idle TTL while attached.
    */
   attach(terminalId: TerminalId, socket: TerminalSocket): boolean;
+
+  read(terminalId: TerminalId): string | null;
+
+  write(terminalId: TerminalId, data: string): boolean;
+
+  waitForActivity(terminalId: TerminalId, waitMs: number, options?: TerminalActivityWaitOptions): Promise<void>;
+
+  onChange(listener: (pmId: PmId) => void): () => void;
 
   /**
    * Postcondition: terminates the terminal's PTY process tree and tagged descendants, sends an exited frame to attached sockets, and removes it from active slots; returns false when unknown.
@@ -136,7 +150,12 @@ export interface TerminalManager {
 export function createTerminalManager(options: TerminalManagerOptions): TerminalManager {
   const active = new Map<TerminalId, TerminalSession>();
   const retained = new Map<TerminalId, { session: TerminalSession; timer: NodeJS.Timeout }>();
+  const listeners = new Set<(pmId: PmId) => void>();
   let closing = false;
+  const notify = (pmId: PmId) => {
+    if (closing) return;
+    for (const fn of listeners) fn(pmId);
+  };
   const { db, now = Date.now } = options;
   // Live receipts from a previous daemon belong to shells that can no longer be attached.
   db.run("UPDATE terminal_open_requests SET expires_at = ? WHERE expires_at IS NULL", now() + TERMINAL_EXIT_RETAIN_MS);
@@ -187,7 +206,10 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         db.run("DELETE FROM terminal_open_requests WHERE expires_at <= ?", now());
         const receipt = db.get<{ terminal_id: string }>("SELECT terminal_id FROM terminal_open_requests WHERE pm_id = ? AND client_id = ?", pmId, clientId);
         if (receipt) {
-          if (receipt.terminal_id === reuse?.summary.id) return { terminal: reuse.summary, reused: true };
+          if (receipt.terminal_id === reuse?.summary.id) {
+            reuse.touchIdle();
+            return { terminal: reuse.summary, reused: true };
+          }
           throw new TerminalManagerError("conflict", 409, "This open request has ended");
         }
         if (db.get<{ count: number }>("SELECT count(*) AS count FROM terminal_open_requests")!.count >= TERMINAL_OPEN_REQUESTS_MAX) {
@@ -195,6 +217,7 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         }
       }
       if (reuse) {
+        reuse.touchIdle();
         record(pmId, clientId, reuse.summary.id);
         return { terminal: reuse.summary, reused: true };
       }
@@ -222,12 +245,13 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
         throw new TerminalManagerError("unavailable", 501, "Could not start the interactive shell");
       }
       try {
-        active.set(id, new TerminalSession(summary, proc, options, tagId, tag, retire));
+        active.set(id, new TerminalSession(summary, proc, options, tagId, tag, retire, notify));
       } catch (error) {
         proc.kill("SIGKILL");
         db.run("DELETE FROM terminal_open_requests WHERE terminal_id = ?", id);
         throw error;
       }
+      notify(pmId);
       return { terminal: summary, reused: false };
     },
     list(pmId) {
@@ -239,6 +263,20 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
       if (!session || closing) return false;
       session.attach(socket);
       return true;
+    },
+    read: (id) => lookup(id)?.read() ?? null,
+    write(id, data) {
+      const session = active.get(id);
+      return !session || closing ? false : session.write(data);
+    },
+    async waitForActivity(id, waitMs, waitOptions) {
+      const session = active.get(id);
+      if (!session || closing) return;
+      await session.waitForActivity(waitMs, waitOptions);
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
     },
     async end(id, reason = "user_ended") {
       const session = lookup(id);

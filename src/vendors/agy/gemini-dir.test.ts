@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 function tempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   cleanupDirs.push(dir);
   return dir;
 }
@@ -300,7 +300,7 @@ describe("prepareAgyGeminiDir core filtering and lifecycle", () => {
     expect(existsSync(realCliDir)).toBe(true);
     const linkedCli = join(res!.geminiDir, "antigravity-cli");
     expect(lstatSync(linkedCli).isSymbolicLink()).toBe(true);
-    expect(realpathSync(linkedCli)).toBe(realpathSync(realCliDir));
+    expect(realpathSync.native(linkedCli)).toBe(realpathSync.native(realCliDir));
     expect(JSON.parse(readFileSync(join(res!.geminiDir, "config", "mcp_config.json"), "utf8"))).toEqual({
       mcpServers: {},
     });

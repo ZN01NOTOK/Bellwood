@@ -240,16 +240,19 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     expect(drawer).toHaveClass("shell-group");
   });
 
-  it("dims the workspace behind the raised drawer and restores list-button focus after dismissal", async () => {
-    const user = userEvent.setup();
+  it("dims the inlaid workspace behind the raised drawer without dimming the rail or top bar, keeps window drag live, and restores list-button focus after dismissal", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     bootDesktopWorkbench(839);
     const toggle = await screen.findByRole("button", { name: "Show project list" });
     await user.click(toggle);
     const drawer = await screen.findByRole("dialog", { name: "Project list" });
-    const overlay = document.querySelector('[data-slot="dialog-overlay"]');
-    expect(overlay).toHaveClass("top-[var(--topbar-height)]", "bg-[rgb(28_25_23_/_0.3)]");
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]')!;
+    expect(overlay).toHaveClass("inset-x-0", "top-[var(--topbar-height)]", "bottom-0", "bg-transparent", "drawer-scrim");
+    expect(overlay).not.toHaveClass("bg-[rgb(28_25_23_/_0.3)]");
     expect(drawer).toHaveClass("top-[var(--topbar-height)]", "bottom-[var(--frame-inset)]", "shadow-[var(--shadow-dialog)]");
     expect(drawer).not.toHaveClass("top-[calc(var(--topbar-height)+var(--frame-inset))]");
+    await user.click(document.querySelector<HTMLElement>(".shell-topbar")!);
+    expect(screen.getByRole("dialog", { name: "Project list" })).toBeVisible();
     const search = within(drawer).getByRole("searchbox", { name: "Search conversations" });
     await user.type(search, "growth");
     expect(drawer).toBeVisible();

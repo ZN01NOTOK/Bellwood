@@ -4,6 +4,7 @@ import { VERIFY_SMOKE_STEP_TIMEOUT_MS } from "../src/shared/limits.ts";
 
 interface DragProbe {
   document: { elementFromPoint(x: number, y: number): { closest(selector: string): unknown } | null };
+  getComputedStyle(el: unknown): { outlineStyle: string; outlineWidth: string; outlineOffset: string };
   dragMessages: unknown[];
 }
 
@@ -73,6 +74,31 @@ export async function verifyTopBarUnderSettings(page: Page): Promise<void> {
   assert.ok(
     Math.abs(mainBlock.y - routerCell.y) <= 1,
     `AppRail Router cell top (${routerCell.y}px) misaligned with main panel top (${mainBlock.y}px)`,
+  );
+  await page.locator(ROUTER_INPUT).focus();
+  await page.keyboard.press("Tab");
+  const routerFocus = await page.locator('nav[aria-label="Workspace"] button[aria-label^="Router"]').evaluate((btn) => {
+    const g = globalThis as unknown as DragProbe;
+    const button = btn as unknown as { matches(selector: string): boolean; firstElementChild: { getBoundingClientRect(): { y: number } } | null };
+    const tile = button.firstElementChild;
+    if (!tile) return null;
+    const cs = g.getComputedStyle(tile);
+    const width = Number.parseFloat(cs.outlineWidth) || 0;
+    const offset = Number.parseFloat(cs.outlineOffset) || 0;
+    return {
+      focusVisible: button.matches(":focus-visible"),
+      outlineStyle: cs.outlineStyle,
+      outlineWidth: width,
+      visualTop: tile.getBoundingClientRect().y - Math.max(0, width + offset),
+    };
+  });
+  assert.ok(
+    routerFocus !== null &&
+      routerFocus.focusVisible &&
+      routerFocus.outlineStyle === "solid" &&
+      routerFocus.outlineWidth >= 2 &&
+      routerFocus.visualTop >= topBar.y + topBar.height - 0.5,
+    `AppRail Router keyboard focus outline crosses into .shell-topbar: ${JSON.stringify(routerFocus)}`,
   );
 
   const reopened = await openSettings(page);

@@ -1,4 +1,4 @@
-// agy has no per-session MCP switch; deny rules feed launch fingerprinting and .agents/hooks.json.
+// Feed launch fingerprinting, --gemini-dir startup MCP filtering, and PreToolUse hooks.
 import type { SessionCapabilities } from "../../shared/pm-capabilities.ts";
 
 function cmpStr(a: string, b: string): number {

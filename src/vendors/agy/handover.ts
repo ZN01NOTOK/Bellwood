@@ -16,6 +16,7 @@ import { spawnOwnedProcess } from "../../daemon/platform/index.ts";
 import { killChildAndWait, termGroupAfterExit } from "../../daemon/driver/process.ts";
 import { trackChild } from "../../daemon/process-ledger.ts";
 import { ForkUnsupportedError } from "../../daemon/handover/forker.ts";
+import { existingAgyGeminiDir } from "./gemini-dir.ts";
 import { existingAgyPromptRules } from "./rules.ts";
 import type { ForkHandle, ForkSource, ForkWriteResult, SessionForker } from "../../daemon/handover/forker.ts";
 
@@ -111,8 +112,8 @@ function removeSummaryRows(root: string, id: string): void {
   }
 }
 
-export function buildAgyForkAcpArgs(): readonly string[] {
-  return ["acp", "--sandbox=false"];
+export function buildAgyForkAcpArgs(geminiDir?: string | null): readonly string[] {
+  return geminiDir ? ["acp", "--sandbox=false", "--gemini-dir", geminiDir] : ["acp", "--sandbox=false"];
 }
 
 export function resolveAgyForkAdditionalDirs(src: ForkSource): string[] {
@@ -250,7 +251,8 @@ export function createAgyCopyForker(options: AgyCopyOptions = {}): SessionForker
           exists: existsSync,
         }),
       };
-      const spawned = spawnOwnedProcess(src.executablePath, [...buildAgyForkAcpArgs()], { cwd: src.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+      const geminiDir = existingAgyGeminiDir(src.launch.promptFile);
+      const spawned = spawnOwnedProcess(src.executablePath, [...buildAgyForkAcpArgs(geminiDir)], { cwd: src.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
       const child: ChildProcessWithoutNullStreams = spawned.child;
       trackChild(child, "handover:agy", { detached: spawned.detached });
       child.once("exit", () => termGroupAfterExit(child));

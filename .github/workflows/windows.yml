@@ -259,6 +259,7 @@ jobs:
           src/daemon/vendor-sync/vendor-sync.test.ts
           src/daemon/ui-server/file-actions.test.ts
           src/daemon/git/pr.test.ts
+          src/vendors/agy/gemini-dir.test.ts
           src/vendors/claude/settings.test.ts
           test/migration.test.ts
           --reporter=verbose --reporter=github-actions --reporter=junit --outputFile.junit=vitest-windows-core.xml

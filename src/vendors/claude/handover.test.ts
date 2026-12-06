@@ -35,7 +35,7 @@ process.stdin.on("end", () => {
   if (process.env.FAKE_BG_PID_FILE) {
     const bg = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
     bg.unref();
-    writeFileSync(process.env.FAKE_BG_PID_FILE, String(bg.pid));
+    ${buildAtomicWriteSnippet("process.env.FAKE_BG_PID_FILE", "`${bg.pid}\\n`")}
   }
   const mode = process.env.FAKE_MODE ?? "ok";
   if (mode === "hang") { setInterval(() => {}, 1000); return; }
@@ -241,7 +241,7 @@ describe("write：claude -p --resume 原编号 --fork-session --no-session-persi
     try {
       const r = await f.write(source(), await f.fork(source(), never), "p", never);
       expect(r.text).toBe("交接正文");
-      const bgPid = Number(readFileSync(pidFile, "utf8").trim());
+      const bgPid = readPidFile(pidFile);
       const deadline = Date.now() + 3_000;
       while (Date.now() < deadline && isAlive(bgPid)) await new Promise((res) => setTimeout(res, 20));
       expect(isAlive(bgPid)).toBe(false);
@@ -280,3 +280,4 @@ describe("remove：保险性地删复制那份可能落盘的 jsonl，幂等", (
   });
 });
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
+import { buildAtomicWriteSnippet, readPidFile } from "../../../test/pid-file.ts";

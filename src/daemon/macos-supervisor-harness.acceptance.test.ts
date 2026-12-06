@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
+import { buildWritePidFileSnippet, waitForPidFile } from "../../test/pid-file.ts";
 import {
   MACOS_SUPERVISOR_FAST_CRASH_BACKOFF_MS,
   MACOS_SUPERVISOR_TEST_TIMEOUT_MS,
@@ -107,8 +108,7 @@ describe("macOS supervisor harness acceptance tests (fail before implementation)
     const pidFile = join(dir, "hung.pid");
     const hungBin = writeExecutableNodeScript(
       join(dir, "fake-harness-hung"),
-      `const fs = require("node:fs");
-      fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      `${buildWritePidFileSnippet(pidFile)}
       process.stdin.resume();`,
     );
     const ac = new AbortController();
@@ -119,11 +119,7 @@ describe("macOS supervisor harness acceptance tests (fail before implementation)
       contractPath,
       signal: ac.signal,
     });
-    let childPid = 0;
-    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8").trim() === "") {
-      await new Promise((r) => setImmediate(r));
-    }
-    childPid = Number(readFileSync(pidFile, "utf8").trim());
+    const childPid = await waitForPidFile(pidFile, { timeout: 10_000 });
     expect(childPid).toBeGreaterThan(0);
     ac.abort();
     await expect(hungPromise).rejects.toThrow();

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { RequestError, type SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readJsonLog } from "../../../test/append-log.ts";
+import { buildWritePidFileSnippet, readPidFile } from "../../../test/pid-file.ts";
 import { isAlive, waitForExit } from "../../daemon/driver/process.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
 import type { ReadonlySandboxInput, SpawnCommand } from "../../daemon/driver/write-scope.ts";
@@ -262,14 +263,12 @@ describe("cursor catalog：模型列表解析、登录态、50 上限与进程�
       join(dir, "cursor-hang"),
       `
 const { spawn } = require("node:child_process");
-const { writeFileSync } = require("node:fs");
 const argv = process.argv.slice(2);
 if (argv[0] === "models") {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000)"], { stdio: "ignore" });
-  writeFileSync(${JSON.stringify(childPidFile)}, String(child.pid));
+  ${buildWritePidFileSnippet(childPidFile, "child.pid")}
   setInterval(() => {}, 10000);
 } else {
-  // status 也挂起，让两边都走超时强杀路径并抛超时错误
   setInterval(() => {}, 10000);
 }
 `,
@@ -279,10 +278,8 @@ if (argv[0] === "models") {
       createCursorCatalogSource({ path, cwd: dir, installed: () => true, ...(timeoutMs ? { timeoutMs } : {}) }).query(
         new AbortController().signal,
       ) as Promise<CursorCatalogRaw>;
-    // 超时留够余量：并行跑满时 node 起假 models 进程、写 pid 文件可能就要 1 秒多
     await expect(query(hangBin, 4_000)).rejects.toThrow(/timed out/);
-    const sleeperPid = Number(readFileSync(childPidFile, "utf8").trim());
-    expect(Number.isInteger(sleeperPid) && sleeperPid > 0).toBe(true);
+    const sleeperPid = readPidFile(childPidFile);
     expect(await waitForExit(sleeperPid, 5_000)).toBe(true);
     expect(isAlive(sleeperPid)).toBe(false);
 

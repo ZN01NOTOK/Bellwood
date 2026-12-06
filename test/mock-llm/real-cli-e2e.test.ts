@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,8 +8,11 @@ import {
   API_PATHS,
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
+  STEER_INTERRUPT_NOTE,
+  TEST_CHILD_EXIT_WAIT_MS,
   workerEventOf,
   type AgentVendor,
+  type SessionState,
 } from "../../src/shared/index.ts";
 import { resolveHubPaths } from "../../src/shared/paths.ts";
 import {
@@ -18,14 +22,20 @@ import {
   buildTurnStartRequest,
   readCodexLaunchConfig,
 } from "../../src/vendors/codex/protocol.ts";
-import { agentTexts, messageById, messagesOf, waitUntil } from "../e2e/harness.ts";
+import { agentTexts, cursorOf, isAlive, messageById, messagesOf, waitUntil } from "../e2e/harness.ts";
 import { sandboxAllowsNestedSandbox } from "../sandbox-probes.ts";
-import { buildWorkerReport, initGitWorkRepo, runCodexWorkspaceWriteTurn, shellToolTurn } from "./e2e-helpers.ts";
+import {
+  buildWorkerReport,
+  initGitWorkRepo,
+  runCodexWorkspaceWriteTurn,
+  shellToolTurn,
+  writeAgyBackgroundProbeScripts,
+} from "./e2e-helpers.ts";
 import { startRealCliDaemon } from "./harness.ts";
 import { MOCK_LLM_CLI_TURN_TIMEOUT_MS } from "./limits.ts";
 import { expectPrefixStable } from "./prefix-cache.ts";
 import { normalizeModelContext } from "./protocol-snapshot.ts";
-import { expectHubToolSucceeded, findLatestToolResult } from "./server.ts";
+import { expectHubToolSucceeded, extractLastUserText, findLatestToolResult } from "./server.ts";
 import type { RealCliSessionHandle } from "./types.ts";
 import { probeRealCli, resolveRequiredRealCliVendors } from "./vendors.ts";
 
@@ -38,7 +48,7 @@ afterEach(async () => {
 });
 
 const SUPPORTED_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
-const TOOL_VENDORS: readonly AgentVendor[] = ["claude", "codex", "pi", "deepseek", "opencode", "kimi"];
+const TOOL_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
 const WIN_READONLY_FAILCLOSED_VENDORS: readonly AgentVendor[] = ["codex", "pi", "claude", "deepseek"];
 
 type SkipCtx = { skip: (note?: string) => never };
@@ -797,6 +807,184 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       ).toThrow();
     },
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
+  );
+
+  it(
+    "keeps synchronous agy run_command out of background, enters background wait after async run_command text, and persists turn.steer_interrupted on mid-wait steer",
+    async (ctx) => {
+      requireOrSkipVendor(ctx, "agy");
+
+      const syncCallId = "tool_agy_sync_gate";
+      const bgCallId = "tool_agy_bg_callback";
+      const bgCommand = "node bg-callback-wait.mjs --profile prod";
+
+      const handle = await startRealCliDaemon({
+        vendor: "agy",
+        script: {
+          matchers: [
+            { whenLastUserContains: "abort login and inspect screenshot", once: true, turn: { text: "steered-turn-replied-ok" } },
+            { whenToolCallIdReturned: bgCallId, once: true, turn: { text: "Open the browser callback URL to finish sign-in." } },
+            { whenToolCallIdReturned: syncCallId, once: true, turn: { text: "sync-command-finished-ok" } },
+            {
+              whenLastUserContains: "start background login",
+              once: true,
+              turn: shellToolTurn("agy", bgCallId, bgCommand, {
+                waitMsBeforeAsync: 500,
+                notificationTimeoutSeconds: 30,
+                toolSummary: "Wait for browser callback",
+              }),
+            },
+            {
+              whenLastUserContains: "run synchronous check",
+              once: true,
+              turn: shellToolTurn("agy", syncCallId, "node sync-gate.mjs", {
+                waitMsBeforeAsync: 10_000,
+                toolSummary: "Run synchronous probe",
+              }),
+            },
+          ],
+        },
+      });
+      handles.push(handle);
+
+      const { syncStartedFile, syncReleaseFile, bgPidFile } = writeAgyBackgroundProbeScripts(handle.isolated.workDir);
+      const dbPath = dbPathOf(handle);
+      const ws = await handle.client.ws(cursorOf(await handle.client.snapshot()));
+      const observedSessionStatuses = (sessionId: number): SessionState[] =>
+        ws.messages.flatMap((m) =>
+          m.type === "session.status" && m.data.session.sessionId === sessionId ? [m.data.session] : [],
+        );
+
+      try {
+        const syncMsgId = await handle.client.post(handle.conversationId, "run synchronous check");
+        const syncInFlight = await waitUntil(
+          "synchronous agy run_command to be running in working state",
+          async () => {
+            if (!existsSync(syncStartedFile)) return undefined;
+            const state = await handle.client.state();
+            const session = state.sessions.find((s) => s.conversationId === handle.conversationId);
+            if (session?.activity === "working" && session.step?.type === "tool_use" && session.step.name === "run_command") {
+              return session;
+            }
+            return undefined;
+          },
+          MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+        );
+        expect(
+          readDbSingle<{ count: number }>(dbPath, "SELECT count FROM session_background_tasks WHERE session_id = ?", syncInFlight.sessionId),
+        ).toBeUndefined();
+
+        writeFileSync(syncReleaseFile, "release", "utf8");
+        await waitUntil(
+          "synchronous agy turn to complete",
+          async () => {
+            const state = await handle.client.state();
+            const msg = messageById(state, syncMsgId);
+            if (msg?.status !== "replied") return undefined;
+            const texts = agentTexts(state, handle.conversationId);
+            return texts.some((t) => t.includes("sync-command-finished-ok")) ? true : undefined;
+          },
+          MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+        );
+
+        const syncToolResult = findLatestToolResult(handle.pmRequests(), syncCallId);
+        expect(syncToolResult).not.toBeNull();
+        expect(syncToolResult!.isError).toBe(false);
+        expect(syncToolResult!.exitCode).toBe(0);
+        expect(syncToolResult!.output).toContain("SYNC_GATE_OK");
+
+        const syncTurnStatuses = observedSessionStatuses(syncInFlight.sessionId);
+        expect(syncTurnStatuses.some((s) => s.activity === "working" && s.step?.type === "tool_use")).toBe(true);
+        expect(syncTurnStatuses.some((s) => s.activity === "background")).toBe(false);
+
+        const bgMsgId = await handle.client.post(handle.conversationId, "start background login");
+        const bgWaiting = await waitUntil(
+          "async agy run_command to enter background waiting state after agent text",
+          async () => {
+            const state = await handle.client.state();
+            const session = state.sessions.find((s) => s.conversationId === handle.conversationId);
+            const msgs = messagesOf(state, handle.conversationId);
+            const hasWaitingReply = msgs.some(
+              (m) => m.sender === "agent" && m.kind === "text" && m.text.includes("Open the browser callback URL"),
+            );
+            if (hasWaitingReply && session?.activity === "background" && session.step === null) {
+              return { state, session };
+            }
+            return undefined;
+          },
+          MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+        );
+
+        const bgUserMsg = messageById(bgWaiting.state, bgMsgId);
+        expect(bgUserMsg?.status === "delivered" || bgUserMsg?.status === "processing").toBe(true);
+        expect(
+          readDbSingle<{ count: number }>(dbPath, "SELECT count FROM session_background_tasks WHERE session_id = ?", bgWaiting.session.sessionId),
+        ).toEqual({ count: 1 });
+        expect(existsSync(bgPidFile)).toBe(true);
+        const bgPid = Number(readFileSync(bgPidFile, "utf8").trim());
+        expect(Number.isInteger(bgPid) && bgPid > 0).toBe(true);
+
+        const steerRes = await handle.sendAndWait("abort login and inspect screenshot", {
+          timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+        });
+        expect(steerRes.replies.join("\n")).toContain("steered-turn-replied-ok");
+
+        const finalState = await handle.client.state();
+        const finalSession = finalState.sessions.find((s) => s.conversationId === handle.conversationId)!;
+        expect(finalSession.activity).toBe("idle");
+        expect(finalSession.step).toBeNull();
+        expect(messageById(finalState, bgMsgId)?.status).toBe("stopped");
+
+        const steeredUserMsg = messageById(finalState, steerRes.messageId);
+        expect(steeredUserMsg?.status).toBe("replied");
+        expect(steeredUserMsg?.meta?.sentWhileBusy).toBe(true);
+        expect(
+          readDbSingle<{ count: number }>(dbPath, "SELECT count FROM session_background_tasks WHERE session_id = ?", finalSession.sessionId),
+        ).toBeUndefined();
+
+        const steerNotices = messagesOf(finalState, handle.conversationId).filter(
+          (m) => m.sender === "system" && m.meta?.event === "turn.steer_interrupted",
+        );
+        expect(steerNotices).toHaveLength(1);
+        expect(steerNotices[0]).toMatchObject({
+          text: `Stopped running command (${bgCommand}) after new message`,
+          meta: {
+            event: "turn.steer_interrupted",
+            sessionId: finalSession.sessionId,
+            triggerMessageId: bgMsgId,
+            tools: [bgCommand],
+          },
+        });
+
+        const dbNotice = readDbSingle<{ text: string; meta: string }>(
+          dbPath,
+          "SELECT text, meta FROM messages WHERE conversation_id = ? AND sender = 'system' AND json_extract(meta, '$.event') = 'turn.steer_interrupted'",
+          handle.conversationId,
+        );
+        expect(dbNotice).toBeDefined();
+        expect(dbNotice!.text).toBe(`Stopped running command (${bgCommand}) after new message`);
+        expect(JSON.parse(dbNotice!.meta)).toMatchObject({
+          event: "turn.steer_interrupted",
+          sessionId: finalSession.sessionId,
+          triggerMessageId: bgMsgId,
+          tools: [bgCommand],
+        });
+
+        const lastPrompt = extractLastUserText("gemini-generate-content", handle.pmRequests().at(-1)!.body);
+        expect(lastPrompt).toContain(STEER_INTERRUPT_NOTE.slice(0, 12));
+        expect(lastPrompt).toContain(bgCommand);
+        expect(lastPrompt).toContain("abort login and inspect screenshot");
+
+        await waitUntil(
+          "canceled agy background command subprocess to exit",
+          () => (!isAlive(bgPid) ? true : undefined),
+          TEST_CHILD_EXIT_WAIT_MS,
+        );
+      } finally {
+        ws.close();
+      }
+    },
+    MOCK_LLM_CLI_TURN_TIMEOUT_MS * 3,
   );
 
   it("refuses cursor explicitly as unsupported_protocol instead of skipping silently", async () => {

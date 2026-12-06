@@ -2,7 +2,19 @@ import { acpChecklistFromSessionUpdate, acpChecklistFromToolUpdate } from "./che
 import { positiveContextTokens } from "../../../daemon/driver/usage.ts";
 import type { SessionNotification, ToolCall, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 import { pickStepInput, toolStepSignature } from "../../../daemon/driver/protocol.ts";
-import { MAX_MESSAGE_BYTES, SESSION_STEPS_KEEP, vendorSpec, type ChecklistUpdate } from "../../../shared/index.ts";
+import { redactSecrets } from "../../../daemon/ledger/redact.ts";
+import {
+  ACP_BACKGROUND_TEXT_FLUSH_MS,
+  BACKGROUND_TASK_ID_MAX_CHARS,
+  BACKGROUND_TASK_LABEL_MAX_CHARS,
+  MAX_MESSAGE_BYTES,
+  SESSION_STEPS_KEEP,
+  STEER_INTERRUPTED_TOOLS_MAX,
+  STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
+  truncateChars,
+  vendorSpec,
+  type ChecklistUpdate,
+} from "../../../shared/index.ts";
 import { toolResultOutputs } from "../tool-output.ts";
 import { ZERO_USAGE, type AcpDriverHost, type AcpProc, type AcpSessionState } from "./driver-state.ts";
 import {
@@ -37,7 +49,15 @@ export function shouldProcessTurnSessionUpdate(input: {
   return !input.initSeen || input.busy;
 }
 
+function clearBgTextFlushTimer(proc: AcpProc): void {
+  if (proc.bgTextFlushTimer !== null) {
+    clearTimeout(proc.bgTextFlushTimer);
+    proc.bgTextFlushTimer = null;
+  }
+}
+
 export function resetTurnBuffers(st: AcpSessionState, proc: AcpProc): void {
+  clearBgTextFlushTimer(proc);
   proc.turnSeq += 1;
   proc.textSegmentSeq = 0;
   proc.thinkingSeq = 0;
@@ -63,6 +83,7 @@ export function emitAcpChecklist(host: AcpDriverHost, st: AcpSessionState, proc:
 }
 
 export function flushTextBuffer(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, at: number): void {
+  clearBgTextFlushTimer(proc);
   const text = proc.textBuffer;
   proc.textBuffer = "";
   proc.textBufferBytes = 0;
@@ -131,6 +152,113 @@ function appendTextDelta(
       host.emit(st.id, { type: "agent.text_delta", delta: chunk, at });
     }
   }
+  if (st.background.active && proc.textBuffer !== "") {
+    clearBgTextFlushTimer(proc);
+    proc.bgTextFlushTimer = setTimeout(() => {
+      proc.bgTextFlushTimer = null;
+      if (st.proc !== proc || proc.streamEnded || !st.background.active || proc.textBuffer === "") return;
+      flushTextBuffer(host, st, proc, Date.now());
+    }, ACP_BACKGROUND_TEXT_FLUSH_MS);
+    proc.bgTextFlushTimer.unref();
+  }
+}
+
+function commandDescriptionOf(input: unknown): string | null {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return null;
+  const args = input as Record<string, unknown>;
+  for (const key of ["CommandLine", "command", "cmd"] as const) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return null;
+}
+
+export function collectInterruptedTools(
+  proc: AcpProc,
+  backgroundDescriptions: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string): void => {
+    if (out.length >= STEER_INTERRUPTED_TOOLS_MAX) return;
+    const normalized = truncateChars(
+      redactSecrets(raw).replace(/\s+/g, " ").trim(),
+      STEER_INTERRUPTED_TOOL_DESC_MAX_CHARS,
+    );
+    if (normalized === "" || seen.has(normalized)) return;
+    seen.add(normalized);
+    out.push(normalized);
+  };
+  for (const tool of proc.activeTools.values()) {
+    if (!tool.resultEmitted || tool.failedDuringSteerCancel) {
+      push(commandDescriptionOf(tool.input) ?? tool.backgroundLabel ?? tool.name);
+    }
+  }
+  for (const desc of backgroundDescriptions) push(desc);
+  return out;
+}
+
+export function clearAcpBackgroundTasks(
+  host: AcpDriverHost,
+  st: AcpSessionState,
+  proc: AcpProc,
+  at: number,
+): void {
+  if (st.proc !== proc || !st.background.active) return;
+  st.background.clear();
+  host.emit(st.id, { type: "background.changed", count: 0, tasks: [], at });
+}
+
+function backgroundTaskIdOf(toolCallId: string): string {
+  return truncateChars(toolCallId, BACKGROUND_TASK_ID_MAX_CHARS);
+}
+
+function backgroundLabelOf(tool: AcpTrackedToolCall): string {
+  const args =
+    tool.input !== null && typeof tool.input === "object" && !Array.isArray(tool.input)
+      ? (tool.input as Record<string, unknown>)
+      : null;
+  const raw =
+    commandDescriptionOf(tool.input) ??
+    (typeof args?.toolSummary === "string" && args.toolSummary.trim() !== "" ? args.toolSummary : null) ??
+    (typeof tool.title === "string" && tool.title.trim() !== "" ? tool.title : null) ??
+    tool.name;
+  return truncateChars(redactSecrets(raw).replace(/\s+/g, " ").trim(), BACKGROUND_TASK_LABEL_MAX_CHARS);
+}
+
+// Antigravity ACP keeps async run_command tool_calls in_progress while streaming the next model step.
+function promoteOpenBackgroundCommands(
+  host: AcpDriverHost,
+  st: AcpSessionState,
+  proc: AcpProc,
+  at: number,
+  predicate?: (tool: AcpTrackedToolCall) => boolean,
+): void {
+  const isBgTool = host.config.isBackgroundCommandTool;
+  if (!isBgTool || proc.activeTools.size === 0 || !host.busy(st) || proc.swallowingReplay) return;
+  const closedIds: string[] = [];
+  const promoted: Array<{ id: string; label: string }> = [];
+  for (const tool of proc.activeTools.values()) {
+    if (tool.resultEmitted || tool.pending || !isBgTool(tool.name)) continue;
+    if (predicate && !predicate(tool)) continue;
+    const label = backgroundLabelOf(tool);
+    tool.resultEmitted = true;
+    tool.backgrounded = true;
+    tool.backgroundLabel = label;
+    closedIds.push(scopedUuid(proc, `tool:${tool.toolCallId}`));
+    promoted.push({ id: backgroundTaskIdOf(tool.toolCallId), label });
+  }
+  if (promoted.length === 0) return;
+  host.emit(st.id, { type: "agent.tool_result", toolUseIds: closedIds, at });
+  const promotedIds = new Set(promoted.map((t) => t.id));
+  const next = [
+    ...st.background
+      .snapshot()
+      .filter((t) => !promotedIds.has(t.id))
+      .map((t) => ({ task_id: t.id, description: t.label, started_at: t.startedAt })),
+    ...promoted.map((t) => ({ task_id: t.id, description: t.label, started_at: at })),
+  ];
+  host.onBackgroundTasksChanged(st, proc, next);
 }
 
 export function closeOpenTools(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, at: number): void {
@@ -188,12 +316,15 @@ function handleToolUpdate(
   }
 
   let tracked = existing;
+  const rawTitle = typeof toolCall.title === "string" && toolCall.title.trim() !== "" ? toolCall.title.trim() : null;
   if (!tracked) {
     tracked = {
       toolCallId,
       name,
       input,
+      title: rawTitle,
       kind: toolCall.kind ?? null,
+      usageAtStart: proc.lastUsageUsed,
       resultEmitted: false,
       pending: toolCall.status === "pending",
       ...(nextChecklistJson !== undefined ? { lastChecklistJson: nextChecklistJson } : {}),
@@ -212,6 +343,7 @@ function handleToolUpdate(
     const prevSig = toolStepSignature(tracked.name, tracked.input);
     tracked.name = name;
     tracked.input = input;
+    if (rawTitle !== null) tracked.title = rawTitle;
     if (nextChecklistJson !== undefined) tracked.lastChecklistJson = nextChecklistJson;
     if (toolCall.kind !== undefined) tracked.kind = toolCall.kind;
     const isTerminal = toolCall.status === "completed" || toolCall.status === "failed";
@@ -231,11 +363,32 @@ function handleToolUpdate(
     host.emit(st.id, { type: "agent.tool_running", toolUseId, at });
   }
 
+  if (tracked.backgrounded && (toolCall.status === "completed" || toolCall.status === "failed")) {
+    tracked.backgrounded = false;
+    if (toolCall.status === "failed" && st.steerInterruptPending && !st.stopRequested) {
+      tracked.failedDuringSteerCancel = true;
+    }
+    const targetId = backgroundTaskIdOf(toolCallId);
+    const current = st.background.snapshot();
+    const remaining = current.filter((t) => t.id !== targetId);
+    if (remaining.length !== current.length) {
+      host.onBackgroundTasksChanged(
+        st,
+        proc,
+        remaining.map((t) => ({ task_id: t.id, description: t.label, started_at: t.startedAt })),
+      );
+    }
+    return;
+  }
+
   if (
     !tracked.resultEmitted &&
     (toolCall.status === "completed" || toolCall.status === "failed")
   ) {
     tracked.resultEmitted = true;
+    if (toolCall.status === "failed" && st.steerInterruptPending && !st.stopRequested) {
+      tracked.failedDuringSteerCancel = true;
+    }
     const signals = vendorSpec(host.vendor).skillSignals;
     const emptyCompletedReadByPath =
       toolCall.status === "completed" &&
@@ -298,6 +451,24 @@ export function handleSessionUpdate(
       return;
     }
     case "usage_update": {
+      const used =
+        typeof update.used === "number" && Number.isFinite(update.used) && update.used >= 0
+          ? update.used
+          : null;
+      if (used !== null) {
+        promoteOpenBackgroundCommands(
+          host,
+          st,
+          proc,
+          at,
+          (tool) => tool.usageAtStart !== null && used > tool.usageAtStart,
+        );
+        proc.lastUsageUsed = used;
+      }
+      if (proc.inThinkingRun && st.background.active) {
+        proc.inThinkingRun = false;
+        host.emit(st.id, { type: "agent.thinking_done", at });
+      }
       const measured = positiveContextTokens(update.used);
       if (measured !== null) {
         proc.latestContextUsed = measured;
@@ -309,6 +480,7 @@ export function handleSessionUpdate(
     }
     case "agent_thought_chunk": {
       if (update.content.type === "text" && update.content.text === "") return;
+      promoteOpenBackgroundCommands(host, st, proc, at);
       flushTextBuffer(host, st, proc, at);
       if (!proc.inThinkingRun) {
         proc.inThinkingRun = true;
@@ -323,8 +495,12 @@ export function handleSessionUpdate(
     }
     case "agent_message_chunk": {
       if (update.content.type === "text") {
+        if (update.content.text !== "") {
+          promoteOpenBackgroundCommands(host, st, proc, at);
+        }
         appendTextDelta(host, st, proc, update.content.text, update.messageId ?? null, at);
       } else {
+        promoteOpenBackgroundCommands(host, st, proc, at);
         proc.standaloneReply = null;
       }
       return;

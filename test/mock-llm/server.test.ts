@@ -16,6 +16,7 @@ import {
   createMockLlmServer,
   detectDialect,
   expectHubToolSucceeded,
+  extractLastUserText,
   extractObservedToolNames,
   extractObservedToolSchemas,
   extractToolResults,
@@ -475,12 +476,30 @@ describe("createMockLlmServer", () => {
           },
           {
             role: "user",
+            parts: [
+              {
+                functionResponse: {
+                  id: "call_agy_0",
+                  name: "run_command",
+                  response: { output: "Command exited with code 0.\n\nCommand output:\n你是项目经理" },
+                },
+              },
+            ],
+          },
+          {
+            role: "user",
             parts: [{ functionResponse: { name: "run_command_err", response: { error: "Access is denied" } } }],
           },
         ],
       }),
     ).toEqual([
       expect.objectContaining({ callId: "run_command", output: "ok-gemini", isError: false, exitCode: 0 }),
+      expect.objectContaining({
+        callId: "call_agy_0",
+        name: "run_command",
+        isError: false,
+        exitCode: 0,
+      }),
       expect.objectContaining({ callId: "run_command_err", isError: true }),
     ]);
 
@@ -640,6 +659,26 @@ describe("createMockLlmServer", () => {
             contents: [{ role: "user", parts: [{ functionResponse: { name: "run_command", response: { error: "os_error=5" } } }] }],
           }),
         },
+        {
+          name: "gemini-generate-content agy Command exited with code 1",
+          callId: "call_agy_bad",
+          req: makeReq("gemini-generate-content", {
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  {
+                    functionResponse: {
+                      id: "call_agy_bad",
+                      name: "run_command",
+                      response: { output: "Command exited with code 1.\n\nCommand output:\nboom" },
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        },
       ];
 
       for (const tc of failingCases) {
@@ -688,6 +727,99 @@ describe("createMockLlmServer", () => {
       name: "Shell",
       arguments: { command: "hub status" },
     });
+    const agySchemas = extractObservedToolSchemas("gemini-generate-content", {
+      tools: [
+        {
+          functionDeclarations: [
+            {
+              name: "run_command",
+              parametersJsonSchema: {
+                type: "object",
+                properties: {
+                  CommandLine: { type: "string" },
+                  WaitMsBeforeAsync: { type: "integer" },
+                  NotificationTimeoutSeconds: { type: "integer" },
+                  toolSummary: { type: "string" },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(agySchemas.get("run_command")).toEqual([
+      "CommandLine",
+      "WaitMsBeforeAsync",
+      "NotificationTimeoutSeconds",
+      "toolSummary",
+    ]);
+    expect(
+      buildShellToolCall("agy", "hub status", ["run_command"], {
+        id: "call_agy_1",
+        toolSchemas: agySchemas,
+      }),
+    ).toEqual({
+      id: "call_agy_1",
+      name: "run_command",
+      arguments: {
+        CommandLine: "hub status",
+        WaitMsBeforeAsync: 5000,
+        toolSummary: "Run command",
+      },
+    });
+    expect(
+      buildShellToolCall("agy", "aws login", ["run_command"], {
+        id: "call_agy_bg",
+        toolSchemas: agySchemas,
+        waitMsBeforeAsync: 500,
+        notificationTimeoutSeconds: 30,
+        toolSummary: "Wait for browser login",
+      }),
+    ).toEqual({
+      id: "call_agy_bg",
+      name: "run_command",
+      arguments: {
+        CommandLine: "aws login",
+        WaitMsBeforeAsync: 500,
+        NotificationTimeoutSeconds: 30,
+        toolSummary: "Wait for browser login",
+      },
+    });
+  });
+
+  it("preserves Gemini functionCall.id on SSE frames and joins contiguous trailing user parts without leaking prior turns", async () => {
+    const server = await bootServer({
+      turns: [
+        {
+          toolCalls: [
+            {
+              id: "call_gemini_id_1",
+              name: "run_command",
+              arguments: { CommandLine: "hub status", WaitMsBeforeAsync: 5000, toolSummary: "Check status" },
+            },
+          ],
+        },
+      ],
+    });
+    const res = await fetch(`${server.url}/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "check status" }] }] }),
+    });
+    const sseText = await res.text();
+    expect(sseText).toContain('"id":"call_gemini_id_1"');
+
+    const extracted = extractLastUserText("gemini-generate-content", {
+      contents: [
+        { role: "user", parts: [{ text: "earlier turn text" }] },
+        { role: "model", parts: [{ text: "Waiting in browser." }] },
+        { role: "user", parts: [{ text: "<USER_REQUEST>\nhere is screenshot\n</USER_REQUEST>" }] },
+        { role: "user", parts: [{ text: "<SYSTEM_MESSAGE>\nTask canceled\n</SYSTEM_MESSAGE>" }] },
+      ],
+    });
+    expect(extracted).toContain("here is screenshot");
+    expect(extracted).toContain("Task canceled");
+    expect(extracted).not.toContain("earlier turn text");
   });
 
   it("NC-5: sendWindowsShutdown rejects non-200 HTTP responses and broken endpoints instead of silently succeeding", async () => {

@@ -410,6 +410,14 @@ export function isAgySessionNotFoundError(error: unknown): boolean {
     /: (?:file is not a database|database disk image is malformed|trajectory db is not initialized)$/i.test(detail);
 }
 
+const AGY_RUN_COMMAND_TOOL_RE = /^(?:[A-Za-z0-9][A-Za-z0-9_.-]*:)?run_command$/;
+
+export function isAgyBackgroundCommandTool(toolName: string): boolean {
+  const trimmed = toolName.trim();
+  if (/^mcp(?:_|[:/.]|$)/i.test(trimmed)) return false;
+  return AGY_RUN_COMMAND_TOOL_RE.test(trimmed);
+}
+
 export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
   const { executablePath, homeDir, composer, ...rest } = options;
   const workspaceByFiles = new WeakMap<LaunchFiles, string>();
@@ -487,6 +495,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
     checklist: {
       fromToolCall: agyChecklistFromStep,
     },
+    isBackgroundCommandTool: isAgyBackgroundCommandTool,
     readonlySandbox: {
       writableDirs: (resolvedHome, _cwd, launch) => {
         const { cliDir } = agyHomePaths(effectiveHome(resolvedHome));

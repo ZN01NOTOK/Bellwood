@@ -1,5 +1,5 @@
 // Invariant: every interrupt request either settles through an active turn/exit, aborts pre-spawn startup, awaits an already-closing process, or returns immediately only when the session is already quiescent.
-import type { BaseBatch, BaseProc } from "./driver-helpers.ts";
+import type { BaseBatch, BaseProc, SteerNotice } from "./driver-helpers.ts";
 
 export type StoppableProc = Pick<BaseProc<never>, "closing" | "initSeen" | "exited">;
 
@@ -10,7 +10,7 @@ export interface StoppableSessionState<TProc extends StoppableProc, TBatch exten
   stopEpoch?: number;
   turnInterrupted: boolean;
   steerInterruptPending?: boolean;
-  steerNote?: boolean;
+  steerNotice?: SteerNotice | null;
   starting: Promise<void> | null;
   interruptTimer: NodeJS.Timeout | null;
   interruptWaiters: Array<() => void>;
@@ -43,7 +43,7 @@ export async function coordinateSessionInterrupt<
 ): Promise<void> {
   st.stopEpoch = (st.stopEpoch ?? 0) + 1;
   st.steerInterruptPending = false;
-  st.steerNote = false;
+  st.steerNotice = null;
   callbacks.dropPendingUsers(st);
   for (;;) {
     const proc = st.proc;

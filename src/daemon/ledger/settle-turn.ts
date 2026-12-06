@@ -32,6 +32,7 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
     if (settled === null) {
       if (previousRun) workers.backgroundWaits.recoverSessionIn(p, session.id);
       if (turns.runningTurnOf(session.id) === null) {
+        messages.recordSteerInterrupted(p, session, receipt.event);
         messages.settleTurn(p, session);
         handover.afterDriverEvent(p, session, receipt.event);
         projectCatalog.afterDriverEvent(p, session, receipt.event);
@@ -39,6 +40,7 @@ export function createTurnReceiptSettlement(db: Db, deps: SettlementDeps): TurnC
       return;
     }
     const event = { ...receipt.event, messageIds: settled.inputs.map((input) => input.messageId) };
+    messages.recordSteerInterrupted(p, session, event);
     messages.settleTurn(p, session);
     reminders.observe(p, session, event);
     workers.settleTurn(p, session, event, facts.worker, previousRun, settled);

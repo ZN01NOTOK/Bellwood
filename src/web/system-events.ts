@@ -1,4 +1,5 @@
 import {
+  formatSteerInterruptedNotice,
   systemEventOf,
   systemNoticeText,
   workerEventOf,
@@ -49,7 +50,7 @@ export function eventGroupFamily(message: Message): EventFamily | null {
   }
   if (message.sender !== "system") return null;
   const event = systemEventOf(message);
-  if (event?.event === "schedule.run" || event?.event === "session.renewed") return null;
+  if (event?.event === "schedule.run" || event?.event === "session.renewed" || event?.event === "turn.steer_interrupted") return null;
   if (event?.event === "schedule.failed" || event?.event === "handover.failed") return "danger";
   return "system";
 }
@@ -75,6 +76,14 @@ export function describeSystemEvent(message: Message, vendor?: AgentVendor): Sys
       return { family: "system", icon: "clock", tag: "Scheduled", text, tone: "neutral" };
     case "session.renewed":
       return { family: "system", icon: "refresh", tag: "Session", text, tone: "neutral" };
+    case "turn.steer_interrupted":
+      return {
+        family: "system",
+        icon: "info",
+        tag: "Interrupted",
+        text: Array.isArray(event.tools) && event.tools.length > 0 ? formatSteerInterruptedNotice(event.tools) : text,
+        tone: "neutral",
+      };
     case "schedule.failed": {
       const reason =
         event.rawReason === undefined ? null : describeFailure(event.rawReason, { unknown: "raw", vendor: event.vendor ?? vendor }).text;

@@ -7,7 +7,7 @@ import { AgentStatus, hasAgentStatus } from "./components/AgentStatus.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { MessageList } from "./components/MessageList.tsx";
 import type { MessageActions } from "./components/Messages.tsx";
-import { makeMessage, makeSession, makeToolMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
+import { makeMessage, makeSession, makeSystemMessage, makeToolMessage, makeUserMessage, makeWorkerLine } from "./test-utils.ts";
 import type { PendingMessage } from "./state.ts";
 import type { StagedFiles } from "./upload.ts";
 import type { StopControl } from "./useStop.ts";
@@ -166,6 +166,28 @@ describe("MessageList turn status below reply text", () => {
   it("状态文字是 13.5px 次要色", () => {
     list([makeUserMessage({ id: 1, text: "做点事" })]);
     expect(statusLine()).toHaveClass("text-minor", "text-muted-foreground");
+  });
+
+  it("renders turn.steer_interrupted as a standalone neutral system notice row in MessageList", () => {
+    const { container } = list(
+      [
+        makeUserMessage({ id: 1, text: "Run aws login" }),
+        makeUserMessage({ id: 2, text: "Look at this screenshot instead" }),
+        makeSystemMessage({
+          id: 3,
+          text: "Stopped running command (aws login) after new message",
+          event: { event: "turn.steer_interrupted", sessionId: 1, triggerMessageId: 1, tools: ["aws login"] },
+        }),
+        makeMessage({ id: 4, text: "Checked the screenshot." }),
+      ],
+      { status: null },
+    );
+    const notice = container.querySelector("[data-notice]") as HTMLElement;
+    expect(notice).not.toBeNull();
+    expect(notice.closest("[data-event-group]")).toBeNull();
+    expect(notice).toHaveTextContent("InterruptedStopped running command (aws login) after new message");
+    expect(notice).toHaveAttribute("title", "Stopped running command (aws login) after new message");
+    expect(notice.textContent).not.toContain("·");
   });
 });
 

@@ -211,8 +211,13 @@ export interface AcpTrackedToolCall {
   toolCallId: string;
   name: string;
   input: unknown;
+  title?: string | null;
   kind?: ToolKind | null;
+  usageAtStart: number | null;
   resultEmitted: boolean;
+  backgrounded?: boolean;
+  backgroundLabel?: string;
+  failedDuringSteerCancel?: boolean;
   pending?: boolean;
   lastChecklistJson?: string;
 }
@@ -241,6 +246,7 @@ export interface AcpDriverConfig {
     toolCall: ToolCall | ToolCallUpdate,
     previous?: AcpTrackedToolCall,
   ) => { name: string; input: unknown };
+  isBackgroundCommandTool?: (toolName: string) => boolean;
   checklist?: AcpChecklistConfig;
 }
 

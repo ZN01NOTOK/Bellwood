@@ -62,7 +62,7 @@ import {
 } from "./protocol.ts";
 import { buildAcpReadonlySandboxInput, createAcpClientApp, createAcpStdioStream, guardAcpFrameSize } from "./transport.ts";
 import { runAcpPromptTurn } from "./turn.ts";
-import { emitAcpChecklist, flushTextBuffer, handleSessionUpdate, resetTurnBuffers } from "./turn-stream.ts";
+import { clearAcpBackgroundTasks, collectInterruptedTools, emitAcpChecklist, flushTextBuffer, handleSessionUpdate, resetTurnBuffers } from "./turn-stream.ts";
 import type { AcpDriverConfig, AcpDriverOptions, AcpLaunchContext } from "./types.ts";
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -631,6 +631,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       reinjectPromptFile: null,
       baseUsage: { ...(row.usage ?? ZERO_USAGE) },
       latestContextUsed: null,
+      lastUsageUsed: null,
       turnSeq: 0,
       textSegmentSeq: 0,
       standaloneReply: null,
@@ -641,6 +642,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       textMessageId: null,
       inThinkingRun: false,
       activeTools: new Map(),
+      bgTextFlushTimer: null,
       onPromptWritten: null,
     };
 
@@ -721,12 +723,18 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     let shouldRespawnForSteer = false;
     try {
       const now = Date.now();
+      const openTools = collectInterruptedTools(proc, st.background.descriptions());
       if (proc.initSeen && st.inFlight.length > 0) {
         flushTextBuffer(this.#host, st, proc, now);
       }
       proc.textBuffer = "";
       proc.textBufferBytes = 0;
+      if (proc.bgTextFlushTimer !== null) {
+        clearTimeout(proc.bgTextFlushTimer);
+        proc.bgTextFlushTimer = null;
+      }
       proc.activeTools.clear();
+      clearAcpBackgroundTasks(this.#host, st, proc, now);
       this.#closeAcpTransport(proc);
 
       const at = this.beginProcessClose(st, proc);
@@ -781,8 +789,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         st.crashNote = true;
         this.forgetWritten(st, batches);
       }
+      const steerInterruptedTools = isSteer && batches.length > 0 ? openTools : [];
       if (isSteer && batches.length > 0) {
-        st.steerNote = true;
+        st.steerNotice = { tools: steerInterruptedTools };
       }
       shouldRespawnForSteer = isSteer;
 
@@ -794,6 +803,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
         hadResult: batches.length === 0,
         messageIds: batches.flatMap((b) => b.messageIds),
         ...(isSteer ? { supersededBySteer: true as const } : {}),
+        ...(steerInterruptedTools.length > 0 ? { interruptedTools: steerInterruptedTools } : {}),
         at,
       });
     } finally {

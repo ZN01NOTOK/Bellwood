@@ -842,7 +842,7 @@ describe("BaseSessionDriver 公共状态机", () => {
     await driver.shutdown();
   });
 
-  it("steerNote 前缀组装与 dropBatch 回退：携带打断再续发提示并在回退时恢复", () => {
+  it("steerNotice 前缀组装与 dropBatch 回退：携带打断工具清单并在回退时恢复，停止时清空", () => {
     const { store } = makeMemoryStore();
     const driver = new DummyDriver({
       store,
@@ -850,22 +850,28 @@ describe("BaseSessionDriver 公共状态机", () => {
     });
 
     const st = driver.exposeState(1);
-    st.steerNote = true;
+    st.steerNotice = { tools: ["aws login"] };
     st.pending.push({ messageIds: [12], source: "user", text: "改做 B", prefixes: [], resend: false });
 
     const batch = driver.exposeTakeBatch(1)!;
-    expect(batch.prefixes).toContain(STEER_INTERRUPT_NOTE);
-    expect(st.steerNote).toBe(false);
+    expect(batch.prefixes.some((p) => p.includes("aws login") && p.includes("重新启动"))).toBe(true);
+    expect(st.steerNotice).toBeNull();
 
     driver.exposeDropBatch(1, batch);
-    expect(st.steerNote).toBe(true);
+    expect(st.steerNotice).toEqual({ tools: ["aws login"] });
 
     st.pending.push({ messageIds: [13], source: "user", text: "改做 C", prefixes: [], resend: false });
     const stoppedBatch = driver.exposeTakeBatch(1)!;
-    expect(stoppedBatch.prefixes).toContain(STEER_INTERRUPT_NOTE);
+    expect(stoppedBatch.prefixes.some((p) => p.includes("aws login"))).toBe(true);
     st.stopRequested = true;
     expect(driver.exposeConsumeStoppedBatch(1, stoppedBatch)).toBe(true);
-    expect(st.steerNote).toBe(false);
+    expect(st.steerNotice).toBeNull();
+
+    st.steerNotice = { tools: [] };
+    st.pending.push({ messageIds: [14], source: "user", text: "改做 D", prefixes: [], resend: false });
+    const plainBatch = driver.exposeTakeBatch(1)!;
+    expect(plainBatch.prefixes).toContain(STEER_INTERRUPT_NOTE);
+    expect(st.steerNotice).toBeNull();
   });
 
   it("#2616: afterTurn({ afterUserStop: true }) 清空残余 user 排队并发出 message.cancelled，同时保留 system 消息", async () => {

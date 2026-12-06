@@ -286,4 +286,13 @@ describe("AppRail", () => {
     expect(screen.getByRole("button", { name: "Settings (1 to review)" })).toBeInTheDocument();
     expect(screen.getByTestId("settings-resources-attention")).toHaveClass("bg-danger", "rounded-full");
   });
+
+  it("aligns the top Router cell directly below .shell-topbar with no duplicate top frame inset while keeping the bottom inset on the footer", () => {
+    renderRail();
+    const routerHeader = screen.getByRole("button", { name: "Router" }).parentElement!;
+    const footer = screen.getByRole("button", { name: "Settings" }).parentElement!;
+    expect(routerHeader).toHaveAttribute("data-window-drag");
+    expect(routerHeader).not.toHaveClass("pt-[var(--frame-inset)]");
+    expect(footer).toHaveClass("pb-[var(--frame-inset)]");
+  });
 });

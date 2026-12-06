@@ -248,7 +248,8 @@ describe("desktop side-by-side squeeze acceptance (new and changed behavior)", (
     const drawer = await screen.findByRole("dialog", { name: "Project list" });
     const overlay = document.querySelector('[data-slot="dialog-overlay"]');
     expect(overlay).toHaveClass("top-[var(--topbar-height)]", "bg-[rgb(28_25_23_/_0.3)]");
-    expect(drawer).toHaveClass("shadow-[var(--shadow-dialog)]");
+    expect(drawer).toHaveClass("top-[var(--topbar-height)]", "bottom-[var(--frame-inset)]", "shadow-[var(--shadow-dialog)]");
+    expect(drawer).not.toHaveClass("top-[calc(var(--topbar-height)+var(--frame-inset))]");
     const search = within(drawer).getByRole("searchbox", { name: "Search conversations" });
     await user.type(search, "growth");
     expect(drawer).toBeVisible();

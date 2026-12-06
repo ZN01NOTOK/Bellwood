@@ -68,7 +68,7 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
     render(<SettingsDialogFixture open onOpenChange={() => {}} notify={notify} devices={devices} section="general" />);
     const page = screen.getByRole("dialog", { name: "Settings" });
     expect(page).toHaveAttribute("data-page");
-    expect(page).toHaveClass("shell-frame", "left-18");
+    expect(page).toHaveClass("shell-frame", "top-[var(--topbar-height)]", "left-18");
     expect(page.className).not.toMatch(/shadow|(^|\s)border(\s|$)|rounded/);
     expect(document.querySelector("[data-slot='dialog-overlay']")).toHaveClass("bg-transparent");
     const panel = screen.getByRole("tabpanel", { name: "General" });

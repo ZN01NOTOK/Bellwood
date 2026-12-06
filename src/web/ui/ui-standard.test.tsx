@@ -274,6 +274,15 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(swift).toMatch(/static let webTopBarHeight: CGFloat = 40\b/);
   });
 
+  it("Desktop top bar input (section 21.1): .topbar-router leaves --frame-inset above and below inside .shell-topbar at every scale and caps its nested send button", () => {
+    expect(css).toMatch(/\.topbar-router \{[^}]*height: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\)\);/);
+    expect(css).toMatch(/\.topbar-router \[data-topbar-send\] \{[^}]*max-width: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\) - 6px\);[^}]*max-height: calc\(var\(--topbar-height\) - 2 \* var\(--frame-inset\) - 6px\);/s);
+  });
+
+  it("Desktop shell frame (sections 1, 16): .shell-frame adds zero extra top padding under .shell-topbar", () => {
+    expect(css).toMatch(/\.shell-frame \{\s*padding: 0 var\(--frame-inset\) var\(--frame-inset\) 0;\s*\}/);
+  });
+
   it("触屏（pointer: coarse）下 input / textarea / select 一律 16px，防 iOS 聚焦放大；电脑上仍是组件自己的 15px", () => {
     const coarse = mediaBlock(/@media \(pointer: coarse\)/);
     expect(coarse).toMatch(/input,\s*textarea,\s*select\s*\{[^}]*font-size:\s*max\(16px, var\(--text-body\)\)/);

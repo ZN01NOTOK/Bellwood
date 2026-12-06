@@ -1,4 +1,3 @@
-import { within } from "../driver/driver-helpers.ts";
 import { KILL_WAIT_MS } from "../../shared/limits.ts";
 import { EventEmitter } from "node:events";
 import {
@@ -42,8 +41,8 @@ export class TerminalSession {
   private readonly retained: (session: TerminalSession) => void;
   private readonly onStatusChange?: (pmId: PmId) => void;
   private readonly activityListeners = new Set<() => void>();
-  private settle!: () => void;
-  private readonly exited = new Promise<void>((resolve) => { this.settle = resolve; });
+  private readonly exitListeners = new Set<() => void>();
+  private settled = false;
   private cleanupError?: Error;
   private retry?: Promise<void>;
   private readonly replay: ReplayBuffer;
@@ -152,7 +151,7 @@ export class TerminalSession {
 
   waitForActivity(waitMs: number, options?: TerminalActivityWaitOptions): Promise<void> {
     const signal = options?.signal;
-    if (waitMs <= 0 || this.summary.status !== "running" || this.reason || signal?.aborted) return Promise.resolve();
+    if (waitMs <= 0 || this.summary.status !== "running" || this.reason || this.settled || signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       let done = false;
       let settleTimer: NodeJS.Timeout | undefined;
@@ -162,6 +161,7 @@ export class TerminalSession {
         clearTimeout(maxTimer);
         clearTimeout(settleTimer);
         offData?.();
+        this.exitListeners.delete(finish);
         signal?.removeEventListener("abort", finish);
         resolve();
       };
@@ -180,8 +180,8 @@ export class TerminalSession {
         this.activityListeners.add(onData);
         offData = () => { this.activityListeners.delete(onData); };
       }
+      this.exitListeners.add(finish);
       signal?.addEventListener("abort", finish, { once: true });
-      void this.exited.then(finish);
     });
   }
 
@@ -214,15 +214,34 @@ export class TerminalSession {
   }
 
   private async waitForExit(): Promise<void> {
-    if (await within(this.exited, (this.options.killGraceMs ?? TERMINAL_KILL_GRACE_MS) + KILL_WAIT_MS * 2) === "timeout") {
-      throw new Error("Terminal process did not exit");
+    if (!this.settled) {
+      const exited = await new Promise<boolean>((resolve) => {
+        const onExit = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          this.exitListeners.delete(onExit);
+          resolve(false);
+        }, (this.options.killGraceMs ?? TERMINAL_KILL_GRACE_MS) + KILL_WAIT_MS * 2);
+        timer.unref?.();
+        this.exitListeners.add(onExit);
+      });
+      if (!exited) throw new Error("Terminal process did not exit");
     }
     if (this.cleanupError) throw this.cleanupError;
+  }
+
+  private settle(): void {
+    this.settled = true;
+    for (const fn of this.exitListeners) fn();
+    this.exitListeners.clear();
   }
 
   private finish(event: PtyExitEvent): void {
     clearTimeout(this.idle);
     clearTimeout(this.escalation);
+    this.activityListeners.clear();
     const reason = this.reason ?? "process_exited";
     const now = (this.options.now ?? Date.now)();
     this.summary = { ...this.summary, ...event, status: "exited", closeReason: reason, updatedAt: now, exitedAt: now };

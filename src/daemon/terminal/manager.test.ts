@@ -1,7 +1,10 @@
 import { openTestDb } from "../store/test-helpers.ts";
+import { getEventListeners } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clampTerminalDimensions,
@@ -529,6 +532,67 @@ describe("TerminalManager lifecycle, bounds, backpressure, and zero-orphan clean
     expect(changedPmIds).toEqual([1, 1]);
 
     offChange();
+    await manager.shutdown();
+  });
+
+  it("unsubscribes waitForActivity listeners on timeout, data, and abort without retaining closures on a long-lived session", async () => {
+    v8.setFlagsFromString("--expose_gc");
+    const gc = vm.runInNewContext("gc") as () => void;
+
+    const manager = createTerminalManager({
+      db,
+      targets: resolver,
+      ptyDriver,
+      tagNonce: "boot-leak-check",
+    });
+    const opened = await manager.open(1);
+    const id = opened.terminal.id;
+    const proc = ptyDriver.spawned[0]!;
+    const sharedAbort = new AbortController();
+
+    const runCompletedWaits = async (): Promise<Array<WeakRef<AbortSignal>>> => {
+      const refs: Array<WeakRef<AbortSignal>> = [];
+      for (let i = 0; i < 10; i++) {
+        const cTimeout = new AbortController();
+        refs.push(new WeakRef(cTimeout.signal));
+        await manager.waitForActivity(id, 5, { signal: cTimeout.signal });
+
+        const cImmediate = new AbortController();
+        refs.push(new WeakRef(cImmediate.signal));
+        const pImmediate = manager.waitForActivity(id, 5_000, { signal: cImmediate.signal, wakeOnData: true, settleMs: 0 });
+        proc.emitData("a");
+        await pImmediate;
+
+        const cSettled = new AbortController();
+        refs.push(new WeakRef(cSettled.signal));
+        const pSettled = manager.waitForActivity(id, 5_000, { signal: cSettled.signal, wakeOnData: true, settleMs: 3 });
+        proc.emitData("b");
+        await pSettled;
+
+        const cAbort = new AbortController();
+        refs.push(new WeakRef(cAbort.signal));
+        const pAbort = manager.waitForActivity(id, 5_000, { signal: cAbort.signal, wakeOnData: true, settleMs: 1_000 });
+        cAbort.abort();
+        await pAbort;
+
+        await manager.waitForActivity(id, 2, { signal: sharedAbort.signal, wakeOnData: true, settleMs: 500 });
+      }
+      return refs;
+    };
+
+    const refs = await runCompletedWaits();
+    expect(getEventListeners(sharedAbort.signal, "abort")).toHaveLength(0);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    gc();
+    gc();
+    expect(refs.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
+
+    const waitingExit = manager.waitForActivity(id, 60_000, { signal: sharedAbort.signal });
+    proc.emitExit(0, null);
+    await waitingExit;
+    expect(getEventListeners(sharedAbort.signal, "abort")).toHaveLength(0);
+
     await manager.shutdown();
   });
 });

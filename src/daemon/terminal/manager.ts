@@ -294,6 +294,7 @@ export function createTerminalManager(options: TerminalManagerOptions): Terminal
     activeTagIds: () => new Set(Array.from(active.values(), (s) => s.tagId)),
     async shutdown() {
       closing = true;
+      listeners.clear();
       for (const id of retained.keys()) forget(id);
       await Promise.all(Array.from(active.values(), (s) => s.end("daemon_shutdown")));
     },

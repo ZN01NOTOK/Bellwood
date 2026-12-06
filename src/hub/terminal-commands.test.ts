@@ -293,8 +293,10 @@ describe("hub terminal commands, boundaries, async lifecycle, and WebSocket inva
 
     const end1 = await callHub(pmASessionId, ["terminal", "end"]);
     expect(end1.code, end1.stderr).toBe(HUB_EXIT.ok);
+    expect(end1.stdout).toContain("已关闭独立终端并回收子进程");
     const end2 = await callHub(pmASessionId, ["terminal", "end"]);
     expect(end2.code, end2.stderr).toBe(HUB_EXIT.ok);
+    expect(end2.stdout).toContain("当前没有运行中的独立终端");
 
     await callHub(pmASessionId, ["terminal", "run", "--wait", "0s", "--text", "sleep 10"]);
     reapError = new Error("Terminal cleanup left processes: 99999");
@@ -304,6 +306,11 @@ describe("hub terminal commands, boundaries, async lifecycle, and WebSocket inva
     reapError = null;
     const endRetry = await callHub(pmASessionId, ["terminal", "end"]);
     expect(endRetry.code, endRetry.stderr).toBe(HUB_EXIT.ok);
+    expect(endRetry.stdout).toContain("已清理已退出的独立终端及残留子进程");
+    expect(endRetry.stdout).not.toContain("当前没有运行中的独立终端");
+    const endAfterRetry = await callHub(pmASessionId, ["terminal", "end"]);
+    expect(endAfterRetry.code, endAfterRetry.stderr).toBe(HUB_EXIT.ok);
+    expect(endAfterRetry.stdout).toContain("当前没有运行中的独立终端");
 
     const inExtra = await callHub(pmASessionId, ["terminal", "run", "--folder", extraADir, "--wait", "0s", "--text", "pwd"]);
     expect(inExtra.code, inExtra.stderr).toBe(HUB_EXIT.ok);

@@ -136,10 +136,15 @@ export async function prepareTerminalHubCommand(
         };
       }
       if (!deps.stillAuthorized() || signal.aborted) return {};
+      const text = hadRunning
+        ? "已关闭独立终端并回收子进程"
+        : existing.length > 0
+          ? "已清理已退出的独立终端及残留子进程"
+          : "当前没有运行中的独立终端";
       return {
         terminalOutcome: {
           ok: true,
-          text: hadRunning ? "已关闭独立终端并回收子进程" : "当前没有运行中的独立终端",
+          text,
           data: { ended: hadRunning },
         },
       };

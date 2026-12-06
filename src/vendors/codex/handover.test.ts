@@ -8,7 +8,7 @@ import type { ForkSource } from "../../daemon/handover/forker.ts";
 import { FORKERS } from "../../daemon/handover/forkers.ts";
 import { CODEX_FORKERS, CODEX_NATIVE_FORKER_ID, createCodexForker } from "./handover.ts";
 import type { AgentSessionRow } from "../../shared/domain.ts";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isAlive, termGroupAfterExit } from "../../daemon/driver/process.ts";
@@ -354,10 +354,9 @@ describe("write：在复制那份上跑一轮", () => {
         join(dir, "fake-codex"),
         `#!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const bg = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
-writeFileSync(${JSON.stringify(pidFile)}, String(bg.pid));
+${buildWritePidFileSnippet(pidFile, "bg.pid")}
 const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const msg = JSON.parse(line);
@@ -388,7 +387,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         launch: { ...source().launch, env: { PATH: process.env.PATH ?? "", CRASH_ON_TURN: "1" } },
       });
       const h1 = await forker.fork(crashSrc, noAbort());
-      const bgPid1 = Number(readFileSync(pidFile, "utf8").trim());
+      const bgPid1 = readPidFile(pidFile);
       expect(isAlive(bgPid1)).toBe(true);
       await expect(forker.write(crashSrc, h1, "x", noAbort())).rejects.toThrow(/退出/);
       await waitDead(bgPid1);
@@ -400,7 +399,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         launch: { ...source().launch, env: { PATH: process.env.PATH ?? "" } },
       });
       const h2 = await forker.fork(okSrc, noAbort());
-      const bgPid2 = Number(readFileSync(pidFile, "utf8").trim());
+      const bgPid2 = readPidFile(pidFile);
       expect(isAlive(bgPid2)).toBe(true);
       expect((await forker.write(okSrc, h2, "x", noAbort())).text).toBe("ok");
       await forker.remove(h2);
@@ -458,3 +457,4 @@ describe("forkSourceOf 给的 ForkSource 能直接用", () => {
   });
 });
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
+import { buildWritePidFileSnippet, readPidFile } from "../../../test/pid-file.ts";

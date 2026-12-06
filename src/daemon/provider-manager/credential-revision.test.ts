@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
+import { buildAtomicWriteSnippet, waitForPidFile } from "../../../test/pid-file.ts";
 import type { AgentVendor } from "../../shared/index.ts";
 import { isAlive } from "../driver/process.ts";
 import { createProcessLedger, installProcessLedger, readLedgerFile } from "../process-ledger.ts";
@@ -533,7 +534,7 @@ const fs = require("node:fs");
 process.on("SIGTERM", () => {});
 process.on("SIGINT", () => {});
 const target = fs.existsSync(${JSON.stringify(pidFile1)}) ? ${JSON.stringify(pidFile2)} : ${JSON.stringify(pidFile1)};
-fs.writeFileSync(target, String(process.pid));
+${buildAtomicWriteSnippet("target", "`${process.pid}\\n`")}
 setInterval(() => {}, 1000);
 `,
     );
@@ -549,12 +550,10 @@ setInterval(() => {}, 1000);
     try {
       // Launch both an initial read and a forced checkChanged so a superseded probe is also active.
       const pending1 = reader.read("agy");
-      await expect.poll(() => existsSync(pidFile1), { timeout: 10_000 }).toBe(true);
+      const pid1 = await waitForPidFile(pidFile1, { timeout: 10_000 });
       const pending2 = reader.checkChanged("agy");
-      await expect.poll(() => existsSync(pidFile2), { timeout: 10_000 }).toBe(true);
+      const pid2 = await waitForPidFile(pidFile2, { timeout: 10_000 });
 
-      const pid1 = Number(readFileSync(pidFile1, "utf8").trim());
-      const pid2 = Number(readFileSync(pidFile2, "utf8").trim());
       expect(pid1).toBeGreaterThan(1);
       expect(pid2).toBeGreaterThan(1);
       expect(pid2).not.toBe(pid1);

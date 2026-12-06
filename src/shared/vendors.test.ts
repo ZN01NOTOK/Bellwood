@@ -63,7 +63,7 @@ describe("厂商清单", () => {
     expect(agy.prompt.subagentTools).toEqual(["invoke_subagent"]);
     expect(agy.prompt.backgroundCommandTool).toBe("`run_command` 的 `WaitMsBeforeAsync`");
     expect(agy.capabilities.readonly).toBe("os_sandbox");
-    expect(agy.capabilities.explicitDefaultModel ?? false).toBe(false);
+    expect(agy.capabilities.explicitDefaultModel ?? false).toBe(true);
     expect(handoverTokenThresholdOf("agy")).toBe(HANDOVER_TOKEN_THRESHOLD);
     // 模型不带档位，档位另外列（agy-effort.test.ts 里有更细的）
     expect(agy.models.bundled.map((m) => [m.id, m.label])).toEqual([

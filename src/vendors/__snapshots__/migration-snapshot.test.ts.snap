@@ -2213,7 +2213,7 @@ exports[`迁移前快照：声明表 > VENDOR_SPECS 1`] = `
       "xhigh",
     ],
     "envVar": "AGENT_HUB_AGY",
-    "explicitDefaultModel": false,
+    "explicitDefaultModel": true,
     "flags": {
       "effort": "--effort",
       "model": "--model",

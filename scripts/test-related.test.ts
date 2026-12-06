@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadVitestProjectSpecs, SCOPED_SOURCE_GUARDS, selectFastLocalTests } from "./local-gate-select.ts";
 import { REPO_ROOT } from "./stage-runtime-common.ts";
 import { ALWAYS_RUN_TESTS, listChangedFiles, sandboxSkipReport } from "./test-related.ts";
+import { buildAtomicWriteSnippet, waitForJsonFile } from "../test/pid-file.ts";
 
 function scansRepoSourceTree(text: string): boolean {
   const hasRecursiveReaddirSourceRoot =
@@ -133,8 +134,7 @@ describe("scripts/test-related.ts", () => {
     );
     writeFileSync(
       probeTest,
-      `import { writeFileSync } from "node:fs";
-import { it } from "vitest";
+      `import { it } from "vitest";
 it("holds briefly on SIGTERM", () => new Promise(() => {
   let exiting = false;
   process.on("SIGTERM", () => {
@@ -142,7 +142,7 @@ it("holds briefly on SIGTERM", () => new Promise(() => {
     exiting = true;
     setTimeout(() => process.exit(0), 180);
   });
-  writeFileSync(${JSON.stringify(readyFile)}, JSON.stringify({ vitestPid: process.ppid, workerPid: process.pid }));
+  ${buildAtomicWriteSnippet(JSON.stringify(readyFile), "JSON.stringify({ vitestPid: process.ppid, workerPid: process.pid })")}
 }));
 `,
     );
@@ -191,12 +191,7 @@ process.exit(code);
     let vitestPid: number | null = null;
     let workerPid: number | null = null;
     try {
-      const deadline = performance.now() + 20_000;
-      while (!existsSync(readyFile) && performance.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      expect(existsSync(readyFile)).toBe(true);
-      const info = JSON.parse(readFileSync(readyFile, "utf8")) as { vitestPid: number; workerPid: number };
+      const info = await waitForJsonFile<{ vitestPid: number; workerPid: number }>(readyFile, { timeout: 20_000 });
       vitestPid = info.vitestPid;
       workerPid = info.workerPid;
       expect(vitestPid).toBeGreaterThan(1);

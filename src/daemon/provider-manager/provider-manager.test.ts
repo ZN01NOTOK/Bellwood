@@ -36,6 +36,7 @@ import { startTestDevice } from "../peers/test-helpers.ts";
 import * as win32Platform from "../platform/win32/process-tree.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
+import { buildWritePidFileSnippet, waitForPidFile } from "../../../test/pid-file.ts";
 import { FakeLedger } from "../ui-server/fake-ledger.ts";
 import { createUiServer } from "../ui-server/server.ts";
 import { createBrowserSessions } from "../ui-server/sessions.ts";
@@ -470,9 +471,8 @@ describe("provider-manager and ui-server: install, sign-in, cancellation, and cl
     tempDirs.push(home);
     const pidFile = join(home, "version.pid");
     const binary = writeExecutableNodeScript(join(home, "cursor"), [
-      'const { writeFileSync } = require("node:fs");',
       'if (process.argv[2] !== "--version") process.exit(1);',
-      `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      buildWritePidFileSnippet(pidFile),
       "setInterval(() => {}, 1000);",
     ].join("\n"), { cjs: true });
     const baseEnv = { ...isolatedVendorPaths(home), [vendorSpec("cursor").cli.envVar]: binary, HOME: home, USERPROFILE: home };
@@ -484,11 +484,7 @@ describe("provider-manager and ui-server: install, sign-in, cancellation, and cl
     const status = manager.getStatus({ ownerKey: "session:1" });
 
     try {
-      const pid = await vi.waitFor(() => {
-        const value = Number(readFileSync(pidFile, "utf8"));
-        expect(value).toBeGreaterThan(1);
-        return value;
-      }, { timeout: 4_000 });
+      const pid = await waitForPidFile(pidFile, { timeout: 4_000 });
       expect(isAlive(pid)).toBe(true);
       await manager.close();
       expect(isAlive(pid)).toBe(false);

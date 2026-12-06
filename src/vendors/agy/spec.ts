@@ -167,6 +167,7 @@ export default defineVendor({
     },
     // Finished background commands do not wake the agent, and results are lost once the idle process exits.
     backgroundWake: false,
+    explicitDefaultModel: true,
     readonly: "os_sandbox",
     systemPrompt: "resident",
     // Hard links, because agy does not follow symlinked skills.

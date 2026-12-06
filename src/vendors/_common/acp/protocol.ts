@@ -226,27 +226,62 @@ function matchSelectValue(requested: string | null, option: SessionConfigOption 
     choices.find((c) => c.value.toLowerCase() === lower)?.value ?? null;
 }
 
+function firstValidSelectValue(option: SessionConfigOption | null): string | null {
+  for (const choice of flattenConfigSelectOptions(option)) {
+    if (choice.value.trim() !== "") return choice.value;
+  }
+  return null;
+}
+
 export function resolveModelConfigDecision(
   requestedModel: string | null,
   options: readonly SessionConfigOption[],
   cfg?: AcpConfigOptionsConfig,
   requestedEffort?: string | null,
 ): AcpModelConfigResolution {
-  const requested = requestedModel?.trim();
-  if (!requested) return { kind: "none" };
+  const requested = requestedModel?.trim() || null;
   const option = findModelConfigOption(options, cfg);
-  const current = option?.type === "select" ? option.currentValue || null : null;
+  const rawCurrent = option?.type === "select" ? option.currentValue.trim() || null : null;
+  const choices = flattenConfigSelectOptions(option);
+  const validCurrent = matchSelectValue(rawCurrent, option);
+  const targetConfigId = option?.id ?? cfg?.modelOptionIds?.[0] ?? DEFAULT_MODEL_OPTION_IDS[0]!;
+
+  if (!requested) {
+    if (option && choices.length > 0 && validCurrent === null) {
+      const repaired =
+        matchSelectValue(cfg?.fallbackModelValue?.(option, options) ?? null, option) ??
+        firstValidSelectValue(option);
+      if (repaired) return { kind: "update", configId: option.id, value: repaired };
+    }
+    return { kind: "none" };
+  }
+
+  if (choices.length === 0) {
+    if (cfg?.allowModelUpdateWhenUnlisted) {
+      const directCandidate = cfg.resolveModelValue
+        ? cfg.resolveModelValue(requested, option, options, requestedEffort)
+        : requested;
+      const directValue = directCandidate?.trim() || requested;
+      if (rawCurrent !== null && directValue.toLowerCase() === rawCurrent.toLowerCase()) {
+        return { kind: "already_active", value: rawCurrent };
+      }
+      return { kind: "update", configId: targetConfigId, value: directValue };
+    }
+    return { kind: "fallback", requested, fallbackValue: rawCurrent, update: null };
+  }
+
   const candidate = cfg?.resolveModelValue
     ? cfg.resolveModelValue(requested, option, options, requestedEffort)
     : requested;
   const value = matchSelectValue(candidate, option);
   if (value && option) {
-    return value === current ? { kind: "already_active", value } : { kind: "update", configId: option.id, value };
+    return value === rawCurrent ? { kind: "already_active", value } : { kind: "update", configId: option.id, value };
   }
-  const fallback = matchSelectValue(cfg?.fallbackModelValue?.(option, options) ?? null, option);
+  const vendorFallback = matchSelectValue(cfg?.fallbackModelValue?.(option, options) ?? null, option);
+  const fallback = vendorFallback ?? validCurrent ?? firstValidSelectValue(option);
   return {
-    kind: "fallback", requested, fallbackValue: fallback ?? current,
-    update: option && fallback && fallback !== current ? { configId: option.id, value: fallback } : null,
+    kind: "fallback", requested, fallbackValue: fallback,
+    update: option && fallback && fallback !== rawCurrent ? { configId: option.id, value: fallback } : null,
   };
 }
 
@@ -269,8 +304,9 @@ export function activeModelFromConfigOptions(
   cfg?: AcpConfigOptionsConfig,
 ): string | null {
   const option = findModelConfigOption(options, cfg);
-  if (option?.type === "select" && typeof option.currentValue === "string" && option.currentValue !== "") {
-    return option.currentValue;
+  if (option?.type === "select" && typeof option.currentValue === "string") {
+    const trimmed = option.currentValue.trim();
+    if (trimmed !== "") return trimmed;
   }
   return null;
 }

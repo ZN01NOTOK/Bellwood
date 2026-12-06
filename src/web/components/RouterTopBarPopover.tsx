@@ -4,7 +4,7 @@ import type { ConversationId, RouterCommandId } from "../../shared/index.ts";
 import type { HubClient } from "../client.ts";
 import { FleetDeviceScopes, FleetLooks, type DeviceScopeLookup, type FleetLookOf } from "../device-scope.tsx";
 import type { DeviceStoreLookup } from "../forward-reply.ts";
-import { TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM } from "../limits.ts";
+import { SHELL_FRAME_PX, TOPBAR_ROUTER_POPOVER_MAX_HEIGHT_REM } from "../limits.ts";
 import { retryStateOf, type RouterRetries } from "../router-commands.ts";
 import type { RouterTurnEntry } from "../router-stream.ts";
 import { shouldDismissOnTopBarOutsidePress, tabbablesIn } from "../router-topbar-model.ts";
@@ -106,7 +106,7 @@ export function RouterTopBarPopover({
       aria-label="Router"
       side="bottom"
       align="center"
-      sideOffset={6}
+      sideOffset={SHELL_FRAME_PX}
       style={CONTENT_STYLE}
       className="flex w-[max(min(22rem,var(--radix-popover-content-available-width)),var(--radix-popover-trigger-width))] min-w-0 max-w-(--radix-popover-content-available-width) flex-col overflow-hidden p-0"
       onOpenAutoFocus={(event) => {

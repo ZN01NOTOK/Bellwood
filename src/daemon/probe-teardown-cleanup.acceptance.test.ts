@@ -1,11 +1,19 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertCleanTeardown } from "../../test/blind-walkthrough/isolated-app.ts";
 import { writeExecutableNodeScript } from "../../test/fake-cli-shim.ts";
+import {
+  buildAtomicWriteSnippet,
+  buildWritePidFileSnippet,
+  readPidFile,
+  tryReadPidFile,
+  waitForPidFile,
+  writeFileAtomicSync,
+} from "../../test/pid-file.ts";
 import {
   AGENT_VENDORS,
   ENV_HOME,
@@ -61,15 +69,6 @@ function forceKillForTestCleanup(pid: number): void {
   }
 }
 
-function readPidFile(file: string): number {
-  const raw = readFileSync(file, "utf8").trim();
-  const pid = Number.parseInt(raw, 10);
-  if (!Number.isInteger(pid) || pid <= 1) {
-    throw new Error(`Expected valid PID in ${file}, got ${JSON.stringify(raw)}`);
-  }
-  return pid;
-}
-
 function fakeChildHandle(pid: number) {
   const emitter = new EventEmitter();
   const child = Object.assign(emitter, {
@@ -105,11 +104,9 @@ describe("probe and tracked child process teardown cleanup (acceptance)", () => 
       off();
     }
     for (const pidFile of pidFilesToClean.splice(0)) {
-      if (existsSync(pidFile)) {
-        try {
-          pidsToClean.push(readPidFile(pidFile));
-        } catch {
-        }
+      const pid = tryReadPidFile(pidFile);
+      if (pid !== null) {
+        pidsToClean.push(pid);
       }
     }
     for (const pid of pidsToClean.splice(0)) {
@@ -156,7 +153,7 @@ const fs = require("node:fs");
 const rl = require("node:readline").createInterface({ input: process.stdin });
 process.on("SIGTERM", () => {});
 process.on("SIGINT", () => {});
-fs.writeFileSync(${JSON.stringify(markers.pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(markers.pidFile)}
 const keepAlive = setInterval(() => {}, 1000);
 ${
   mode === "hang_in_flight"
@@ -169,7 +166,7 @@ rl.on("line", (line) => {
     ? { rate_limits_available: true, rate_limits: { five_hour: { utilization: 20, resets_at: "2099-01-01T00:00:00Z" } } }
     : { models: [{ value: "opus", displayName: "Opus" }] };
   process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: req.request_id, response } }) + "\\n");
-  ${markers.repliedFile ? `if (subtype === "get_usage" || ${JSON.stringify(mode)} === "reply_and_wait_gate") fs.writeFileSync(${JSON.stringify(markers.repliedFile)}, "replied");` : ""}
+  ${markers.repliedFile ? `if (subtype === "get_usage" || ${JSON.stringify(mode)} === "reply_and_wait_gate") ${buildAtomicWriteSnippet(JSON.stringify(markers.repliedFile), '"replied"')}` : ""}
 });
 `
 }
@@ -177,7 +174,7 @@ ${
   mode === "reply_and_wait_gate" && markers.eofFile && markers.releaseFile
     ? `
 process.stdin.on("end", () => {
-  fs.writeFileSync(${JSON.stringify(markers.eofFile)}, "eof");
+  ${buildAtomicWriteSnippet(JSON.stringify(markers.eofFile), '"eof"')}
   const poll = setInterval(() => {
     if (fs.existsSync(${JSON.stringify(markers.releaseFile)})) {
       clearInterval(poll);
@@ -200,16 +197,14 @@ process.stdin.on("end", () => {
       const bin = writeExecutableNodeScript(
         join(root, "stubborn-sleeper"),
         `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
 process.on("SIGINT", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 `,
       );
       const { child } = spawnOwnedProcess(bin, [], { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
-      await expect.poll(() => existsSync(pidFile), { timeout: 10_000 }).toBe(true);
-      const pid = readPidFile(pidFile);
+      const pid = await waitForPidFile(pidFile, { timeout: 10_000 });
       await killChildAndWait(child);
       expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
       expect(isAlive(pid)).toBe(false);
@@ -224,11 +219,11 @@ setInterval(() => {}, 1000);
         join(root, "coop-child"),
         `
 const fs = require("node:fs");
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 const keepAlive = setInterval(() => {}, 1000);
 process.stdin.resume();
 process.stdin.on("end", () => {
-  fs.writeFileSync(${JSON.stringify(eofFile)}, "eof");
+  ${buildAtomicWriteSnippet(JSON.stringify(eofFile), '"eof"')}
   const poll = setInterval(() => {
     if (fs.existsSync(${JSON.stringify(releaseFile)})) {
       clearInterval(poll);
@@ -240,15 +235,14 @@ process.stdin.on("end", () => {
 `,
       );
       const { child } = spawnOwnedProcess(bin, [], { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
-      await expect.poll(() => existsSync(pidFile), { timeout: 10_000 }).toBe(true);
-      const pid = readPidFile(pidFile);
+      const pid = await waitForPidFile(pidFile, { timeout: 10_000 });
       let settled = false;
       const settling = closeAndWaitChild(child, { graceMs: 5_000 }).then(() => {
         settled = true;
       });
       await expect.poll(() => existsSync(eofFile), { timeout: 10_000 }).toBe(true);
       expect(settled).toBe(false);
-      writeFileSync(releaseFile, "go");
+      writeFileAtomicSync(releaseFile, "go");
       await settling;
       expect(isAlive(pid)).toBe(false);
 
@@ -257,15 +251,13 @@ process.stdin.on("end", () => {
       const stubborn = writeExecutableNodeScript(
         join(root, "stubborn-after-eof"),
         `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(abortPidFile)}, String(process.pid));
+${buildWritePidFileSnippet(abortPidFile)}
 setInterval(() => {}, 1000);
 `,
       );
       const second = spawnOwnedProcess(stubborn, [], { cwd: root, stdio: ["pipe", "pipe", "pipe"] }).child;
-      await expect.poll(() => existsSync(abortPidFile), { timeout: 10_000 }).toBe(true);
-      const secondPid = readPidFile(abortPidFile);
+      const secondPid = await waitForPidFile(abortPidFile, { timeout: 10_000 });
       const controller = new AbortController();
       const closingSecond = closeAndWaitChild(second, { graceMs: 30_000, signal: controller.signal });
       controller.abort();
@@ -285,8 +277,7 @@ setInterval(() => {}, 1000);
 
       const daemon = await startDaemon({ env, userHome, log: () => {} });
       daemons.push(daemon);
-      await expect.poll(() => existsSync(pidFile), { timeout: 15_000 }).toBe(true);
-      const probePid = readPidFile(pidFile);
+      const probePid = await waitForPidFile(pidFile, { timeout: 15_000 });
       expect(isAlive(probePid)).toBe(true);
 
       await daemon.stop();
@@ -309,7 +300,7 @@ setInterval(() => {}, 1000);
       const daemon = await startDaemon({ env, userHome, log: () => {} });
       daemons.push(daemon);
       await expect.poll(() => existsSync(repliedFile), { timeout: 15_000 }).toBe(true);
-      const probePid = readPidFile(pidFile);
+      const probePid = await waitForPidFile(pidFile, { timeout: 15_000 });
 
       await daemon.stop();
       daemons.pop();
@@ -329,8 +320,7 @@ setInterval(() => {}, 1000);
 
       const first = await startDaemon({ env, userHome, log: () => {} });
       daemons.push(first);
-      await expect.poll(() => existsSync(pidFile), { timeout: 15_000 }).toBe(true);
-      const firstPid = readPidFile(pidFile);
+      const firstPid = await waitForPidFile(pidFile, { timeout: 15_000 });
       await first.stop();
       daemons.pop();
       expect(isAlive(firstPid)).toBe(false);
@@ -338,8 +328,7 @@ setInterval(() => {}, 1000);
 
       const second = await startDaemon({ env, userHome, log: () => {} });
       daemons.push(second);
-      await expect.poll(() => existsSync(pidFile) && readPidFile(pidFile) !== firstPid, { timeout: 15_000 }).toBe(true);
-      const secondPid = readPidFile(pidFile);
+      const secondPid = await waitForPidFile(pidFile, { timeout: 15_000, excludePid: firstPid });
       await second.stop();
       daemons.pop();
       expect(isAlive(secondPid)).toBe(false);
@@ -375,7 +364,7 @@ setInterval(() => {}, 1000);
       });
       await expect.poll(() => existsSync(initEofFile), { timeout: 10_000 }).toBe(true);
       expect(initResolved).toBe(false);
-      writeFileSync(initReleaseFile, "go");
+      writeFileAtomicSync(initReleaseFile, "go");
       await initPromise;
       expect(isAlive(readPidFile(initPidFile))).toBe(false);
     });
@@ -387,10 +376,9 @@ setInterval(() => {}, 1000);
       const fakeCodex = writeExecutableNodeScript(
         join(root, "codex-linger"),
         `
-const fs = require("node:fs");
 const rl = require("node:readline").createInterface({ input: process.stdin });
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
@@ -411,10 +399,9 @@ rl.on("line", (line) => {
       const fakePi = writeExecutableNodeScript(
         join(root, "pi-linger"),
         `
-const fs = require("node:fs");
 const rl = require("node:readline").createInterface({ input: process.stdin });
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 rl.on("line", (line) => {
   const msg = JSON.parse(line);
@@ -444,10 +431,9 @@ rl.on("line", (line) => {
         return writeExecutableNodeScript(
           join(root, name),
           `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
 process.on("SIGINT", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 `,
         );
@@ -467,11 +453,9 @@ setInterval(() => {}, 1000);
       const service = createProviderQuota(runtime);
       const pending = service.requestRefresh();
 
-      await expect.poll(
-        () => existsSync(claudePidFile) && existsSync(codexPidFile) && existsSync(agyPidFile),
-        { timeout: 15_000 },
-      ).toBe(true);
-      const pids = [readPidFile(claudePidFile), readPidFile(codexPidFile), readPidFile(agyPidFile)];
+      const pids = await Promise.all(
+        [claudePidFile, codexPidFile, agyPidFile].map((f) => waitForPidFile(f, { timeout: 15_000 })),
+      );
 
       await service.close();
       for (const pid of pids) expect(isAlive(pid)).toBe(false);
@@ -491,10 +475,11 @@ setInterval(() => {}, 1000);
         join(root, "hang-codex-supersede"),
         `
 const fs = require("node:fs");
+const path = require("node:path");
 process.on("SIGTERM", () => {});
 process.on("SIGINT", () => {});
 const n = fs.existsSync(${JSON.stringify(pidFile(1))}) ? 2 : 1;
-fs.writeFileSync(require("node:path").join(${JSON.stringify(pidDir)}, "codex-" + n + ".pid"), String(process.pid));
+${buildAtomicWriteSnippet(`path.join(${JSON.stringify(pidDir)}, "codex-" + n + ".pid")`, "`${process.pid}\\n`")}
 setInterval(() => {}, 1000);
 `,
       );
@@ -504,10 +489,10 @@ setInterval(() => {}, 1000);
       const service = createProviderQuota(runtime);
 
       const first = service.requestRefresh({ vendor: "codex" });
-      await expect.poll(() => existsSync(pidFile(1)), { timeout: 15_000 }).toBe(true);
+      const pid1 = await waitForPidFile(pidFile(1), { timeout: 15_000 });
       const second = service.requestRefresh({ vendor: "codex", force: true });
-      await expect.poll(() => existsSync(pidFile(2)), { timeout: 15_000 }).toBe(true);
-      const pids = [readPidFile(pidFile(1)), readPidFile(pidFile(2))];
+      const pid2 = await waitForPidFile(pidFile(2), { timeout: 15_000 });
+      const pids = [pid1, pid2];
       expect(service.snapshot().vendors).toEqual([expect.objectContaining({ vendor: "codex", refreshing: true })]);
 
       await service.close();
@@ -553,10 +538,9 @@ setInterval(() => {}, 1000);
         const bin = writeExecutableNodeScript(
           join(root, name),
           `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
 process.on("SIGINT", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 `,
         );
@@ -617,8 +601,7 @@ setInterval(() => {}, 1000);
         const { bin, pidFile } = makeHang(testCase.name);
         const controller = new AbortController();
         const pending = testCase.run(bin, controller.signal).catch(() => undefined);
-        await expect.poll(() => existsSync(pidFile), { timeout: 10_000 }).toBe(true);
-        const pid = readPidFile(pidFile);
+        const pid = await waitForPidFile(pidFile, { timeout: 10_000 });
         controller.abort();
         await pending;
         expect(isAlive(pid), `${testCase.name} left PID ${pid} alive after abort settled`).toBe(false);
@@ -637,9 +620,8 @@ setInterval(() => {}, 1000);
         return writeExecutableNodeScript(
           join(root, name),
           `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 `,
         );
@@ -648,8 +630,7 @@ setInterval(() => {}, 1000);
       const lateBin = makeSleeper("s6-late", latePidFile);
 
       const firstSpawn = spawnOwnedProcess(firstBin, [], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
-      await expect.poll(() => existsSync(delayedPidFile), { timeout: 10_000 }).toBe(true);
-      const firstPid = readPidFile(delayedPidFile);
+      const firstPid = await waitForPidFile(delayedPidFile, { timeout: 10_000 });
 
       const ledger = createProcessLedger({
         file,
@@ -670,8 +651,7 @@ setInterval(() => {}, 1000);
       expect(readLedgerFile(file)).toEqual([]);
 
       const lateSpawn = spawnOwnedProcess(lateBin, [], { cwd: root, stdio: ["ignore", "ignore", "ignore"] });
-      await expect.poll(() => existsSync(latePidFile), { timeout: 10_000 }).toBe(true);
-      const latePid = readPidFile(latePidFile);
+      const latePid = await waitForPidFile(latePidFile, { timeout: 10_000 });
       ledger.track(lateSpawn.child, "probe:late", { detached: lateSpawn.detached });
       await expect.poll(() => isAlive(latePid), { timeout: 10_000 }).toBe(false);
       expect(readLedgerFile(file)).toEqual([]);
@@ -683,9 +663,8 @@ setInterval(() => {}, 1000);
       const fakePi = writeExecutableNodeScript(
         join(root, "cmd-pi"),
         `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 `,
       );
@@ -707,8 +686,7 @@ setInterval(() => {}, 1000);
       });
       const first = commands.list({ sessionId: 1, vendor: "pi", cwd: root, addDirs: [] });
       const second = commands.list({ sessionId: 2, vendor: "claude", cwd: root, addDirs: [] });
-      await expect.poll(() => existsSync(pidFile), { timeout: 10_000 }).toBe(true);
-      const pid = readPidFile(pidFile);
+      const pid = await waitForPidFile(pidFile, { timeout: 10_000 });
 
       await commands.close();
       await Promise.all([first, second]);
@@ -761,17 +739,17 @@ setInterval(() => {}, 1000);
         const bin = writeExecutableNodeScript(
           join(root, `bin-${vendor}`),
           `
-const fs = require("node:fs");
 process.on("SIGTERM", () => {});
-fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+${buildWritePidFileSnippet(pidFile)}
 setInterval(() => {}, 1000);
 `,
         );
         probes.push(versionCache.probe(vendor, bin, { cwd: root, signal: controller.signal, timeoutMs: 15_000 }));
       }
 
-      await expect.poll(() => pidFiles.every(({ pidFile }) => existsSync(pidFile)), { timeout: 15_000 }).toBe(true);
-      const pids = pidFiles.map(({ vendor, pidFile }) => ({ vendor, pid: readPidFile(pidFile) }));
+      const pids = await Promise.all(
+        pidFiles.map(async ({ vendor, pidFile }) => ({ vendor, pid: await waitForPidFile(pidFile, { timeout: 15_000 }) })),
+      );
 
       controller.abort();
       await versionCache.waitForIdle();

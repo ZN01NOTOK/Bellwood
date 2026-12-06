@@ -19,6 +19,7 @@ import { createVendorCatalogSources } from "../vendors/index.ts";
 import { createModelCatalogs, type VendorCatalogSource } from "./model-catalog.ts";
 import { isAlive } from "./process.ts";
 import { AGY_SIGNED_OUT_STDOUT } from "./test-helpers.ts";
+import { buildAtomicWriteSnippet, buildWritePidFileSnippet, tryReadPidFile } from "../../../test/pid-file.ts";
 
 /** 本机 claude 2.1.314 对 initialize 的回应里 models 的前几项（原样，没有账号信息）。 */
 const REAL_MODELS = [
@@ -229,8 +230,16 @@ describe("parseAgyModels：agy 报的模型名单（按 Antigravity 软件的做
       { id: "gemini-4-argon-medium", label: "Gemini 4 Argon (Medium)", description: "Balanced reasoning", currently_selected: true },
     ]);
     expect(catalog?.defaultModel).toBe("Gemini 4 Argon");
+    expect(catalog?.defaultModelId).toBe("gemini-4-argon");
     expect(catalog?.defaultEfforts).toEqual(["low", "medium"]);
     expect(catalog?.models[0]?.description).toBe("Balanced reasoning");
+
+    const untieredDefault = parseAgyModels([
+      { id: "plain-model", label: "Plain Model", isDefault: true },
+    ]);
+    expect(untieredDefault?.defaultModel).toBe("Plain Model");
+    expect(untieredDefault?.defaultModelId).toBe("plain-model");
+    expect(untieredDefault?.defaultEfforts).toEqual([]);
   });
 
   it("过滤非法模型名和重复项；无效或空返回 null", () => {
@@ -334,8 +343,8 @@ describe("queryClaudeModels / queryAgyModels / queryCodexModels", () => {
       join(dir, "claude"),
       `#!/usr/bin/env node
 const fs = require("node:fs");
-fs.writeFileSync(${JSON.stringify(join(dir, "argv.json"))}, JSON.stringify(process.argv.slice(2)));
-fs.writeFileSync(${JSON.stringify(join(dir, "pid"))}, String(process.pid));
+${buildAtomicWriteSnippet(JSON.stringify(join(dir, "argv.json")), "JSON.stringify(process.argv.slice(2))")}
+${buildWritePidFileSnippet(join(dir, "pid"))}
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 let buf = "";
 process.stdin.on("data", (d) => {
@@ -354,8 +363,8 @@ process.stdin.on("data", (d) => {
       join(dir, "agy"),
       `#!/usr/bin/env node
 const fs = require("node:fs");
-fs.writeFileSync(${JSON.stringify(join(dir, "agy-argv.json"))}, JSON.stringify(process.argv.slice(2)));
-fs.writeFileSync(${JSON.stringify(join(dir, "agy-pid"))}, String(process.pid));
+${buildAtomicWriteSnippet(JSON.stringify(join(dir, "agy-argv.json")), "JSON.stringify(process.argv.slice(2))")}
+${buildWritePidFileSnippet(join(dir, "agy-pid"))}
 ${body}
 `,
     );
@@ -367,8 +376,8 @@ ${body}
       `#!/usr/bin/env node
 const fs = require("node:fs");
 const readline = require("node:readline");
-fs.writeFileSync(${JSON.stringify(join(dir, "codex-argv.json"))}, JSON.stringify(process.argv.slice(2)));
-fs.writeFileSync(${JSON.stringify(join(dir, "codex-pid"))}, String(process.pid));
+${buildAtomicWriteSnippet(JSON.stringify(join(dir, "codex-argv.json")), "JSON.stringify(process.argv.slice(2))")}
+${buildWritePidFileSnippet(join(dir, "codex-pid"))}
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 const lines = [];
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -380,13 +389,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     );
   }
 
-  /**
-   * 等假进程（写了进程号文件的话）真的没了。失败路径上 model-catalog 是 `void forceKill(child)`（SIGSTOP 住再 SIGKILL，中间隔着异步的 ps），
-   * 用例不等的话测试进程收尾时 SIGKILL 还没发出去，假进程就停在 SIGSTOP 状态孤儿化（留在机器上，CI 上留到作业结束被清理）。
-   */
   async function expectGone(pidFile: string): Promise<void> {
-    if (!existsSync(join(dir, pidFile))) return; // 机器忙时可能还没来得及写进程号就被结束了
-    const pid = Number(readFileSync(join(dir, pidFile), "utf8"));
+    const pid = tryReadPidFile(join(dir, pidFile));
+    if (pid === null) return;
     await expect.poll(() => isAlive(pid), { timeout: 10_000 }).toBe(false);
   }
 

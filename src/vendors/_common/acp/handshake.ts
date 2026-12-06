@@ -15,6 +15,7 @@ import {
   acpErrorDetail,
   activeModelFromConfigOptions,
   defaultIsAcpSessionNotFoundError,
+  findModelConfigOption,
   flattenConfigSelectOptions,
   readAcpSystemPrompt,
   resolveEffortConfigUpdate,
@@ -101,6 +102,53 @@ interface OpenedAcpSession {
   resumed: boolean;
 }
 
+export interface AcpConfigApplyResult {
+  readonly modelEstablished: boolean;
+  readonly appliedModel: string | null;
+}
+
+const MAX_LISTED_MODEL_FALLBACK_ATTEMPTS = 3;
+
+function finishAbortedHandshake(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc): boolean {
+  if (proc.streamEnded || st.proc !== proc) return true;
+  if (proc.closing !== null) {
+    proc.resolveReady({ kind: "closed", reason: proc.closing });
+    return true;
+  }
+  if (st.stopRequested) {
+    host.sigintForInterrupt(st, proc);
+    proc.resolveReady({ kind: "closed", reason: "interrupt" });
+    return true;
+  }
+  if (host.isShuttingDown()) {
+    proc.resolveReady({ kind: "closed", reason: "shutdown" });
+    return true;
+  }
+  if (st.ended) {
+    proc.resolveReady({ kind: "closed", reason: "idle" });
+    return true;
+  }
+  return false;
+}
+
+async function sleepHandshakeRetry(delayMs: number, proc: AcpProc): Promise<void> {
+  if (delayMs <= 0) return;
+  await new Promise<void>((resolve) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      proc.child.off("exit", onDone);
+      proc.child.off("close", onDone);
+    };
+    const onDone = () => {
+      cleanup();
+      resolve();
+    };
+    const timer = setTimeout(onDone, delayMs);
+    proc.child.once("exit", onDone);
+    proc.child.once("close", onDone);
+  });
+}
+
 export async function runAcpHandshake(
   host: AcpDriverHost,
   st: AcpSessionState,
@@ -111,13 +159,59 @@ export async function runAcpHandshake(
   try {
     const init = await initializeAndAuthenticate(host, proc, launchCtx);
     const params = buildSessionParams(host, init, launchCtx);
-    const opened = await openAcpSession(host, st, proc, init, row, params);
+    let opened = await openAcpSession(host, st, proc, init, row, params);
 
-    proc.acpSessionId = opened.sessionId;
-    proc.modes = opened.modes;
-    proc.configOptions = opened.configOptions;
+    const configureOpenedSession = async (session: OpenedAcpSession): Promise<AcpConfigApplyResult> => {
+      proc.acpSessionId = session.sessionId;
+      proc.modes = session.modes;
+      proc.configOptions = session.configOptions;
+      await applyDefaultMode(host, proc, init, launchCtx, session);
+      // Switching the model can return a new list of effort options.
+      return applyAcpConfigOptions(
+        proc,
+        session.sessionId,
+        row,
+        host.config.configOptions,
+        (message) => host.logSession(st.id, message),
+      );
+    };
+
+    let configResult = await configureOpenedSession(opened);
+    const retryCfg = host.config.configOptions?.emptyModelRetry;
+    if (retryCfg && !configResult.modelEstablished) {
+      if (opened.resumed) {
+        if (finishAbortedHandshake(host, st, proc)) return;
+        host.logSession(
+          st.id,
+          `ACP 恢复会话 ${opened.sessionId} 未获得有效模型配置，中止本次握手以保留会话历史`,
+        );
+      } else {
+        for (let attempt = 1; attempt <= retryCfg.maxRetries; attempt++) {
+          if (finishAbortedHandshake(host, st, proc)) return;
+          host.logSession(
+            st.id,
+            `ACP 握手未获得有效模型配置，${retryCfg.delayMs}ms 后重试新建会话（${attempt}/${retryCfg.maxRetries}）`,
+          );
+          await sleepHandshakeRetry(retryCfg.delayMs, proc);
+          if (finishAbortedHandshake(host, st, proc)) return;
+          if (init.agentCapabilities?.sessionCapabilities?.close) {
+            await proc.acpConn.agent.request(methods.agent.session.close, { sessionId: opened.sessionId }).catch(() => {});
+          }
+          if (finishAbortedHandshake(host, st, proc)) return;
+          opened = await createFreshAcpSession(proc, row, params);
+          configResult = await configureOpenedSession(opened);
+          if (configResult.modelEstablished) break;
+        }
+      }
+      if (!configResult.modelEstablished) {
+        if (finishAbortedHandshake(host, st, proc)) return;
+        throw new Error("ACP handshake failed to establish a valid model configuration");
+      }
+    }
+
+    if (finishAbortedHandshake(host, st, proc)) return;
+
     st.hasConversation = true;
-
     if (!params.supportsNativeSystemPrompt && params.injection !== "never") proc.reinjectPromptFile = files.promptFile;
     if (
       !params.supportsNativeSystemPrompt &&
@@ -130,10 +224,7 @@ export async function runAcpHandshake(
       );
     }
 
-    await applyDefaultMode(host, proc, init, launchCtx, opened);
-    // Switching the model can return a new list of effort options.
-    await applyAcpConfigOptions(proc, opened.sessionId, row, host.config.configOptions, (message) => host.logSession(st.id, message));
-    markHandshakeReady(host, st, proc, params.injection, opened);
+    markHandshakeReady(host, st, proc, params.injection, opened, configResult.appliedModel);
   } catch (error) {
     failHandshake(host, st, proc, error);
   }
@@ -227,17 +318,11 @@ function sessionExtras(params: AcpSessionParams): {
   };
 }
 
-async function openAcpSession(
-  host: AcpDriverHost,
-  st: AcpSessionState,
+async function createFreshAcpSession(
   proc: AcpProc,
-  init: InitializeResponse,
   row: AgentSessionRow,
   params: AcpSessionParams,
 ): Promise<OpenedAcpSession> {
-  const wantResume = proc.resume && row.vendorSessionId.trim() !== "";
-  const continued = wantResume ? await continueSavedSession(host, st, proc, init, row, params) : null;
-  if (continued) return continued;
   const created = await proc.acpConn.agent.request(methods.agent.session.new, {
     cwd: row.cwd,
     mcpServers: params.mcpServers,
@@ -249,6 +334,20 @@ async function openAcpSession(
     configOptions: [...(created.configOptions ?? [])],
     resumed: false,
   };
+}
+
+async function openAcpSession(
+  host: AcpDriverHost,
+  st: AcpSessionState,
+  proc: AcpProc,
+  init: InitializeResponse,
+  row: AgentSessionRow,
+  params: AcpSessionParams,
+): Promise<OpenedAcpSession> {
+  const wantResume = proc.resume && row.vendorSessionId.trim() !== "";
+  const continued = wantResume ? await continueSavedSession(host, st, proc, init, row, params) : null;
+  if (continued) return continued;
+  return createFreshAcpSession(proc, row, params);
 }
 
 async function continueSavedSession(
@@ -403,30 +502,114 @@ async function setConfigOption(proc: AcpConfigSession, sessionId: string, config
   }
 }
 
+function hasValidActiveModel(
+  options: readonly SessionConfigOption[],
+  cfg: AcpConfigOptionsConfig | undefined,
+): boolean {
+  const option = findModelConfigOption(options, cfg);
+  if (option?.type !== "select") return false;
+  const current = option.currentValue.trim();
+  if (current === "") return false;
+  const choices = flattenConfigSelectOptions(option);
+  if (choices.length === 0) return true;
+  return choices.some((c) => c.value === current || c.value.toLowerCase() === current.toLowerCase());
+}
+
 export async function applyAcpConfigOptions(
   proc: AcpConfigSession,
   sessionId: string,
   preferences: Pick<AgentSessionRow, "model" | "effort">,
   cfg: AcpConfigOptionsConfig | undefined,
   log: (message: string) => void,
-): Promise<void> {
+): Promise<AcpConfigApplyResult> {
+  const rawRequestedModel = preferences.model?.trim() || null;
   const { model, effort } = cfg?.normalizeModelAndEffort?.({ ...preferences, options: proc.configOptions }) ?? preferences;
   const decision = resolveModelConfigDecision(model, proc.configOptions, cfg, effort);
   if (decision.kind === "fallback") {
     log(`ACP 模型 ${decision.requested} 不在候选列表中，回退到 ${decision.fallbackValue ?? "会话默认模型"}`);
+  } else if (decision.kind === "update" && !model?.trim()) {
+    log(`ACP 会话当前模型为空或无效，切换到 ${decision.value}`);
   }
-  const apply = async (update: { configId: string; value: string } | null) => {
-    if (!update) return;
+  const apply = async (update: { configId: string; value: string } | null): Promise<boolean> => {
+    if (!update) return false;
     try {
       await setConfigOption(proc, sessionId, update.configId, update.value);
+      return true;
     } catch (error) {
       if (!(error instanceof RequestError && error.code === -32602)) throw error;
       log(`ACP 拒绝了 ${update.configId}=${update.value}，沿用会话当前设置`);
+      return false;
     }
   };
-  if (decision.kind === "update") await apply(decision);
-  if (decision.kind === "fallback") await apply(decision.update);
+
+  const triedModels = new Set<string>();
+  let appliedModel: string | null = null;
+  const tryModel = async (configId: string, value: string): Promise<boolean> => {
+    const key = value.trim().toLowerCase();
+    if (!key || triedModels.has(key)) return false;
+    triedModels.add(key);
+    if (await apply({ configId, value: value.trim() })) {
+      appliedModel = value.trim();
+      return true;
+    }
+    return false;
+  };
+
+  const primaryUpdate = decision.kind === "update" ? decision : decision.kind === "fallback" ? decision.update : null;
+  if (primaryUpdate) {
+    await tryModel(primaryUpdate.configId, primaryUpdate.value);
+  }
+
+  if (appliedModel === null && !hasValidActiveModel(proc.configOptions, cfg)) {
+    const option = findModelConfigOption(proc.configOptions, cfg);
+    const choices = flattenConfigSelectOptions(option);
+    const targetConfigId = option?.id ?? cfg?.modelOptionIds?.[0] ?? "model";
+
+    if (option && choices.length > 0) {
+      const preferred = cfg?.fallbackModelValue?.(option, proc.configOptions)?.trim() || null;
+      const candidates = [
+        ...(preferred ? choices.filter((c) => c.value.toLowerCase() === preferred.toLowerCase()) : []),
+        ...choices,
+      ];
+      let attempts = 0;
+      for (const choice of candidates) {
+        if (choice.value.trim() === "") continue;
+        if (triedModels.has(choice.value.trim().toLowerCase())) continue;
+        attempts += 1;
+        if (await tryModel(option.id, choice.value) || attempts >= MAX_LISTED_MODEL_FALLBACK_ATTEMPTS) break;
+      }
+    } else if (cfg?.allowModelUpdateWhenUnlisted) {
+      const unlistedCandidates = cfg.unlistedModelCandidates
+        ? cfg.unlistedModelCandidates({ requestedModel: rawRequestedModel, normalizedModel: model, effort })
+        : rawRequestedModel
+          ? [rawRequestedModel]
+          : [];
+      for (const candidate of unlistedCandidates) {
+        if (await tryModel(targetConfigId, candidate)) break;
+      }
+      if (appliedModel === null && !hasValidActiveModel(proc.configOptions, cfg) && cfg.defaultModel) {
+        const defaultModel = (await cfg.defaultModel().catch(() => null))?.trim() || null;
+        if (defaultModel) {
+          log(`ACP 握手未返回可用模型列表，尝试使用默认模型 ${defaultModel}`);
+          if (!(await tryModel(targetConfigId, defaultModel)) && cfg.unlistedModelCandidates) {
+            for (const candidate of cfg.unlistedModelCandidates({
+              requestedModel: defaultModel,
+              normalizedModel: defaultModel,
+              effort,
+            })) {
+              if (await tryModel(targetConfigId, candidate)) break;
+            }
+          }
+        }
+      }
+    }
+  }
+
   await apply(resolveEffortConfigUpdate(effort, proc.configOptions, cfg));
+  return {
+    modelEstablished: appliedModel !== null || hasValidActiveModel(proc.configOptions, cfg),
+    appliedModel,
+  };
 }
 
 function markHandshakeReady(
@@ -435,18 +618,9 @@ function markHandshakeReady(
   proc: AcpProc,
   injection: AcpSystemPromptInjection,
   opened: OpenedAcpSession,
+  appliedModel: string | null = null,
 ): void {
-  if (proc.streamEnded || st.proc !== proc) return;
-  if (proc.closing !== null) {
-    proc.resolveReady({ kind: "closed", reason: proc.closing });
-    return;
-  }
-
-  if (st.stopRequested) {
-    host.sigintForInterrupt(st, proc);
-    proc.resolveReady({ kind: "closed", reason: "interrupt" });
-    return;
-  }
+  if (finishAbortedHandshake(host, st, proc)) return;
   host.clearTimer(st, "startTimer");
   proc.initSeen = true;
   st.resumeHint = true;
@@ -461,7 +635,7 @@ function markHandshakeReady(
 
   const at = Date.now();
   host.update(st, { vendorSessionId: opened.sessionId, status: "running", lastEventAt: at });
-  const activeModel = activeModelFromConfigOptions(proc.configOptions, host.config.configOptions);
+  const activeModel = activeModelFromConfigOptions(proc.configOptions, host.config.configOptions) ?? appliedModel;
   host.emit(st.id, {
     type: "session.started",
     resumed: opened.resumed,
@@ -473,16 +647,7 @@ function markHandshakeReady(
 }
 
 function failHandshake(host: AcpDriverHost, st: AcpSessionState, proc: AcpProc, error: unknown): void {
-  if (proc.streamEnded) return;
-  if (proc.closing !== null) {
-    proc.resolveReady({ kind: "closed", reason: proc.closing });
-    return;
-  }
-  if (st.stopRequested) {
-    host.sigintForInterrupt(st, proc);
-    proc.resolveReady({ kind: "closed", reason: "interrupt" });
-    return;
-  }
+  if (finishAbortedHandshake(host, st, proc)) return;
   const rawDetail = acpErrorDetail(error);
   const detail =
     error instanceof RequestError && error.code === -32000 && !/auth/i.test(rawDetail)

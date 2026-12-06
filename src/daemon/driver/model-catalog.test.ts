@@ -230,8 +230,16 @@ describe("parseAgyModels：agy 报的模型名单（按 Antigravity 软件的做
       { id: "gemini-4-argon-medium", label: "Gemini 4 Argon (Medium)", description: "Balanced reasoning", currently_selected: true },
     ]);
     expect(catalog?.defaultModel).toBe("Gemini 4 Argon");
+    expect(catalog?.defaultModelId).toBe("gemini-4-argon");
     expect(catalog?.defaultEfforts).toEqual(["low", "medium"]);
     expect(catalog?.models[0]?.description).toBe("Balanced reasoning");
+
+    const untieredDefault = parseAgyModels([
+      { id: "plain-model", label: "Plain Model", isDefault: true },
+    ]);
+    expect(untieredDefault?.defaultModel).toBe("Plain Model");
+    expect(untieredDefault?.defaultModelId).toBe("plain-model");
+    expect(untieredDefault?.defaultEfforts).toEqual([]);
   });
 
   it("过滤非法模型名和重复项；无效或空返回 null", () => {

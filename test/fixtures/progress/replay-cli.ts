@@ -80,7 +80,38 @@ input.on("line", (line) => {
       reply(msg, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
       break;
     case "session/new":
-      reply(msg, { sessionId: acpId });
+      reply(msg, {
+        sessionId: acpId,
+        ...(vendor === "agy"
+          ? {
+              configOptions: [
+                {
+                  id: "model",
+                  name: "Model",
+                  category: "model",
+                  type: "select",
+                  currentValue: "gemini-4-argon",
+                  options: [
+                    { value: "gemini-4-argon", name: "Gemini 4 Argon" },
+                    { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+                  ],
+                },
+                {
+                  id: "thought_level",
+                  name: "Thinking Level",
+                  category: "thought_level",
+                  type: "select",
+                  currentValue: "medium",
+                  options: [
+                    { value: "low", name: "Low" },
+                    { value: "medium", name: "Medium" },
+                    { value: "high", name: "High" },
+                  ],
+                },
+              ],
+            }
+          : {}),
+      });
       break;
     case "session/prompt":
       void replayAcpPrompt(msg);

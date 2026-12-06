@@ -38,7 +38,18 @@ interface BrowserGlobal {
     querySelector(selector: string): { getAttribute(name: string): string | null; getBoundingClientRect(): { width: number } } | null;
     elementFromPoint(x: number, y: number): { closest(selector: string): unknown } | null;
   };
-  getComputedStyle(el: unknown): { fontSize: string; outlineStyle: string; outlineWidth: string; borderRadius: string; overflow: string };
+  getComputedStyle(el: unknown, pseudoElt?: string | null): {
+    fontSize: string;
+    outlineStyle: string;
+    outlineWidth: string;
+    borderRadius: string;
+    overflow: string;
+    backgroundColor: string;
+    pointerEvents: string;
+    left: string;
+    right: string;
+    bottom: string;
+  };
   localStorage: { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void };
   requestAnimationFrame(cb: () => void): void;
 }
@@ -268,9 +279,43 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
     }
     if (scale === "md" && width === 839) {
       await page.getByRole("button", { name: "Show project list" }).click();
-      await assertPanelCorners(page.getByRole("dialog", { name: "Project list" }));
+      const drawer = page.getByRole("dialog", { name: "Project list" });
+      await assertPanelCorners(drawer);
+      const topBarBox = (await page.locator(".shell-topbar").boundingBox())!;
+      const inputBox = (await page.locator(".topbar-router").boundingBox())!;
+      const drawerBox = (await drawer.boundingBox())!;
+      const railBox = (await page.locator('nav[aria-label="Workspace"]').boundingBox())!;
+      const topGap = inputBox.y - topBarBox.y;
+      const drawerBottomGap = drawerBox.y - (inputBox.y + inputBox.height);
+      assert.ok(
+        Math.abs(topGap - 6) <= 1 && Math.abs(drawerBottomGap - 6) <= 1,
+        `Top-bar Router input not centered above drawer: top=${topGap}px, bottom=${drawerBottomGap}px`,
+      );
+      const scrim = await page.locator('[data-slot="dialog-overlay"]').evaluate((el) => {
+        const g = globalThis as unknown as BrowserGlobal;
+        const base = g.getComputedStyle(el);
+        const before = g.getComputedStyle(el, "::before");
+        return {
+          overlayBg: base.backgroundColor,
+          scrimBg: before.backgroundColor,
+          scrimPointerEvents: before.pointerEvents,
+          scrimLeft: Number.parseFloat(before.left),
+          scrimRight: before.right,
+          scrimBottom: before.bottom,
+          scrimRadius: before.borderRadius,
+        };
+      });
+      assert.equal(scrim.overlayBg, "rgba(0, 0, 0, 0)", `Drawer overlay must keep AppRail wood undimmed, got ${scrim.overlayBg}`);
+      assert.equal(scrim.scrimBg, "rgba(28, 25, 23, 0.3)", `Drawer workspace scrim missing, got ${scrim.scrimBg}`);
+      assert.equal(scrim.scrimPointerEvents, "none");
+      assert.ok(Math.abs(scrim.scrimLeft - railBox.width) <= 0.5, `Drawer scrim left (${scrim.scrimLeft}px) must start after AppRail (${railBox.width}px)`);
+      assert.equal(scrim.scrimRight, "6px");
+      assert.equal(scrim.scrimBottom, "6px");
+      assert.equal(scrim.scrimRadius, "12px");
       await page.screenshot({ animations: "disabled", path: join(outDir, "desktop-md-839-list.png") });
-      await page.keyboard.press("Escape");
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      await page.mouse.click(railBox.x + railBox.width / 2, topBarBox.y + topBarBox.height + 6);
+      await drawer.waitFor({ state: "hidden", timeout: VERIFY_SMOKE_STEP_TIMEOUT_MS });
     }
     if (scale === "md" && (width === 839 || width === 960)) {
       await page.getByRole("button", { name: /usage/i }).click();

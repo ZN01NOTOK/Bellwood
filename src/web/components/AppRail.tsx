@@ -46,7 +46,7 @@ export interface AppRailProps {
 // selected computer also turns its icon solid; the Router bell, the gear, and the hourglass have no solid form, so their
 // selected fill is stronger to stay apart from hover.
 const TILE =
-  "relative grid shrink-0 place-items-center rounded-tile [--dot-ring:var(--rail)] transition-[background-color] duration-150 motion-reduce:transition-none group-focus-visible:outline-2 group-focus-visible:outline-border-focus";
+  "relative grid shrink-0 place-items-center rounded-tile [--dot-ring:var(--rail)] transition-[background-color] duration-150 motion-reduce:transition-none group-focus-visible:outline-2 group-focus-visible:outline-border-focus group-focus-visible:outline-offset-[-2px]";
 const TILE_REST =
   "group-hover:bg-rail-hover group-hover:[--dot-ring:var(--rail-hover-solid)] group-data-[state=open]:bg-rail-selected-strong group-data-[state=open]:[--dot-ring:var(--rail-selected-strong-solid)]";
 const TILE_ON = "bg-rail-selected [--dot-ring:var(--rail-selected-solid)]";
@@ -54,7 +54,7 @@ const TILE_ON_STRONG = "bg-rail-selected-strong [--dot-ring:var(--rail-selected-
 const ITEM = "group flex cursor-pointer flex-col items-center gap-1 outline-none";
 const LABEL = "max-w-16 truncate text-xs leading-4 font-medium";
 const BADGE =
-  "badge-pop absolute -top-1.5 -right-2 grid h-5 min-w-5 place-items-center rounded-xs bg-rail-ink px-1 text-xs leading-none font-semibold text-rail tabular-nums shadow-[0_0_0_2px_var(--dot-ring)]";
+  "badge-pop absolute top-1 -right-2 z-10 grid h-5 min-w-5 place-items-center rounded-xs bg-rail-ink px-1 text-xs leading-none font-semibold text-rail tabular-nums shadow-[0_0_0_2px_var(--dot-ring)]";
 const DOT = "absolute size-2.5 rounded-full shadow-[0_0_0_2px_var(--dot-ring)] transition-shadow duration-150 motion-reduce:transition-none";
 
 function badgeText(count: number): string {
@@ -182,7 +182,7 @@ export function AppRail({
       aria-label="Workspace"
       className="on-frame flex h-full w-18 shrink-0 flex-col items-center pb-[var(--safe-bottom)] text-rail-ink select-none"
     >
-      <div data-window-drag className="flex w-full shrink-0 flex-col items-center pt-[var(--frame-inset)]">
+      <div data-window-drag className="flex w-full shrink-0 flex-col items-center">
         <button
           type="button"
           aria-label={router.pendingCount > 0 ? `Router (${router.pendingCount} waiting)` : "Router"}

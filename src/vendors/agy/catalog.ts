@@ -116,9 +116,20 @@ export function parseAgyModels(raw: unknown): ModelCatalog | null {
     description: m.description,
     efforts: tiers.filter((t) => m.efforts.has(t)),
   }));
-  const defaultEfforts = defaultBaseId === null ? null : (models.find((m) => m.id === defaultBaseId)?.efforts ?? null);
+  const defaultEntry = defaultBaseId === null ? null : (models.find((m) => m.id === defaultBaseId) ?? null);
+  const defaultEfforts = defaultEntry?.efforts ?? null;
+  const defaultModelId = defaultEntry?.id ?? null;
   const efforts = mergeCatalogEfforts(spec.models.efforts, models, defaultEfforts);
-  return { ...bundled, source: "vendor", efforts, effortLabels, models, defaultEfforts, defaultModel };
+  return {
+    ...bundled,
+    source: "vendor",
+    efforts,
+    effortLabels,
+    models,
+    defaultEfforts,
+    defaultModel: defaultEntry ? defaultModel : null,
+    defaultModelId,
+  };
 }
 
 export interface AgyModelQueryOptions {

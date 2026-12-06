@@ -328,6 +328,56 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
       fallbackValue: "default[]",
       update: { configId: "model", value: "default[]" },
     });
+
+    // Empty or invalid currentValue with listed candidates must emit a valid model update even when requestedModel is null or unlisted.
+    const listedModelOption = AGY_REAL_OPTIONS_WITHOUT_NEON[0] as Extract<SessionConfigOption, { type: "select" }>;
+    const emptyCurrentOptions: SessionConfigOption[] = [
+      { ...listedModelOption, currentValue: "" },
+    ];
+    const invalidCurrentOptions: SessionConfigOption[] = [
+      { ...listedModelOption, currentValue: "retired-stale-model" },
+    ];
+    expect(resolveModelConfigDecision(null, emptyCurrentOptions)).toEqual({
+      kind: "update",
+      configId: "model",
+      value: "gemini-4-argon",
+    });
+    expect(resolveModelConfigDecision("   ", invalidCurrentOptions)).toEqual({
+      kind: "update",
+      configId: "model",
+      value: "gemini-4-argon",
+    });
+    expect(resolveModelConfigDecision("gemini-4-neon", emptyCurrentOptions)).toEqual({
+      kind: "fallback",
+      requested: "gemini-4-neon",
+      fallbackValue: "gemini-4-argon",
+      update: { configId: "model", value: "gemini-4-argon" },
+    });
+    expect(resolveModelConfigDecision("gemini-4-neon", invalidCurrentOptions)).toEqual({
+      kind: "fallback",
+      requested: "gemini-4-neon",
+      fallbackValue: "gemini-4-argon",
+      update: { configId: "model", value: "gemini-4-argon" },
+    });
+    // With agy config (allowModelUpdateWhenUnlisted), missing or empty model choices still send the requested model.
+    const agyCfg = agyAcpConfigOptions();
+    expect(resolveModelConfigDecision("gemini-4-neon", [], agyCfg, "high")).toEqual({
+      kind: "update",
+      configId: "model",
+      value: "gemini-4-neon",
+    });
+    expect(
+      resolveModelConfigDecision(
+        "gemini-4-neon",
+        [{ id: "model", name: "Model", category: "model", type: "select", currentValue: "", options: [] }],
+        agyCfg,
+        "high",
+      ),
+    ).toEqual({
+      kind: "update",
+      configId: "model",
+      value: "gemini-4-neon",
+    });
   });
 
   it("S2a: agy ACP handshake skips unlisted model gemini-4-neon, logs fallback, and completes two consecutive turns", async () => {

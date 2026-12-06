@@ -36,6 +36,7 @@ export { writeAgyReadonlyMcpPlan } from "./readonly-hook.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
 import { agyComposerBase } from "./composer.ts";
 import { defaultAgyScheduleHooks, denyHookCommand, prepareAgyLaunchWorkspace, writeAgyHookScript } from "./launch-workspace.ts";
+import { AGY_EMPTY_MODEL_HANDSHAKE_RETRIES, AGY_EMPTY_MODEL_RETRY_DELAY_MS } from "./limits.ts";
 import { agyHomePaths } from "./paths.ts";
 import {
   AGY_READABLE_SECRET_HOME_PATHS,
@@ -50,6 +51,9 @@ import { classifyAgyStandaloneReply, createAgyPromptOutcomeWatch } from "./turn-
 export interface AgyAcpDriverOptions extends Omit<AcpDriverOptions, "executablePath"> {
   executablePath?: string | (() => string);
   homeDir?: string;
+  defaultModel?: () => Promise<string | null>;
+  // @internal Test hook for controlling empty-model handshake retries.
+  emptyModelRetry?: { maxRetries: number; delayMs: number };
 }
 
 export interface AgyWorkspaceHooksOptions {
@@ -355,12 +359,61 @@ export function resolveAgyAcpModelValue(
   return variants.length === 1 ? variants[0]!.value : null;
 }
 
-export function agyAcpConfigOptions(): AcpConfigOptionsConfig & Record<string, unknown> {
+export function fallbackAgyAcpModelValue(
+  option: SessionConfigOption | null,
+  _allOptions?: readonly SessionConfigOption[],
+): string | null {
+  const choices = flattenConfigSelectOptions(option);
+  if (choices.length === 0) return null;
+  if (option?.type === "select") {
+    const current = option.currentValue.trim();
+    if (current !== "") {
+      const matched =
+        choices.find((c) => c.value === current) ??
+        choices.find((c) => c.value.toLowerCase() === current.toLowerCase());
+      if (matched) return matched.value;
+    }
+  }
+  return choices.find((c) => c.value.trim() !== "")?.value ?? null;
+}
+
+export function unlistedAgyAcpModelCandidates(params: {
+  requestedModel: string | null;
+  normalizedModel: string | null;
+  effort: string | null;
+}): string[] {
+  const candidates: string[] = [];
+  const base = params.normalizedModel?.trim() || null;
+  const effort = params.effort?.trim().toLowerCase() || null;
+  const raw = params.requestedModel?.trim() || null;
+  if (base && effort && !base.toLowerCase().endsWith(`-${effort}`)) {
+    candidates.push(`${base}-${effort}`);
+  }
+  if (raw) {
+    candidates.push(raw);
+  }
+  return candidates;
+}
+
+export function agyAcpConfigOptions(
+  options?: {
+    defaultModel?: () => Promise<string | null>;
+    emptyModelRetry?: { maxRetries: number; delayMs: number };
+  },
+): AcpConfigOptionsConfig & Record<string, unknown> {
   return {
     modelOptionIds: ["model"],
     effortOptionIds: ["thought_level", "reasoning_effort", "effort"],
     normalizeModelAndEffort: normalizeAgyAcpModelAndEffort,
     resolveModelValue: resolveAgyAcpModelValue,
+    fallbackModelValue: fallbackAgyAcpModelValue,
+    allowModelUpdateWhenUnlisted: true,
+    unlistedModelCandidates: unlistedAgyAcpModelCandidates,
+    ...(options?.defaultModel ? { defaultModel: options.defaultModel } : {}),
+    emptyModelRetry: options?.emptyModelRetry ?? {
+      maxRetries: AGY_EMPTY_MODEL_HANDSHAKE_RETRIES,
+      delayMs: AGY_EMPTY_MODEL_RETRY_DELAY_MS,
+    },
   };
 }
 
@@ -419,7 +472,7 @@ export function isAgyBackgroundCommandTool(toolName: string): boolean {
 }
 
 export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
-  const { executablePath, homeDir, composer, ...rest } = options;
+  const { executablePath, homeDir, composer, defaultModel, emptyModelRetry, ...rest } = options;
   const workspaceByFiles = new WeakMap<LaunchFiles, string>();
   const listeners = new Set<Parameters<Driver["onEvent"]>[0]>();
 
@@ -479,7 +532,7 @@ export function createAgyAcpDriver(options: AgyAcpDriverOptions): Driver {
       systemPromptInjection: "never",
       extraAdditionalDirectories: (ctx) => buildAgyAcpAdditionalDirs(ctx, workspaceFor(ctx)),
     },
-    configOptions: agyAcpConfigOptions(),
+    configOptions: agyAcpConfigOptions({ defaultModel, emptyModelRetry }),
     permissions: {
       allowOptionKinds: ["allow_once", "allow_always"],
       rejectOptionKinds: ["reject_once", "reject_always"],

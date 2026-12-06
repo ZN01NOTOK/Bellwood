@@ -188,6 +188,35 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: ["src/shared/hub.ts", "src/shared/hub-manual.ts", "src/shared/side-chat.ts"],
   },
   {
+    testFile: "src/shared/shared.test.ts",
+    include: ["src/shared/hub.ts", "src/shared/hub-manual.ts"],
+  },
+  {
+    testFile: "src/daemon/launch-fingerprint.test.ts",
+    include: [
+      "src/daemon/prompt.ts",
+      "src/shared/hub.ts",
+      "src/shared/hub-manual.ts",
+      "src/shared/task-graph-skill.ts",
+      "src/shared/launch.ts",
+      "src/shared/agent-seat.ts",
+      "src/shared/side-chat.ts",
+    ],
+  },
+  {
+    testFile: "src/vendors/migration-snapshot.test.ts",
+    include: [
+      "src/daemon/prompt.ts",
+      "src/shared/hub.ts",
+      "src/shared/hub-manual.ts",
+      "src/shared/side-chat.ts",
+      "src/shared/agent-seat.ts",
+      "src/shared/paths.ts",
+      "src/shared/vendors.ts",
+      "src/vendors/*/spec.ts",
+    ],
+  },
+  {
     testFile: "src/daemon/task-graph-skill.test.ts",
     include: ["src/shared/task-graph-skill.ts", "src/shared/hub.ts", "src/hub/registry.ts"],
   },

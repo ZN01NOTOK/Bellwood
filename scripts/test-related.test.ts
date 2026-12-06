@@ -380,4 +380,39 @@ process.exit(code);
     expect(unrelatedSkillPlan.testFiles).not.toContain("src/daemon/task-graph-skill.test.ts");
   });
 
+  it("selects prompt-fingerprint, migration-snapshot, and shared contract tests when hub, prompt, or vendor-spec sources change", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+    for (const source of ["src/shared/hub.ts", "src/shared/hub-manual.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/daemon/launch-fingerprint.test.ts");
+      expect(plan.testFiles, source).toContain("src/vendors/migration-snapshot.test.ts");
+      expect(plan.testFiles, source).toContain("src/shared/shared.test.ts");
+    }
+    for (const source of ["src/daemon/prompt.ts", "src/shared/side-chat.ts", "src/shared/agent-seat.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/daemon/launch-fingerprint.test.ts");
+      expect(plan.testFiles, source).toContain("src/vendors/migration-snapshot.test.ts");
+    }
+    for (const source of ["src/shared/task-graph-skill.ts", "src/shared/launch.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/daemon/launch-fingerprint.test.ts");
+    }
+    for (const source of ["src/shared/paths.ts", "src/shared/vendors.ts", "src/vendors/agy/spec.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/vendors/migration-snapshot.test.ts");
+    }
+    const unrelated = selectFastLocalTests({
+      changedFiles: ["src/web/components/NewPmDialog.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(unrelated.testFiles).not.toContain("src/daemon/launch-fingerprint.test.ts");
+    expect(unrelated.testFiles).not.toContain("src/vendors/migration-snapshot.test.ts");
+    expect(unrelated.testFiles).not.toContain("src/shared/shared.test.ts");
+  });
+
 });

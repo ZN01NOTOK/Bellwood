@@ -84,9 +84,62 @@ function ruleTriggerGlobs(markdown: string): string[] {
   });
 }
 
-function deadReviewGlobs(markdown: string, trackedFiles: readonly string[]): string[] {
+function cachedGlobMatches(trackedFiles: readonly string[]): (glob: string) => ReadonlySet<string> {
+  const cache = new Map<string, ReadonlySet<string>>();
+  return (glob: string) => {
+    let hit = cache.get(glob);
+    if (!hit) {
+      hit = new Set(matchStampPaths(trackedFiles, [glob]));
+      cache.set(glob, hit);
+    }
+    return hit;
+  };
+}
+
+function deadReviewGlobs(markdown: string, trackedFiles: readonly string[], matchesOf = cachedGlobMatches(trackedFiles)): string[] {
   const globs = [...parseStampPaths(markdown), ...ruleTriggerGlobs(markdown)];
-  return globs.filter((glob) => matchStampPaths(trackedFiles, [glob]).length === 0);
+  return globs.filter((glob) => matchesOf(glob).size === 0);
+}
+
+function redundantGlobsInList(globs: readonly string[], matchesOf: (glob: string) => ReadonlySet<string>): string[] {
+  const matches = globs.map(matchesOf);
+  const redundant: string[] = [];
+  for (let i = 0; i < globs.length; i += 1) {
+    const a = globs[i]!;
+    const setA = matches[i]!;
+    if (setA.size === 0) continue;
+    for (let j = 0; j < globs.length; j += 1) {
+      if (i === j) continue;
+      const b = globs[j]!;
+      const setB = matches[j]!;
+      if (a.includes("*") && !b.includes("*")) continue;
+      const bMoreGeneral = b.includes("*") && !a.includes("*");
+      if (setA.size === setB.size && !bMoreGeneral && i < j) continue;
+      if ([...setA].every((file) => setB.has(file))) {
+        redundant.push(`${a} <= ${b}`);
+        break;
+      }
+    }
+  }
+  return redundant;
+}
+
+function redundantReviewGlobs(markdown: string, trackedFiles: readonly string[], matchesOf = cachedGlobMatches(trackedFiles)): string[] {
+  const out = redundantGlobsInList(parseStampPaths(markdown), matchesOf).map((item) => `stamp: ${item}`);
+  const rules = sectionText(markdown, "## Rules");
+  let currentRule = "(unknown)";
+  for (const node of markdownParser.parse(rules).children) {
+    if (node.type === "heading" && node.depth === 3) {
+      currentRule = rules.slice(node.position!.start.offset, node.position!.end.offset).replace(/^###\s+/u, "");
+      continue;
+    }
+    if (node.type !== "paragraph") continue;
+    const first = node.children[0];
+    if (!(first?.type === "text" && first.value.startsWith("Trigger: "))) continue;
+    const globs = node.children.filter((child) => child.type === "inlineCode").map((code) => code.value);
+    for (const item of redundantGlobsInList(globs, matchesOf)) out.push(`${currentRule}: ${item}`);
+  }
+  return out;
 }
 
 describe("matchStampPaths", () => {
@@ -183,13 +236,51 @@ describe("matchStampPaths", () => {
     expect(sectionText("## Findings and rounds\n\nRerun the review.", "## Findings")).toBe("");
   });
 
-  it("matches every REVIEW.md stamp path and Trigger glob to at least one tracked file", () => {
+  it("matches every REVIEW.md stamp path and Trigger glob to at least one tracked file without redundant subset globs", () => {
     const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
     const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: GIT_MAX_BUFFER_BYTES })
       .split("\0")
       .filter(Boolean);
-    expect(deadReviewGlobs(review, trackedFiles)).toEqual([]);
-    expect(deadReviewGlobs(`${review}\n\n### Dead rule\n\nTrigger: \`src/does-not-exist/**\`\n`, trackedFiles)).toEqual(["src/does-not-exist/**"]);
+    const matchesOf = cachedGlobMatches(trackedFiles);
+    expect(deadReviewGlobs(review, trackedFiles, matchesOf)).toEqual([]);
+    expect(deadReviewGlobs(`${review}\n\n### Dead rule\n\nTrigger: \`src/does-not-exist/**\`\n`, trackedFiles, matchesOf)).toEqual(["src/does-not-exist/**"]);
+    expect(redundantReviewGlobs(review, trackedFiles, matchesOf)).toEqual([]);
+    expect(
+      redundantReviewGlobs(
+        `${review}\n\n### Redundant rule\n\nTrigger: \`src/web/shell-model.ts\`, \`src/web/*-model.ts\`\n`,
+        trackedFiles,
+        matchesOf,
+      ),
+    ).toEqual(["Redundant rule: src/web/shell-model.ts <= src/web/*-model.ts"]);
+    expect(
+      redundantReviewGlobs(
+        `${review}\n\n### Duplicate rule\n\nTrigger: \`REVIEW.md\`, \`REVIEW.md\`\n`,
+        trackedFiles,
+        matchesOf,
+      ),
+    ).toEqual(["Duplicate rule: REVIEW.md <= REVIEW.md"]);
+    expect(
+      redundantReviewGlobs(
+        review.replace("`migrations/**`", "`migrations/**`, `src/daemon/store/session-store.ts`"),
+        trackedFiles,
+        matchesOf,
+      ),
+    ).toEqual(["stamp: src/daemon/store/session-store.ts <= src/daemon/store/**"]);
+  });
+
+  it("triggers guard, vendor-contract, and limits rules on REVIEW.md, test fixtures, and terminal sessions", () => {
+    const review = readFileSync(join(REPO_ROOT, "REVIEW.md"), "utf8");
+    const globsOf = (heading: string): string[] => {
+      const trigger = sectionText(review, heading).split("\n").find((line) => line.startsWith("Trigger: ")) ?? "";
+      return [...trigger.matchAll(/`([^`]+)`/gu)].map((m) => m[1]!);
+    };
+    expect(matchStampPaths(["REVIEW.md"], globsOf("### A guard detects changes to the behavior it protects"))).toEqual(["REVIEW.md"]);
+    expect(matchStampPaths(["test/fixtures/progress/replay-cli.ts"], globsOf("### Vendor drivers and test doubles match the real CLI contract"))).toEqual([
+      "test/fixtures/progress/replay-cli.ts",
+    ]);
+    expect(matchStampPaths(["src/daemon/terminal/session.ts"], globsOf("### Growing data has a cap in limits.ts"))).toEqual([
+      "src/daemon/terminal/session.ts",
+    ]);
   });
 
   it("requires execution evidence for each changed read-only MCP entry point", () => {

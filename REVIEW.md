@@ -110,11 +110,11 @@ Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
 
 ### Growing data has a cap in limits.ts
 
-Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/peers/**`, `src/daemon/side-chat-memory.ts`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
+Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/peers/**`, `src/daemon/side-chat-memory.ts`, `src/daemon/terminal/**`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
 
-Check: Trace each growing queue, collection, snapshot, response, and command output to its limit and one-month workload in [AGENTS.md](AGENTS.md#caches-and-state-bounds). Bound entry counts alongside byte caps so zero-byte files or empty records cannot bypass a byte limit. Check compression for large responses and cancellation at the streaming byte cap even when `Content-Length` is absent. Keep web-only caps in `src/web/limits.ts` and shared caps in `src/shared/limits.ts`.
+Check: Trace each growing queue, collection, snapshot, response, and command output to its limit and one-month workload in [AGENTS.md](AGENTS.md#caches-and-state-bounds). Bound entry counts alongside byte caps so zero-byte files or empty records cannot bypass a byte limit, and enforce compression and streaming byte-cap cancellation even when `Content-Length` is absent. Remove listeners on long-lived objects (such as `AbortSignal` or session exit promises) when repeatable waits settle early; use an unsubscribable listener set instead of `.then()` on a long-lived pending promise.
 
-Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #508, #523, #573
+Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573, #615
 
 ### Front-end selectors return stable references
 
@@ -136,9 +136,9 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: Inspect the changed screen at wide and narrow widths and at `Default` and `XL` font scales against the [UI standard](docs/ui-standard.md) in a real-browser render of an isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Check that dynamic labels, realistic multi-digit IDs, unbreakable filenames/versions, narrow-header grids (`minmax(0, 1fr)`), and split-pane thresholds at `XL` never clip or overlap, destructive or submit controls never sit inside or overlap the primary click/tap center of a card or toggle, focus rings stay visible, async mounts or drawer closes do not steal focus, and disclosure/expansion states reset as specified in `docs/ui-standard.md`. For scroll-follow, virtual-list, or single-scroll changes, verify initial send, small upward scroll or key navigation, input focus not resetting scroll, jump targets, and resize on Chromium and WebKit.
+Check: Inspect the changed screen at wide and narrow widths and at `Default` and `XL` font scales against the [UI standard](docs/ui-standard.md) in a real-browser render of an isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Check that dynamic labels, multi-digit IDs, unbreakable names or versions, narrow-header grids (`minmax(0, 1fr)`), and `XL` split-pane thresholds never clip or overlap, and that badges, focus outlines, and overlays stay inside fixed shell boundaries (top bar, drawer scrim, rounded shell corners) without visual slicing or hit-target splitting. Verify that destructive or submit controls stay outside a card or toggle's primary click/tap center, focus rings stay visible, async mounts or drawer closes do not steal focus, and disclosure states reset as specified in `docs/ui-standard.md`. For scroll-follow, virtual-list, or single-scroll changes, verify initial send, small upward scroll or key navigation, input focus not resetting scroll, jump targets, and resize on Chromium and WebKit.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614
 
 ### A rewrite keeps what the old code guaranteed
 
@@ -232,25 +232,25 @@ Seen in: `59358e6e`, #491, #497, #494, #502, #509, #541, #573, #600, #601, #607
 
 Trigger: `src/daemon/ledger/ledger.ts`, `src/daemon/ledger/workers/**`, `src/daemon/ledger/loaded-skills.ts`, `src/daemon/driver/base-driver.ts`, `src/daemon/quota/**`, `src/vendors/_common/acp/**`, `src/vendors/*/driver.ts`, `src/vendors/*/protocol.ts`
 
-Check: Trace stop/failure causes, persisted item provenance, steer-cancel notes, and per-bucket quota/auth state across trailing and interleaved events (tool completions between text chunks, `max_tokens`, trailing driver events on already-ended Workers, shutdown/crash or manual Stop after a steer or user stop, or later reads of user-sourced items). Verify later events never clear or resurrect superseded state before settlement, while newer bucket transitions clear only what they supersede (fresh quota/rate-limit clears older `auth_failed`, while short-window recovery preserves an active long-window rejection).
+Check: Trace stop/failure causes, persisted item provenance, steer-cancel notes, handshake aborts (`st.ended`, shutdown, or stop during retry backoff never falling through to ready/`session.started`), and per-bucket quota/auth state across trailing and interleaved events (tool completions between text chunks, `max_tokens`, trailing driver events on already-ended Workers, shutdown/crash or manual Stop after a steer or user stop, or later reads of user-sourced items). Verify later events never clear or resurrect superseded state before settlement, while newer bucket transitions clear only what they supersede (fresh quota/rate-limit clears older `auth_failed`, while short-window recovery preserves an active long-window rejection).
 
-Seen in: #480, #505, #519, #561, #579, #600, #607
+Seen in: #480, #505, #519, #561, #579, #600, #607, #616
 
 ### Vendor drivers and test doubles match the real CLI contract
 
-Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`
+Trigger: `src/vendors/**`, `test/eval/**`, `test/blind-walkthrough/**`, `test/fixtures/**`
 
-Check: Verify that launch arguments, capability and effort values, wire payloads, session or transcript directory layouts, resume error-fallback whitelists, and error shapes match each targeted vendor's real CLI implementation (using shared helpers such as `checklistLaunchArgs` and `checkEffort` parameterized by vendor instead of assuming one vendor's format). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
+Check: Verify that launch arguments, capability and effort values, split or effort-baked stored model IDs (such as `${model}-${effort}` when `configOptions` is empty), wire-level tool and background signals, session or transcript directory layouts, resume error-fallback whitelists, error shapes, and test doubles match each targeted vendor's real CLI implementation (using shared vendor-parameterized helpers such as `checklistLaunchArgs` and `checkEffort`). Prove vendor behavior on the real CLI per [verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface).
 
-Seen in: #386, #501, #504, #537, #572, #576, #584
+Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616
 
 ### A guard detects changes to the behavior it protects
 
-Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`
+Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
 
-Check: When changing a guard or regression test, run a negative control on a fixture or temporary copy of the guarded input (for example removing the copy step, index, or inspected branch) and verify each guarded branch fails in isolation rather than being masked by another branch or a catch-all `settle()` or `runControl` pass. Use per-file count caps that only decrease for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper sets, comparisons, and branches in `oxc-parser` guards, not missing `unwrapExpression` calls. Verify that new or changed AST guards unwrap every inspected expression, argument, option, and member read through `test/ast-guard.ts`, including TypeScript wrappers such as `TSInstantiationExpression`. Also verify that AST guards cover destructured and default function `params`, nested callbacks, sibling APIs, import or namespace aliases, comments, duplicated queries, keywords elsewhere, balanced block parsing, and filesystem order. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded. For growing release or evidence histories, also test appending a valid record.
+Check: When changing a guard or regression test, run an isolated negative control on a fixture or temporary copy of the guarded input (removing the copy step, index, or inspected branch) and verify each branch fails on its own rather than being masked by a sibling branch, `settle()`, or `runControl`. Use decreasing per-file count caps for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper sets, comparisons, and branches in `oxc-parser` guards, not missing `unwrapExpression` calls; verify that new or changed AST guards unwrap every inspected expression, argument, option, and member read through `test/ast-guard.ts` (including `TSInstantiationExpression`), and cover destructured/default `params`, nested callbacks, sibling APIs, import/namespace aliases, comments, duplicated queries, keywords elsewhere, balanced block parsing, and filesystem order. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded. For growing release or evidence histories, also test appending a valid record.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612
 
 ### A passing verification result identifies the check that ran
 

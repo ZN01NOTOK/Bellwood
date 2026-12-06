@@ -1494,7 +1494,7 @@ input[type="search"]::-webkit-search-cancel-button {
     grid-column: 2;
     display: flex;
     min-width: 0;
-    height: min(1.75rem, calc(var(--topbar-height) - 8px));
+    height: calc(var(--topbar-height) - 2 * var(--frame-inset));
     align-items: center;
     gap: 0.5rem;
     padding-inline: 0.5rem 0.1875rem;
@@ -1531,12 +1531,23 @@ input[type="search"]::-webkit-search-cancel-button {
   .topbar-router:focus-within:has(input[aria-invalid="true"]) {
     border-color: var(--danger);
   }
+  .topbar-router [data-topbar-send] {
+    max-width: calc(var(--topbar-height) - 2 * var(--frame-inset) - 6px);
+    max-height: calc(var(--topbar-height) - 2 * var(--frame-inset) - 6px);
+  }
   .topbar-router:not(:focus-within) [data-topbar-send] {
     display: none;
   }
-  /* Panels sit one inset in from the frame's top, right, and bottom, so the list and the sheets share both edges. */
   .shell-frame {
-    padding: var(--frame-inset) var(--frame-inset) var(--frame-inset) 0;
+    padding: 0 var(--frame-inset) var(--frame-inset) 0;
+  }
+  .drawer-scrim::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--frame-inset) var(--frame-inset) 4.5rem;
+    border-radius: var(--radius-panel);
+    background-color: rgb(28 25 23 / 0.3);
+    pointer-events: none;
   }
   .shell-group {
     border-radius: var(--radius-panel);

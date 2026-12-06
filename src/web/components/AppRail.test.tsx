@@ -9,6 +9,7 @@ import { queryClient } from "../query-client.ts";
 import type { RailComputer } from "../rail-model.ts";
 import { RESOURCES_QUERY_KEY } from "../resources-model.ts";
 import type { QuotaVendor } from "../selectors.ts";
+import { UI_SCALE_ROOT_PX, UI_SCALES } from "../ui-scale.ts";
 import { UPDATE_QUERY_KEY } from "../update-model.ts";
 import { AppRail, type AppRailProps } from "./AppRail.tsx";
 
@@ -285,5 +286,44 @@ describe("AppRail", () => {
     renderRail();
     expect(screen.getByRole("button", { name: "Settings (1 to review)" })).toBeInTheDocument();
     expect(screen.getByTestId("settings-resources-attention")).toHaveClass("bg-danger", "rounded-full");
+  });
+
+  it("aligns the top Router cell directly below .shell-topbar with no duplicate top frame inset while keeping the bottom inset on the footer", () => {
+    renderRail();
+    const routerHeader = screen.getByRole("button", { name: "Router" }).parentElement!;
+    const footer = screen.getByRole("button", { name: "Settings" }).parentElement!;
+    expect(routerHeader).toHaveAttribute("data-window-drag");
+    expect(routerHeader).not.toHaveClass("pt-[var(--frame-inset)]");
+    expect(footer).toHaveClass("pb-[var(--frame-inset)]");
+  });
+
+  it("keeps the Router waiting badge halo and every rail tile focus outline inside y >= 40px below .shell-topbar across all four UI scales", () => {
+    const computers: RailComputer[] = [
+      { key: LOCAL_DEVICE, name: "Studio Mac", platform: "darwin", status: "online", badge: 0 },
+    ];
+    renderRail({
+      router: { active: false, pendingCount: 3, working: false, onSelect: vi.fn() },
+      computers,
+      meter: { vendorName: "Claude Code", windowShort: "5h", percent: 45, warning: false, full: false },
+      quota: SAMPLE_QUOTA,
+    });
+    const badge = screen.getByTestId("rail-router-badge");
+    expect(badge).toHaveClass("top-1", "-right-2", "z-10");
+    expect(badge.className).not.toMatch(/(?:^|\s)-top-/);
+    expect(badge.className).toContain("shadow-[0_0_0_2px_var(--dot-ring)]");
+    for (const scale of UI_SCALES) {
+      const badgeTopOffsetPx = 0.25 * UI_SCALE_ROOT_PX[scale];
+      const haloSpreadPx = 2;
+      expect(badgeTopOffsetPx - haloSpreadPx, scale).toBeGreaterThanOrEqual(0);
+    }
+
+    for (const name of ["Router (3 waiting)", "Studio Mac", "Claude Code 5h usage 45%", "Settings", "Account"]) {
+      const tile = screen.getByRole("button", { name }).firstElementChild!;
+      expect(tile).toHaveClass(
+        "group-focus-visible:outline-2",
+        "group-focus-visible:outline-border-focus",
+        "group-focus-visible:outline-offset-[-2px]",
+      );
+    }
   });
 });

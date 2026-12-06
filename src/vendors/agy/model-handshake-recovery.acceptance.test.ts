@@ -8,6 +8,7 @@ import { readJsonLog } from "../../../test/append-log.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
 import {
   EMPTY_TOKEN_USAGE,
+  vendorSpec,
   type AgentSessionRow,
   type Driver,
   type DriverEvent,
@@ -16,6 +17,8 @@ import {
 } from "../../shared/index.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "../_common/acp/fixtures/fake-acp-agent.ts";
 import { createAgyAcpDriver } from "./acp-config.ts";
+import { parseAgyModels } from "./catalog.ts";
+import { createAgyDriver } from "./driver.ts";
 
 const FAKE_ACP_AGENT = fileURLToPath(new URL("../_common/acp/fixtures/fake-acp-agent.ts", import.meta.url));
 const cleanupDirs: string[] = [];
@@ -415,6 +418,47 @@ describe("agy ACP handshake model validation and empty-catalog recovery", () => 
       expect.objectContaining({ configId: "model", value: "gemini-3.8-flash" }),
       expect.objectContaining({ configId: "model", value: "gemini-4-argon" }),
     ]);
+  });
+
+  it("wires vendorSpec('agy').capabilities.explicitDefaultModel so daemon defaultModel injection reaches createAgyDriver from parseAgyModels", async () => {
+    expect(vendorSpec("agy").capabilities.explicitDefaultModel).toBe(true);
+    const catalog = parseAgyModels([
+      { id: "gemini-4-argon-medium", label: "Gemini 4 Argon (Medium)", currently_selected: true },
+      { id: "gemini-3.8-flash-low", label: "Gemini 3.8 Flash (Low)" },
+    ]);
+    expect(catalog?.defaultModelId).toBe("gemini-4-argon");
+
+    const root = tempDir("agy-daemon-default-wiring-");
+    const cwd = join(root, "repo");
+    const launchDir = join(root, "launch");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(launchDir, { recursive: true });
+    const { logFile, env } = makeFakeAcpEnv(root, {
+      requireValidModelOnPrompt: true,
+      initialConfigOptions: [],
+      configOptionsByModel: { "gemini-4-argon": AGY_OPTIONS_WITHOUT_NEON },
+      turns: [{ textChunks: ["daemon-wired-ok"] }],
+    });
+    const store = new MemorySessionStore();
+    store.add(makeRow({ cwd, model: null, effort: null }));
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: root,
+      store,
+      prepareLaunch: async () => makeFiles(launchDir, env),
+      log: () => {},
+      emptyModelRetry: { maxRetries: 1, delayMs: 10 },
+      ...(vendorSpec("agy").capabilities.explicitDefaultModel
+        ? { defaultModel: async () => catalog?.defaultModelId ?? null }
+        : {}),
+    });
+    activeDrivers.push(driver);
+    const collector = createEventCollector(driver);
+
+    await driver.send(301 as SessionId, { messageIds: [1], source: "user", text: "hi" });
+    expect((await collector.waitForTurnEnd(1)).ok).toBe(true);
+    const setOpts = readJsonLog<FakeAcpLogEntry>(logFile).filter((e) => e.event === "session/set_config_option");
+    expect(setOpts).toEqual([expect.objectContaining({ configId: "model", value: "gemini-4-argon" })]);
   });
 
   it("fails handshake cleanly instead of poisoning a model-less session when retries still yield no valid model", async () => {

@@ -182,7 +182,7 @@ export function AppRail({
       aria-label="Workspace"
       className="on-frame flex h-full w-18 shrink-0 flex-col items-center pb-[var(--safe-bottom)] text-rail-ink select-none"
     >
-      <div data-window-drag className="flex w-full shrink-0 flex-col items-center pt-[var(--frame-inset)]">
+      <div data-window-drag className="flex w-full shrink-0 flex-col items-center">
         <button
           type="button"
           aria-label={router.pendingCount > 0 ? `Router (${router.pendingCount} waiting)` : "Router"}

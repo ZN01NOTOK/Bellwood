@@ -89,6 +89,9 @@ export type Options = {
   build?: boolean;
   cancel?: boolean;
   kind?: string;
+  wait?: string;
+  lines?: string;
+  key?: string;
   help?: boolean;
 };
 
@@ -160,6 +163,9 @@ export const HUB_ARG_OPTIONS = {
   build: { type: "boolean" },
   cancel: { type: "boolean" },
   kind: { type: "string" },
+  wait: { type: "string" },
+  lines: { type: "string" },
+  key: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 

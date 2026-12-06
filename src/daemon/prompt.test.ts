@@ -135,11 +135,11 @@ describe("buildSystemPrompt: four sections in cache order", () => {
     expect(prefixBefore(prompt, WORKSPACE_HEADING)).toContain(renderHubManual("pm", "claude"));
   });
 
-  it("a PM with empty memory stays within the 9,100-byte budget across all vendors and requires hub ask for user choices", () => {
+  it("a PM with empty memory stays within the 9,550-byte budget across all vendors and requires hub ask for user choices", () => {
     for (const vendor of AGENT_VENDORS) {
       const base = projectContext();
       const prompt = systemPromptOf({ ...base, pm: { ...base.pm, vendor, persona: "" } }, dir, "/data/state/launch/7");
-      expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(9_100);
+      expect(utf8Bytes(prompt), vendor).toBeLessThanOrEqual(9_550);
       expect(prompt, vendor).toContain(`必须用 \`${hub} ask\` 挂卡，不要只在文字里问。`);
     }
   });

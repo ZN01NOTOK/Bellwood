@@ -173,6 +173,16 @@ export const HUB_MANUAL: readonly HubCapability[] = [
     when: "没有专用清单工具时。",
     visible: "用户在对话里看到清单和每项进度。",
   },
+  {
+    id: "terminal",
+    title: "独立终端",
+    commands: ["terminal.run", "terminal.read", "terminal.send", "terminal.end"],
+    seats: ["pm"],
+    usage: () => `\`${HUB} terminal run|read|send|end\`，参数跑 \`${HUB} help terminal\` 看`,
+    what: "在项目底部独立终端里跑命令、读输出、发按键或输入、关终端，不绑在当前对话轮次上。",
+    when: "命令要等外部浏览器登录回调、交互确认，或要跨对话轮次保活时；普通短命令直接用自带 shell 工具。",
+    visible: "对话底部的终端栏亮绿点，用户点开就能实时看输出并直接输入接管。",
+  },
 ];
 
 function manualIntro(seat: AgentSeatKind): string {

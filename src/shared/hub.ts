@@ -91,8 +91,15 @@ export const HUB_COMMANDS = [
   "graph.skip",
   "graph.cancel",
   "graph.finish",
+  "terminal.run",
+  "terminal.read",
+  "terminal.send",
+  "terminal.end",
 ] as const;
 export type HubCommand = (typeof HUB_COMMANDS)[number];
+
+export const TERMINAL_HUB_KEYS = ["enter", "ctrl-c", "ctrl-d", "esc", "tab", "up", "down"] as const;
+export type TerminalHubKey = (typeof TERMINAL_HUB_KEYS)[number];
 
 export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]>> = {
   status: ["pm", "worker"],
@@ -141,6 +148,10 @@ export const HUB_COMMAND_ROLES: Readonly<Record<HubCommand, readonly AgentRole[]
   "graph.skip": ["pm"],
   "graph.cancel": ["pm"],
   "graph.finish": ["pm"],
+  "terminal.run": ["pm"],
+  "terminal.read": ["pm"],
+  "terminal.send": ["pm"],
+  "terminal.end": ["pm"],
 };
 
 /**
@@ -286,6 +297,21 @@ export interface HubArgsMap {
     unmergedOk?: boolean;
     summary: string;
   };
+  "terminal.run": {
+    command: string;
+    folder?: string;
+    waitMs?: number;
+  };
+  "terminal.read": {
+    lines?: number;
+    waitMs?: number;
+  };
+  "terminal.send": {
+    text?: string;
+    key?: TerminalHubKey;
+    waitMs?: number;
+  };
+  "terminal.end": Record<string, never>;
 }
 
 export interface CreateTaskGraphNodeInput {
@@ -562,6 +588,10 @@ interface HubDataMap {
   "graph.skip": { graph: TaskGraph };
   "graph.cancel": { graph: TaskGraph };
   "graph.finish": { graph: TaskGraph; reportItem: RouterItem };
+  "terminal.run": { terminal: import("./terminal.ts").TerminalSessionSummary; reused: boolean; output: string };
+  "terminal.read": { terminal: import("./terminal.ts").TerminalSessionSummary; output: string };
+  "terminal.send": { terminal: import("./terminal.ts").TerminalSessionSummary; output: string };
+  "terminal.end": { ended: boolean };
 }
 
 export type HubData<C extends HubCommand> = HubDataMap[C];

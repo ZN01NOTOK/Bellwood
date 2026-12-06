@@ -254,5 +254,18 @@ export function createLedgerProjects(
     const project = activeProjectOf(pmId);
     return project === null ? null : foldersOf(project.id).find(f => f.isMain)?.path || null;
   }
-  return { activeProjectOf, pmProjectFolders, pmProjectMainFolder, projectCard, syncSessionFolders, createProjectIn, attachIn, detachIn, setupIn, setSetupCommandIn };
+  function resolveTerminalFolderId(pmId: PmId, folder?: string): number | null | undefined {
+    assertPmNotArchived(pmId);
+    if (folder === undefined) return undefined;
+    const key = normalizePathForComparison(realpathOrLiteral(folder, userHome));
+    const project = activeProjectOf(pmId);
+    if (project === null) {
+      if (key === normalizePathForComparison(realpathOrLiteral(userHome, userHome))) return null;
+      throw fail("not_found", `你还没有项目，不能打开这个文件夹：${folder}；先用 ${HUB_COMMAND} project create --folder <主文件夹> 建项目`);
+    }
+    const match = foldersOf(project.id).find((f) => normalizePathForComparison(realpathOrLiteral(f.path, userHome)) === key);
+    if (!match) throw fail("not_found", `项目“${project.name}”上没有挂这个文件夹：${folder}`);
+    return match.id;
+  }
+  return { activeProjectOf, pmProjectFolders, pmProjectMainFolder, resolveTerminalFolderId, projectCard, syncSessionFolders, createProjectIn, attachIn, detachIn, setupIn, setSetupCommandIn };
 }

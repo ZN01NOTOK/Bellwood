@@ -215,6 +215,10 @@ const OWNER_ONLY_HUB_COMMANDS: readonly HubCommand[] = [
   "memory.set",
   "role.set",
   "role.remove",
+  "terminal.run",
+  "terminal.read",
+  "terminal.send",
+  "terminal.end",
 ];
 
 const NON_COLLABORATOR_BLOCKED_HUB_COMMANDS: readonly HubCommand[] = [

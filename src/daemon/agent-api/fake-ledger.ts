@@ -10,6 +10,7 @@ import {
   type HubData,
   type HubResult,
   type Ledger,
+  type ResolvedTerminalHubTarget,
   type SessionId,
 } from "../../shared/index.ts";
 import type { HubFileArg } from "../../shared/deliverables.ts";
@@ -23,7 +24,7 @@ export interface FakeHubCall {
 }
 
 export class FakeHubLedger
-  implements Pick<Ledger, "hubCall" | "sessionRole" | "reportHealth" | "workerStartFolder" | "workerPrTarget" | "graphPrTargets" | "workerTranscriptTarget" | "shareHubFiles">
+  implements Pick<Ledger, "hubCall" | "resolveTerminalHubTarget" | "sessionRole" | "reportHealth" | "workerStartFolder" | "workerPrTarget" | "graphPrTargets" | "workerTranscriptTarget" | "shareHubFiles">
 {
   readonly calls: FakeHubCall[] = [];
   readonly contexts: HubCallContext[] = [];
@@ -57,6 +58,13 @@ export class FakeHubLedger
 
   workerStartFolder(_sessionId: SessionId): string | null {
     return this.startFolder;
+  }
+
+  resolveTerminalHubTarget(sessionId: SessionId, _command: HubCommand, _folder?: string): ResolvedTerminalHubTarget {
+    if (this.sessionRole(sessionId) !== "pm") {
+      return { ok: false, code: "forbidden", message: "这个会话不是项目经理的会话，不能用 hub" };
+    }
+    return { ok: true, pmId: 1 };
   }
 
   workerTranscriptTarget(_sessionId: SessionId, _workerId: number): { vendor: string; vendorSessionId: string; cwd: string } | null {

@@ -472,6 +472,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       refreshVendor: (vendor) => models.ensureUsable(vendor),
       capabilityInventory,
       sandboxGuard,
+      terminals: () => parts.terminals,
       ...(options.onSelfReload
         ? {
             selfReload: (input: { sessionId: number; build: boolean; cancel?: boolean; status?: boolean }) =>

@@ -46,11 +46,14 @@ import { prepareModelQuotas, type AgentApiQuotaOptions } from "./model-quotas.ts
 import { vendorTranscriptPath } from "../driver/transcript.ts";
 import type { TranscriptRef } from "../driver/transcript.ts";
 import { probePr as defaultProbePr, probePrByUrl as defaultProbePrByUrl, probeWorkspace as defaultProbeWorkspace } from "../git/index.ts";
+import type { TerminalManager } from "../terminal/manager.ts";
+import { TERMINAL_BODY_SCHEMAS, isTerminalHubCommand, prepareTerminalHubCommand } from "./terminal.ts";
 
 export interface AgentApiOptions {
   ledger: Pick<
     Ledger,
     | "hubCall"
+    | "resolveTerminalHubTarget"
     | "reconcileHubBranches"
     | "sessionRole"
     | "sessionWorkerKind"
@@ -80,6 +83,7 @@ export interface AgentApiOptions {
   ) => Promise<{ text: string; data: unknown }>;
   selfReload?: (input: { sessionId: SessionId; build: boolean; cancel?: boolean; status?: boolean }) => { text: string; data: unknown };
   selfReloadStatus?: () => SelfReloadStatus | undefined;
+  terminals?: () => TerminalManager | undefined;
   tokens: SessionTokens;
   logger?: boolean;
   log?: (line: string) => void;
@@ -391,6 +395,7 @@ const BODY_SCHEMAS: Record<HubCommand, object> = {
       summary: { type: "string", minLength: 1 },
     },
   },
+  ...TERMINAL_BODY_SCHEMAS,
 };
 
 const FIELD_KINDS: Partial<Record<HubCommand, Record<string, "path" | "name">>> = {
@@ -400,6 +405,7 @@ const FIELD_KINDS: Partial<Record<HubCommand, Record<string, "path" | "name">>> 
   "worker.start": { title: "name" },
   "schedule.add": { name: "name" },
   "schedule.edit": { name: "name" },
+  "terminal.run": { folder: "path" },
 };
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u;
 
@@ -427,6 +433,8 @@ const STRING_LIMITS: Partial<Record<HubCommand, Readonly<Record<string, HubLimit
   "graph.skip": { nodeKey: "step.key", reason: "graph.reason" },
   "graph.cancel": { reason: "graph.reason" },
   "graph.finish": { summary: "graph.finishSummary" },
+  "terminal.run": { folder: "project.folder", command: "terminal.input" },
+  "terminal.send": { text: "terminal.input" },
 };
 
 class HubError extends Error {
@@ -570,9 +578,18 @@ function createPreparation(opts: AgentApiOptions) {
   const probePrByUrl = opts.probePrByUrl ?? ((cwd: string, url: string) => defaultProbePrByUrl(cwd, url));
   const findTranscript = opts.findTranscript ?? ((ref: TranscriptRef) => vendorTranscriptPath(ref));
 
-  return async (sessionId: SessionId, command: HubCommand, body: Record<string, unknown>, signal: AbortSignal): Promise<HubCallContext> => {
+  return async (
+    sessionId: SessionId,
+    command: HubCommand,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+    stillAuthorized: () => boolean = () => true,
+  ): Promise<HubCallContext> => {
     const role = ledger.sessionRole(sessionId);
     if (role === null || !hubCommandAllowed(role, command, role === "worker" ? ledger.sessionWorkerKind?.(sessionId) : undefined)) return {};
+    if (isTerminalHubCommand(command)) {
+      return prepareTerminalHubCommand({ ledger, terminals: opts.terminals, stillAuthorized }, sessionId, command, body, signal);
+    }
     const reconcile = ledger.reconcileHubBranches?.(sessionId, command, body, signal);
     if (reconcile != null) await reconcile;
     if (signal.aborted) return {};
@@ -689,8 +706,8 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
     ]);
     clearTimeout(timer);
   });
-  const runPrepare = (sessionId: SessionId, command: HubCommand, body: Record<string, unknown>): Promise<HubCallContext | null> => {
-    const work = prepare(sessionId, command, body, closing.signal);
+  const runPrepare = (sessionId: SessionId, command: HubCommand, body: Record<string, unknown>, stillAuthorized: () => boolean): Promise<HubCallContext | null> => {
+    const work = prepare(sessionId, command, body, closing.signal, stillAuthorized);
     const settled = work.then(
       () => undefined,
       () => undefined,
@@ -777,7 +794,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       const stillAuthorized = () => tokens.resolve(auth.token) === auth.sessionId;
       // The token may be revoked while the body uploads, so check before preparing.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);
-      const context = await runPrepare(auth.sessionId, command, body);
+      const context = await runPrepare(auth.sessionId, command, body, stillAuthorized);
       if (context === null || closing.signal.aborted) return shuttingDown(reply);
       // Prepares (large copies, git probes) take time, so check the token again before calling the ledger.
       if (!stillAuthorized()) return fail(reply, "unauthorized", UNAUTHORIZED_MESSAGE);

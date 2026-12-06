@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WS_CHECK_SILENCE_MS, WS_HEARTBEAT_MS, WS_HEARTBEAT_TEXT, WS_STALE_MS, type WsServerMessage } from "../shared/index.ts";
 import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-stream.ts";
-import { checkConnections, openChangeStream, planSnapshotRecovery, reconnectDelay, type ChangeStreamConnection, type ConnectionStatus } from "./connection.ts";
+import { checkConnections, openChangeStream, parseServerMessage, planSnapshotRecovery, reconnectDelay, type ChangeStreamConnection, type ConnectionStatus } from "./connection.ts";
 import { FakeWebSocket, OTHER_BOOT_ID, TEST_BOOT_ID, healthChange, installFakeWebSocket, makeHealth } from "./test-utils.ts";
 
 let cursor: ChangeCursor = { bootId: TEST_BOOT_ID, seq: 0 };
@@ -91,6 +91,13 @@ describe("change stream connection scope", () => {
     const buffered = [5, 6, 9, 7, 10].map((seq) => healthChange(seq, makeHealth()));
     const plan = planSnapshotRecovery(live, { bootId: TEST_BOOT_ID, seq: 6 }, buffered);
     expect(plan).toEqual({ kind: "apply", changes: [buffered[2], buffered[3], buffered[4]] });
+  });
+
+  it("parses terminal.changed frames only for positive integer pmIds", () => {
+    expect(parseServerMessage(JSON.stringify({ type: "terminal.changed", pmId: 7 }))).toEqual({ type: "terminal.changed", pmId: 7 });
+    expect(parseServerMessage(JSON.stringify({ type: "terminal.changed", pmId: 0 }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: "terminal.changed", pmId: "7" }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ type: "terminal.changed" }))).toBeNull();
   });
 });
 

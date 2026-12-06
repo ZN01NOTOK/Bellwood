@@ -8,6 +8,7 @@ import { encodeChangeStreamQuery, type ChangeCursor } from "../shared/change-str
 import { ACCOUNT_QUERY_KEY, completedWorkKey, queryClient } from "./query-client.ts";
 import { LOCAL_DEVICE } from "./devices.ts";
 import { useDeviceReminders } from "./notify.ts";
+import { projectTerminalKey } from "./terminal-model.ts";
 import {
   FakeApi,
   FakeNotification,
@@ -91,6 +92,28 @@ describe("DeviceHub change stream recovery", () => {
     expect(socketsFor(REMOTE).at(-1)!.since).toBe(`${BOOT_B}:11`);
     local.hub.dispose();
     remote.hub.dispose();
+  });
+
+  it("invalidates cached project-terminal queries on terminal.changed and resync for both local and remote hubs", async () => {
+    installFakeWebSocket();
+    for (const device of [null, REMOTE] as const) {
+      const qc = new QueryClient();
+      qc.setQueryData(projectTerminalKey(device, 9), { terminals: [] });
+      const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+      const { hub } = await readyHub(device, makeSnapshot({ seq: 1, bootId: BOOT_A }), qc);
+      onTestFinished(() => hub.dispose());
+      const ws = socketsFor(device).at(-1)!;
+      ws.open();
+      ws.push({ type: "terminal.changed", pmId: 9 });
+      await vi.waitFor(() =>
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectTerminalKey(device, 9), exact: true }),
+      );
+      invalidateSpy.mockClear();
+      ws.push({ type: "resync" });
+      await vi.waitFor(() =>
+        expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: projectTerminalKey(device, 9), exact: true }),
+      );
+    }
   });
 
   it("fetches a full remote snapshot after resync and reconnects with its new boot even when its sequence is lower", async () => {

@@ -51,6 +51,10 @@ export function registerWsRoute(routes: FastifyInstance, c: UiCtx): void {
       const offAccount = c.opts.mesh.onChange(() => send({ type: "account.updated" }));
       onceClosed(socket, offAccount);
     }
+    if (c.opts.terminals) {
+      const offTerminals = c.opts.terminals.onChange((pmId) => send({ type: "terminal.changed", pmId }));
+      onceClosed(socket, offTerminals);
+    }
     attachPresence(c, socket, req);
     trackSocket(c, req, socket);
     keepAlive(socket, c.opts.wsHeartbeatMs);

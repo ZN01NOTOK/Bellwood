@@ -1339,4 +1339,180 @@ describe("PR #501 round-1 review regression tests", () => {
       await driver.shutdown();
     }
   });
+
+  it("passes --gemini-dir with filtered mcp_config.json when MCP servers are denied, preserves readonly flags and hooks, and wraps fail-closed errors as DriverError(spawn_failed)", async () => {
+    const root = tempDir("agy-driver-gdir-");
+    const fakeHome = join(root, "home");
+    const configDir = join(fakeHome, ".gemini", "config");
+    const cliDir = join(fakeHome, ".gemini", "antigravity-cli");
+    const dataDir = join(root, "data");
+    const stateDir = join(dataDir, "state");
+    const launchDir = join(stateDir, "launch", "29");
+    const projectDir = join(root, "proj");
+    for (const d of [configDir, cliDir, launchDir, projectDir]) mkdirSync(d, { recursive: true });
+    writeFileSync(
+      join(configDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { rea: { command: "rea" }, ok: { command: "ok" } } }),
+      "utf8",
+    );
+
+    const row = makeRow({ id: 29 as SessionId, cwd: projectDir });
+    const normalArgs = buildAgyAcpLaunchArgs({ row, files: makeLaunchFiles(launchDir), resume: false, executablePath: "agy" }, "/tmp/gdir");
+    expect(normalArgs).toEqual(["acp", "--sandbox=false", "--dangerously-skip-permissions", "--gemini-dir", "/tmp/gdir"]);
+
+    const roPolicy = buildReadonlyPolicy({
+      homeDir: fakeHome,
+      stateDir,
+      connectors: { deny: [], extraAllow: [], mountedServers: ["ok"] },
+    });
+    const roArgs = buildAgyAcpLaunchArgs(
+      { row, files: makeLaunchFiles(launchDir, { readonly: roPolicy }), resume: false, executablePath: "agy" },
+      "/tmp/gdir",
+    );
+    expect(roArgs).toEqual(["acp", "--sandbox=false", "--gemini-dir", "/tmp/gdir"]);
+    expect(roArgs).not.toContain("--dangerously-skip-permissions");
+
+    expect(
+      matchesAgyAcpStaleProcess(
+        "/usr/local/bin/agy acp --sandbox=false --gemini-dir /path/with space/agy-gemini",
+        row,
+        "/usr/local/bin/agy",
+      ),
+    ).toBe(true);
+
+    let capturedCmdArgs: string[] = [];
+    const { env } = makeFakeAcpEnv(root, { turns: [{ textChunks: ["ok"] }] });
+    const store = new MemorySessionStore();
+    store.add(row);
+    const events: DriverEvent[] = [];
+    const caps: SessionCapabilities = {
+      deny: { mcp: ["rea"], skills: [], connectors: [], plugins: [], pluginOf: { skills: {}, mcp: {} } },
+      allow: { skills: [], mcp: ["ok"] },
+    };
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      homeDir: fakeHome,
+      store,
+      prepareLaunch: async () => makeLaunchFiles(launchDir, { env, readonly: roPolicy, capabilities: caps }),
+      readonlySpawn: (base) => {
+        capturedCmdArgs = [...base.args];
+        return { ...base, osSandboxed: true };
+      },
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+    try {
+      const done = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "check gdir" });
+      await done;
+
+      const idx = capturedCmdArgs.indexOf("--gemini-dir");
+      expect(idx).toBeGreaterThan(-1);
+      const gdir = capturedCmdArgs[idx + 1]!;
+      expect(gdir).toBe(join(launchDir, "agy-gemini"));
+      expect(JSON.parse(readFileSync(join(gdir, "config", "mcp_config.json"), "utf8"))).toEqual({
+        mcpServers: { ok: { command: "ok" } },
+      });
+      const hooks = JSON.parse(readFileSync(join(launchDir, "agy-rules", ".agents", "hooks.json"), "utf8")) as Record<string, unknown>;
+      expect(hooks["bellwood-mcp-deny"]).toBeDefined();
+      expect(hooks["bellwood-readonly"]).toBeDefined();
+    } finally {
+      await driver.shutdown();
+    }
+
+    // Fail-closed prepareAgyGeminiDir error must reject cleanly as DriverError("spawn_failed") with no uncaught exception.
+    if (process.platform !== "win32") {
+      const badLaunch = join(stateDir, "launch", "30");
+      mkdirSync(badLaunch, { recursive: true });
+      const outside = join(root, "outside");
+      mkdirSync(outside, { recursive: true });
+      symlinkSync(outside, join(badLaunch, "agy-gemini"));
+
+      const store2 = new MemorySessionStore();
+      const row2 = makeRow({ id: 30 as SessionId, cwd: projectDir });
+      store2.add(row2);
+      const driver2 = createAgyDriver({
+        executablePath: FAKE_ACP_AGENT,
+        homeDir: fakeHome,
+        store: store2,
+        prepareLaunch: async () => makeLaunchFiles(badLaunch, { env, capabilities: caps }),
+        log: () => {},
+      });
+      try {
+        await expect(
+          driver2.send(row2.id, { messageIds: [1], source: "user", text: "must fail closed" }),
+        ).rejects.toMatchObject({ code: "spawn_failed", vendor: "agy" });
+      } finally {
+        await driver2.shutdown();
+      }
+    }
+  });
+
+  it("omits --gemini-dir when no MCP is denied, resolves case-insensitive userprofile on win32, and updates agy-gemini on capability relaunch", async () => {
+    const root = tempDir("agy-driver-gdir-relaunch-");
+    const fakeHome = join(root, "home");
+    const configDir = join(fakeHome, ".gemini", "config");
+    const cliDir = join(fakeHome, ".gemini", "antigravity-cli");
+    const stateDir = join(root, "data", "state");
+    const launchDir = join(stateDir, "launch", "31");
+    const projectDir = join(root, "proj");
+    for (const d of [configDir, cliDir, launchDir, projectDir]) mkdirSync(d, { recursive: true });
+    writeFileSync(
+      join(configDir, "mcp_config.json"),
+      JSON.stringify({ mcpServers: { rea: { command: "rea" }, ok: { command: "ok" } } }),
+      "utf8",
+    );
+
+    const { env } = makeFakeAcpEnv(root, {
+      turns: [{ textChunks: ["t1"] }, { textChunks: ["t2"] }],
+    });
+    const store = new MemorySessionStore();
+    const row = makeRow({ id: 31 as SessionId, cwd: projectDir });
+    store.add(row);
+    const events: DriverEvent[] = [];
+
+    let denyMcp: string[] = [];
+    let capFp = "cap-1";
+    const driver = createAgyDriver({
+      executablePath: FAKE_ACP_AGENT,
+      env: () => ({ userprofile: fakeHome }),
+      platform: "win32",
+      store,
+      prepareLaunch: async () => ({
+        ...makeLaunchFiles(launchDir, {
+          env,
+          ...(denyMcp.length > 0
+            ? {
+                capabilities: {
+                  deny: { mcp: denyMcp, skills: [], connectors: [], plugins: [], pluginOf: { skills: {}, mcp: {} } },
+                  allow: { skills: [], mcp: ["ok"] },
+                },
+              }
+            : {}),
+        }),
+        capabilityCheck: {
+          fingerprint: capFp,
+          currentFingerprint: async () => capFp,
+        },
+      }),
+      log: () => {},
+    });
+    driver.onEvent((_id, ev) => events.push(ev));
+    try {
+      const t1 = waitForEventCount(driver, events, "turn.ended", 1);
+      await driver.send(row.id, { messageIds: [1], source: "user", text: "first turn all allowed" });
+      await t1;
+      expect(existsSync(join(launchDir, "agy-gemini"))).toBe(false);
+
+      denyMcp = ["rea"];
+      capFp = "cap-2";
+      const t2 = waitForEventCount(driver, events, "turn.ended", 2);
+      await driver.send(row.id, { messageIds: [2], source: "user", text: "second turn with rea denied" });
+      await t2;
+      const mcpOut = JSON.parse(readFileSync(join(launchDir, "agy-gemini", "config", "mcp_config.json"), "utf8"));
+      expect(mcpOut).toEqual({ mcpServers: { ok: { command: "ok" } } });
+    } finally {
+      await driver.shutdown();
+    }
+  });
 });

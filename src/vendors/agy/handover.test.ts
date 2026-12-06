@@ -14,7 +14,8 @@ import { writeAgyPromptRules } from "./rules.ts";
 import { ForkUnsupportedError } from "../../daemon/handover/forker.ts";
 import type { ForkSource } from "../../daemon/handover/forker.ts";
 import { FORKERS } from "../../daemon/handover/forkers.ts";
-import { AGY_FORKERS, createAgyCopyForker } from "./handover.ts";
+import { AGY_FORKERS, buildAgyForkAcpArgs, createAgyCopyForker } from "./handover.ts";
+import { AGY_GEMINI_WORKSPACE_DIR } from "./gemini-dir.ts";
 import { isAlive } from "../../daemon/driver/process.ts";
 
 const SRC_ID = "11111111-2222-4333-8444-555555555555";
@@ -380,6 +381,27 @@ describe.skipIf(process.platform === "win32")("write over ACP", () => {
       expect(normalEnv).not.toContain(`${AGY_FORCE_FILE_TOKEN_STORAGE_ENV}=1`);
     } finally {
       rmSync(isolatedHome, { recursive: true, force: true });
+    }
+  });
+
+  it("原会话存在合法的 agy-gemini 隔离目录时，交接进程传 --gemini-dir 复用过滤配置", async () => {
+    expect(buildAgyForkAcpArgs()).toEqual(["acp", "--sandbox=false"]);
+    expect(buildAgyForkAcpArgs("/tmp/gdir")).toEqual(["acp", "--sandbox=false", "--gemini-dir", "/tmp/gdir"]);
+
+    feed();
+    const launchDir = realpathSync(mkdtempSync(join(tmpdir(), "agy-fork-gdir-")));
+    try {
+      const promptFile = join(launchDir, "prompt.md");
+      writeFileSync(promptFile, "提示词");
+      const gdir = join(launchDir, AGY_GEMINI_WORKSPACE_DIR);
+      mkdirSync(join(gdir, "config"), { recursive: true });
+      writeFileSync(join(gdir, "config", "mcp_config.json"), '{"mcpServers":{}}\n', "utf8");
+      const src = source({ launch: { promptFile, env: { REC: rec, PATH: process.env.PATH ?? "" }, fingerprint: "fp" } });
+      await forker().write(src, fakeHandle, "请写交接", signal());
+      const args = readFileSync(join(rec, "args"), "utf8").trim().split("\n");
+      expect(args).toEqual(["acp", "--sandbox=false", "--gemini-dir", gdir]);
+    } finally {
+      rmSync(launchDir, { recursive: true, force: true });
     }
   });
 });

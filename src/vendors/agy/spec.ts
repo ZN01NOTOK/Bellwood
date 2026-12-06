@@ -172,7 +172,7 @@ export default defineVendor({
     systemPrompt: "resident",
     // Hard links, because agy does not follow symlinked skills.
     skills: "native",
-    isolation: { skill: "shared", mcp: "tool_deny", connector: "shared" },
+    isolation: { skill: "shared", mcp: "session", connector: "shared" },
     // agy's terminal sandbox cannot nest inside the OS sandbox.
     ownSandboxOffArgs: ["--sandbox=false"],
   },

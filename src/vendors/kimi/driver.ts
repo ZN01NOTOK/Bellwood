@@ -1,6 +1,7 @@
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { LRUCache } from "lru-cache";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { classifyTurnErrorMessage } from "../../daemon/driver/base-driver.ts";
 import type { Driver } from "../../shared/index.ts";
@@ -13,7 +14,10 @@ import {
   type AcpPromptOutcomeCheck,
 } from "../_common/acp/index.ts";
 import {
+  KIMI_FALLBACK_CONFIG_MAX_BYTES,
+  KIMI_FALLBACK_HOMES_CACHE_MAX,
   KIMI_INTERRUPT_GRACE_MS,
+  KIMI_MAX_CREDENTIAL_ENTRIES,
   KIMI_MAX_SCANNED_WORKSPACES,
   KIMI_SHUTDOWN_GRACE_MS,
   KIMI_START_TIMEOUT_MS,
@@ -22,12 +26,26 @@ import {
   KIMI_WIRE_TAIL_BYTES,
 } from "./limits.ts";
 import { resolveKimiHome } from "./paths.ts";
+import { KIMI_HOME_ENV } from "./spec.ts";
 import { mergeEnvCaseAware } from "../../shared/paths.ts";
 
 const LAUNCH_ARGS = ["acp"] as const;
 
 // yolo skips per-tool approval round trips; read-only Workers rely on the outer OS sandbox like other os_sandbox vendors.
 const SESSION_MODE_ID = "yolo";
+const FALLBACK_READONLY_MODE_ID = "default";
+
+export const KIMI_WRITE_TOOL_NAMES: readonly string[] = [
+  "Write",
+  "Edit",
+  "WriteFile",
+  "StrReplaceFile",
+  "MultiEdit",
+  "NotebookEdit",
+  "DeleteFile",
+  "Agent",
+  "EnterPlanMode",
+];
 
 const READONLY_RUNTIME_SUBDIRS = ["sessions", "logs", "locks", "credentials"] as const;
 const READONLY_RUNTIME_FILES = ["session_index.jsonl"] as const;
@@ -116,20 +134,74 @@ export function classifyKimiTurnEnded(ended: KimiTurnEnded): { subtype: string; 
   return classifyTurnErrorMessage("kimi", message, "error_during_execution");
 }
 
+function findKimiWireInHomes(kimiHomes: readonly string[], sessionId: string): string | null {
+  for (const home of kimiHomes) {
+    const found = findKimiWire(join(home, "sessions"), sessionId);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+function copyBoundedRegularFile(src: string, dest: string): void {
+  try {
+    const st = statSync(src);
+    if (!st.isFile() || st.size > KIMI_FALLBACK_CONFIG_MAX_BYTES) return;
+    writeFileSync(dest, readFileSync(src), { mode: 0o600 });
+  } catch {
+  }
+}
+
+// Under Windows fusa_fallback, hiddenPaths cannot mask user-level MCP configs outside dataDir, so stage a clean KIMI_CODE_HOME.
+export function prepareKimiReadonlyFallbackHome(input: {
+  sourceKimiHome: string;
+  tmpDir: string;
+  platform?: NodeJS.Platform;
+}): string {
+  const platform = input.platform ?? process.platform;
+  const privateTmp = realpathSync.native(input.tmpDir);
+  if (!lstatSync(privateTmp).isDirectory()) {
+    throw new Error(`Session tmpDir is not a directory: ${privateTmp}`);
+  }
+  const stagedDir = join(privateTmp, "kimi-ro-home");
+  rmSync(stagedDir, { recursive: true, force: true });
+  mkdirSync(stagedDir, { recursive: true, mode: 0o700 });
+  if (platform !== "win32") chmodSync(stagedDir, 0o700);
+  for (const sub of READONLY_RUNTIME_SUBDIRS) {
+    mkdirSync(join(stagedDir, sub), { recursive: true, mode: 0o700 });
+  }
+  copyBoundedRegularFile(join(input.sourceKimiHome, "config.toml"), join(stagedDir, "config.toml"));
+  const srcCreds = join(input.sourceKimiHome, "credentials");
+  try {
+    const entries = readdirSync(srcCreds, { withFileTypes: true }).slice(0, KIMI_MAX_CREDENTIAL_ENTRIES);
+    for (const entry of entries) {
+      if (entry.name.toLowerCase() === "mcp") continue;
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      copyBoundedRegularFile(join(srcCreds, entry.name), join(stagedDir, "credentials", entry.name));
+    }
+  } catch {
+  }
+  return stagedDir;
+}
+
 // Kimi Code (2.5 to 2.7.1) resolves a failed non-auth turn with end_turn; wire.jsonl records the real outcome.
-export function createKimiPromptOutcomeWatch(kimiHome: string | (() => string)): NonNullable<AcpDriverConfig["watchPromptOutcome"]> {
-  const resolveSessionsDir = () => join(typeof kimiHome === "function" ? kimiHome() : kimiHome, "sessions");
+export function createKimiPromptOutcomeWatch(
+  kimiHome: string | (() => string | readonly string[]),
+): NonNullable<AcpDriverConfig["watchPromptOutcome"]> {
+  const resolveHomes = (): readonly string[] => {
+    const raw = typeof kimiHome === "function" ? kimiHome() : kimiHome;
+    return typeof raw === "string" ? [raw] : raw;
+  };
   return ({ sessionId }): AcpPromptOutcomeCheck | null => {
     if (!NATIVE_SESSION_ID.test(sessionId)) return null;
-    const sessionsDir = resolveSessionsDir();
-    const before = findKimiWire(sessionsDir, sessionId);
+    const homes = resolveHomes();
+    const before = findKimiWireInHomes(homes, sessionId);
     let startOffset = 0;
     try {
       if (before !== null) startOffset = statSync(before).size;
     } catch {
     }
     return async () => {
-      const wire = before ?? findKimiWire(sessionsDir, sessionId);
+      const wire = before ?? findKimiWireInHomes(resolveHomes(), sessionId);
       if (wire === null) return null;
       for (let poll = 0; poll < KIMI_TURN_OUTCOME_POLLS; poll++) {
         const ended = readKimiTurnEnded(wire, startOffset);
@@ -166,19 +238,41 @@ function realKimiHome(homeDir: string, env: Readonly<Record<string, string | und
 export function createKimiDriver(options: AcpDriverOptions): Driver {
   const resolveEnv = (): NodeJS.ProcessEnv =>
     mergeEnvCaseAware(process.env, typeof options.env === "function" ? options.env() : options.env);
+  const platform = options.platform ?? process.platform;
+  const stagedFallbackHomes = new LRUCache<string, true>({ max: KIMI_FALLBACK_HOMES_CACHE_MAX });
   const config: AcpDriverConfig = {
     vendor: "kimi",
     launchArgs: LAUNCH_ARGS,
+    launchEnv: (ctx): Record<string, string> => {
+      if (ctx.files.readonly !== undefined && ctx.readonlyMode === "fusa_fallback" && ctx.files.tmpDir) {
+        const staged = prepareKimiReadonlyFallbackHome({
+          sourceKimiHome: resolveKimiHome(undefined, resolveEnv()),
+          tmpDir: ctx.files.tmpDir,
+          platform,
+        });
+        stagedFallbackHomes.set(staged, true);
+        return { [KIMI_HOME_ENV]: staged };
+      }
+      return {};
+    },
     // authenticate only re-checks the stored token; a missing login fails session/new with AUTH_REQUIRED.
     authenticate: { enabled: false },
     continuation: { mode: "auto", swallowReplayOnLoad: true, fallbackToNewOnFailure: true },
-    session: { defaultModeId: SESSION_MODE_ID },
+    session: {
+      defaultModeId: (ctx) =>
+        ctx.files.readonly !== undefined && ctx.readonlyMode === "fusa_fallback"
+          ? FALLBACK_READONLY_MODE_ID
+          : SESSION_MODE_ID,
+    },
     configOptions: {
       modelOptionIds: ["model"],
       effortOptionIds: ["thinking"],
       resolveModelValue: resolveKimiModelValue,
     },
-    permissions: { decide: decideKimiPermission },
+    permissions: {
+      writeToolNames: KIMI_WRITE_TOOL_NAMES,
+      decide: decideKimiPermission,
+    },
     readonlySandbox: {
       writableDirs: (homeDir) => {
         const dirs = READONLY_RUNTIME_SUBDIRS.map((sub) => join(realKimiHome(homeDir, resolveEnv()), sub));
@@ -194,7 +288,10 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
       shutdownGraceMs: KIMI_SHUTDOWN_GRACE_MS,
       interruptGraceMs: KIMI_INTERRUPT_GRACE_MS,
     },
-    watchPromptOutcome: createKimiPromptOutcomeWatch(() => resolveKimiHome(undefined, resolveEnv())),
+    watchPromptOutcome: createKimiPromptOutcomeWatch(() => [
+      ...[...stagedFallbackHomes.keys()].reverse(),
+      resolveKimiHome(undefined, resolveEnv()),
+    ]),
   };
   return createAcpDriver(config, options);
 }

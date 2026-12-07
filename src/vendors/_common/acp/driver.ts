@@ -18,7 +18,9 @@ import { signalChild } from "../../../daemon/driver/process.ts";
 import { readonlySandboxUnavailableError } from "../../../daemon/driver/kernel-readonly.ts";
 import {
   spawnInWriteScope,
+  win32MxcReadonlyAvailable,
   wrapInReadonlyOsSandbox,
+  type ReadonlyEnforcementMode,
   type ReadonlySandboxInput,
   type ScopedSpawn,
   type SpawnCommand,
@@ -105,7 +107,9 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     this.#host = this.#createHost();
     this.#executablePath = executablePath;
     this.#platform = platform ?? process.platform;
-    this.#readonlySpawn = readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
+    this.#readonlySpawn =
+      readonlySpawn ??
+      ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform, { allowWin32FusaFallback: true }));
   }
 
   #resolveExecutablePath(): string {
@@ -538,7 +542,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     st: AcpSessionState,
     launchCtx: AcpLaunchContext,
     rawLaunchArgs: string[],
-  ): Promise<{ spawnCmd: string; spawnArgs: string[]; extraEnv: Record<string, string> }> {
+  ): Promise<{ spawnCmd: string; spawnArgs: string[]; extraEnv: Record<string, string>; readonlyMode?: ReadonlyEnforcementMode }> {
     const { files, executablePath: exePath } = launchCtx;
     const extraEnv: Record<string, string> = { ...files.env, ...(this.#config.launchEnv?.(launchCtx) ?? {}) };
     if (!files.readonly) {
@@ -559,30 +563,48 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       input,
     );
     if (!wrapped.osSandboxed) {
-      throw readonlySandboxUnavailableError(this.vendor, this.#platform);
+      throw readonlySandboxUnavailableError(this.vendor, this.#platform, { fusaFallback: true });
     }
+    const effectiveReadonlyMode = wrapped.readonlyMode ?? launchCtx.readonlyMode;
     extraEnv.TMPDIR = input.tmpDir;
     if (this.#platform === "win32") {
       extraEnv.TEMP = input.tmpDir;
       extraEnv.TMP = input.tmpDir;
     }
-    return { spawnCmd: wrapped.command, spawnArgs: wrapped.args, extraEnv };
+    return {
+      spawnCmd: wrapped.command,
+      spawnArgs: wrapped.args,
+      extraEnv,
+      ...(effectiveReadonlyMode === undefined ? {} : { readonlyMode: effectiveReadonlyMode }),
+    };
   }
 
   async #spawn(st: AcpSessionState, resume: boolean, prepared: LaunchFiles | null): Promise<AcpProc> {
     const { row, files } = await this.resolveLaunchFiles(st, prepared);
     const exePath = this.#resolveExecutablePath();
+    const initialReadonlyMode: ReadonlyEnforcementMode | undefined =
+      files.readonly === undefined
+        ? undefined
+        : this.#platform === "win32"
+          ? (win32MxcReadonlyAvailable() ? "mxc" : "fusa_fallback")
+          : "native";
     const launchCtx: AcpLaunchContext = {
       row,
       files,
       resume,
       executablePath: exePath,
+      ...(initialReadonlyMode === undefined ? {} : { readonlyMode: initialReadonlyMode }),
     };
     const rawLaunchArgs =
       typeof this.#config.launchArgs === "function"
         ? [...this.#config.launchArgs(launchCtx)]
         : [...this.#config.launchArgs];
-    const { spawnCmd, spawnArgs, extraEnv } = await this.#wrapLaunch(st, launchCtx, [...checklistLaunchArgs(vendorSpec(this.vendor)), ...rawLaunchArgs]);
+    const { spawnCmd, spawnArgs, extraEnv, readonlyMode } = await this.#wrapLaunch(
+      st,
+      launchCtx,
+      [...checklistLaunchArgs(vendorSpec(this.vendor)), ...rawLaunchArgs],
+    );
+    if (readonlyMode !== undefined) launchCtx.readonlyMode = readonlyMode;
     this.assertRunning();
     this.assertNotEnded(st);
 
@@ -622,6 +644,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
       streamEnded: false,
       processScope: randomUUID(),
       readonlyPolicy: files.readonly ?? null,
+      ...(readonlyMode === undefined ? {} : { readonlyMode }),
       initResponse: null,
       acpSessionId: null,
       modes: null,

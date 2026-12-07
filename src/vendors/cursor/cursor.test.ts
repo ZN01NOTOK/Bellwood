@@ -845,9 +845,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const ended = await h.waitForTurnEnd(1);
       expect(ended.ok).toBe(true);
 
-      // 验证 ownSandboxOffArgs（--sandbox disabled）排在 --trust --approve-mcps acp 之前
+      // Readonly launch drops --approve-mcps and places --sandbox disabled before --trust acp.
       expect(capturedBase).not.toBeNull();
-      expect(capturedBase!.args).toEqual(["--sandbox", "disabled", "--trust", "--approve-mcps", "acp"]);
+      expect(capturedBase!.args).toEqual(["--sandbox", "disabled", "--trust", "acp"]);
       // ~/.cursor 在沙箱里只读，cursor-agent 启动就要写 projects/：起进程前先建好并放行，配置文件不放行
       expect(capturedInput).not.toBeNull();
       expect(capturedInput!.writableDirs).toEqual(expect.arrayContaining(runtimeDirs));

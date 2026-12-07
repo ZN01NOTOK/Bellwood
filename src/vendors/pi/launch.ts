@@ -128,7 +128,9 @@ export async function preparePiLaunch(
   }
 
   const home = realpathSync(deps.homeDir ?? homedir());
-  const wrap = deps.readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, platform));
+  const wrap =
+    deps.readonlySpawn ??
+    ((base, input) => wrapInReadonlyOsSandbox(base, input, platform, { allowWin32FusaFallback: true }));
   const privateTmp = realpathSync(effectiveFiles.tmpDir);
   const blockedWriteDirs = [row.cwd, ...row.addDirs];
   const staged = preparePiReadonlyAgentDir({
@@ -151,7 +153,7 @@ export async function preparePiLaunch(
   );
   if (!launch.osSandboxed) {
     rmSync(staged.agentDir, { recursive: true, force: true });
-    throw readonlySandboxUnavailableError("pi", platform);
+    throw readonlySandboxUnavailableError("pi", platform, { fusaFallback: true });
   }
   setEnvValue(childEnv, "PI_CODING_AGENT_DIR", staged.agentDir);
   if (staged.sessionDirEnv !== undefined) {

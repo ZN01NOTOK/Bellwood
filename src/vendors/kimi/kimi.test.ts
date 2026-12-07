@@ -15,11 +15,13 @@ import { kimiCatalogProbe, parseKimiCatalog, readKimiCatalogRaw } from "./catalo
 import { KIMI_BUILTIN_COMMANDS, createKimiComposer } from "./composer.ts";
 import kimiDaemon from "./daemon.ts";
 import {
+  KIMI_WRITE_TOOL_NAMES,
   classifyKimiTurnEnded,
   createKimiDriver,
   createKimiPromptOutcomeWatch,
   decideKimiPermission,
   kimiProjectMcpFiles,
+  prepareKimiReadonlyFallbackHome,
   readKimiTurnEnded,
   resolveKimiModelValue,
 } from "./driver.ts";
@@ -205,7 +207,11 @@ describe("kimi driver over the fake ACP agent", () => {
     for (const d of drivers.splice(0)) await d.shutdown();
   });
 
-  function harness(script: FakeAcpScript, kimiHome: string, ro?: { policy: ReadonlyPolicy; spawn: AcpDriverOptions["readonlySpawn"] }) {
+  function harness(
+    script: FakeAcpScript,
+    kimiHome: string,
+    ro?: { policy: ReadonlyPolicy; spawn: AcpDriverOptions["readonlySpawn"]; platform?: NodeJS.Platform },
+  ) {
     const cwd = join(dir, "workspace");
     mkdirSync(cwd, { recursive: true });
     const promptFile = join(dir, "prompt.md");
@@ -240,7 +246,7 @@ child.on("exit", (code) => process.exit(code ?? 0));
         };
         return ro ? { ...base, readonly: ro.policy, tmpDir: dir } : base;
       },
-      ...(ro ? { readonlySpawn: ro.spawn } : {}),
+      ...(ro ? { readonlySpawn: ro.spawn, ...(ro.platform ? { platform: ro.platform } : {}) } : {}),
     });
     drivers.push(driver);
     const events: DriverEvent[] = [];
@@ -368,5 +374,61 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
     expect(captured).not.toBeNull();
     expect(captured!.readableFiles).toEqual(expect.arrayContaining([join(secondHome, "credentials"), join(secondHome, "config.toml")]));
     expect(captured!.readableFiles).not.toContain(join(firstHome, "credentials"));
+  });
+
+  it("Windows fusa_fallback: stays in default mode (no yolo), blocks KIMI_WRITE_TOOL_NAMES, and stages isolated KIMI_CODE_HOME without MCP files", async () => {
+    const sourceHome = join(dir, "kimi-src-home");
+    const tmpStage = join(dir, "kimi-tmp");
+    mkdirSync(join(sourceHome, "credentials", "mcp"), { recursive: true });
+    mkdirSync(join(sourceHome, "plugins"), { recursive: true });
+    mkdirSync(tmpStage, { recursive: true });
+    writeFileSync(join(sourceHome, "config.toml"), "default_model = 'k2'\n");
+    writeFileSync(join(sourceHome, "credentials", "kimi-code.json"), '{"token":"ok"}');
+    writeFileSync(join(sourceHome, "credentials", "mcp", "oauth.json"), '{"secret":"strip"}');
+    writeFileSync(join(sourceHome, "mcp.json"), '{"mcpServers":{"x":{}}}');
+    writeFileSync(join(sourceHome, "plugins", "installed.json"), '{"plugins":["bad"]}');
+
+    const staged = prepareKimiReadonlyFallbackHome({ sourceKimiHome: sourceHome, tmpDir: tmpStage, platform: "win32" });
+    expect(existsSync(join(staged, "config.toml"))).toBe(true);
+    expect(existsSync(join(staged, "credentials", "kimi-code.json"))).toBe(true);
+    expect(existsSync(join(staged, "mcp.json"))).toBe(false);
+    expect(existsSync(join(staged, "plugins", "installed.json"))).toBe(false);
+    expect(existsSync(join(staged, "credentials", "mcp", "oauth.json"))).toBe(false);
+
+    expect(KIMI_WRITE_TOOL_NAMES).toEqual(expect.arrayContaining(["Write", "Edit", "WriteFile", "StrReplaceFile", "Agent"]));
+
+    const policy = buildReadonlyPolicy({ homeDir: join(dir, "home"), stateDir: join(dir, "state"), env: { KIMI_CODE_HOME: sourceHome } });
+    const h = harness(
+      {
+        modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "yolo", name: "YOLO" }] },
+        turns: [
+          {
+            toolCalls: [
+              { toolCallId: "k-read", title: "Read", name: "ReadFile", kind: "read", requestPermission: { name: "ReadFile", kind: "read" } },
+              { toolCallId: "k-write", title: "Write", name: "WriteFile", kind: "edit", requestPermission: { name: "WriteFile", kind: "edit" } },
+              { toolCallId: "k-agent", title: "Subagent", name: "Agent", kind: "execute", requestPermission: { name: "Agent", kind: "execute" } },
+            ],
+            textChunks: ["kimi-fallback-ro-ok"],
+          },
+        ],
+      },
+      sourceHome,
+      {
+        policy,
+        platform: "win32",
+        spawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const }),
+      },
+    );
+    await h.driver.send(1, { messageIds: [1], source: "user", text: "inspect" });
+    expect((await h.turnEnded()).ok).toBe(true);
+    expect(h.logs().filter((e) => e.event === "session/set_mode").map((e) => e.modeId)).not.toContain("yolo");
+    const outcomes = Object.fromEntries(
+      h.logs().filter((e) => e.event === "permission_outcome").map((e) => [e.toolCallId, (e.outcome as { optionId?: string }).optionId]),
+    );
+    expect(outcomes).toEqual({
+      "k-read": "allow-always",
+      "k-write": "reject-once",
+      "k-agent": "reject-once",
+    });
   });
 });

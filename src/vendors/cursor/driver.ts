@@ -27,6 +27,7 @@ import {
 } from "./limits.ts";
 
 const LAUNCH_ARGS = ["--trust", "--approve-mcps", "acp"] as const;
+const READONLY_LAUNCH_ARGS = ["--trust", "acp"] as const;
 const CURSOR_READONLY_RUNTIME_SUBDIRS = ["acp-sessions", "chats", "projects", "ai-tracking", "logs"] as const;
 const CURSOR_STANDALONE_QUOTA_MAX_CHARS = 240;
 const CURSOR_UPGRADE_PLAN_RE = /\bupgrade your plan to continue\b/i;
@@ -131,17 +132,19 @@ export interface CursorDriverOptions extends DriverOptions {
   platform?: AcpDriverOptions["platform"];
 }
 
-// A user's own cursor-agent acp lacks --trust and --approve-mcps, so a reused PID is never killed.
+// A user's own cursor-agent acp lacks --trust paired with --approve-mcps or --sandbox disabled, so a reused PID is never killed.
 export function isFusaCursorAcpCommand(psArgs: string, executablePath: string): boolean {
   const tokens = psArgs.trim().split(/\s+/u);
   const exeBase = basename(executablePath);
   const hasBinary = tokens.some((t) => t === executablePath || basename(t) === exeBase || basename(t) === cursorSpec.cli.command);
-  return hasBinary && tokens.at(-1) === "acp" && tokens.includes("--trust") && tokens.includes("--approve-mcps");
+  const hasApproveMcps = tokens.includes("--approve-mcps");
+  const hasDisabledSandbox = tokens.some((t, i) => t === "--sandbox" && tokens[i + 1] === "disabled");
+  return hasBinary && tokens.at(-1) === "acp" && tokens.includes("--trust") && (hasApproveMcps || hasDisabledSandbox);
 }
 
 const cursorAcpConfig: AcpDriverConfig = {
   vendor: "cursor",
-  launchArgs: LAUNCH_ARGS,
+  launchArgs: (ctx) => (ctx.files.readonly !== undefined ? READONLY_LAUNCH_ARGS : LAUNCH_ARGS),
   // Logged-in sessions can skip the 6-8s authenticate call.
   authenticate: {
     enabled: false,

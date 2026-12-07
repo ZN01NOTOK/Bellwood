@@ -31,6 +31,11 @@ export const DEEPSEEK_SANDBOX_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[]
   { id: "permission", config: { defaultPreset: "danger-full-access" } },
 ];
 
+// Without full-disk MXC on Windows, keep approval/permission active so write tools route through ACP decideAcpPermission.
+export const DEEPSEEK_FUSA_FALLBACK_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[] = [
+  { id: "sandbox-policy", config: { mode: "danger-full-access" } },
+];
+
 export const DEEPSEEK_DEFAULT_PROVIDER = "deepseek-official";
 
 const DEEPSEEK_PROFILE = "acp";
@@ -87,8 +92,11 @@ export function buildDeepSeekSkillsPatch(skillsDir: string): readonly DeepSeekCo
   return [{ id: "skill-filesystem", config: { customSkillDirs: [skillsDir] } }];
 }
 
-export function buildDeepSeekPatchSettings(): string {
-  return `${JSON.stringify(DEEPSEEK_SANDBOX_PATCH_ENTRIES, null, 2)}\n`;
+export function buildDeepSeekPatchSettings(options?: { fusaFallbackReadonly?: boolean }): string {
+  const entries = options?.fusaFallbackReadonly
+    ? DEEPSEEK_FUSA_FALLBACK_PATCH_ENTRIES
+    : DEEPSEEK_SANDBOX_PATCH_ENTRIES;
+  return `${JSON.stringify(entries, null, 2)}\n`;
 }
 
 export function parseDeepSeekModelSpec(rawModel: string): { provider: string; model: string; explicitProvider: boolean } {
@@ -254,10 +262,14 @@ function readPromptFile(promptFile: string): string {
 
 function buildDeepSeekLaunchArgs(ctx: AcpLaunchContext): string[] {
   const launchDir = launchDirOf(ctx.files);
-  let sandboxPatchPath = ctx.files.settingsFile;
+  const fusaFallbackReadonly = ctx.files.readonly !== undefined && ctx.readonlyMode === "fusa_fallback";
+  let sandboxPatchPath = fusaFallbackReadonly ? undefined : ctx.files.settingsFile;
   if (!sandboxPatchPath) {
-    sandboxPatchPath = join(launchDir, "dsh-sandbox.patch.json");
-    writeFileSync(sandboxPatchPath, buildDeepSeekPatchSettings(), "utf8");
+    sandboxPatchPath = join(
+      launchDir,
+      fusaFallbackReadonly ? "dsh-sandbox-readonly-fallback.patch.json" : "dsh-sandbox.patch.json",
+    );
+    writeFileSync(sandboxPatchPath, buildDeepSeekPatchSettings({ fusaFallbackReadonly }), { encoding: "utf8", mode: 0o600 });
   }
   const args = ["--profile", DEEPSEEK_PROFILE, "--patch", sandboxPatchPath];
   const promptPatch = buildDeepSeekSystemPromptPatch(readPromptFile(ctx.files.promptFile));

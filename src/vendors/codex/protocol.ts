@@ -22,6 +22,7 @@ import {
 } from "../../shared/index.ts";
 import { isWindowsNamedPipe } from "../../shared/paths.ts";
 import { runPs } from "../../daemon/driver/process.ts";
+import type { ReadonlyEnforcementMode } from "../../daemon/driver/write-scope.ts";
 import { codexCapabilityArgs } from "./capabilities.ts";
 
 
@@ -59,7 +60,8 @@ export interface CodexPluginMcp {
   disabled: ReadonlySet<string>;
 }
 
-export type CodexThreadSandbox = "workspace-write" | "danger-full-access";
+export type CodexThreadSandbox = "read-only" | "workspace-write" | "danger-full-access";
+export type CodexApprovalPolicy = "on-request" | "untrusted";
 
 export interface CodexLaunchConfig {
   pluginMcp: CodexPluginMcp | null;
@@ -69,6 +71,7 @@ export interface CodexLaunchConfig {
   readonly: boolean;
   readonlyPolicy: ReadonlyPolicy | null;
   sandbox: CodexThreadSandbox | null;
+  approvalPolicy: CodexApprovalPolicy;
   config: Record<string, unknown>;
   skillRoots: string[];
 }
@@ -116,6 +119,7 @@ export function buildInitializedNotification(): string {
 
 export interface CodexReadonlyConfigOptions {
   outerReadonlySandbox?: boolean;
+  readonlyMode?: ReadonlyEnforcementMode;
   platform?: NodeJS.Platform;
 }
 
@@ -126,6 +130,8 @@ export function readCodexLaunchConfig(
   const developerInstructions = existsSync(files.promptFile) ? readFileSync(files.promptFile, "utf8") : "";
   const readonly = files.readonly !== undefined;
   const outerReadonlySandbox = readonly && (options?.outerReadonlySandbox ?? false);
+  const fusaFallbackReadonly = outerReadonlySandbox && options?.readonlyMode === "fusa_fallback";
+  const mxcBridged = outerReadonlySandbox && !fusaFallbackReadonly;
   const config: Record<string, unknown> = {
     "shell_environment_policy.inherit": "all",
   };
@@ -133,7 +139,7 @@ export function readCodexLaunchConfig(
     // Inside Windows MXC, mxc-runner rewrites named-pipe HUB_SOCK to a loopback TCP bridge; avoid clobbering it.
     const shellEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(files.env)) {
-      if (outerReadonlySandbox && k.toLowerCase() === ENV_HUB_SOCK.toLowerCase() && isWindowsNamedPipe(v)) continue;
+      if (mxcBridged && k.toLowerCase() === ENV_HUB_SOCK.toLowerCase() && isWindowsNamedPipe(v)) continue;
       shellEnv[k] = v;
     }
     if (Object.keys(shellEnv).length > 0) {
@@ -145,6 +151,7 @@ export function readCodexLaunchConfig(
       config,
       codexReadonlyConfig(files.readonly, {
         outerReadonlySandbox,
+        ...(options?.readonlyMode === undefined ? {} : { readonlyMode: options.readonlyMode }),
         ...(options?.platform === undefined ? {} : { platform: options.platform }),
       }),
     );
@@ -155,7 +162,12 @@ export function readCodexLaunchConfig(
     developerInstructions,
     readonly,
     readonlyPolicy: files.readonly ?? null,
-    sandbox: readonly ? (outerReadonlySandbox ? "danger-full-access" : null) : files.writeScope === undefined ? "danger-full-access" : "workspace-write",
+    sandbox: readonly
+      ? (fusaFallbackReadonly ? "read-only" : outerReadonlySandbox ? "danger-full-access" : null)
+      : files.writeScope === undefined
+        ? "danger-full-access"
+        : "workspace-write",
+    approvalPolicy: fusaFallbackReadonly ? "untrusted" : "on-request",
     config,
     skillRoots: files.skillsDir ? [files.skillsDir] : [],
   };
@@ -322,7 +334,7 @@ export function buildThreadStartRequest(
       model: session.model ?? undefined,
       developerInstructions: launch.developerInstructions,
       sandbox: launch.sandbox ?? undefined,
-      approvalPolicy: "on-request",
+      approvalPolicy: launch.approvalPolicy,
       config: threadConfig(launch),
     },
   });
@@ -343,7 +355,7 @@ export function buildThreadResumeRequest(
       model: session.model ?? undefined,
       developerInstructions: launch.developerInstructions,
       sandbox: launch.sandbox ?? undefined,
-      approvalPolicy: "on-request",
+      approvalPolicy: launch.approvalPolicy,
       config: threadConfig(launch),
     },
   });
@@ -388,6 +400,7 @@ export function buildTurnStartRequest(
     readonly: boolean;
     writeScope?: WriteBounds | null;
     osSandboxed?: boolean;
+    approvalPolicy?: CodexApprovalPolicy;
   },
 ): string {
   return serializeJsonRpcLine({
@@ -401,6 +414,7 @@ export function buildTurnStartRequest(
       model: params.session.model ?? undefined,
       effort: params.session.effort ?? undefined,
       summary: "detailed",
+      ...(params.approvalPolicy === undefined ? {} : { approvalPolicy: params.approvalPolicy }),
       sandboxPolicy: buildSandboxPolicy(params.session, params.readonly, params.writeScope ?? null, params.osSandboxed ?? false) ?? undefined,
     },
   });
@@ -780,13 +794,16 @@ export function exhaustCodexRateLimitOnTurnError(current: RateLimitInfo | null, 
 
 export interface CodexApprovalContext {
   readonly: boolean;
+  readonlyMode?: ReadonlyEnforcementMode;
   writeScope: WriteBounds | null;
   cwd: string;
 }
 
 // codex only asks for commands escalating out of its sandbox, and approved ones run unsandboxed, so enforce the write scope here.
 export function decideCommandApproval(params: Record<string, unknown>, context: CodexApprovalContext): CodexApprovalDecision {
-  if (context.readonly) return "decline";
+  if (context.readonly) {
+    return context.readonlyMode === "fusa_fallback" ? "accept" : "decline";
+  }
   const scope = context.writeScope;
   if (scope !== null) {
     const effectiveCwd = typeof params.cwd === "string" && params.cwd.trim() !== "" ? params.cwd : context.cwd;

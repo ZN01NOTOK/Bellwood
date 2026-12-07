@@ -425,11 +425,13 @@ export class ClaudeDriver extends BaseSessionDriver<Proc, Batch, SessionState> {
         ...(files.readonly.dataDirScope ? { dataDirScope: files.readonly.dataDirScope } : {}),
         ...(files.readonly.isolatedReadDir ? { isolatedReadDir: files.readonly.isolatedReadDir } : {}),
       };
-      const wrap = this.#readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
+      const wrap =
+        this.#readonlySpawn ??
+        ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform, { allowWin32FusaFallback: true }));
       const exePath = this.#resolveClaudePath();
       launch = wrap({ command: exePath, args: claudeArgs }, roInput);
       if (!launch.osSandboxed) {
-        throw readonlySandboxUnavailableError("claude", this.#platform);
+        throw readonlySandboxUnavailableError("claude", this.#platform, { fusaFallback: true });
       }
       childEnv = { ...childEnv, TMPDIR: privateTmp, TEMP: privateTmp, TMP: privateTmp };
     } else {

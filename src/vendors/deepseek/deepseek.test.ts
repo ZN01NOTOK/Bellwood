@@ -891,6 +891,72 @@ rl.on("line", (line) => {
     expect(DEEPSEEK_WRITE_TOOL_NAMES).not.toContain("pwsh");
   });
 
+  it("Windows fusa_fallback 只读：撤销无条件 approval=never 与 permission=danger-full-access，仅保留 sandbox-policy 并在 ACP 权限层拦截写工具", async () => {
+    let capturedArgs: string[] = [];
+    const h = track(
+      makeDeepSeekHarness({
+        driverOptions: {
+          platform: "win32",
+          readonlySpawn: (base) => {
+            capturedArgs = [...base.args];
+            return { ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const };
+          },
+        },
+        script: {
+          turns: [
+            {
+              toolCalls: [
+                {
+                  toolCallId: "fb-read",
+                  title: "Read file",
+                  name: "read",
+                  kind: "read",
+                  requestPermission: { name: "read", kind: "read" },
+                },
+                {
+                  toolCallId: "fb-write",
+                  title: "Write file",
+                  name: "write",
+                  kind: "edit",
+                  requestPermission: { name: "write", kind: "edit" },
+                },
+              ],
+              textChunks: ["fallback-ro-done"],
+            },
+          ],
+        },
+      }),
+    );
+
+    const basePolicy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: join(h.dir, "ro-state") });
+    h.setReadonly(basePolicy);
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [23 as never], source: "user", text: "fusa fallback ro" });
+    await h.waitFor("turn.ended");
+
+    const launchDir = h.launchDirOf(row.id);
+    const fallbackPatchPath = join(launchDir, "dsh-sandbox-readonly-fallback.patch.json");
+    expect(capturedArgs).toContain(fallbackPatchPath);
+    expect(capturedArgs).not.toContain(join(launchDir, "settings.json"));
+
+    const patchEntries = JSON.parse(readFileSync(fallbackPatchPath, "utf8")) as Array<{ id: string; config: Record<string, unknown> }>;
+    const serialized = JSON.stringify(patchEntries);
+    expect(serialized).not.toContain('"approval"');
+    expect(serialized).not.toContain('"permission"');
+    expect(serialized).toContain('"sandbox-policy"');
+
+    const outcomes = Object.fromEntries(
+      h
+        .logs()
+        .filter((e) => e.event === "permission_outcome")
+        .map((e) => [e.toolCallId, (e.outcome as { optionId?: string }).optionId]),
+    );
+    expect(outcomes).toEqual({
+      "fb-read": "allow-always",
+      "fb-write": "reject-once",
+    });
+  });
+
   it("V-02: dsh-readonly-state 放在独立 tmpDir（位于 <dataDir> 外），经 Windows MXC 策略过滤后仍保留在 readwritePaths", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-hub-dsh-mxc-")));
     try {

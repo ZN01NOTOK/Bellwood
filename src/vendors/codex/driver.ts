@@ -310,6 +310,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       readonly: proc.readonly,
       writeScope: proc.writeScope,
       osSandboxed: proc.osSandboxed,
+      ...(proc.launchConfig.approvalPolicy === "untrusted" ? { approvalPolicy: proc.launchConfig.approvalPolicy } : {}),
     });
     await new Promise<void>((resolve) => {
       proc.child.stdin.write(line + "\n", (err) => {
@@ -422,10 +423,12 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
         platform: this.#platform,
         homeDir: this.#homeDir,
       });
-      const wrap = this.#readonlySpawn ?? ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform));
+      const wrap =
+        this.#readonlySpawn ??
+        ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform, { allowWin32FusaFallback: true }));
       launch = wrap(baseSpawn, roInput);
       if (!launch.osSandboxed) {
-        throw readonlySandboxUnavailableError("codex", this.#platform);
+        throw readonlySandboxUnavailableError("codex", this.#platform, { fusaFallback: true });
       }
       childEnv = { ...childEnv, TMPDIR: roInput.tmpDir, TEMP: roInput.tmpDir, TMP: roInput.tmpDir };
     } else {
@@ -438,7 +441,11 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
 
     const launchConfig = readCodexLaunchConfig(
       { ...files, env: childEnv },
-      { outerReadonlySandbox, platform: this.#platform },
+      {
+        outerReadonlySandbox,
+        ...(launch.readonlyMode ? { readonlyMode: launch.readonlyMode } : {}),
+        platform: this.#platform,
+      },
     );
     this.assertRunning();
     this.assertNotEnded(st);
@@ -460,6 +467,7 @@ export class CodexDriver extends VendorSessionDriver<Proc, Batch, SessionState> 
       launchConfig,
       defaultModel,
       readonly: launchConfig.readonly,
+      ...(launch.readonlyMode ? { readonlyMode: launch.readonlyMode } : {}),
       writeScope: files.writeScope ?? null,
       osSandboxed: launch.osSandboxed,
       fileChangePaths: new Map(),

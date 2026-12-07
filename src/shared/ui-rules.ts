@@ -1,0 +1,308 @@
+import { RADII_PX, STROKE_PX, TYPE_SCALE_REM } from "./ui-tokens.ts";
+
+export type UiRuleCategory =
+  | "invariants"
+  | "foundations"
+  | "layout"
+  | "containment"
+  | "controls"
+  | "patterns"
+  | "a11y"
+  | "copy";
+
+export type RubricPrincipleId =
+  | "S1"
+  | "S2"
+  | "S3"
+  | "S4"
+  | "S5"
+  | "S6"
+  | "A1"
+  | "A2"
+  | "A3"
+  | "A4"
+  | "A5"
+  | "A6"
+  | "A7"
+  | "A8"
+  | "U1"
+  | "U2"
+  | "U3"
+  | "U4"
+  | "U5"
+  | "U6"
+  | "U7"
+  | "U8";
+
+export type UiRuleEnforcement =
+  | { readonly kind: "unit-guard"; readonly guard: string }
+  | { readonly kind: "machine-check"; readonly checkId: string }
+  | { readonly kind: "visual-rubric"; readonly principleId: RubricPrincipleId };
+
+export interface UiRule {
+  readonly id: `ui:${string}`;
+  readonly category: UiRuleCategory;
+  readonly rule: string;
+  readonly whenToUse: readonly string[];
+  readonly neverUse: readonly string[];
+  readonly enforcedBy: readonly UiRuleEnforcement[];
+}
+
+const TYPE_PX_SUMMARY = Object.values(TYPE_SCALE_REM)
+  .map((rem) => rem * 16)
+  .join("/");
+const RADII_SUMMARY = Object.values(RADII_PX).join("/");
+
+export const UI_RULES = [
+  {
+    id: "ui:warm-wood-pixel-boundary",
+    category: "invariants",
+    rule: "Warm dark wood frame, lighter year-ring wood lists, and white/warm-paper content sheets; pixel art stays strictly on character avatars and brand illustrations while every UI control and icon uses smooth line art (lucide-react).",
+    whenToUse: ["All shell chrome, navigation rails, content sheets, and icon choices."],
+    neverUse: ["Pixel-art icons inside buttons, menus, or badges", "Cool gray chrome replacing warm wood and paper"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/ui/icons.test.ts" },
+      { kind: "visual-rubric", principleId: "S1" },
+      { kind: "visual-rubric", principleId: "S4" },
+    ],
+  },
+  {
+    id: "ui:no-scarlet-or-solid-red",
+    category: "invariants",
+    rule: "Permanently ban #d92d20, bright scarlet literals, Tailwind red-* utilities, and solid red destructive buttons; destructive actions use the warm muted brick soft surface family (--danger, --danger-soft, --danger-line).",
+    whenToUse: ["Destructive buttons, delete rows, error badges, and danger states."],
+    neverUse: ["bg-danger with white text", "btn-solid", "Tailwind red-* classes or #d92d20"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/web-guard.test.ts" },
+      { kind: "unit-guard", guard: "src/web/lib/palette.test.ts" },
+    ],
+  },
+  {
+    id: "ui:no-middle-dot",
+    category: "invariants",
+    rule: "Ban U+00B7 middle-dot separators and pipe or slash metadata concatenation repository-wide; separate sibling metadata items with layout spacing (gap-2 or gap-3) or line breaks.",
+    whenToUse: ["Timestamps, counts, subtitles, headers, badges, and status lines."],
+    neverUse: ["Inline middle dot, pipe, or slash joining metadata tokens"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/code-hygiene.test.ts" },
+      { kind: "machine-check", checkId: "dot-joined" },
+      { kind: "visual-rubric", principleId: "S6" },
+    ],
+  },
+  {
+    id: "ui:solid-opaque-states",
+    category: "invariants",
+    rule: "Ban non-allowlisted alpha transparency and opacity dimming across content, icons, status dots, empty avatars, disabled controls, and offline states; use 100% opaque semantic color tokens.",
+    whenToUse: ["Disabled buttons/inputs, offline indicators, empty states, status dots, badges, and drag zones."],
+    neverUse: ["disabled:opacity-*", "bg-*/NN or text-*/NN alpha dimming", "color-mix(... transparent) for content colors"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/ui-contract.test.ts" },
+      { kind: "unit-guard", guard: "src/web/lib/palette.test.ts" },
+      { kind: "visual-rubric", principleId: "S1" },
+    ],
+  },
+  {
+    id: "ui:no-centered-workbench-modal",
+    category: "containment",
+    rule: "Never open a centered scrimmed modal dialog for workbench editing, inspection, or preview; use inline expansion, anchored popovers, the right WorkPanel, or non-modal split panes. Centered dialogs are reserved for brief creation or irreversible confirmations (max-w-110).",
+    whenToUse: ["Editing, inspecting files or Workers, settings navigation, and quick Router follow-ups."],
+    neverUse: ["Centered scrimmed modal for multi-step workspace workflows, file preview, or settings"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" },
+      { kind: "visual-rubric", principleId: "U6" },
+    ],
+  },
+  {
+    id: "ui:zero-explanatory-gray-copy",
+    category: "copy",
+    rule: "Zero explanatory gray helper captions and zero lecturing empty-state paragraphs; shell UI uses concise sentence-case English, unified status verbs (Working…), and Unicode ellipsis (…).",
+    whenToUse: ["All shell labels, controls, headers, empty states, and status rows."],
+    neverUse: ["Helper captions repeating a control's verb", "Three ASCII dots (...) instead of …", "Explanatory prose under settings inputs"],
+    enforcedBy: [
+      { kind: "visual-rubric", principleId: "S6" },
+      { kind: "visual-rubric", principleId: "A7" },
+    ],
+  },
+  {
+    id: "ui:pm-pastel-accent-scope",
+    category: "foundations",
+    rule: "Inside a PM scope, primary send actions and waiting cards take the PM pastel accent family (--send, --send-ink, bg-bubble-me); outside a PM scope, chrome stays neutral or Router honey.",
+    whenToUse: ["PM composer send buttons, ask/gate waiting cards, and user message bubbles."],
+    neverUse: ["Hardcoded single-PM fruit hue outside AccentScope", "Multiple competing accent hues in one view"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/accent.test.tsx" },
+      { kind: "unit-guard", guard: "src/web/lib/palette.test.ts" },
+      { kind: "visual-rubric", principleId: "S1" },
+    ],
+  },
+  {
+    id: "ui:token-and-scale-discipline",
+    category: "foundations",
+    rule: `Zero bare hex literals outside :root tokens, radii limited to ${RADII_SUMMARY}px, four rem type tiers (${TYPE_PX_SUMMARY}px at 16px root), font weights 400/500/600 only, standard easing curves, and ${STROKE_PX.hairline}px borders.`,
+    whenToUse: ["Every stylesheet declaration and component className in src/web/."],
+    neverUse: ["Arbitrary hex colors in components or CSS rules", "Off-scale radii (1px/3px/6px/10px)", "Fixed px font sizes or widths"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/ui-contract.test.ts" },
+      { kind: "unit-guard", guard: "src/web/ui-scale.test.tsx" },
+      { kind: "machine-check", checkId: "off-scale-font" },
+      { kind: "machine-check", checkId: "thick-line" },
+    ],
+  },
+  {
+    id: "ui:single-primary-action",
+    category: "controls",
+    rule: "At most one primary filled action per screen or card; destructive confirmations name the exact verb (never generic OK or Confirm) and match the four-tier confirmation ladder.",
+    whenToUse: ["Dialogs, decision cards, drawers, toolbars, and settings forms."],
+    neverUse: ["Two competing primary buttons in the same view or card", "Generic OK/Confirm labels on destructive actions"],
+    enforcedBy: [
+      { kind: "visual-rubric", principleId: "A1" },
+      { kind: "visual-rubric", principleId: "U4" },
+    ],
+  },
+  {
+    id: "ui:no-box-in-box",
+    category: "controls",
+    rule: "Never nest a bordered box inside another bordered box; partition card sections with spacing or hairlines, keep tags and inline code flat without borders, and match concentric inner corners on full-bleed footer rows.",
+    whenToUse: ["Cards, group panels, ask/gate cards, event strips, and settings sections."],
+    neverUse: ["Bordered cards nested inside bordered cards", "Bordered pill badges inside bordered containers"],
+    enforcedBy: [
+      { kind: "machine-check", checkId: "box-in-box" },
+      { kind: "unit-guard", guard: "src/web/card-corners.test.tsx" },
+      { kind: "visual-rubric", principleId: "S4" },
+    ],
+  },
+  {
+    id: "ui:desktop-zero-clip-floor",
+    category: "layout",
+    rule: "Across all four interface scales and wide/narrow desktop viewports, keep scrollWidth <= innerWidth with zero clipping, provide title attributes on every truncated label, and align top bar, list, chat, and side panel edges.",
+    whenToUse: ["All desktop layouts, headers, narrow columns, tables, and side-by-side composers."],
+    neverUse: ["Horizontal page overflow", "Silent text clipping without ellipsis + title", "Misaligned sibling composer docks"],
+    enforcedBy: [
+      { kind: "machine-check", checkId: "page-overflow" },
+      { kind: "machine-check", checkId: "clipped" },
+      { kind: "machine-check", checkId: "truncated-no-title" },
+      { kind: "machine-check", checkId: "composer-row" },
+    ],
+  },
+  {
+    id: "ui:focus-and-escape-stack",
+    category: "a11y",
+    rule: "Keyboard focus uses a 2px --border-focus outline without Tailwind 4 outline-none conflicts; Escape consumes one layer at a time (IME -> menu -> popover -> modal -> local interrupt) and restores focus to the trigger.",
+    whenToUse: ["Every interactive control, dialog, popover, menu, and interruptible view."],
+    neverUse: ["outline-none paired with focus-visible:outline-2", "Escape dismissing multiple stacked overlays at once"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/web-guard.test.ts" },
+      { kind: "unit-guard", guard: "src/web/info-style.test.tsx" },
+      { kind: "visual-rubric", principleId: "U1" },
+    ],
+  },
+  {
+    id: "ui:mobile-baseline-non-regression",
+    category: "layout",
+    rule: "Desktop polish work must preserve existing 44px .touch-target hit areas, 16px coarse-pointer input font floor, 100dvh viewport lock, and safe-area inset guards.",
+    whenToUse: ["Any shared primitive or shell stylesheet change."],
+    neverUse: ["Removing .touch-target or coarse-pointer 16px input rules", "Direct env(safe-area-inset-*) calls in components"],
+    enforcedBy: [{ kind: "unit-guard", guard: "src/web/ui/ui-standard.test.tsx" }],
+  },
+] as const satisfies readonly UiRule[];
+
+export type UiRuleId = (typeof UI_RULES)[number]["id"];
+export const UI_RULE_IDS: readonly UiRuleId[] = UI_RULES.map((entry) => entry.id);
+export const UI_RULE_ID_SET: ReadonlySet<string> = new Set(UI_RULE_IDS);
+
+export interface ContainmentOption {
+  readonly surface: string;
+  readonly scrim: "none" | "warm-30" | "inlaid-workspace";
+  readonly whenToUse: string;
+  readonly neverUse: string;
+}
+
+export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
+  {
+    surface: "Inline Expansion",
+    scrim: "none",
+    whenToUse: "Short contextual detail, step logs, inline confirmation bar, or quick field edit inside an existing card/row.",
+    neverUse: "Multi-section configuration or full-document previews.",
+  },
+  {
+    surface: "Popover",
+    scrim: "none",
+    whenToUse: "Anchored lightweight pickers, quota detail, or quick Router reply tied to a specific trigger.",
+    neverUse: "Long-lived editing sessions or full settings views.",
+  },
+  {
+    surface: "Dropdown Menu",
+    scrim: "none",
+    whenToUse: "Discrete action lists (2 to 8 commands) triggered from a button or row overflow trigger.",
+    neverUse: "Multi-field forms or nested sub-forms.",
+  },
+  {
+    surface: "Right WorkPanel",
+    scrim: "none",
+    whenToUse: "Active Task Graph, Worker detail, Completed feed, Info drill-downs, and unified pure-white file/image preview.",
+    neverUse: "Opening a centered modal for Worker inspection or file preview.",
+  },
+  {
+    surface: "Non-Modal Split Pane",
+    scrim: "none",
+    whenToUse: "Persistent companion surfaces such as the bottom Project Terminal or expanded Task Graph workspace.",
+    neverUse: "Blocking the rest of the workbench with a backdrop scrim.",
+  },
+  {
+    surface: "Full-Workspace Page",
+    scrim: "none",
+    whenToUse: "Settings categories on year-ring wood joined to a white sheet, or full Router workbench.",
+    neverUse: "Framing Settings as a centered floating modal over a dark backdrop.",
+  },
+  {
+    surface: "Centered Modal Dialog",
+    scrim: "warm-30",
+    whenToUse: "Brief focused creation (New PM) or irreversible Tier-3 confirmation (max-w-110).",
+    neverUse: "Workbench editing, file previews, or multi-tab configuration.",
+  },
+];
+
+export interface ActionTier {
+  readonly variant: string;
+  readonly role: string;
+  readonly surface: string;
+}
+
+export const ACTION_HIERARCHY: readonly ActionTier[] = [
+  { variant: "default", role: "Single primary commitment or pastel send action", surface: "Solid --send/--primary with high-contrast ink" },
+  { variant: "outline", role: "Secondary affirmative or neutral raised button", surface: "White --background with 1px --border-strong" },
+  { variant: "ghost", role: "Tertiary toolbar trigger or quiet icon action", surface: "Transparent rest, solid --hover on hover" },
+  { variant: ".info-action", role: "Inline row action inside Info and Settings groups", surface: "Flat row text action, solid --hover fill" },
+  { variant: ".info-action-danger", role: "Inline destructive row trigger in Info and Settings", surface: "Warm brick --danger text, solid --danger-soft hover" },
+  { variant: "destructive", role: "Explicit destructive confirmation button", surface: "Solid --danger-soft fill, --danger-line border, --danger text (never scarlet)" },
+];
+
+export interface InteractionStateSpec {
+  readonly state: string;
+  readonly visualRule: string;
+}
+
+export const INTERACTION_STATES: readonly InteractionStateSpec[] = [
+  { state: "Rest", visualRule: "Opaque semantic surface and 1px border; zero resting alpha dimming." },
+  { state: "Hover", visualRule: "Shift fill one solid step (--hover, --send-hover, --danger-hover); never lift with glow." },
+  { state: "Focus-Visible", visualRule: "2px solid --border-focus outline (offset 1px) or field-focus ring; never suppressed by outline-none." },
+  { state: "Pressed", visualRule: "Shift fill one solid darker step (--send-press, --danger-press, or subtle solid mix) at 120ms." },
+  { state: "Selected", visualRule: "Flat fill change (--row-selected on wood, tile-open with 1px --select-line on paper); font weight stays unchanged." },
+  { state: "Disabled", visualRule: "100% opaque muted fill and accessible ink (never opacity-40/50/60)." },
+  { state: "Invalid", visualRule: "1px --danger border and concise inline error text in --danger." },
+  { state: "Read-Only / Offline", visualRule: "Solid neutral fill and solid muted indicator token; never faded avatar or translucent dot." },
+];
+
+export interface ConfirmationTier {
+  readonly tier: 0 | 1 | 2 | 3;
+  readonly name: string;
+  readonly pattern: string;
+  readonly whenToUse: string;
+}
+
+export const CONFIRMATION_TIERS: readonly ConfirmationTier[] = [
+  { tier: 0, name: "Immediate / Reversible", pattern: "Apply immediately without confirmation", whenToUse: "Pinning, collapsing, switching scale, or easily reversible toggles." },
+  { tier: 1, name: "Second-Click Armed", pattern: "Inline button arms in place (e.g. Skip -> Skip?)", whenToUse: "Low-blast-radius row actions inside dense lists or Worker controls." },
+  { tier: 2, name: "Inline Confirmation Bar", pattern: "Expand inline bar inside the card/row with named verb + Cancel", whenToUse: "Scoped destructive or state-reset actions tied to one section." },
+  { tier: 3, name: "Confirmation Modal", pattern: "Centered max-w-110 dialog with warm 30% scrim and named destructive verb", whenToUse: "Irreversible high-impact actions (deleting a PM, removing data, or signing out)." },
+];

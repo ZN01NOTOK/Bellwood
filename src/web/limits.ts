@@ -1,3 +1,5 @@
+import { SHELL_GEOMETRY_PX } from "../shared/ui-tokens.ts";
+
 export const SCROLLBAR_IDLE_HIDE_MS = 900;
 export const LOAD_OLDER_DISTANCE_PX = 40;
 export const NEAR_BOTTOM_DISTANCE_PX = 80;
@@ -21,10 +23,9 @@ export const SHELL_LIST_REM = { min: 11.5, default: 16.5, max: 25 } as const;
 export const SHELL_PANEL_REM = { min: 18, default: 28, max: 50 } as const;
 export const SHELL_CHAT_MIN_REM = 20;
 export const SHELL_EXPANDED_GRAPH_CHAT_REM = { min: 18, default: 22, max: 40 } as const;
-// The frame's 6px inset around the panels and the 4px gap before the side panel, in px like every line; the list and the
-// conversation sheet join with no gap. styles.css keeps the same values in --frame-inset and --shell-gap.
-export const SHELL_FRAME_PX = 6;
-export const SHELL_GAP_PX = 4;
+// The frame inset around the panels and the gap before the side panel come from ui-tokens.ts and match styles.css.
+export const SHELL_FRAME_PX = SHELL_GEOMETRY_PX.frameInset;
+export const SHELL_GAP_PX = SHELL_GEOMETRY_PX.shellGap;
 // Native macOS and Windows desktop minimum window bounds for Default scale; runtime sync updates width per active scale.
 export const DESKTOP_WINDOW_MIN_PX = { width: 960, height: 560 } as const;
 // Margin rounded up to a 4px grid so 125% to 250% DPI scaling never truncates a native window below the 4-column floor.

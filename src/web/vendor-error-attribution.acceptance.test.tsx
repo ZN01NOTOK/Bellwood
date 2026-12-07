@@ -10,7 +10,6 @@ import {
   serverInfoFor,
   type AgentVendor,
   type Message,
-  type RouterCommandRecord,
   type SessionState,
   type WorkerPick,
 } from "../shared/index.ts";
@@ -19,12 +18,11 @@ import { localClient } from "./client.ts";
 import { ForwardReply } from "./components/ForwardReply.tsx";
 import { MessageBubble, type MessageActions } from "./components/Messages.tsx";
 import { Notices } from "./components/Notices.tsx";
-import { RouterTurnRow } from "./components/RouterTurnRow.tsx";
 import { ThreadCard } from "./components/ThreadCard.tsx";
 import { WorkerConversation } from "./components/WorkerConversation.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import type { DeviceStoreLookup } from "./forward-reply.ts";
-import type { RouterTurnDestination, RouterTurnEntry } from "./router-stream.ts";
+import type { RouterTurnDestination } from "./router-stream.ts";
 import { failingHealthForConversation, messageVendorOf, type WorkerOutcome } from "./selectors.ts";
 import { applyChange, initialState, type ConversationView, type HubState } from "./state.ts";
 import { describeSystemEvent } from "./system-events.ts";
@@ -463,7 +461,7 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
     });
   });
 
-  it("renders Windows MXC and OS sandbox errors verbatim across Notices, ForwardReply, MessageBubble, ThreadCard, WorkerConversation, RouterTurnRow, and system events", () => {
+  it("renders Windows MXC and OS sandbox errors verbatim across Notices, ForwardReply, MessageBubble, ThreadCard, WorkerConversation, and system events", () => {
     const win32MxcMessage = WIN32_READONLY_NEEDS_MXC_MESSAGE;
     const osSandboxMessage = WORKER_NEEDS_OS_SANDBOX_MESSAGE;
     const mxcRaw = String(new DriverError("win32_mxc_unavailable", win32MxcMessage, "agy")).replace(/^DriverError:\s*/, "");
@@ -598,51 +596,6 @@ describe("vendor error attribution and health alerts (web acceptance)", () => {
     expect(workerView.container.querySelector("[data-worker-failure='turn_failed']")).toHaveTextContent(win32MxcMessage);
     expect(workerView.container.querySelector("[data-worker-failure='turn_failed']")).not.toHaveTextContent("没能启动");
     workerView.unmount();
-
-    const routerError = `${win32MxcMessage}现在可直接用 @设备名/项目名 直通发令，或直接打开对应项目经理会话继续工作。`;
-    const command: RouterCommandRecord = {
-      id: 1,
-      clientId: "c-mxc",
-      inputText: "帮我看下项目进度",
-      vendor: "agy",
-      model: null,
-      effort: null,
-      status: "failed",
-      plan: { intent: "answer", reply: "", actions: [], track: "B", errorRaw: mxcRaw },
-      dispatched: null,
-      error: routerError,
-      durationMs: 12,
-      createdAt: 1,
-      updatedAt: 2,
-    };
-    const routerEntry: RouterTurnEntry = {
-      kind: "turn",
-      key: "c:1",
-      clientId: "c-mxc",
-      inputText: "帮我看下项目进度",
-      attachments: [],
-      status: "failed",
-      createdAt: 1,
-      live: true,
-      destinations: [],
-      command,
-    };
-    const routerView = render(
-      <RouterTurnRow
-        entry={routerEntry}
-        multiDevice={false}
-        clientForDevice={() => localClient}
-        storeForDevice={() => null}
-        retryPending={false}
-        retryError={undefined}
-        onRetryCommand={() => {}}
-        onRetryUnsent={() => {}}
-        onOpenConversation={() => {}}
-        onOpenWorker={() => {}}
-      />,
-    );
-    expect(screen.getByText(routerError)).toBeInTheDocument();
-    routerView.unmount();
 
     const handoverEv = describeSystemEvent(
       makeSystemMessage({

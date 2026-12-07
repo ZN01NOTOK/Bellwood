@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLaunchPreparer } from "../daemon/launch.ts";
-import { ensureRouterHomeDir, prepareRouterSandboxLaunch } from "../daemon/router/sandbox.ts";
 import {
   AGENT_VENDORS,
   applyCapabilitiesPatch,
@@ -236,24 +235,6 @@ describe("cross-vendor readonly MCP gating (acceptance: launch wiring, agy parit
     expect(revokedFiles.fingerprint).not.toBe(customFiles.fingerprint);
     expect(revokedFiles.readonly?.connectors.deny).toContain("codegraph/*");
     expect(revokedFiles.readonly?.connectors.allowUnannotatedServers ?? []).toEqual([]);
-
-    // 4. Router sandbox never widens allowUnannotatedServers.
-    const routerHome = ensureRouterHomeDir(join(dir, "state"));
-    const routerFiles = prepareRouterSandboxLaunch(
-      { ...row, id: 20 as SessionId, role: "assistant", cwd: routerHome, conversationId: null, pmId: null, workerId: null },
-      {
-        launchDir,
-        dataDir: dir,
-        stateDir: join(dir, "state"),
-        homeDir: dir,
-        osSandboxed: true,
-        tokens,
-        hubSock: join(dir, "run", "hub.sock"),
-        hubBinDir: join(dir, "run", "bin"),
-        tmpDir: join(tmpBase, "router"),
-      },
-    );
-    expect(routerFiles.readonly?.connectors.allowUnannotatedServers ?? []).toEqual([]);
   });
 
   it("S1/S2/S7/S9: agy file-backed PreToolUse hook and ACP decideAcpPermission match 100%, allow Worker #2005 codegraph_explore, block destructive tools, fail closed on corrupt plan, and stay under Windows cmd limits", async () => {

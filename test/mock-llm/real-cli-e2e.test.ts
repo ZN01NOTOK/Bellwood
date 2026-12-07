@@ -397,7 +397,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
   );
 
   it(
-    "Suite B-2a: Codex readonly seats (side_chat, --readonly Worker, and Router hub dispatch) enforce read-only bounds and verify real hub output and ledger persistence",
+    "Suite B-2a: Codex readonly seats (side_chat, --readonly Worker) and Router hub dispatch enforce bounds and verify real hub output and ledger persistence",
     async (ctx) => {
       if (!sandboxAllowsNestedSandbox()) {
         ctx.skip("Nested OS sandbox is unavailable in this environment");
@@ -626,8 +626,8 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
   );
 
   it.for(WIN_READONLY_FAILCLOSED_VENDORS)(
-    "Suite B-2b: readonly seats (side_chat, --readonly Worker, and Router) fail closed on Windows hosts without MXC (%s)",
-    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 3 },
+    "Suite B-2b: readonly seats (side_chat and --readonly Worker) fail closed on Windows hosts without MXC while Router completes a dispatch turn (%s)",
+    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 4 },
     async (vendor, ctx) => {
       if (process.platform !== "win32" || win32MxcReadonlyAvailable()) {
         ctx.skip("Fail-closed Windows non-MXC check only applies on Windows hosts without MXC");
@@ -661,20 +661,56 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       expect(roToolRes).not.toBeNull();
       expect(roToolRes!.output).toMatch(/MXC/u);
       expect(roToolRes!.output).not.toMatch(/codex/iu);
+      const dbPath = dbPathOf(handle);
       const spawned = readDbSingle<{ cnt: number }>(
-        dbPathOf(handle),
+        dbPath,
         "SELECT count(*) AS cnt FROM workers WHERE title = 'ro-failclosed'",
       );
       expect(spawned?.cnt ?? 0).toBe(0);
 
+      const routerDispatchId = `tool_win_router_dispatch_${vendor}`;
+      const routerSentinel = `router-win-no-mxc-${vendor}-sentinel`;
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: routerDispatchId, turn: { text: "router-dispatch-completed" } },
+          {
+            whenSystemContains: "你获得了专属的 `hub dispatch` 命令行工具",
+            once: true,
+            turn: shellToolTurn(
+              vendor,
+              routerDispatchId,
+              `echo ${routerSentinel} | hub dispatch pm --device self --pm ${handle.pmId} --stdin`,
+            ),
+          },
+        ],
+        defaultTurn: { text: "pm-handled-router-message" },
+      });
+
       const routerCmd = await handle.submitRouterCommand({
         text: "请帮我把这条跨项目端到端验证指令转达给测试项目经理",
         vendor,
-        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+        timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
       });
-      expect(routerCmd.status).toBe("failed");
-      expect(routerCmd.plan?.errorRaw ?? "").toMatch(/MXC/u);
-      expect(routerCmd.plan?.errorRaw ?? "").not.toMatch(/codex/iu);
+      expect(routerCmd.status, `Router command failed: ${String(routerCmd.error ?? "")}`).toBe("dispatched");
+      expectHubToolSucceeded(handle.pmRequests(), {
+        callId: routerDispatchId,
+        expectedSubstrings: ["已投递给本机"],
+      });
+
+      const dbCmdRow = readDbSingle<{ status: string }>(
+        dbPath,
+        "SELECT status FROM router_commands WHERE id = ?",
+        routerCmd.id,
+      );
+      expect(dbCmdRow?.status).toBe("dispatched");
+
+      const deliveredMsg = readDbSingle<{ id: number; text: string }>(
+        dbPath,
+        "SELECT id, text FROM messages WHERE conversation_id = ? AND text LIKE ? ORDER BY id DESC LIMIT 1",
+        handle.conversationId,
+        `%${routerSentinel}%`,
+      );
+      expect(deliveredMsg).toBeDefined();
     },
   );
 

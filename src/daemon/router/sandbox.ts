@@ -1,17 +1,12 @@
-// Router track B runs in an isolated empty router-home with no business directories and no hub token.
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+// Router runs unsandboxed (aligned with PM) in state/router-home; hub access is restricted to hub dispatch.
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import {
   ENV_HUB_SOCK,
   ENV_HUB_TOKEN,
   ENV_SESSION_OWNER_TAG,
   LedgerRequestError,
-  buildReadonlyPolicy,
-  dataDirReadScope,
   isAgentVendor,
-  vendorSpec,
-  workerWriteScope,
   type AgentRole,
   type AgentSessionRow,
   type LaunchFiles,
@@ -24,9 +19,7 @@ import {
 import { launchFingerprint } from "../../shared/launch.ts";
 import { removeSessionLaunchDir, sessionLaunchDir } from "../../shared/paths.ts";
 import { VENDOR_DAEMONS } from "../../vendors/daemon-registry.ts";
-import { dataDirDenyList, osSandboxAvailable, toolLayerReadScope } from "../driver/write-scope.ts";
 import { normalizePathForComparison } from "../platform/index.ts";
-import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { buildCatalogSystemPrompt } from "../project-catalog/prompt.ts";
 import { buildRouterSystemPrompt } from "./prompt.ts";
 import type { RouterTurnPurpose } from "./single-turn.ts";
@@ -49,28 +42,23 @@ export function ensureRouterHomeDir(stateDir: string): string {
 
 export function assertRouterSessionSandbox(session: AgentSessionRow, routerHomeDir: string): void {
   if (session.role !== "assistant") {
-    throw new Error(`Router sandbox requires role === "assistant", got "${session.role}"`);
+    throw new Error(`Router session requires role === "assistant", got "${session.role}"`);
   }
   if (normalizePathForComparison(realpathOr(session.cwd)) !== normalizePathForComparison(routerHomeDir)) {
-    throw new Error(`Router sandbox requires cwd === "${routerHomeDir}" (router-home), got "${session.cwd}"`);
+    throw new Error(`Router session requires cwd === "${routerHomeDir}" (router-home), got "${session.cwd}"`);
   }
   if (session.addDirs.length > 0) {
-    throw new Error("Router sandbox forbids mounting business directories in addDirs");
+    throw new Error("Router session forbids mounting business directories in addDirs");
   }
   if (session.conversationId !== null || session.pmId !== null || session.workerId !== null) {
-    throw new Error("Router sandbox requires isolated session without conversationId/pmId/workerId");
+    throw new Error("Router session requires isolated session without conversationId/pmId/workerId");
   }
 }
 
 export interface RouterSandboxLaunchOptions {
   launchDir: string;
-  dataDir: string;
   stateDir: string;
-  protectedRoots?: readonly string[];
-  homeDir?: string;
-  env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
-  osSandboxed?: boolean | (() => boolean);
   tokens: Pick<SessionTokens, "issue">;
   hubSock: string;
   hubBinDir: string;
@@ -79,7 +67,6 @@ export interface RouterSandboxLaunchOptions {
   purpose?: RouterTurnPurpose;
   capabilities?: SessionCapabilities;
   tmpDir: string;
-  sideChatMemoryRoot?: string;
   ownerTag?: string;
   ownerEnv?: string;
 }
@@ -91,45 +78,24 @@ export function prepareRouterSandboxLaunch(
   const routerHomeDir = ensureRouterHomeDir(options.stateDir);
   assertRouterSessionSandbox(session, routerHomeDir);
 
-  const osSandboxed =
-    typeof options.osSandboxed === "function"
-      ? options.osSandboxed()
-      : (options.osSandboxed ?? osSandboxAvailable());
-  const homeDir = realpathOr(options.homeDir ?? homedir());
   const stateDir = realpathOr(options.stateDir);
-  const dataDir = realpathOr(options.dataDir);
   const basePath = options.basePath ?? process.env.PATH ?? process.env.Path ?? "";
 
   const dispatch = (options.purpose ?? "dispatch") === "dispatch";
   const prompt = dispatch ? buildRouterSystemPrompt({ vendorAvailability: options.vendorAvailability }) : buildCatalogSystemPrompt();
   const dir = sessionLaunchDir(options.launchDir, session.id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const launchDir = realpathOr(dir);
-  const dataDirScope = dataDirReadScope({ dataDir, launchDir, extraReadable: [routerHomeDir] });
-  const sideChatMemoryRoot = options.sideChatMemoryRoot ?? sideChatMemoryRootPath(stateDir);
-  const readonlyPolicy = buildReadonlyPolicy({
-    homeDir,
-    stateDir,
-    ...(options.env ? { env: options.env } : {}),
-    ...(options.protectedRoots && options.protectedRoots.length > 0
-      ? { protectedRoots: [dataDir, ...options.protectedRoots] }
-      : {}),
-    dataDirScope,
-    dataDirDenied: dataDirDenyList(toolLayerReadScope(dataDirScope, launchDir)),
-    isolatedReadDir: { root: sideChatMemoryRoot },
-  });
   const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
-  const nativeReadonly = vendor !== null && vendorSpec(vendor).capabilities.readonly === "settings";
   const { capabilities } = options;
 
   const vendorFiles =
     vendor !== null
       ? VENDOR_DAEMONS[vendor].launchFiles?.({
-          role: "worker",
-          readonly: nativeReadonly ? { policy: readonlyPolicy, denyWrite: [routerHomeDir] } : undefined,
+          role: "pm",
+          readonly: undefined,
           ...(dispatch ? { hubSock: options.hubSock } : {}),
           stateDir,
-          osSandboxed,
+          osSandboxed: false,
           platform: options.platform ?? process.platform,
           ...(capabilities === undefined ? {} : { capabilities }),
         })
@@ -145,17 +111,6 @@ export function prepareRouterSandboxLaunch(
     settingsFile = join(dir, "settings.json");
     writeFileSync(settingsFile, settings, { mode: 0o600 });
   }
-
-  const writeScope = nativeReadonly
-    ? null
-    : workerWriteScope({
-        role: "worker",
-        dataDir,
-        ...(options.protectedRoots && options.protectedRoots.length > 0 ? { protectedRoots: options.protectedRoots } : {}),
-        deniedRoots: [sideChatMemoryRoot],
-        cwd: routerHomeDir,
-        launchDir,
-      });
 
   return {
     promptFile,
@@ -175,15 +130,14 @@ export function prepareRouterSandboxLaunch(
       TMP: options.tmpDir,
       ...(options.ownerEnv === undefined ? {} : { [ENV_SESSION_OWNER_TAG]: options.ownerEnv }),
       ...vendorFiles?.env,
+      // Single-turn Router sessions stay stateless and must not write auto-memory files.
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     },
     fingerprint: launchFingerprint({
       prompt,
       settings: settings ?? "",
-      readonly: readonlyPolicy,
       ...(capabilityLaunch === undefined ? {} : { capabilityLaunch }),
     }),
-    ...(writeScope === null ? {} : { writeScope }),
-    readonly: readonlyPolicy,
     ...(capabilities === undefined ? {} : { capabilities }),
   };
 }
@@ -219,7 +173,7 @@ export function createRouterSandboxGuard(): RouterSandboxGuard {
       if (role === "assistant") {
         throw new LedgerRequestError(
           "forbidden",
-          "总助只读调度会话严禁调用普通 hub 命令，只能调用 hub dispatch",
+          "总助调度会话严禁调用普通 hub 命令，只能调用 hub dispatch",
         );
       }
     },

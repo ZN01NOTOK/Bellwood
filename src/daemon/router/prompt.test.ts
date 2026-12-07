@@ -51,11 +51,14 @@ describe("buildRouterSystemPrompt（总助系统提示词）", () => {
     for (const gone of ["水果刀", "轨道 B", "Piece", "四不准", "极速分派"]) expect(prompt, gone).not.toContain(gone);
   });
 
-  it("四条硬规矩：不碰业务文件不起子代理、不替项目经理出方案、单目标一律 --verbatim 不改写原话、不讲客套废话（离线设备不分派）", () => {
+  it("四条硬规矩：允许读写本机文件与调外接能力但项目开发转交 PM 且严禁起子代理、不替项目经理出方案、单目标一律 --verbatim、不讲客套废话", () => {
     const prompt = buildRouterSystemPrompt();
 
+    expect(prompt).not.toContain("只读的隔离空目录");
+    expect(prompt).not.toContain("严禁读取、搜索任何代码或目录");
+    expect(prompt).toContain("本机常规读写权限");
     expect(prompt).toContain("# 四条硬规矩");
-    expect(prompt).toMatch(/1\. \*\*不碰业务文件，不起子代理\*\*：.*严禁读取、搜索任何代码或目录/);
+    expect(prompt).toMatch(/1\. \*\*项目开发交给 PM，严禁起子代理\*\*：.*读写本机文件.*MCP.*连接器.*转交给对应项目经理/);
     expect(prompt).toContain("严禁调用任何内置子代理工具");
     expect(prompt).toMatch(/2\. \*\*不替项目经理出方案\*\*：不分析业务架构、不写技术方案/);
     expect(prompt).toMatch(/3\. \*\*传话不走样（单目标一律 `--verbatim`）\*\*/);
@@ -332,14 +335,16 @@ describe("v2 回答边界与常量收口（docs/router-workbench-v2-design.md �
     expect(prompt).not.toContain("唯一职责");
   });
 
-  it("分派指令：凡要读代码、查日志、写方案、改状态的仍必须分派给对应 PM，前三条铁律原样保留", () => {
+  it("分派指令：凡涉及具体项目查代码、看日志、写方案、改状态的仍优先分派给对应 PM，同时允许直接处理本机通用事务与 MCP/连接器任务", () => {
     const prompt = buildRouterSystemPrompt();
     const duty = prompt.slice(prompt.indexOf("## 你负责干嘛"), prompt.indexOf("# 四条硬规矩"));
     for (const must of ["查代码", "看日志", "写方案", "改状态"]) expect(duty).toContain(must);
     expect(duty).toContain("**只要目标项目已有 PM，默认一律转交给 PM**");
     // 名片里看不出来的不准猜
     expect(duty).toMatch(/看不出来的细节不准猜，转交给对应的项目经理去查/);
-    expect(prompt).toMatch(/1\. \*\*不碰业务文件，不起子代理\*\*/);
+    expect(duty).toContain("读写本机文件");
+    expect(duty).toContain("连接器");
+    expect(prompt).toMatch(/1\. \*\*项目开发交给 PM，严禁起子代理\*\*/);
     expect(prompt).toMatch(/2\. \*\*不替项目经理出方案\*\*/);
     expect(prompt).toMatch(/3\. \*\*传话不走样/);
     // 分派完照旧直接结束本轮，不讲客套

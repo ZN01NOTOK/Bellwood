@@ -707,6 +707,74 @@ describe("prepareLaunch（M2、M3）", () => {
       expect(seen).toEqual([null, null]);
     });
 
+    it("总助三端对齐 PM 无沙箱：win32 无 MXC 下 dispatch 完整透传已开 MCP/连接器且无 readonly/writeScope，catalog 强制全关能力且不调 prepareOsSandbox", async () => {
+      const routerPolicy = applyCapabilitiesPatch(defaultCapabilityPolicy("router"), {
+        set: {
+          "mcp:codegraph": true,
+          "connector:claude:claude.ai Gmail": true,
+        },
+      });
+      let purpose: "dispatch" | "catalog" = "dispatch";
+      let osSandboxCalls = 0;
+      const prepare = createLaunchPreparer({
+        sessionTmp,
+        launchDir,
+        dataDir: dir,
+        stateDir: join(dir, "state"),
+        homeDir: "/Users/u",
+        osSandboxed: false,
+        workerPlatform: "win32",
+        worktreesDir,
+        getLaunchContext: (id) => contexts.get(id)!,
+        tokens,
+        hubSock,
+        hubBinDir: "/agent-hub/run/bin",
+        basePath: "/usr/bin:/bin",
+        routerPurposeOf: () => purpose,
+        prepareOsSandbox: async () => {
+          osSandboxCalls++;
+        },
+        capabilityPolicies: policies(() => defaultCapabilityPolicy("pm"), () => routerPolicy),
+        capabilityInventory: {
+          get: async () => sampleInventory,
+        },
+      });
+
+      const claudeRouter = (): AgentSessionRow => ({ ...routerRow(), vendor: "claude" });
+
+      purpose = "dispatch";
+      const dispatchFiles = await prepare(claudeRouter());
+      expect(osSandboxCalls).toBe(0);
+      expect(dispatchFiles.readonly).toBeUndefined();
+      expect(dispatchFiles.writeScope).toBeUndefined();
+      expect(dispatchFiles.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      expect(dispatchFiles.env[ENV_HUB_TOKEN]).toEqual(expect.any(String));
+      expect(dispatchFiles.env[ENV_HUB_SOCK]).toBe(hubSock);
+      expect(dispatchFiles.capabilities?.allow.mcp).toEqual(["codegraph"]);
+      expect(dispatchFiles.capabilities?.deny.mcp).toEqual([]);
+      expect(dispatchFiles.capabilities?.deny.connectors).toEqual([]);
+      const dispatchSettings = JSON.parse(readFileSync(dispatchFiles.settingsFile!, "utf8")) as {
+        permissions?: { defaultMode?: string; deny?: string[] };
+        deniedMcpServers?: Array<{ serverName: string }>;
+      };
+      expect(dispatchSettings.permissions?.defaultMode).toBe("auto");
+      expect(dispatchSettings.deniedMcpServers ?? []).toEqual([]);
+
+      purpose = "catalog";
+      const catalogFiles = await prepare(claudeRouter());
+      expect(osSandboxCalls).toBe(0);
+      expect(catalogFiles.readonly).toBeUndefined();
+      expect(catalogFiles.writeScope).toBeUndefined();
+      expect(catalogFiles.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      expect(catalogFiles.env[ENV_HUB_TOKEN]).toBeUndefined();
+      expect(catalogFiles.env[ENV_HUB_SOCK]).toBeUndefined();
+      expect(catalogFiles.env.PATH).toBe("/usr/bin:/bin");
+      expect(catalogFiles.capabilities?.allow).toEqual({ skills: [], mcp: [] });
+      expect(catalogFiles.capabilities?.deny.mcp).toEqual(["codegraph"]);
+      expect(catalogFiles.capabilities?.deny.connectors).toEqual(["claude.ai Gmail"]);
+      expect(catalogFiles.capabilities?.deny.skills).toEqual(["aws-auth"]);
+    });
+
     it("Worker 三档：inherit 跟项目，none 一个不带，custom 只挂点名且项目里开着的", async () => {
       const project = applyCapabilitiesPatch(defaultCapabilityPolicy("pm"), { set: { "skill:aws-auth": false } });
       const prepare = preparerWith(() => project);

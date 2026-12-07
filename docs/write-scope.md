@@ -1,6 +1,6 @@
 # Worker write and read scope
 
-Ordinary Workers run inside a native OS sandbox that restricts writes inside protected roots and restricts reads across Bellwood's data directory (`~/.agent-hub` by default). On macOS, an explicitly mounted Computer Use capability can request a user-approved exception to the outer sandbox (see [Security policy](../SECURITY.md)). Project Managers run unsandboxed (`workerWriteScope` returns `null` when `role !== "worker"`).
+Ordinary Workers run inside a native OS sandbox that restricts writes inside protected roots and restricts reads across Bellwood's data directory (`~/.agent-hub` by default). On macOS, an explicitly mounted Computer Use capability can request a user-approved exception to the outer sandbox (see [Security policy](../SECURITY.md)). Project Managers and single-turn Router sessions run unsandboxed (`workerWriteScope` returns `null` when `role !== "worker"`).
 
 - **Vendor-neutral scope definition**: `src/shared/write-scope.ts` builds `WriteScope` (`dataDir`, `protectedRoots`, `writableDirs`, and `readScope`) and attaches it to `LaunchFiles.writeScope`.
 - **OS enforcement**: `src/daemon/driver/write-scope.ts` (`WRITE_SCOPE_ENFORCERS` and `spawnInWriteScope`) wraps Worker processes on macOS, Linux, and Windows.
@@ -13,14 +13,14 @@ Outside `protectedRoots`, a normal Worker keeps the current OS user's permission
 
 ## Data-directory read and socket boundary
 
-Normal Workers, read-only Workers, and single-turn Router sessions all enforce least-privilege read access over `dataDir` via `DataDirReadScope` (`src/shared/write-scope.ts`), stored in `WriteScope.readScope` for normal Workers and `ReadonlyPolicy.dataDirScope` for read-only Workers:
+Normal Workers and read-only Workers enforce least-privilege read access over `dataDir` via `DataDirReadScope` (`src/shared/write-scope.ts`), stored in `WriteScope.readScope` for normal Workers and `ReadonlyPolicy.dataDirScope` for read-only Workers:
 
 - **Denied by default**: The entire `dataDir` is unreadable. Workers cannot read `state/` (`ui-token`, `*-secrets.json`, `mesh/`, `push-*.json`, `hub.sqlite*`, `peers*.json`, `pm-memory/`, `personas/`, `router-home/`, `logs/`, setup logs such as `state/logs/setup/worker-<id>.log`, or other sessions' launch directories), `backups/`, `pm-home/`, `sent-files/`, or any future top-level entry unless added to `DATA_DIR_READABLE_ENTRIES`.
 - **Readable allowlist**:
   - `worktrees/`, `uploads/`, and `tools/` (`DATA_DIR_READABLE_ENTRIES`).
   - `run/bin/` (`RUN_DIR_READABLE_ENTRIES`, providing the `hub` command wrapper).
   - The session's own launch directory `state/launch/<sessionId>/` (prompt, vendor settings, skills, rules, and review `pre-push` hooks).
-  - Session `cwd` or `addDirs` entries that sit strictly inside `dataDir`, such as `state/router-home` for Router.
+  - Session `cwd` or `addDirs` entries that sit strictly inside `dataDir` when explicitly permitted via `extraReadable`.
 - **Socket allowlist**: Only `run/hub.sock` (`RUN_DIR_CONNECTABLE_ENTRIES`, authenticated with the per-session `HUB_TOKEN`) accepts connections. Workers cannot connect to `run/admin.sock` or its Windows admin named pipe.
 - **Sent-file boundary**: `isShareable` in `src/daemon/sent-files.ts` enforces the same `DataDirReadScope` so a session cannot leak denied `dataDir` files by attaching them as deliverables or inline links.
 - **Setup failure logs**: Because `state/logs/setup/worker-<id>.log` sits inside `state/`, the daemon includes the failing setup command and log tail directly in the Worker's opening message when setup fails.

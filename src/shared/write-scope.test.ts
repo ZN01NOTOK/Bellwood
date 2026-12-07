@@ -101,10 +101,10 @@ describe("workerWriteScope：数据目录读边界（readScope）", () => {
     });
   });
 
-  it("cwd、addDirs 落在禁读区里的（总助的 state/router-home）单独放行；在放行项下面、数据目录外面的不重复列", () => {
-    const routerHome = `${dataDir}/state/router-home`;
-    const scoped = workerWriteScope({ role: "worker", dataDir, cwd: routerHome, launchDir, addDirs: [`${dataDir}/worktrees/1`, "/Users/u/code/app"] });
-    expect(scoped?.readScope.readable).toEqual([`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/side-chat-home`, `${dataDir}/run/bin`, launchDir, routerHome]);
+  it("cwd、addDirs 落在禁读区里的子目录通过 extraReadable 单独放行；在放行项下面、数据目录外面的不重复列", () => {
+    const customCwd = `${dataDir}/state/custom-cwd`;
+    const scoped = workerWriteScope({ role: "worker", dataDir, cwd: customCwd, launchDir, addDirs: [`${dataDir}/worktrees/1`, "/Users/u/code/app"] });
+    expect(scoped?.readScope.readable).toEqual([`${dataDir}/worktrees`, `${dataDir}/uploads`, `${dataDir}/tools`, `${dataDir}/side-chat-home`, `${dataDir}/run/bin`, launchDir, customCwd]);
   });
 
   it("Windows 路径照样按反斜杠拼", () => {

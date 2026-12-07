@@ -15,7 +15,7 @@ import {
   type SessionId,
 } from "../../shared/index.ts";
 import { sessionLaunchDir } from "../../shared/paths.ts";
-import { MACOS_NESTED_SANDBOX_MESSAGE, WIN32_READONLY_NEEDS_MXC_MESSAGE } from "../../shared/errors.ts";
+import { MACOS_NESTED_SANDBOX_MESSAGE } from "../../shared/errors.ts";
 import { createSessionTokens } from "../agent-api/tokens.ts";
 import { createLedger, type SqliteLedger } from "../ledger/index.ts";
 import { getAgentSession } from "../store/index.ts";
@@ -23,7 +23,6 @@ import type { Db } from "../store/db.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { prepareRouterSandboxLaunch } from "./sandbox.ts";
 import {
-  ROUTER_WIN32_MXC_FALLBACK_HINT,
   createRouterTurnPurposes,
   createRouterTurnRunner,
   type RouterTurnPurposes,
@@ -102,9 +101,7 @@ beforeEach(() => {
     prepareRouterSandboxLaunch(getAgentSession(db, sessionId)!, {
       tmpDir: root,
       launchDir,
-      dataDir: root,
       stateDir,
-      osSandboxed: false,
       tokens,
       hubSock: join(root, "hub.sock"),
       hubBinDir: join(root, "bin"),
@@ -196,33 +193,6 @@ describe("createRouterTurnRunner", () => {
     }
   });
 
-  it("preserves Windows MXC explanation with @设备名/项目名 fallback on dispatch turns and omits Router guidance on catalog turns", async () => {
-    for (const err of [
-      new DriverError("win32_mxc_unavailable", WIN32_READONLY_NEEDS_MXC_MESSAGE, "agy"),
-      new DriverError("spawn_failed", WIN32_READONLY_NEEDS_MXC_MESSAGE, "agy"),
-    ]) {
-      driver.startError = err;
-      const dispatchRes = await runner()(request({ purpose: "dispatch", vendor: "agy" }));
-      expect(dispatchRes.ok).toBe(false);
-      if (!dispatchRes.ok) {
-        expect(dispatchRes.reason).toBe("error");
-        expect(dispatchRes.error).toBe(`${WIN32_READONLY_NEEDS_MXC_MESSAGE}${ROUTER_WIN32_MXC_FALLBACK_HINT}`);
-        expect(dispatchRes.error).toContain("@设备名/项目名");
-        expect(dispatchRes.error).toContain("项目经理");
-        expect(dispatchRes.error).not.toContain("没能启动");
-        expect(dispatchRes.error).not.toBe("出错了");
-      }
-
-      const catalogRes = await runner()(request({ purpose: "catalog", vendor: "agy" }));
-      expect(catalogRes.ok).toBe(false);
-      if (!catalogRes.ok) {
-        expect(catalogRes.reason).toBe("error");
-        expect(catalogRes.error).toBe(WIN32_READONLY_NEEDS_MXC_MESSAGE);
-        expect(catalogRes.error).not.toContain("@设备名/项目名");
-      }
-    }
-  });
-
   it("不管成败都撤令牌、结束会话、删掉临时启动目录，onSession 返回的收尾函数被调一次", async () => {
     const revoke = vi.spyOn(tokens, "revoke");
     for (const outcome of ["ok", "error"] as const) {
@@ -249,6 +219,9 @@ describe("createRouterTurnRunner", () => {
     expect(launch!.env[ENV_HUB_TOKEN]).toBeUndefined();
     expect(launch!.env[ENV_HUB_SOCK]).toBeUndefined();
     expect(launch!.env.PATH).toBe("/usr/bin");
+    expect(launch!.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(launch!.readonly).toBeUndefined();
+    expect(launch!.writeScope).toBeUndefined();
     expect(launch!.promptFile).toBeDefined();
   });
 

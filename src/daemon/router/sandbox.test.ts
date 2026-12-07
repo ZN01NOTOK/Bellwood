@@ -75,20 +75,18 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
-  it("ensureRouterHomeDir 建立 0700 隔离空目录，且全部 6 家厂商统一产出只读 LaunchFiles（零厂商硬编码）", () => {
+describe("Router 无沙箱启动（对齐 PM）与调度令牌守卫", () => {
+  it("ensureRouterHomeDir 建立 0700 目录，全部厂商均以无沙箱 PM 权限启动且保留 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", () => {
     const routerHome = ensureRouterHomeDir(stateDir);
     expect(existsSync(routerHome)).toBe(true);
     if (process.platform !== "win32") expect(statSync(routerHome).mode & 0o777).toBe(0o700);
 
     for (const [idx, vendor] of AGENT_VENDORS.entries()) {
       const session = makeAssistantSession({ id: 1000 + idx, vendor, model: null, effort: "low" });
-      const files = prepareRouterSandboxLaunch(session, { tmpDir: sessionTmpDir,
+      const files = prepareRouterSandboxLaunch(session, {
+        tmpDir: sessionTmpDir,
         launchDir,
-        dataDir,
         stateDir,
-        homeDir,
-        osSandboxed: true,
         tokens: { issue: (id) => `tok-${id}` },
         hubSock,
         hubBinDir,
@@ -102,29 +100,25 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
       expect(files.env[ENV_HUB_TOKEN]).toBe(`tok-${session.id}`);
       expect(files.env[ENV_HUB_SOCK]).toBe(hubSock);
       expect(files.env.PATH).toBe(`${hubBinDir}${delimiter}/usr/bin:/bin`);
-      expect(files.readonly).toBeDefined();
-      // 数据目录按读边界禁读：总助只放行自己的启动目录和 state/router-home
-      expect(files.readonly!.dataDirScope?.readable).toContain(realpathSync.native(routerHome));
-      // 工具层清单：state/ 展开到 router-home 为止，router-home 本身不禁，state/ 里别的（令牌、库、别的会话的启动目录）都禁
-      expect(files.readonly!.dataDirDenied).not.toContain(realpathSync.native(routerHome));
-      expect(files.readonly!.dataDirDenied).toContain(join(realpathSync.native(stateDir), "launch"));
+      expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      expect(files.readonly, vendor).toBeUndefined();
+      expect(files.writeScope, vendor).toBeUndefined();
 
       if (vendorSpec(vendor).capabilities.readonly === "settings") {
         expect(files.settingsFile).toBeDefined();
         const settingsJson = readFileSync(files.settingsFile!, "utf8");
         const parsedSettings = JSON.parse(settingsJson) as {
-          permissions?: { defaultMode?: string };
+          permissions?: { defaultMode?: string; allow?: string[]; deny?: string[] };
           sandbox?: { enabled?: boolean; network?: { allowUnixSockets?: string[] } };
         };
-        expect(parsedSettings.permissions?.defaultMode).toBe("default");
+        expect(parsedSettings.permissions?.defaultMode).toBe("auto");
+        expect(parsedSettings.permissions?.allow).toContain("Bash(hub:*)");
+        expect(parsedSettings.permissions?.deny).toBeUndefined();
         if (process.platform === "win32") {
-          expect(parsedSettings.sandbox?.enabled).toBe(false);
+          expect(parsedSettings.sandbox?.network?.allowUnixSockets).toEqual([]);
         } else {
           expect(parsedSettings.sandbox?.network?.allowUnixSockets).toContain(hubSock);
         }
-        expect(files.writeScope).toBeUndefined();
-      } else {
-        expect(files.writeScope).toBeDefined();
       }
 
       cleanupRouterLaunchDir(launchDir, session.id);
@@ -132,15 +126,13 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
     }
   });
 
-  it("后台写档（purpose = catalog）：全部厂商的环境和设置文件里都没有 hub 的令牌、socket 和放行规则", () => {
+  it("后台写档（purpose = catalog）：无沙箱、不发 hub 令牌与 socket、保留 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", () => {
     for (const [idx, vendor] of AGENT_VENDORS.entries()) {
       const session = makeAssistantSession({ id: 1100 + idx, vendor, model: null, effort: "low" });
-      const files = prepareRouterSandboxLaunch(session, { tmpDir: sessionTmpDir,
+      const files = prepareRouterSandboxLaunch(session, {
+        tmpDir: sessionTmpDir,
         launchDir,
-        dataDir,
         stateDir,
-        homeDir,
-        osSandboxed: true,
         tokens: {
           issue: () => {
             throw new Error("写档会话不该领 hub 令牌");
@@ -152,9 +144,12 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
         purpose: "catalog",
       });
 
+      expect(files.readonly, vendor).toBeUndefined();
+      expect(files.writeScope, vendor).toBeUndefined();
       expect(files.env[ENV_HUB_TOKEN], vendor).toBeUndefined();
       expect(files.env[ENV_HUB_SOCK], vendor).toBeUndefined();
       expect(files.env.PATH, vendor).toBe("/usr/bin:/bin");
+      expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, vendor).toBe("1");
       if (files.settingsFile !== undefined) {
         const settings = readFileSync(files.settingsFile, "utf8");
         expect(settings, vendor).not.toContain(hubSock);
@@ -164,13 +159,12 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
     }
   });
 
-  it("严拒非隔离 cwd、挂载了业务目录（addDirs）或绑定了对话的会话进入 Router 沙箱", () => {
+  it("严拒非 router-home cwd、挂载了业务目录（addDirs）或绑定了对话的会话进入 Router 启动", () => {
     expect(() =>
-      prepareRouterSandboxLaunch(makeAssistantSession({ cwd: homeDir }), { tmpDir: sessionTmpDir,
+      prepareRouterSandboxLaunch(makeAssistantSession({ cwd: homeDir }), {
+        tmpDir: sessionTmpDir,
         launchDir,
-        dataDir,
         stateDir,
-        homeDir,
         tokens: { issue: () => "tok" },
         hubSock,
         hubBinDir,
@@ -178,11 +172,10 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
     ).toThrow(/router-home/);
 
     expect(() =>
-      prepareRouterSandboxLaunch(makeAssistantSession({ addDirs: ["/Users/someone/repo"] }), { tmpDir: sessionTmpDir,
+      prepareRouterSandboxLaunch(makeAssistantSession({ addDirs: ["/Users/someone/repo"] }), {
+        tmpDir: sessionTmpDir,
         launchDir,
-        dataDir,
         stateDir,
-        homeDir,
         tokens: { issue: () => "tok" },
         hubSock,
         hubBinDir,
@@ -190,11 +183,10 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
     ).toThrow(/addDirs/);
 
     expect(() =>
-      prepareRouterSandboxLaunch(makeAssistantSession({ role: "pm" }), { tmpDir: sessionTmpDir,
+      prepareRouterSandboxLaunch(makeAssistantSession({ role: "pm" }), {
+        tmpDir: sessionTmpDir,
         launchDir,
-        dataDir,
         stateDir,
-        homeDir,
         tokens: { issue: () => "tok" },
         hubSock,
         hubBinDir,
@@ -202,59 +194,55 @@ describe("Router 轨道 B 只读沙箱与令牌权限守卫", () => {
     ).toThrow(/assistant/);
   });
 
-  it("RouterSandboxGuard 双向拦截：assistant 严禁调普通命令，pm/worker 与过期会话严禁调 hub dispatch", () => {
+  it("RouterSandboxGuard 双向拦截：assistant 严禁调普通命令（报错不含过时“只读”字样），pm/worker 与过期会话严禁调 hub dispatch", () => {
     const guard = createRouterSandboxGuard();
     guard.bind(901, 77);
 
-    // 1. 活跃 assistant 会话可正常通过 dispatch 校验并拿到绑定的 commandId
     expect(guard.assertCanDispatch(901, "assistant")).toBe(77);
 
-    // 2. assistant 会话调普通 hub 命令一律拒绝
-    expect(() => guard.assertRegularHubAllowed("assistant")).toThrow(/严禁调用普通/);
+    let regularErr: Error | null = null;
+    try {
+      guard.assertRegularHubAllowed("assistant");
+    } catch (err) {
+      regularErr = err as Error;
+    }
+    expect(regularErr?.message).toMatch(/严禁调用普通/);
+    expect(regularErr?.message).not.toContain("只读");
     expect(() => guard.assertRegularHubAllowed("pm")).not.toThrow();
     expect(() => guard.assertRegularHubAllowed("worker")).not.toThrow();
 
-    // 3. pm / worker 会话调 hub dispatch 一律拒绝
     expect(() => guard.assertCanDispatch(10, "pm")).toThrow(/只有总助/);
     expect(() => guard.assertCanDispatch(11, "worker")).toThrow(/只有总助/);
 
-    // 4. unbind 后原 assistant 会话立刻失效
     guard.unbind(901);
     expect(guard.commandOf(901)).toBeNull();
     expect(() => guard.assertCanDispatch(901, "assistant")).toThrow(/已过期|未绑定/);
   });
 
-  it("V-10 & V-08: assertRouterSessionSandbox compares Windows paths case-insensitively and prepareRouterSandboxLaunch forwards env and platform", () => {
+  it("Windows 路径大小写不敏感校验，且 win32 启动不挂 readonly/writeScope、不写 unix socket 规则", () => {
     const winRouterHome = "C:\\Users\\Alice\\.agent-hub\\state\\router-home";
     const winSession = makeAssistantSession({ cwd: "c:/users/alice/.agent-hub/state/router-home" });
     expect(() => assertRouterSessionSandbox(winSession, winRouterHome)).not.toThrow();
 
-    const customDshHome = join(root, "custom-dsh");
-    const customCodexHome = join(root, "custom-codex");
-    mkdirSync(customDshHome, { recursive: true });
-    mkdirSync(customCodexHome, { recursive: true });
-
     const session = makeAssistantSession({ vendor: "claude" });
     const files = prepareRouterSandboxLaunch(session, {
       launchDir,
-      dataDir,
       stateDir,
-      homeDir,
-      env: { DSH_HOME: customDshHome, CODEX_HOME: customCodexHome },
       platform: "win32",
-      osSandboxed: true,
       tokens: { issue: () => "tok-router-win" },
       hubSock: "\\\\.\\pipe\\fusa-router-hub",
       hubBinDir,
       tmpDir: sessionTmpDir,
     });
-    expect(files.readonly?.secretPaths).toContain(join(customCodexHome, "auth.json"));
-    expect(files.readonly?.secretPaths).toContain(join(customDshHome, ".credentials.yaml"));
+    expect(files.readonly).toBeUndefined();
+    expect(files.writeScope).toBeUndefined();
+    expect(files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     expect(files.settingsFile).toBeDefined();
     const parsedSettings = JSON.parse(readFileSync(files.settingsFile!, "utf8")) as {
+      permissions?: { defaultMode?: string };
       sandbox?: { enabled?: boolean; network?: { allowUnixSockets?: string[] } };
     };
-    expect(parsedSettings.sandbox?.enabled).toBe(false);
+    expect(parsedSettings.permissions?.defaultMode).toBe("auto");
     expect(parsedSettings.sandbox?.network?.allowUnixSockets).toEqual([]);
   });
 });

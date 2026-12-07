@@ -494,17 +494,14 @@ describe("R2-1 & R2-2: side-chat memory copy outside state/ keeps static state d
     };
     const routerFiles = prepareRouterSandboxLaunch(routerSession, {
       launchDir,
-      dataDir,
       stateDir,
-      homeDir,
-      osSandboxed: true,
       tokens: { issue: () => "tok-92" },
       hubSock,
       hubBinDir: join(dataDir, "run", "bin"),
       tmpDir: makeSessionTmp().allocate(92),
-      sideChatMemoryRoot: sideChatMemory.root,
     });
-    expect(routerFiles.writeScope?.deniedRoots).toContain(sideChatMemory.root);
+    expect(routerFiles.writeScope).toBeUndefined();
+    expect(routerFiles.readonly).toBeUndefined();
   });
 
   it("project-less side chat recreates side-chat-home, keeps writableDirs empty for all non-Claude vendors, and preserves R2-1/R2-2 across all 8 vendors", async () => {

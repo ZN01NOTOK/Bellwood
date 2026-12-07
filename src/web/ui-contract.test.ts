@@ -235,12 +235,21 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
     }
   }
 
-  // 7. Optional --ease-* sync (if declared on :root, must match MOTION_EASING)
+  // 7. Bidirectional MOTION_EASING sync against :root
+  const expectedEaseProps = new Set<string>();
   for (const [key, curve] of Object.entries(MOTION_EASING)) {
     const prop = `--ease-${key}`;
+    expectedEaseProps.add(prop);
     const actual = rootDecls.get(prop);
-    if (actual !== undefined && actual !== curve) {
+    if (actual === undefined) {
+      errors.push(`styles.css :root is missing ${prop} (expected "${curve}")`);
+    } else if (actual !== curve) {
       errors.push(`styles.css :root ${prop} is "${actual}", expected "${curve}"`);
+    }
+  }
+  for (const [prop, value] of rootDecls) {
+    if (prop.startsWith("--ease-") && !expectedEaseProps.has(prop)) {
+      errors.push(`styles.css :root declares ${prop}: ${value} missing from MOTION_EASING`);
     }
   }
 
@@ -1071,6 +1080,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .replace("--radius-sm: 8px;", "--radius-sm: 6px;")
         .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;")
         .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
+        .replace("--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);", "--ease-standard: cubic-bezier(0.5, 0, 0.5, 1);\n  --ease-extra: cubic-bezier(0.1, 0.2, 0.3, 1);")
         .replace("font-size: 128.125%;", "font-size: 130%;");
       const mutatedLimits = limitsSource.replace(/SHELL_FRAME_PX = [^;]+;/, "SHELL_FRAME_PX = 9;");
       const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 40", "webTopBarHeight: CGFloat = 44");
@@ -1083,6 +1093,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
           expect.stringContaining("--radius-sm"),
           expect.stringContaining("--text-body"),
           expect.stringContaining("--motion-press"),
+          expect.stringContaining("--ease-standard"),
+          expect.stringContaining("--ease-extra"),
           expect.stringContaining('html[data-ui-scale="xl"]'),
           expect.stringContaining("SHELL_FRAME_PX"),
           expect.stringContaining("webTopBarHeight"),

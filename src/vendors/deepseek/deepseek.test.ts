@@ -891,7 +891,7 @@ rl.on("line", (line) => {
     expect(DEEPSEEK_WRITE_TOOL_NAMES).not.toContain("pwsh");
   });
 
-  it("Windows fusa_fallback 只读：显式将 sandbox-policy、approval 与 permission 设为只读/询问，并在 ACP 权限层拦截写工具", async () => {
+  it("Windows fusa_fallback 只读：保留 danger-full-access 避免 pwsh 嵌套 CreateRestrictedToken 冲突，禁用 tool-fs 写/改工具与变更插件，不放开 approval/permission 并在 ACP 层拦截写工具", async () => {
     let capturedArgs: string[] = [];
     const h = track(
       makeDeepSeekHarness({
@@ -939,15 +939,24 @@ rl.on("line", (line) => {
     expect(capturedArgs).toContain(fallbackPatchPath);
     expect(capturedArgs).not.toContain(join(launchDir, "settings.json"));
 
-    const patchEntries = JSON.parse(readFileSync(fallbackPatchPath, "utf8")) as Array<{ id: string; config: Record<string, unknown> }>;
+    const patchEntries = JSON.parse(readFileSync(fallbackPatchPath, "utf8")) as Array<{
+      id: string;
+      config?: Record<string, unknown>;
+      disabled?: boolean;
+    }>;
     expect(patchEntries).toEqual([
-      { id: "sandbox-policy", config: { mode: "read-only" } },
-      { id: "approval", config: { policy: "ask" } },
-      { id: "permission", config: { defaultPreset: "read-only" } },
+      { id: "sandbox-policy", config: { mode: "danger-full-access" } },
+      { id: "tool-fs", config: { write: false, edit: false, applyPatch: false } },
+      { id: "tool-todo", disabled: true },
+      { id: "tool-goal", disabled: true },
+      { id: "tool-working-directory", disabled: true },
+      { id: "tool-subagent", disabled: true },
+      { id: "tool-subagent-fork", disabled: true },
+      { id: "tool-workflow", disabled: true },
     ]);
     const serialized = JSON.stringify(patchEntries);
-    expect(serialized).not.toContain("danger-full-access");
-    expect(serialized).not.toContain('"never"');
+    expect(serialized).not.toContain('"approval"');
+    expect(serialized).not.toContain('"permission"');
 
     const outcomes = Object.fromEntries(
       h

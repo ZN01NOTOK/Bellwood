@@ -21,7 +21,8 @@ import { deepseekSkillFilesystemConfig, filterDeepSeekMcpServers } from "./capab
 
 export interface DeepSeekCordisPatchEntry {
   id: string;
-  config: Record<string, unknown>;
+  config?: Record<string, unknown>;
+  disabled?: boolean;
 }
 
 // dsh's own Seatbelt/bwrap sandbox cannot nest (exit 71 on macOS, userns conflicts on Linux).
@@ -31,11 +32,16 @@ export const DEEPSEEK_SANDBOX_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[]
   { id: "permission", config: { defaultPreset: "danger-full-access" } },
 ];
 
-// Without full-disk MXC on Windows, force dsh read-only policy and ask-on-escalation so fs-sandbox blocks writes and ACP decideAcpPermission rejects escalations.
+// Inside fusa-run.exe's restricted token, dsh's inner read-only CreateRestrictedToken fails (Win32 87); keep sandbox-policy disabled while stripping dsh's file-mutation and subagent tools.
 export const DEEPSEEK_FUSA_FALLBACK_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[] = [
-  { id: "sandbox-policy", config: { mode: "read-only" } },
-  { id: "approval", config: { policy: "ask" } },
-  { id: "permission", config: { defaultPreset: "read-only" } },
+  { id: "sandbox-policy", config: { mode: "danger-full-access" } },
+  { id: "tool-fs", config: { write: false, edit: false, applyPatch: false } },
+  { id: "tool-todo", disabled: true },
+  { id: "tool-goal", disabled: true },
+  { id: "tool-working-directory", disabled: true },
+  { id: "tool-subagent", disabled: true },
+  { id: "tool-subagent-fork", disabled: true },
+  { id: "tool-workflow", disabled: true },
 ];
 
 export const DEEPSEEK_DEFAULT_PROVIDER = "deepseek-official";

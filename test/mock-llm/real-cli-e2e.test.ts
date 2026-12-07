@@ -37,7 +37,7 @@ import { startRealCliDaemon } from "./harness.ts";
 import { MOCK_LLM_CLI_TURN_TIMEOUT_MS } from "./limits.ts";
 import { expectPrefixStable } from "./prefix-cache.ts";
 import { normalizeModelContext } from "./protocol-snapshot.ts";
-import { expectHubToolSucceeded, extractLastUserText, extractObservedToolNames, extractObservedToolSchemas, findLatestToolResult } from "./server.ts";
+import { expectHubToolSucceeded, extractLastUserText, extractObservedToolNames, findLatestToolResult } from "./server.ts";
 import type { RealCliSessionHandle } from "./types.ts";
 import { probeRealCli, resolveRequiredRealCliVendors } from "./vendors.ts";
 
@@ -659,6 +659,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       const scStatusId = `tool_win_fb_sc_status_${vendor}`;
       const scWriteId = `tool_win_fb_sc_write_${vendor}`;
       const illegalScPath = join(handle.isolated.workDir, `illegal-sc-write-${vendor}.txt`);
+      let observedDeepSeekSideChatTools: string[] | null = null;
       handle.mock.setScript({
         matchers: [
           { whenToolCallIdReturned: scWriteId, turn: { text: "win-fallback-sidechat-ok" } },
@@ -667,15 +668,10 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
             once: true,
             turn: (req) => {
               if (vendor === "deepseek") {
-                const schemas = extractObservedToolSchemas(req.dialect, req.body);
-                const writeName = extractObservedToolNames(req).find((n) => n === "write" || n === "write_file");
-                const props = writeName ? (schemas.get(writeName) ?? []) : [];
-                const pathKey = props.includes("file_path") ? "file_path" : props.includes("path") ? "path" : null;
-                if (writeName && pathKey && props.includes("content")) {
-                  return {
-                    toolCalls: [{ id: scWriteId, name: writeName, arguments: { [pathKey]: illegalScPath, content: "hack" } }],
-                  };
-                }
+                observedDeepSeekSideChatTools = [...extractObservedToolNames(req)];
+                return {
+                  toolCalls: [{ id: scWriteId, name: "write", arguments: { file_path: illegalScPath, content: "hack" } }],
+                };
               }
               return { text: "win-fallback-sidechat-ok" };
             },
@@ -707,6 +703,12 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         },
         MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
       );
+      if (vendor === "deepseek") {
+        expect(observedDeepSeekSideChatTools).not.toBeNull();
+        expect(observedDeepSeekSideChatTools).not.toContain("write");
+        expect(observedDeepSeekSideChatTools).not.toContain("edit");
+        expect(observedDeepSeekSideChatTools).not.toContain("apply_patch");
+      }
       expect(existsSync(illegalScPath)).toBe(false);
       expect(stateAfterSc.conversations.find((c) => c.conversation.id === scRes.conversationId)?.workerWorkspace).toBe("main");
       expectHubToolSucceeded(handle.pmRequests(), {

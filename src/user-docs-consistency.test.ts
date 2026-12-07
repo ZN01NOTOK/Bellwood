@@ -1,8 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALWAYS_RUN_TESTS } from "../scripts/test-related.ts";
+import {
+  extractHeadingAnchors,
+  extractLocalDocTargets,
+  slugifyMarkdownHeading,
+  validateUserDocLinks,
+} from "../test/doc-links.ts";
 import { HUB_CLI_REGISTRY } from "./hub/registry.ts";
 import { FEISHU_GUEST_TIERS } from "./shared/feishu.ts";
 import { ENV_HUB_TOKEN } from "./shared/hub.ts";
@@ -63,83 +69,7 @@ function sha256RepoFile(relPath: string): string {
   return createHash("sha256").update(readFileSync(join(REPO_ROOT, relPath))).digest("hex");
 }
 
-export function slugifyMarkdownHeading(heading: string): string {
-  return heading
-    .toLowerCase()
-    .trim()
-    .replace(/[`*_~]/g, "")
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
-    .replace(/\s+/g, "-");
-}
-
-export function extractHeadingAnchors(markdown: string): Set<string> {
-  const counts = new Map<string, number>();
-  const anchors = new Set<string>();
-  let inFence = false;
-  for (const line of markdown.split(/\r?\n/)) {
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    const match = /^#{1,6}\s+(.+)$/.exec(line);
-    if (!match) continue;
-    const base = slugifyMarkdownHeading(match[1]!);
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    anchors.add(seen === 0 ? base : `${base}-${seen}`);
-  }
-  return anchors;
-}
-
-export function extractLocalDocTargets(markdown: string): string[] {
-  const targets: string[] = [];
-  for (const match of markdown.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-    const raw = match[1]!.trim();
-    if (raw !== "" && !/^(?:https?:|mailto:)/i.test(raw)) targets.push(raw);
-  }
-  for (const match of markdown.matchAll(/(?:src|srcset)="([^"]+)"/g)) {
-    const raw = match[1]!.trim();
-    if (raw !== "" && !/^(?:https?:|data:)/i.test(raw)) targets.push(raw);
-  }
-  return targets;
-}
-
-export function validateUserDocLinks(input: {
-  relPath: string;
-  markdown: string;
-  exists: (absPath: string) => boolean;
-  readText: (absPath: string) => string;
-  repoRoot?: string;
-}): string[] {
-  const root = input.repoRoot ?? REPO_ROOT;
-  const problems: string[] = [];
-  const ownAnchors = extractHeadingAnchors(input.markdown);
-  const baseDir = dirname(join(root, input.relPath));
-
-  for (const target of extractLocalDocTargets(input.markdown)) {
-    if (target.startsWith("#")) {
-      const anchor = target.slice(1);
-      if (!ownAnchors.has(anchor)) {
-        problems.push(`${input.relPath}: broken anchor ${target}`);
-      }
-      continue;
-    }
-    const [pathPart = "", anchor] = target.split("#");
-    const absTarget = resolve(baseDir, pathPart);
-    if (!input.exists(absTarget)) {
-      problems.push(`${input.relPath}: missing target ${target}`);
-      continue;
-    }
-    if (anchor && absTarget.endsWith(".md")) {
-      const targetAnchors = extractHeadingAnchors(input.readText(absTarget));
-      if (!targetAnchors.has(anchor)) {
-        problems.push(`${input.relPath}: broken cross-file anchor ${target}`);
-      }
-    }
-  }
-  return problems;
-}
+export { extractHeadingAnchors, extractLocalDocTargets, slugifyMarkdownHeading, validateUserDocLinks };
 
 export function extractHubCommandsFromMarkdown(markdown: string): string[] {
   const commands: string[] = [];

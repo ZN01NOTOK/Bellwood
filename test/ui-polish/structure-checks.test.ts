@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { MACHINE_CHECKS } from "./checks.ts";
-import { composerRowHits, nestedFrameHits, raggedEdgeHits, thickLineHits, type ComposerBox, type EdgeItem, type FrameBox } from "./structure-checks.ts";
+import {
+  composerRowHits,
+  concentricRadiusHits,
+  headerButtonUniformityHits,
+  headerKeylineSyncHits,
+  nestedFrameHits,
+  raggedEdgeHits,
+  statusIconSyncHits,
+  thickLineHits,
+  typeRoleComboHits,
+  type ComposerBox,
+  type EdgeItem,
+  type FrameBox,
+} from "./structure-checks.ts";
 
 const rect = { x: 0, y: 0, w: 100, h: 40 };
 const box = (over: Partial<FrameBox> & Pick<FrameBox, "label">): FrameBox => ({
@@ -77,13 +90,24 @@ describe("ragged-edge", () => {
     expect(hits[0]!.evidence).toBe("左栏：avatar 从 24px 起，Pinned 从 31px 起，只差 7px");
   });
 
-  it("accepts one shared edge, sub-pixel rounding, deliberate indents, and edges in different columns", () => {
+  it("flags near-miss gaps up to 12px while accepting 1rem (16px+) deliberate indents", () => {
+    const nearMiss = raggedEdgeHits([
+      edge("右栏", "Task Graph", 20, 0),
+      edge("右栏", "10px drift", 30, 30),
+      edge("右栏", "12px drift", 32, 60),
+    ]);
+    expect(nearMiss.map((h) => h.evidence)).toEqual([
+      "右栏：Task Graph 从 20px 起，10px drift 从 30px 起，只差 10px",
+      "右栏：Task Graph 从 20px 起，12px drift 从 32px 起，只差 12px",
+      "右栏：10px drift 从 30px 起，12px drift 从 32px 起，只差 2px",
+    ]);
+
     expect(
       raggedEdgeHits([
         edge("右栏", "Task Graph", 20, 0),
         edge("右栏", "pipe", 20.4, 30),
-        edge("右栏", "12px indent", 32, 60),
-        edge("右栏", "12px indent again", 32, 90),
+        edge("右栏", "16px indent", 36, 60),
+        edge("右栏", "16px indent again", 36, 90),
         edge("左栏", "Pinned", 22, 0),
       ]),
     ).toEqual([]);
@@ -113,10 +137,117 @@ describe("composer-row", () => {
   });
 });
 
-it("registers the structure checks with severities the rubric can cite", () => {
+describe("HIG geometry checks (unit)", () => {
+  it("concentric-radius flags non-concentric nested corners and accepts 12->4@8px, 8->4@4px, and flush 12->11@1px", () => {
+    expect(
+      concentricRadiusHits([
+        { label: "send-btn", parentLabel: "composer", rect, rOut: 12, rIn: 4, minInset: 8, maxCornerInset: 8, corner: "bottomRight" },
+        { label: "thumb", parentLabel: "switch", rect, rOut: 8, rIn: 4, minInset: 4, maxCornerInset: 4, corner: "topLeft" },
+        { label: "reply-row", parentLabel: "ask-card", rect, rOut: 12, rIn: 11, minInset: 1, maxCornerInset: 1, corner: "bottomLeft" },
+      ]),
+    ).toEqual([]);
+
+    const bad = concentricRadiusHits([
+      { label: "send-btn", parentLabel: "composer", rect, rOut: 12, rIn: 8, minInset: 8, maxCornerInset: 8, corner: "bottomRight" },
+      { label: "flush-row", parentLabel: "ask-card", rect, rOut: 12, rIn: 0, minInset: 1, maxCornerInset: 1, corner: "bottomLeft" },
+    ]);
+    expect(bad).toHaveLength(2);
+    expect(bad.every((h) => h.check === "concentric-radius")).toBe(true);
+  });
+
+  it("header-keyline-sync flags header/body left-edge drift > 1.5px and passes <= 1.5px", () => {
+    expect(
+      headerKeylineSyncHits([
+        { panel: "work-panel", headerLabel: "Active", bodyLabel: "Graph", rect, headerLeft: 21.88, bodyLeft: 21.88 },
+        { panel: "work-panel", headerLabel: "Back", bodyLabel: "Title", rect, headerLeft: 20, bodyLeft: 21.2 },
+      ]),
+    ).toEqual([]);
+
+    const bad = headerKeylineSyncHits([
+      { panel: "work-panel", headerLabel: "Active", bodyLabel: "Graph", rect, headerLeft: 21.88, bodyLeft: 25.63 },
+    ]);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.check).toBe("header-keyline-sync");
+  });
+
+  it("header-button-uniformity flags mismatched icon button boxes or inner SVGs inside one header", () => {
+    expect(
+      headerButtonUniformityHits([
+        {
+          headerLabel: "header",
+          rect,
+          buttons: [
+            { label: "Back", rect, width: 32, height: 32, svgWidth: 16, svgHeight: 16 },
+            { label: "Close", rect, width: 32, height: 32, svgWidth: 16, svgHeight: 16 },
+          ],
+        },
+      ]),
+    ).toEqual([]);
+
+    const bad = headerButtonUniformityHits([
+      {
+        headerLabel: "header",
+        rect,
+        buttons: [
+          { label: "Back", rect, width: 35, height: 35, svgWidth: 16, svgHeight: 16 },
+          { label: "Close", rect, width: 28, height: 28, svgWidth: 24, svgHeight: 24 },
+        ],
+      },
+    ]);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.check).toBe("header-button-uniformity");
+  });
+
+  it("type-role-combo accepts all TYPE_ROLES combinations at 17.5px root and flags ad-hoc triples", () => {
+    const rootPx = 17.5;
+    expect(
+      typeRoleComboHits(
+        [
+          { label: "h1", rect, fontSize: 17.5, fontWeight: 600, lineHeight: 26.25, isFormField: false, isBadge: false },
+          { label: "panel-title", rect, fontSize: 16.40625, fontWeight: 600, lineHeight: 21.875, isFormField: false, isBadge: false },
+          { label: "row", rect, fontSize: 14.765625, fontWeight: 400, lineHeight: 21.875, isFormField: false, isBadge: false },
+          { label: "meta", rect, fontSize: 13.125, fontWeight: 400, lineHeight: 17.5, isFormField: false, isBadge: false },
+          { label: "badge", rect, fontSize: 13.125, fontWeight: 600, lineHeight: 13.125, isFormField: false, isBadge: true },
+        ],
+        rootPx,
+      ),
+    ).toEqual([]);
+
+    const bad = typeRoleComboHits(
+      [{ label: "odd", rect, fontSize: 14.765625, fontWeight: 500, lineHeight: 30, isFormField: false, isBadge: false }],
+      rootPx,
+    );
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.check).toBe("type-role-combo");
+  });
+
+  it("status-icon-sync passes matching statuses and flags conflicting statuses for the same workerId", () => {
+    expect(
+      statusIconSyncHits([
+        { workerId: "42", source: "card", status: "failed", label: "card-icon", rect },
+        { workerId: "42", source: "header", status: "failed", label: "header-icon", rect },
+      ]),
+    ).toEqual([]);
+
+    const bad = statusIconSyncHits([
+      { workerId: "42", source: "card", status: "failed", label: "card-icon", rect },
+      { workerId: "42", source: "header", status: "flagged", label: "header-icon", rect },
+    ]);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]!.check).toBe("status-icon-sync");
+    expect(bad[0]!.evidence).toContain("Worker #42");
+  });
+});
+
+it("registers the structure and HIG geometry checks with severities the rubric can cite", () => {
   const byId = new Map(MACHINE_CHECKS.map((c) => [c.id, c.severity]));
   expect(byId.get("thick-line")).toBe("P1");
   expect(byId.get("box-in-box")).toBe("P1");
   expect(byId.get("ragged-edge")).toBe("P2");
   expect(byId.get("composer-row")).toBe("P1");
+  expect(byId.get("concentric-radius")).toBe("P1");
+  expect(byId.get("header-keyline-sync")).toBe("P1");
+  expect(byId.get("header-button-uniformity")).toBe("P1");
+  expect(byId.get("type-role-combo")).toBe("P2");
+  expect(byId.get("status-icon-sync")).toBe("P1");
 });

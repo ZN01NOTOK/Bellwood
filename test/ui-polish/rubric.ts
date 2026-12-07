@@ -4,11 +4,15 @@
 import { z } from "zod";
 import { UI_RULE_ID_SET } from "../../src/shared/ui-rules.ts";
 import {
+  ALLOWED_LINE_HEIGHTS,
+  CONCENTRIC_RADIUS_TOLERANCE_PX,
   FONT_WEIGHTS,
   RADII_PX,
+  SEMANTIC_SPACING_REM,
   SHELL_GEOMETRY_PX,
   SOLID_COLOR_TOKENS,
   STROKE_PX,
+  TYPE_ROLES,
   TYPE_SCALE_REM,
 } from "../../src/shared/ui-tokens.ts";
 import { CONTRAST_SEVERITY_LINES, FINDING_TEXT_MAX_CHARS, MAX_FINDINGS_PER_CARD } from "./limits.ts";
@@ -73,7 +77,9 @@ const TYPE_TIER_PX_LIST = Object.values(TYPE_SCALE_REM)
   .map((rem) => rem * 16)
   .join("、");
 const FONT_WEIGHT_LIST = FONT_WEIGHTS.join("、");
+const LINE_HEIGHT_LIST = Object.values(ALLOWED_LINE_HEIGHTS).join(" / ");
 const RADII_LIST = Object.values(RADII_PX).join(" / ");
+const TYPE_ROLE_COUNT = Object.keys(TYPE_ROLES).length;
 
 export const PRINCIPLES: readonly Principle[] = [
   {
@@ -88,21 +94,21 @@ export const PRINCIPLES: readonly Principle[] = [
     dimension: "style",
     title: "字号层级",
     source: "基准图的风格说明；src/shared/ui-tokens.ts",
-    check: `一屏外壳字号只有 ${TYPE_TIER_PX_LIST} 四档（16px 根字号基准），字重只有 ${FONT_WEIGHT_LIST}`,
+    check: `一屏外壳字号只有 ${TYPE_TIER_PX_LIST} 四档（16px 根字号基准），字重只有 ${FONT_WEIGHT_LIST}，固定行高仅限 ${LINE_HEIGHT_LIST}，全部外壳文字绑定至 TYPE_ROLES（${TYPE_ROLE_COUNT} 个语义角色）`,
   },
   {
     id: "S3",
     dimension: "style",
     title: "间距节奏",
-    source: "基准图的风格说明；src/shared/ui-rules.ts",
-    check: "间距节奏一致，同类容器的内边距、同类行的行高在本屏内统一；不要求和基准图的像素一样，比基准图更舒展匀称是加分；同类区域的行高或内边距比基准图压缩一半以上、文字挤成一团记 P1",
+    source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
+    check: `全站遵循 rem 4px 空间网格与语义间距（主内容左右基线 --panel-pad-x=${SEMANTIC_SPACING_REM["--panel-pad-x"]}rem，悬停出血 --row-bleed-x=${SEMANTIC_SPACING_REM["--row-bleed-x"]}rem），同类容器内边距、顶栏图标键尺寸与同类行高在本屏内统一；不要求和基准图的像素一样，比基准图更舒展匀称是加分；同类区域的行高或内边距比基准图压缩一半以上、文字挤成一团记 P1`,
   },
   {
     id: "S4",
     dimension: "style",
     title: "形状",
     source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
-    check: `圆角只有四档（${RADII_LIST}px，圆点和单选圈为正圆）；线一律 ${STROKE_PX.hairline}px，木面用凹槽线，栏与栏靠底色和 ${SHELL_GEOMETRY_PX.shellGap}px 木缝分开、不画线；不框套框，标签和行内代码是无边平色块；投影只留给嵌槽、输入框、浮层和弹窗，按钮和卡片平铺；没有毛玻璃、发光和非木面渐变`,
+    check: `圆角收口为三档 4px 谐波阶梯（${RADII_LIST}px，圆点和单选圈为正圆），嵌套圆角须满足同心公式 R_in = max(4px, R_out - inset)（容差 ${CONCENTRIC_RADIUS_TOLERANCE_PX}px，贴边全出血为 R_out - 1px）；线一律 ${STROKE_PX.hairline}px，木面用凹槽线，栏与栏靠底色和 ${SHELL_GEOMETRY_PX.shellGap}px 木缝分开、不画线；不框套框，标签和行内代码是无边平色块；投影只留给嵌槽、输入框、浮层和弹窗，按钮和卡片平铺；没有毛玻璃、发光和非木面渐变`,
   },
   {
     id: "S5",

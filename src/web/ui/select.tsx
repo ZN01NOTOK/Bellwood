@@ -40,10 +40,10 @@ export function SelectTrigger({
       data-slot="select-trigger"
       data-variant={variant}
       className={cn(
-        "group touch-target inline-flex h-9 min-w-0 cursor-pointer items-center justify-between gap-2 text-body text-foreground transition-colors disabled:cursor-default pointer-coarse:h-11 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "group touch-target inline-flex h-8 min-w-0 cursor-pointer items-center justify-between gap-2 type-row text-foreground transition-colors disabled:cursor-default pointer-coarse:h-11 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "plain"
-          ? "info-select -mr-2 h-7.5 w-auto max-w-56 gap-1 border-0 bg-transparent px-2 text-minor tabular-nums disabled:text-disabled-foreground"
-          : "w-full border border-border-strong bg-background px-3 outline-none hover:border-border-hover focus-visible:field-focus data-[state=open]:field-focus aria-invalid:border-danger disabled:border-disabled-border disabled:bg-disabled disabled:text-disabled-foreground",
+          ? "info-select -mr-2 h-8 w-auto max-w-56 gap-1 border-0 bg-transparent px-2 type-row tabular-nums disabled:text-disabled-foreground"
+          : "w-full rounded-sm border border-border-strong bg-background px-3 outline-none hover:border-border-hover focus-visible:field-focus data-[state=open]:field-focus aria-invalid:border-danger disabled:border-disabled-border disabled:bg-disabled disabled:text-disabled-foreground",
         className,
       )}
       {...props}
@@ -51,7 +51,7 @@ export function SelectTrigger({
       {children}
       <SelectPrimitive.Icon asChild>
         <ChevronDown
-          className={variant === "plain" ? "info-chevron size-3.5 group-disabled:text-disabled-foreground" : "size-4 text-muted-foreground group-disabled:text-disabled-foreground"}
+          className={variant === "plain" ? "info-chevron size-3 group-disabled:text-disabled-foreground" : "size-3 text-muted-foreground group-disabled:text-disabled-foreground"}
           aria-hidden="true"
         />
       </SelectPrimitive.Icon>
@@ -66,7 +66,7 @@ export function SelectScrollUpButton({ className, ...props }: React.ComponentPro
       className={cn("flex cursor-default items-center justify-center py-1 text-muted-foreground", className)}
       {...props}
     >
-      <ChevronUp className="size-3.5" aria-hidden="true" />
+      <ChevronUp className="size-3" aria-hidden="true" />
     </SelectPrimitive.ScrollUpButton>
   );
 }
@@ -78,7 +78,7 @@ export function SelectScrollDownButton({ className, ...props }: React.ComponentP
       className={cn("flex cursor-default items-center justify-center py-1 text-muted-foreground", className)}
       {...props}
     >
-      <ChevronDown className="size-3.5" aria-hidden="true" />
+      <ChevronDown className="size-3" aria-hidden="true" />
     </SelectPrimitive.ScrollDownButton>
   );
 }
@@ -128,14 +128,14 @@ export function SelectItem({ className, children, value, detail, ...props }: Rea
       data-slot="select-item"
       value={encodeValue(value) ?? ""}
       className={cn(
-        "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-xs py-1 pr-8 pl-2.5 text-minor outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground data-[highlighted]:bg-hover data-[state=checked]:bg-open pointer-coarse:min-h-11",
+        "relative flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-xs py-1 pr-8 pl-2 type-row outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground data-[highlighted]:bg-hover data-[state=checked]:bg-open pointer-coarse:min-h-11",
         className,
       )}
       {...props}
     >
-      <span data-slot="select-item-indicator" className="absolute right-2.5 flex size-4 items-center justify-center">
+      <span data-slot="select-item-indicator" className="absolute right-2 flex size-4 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
-          <Check className="size-3.5 text-brand-ink" aria-hidden="true" />
+          <Check className="size-4 text-brand-ink" aria-hidden="true" />
         </SelectPrimitive.ItemIndicator>
       </span>
       {detail === undefined ? (
@@ -143,7 +143,7 @@ export function SelectItem({ className, children, value, detail, ...props }: Rea
       ) : (
         <span className="flex min-w-0 flex-col">
           <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-          <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
+          <span className="type-meta text-muted-foreground">{detail}</span>
         </span>
       )}
     </SelectPrimitive.Item>

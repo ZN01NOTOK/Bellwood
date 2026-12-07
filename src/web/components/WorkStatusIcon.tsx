@@ -1,15 +1,22 @@
 import type * as React from "react";
+import type { WorkerId } from "../../shared/index.ts";
 import { WORK_STATUS_ICON_COLORS } from "../../shared/ui-tokens.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkStatus } from "../work-status.ts";
 
+export type WorkStatusSource = "header" | "card" | "expanded-card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
+
 export function WorkStatusIcon({
   status,
   tone = "mineral",
+  workerId,
+  statusSource,
   className,
 }: {
   status: WorkStatus;
   tone?: "mineral" | "accent";
+  workerId?: WorkerId | null | undefined;
+  statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement {
   const waitingFill = tone === "accent" ? "var(--send)" : WORK_STATUS_ICON_COLORS.waiting.fill;
@@ -20,6 +27,9 @@ export function WorkStatusIcon({
       fill="none"
       aria-hidden="true"
       data-status={status}
+      data-work-status={status}
+      data-worker-id={workerId != null ? String(workerId) : undefined}
+      data-worker-status-source={workerId != null ? statusSource : undefined}
       className={cn("work-status-icon", className)}
     >
       {status === "done" && (

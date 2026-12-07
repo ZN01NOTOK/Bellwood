@@ -46,6 +46,7 @@ import {
 import type { CompletedWorkQuery } from "./useCompletedWork.ts";
 import { activeWorkOf, completedDaysOf } from "./work-panel-model.ts";
 import { leanReportOf } from "./worker-report-view.ts";
+import { statusIconSyncHits, type StatusSyncSample } from "../../test/ui-polish/structure-checks.ts";
 
 function makeNode(overrides: Partial<TaskNode> & { key: string }): TaskNode {
   return {
@@ -1893,5 +1894,79 @@ describe("WorkerReportText", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\.work-minimap-bar\s*\{[^}]*padding:\s*0\.5rem 0\.875rem 0\.625rem;/);
     expect(css).toMatch(/\.work-live-list\s*\{[^}]*padding:\s*0\.5rem 0\.875rem 0\.625rem;/);
+  });
+});
+
+describe("status-icon-sync DOM attributes", () => {
+  it("emits data-worker-id, data-work-status, and data-worker-status-source across GraphCanvas, ActiveTab, TaskGraphExpandedPane, WorkerDetailHeader, and CompletedTab so status-icon-sync collects real samples with zero drift", () => {
+    const graph = makeGraph(41, "Release flow", [
+      makeNode({ key: "build", title: "Build step", status: "waiting", waitingFor: "user", activeWorkerId: 302, workerIds: [301, 302], sortOrder: 0 }),
+    ]);
+    const workers: WorkerEntry[] = [
+      makeWorker({ conversationId: 1301, workerId: 301, title: "Earlier build", ended: true, activity: "idle", tone: "success" }),
+      makeWorker({ conversationId: 1302, workerId: 302, title: "Active build", ended: false, activity: "idle", tone: "flagged" }),
+      makeWorker({ conversationId: 1401, workerId: 401, title: "Standalone audit", ended: false, activity: "working", tone: "neutral" }),
+    ];
+    const completedItems: CompletedWorkItem[] = [
+      { kind: "worker", conversationId: 1501, workerId: 501, title: "Finished task", outcome: "done", finishedAt: Date.UTC(2026, 10, 25, 16, 0), prUrl: null },
+    ];
+    const completedQuery: CompletedWorkQuery = {
+      status: "ready",
+      days: completedDaysOf([{ items: completedItems, total: 1, next: null }]),
+      total: 1,
+      hasMore: false,
+      loadingMore: false,
+      error: null,
+      loadMore: vi.fn(),
+      retry: vi.fn(),
+    };
+    const work = activeWorkOf([graph], workers);
+    const qc = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <DeviceScope client={createClient(null)} server={serverInfoFor("darwin")}>
+          <div>
+            <ActiveTab work={work} workers={workers} onOpenWorker={vi.fn()} onOpenAsk={vi.fn()} onExpandGraph={vi.fn()} />
+            <TaskGraphExpandedPane layout="side" graph={graph} workers={workers} onReturn={vi.fn()} onOpenWorker={vi.fn()} onOpenAsk={vi.fn()} />
+            <WorkerDetailHeader
+              workerId={302}
+              title="Active build"
+              status="waiting"
+              facts={{ model: null, duration: null, branch: null }}
+              onStop={null}
+              onEnd={null}
+              onBack={vi.fn()}
+              backLabel="Back"
+            />
+            <CompletedTab query={completedQuery} onOpenWorker={vi.fn()} />
+          </div>
+        </DeviceScope>
+      </QueryClientProvider>,
+    );
+
+    const samples: StatusSyncSample[] = [];
+    for (const el of container.querySelectorAll("[data-work-status][data-worker-id], .work-status-icon[data-status]")) {
+      const status = el.getAttribute("data-work-status") ?? el.getAttribute("data-status");
+      const host = el.closest("[data-worker-id]");
+      const workerId = el.getAttribute("data-worker-id") ?? host?.getAttribute("data-worker-id");
+      if (!status || !workerId) continue;
+      const source =
+        el.getAttribute("data-worker-status-source") ??
+        host?.getAttribute("data-worker-status-source") ??
+        (el.closest("header") !== null ? "header" : "card");
+      samples.push({ workerId, source, status, label: el.tagName.toLowerCase(), rect: { x: 0, y: 0, w: 16, h: 16 } });
+    }
+
+    expect(samples.map((s) => `${s.workerId}:${s.source}:${s.status}`)).toEqual(
+      expect.arrayContaining([
+        "302:card:waiting",
+        "401:row:running",
+        "302:expanded-card:waiting",
+        "302:user-action:waiting",
+        "302:header:waiting",
+        "501:completed-row:done",
+      ]),
+    );
+    expect(statusIconSyncHits(samples)).toEqual([]);
   });
 });

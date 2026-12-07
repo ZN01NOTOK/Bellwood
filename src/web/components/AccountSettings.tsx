@@ -159,13 +159,12 @@ function PriorityGroup({
             <SettingsRow key={id} label={`${index + 1}. ${name}`} detail={detail}>
               {() => (
                 <span className="flex items-center gap-1 pointer-coarse:gap-3.5">
-                  <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Move ${name} up`} disabled={busy || index === 0} onClick={() => void account.setPriority(movePriority(priority, id, -1))}>
+                  <Button variant="ghost" size="icon-xs" aria-label={`Move ${name} up`} disabled={busy || index === 0} onClick={() => void account.setPriority(movePriority(priority, id, -1))}>
                     <ArrowUp aria-hidden="true" />
                   </Button>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
-                    className="size-6"
+                    size="icon-xs"
                     aria-label={`Move ${name} down`}
                     disabled={busy || index === priority.length - 1}
                     onClick={() => void account.setPriority(movePriority(priority, id, 1))}

@@ -74,7 +74,7 @@ function ScheduleItem({ schedule, disabled }: { schedule: ScheduleRecord; disabl
         ) : (
           <>
             <Switch id={id} aria-label={`${schedule.name} enabled`} checked={schedule.enabled} disabled={locked} onCheckedChange={(on) => void run(() => client.putScheduleEnabled(schedule.id, on))} />
-            <Button variant="ghost" size="icon-sm" className="size-6 [&_svg]:size-3.5" aria-label={`Delete ${schedule.name}`} disabled={locked} onClick={() => setConfirming(true)}>
+            <Button variant="ghost" size="icon-xs" aria-label={`Delete ${schedule.name}`} disabled={locked} onClick={() => setConfirming(true)}>
               <Trash2 aria-hidden="true" />
             </Button>
           </>

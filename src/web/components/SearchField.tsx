@@ -35,7 +35,7 @@ export function SearchField({
         onChange={(e) => onChange(e.target.value)}
       />
       {value.trim() !== "" && (
-        <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="Clear search" onClick={() => onChange("")}>
+        <Button variant="ghost" size="icon-xs" className="shrink-0" aria-label="Clear search" onClick={() => onChange("")}>
           <X aria-hidden="true" />
         </Button>
       )}

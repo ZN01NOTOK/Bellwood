@@ -417,7 +417,7 @@ function Workbench({
   const panelOpen = sideDraft !== null || (mobile ? drawerOpen : desktopPanel);
   const hasFolders = activePmId !== undefined && !!c.active?.folders.length;
   const toolbar = useMemo(() => c.activeId === null || !hasFolders ? null : (
-    <Button variant="ghost" size="icon-sm" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
+    <Button variant="ghost" size="icon" className={cn(HEADER_TOOL_CLASS, "w-7 pointer-coarse:w-8")} title="Browse project files" aria-label="Browse project files" onClick={() => openFiles()}><Folder {...HEADER_ICON} /></Button>
   ), [openFiles, hasFolders, c.activeId]);
   const panelToggle = useMemo(() => c.activeId === null ? null : (
     <WorkPanelToggle open={panelOpen} attention={c.railAttention} look={c.look} onToggle={toggleWorkPanel} />

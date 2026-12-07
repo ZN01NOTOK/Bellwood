@@ -65,8 +65,9 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     expect(dialog).toHaveClass("fixed", "inset-0", "overflow-hidden");
     expect(dialog.className).toContain("pt-[var(--safe-top)]");
     expect(dialog.className).toContain("pb-[max(var(--safe-bottom),var(--kb-inset))]");
-    expect(dialog.className).not.toContain("max-w-130");
-    expect(dialog.className).not.toContain("w-[calc(100%-48px)]");
+    expect(dialog.className).not.toContain("max-w-120");
+    expect(dialog.className).not.toContain("w-[calc(100%-3rem)]");
+    expect(dialog.className).not.toContain("rounded-panel");
 
     const nameInput = within(dialog).getByRole("textbox", { name: "Name" });
     expect(nameInput).not.toHaveFocus();
@@ -178,7 +179,7 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "New project manager" });
-    expect(dialog).toHaveClass("max-w-130", "rounded-sm", "border", "border-border", "p-5", "shadow-[var(--shadow-dialog)]");
+    expect(dialog).toHaveClass("max-w-120", "rounded-panel", "border", "border-border", "p-5", "shadow-[var(--shadow-dialog)]");
     expect(dialog.className).not.toContain("border-2");
     expect(dialog.className).not.toContain("inset-0");
 

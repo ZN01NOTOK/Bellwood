@@ -296,6 +296,7 @@ export function collectStructureInPage(): { frames: FrameBox[]; edges: EdgeItem[
     [".sidebar-list", "左栏"],
     [".right-rail-scroll", "右栏"],
     ["[role='tablist'][aria-orientation='vertical']", "设置分类"],
+    [".info-list", "设置内容"],
   ] as const;
   const edges: EdgeItem[] = [];
   for (const [selector, column] of COLUMNS) {
@@ -328,6 +329,272 @@ export function collectStructureInPage(): { frames: FrameBox[]; edges: EdgeItem[
     return { label: describe(el).split(" “")[0]!, rect: { x: r.x, y: r.y, w: r.width, h: r.height }, resting: el.getAttribute("data-multiline") !== "true" };
   });
   return { frames, edges, composers };
+}
+
+interface ConcentricRadiusPairInPage {
+  label: string;
+  parentLabel: string;
+  rect: { x: number; y: number; w: number; h: number };
+  rOut: number;
+  rIn: number;
+  minInset: number;
+  maxCornerInset: number;
+  corner: "topLeft" | "topRight" | "bottomRight" | "bottomLeft";
+}
+interface HeaderKeylinePairInPage {
+  panel: string;
+  headerLabel: string;
+  bodyLabel: string;
+  rect: { x: number; y: number; w: number; h: number };
+  headerLeft: number;
+  bodyLeft: number;
+}
+interface HeaderButtonGroupInPage {
+  headerLabel: string;
+  rect: { x: number; y: number; w: number; h: number };
+  buttons: Array<{
+    label: string;
+    rect: { x: number; y: number; w: number; h: number };
+    width: number;
+    height: number;
+    svgWidth: number;
+    svgHeight: number;
+  }>;
+}
+interface TypeRoleSampleInPage {
+  label: string;
+  rect: { x: number; y: number; w: number; h: number };
+  fontSize: number;
+  fontWeight: number;
+  lineHeight: number;
+  isFormField: boolean;
+  isBadge: boolean;
+}
+interface StatusSyncSampleInPage {
+  workerId: string;
+  source: string;
+  status: string;
+  label: string;
+  rect: { x: number; y: number; w: number; h: number };
+}
+interface HigGeometryInPage {
+  rootPx: number;
+  radiiPairs: ConcentricRadiusPairInPage[];
+  headerKeylines: HeaderKeylinePairInPage[];
+  headerGroups: HeaderButtonGroupInPage[];
+  typeSamples: TypeRoleSampleInPage[];
+  statusSamples: StatusSyncSampleInPage[];
+}
+
+/** Collects HIG geometry (concentric radii, header/body keylines, header icon button sizing, shell type roles, and worker status sync) in page. Read-only. */
+export function collectHigGeometryInPage(): HigGeometryInPage {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const rectOf = (r: DOMRect) => ({ x: r.x, y: r.y, w: r.width, h: r.height });
+  const describe = (el: Element): string => {
+    const parts: string[] = [];
+    let node: Element | null = el;
+    while (node !== null && node !== document.body && parts.length < 4) {
+      const label = node.getAttribute("aria-label");
+      parts.unshift(node.tagName.toLowerCase() + (label ? `[aria-label="${label}"]` : node.id ? `#${node.id}` : ""));
+      node = node.parentElement;
+    }
+    const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+    return `${parts.join(" > ")}${text ? ` “${text}”` : ""}`;
+  };
+  const visible = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== "hidden" && Number(style.opacity) > 0 && el.closest("[aria-hidden='true'], [inert]") === null;
+  };
+  const content = (el: Element) => el.closest(".markdown, pre, code, svg, textarea, [contenteditable='true'], .vega-embed") !== null;
+  const ownText = (el: Element) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
+  const OVERLAY = "[role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper], [role='listbox'], [role='menu'], [data-vaul-drawer], .shell-sheet";
+  const corners = [
+    ["topLeft", "borderTopLeftRadius", "top", "left"],
+    ["topRight", "borderTopRightRadius", "top", "right"],
+    ["bottomRight", "borderBottomRightRadius", "bottom", "right"],
+    ["bottomLeft", "borderBottomLeftRadius", "bottom", "left"],
+  ] as const;
+
+  const radiiPairs: ConcentricRadiusPairInPage[] = [];
+  const all = [...document.body.querySelectorAll("*")].filter(visible);
+  for (const el of all) {
+    if (el.closest("svg") || content(el) || el.matches(OVERLAY)) continue;
+    const st = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const isCircle = (parseFloat(st.borderTopLeftRadius) || 0) >= Math.min(r.width, r.height) / 2 - 0.5;
+    if (isCircle) continue;
+    const childRadii = {
+      topLeft: parseFloat(st.borderTopLeftRadius) || 0,
+      topRight: parseFloat(st.borderTopRightRadius) || 0,
+      bottomRight: parseFloat(st.borderBottomRightRadius) || 0,
+      bottomLeft: parseFloat(st.borderBottomLeftRadius) || 0,
+    };
+    const hasChildRadius = Math.max(childRadii.topLeft, childRadii.topRight, childRadii.bottomRight, childRadii.bottomLeft) > 0;
+    const hasSurface = st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent";
+    if (!hasChildRadius && !hasSurface) continue;
+
+    let parent: Element | null = el.parentElement;
+    while (parent !== null && parent !== document.body) {
+      const pst = getComputedStyle(parent);
+      const pr = parent.getBoundingClientRect();
+      const prMax = Math.max(
+        parseFloat(pst.borderTopLeftRadius) || 0,
+        parseFloat(pst.borderTopRightRadius) || 0,
+        parseFloat(pst.borderBottomRightRadius) || 0,
+        parseFloat(pst.borderBottomLeftRadius) || 0,
+      );
+      const pCircle = (parseFloat(pst.borderTopLeftRadius) || 0) >= Math.min(pr.width, pr.height) / 2 - 0.5;
+      if (prMax >= 4 && !pCircle) {
+        const insets = {
+          top: r.top - pr.top,
+          right: pr.right - r.right,
+          bottom: pr.bottom - r.bottom,
+          left: r.left - pr.left,
+        };
+        for (const [cornerName, radiusProp, edgeA, edgeB] of corners) {
+          const rOut = parseFloat(pst[radiusProp]) || 0;
+          const rIn = childRadii[cornerName];
+          const ia = insets[edgeA];
+          const ib = insets[edgeB];
+          if (rOut < 4 || ia < -1 || ib < -1 || ia >= rOut || ib >= rOut) continue;
+          const minInset = Math.max(0, Math.min(ia, ib));
+          const maxCornerInset = Math.max(0, Math.max(ia, ib));
+          if (rIn === 0 && !(minInset <= 2 && maxCornerInset <= 2 && hasSurface)) continue;
+          radiiPairs.push({
+            label: describe(el),
+            parentLabel: describe(parent).split(" “")[0]!,
+            rect: rectOf(r),
+            rOut,
+            rIn,
+            minInset,
+            maxCornerInset,
+            corner: cornerName,
+          });
+        }
+        break;
+      }
+      if (parent.matches(OVERLAY)) break;
+      parent = parent.parentElement;
+    }
+  }
+
+  const firstContentLeft = (root: Element): { left: number; label: string } | null => {
+    let best: { left: number; label: string; top: number } | null = null;
+    for (const el of root.querySelectorAll("*")) {
+      if (el.closest(".markdown, [data-panel-state]") !== null) continue;
+      const graphic = el.matches("svg, img, [data-slot='avatar']");
+      const drawn = graphic ? el.getBoundingClientRect().width >= 2 && getComputedStyle(el).visibility !== "hidden" : visible(el);
+      if (!drawn) continue;
+      let left: number | null = null;
+      if (graphic) {
+        if (el.parentElement?.closest("svg, [data-slot='avatar']")) continue;
+        left = el.getBoundingClientRect().left;
+      } else {
+        const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
+        if (text === undefined) continue;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        left = range.getClientRects()[0]?.left ?? null;
+      }
+      if (left === null) continue;
+      const top = el.getBoundingClientRect().top;
+      if (best === null || top < best.top - 4 || (Math.abs(top - best.top) <= 4 && left < best.left)) {
+        best = { left, label: describe(el), top };
+      }
+    }
+    return best === null ? null : { left: best.left, label: best.label };
+  };
+
+  const headerKeylines: HeaderKeylinePairInPage[] = [];
+  for (const panel of document.querySelectorAll(".work-panel, [data-panel-root]")) {
+    if (!visible(panel)) continue;
+    const header = panel.querySelector(":scope > header");
+    const body = panel.querySelector(":scope > [data-panel-body], :scope > .right-rail-scroll, :scope > .info-list");
+    if (header === null || body === null || !visible(header) || !visible(body)) continue;
+    if (body.querySelector("[data-panel-state]") !== null) continue;
+    const backBtn = header.querySelector("button[aria-label^='Back'] svg");
+    const headStart =
+      backBtn !== null && backBtn.getBoundingClientRect().width >= 2
+        ? { left: backBtn.getBoundingClientRect().left, label: describe(backBtn) }
+        : firstContentLeft(header);
+    const bodyStart = firstContentLeft(body);
+    if (headStart !== null && bodyStart !== null) {
+      headerKeylines.push({
+        panel: describe(panel).split(" “")[0]!,
+        headerLabel: headStart.label,
+        bodyLabel: bodyStart.label,
+        rect: rectOf(header.getBoundingClientRect()),
+        headerLeft: headStart.left,
+        bodyLeft: bodyStart.left,
+      });
+    }
+  }
+
+  const headerGroups: HeaderButtonGroupInPage[] = [];
+  for (const header of document.querySelectorAll("header")) {
+    if (!visible(header)) continue;
+    const buttons: HeaderButtonGroupInPage["buttons"] = [];
+    for (const btn of header.querySelectorAll("button")) {
+      if (!visible(btn) || btn.classList.contains("side-chat-trigger") || btn.querySelector("[data-slot='avatar']") !== null) continue;
+      const text = (btn.textContent ?? "").trim();
+      const svg = btn.querySelector("svg");
+      if (text !== "" || svg === null) continue;
+      const br = btn.getBoundingClientRect();
+      const sr = svg.getBoundingClientRect();
+      buttons.push({
+        label: btn.getAttribute("aria-label") || describe(btn),
+        rect: rectOf(br),
+        width: br.width,
+        height: br.height,
+        svgWidth: sr.width,
+        svgHeight: sr.height,
+      });
+    }
+    if (buttons.length >= 2) {
+      headerGroups.push({ headerLabel: describe(header).split(" “")[0]!, rect: rectOf(header.getBoundingClientRect()), buttons });
+    }
+  }
+
+  const typeSamples: TypeRoleSampleInPage[] = [];
+  for (const el of all) {
+    if (!ownText(el) || content(el)) continue;
+    const st = getComputedStyle(el);
+    const fontSize = parseFloat(st.fontSize);
+    const fontWeight = parseInt(st.fontWeight, 10) || 400;
+    const lhRaw = st.lineHeight;
+    const lineHeight = lhRaw === "normal" ? fontSize * 1.2 : parseFloat(lhRaw);
+    if (!Number.isFinite(fontSize) || !Number.isFinite(lineHeight)) continue;
+    typeSamples.push({
+      label: describe(el),
+      rect: rectOf(el.getBoundingClientRect()),
+      fontSize,
+      fontWeight,
+      lineHeight,
+      isFormField: el.matches("input, textarea, select"),
+      isBadge: el.classList.contains("badge-pop") || el.getAttribute("data-testid")?.includes("badge") === true,
+    });
+  }
+
+  const statusSamples: StatusSyncSampleInPage[] = [];
+  for (const el of document.querySelectorAll("[data-work-status][data-worker-id], .work-status-icon[data-status]")) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || getComputedStyle(el).visibility === "hidden") continue;
+    const status = el.getAttribute("data-work-status") ?? el.getAttribute("data-status");
+    const host = el.closest("[data-worker-id]");
+    const workerId = el.getAttribute("data-worker-id") ?? host?.getAttribute("data-worker-id");
+    if (!status || !workerId) continue;
+    const source =
+      el.getAttribute("data-worker-status-source") ??
+      host?.getAttribute("data-worker-status-source") ??
+      (el.closest("header") !== null ? "header" : "card");
+    statusSamples.push({ workerId, source, status, label: describe(el), rect: rectOf(r) });
+  }
+
+  return { rootPx, radiiPairs, headerKeylines, headerGroups, typeSamples, statusSamples };
 }
 
 /** 校准用的弄坏（mutations.ts 的 MUTATIONS）：只改这个页面里的样式和元素，id 认不出抛错。前置：页面是基准图那一屏（小林的对话三栏）。 */

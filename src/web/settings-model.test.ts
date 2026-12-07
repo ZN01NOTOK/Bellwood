@@ -1140,10 +1140,12 @@ describe("ChoiceRows 与 Button destructive", () => {
         "text-danger",
         "hover:bg-danger-hover",
         "active:bg-danger-press",
-        "disabled:bg-send-disabled",
-        "disabled:text-muted-foreground",
+        "disabled:border-disabled-border",
+        "disabled:bg-disabled",
+        "disabled:text-disabled-foreground",
       ]),
     );
+    expect(classes).not.toContain("disabled:opacity-50");
     expect(classes).not.toContain("btn-solid");
     expect(classes).not.toContain("bg-danger");
     expect(classes).not.toContain("text-primary-foreground");

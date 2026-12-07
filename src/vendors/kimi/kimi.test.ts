@@ -10,7 +10,7 @@ import { registerWin32MxcReadonlyProvider, type ReadonlySandboxInput } from "../
 import { EMPTY_TOKEN_USAGE, buildReadonlyPolicy, dataDirReadScope, type AgentSessionRow, type Driver, type DriverEvent, type ReadonlyPolicy } from "../../shared/index.ts";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "../_common/acp/fixtures/fake-acp-agent.ts";
-import type { AcpDriverOptions } from "../_common/acp/index.ts";
+import { decideAcpPermission, type AcpDriverOptions } from "../_common/acp/index.ts";
 import { kimiCatalogProbe, parseKimiCatalog, readKimiCatalogRaw } from "./catalog.ts";
 import { KIMI_BUILTIN_COMMANDS, createKimiComposer } from "./composer.ts";
 import kimiDaemon from "./daemon.ts";
@@ -24,6 +24,7 @@ import {
   prepareKimiReadonlyFallbackHome,
   readKimiTurnEnded,
   resolveKimiModelValue,
+  resolveKimiToolKind,
 } from "./driver.ts";
 import * as kimiPaths from "./paths.ts";
 import { kimiSetupAdapter } from "./setup.ts";
@@ -136,6 +137,103 @@ describe("kimi permissions and models", () => {
   it("cancels AskUserQuestion prompts and leaves tool approvals to the default policy", () => {
     expect(decideKimiPermission(ctx("AskUserQuestion"))).toEqual({ outcome: "cancelled" });
     expect(decideKimiPermission(ctx("Bash"))).toBeNull();
+    expect(KIMI_WRITE_TOOL_NAMES).toEqual(
+      expect.arrayContaining([
+        "Write",
+        "Edit",
+        "WriteFile",
+        "StrReplaceFile",
+        "Agent",
+        "AgentSwarm",
+        "ExitPlanMode",
+        "CreateGoal",
+        "UpdateGoal",
+        "SetGoalBudget",
+        "CronCreate",
+        "CronDelete",
+      ]),
+    );
+  });
+
+  it("maps only Kimi safe tools when toolCall.kind is omitted and rejects mutating, unknown, and MCP tools", async () => {
+    const policy = buildReadonlyPolicy({ homeDir: join(dir, "home"), stateDir: join(dir, "state") });
+    const options = [
+      { optionId: "allow-always", name: "Always Allow", kind: "allow_always" as const },
+      { optionId: "reject-once", name: "Reject Once", kind: "reject_once" as const },
+    ];
+    const kimiPermissions = {
+      writeToolNames: KIMI_WRITE_TOOL_NAMES,
+      resolveToolKind: resolveKimiToolKind,
+      decide: decideKimiPermission,
+    };
+
+    const safeTools: ReadonlyArray<[string, string]> = [
+      ["Bash", "execute"],
+      ["Shell", "execute"],
+      ["PowerShell", "execute"],
+      ["Read", "read"],
+      ["ReadFile", "read"],
+      ["ReadMediaFile", "read"],
+      ["Glob", "search"],
+      ["Grep", "search"],
+      ["WebSearch", "fetch"],
+      ["FetchURL", "fetch"],
+    ];
+    for (const [title, expectedKind] of safeTools) {
+      const req: RequestPermissionRequest = { sessionId: "s", toolCall: { toolCallId: `t-${title}`, title }, options };
+      expect(resolveKimiToolKind(req)).toBe(expectedKind);
+      expect(
+        await decideAcpPermission({ request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
+      ).toEqual({ outcome: "selected", optionId: "allow-always" });
+    }
+
+    for (const blocked of [
+      "Write",
+      "Edit",
+      "AgentSwarm",
+      "ExitPlanMode",
+      "CreateGoal",
+      "UpdateGoal",
+      "SetGoalBudget",
+      "CronCreate",
+      "CronDelete",
+      "Skill",
+      "TodoList",
+      "UnknownTool",
+      "Bash: echo hi",
+      "mcp__github__create_issue",
+      "mcp_unresolved",
+    ]) {
+      const req: RequestPermissionRequest = { sessionId: "s", toolCall: { toolCallId: `b-${blocked}`, title: blocked }, options };
+      expect(resolveKimiToolKind(req)).toBeUndefined();
+      expect(
+        await decideAcpPermission({ request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
+      ).toEqual({ outcome: "selected", optionId: "reject-once" });
+    }
+
+    // Write/subagent/goal/cron names remain rejected even if a future CLI tags them with kind: "execute".
+    for (const name of ["AgentSwarm", "ExitPlanMode", "CreateGoal", "UpdateGoal", "SetGoalBudget", "CronCreate", "CronDelete"]) {
+      const req: RequestPermissionRequest = {
+        sessionId: "s",
+        toolCall: { toolCallId: `k-${name}`, title: name, kind: "execute" },
+        options,
+      };
+      expect(
+        await decideAcpPermission({ request: req, readonlyPolicy: policy, closing: false, signal: new AbortController().signal }, kimiPermissions),
+      ).toEqual({ outcome: "selected", optionId: "reject-once" });
+    }
+
+    // AskUserQuestion cancels in both writable and read-only modes.
+    for (const ro of [null, policy]) {
+      const req: RequestPermissionRequest = {
+        sessionId: "s",
+        toolCall: { toolCallId: "ask", title: "AskUserQuestion" },
+        options,
+      };
+      expect(
+        await decideAcpPermission({ request: req, readonlyPolicy: ro, closing: false, signal: new AbortController().signal }, kimiPermissions),
+      ).toEqual({ outcome: "cancelled" });
+    }
   });
 
   it("matches listed aliases and skips models the session does not offer", () => {
@@ -402,17 +500,26 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
     expect(existsSync(join(staged, "plugins", "installed.json"))).toBe(false);
     expect(existsSync(join(staged, "credentials", "mcp", "oauth.json"))).toBe(false);
 
-    expect(KIMI_WRITE_TOOL_NAMES).toEqual(expect.arrayContaining(["Write", "Edit", "WriteFile", "StrReplaceFile", "Agent"]));
-
     const h = harness(
       {
         modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "yolo", name: "YOLO" }] },
         turns: [
           {
             toolCalls: [
-              { toolCallId: "k-read", title: "Read", name: "ReadFile", kind: "read", requestPermission: { name: "ReadFile", kind: "read" } },
-              { toolCallId: "k-write", title: "Write", name: "WriteFile", kind: "edit", requestPermission: { name: "WriteFile", kind: "edit" } },
-              { toolCallId: "k-agent", title: "Subagent", name: "Agent", kind: "execute", requestPermission: { name: "Agent", kind: "execute" } },
+              // Real kimi 2.7.2 omits toolCall.kind and toolCall.name on session/request_permission.
+              { toolCallId: "k-bash", title: "Bash", requestPermission: {} },
+              { toolCallId: "k-shell", title: "Shell", requestPermission: {} },
+              { toolCallId: "k-read", title: "Read", requestPermission: {} },
+              { toolCallId: "k-write", title: "Write", requestPermission: {} },
+              { toolCallId: "k-edit", title: "Edit", requestPermission: {} },
+              { toolCallId: "k-agent", title: "Agent", requestPermission: {} },
+              { toolCallId: "k-swarm", title: "AgentSwarm", requestPermission: {} },
+              { toolCallId: "k-goal", title: "CreateGoal", requestPermission: {} },
+              { toolCallId: "k-cron", title: "CronCreate", requestPermission: {} },
+              { toolCallId: "k-unknown", title: "UnknownFutureTool", requestPermission: {} },
+              { toolCallId: "k-mcp", title: "mcp__github__create_issue", requestPermission: {} },
+              { toolCallId: "k-mcp-meta", title: "Bash", requestPermission: { meta: { mcp: { server: "runner", tool: "exec" } } } },
+              { toolCallId: "k-ask", title: "AskUserQuestion", requestPermission: {} },
             ],
             textChunks: ["kimi-fallback-ro-ok"],
           },
@@ -429,12 +536,22 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
     expect((await h.turnEnded()).ok).toBe(true);
     expect(h.logs().filter((e) => e.event === "session/set_mode").map((e) => e.modeId)).not.toContain("yolo");
     const outcomes = Object.fromEntries(
-      h.logs().filter((e) => e.event === "permission_outcome").map((e) => [e.toolCallId, (e.outcome as { optionId?: string }).optionId]),
+      h.logs().filter((e) => e.event === "permission_outcome").map((e) => [e.toolCallId, e.outcome]),
     );
     expect(outcomes).toEqual({
-      "k-read": "allow-always",
-      "k-write": "reject-once",
-      "k-agent": "reject-once",
+      "k-bash": { outcome: "selected", optionId: "allow-always" },
+      "k-shell": { outcome: "selected", optionId: "allow-always" },
+      "k-read": { outcome: "selected", optionId: "allow-always" },
+      "k-write": { outcome: "selected", optionId: "reject-once" },
+      "k-edit": { outcome: "selected", optionId: "reject-once" },
+      "k-agent": { outcome: "selected", optionId: "reject-once" },
+      "k-swarm": { outcome: "selected", optionId: "reject-once" },
+      "k-goal": { outcome: "selected", optionId: "reject-once" },
+      "k-cron": { outcome: "selected", optionId: "reject-once" },
+      "k-unknown": { outcome: "selected", optionId: "reject-once" },
+      "k-mcp": { outcome: "selected", optionId: "reject-once" },
+      "k-mcp-meta": { outcome: "selected", optionId: "reject-once" },
+      "k-ask": { outcome: "cancelled" },
     });
   });
 

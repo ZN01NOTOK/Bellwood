@@ -148,6 +148,7 @@ export interface AcpPermissionsConfig {
   rejectOptionKinds?: readonly PermissionOptionKind[];
   writeToolKinds?: readonly ToolKind[];
   writeToolNames?: readonly string[];
+  resolveToolKind?: (request: RequestPermissionRequest) => ToolKind | null | undefined;
   extractMcpTool?: (request: RequestPermissionRequest) => {
     server: string;
     tool: string;

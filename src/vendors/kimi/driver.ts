@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { LRUCache } from "lru-cache";
-import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
+import type { RequestPermissionRequest, SessionConfigOption, ToolKind } from "@agentclientprotocol/sdk/unstable";
 import { classifyTurnErrorMessage } from "../../daemon/driver/base-driver.ts";
 import { normalizePathForComparison } from "../../daemon/platform/index.ts";
 import type { Driver, ReadonlyPolicy } from "../../shared/index.ts";
@@ -59,8 +59,29 @@ export const KIMI_WRITE_TOOL_NAMES: readonly string[] = [
   "NotebookEdit",
   "DeleteFile",
   "Agent",
+  "AgentSwarm",
   "EnterPlanMode",
+  "ExitPlanMode",
+  "CreateGoal",
+  "UpdateGoal",
+  "SetGoalBudget",
+  "CronCreate",
+  "CronDelete",
 ];
+
+// Kimi 2.7.2 omits toolCall.kind on session/request_permission; only this strict allowlist resolves a read-only kind.
+const KIMI_SAFE_TOOL_KINDS: ReadonlyMap<string, ToolKind> = new Map<string, ToolKind>([
+  ["bash", "execute"],
+  ["shell", "execute"],
+  ["powershell", "execute"],
+  ["read", "read"],
+  ["readfile", "read"],
+  ["readmediafile", "read"],
+  ["glob", "search"],
+  ["grep", "search"],
+  ["websearch", "fetch"],
+  ["fetchurl", "fetch"],
+]);
 
 const READONLY_RUNTIME_SUBDIRS = ["sessions", "logs", "locks", "credentials"] as const;
 const READONLY_RUNTIME_FILES = ["session_index.jsonl"] as const;
@@ -363,6 +384,15 @@ export function decideKimiPermission(context: AcpPermissionDecisionContext): { o
   return context.request.toolCall.title === "AskUserQuestion" ? { outcome: "cancelled" } : null;
 }
 
+export function resolveKimiToolKind(request: RequestPermissionRequest): ToolKind | undefined {
+  const raw =
+    typeof request.toolCall.name === "string" && request.toolCall.name.trim() !== ""
+      ? request.toolCall.name
+      : request.toolCall.title;
+  if (typeof raw !== "string") return undefined;
+  return KIMI_SAFE_TOOL_KINDS.get(raw.trim().toLowerCase());
+}
+
 // Model values come from the session; a bare ID matches the provider-prefixed alias, and unlisted IDs are skipped.
 export function resolveKimiModelValue(requested: string, option: SessionConfigOption | null): string | null {
   const trimmed = requested.trim().toLowerCase();
@@ -418,6 +448,7 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
     },
     permissions: {
       writeToolNames: KIMI_WRITE_TOOL_NAMES,
+      resolveToolKind: resolveKimiToolKind,
       decide: decideKimiPermission,
     },
     readonlySandbox: {

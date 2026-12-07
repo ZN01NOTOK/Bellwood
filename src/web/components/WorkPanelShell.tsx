@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type * as React from "react";
-import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerWorkspace } from "../../shared/index.ts";
+import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
 import { isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
@@ -67,6 +67,7 @@ export function WorkerPane({
 
 export function WorkerHeaderSlot({
   title,
+  workerId,
   meta,
   boundNode,
   graphStatus,
@@ -86,6 +87,7 @@ export function WorkerHeaderSlot({
   onEnd,
 }: {
   title: string;
+  workerId?: WorkerId | null | undefined;
   meta: WorkerEntry | undefined;
   boundNode?: BoundTaskNode | undefined;
   graphStatus?: TaskGraph["status"] | undefined;
@@ -125,6 +127,7 @@ export function WorkerHeaderSlot({
     <WorkerDetailHeader
       sideChat={!!sideChatPm}
       renameConversationId={sideChatPm && !ended && !readOnly ? meta?.conversationId : undefined}
+      workerId={workerId ?? meta?.workerId ?? null}
       title={title}
       status={status}
       facts={facts}
@@ -306,7 +309,8 @@ export function WorkerWorkPanel({
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
-  const bound = findBoundTaskNode(c.railGraphs, meta?.workerId ?? c.workerLine?.workerId);
+  const workerEntityId = meta?.workerId ?? c.workerView?.workerId ?? c.workerLine?.workerId ?? null;
+  const bound = findBoundTaskNode(c.railGraphs, workerEntityId);
   const session = sessionOf(state, workerId);
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
@@ -331,6 +335,7 @@ export function WorkerWorkPanel({
       header={
         <WorkerHeaderSlot
           title={title}
+          workerId={workerEntityId}
           meta={meta}
           boundNode={bound?.node}
           graphStatus={bound?.graphStatus}

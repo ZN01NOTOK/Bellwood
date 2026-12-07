@@ -1740,6 +1740,15 @@ input[type="search"]::-webkit-search-cancel-button {
     background: var(--rail);
     box-shadow: 3px 0 0 var(--rail);
   }
+  .pane-handle-dot:nth-child(1) {
+    top: 9px;
+  }
+  .pane-handle-dot:nth-child(2) {
+    top: 15px;
+  }
+  .pane-handle-dot:nth-child(3) {
+    top: 21px;
+  }
   .pane-handle[data-separator="hover"] .pane-handle-bar,
   .pane-handle[data-separator="hover"] .pane-handle-grip,
   .pane-handle[data-separator="focus"] .pane-handle-bar,
@@ -1847,7 +1856,8 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 @container work-panel (max-width: 22rem) {
-  .work-panel {
+  /* Container queries never match the container itself, so step down variables on its children. */
+  .work-panel > * {
     --panel-pad-x: 1rem;
     --header-pad-start: 1rem;
     --header-pad-icon-edge: 0.5rem;

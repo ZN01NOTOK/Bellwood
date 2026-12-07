@@ -136,7 +136,7 @@ export function findBoundTaskNode(
       if (node.activeWorkerId === workerId) {
         return { node, graphStatus: graph.status };
       }
-      if (node.workerIds.includes(workerId)) {
+      if (node.activeWorkerId === null && node.workerIds.at(-1) === workerId) {
         fallback = { node, graphStatus: graph.status };
       }
     }

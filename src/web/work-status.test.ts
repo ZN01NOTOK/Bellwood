@@ -173,20 +173,73 @@ describe("resolveWorkerHeaderStatus and findBoundTaskNode", () => {
     ).toBe("done");
   });
 
-  it("prefers the activeWorkerId binding over historical workerIds and returns null when unbound", () => {
+  it("only binds the active worker or latest worker when activeWorkerId is null, never historical superseded workers", () => {
     const graph = {
       id: 1,
       status: "active" as const,
       nodes: [
-        { key: "s1", activeWorkerId: null, workerIds: [10] },
-        { key: "s2", activeWorkerId: 20, workerIds: [10, 20] },
+        { key: "s1", status: "waiting", waitingFor: "pm", waitReason: "review_failed", activeWorkerId: null, workerIds: [10], artifact: { reviewVerdict: "FAIL" } },
+        { key: "s2", status: "running", waitingFor: null, activeWorkerId: 20, workerIds: [10, 20], artifact: null },
+        { key: "s3", status: "waiting", waitingFor: "user", activeWorkerId: null, workerIds: [30, 31], artifact: null },
       ],
     } as unknown as Parameters<typeof findBoundTaskNode>[0][number];
     expect(findBoundTaskNode([graph], 20)?.node.key).toBe("s2");
-    expect(findBoundTaskNode([graph], 10)?.node.key).toBe("s2");
+    // Worker #10 is latest on s1 (activeWorkerId === null) and superseded on s2 (activeWorkerId === 20), so it binds s1, not s2.
+    expect(findBoundTaskNode([graph], 10)?.node.key).toBe("s1");
+    // Worker #31 is latest on s3 (activeWorkerId === null), while superseded #30 is unbound.
+    expect(findBoundTaskNode([graph], 31)?.node.key).toBe("s3");
+    expect(findBoundTaskNode([graph], 30)).toBeNull();
     expect(findBoundTaskNode([graph], 99)).toBeNull();
     expect(findBoundTaskNode([graph], null)).toBeNull();
     expect(findBoundTaskNode([graph], undefined)).toBeNull();
+  });
+
+  it("does not inherit a rerun step's live status when opening an earlier historical worker, while preserving its own failure/review FAIL status", () => {
+    const graph = {
+      id: 2,
+      status: "active" as const,
+      nodes: [
+        { key: "impl", status: "running", waitingFor: null, activeWorkerId: 20, workerIds: [10, 20], artifact: null },
+        { key: "review", status: "waiting", waitingFor: "pm", waitReason: "review_failed", activeWorkerId: null, workerIds: [40], artifact: { reviewVerdict: "FAIL" } },
+      ],
+    } as unknown as Parameters<typeof findBoundTaskNode>[0][number];
+
+    // Earlier ended worker #10 does not inherit successor #20's live running state.
+    const endedHistoricalBound = findBoundTaskNode([graph], 10);
+    expect(endedHistoricalBound).toBeNull();
+    expect(
+      resolveWorkerHeaderStatus({
+        worker: { ended: true, tone: "success", activity: "idle" },
+        boundNode: endedHistoricalBound?.node,
+        graphStatus: endedHistoricalBound?.graphStatus,
+        session: { activity: "idle" },
+        ended: true,
+      }),
+    ).toBe("done");
+
+    // Earlier unended worker #10 with its own failure/review FAIL still reports failed rather than the rerun step's running state.
+    expect(
+      resolveWorkerHeaderStatus({
+        worker: { ended: false, tone: "danger", activity: "idle" },
+        boundNode: endedHistoricalBound?.node,
+        graphStatus: endedHistoricalBound?.graphStatus,
+        session: { activity: "idle" },
+        ended: false,
+      }),
+    ).toBe("failed");
+
+    // Latest worker #40 on a review-failed step (activeWorkerId === null) stays bound and reports failed.
+    const latestFailedBound = findBoundTaskNode([graph], 40);
+    expect(latestFailedBound?.node.key).toBe("review");
+    expect(
+      resolveWorkerHeaderStatus({
+        worker: { ended: true, tone: "flagged", activity: "idle" },
+        boundNode: latestFailedBound?.node,
+        graphStatus: latestFailedBound?.graphStatus,
+        session: { activity: "idle" },
+        ended: true,
+      }),
+    ).toBe("failed");
   });
 });
 

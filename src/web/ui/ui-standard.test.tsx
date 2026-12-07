@@ -1,4 +1,4 @@
-// Shared primitives guard docs/ui-standard.md: one 4px radius, 1px warm-ink lines, neutral focus, one control height, warm disabled primary, custom dropdowns.
+// Shared primitives guard docs/ui-standard.md: harmonic 4/8/12px radii, 1px warm-ink lines, neutral focus, unified 32px control height, warm disabled primary, custom dropdowns.
 import { act, render, renderHook, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
@@ -44,7 +44,7 @@ describe("界面标准：共用组件", () => {
     expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
   });
 
-  it("自建 Radix 下拉（SelectContent / SelectItem）：展开 4px 圆角、1px 结构线加浮层阴影的面板，支持空值往返并禁用原始 <select>", async () => {
+  it("自建 Radix 下拉（SelectContent / SelectItem）：展开 8px（rounded-sm）圆角、1px 结构线加浮层阴影的面板，支持空值往返并禁用原始 <select>", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     function Harness() {
@@ -83,7 +83,7 @@ describe("界面标准：共用组件", () => {
     expect(onChange).toHaveBeenLastCalledWith("");
   });
 
-  it("抽屉（第 10 条）：DrawerContent 顶上 4px 圆角、1px 结构线 bg-background、最高 85dvh、底部垫安全区，遮罩暖暗色；顶上拖动条 36×4 圆头", () => {
+  it("抽屉（第 10 条）：DrawerContent 顶上 8px（rounded-t-sm）圆角、1px 结构线 bg-background、最高 85dvh、底部垫安全区，遮罩暖暗色；顶上拖动条 36×4 圆头", () => {
     render(
       <Drawer open>
         <DrawerContent>
@@ -101,7 +101,7 @@ describe("界面标准：共用组件", () => {
     expect(readFileSync("src/web/ui/drawer.tsx", "utf8")).not.toMatch(/animate-in|animate-out|fade-in|fade-out/);
   });
 
-  it("聊天输入框（Composer）：.composer-frame 是 1px 控件线、4px 圆角、聚焦加深到 --border-focus 且不起模糊光晕、空输入发送键不可点、回弹动画在 styles.css", () => {
+  it("聊天输入框（Composer）：.composer-frame 是 1px 控件线、8px（--radius-sm）圆角、聚焦加深到 --border-focus 且不起模糊光晕、空输入发送键不可点、回弹动画在 styles.css", () => {
     const composerSrc = readFileSync("src/web/components/Composer.tsx", "utf8");
     expect(composerSrc).toContain("composer-frame");
     expect(composerSrc).not.toContain("focus-within:");
@@ -407,10 +407,10 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     );
   });
 
-  it("触屏（pointer: coarse）下 input / textarea / select 一律 16px，防 iOS 聚焦放大；电脑上仍是组件自己的 15px", () => {
+  it("触屏（pointer: coarse）下 input / textarea / select 一律 16px，防 iOS 聚焦放大；电脑上仍按组件自身字号角色渲染", () => {
     const coarse = mediaBlock(/@media \(pointer: coarse\)/);
     expect(coarse).toMatch(/input,\s*textarea,\s*select\s*\{[^}]*font-size:\s*max\(16px, var\(--text-body\)\)/);
-    // 16px 只在触屏规则里，不改电脑上的 15px
+    // 16px 只在触屏规则里，不改电脑上的组件字号
     expect(css.replace(coarse, "")).not.toMatch(/input,\s*textarea,\s*select\s*\{[^}]*font-size/);
   });
 

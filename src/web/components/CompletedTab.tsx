@@ -113,10 +113,13 @@ const CompletedItemRow = memo(function CompletedItemRow({
     [expandedGraph, onActivateStep],
   );
 
+  const rowWorkerId = item.kind === "worker" ? item.workerId : null;
   return (
     <div>
       <div
         data-completed-key={key}
+        data-worker-id={rowWorkerId != null ? String(rowWorkerId) : undefined}
+        data-worker-status-source={rowWorkerId != null ? "completed-row" : undefined}
         data-cancelled={cancelled || undefined}
         data-expanded={isExpanded || undefined}
         className="work-completed-row h-7.5 pointer-coarse:min-h-11"
@@ -133,7 +136,7 @@ const CompletedItemRow = memo(function CompletedItemRow({
           onClick={handleActivate}
           className="work-completed-trigger"
         >
-          <WorkStatusIcon status={status} />
+          <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />
           <span
             className={cn("min-w-0 flex-1 truncate text-left text-minor", cancelled ? "work-completed-title-cancelled" : "work-completed-title")}
             title={item.title}

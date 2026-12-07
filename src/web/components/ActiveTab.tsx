@@ -122,7 +122,12 @@ function WorkerListSection({
           const status = workerWorkStatusOf(worker);
           const closable = worker.workerKind === "side_chat" && onCloseSideChat !== undefined;
           return (
-            <li key={worker.conversationId} className={closable ? "work-worker-item" : "flex min-w-0 items-center"}>
+            <li
+              key={worker.conversationId}
+              data-worker-id={worker.workerId != null ? String(worker.workerId) : undefined}
+              data-worker-status-source={worker.workerId != null ? "row" : undefined}
+              className={closable ? "work-worker-item" : "flex min-w-0 items-center"}
+            >
               <button
                 type="button"
                 aria-label={`${title}, ${WORK_STATUS_LABEL[status]}`}
@@ -130,7 +135,7 @@ function WorkerListSection({
                 onClick={() => onOpenWorker(worker.conversationId)}
                 className="work-worker-row h-6.5 min-w-0 flex-1 pointer-coarse:min-h-11"
               >
-                <WorkStatusIcon status={status} />
+                <WorkStatusIcon status={status} workerId={worker.workerId} statusSource="row" />
                 <span className="min-w-0 flex-1 truncate text-left text-minor font-medium" title={worker.title}>
                   {title}
                 </span>

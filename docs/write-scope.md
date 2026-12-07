@@ -1,8 +1,6 @@
 # Worker write and read scope
 
-> Snapshot: 2026-11-28 (commit `88d616f1`)
-
-Ordinary Workers run inside a native OS sandbox that restricts writes inside protected roots and restricts reads across Bellwood's data directory (`~/.agent-hub` by default). On macOS, an explicitly mounted Computer Use capability can [request a user-approved exception to the outer sandbox](worker-no-outer-sandbox-design.md). Project Managers run unsandboxed (`workerWriteScope` returns `null` when `role !== "worker"`).
+Ordinary Workers run inside a native OS sandbox that restricts writes inside protected roots and restricts reads across Bellwood's data directory (`~/.agent-hub` by default). On macOS, an explicitly mounted Computer Use capability can request a user-approved exception to the outer sandbox (see [Security policy](../SECURITY.md)). Project Managers run unsandboxed (`workerWriteScope` returns `null` when `role !== "worker"`).
 
 - **Vendor-neutral scope definition**: `src/shared/write-scope.ts` builds `WriteScope` (`dataDir`, `protectedRoots`, `writableDirs`, and `readScope`) and attaches it to `LaunchFiles.writeScope`.
 - **OS enforcement**: `src/daemon/driver/write-scope.ts` (`WRITE_SCOPE_ENFORCERS` and `spawnInWriteScope`) wraps Worker processes on macOS, Linux, and Windows.
@@ -52,15 +50,17 @@ Driver-level approval callbacks (`decideCommandApproval`, `decideFileChangeAppro
 
 ## Linux: `bubblewrap` (`bwrap`)
 
-Linux enforces the same boundaries with `bubblewrap` (see [Linux sandbox design](linux-sandbox-design.md)):
+Linux enforces the same boundaries with `bubblewrap` (`src/daemon/driver/write-scope.ts`):
 
-- **Normal Workers (`bwrapArgs`)**: Unshares user and PID namespaces (`--unshare-user --disable-userns --unshare-pid --proc /proc`), binds `/` and `--dev-bind /dev /dev`, masks `/run/user/<uid>` with an empty `0700` `--tmpfs` to block host `systemd --user` and D-Bus socket escapes, mounts a `0700` `--tmpfs` over `<dataDir>` with read-only binds for allowed entries, binds `run/hub.sock` and `writableDirs`, and remounts `<dataDir>` read-only.
-- **Read-only Workers**: `claude` (`bubblewrap` + `socat`) and `codex` (`bwrap` + Landlock + seccomp) use their native Linux sandboxes; `agy`, `pi`, `deepseek`, `cursor`, `opencode`, and `kimi` run inside `readonlyBwrapArgs` (`--ro-bind / /`, writable private `tmpDir` and vendor runtime paths, `--tmpfs` over secret directories, and `--ro-bind /dev/null` over secret files including `.env` matches found by `scanSecretGlobs`).
-- **Ubuntu 24.04+ setup**: Run `sudo scripts/linux-sandbox-setup.sh` once to install `bubblewrap` and `socat` and load `/etc/apparmor.d/bwrap`.
+- **Normal Workers (`bwrapArgs`)**: Unshares user and PID namespaces (`--unshare-user --disable-userns --unshare-pid --proc /proc`), binds `/` and `--dev-bind /dev /dev`, masks `/run/user/<uid>` with an empty `0700` `--tmpfs` to block host `systemd --user` and D-Bus socket escapes, mounts a `0700` `--tmpfs` over `<dataDir>` with read-only binds for allowed entries, binds `run/hub.sock` and `writableDirs`, and remounts `<dataDir>` read-only. Paths are resolved via `realpath` and bound only when present on disk; files created later under `state/` or `backups/` remain invisible.
+- **Availability probe (`probeLinuxBwrap`)**: Probes the real namespace and mount flags (`osSandboxAvailable("linux")`, ~4.6 ms) and caches `true` only. Failed probes are never cached, so running `sudo scripts/linux-sandbox-setup.sh` takes effect on the next Worker launch without restarting the daemon.
+- **Read-only Workers and `scanSecretGlobs`**: `claude` (`bubblewrap` + `socat`) and `codex` (`bwrap` + Landlock + seccomp) use their native Linux sandboxes; `agy`, `pi`, `deepseek`, `cursor`, `opencode`, and `kimi` run inside `readonlyBwrapArgs` (`--ro-bind / /`, writable private `tmpDir` and vendor runtime paths, `--tmpfs` over secret directories, and `--ro-bind /dev/null` over secret files). Before launch, `scanSecretGlobs` scans `[cwd, ...addDirs]` asynchronously (skipping `SECRET_SCAN_SKIP_DIRS` and symlinked dirs) under hard bounds of `20,000` directory entries, `3,000 ms` (`SECRET_SCAN_MAX_MS`), and `500` matched secret files; exceeding any cap or hitting a directory read error fails closed (unreadable `EACCES`/`EPERM` dirs are masked as secret dirs).
+- **PID namespace process tree and cleanup (`src/daemon/driver/process.ts`)**: `--unshare-pid` (without `--as-pid-1` or `--die-with-parent`) creates a `B -> I -> C` chain (`PGID = B`, where `B` is outer `bwrap`, `I` is namespace PID 1, and `C` is the vendor CLI with `NSpid` ending in `2`). `signalTarget(pid)` walks `/proc` to send `SIGINT` directly to `C`; on exit, `termGroupAfterExit` sends `SIGKILL` to `-child.pid` so the kernel destroys `I`, the PID namespace, and every remaining descendant. Omitting `--die-with-parent` lets in-flight Workers survive daemon reloads while `cleanupStale` recovers them.
+- **Ubuntu 24.04+ setup**: Run `sudo scripts/linux-sandbox-setup.sh` once to install `bubblewrap` and `socat` and load `/etc/apparmor.d/bwrap` (`flags=(unconfined)` with `userns`; do not use Ubuntu's `bwrap-userns-restrict`, which blocks `apply-seccomp` in Claude Code's native read-only sandbox).
 
 ## Windows: `fusa-win-helper` (`fusa-run.exe`)
 
-Windows enforces Worker isolation without administrator privileges or WSL 2 through `apps/windows/crates/fusa-win-helper` (see [Windows native architecture](windows-native-design.md)):
+Windows enforces Worker isolation without administrator privileges or WSL 2 through `apps/windows/crates/fusa-win-helper` (see [Windows packaging](releasing.md#windows-packaging)):
 
 - **Job Object and restricted token**: Every Worker runs inside a `KILL_ON_JOB_CLOSE` Job Object with `JOB_OBJECT_UILIMIT_HANDLES | UILIMIT_GLOBALATOMS` (not `UILIMIT_DESKTOP`, because vendor CLIs create a private desktop for each shell command) under a full `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | LUA_TOKEN)` token (never `WRITE_RESTRICTED`, so restricting SIDs participate in both read and write checks).
 - **Capability SIDs (`state\win-sandbox-sids.json`)**: Protected by an exclusive cross-process lock file (`state\win-sandbox-sids.lock`), storing the shared `FusaWorker` SID, per-Worker `FusaWorker-<id>` write SIDs, and per-session `FusaRead-<sessionId>` read-only SIDs.
@@ -70,6 +70,41 @@ Windows enforces Worker isolation without administrator privileges or WSL 2 thro
   - Before launch, `prepareOsSandboxForLaunch` asynchronously sets `DENY FusaWorker` read on `dataDir`, `state\`, `run\`, and `backups\`, `ALLOW FusaWorker` read on `worktrees\`, `uploads\`, `tools\`, and `run\bin\`, and `ALLOW FusaRead-<sessionId>` read on `state\launch\<sessionId>\`. ACL caches key on directory identity and SID, and re-verify the target directory if it was replaced while an `fusa-run.exe` call was in flight.
   - The admin named pipe applies `acl deny-pipe` (`DENY FusaWorker`) before serving requests; requests arriving before hardening receive HTTP 503, and hardening failure closes the admin pipe rather than serving it unguarded.
 - **Read-only Workers**: All eight vendors (including `codex` and `claude`) require `@microsoft/mxc-sdk` ProcessContainer on Windows 11 24H2+ and fail closed (`osSandboxed: false` and `checkReadonlyWorkerSandbox` rejection) when MXC is unavailable.
+
+## Read-only Worker isolation
+
+Read-only Workers power independent code reviews (`review: true` Task Graph steps) and `hub worker start --readonly`. They can read project files and run shell checks, write only to a private temp directory and minimal vendor runtime state, cannot read user credentials or Bellwood's denied `dataDir` paths, and can invoke only verified read-only MCP connector tools.
+
+### Vendor-neutral policy (`src/shared/readonly-policy.ts`)
+
+`buildReadonlyPolicy` builds `ReadonlyPolicy` during launch preparation (`LaunchFiles.readonly`):
+
+- **Home credential paths (`READONLY_SECRET_HOME_PATHS`)**: Combines OS credential paths from `src/shared/secret-paths.ts` (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/Library/Keychains`, `~/.local/share/keyrings`) with each vendor's `spec.home.readonlySecrets` (including overridden vendor home directories such as `CODEX_HOME` or `KIMI_CODE_HOME`).
+- **Secret globs (`READONLY_SECRET_GLOBS`)**: `**/.env`, `**/.env.*`, `**/*.pem`, `**/*.key`, `**/id_rsa*`, and `**/id_ed25519*`.
+- **Data-directory boundary (`dataDirScope` and `dataDirDenied`)**: Enforces the same `DataDirReadScope` as normal Workers.
+- **MCP connector gate (`connectorToolAllowed`)**:
+  1. Reject unresolved identities, denied rules, and servers outside the session mount list.
+  2. Merge wire and catalog annotations; either source vetoes on `destructiveHint: true` or `readOnlyHint: false`, and a failed probe or missing catalog entry denies the call.
+  3. Allow verified read-only tools; an explicit tool rule or a named custom server with a successful catalog lookup may allow a tool with missing annotations.
+
+### Enforcement across vendors
+
+| Vendor | Write guard | Tool and MCP enforcement | OS and filesystem isolation |
+| --- | --- | --- | --- |
+| `claude` | Native (`macOS`/`Linux`), outer MXC (`Windows`) | `default` mode + `--permission-prompt-tool stdio`; denies `Edit`, `Write`, `NotebookEdit`, and `Read(...)` on secret/denied paths; lazy `mcp_status` `readOnlyHint` check on first `can_use_tool`. | Built-in sandbox (`denyWrite`, `denyRead`, `allowUnsandboxedCommands: false`, `failIfUnavailable: true`, `enableWeakerNetworkIsolation: true` on macOS); outer MXC on Windows. |
+| `codex` | Native (`macOS`/`Linux`), outer MXC (`Windows`) | Declines file-change/command approvals and non-read-only `mcpServer/elicitation/request`; configures `approval_mode` / `disabled_tools`. | Custom `default_permissions` profile on macOS/Linux (omits `sandbox` and `sandboxPolicy`); outer MXC ProcessContainer on Windows (`readableFiles` for `.codex/auth.json` and `.codex/.credentials.json`, loopback `HUB_SOCK` bridge). |
+| `agy` | Outer OS sandbox | ACP permission gate plus file-backed `PreToolUse` hook sharing `connectorToolAllowed`. | Platform outer read-only sandbox. |
+| `pi` | Outer OS sandbox | Passes `--exclude-tools edit,write --no-mcp`. | Platform outer read-only sandbox. |
+| `deepseek` (`dsh`) | Outer OS sandbox | Passes an empty MCP server list to ACP. | Platform outer read-only sandbox. |
+| `cursor` (`cursor-agent`) | Outer OS sandbox | Rejects mutating and non-read-only MCP `session/request_permission` calls in ACP (keeping shell tests working). | Platform outer read-only sandbox. |
+| `opencode` | Outer OS sandbox | Switches to `plan` agent (`mode` config option) and sets `mcp.use` deny + `edit`/`question` deny via `OPENCODE_CONFIG_CONTENT`; remaining MCP calls hit the ACP gate. | Platform outer read-only sandbox; `~/.local/share/opencode` and `~/.local/state/opencode` stay writable (`mcp-auth.json` stays hidden). |
+| `kimi` | Outer OS sandbox | Runs in `yolo` mode (cancelling `AskUserQuestion`) while hiding all MCP config sources via `readonlySandbox.hiddenPaths`. | Platform outer read-only sandbox; only `sessions/`, `logs/`, `locks/`, `credentials/`, and `session_index.jsonl` under `KIMI_CODE_HOME` stay writable. |
+
+### Outer read-only OS sandboxes
+
+- **macOS (`readonlySeatbeltProfile`)**: Starts from `(allow default)` and `(deny file-write*)`, permitting writes only to the private `TMPDIR`, shared caches (`~/.cache`, `~/Library/Caches`), and vendor non-config runtime state. Allows `pseudo-tty` allocation and `file-write-data` on `/dev/ptmx`, `/dev/tty`, `/dev/null`, `/dev/zero`, `/dev/dtracehelper`, and `/dev/fd/*`; numbered `/dev/ttys` slaves require the `com.apple.sandbox.pty` extension. Denies `secretPaths` and `secretGlobs` via seatbelt regexes.
+- **Linux (`readonlyBwrapArgs`)**: Uses `--ro-bind / /`, namespace and `/run/user/<uid>` isolation, writable `tmpDir`/caches/vendor runtime paths, `--tmpfs` over secret dirs, and `--ro-bind /dev/null` over secret files from `scanSecretGlobs`.
+- **Windows (`@microsoft/mxc-sdk`)**: On Windows 11 24H2+, runs inside an MXC ProcessContainer (`base-container` or `appcontainer-bfs` with `filesystemDeniedPaths`, loopback `HUB_SOCK` bridge). When MXC is unavailable (cached briefly for `WIN_MXC_NEGATIVE_CACHE_TTL_MS`), launches fail closed with `WIN32_READONLY_NEEDS_MXC_MESSAGE`.
 
 ## Fail-closed startup and known boundaries
 

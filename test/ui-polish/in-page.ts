@@ -33,7 +33,7 @@ export function dragFiles(args: { selector: string; names: readonly string[]; dr
 }
 
 /** 在页面里跑：只读 DOM 和样式。函数要能序列化进页面，所以不引外面的东西。 */
-export function measureInPage(options: { touch: boolean }): RawHit[] {
+export function measureInPage(options: { touch: boolean; allowedFontRemTiers?: readonly number[] }): RawHit[] {
   const hits: RawHit[] = [];
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -165,7 +165,8 @@ export function measureInPage(options: { touch: boolean }): RawHit[] {
   }
 
   const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const tiers = [0.75, 0.84375, 0.9375, 1, 1.375].map((rem) => rem * rootPx);
+  const remTiers = options.allowedFontRemTiers && options.allowedFontRemTiers.length > 0 ? options.allowedFontRemTiers : [0.75, 0.84375, 0.9375, 1];
+  const tiers = remTiers.map((rem) => rem * rootPx);
   for (const el of all) {
     if (!ownText(el) || content(el)) continue;
     const style = getComputedStyle(el);

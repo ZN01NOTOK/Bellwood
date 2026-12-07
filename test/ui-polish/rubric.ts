@@ -2,6 +2,15 @@
 // 评委提示词（judge-prompt.ts）、合分（score.ts）、给用户看的评分卡都从这一处取，不各写各的。
 // 不变量：分数由发现按固定的表算出来，评委自己报的整体印象分只用来对账，不进最后的分数。
 import { z } from "zod";
+import { UI_RULE_ID_SET } from "../../src/shared/ui-rules.ts";
+import {
+  FONT_WEIGHTS,
+  RADII_PX,
+  SHELL_GEOMETRY_PX,
+  SOLID_COLOR_TOKENS,
+  STROKE_PX,
+  TYPE_SCALE_REM,
+} from "../../src/shared/ui-tokens.ts";
 import { CONTRAST_SEVERITY_LINES, FINDING_TEXT_MAX_CHARS, MAX_FINDINGS_PER_CARD } from "./limits.ts";
 
 export const DIMENSIONS = ["style", "standard", "aesthetic", "ux"] as const;
@@ -32,7 +41,7 @@ export const SEVERITY_MEANS: Record<Severity, string> = {
  */
 export const NINE_POINT_BAR: readonly string[] = [
   "没有裁切、错位、遮挡这些硬伤，不等于 9 到 10 分。",
-  "9 分以上要对得上 Linear、Claude 桌面版、iA Writer、柳宗理器物那一级的完成度：克制，比例匀称，留白通透，细节做到位。",
+  "9 分以上要对得上顶级原生桌面工具与器物设计的完成度：克制，比例匀称，留白通透，细节做到位。",
   "功能正常、没有报错，但排版呆板拘谨、疏密失衡、层级平庸、没有呼吸感，这是 6 到 7 分的毛坯：引 A1 到 A8 里对应的那条，照实记 P1（这一项封顶 6 分）或 P2（封顶 7 到 8 分），并写出具体怎么改好看。",
   "基准图只管风格基因不跑偏，不是 9 分的样板。和基准图一样不等于好；在同一套气质里比基准图更好看是对的。",
 ];
@@ -60,13 +69,55 @@ export interface Principle {
   check: string;
 }
 
+const TYPE_TIER_PX_LIST = Object.values(TYPE_SCALE_REM)
+  .map((rem) => rem * 16)
+  .join("、");
+const FONT_WEIGHT_LIST = FONT_WEIGHTS.join("、");
+const RADII_LIST = Object.values(RADII_PX).join(" / ");
+
 export const PRINCIPLES: readonly Principle[] = [
-  { id: "S1", dimension: "style", title: "配色", source: "基准图的风格说明；ui-standard 第 4 条", check: "三个区靠底色分：蜜黄最左栏是唯一饱和的面，奶油色外框托着项目经理列表，对话和右栏是白纸面，纸色只给纸面里的次要块；实心强调色只在主按钮、勾选、完成的管子和小圆点这几处小面积出现；选中是 1px 金色内描边的浮起格，不是大块实心或果冻底；颜色跑出这套气质才记，对比度不在这里记" },
-  { id: "S2", dimension: "style", title: "字号层级", source: "基准图的风格说明；ui-standard 第 3 条", check: "一屏里的字号只有 12、13.5、15、17 四档（资料页名字 22 除外），字重只有 400、500、600" },
-  { id: "S3", dimension: "style", title: "间距节奏", source: "基准图的风格说明；ui-standard 第 1 条", check: "间距落在 ui-standard 的间距档位上，同类容器的内边距、同类行的行高在本屏内一致；不要求和基准图的像素一样，比基准图更舒展匀称是加分；同类区域的行高或内边距比基准图压缩一半以上、文字挤成一团记 P1" },
-  { id: "S4", dimension: "style", title: "形状", source: "基准图的风格说明；ui-standard 第 2、4 条", check: "圆角只有 4px 一档（嵌在 4px 控件里的部件 2px，点和单选圈是圆的）；线一律 1px（结构线和控件线两种暖墨色），栏与栏靠底色和 6px 缝分开、不画线；不框套框，标签和行内代码是平的色块；立体只在按钮、选中格、输入框、浮层和弹窗上，卡片和事件条是平的；没有毛玻璃、发光和按钮以外的渐变" },
-  { id: "S5", dimension: "style", title: "疏密", source: "基准图的风格说明", check: "导航栏紧凑、阅读区宽裕，过程细节默认收起；不要求留白占比和基准图一样，更通透更好；同类区域的行高或内边距比基准图压缩一半以上、文字挤成一团记 P1，空得说不出理由记 P2" },
-  { id: "S6", dimension: "style", title: "语气", source: "ui-standard 第 3、13、14 条；frontend-rules 第 2 条", check: "外壳用英文、句首大写；状态词是 Working… 这一套；不用“·”“|”“/”拼接；没有解释性的灰色小字" },
+  {
+    id: "S1",
+    dimension: "style",
+    title: "配色",
+    source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
+    check: `暖木外框（${SOLID_COLOR_TOKENS["--wood-top"]}）+ 年轮木列表（${SOLID_COLOR_TOKENS["--rings-top"]}）+ 纯白（${SOLID_COLOR_TOKENS["--background"]}）/暖纸（${SOLID_COLOR_TOKENS["--panel"]}）内容面；PM 作用域主发送与等待卡采用 PM 淡色体系，非 PM 保持中性或 Router 蜜金；破坏性动作统一暖砖红淡色体系（${SOLID_COLOR_TOKENS["--danger-soft"]} / ${SOLID_COLOR_TOKENS["--danger"]}，禁 #d92d20 与实心大红）；内容、状态点、空态与禁用态一律 100% 不透明实色（禁半透明淡化）；像素风仅限角色头像与品牌插画；颜色跑出这套气质才记，对比度不在这里记`,
+  },
+  {
+    id: "S2",
+    dimension: "style",
+    title: "字号层级",
+    source: "基准图的风格说明；src/shared/ui-tokens.ts",
+    check: `一屏外壳字号只有 ${TYPE_TIER_PX_LIST} 四档（16px 根字号基准），字重只有 ${FONT_WEIGHT_LIST}`,
+  },
+  {
+    id: "S3",
+    dimension: "style",
+    title: "间距节奏",
+    source: "基准图的风格说明；src/shared/ui-rules.ts",
+    check: "间距节奏一致，同类容器的内边距、同类行的行高在本屏内统一；不要求和基准图的像素一样，比基准图更舒展匀称是加分；同类区域的行高或内边距比基准图压缩一半以上、文字挤成一团记 P1",
+  },
+  {
+    id: "S4",
+    dimension: "style",
+    title: "形状",
+    source: "基准图的风格说明；src/shared/ui-tokens.ts；src/shared/ui-rules.ts",
+    check: `圆角只有四档（${RADII_LIST}px，圆点和单选圈为正圆）；线一律 ${STROKE_PX.hairline}px，木面用凹槽线，栏与栏靠底色和 ${SHELL_GEOMETRY_PX.shellGap}px 木缝分开、不画线；不框套框，标签和行内代码是无边平色块；投影只留给嵌槽、输入框、浮层和弹窗，按钮和卡片平铺；没有毛玻璃、发光和非木面渐变`,
+  },
+  {
+    id: "S5",
+    dimension: "style",
+    title: "疏密",
+    source: "基准图的风格说明；src/shared/ui-rules.ts",
+    check: "导航栏紧凑、阅读区宽裕，过程细节默认收起；不要求留白占比和基准图一样，更通透更好；同类区域的行高或内边距比基准图压缩一半以上、文字挤成一团记 P1，空得说不出理由记 P2",
+  },
+  {
+    id: "S6",
+    dimension: "style",
+    title: "语气",
+    source: "src/shared/ui-rules.ts；frontend-rules 第 2 条",
+    check: "外壳用英文、句首大写；状态词是 Working… 这一套并统一 Unicode 省略号 …；禁用中点（U+00B7）、|、/ 拼接；没有解释性的灰色小字",
+  },
 
   { id: "A1", dimension: "aesthetic", title: "层级", source: "Wathan、Schoger《Refactoring UI》的层级一章；设计评审常用的眯眼测试", check: "把图缩到四分之一：第一眼落在这一屏最重要的东西上，次要信息明显退后；主操作只有一个，一屏或一张卡里出现两个实心主按钮抢主次记 P1" },
   { id: "A2", dimension: "aesthetic", title: "对齐", source: "Müller-Brockmann《Grid Systems in Graphic Design》；Robin Williams 的对齐原则", check: "数一数各块左边缘连成的竖线，同一栏里应当只有一到两条；数字、图标、文字的基线对得上" },
@@ -89,15 +140,22 @@ export const PRINCIPLES: readonly Principle[] = [
 
 /**
  * 发现里 rule 一栏能写什么。行业标准这一项不列在 PRINCIPLES 里，直接引条款：
- * `ui-standard §<条>`、`frontend-rules §<条>`、`WCAG <条款号>`、`HIG touch-44`、`machine:<机器检查的 id>`。
+ * `ui:<条款 id>`（校验在 UI_RULE_ID_SET 中）、历史 `ui-standard §<条>`、`frontend-rules §<条>`、`WCAG <条款号>`、`HIG touch-44`、`machine:<机器检查的 id>`。
  */
-export const RULE_REF_PATTERN = /^(?:S[1-6]|[AU][1-8]|ui-standard §\d{1,2}(?:\.\d)?|frontend-rules §[1-5]|WCAG \d\.\d\.\d{1,2}|HIG touch-44|machine:[a-z][a-z-]*)$/;
+export const RULE_REF_PATTERN =
+  /^(?:S[1-6]|[AU][1-8]|ui:[a-z][a-z0-9-]*|ui-standard §\d{1,2}(?:\.\d)?|frontend-rules §[1-5]|WCAG \d\.\d\.\d{1,2}|HIG touch-44|machine:[a-z][a-z-]*)$/;
 
 const PRINCIPLE_DIMENSIONS = new Map<string, Dimension>(PRINCIPLES.map((p) => [p.id, p.dimension]));
 
-/** 这条规则算在哪一项上：S、A、U 开头的看 PRINCIPLES，其余都算行业标准。rule 不合 RULE_REF_PATTERN 抛 RangeError。 */
+function isValidRuleRef(rule: string): boolean {
+  if (!RULE_REF_PATTERN.test(rule)) return false;
+  if (rule.startsWith("ui:")) return UI_RULE_ID_SET.has(rule);
+  return true;
+}
+
+/** 这条规则算在哪一项上：S、A、U 开头的看 PRINCIPLES，其余都算行业标准。rule 不合规则抛 RangeError。 */
 export function dimensionOfRule(rule: string): Dimension {
-  if (!RULE_REF_PATTERN.test(rule)) {
+  if (!isValidRuleRef(rule)) {
     throw new RangeError(`不能引用的规则：${rule}`);
   }
   return PRINCIPLE_DIMENSIONS.get(rule) ?? "standard";
@@ -158,8 +216,8 @@ const box = z.object({
 });
 
 export const findingSchema = z.object({
-  /** 违反了哪条（RULE_REF_PATTERN）。 */
-  rule: z.string().regex(RULE_REF_PATTERN),
+  /** 违反了哪条（RULE_REF_PATTERN 且 ui:* 必须在 UI_RULE_ID_SET 中）。 */
+  rule: z.string().refine(isValidRuleRef, { message: "rule 不在允许引用的范围里" }),
   severity: z.enum(SEVERITIES),
   /** 在整屏图上的位置，左上角和宽高，都是占整张图的比例。 */
   box,
@@ -222,7 +280,7 @@ function formatIssue(issue: z.ZodIssue): string {
     const field = path.slice(2).join(".");
     const prefix = `第 ${idx + 1} 条发现（findings[${idx}]${field ? `.${field}` : ""}）`;
     if (field === "rule") {
-      return `${prefix}：rule 不在允许引用的范围里（只能引 S1-S6、A1-A8、U1-U8、ui-standard §<条>、frontend-rules §<1-5>、WCAG <条款号>、HIG touch-44 或 machine:<id>）`;
+      return `${prefix}：rule 不在允许引用的范围里（只能引 S1-S6、A1-A8、U1-U8、ui:<有效条款 id>、ui-standard §<条>、frontend-rules §<1-5>、WCAG <条款号>、HIG touch-44 或 machine:<id>）`;
     }
     return `${prefix}：${issue.message}`;
   }

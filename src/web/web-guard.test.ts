@@ -12,6 +12,8 @@ import {
   unwrapExpression,
   type AstNode,
 } from "../../test/ast-guard.ts";
+import { lineNumberAt, splitCssBlocksAndDeclarations, stripCssComments } from "../../test/css-guard.ts";
+import { ALLOWED_TAILWIND_RADII, FORBIDDEN_SCARLET_HEXES } from "../shared/ui-tokens.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 import { buttonVariants } from "./ui/button.tsx";
 
@@ -153,18 +155,6 @@ interface InfiniteAnimRef {
   name: string;
 }
 
-function stripCssComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, " "));
-}
-
-function lineNumberAt(source: string, offset: number): number {
-  let line = 1;
-  for (let i = 0; i < offset && i < source.length; i++) {
-    if (source[i] === "\n") line += 1;
-  }
-  return line;
-}
-
 function stripCssFunctionCalls(text: string): string {
   let out = "";
   let depth = 0;
@@ -262,100 +252,6 @@ function extractKeyframeNamesFromAnimationNameValue(value: string): string[] {
     names.push(trimmed);
   }
   return names;
-}
-
-interface CssBlockSegment {
-  header: string;
-  body: string;
-  bodyStartOffset: number;
-  declarations: { prop: string; value: string; offset: number }[];
-}
-
-function splitCssBlocksAndDeclarations(css: string, start: number, end: number): { blocks: CssBlockSegment[]; declarations: { prop: string; value: string; offset: number }[] } {
-  const blocks: CssBlockSegment[] = [];
-  const declarations: { prop: string; value: string; offset: number }[] = [];
-  let tokenStart = start;
-  let quote: string | null = null;
-  let parenDepth = 0;
-
-  for (let i = start; i < end; i++) {
-    const ch = css[i]!;
-    if (quote !== null) {
-      if (ch === "\\" && i + 1 < end) {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      continue;
-    }
-    if (ch === "(") {
-      parenDepth += 1;
-      continue;
-    }
-    if (ch === ")" && parenDepth > 0) {
-      parenDepth -= 1;
-      continue;
-    }
-    if (parenDepth > 0) continue;
-
-    if (ch === ";") {
-      const stmt = css.slice(tokenStart, i);
-      const colon = stmt.indexOf(":");
-      if (colon !== -1 && !stmt.trimStart().startsWith("@")) {
-        declarations.push({
-          prop: stmt.slice(0, colon).trim().toLowerCase(),
-          value: stmt.slice(colon + 1).trim(),
-          offset: tokenStart,
-        });
-      }
-      tokenStart = i + 1;
-    } else if (ch === "{") {
-      const header = css.slice(tokenStart, i).trim();
-      const bodyStart = i + 1;
-      let depth = 1;
-      let j = bodyStart;
-      let innerQuote: string | null = null;
-      while (j < end && depth > 0) {
-        const inner = css[j]!;
-        if (innerQuote !== null) {
-          if (inner === "\\" && j + 1 < end) {
-            j += 2;
-            continue;
-          }
-          if (inner === innerQuote) innerQuote = null;
-        } else if (inner === '"' || inner === "'") {
-          innerQuote = inner;
-        } else if (inner === "{") {
-          depth += 1;
-        } else if (inner === "}") {
-          depth -= 1;
-          if (depth === 0) break;
-        }
-        j += 1;
-      }
-      const body = css.slice(bodyStart, j);
-      const innerParsed = splitCssBlocksAndDeclarations(css, bodyStart, j);
-      blocks.push({ header, body, bodyStartOffset: bodyStart, declarations: innerParsed.declarations });
-      i = j;
-      tokenStart = j + 1;
-    }
-  }
-
-  const trailing = css.slice(tokenStart, end);
-  const trailingColon = trailing.indexOf(":");
-  if (trailingColon !== -1 && !trailing.trimStart().startsWith("@")) {
-    declarations.push({
-      prop: trailing.slice(0, trailingColon).trim().toLowerCase(),
-      value: trailing.slice(trailingColon + 1).trim(),
-      offset: tokenStart,
-    });
-  }
-
-  return { blocks, declarations };
 }
 
 function parseCssAnimations(file: string, rawCss: string): { keyframes: Map<string, KeyframeBlock>; infiniteRefs: InfiniteAnimRef[] } {
@@ -618,8 +514,10 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
   return hits;
 }
 
-const FORBIDDEN_BRIGHT_RED_RE =
-  /#(?:d92d20|feeeec|dc2626|ef4444|b91c1c|f43f5e|e11d48|ff0000|f00|c4281c|e02424|ff3b30)(?![0-9a-f])|\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|decoration)-red-\d{2,3}\b|\bbtn-solid\b/i;
+const FORBIDDEN_BRIGHT_RED_RE = new RegExp(
+  `#(?:${FORBIDDEN_SCARLET_HEXES.join("|")})(?![0-9a-f])|\\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|decoration)-red-\\d{2,3}\\b|\\bbtn-solid\\b`,
+  "i",
+);
 
 function findForbiddenBrightRed(file: string, source: string, isCss: boolean): string[] {
   const cleaned = isCss ? stripCssComments(source) : stripComments(source);
@@ -701,7 +599,7 @@ describe("web-guard：src/web 代码守卫", () => {
   it("radius tokens only: src/web/ code uses rounded-xs (4px chips), rounded-sm (8px), rounded-t-sm, rounded-tile (11px rail tiles), rounded-full (dots), and rounded-none", () => {
     const hits: string[] = [];
     const radius = /(?:^|[\s"'`:!])(rounded(?:-[a-z0-9[\]._/%-]+)?)(?=$|[\s"'`])/g;
-    const allowed = new Set(["rounded-xs", "rounded-sm", "rounded-t-sm", "rounded-tile", "rounded-full", "rounded-none"]);
+    const allowed = new Set<string>(ALLOWED_TAILWIND_RADII);
     for (const file of files) {
       const lines = stripComments(readFileSync(file, "utf8")).split("\n");
       lines.forEach((line, index) => {

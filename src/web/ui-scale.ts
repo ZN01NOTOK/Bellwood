@@ -1,12 +1,12 @@
-export const UI_SCALES = ["sm", "md", "lg", "xl"] as const;
-export type UiScale = (typeof UI_SCALES)[number];
+import {
+  DEFAULT_UI_SCALE,
+  UI_SCALE_LABELS,
+  UI_SCALE_ROOT_PX,
+  UI_SCALES,
+  type UiScale,
+} from "../shared/ui-tokens.ts";
 
-export const UI_SCALE_LABELS: Readonly<Record<UiScale, string>> = { sm: "Compact", md: "Default", lg: "Large", xl: "XL" };
-
-export const DEFAULT_UI_SCALE: UiScale = "md";
-
-/** Root font size of each scale at a 16px browser default; styles.css sets the same sizes as percentages. */
-export const UI_SCALE_ROOT_PX: Readonly<Record<UiScale, number>> = { sm: 16, md: 17.5, lg: 19, xl: 20.5 };
+export { DEFAULT_UI_SCALE, UI_SCALE_LABELS, UI_SCALE_ROOT_PX, UI_SCALES, type UiScale };
 
 export const UI_SCALE_KEY = "agent-hub.uiScale";
 

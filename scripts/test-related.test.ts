@@ -415,4 +415,37 @@ process.exit(code);
     expect(unrelated.testFiles).not.toContain("src/shared/shared.test.ts");
   });
 
+  it("selects src/web/ui-contract.test.ts for UI contract, web, ui-polish, and macOS topbar changes without triggering on unrelated backend files", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.test.ts", "*.test.tsx"], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean);
+
+    for (const source of [
+      "src/web/styles.css",
+      "src/web/ui-contract.baseline.json",
+      "src/web/components/NewPmDialog.tsx",
+      "src/shared/ui-tokens.ts",
+      "src/shared/ui-rules.ts",
+      "test/css-guard.ts",
+      "test/ui-polish/rubric.ts",
+      "apps/macos/MainWindowController.swift",
+    ]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/web/ui-contract.test.ts");
+    }
+
+    const backendPlan = selectFastLocalTests({
+      changedFiles: ["src/daemon/handlers.ts"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(backendPlan.testFiles).not.toContain("src/web/ui-contract.test.ts");
+    expect(ALWAYS_RUN_TESTS).not.toContain("src/web/ui-contract.test.ts");
+  });
+
 });

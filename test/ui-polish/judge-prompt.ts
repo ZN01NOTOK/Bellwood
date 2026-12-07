@@ -1,6 +1,14 @@
 // 评委的任务说明（docs/ui-polish-loop-design.md 第 3.3 节）：给评委 Worker 的话只在这一处拼。
 // 评委只看图和这份说明，不读代码、不看上一轮的分数。图只用盲测编号（blind.ts），看不出哪张是基准图、哨兵或弄坏的。
 import { join } from "node:path";
+import {
+  ACTION_HIERARCHY,
+  CONFIRMATION_TIERS,
+  CONTAINMENT_MATRIX,
+  INTERACTION_STATES,
+  UI_RULES,
+} from "../../src/shared/ui-rules.ts";
+import { RADII_PX, SHELL_GEOMETRY_PX, STROKE_PX, TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
 import { FINDING_TEXT_MAX_CHARS, MAX_FINDINGS_PER_CARD, type ViewportName } from "./limits.ts";
 import {
   ATTRIBUTION_RULES,
@@ -67,7 +75,7 @@ export function judgeBrief(input: JudgeBriefInput): string {
     imageSha256: sampleShot?.sha256 ?? "0".repeat(64),
     findings: [
       {
-        rule: "ui-standard §11",
+        rule: "ui:desktop-zero-clip-floor",
         severity: "P0",
         box: { x: 0.955, y: 0.1, w: 0.035, h: 0.5 },
         what: "每一行最右边的单选圆点被面板右边缘切掉一半",
@@ -85,6 +93,11 @@ export function judgeBrief(input: JudgeBriefInput): string {
     dismissedByShot.set(item.id, list);
   }
 
+  const typePx = Object.values(TYPE_SCALE_REM)
+    .map((rem) => rem * 16)
+    .join("/");
+  const radiiPx = Object.values(RADII_PX).join("/");
+
   const lines: string[] = [
     "# 界面评审任务说明",
     "",
@@ -92,7 +105,7 @@ export function judgeBrief(input: JudgeBriefInput): string {
     "",
     "## 硬性纪律",
     "",
-    "- **只看图和基准资料**：打开下面列出的基准图、风格说明、`docs/ui-standard.md` 以及待评截图。",
+    "- **只看图和基准资料**：打开下面列出的基准图、风格说明以及待评截图；核心界面契约条款已直接内联在下方。",
     "- **不读仓库代码、不改仓库文件、不跑截图命令**：不要读取 `src/` 或 `test/` 下的源码，不要打开截图目录里的 `manifest.json`、`blind.json`，也不要修改仓库内任何文件；只把评分卡写进指定的评分卡目录。",
     "- **用眼睛看，不跑脚本找不同**：严禁对截图运行 `ffmpeg`、ImageMagick、Python 像素差分或哈希比对脚本；像设计和美学评委那样直接看整屏图和局部放大图。",
     "- **按证据列发现**：不凭笼统印象打分，每一条发现都必须引用一条明确的规则编号或条款、框出图上的比例坐标、写清看得见的事实和具体改法。引不出规则的意见不要写。",
@@ -101,7 +114,7 @@ export function judgeBrief(input: JudgeBriefInput): string {
     "",
     `1. 基准图：\`${input.baselineImage}\`（只代表产品的风格基因，不是 9 分样板）`,
     `2. 风格说明：\`${input.styleBrief}\``,
-    "3. 界面标准：`docs/ui-standard.md`",
+    "3. 界面契约摘要（见下方内联条款与决策表，无需查阅源码）",
     "",
     "## 四项评审维度与可引用规则",
     "",
@@ -109,11 +122,35 @@ export function judgeBrief(input: JudgeBriefInput): string {
     "",
     "每条发现的 `rule` 字段只能填下列格式之一：",
     "- 风格一致（`S1`–`S6`）、美学（`A1`–`A8`）、使用体验（`U1`–`U8`）：填下表中的原则编号。",
-    "- 行业标准（`standard`）：填 `ui-standard §<条>`（如 `ui-standard §11`、`ui-standard §12.1`）、`frontend-rules §<1-5>`、`WCAG <条款号>`（如 `WCAG 1.4.3`）、`HIG touch-44`，或确认机器检查事实时填 `machine:<检查名>`。",
+    "- 行业标准（`standard`）：优先填下方契约表的 `ui:<条款 id>`（如 `ui:desktop-zero-clip-floor`、`ui:solid-opaque-states`），也可填 `frontend-rules §<1-5>`、`WCAG <条款号>`（如 `WCAG 1.4.3`）、`HIG touch-44`、`machine:<检查名>`（兼容历史 `ui-standard §<条>`）。",
     "",
     "| 编号 | 所属维度 | 原则 | 出处 | 在图上怎么核对 |",
     "| --- | --- | --- | --- | --- |",
     ...PRINCIPLES.map((p) => `| \`${p.id}\` | ${DIMENSION_TITLES[p.dimension]} | ${p.title} | ${p.source} | ${p.check} |`),
+    "",
+    "## 核心审美红线与可引用契约条款（`ui:*`）",
+    "",
+    `核心尺度：四档字号 \`${typePx}px\`（16px 根字号）、四档圆角 \`${radiiPx}px\`、边框 \`${STROKE_PX.hairline}px\`、焦点环 \`${STROKE_PX.focusRing}px\`、顶栏 \`${SHELL_GEOMETRY_PX.topbarHeight}px\`、木缝 \`${SHELL_GEOMETRY_PX.shellGap}px\`。`,
+    "",
+    "| 条款 ID | 分类 | 规则要求 |",
+    "| --- | --- | --- |",
+    ...UI_RULES.map((r) => `| \`${r.id}\` | ${r.category} | ${r.rule} |`),
+    "",
+    "### 容器与动作决策表",
+    "",
+    "| 容器 | 遮罩 | 适用场景 | 禁止 |",
+    "| --- | --- | --- | --- |",
+    ...CONTAINMENT_MATRIX.map((c) => `| ${c.surface} | \`${c.scrim}\` | ${c.whenToUse} | ${c.neverUse} |`),
+    "",
+    "| 动作级别 | 职责 | 表面表现 |",
+    "| --- | --- | --- |",
+    ...ACTION_HIERARCHY.map((a) => `| \`${a.variant}\` | ${a.role} | ${a.surface} |`),
+    "",
+    "### 8 态实色交互与 4 级确认阶梯",
+    "",
+    ...INTERACTION_STATES.map((s) => `- **${s.state}**：${s.visualRule}`),
+    "",
+    ...CONFIRMATION_TIERS.map((t) => `- **Tier ${t.tier}（${t.name}）**：${t.pattern} — ${t.whenToUse}`),
     "",
     "## 9 分的审美高线",
     "",

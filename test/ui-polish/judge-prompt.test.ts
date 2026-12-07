@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { UI_RULE_IDS } from "../../src/shared/ui-rules.ts";
 import { judgeBrief, type JudgeBriefInput } from "./judge-prompt.ts";
 import { ATTRIBUTION_RULES, DIMENSION_TITLES, DIMENSIONS, NINE_POINT_BAR, PRINCIPLES, SEVERITIES, SEVERITY_MEANS, parseScoreCard } from "./rubric.ts";
 
@@ -54,9 +55,12 @@ describe("judgeBrief", () => {
     expect(text).toContain("不改仓库");
   });
 
-  it("写出 9 分审美高线和归口规则", () => {
+  it("写出 9 分审美高线、归口规则与内联 TS 契约条款和决策表", () => {
     const text = judgeBrief(makeInput());
     for (const line of [...NINE_POINT_BAR, ...ATTRIBUTION_RULES]) expect(text).toContain(line);
+    for (const id of UI_RULE_IDS) expect(text).toContain(id);
+    expect(text).toContain("Right WorkPanel");
+    expect(text).toContain("Tier 3");
   });
 
   it("纪律里禁止跑像素差分、哈希比对脚本，禁止打开清单和盲测对照表", () => {

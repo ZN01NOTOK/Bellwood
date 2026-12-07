@@ -7,7 +7,7 @@ export interface InPageApi {
   fontsReady(): Promise<void>;
   scrollToPosition(el: unknown, where: "top" | "bottom" | number): Promise<void>;
   dragFiles(args: { selector: string; names: readonly string[]; drop?: boolean }): void;
-  measureInPage(options: { touch: boolean }): RawHit[];
+  measureInPage(options: { touch: boolean; allowedFontRemTiers?: readonly number[] }): RawHit[];
   collectStructureInPage(): { frames: FrameBox[]; edges: EdgeItem[]; composers: ComposerBox[] };
   applyMutationInPage(id: string): void;
 }

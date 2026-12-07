@@ -323,6 +323,7 @@ const NODE_MODULE_SPECIFIERS = new Set(["node:module", "module"]);
 const SPAWN_OWNED_MODULES = new Set(["src/daemon/platform/index.ts", "src/daemon/platform/win32/process-tree.ts"]);
 const PROCESS_LEDGER_MODULE = "src/daemon/process-ledger.ts";
 const FEISHU_SDK_FILE = "src/daemon/feishu/sdk.ts";
+const FEISHU_SDK_IMPORTER = "src/daemon/feishu/context.ts";
 const FEISHU_SDK_PKG = "@larksuiteoapi/node-sdk";
 
 function isSpawnOwnedModule(target: string | null): target is string {
@@ -1003,14 +1004,920 @@ function findFeishuSdkBoundaryViolations(sources: ReadonlyMap<string, string>): 
     }
     for (const { spec, topLevel } of imports) {
       if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) violations.push(`${file} dynamically imports ${spec} outside ${FEISHU_SDK_FILE}`);
-      if (topLevel && resolvesToFeishuSdk(file, spec)) {
-        violations.push(`${file} eagerly imports ${FEISHU_SDK_FILE} at module top level; keep dynamic import() inside a lazy adapter function`);
+      if (resolvesToFeishuSdk(file, spec)) {
+        if (topLevel) {
+          violations.push(`${file} eagerly imports ${FEISHU_SDK_FILE} at module top level; keep dynamic import() inside a lazy adapter function`);
+        } else if (file !== FEISHU_SDK_IMPORTER) {
+          violations.push(`${file} dynamically imports ${FEISHU_SDK_FILE} outside ${FEISHU_SDK_IMPORTER}; route Feishu operations through transport.ts`);
+        }
       }
     }
     for (const spec of requires) {
       if (isFeishuSdkPackage(spec) && file !== FEISHU_SDK_FILE) violations.push(`${file} requires ${spec} outside ${FEISHU_SDK_FILE}`);
       if (resolvesToFeishuSdk(file, spec)) violations.push(`${file} requires ${FEISHU_SDK_FILE}`);
     }
+  }
+  return violations.sort();
+}
+
+function lineNumberAt(source: string, offset: number): number {
+  return source.slice(0, offset).split("\n").length;
+}
+
+const LEDGER_OR_STORE_FILE_RE = /^src\/daemon\/(?:ledger|store)\//u;
+const TX_FORBIDDEN_MODULES = new Set([
+  "child_process",
+  "node:child_process",
+  "http",
+  "node:http",
+  "https",
+  "node:https",
+  "net",
+  "node:net",
+  "ws",
+]);
+const TX_FORBIDDEN_SYNC_IO = new Set([
+  "execFileSync",
+  "spawnSync",
+  "execSync",
+  "writeFileSync",
+  "copyFileSync",
+  "rmSync",
+  "unlinkSync",
+]);
+const FS_SPECIFIERS = new Set(["node:fs", "fs"]);
+const GLOBAL_OBJECT_NAMES = new Set(["globalThis", "global", "window", "self"]);
+
+function isTxForbiddenModule(spec: string | null | undefined): spec is string {
+  return typeof spec === "string" && (TX_FORBIDDEN_MODULES.has(spec) || spec.startsWith("ws/"));
+}
+
+function isModuleNamespaceExpr(rawNode: unknown, namespaces: ReadonlySet<string>): boolean {
+  const expr = unwrap(rawNode);
+  if (!expr) return false;
+  if (expr.type === "Identifier") return namespaces.has(expr.name as string);
+  if (expr.type === "MemberExpression") {
+    return memberPropertyName(expr) === "default" && isModuleNamespaceExpr(expr.object, namespaces);
+  }
+  return false;
+}
+
+function collectAliasedModuleBindings(
+  program: AstNode,
+  specifiersMatch: (spec: string) => boolean,
+  targetExports: ReadonlySet<string>,
+): { direct: Map<string, string>; namespaces: Set<string> } {
+  const direct = new Map<string, string>();
+  const namespaces = new Set<string>();
+  const body = (program.body as AstNode[] | undefined) ?? [];
+
+  for (const stmt of body) {
+    if (stmt.type !== "ImportDeclaration" || stmt.importKind === "type") continue;
+    const spec = (stmt.source as { value?: string } | undefined)?.value;
+    if (!spec || !specifiersMatch(spec)) continue;
+    for (const item of (stmt.specifiers as AstNode[] | undefined) ?? []) {
+      if ((item.type === "ImportNamespaceSpecifier" || item.type === "ImportDefaultSpecifier") && isAstNode(item.local)) {
+        namespaces.add(item.local.name as string);
+      } else if (item.type === "ImportSpecifier" && item.importKind !== "type" && isAstNode(item.imported) && isAstNode(item.local)) {
+        const imported = (item.imported.name ?? item.imported.value) as string | undefined;
+        if (imported === "default") namespaces.add(item.local.name as string);
+        else if (imported && targetExports.has(imported)) direct.set(item.local.name as string, imported);
+      }
+    }
+  }
+
+  const recordNamespacePattern = (pattern: AstNode): void => {
+    for (const prop of (pattern.properties as AstNode[] | undefined) ?? []) {
+      if (prop.type !== "Property") continue;
+      const key = objectPropertyKeyName(prop);
+      const val = isAstNode(prop.value) ? prop.value : undefined;
+      const target = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
+      if (!target) continue;
+      if (key === "default") {
+        if (target.type === "Identifier") namespaces.add(target.name as string);
+        else if (target.type === "ObjectPattern") recordNamespacePattern(target);
+      } else if (key && targetExports.has(key) && target.type === "Identifier") {
+        direct.set(target.name as string, key);
+      }
+    }
+  };
+
+  const recordAlias = (id: unknown, initNode: unknown): void => {
+    const init = unwrap(initNode);
+    if (!isAstNode(id) || !init) return;
+    if (id.type === "Identifier") {
+      const local = id.name as string;
+      if (init.type === "Identifier") {
+        const mapped = direct.get(init.name as string);
+        if (mapped) direct.set(local, mapped);
+        else if (targetExports.has(init.name as string)) direct.set(local, init.name as string);
+        else if (namespaces.has(init.name as string)) namespaces.add(local);
+      } else if (isModuleNamespaceExpr(init, namespaces)) {
+        namespaces.add(local);
+      } else if (init.type === "MemberExpression") {
+        const prop = memberPropertyName(init);
+        if (prop && targetExports.has(prop) && isModuleNamespaceExpr(init.object, namespaces)) {
+          direct.set(local, prop);
+        }
+      }
+    } else if (id.type === "ObjectPattern" && isModuleNamespaceExpr(init, namespaces)) {
+      recordNamespacePattern(id);
+    }
+  };
+
+  const scan = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) scan(item);
+      return;
+    }
+    if (!isAstNode(node) || node.type === "ImportDeclaration") return;
+    if (node.type === "VariableDeclarator") recordAlias(node.id, node.init);
+    else if (node.type === "AssignmentExpression" && node.operator === "=") recordAlias(node.left, node.right);
+    else if (node.type === "AssignmentPattern") recordAlias(node.left, node.right);
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "type" && key !== "start" && key !== "end") scan(value);
+    }
+  };
+  for (let pass = 0; pass < 6; pass++) {
+    const before = direct.size + namespaces.size;
+    scan(program);
+    if (direct.size + namespaces.size === before) break;
+  }
+  return { direct, namespaces };
+}
+
+function isPendingAfterPushCall(node: AstNode): boolean {
+  if (node.type !== "CallExpression") return false;
+  const callee = unwrap(node.callee);
+  if (callee?.type !== "MemberExpression" || memberPropertyName(callee) !== "push") return false;
+  const afterExpr = unwrap(callee.object);
+  return afterExpr?.type === "MemberExpression" && memberPropertyName(afterExpr) === "after";
+}
+
+function collectLocalFunctions(program: AstNode): Map<string, AstNode> {
+  const fns = new Map<string, AstNode>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (!isAstNode(node)) return;
+    if (node.type === "FunctionDeclaration" && isAstNode(node.id) && typeof node.id.name === "string") {
+      fns.set(node.id.name, node);
+    } else if (node.type === "VariableDeclarator" && isAstNode(node.id) && node.id.type === "Identifier") {
+      const init = unwrap(node.init);
+      if (init && FUNC_TYPES.has(init.type)) fns.set(node.id.name as string, init);
+    } else if (node.type === "AssignmentExpression" && node.operator === "=" && isAstNode(node.left) && node.left.type === "Identifier") {
+      const init = unwrap(node.right);
+      if (init && FUNC_TYPES.has(init.type)) fns.set(node.left.name as string, init);
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "type" && key !== "start" && key !== "end") visit(value);
+    }
+  };
+  visit(program);
+  return fns;
+}
+
+function findFetchCalls(file: string, source: string, program: AstNode, violations: string[]): void {
+  const isGlobalObj = (node: unknown, shadowed: ReadonlySet<string>, globals: ReadonlySet<string>): boolean => {
+    const expr = unwrap(node);
+    if (!expr) return false;
+    if (expr.type === "Identifier") return globals.has(expr.name as string) && !shadowed.has(expr.name as string);
+    if (expr.type === "MemberExpression") {
+      const prop = memberPropertyName(expr);
+      return prop !== null && GLOBAL_OBJECT_NAMES.has(prop) && isGlobalObj(expr.object, shadowed, globals);
+    }
+    return false;
+  };
+  const isFetchRef = (
+    node: unknown,
+    shadowed: ReadonlySet<string>,
+    globals: ReadonlySet<string>,
+    fetches: ReadonlySet<string>,
+  ): boolean => {
+    const expr = unwrap(node);
+    if (!expr) return false;
+    if (expr.type === "Identifier") {
+      const name = expr.name as string;
+      return (name === "fetch" && !shadowed.has("fetch")) || (fetches.has(name) && !shadowed.has(name));
+    }
+    if (expr.type === "MemberExpression") {
+      return isGlobalObj(expr.object, shadowed, globals) && memberPropertyName(expr) === "fetch";
+    }
+    if (expr.type === "CallExpression") {
+      const callee = unwrap(expr.callee);
+      return callee?.type === "MemberExpression" && memberPropertyName(callee) === "bind" && isFetchRef(callee.object, shadowed, globals, fetches);
+    }
+    if (expr.type === "ConditionalExpression") {
+      return isFetchRef(expr.consequent, shadowed, globals, fetches) || isFetchRef(expr.alternate, shadowed, globals, fetches);
+    }
+    if (expr.type === "LogicalExpression") {
+      return isFetchRef(expr.left, shadowed, globals, fetches) || isFetchRef(expr.right, shadowed, globals, fetches);
+    }
+    return false;
+  };
+  const isFetchCallCallee = (
+    node: unknown,
+    shadowed: ReadonlySet<string>,
+    globals: ReadonlySet<string>,
+    fetches: ReadonlySet<string>,
+  ): boolean => {
+    if (isFetchRef(node, shadowed, globals, fetches)) return true;
+    const expr = unwrap(node);
+    if (expr?.type === "MemberExpression") {
+      const method = memberPropertyName(expr);
+      if ((method === "call" || method === "apply") && isFetchRef(expr.object, shadowed, globals, fetches)) return true;
+    }
+    return false;
+  };
+
+  const recordGlobalPattern = (
+    pattern: AstNode,
+    outShadowed: Set<string>,
+    outGlobals: Set<string>,
+    outFetches: Set<string>,
+  ): void => {
+    for (const prop of (pattern.properties as AstNode[] | undefined) ?? []) {
+      if (prop.type !== "Property") continue;
+      const key = objectPropertyKeyName(prop);
+      const val = isAstNode(prop.value) ? prop.value : undefined;
+      const target = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
+      if (!target) continue;
+      if (key === "fetch" && target.type === "Identifier") {
+        outFetches.add(target.name as string);
+        outShadowed.delete(target.name as string);
+      } else if (key && GLOBAL_OBJECT_NAMES.has(key)) {
+        if (target.type === "Identifier") {
+          outGlobals.add(target.name as string);
+          outShadowed.delete(target.name as string);
+        } else if (target.type === "ObjectPattern") {
+          recordGlobalPattern(target, outShadowed, outGlobals, outFetches);
+        }
+      }
+    }
+  };
+
+  const recordBinding = (
+    id: unknown,
+    rhsNode: unknown,
+    evalShadowed: ReadonlySet<string>,
+    evalGlobals: ReadonlySet<string>,
+    evalFetches: ReadonlySet<string>,
+    outShadowed: Set<string>,
+    outGlobals: Set<string>,
+    outFetches: Set<string>,
+  ): void => {
+    const rhs = unwrap(rhsNode);
+    if (!isAstNode(id) || !rhs) return;
+    if (id.type === "Identifier") {
+      const local = id.name as string;
+      if (isFetchRef(rhs, evalShadowed, evalGlobals, evalFetches)) {
+        outFetches.add(local);
+        outShadowed.delete(local);
+      } else if (isGlobalObj(rhs, evalShadowed, evalGlobals)) {
+        outGlobals.add(local);
+        outShadowed.delete(local);
+      }
+    } else if (id.type === "ObjectPattern" && isGlobalObj(rhs, evalShadowed, evalGlobals)) {
+      recordGlobalPattern(id, outShadowed, outGlobals, outFetches);
+    }
+  };
+
+  const visit = (node: unknown, shadowed: Set<string>, globals: Set<string>, fetches: Set<string>): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, shadowed, globals, fetches);
+      return;
+    }
+    if (!isAstNode(node) || node.type === "ImportDeclaration" || (node.type.startsWith("TS") && !WRAPPERS.has(node.type))) return;
+    if (WRAPPERS.has(node.type)) return visit(node.expression, shadowed, globals, fetches);
+    if (node.type === "VariableDeclarator") {
+      recordBinding(node.id, node.init, shadowed, globals, fetches, shadowed, globals, fetches);
+    } else if (node.type === "AssignmentExpression" && node.operator === "=") {
+      recordBinding(node.left, node.right, shadowed, globals, fetches, shadowed, globals, fetches);
+    }
+    if (FUNC_TYPES.has(node.type)) {
+      const nextShadowed = new Set(shadowed);
+      const nextGlobals = new Set(globals);
+      const nextFetches = new Set(fetches);
+      for (const param of (node.params as unknown[] | undefined) ?? []) {
+        if (!isAstNode(param)) continue;
+        const paramNames = new Set<string>();
+        collectPatternNames(param, paramNames);
+        const beforeShadowed = new Set(nextShadowed);
+        const beforeGlobals = new Set(nextGlobals);
+        const beforeFetches = new Set(nextFetches);
+        for (const name of paramNames) {
+          nextShadowed.add(name);
+          nextGlobals.delete(name);
+          nextFetches.delete(name);
+        }
+        const bindParamDefaults = (pat: unknown): void => {
+          if (!isAstNode(pat)) return;
+          if (pat.type === "AssignmentPattern") {
+            visit(pat.right, beforeShadowed, beforeGlobals, beforeFetches);
+            recordBinding(pat.left, pat.right, beforeShadowed, beforeGlobals, beforeFetches, nextShadowed, nextGlobals, nextFetches);
+            bindParamDefaults(pat.left);
+          } else if (pat.type === "RestElement") {
+            bindParamDefaults(pat.argument);
+          } else if (pat.type === "ObjectPattern") {
+            for (const prop of (pat.properties as AstNode[] | undefined) ?? []) {
+              if (prop.type === "RestElement") bindParamDefaults(prop.argument);
+              else if (prop.type === "Property") bindParamDefaults(prop.value);
+            }
+          } else if (pat.type === "ArrayPattern") {
+            for (const elem of (pat.elements as unknown[] | undefined) ?? []) bindParamDefaults(elem);
+          }
+        };
+        bindParamDefaults(param);
+      }
+      visit(node.body, nextShadowed, nextGlobals, nextFetches);
+      return;
+    }
+    if (node.type === "CallExpression" && isFetchCallCallee(node.callee, shadowed, globals, fetches)) {
+      violations.push(`${file}:${lineNumberAt(source, node.start)} calls fetch() inside daemon ledger/store`);
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "type" && key !== "start" && key !== "end") visit(value, shadowed, globals, fetches);
+    }
+  };
+  visit(program, new Set(), new Set(GLOBAL_OBJECT_NAMES), new Set());
+}
+
+function findTransactionSafetyViolations(sources: ReadonlyMap<string, string>): string[] {
+  const violations: string[] = [];
+  for (const [file, source] of sources) {
+    if (!file.startsWith("src/daemon/")) continue;
+    const isLedgerOrStore = LEDGER_OR_STORE_FILE_RE.test(file);
+    const { program, imports, requires } = getParsedModule(sources, file, source);
+    const body = (program.body as AstNode[] | undefined) ?? [];
+
+    if (isLedgerOrStore) {
+      for (const stmt of body) {
+        const reexport = runtimeReexportSpecifiers(stmt);
+        if (reexport && isTxForbiddenModule(reexport.spec)) {
+          violations.push(`${file} re-exports ${reexport.spec} inside daemon ledger/store`);
+          continue;
+        }
+        if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type" && hasRuntimeImportSpecifiers(stmt)) {
+          const spec = (stmt.source as { value?: string } | undefined)?.value;
+          if (isTxForbiddenModule(spec)) violations.push(`${file} imports ${spec} inside daemon ledger/store`);
+        }
+      }
+      for (const { spec } of imports) {
+        if (isTxForbiddenModule(spec)) violations.push(`${file} dynamically imports ${spec} inside daemon ledger/store`);
+      }
+      for (const spec of requires) {
+        if (isTxForbiddenModule(spec)) violations.push(`${file} requires ${spec} inside daemon ledger/store`);
+      }
+      findFetchCalls(file, source, program, violations);
+    }
+
+    const { direct: syncIoDirect, namespaces: syncIoNamespaces } = collectAliasedModuleBindings(
+      program,
+      (spec) => FS_SPECIFIERS.has(spec) || CHILD_PROCESS_SPECIFIERS.has(spec),
+      TX_FORBIDDEN_SYNC_IO,
+    );
+    const localFns = collectLocalFunctions(program);
+    const checkedCallbacks = new Set<AstNode>();
+
+    const inspectCallback = (cb: AstNode, label: string): void => {
+      if (checkedCallbacks.has(cb)) return;
+      checkedCallbacks.add(cb);
+      if (cb.async === true) {
+        violations.push(`${file}:${lineNumberAt(source, cb.start)} passes an async callback to ${label}; database transactions must stay synchronous`);
+      }
+      const walkBody = (node: unknown): void => {
+        if (Array.isArray(node)) {
+          for (const item of node) walkBody(item);
+          return;
+        }
+        if (!isAstNode(node) || (node.type.startsWith("TS") && !WRAPPERS.has(node.type))) return;
+        if (WRAPPERS.has(node.type)) return walkBody(node.expression);
+        if (node.type === "CallExpression") {
+          if (isPendingAfterPushCall(node)) {
+            for (const arg of (node.arguments as AstNode[] | undefined) ?? []) {
+              const unwrappedArg = unwrap(arg);
+              if (unwrappedArg && FUNC_TYPES.has(unwrappedArg.type)) continue;
+              walkBody(arg);
+            }
+            return;
+          }
+          const callee = unwrap(node.callee);
+          if (callee?.type === "Identifier") {
+            const ioName = syncIoDirect.get(callee.name as string) ?? (TX_FORBIDDEN_SYNC_IO.has(callee.name as string) ? (callee.name as string) : null);
+            if (ioName) {
+              violations.push(`${file}:${lineNumberAt(source, node.start)} calls ${ioName}() inside ${label} outside p.after.push(...)`);
+            }
+          } else if (callee?.type === "MemberExpression") {
+            const prop = memberPropertyName(callee);
+            if (prop && TX_FORBIDDEN_SYNC_IO.has(prop)) {
+              const fromKnownNs = isModuleNamespaceExpr(callee.object, syncIoNamespaces);
+              if (fromKnownNs || prop.endsWith("Sync")) {
+                violations.push(`${file}:${lineNumberAt(source, node.start)} calls ${prop}() inside ${label} outside p.after.push(...)`);
+              }
+            }
+          }
+        }
+        for (const [key, value] of Object.entries(node)) {
+          if (key !== "type" && key !== "start" && key !== "end") walkBody(value);
+        }
+      };
+      walkBody(cb.params);
+      walkBody(cb.body);
+    };
+
+    const visitTxCalls = (node: unknown): void => {
+      if (Array.isArray(node)) {
+        for (const item of node) visitTxCalls(item);
+        return;
+      }
+      if (!isAstNode(node) || node.type === "ImportDeclaration" || (node.type.startsWith("TS") && !WRAPPERS.has(node.type))) return;
+      if (WRAPPERS.has(node.type)) return visitTxCalls(node.expression);
+      if (node.type === "CallExpression") {
+        const callee = unwrap(node.callee);
+        const prop = callee?.type === "MemberExpression" ? memberPropertyName(callee) : null;
+        const isDotTransaction = prop === "transaction";
+        const isLedgerWrite = isLedgerOrStore && ((callee?.type === "Identifier" && callee.name === "write") || prop === "write");
+        if (isDotTransaction || isLedgerWrite) {
+          const arg0 = unwrap(((node.arguments as unknown[] | undefined) ?? [])[0]);
+          const cb = arg0 && FUNC_TYPES.has(arg0.type)
+            ? arg0
+            : arg0?.type === "Identifier"
+              ? localFns.get(arg0.name as string)
+              : undefined;
+          if (cb) inspectCallback(cb, isDotTransaction ? ".transaction()" : "write()");
+        }
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== "type" && key !== "start" && key !== "end") visitTxCalls(value);
+      }
+    };
+    visitTxCalls(program);
+  }
+  return violations.sort();
+}
+
+interface AbortScope {
+  kind: "program" | "class" | "function";
+  declared: Set<string>;
+  removes: Set<string>;
+}
+
+type AbortHandlerTarget =
+  | { kind: "inline" }
+  | { kind: "ref"; root: string; key: string; isThis: boolean };
+
+function extractAbortHandlerTarget(rawNode: unknown): AbortHandlerTarget {
+  const expr = unwrap(rawNode);
+  if (!expr) return { kind: "inline" };
+  if (FUNC_TYPES.has(expr.type) || expr.type === "CallExpression") return { kind: "inline" };
+  if (expr.type === "Identifier") {
+    const name = expr.name as string;
+    return { kind: "ref", root: name, key: name, isThis: false };
+  }
+  if (expr.type === "MemberExpression") {
+    const parts: string[] = [];
+    let cur: AstNode | undefined = expr;
+    while (cur?.type === "MemberExpression") {
+      const propNode = cur.property as AstNode | undefined;
+      if (!cur.computed && propNode?.type === "PrivateIdentifier" && typeof propNode.name === "string") {
+        parts.unshift(`#${propNode.name}`);
+      } else {
+        const prop = memberPropertyName(cur);
+        if (prop === null) return { kind: "inline" };
+        parts.unshift(prop);
+      }
+      cur = unwrap(cur.object);
+    }
+    if (cur?.type === "ThisExpression") {
+      return { kind: "ref", root: "this", key: `this.${parts.join(".")}`, isThis: true };
+    }
+    if (cur?.type === "Identifier") {
+      const root = cur.name as string;
+      return { kind: "ref", root, key: `${root}.${parts.join(".")}`, isThis: false };
+    }
+  }
+  return { kind: "inline" };
+}
+
+function collectDeclaredInFunctionBody(fn: AstNode): Set<string> {
+  const declared = new Set<string>();
+  if (isAstNode(fn.id) && typeof fn.id.name === "string") declared.add(fn.id.name);
+  for (const param of (fn.params as unknown[] | undefined) ?? []) collectPatternNames(param, declared);
+  const scan = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) scan(item);
+      return;
+    }
+    if (!isAstNode(node)) return;
+    if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") {
+      if (isAstNode(node.id) && typeof node.id.name === "string") declared.add(node.id.name);
+      return;
+    }
+    if (FUNC_TYPES.has(node.type) || node.type === "ClassExpression") return;
+    if (node.type === "VariableDeclarator") collectPatternNames(node.id, declared);
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "type" && key !== "start" && key !== "end") scan(value);
+    }
+  };
+  scan(fn.body);
+  return declared;
+}
+
+function resolveAbortListenerScope(scopes: readonly AbortScope[], target: Extract<AbortHandlerTarget, { kind: "ref" }>): AbortScope {
+  if (target.isThis) {
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      if (scopes[i]!.kind === "class") return scopes[i]!;
+    }
+  } else {
+    for (let i = scopes.length - 1; i >= 1; i--) {
+      const scope = scopes[i]!;
+      if (scope.kind === "function" && scope.declared.has(target.root)) return scope;
+    }
+  }
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    if (scopes[i]!.kind === "function" || scopes[i]!.kind === "class") return scopes[i]!;
+  }
+  return scopes[0]!;
+}
+
+function parseAbortListenerCall(call: AstNode): { kind: "add" | "remove"; handlerArg: unknown } | null {
+  const callee = unwrap(call.callee);
+  const args = (call.arguments as unknown[] | undefined) ?? [];
+  const listenerKind = (method: string | null): "add" | "remove" | null => (
+    method === "addEventListener" ? "add" : method === "removeEventListener" ? "remove" : null
+  );
+  if (callee?.type === "CallExpression") {
+    const bindCallee = unwrap(callee.callee);
+    if (bindCallee?.type === "MemberExpression" && memberPropertyName(bindCallee) === "bind") {
+      const inner = unwrap(bindCallee.object);
+      const kind = listenerKind(inner?.type === "MemberExpression" ? memberPropertyName(inner) : null);
+      if (kind) {
+        const bindArgs = (callee.arguments as unknown[] | undefined) ?? [];
+        const combined = [...bindArgs.slice(1), ...args];
+        if (staticStringValue(combined[0]) === "abort") return { kind, handlerArg: combined[1] };
+      }
+    }
+    return null;
+  }
+  if (callee?.type !== "MemberExpression") return null;
+  const method = memberPropertyName(callee);
+  const directKind = listenerKind(method);
+  if (directKind) {
+    if (staticStringValue(args[0]) !== "abort") return null;
+    return { kind: directKind, handlerArg: args[1] };
+  }
+  if (method === "call") {
+    const inner = unwrap(callee.object);
+    const kind = listenerKind(inner?.type === "MemberExpression" ? memberPropertyName(inner) : null);
+    if (kind && staticStringValue(args[1]) === "abort") return { kind, handlerArg: args[2] };
+  } else if (method === "apply") {
+    const obj = unwrap(callee.object);
+    if (obj?.type === "Identifier" && obj.name === "Reflect") {
+      const fn = unwrap(args[0]);
+      const kind = listenerKind(fn?.type === "MemberExpression" ? memberPropertyName(fn) : null);
+      const argArray = unwrap(args[2]);
+      if (kind && argArray?.type === "ArrayExpression") {
+        const elems = (argArray.elements as unknown[] | undefined) ?? [];
+        if (staticStringValue(elems[0]) === "abort") return { kind, handlerArg: elems[1] };
+      }
+    } else {
+      const kind = listenerKind(obj?.type === "MemberExpression" ? memberPropertyName(obj) : null);
+      const argArray = unwrap(args[1]);
+      if (kind && argArray?.type === "ArrayExpression") {
+        const elems = (argArray.elements as unknown[] | undefined) ?? [];
+        if (staticStringValue(elems[0]) === "abort") return { kind, handlerArg: elems[1] };
+      }
+    }
+  }
+  return null;
+}
+
+function findUnpairedAbortListeners(sources: ReadonlyMap<string, string>): string[] {
+  const violations: string[] = [];
+  for (const [file, source] of sources) {
+    const { program } = getParsedModule(sources, file, source);
+    const adds: { line: number; target: AbortHandlerTarget; scope: AbortScope | null }[] = [];
+
+    const visit = (node: unknown, scopes: readonly AbortScope[]): void => {
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item, scopes);
+        return;
+      }
+      if (!isAstNode(node) || node.type === "ImportDeclaration" || (node.type.startsWith("TS") && !WRAPPERS.has(node.type))) return;
+      if (WRAPPERS.has(node.type)) return visit(node.expression, scopes);
+      if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
+        const nextScopes = [...scopes, { kind: "class" as const, declared: new Set<string>(), removes: new Set<string>() }];
+        visit(node.body, nextScopes);
+        return;
+      }
+      if (FUNC_TYPES.has(node.type)) {
+        const nextScopes = [...scopes, { kind: "function" as const, declared: collectDeclaredInFunctionBody(node), removes: new Set<string>() }];
+        visit(node.params, nextScopes);
+        visit(node.body, nextScopes);
+        return;
+      }
+      if (node.type === "CallExpression") {
+        const parsed = parseAbortListenerCall(node);
+        if (parsed) {
+          const target = extractAbortHandlerTarget(parsed.handlerArg);
+          if (parsed.kind === "add") {
+            const ownerScope = target.kind === "ref" ? resolveAbortListenerScope(scopes, target) : null;
+            adds.push({ line: lineNumberAt(source, node.start), target, scope: ownerScope });
+          } else if (target.kind === "ref") {
+            resolveAbortListenerScope(scopes, target).removes.add(target.key);
+          }
+        }
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== "type" && key !== "start" && key !== "end") visit(value, scopes);
+      }
+    };
+
+    visit(program, [{ kind: "program", declared: new Set(), removes: new Set() }]);
+    for (const add of adds) {
+      if (add.target.kind === "inline") {
+        violations.push(`${file}:${add.line} passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener`);
+      } else if (!add.scope?.removes.has(add.target.key)) {
+        violations.push(`${file}:${add.line} attaches addEventListener("abort", ${add.target.key}) without a matching removeEventListener("abort", ${add.target.key}) in the same scope`);
+      }
+    }
+  }
+  return violations.sort();
+}
+
+const SYMLINK_FS_EXPORTS = new Set(["existsSync", "lstatSync"]);
+
+function canonicalPathExprKey(rawNode: unknown): string | null {
+  const expr = unwrap(rawNode);
+  if (!expr) return null;
+  if (expr.type === "Identifier") return `id:${expr.name as string}`;
+  const str = staticStringValue(expr);
+  if (str !== null) return `str:${str}`;
+  if (expr.type === "MemberExpression") {
+    const objKey = expr.object && isAstNode(expr.object) && unwrap(expr.object)?.type === "ThisExpression"
+      ? "this"
+      : canonicalPathExprKey(expr.object);
+    const prop = memberPropertyName(expr);
+    return objKey && prop ? `${objKey}.${prop}` : null;
+  }
+  if (expr.type === "CallExpression") {
+    const calleeKey = canonicalPathExprKey(expr.callee);
+    if (!calleeKey) return null;
+    const argKeys: string[] = [];
+    for (const arg of (expr.arguments as unknown[] | undefined) ?? []) {
+      const k = canonicalPathExprKey(arg);
+      if (!k) return null;
+      argKeys.push(k);
+    }
+    return `call:${calleeKey}(${argKeys.join(",")})`;
+  }
+  return null;
+}
+
+function stmtAlwaysExits(node: unknown): boolean {
+  if (!isAstNode(node)) return false;
+  if (node.type === "ReturnStatement" || node.type === "ThrowStatement" || node.type === "ContinueStatement" || node.type === "BreakStatement") {
+    return true;
+  }
+  if (node.type === "BlockStatement") {
+    const body = (node.body as AstNode[] | undefined) ?? [];
+    return body.some(stmtAlwaysExits);
+  }
+  return false;
+}
+
+interface ExistsBoolBinding {
+  path: string;
+  positive: boolean;
+}
+
+function staticBoolLiteral(rawNode: unknown): boolean | null {
+  const expr = unwrap(rawNode);
+  if (!expr) return null;
+  if (expr.type === "Literal" && typeof expr.value === "boolean") return expr.value;
+  if (expr.type === "UnaryExpression" && expr.operator === "!") {
+    const inner = staticBoolLiteral(expr.argument);
+    return inner !== null ? !inner : null;
+  }
+  return null;
+}
+
+function unwrapBoolComparison(expr: AstNode): { other: unknown; samePolarity: boolean } | null {
+  if (expr.type !== "BinaryExpression") return null;
+  const isEq = expr.operator === "===" || expr.operator === "==";
+  const isNeq = expr.operator === "!==" || expr.operator === "!=";
+  if (!isEq && !isNeq) return null;
+  const rightBool = staticBoolLiteral(expr.right);
+  if (rightBool !== null) return { other: expr.left, samePolarity: isEq ? rightBool : !rightBool };
+  const leftBool = staticBoolLiteral(expr.left);
+  if (leftBool !== null) return { other: expr.right, samePolarity: isEq ? leftBool : !leftBool };
+  return null;
+}
+
+function findExistsSyncGatedLstatSync(sources: ReadonlyMap<string, string>): string[] {
+  const violations: string[] = [];
+  for (const [file, source] of sources) {
+    const { program } = getParsedModule(sources, file, source);
+    const { direct } = collectAliasedModuleBindings(program, (spec) => FS_SPECIFIERS.has(spec), SYMLINK_FS_EXPORTS);
+
+    const matchFsCall = (node: unknown, target: "existsSync" | "lstatSync"): string | null => {
+      const expr = unwrap(node);
+      if (expr?.type !== "CallExpression") return null;
+      const callee = unwrap(expr.callee);
+      let matched = false;
+      if (callee?.type === "Identifier") {
+        matched = callee.name === target || direct.get(callee.name as string) === target;
+      } else if (callee?.type === "MemberExpression" && memberPropertyName(callee) === target) {
+        matched = true;
+      }
+      if (!matched) return null;
+      return canonicalPathExprKey(((expr.arguments as unknown[] | undefined) ?? [])[0]);
+    };
+
+    const extractExistsBinding = (
+      rawExpr: unknown,
+      boolLocals: ReadonlyMap<string, ExistsBoolBinding>,
+    ): ExistsBoolBinding | null => {
+      const expr = unwrap(rawExpr);
+      if (!expr) return null;
+      const directPath = matchFsCall(expr, "existsSync");
+      if (directPath) return { path: directPath, positive: true };
+      if (expr.type === "UnaryExpression" && expr.operator === "!") {
+        const inner = extractExistsBinding(expr.argument, boolLocals);
+        return inner ? { path: inner.path, positive: !inner.positive } : null;
+      }
+      const cmp = unwrapBoolComparison(expr);
+      if (cmp) {
+        const inner = extractExistsBinding(cmp.other, boolLocals);
+        return inner ? { path: inner.path, positive: cmp.samePolarity ? inner.positive : !inner.positive } : null;
+      }
+      if (expr.type === "CallExpression") {
+        const callee = unwrap(expr.callee);
+        const args = (expr.arguments as unknown[] | undefined) ?? [];
+        if (callee?.type === "Identifier" && callee.name === "Boolean" && args.length === 1) {
+          return extractExistsBinding(args[0], boolLocals);
+        }
+      }
+      if (expr.type === "Identifier") return boolLocals.get(expr.name as string) ?? null;
+      return null;
+    };
+
+    const extractRequiredPaths = (
+      rawCond: unknown,
+      wantTrue: boolean,
+      boolLocals: ReadonlyMap<string, ExistsBoolBinding>,
+      out: Set<string>,
+    ): void => {
+      const cond = unwrap(rawCond);
+      if (!cond) return;
+      if (cond.type === "UnaryExpression" && cond.operator === "!") {
+        extractRequiredPaths(cond.argument, !wantTrue, boolLocals, out);
+        return;
+      }
+      const cmp = unwrapBoolComparison(cond);
+      if (cmp) {
+        extractRequiredPaths(cmp.other, cmp.samePolarity ? wantTrue : !wantTrue, boolLocals, out);
+        return;
+      }
+      if (cond.type === "CallExpression") {
+        const callee = unwrap(cond.callee);
+        const args = (cond.arguments as unknown[] | undefined) ?? [];
+        if (callee?.type === "Identifier" && callee.name === "Boolean" && args.length === 1) {
+          extractRequiredPaths(args[0], wantTrue, boolLocals, out);
+          return;
+        }
+      }
+      if (cond.type === "LogicalExpression") {
+        if ((wantTrue && cond.operator === "&&") || (!wantTrue && cond.operator === "||")) {
+          extractRequiredPaths(cond.left, wantTrue, boolLocals, out);
+          extractRequiredPaths(cond.right, wantTrue, boolLocals, out);
+        }
+        return;
+      }
+      if (wantTrue) {
+        const directPath = matchFsCall(cond, "existsSync");
+        if (directPath) {
+          out.add(directPath);
+          return;
+        }
+      }
+      if (cond.type === "Identifier") {
+        const entry = boolLocals.get(cond.name as string);
+        if (entry && entry.positive === wantTrue) out.add(entry.path);
+      }
+    };
+
+    const invalidatePathBinding = (
+      name: string,
+      curGuarded: Set<string>,
+      curBools: Map<string, ExistsBoolBinding>,
+    ): void => {
+      const idKey = `id:${name}`;
+      curGuarded.delete(idKey);
+      for (const [k, binding] of curBools) {
+        if (binding.path === idKey) curBools.delete(k);
+      }
+    };
+
+    const visit = (node: unknown, guarded: ReadonlySet<string>, boolLocals: ReadonlyMap<string, ExistsBoolBinding>): void => {
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item, guarded, boolLocals);
+        return;
+      }
+      if (!isAstNode(node) || node.type === "ImportDeclaration" || (node.type.startsWith("TS") && !WRAPPERS.has(node.type))) return;
+      if (WRAPPERS.has(node.type)) return visit(node.expression, guarded, boolLocals);
+
+      if (node.type === "Program" || node.type === "BlockStatement" || node.type === "SwitchCase") {
+        const stmts = (node.type === "SwitchCase" ? node.consequent : node.body) as AstNode[] | undefined;
+        const curGuarded = new Set(guarded);
+        const curBools = new Map(boolLocals);
+        for (const stmt of stmts ?? []) {
+          visit(stmt, curGuarded, curBools);
+          if (stmt.type === "VariableDeclaration") {
+            for (const decl of (stmt.declarations as AstNode[] | undefined) ?? []) {
+              if (isAstNode(decl.id) && decl.id.type === "Identifier") {
+                const name = decl.id.name as string;
+                const binding = extractExistsBinding(decl.init, curBools);
+                invalidatePathBinding(name, curGuarded, curBools);
+                if (binding) curBools.set(name, binding);
+                else curBools.delete(name);
+              }
+            }
+          } else if (stmt.type === "ExpressionStatement") {
+            const expr = unwrap(stmt.expression);
+            if (expr?.type === "AssignmentExpression" && isAstNode(expr.left) && expr.left.type === "Identifier") {
+              const name = expr.left.name as string;
+              const binding = extractExistsBinding(expr.right, curBools);
+              invalidatePathBinding(name, curGuarded, curBools);
+              if (binding) curBools.set(name, binding);
+              else curBools.delete(name);
+            }
+          } else if (stmt.type === "IfStatement" && !stmt.alternate && stmtAlwaysExits(stmt.consequent)) {
+            extractRequiredPaths(stmt.test, false, curBools, curGuarded);
+          }
+        }
+        return;
+      }
+
+      if (FUNC_TYPES.has(node.type)) {
+        const params = new Set<string>();
+        for (const p of (node.params as unknown[] | undefined) ?? []) collectPatternNames(p, params);
+        const nextGuarded = new Set([...guarded].filter((k) => !k.startsWith("id:") || !params.has(k.slice(3))));
+        const nextBools = new Map(
+          [...boolLocals].filter(([k, b]) => !params.has(k) && (!b.path.startsWith("id:") || !params.has(b.path.slice(3)))),
+        );
+        visit(node.params, nextGuarded, nextBools);
+        visit(node.body, nextGuarded, nextBools);
+        return;
+      }
+
+      if (node.type === "IfStatement") {
+        visit(node.test, guarded, boolLocals);
+        const pos = new Set(guarded);
+        extractRequiredPaths(node.test, true, boolLocals, pos);
+        visit(node.consequent, pos, boolLocals);
+        if (node.alternate) {
+          const neg = new Set(guarded);
+          extractRequiredPaths(node.test, false, boolLocals, neg);
+          visit(node.alternate, neg, boolLocals);
+        }
+        return;
+      }
+
+      if (node.type === "ConditionalExpression") {
+        visit(node.test, guarded, boolLocals);
+        const pos = new Set(guarded);
+        extractRequiredPaths(node.test, true, boolLocals, pos);
+        visit(node.consequent, pos, boolLocals);
+        const neg = new Set(guarded);
+        extractRequiredPaths(node.test, false, boolLocals, neg);
+        visit(node.alternate, neg, boolLocals);
+        return;
+      }
+
+      if (node.type === "LogicalExpression" && (node.operator === "&&" || node.operator === "||")) {
+        visit(node.left, guarded, boolLocals);
+        const next = new Set(guarded);
+        extractRequiredPaths(node.left, node.operator === "&&", boolLocals, next);
+        visit(node.right, next, boolLocals);
+        return;
+      }
+
+      if (node.type === "CallExpression") {
+        const lstatPath = matchFsCall(node, "lstatSync");
+        if (lstatPath && guarded.has(lstatPath)) {
+          violations.push(`${file}:${lineNumberAt(source, node.start)} gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks`);
+        }
+      }
+
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== "type" && key !== "start" && key !== "end") visit(value, guarded, boolLocals);
+      }
+    };
+
+    visit(program, new Set(), new Map());
   }
   return violations.sort();
 }
@@ -1446,7 +2353,7 @@ describe("RESOURCE_REGISTRY structural guard", () => {
     expect(result.afterExplicitLoad.some((entry) => entry.toLowerCase().includes("larksuiteoapi"))).toBe(true);
   });
 
-  it("flags direct/subpath Feishu SDK imports, bare require, static sdk.ts imports, and eager top-level dynamic imports while allowing lazy adapters", () => {
+  it("flags direct/subpath Feishu SDK imports, bare require, static sdk.ts imports, non-context dynamic sdk.ts imports, and eager top-level dynamic imports while allowing lazy context adapters", () => {
     const sample = new Map<string, string>([
       ["src/daemon/feishu/sdk.ts", 'import * as lark from "@larksuiteoapi/node-sdk"; export const ok = lark;'],
       ["src/daemon/feishu/context.ts", 'import type { registerFeishuApp } from "./sdk.ts"; export const load = async () => (await import("./sdk.ts")).createFeishuSdkTransport;'],
@@ -1462,13 +2369,21 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       ["src/daemon/feishu/bad-top-level-dyn.ts", 'void import("./sdk.ts"); export const x = 1;'],
       ["src/daemon/feishu/bad-top-level-iife.ts", 'void (async () => { await import("./sdk.js"); })(); export const x = 1;'],
       ["src/daemon/feishu/bad-top-level-iife-instantiated.ts", 'void (((async () => { await import("./sdk.js"); }) as <T>() => Promise<void>)<void>)(); export const x = 1;'],
+      ["src/daemon/feishu/bad-lazy-other.ts", 'export const load = () => import("./sdk.ts");'],
+      ["src/daemon/feishu/bad-lazy-split.ts", 'export const load = () => import(("./sd" + "k.ts") as string);'],
+      ["src/daemon/feishu/bad-lazy-template.ts", "export const load = () => import(`./sdk.js`);"],
+      ["src/daemon/bad-other-dir-lazy.ts", 'export const load = () => import("./feishu/sdk.ts");'],
       ["src/daemon/daemon.ts", 'import { registerFeishuApp } from "./feishu/sdk.ts"; export const x = registerFeishuApp;'],
       ["src/daemon/bad-daemon-top-dyn.ts", 'export const sdkPromise = import("./feishu/sdk.ts");'],
     ]);
     expect(findFeishuSdkBoundaryViolations(sample)).toEqual([
       "src/daemon/bad-daemon-top-dyn.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
+      "src/daemon/bad-other-dir-lazy.ts dynamically imports src/daemon/feishu/sdk.ts outside src/daemon/feishu/context.ts; route Feishu operations through transport.ts",
       "src/daemon/daemon.ts statically imports src/daemon/feishu/sdk.ts; use dynamic import() so daemons without Feishu skip loading the SDK",
       "src/daemon/feishu/bad-bare-require.ts requires @larksuiteoapi/node-sdk outside src/daemon/feishu/sdk.ts",
+      "src/daemon/feishu/bad-lazy-other.ts dynamically imports src/daemon/feishu/sdk.ts outside src/daemon/feishu/context.ts; route Feishu operations through transport.ts",
+      "src/daemon/feishu/bad-lazy-split.ts dynamically imports src/daemon/feishu/sdk.ts outside src/daemon/feishu/context.ts; route Feishu operations through transport.ts",
+      "src/daemon/feishu/bad-lazy-template.ts dynamically imports src/daemon/feishu/sdk.ts outside src/daemon/feishu/context.ts; route Feishu operations through transport.ts",
       "src/daemon/feishu/bad-named-default-pkg.ts imports @larksuiteoapi/node-sdk outside src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-pkg.ts imports @larksuiteoapi/node-sdk outside src/daemon/feishu/sdk.ts",
       "src/daemon/feishu/bad-reexport.ts statically re-exports src/daemon/feishu/sdk.ts",
@@ -1481,6 +2396,362 @@ describe("RESOURCE_REGISTRY structural guard", () => {
       "src/daemon/feishu/bad-top-level-iife-instantiated.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
       "src/daemon/feishu/bad-top-level-iife.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
     ]);
+    expect(
+      findFeishuSdkBoundaryViolations(new Map([["src/daemon/feishu/context.ts", 'export const p = import("./sdk.ts");']])),
+    ).toEqual([
+      "src/daemon/feishu/context.ts eagerly imports src/daemon/feishu/sdk.ts at module top level; keep dynamic import() inside a lazy adapter function",
+    ]);
+  });
+
+  it("keeps database transactions synchronous and free of ledger/store network or process imports and direct sync I/O", () => {
+    expect(findTransactionSafetyViolations(repoSources())).toEqual([]);
+  });
+
+  it("flags ledger/store network/process imports, fetch calls, async transactions, and direct sync I/O outside p.after.push across alias and wrapper variants", () => {
+    const sample = new Map<string, string>([
+      [
+        "src/daemon/ledger/ok.ts",
+        [
+          'import type { ChildProcess } from "node:child_process";',
+          'import { existsSync, mkdirSync, rmSync } from "node:fs";',
+          "export type P = ChildProcess;",
+          "export function run(write: (fn: (p: { after: (() => void)[] }) => void) => void, dir: string) {",
+          "  write((p) => {",
+          "    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });",
+          "    p.after.push(() => { rmSync(dir, { recursive: true, force: true }); });",
+          "  });",
+          "}",
+        ].join("\n"),
+      ],
+      ["src/daemon/ledger/bad-cp.ts", 'import { execFileSync } from "node:child_process"; export const run = () => execFileSync("git", ["status"]);'],
+      ["src/daemon/store/bad-http.ts", 'import { request } from "node:https"; export const r = request;'],
+      ["src/daemon/ledger/bad-ws.ts", 'export const load = () => import("ws/lib/websocket.js");'],
+      ["src/daemon/store/bad-net-reexport.ts", 'export * from "net";'],
+      [
+        "src/daemon/ledger/bad-fetch.ts",
+        [
+          "export async function f() {",
+          '  await fetch("https://example.com");',
+          '  await globalThis["fe" + "tch"]("https://example.com");',
+          '  const { fetch: doFetch } = globalThis;',
+          '  await ((doFetch as <T>() => Promise<T>)<void>)();',
+          "  let assigned;",
+          "  assigned = fetch;",
+          '  await assigned("https://example.com");',
+          "}",
+          "export function withDefault(fn = fetch, g = globalThis) {",
+          '  fn("https://example.com");',
+          '  g.fetch("https://example.com");',
+          "}",
+          "export function withDestructuredDefault({ fetch: fn } = globalThis) {",
+          '  return fn("https://example.com");',
+          "}",
+        ].join("\n"),
+      ],
+      ["src/daemon/ledger/ok-shadowed-fetch.ts", 'export function f(fetch: (url: string) => void) { fetch("https://example.com"); }'],
+      ["src/daemon/store/bad-async-tx.ts", "export function f(db: { transaction: (fn: () => unknown) => unknown }) { return db.transaction(async () => 1); }"],
+      ["src/daemon/ledger/bad-async-write.ts", "const work = async () => 1; export function f(ctx: { write: (fn: () => unknown) => unknown }) { return ctx?.write(work); }"],
+      [
+        "src/daemon/ledger/bad-io-direct.ts",
+        [
+          'import { writeFileSync as save, copyFileSync, unlinkSync } from "node:fs";',
+          'import * as fsNs from "node:fs";',
+          "export function f(write: (fn: (p: { after: (() => void)[] }) => void) => void) {",
+          '  write((p) => {',
+          '    save("/tmp/a", "x");',
+          '    ((copyFileSync as <T>(a: string, b: string) => T)<void>)("/tmp/a", "/tmp/b");',
+          '    fsNs["rm" + "Sync"]("/tmp/a");',
+          '    const { unlinkSync: del } = fsNs;',
+          '    del("/tmp/b");',
+          '    p.after.push(unlinkSync("/tmp/c") as unknown as () => void);',
+          '    const d = fsNs.default;',
+          '    d.writeFileSync("/tmp/d", "x");',
+          '    const defRm = fsNs.default.rmSync;',
+          '    defRm("/tmp/e");',
+          '    const { default: { unlinkSync: defDel } } = fsNs;',
+          '    defDel("/tmp/f");',
+          "  });",
+          '  write((_p, x = save("/tmp/g", "x")) => x);',
+          '  write((_p, { y = unlinkSync("/tmp/h") } = {}) => y);',
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/resources/bad-tx-exec.ts",
+        [
+          'import * as cp from "node:child_process";',
+          "export function f(db: { transaction: (fn: () => void) => void }) {",
+          '  db["transaction"](() => { cp?.spawnSync("git", ["status"]); });',
+          "}",
+        ].join("\n"),
+      ],
+    ]);
+    expect(findTransactionSafetyViolations(sample)).toEqual([
+      "src/daemon/ledger/bad-async-write.ts:1 passes an async callback to write(); database transactions must stay synchronous",
+      "src/daemon/ledger/bad-cp.ts imports node:child_process inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:11 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:12 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:15 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:2 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:3 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:5 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-fetch.ts:8 calls fetch() inside daemon ledger/store",
+      "src/daemon/ledger/bad-io-direct.ts:10 calls unlinkSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:12 calls writeFileSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:14 calls rmSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:16 calls unlinkSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:18 calls writeFileSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:19 calls unlinkSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:5 calls writeFileSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:6 calls copyFileSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:7 calls rmSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-io-direct.ts:9 calls unlinkSync() inside write() outside p.after.push(...)",
+      "src/daemon/ledger/bad-ws.ts dynamically imports ws/lib/websocket.js inside daemon ledger/store",
+      "src/daemon/resources/bad-tx-exec.ts:3 calls spawnSync() inside .transaction() outside p.after.push(...)",
+      "src/daemon/store/bad-async-tx.ts:1 passes an async callback to .transaction(); database transactions must stay synchronous",
+      "src/daemon/store/bad-http.ts imports node:https inside daemon ledger/store",
+      "src/daemon/store/bad-net-reexport.ts re-exports net inside daemon ledger/store",
+    ]);
+  });
+
+  it("pairs every production AbortSignal abort listener with removeEventListener in the same scope", () => {
+    expect(findUnpairedAbortListeners(repoSources())).toEqual([]);
+  });
+
+  it("flags inline/once-only/bound abort listeners and unpaired named listeners across wrapper, computed, and class scopes", () => {
+    const sample = new Map<string, string>([
+      [
+        "src/daemon/ok-paired.ts",
+        [
+          "export async function wait(signal: AbortSignal, work: Promise<void>) {",
+          "  const onAbort = () => {};",
+          '  signal?.addEventListener("abort", onAbort, { once: true });',
+          '  try { await work; } finally { signal?.removeEventListener("abort", onAbort); }',
+          "}",
+          "export class Runner {",
+          "  #signal: AbortSignal;",
+          "  #onAbort = () => {};",
+          "  constructor(s: AbortSignal) { this.#signal = s; }",
+          '  start() { this.#signal.addEventListener("abort", this.#onAbort, { once: true }); }',
+          '  stop() { this.#signal.removeEventListener("abort", this.#onAbort); }',
+          "}",
+          "export async function outerDeclared(signal: AbortSignal) {",
+          "  let onAbort: (() => void) | undefined;",
+          "  try {",
+          "    await new Promise<void>((resolve) => {",
+          "      onAbort = () => resolve();",
+          '      signal.addEventListener("abort", onAbort, { once: true });',
+          "    });",
+          '  } finally { if (onAbort) signal.removeEventListener("abort", onAbort); }',
+          "}",
+          "export async function outerFunctionDecl(signal: AbortSignal) {",
+          "  let done = () => {};",
+          "  function onAbort() { done(); }",
+          "  try {",
+          "    await new Promise<void>((resolve) => {",
+          "      done = resolve;",
+          '      signal.addEventListener("abort", onAbort, { once: true });',
+          "    });",
+          '  } finally { signal.removeEventListener("abort", onAbort); }',
+          "}",
+          "export function pairedCallAndApply(signal: AbortSignal) {",
+          "  const onAbort = () => {};",
+          '  signal.addEventListener.apply(signal, ["abort", onAbort]);',
+          '  signal.removeEventListener.apply(signal, ["abort", onAbort]);',
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-inline-once.ts",
+        'export function f(signal: AbortSignal) { signal.addEventListener("abort", () => {}, { once: true }); }',
+      ],
+      [
+        "src/daemon/bad-inline-wrapped.ts",
+        'export function f(signal: AbortSignal) { ((signal?.["add" + "Event" + "Listener"] as <T>(...a: unknown[]) => T)<void>)(("ab" + "ort") as const, (function () {}) as EventListener); }',
+      ],
+      [
+        "src/daemon/bad-apply.ts",
+        [
+          "export function f(signal: AbortSignal) {",
+          "  const onAbort = () => {};",
+          '  signal.addEventListener.apply(signal, ["abort", onAbort]);',
+          '  signal.addEventListener["apply"](signal, ["abort", () => {}] as const);',
+          '  Reflect.apply(signal.addEventListener, signal, ["abort", () => {}]);',
+          '  signal.addEventListener.call(signal, "abort", onAbort);',
+          '  signal.addEventListener.bind(signal)("abort", () => {});',
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-bind.ts",
+        'export function f(signal: AbortSignal, fn: () => void) { signal.addEventListener("abort", fn.bind(null), { once: true }); }',
+      ],
+      [
+        "src/daemon/bad-unpaired-named.ts",
+        'export function f(signal: AbortSignal) { const onAbort = () => {}; signal.addEventListener("abort", onAbort, { once: true }); }',
+      ],
+      [
+        "src/daemon/bad-wrong-scope.ts",
+        [
+          "const shared = () => {};",
+          'export function a(signal: AbortSignal) { signal.addEventListener("abort", shared); }',
+          'export function b(signal: AbortSignal) { signal.removeEventListener("abort", shared); }',
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-class-unpaired.ts",
+        [
+          "export class Leaky {",
+          "  #signal: AbortSignal;",
+          "  #onAbort = () => {};",
+          "  constructor(s: AbortSignal) { this.#signal = s; }",
+          '  start() { this.#signal.addEventListener("abort", this.#onAbort, { once: true }); }',
+          "}",
+        ].join("\n"),
+      ],
+    ]);
+    expect(findUnpairedAbortListeners(sample)).toEqual([
+      'src/daemon/bad-apply.ts:3 attaches addEventListener("abort", onAbort) without a matching removeEventListener("abort", onAbort) in the same scope',
+      'src/daemon/bad-apply.ts:4 passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener',
+      'src/daemon/bad-apply.ts:5 passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener',
+      'src/daemon/bad-apply.ts:6 attaches addEventListener("abort", onAbort) without a matching removeEventListener("abort", onAbort) in the same scope',
+      'src/daemon/bad-apply.ts:7 passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener',
+      'src/daemon/bad-bind.ts:1 passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener',
+      'src/daemon/bad-class-unpaired.ts:5 attaches addEventListener("abort", this.#onAbort) without a matching removeEventListener("abort", this.#onAbort) in the same scope',
+      'src/daemon/bad-inline-once.ts:1 passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener',
+      'src/daemon/bad-inline-wrapped.ts:1 passes an inline/non-removable handler to addEventListener("abort", ...); bind a named listener and pair with removeEventListener',
+      'src/daemon/bad-unpaired-named.ts:1 attaches addEventListener("abort", onAbort) without a matching removeEventListener("abort", onAbort) in the same scope',
+      'src/daemon/bad-wrong-scope.ts:2 attaches addEventListener("abort", shared) without a matching removeEventListener("abort", shared) in the same scope',
+    ]);
+  });
+
+  it("never gates lstatSync() behind existsSync() on the same path in production code", () => {
+    expect(findExistsSyncGatedLstatSync(repoSources())).toEqual([]);
+  });
+
+  it("flags existsSync-gated lstatSync across if, early-return, &&, ternary, alias, namespace, and wrapper variants while allowing safe orderings", () => {
+    const sample = new Map<string, string>([
+      [
+        "src/daemon/ok-order.ts",
+        [
+          'import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";',
+          "export function ok(p: string, other: string) {",
+          "  if (lstatSync(p).isSymbolicLink()) {",
+          "    const target = existsSync(p) ? realpathSync(p) : p;",
+          "    return target;",
+          "  }",
+          "  if (existsSync(other)) return lstatSync(p).isDirectory();",
+          "  if (!existsSync(p)) mkdirSync(p);",
+          "  return lstatSync(p).isDirectory();",
+          "}",
+          "export function checkDangling(p: string) {",
+          "  const missing = !existsSync(p);",
+          "  if (missing) return lstatSync(p).isSymbolicLink();",
+          "  return false;",
+          "}",
+          "export function checkDanglingEq(p: string) {",
+          "  if (existsSync(p) === false) return lstatSync(p).isSymbolicLink();",
+          "  return false;",
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-if.ts",
+        'import { existsSync, lstatSync } from "node:fs"; export function f(p: string) { if (existsSync(p)) return lstatSync(p).isSymbolicLink(); return false; }',
+      ],
+      [
+        "src/daemon/bad-and.ts",
+        'import { existsSync as has, lstatSync as ls } from "node:fs"; export const f = (p: string) => has(p) && ((ls as <T>(x: string) => T)<{ isSymbolicLink(): boolean }>)(p).isSymbolicLink();',
+      ],
+      [
+        "src/daemon/bad-ternary.ts",
+        'import * as fs from "node:fs"; export const f = (p: string) => fs["exists" + "Sync"](p) ? fs?.["lstat" + "Sync"](p).isSymbolicLink() : false;',
+      ],
+      [
+        "src/daemon/bad-early-return.ts",
+        [
+          'import * as fs from "node:fs";',
+          "export function f(p: string) {",
+          "  const { existsSync: check, lstatSync: statL } = fs;",
+          "  if (!check(p)) return false;",
+          "  return statL(p).isSymbolicLink();",
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-bool-local.ts",
+        [
+          'import { existsSync, lstatSync } from "node:fs";',
+          "export function f(p: string) {",
+          "  const ok = existsSync(p);",
+          "  if (ok) return lstatSync(p).isSymbolicLink();",
+          "  return false;",
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-neg-local.ts",
+        [
+          'import { existsSync, lstatSync } from "node:fs";',
+          "export function a(p: string) {",
+          "  const missing = !existsSync(p);",
+          "  if (missing) return false;",
+          "  return lstatSync(p).isSymbolicLink();",
+          "}",
+          "export function b(p: string) {",
+          "  const missing = !existsSync(p);",
+          "  if (!missing) return lstatSync(p).isSymbolicLink();",
+          "  return false;",
+          "}",
+          "export function c(p: string) {",
+          "  const absent = existsSync(p) === false;",
+          "  return absent ? false : lstatSync(p).isSymbolicLink();",
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-comparisons.ts",
+        [
+          'import { existsSync, lstatSync } from "node:fs";',
+          "export function f1(p: string) { if (existsSync(p) === true) return lstatSync(p).isSymbolicLink(); return false; }",
+          "export function f2(p: string) { if (existsSync(p) !== false) return lstatSync(p).isSymbolicLink(); return false; }",
+          "export function f3(p: string) { if (existsSync(p) === false) return false; return lstatSync(p).isSymbolicLink(); }",
+          "export function f4(p: string) { if (true !== existsSync(p)) return false; return lstatSync(p).isSymbolicLink(); }",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-ns-default.ts",
+        [
+          'import * as fs from "node:fs";',
+          "export function f(p: string) {",
+          "  const ex = fs.default.existsSync;",
+          "  const { default: { lstatSync: ls } } = fs;",
+          "  if (ex(p)) return ls(p).isSymbolicLink();",
+          "  return false;",
+          "}",
+        ].join("\n"),
+      ],
+      [
+        "src/daemon/bad-else.ts",
+        'import { existsSync, lstatSync } from "node:fs"; export function f(p: string) { if (!existsSync(p)) return false; else return lstatSync(p).isSymbolicLink(); }',
+      ],
+    ]);
+    expect(findExistsSyncGatedLstatSync(sample)).toEqual([
+      "src/daemon/bad-and.ts:1 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-bool-local.ts:4 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-comparisons.ts:2 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-comparisons.ts:3 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-comparisons.ts:4 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-comparisons.ts:5 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-else.ts:1 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-if.ts:1 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-early-return.ts:5 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-neg-local.ts:14 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-neg-local.ts:5 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-neg-local.ts:9 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-ns-default.ts:5 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+      "src/daemon/bad-ternary.ts:1 gates lstatSync() behind existsSync() on the same path, letting dangling symlinks bypass symlink checks",
+    ].sort());
   });
 
   it("finds registered entries by kind and target via findResourceEntry", () => {

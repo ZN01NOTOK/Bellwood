@@ -96,7 +96,7 @@ Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
 
 Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`, `src/daemon/sent-files.ts`
 
-Check: A `db.transaction` callback runs no child process, file I/O, or network I/O (copy files and probe git outside the transaction). Trace code that catches an inner transaction error with the inner writes rolled back.
+Check: Trace code that catches an inner transaction error with the inner writes rolled back (`src/daemon/resources/registry.test.ts` guards async transaction callbacks, direct sync file/process I/O outside `p.after.push`, and network or child-process imports in `store/` and `ledger/`).
 
 Seen in: #34, #369
 
@@ -112,7 +112,7 @@ Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
 
 Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/peers/**`, `src/daemon/side-chat-memory.ts`, `src/daemon/terminal/**`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
 
-Check: Trace each growing queue, collection, snapshot, response, and command output to its limit and one-month workload in [AGENTS.md](AGENTS.md#caches-and-state-bounds). Bound entry counts alongside byte caps so zero-byte files or empty records cannot bypass a byte limit, and enforce compression and streaming byte-cap cancellation even when `Content-Length` is absent. Remove listeners on long-lived objects (such as `AbortSignal` or session exit promises) when repeatable waits settle early; use an unsubscribable listener set instead of `.then()` on a long-lived pending promise.
+Check: Trace each growing queue, collection, snapshot, response, and command output to its limit and one-month workload in [AGENTS.md](AGENTS.md#caches-and-state-bounds). Bound entry counts alongside byte caps so zero-byte files or empty records cannot bypass a byte limit, and enforce compression and streaming byte-cap cancellation even when `Content-Length` is absent. Remove listeners on long-lived objects (such as session exit promises) when repeatable waits settle early, and use an unsubscribable listener set instead of `.then()` on a long-lived pending promise (`src/daemon/resources/registry.test.ts` guards paired `AbortSignal` `abort` listener removal).
 
 Seen in: `2bdf6ff9`, `eb0386bd`, `4ba0f65d`, `50b3d57a`, #409, #508, #523, #573, #615
 
@@ -152,7 +152,7 @@ Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594,
 
 Trigger: `src/daemon/feishu/**`
 
-Check: Route new Feishu operations through the transport interface. For inbound replay, trace cursor advancement through successful handling, including retries and handoff. Verify that every transient-error path (including stream-card opening, finalization, and inbound drain) settles or clears its error state once delivery recovers without swallowing a newer error.
+Check: For inbound replay, trace cursor advancement through successful handling, including retries and handoff. Verify that every transient-error path (including stream-card opening, finalization, and inbound drain) settles or clears its error state once delivery recovers without swallowing a newer error (`src/daemon/resources/registry.test.ts` confines `@larksuiteoapi/node-sdk` to `sdk.ts` and `./sdk.ts` imports to `context.ts`).
 
 Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
@@ -160,7 +160,7 @@ Seen in: `f294936b`/`a4d5ca8d`, `5a2a2f03`, #411, #583
 
 Trigger: `src/daemon/driver/**`, `src/daemon/git/gh.ts`, `src/daemon/git/git.ts`, `src/daemon/handover/**`, `src/daemon/open-file.ts`, `src/daemon/pick-folder.ts`, `src/daemon/platform/**`, `src/daemon/setup/**`, `src/daemon/provider-manager/**`, `src/daemon/terminal/**`, `src/vendors/_common/setup/**`, `src/daemon/process-ledger.ts`, `test/e2e/harness.ts`, `test/spawn-guard.ts`, `test/smoke/**`, `src/daemon/self-reload.ts`, `scripts/test-related.ts`
 
-Check: New long-lived child processes inside allowlisted raw-spawn modules or PTY drivers go through `trackChild` or `processLedger.track` (or exit with the daemon), so a crash leaves nothing behind after the next start. A `close()` that aborts child processes (such as version or credential probes) passes an `AbortSignal` and waits for each child to emit `close` before resolving. Tests stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME`, never hiding `ENOTEMPTY` behind `rmSync` retries. Check cancellation and immediate retry while a child is still running.
+Check: Inside allowlisted raw-spawn modules or PTY drivers, verify new long-lived child processes go through `trackChild` or `processLedger.track` (or exit with the daemon). A `close()` that aborts child processes (such as version or credential probes) passes an `AbortSignal` and waits for each child to emit `close` before resolving. Tests stop the daemon and wait for it and its children to exit before deleting temporary `AGENT_HUB_HOME` (`src/wall-clock-guard.test.ts` forbids `maxRetries` on `rm`/`rmSync`). Check cancellation and immediate retry while a child is still running.
 
 Seen in: `6af05c80`, `4b557b03`, `601cb7cb`, #509, #517, #584
 

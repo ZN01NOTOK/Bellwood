@@ -172,7 +172,7 @@ export function useDeviceReminders(devices: readonly ReminderDevice[], viewing: 
       ready.flatMap((d) => {
         const seen = getLastSeen(d.key);
         const isViewing = foreground && d.key === viewingDevice && viewingId !== null;
-        const effectiveSeen = isViewing ? { ...seen, [viewingId]: Date.now() } : seen;
+        const effectiveSeen = isViewing ? { ...seen, [viewingId]: Number.POSITIVE_INFINITY } : seen;
         const seenKey = `${Object.keys(seen).length}:${isViewing ? viewingId : ""}`;
         const prev = waitingCacheRef.current.get(d.key);
         if (

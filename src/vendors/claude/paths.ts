@@ -48,6 +48,7 @@ export const parentSessionEnv: VendorPathsModule["parentSessionEnv"] = [
   "CLAUDE_CODE_EXECPATH",
   "CLAUDE_EFFORT",
   "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+  "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 ];
 // Checked against https://code.claude.com/docs/en/env-vars (2026-11).
 export const credentialEnv: VendorPathsModule["credentialEnv"] = {

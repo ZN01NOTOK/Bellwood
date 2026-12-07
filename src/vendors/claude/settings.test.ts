@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildWin32MxcFilesystemPolicy } from "../../daemon/platform/win32/mxc-readonly.ts";
 import { claudeReadonlyReadableFiles } from "./driver.ts";
+import claudeDaemon from "./daemon.ts";
 import {
   DEFAULT_PERMISSION_MODE,
   FORK_DENY_ALL_HOOK,
@@ -17,13 +18,14 @@ import {
   stateDirDenyRule,
 } from "./settings.ts";
 import { claudeReadonlyPermissions, claudeReadonlySandbox } from "./readonly-settings.ts";
+import { PM_AUTO_COMPACT_WINDOW } from "../../shared/limits.ts";
 import { HUB_COMMAND } from "../../shared/names.ts";
 import { buildReadonlyPolicy } from "../../shared/readonly-policy.ts";
 
 /** 放行 hub 的那条规则（命令名来自 names.ts）。 */
 const allowHub = `Bash(${HUB_COMMAND}:*)`;
 
-const base = { hubSock: "/private/tmp/h/run/hub.sock", stateDir: "/Users/u/.agent-hub/state", osSandboxed: false, platform: "darwin" };
+const base = { hubSock: "/private/tmp/h/run/hub.sock", stateDir: "/Users/u/.agent-hub/state", osSandboxed: false, platform: "darwin" as const };
 const stateDeny = "Edit(//Users/u/.agent-hub/state/**)";
 
 describe("buildSessionSettings：项目经理", () => {
@@ -41,9 +43,43 @@ describe("buildSessionSettings：项目经理", () => {
   it("没有额外的环境变量", () => {
     expect(sessionEnv("pm")).toEqual({});
   });
+
+  it("传入合法正数 autoCompactWindow 时写入 settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW，非法值或未传时不写 env", () => {
+    const withWindow = buildSessionSettings({ role: "pm", ...base, autoCompactWindow: PM_AUTO_COMPACT_WINDOW });
+    expect(withWindow.env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
+    expect(sessionEnv("pm")).toEqual({});
+
+    const withCapabilities = buildSessionSettings({
+      role: "pm",
+      ...base,
+      autoCompactWindow: PM_AUTO_COMPACT_WINDOW,
+      capabilities: {
+        allow: { skills: [], mcp: [] },
+        deny: { skills: ["unused-skill"], mcp: ["blocked-mcp"], connectors: [], plugins: [], pluginOf: { skills: {}, mcp: {} } },
+      },
+    });
+    expect(withCapabilities.env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
+    expect(withCapabilities.skillOverrides).toEqual({ "unused-skill": "off" });
+
+    const truncated = buildSessionSettings({ role: "pm", ...base, autoCompactWindow: 950_000.9 });
+    expect(truncated.env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "950000" });
+
+    for (const invalid of [undefined, 0, 0.5, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const s = buildSessionSettings({ role: "pm", ...base, autoCompactWindow: invalid });
+      expect("env" in s).toBe(false);
+    }
+
+    const launchFiles = claudeDaemon.launchFiles?.({ role: "pm", ...base, autoCompactWindow: PM_AUTO_COMPACT_WINDOW });
+    expect(JSON.parse(launchFiles!.settings!).env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
+    expect(launchFiles?.env).toEqual({});
+  });
 });
 
 describe("buildSessionSettings：Worker", () => {
+  it("Worker 即使误传 autoCompactWindow 也不写 env", () => {
+    const worker = buildSessionSettings({ role: "worker", ...base, autoCompactWindow: PM_AUTO_COMPACT_WINDOW });
+    expect("env" in worker).toBe(false);
+  });
   it("和项目经理的一样，只多 autoMemoryEnabled: false 和 state/ 的兜底拒绝规则（数据目录不能写主要由驱动层按 writeScope 落实，见 write-scope.test.ts）", () => {
     const pm = buildSessionSettings({ role: "pm", ...base });
     const worker = buildSessionSettings({ role: "worker", ...base });
@@ -120,6 +156,12 @@ describe("buildSessionSettings：只读（claude 用自带沙箱，翻译见 rea
 
   it("不给 readonly 的 Worker 完全不变（回归）", () => {
     expect(buildSessionSettings({ role: "worker", ...base }).permissions).toEqual({ defaultMode: "auto", allow: [allowHub], deny: [stateDeny] });
+  });
+
+  it("只读会话即使误传 autoCompactWindow（含 role: pm）也不写 env", () => {
+    expect("env" in ro({ autoCompactWindow: PM_AUTO_COMPACT_WINDOW })).toBe(false);
+    expect("env" in ro({ role: "pm", autoCompactWindow: PM_AUTO_COMPACT_WINDOW })).toBe(false);
+    expect("env" in ro({ role: "pm", platform: "win32", autoCompactWindow: PM_AUTO_COMPACT_WINDOW })).toBe(false);
   });
 
   it("每次返回新对象，改了不影响下一次", () => {
@@ -219,10 +261,11 @@ describe("buildForkSettings：复制出来写交接的那份", () => {
     });
   });
 
-  it("不改传进来的对象", () => {
-    const own = buildSessionSettings({ role: "pm", ...base });
+  it("不改传进来的对象，且原样保留 PM 的 env.CLAUDE_CODE_AUTO_COMPACT_WINDOW", () => {
+    const own = buildSessionSettings({ role: "pm", ...base, autoCompactWindow: PM_AUTO_COMPACT_WINDOW });
     const before = JSON.stringify(own);
-    buildForkSettings(own);
+    const fork = buildForkSettings(own);
+    expect(fork.env).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(PM_AUTO_COMPACT_WINDOW) });
     expect(JSON.stringify(own)).toBe(before);
   });
 });

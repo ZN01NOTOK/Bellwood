@@ -365,7 +365,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
         !mobile ? (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="work-panel-close shrink-0"
             aria-label="Return to side panel"
             title="Return to side panel"

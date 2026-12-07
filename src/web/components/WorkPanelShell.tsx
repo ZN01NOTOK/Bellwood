@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type * as React from "react";
-import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type WorkerWorkspace } from "../../shared/index.ts";
+import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type TaskGraph, type WorkerWorkspace } from "../../shared/index.ts";
 import { isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
@@ -11,7 +11,7 @@ import type { useShellModel } from "../shell-model.ts";
 import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
-import { workerWorkStatusOf } from "../work-status.ts";
+import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
@@ -68,6 +68,8 @@ export function WorkerPane({
 export function WorkerHeaderSlot({
   title,
   meta,
+  boundNode,
+  graphStatus,
   session,
   ended,
   createdAt,
@@ -85,6 +87,8 @@ export function WorkerHeaderSlot({
 }: {
   title: string;
   meta: WorkerEntry | undefined;
+  boundNode?: BoundTaskNode | undefined;
+  graphStatus?: TaskGraph["status"] | undefined;
   session: SessionState | null;
   ended: boolean;
   createdAt: number | null;
@@ -104,7 +108,7 @@ export function WorkerHeaderSlot({
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
-  const status = meta !== undefined ? workerWorkStatusOf(meta) : ended ? "done" : session?.activity === "idle" ? "waiting_pm" : "running";
+  const status = resolveWorkerHeaderStatus({ worker: meta, boundNode, graphStatus, session, ended });
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
   const isolation = workerReadonly ? readonlyFallbackNoticeOf(server.readonlySandbox, workerWorkspace) : null;
   const facts = workerMenuFactsOf({
@@ -302,6 +306,7 @@ export function WorkerWorkPanel({
   const { state, hub, current, navigate } = model;
   const mobile = layout === "page";
   const meta = c.railWorkers.find((w) => w.conversationId === workerId);
+  const bound = findBoundTaskNode(c.railGraphs, meta?.workerId ?? c.workerLine?.workerId);
   const session = sessionOf(state, workerId);
   const title = c.workerView?.conversation.title ?? c.workerLine?.title ?? "Worker";
   const ended = workerPhaseOf(state, workerId) === "ended";
@@ -327,6 +332,8 @@ export function WorkerWorkPanel({
         <WorkerHeaderSlot
           title={title}
           meta={meta}
+          boundNode={bound?.node}
+          graphStatus={bound?.graphStatus}
           session={session}
           ended={ended}
           createdAt={c.workerView?.conversation.createdAt ?? null}

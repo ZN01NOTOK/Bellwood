@@ -171,7 +171,7 @@ export function WorkerDetailHeader({
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="work-panel-close shrink-0"
                 {...(sideChat && { "aria-haspopup": false })}
                 aria-label="More worker actions"

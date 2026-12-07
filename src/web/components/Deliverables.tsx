@@ -250,7 +250,7 @@ export function CardNoteForm({
           }
         }}
       />
-      <Button type="button" variant="send" size="icon-sm" aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className={cn("shrink-0", small ? "size-7" : "size-7.5")}>
+      <Button type="button" variant="send" size="icon" aria-label="Send" disabled={!canSend} onClick={() => onSubmitNote(note)} className={cn("shrink-0", small ? "size-7" : "size-7.5")}>
         {pending ? <Loader2 className="size-4" aria-hidden="true" /> : <ArrowUp className="size-4" strokeWidth={1.75} aria-hidden="true" />}
       </Button>
     </div>

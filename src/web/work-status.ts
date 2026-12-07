@@ -1,4 +1,4 @@
-import type { CompletedWorkItem, TaskGraph, TaskNode } from "../shared/index.ts";
+import type { CompletedWorkItem, SessionState, TaskGraph, TaskNode, WorkerId } from "../shared/index.ts";
 import type { WorkerEntry } from "./selectors.ts";
 
 // Invariant: every status icon and status pill in the workbench comes from one of these nine values.
@@ -103,6 +103,45 @@ export function workerWorkStatusOf(worker: Pick<WorkerEntry, "ended" | "tone" | 
     return "waiting_pm";
   }
   return "running";
+}
+
+export type BoundTaskNode = Pick<TaskNode, "status" | "waitingFor" | "skipped" | "waitReason" | "artifact"> & {
+  gateAskPending?: boolean;
+};
+
+// Single source of truth for Worker detail header status: bound graph steps always delegate to nodeWorkStatusOf.
+export function resolveWorkerHeaderStatus(input: {
+  worker: Pick<WorkerEntry, "ended" | "tone" | "activity"> | undefined;
+  boundNode?: BoundTaskNode | undefined;
+  graphStatus?: TaskGraph["status"] | undefined;
+  session: Pick<SessionState, "activity"> | null;
+  ended: boolean;
+}): WorkStatus {
+  if (input.boundNode !== undefined) {
+    return nodeWorkStatusOf(input.boundNode, input.graphStatus ?? "active");
+  }
+  if (input.worker !== undefined) return workerWorkStatusOf(input.worker);
+  if (input.ended) return "done";
+  return input.session?.activity === "idle" ? "waiting_pm" : "running";
+}
+
+export function findBoundTaskNode(
+  graphs: readonly TaskGraph[],
+  workerId: WorkerId | null | undefined,
+): { node: TaskNode; graphStatus: TaskGraph["status"] } | null {
+  if (workerId == null) return null;
+  let fallback: { node: TaskNode; graphStatus: TaskGraph["status"] } | null = null;
+  for (const graph of graphs) {
+    for (const node of graph.nodes) {
+      if (node.activeWorkerId === workerId) {
+        return { node, graphStatus: graph.status };
+      }
+      if (node.workerIds.includes(workerId)) {
+        fallback = { node, graphStatus: graph.status };
+      }
+    }
+  }
+  return fallback;
 }
 
 export function completedWorkStatusOf(item: Pick<CompletedWorkItem, "outcome">): WorkStatus {

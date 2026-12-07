@@ -1,4 +1,4 @@
-import type { WorkerMessageMeta } from "../shared/index.ts";
+import type { StoredReviewVerdict, TaskNode, WorkerMessageMeta } from "../shared/index.ts";
 
 export type WorkerTone = "success" | "flagged" | "danger" | "neutral";
 
@@ -8,8 +8,17 @@ const REPORT_LABELS: Readonly<Record<"done" | "problem" | "gave_up", string>> = 
   gave_up: "Gave up",
 };
 
-export function workerStatusOf(line: WorkerMessageMeta): { tone: WorkerTone; label: string | null } {
+export function workerStatusOf(
+  line: WorkerMessageMeta & {
+    reviewVerdict?: StoredReviewVerdict | null;
+    waitReason?: TaskNode["waitReason"];
+  },
+): { tone: WorkerTone; label: string | null } {
   if (line.event === "turn_failed" || line.event === "worktree_failed") return { tone: "danger", label: "Error" };
+  if (line.waitReason === "review_failed" || (line.waitReason === undefined && line.reviewVerdict === "FAIL")) {
+    return { tone: "danger", label: "Review failed" };
+  }
+  if (line.waitReason === "failed") return { tone: "danger", label: "Failed" };
   switch (line.status) {
     case "done":
       return { tone: "success", label: REPORT_LABELS.done };

@@ -208,7 +208,7 @@ export function SettingsDialog({
                   <header data-window-drag className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-5 max-[719px]:pl-4">
                     <h2 className="min-w-0 flex-1 truncate text-title font-semibold">{label}</h2>
                     <DialogClose asChild>
-                      <Button variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close">
+                      <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label="Close">
                         <X aria-hidden="true" />
                       </Button>
                     </DialogClose>

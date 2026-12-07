@@ -139,7 +139,7 @@ function WorkerListSection({
               {closable && (
                 <Button
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon"
                   className="size-6.5 shrink-0 pointer-coarse:size-11"
                   title="Close side chat"
                   aria-label={`Close side chat ${title}`}

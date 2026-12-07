@@ -761,7 +761,7 @@ export const RouterStream = memo(function RouterStream({
         <div className="messages pointer-events-none absolute inset-x-0 bottom-3 flex justify-center" data-back-to-bottom>
           <Button
             variant="outline"
-            size="icon-sm"
+            size="icon"
             className="pointer-events-auto"
             aria-label="Scroll to bottom"
             title="Scroll to bottom"

@@ -18,7 +18,7 @@ import { defaultLookOf, slimePaths } from "../../shared/slimes.ts";
 const classOf = (el: HTMLElement) => el.className.split(/\s+/);
 
 describe("界面标准：共用组件", () => {
-  it("输入框、多行输入、自建下拉：4px 小圆角、1px border-border-strong 控件线，聚焦只加深到 --border-focus，输入框和下拉高 36px", () => {
+  it("输入框、多行输入、自建下拉：控件高 32px（h-8）、type-row、1px border-border-strong，聚焦只加深到 --border-focus，单行 8px、多行 12px 圆角", () => {
     render(
       <>
         <Input aria-label="输入框" />
@@ -35,14 +35,13 @@ describe("界面标准：共用组件", () => {
     );
     for (const el of [screen.getByRole("textbox", { name: "输入框" }), screen.getByRole("textbox", { name: "多行" }), screen.getByRole("combobox", { name: "下拉" })]) {
       const cls = classOf(el);
-      // The select trigger is a <button>, so it takes the 4px radius from the base layer like every control.
-      expect(cls).toEqual(expect.arrayContaining(["border", "border-border-strong"]));
+      expect(cls).toEqual(expect.arrayContaining(["border", "border-border-strong", "type-row"]));
       expect(cls.some((c) => /^focus(-visible)?:field-focus$/.test(c))).toBe(true);
-      expect(el.className).not.toMatch(/border-2|rounded-(?!sm\b)|primary|ring/);
+      expect(el.className).not.toMatch(/border-2|primary|ring/);
     }
-    for (const name of ["输入框", "多行"]) expect(classOf(screen.getByRole("textbox", { name }))).toContain("rounded-sm");
-    expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toContain("h-9");
-    expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toContain("h-9");
+    expect(classOf(screen.getByRole("textbox", { name: "输入框" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
+    expect(classOf(screen.getByRole("textbox", { name: "多行" }))).toContain("rounded-panel");
+    expect(classOf(screen.getByRole("combobox", { name: "下拉" }))).toEqual(expect.arrayContaining(["rounded-sm", "h-8", "pointer-coarse:h-11"]));
   });
 
   it("自建 Radix 下拉（SelectContent / SelectItem）：展开 4px 圆角、1px 结构线加浮层阴影的面板，支持空值往返并禁用原始 <select>", async () => {
@@ -111,7 +110,7 @@ describe("界面标准：共用组件", () => {
     expect(composerSrc).toMatch(/disabled=\{!canSend \|\| picking\}/);
     expect(composerSrc).toMatch(/data-multiline=\{multiline\}/);
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.composer-send-bounce\s*\{\s*animation: composer-send-bounce 150ms/);
+    expect(css).toMatch(/\.composer-send-bounce\s*\{\s*animation: composer-send-bounce var\(--motion-press\)/);
     expect(css).toMatch(/@keyframes composer-send-bounce/);
     expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.composer-send-bounce\s*\{\s*animation: none/);
     expect(css).not.toContain("--motion-focus");
@@ -128,7 +127,7 @@ describe("界面标准：共用组件", () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.composer-frame\s*\{\s*transition: none/);
   });
 
-  it("plain Select (saves on change inside a group row): row value style, no fill or border, the info-select tint on hover and open, 30px tall, no primary color", () => {
+  it("plain Select (saves on change inside a group row): row value style, no fill or border, the info-select tint on hover and open, 32px tall (h-8), no primary color", () => {
     render(
       <Select value="a" onValueChange={() => {}}>
         <SelectTrigger aria-label="行里的下拉" variant="plain">
@@ -140,39 +139,45 @@ describe("界面标准：共用组件", () => {
       </Select>,
     );
     const cls = classOf(screen.getByRole("combobox", { name: "行里的下拉" }));
-    expect(cls).toEqual(expect.arrayContaining(["info-select", "h-7.5", "bg-transparent", "border-0", "text-minor"]));
+    expect(cls).toEqual(expect.arrayContaining(["info-select", "h-8", "bg-transparent", "border-0", "type-row"]));
     expect(cls.join(" ")).not.toMatch(/rounded-|primary/);
   });
 
-  it("Button: 36px default and 32px sm, icon buttons at the same sizes; primary uses the send button pastel (btn-pastel) and keyboard focus draws the neutral brown outline", () => {
+  it("Button: 36px default, 32px sm and icon, 24px icon-xs, embedded 4px radius, and clean size-4/size-3 SVG defaults without size-pixel", () => {
     render(
       <>
         <Button>默认</Button>
         <Button size="sm">小</Button>
         <Button size="icon" aria-label="图标" />
-        <Button size="icon-sm" aria-label="小图标" />
+        <Button size="icon-xs" aria-label="微图标" />
+        <Button size="icon" embedded aria-label="内嵌图标" />
       </>,
     );
-    expect(classOf(screen.getByRole("button", { name: "默认" }))).toEqual(
-      expect.arrayContaining(["h-9", "rounded-sm", "btn-pastel", "focus-visible:outline-2", "focus-visible:outline-border-focus"]),
+    const def = screen.getByRole("button", { name: "默认" });
+    expect(classOf(def)).toEqual(
+      expect.arrayContaining(["h-9", "rounded-sm", "btn-pastel", "type-control", "focus-visible:outline-2", "focus-visible:outline-border-focus", "[&_svg:not([class*='size-'])]:size-4"]),
     );
+    expect(def.className).not.toMatch(/size-pixel/);
     const css = readFileSync("src/web/styles.css", "utf8");
     expect(css).toMatch(/\.btn-pastel \{[^}]*background-color: var\(--send\);[^}]*color: var\(--send-ink\);/);
     expect(css).toMatch(/\.btn-pastel:disabled \{\s*background-color: var\(--send-disabled\);/);
-    expect(classOf(screen.getByRole("button", { name: "默认" }))).not.toContain("outline-none");
-    expect(screen.getByRole("button", { name: "默认" }).className).not.toContain("border-2");
+    expect(classOf(def)).not.toContain("outline-none");
+    expect(def.className).not.toContain("border-2");
     expect(classOf(screen.getByRole("button", { name: "小" }))).toContain("h-8");
-    expect(classOf(screen.getByRole("button", { name: "图标" }))).toContain("size-9");
-    expect(classOf(screen.getByRole("button", { name: "小图标" }))).toContain("size-8");
+    expect(classOf(screen.getByRole("button", { name: "图标" }))).toContain("size-8");
+    expect(classOf(screen.getByRole("button", { name: "微图标" }))).toEqual(
+      expect.arrayContaining(["size-6", "rounded-xs", "[&_svg:not([class*='size-'])]:size-3"]),
+    );
+    expect(classOf(screen.getByRole("button", { name: "内嵌图标" }))).toEqual(expect.arrayContaining(["size-8", "rounded-xs"]));
   });
 
-  it("开关：4px 圆角 1px 控件线（h-5.5 w-10），2px 圆角滑块 size-4，带 touch-target 与 focus-visible:outline-border-focus", () => {
+  it("开关：8px 外圆角 1px 内描边（h-6 w-10 p-1），4px 同心圆角滑块 size-4，带 touch-target 与 focus-visible:outline-border-focus", () => {
     render(<Switch aria-label="Notifications" checked={false} onCheckedChange={() => {}} />);
     const sw = screen.getByRole("switch", { name: "Notifications" });
-    expect(classOf(sw)).toEqual(expect.arrayContaining(["h-5.5", "w-10", "rounded-sm", "border", "border-border-strong", "touch-target", "focus-visible:outline-2", "focus-visible:outline-border-focus"]));
+    expect(classOf(sw)).toEqual(expect.arrayContaining(["h-6", "w-10", "p-1", "rounded-sm", "switch-track-off", "touch-target", "focus-visible:outline-2", "focus-visible:outline-border-focus"]));
     expect(classOf(sw)).not.toContain("outline-none");
     expect(sw.className).not.toContain("border-2");
-    expect(sw.firstElementChild).toHaveClass("size-4", "rounded-xs");
+    expect(sw.firstElementChild).toHaveClass("size-4", "rounded-xs", "translate-x-0");
   });
 
   it("shared primitives render disabled states with solid opaque tokens and zero opacity dimming", () => {
@@ -182,7 +187,7 @@ describe("界面标准：共用组件", () => {
         <Button variant="outline" disabled>Cancel</Button>
         <Button variant="destructive" disabled>Delete</Button>
         <Button variant="ghost" disabled>Ghost</Button>
-        <Button variant="ghost" size="icon-sm" aria-label="Disabled icon" disabled />
+        <Button variant="ghost" size="icon" aria-label="Disabled icon" disabled />
         <Button variant="slot" disabled>Slot</Button>
         <Input aria-label="Disabled input" disabled />
         <Textarea aria-label="Disabled textarea" disabled />
@@ -245,10 +250,10 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["hover:border-border-hover", "disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch off" }))).toEqual(
-      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled"]),
+      expect.arrayContaining(["switch-track-off", "disabled:bg-disabled"]),
     );
     expect(classOf(screen.getByRole("switch", { name: "Disabled switch on" }))).toEqual(
-      expect.arrayContaining(["border-brand-ink", "bg-brand-ink", "disabled:border-disabled-foreground", "disabled:bg-disabled-foreground"]),
+      expect.arrayContaining(["switch-track-on", "bg-brand-ink", "disabled:bg-disabled-foreground"]),
     );
   });
 
@@ -367,6 +372,10 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
         <DialogContent title="Modal">Body</DialogContent>
       </Dialog>,
     );
+    const modalDialog = screen.getByRole("dialog");
+    expect(classOf(modalDialog)).toEqual(expect.arrayContaining(["rounded-panel", "p-5", "gap-4"]));
+    const modalClose = screen.getByRole("button", { name: "Close" });
+    expect(classOf(modalClose)).toEqual(expect.arrayContaining(["top-4", "right-3", "size-8"]));
     const modalOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
     expect(classOf(modalOverlay)).toEqual(expect.arrayContaining(["inset-x-0", "top-0", "bottom-0", "bg-[rgb(28_25_23_/_0.3)]"]));
     expect(classOf(modalOverlay)).not.toContain("drawer-scrim");
@@ -411,18 +420,18 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).toMatch(/@layer components\s*\{[\s\S]*\.touch-target\s*\{[^}]*position:\s*relative/);
   });
 
-  it("按钮（含图标按钮）和待发文件的“去掉”带 touch-target；视觉尺寸仍是 36 / 32px", () => {
+  it("按钮（含图标按钮）和待发文件的“去掉”带 touch-target；视觉尺寸为 36 / 32 / 24px", () => {
     render(
       <>
         <Button>默认</Button>
         <Button size="sm">小</Button>
         <Button size="icon" aria-label="图标" />
-        <Button size="icon-sm" aria-label="小图标" />
+        <Button size="icon-xs" aria-label="微图标" />
       </>,
     );
-    for (const name of ["默认", "小", "图标", "小图标"]) expect(classOf(screen.getByRole("button", { name }))).toContain("touch-target");
-    expect(classOf(screen.getByRole("button", { name: "图标" }))).toContain("size-9");
-    expect(classOf(screen.getByRole("button", { name: "小图标" }))).toContain("size-8");
+    for (const name of ["默认", "小", "图标", "微图标"]) expect(classOf(screen.getByRole("button", { name }))).toContain("touch-target");
+    expect(classOf(screen.getByRole("button", { name: "图标" }))).toContain("size-8");
+    expect(classOf(screen.getByRole("button", { name: "微图标" }))).toContain("size-6");
     const composerSrc = readFileSync("src/web/components/Composer.tsx", "utf8");
     expect(composerSrc).toMatch(/const CHIP_CLOSE_CLASS =\s*"touch-target [^"]*";/);
     expect(composerSrc).toMatch(/className=\{CHIP_CLOSE_CLASS\}\s+onClick=\{\(\) => onRemoveFile/);

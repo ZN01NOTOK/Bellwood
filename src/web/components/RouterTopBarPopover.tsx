@@ -136,10 +136,10 @@ export function RouterTopBarPopover({
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3">
         <RouterAvatar size={18} working={working} />
         <h2 className="min-w-0 flex-1 truncate text-minor font-semibold text-foreground">Router</h2>
-        <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Expand" title="Open Router" onClick={onExpand}>
+        <Button variant="ghost" size="icon" className="size-7" aria-label="Expand" title="Open Router" onClick={onExpand}>
           <Maximize2 className="size-pixel-sm" aria-hidden="true" />
         </Button>
-        <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Close" title="Close" onClick={closeToAnchor}>
+        <Button variant="ghost" size="icon" className="size-7" aria-label="Close" title="Close" onClick={closeToAnchor}>
           <X className="size-pixel-sm" aria-hidden="true" />
         </Button>
       </header>

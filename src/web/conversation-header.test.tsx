@@ -6,7 +6,7 @@ import { ProjectTerminalTrigger } from "./components/ProjectTerminalPane.tsx";
 import { WorkPanelDetailHeader } from "./components/WorkPanel.tsx";
 import { SideChatHeaderButton } from "./components/SideChatTriggers.tsx";
 import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
-import { HEADER_ICON, HEADER_TOOL_CLASS } from "./limits.ts";
+import { HEADER_ICON, HEADER_TOOL_CLASS, SHELL_CHAT_MIN_REM, SHELL_EXPANDED_GRAPH_CHAT_REM } from "./limits.ts";
 import { FakeApi, installFakeWebSocket, makeConvSnapshot, makeFolder, makePm, makeProject, makeSnapshot } from "./test-utils.ts";
 
 afterEach(() => {
@@ -146,11 +146,14 @@ function extractAtRuleBodies(css: string, prelude: string): string[] {
 }
 
 describe("conversation header container query", () => {
-  it("switches .chat-head to a two-row grid below 32rem of conversation width", () => {
+  it("switches .chat-head to a two-row grid below 17rem so desktop 3-column and expanded Task Graph headers stay single-row", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
     const clean = stripCssComments(css);
     expect(clean).toMatch(/(?:^|[}{;\s])\.chat-main\s*\{[^}]*container:\s*chat\s*\/\s*inline-size/);
-    const compactBlocks = extractAtRuleBodies(css, "@container chat (max-width: 32rem)");
+    const wrapRem = 17;
+    expect(wrapRem).toBeLessThan(SHELL_EXPANDED_GRAPH_CHAT_REM.min);
+    expect(wrapRem).toBeLessThan(SHELL_CHAT_MIN_REM);
+    const compactBlocks = extractAtRuleBodies(css, `@container chat (max-width: ${wrapRem}rem)`);
     expect(
       compactBlocks.some((body) =>
         /(?:^|[}{;\s])\.chat-head(?![-\w])[^{}]*\{[^}]*grid-template-areas:\s*"lead toggle"\s*"tools tools"/.test(body),

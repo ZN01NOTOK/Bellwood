@@ -515,7 +515,7 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
 }
 
 const FORBIDDEN_BRIGHT_RED_RE = new RegExp(
-  `#(?:${FORBIDDEN_SCARLET_HEXES.join("|")})(?![0-9a-f])|\\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|decoration)-red-\\d{2,3}\\b|\\bbtn-solid\\b`,
+  `#(?:${FORBIDDEN_SCARLET_HEXES.join("|")})(?![0-9a-f])|\\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|decoration)-red-\\d{2,3}\\b|\\bbtn-solid\\b|\\bbg-danger\\b[^\\n"'\`]*\\btext-(?:white|primary-foreground)\\b|\\btext-(?:white|primary-foreground)\\b[^\\n"'\`]*\\bbg-danger\\b`,
   "i",
 );
 
@@ -1221,6 +1221,8 @@ describe("web-guard：src/web 代码守卫", () => {
           'const e = "#b91c1c";',
           'const f = "bg-red-600 text-white";',
           'const g = "btn-solid bg-danger";',
+          'const h = "bg-danger text-white";',
+          'const i = "text-primary-foreground bg-danger";',
         ].join("\n"),
         false,
       ),
@@ -1232,6 +1234,8 @@ describe("web-guard：src/web 代码守卫", () => {
       "bad.tsx:5: #b91c1c",
       "bad.tsx:6: bg-red-600",
       "bad.tsx:7: btn-solid",
+      "bad.tsx:8: bg-danger text-white",
+      "bad.tsx:9: text-primary-foreground bg-danger",
     ]);
   });
 

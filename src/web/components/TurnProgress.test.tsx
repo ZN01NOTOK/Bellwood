@@ -66,7 +66,7 @@ describe("TurnProgress", () => {
       "pending",
     ]);
     const actionLine = container.querySelector("[data-work-line]") as HTMLElement;
-    expect(within(actionLine).getByRole("status", { name: "Status" })).toHaveTextContent("Running command...");
+    expect(within(actionLine).getByRole("status", { name: "Status" })).toHaveTextContent("Running command…");
     expect(container.querySelectorAll("[data-action-elapsed]")).toHaveLength(1);
     expect(container.querySelector("[data-action-elapsed]")).toHaveTextContent("16s");
   });
@@ -108,7 +108,7 @@ describe("TurnProgress", () => {
       />,
     );
     expect(container.querySelector("[data-checklist]")).toBeNull();
-    expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Thinking...");
+    expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Thinking…");
     expect(container.querySelector("[data-action-elapsed]")).toHaveTextContent("5s");
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -123,7 +123,7 @@ describe("TurnProgress", () => {
         onOpenWorker={() => {}}
       />,
     );
-    expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Running command...");
+    expect(screen.getByRole("status", { name: "Status" })).toHaveTextContent("Running command…");
     expect(container.querySelector("[data-action-elapsed]")).toBeNull();
   });
 

@@ -31,26 +31,26 @@ describe("AgentStatus：消息流里的状态", () => {
   it("干活：按 step 显示，后面带省略号（装饰，读屏不读），整句流光", () => {
     const { container } = render(<AgentStatus session={working({ step: { type: "thinking" } })} />);
     const status = screen.getByRole("status", { name: "Status" });
-    expect(status).toHaveTextContent("Thinking...");
+    expect(status).toHaveTextContent("Thinking…");
     const dots = container.querySelector("[aria-hidden='true']") as HTMLElement;
-    expect(dots).toHaveTextContent("...");
+    expect(dots).toHaveTextContent("…");
     expect(status).toHaveClass("status-shimmer");
   });
 
   it("没有 step（老服务端、刚开始）：Working", () => {
-    expect(text(working())).toBe("Working...");
-    expect(text(working({ step: null }))).toBe("Working...");
+    expect(text(working())).toBe("Working…");
+    expect(text(working({ step: null }))).toBe("Working…");
   });
 
   it("正在停止、准备中（Worker 在跑准备命令）", () => {
-    expect(text(makeSession({ activity: "stopping", step: { type: "thinking" } }))).toBe("Stopping...");
-    expect(text(makeSession({ activity: "preparing" }))).toBe("Running setup...");
+    expect(text(makeSession({ activity: "stopping", step: { type: "thinking" } }))).toBe("Stopping…");
+    expect(text(makeSession({ activity: "preparing" }))).toBe("Running setup…");
   });
 
   it("Worker 一轮结束了、还在等它放到后台的命令跑完：有状态（会话不算空闲），写在等后台命令", () => {
     const session = makeSession({ activity: "background", step: null });
     expect(hasAgentStatus(session)).toBe(true);
-    expect(text(session)).toBe("Waiting for background command...");
+    expect(text(session)).toBe("Waiting for background command…");
   });
 
   it("网络出错在重试：第几次 / 共几次，比 step 优先；正在停止比重试优先", () => {
@@ -98,7 +98,7 @@ describe("MessageList turn status below reply text", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "做点事", status: "processing" })]);
     const [head] = heads(container);
     expect(head).toHaveTextContent(/^项目经理$/);
-    expect(statusLine()).toHaveTextContent("Writing...");
+    expect(statusLine()).toHaveTextContent("Writing…");
     expect(head!.closest("[data-turn]")).toHaveAttribute("data-running", "true");
     // 在用户消息后面
     const user = container.querySelector("article[data-side='right']") as HTMLElement;
@@ -129,7 +129,7 @@ describe("MessageList turn status below reply text", () => {
       makeToolMessage({ id: 4 }),
     ]);
     expect(heads(container)).toHaveLength(1);
-    expect(statusLine()).toHaveTextContent("Writing...");
+    expect(statusLine()).toHaveTextContent("Writing…");
     expect(within(statusLine()).getByRole("button")).toBeInTheDocument();
   });
 

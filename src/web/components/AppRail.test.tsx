@@ -285,7 +285,8 @@ describe("AppRail", () => {
     queryClient.setQueryData(RESOURCES_QUERY_KEY(LOCAL_DEVICE), resources);
     renderRail();
     expect(screen.getByRole("button", { name: "Settings (1 to review)" })).toBeInTheDocument();
-    expect(screen.getByTestId("settings-resources-attention")).toHaveClass("bg-danger", "rounded-full");
+    expect(screen.getByTestId("settings-resources-attention")).toHaveClass("bg-rail-danger", "rounded-full");
+    expect(screen.getByTestId("settings-resources-attention")).not.toHaveClass("bg-danger");
   });
 
   it("aligns the top Router cell directly below .shell-topbar with no duplicate top frame inset while keeping the bottom inset on the footer", () => {

@@ -41,7 +41,7 @@ export const GRAPH_FLOW_REM = {
   gapY: 0.875,
   padX: 0.625,
   padY: 0.5,
-  paperPadInline: 1.5,
+  paperPadInline: 1.75,
   minimapH: 2.875,
   minimapRowStep: 1.0,
   minimapMaxH: 5.5,

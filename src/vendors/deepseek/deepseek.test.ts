@@ -891,7 +891,7 @@ rl.on("line", (line) => {
     expect(DEEPSEEK_WRITE_TOOL_NAMES).not.toContain("pwsh");
   });
 
-  it("Windows fusa_fallback 只读：撤销无条件 approval=never 与 permission=danger-full-access，仅保留 sandbox-policy 并在 ACP 权限层拦截写工具", async () => {
+  it("Windows fusa_fallback 只读：显式将 sandbox-policy、approval 与 permission 设为只读/询问，并在 ACP 权限层拦截写工具", async () => {
     let capturedArgs: string[] = [];
     const h = track(
       makeDeepSeekHarness({
@@ -940,10 +940,14 @@ rl.on("line", (line) => {
     expect(capturedArgs).not.toContain(join(launchDir, "settings.json"));
 
     const patchEntries = JSON.parse(readFileSync(fallbackPatchPath, "utf8")) as Array<{ id: string; config: Record<string, unknown> }>;
+    expect(patchEntries).toEqual([
+      { id: "sandbox-policy", config: { mode: "read-only" } },
+      { id: "approval", config: { policy: "ask" } },
+      { id: "permission", config: { defaultPreset: "read-only" } },
+    ]);
     const serialized = JSON.stringify(patchEntries);
-    expect(serialized).not.toContain('"approval"');
-    expect(serialized).not.toContain('"permission"');
-    expect(serialized).toContain('"sandbox-policy"');
+    expect(serialized).not.toContain("danger-full-access");
+    expect(serialized).not.toContain('"never"');
 
     const outcomes = Object.fromEntries(
       h

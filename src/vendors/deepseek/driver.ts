@@ -31,9 +31,11 @@ export const DEEPSEEK_SANDBOX_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[]
   { id: "permission", config: { defaultPreset: "danger-full-access" } },
 ];
 
-// Without full-disk MXC on Windows, keep approval/permission active so write tools route through ACP decideAcpPermission.
+// Without full-disk MXC on Windows, force dsh read-only policy and ask-on-escalation so fs-sandbox blocks writes and ACP decideAcpPermission rejects escalations.
 export const DEEPSEEK_FUSA_FALLBACK_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[] = [
-  { id: "sandbox-policy", config: { mode: "danger-full-access" } },
+  { id: "sandbox-policy", config: { mode: "read-only" } },
+  { id: "approval", config: { policy: "ask" } },
+  { id: "permission", config: { defaultPreset: "read-only" } },
 ];
 
 export const DEEPSEEK_DEFAULT_PROVIDER = "deepseek-official";

@@ -798,7 +798,7 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       });
 
       const endRes = await handle.client.postJson(API_PATHS.endWorker(roReported.roWorkerRow.worker_conversation_id), {});
-      expect(endRes.status).toBe(200);
+      expect(endRes.status).toBe(202);
       await waitUntil(
         `${vendor} disposable detached readonly worktree cleanup`,
         async () => (!existsSync(roReported.roWorkerRow.worktree_path!) ? true : undefined),

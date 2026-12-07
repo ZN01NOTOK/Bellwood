@@ -263,7 +263,7 @@ describe("T9 phone settings rows", () => {
 
   it("shows the row band while a row is pressed, not only on hover", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/button\.info-row:active:not\(:disabled\),[^{]*\{\s*background: #f5f1eb;/);
+    expect(css).toMatch(/button\.info-row:active:not\(:disabled\),[^{]*\{\s*background: var\(--hover\);/);
   });
 });
 

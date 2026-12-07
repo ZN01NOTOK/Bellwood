@@ -1772,4 +1772,10 @@ describe("WorkerReportText", () => {
     expect(cleanWorkerTitle("修复：Fix timeout")).toBe("Fix timeout");
     expect(cleanWorkerTitle("Fix timeout")).toBe("Fix timeout");
   });
+
+  it("aligns .work-minimap-bar and .work-live-list inline padding to 0.875rem to match GateDecisionCard", () => {
+    const css = readFileSync("src/web/styles.css", "utf8");
+    expect(css).toMatch(/\.work-minimap-bar\s*\{[^}]*padding:\s*0\.5rem 0\.875rem 0\.625rem;/);
+    expect(css).toMatch(/\.work-live-list\s*\{[^}]*padding:\s*0\.5rem 0\.875rem 0\.625rem;/);
+  });
 });

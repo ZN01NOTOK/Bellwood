@@ -1328,12 +1328,29 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(checkButtonIconInvariant(buttonSource, webSources)).toEqual([]);
 
     const badButton = buttonSource.replace("[&_svg:not([class*='size-'])]:size-4", "[&_svg:not([class*='size-'])]:size-pixel");
-    expect(checkButtonIconInvariant(badButton, [{ file: "src/web/Demo.tsx", source: '<Button size="icon-sm" />' }])).toEqual(
+    const commentBypassButton = `// [&_svg:not([class*='size-'])]:size-4\n// [&_svg:not([class*='size-'])]:size-3\n${badButton.replace("[&_svg:not([class*='size-'])]:size-3", "[&_svg:not([class*='size-'])]:size-5")}`;
+    expect(
+      checkButtonIconInvariant(commentBypassButton, [
+        { file: "src/web/Demo.tsx", source: 'export const A = () => <Button size="icon-sm" />;' },
+        { file: "src/web/JsxExpr.tsx", source: 'export const B = ({ s }: { s: boolean }) => <Button size={s ? "icon-sm" : ("icon-" + "lg")} />;' },
+        { file: "src/web/CallExpr.tsx", source: 'export const cls = buttonVariants({ size: "icon-sm" }); export const cls2 = buttonVariants({ size: ("icon-lg" as const) });' },
+        { file: "src/web/CommentOnly.tsx", source: '// legacy size="icon-sm" buttonVariants({ size: "icon-lg" })\nexport const Ok = () => <Button size="icon" />;' },
+      ]),
+    ).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ file: "src/web/ui/button.tsx", check: "tsx-button-icon" }),
+        expect.objectContaining({ file: "src/web/ui/button.tsx", detail: expect.stringContaining("size-4") }),
+        expect.objectContaining({ file: "src/web/ui/button.tsx", detail: expect.stringContaining("size-3") }),
         expect.objectContaining({ file: "src/web/Demo.tsx", check: "tsx-button-icon" }),
+        expect.objectContaining({ file: "src/web/JsxExpr.tsx", check: "tsx-button-icon" }),
+        expect.objectContaining({ file: "src/web/CallExpr.tsx", check: "tsx-button-icon" }),
       ]),
     );
+    expect(
+      checkButtonIconInvariant(
+        `// old size-pixel and icon-sm notes\n${buttonSource}`,
+        [{ file: "src/web/CommentOnly.tsx", source: '// legacy size="icon-sm" buttonVariants({ size: "icon-lg" })\nexport const Ok = () => <Button size="icon" />;' }],
+      ),
+    ).toEqual([]);
   });
 
   it("tsx-off-grid-spacing-guard: locks unmigrated Stage 3 off-grid spacing/size-pixel tokens to zero-slack monotonic baselines (zero tolerance in src/web/ui/)", () => {
@@ -1345,7 +1362,7 @@ describe("web-guard：src/web 代码守卫", () => {
 
     const badTsx = `
       export const Bad = () => (
-        <div className="gap-1.5 px-2.5 h-6.5 size-3.5 duration-150">
+        <div className="gap-1.5 px-2.5 h-6.5 size-3.5 duration-150 translate-x-4.5 space-y-1.5 mx-1.5 my-2.5 w-6.5 p-3.5 h-8.5 size-2.5 duration-200 px-[10px] p-[14px] gap-[6px] gap-0.5 px-0.5">
           <svg className="size-pixel" />
         </div>
       );
@@ -1356,8 +1373,27 @@ describe("web-guard：src/web 代码守卫", () => {
       "h-6.5",
       "size-3.5",
       "duration-150",
+      "translate-x-4.5",
+      "space-y-1.5",
+      "mx-1.5",
+      "my-2.5",
+      "w-6.5",
+      "p-3.5",
+      "h-8.5",
+      "size-2.5",
+      "duration-200",
+      "px-[10px]",
+      "p-[14px]",
+      "gap-[6px]",
+      "gap-0.5",
+      "px-0.5",
       "size-pixel",
     ]);
-    expect(findTsxOffGridSpacing("src/web/Ok.tsx", `export const Ok = () => <div className="gap-2 px-3 h-8 size-4" />;`)).toEqual([]);
+    expect(
+      findTsxOffGridSpacing(
+        "src/web/Ok.tsx",
+        `export const Ok = () => <div className="gap-2 px-3 h-8 size-4 mt-0.5 gap-y-0.5 py-0.5 pr-0.5 duration-[var(--motion-press)] h-[1px]" />;`,
+      ),
+    ).toEqual([]);
   });
 });

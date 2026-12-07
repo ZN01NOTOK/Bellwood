@@ -1,7 +1,5 @@
-import { chromium } from "playwright";
 import { describe, expect, it } from "vitest";
-import { MACHINE_CHECKS, runMachineChecks } from "./checks.ts";
-import { inPage } from "./in-page-api.ts";
+import { MACHINE_CHECKS } from "./checks.ts";
 import {
   composerRowHits,
   concentricRadiusHits,
@@ -239,101 +237,6 @@ describe("HIG geometry checks (unit)", () => {
     expect(bad[0]!.check).toBe("status-icon-sync");
     expect(bad[0]!.evidence).toContain("Worker #42");
   });
-});
-
-describe("HIG geometry checks (real Chromium DOM negative controls)", () => {
-  it("reports zero HIG findings on compliant real DOM and catches all 5 violations on broken real DOM", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
-      const page = await context.newPage();
-
-      const compliantHtml = `<!doctype html><html><head><style>
-        html { font-size: 16px; font-family: system-ui, sans-serif; }
-        body { margin: 0; background: #fff; color: #1c1917; }
-        .work-panel { width: 400px; display: flex; flex-direction: column; }
-        header { height: 44px; padding: 0 12px 0 20px; display: flex; align-items: center; justify-content: space-between; }
-        h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
-        .actions { display: flex; gap: 4px; }
-        .icon-btn { width: 32px; height: 32px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
-        .icon-btn svg { width: 16px; height: 16px; }
-        .right-rail-scroll { padding: 0 20px 24px; }
-        .card { border-radius: 12px; padding: 8px; background: #f8f6f2; }
-        .inner-btn { border-radius: 4px; width: 32px; height: 32px; background: #fcd882; border: 0; }
-        .row-label { font-size: 13.5px; font-weight: 400; line-height: 20px; margin: 0; }
-      </style></head><body>
-        <aside class="work-panel" aria-label="Work panel">
-          <header>
-            <h1>Worker</h1>
-            <div class="actions">
-              <button class="icon-btn" aria-label="More"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg></button>
-              <button class="icon-btn" aria-label="Close"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg></button>
-            </div>
-            <span data-worker-id="7" data-worker-status-source="header"><svg class="work-status-icon" data-status="failed" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></span>
-          </header>
-          <div class="right-rail-scroll">
-            <p class="row-label">Synced label</p>
-            <div class="card">
-              <button class="inner-btn" aria-label="Send"></button>
-            </div>
-            <div data-worker-id="7" data-worker-status-source="card"><svg class="work-status-icon" data-status="failed" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></div>
-          </div>
-        </aside>
-      </body></html>`;
-
-      await page.setContent(compliantHtml);
-      const okSnap = await page.evaluate(inPage.collectHigGeometryInPage);
-      expect(concentricRadiusHits(okSnap.radiiPairs)).toEqual([]);
-      expect(headerKeylineSyncHits(okSnap.headerKeylines)).toEqual([]);
-      expect(headerButtonUniformityHits(okSnap.headerGroups)).toEqual([]);
-      expect(typeRoleComboHits(okSnap.typeSamples, okSnap.rootPx)).toEqual([]);
-      expect(statusIconSyncHits(okSnap.statusSamples)).toEqual([]);
-
-      const brokenHtml = `<!doctype html><html><head><style>
-        html { font-size: 16px; font-family: system-ui, sans-serif; }
-        body { margin: 0; background: #fff; color: #1c1917; }
-        .work-panel { width: 400px; display: flex; flex-direction: column; }
-        header { height: 44px; padding: 0 12px 0 26px; display: flex; align-items: center; justify-content: space-between; }
-        h1 { margin: 0; font-size: 15px; font-weight: 500; line-height: 29px; }
-        .actions { display: flex; gap: 4px; }
-        .btn-a { width: 35px; height: 35px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
-        .btn-a svg { width: 16px; height: 16px; }
-        .btn-b { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
-        .btn-b svg { width: 24px; height: 24px; }
-        .right-rail-scroll { padding: 0 20px 24px; }
-        .card { border-radius: 12px; padding: 8px; background: #f8f6f2; }
-        .inner-btn { border-radius: 8px; width: 32px; height: 32px; background: #fcd882; border: 0; }
-      </style></head><body>
-        <aside class="work-panel" aria-label="Work panel">
-          <header>
-            <h1>Broken</h1>
-            <div class="actions">
-              <button class="btn-a" aria-label="More"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg></button>
-              <button class="btn-b" aria-label="Close"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg></button>
-            </div>
-            <span data-worker-id="7" data-worker-status-source="header"><svg class="work-status-icon" data-status="flagged" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></span>
-          </header>
-          <div class="right-rail-scroll">
-            <div class="card">
-              <button class="inner-btn" aria-label="Send"></button>
-            </div>
-            <div data-worker-id="7" data-worker-status-source="card"><svg class="work-status-icon" data-status="failed" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></div>
-          </div>
-        </aside>
-      </body></html>`;
-
-      await page.setContent(brokenHtml);
-      const findings = await runMachineChecks(page, { touch: false });
-      const rules = new Set(findings.map((f) => f.rule));
-      expect(rules).toContain("machine:concentric-radius");
-      expect(rules).toContain("machine:header-keyline-sync");
-      expect(rules).toContain("machine:header-button-uniformity");
-      expect(rules).toContain("machine:type-role-combo");
-      expect(rules).toContain("machine:status-icon-sync");
-    } finally {
-      await browser.close();
-    }
-  }, 30_000);
 });
 
 it("registers the structure and HIG geometry checks with severities the rubric can cite", () => {

@@ -1457,20 +1457,26 @@ describe("UI TypeScript contract and enforcement guards", () => {
 
       const badCss = `
         .settings-sheet { --text-body: var(--text-minor); }
+        .settings-sheet { [data-router-quick] { --text-body: var(--text-minor); } }
         .panel-box { padding: 12px 20px; width: 28px; }
+        .topbar-router-popover { padding: 12px; }
+        .shell-topbar-custom { height: 48px; }
+        .pane-handle-custom { width: 12px; }
+        .topbar-router .popover-card { padding: 12px; }
+        .turn-progress-item-custom { width: 1.35px; }
         .fade { transition: opacity 150ms ease; animation: pop 240ms linear; }
       `;
-      expect(findCssNoTextBodyHijack("bad.css", badCss)).toHaveLength(1);
-      expect(findCssPhysicalPxViolations("bad.css", badCss)).toHaveLength(2);
+      expect(findCssNoTextBodyHijack("bad.css", badCss)).toHaveLength(2);
+      expect(findCssPhysicalPxViolations("bad.css", badCss)).toHaveLength(7);
       expect(findCssMotionViolations("bad.css", badCss)).toHaveLength(2);
 
       const sampleHits = findCssPhysicalPxViolations("bad.css", badCss);
-      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 2 })).toEqual([]);
-      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 1 })).toEqual([
-        expect.stringContaining("found 2 > baseline 1"),
+      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 7 })).toEqual([]);
+      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 6 })).toEqual([
+        expect.stringContaining("found 7 > baseline 6"),
       ]);
-      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 3 })).toEqual([
-        expect.stringContaining("found 2 < baseline 3"),
+      expect(evaluateTightBaseline(sampleHits, { "bad.css#css-physical-px": 8 })).toEqual([
+        expect.stringContaining("found 7 < baseline 8"),
       ]);
     });
   });

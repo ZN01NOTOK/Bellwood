@@ -2,8 +2,11 @@ import { parseSync } from "oxc-parser";
 import {
   AST_EXPRESSION_WRAPPERS,
   isAstNode,
+  objectPropertyKeyName,
   staticStringValue,
   templateElementText,
+  unwrapExpression,
+  type AstNode,
 } from "./ast-guard.ts";
 import {
   lineNumberAt,
@@ -81,59 +84,73 @@ const MOTION_DURATION_PROPERTIES = new Set([
 const CSS_PX_TOKEN_RE = /(?<![a-z0-9_-])(-?\d+(?:\.\d+)?)px\b/gi;
 const CSS_TIME_TOKEN_RE = /(?<![a-z0-9_-])(\d+(?:\.\d+)?)(ms|s)\b/gi;
 
-// Off-grid half-step spacing/sizing classes and deprecated pixel-icon utilities banned by ui:rem-4px-spatial-grid & ui:unified-control-and-icon-scale.
-export const OFF_GRID_TAILWIND_TOKENS = new Set([
-  "gap-1.5",
-  "gap-2.5",
-  "gap-3.5",
-  "gap-4.5",
-  "gap-x-1.5",
-  "gap-y-1.5",
-  "p-1.5",
-  "p-2.5",
-  "px-1.5",
-  "px-2.5",
-  "px-3.5",
-  "py-1.5",
-  "py-2.5",
-  "py-3.5",
-  "pt-1.5",
-  "pt-2.5",
-  "pb-1.5",
-  "pb-2.5",
-  "pl-1.5",
-  "pl-2.5",
-  "pl-3.5",
-  "pl-5.5",
-  "pr-1.5",
-  "pr-2.5",
-  "pr-3.5",
-  "mt-1.5",
-  "mt-2.5",
-  "mb-1.5",
-  "mb-2.5",
-  "ml-1.5",
-  "ml-2.5",
-  "mr-1.5",
-  "mr-2.5",
-  "-mx-1.5",
-  "-mx-2.5",
-  "-mt-6.5",
-  "h-5.5",
-  "h-6.5",
-  "h-7.5",
-  "min-h-7.5",
-  "size-3.5",
-  "size-4.5",
-  "size-5.5",
-  "size-6.5",
-  "size-7.5",
-  "size-pixel",
-  "size-pixel-sm",
-  "size-pixel-md",
-  "size-pixel-lg",
-  "duration-150",
-]);
+// Closed 4 optical 2px micro-gaps allowed by ui:rem-4px-spatial-grid (all other *.5 layout tokens are off-grid).
+const ALLOWED_HALF_STEP_TOKENS = new Set(["mt-0.5", "gap-y-0.5", "py-0.5", "pr-0.5"]);
+
+const LAYOUT_UTILITY_PREFIX =
+  "-?(?:p[xytrblse]?|m[xytrblse]?|gap(?:-[xy])?|space-[xy]|(?:min-|max-)?[wh]|size|inset(?:-[xy])?|top|right|bottom|left|start|end|translate-[xyz]|scroll-[pm][xytrblse]?)";
+const HALF_STEP_LAYOUT_RE = new RegExp(`^${LAYOUT_UTILITY_PREFIX}-\\d+\\.5$`);
+const ARBITRARY_PX_LAYOUT_RE = new RegExp(`^(${LAYOUT_UTILITY_PREFIX})-\\[(-?\\d+(?:\\.\\d+)?)px\\]$`);
+const SIZE_PIXEL_TOKEN_RE = /^size-pixel(?:-(?:sm|md|lg))?$/;
+const RAW_DURATION_TOKEN_RE = /^duration-(?:[1-9]\d*|\[(?!var\(--motion-)(?!0m?s\])[^\]]+\])$/;
+const HAIRLINE_PREFIXES = new Set(["w", "h", "top", "right", "bottom", "left", "inset", "inset-x", "inset-y"]);
+
+const TOPBAR_SELECTOR_RE = /^(?:html\[data-macos-app="true"\]\s+)?(?:\.shell-topbar|\.topbar-router)(?:[:[][^\s>+~]*)?(?:\s+\[data-topbar-send\])?$/;
+const PANE_HANDLE_SELECTOR_RE = /^(?:\.pane-handle(?:[:[][^\s>+~]*)?\s+)?\.pane-handle(?:-(?:bar|grip|dot))?(?:[:[][^\s>+~]*)?$/;
+const SCROLLBAR_SELECTOR_RE = /^[^,]+::-webkit-scrollbar(?:-(?:track|thumb))?(?::(?:hover|active))?$/;
+const TURN_PROGRESS_ITEM_SELECTOR_RE = /^(?:\.turn-progress-list(?:[:[][^\s>+~]*)?\s+)?\.turn-progress-item(?:[:[][^\s>+~]*)*$/;
+
+function isOffGridTailwindToken(core: string): boolean {
+  if (SIZE_PIXEL_TOKEN_RE.test(core)) return true;
+  if (RAW_DURATION_TOKEN_RE.test(core)) return true;
+  if (HALF_STEP_LAYOUT_RE.test(core)) return !ALLOWED_HALF_STEP_TOKENS.has(core);
+  const pxMatch = ARBITRARY_PX_LAYOUT_RE.exec(core);
+  if (pxMatch !== null) {
+    const pxAbs = Math.abs(Number(pxMatch[2]));
+    if (pxAbs === 0) return false;
+    const prefix = pxMatch[1]!.replace(/^-/, "");
+    if (pxAbs <= 2 && HAIRLINE_PREFIXES.has(prefix)) return false;
+    return true;
+  }
+  return false;
+}
+
+function splitSelectorList(header: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < header.length; i++) {
+    const ch = header[i]!;
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < header.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const part = header.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = header.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function allSelectorsMatch(header: string, pattern: RegExp): boolean {
+  const selectors = splitSelectorList(header);
+  return selectors.length > 0 && selectors.every((sel) => pattern.test(sel));
+}
 
 function walkCssBlocks(
   blocks: readonly CssBlockSegment[],
@@ -152,15 +169,15 @@ function isAllowedPhysicalPxContext(header: string, ancestors: readonly string[]
   if (ancestors.some((a) => a === ":root" || a === "@theme" || a === "@theme inline")) return true;
   if (ancestors.some((a) => /pointer\s*:\s*coarse/i.test(a))) return true;
   if (ancestors.some((a) => /^@(?:-\w+-)?keyframes\b/i.test(a.trim()))) return true;
-  if (header.includes(".topbar-router") || header.includes(".shell-topbar")) return true;
-  if (header.includes(".pane-handle")) return true;
-  if (header.includes("::-webkit-scrollbar")) return true;
+  if (allSelectorsMatch(header, TOPBAR_SELECTOR_RE)) return true;
+  if (allSelectorsMatch(header, PANE_HANDLE_SELECTOR_RE)) return true;
+  if (allSelectorsMatch(header, SCROLLBAR_SELECTOR_RE)) return true;
   // Hairlines, focus/tab indicators, checklist rail, and 1-2px optical offsets on pseudo-elements or inset lines.
-  if (pxAbs <= 2 && (prop === "top" || prop === "right" || prop === "bottom" || prop === "left" || prop === "height" || prop === "width")) {
+  if ((pxAbs === 1 || pxAbs === 2) && (prop === "top" || prop === "right" || prop === "bottom" || prop === "left" || prop === "height" || prop === "width")) {
     return true;
   }
-  if (pxAbs === 1.35 && prop === "width" && header.includes(".turn-progress-item")) return true;
-  if (pxAbs === 0.675 && prop === "left" && header.includes(".turn-progress-item")) return true;
+  if (pxAbs === 1.35 && prop === "width" && allSelectorsMatch(header, TURN_PROGRESS_ITEM_SELECTOR_RE)) return true;
+  if (pxAbs === 0.675 && prop === "left" && allSelectorsMatch(header, TURN_PROGRESS_ITEM_SELECTOR_RE)) return true;
   return false;
 }
 
@@ -214,7 +231,7 @@ export function findCssNoTextBodyHijack(
     }
     for (const decl of block.declarations) {
       if (decl.prop !== "--text-body") continue;
-      if (allowed.has(header)) continue;
+      if (ancestors.length === 0 && allowed.has(header)) continue;
       hits.push({
         file,
         check: "css-no-text-body-hijack",
@@ -284,7 +301,7 @@ export function findTsxOffGridSpacing(file: string, source: string): HigGuardHit
       const cleaned = raw.replace(/^["'`]+|["'`]+$/g, "");
       if (!cleaned) continue;
       const core = stripVariants(cleaned);
-      if (OFF_GRID_TAILWIND_TOKENS.has(core)) {
+      if (isOffGridTailwindToken(core)) {
         hits.push({ file: normalized, check: "tsx-off-grid-spacing", line, detail: cleaned });
       }
     }
@@ -335,48 +352,203 @@ export function findTsxOffGridSpacing(file: string, source: string): HigGuardHit
   return hits;
 }
 
+const LEGACY_BUTTON_ICON_SIZES = new Set(["icon-sm", "icon-lg"]);
+const DEFAULT_BUTTON_ICON_RULE = "[&_svg:not([class*='size-'])]:size-4";
+const XS_BUTTON_ICON_RULE = "[&_svg:not([class*='size-'])]:size-3";
+
+function collectBranchStrings(node: unknown, out: { value: string; start: number }[]): void {
+  const expr = unwrapExpression(node);
+  if (!expr) return;
+  const staticVal = staticStringValue(expr);
+  if (staticVal !== null) {
+    out.push({ value: staticVal, start: expr.start });
+    return;
+  }
+  if (expr.type === "ConditionalExpression") {
+    collectBranchStrings(expr.consequent, out);
+    collectBranchStrings(expr.alternate, out);
+    return;
+  }
+  if (expr.type === "LogicalExpression") {
+    collectBranchStrings(expr.left, out);
+    collectBranchStrings(expr.right, out);
+    return;
+  }
+  if (expr.type === "ArrayExpression") {
+    for (const el of (expr.elements as unknown[] | undefined) ?? []) collectBranchStrings(el, out);
+  }
+}
+
+function findObjectProperty(obj: AstNode | undefined, keyName: string): AstNode | undefined {
+  if (!obj || obj.type !== "ObjectExpression") return undefined;
+  for (const prop of (obj.properties as unknown[] | undefined) ?? []) {
+    if (isAstNode(prop) && objectPropertyKeyName(prop) === keyName) return prop;
+  }
+  return undefined;
+}
+
 export function checkButtonIconInvariant(buttonSource: string, allWebFiles: readonly { file: string; source: string }[]): HigGuardHit[] {
   const hits: HigGuardHit[] = [];
-  const forbiddenInButton = [
-    { re: /\bsize-pixel(?:-(?:sm|md|lg))?\b/g, msg: "button.tsx must never regress to size-pixel*" },
-    { re: /["']icon-(?:sm|lg)["']/g, msg: "button.tsx must not reintroduce legacy icon-sm/icon-lg aliases" },
-  ];
-  for (const { re, msg } of forbiddenInButton) {
-    for (const m of buttonSource.matchAll(re)) {
-      hits.push({
-        file: "src/web/ui/button.tsx",
-        check: "tsx-button-icon",
-        line: lineNumberAt(buttonSource, m.index ?? 0),
-        detail: `${m[0]} (${msg})`,
-      });
+  const { program: btnProgram, errors: btnErrors } = parseSync("src/web/ui/button.tsx", buttonSource);
+  if (btnErrors.length > 0) throw new Error(`src/web/ui/button.tsx parse failed: ${btnErrors[0]!.message}`);
+
+  let hasDefaultIconRule = false;
+  let hasXsIconRule = false;
+
+  const visitButton = (raw: unknown): void => {
+    if (Array.isArray(raw)) {
+      for (const item of raw) visitButton(item);
+      return;
     }
-  }
-  if (!buttonSource.includes("[&_svg:not([class*='size-'])]:size-4")) {
+    if (!isAstNode(raw)) return;
+    if (raw.type === "ImportDeclaration" || raw.type === "ExportAllDeclaration") return;
+    if (raw.type.startsWith("TS") && !AST_EXPRESSION_WRAPPERS.has(raw.type)) return;
+
+    if (raw.type === "CallExpression") {
+      const callee = unwrapExpression(raw.callee);
+      if (callee?.type === "Identifier" && callee.name === "cva") {
+        const args = (raw.arguments as unknown[] | undefined) ?? [];
+        const baseStrings: { value: string; start: number }[] = [];
+        collectBranchStrings(args[0], baseStrings);
+        if (baseStrings.some((s) => s.value.split(/\s+/).includes(DEFAULT_BUTTON_ICON_RULE))) {
+          hasDefaultIconRule = true;
+        }
+        const configObj = unwrapExpression(args[1]);
+        const variantsProp = findObjectProperty(configObj, "variants");
+        const sizeProp = findObjectProperty(unwrapExpression(variantsProp?.value), "size");
+        const sizeObj = unwrapExpression(sizeProp?.value);
+        if (sizeObj?.type === "ObjectExpression") {
+          for (const prop of (sizeObj.properties as unknown[] | undefined) ?? []) {
+            if (!isAstNode(prop)) continue;
+            const key = objectPropertyKeyName(prop);
+            if (key !== null && LEGACY_BUTTON_ICON_SIZES.has(key)) {
+              hits.push({
+                file: "src/web/ui/button.tsx",
+                check: "tsx-button-icon",
+                line: lineNumberAt(buttonSource, prop.start),
+                detail: `"${key}" (button.tsx must not reintroduce legacy icon-sm/icon-lg aliases)`,
+              });
+            }
+            if (key === "icon-xs") {
+              const xsStrings: { value: string; start: number }[] = [];
+              collectBranchStrings(prop.value, xsStrings);
+              if (xsStrings.some((s) => s.value.split(/\s+/).includes(XS_BUTTON_ICON_RULE))) {
+                hasXsIconRule = true;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const staticVal =
+      raw.type === "Literal" && typeof raw.value === "string"
+        ? raw.value
+        : raw.type === "TemplateLiteral" || (raw.type === "BinaryExpression" && raw.operator === "+")
+          ? staticStringValue(raw)
+          : null;
+    if (staticVal !== null) {
+      for (const tok of staticVal.split(/\s+/)) {
+        const core = stripVariants(tok.replace(/^["'`]+|["'`]+$/g, ""));
+        if (SIZE_PIXEL_TOKEN_RE.test(core)) {
+          hits.push({
+            file: "src/web/ui/button.tsx",
+            check: "tsx-button-icon",
+            line: lineNumberAt(buttonSource, raw.start),
+            detail: `${core} (button.tsx must never regress to size-pixel*)`,
+          });
+        }
+      }
+      if (LEGACY_BUTTON_ICON_SIZES.has(staticVal)) {
+        hits.push({
+          file: "src/web/ui/button.tsx",
+          check: "tsx-button-icon",
+          line: lineNumberAt(buttonSource, raw.start),
+          detail: `"${staticVal}" (button.tsx must not reintroduce legacy icon-sm/icon-lg aliases)`,
+        });
+      }
+      return;
+    }
+
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === "type" || k === "start" || k === "end" || k === "typeAnnotation" || k === "typeParameters" || k === "returnType") continue;
+      visitButton(v);
+    }
+  };
+  visitButton(btnProgram);
+
+  if (!hasDefaultIconRule) {
     hits.push({
       file: "src/web/ui/button.tsx",
       check: "tsx-button-icon",
       line: 1,
-      detail: "missing default [&_svg:not([class*='size-'])]:size-4 icon invariant",
+      detail: `missing default ${DEFAULT_BUTTON_ICON_RULE} icon invariant`,
     });
   }
-  if (!buttonSource.includes("[&_svg:not([class*='size-'])]:size-3")) {
+  if (!hasXsIconRule) {
     hits.push({
       file: "src/web/ui/button.tsx",
       check: "tsx-button-icon",
       line: 1,
-      detail: "missing icon-xs [&_svg:not([class*='size-'])]:size-3 icon invariant",
+      detail: `missing icon-xs ${XS_BUTTON_ICON_RULE} icon invariant`,
     });
   }
-  const legacyPropRe = /\bsize\s*=\s*["']icon-(?:sm|lg)["']/g;
+
   for (const entry of allWebFiles) {
-    for (const m of entry.source.matchAll(legacyPropRe)) {
-      hits.push({
-        file: entry.file,
-        check: "tsx-button-icon",
-        line: lineNumberAt(entry.source, m.index ?? 0),
-        detail: `${m[0]} (use size="icon" or size="icon-xs")`,
-      });
-    }
+    const normalized = entry.file.replaceAll("\\", "/");
+    if (normalized === "src/web/ui/button.tsx") continue;
+    const { program, errors } = parseSync(entry.file, entry.source);
+    if (errors.length > 0) throw new Error(`${entry.file} parse failed: ${errors[0]!.message}`);
+
+    const visitFile = (raw: unknown): void => {
+      if (Array.isArray(raw)) {
+        for (const item of raw) visitFile(item);
+        return;
+      }
+      if (!isAstNode(raw)) return;
+      if (raw.type === "ImportDeclaration" || raw.type === "ExportAllDeclaration") return;
+      if (raw.type.startsWith("TS") && !AST_EXPRESSION_WRAPPERS.has(raw.type)) return;
+
+      if (raw.type === "JSXAttribute" && isAstNode(raw.name) && raw.name.type === "JSXIdentifier" && raw.name.name === "size") {
+        const attrVal = isAstNode(raw.value) && raw.value.type === "JSXExpressionContainer" ? raw.value.expression : raw.value;
+        const values: { value: string; start: number }[] = [];
+        collectBranchStrings(attrVal, values);
+        for (const item of values) {
+          if (LEGACY_BUTTON_ICON_SIZES.has(item.value)) {
+            hits.push({
+              file: normalized,
+              check: "tsx-button-icon",
+              line: lineNumberAt(entry.source, item.start),
+              detail: `size="${item.value}" (use size="icon" or size="icon-xs")`,
+            });
+          }
+        }
+      }
+
+      if (raw.type === "ObjectExpression") {
+        for (const prop of (raw.properties as unknown[] | undefined) ?? []) {
+          if (!isAstNode(prop) || objectPropertyKeyName(prop) !== "size") continue;
+          const values: { value: string; start: number }[] = [];
+          collectBranchStrings(prop.value, values);
+          for (const item of values) {
+            if (LEGACY_BUTTON_ICON_SIZES.has(item.value)) {
+              hits.push({
+                file: normalized,
+                check: "tsx-button-icon",
+                line: lineNumberAt(entry.source, item.start),
+                detail: `size: "${item.value}" (use size="icon" or size="icon-xs")`,
+              });
+            }
+          }
+        }
+      }
+
+      for (const [k, v] of Object.entries(raw)) {
+        if (k === "type" || k === "start" || k === "end" || k === "typeAnnotation" || k === "typeParameters" || k === "returnType") continue;
+        visitFile(v);
+      }
+    };
+    visitFile(program);
   }
   return hits;
 }
@@ -419,62 +591,64 @@ export function evaluateTightBaseline(
 
 // Transitional Stage 3 baselines (zero slack, monotonic ratchet to 0 in PR 2-PR 6).
 export const TRANSITIONAL_CSS_BASELINE: Readonly<Record<string, number>> = {
-  "src/web/styles.css#css-physical-px": 53,
+  "src/web/styles.css#css-physical-px": 55,
   "src/web/styles.css#css-motion-token": 3,
 };
 
 export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>> = {
   "src/web/WorkbenchSurfaces.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/AccountSettings.tsx#tsx-off-grid-spacing": 8,
+  "src/web/components/AccountSettings.tsx#tsx-off-grid-spacing": 10,
   "src/web/components/ActiveTab.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/AgentRows.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/AppApprovalCard.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/AppRail.tsx#tsx-off-grid-spacing": 8,
+  "src/web/components/AppRail.tsx#tsx-off-grid-spacing": 11,
   "src/web/components/AskCard.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/Attachments.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/BrowserSessions.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/CapabilitiesPanel.tsx#tsx-off-grid-spacing": 6,
-  "src/web/components/CapabilityScopeSwitch.tsx#tsx-off-grid-spacing": 5,
+  "src/web/components/CapabilityScopeSwitch.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/ChartBlock.tsx#tsx-off-grid-spacing": 5,
-  "src/web/components/ChoiceRows.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/ChoiceRows.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/CodeBlock.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/CompletedTab.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/Composer.tsx#tsx-off-grid-spacing": 15,
   "src/web/components/ComposerMenu.tsx#tsx-off-grid-spacing": 3,
-  "src/web/components/ComputerSwitcher.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/Conversation.tsx#tsx-off-grid-spacing": 5,
+  "src/web/components/ComputerSwitcher.tsx#tsx-off-grid-spacing": 5,
+  "src/web/components/Conversation.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/Deliverables.tsx#tsx-off-grid-spacing": 16,
   "src/web/components/DeviceBadges.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/DeviceSettings.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/FeishuForms.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/FileViewerBody.tsx#tsx-off-grid-spacing": 3,
   "src/web/components/ForwardReply.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/GateDecisionCard.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/GraphCanvas.tsx#tsx-off-grid-spacing": 3,
-  "src/web/components/GraphDeliveryRow.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/InfoTab.tsx#tsx-off-grid-spacing": 10,
-  "src/web/components/MemoryEditor.tsx#tsx-off-grid-spacing": 26,
+  "src/web/components/GateDecisionCard.tsx#tsx-off-grid-spacing": 6,
+  "src/web/components/GraphCanvas.tsx#tsx-off-grid-spacing": 4,
+  "src/web/components/GraphDeliveryRow.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/GraphSlotQueueRows.tsx#tsx-off-grid-spacing": 1,
+  "src/web/components/InfoTab.tsx#tsx-off-grid-spacing": 11,
+  "src/web/components/Markdown.tsx#tsx-off-grid-spacing": 1,
+  "src/web/components/MemoryEditor.tsx#tsx-off-grid-spacing": 29,
   "src/web/components/MemoryEnvEditor.tsx#tsx-off-grid-spacing": 8,
   "src/web/components/MemoryFileTree.tsx#tsx-off-grid-spacing": 9,
-  "src/web/components/Messages.tsx#tsx-off-grid-spacing": 12,
-  "src/web/components/NewPmDialog.tsx#tsx-off-grid-spacing": 3,
+  "src/web/components/Messages.tsx#tsx-off-grid-spacing": 13,
+  "src/web/components/NewPmDialog.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/Notices.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/OptionRow.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/ProjectFilesPanel.tsx#tsx-off-grid-spacing": 3,
-  "src/web/components/ProjectList.tsx#tsx-off-grid-spacing": 10,
-  "src/web/components/ProjectTerminalPane.tsx#tsx-off-grid-spacing": 2,
+  "src/web/components/ProjectList.tsx#tsx-off-grid-spacing": 11,
+  "src/web/components/ProjectTerminalPane.tsx#tsx-off-grid-spacing": 5,
   "src/web/components/ProviderDetailPanels.tsx#tsx-off-grid-spacing": 19,
-  "src/web/components/ProvidersSettings.tsx#tsx-off-grid-spacing": 22,
-  "src/web/components/QuotaPopover.tsx#tsx-off-grid-spacing": 7,
+  "src/web/components/ProvidersSettings.tsx#tsx-off-grid-spacing": 24,
+  "src/web/components/QuotaPopover.tsx#tsx-off-grid-spacing": 8,
   "src/web/components/ResourcesSettings.tsx#tsx-off-grid-spacing": 11,
   "src/web/components/RetryNotice.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/RouterDecisionCard.tsx#tsx-off-grid-spacing": 1,
-  "src/web/components/RouterModelPicker.tsx#tsx-off-grid-spacing": 6,
+  "src/web/components/RouterModelPicker.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/RouterStream.tsx#tsx-off-grid-spacing": 4,
   "src/web/components/RouterTopBar.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/RouterTopBarPopover.tsx#tsx-off-grid-spacing": 3,
-  "src/web/components/RouterTurnRow.tsx#tsx-off-grid-spacing": 5,
-  "src/web/components/RouterWorkbench.tsx#tsx-off-grid-spacing": 12,
+  "src/web/components/RouterTurnRow.tsx#tsx-off-grid-spacing": 6,
+  "src/web/components/RouterWorkbench.tsx#tsx-off-grid-spacing": 14,
   "src/web/components/SandboxApprovalCard.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/ScheduleGroup.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/SearchField.tsx#tsx-off-grid-spacing": 1,
@@ -484,21 +658,22 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/components/SideChatTriggers.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/SlimePicker.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/TaskGraphExpandedPane.tsx#tsx-off-grid-spacing": 2,
-  "src/web/components/ThreadCard.tsx#tsx-off-grid-spacing": 4,
-  "src/web/components/TurnProgress.tsx#tsx-off-grid-spacing": 7,
+  "src/web/components/ThreadCard.tsx#tsx-off-grid-spacing": 6,
+  "src/web/components/TurnProgress.tsx#tsx-off-grid-spacing": 10,
   "src/web/components/UpdateSettings.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/UserBlockerCard.tsx#tsx-off-grid-spacing": 5,
-  "src/web/components/VendorSyncSettings.tsx#tsx-off-grid-spacing": 12,
+  "src/web/components/VendorSyncSettings.tsx#tsx-off-grid-spacing": 16,
+  "src/web/components/WorkPanel.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/WorkerConversation.tsx#tsx-off-grid-spacing": 6,
   "src/web/components/WorkerDetail.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/WorkerPickTag.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/WorkerReportText.tsx#tsx-off-grid-spacing": 2,
   "src/web/components/WorkerRolesRow.tsx#tsx-off-grid-spacing": 11,
   "src/web/limits.ts#tsx-off-grid-spacing": 1,
-  "src/web/mobile/TabBar.tsx#tsx-off-grid-spacing": 2,
+  "src/web/mobile/TabBar.tsx#tsx-off-grid-spacing": 7,
   "src/web/mobile/settings/BrowsersPage.tsx#tsx-off-grid-spacing": 1,
-  "src/web/mobile/settings/MobileSettings.tsx#tsx-off-grid-spacing": 4,
+  "src/web/mobile/settings/MobileSettings.tsx#tsx-off-grid-spacing": 5,
   "src/web/mobile/settings/SettingsNavRow.tsx#tsx-off-grid-spacing": 3,
-  "src/web/mobile/settings/SettingsPage.tsx#tsx-off-grid-spacing": 2,
+  "src/web/mobile/settings/SettingsPage.tsx#tsx-off-grid-spacing": 3,
   "src/web/mobile/settings/SignInPage.tsx#tsx-off-grid-spacing": 1,
 };

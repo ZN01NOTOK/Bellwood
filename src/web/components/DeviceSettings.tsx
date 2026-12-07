@@ -147,7 +147,7 @@ export function ComputersSection({ devices, onChanged, account, rename }: Device
         {others.length === 0 ? (
           <p className="py-1.5 text-minor text-muted-foreground">No other computers</p>
         ) : (
-          <div className="divide-y divide-[#efeae2]">
+          <div className="divide-y divide-border">
             {others.map((device) => (
               <DeviceRow key={device.key} device={device} onChanged={onChanged} rename={rename} padded />
             ))}

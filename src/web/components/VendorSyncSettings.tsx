@@ -399,7 +399,7 @@ export function VendorSyncDetailFooter({
     );
   }
   return (
-    <div className="shrink-0 border-t border-[#efeae2] px-5 py-2.5 max-[719px]:px-4">
+    <div className="shrink-0 border-t border-border px-5 py-2.5 max-[719px]:px-4">
       <div className="mx-auto max-w-160">
         {applyError !== null && (
           <div className="pb-2">

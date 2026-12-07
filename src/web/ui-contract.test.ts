@@ -1,0 +1,1025 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { parseSync } from "oxc-parser";
+import { describe, expect, it } from "vitest";
+import {
+  ALLOWED_TAILWIND_RADII,
+  CONTRAST_PAIRS,
+  DEFAULT_UI_SCALE,
+  FONT_STACKS,
+  FONT_WEIGHTS,
+  FORBIDDEN_SCARLET_HEXES,
+  MOTION_EASING,
+  MOTION_MS,
+  OPTICAL_ALPHA_ALLOWLIST,
+  RADII_PX,
+  SHELL_GEOMETRY_PX,
+  SOLID_COLOR_TOKENS,
+  STROKE_PX,
+  TYPE_SCALE_REM,
+  UI_SCALE_LABELS,
+  UI_SCALE_ROOT_PX,
+  UI_SCALES,
+  type ContrastPair,
+  type OpticalAlphaEntry,
+  type SolidColorToken,
+  type TypeTier,
+} from "../shared/ui-tokens.ts";
+import {
+  ACTION_HIERARCHY,
+  CONFIRMATION_TIERS,
+  CONTAINMENT_MATRIX,
+  INTERACTION_STATES,
+  UI_RULE_ID_SET,
+  UI_RULE_IDS,
+  UI_RULES,
+  type UiRule,
+} from "../shared/ui-rules.ts";
+import {
+  AST_EXPRESSION_WRAPPERS,
+  isAstNode,
+  objectPropertyKeyName,
+  staticStringValue,
+  templateElementText,
+  unwrapExpression,
+  type AstNode,
+} from "../../test/ast-guard.ts";
+import {
+  lineNumberAt,
+  splitCssBlocksAndDeclarations,
+  stripCssComments,
+  type CssBlockSegment,
+} from "../../test/css-guard.ts";
+import { contrastRatio } from "./lib/palette.ts";
+
+const REPO_ROOT = resolve(import.meta.dirname, "../..");
+const WEB_DIR = resolve(REPO_ROOT, "src/web");
+const BASELINE_PATH = resolve(WEB_DIR, "ui-contract.baseline.json");
+
+// Static palette/graphic/manifest data modules whose hex literals are data tables rather than component styling.
+const STATIC_HEX_DATA_FILES = new Set([
+  "src/web/highlight.ts",
+  "src/web/lib/palette.ts",
+  "src/web/pwa-manifest.ts",
+  "src/web/terminal-model.ts",
+  "src/web/ui/icons.ts",
+  "src/web/work-status.ts",
+]);
+
+interface ContractHit {
+  readonly file: string;
+  readonly check: string;
+  readonly line: number;
+  readonly detail: string;
+}
+
+function collectWebProductionFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "bench") continue;
+      out.push(...collectWebProductionFiles(full));
+    } else if (
+      /\.(ts|tsx)$/.test(entry.name) &&
+      !/\.test\.(ts|tsx)$/.test(entry.name) &&
+      !/^(?:test|fake)-/.test(entry.name) &&
+      !/fixture/.test(entry.name)
+    ) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+function parseCssDurationMs(raw: string): number | null {
+  const trimmed = raw.trim();
+  const ms = /^([0-9]+(?:\.[0-9]+)?)ms$/i.exec(trimmed);
+  if (ms !== null) return Number(ms[1]);
+  const sec = /^([0-9]+(?:\.[0-9]+)?)s$/i.exec(trimmed);
+  if (sec !== null) return Math.round(Number(sec[1]) * 1000);
+  return null;
+}
+
+function camelToKebab(name: string): string {
+  return name.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
+}
+
+function walkCssBlocks(
+  blocks: readonly CssBlockSegment[],
+  ancestors: readonly string[],
+  visit: (block: CssBlockSegment, ancestors: readonly string[]) => void,
+): void {
+  for (const block of blocks) {
+    visit(block, ancestors);
+    walkCssBlocks(block.blocks, [...ancestors, block.header], visit);
+  }
+}
+
+function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource: string): string[] {
+  const css = stripCssComments(stylesCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const errors: string[] = [];
+
+  const rootDecls = new Map<string, string>();
+  const themeDecls = new Map<string, string>();
+  const scalePercents = new Map<string, number>();
+  let hasDefaultScaleSelector = false;
+
+  walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
+    const header = block.header.replace(/\s+/g, " ").trim();
+    if (ancestors.length === 0 && header === ":root") {
+      for (const decl of block.declarations) rootDecls.set(decl.prop, decl.value);
+    }
+    if (ancestors.length === 0 && header === "@theme") {
+      for (const decl of block.declarations) themeDecls.set(decl.prop, decl.value);
+    }
+    const defaultMatch = new RegExp(`^html\\s*,\\s*html\\[data-ui-scale="${DEFAULT_UI_SCALE}"\\]$`).test(header);
+    if (defaultMatch) hasDefaultScaleSelector = true;
+    for (const scale of UI_SCALES) {
+      if (header.includes(`html[data-ui-scale="${scale}"]`)) {
+        const fontDecl = block.declarations.find((d) => d.prop === "font-size");
+        const pct = fontDecl ? /^([0-9.]+)%$/.exec(fontDecl.value)?.[1] : undefined;
+        if (pct !== undefined) scalePercents.set(scale, Number(pct));
+      }
+    }
+  });
+
+  // 1. Bidirectional SOLID_COLOR_TOKENS sync against :root
+  for (const [token, expectedHex] of Object.entries(SOLID_COLOR_TOKENS) as [SolidColorToken, string][]) {
+    const actual = rootDecls.get(token);
+    if (actual === undefined) {
+      errors.push(`styles.css :root is missing ${token} (expected ${expectedHex})`);
+    } else if (actual.toLowerCase() !== expectedHex.toLowerCase()) {
+      errors.push(`styles.css :root ${token} is "${actual}", expected "${expectedHex}"`);
+    }
+  }
+  for (const [prop, value] of rootDecls) {
+    if (/^#[0-9a-f]{3,8}$/i.test(value) && !(prop in SOLID_COLOR_TOKENS)) {
+      errors.push(`styles.css :root declares solid hex ${prop}: ${value} missing from SOLID_COLOR_TOKENS`);
+    }
+  }
+
+  // 2. Font stacks
+  if (rootDecls.get("--font-ui") !== FONT_STACKS.ui) {
+    errors.push(`styles.css :root --font-ui does not match FONT_STACKS.ui`);
+  }
+  if (rootDecls.get("--font-code") !== FONT_STACKS.code) {
+    errors.push(`styles.css :root --font-code does not match FONT_STACKS.code`);
+  }
+
+  // 3. Radii in @theme
+  for (const [key, px] of Object.entries(RADII_PX)) {
+    const prop = `--radius-${key}`;
+    const actual = themeDecls.get(prop);
+    if (actual !== `${px}px`) {
+      errors.push(`styles.css @theme ${prop} is "${actual ?? "<missing>"}", expected "${px}px"`);
+    }
+  }
+  for (const [prop, value] of themeDecls) {
+    const m = /^--radius-([a-z0-9-]+)$/.exec(prop);
+    if (m !== null && !(m[1]! in RADII_PX)) {
+      errors.push(`styles.css @theme declares ${prop}: ${value} missing from RADII_PX`);
+    }
+  }
+
+  // 4. Type scale in @theme (xs is Tailwind's built-in 0.75rem)
+  const themeTiers: readonly TypeTier[] = ["minor", "body", "title"];
+  for (const tier of themeTiers) {
+    const prop = `--text-${tier}`;
+    const expected = `${TYPE_SCALE_REM[tier]}rem`;
+    const actual = themeDecls.get(prop);
+    if (actual !== expected) {
+      errors.push(`styles.css @theme ${prop} is "${actual ?? "<missing>"}", expected "${expected}"`);
+    }
+  }
+
+  // 5. Shell geometry across styles.css, src/web/limits.ts, and apps/macos/MainWindowController.swift
+  const geometryPairs: readonly [string, number][] = [
+    ["--topbar-height", SHELL_GEOMETRY_PX.topbarHeight],
+    ["--frame-inset", SHELL_GEOMETRY_PX.frameInset],
+    ["--shell-gap", SHELL_GEOMETRY_PX.shellGap],
+  ];
+  for (const [prop, px] of geometryPairs) {
+    if (rootDecls.get(prop) !== `${px}px`) {
+      errors.push(`styles.css :root ${prop} is "${rootDecls.get(prop) ?? "<missing>"}", expected "${px}px"`);
+    }
+  }
+  const frameMatch = /SHELL_FRAME_PX\s*=\s*SHELL_GEOMETRY_PX\.frameInset\b|SHELL_FRAME_PX\s*=\s*(\d+)/.exec(limitsSource);
+  if (frameMatch === null || (frameMatch[1] !== undefined && Number(frameMatch[1]) !== SHELL_GEOMETRY_PX.frameInset)) {
+    errors.push(`src/web/limits.ts SHELL_FRAME_PX does not match SHELL_GEOMETRY_PX.frameInset (${SHELL_GEOMETRY_PX.frameInset})`);
+  }
+  const gapMatch = /SHELL_GAP_PX\s*=\s*SHELL_GEOMETRY_PX\.shellGap\b|SHELL_GAP_PX\s*=\s*(\d+)/.exec(limitsSource);
+  if (gapMatch === null || (gapMatch[1] !== undefined && Number(gapMatch[1]) !== SHELL_GEOMETRY_PX.shellGap)) {
+    errors.push(`src/web/limits.ts SHELL_GAP_PX does not match SHELL_GEOMETRY_PX.shellGap (${SHELL_GEOMETRY_PX.shellGap})`);
+  }
+  const swiftMatch = /static let webTopBarHeight:\s*CGFloat\s*=\s*(\d+(?:\.\d+)?)/.exec(swiftSource);
+  if (swiftMatch === null || Number(swiftMatch[1]) !== SHELL_GEOMETRY_PX.topbarHeight) {
+    errors.push(`apps/macos/MainWindowController.swift webTopBarHeight does not match SHELL_GEOMETRY_PX.topbarHeight (${SHELL_GEOMETRY_PX.topbarHeight})`);
+  }
+
+  // 6. Bidirectional MOTION_MS sync against :root
+  const expectedMotionProps = new Set<string>();
+  for (const [key, ms] of Object.entries(MOTION_MS)) {
+    const prop = `--motion-${camelToKebab(key)}`;
+    expectedMotionProps.add(prop);
+    const actualRaw = rootDecls.get(prop);
+    const actualMs = actualRaw !== undefined ? parseCssDurationMs(actualRaw) : null;
+    if (actualMs !== ms) {
+      errors.push(`styles.css :root ${prop} is "${actualRaw ?? "<missing>"}", expected ${ms}ms`);
+    }
+  }
+  for (const [prop, value] of rootDecls) {
+    if (prop.startsWith("--motion-") && !expectedMotionProps.has(prop)) {
+      errors.push(`styles.css :root declares ${prop}: ${value} missing from MOTION_MS`);
+    }
+  }
+
+  // 7. Optional --ease-* sync (if declared on :root, must match MOTION_EASING)
+  for (const [key, curve] of Object.entries(MOTION_EASING)) {
+    const prop = `--ease-${key}`;
+    const actual = rootDecls.get(prop);
+    if (actual !== undefined && actual !== curve) {
+      errors.push(`styles.css :root ${prop} is "${actual}", expected "${curve}"`);
+    }
+  }
+
+  // 8. UI scale percentages
+  if (!hasDefaultScaleSelector) {
+    errors.push(`styles.css must pair html with html[data-ui-scale="${DEFAULT_UI_SCALE}"]`);
+  }
+  for (const scale of UI_SCALES) {
+    const expectedPct = (UI_SCALE_ROOT_PX[scale] / 16) * 100;
+    const actualPct = scalePercents.get(scale);
+    if (actualPct !== expectedPct) {
+      errors.push(`styles.css html[data-ui-scale="${scale}"] font-size is ${actualPct ?? "<missing>"}%, expected ${expectedPct}%`);
+    }
+  }
+
+  return errors;
+}
+
+function checkContrastPairs(
+  tokens: Readonly<Record<SolidColorToken, string>>,
+  pairs: readonly ContrastPair[],
+): string[] {
+  const errors: string[] = [];
+  for (const pair of pairs) {
+    const fgHex = tokens[pair.fg];
+    const bgHex = tokens[pair.bg];
+    const ratio = contrastRatio(fgHex, bgHex);
+    if (ratio < pair.minRatio) {
+      errors.push(
+        `${pair.fg} (${fgHex}) on ${pair.bg} (${bgHex}) [${pair.scope}]: contrast ${ratio.toFixed(2)}:1 < required ${pair.minRatio}:1`,
+      );
+    }
+  }
+  return errors;
+}
+
+const CSS_HEX_RE = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?![0-9a-f])/gi;
+
+function findCssBareHex(file: string, rawCss: string): ContractHit[] {
+  const css = stripCssComments(rawCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const hits: ContractHit[] = [];
+
+  walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
+    const header = block.header.replace(/\s+/g, " ").trim();
+    if (
+      header === ":root" ||
+      header === "@theme" ||
+      header === "@theme inline" ||
+      header === '[style*="--send"]' ||
+      ancestors.some((a) => a === ":root" || a === "@theme" || a === "@theme inline")
+    ) {
+      return;
+    }
+    for (const decl of block.declarations) {
+      if (decl.prop === "mask-image" || decl.prop === "-webkit-mask-image") continue;
+      const scrubbed = decl.value.replace(/url\([^)]*\)/gi, "");
+      for (const match of scrubbed.matchAll(CSS_HEX_RE)) {
+        hits.push({
+          file,
+          check: "css-bare-hex",
+          line: lineNumberAt(css, decl.offset),
+          detail: `${decl.prop}: ${match[0]} (use a semantic CSS custom property)`,
+        });
+      }
+    }
+  });
+
+  return hits;
+}
+
+function splitCssRadiusTokens(value: string): string[] {
+  const tokens: string[] = [];
+  let cur = "";
+  let depth = 0;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (ch === "(") depth += 1;
+    else if (ch === ")" && depth > 0) depth -= 1;
+    if (depth === 0 && (ch === "/" || /\s/.test(ch))) {
+      if (cur !== "") {
+        tokens.push(cur);
+        cur = "";
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur !== "") tokens.push(cur);
+  return tokens;
+}
+
+const ALLOWED_RADIUS_TOKEN_RE =
+  /^(?:0(?:px)?|9999px|50%|inherit|initial|unset|var\(--radius-(?:xs|sm|tile|panel)\)|var\(--card-inner-radius\)|calc\(var\(--radius-(?:xs|sm|tile|panel)\)[^)]*\))$/i;
+
+function findCssOffScaleRadius(file: string, rawCss: string): ContractHit[] {
+  const css = stripCssComments(rawCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const hits: ContractHit[] = [];
+
+  walkCssBlocks(parsed.blocks, [], (block) => {
+    for (const decl of block.declarations) {
+      if (decl.prop !== "border-radius" && !/^border-[a-z-]+-radius$/.test(decl.prop)) continue;
+      const cleanValue = decl.value.replace(/\s*!important\s*$/i, "").trim();
+      const parts = splitCssRadiusTokens(cleanValue);
+      const invalid = parts.filter((part) => !ALLOWED_RADIUS_TOKEN_RE.test(part));
+      if (invalid.length > 0) {
+        hits.push({
+          file,
+          check: "css-off-scale-radius",
+          line: lineNumberAt(css, decl.offset),
+          detail: `${decl.prop}: ${decl.value} (off-scale token: ${invalid.join(", ")})`,
+        });
+      }
+    }
+  });
+
+  return hits;
+}
+
+const ALLOWED_FONT_VAR_RE = /^var\(--text-(?:xs|minor|body|title)\)$/;
+
+function findCssOffScaleFont(file: string, rawCss: string): ContractHit[] {
+  const css = stripCssComments(rawCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const hits: ContractHit[] = [];
+
+  walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
+    const header = block.header.replace(/\s+/g, " ").trim();
+    const isScaleRoot = header.includes("html[data-ui-scale=");
+    const isCoarseMedia = ancestors.some((a) => /pointer\s*:\s*coarse/i.test(a));
+    for (const decl of block.declarations) {
+      if (decl.prop !== "font-size") continue;
+      const val = decl.value.replace(/\s*!important\s*$/i, "").trim();
+      if (ALLOWED_FONT_VAR_RE.test(val) || val === "inherit") continue;
+      if (isScaleRoot && /^[0-9.]+%$/.test(val)) continue;
+      if (/^[0-9.]+em$/.test(val)) continue;
+      if (isCoarseMedia && val === "max(16px, var(--text-body))") continue;
+      hits.push({
+        file,
+        check: "css-off-scale-font",
+        line: lineNumberAt(css, decl.offset),
+        detail: `font-size: ${decl.value} (use var(--text-xs|minor|body|title))`,
+      });
+    }
+  });
+
+  return hits;
+}
+
+function findCssRawBezier(file: string, rawCss: string): ContractHit[] {
+  const css = stripCssComments(rawCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const hits: ContractHit[] = [];
+  const curveHints = Object.keys(MOTION_EASING)
+    .map((k) => `--ease-${k}`)
+    .join("|");
+
+  walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
+    const header = block.header.replace(/\s+/g, " ").trim();
+    if (header === ":root" || ancestors.includes(":root")) return;
+    for (const decl of block.declarations) {
+      for (const match of decl.value.matchAll(/cubic-bezier\([^)]*\)/gi)) {
+        hits.push({
+          file,
+          check: "css-raw-bezier",
+          line: lineNumberAt(css, decl.offset),
+          detail: `${decl.prop}: ${match[0]} (use var(${curveHints}))`,
+        });
+      }
+    }
+  });
+
+  return hits;
+}
+
+function singleSelectorMatchesTarget(part: string, targetSelector: string): boolean {
+  if (targetSelector === ":root" || targetSelector === "@utility row-selected") {
+    return part === targetSelector;
+  }
+  if (targetSelector === "[data-scrolling]") {
+    return part.includes("[data-scrolling]") || part.includes("::-webkit-scrollbar");
+  }
+  return (
+    part === targetSelector ||
+    part.endsWith(` ${targetSelector}`) ||
+    part.includes(`${targetSelector}:`) ||
+    part.includes(`${targetSelector} `)
+  );
+}
+
+function isCssAlphaAllowed(
+  header: string,
+  ancestors: readonly string[],
+  prop: string,
+  value: string,
+  allowlist: readonly OpticalAlphaEntry[],
+): boolean {
+  const normalized = header.replace(/\s+/g, " ").trim();
+  const parts = normalized.split(",").map((s) => s.trim()).filter(Boolean);
+  const inKeyframes = ancestors.some((a) => /^@(?:-\w+-)?keyframes\b/i.test(a.trim()));
+
+  for (const entry of allowlist) {
+    const matchingTargets = entry.cssTargets.filter((t) => t.properties.includes(prop));
+    if (matchingTargets.length === 0) continue;
+
+    if (inKeyframes && matchingTargets.some((t) => t.selector === "@keyframes")) {
+      return true;
+    }
+
+    const nonKeyframeTargets = matchingTargets.filter((t) => t.selector !== "@keyframes");
+    if (nonKeyframeTargets.length === 0 || parts.length === 0) continue;
+    const allPartsAllowed = parts.every((part) =>
+      nonKeyframeTargets.some((t) => singleSelectorMatchesTarget(part, t.selector)),
+    );
+    if (!allPartsAllowed) continue;
+
+    if (entry.kind === "transient-visibility" && prop === "opacity") {
+      const numeric = Number(value.trim());
+      if (numeric !== 0 && numeric !== 1) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function hasTransparentColorMix(value: string): boolean {
+  const lower = value.toLowerCase();
+  let start = lower.indexOf("color-mix(");
+  while (start !== -1) {
+    let depth = 0;
+    let end = start + "color-mix(".length;
+    depth = 1;
+    while (end < lower.length && depth > 0) {
+      if (lower[end] === "(") depth += 1;
+      else if (lower[end] === ")") depth -= 1;
+      end += 1;
+    }
+    if (/\btransparent\b/.test(lower.slice(start, end))) return true;
+    start = lower.indexOf("color-mix(", end);
+  }
+  return false;
+}
+
+const CSS_ALPHA_VALUE_RE = /(?:rgba|hsla)\s*\(|(?:rgb|hsl)\s*\([^)]*\//i;
+
+function findCssDisallowedAlpha(
+  file: string,
+  rawCss: string,
+  allowlist: readonly OpticalAlphaEntry[],
+): ContractHit[] {
+  const css = stripCssComments(rawCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const hits: ContractHit[] = [];
+
+  walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
+    for (const decl of block.declarations) {
+      const cleanVal = decl.value.replace(/\s*!important\s*$/i, "").trim();
+      const isNonOneOpacity = decl.prop === "opacity" && Number(cleanVal) !== 1;
+      const hasAlphaColor = CSS_ALPHA_VALUE_RE.test(cleanVal) || hasTransparentColorMix(cleanVal);
+      if (!isNonOneOpacity && !hasAlphaColor) continue;
+      if (isCssAlphaAllowed(block.header, ancestors, decl.prop, cleanVal, allowlist)) continue;
+      hits.push({
+        file,
+        check: "css-disallowed-alpha",
+        line: lineNumberAt(css, decl.offset),
+        detail: `${block.header.replace(/\s+/g, " ").trim()} { ${decl.prop}: ${decl.value} }`,
+      });
+    }
+  });
+
+  return hits;
+}
+
+const TSX_OPACITY_UTILITY_RE = /(?:^|[\s"'`!])((?:[^\s"'`!]+:)*opacity-(?!100\b)\d+)(?=$|[\s"'`])/g;
+const TSX_COLOR_ALPHA_SLASH_RE =
+  /(?:^|[\s"'`!])((?:[^\s"'`!]+:)*(?:bg|text|border|ring|fill|stroke|outline|divide|decoration)-[a-z0-9-]+?\/\d+)(?=$|[\s"'`])/g;
+const TSX_ARBITRARY_ALPHA_CLASS_RE =
+  /(?:^|[\s"'`!])((?:[^\s"'`!]+:)*(?:bg|text|border|ring|fill|stroke|outline|divide|shadow|decoration)-\[[^\]]*(?:rgba?\([^\]/]*\/|hsla?\([^\]/]*\/|rgba\(|hsla\()[^\]]*\])(?=$|[\s"'`])/gi;
+const TSX_INLINE_CSS_ALPHA_RE = /\b(?:rgba|hsla)\s*\(|\b(?:rgb|hsl)\s*\([^)]*\//gi;
+const OPACITY_STYLE_PROPS = new Set(["opacity", "fillOpacity", "strokeOpacity", "stopOpacity"]);
+
+function allowedTsxTokensForFile(file: string, allowlist: readonly OpticalAlphaEntry[]): Set<string> {
+  const normalized = file.replaceAll("\\", "/");
+  const out = new Set<string>();
+  for (const entry of allowlist) {
+    for (const target of entry.tsxTargets) {
+      if (target.file === normalized) {
+        for (const tok of target.tokens) out.add(tok);
+      }
+    }
+  }
+  return out;
+}
+
+function numericLiteralValue(node: unknown): number | null {
+  const expr = unwrapExpression(node);
+  if (!expr) return null;
+  if (expr.type === "Literal" && typeof expr.value === "number") return expr.value;
+  if (expr.type === "Literal" && typeof expr.value === "string") {
+    const parsed = Number(expr.value.trim());
+    return Number.isFinite(parsed) && expr.value.trim() !== "" ? parsed : null;
+  }
+  if (expr.type === "UnaryExpression" && (expr.operator === "+" || expr.operator === "-")) {
+    const inner = numericLiteralValue(expr.argument);
+    return inner === null ? null : expr.operator === "-" ? -inner : inner;
+  }
+  return null;
+}
+
+function scanStringForTsxAlpha(
+  file: string,
+  text: string,
+  line: number,
+  allowedTokens: ReadonlySet<string>,
+  hits: ContractHit[],
+): void {
+  const matchedSpans: string[] = [];
+  for (const regex of [TSX_OPACITY_UTILITY_RE, TSX_COLOR_ALPHA_SLASH_RE, TSX_ARBITRARY_ALPHA_CLASS_RE]) {
+    regex.lastIndex = 0;
+    for (const match of text.matchAll(regex)) {
+      const token = match[1]!;
+      matchedSpans.push(token);
+      if (allowedTokens.has(token)) continue;
+      hits.push({ file, check: "tsx-disallowed-alpha", line, detail: token });
+    }
+  }
+  let remainder = text;
+  for (const span of matchedSpans) remainder = remainder.replace(span, " ");
+  TSX_INLINE_CSS_ALPHA_RE.lastIndex = 0;
+  for (const match of remainder.matchAll(TSX_INLINE_CSS_ALPHA_RE)) {
+    const snippet = match[0]!;
+    if (allowedTokens.has(snippet)) continue;
+    hits.push({ file, check: "tsx-disallowed-alpha", line, detail: snippet });
+  }
+  if (hasTransparentColorMix(remainder)) {
+    hits.push({ file, check: "tsx-disallowed-alpha", line, detail: "color-mix(... transparent)" });
+  }
+}
+
+function findTsxDisallowedAlpha(
+  file: string,
+  source: string,
+  allowlist: readonly OpticalAlphaEntry[],
+): ContractHit[] {
+  const { program, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
+  const allowedTokens = allowedTsxTokensForFile(file, allowlist);
+  const hits: ContractHit[] = [];
+
+  const visit = (raw: unknown): void => {
+    if (Array.isArray(raw)) {
+      for (const item of raw) visit(item);
+      return;
+    }
+    if (!isAstNode(raw)) return;
+    if (AST_EXPRESSION_WRAPPERS.has(raw.type)) {
+      visit(raw.expression);
+      return;
+    }
+
+    if (raw.type === "JSXAttribute" && isAstNode(raw.name) && typeof raw.name.name === "string" && OPACITY_STYLE_PROPS.has(raw.name.name)) {
+      const val = raw.value as AstNode | null;
+      const inner = val?.type === "JSXExpressionContainer" ? val.expression : val;
+      const num = numericLiteralValue(inner);
+      if (num !== null && num !== 1) {
+        hits.push({
+          file,
+          check: "tsx-disallowed-alpha",
+          line: lineNumberAt(source, raw.start),
+          detail: `${raw.name.name}={${num}}`,
+        });
+      }
+      return;
+    }
+
+    if (raw.type === "Property" || raw.type === "ObjectProperty") {
+      const key = objectPropertyKeyName(raw);
+      if (key !== null && OPACITY_STYLE_PROPS.has(key)) {
+        const num = numericLiteralValue(raw.value);
+        if (num !== null && num !== 1) {
+          hits.push({
+            file,
+            check: "tsx-disallowed-alpha",
+            line: lineNumberAt(source, raw.start),
+            detail: `${key}: ${num}`,
+          });
+          return;
+        }
+      }
+    }
+
+    if (raw.type === "BinaryExpression" && raw.operator === "+") {
+      const combined = staticStringValue(raw);
+      if (combined !== null) {
+        scanStringForTsxAlpha(file, combined, lineNumberAt(source, raw.start), allowedTokens, hits);
+        return;
+      }
+    }
+
+    if (raw.type === "Literal" && typeof raw.value === "string") {
+      scanStringForTsxAlpha(file, raw.value, lineNumberAt(source, raw.start), allowedTokens, hits);
+      return;
+    }
+
+    if (raw.type === "TemplateLiteral") {
+      const combined = staticStringValue(raw);
+      if (combined !== null) {
+        scanStringForTsxAlpha(file, combined, lineNumberAt(source, raw.start), allowedTokens, hits);
+        return;
+      }
+      for (const q of (raw.quasis as unknown[] | undefined) ?? []) {
+        const chunk = templateElementText(q);
+        if (chunk !== null && isAstNode(q)) {
+          scanStringForTsxAlpha(file, chunk, lineNumberAt(source, q.start), allowedTokens, hits);
+        }
+      }
+      for (const expr of (raw.expressions as unknown[] | undefined) ?? []) visit(expr);
+      return;
+    }
+
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === "type" || k === "start" || k === "end") continue;
+      visit(v);
+    }
+  };
+
+  visit(program);
+  return hits;
+}
+
+const TSX_BARE_HEX_RE = /(?<![A-Za-z0-9_/])#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})(?![0-9a-fA-Z_-])/gi;
+
+function findTsxBareHex(file: string, source: string): ContractHit[] {
+  const normalized = file.replaceAll("\\", "/");
+  if (STATIC_HEX_DATA_FILES.has(normalized)) return [];
+  const { program, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
+  const hits: ContractHit[] = [];
+
+  const scanText = (text: string, line: number): void => {
+    TSX_BARE_HEX_RE.lastIndex = 0;
+    for (const match of text.matchAll(TSX_BARE_HEX_RE)) {
+      hits.push({ file: normalized, check: "tsx-bare-hex", line, detail: match[0]! });
+    }
+  };
+
+  const visit = (raw: unknown): void => {
+    if (Array.isArray(raw)) {
+      for (const item of raw) visit(item);
+      return;
+    }
+    if (!isAstNode(raw)) return;
+    if (AST_EXPRESSION_WRAPPERS.has(raw.type)) {
+      visit(raw.expression);
+      return;
+    }
+    if (raw.type === "ImportDeclaration" || raw.type === "ExportAllDeclaration") return;
+    if (raw.type === "BinaryExpression" && raw.operator === "+") {
+      const combined = staticStringValue(raw);
+      if (combined !== null) {
+        scanText(combined, lineNumberAt(source, raw.start));
+        return;
+      }
+    }
+    if (raw.type === "Literal" && typeof raw.value === "string") {
+      scanText(raw.value, lineNumberAt(source, raw.start));
+      return;
+    }
+    if (raw.type === "TemplateLiteral") {
+      const combined = staticStringValue(raw);
+      if (combined !== null) {
+        scanText(combined, lineNumberAt(source, raw.start));
+        return;
+      }
+      for (const q of (raw.quasis as unknown[] | undefined) ?? []) {
+        const chunk = templateElementText(q);
+        if (chunk !== null && isAstNode(q)) scanText(chunk, lineNumberAt(source, q.start));
+      }
+      for (const expr of (raw.expressions as unknown[] | undefined) ?? []) visit(expr);
+      return;
+    }
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === "type" || k === "start" || k === "end") continue;
+      visit(v);
+    }
+  };
+
+  visit(program);
+  return hits;
+}
+
+function evaluateRatchet(
+  hits: readonly ContractHit[],
+  baseline: Readonly<Record<string, number>>,
+  fileExists: (repoRelPath: string) => boolean,
+): string[] {
+  const errors: string[] = [];
+  const grouped = new Map<string, ContractHit[]>();
+
+  for (const hit of hits) {
+    const key = `${hit.file}#${hit.check}`;
+    const list = grouped.get(key) ?? [];
+    list.push(hit);
+    grouped.set(key, list);
+  }
+
+  for (const [key, cap] of Object.entries(baseline)) {
+    if (!Number.isInteger(cap) || cap <= 0) {
+      errors.push(`baseline key "${key}" has invalid cap ${String(cap)} (must be a positive integer; remove zero entries)`);
+    }
+    const [filePath] = key.split("#");
+    if (!filePath || !fileExists(filePath)) {
+      errors.push(`baseline key "${key}" references missing file "${filePath ?? ""}"`);
+    }
+  }
+
+  for (const [key, list] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const allowed = baseline[key] ?? 0;
+    if (list.length > allowed) {
+      const sample = list
+        .slice(0, 6)
+        .map((h) => `L${h.line}:${h.detail}`)
+        .join(", ");
+      const extra = list.length > 6 ? ` (+${list.length - 6} more)` : "";
+      errors.push(`${key}: found ${list.length} > allowed ${allowed} [${sample}${extra}]`);
+    }
+  }
+
+  return errors;
+}
+
+describe("UI TypeScript contract and enforcement guards", () => {
+  const stylesCss = readFileSync(join(WEB_DIR, "styles.css"), "utf8");
+  const limitsSource = readFileSync(join(WEB_DIR, "limits.ts"), "utf8");
+  const swiftSource = readFileSync(join(REPO_ROOT, "apps/macos/MainWindowController.swift"), "utf8");
+  const webFiles = collectWebProductionFiles(WEB_DIR);
+  const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Record<string, number>;
+
+  it("keeps ui-tokens.ts and ui-rules.ts structurally complete, valid, and free of scarlet hexes", () => {
+    expect(UI_SCALES).toEqual(["sm", "md", "lg", "xl"]);
+    expect(Object.keys(UI_SCALE_LABELS)).toEqual([...UI_SCALES]);
+    expect(FONT_WEIGHTS).toEqual([400, 500, 600]);
+    expect(STROKE_PX.hairline).toBe(1);
+    expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(6);
+
+    const scarletSet = new Set(FORBIDDEN_SCARLET_HEXES.map((h) => h.toLowerCase()));
+    for (const [token, hex] of Object.entries(SOLID_COLOR_TOKENS)) {
+      expect(hex, token).toMatch(/^#[0-9a-f]{6}$/);
+      expect(scarletSet.has(hex.slice(1).toLowerCase()), `${token} must not be scarlet`).toBe(false);
+    }
+
+    expect(OPTICAL_ALPHA_ALLOWLIST.map((e) => e.id)).toEqual([
+      "wood-surface-overlays",
+      "elevation-shadows",
+      "modal-drawer-scrim",
+      "scroll-mask-and-scrollbar",
+      "transient-visibility",
+    ]);
+
+    expect(UI_RULES.length).toBeGreaterThanOrEqual(13);
+    expect(UI_RULE_ID_SET.size).toBe(UI_RULE_IDS.length);
+    for (const rule of UI_RULES as readonly UiRule[]) {
+      expect(rule.id).toMatch(/^ui:[a-z][a-z0-9-]*$/);
+      expect(rule.rule.trim().length).toBeGreaterThan(0);
+      expect(rule.whenToUse.length).toBeGreaterThan(0);
+      expect(rule.neverUse.length).toBeGreaterThan(0);
+      expect(rule.enforcedBy.length).toBeGreaterThan(0);
+    }
+    expect(CONTAINMENT_MATRIX.length).toBe(7);
+    expect(ACTION_HIERARCHY.length).toBe(6);
+    expect(INTERACTION_STATES.length).toBe(8);
+    expect(CONFIRMATION_TIERS.map((t) => t.tier)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("Check 1: styles.css :root, @theme, scale percentages, limits.ts, and MainWindowController.swift match ui-tokens.ts bidirectionally", () => {
+    expect(checkCssTokenSync(stylesCss, limitsSource, swiftSource)).toEqual([]);
+  });
+
+  it("Check 2: every CONTRAST_PAIRS combination in SOLID_COLOR_TOKENS meets its WCAG contrast ratio", () => {
+    expect(checkContrastPairs(SOLID_COLOR_TOKENS, CONTRAST_PAIRS)).toEqual([]);
+  });
+
+  it("Checks 3-8: enforces bare hex, off-scale radius, off-scale font, raw bezier, and non-allowlisted alpha/opacity against decreasing per-file caps", () => {
+    const hits: ContractHit[] = [
+      ...findCssBareHex("src/web/styles.css", stylesCss),
+      ...findCssOffScaleRadius("src/web/styles.css", stylesCss),
+      ...findCssOffScaleFont("src/web/styles.css", stylesCss),
+      ...findCssRawBezier("src/web/styles.css", stylesCss),
+      ...findCssDisallowedAlpha("src/web/styles.css", stylesCss, OPTICAL_ALPHA_ALLOWLIST),
+    ];
+
+    for (const absPath of webFiles) {
+      const rel = relative(REPO_ROOT, absPath).replaceAll("\\", "/");
+      const src = readFileSync(absPath, "utf8");
+      hits.push(...findTsxDisallowedAlpha(rel, src, OPTICAL_ALPHA_ALLOWLIST));
+      hits.push(...findTsxBareHex(rel, src));
+    }
+
+    expect(evaluateRatchet(hits, baseline, (rel) => existsSync(resolve(REPO_ROOT, rel)))).toEqual([]);
+  });
+
+  describe("isolated negative controls", () => {
+    it("Check 1 negative control: catches drifted :root hex, extra undocumented :root hex, wrong @theme radius/font, wrong motion, wrong scale %, and Swift/limits mismatch", () => {
+      const mutatedCss = stylesCss
+        .replace("--danger: #9c3b2e;", "--danger: #9c3b2f;\n  --undocumented-hex: #112233;")
+        .replace("--radius-sm: 8px;", "--radius-sm: 6px;")
+        .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;")
+        .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
+        .replace("font-size: 128.125%;", "font-size: 130%;");
+      const mutatedLimits = limitsSource.replace(/SHELL_FRAME_PX = [^;]+;/, "SHELL_FRAME_PX = 9;");
+      const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 40", "webTopBarHeight: CGFloat = 44");
+
+      const errs = checkCssTokenSync(mutatedCss, mutatedLimits, mutatedSwift);
+      expect(errs).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("--danger"),
+          expect.stringContaining("--undocumented-hex"),
+          expect.stringContaining("--radius-sm"),
+          expect.stringContaining("--text-body"),
+          expect.stringContaining("--motion-press"),
+          expect.stringContaining('html[data-ui-scale="xl"]'),
+          expect.stringContaining("SHELL_FRAME_PX"),
+          expect.stringContaining("webTopBarHeight"),
+        ]),
+      );
+    });
+
+    it("Check 2 negative control: catches a contrast pair below its required WCAG threshold", () => {
+      const bad = checkContrastPairs(SOLID_COLOR_TOKENS, [
+        { fg: "--send-disabled-ink", bg: "--background", minRatio: 4.5, scope: "text" },
+      ]);
+      expect(bad).toHaveLength(1);
+      expect(bad[0]).toContain("--send-disabled-ink");
+    });
+
+    it("Check 3 negative control: catches bare hex outside :root/@theme while allowing :root and mask-image", () => {
+      const ok = `
+        :root { --background: #ffffff; }
+        .mask { mask-image: linear-gradient(to bottom, #000, transparent); }
+      `;
+      expect(findCssBareHex("ok.css", ok)).toEqual([]);
+
+      const bad = `.card { color: #333; border-color: #efeae2; }`;
+      expect(findCssBareHex("bad.css", bad).map((h) => h.detail)).toEqual([
+        expect.stringContaining("#333"),
+        expect.stringContaining("#efeae2"),
+      ]);
+    });
+
+    it("Check 4 negative control: catches off-scale border-radius while allowing radius tokens, 0, 9999px, and 50%", () => {
+      const ok = `
+        .ok {
+          border-radius: var(--radius-sm);
+          border-top-left-radius: var(--card-inner-radius);
+          border-end-end-radius: 0;
+        }
+        .pill { border-radius: 9999px; }
+        .dot { border-radius: 50%; }
+      `;
+      expect(findCssOffScaleRadius("ok.css", ok)).toEqual([]);
+
+      const bad = `
+        .a { border-radius: 6px; }
+        .b { border-top-right-radius: 3px; }
+        .c { border-radius: 10px 0 0 10px; }
+      `;
+      expect(findCssOffScaleRadius("bad.css", bad).map((h) => h.line)).toEqual([2, 3, 4]);
+    });
+
+    it("Check 5 negative control: catches raw font-size while allowing text tokens, scale percentages, relative em, and coarse input floor", () => {
+      const ok = `
+        html[data-ui-scale="sm"] { font-size: 100%; }
+        .ok { font-size: var(--text-minor); }
+        code { font-size: 0.88em; }
+        @media (pointer: coarse) { input { font-size: max(16px, var(--text-body)); } }
+      `;
+      expect(findCssOffScaleFont("ok.css", ok)).toEqual([]);
+
+      const bad = `
+        .a { font-size: 0.75rem; }
+        .b { font-size: 13px; }
+      `;
+      expect(findCssOffScaleFont("bad.css", bad).map((h) => h.line)).toEqual([2, 3]);
+    });
+
+    it("Check 6 negative control: catches raw cubic-bezier outside :root while allowing :root token definitions", () => {
+      const ok = `
+        :root { --ease-standard: cubic-bezier(0.4, 0, 0.2, 1); }
+        .ok { transition: opacity var(--motion-press) var(--ease-standard); }
+      `;
+      expect(findCssRawBezier("ok.css", ok)).toEqual([]);
+
+      const bad = `.bad { animation: pop 240ms cubic-bezier(0.3, 1.5, 0.6, 1); }`;
+      expect(findCssRawBezier("bad.css", bad)).toHaveLength(1);
+    });
+
+    it("Check 7a negative control: catches non-allowlisted CSS alpha, warm hairlines on :root, intermediate resting opacity, and transparent color-mix", () => {
+      const ok = `
+        :root {
+          --topbar-field: rgb(255 244 228 / 0.12);
+          --shadow-dialog: 0 2px 6px rgb(28 25 23 / 0.08);
+        }
+        .wood-rings { --border: rgb(255 244 228 / 0.12); }
+        .drawer-scrim::before { background-color: rgb(28 25 23 / 0.3); }
+        .side-chat-trigger-label { opacity: 0; }
+        @keyframes fade-in { from { opacity: 0.15; } to { opacity: 1; } }
+      `;
+      expect(findCssDisallowedAlpha("ok.css", ok, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
+
+      const bad = `
+        :root { --border: rgb(110 74 0 / 0.14); }
+        .btn:disabled { opacity: 0.5; }
+        .markdown a { text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent); }
+        .side-chat-trigger-label { opacity: 0.5; }
+        .card { background: rgba(0, 0, 0, 0.4); }
+      `;
+      expect(findCssDisallowedAlpha("bad.css", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual([2, 3, 4, 5, 6]);
+    });
+
+    it("Check 7b negative control: catches TSX opacity/alpha utilities, inline style/JSX opacity, and wrapped AST expressions while honoring exact allowlist", () => {
+      const allowedDialog = `export const Overlay = () => <div className="top-0 bg-[rgb(28_25_23_/_0.3)]" />;`;
+      expect(findTsxDisallowedAlpha("src/web/ui/dialog.tsx", allowedDialog, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
+
+      const allowedInput = `export const Hidden = () => <textarea className="opacity-0" />;`;
+      expect(findTsxDisallowedAlpha("src/web/components/ConnectingTerminalInput.tsx", allowedInput, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
+
+      const bad = `
+        export const A = () => <button className={("disabled:opacity-50" as string)} />;
+        export const B = () => <div className={("bg-black/55" satisfies string)} />;
+        export const C = () => <div className={"bg-" + "background/90"} />;
+        export const D = () => <svg><circle fillOpacity={(0.4 as number)} /></svg>;
+        export const E = () => <div style={{ ["opacity" as const]: (0.5 as number) }} />;
+        export const F = () => <div style={{ backgroundColor: ("rgba(28, 25, 23, 0.5)" as const) }} />;
+        export const G = () => <div className="bg-[rgb(28_25_23_/_0.3)]" />;
+        export const H = () => <div className="[&_[data-slot=avatar]]:opacity-50" />;
+        export const I = () => <div style={{ color: "color-mix(in srgb, var(--link) 40%, transparent)" }} />;
+        export const J = () => <div className={(("opacity-0")!)} />;
+        export const K = () => <div style={{ opacity: ((0.3 as number)!) }} />;
+        export const L = () => <div className={((cn as <T>(x: T) => string)<string>)("opacity-40")} />;
+      `;
+      expect(findTsxDisallowedAlpha("src/web/components/Sample.tsx", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual([
+        2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+    });
+
+    it("Check 8 negative control: catches bare hex literals in TSX including wrapped and concatenated expressions while ignoring hash routes", () => {
+      const ok = `
+        export const Link = () => <a href="#/pm/123" className="border-border bg-background" />;
+      `;
+      expect(findTsxBareHex("src/web/components/Ok.tsx", ok)).toEqual([]);
+
+      const bad = `
+        export const A = () => <div className={("border-[#efeae2]" as string)} />;
+        export const B = () => <svg><circle fill={"#5a" + "8c6c"} /></svg>;
+        export const C = () => <div style={{ color: ("#fff" satisfies string) }} />;
+      `;
+      expect(findTsxBareHex("src/web/components/Bad.tsx", bad).map((h) => h.line)).toEqual([2, 3, 4]);
+    });
+
+    it("Ratchet negative control: fails when found exceeds cap or baseline has stale/invalid entries, passes when found is at or below cap", () => {
+      const hits: ContractHit[] = [
+        { file: "src/web/a.tsx", check: "tsx-bare-hex", line: 10, detail: "#111" },
+        { file: "src/web/a.tsx", check: "tsx-bare-hex", line: 12, detail: "#222" },
+      ];
+      expect(evaluateRatchet(hits, { "src/web/a.tsx#tsx-bare-hex": 2 }, () => true)).toEqual([]);
+      expect(evaluateRatchet(hits, { "src/web/a.tsx#tsx-bare-hex": 3 }, () => true)).toEqual([]);
+      expect(evaluateRatchet(hits, { "src/web/a.tsx#tsx-bare-hex": 1 }, () => true)).toEqual([
+        expect.stringContaining("found 2 > allowed 1"),
+      ]);
+      expect(evaluateRatchet(hits, {}, () => true)).toEqual([
+        expect.stringContaining("found 2 > allowed 0"),
+      ]);
+      expect(evaluateRatchet([], { "src/web/gone.tsx#tsx-bare-hex": 1 }, () => false)).toEqual([
+        expect.stringContaining("missing file"),
+      ]);
+      expect(evaluateRatchet([], { "src/web/a.tsx#tsx-bare-hex": 0 }, () => true)).toEqual([
+        expect.stringContaining("invalid cap 0"),
+      ]);
+    });
+  });
+});

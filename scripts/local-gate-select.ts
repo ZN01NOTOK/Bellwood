@@ -70,6 +70,17 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     exclude: ["**/*.test.tsx"],
   },
   {
+    testFile: "src/web/ui-contract.test.ts",
+    include: [
+      "src/web/**",
+      "src/shared/ui-tokens.ts",
+      "src/shared/ui-rules.ts",
+      "test/ui-polish/**",
+      "apps/macos/MainWindowController.swift",
+    ],
+    exclude: ["**/*.test.ts", "**/*.test.tsx"],
+  },
+  {
     testFile: "src/web/motion.test.tsx",
     include: ["src/web/components/Conversation.tsx", "src/web/components/WorkerConversation.tsx"],
   },

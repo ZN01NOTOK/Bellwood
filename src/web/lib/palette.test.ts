@@ -2,10 +2,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { JELLY_COLOR_IDS, jellyColorOf } from "../../shared/slimes.ts";
+import { CONTRAST_PAIRS, SOLID_COLOR_TOKENS } from "../../shared/ui-tokens.ts";
 import { WORK_STATUS_META, type WorkStatus } from "../work-status.ts";
 import { accentStyleOf, avatarTileFillOf, CHART_CATEGORY_COLORS, contrastRatio, ROUTER_SEND_COLORS, sendColorsOf } from "./palette.ts";
 
-const WHITE = "#ffffff";
+const WHITE = SOLID_COLOR_TOKENS["--background"];
 
 /** 全部颜色（20 种水果原色 + 新加的），每种带上名字。 */
 const PALETTE = JELLY_COLOR_IDS.map((id) => ({ name: id, ...jellyColorOf(id) }));
@@ -174,12 +175,13 @@ describe("zone palette and contrast (styles.css, docs/ui-standard.md sections 2.
 
   it("keeps muted brick --danger readable on white, paper, and all opaque destructive button surfaces", () => {
     const danger = token("danger");
-    expect(danger).toBe("#9c3b2e");
-    expect(token("danger-soft")).toBe("#f6ebe7");
-    expect(contrastRatio(danger, WHITE)).toBeGreaterThanOrEqual(6.4);
-    expect(contrastRatio(danger, token("panel"))).toBeGreaterThanOrEqual(4.5);
-    for (const surface of ["danger-soft", "danger-hover", "danger-press"] as const) {
-      expect(contrastRatio(danger, token(surface)), surface).toBeGreaterThanOrEqual(4.5);
+    expect(danger).toBe(SOLID_COLOR_TOKENS["--danger"]);
+    expect(token("danger-soft")).toBe(SOLID_COLOR_TOKENS["--danger-soft"]);
+    for (const pair of CONTRAST_PAIRS) {
+      expect(
+        contrastRatio(SOLID_COLOR_TOKENS[pair.fg], SOLID_COLOR_TOKENS[pair.bg]),
+        `${pair.fg} on ${pair.bg}`,
+      ).toBeGreaterThanOrEqual(pair.minRatio);
     }
   });
 });

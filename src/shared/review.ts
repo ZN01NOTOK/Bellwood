@@ -102,6 +102,10 @@ export const REVIEW_PRE_PUSH_HOOK = `#!/bin/sh
 echo "审查步骤只查不修：不能推送。发现的问题写进汇报，修复由项目经理另派 Worker。" >&2
 exit 1
 `;
+export const READONLY_PRE_PUSH_HOOK = `#!/bin/sh
+echo "只读 Worker 不能推送：请只做查证与汇报，不要修改或推送远端分支。" >&2
+exit 1
+`;
 
 export function reviewPushGuardEnv(hooksDir: string, inherited: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const count = Number.parseInt(inherited.GIT_CONFIG_COUNT ?? "", 10);

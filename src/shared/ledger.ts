@@ -217,7 +217,10 @@ export interface WorktreeTask {
   sessionId: SessionId;
   repo: string;
   worktreePath: string;
-  checkout: { kind: "branch"; branch: string; base?: string; expected?: string } | { kind: "review"; branch: string; expected?: string };
+  checkout:
+    | { kind: "branch"; branch: string; base?: string; expected?: string }
+    | { kind: "review"; branch: string; expected?: string }
+    | { kind: "detached"; base?: string; expected?: string };
   status: WorkerStatus;
   setupCommand: string | null;
 }

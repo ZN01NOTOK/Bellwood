@@ -139,4 +139,33 @@ describe("审查目录与禁推（真 git）", () => {
       `origin 上的分支 ${IMPL} 从 ${snapshot.sha.slice(0, 12)} 变成了 ${sneaky.slice(0, 12)}`,
     ]);
   });
+
+  it("非审查只读 Worker 注入 READONLY_PRE_PUSH_HOOK 禁推（不含审查步骤措辞），远端不变", async () => {
+    const dataDir = join(root, "data-ro");
+    const launchDir = join(dataDir, "state", "launch");
+    const sessionTmpDir = join(dataDir, "session-tmp");
+    mkdirSync(launchDir, { recursive: true });
+    mkdirSync(sessionTmpDir, { recursive: true });
+    const prepare = createLaunchPreparer({
+      sessionTmp: { allocate: () => sessionTmpDir },
+      launchDir,
+      dataDir,
+      stateDir: join(dataDir, "state"),
+      osSandboxed: true,
+      worktreesDir: join(dataDir, "worktrees"),
+      getLaunchContext: () => workerContext({ worktreePath: reviewDir, branch: null, readonly: true }),
+      tokens: { issue: () => "t" },
+      hubSock: join(dataDir, "run", "hub.sock"),
+      hubBinDir: join(dataDir, "run", "bin"),
+    });
+    const files = await prepare({ id: 10, role: "worker", vendor: "claude", cwd: reviewDir, addDirs: [] } as unknown as AgentSessionRow);
+    expect(files.env).toMatchObject({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath" });
+    writeFileSync(join(reviewDir, "fix.txt"), "ro attempt\n");
+    git(reviewDir, "commit", "-am", "ro attempt");
+    const pushed = pushAs(files.env, "origin", "HEAD:refs/heads/ro-push-attempt");
+    expect(pushed.status).not.toBe(0);
+    expect(pushed.stderr).toContain("只读 Worker 不能推送");
+    expect(pushed.stderr).not.toContain("审查步骤");
+    expect(await remoteBranchHead(repo, "ro-push-attempt")).toEqual({ name: "origin", sha: null });
+  });
 });

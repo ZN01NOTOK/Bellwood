@@ -20,6 +20,11 @@ export function createWorktreePlacementResolver(deps: {
 }) {
   const { db, dataDir, worktreesDir, stateDir, env, log } = deps;
   return async ({ workerId, sessionId, repo, worktreePath }: { workerId: number; sessionId: number; repo: string; worktreePath: string }) => {
+    const workerRow = db.get<{ project_id: number | null; readonly: number }>(
+      "SELECT project_id, readonly FROM workers WHERE id = ?",
+      workerId,
+    );
+    const isReadonly = workerRow?.readonly === 1;
     let targetPath = worktreePath;
     if (isPathInsideOrEqual(worktreesDir, worktreePath)) {
       const selected = await selectWorktreeRootForProject({
@@ -33,12 +38,11 @@ export function createWorktreePlacementResolver(deps: {
           : {}),
       });
       if (normalizePathForComparison(selected.root) !== normalizePathForComparison(worktreesDir)) {
-        const projectRow = db.get<{ project_id: number | null }>("SELECT project_id FROM workers WHERE id = ?", workerId);
-        if (projectRow?.project_id != null) {
-          const actualProjDir = projectWorktreesDir(selected.root, projectRow.project_id);
-          const defaultProjDir = projectWorktreesDir(worktreesDir, projectRow.project_id);
+        if (workerRow?.project_id != null) {
+          const actualProjDir = projectWorktreesDir(selected.root, workerRow.project_id);
+          const defaultProjDir = projectWorktreesDir(worktreesDir, workerRow.project_id);
           ensureProjectWorktreeBridge(defaultProjDir, actualProjDir);
-          targetPath = workerWorktreePath(selected.root, projectRow.project_id, workerId);
+          targetPath = workerWorktreePath(selected.root, workerRow.project_id, workerId);
           const nowMs = Date.now();
           db.run("UPDATE workers SET worktree_path = ?, updated_at = ? WHERE id = ?", targetPath, nowMs, workerId);
           db.run("UPDATE agent_sessions SET cwd = ?, updated_at = ? WHERE id = ?", targetPath, nowMs, sessionId);
@@ -51,7 +55,10 @@ export function createWorktreePlacementResolver(deps: {
         mkdirSync(wtDir, { recursive: true });
         if (process.platform === "win32") {
           await ensureWin32ProtectedRootAcl(stateDir, dataDir, { env });
-          await allowWin32WorkerWorktreeAcl(stateDir, workerId, wtDir, { env });
+          // Read-only worktrees keep the inherited FusaWorker write deny so the fallback sandbox cannot modify them.
+          if (!isReadonly) {
+            await allowWin32WorkerWorktreeAcl(stateDir, workerId, wtDir, { env });
+          }
         }
       },
     };

@@ -263,6 +263,7 @@ export type BoundaryPlatform = SandboxPlatform | "other";
 
 export type SandboxBoundary =
   | { readonly kind: "outer_os_sandbox"; readonly mode: "normal" | "readonly"; readonly platform: BoundaryPlatform }
+  | { readonly kind: "win32_fusa_fallback" }
   | { readonly kind: "vendor_native_readonly" }
   | { readonly kind: "outer_sandbox_disabled_by_approval" }
   | { readonly kind: "host_unsandboxed"; readonly readonly: boolean };
@@ -273,7 +274,7 @@ export type CapabilitiesBoundary =
   | { readonly mode: "custom"; readonly mounted: readonly CapabilityKey[]; readonly blocked: readonly CapabilityKey[] };
 
 export interface RuntimeWorkspaceBoundary {
-  readonly kind: "worktree" | "main" | "review";
+  readonly kind: "worktree" | "main" | "review" | "detached_readonly";
   readonly cwd: string;
   readonly mainFolder: string | null;
   readonly writableAddDirs: readonly string[];
@@ -310,6 +311,7 @@ export function deriveSandboxBoundary(input: SandboxBoundaryInput): SandboxBound
     });
     if (!check.ok) return { kind: "host_unsandboxed", readonly: true };
     if (check.enforcement === "vendor_native") return { kind: "vendor_native_readonly" };
+    if (check.enforcement === "win32_fusa_fallback") return { kind: "win32_fusa_fallback" };
     return { kind: "outer_os_sandbox", mode: "readonly", platform };
   }
   if (input.outerSandbox === "vendor_only") {
@@ -333,6 +335,9 @@ export function deriveCapabilitiesBoundary(
 }
 
 function sandboxPlatformLimitLine(sandbox: SandboxBoundary): string | null {
+  if (sandbox.kind === "win32_fusa_fallback") {
+    return "- 沙箱限制（Windows）：当前宿主机未启用 MXC ProcessContainer 全盘只读容器，已降级为 `fusa-run.exe` 受限令牌与 ACL 隔离，并叠加工具层只读拦截与禁推钩子。";
+  }
   if (sandbox.kind !== "outer_os_sandbox") return null;
   switch (sandbox.platform) {
     case "darwin":
@@ -376,6 +381,12 @@ function runtimeWriteBoundaryLine(workspace: RuntimeWorkspaceBoundary | undefine
   if (sandbox.kind === "outer_os_sandbox" && sandbox.mode === "readonly") {
     return "- 写入限制：全盘只读（OS 沙箱强制），仅会话临时目录可写；具备写入或破坏性的外部工具与 MCP 调用会被拦截。";
   }
+  if (sandbox.kind === "win32_fusa_fallback") {
+    const hasDisposableWorktree = workspace?.kind === "detached_readonly" || workspace?.kind === "review";
+    return hasDisposableWorktree
+      ? `- 写入限制：当前在 Windows \`fusa-run.exe\` 写保护 + 一次性 detached worktree + 厂商工具层只读拦截下运行（非全盘 MXC 内核只读）；${PRODUCT_NAME} 数据目录与当前 worktree 均由系统 ACL 禁写，仅会话临时目录可写，请勿通过 shell 改写项目主目录或宿主文件。`
+      : `- 写入限制：当前在 Windows \`fusa-run.exe\` 写保护 + 厂商工具层只读拦截下运行（非全盘 MXC 内核只读）；${PRODUCT_NAME} 数据目录由系统 ACL 禁写，仅会话临时目录可写，请勿通过 shell 改写项目主目录或宿主文件。`;
+  }
   if (sandbox.kind === "host_unsandboxed" && sandbox.readonly) {
     return `- 沙箱状态：当前宿主机未启用 ${PRODUCT_NAME} 外层 OS 沙箱（无活跃的 OS 内核沙箱）；本次为只读会话，请仅做只读查看与查证，不要修改任何文件或运行写入命令。`;
   }
@@ -408,6 +419,9 @@ function runtimeReadRestrictionLine(seatKind: Exclude<AgentSeatKind, "pm">, sand
     seatKind === "side_chat"
       ? `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、其他会话文件、令牌与密钥等，当前只读记忆副本除外）`
       : `${PRODUCT_NAME} 数据目录（\`state/\` 下的账本数据库、项目经理记忆目录、其他会话文件、令牌与密钥等）`;
+  if (sandbox.kind === "win32_fusa_fallback") {
+    return `- 读取限制：${dataDir}由系统令牌与 ACL 禁读，不要尝试访问；当前非 MXC 全盘只读容器，请勿主动读取宿主凭据和敏感文件（如密钥目录、\`.env\`）。`;
+  }
   if (sandbox.kind === "vendor_native_readonly" || sandbox.mode === "readonly") {
     return `- 读取限制：${dataDir}以及系统与其他厂商的凭据和敏感文件（如凭据目录、私钥、\`.env\`）均由沙箱策略禁读，不要尝试访问。`;
   }
@@ -546,6 +560,11 @@ export function workerWorkspaceSection(
   const lines = [`# 在哪干活`, ``];
   if (worker.workspace === "worktree" && worker.review !== undefined) {
     lines.push(...reviewWorkspaceLines(worker.worktreePath ?? "", worker.review.branch));
+  } else if (worker.workspace === "worktree" && worker.branch === null) {
+    lines.push(
+      `- 工作目录：${worker.worktreePath}，是项目主文件夹 ${project.mainFolder} 的一次性只读 git worktree（detached HEAD，不挂分支）。`,
+      `- 它是从主文件夹最后一次提交（或上游分支）开出来的，看不到主文件夹里没提交的改动；改动推不上去（pre-push 钩子拒绝），收工后目录直接删掉。`,
+    );
   } else if (worker.workspace === "worktree") {
     lines.push(`- 工作目录：${worker.worktreePath}，是项目主文件夹 ${project.mainFolder} 的一个 git worktree，分支：${worker.branch}。`);
     if (options?.inheritedFromUpstreamWorkerId != null) {

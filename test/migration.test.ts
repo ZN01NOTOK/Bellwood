@@ -2684,3 +2684,70 @@ describe("turn state migration", () => {
     check();
   });
 });
+
+describe("0069_readonly_detached_worktree", () => {
+  it("allows workspace='worktree' with branch=NULL and review_json=NULL when readonly=1, keeps readonly=0 and side_chat constraints, preserves existing rows, and is idempotent on rerun", () => {
+    const db = open();
+    expect(migrate(db, migrationsUpTo(68))).toMatchObject({ from: 0, to: 68 });
+
+    db.run("INSERT INTO pms (id, name, persona, vendor, created_at) VALUES (1, 'PM', '', 'codex', 1)");
+    db.run("INSERT INTO conversations (id, kind, pm_id, title, created_at) VALUES (10, 'pm', 1, 'PM', 1)");
+    db.run("INSERT INTO projects (id, pm_id, conversation_id, name, status, created_at, updated_at) VALUES (1, 1, 10, 'Repo', 'active', 1, 1)");
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (20, 'worker', 1, 1, 'W1', 1)");
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (21, 'worker', 1, 1, 'W2', 1)");
+    db.run("INSERT INTO conversations (id, kind, pm_id, project_id, title, created_at) VALUES (22, 'worker', 1, 1, 'W3', 1)");
+    db.run("INSERT INTO conversations (id, kind, pm_id, title, created_at) VALUES (23, 'worker', 1, 'SC', 1)");
+    db.run(
+      `INSERT INTO workers (id, pm_id, project_id, pm_conversation_id, worker_conversation_id, title, task, workspace, branch, worktree_path, readonly, status, created_at, updated_at)
+       VALUES (1, 1, 1, 10, 20, 'Existing branch worker', 't', 'worktree', 'hub/1-existing', '/wt/1', 0, 'open', 1, 1)`,
+    );
+
+    expect(() =>
+      db.run(
+        `INSERT INTO workers (id, pm_id, project_id, pm_conversation_id, worker_conversation_id, title, task, workspace, branch, worktree_path, readonly, status, created_at, updated_at)
+         VALUES (2, 1, 1, 10, 21, 'Detached ro', 't', 'worktree', NULL, '/wt/2', 1, 'open', 1, 1)`,
+      ),
+    ).toThrow(/CHECK/);
+
+    expect(migrate(db, migrationsDir)).toMatchObject({ from: 68, to: LATEST_VERSION });
+    expect(db.get("SELECT id, branch, workspace, readonly FROM workers WHERE id = 1")).toEqual({
+      id: 1,
+      branch: "hub/1-existing",
+      workspace: "worktree",
+      readonly: 0,
+    });
+
+    db.run(
+      `INSERT INTO workers (id, pm_id, project_id, pm_conversation_id, worker_conversation_id, title, task, workspace, branch, worktree_path, readonly, status, created_at, updated_at)
+       VALUES (2, 1, 1, 10, 21, 'Detached ro', 't', 'worktree', NULL, '/wt/2', 1, 'open', 1, 1)`,
+    );
+    expect(db.get("SELECT id, branch, workspace, readonly, review_json FROM workers WHERE id = 2")).toEqual({
+      id: 2,
+      branch: null,
+      workspace: "worktree",
+      readonly: 1,
+      review_json: null,
+    });
+
+    expect(() =>
+      db.run(
+        `INSERT INTO workers (id, pm_id, project_id, pm_conversation_id, worker_conversation_id, title, task, workspace, branch, worktree_path, readonly, status, created_at, updated_at)
+         VALUES (3, 1, 1, 10, 22, 'Writable detached must fail', 't', 'worktree', NULL, '/wt/3', 0, 'open', 1, 1)`,
+      ),
+    ).toThrow(/CHECK/);
+
+    expect(() =>
+      db.run(
+        `INSERT INTO workers (id, pm_id, project_id, pm_conversation_id, worker_conversation_id, title, task, kind, workspace, branch, worktree_path, readonly, status, created_at, updated_at)
+         VALUES (4, 1, NULL, 10, 23, 'Side chat worktree must fail', 't', 'side_chat', 'worktree', NULL, '/wt/4', 1, 'open', 1, 1)`,
+      ),
+    ).toThrow(/CHECK/);
+
+    const snapshot = db.all("SELECT id, workspace, branch, readonly, review_json FROM workers ORDER BY id");
+    db.exec("PRAGMA user_version = 68");
+    expect(() => migrate(db, migrationsDir)).not.toThrow();
+    expect(userVersion(db)).toBe(LATEST_VERSION);
+    expect(db.all("SELECT id, workspace, branch, readonly, review_json FROM workers ORDER BY id")).toEqual(snapshot);
+    expect(db.all("PRAGMA foreign_key_check")).toEqual([]);
+  });
+});

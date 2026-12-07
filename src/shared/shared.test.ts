@@ -831,7 +831,10 @@ describe("M3：动作", () => {
       sessionId: number;
       repo: string;
       worktreePath: string;
-      checkout: { kind: "branch"; branch: string; base?: string; expected?: string } | { kind: "review"; branch: string; expected?: string };
+      checkout:
+        | { kind: "branch"; branch: string; base?: string; expected?: string }
+        | { kind: "review"; branch: string; expected?: string }
+        | { kind: "detached"; base?: string; expected?: string };
       status: "open" | "ended";
       setupCommand: string | null;
     }>();

@@ -102,6 +102,7 @@ export type NewWorkerRows =
       workspace: "worktree" | "main";
       inherit: InheritedWorkspace | null;
       review: boolean;
+      detachedReadonly?: boolean;
       reviewJson: string | null;
       role?: ResolvedWorkerRole | null;
     }
@@ -159,7 +160,12 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
   ).lastInsertRowid;
   p.changes.push({
     type: "conversation.created",
-    data: { conversation, workerId: id, ...(n.kind === "side_chat" ? { workerKind: "side_chat" as const } : {}) },
+    data: {
+      conversation,
+      workerId: id,
+      workerWorkspace: workspace,
+      ...(n.kind === "side_chat" ? { workerKind: "side_chat" as const } : {}),
+    },
   });
   if (n.kind === "task" && n.role !== null && n.role !== undefined) {
     w.db.run(
@@ -173,7 +179,7 @@ export function insertWorkerRowsIn(w: WorkersCtx, p: Pending, n: NewWorkerRows):
   if (n.kind === "task" && n.workspace === "worktree" && n.inherit === null) {
     w.db.run(
       "UPDATE workers SET branch = ?, worktree_path = ? WHERE id = ?",
-      n.review ? null : workerBranchName(id, n.title),
+      n.review || n.detachedReadonly ? null : workerBranchName(id, n.title),
       workerWorktreePath(w.options.worktreesDir, n.project.id, id),
       id,
     );

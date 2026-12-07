@@ -628,7 +628,7 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
     expect(cases).toBe(AGENT_VENDORS.length * SANDBOX_PLATFORMS.length * 3);
   });
 
-  it("明确区分 host_unsandboxed（含 readonly+osSandboxed=false 与 win32 无 MXC）和用户批准的 --no-outer-sandbox", () => {
+  it("明确区分 host_unsandboxed、win32_fusa_fallback 与用户批准的 --no-outer-sandbox", () => {
     for (const vendor of AGENT_VENDORS) {
       for (const platform of SANDBOX_PLATFORMS) {
         const roNoOs = deriveSandboxBoundary({ vendor, platform, readonly: true, osSandboxed: false, readonlyKernelSandboxed: false });
@@ -647,8 +647,33 @@ describe("统一系统提示词第 3 段：运行环境与沙箱边界矩阵", (
       }
 
       const winNoMxc = deriveSandboxBoundary({ vendor, platform: "win32", readonly: true, osSandboxed: true, readonlyKernelSandboxed: false });
-      expect(winNoMxc, `${vendor}/win32 no MXC`).toEqual({ kind: "host_unsandboxed", readonly: true });
+      expect(winNoMxc, `${vendor}/win32 no MXC`).toEqual({ kind: "win32_fusa_fallback" });
+
+      const detachedFallbackPrompt = buildSystemPrompt(
+        { kind: "worker_readonly", pm: { id: 1, name: "小林" }, workspace },
+        vendor,
+        {
+          cwd: "/data/worktrees/1/9",
+          runtime: {
+            workspace: { kind: "detached_readonly", cwd: "/data/worktrees/1/9", mainFolder: "/work/foo", writableAddDirs: [] },
+            sandbox: winNoMxc,
+          },
+        },
+      );
+      expect(detachedFallbackPrompt, `${vendor}/win32 fallback`).toContain("未启用 MXC ProcessContainer 全盘只读");
+      expect(detachedFallbackPrompt, `${vendor}/win32 fallback`).toContain("一次性 detached worktree");
+      expect(detachedFallbackPrompt, `${vendor}/win32 fallback`).toContain("请勿通过 shell 改写项目主目录或宿主文件");
+      expect(detachedFallbackPrompt, `${vendor}/win32 fallback`).not.toContain("OS 沙箱强制全盘只读");
     }
+
+    const detachedWorkspaceText = buildWorkerFirstMessage({
+      worker: { id: 9, title: "只读审计", workspace: "worktree", branch: null, worktreePath: "/data/worktrees/1/9", readonly: true },
+      project: { id: 1, name: "foo", description: null, mainFolder: "/work/foo", otherFolders: [] },
+      task: "检查目录结构",
+    });
+    expect(detachedWorkspaceText).toContain("一次性只读 git worktree");
+    expect(detachedWorkspaceText).not.toContain("分支：null");
+    expect(detachedWorkspaceText).not.toContain("null");
 
     const approved = deriveSandboxBoundary({
       vendor: "codex",

@@ -49,6 +49,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
     defaults: vendor === input.pmVendor ? { model: input.pmModel, effort: input.pmEffort } : null,
   });
 
+  let useDetachedReadonly = false;
   if (input.sandboxStepId === undefined) {
     if (input.readonly) {
       const check = checkReadonlyWorkerSandbox({
@@ -58,6 +59,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
         readonlyKernelSandboxed: w.ctx.readonlyKernelSandboxed(),
       });
       if (!check.ok) throw fail("invalid", check.message);
+      useDetachedReadonly = check.enforcement === "win32_fusa_fallback";
     } else if (!w.ctx.osSandboxed()) {
       throw fail("invalid", WORKER_NEEDS_OS_SANDBOX_MESSAGE);
     }
@@ -68,8 +70,9 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
 
   const card = w.projects.projectCard(project);
   const plan = input.workspacePlan;
-  const inheritedPlan = plan.kind === "inherit" ? plan : null;
-  endOpenUpstreamIn(w, p, plan);
+  const forceDetached = plan.kind !== "review" && useDetachedReadonly;
+  const inheritedPlan = !forceDetached && plan.kind === "inherit" ? plan : null;
+  if (!forceDetached || plan.kind !== "inherit") endOpenUpstreamIn(w, p, plan);
   const probe =
     plan.kind === "inherit" || plan.kind === "review"
       ? { isRepoWithCommit: true, hasUncommittedChanges: false }
@@ -88,6 +91,7 @@ export function dispatchStepWorkerIn(w: WorkersCtx, p: Pending, input: DispatchS
     workspace,
     inherit: inheritedPlan,
     review: plan.kind === "review",
+    detachedReadonly: forceDetached && workspace === "worktree",
     reviewJson: newReviewJson(plan),
     role: resolvedRole,
   });

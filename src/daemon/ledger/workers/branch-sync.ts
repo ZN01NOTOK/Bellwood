@@ -23,7 +23,7 @@ export interface BranchSyncResult {
 }
 
 const MEMBERSHIP = "EXISTS (SELECT 1 FROM json_each(s.worker_ids_json) WHERE value = w.id)";
-const ON_WORKTREE = "w.workspace = 'worktree' AND w.review_json IS NULL AND w.worktree_path <> ''";
+const ON_WORKTREE = "w.workspace = 'worktree' AND w.review_json IS NULL AND w.branch IS NOT NULL AND w.worktree_path <> ''";
 const TRACKED = `${ON_WORKTREE} AND w.base_commit IS NOT NULL`;
 
 export function listWorktreeBranchTargets(db: Db, { pmId, workerId, graphId }: WorktreeBranchScope = {}): WorktreeBranchTarget[] {

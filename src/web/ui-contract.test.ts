@@ -417,19 +417,79 @@ function findCssRawBezier(file: string, rawCss: string): ContractHit[] {
   return hits;
 }
 
+const PSEUDO_CLASSES_SUFFIX_RE = /^(?::(?!:)[a-z0-9_-]+(?:\([^)]*\))?)*$/i;
+const CSS_OPACITY_PROPS = new Set(["opacity", "fill-opacity", "stroke-opacity", "stop-opacity"]);
+// Underscore is Tailwind's space escape inside arbitrary values (e.g. shadow-[0_1px_2px_rgb(...)]).
+const CSS_COLOR_FN_START_RE = /(?<![a-z0-9-])(rgba|hsla|rgb|hsl|hwb|oklch|oklab|lab|lch|color)\s*\(/gi;
+
+function parseOpacityValue(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)%$/.test(trimmed)) {
+    return Number(trimmed.slice(0, -1)) / 100;
+  }
+  if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  return null;
+}
+
+function splitCssSelectorList(header: string): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  for (let i = 0; i < header.length; i++) {
+    const ch = header[i]!;
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const trimmed = cur.trim();
+      if (trimmed) parts.push(trimmed);
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  const trimmed = cur.trim();
+  if (trimmed) parts.push(trimmed);
+  return parts;
+}
+
+function extractSubjectSelector(part: string): string {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let lastCombinator = -1;
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i]!;
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (parenDepth === 0 && bracketDepth === 0 && (ch === " " || ch === ">" || ch === "+" || ch === "~")) {
+      lastCombinator = i;
+    }
+  }
+  return part.slice(lastCombinator + 1).trim();
+}
+
 function singleSelectorMatchesTarget(part: string, targetSelector: string): boolean {
   if (targetSelector === ":root" || targetSelector === "@utility row-selected") {
     return part === targetSelector;
   }
+  const subject = extractSubjectSelector(part);
   if (targetSelector === "[data-scrolling]") {
-    return part.includes("[data-scrolling]") || part.includes("::-webkit-scrollbar");
+    return (
+      !subject.includes("::") &&
+      /^(?:\.[a-z0-9_-]+)?\[data-scrolling\](?::(?!:)[a-z0-9_-]+(?:\([^)]*\))?)*$/i.test(subject)
+    );
   }
-  return (
-    part === targetSelector ||
-    part.endsWith(` ${targetSelector}`) ||
-    part.includes(`${targetSelector}:`) ||
-    part.includes(`${targetSelector} `)
-  );
+  if (targetSelector === "::-webkit-scrollbar-thumb") {
+    return /::-webkit-scrollbar-thumb(?::(?!:)[a-z0-9_-]+(?:\([^)]*\))?)*$/i.test(subject);
+  }
+  if (!subject.startsWith(targetSelector)) return false;
+  return PSEUDO_CLASSES_SUFFIX_RE.test(subject.slice(targetSelector.length));
 }
 
 function isCssAlphaAllowed(
@@ -440,7 +500,7 @@ function isCssAlphaAllowed(
   allowlist: readonly OpticalAlphaEntry[],
 ): boolean {
   const normalized = header.replace(/\s+/g, " ").trim();
-  const parts = normalized.split(",").map((s) => s.trim()).filter(Boolean);
+  const parts = splitCssSelectorList(normalized);
   const inKeyframes = ancestors.some((a) => /^@(?:-\w+-)?keyframes\b/i.test(a.trim()));
 
   for (const entry of allowlist) {
@@ -459,7 +519,7 @@ function isCssAlphaAllowed(
     if (!allPartsAllowed) continue;
 
     if (entry.kind === "transient-visibility" && prop === "opacity") {
-      const numeric = Number(value.trim());
+      const numeric = parseOpacityValue(value);
       if (numeric !== 0 && numeric !== 1) return false;
     }
     return true;
@@ -471,9 +531,8 @@ function hasTransparentColorMix(value: string): boolean {
   const lower = value.toLowerCase();
   let start = lower.indexOf("color-mix(");
   while (start !== -1) {
-    let depth = 0;
     let end = start + "color-mix(".length;
-    depth = 1;
+    let depth = 1;
     while (end < lower.length && depth > 0) {
       if (lower[end] === "(") depth += 1;
       else if (lower[end] === ")") depth -= 1;
@@ -485,7 +544,30 @@ function hasTransparentColorMix(value: string): boolean {
   return false;
 }
 
-const CSS_ALPHA_VALUE_RE = /(?:rgba|hsla)\s*\(|(?:rgb|hsl)\s*\([^)]*\//i;
+function findAlphaColorFunctions(value: string): string[] {
+  const found: string[] = [];
+  CSS_COLOR_FN_START_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CSS_COLOR_FN_START_RE.exec(value)) !== null) {
+    const fnName = match[1]!.toLowerCase();
+    const openIdx = match.index + match[0].length - 1;
+    let depth = 1;
+    let end = openIdx + 1;
+    let hasTopLevelSlash = false;
+    while (end < value.length && depth > 0) {
+      const ch = value[end]!;
+      if (ch === "(") depth += 1;
+      else if (ch === ")") depth -= 1;
+      else if (ch === "/" && depth === 1) hasTopLevelSlash = true;
+      end += 1;
+    }
+    if (fnName === "rgba" || fnName === "hsla" || hasTopLevelSlash) {
+      found.push(value.slice(match.index, end));
+      CSS_COLOR_FN_START_RE.lastIndex = end;
+    }
+  }
+  return found;
+}
 
 function findCssDisallowedAlpha(
   file: string,
@@ -499,8 +581,8 @@ function findCssDisallowedAlpha(
   walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
     for (const decl of block.declarations) {
       const cleanVal = decl.value.replace(/\s*!important\s*$/i, "").trim();
-      const isNonOneOpacity = decl.prop === "opacity" && Number(cleanVal) !== 1;
-      const hasAlphaColor = CSS_ALPHA_VALUE_RE.test(cleanVal) || hasTransparentColorMix(cleanVal);
+      const isNonOneOpacity = CSS_OPACITY_PROPS.has(decl.prop) && parseOpacityValue(cleanVal) !== 1;
+      const hasAlphaColor = findAlphaColorFunctions(cleanVal).length > 0 || hasTransparentColorMix(cleanVal);
       if (!isNonOneOpacity && !hasAlphaColor) continue;
       if (isCssAlphaAllowed(block.header, ancestors, decl.prop, cleanVal, allowlist)) continue;
       hits.push({
@@ -515,13 +597,19 @@ function findCssDisallowedAlpha(
   return hits;
 }
 
-const TSX_OPACITY_UTILITY_RE = /(?:^|[\s"'`!])((?:[^\s"'`!]+:)*opacity-(?!100\b)\d+)(?=$|[\s"'`])/g;
-const TSX_COLOR_ALPHA_SLASH_RE =
-  /(?:^|[\s"'`!])((?:[^\s"'`!]+:)*(?:bg|text|border|ring|fill|stroke|outline|divide|decoration)-[a-z0-9-]+?\/\d+)(?=$|[\s"'`])/g;
-const TSX_ARBITRARY_ALPHA_CLASS_RE =
-  /(?:^|[\s"'`!])((?:[^\s"'`!]+:)*(?:bg|text|border|ring|fill|stroke|outline|divide|shadow|decoration)-\[[^\]]*(?:rgba?\([^\]/]*\/|hsla?\([^\]/]*\/|rgba\(|hsla\()[^\]]*\])(?=$|[\s"'`])/gi;
-const TSX_INLINE_CSS_ALPHA_RE = /\b(?:rgba|hsla)\s*\(|\b(?:rgb|hsl)\s*\([^)]*\//gi;
-const OPACITY_STYLE_PROPS = new Set(["opacity", "fillOpacity", "strokeOpacity", "stopOpacity"]);
+const TAILWIND_COLOR_UTILITY_RE =
+  /^(?:bg|text|border|ring|inset-ring|fill|stroke|outline|divide|decoration|shadow|inset-shadow|drop-shadow|text-shadow|accent|caret|from|via|to|placeholder)-(?:[a-z0-9-]+|(?:[trblxyse]-|bs-|be-|offset-)?(?:\[[^\]]+\]|\([^)]+\)))$/i;
+const TAILWIND_TEXT_SIZE_RE =
+  /^text-(?:xs|sm|base|lg|[2-9]?xl|minor|body|title)$|^text-\[(?:\d|\.|calc\(|clamp\(|min\(|max\(|length:)/i;
+const OPACITY_STYLE_PROPS = new Set([
+  "opacity",
+  "fillOpacity",
+  "strokeOpacity",
+  "stopOpacity",
+  "fill-opacity",
+  "stroke-opacity",
+  "stop-opacity",
+]);
 
 function allowedTsxTokensForFile(file: string, allowlist: readonly OpticalAlphaEntry[]): Set<string> {
   const normalized = file.replaceAll("\\", "/");
@@ -536,19 +624,130 @@ function allowedTsxTokensForFile(file: string, allowlist: readonly OpticalAlphaE
   return out;
 }
 
-function numericLiteralValue(node: unknown): number | null {
+interface OpacityLiteralHit {
+  readonly value: number;
+  readonly raw: string;
+  readonly start: number;
+}
+
+function collectOpacityValues(node: unknown): OpacityLiteralHit[] {
   const expr = unwrapExpression(node);
-  if (!expr) return null;
-  if (expr.type === "Literal" && typeof expr.value === "number") return expr.value;
-  if (expr.type === "Literal" && typeof expr.value === "string") {
-    const parsed = Number(expr.value.trim());
-    return Number.isFinite(parsed) && expr.value.trim() !== "" ? parsed : null;
+  if (!expr) return [];
+  if (expr.type === "Literal" && typeof expr.value === "number") {
+    return [{ value: expr.value, raw: String(expr.value), start: expr.start }];
   }
   if (expr.type === "UnaryExpression" && (expr.operator === "+" || expr.operator === "-")) {
-    const inner = numericLiteralValue(expr.argument);
-    return inner === null ? null : expr.operator === "-" ? -inner : inner;
+    const inner = unwrapExpression(expr.argument);
+    if (inner?.type === "Literal" && typeof inner.value === "number") {
+      const val = expr.operator === "-" ? -inner.value : inner.value;
+      return [{ value: val, raw: `${expr.operator}${inner.value}`, start: expr.start }];
+    }
+    return [];
   }
-  return null;
+  const strVal = staticStringValue(expr);
+  if (strVal !== null) {
+    const parsed = parseOpacityValue(strVal);
+    if (parsed !== null) {
+      return [{ value: parsed, raw: JSON.stringify(strVal), start: expr.start }];
+    }
+    return [];
+  }
+  if (expr.type === "TemplateLiteral") {
+    const quasis = (expr.quasis as unknown[] | undefined) ?? [];
+    const expressions = (expr.expressions as unknown[] | undefined) ?? [];
+    if (quasis.length === 2 && expressions.length === 1) {
+      const prefix = templateElementText(quasis[0])?.trim() ?? "";
+      const suffix = templateElementText(quasis[1])?.trim() ?? "";
+      if (prefix === "" && (suffix === "" || suffix === "%")) {
+        return collectOpacityValues(expressions[0]).map((hit) =>
+          suffix === "%" && !hit.raw.includes("%")
+            ? { value: hit.value / 100, raw: `${hit.raw}%`, start: hit.start }
+            : hit,
+        );
+      }
+    }
+  }
+  if (expr.type === "ConditionalExpression") {
+    return [...collectOpacityValues(expr.consequent), ...collectOpacityValues(expr.alternate)];
+  }
+  if (expr.type === "LogicalExpression") {
+    return [...collectOpacityValues(expr.left), ...collectOpacityValues(expr.right)];
+  }
+  if (expr.type === "SequenceExpression" && Array.isArray(expr.expressions) && expr.expressions.length > 0) {
+    return collectOpacityValues(expr.expressions[expr.expressions.length - 1]);
+  }
+  return [];
+}
+
+function stripTailwindVariants(token: string): string {
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let lastColon = -1;
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]!;
+    if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === ":" && bracketDepth === 0 && parenDepth === 0) lastColon = i;
+  }
+  return token.slice(lastColon + 1);
+}
+
+function splitDepthZeroSlash(core: string): [string, string] | null {
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let lastSlash = -1;
+  for (let i = 0; i < core.length; i++) {
+    const ch = core[i]!;
+    if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "/" && bracketDepth === 0 && parenDepth === 0) lastSlash = i;
+  }
+  if (lastSlash <= 0 || lastSlash >= core.length - 1) return null;
+  return [core.slice(0, lastSlash), core.slice(lastSlash + 1)];
+}
+
+function hasBracketColorAlpha(utility: string): boolean {
+  if (!TAILWIND_COLOR_UTILITY_RE.test(utility)) return false;
+  const openBracket = utility.indexOf("[");
+  if (openBracket === -1 || !utility.endsWith("]")) return false;
+  const inner = utility.slice(openBracket + 1, -1);
+  return findAlphaColorFunctions(inner).length > 0 || hasTransparentColorMix(inner);
+}
+
+function isDisallowedTailwindAlphaToken(token: string): boolean {
+  const base = stripTailwindVariants(token);
+  const core = base.replace(/^!/, "").replace(/!$/, "");
+  if (core === "") return false;
+
+  const arbOpacityProp = /^\[(?:opacity|fill-opacity|stroke-opacity|stop-opacity):([^\]]+)\]$/i.exec(core);
+  if (arbOpacityProp !== null) return parseOpacityValue(arbOpacityProp[1]!) !== 1;
+
+  const stdOpacity = /^opacity-(\d+(?:\.\d+)?)$/.exec(core);
+  if (stdOpacity !== null) return Number(stdOpacity[1]) !== 100;
+
+  const arbOpacity = /^opacity-\[([^\]]+)\]$/.exec(core);
+  if (arbOpacity !== null) return parseOpacityValue(arbOpacity[1]!) !== 1;
+
+  if (/^opacity-\([^)]+\)$/.test(core)) return true;
+
+  const slashParts = splitDepthZeroSlash(core);
+  if (slashParts !== null) {
+    const [prefix, alpha] = slashParts;
+    if (TAILWIND_COLOR_UTILITY_RE.test(prefix) && !TAILWIND_TEXT_SIZE_RE.test(prefix)) {
+      if (/^\d+(?:\.\d+)?$/.test(alpha) && Number(alpha) !== 100) return true;
+      const arbAlpha = /^\[([^\]]+)\]$/.exec(alpha);
+      if (arbAlpha !== null && parseOpacityValue(arbAlpha[1]!) !== 1) return true;
+      if (/^\([^)]+\)$/.test(alpha)) return true;
+      if (hasBracketColorAlpha(prefix)) return true;
+    }
+    return false;
+  }
+
+  return hasBracketColorAlpha(core);
 }
 
 function scanStringForTsxAlpha(
@@ -558,21 +757,20 @@ function scanStringForTsxAlpha(
   allowedTokens: ReadonlySet<string>,
   hits: ContractHit[],
 ): void {
-  const matchedSpans: string[] = [];
-  for (const regex of [TSX_OPACITY_UTILITY_RE, TSX_COLOR_ALPHA_SLASH_RE, TSX_ARBITRARY_ALPHA_CLASS_RE]) {
-    regex.lastIndex = 0;
-    for (const match of text.matchAll(regex)) {
-      const token = match[1]!;
-      matchedSpans.push(token);
-      if (allowedTokens.has(token)) continue;
-      hits.push({ file, check: "tsx-disallowed-alpha", line, detail: token });
+  const unmatchedTokens: string[] = [];
+  for (const rawToken of text.split(/\s+/)) {
+    const token = rawToken.replace(/^["'`]+|["'`]+$/g, "");
+    if (!token) continue;
+    if (isDisallowedTailwindAlphaToken(token)) {
+      if (!allowedTokens.has(token)) {
+        hits.push({ file, check: "tsx-disallowed-alpha", line, detail: token });
+      }
+      continue;
     }
+    unmatchedTokens.push(rawToken);
   }
-  let remainder = text;
-  for (const span of matchedSpans) remainder = remainder.replace(span, " ");
-  TSX_INLINE_CSS_ALPHA_RE.lastIndex = 0;
-  for (const match of remainder.matchAll(TSX_INLINE_CSS_ALPHA_RE)) {
-    const snippet = match[0]!;
+  const remainder = unmatchedTokens.join(" ");
+  for (const snippet of findAlphaColorFunctions(remainder)) {
     if (allowedTokens.has(snippet)) continue;
     hits.push({ file, check: "tsx-disallowed-alpha", line, detail: snippet });
   }
@@ -605,30 +803,32 @@ function findTsxDisallowedAlpha(
     if (raw.type === "JSXAttribute" && isAstNode(raw.name) && typeof raw.name.name === "string" && OPACITY_STYLE_PROPS.has(raw.name.name)) {
       const val = raw.value as AstNode | null;
       const inner = val?.type === "JSXExpressionContainer" ? val.expression : val;
-      const num = numericLiteralValue(inner);
-      if (num !== null && num !== 1) {
-        hits.push({
-          file,
-          check: "tsx-disallowed-alpha",
-          line: lineNumberAt(source, raw.start),
-          detail: `${raw.name.name}={${num}}`,
-        });
+      for (const entry of collectOpacityValues(inner)) {
+        if (entry.value !== 1) {
+          hits.push({
+            file,
+            check: "tsx-disallowed-alpha",
+            line: lineNumberAt(source, entry.start),
+            detail: `${raw.name.name}={${entry.raw}}`,
+          });
+        }
       }
+      visit(raw.value);
       return;
     }
 
     if (raw.type === "Property" || raw.type === "ObjectProperty") {
       const key = objectPropertyKeyName(raw);
       if (key !== null && OPACITY_STYLE_PROPS.has(key)) {
-        const num = numericLiteralValue(raw.value);
-        if (num !== null && num !== 1) {
-          hits.push({
-            file,
-            check: "tsx-disallowed-alpha",
-            line: lineNumberAt(source, raw.start),
-            detail: `${key}: ${num}`,
-          });
-          return;
+        for (const entry of collectOpacityValues(raw.value)) {
+          if (entry.value !== 1) {
+            hits.push({
+              file,
+              check: "tsx-disallowed-alpha",
+              line: lineNumberAt(source, entry.start),
+              detail: `${key}: ${entry.raw}`,
+            });
+          }
         }
       }
     }
@@ -800,6 +1000,13 @@ describe("UI TypeScript contract and enforcement guards", () => {
       "scroll-mask-and-scrollbar",
       "transient-visibility",
     ]);
+    const scrollAllowlist = OPTICAL_ALPHA_ALLOWLIST.find((e) => e.id === "scroll-mask-and-scrollbar")!;
+    expect(scrollAllowlist.cssTargets).toEqual(
+      expect.arrayContaining([
+        { selector: "[data-scrolling]", properties: ["scrollbar-color"] },
+        { selector: "::-webkit-scrollbar-thumb", properties: ["background"] },
+      ]),
+    );
 
     expect(UI_RULES.length).toBeGreaterThanOrEqual(13);
     expect(UI_RULE_ID_SET.size).toBe(UI_RULE_IDS.length);
@@ -938,7 +1145,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(findCssRawBezier("bad.css", bad)).toHaveLength(1);
     });
 
-    it("Check 7a negative control: catches non-allowlisted CSS alpha, warm hairlines on :root, intermediate resting opacity, and transparent color-mix", () => {
+    it("Check 7a negative control: catches non-allowlisted CSS alpha, modern color functions, percentage/SVG opacity, and selector allowlist bypasses", () => {
       const ok = `
         :root {
           --topbar-field: rgb(255 244 228 / 0.12);
@@ -947,6 +1154,11 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .wood-rings { --border: rgb(255 244 228 / 0.12); }
         .drawer-scrim::before { background-color: rgb(28 25 23 / 0.3); }
         .side-chat-trigger-label { opacity: 0; }
+        .side-chat-trigger:hover:not(:disabled) .side-chat-trigger-label { opacity: 1; }
+        .messages[data-scrolling] { scrollbar-color: color-mix(in srgb, var(--foreground) 26%, transparent) transparent; }
+        .messages[data-scrolling]::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--foreground) 26%, transparent); }
+        .messages::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--foreground) 26%, transparent); }
+        .solid { color: oklch(0.5 0.2 240); opacity: 100%; }
         @keyframes fade-in { from { opacity: 0.15; } to { opacity: 1; } }
       `;
       expect(findCssDisallowedAlpha("ok.css", ok, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
@@ -957,16 +1169,53 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .markdown a { text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent); }
         .side-chat-trigger-label { opacity: 0.5; }
         .card { background: rgba(0, 0, 0, 0.4); }
+        .pct { opacity: 50%; }
+        .svg-fade { fill-opacity: 0.5; }
+        .m1 { color: oklch(0.5 0.2 240 / 0.5); }
+        .m2 { color: oklab(0.6 0.1 -0.1 / 50%); }
+        .m3 { color: lab(50% 40 59 / 0.4); }
+        .m4 { color: lch(50% 40 240 / 0.4); }
+        .m5 { color: color(display-p3 1 0.5 0 / 0.5); }
+        .m6 { color: oklch(from var(--foreground) l c h / 0.4); }
+        .some-card[data-scrolling] { background: rgba(0, 0, 0, 0.5); }
+        .messages[data-scrolling] .card { scrollbar-color: rgba(0, 0, 0, 0.5) transparent; }
+        .messages::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.5); }
+        .messages::-webkit-scrollbar-thumb .card { background: rgba(0, 0, 0, 0.5); }
+        .wood-rings .card { --border: rgba(0, 0, 0, 0.5); }
+        .wood-rings > .card { --border: rgba(0, 0, 0, 0.5); }
+        .wood-rings.card { --border: rgba(0, 0, 0, 0.5); }
+        .wood-rings[data-card] { --border: rgba(0, 0, 0, 0.5); }
+        .wood-rings:hover .card { --border: rgba(0, 0, 0, 0.5); }
+        .on-frame .card { --groove-dark: rgba(0, 0, 0, 0.5); }
+        .side-chat-trigger-label .child { opacity: 0; }
+        .a.b[data-scrolling] { scrollbar-color: rgba(0, 0, 0, 0.5) transparent; }
       `;
-      expect(findCssDisallowedAlpha("bad.css", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual([2, 3, 4, 5, 6]);
+      expect(findCssDisallowedAlpha("bad.css", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual(
+        Array.from({ length: 25 }, (_, i) => i + 2),
+      );
     });
 
-    it("Check 7b negative control: catches TSX opacity/alpha utilities, inline style/JSX opacity, and wrapped AST expressions while honoring exact allowlist", () => {
+    it("Check 7b negative control: catches TSX opacity/alpha utilities, Tailwind v4 modifiers, modern color functions, and dynamic JSX/style opacity while honoring exact allowlist", () => {
       const allowedDialog = `export const Overlay = () => <div className="top-0 bg-[rgb(28_25_23_/_0.3)]" />;`;
       expect(findTsxDisallowedAlpha("src/web/ui/dialog.tsx", allowedDialog, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
 
+      const disallowedDialogImportant = `export const Overlay = () => <div className="bg-[rgb(28_25_23_/_0.3)]!" />;`;
+      expect(findTsxDisallowedAlpha("src/web/ui/dialog.tsx", disallowedDialogImportant, OPTICAL_ALPHA_ALLOWLIST)).toHaveLength(1);
+
       const allowedInput = `export const Hidden = () => <textarea className="opacity-0" />;`;
       expect(findTsxDisallowedAlpha("src/web/components/ConnectingTerminalInput.tsx", allowedInput, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
+
+      const allowedOpaque = `
+        export const Solid = () => (
+          <div
+            className="opacity-100 opacity-100! opacity-[1] opacity-[100%] bg-black/100 bg-black/[1] bg-black/[100%] text-xs/5 text-body/6 text-[14px]/5 w-1/2"
+            style={{ opacity: 1, color: "oklch(0.5 0.2 240)" }}
+          >
+            <svg><circle fillOpacity={1} strokeOpacity="100%" style={{ opacity: "100%" }} /></svg>
+          </div>
+        );
+      `;
+      expect(findTsxDisallowedAlpha("src/web/components/Solid.tsx", allowedOpaque, OPTICAL_ALPHA_ALLOWLIST)).toEqual([]);
 
       const bad = `
         export const A = () => <button className={("disabled:opacity-50" as string)} />;
@@ -981,10 +1230,69 @@ describe("UI TypeScript contract and enforcement guards", () => {
         export const J = () => <div className={(("opacity-0")!)} />;
         export const K = () => <div style={{ opacity: ((0.3 as number)!) }} />;
         export const L = () => <div className={((cn as <T>(x: T) => string)<string>)("opacity-40")} />;
+        export const M1 = () => <div className="opacity-[0.5]" />;
+        export const M2 = () => <div className="hover:opacity-[.4]" />;
+        export const M3 = () => <div className="disabled:opacity-[50%]" />;
+        export const M4 = () => <div className="opacity-[var(--dim)]" />;
+        export const M5 = () => <div className="opacity-(--dim)" />;
+        export const M6 = () => <div className="[opacity:0.5]" />;
+        export const N1 = () => <div className="opacity-50!" />;
+        export const N2 = () => <div className="hover:!opacity-50" />;
+        export const N3 = () => <div className="bg-black/55!" />;
+        export const N4 = () => <div className="bg-[rgb(28_25_23_/_0.3)]!" />;
+        export const N5 = () => <div className="opacity-[0.5]!" />;
+        export const S1 = () => <div className="bg-black/[0.5]" />;
+        export const S2 = () => <div className="text-foreground/[50%]" />;
+        export const S3 = () => <div className="bg-[#000]/50" />;
+        export const S4 = () => <div className="bg-[#1c1917]/[0.4]" />;
+        export const S5 = () => <div className="border-t-[#000]/30!" />;
+        export const S6 = () => <div className="shadow-black/20" />;
+        export const S7 = () => <div className="inset-shadow-black/20" />;
+        export const S8 = () => <div className="inset-ring-black/20" />;
+        export const S9 = () => <div className="accent-foreground/40" />;
+        export const S10 = () => <div className="caret-foreground/40" />;
+        export const S11 = () => <div className="from-black/30" />;
+        export const S12 = () => <div className="via-background/80" />;
+        export const S13 = () => <div className="to-black/[0.5]" />;
+        export const S14 = () => <div className="placeholder-foreground/50" />;
+        export const S15 = () => <div className="drop-shadow-black/30" />;
+        export const S16 = () => <div className="text-shadow-black/30" />;
+        export const S17 = () => <div className="bg-(--background)/90" />;
+        export const S18 = () => <div className="bg-black/(--alpha)" />;
+        export const C1 = () => <div className="bg-[oklch(0.5_0.2_240_/_0.5)]" />;
+        export const C2 = () => <div className="border-[oklab(0.6_0.1_-0.1_/_50%)]" />;
+        export const C3 = () => <div className="text-[lab(50%_40_59_/_0.4)]" />;
+        export const C4 = () => <div className="ring-[lch(50%_40_240_/_0.4)]" />;
+        export const C5 = () => <div className="bg-[color(display-p3_1_0.5_0_/_0.5)]" />;
+        export const C6 = () => <div style={{ backgroundColor: "oklch(0.5 0.2 240 / 0.5)" }} />;
+        export const C7 = () => <div style={{ color: "oklab(0.6 0.1 -0.1 / 0.5)" }} />;
+        export const C8 = () => <div style={{ borderColor: "lab(50% 40 59 / 0.5)" }} />;
+        export const C9 = () => <div style={{ outlineColor: "lch(50% 40 240 / 0.5)" }} />;
+        export const C10 = () => <div style={{ background: "color(display-p3 1 0.5 0 / 0.5)" }} />;
+        export const D1 = () => <div style={{ opacity: dimmed ? 0.5 : 1 }} />;
+        export const D2 = () => <div style={{ opacity: dimmed ? "50%" : "100%" }} />;
+        export const D3 = () => <div style={{ opacity: dimmed && 0.4 }} />;
+        export const D4 = () => <div style={{ opacity: custom ?? "60%" }} />;
+        export const D5 = () => <div style={{ fillOpacity: (dimmed ? (0.4 as number) : 1)! }} />;
+        export const D6 = () => <svg><circle fillOpacity="50%" /></svg>;
+        export const D7 = () => <svg><circle strokeOpacity={dimmed ? 0.4 : 1} /></svg>;
+        export const D8 = () => <svg><stop stopOpacity={active || "40%"} /></svg>;
+        export const D9 = () => <div opacity={cond("opacity-50") ? 1 : 1} />;
+        export const D10 = () => <div style={{ opacity: \`\${dimmed ? 50 : 100}%\` }} />;
+        export const V1 = () => <div className="opacity-12.5" />;
+        export const V2 = () => <div className="bg-black/12.5" />;
+        export const V3 = () => <div className="bg-[rgb(0_0_0_/_0.5)]/100" />;
+        export const V4 = () => <div className="shadow-[inset_0_0_0_1px_rgb(0_0_0_/_0.12)]" />;
+        export const V5 = () => <div className="shadow-[inset_0_0_0_1px_oklch(0.5_0.2_240_/_0.5)]" />;
       `;
-      expect(findTsxDisallowedAlpha("src/web/components/Sample.tsx", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual([
-        2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
-      ]);
+      expect(findTsxDisallowedAlpha("src/web/components/Sample.tsx", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual(
+        Array.from({ length: 66 }, (_, i) => i + 2),
+      );
+
+      const subtreeAfterHit = `export const Both = () => <div opacity={cond("bg-black/50") ? 0.5 : 1} />;`;
+      expect(findTsxDisallowedAlpha("src/web/components/Both.tsx", subtreeAfterHit, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.detail)).toEqual(
+        expect.arrayContaining([expect.stringContaining("0.5"), "bg-black/50"]),
+      );
     });
 
     it("Check 8 negative control: catches bare hex literals in TSX including wrapped and concatenated expressions while ignoring hash routes", () => {

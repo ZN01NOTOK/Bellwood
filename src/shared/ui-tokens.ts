@@ -334,7 +334,11 @@ export const OPTICAL_ALPHA_ALLOWLIST: readonly OpticalAlphaEntry[] = [
       },
       {
         selector: "[data-scrolling]",
-        properties: ["scrollbar-color", "background"],
+        properties: ["scrollbar-color"],
+      },
+      {
+        selector: "::-webkit-scrollbar-thumb",
+        properties: ["background"],
       },
     ],
     tsxTargets: [],

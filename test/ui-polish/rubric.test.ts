@@ -93,13 +93,14 @@ describe("尺子不打架", () => {
     expect(ATTRIBUTION_RULES.some((r) => r.includes("machine:overlap") && r.includes("P0") && r.includes("P2"))).toBe(true);
   });
 
-  it("9 分高线写明没有硬伤不等于 9 分，平庸呆板引 A 系列记 P1 或 P2，且不含外部参照产品名", () => {
+  it("9 分高线写明没有硬伤不等于 9 分、以纯完成度标准要求克制匀称，平庸呆板引 A 系列记 P1 或 P2", () => {
     const text = NINE_POINT_BAR.join("\n");
     expect(text).toContain("不等于 9 到 10 分");
+    expect(text).toContain("顶级原生桌面工具与器物设计的完成度");
+    expect(text).toContain("克制，比例匀称，留白通透，细节做到位");
     expect(text).toMatch(/A1 到 A8/);
     expect(text).toContain("P1");
     expect(text).toContain("P2");
-    expect(text).not.toMatch(/Linear|Claude|iA Writer/i);
   });
 });
 

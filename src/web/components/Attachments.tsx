@@ -30,12 +30,14 @@ export function FileCard({
   mime,
   detail,
   preview,
+  muted = false,
   className,
 }: {
   name: string;
   mime: string;
   detail: ReactNode;
   preview?: PreviewFile;
+  muted?: boolean;
   className?: string;
 }) {
   const { openFile, dialog } = useConversationFilePreview();
@@ -50,7 +52,7 @@ export function FileCard({
       ) : videoUrl !== undefined ? (
         <span className="relative size-10 shrink-0 overflow-hidden rounded-sm bg-black">
           <video src={videoUrl} preload="metadata" muted playsInline aria-hidden="true" tabIndex={-1} className="size-full object-cover" />
-          <span data-play-badge className="absolute inset-0 m-auto flex size-5 items-center justify-center bg-black/55 text-white">
+          <span data-play-badge className="absolute inset-0 m-auto flex size-5 items-center justify-center rounded-full bg-foreground text-primary-foreground ring-1 ring-primary-foreground">
             <Play className="size-pixel-sm translate-x-px fill-current" aria-hidden="true" />
           </span>
         </span>
@@ -65,9 +67,10 @@ export function FileCard({
       </span>
     </>
   );
+  const cardClass = cn(CARD, muted && "border-disabled-border bg-disabled text-muted-foreground", className);
   if (preview === undefined) {
     return (
-      <span data-file-card className={cn(CARD, className)}>
+      <span data-file-card data-muted={muted ? "true" : undefined} className={cardClass}>
         {body}
       </span>
     );
@@ -77,8 +80,9 @@ export function FileCard({
       <button
         type="button"
         data-file-card
+        data-muted={muted ? "true" : undefined}
         onClick={() => openFile(preview)}
-        className={cn(CARD, "cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus", className)}
+        className={cn(cardClass, "cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus")}
       >
         {body}
       </button>
@@ -87,7 +91,7 @@ export function FileCard({
   );
 }
 
-export function AttachmentList({ attachments }: { attachments: Attachment[] }) {
+export function AttachmentList({ attachments, muted = false }: { attachments: Attachment[]; muted?: boolean }) {
   const client = useClient();
   if (attachments.length === 0) return null;
   return (
@@ -98,6 +102,7 @@ export function AttachmentList({ attachments }: { attachments: Attachment[] }) {
             name={a.name}
             mime={sentFileMime(a.name)}
             detail={formatBytes(a.size)}
+            muted={muted}
             preview={{ name: a.name, mime: sentFileMime(a.name), size: a.size, url: client.url(uploadUrl(a)), target: { kind: "upload", id: a.id } }}
           />
         </li>

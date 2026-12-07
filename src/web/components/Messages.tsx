@@ -321,7 +321,7 @@ const EVENT_TEXT = "min-w-0 truncate text-muted-foreground";
 const EVENT_TRIGGER =
   "event-strip-trigger cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default pointer-coarse:min-h-11";
 const EVENT_ACTION =
-  "touch-target inline-flex shrink-0 cursor-pointer items-center rounded-sm px-1 text-xs font-medium text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60 pointer-coarse:min-h-11";
+  "touch-target inline-flex shrink-0 cursor-pointer items-center rounded-sm px-1 text-xs font-medium text-brand-ink hover:underline focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:text-disabled-foreground disabled:no-underline pointer-coarse:min-h-11";
 
 function RevertButton({
   changeId,
@@ -742,25 +742,21 @@ function UserBubble({ message, actions }: { message: Message; actions: MessageAc
             data-bubble
             className={cn(
               BUBBLE,
-              "max-w-[80%] bg-bubble-me whitespace-pre-wrap text-bubble-me-foreground [overflow-wrap:anywhere]",
-              message.status === "cancelled" && "opacity-60",
+              "max-w-[80%] whitespace-pre-wrap [overflow-wrap:anywhere]",
+              message.status === "cancelled"
+                ? "bg-disabled text-muted-foreground"
+                : "bg-bubble-me text-bubble-me-foreground",
             )}
           >
             {message.text}
           </div>
         )}
-        {rewound ? (
-          <div className="opacity-60">
-            <AttachmentList attachments={attachments} />
-          </div>
-        ) : (
-          <AttachmentList attachments={attachments} />
-        )}
+        <AttachmentList attachments={attachments} muted={rewound} />
       </SentBody>
       {failed && delivered && (
         <button
           type="button"
-          className="touch-target text-minor text-muted-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:opacity-60"
+          className="touch-target text-minor text-muted-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:text-disabled-foreground"
           title={[failure?.text, failure?.raw].filter(Boolean).join("\n")}
           disabled={phase === "retrying"}
           onClick={() => actions.onRetryMessage(message.id)}
@@ -784,7 +780,7 @@ export function SentBody({ unsent, children }: { unsent: React.ReactNode; childr
   );
 }
 
-const UNSENT_DOT = "flex size-5 shrink-0 items-center justify-center bg-danger text-xs leading-none font-semibold text-white";
+const UNSENT_DOT_BASE = "flex size-5 shrink-0 items-center justify-center text-xs leading-none font-semibold";
 const UNSENT_LABEL = "Not sent";
 
 export function UnsentMark({
@@ -803,7 +799,7 @@ export function UnsentMark({
   const detail = [retryFailed ? "Resend failed" : null, reason].filter(Boolean).join("; ");
   const rawLine = raw && raw !== reason ? `\n${raw}` : "";
   const mark = (
-    <span className={UNSENT_DOT} aria-hidden="true">
+    <span className={cn(UNSENT_DOT_BASE, retrying ? "bg-disabled-foreground text-primary-foreground" : "bg-danger text-white")} aria-hidden="true">
       !
     </span>
   );
@@ -824,7 +820,7 @@ export function UnsentMark({
       aria-busy={retrying || undefined}
       disabled={retrying}
       data-unsent
-      className="touch-target flex shrink-0 cursor-pointer hover:brightness-90 focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60"
+      className="touch-target flex shrink-0 cursor-pointer hover:brightness-90 focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:hover:brightness-100"
       onClick={onRetry}
     >
       {mark}

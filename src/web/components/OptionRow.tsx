@@ -20,13 +20,13 @@ export function OptionRow({
       type="button"
       data-chosen={chosen || undefined}
       className={cn(
-        "flex min-h-11 w-full cursor-pointer items-baseline gap-3 rounded-none px-4 py-2.5 text-left text-body leading-6 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default motion-reduce:transition-none",
-        chosen ? "bg-chat-chosen" : "hover:bg-hover active:bg-hover disabled:opacity-60 disabled:hover:bg-transparent",
+        "group flex min-h-11 w-full cursor-pointer items-baseline gap-3 rounded-none px-4 py-2.5 text-left text-body leading-6 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default motion-reduce:transition-none",
+        chosen ? "bg-chat-chosen" : "hover:bg-hover active:bg-hover disabled:text-disabled-foreground disabled:hover:bg-transparent disabled:active:bg-transparent",
         className,
       )}
       {...props}
     >
-      <span className={cn("w-4 shrink-0 text-minor font-semibold", chosen ? "text-foreground" : "text-muted-foreground")}>{String.fromCharCode(65 + index)}</span>
+      <span className={cn("w-4 shrink-0 text-minor font-semibold", chosen ? "text-foreground" : "text-muted-foreground group-disabled:text-disabled-foreground")}>{String.fromCharCode(65 + index)}</span>
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="min-w-0 [overflow-wrap:anywhere] [&_p]:m-0">{children}</span>
         {recommended && <span className="tool-badge shrink-0 px-1.5 text-xs leading-5 font-medium">Recommended</span>}

@@ -13,7 +13,7 @@ import type { PreviewFile } from "./FilePreview.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 export const INLINE_LINK_CLASS =
-  "touch-target inline-flex cursor-pointer items-center gap-1 text-link underline decoration-link/40 transition-colors hover:decoration-link focus-visible:outline-2 focus-visible:outline-border-focus";
+  "touch-target inline-flex cursor-pointer items-center gap-1 text-link underline decoration-[color-mix(in_srgb,var(--link)_40%,var(--background))] transition-colors hover:decoration-link focus-visible:outline-2 focus-visible:outline-border-focus";
 
 function usePreview(item: Deliverable): PreviewFile {
   const client = useClient();
@@ -64,7 +64,7 @@ function MediaThumb({ item }: { item: Deliverable }) {
           <img src={preview.url} alt={item.label} loading="lazy" onError={markExpired} className="block h-(--deliverable-media-height) w-auto max-w-40 object-cover" />
         )}
         {video && (
-          <span data-play-badge className="absolute inset-0 m-auto flex size-9 items-center justify-center bg-black/55 text-white">
+          <span data-play-badge className="absolute inset-0 m-auto flex size-9 items-center justify-center rounded-full bg-foreground text-primary-foreground ring-1 ring-primary-foreground">
             <Play className="size-pixel translate-x-px fill-current" aria-hidden="true" />
           </span>
         )}
@@ -214,13 +214,14 @@ export function CardNoteForm({
     <div
       data-card-reply={variant}
       data-invalid={invalid === undefined ? undefined : "true"}
+      data-disabled={disabled ? "true" : undefined}
       className={cn(
         "card-reply-row -mx-4 -mb-4 flex items-end gap-3 border-t border-border py-1.5 pr-1.5 pl-4",
-        disabled && "opacity-60",
+        disabled && "bg-disabled",
         className,
       )}
     >
-      <span aria-hidden="true" className={cn("mt-1 flex w-4 shrink-0 items-center self-start text-muted-foreground", small ? "h-5" : "h-6")}>
+      <span aria-hidden="true" className={cn("mt-1 flex w-4 shrink-0 items-center self-start", disabled ? "text-disabled-foreground" : "text-muted-foreground", small ? "h-5" : "h-6")}>
         <PencilLine className="size-pixel-sm" />
       </span>
       <label htmlFor={id} className="sr-only">
@@ -238,7 +239,7 @@ export function CardNoteForm({
         aria-invalid={invalid === undefined ? undefined : true}
         title={invalid}
         className={cn(
-          "max-h-36 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default pointer-coarse:min-h-11 pointer-coarse:py-2.5",
+          "max-h-36 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground pointer-coarse:min-h-11 pointer-coarse:py-2.5",
           small ? "min-h-7 py-1 text-minor leading-5" : "min-h-8 py-1 text-body leading-6",
           inputClassName,
         )}

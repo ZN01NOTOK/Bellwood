@@ -48,14 +48,15 @@ export const Avatar = memo(function Avatar({
   );
 });
 
-export const AvatarTile = memo(function AvatarTile({ look, className }: { look: SlimeLook; className?: string }) {
+export const AvatarTile = memo(function AvatarTile({ look, muted = false, className }: { look: SlimeLook; muted?: boolean; className?: string }) {
   const lift = silhouetteLiftOf(look.fruit);
   return (
     <span
       aria-hidden="true"
       data-look={lookKey(look)}
+      data-muted={muted ? "true" : undefined}
       className={cn("avatar-tile grid shrink-0 place-items-center rounded-sm", className)}
-      style={{ backgroundColor: avatarTileFillOf(look.color) }}
+      style={{ backgroundColor: muted ? "var(--list-tile-muted)" : avatarTileFillOf(look.color) }}
     >
       <svg
         viewBox={`0 ${lift} ${SLIME_GRID} ${SLIME_GRID}`}

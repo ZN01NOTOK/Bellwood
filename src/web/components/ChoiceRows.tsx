@@ -14,7 +14,9 @@ export function RadioMark({ checked }: { checked: boolean }) {
       aria-hidden="true"
       className={cn(
         "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors motion-reduce:transition-none",
-        checked ? "border-primary bg-primary" : "border-border-strong bg-background",
+        checked
+          ? "border-primary bg-primary group-disabled:border-disabled-foreground group-disabled:bg-disabled-foreground"
+          : "border-border-strong bg-background group-disabled:border-disabled-border group-disabled:bg-disabled",
       )}
     >
       {checked && <span className="size-1.5 rounded-full bg-primary-foreground" />}
@@ -52,14 +54,14 @@ export function ChoiceRows<T extends string>({
             value={option.value}
             aria-labelledby={`${id}-label`}
             aria-describedby={hasDetail ? `${id}-detail` : undefined}
-            className={cn("info-row min-h-7.5 pointer-coarse:min-h-11 cursor-pointer gap-3 disabled:cursor-default disabled:opacity-50", hasDetail ? "py-1.5" : "h-7.5")}
+            className={cn("group info-row min-h-7.5 pointer-coarse:min-h-11 cursor-pointer gap-3 disabled:cursor-default", hasDetail ? "py-1.5" : "h-7.5")}
           >
             <span className="min-w-0 flex-1">
-              <span id={`${id}-label`} className="block text-minor text-foreground">
+              <span id={`${id}-label`} className="block text-minor text-foreground group-disabled:text-disabled-foreground">
                 {option.label}
               </span>
               {hasDetail && (
-                <span id={`${id}-detail`} className="block text-xs leading-snug text-muted-foreground">
+                <span id={`${id}-detail`} className="block text-xs leading-snug text-muted-foreground group-disabled:text-disabled-foreground">
                   {option.detail}
                 </span>
               )}

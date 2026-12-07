@@ -9,9 +9,9 @@ import { useNow } from "../useNow.ts";
 
 const PILL = "flex w-fit max-w-full items-center gap-2 rounded-sm border border-border bg-panel px-4 py-2 text-minor text-foreground";
 const ICON = "size-4 shrink-0";
-const PILL_ACTION = "touch-target shrink-0 cursor-pointer font-medium text-brand-ink underline decoration-brand-ink/40 underline-offset-3 hover:decoration-brand-ink focus-visible:outline-2 focus-visible:outline-border-focus";
+const PILL_ACTION = "touch-target shrink-0 cursor-pointer font-medium text-brand-ink underline decoration-[color-mix(in_srgb,var(--brand-ink)_40%,var(--panel))] underline-offset-3 hover:decoration-brand-ink focus-visible:outline-2 focus-visible:outline-border-focus";
 const PILL_DISMISS =
-  "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-border/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted-foreground";
+  "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-hover-strong hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:cursor-default disabled:text-disabled-foreground disabled:hover:bg-transparent disabled:hover:text-disabled-foreground";
 
 function OfflinePill({ notice }: { notice: OfflineNotice }) {
   const text = offlineNoticeText(notice, useNow(MINUTE_TICK_MS));

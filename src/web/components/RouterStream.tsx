@@ -677,7 +677,7 @@ export const RouterStream = memo(function RouterStream({
       {hasMore && (
         <button
           type="button"
-          className="touch-target mb-2 cursor-pointer self-center px-3 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:opacity-60"
+          className="touch-target mb-2 cursor-pointer self-center px-3 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:text-disabled-foreground disabled:hover:text-disabled-foreground"
           disabled={anyFetching}
           onClick={loadOlder}
         >
@@ -687,7 +687,7 @@ export const RouterStream = memo(function RouterStream({
 
       {empty && (
         <div className="m-auto flex flex-col items-center gap-3 py-10 text-center" data-empty>
-          <RouterAvatar size={36} className="opacity-40" />
+          <RouterAvatar size={36} />
           <p className="text-minor text-muted-foreground">All clear</p>
         </div>
       )}

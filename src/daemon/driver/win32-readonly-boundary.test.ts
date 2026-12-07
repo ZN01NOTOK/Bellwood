@@ -33,7 +33,7 @@ import { createResolveFolder } from "../ledger/files.ts";
 import { createLedger } from "../ledger/ledger.ts";
 import { createRouterDispatcher } from "../router/dispatcher.ts";
 import { createRouterSandboxGuard, prepareRouterSandboxLaunch } from "../router/sandbox.ts";
-import { ROUTER_WIN32_MXC_FALLBACK_HINT, createRouterTurnPurposes, createRouterTurnRunner } from "../router/single-turn.ts";
+import { createRouterTurnPurposes, createRouterTurnRunner } from "../router/single-turn.ts";
 import { createLocalTargetPort, createRouterTargetRegistry } from "../router/target-port.ts";
 import { createSideChatMemoryStore } from "../side-chat-memory.ts";
 import { createSessionStore, migrate, openDatabase, type Db } from "../store/index.ts";
@@ -687,7 +687,7 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
     });
   });
 
-  it("surfaces Windows MXC reason plus @设备名/项目名 fallback on Router Track B while keeping catalog clean and Track A working", async () => {
+  it("launches Router Track B and catalog unsandboxed on Windows without MXC across all vendors while keeping Track A working", async () => {
     const { db, ledger, root } = createWin32LedgerFixture({
       osSandboxed: () => true,
       readonlyKernelSandboxed: () => false,
@@ -715,27 +715,38 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
     await withIsolatedHome(homeDir, async () => {
       for (const vendor of AGENT_VENDORS) {
         ledger.updateRouterSettings({ vendor, model: null, effort: null });
+        let readonlySpawnCalled = false;
+        const preparedLaunches: Array<{ purpose: string; readonly: unknown; writeScope: unknown; autoMemory: string | undefined }> = [];
         const driver = REAL_DRIVER_FACTORIES[vendor]({
           homeDir,
           executablePath: join(root, `nonexistent-${vendor}`),
           platform: "win32",
           store,
-          prepareLaunch: async (session) =>
-            prepareRouterSandboxLaunch(session, {
+          prepareLaunch: async (session) => {
+            const purpose = purposes.of(session.id);
+            const files = prepareRouterSandboxLaunch(session, {
               launchDir,
-              dataDir: join(root, "hub-data"),
               stateDir,
-              homeDir,
               platform: "win32",
-              osSandboxed: true,
               tokens,
               hubSock: join(root, "hub.sock"),
               hubBinDir: join(root, "bin"),
               basePath: "",
-              purpose: purposes.of(session.id),
+              purpose,
               tmpDir,
-            }),
-          readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+            });
+            preparedLaunches.push({
+              purpose,
+              readonly: files.readonly,
+              writeScope: files.writeScope,
+              autoMemory: files.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY,
+            });
+            return files;
+          },
+          readonlySpawn: (cmd, input) => {
+            readonlySpawnCalled = true;
+            return wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true });
+          },
           env: { HOME: homeDir, USERPROFILE: homeDir, DEEPSEEK_HOME: dshHome, KIMI_CODE_HOME: kimiHome },
         });
         const runTurn = createRouterTurnRunner({
@@ -759,12 +770,8 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
         });
         try {
           const trackB = await dispatcher.submitCommand({ clientId: `mxc-b-${vendor}`, text: "帮我看下项目进度" });
-          expect(trackB.status, vendor).toBe("failed");
-          expect(trackB.error, vendor).toBe(`${WIN32_READONLY_NEEDS_MXC_MESSAGE}${ROUTER_WIN32_MXC_FALLBACK_HINT}`);
-          expect(trackB.error, vendor).toContain("@设备名/项目名");
-          expect(trackB.error, vendor).toContain("项目经理");
-          expect(trackB.error, vendor).not.toContain("没能启动");
-          expect(trackB.plan?.errorRaw, vendor).toBe(`win32_mxc_unavailable: ${WIN32_READONLY_NEEDS_MXC_MESSAGE}`);
+          expect(trackB.plan?.errorRaw ?? "", vendor).not.toContain("win32_mxc_unavailable");
+          expect(trackB.error ?? "", vendor).not.toContain("MXC");
 
           const catalog = await runTurn({
             purpose: "catalog",
@@ -774,11 +781,16 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
             text: "catalog",
             timeoutMs: 1_000,
           });
-          expect(catalog.ok, vendor).toBe(false);
           if (!catalog.ok) {
-            expect(catalog.error, vendor).toBe(WIN32_READONLY_NEEDS_MXC_MESSAGE);
-            expect(catalog.error, vendor).not.toContain("@设备名/项目名");
+            expect(catalog.errorRaw ?? "", vendor).not.toContain("win32_mxc_unavailable");
+            expect(catalog.error, vendor).not.toContain("MXC");
           }
+
+          expect(readonlySpawnCalled, vendor).toBe(false);
+          expect(preparedLaunches, vendor).toEqual([
+            { purpose: "dispatch", readonly: undefined, writeScope: undefined, autoMemory: "1" },
+            { purpose: "catalog", readonly: undefined, writeScope: undefined, autoMemory: "1" },
+          ]);
 
           const trackA = await dispatcher.submitCommand({ clientId: `mxc-a-${vendor}`, text: "@本机/Repo 继续干活" });
           expect(trackA.status, vendor).toBe("dispatched");

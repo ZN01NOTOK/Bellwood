@@ -89,9 +89,13 @@ export const gitFailed = (output: string) =>
 
 export function worktreeLabel(worker: WorkerDbRow): string {
   const review = parseReviewTarget(worker.review_json);
-  return review !== null
-    ? `审查目录 ${worker.worktree_path}（detached 在被审分支 ${review.branch} 上）`
-    : `worktree ${worker.worktree_path}（分支 ${worker.branch}）`;
+  if (review !== null) {
+    return `审查目录 ${worker.worktree_path}（detached 在被审分支 ${review.branch} 上）`;
+  }
+  if (worker.branch === null) {
+    return `只读临时目录 ${worker.worktree_path}（detached，用完即毁）`;
+  }
+  return `worktree ${worker.worktree_path}（分支 ${worker.branch}）`;
 }
 
 export function describeWorkspace(worker: WorkerDbRow, mainFolder: string): string {

@@ -1,9 +1,15 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
-import { osSandboxAvailable, win32MxcReadonlyAvailable } from "../driver/write-scope.ts";
+import { WIN32_MXC_UNAVAILABLE_PREFIX } from "../../shared/index.ts";
+import {
+  osSandboxAvailable,
+  registerWin32MxcReadonlyProvider,
+  resetOsSandboxCacheForTest,
+  win32MxcReadonlyAvailable,
+} from "../driver/write-scope.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { createWatchCommandRunner, watchSandboxLaunch } from "./launch.ts";
 import type { WatchRunJob } from "./runner.ts";
@@ -26,6 +32,7 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
   });
 
   afterEach(() => {
+    resetOsSandboxCacheForTest();
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -143,14 +150,42 @@ describe("S5.8: watch commands run read-only with the data directory out of reac
     }
   });
 
-  it("Windows without MXC: refuses instead of falling back to the write-restricted mode that relies on a vendor tool layer", async () => {
+  it("Windows without MXC: refuses with precise Chinese MXC diagnosis instead of swallowing into a generic error, and invokes onWin32MxcRejected", async () => {
     const tmp = join(root, "tmp");
     mkdirSync(tmp);
-    const options = { dataDir, stateDir: join(dataDir, "state"), tagNonce: "test", platform: "win32" as const, sandboxAvailable: () => true, wrap: { disableWin32Mxc: true }, baseEnv: { ComSpec: "C:\\Windows\\System32\\cmd.exe" } };
+    registerWin32MxcReadonlyProvider({
+      available: () => false,
+      status: () => ({
+        available: false,
+        reason: "probe_failed",
+        detail: "Build 19045 lacks ProcessContainer",
+        warnings: [],
+        nodeVersion: "24.21.0",
+        checkedAt: 1,
+      }),
+      wrapReadonly: () => {
+        throw new Error("must not run");
+      },
+    });
+    const onWin32MxcRejected = vi.fn();
+    const options = {
+      dataDir,
+      stateDir: join(dataDir, "state"),
+      tagNonce: "test",
+      platform: "win32" as const,
+      sandboxAvailable: () => true,
+      baseEnv: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      onWin32MxcRejected,
+    };
     expect(await watchSandboxLaunch(options, { command: "echo hi", cwd: project }, tmp)).toBeNull();
     const result = await createWatchCommandRunner(options)(job("echo hi"));
     expect(result).toMatchObject({ kind: "error" });
-    expect(result.kind === "error" ? result.reason : "").toMatch(/沙箱/u);
+    const reason = result.kind === "error" ? result.reason : "";
+    expect(reason).toContain(WIN32_MXC_UNAVAILABLE_PREFIX);
+    expect(reason).toContain("Build 19045 lacks ProcessContainer");
+    expect(reason).not.toContain("probe_failed");
+    expect(onWin32MxcRejected).toHaveBeenCalledTimes(1);
+    expect(onWin32MxcRejected).toHaveBeenCalledWith(expect.objectContaining({ reason: "probe_failed" }));
   });
 
   describe.runIf(win32)("on Windows", () => {

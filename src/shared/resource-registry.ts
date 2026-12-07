@@ -504,7 +504,7 @@ const RUNTIME_RESOURCE_ENTRIES: readonly ResourceRegistryEntry[] = [
     kind: "temp_dir",
     target: "session_tmp_dirs",
     growth: "growing",
-    owner: "src/daemon/session-tmp.ts, src/vendors/pi/readonly.ts",
+    owner: "src/daemon/session-tmp.ts, src/vendors/pi/readonly.ts, src/vendors/kimi/driver.ts",
     cleaner: "src/daemon/session-tmp.ts",
     cleanupMode: "automatic",
     limits: [

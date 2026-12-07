@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COMPLETED_WORK_PAGE_SIZE,
   EMPTY_TOKEN_USAGE,
+  defaultLookOf,
   serverInfoFor,
   type AgentVendor,
   type CompletedWorkItem,
@@ -19,7 +20,8 @@ import { CompletedTab } from "./components/CompletedTab.tsx";
 import { GateDecisionCard } from "./components/GateDecisionCard.tsx";
 import { InfoTab, type InfoTabProps } from "./components/InfoTab.tsx";
 import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
-import { WorkerDetailHeader } from "./components/WorkerDetail.tsx";
+import { WorkerDetailHeader, readonlyFallbackNoticeOf } from "./components/WorkerDetail.tsx";
+import { SideChatDraftPane } from "./components/SideChatDraftPane.tsx";
 import { WorkerReportText } from "./components/WorkerReportText.tsx";
 import { WorkStatusIcon } from "./components/WorkStatusIcon.tsx";
 import { WorkPanel, WorkPanelHeader } from "./components/WorkPanel.tsx";
@@ -29,6 +31,8 @@ import { cleanWorkerTitle } from "./format.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
 import { ModelCatalogProvider } from "./models.tsx";
 import type { WorkerEntry } from "./selectors.ts";
+import { sideChatDraftKey } from "./side-chat-draft.ts";
+import { useDraftStore, useStagingStore } from "./upload.ts";
 import { workPanelExitsOf, workPanelOf } from "./side-panel.ts";
 import {
   makeCapabilitiesView,
@@ -1721,6 +1725,118 @@ describe("WorkerDetailHeader", () => {
     expect(await screen.findByText("Sonnet High")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(screen.queryByRole("button", { name: "End" })).toBeNull();
+  });
+
+  it("shows honest borderless solid pill and Isolation popover row only on Windows fallback, with zero change on macOS/Linux/Win+MXC", async () => {
+    const user = userEvent.setup();
+    const fallback = {
+      mode: "fallback" as const,
+      reason: "probe_failed" as const,
+      label: "ProcessContainer unsupported",
+      detail: "Win10 build 19045",
+    };
+
+    expect(readonlyFallbackNoticeOf(undefined, "worktree")).toBeNull();
+    expect(readonlyFallbackNoticeOf(undefined, "main")).toBeNull();
+    expect(readonlyFallbackNoticeOf(fallback, undefined)).toBeNull();
+
+    const wtNotice = readonlyFallbackNoticeOf(fallback, "worktree")!;
+    expect(wtNotice.pill).toBe("Worktree RO");
+    expect(wtNotice.isolation).toBe("Worktree + tool guard");
+    expect(wtNotice.title).toContain("ProcessContainer unsupported");
+    expect(wtNotice.title).toContain("Win10 build 19045");
+
+    const mainNotice = readonlyFallbackNoticeOf(fallback, "main")!;
+    expect(mainNotice.pill).toBe("Tool-level RO");
+    expect(mainNotice.isolation).toBe("Tool guard only");
+
+    const { rerender } = render(
+      <WorkerDetailHeader
+        title="Audit code"
+        status="running"
+        facts={{ model: "GPT-6", duration: null, branch: null, readonly: true }}
+        onStop={null}
+        onEnd={null}
+        onBack={vi.fn()}
+        backLabel="Back"
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Worktree RO")).toBeNull();
+    expect(screen.queryByText("Tool-level RO")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More worker actions" }));
+    expect(await screen.findByText("Read-only")).toBeInTheDocument();
+    expect(screen.queryByText("Isolation")).toBeNull();
+    await user.keyboard("{Escape}");
+
+    rerender(
+      <WorkerDetailHeader
+        title="Audit code"
+        status="running"
+        facts={{ model: "GPT-6", duration: null, branch: null, readonly: true, isolation: wtNotice }}
+        onStop={null}
+        onEnd={null}
+        onBack={vi.fn()}
+        backLabel="Back"
+        onClose={vi.fn()}
+      />,
+    );
+    const pill = screen.getByText("Worktree RO");
+    expect(pill).toHaveAttribute("title", wtNotice.title);
+    expect(pill.className).toContain("bg-warn");
+    expect(pill.className).toContain("text-warn-foreground");
+    expect(pill.className).not.toMatch(/border|bg-warn\//);
+
+    await user.click(screen.getByRole("button", { name: "More worker actions" }));
+    expect(await screen.findByText("Read-only")).toBeInTheDocument();
+    expect(screen.getByText("Isolation")).toBeInTheDocument();
+    const isoValue = screen.getByText("Worktree + tool guard");
+    expect(isoValue).toHaveAttribute("title", wtNotice.title);
+  });
+
+  it("shows Tool-level RO pill in SideChatDraftPane header on Windows fallback and omits it otherwise", () => {
+    const fallbackServer = {
+      ...serverInfoFor("win32"),
+      readonlySandbox: {
+        mode: "fallback" as const,
+        reason: "probe_failed" as const,
+        label: "ProcessContainer unsupported",
+      },
+    };
+    function DraftHost() {
+      const drafts = useDraftStore<string>(false);
+      const staging = useStagingStore<string>();
+      const key = sideChatDraftKey("", 1);
+      return (
+        <SideChatDraftPane
+          pmName="Alex"
+          look={defaultLookOf(1)}
+          draft={drafts.of(key)}
+          staging={staging.of(key)}
+          layout="side"
+          backLabel="Back"
+          onBack={vi.fn()}
+          onClose={vi.fn()}
+          onSend={vi.fn()}
+        />
+      );
+    }
+    const { rerender } = render(
+      <DeviceScope client={createClient(null)} server={serverInfoFor("darwin")}>
+        <DraftHost />
+      </DeviceScope>,
+    );
+    expect(screen.queryByText("Tool-level RO")).toBeNull();
+
+    rerender(
+      <DeviceScope client={createClient(null)} server={fallbackServer}>
+        <DraftHost />
+      </DeviceScope>,
+    );
+    const pill = screen.getByText("Tool-level RO");
+    expect(pill).toHaveAttribute("title", expect.stringContaining("ProcessContainer unsupported"));
+    expect(pill.className).toContain("bg-warn");
+    expect(pill.className).toContain("text-warn-foreground");
   });
 });
 

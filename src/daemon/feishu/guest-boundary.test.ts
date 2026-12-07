@@ -569,7 +569,10 @@ describe("Feishu guest security boundary (new and changed behavior)", () => {
     expect(resolveFeishuGuestTier("chat_only")).toBe("chat_only");
     expect(resolveFeishuGuestTier("bad")).toBe("observer");
     expect(
-      checkReadonlyWorkerSandbox({ vendor: "pi", platform: "win32", osSandboxed: true, readonlyKernelSandboxed: false }).ok,
+      checkReadonlyWorkerSandbox({ vendor: "pi", platform: "win32", osSandboxed: true, readonlyKernelSandboxed: false }),
+    ).toEqual({ ok: true, enforcement: "win32_fusa_fallback" });
+    expect(
+      checkReadonlyWorkerSandbox({ vendor: "pi", platform: "win32", osSandboxed: false, readonlyKernelSandboxed: false }).ok,
     ).toBe(false);
   });
 });

@@ -21,7 +21,8 @@ import { deepseekSkillFilesystemConfig, filterDeepSeekMcpServers } from "./capab
 
 export interface DeepSeekCordisPatchEntry {
   id: string;
-  config: Record<string, unknown>;
+  config?: Record<string, unknown>;
+  disabled?: boolean;
 }
 
 // dsh's own Seatbelt/bwrap sandbox cannot nest (exit 71 on macOS, userns conflicts on Linux).
@@ -29,6 +30,18 @@ export const DEEPSEEK_SANDBOX_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[]
   { id: "sandbox-policy", config: { mode: "danger-full-access" } },
   { id: "approval", config: { policy: "never" } },
   { id: "permission", config: { defaultPreset: "danger-full-access" } },
+];
+
+// Inside fusa-run.exe's restricted token, dsh's inner read-only CreateRestrictedToken fails (Win32 87); keep sandbox-policy disabled while stripping dsh's file-mutation and subagent tools.
+export const DEEPSEEK_FUSA_FALLBACK_PATCH_ENTRIES: readonly DeepSeekCordisPatchEntry[] = [
+  { id: "sandbox-policy", config: { mode: "danger-full-access" } },
+  { id: "tool-fs", config: { write: false, edit: false, applyPatch: false } },
+  { id: "tool-todo", disabled: true },
+  { id: "tool-goal", disabled: true },
+  { id: "tool-working-directory", disabled: true },
+  { id: "tool-subagent", disabled: true },
+  { id: "tool-subagent-fork", disabled: true },
+  { id: "tool-workflow", disabled: true },
 ];
 
 export const DEEPSEEK_DEFAULT_PROVIDER = "deepseek-official";
@@ -87,8 +100,11 @@ export function buildDeepSeekSkillsPatch(skillsDir: string): readonly DeepSeekCo
   return [{ id: "skill-filesystem", config: { customSkillDirs: [skillsDir] } }];
 }
 
-export function buildDeepSeekPatchSettings(): string {
-  return `${JSON.stringify(DEEPSEEK_SANDBOX_PATCH_ENTRIES, null, 2)}\n`;
+export function buildDeepSeekPatchSettings(options?: { fusaFallbackReadonly?: boolean }): string {
+  const entries = options?.fusaFallbackReadonly
+    ? DEEPSEEK_FUSA_FALLBACK_PATCH_ENTRIES
+    : DEEPSEEK_SANDBOX_PATCH_ENTRIES;
+  return `${JSON.stringify(entries, null, 2)}\n`;
 }
 
 export function parseDeepSeekModelSpec(rawModel: string): { provider: string; model: string; explicitProvider: boolean } {
@@ -254,10 +270,14 @@ function readPromptFile(promptFile: string): string {
 
 function buildDeepSeekLaunchArgs(ctx: AcpLaunchContext): string[] {
   const launchDir = launchDirOf(ctx.files);
-  let sandboxPatchPath = ctx.files.settingsFile;
+  const fusaFallbackReadonly = ctx.files.readonly !== undefined && ctx.readonlyMode === "fusa_fallback";
+  let sandboxPatchPath = fusaFallbackReadonly ? undefined : ctx.files.settingsFile;
   if (!sandboxPatchPath) {
-    sandboxPatchPath = join(launchDir, "dsh-sandbox.patch.json");
-    writeFileSync(sandboxPatchPath, buildDeepSeekPatchSettings(), "utf8");
+    sandboxPatchPath = join(
+      launchDir,
+      fusaFallbackReadonly ? "dsh-sandbox-readonly-fallback.patch.json" : "dsh-sandbox.patch.json",
+    );
+    writeFileSync(sandboxPatchPath, buildDeepSeekPatchSettings({ fusaFallbackReadonly }), { encoding: "utf8", mode: 0o600 });
   }
   const args = ["--profile", DEEPSEEK_PROFILE, "--patch", sandboxPatchPath];
   const promptPatch = buildDeepSeekSystemPromptPatch(readPromptFile(ctx.files.promptFile));
@@ -410,9 +430,12 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
     readonlySandbox: {
       writableDirs: (homeDir, _cwd, launch) => {
         const dshHome = dshHomeOf(homeDir);
-        const dirs = DEEPSEEK_READONLY_RUNTIME_SUBDIRS.map((sub) => join(dshHome, sub));
+        const dirs = [
+          ...DEEPSEEK_READONLY_RUNTIME_SUBDIRS.map((sub) => join(dshHome, sub)),
+          deepSeekReadonlyStateDirOf(launch.files),
+        ];
         for (const dir of dirs) mkdirSync(dir, { recursive: true, mode: 0o700 });
-        return [...dirs, deepSeekReadonlyStateDirOf(launch.files)];
+        return dirs;
       },
       writableFileGlobs: (homeDir) => DEEPSEEK_READONLY_RUNTIME_FILES.map((f) => join(dshHomeOf(homeDir), f)),
       readableFiles: (homeDir) => DEEPSEEK_SELF_CREDENTIAL_FILES.map((f) => join(dshHomeOf(homeDir), f)),

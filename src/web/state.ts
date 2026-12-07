@@ -72,6 +72,7 @@ export interface ConversationView {
   workerEnded?: boolean;
   workerLine?: ConversationSnapshot["workerLine"];
   workerBranch?: string | null;
+  workerWorkspace?: ConversationSnapshot["workerWorkspace"];
   workerKind?: ConversationSnapshot["workerKind"];
   outsideRev?: number;
   /** Summaries of the turns behind the loaded messages, merged by turn id; absent when the daemon predates the turn ledger. */
@@ -483,18 +484,29 @@ export function applyChange(state: HubState, change: Change): HubState {
       return { ...next, folders: [...state.folders.filter((f) => f.projectId !== projectId), ...folders] };
     }
     case "conversation.created": {
-      const { conversation, workerId, workerKind } = change.data;
+      const { conversation, workerId, workerKind, workerWorkspace } = change.data;
       const prev = state.conversations[conversation.id];
       const extra = {
         ...(workerId !== undefined ? { workerId } : {}),
+        ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
         ...(workerKind === "side_chat" ? { workerKind } : {}),
       };
       if (workerKind === "side_chat") {
         return { ...next, conversations: { ...state.conversations, [conversation.id]: { messages: [], hasMore: false, ...prev, conversation, ...extra } } };
       }
       if (prev) {
-        if (workerId !== undefined && prev.workerId === undefined) {
-          return { ...next, conversations: { ...state.conversations, [conversation.id]: { ...prev, workerId } } };
+        if ((workerId !== undefined && prev.workerId === undefined) || (workerWorkspace !== undefined && prev.workerWorkspace === undefined)) {
+          return {
+            ...next,
+            conversations: {
+              ...state.conversations,
+              [conversation.id]: {
+                ...prev,
+                ...(workerId !== undefined ? { workerId } : {}),
+                ...(workerWorkspace !== undefined ? { workerWorkspace } : {}),
+              },
+            },
+          };
         }
         return next;
       }
@@ -646,6 +658,7 @@ function mergeLoaded(state: HubState, lookup: ConversationsLookup): Pick<HubStat
       ...(c.workerLine !== undefined ? { workerLine: c.workerLine } : {}),
       ...(c.workerKind ? { workerKind: c.workerKind } : {}),
       ...(c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {}),
+      ...(c.workerWorkspace !== undefined ? { workerWorkspace: c.workerWorkspace } : {}),
     };
   }
   const known = new Set(state.sessions.map((s) => s.sessionId));
@@ -708,10 +721,16 @@ function fromSnapshot(state: HubState, snapshot: StateSnapshot): HubState {
     const workerEnded = c.workerEnded === true ? { workerEnded: true } : {};
     const workerLine = c.workerLine !== undefined ? { workerLine: c.workerLine } : {};
     const workerBranch = c.workerBranch !== undefined ? { workerBranch: c.workerBranch } : {};
+    const workerWorkspace =
+      c.workerWorkspace !== undefined
+        ? { workerWorkspace: c.workerWorkspace }
+        : prev?.workerWorkspace !== undefined
+          ? { workerWorkspace: prev.workerWorkspace }
+          : {};
     const turns = keepLoaded ? mergeOlderTurns(prev.turns, c.turns) : snapshotTurns(prev?.turns, c.turns);
     conversations[c.conversation.id] = {
       conversation: c.conversation, messages: keepLoaded ? prev.messages : c.messages,
-      hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerId, ...workerEnded, ...workerLine, ...workerBranch, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
+      hasMore: keepLoaded ? prev.hasMore : c.hasMore, ...(turns === undefined ? {} : { turns }), ...workerId, ...workerEnded, ...workerLine, ...workerBranch, ...workerWorkspace, ...(c.workerKind ? { workerKind: c.workerKind } : {}),
     };
   }
   const all = snapshot.conversations.flatMap((c) => c.messages);

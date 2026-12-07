@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readJsonLog } from "../../../test/append-log.ts";
 import { sandboxAllowsNestedSandbox } from "../../../test/sandbox-probes.ts";
 import {
+  DriverError,
   EMPTY_TOKEN_USAGE,
   buildReadonlyConnectorPolicy,
   buildReadonlyPolicy,
@@ -2219,7 +2220,7 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
     ]);
   });
 
-  it("fails closed on win32 without MXC without spawning codex and without suggesting codex", async () => {
+  it("fails closed on win32 when both MXC and fusa-run.exe are unavailable without spawning codex", async () => {
     const readonlySpawn = vi.fn((base: { command: string; args: string[] }) => ({ ...base, osSandboxed: false }));
     const t = makeCodexHarness({
       driver: {
@@ -2230,14 +2231,125 @@ describe("CodexDriver Windows MXC outer read-only sandbox (Option A)", () => {
     const s = t.addSession({ role: "worker", pmId: null, workerId: 21 });
     t.setReadonly(s.id, true);
 
-    await expect(t.driver.send(s.id, user(1, "只读审查"))).rejects.toThrow(/MXC/u);
+    await expect(t.driver.send(s.id, user(1, "只读审查"))).rejects.toThrow(/OS 沙箱起不来/u);
     try {
       await t.driver.send(s.id, user(2, "再试一次"));
     } catch (err) {
+      expect(err).toBeInstanceOf(DriverError);
+      expect((err as DriverError).code).toBe("sandbox_unavailable");
       expect(String(err)).not.toMatch(/codex/iu);
     }
     expect(readonlySpawn).toHaveBeenCalled();
     expect(t.log()).toEqual([]);
+  });
+
+  it("runs win32 read-only codex under fusa_fallback with untrusted approvalPolicy, named-pipe HUB_SOCK preserved, fileChange declined and commandExecution accepted", async () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "fusa-codex-win-fb-")));
+    try {
+      const home = join(root, "home");
+      const dataDir = join(root, "agent-hub");
+      const stateDir = join(dataDir, "state");
+      const workDir = join(root, "repo");
+      const tmpRo = join(root, "ro-tmp");
+      for (const d of [join(home, ".codex"), stateDir, workDir, tmpRo]) mkdirSync(d, { recursive: true });
+      const promptFile = join(root, "prompt.md");
+      writeFileSync(promptFile, "你是只读 Worker");
+      const policy = buildReadonlyPolicy({ homeDir: home, stateDir, protectedRoots: [dataDir] });
+      const fakeLogPath = join(root, "fake-codex.log");
+      const fakeScriptPath = join(root, "script.json");
+      writeFileSync(
+        fakeScriptPath,
+        JSON.stringify({
+          turns: [
+            {
+              serverRequests: [
+                { id: 911, method: "item/commandExecution/requestApproval", params: { itemId: "c1", command: "hub status" } },
+                { id: 912, method: "item/fileChange/requestApproval", params: { itemId: "f1", paths: [join(workDir, "a.txt")] } },
+              ],
+              messageDeltas: ["fusa-fallback-readonly-ok"],
+            },
+          ],
+        } satisfies FakeCodexScript),
+      );
+      const fakeCodexBin = writeExecutableNodeScript(join(root, "fake-codex"), FAKE_CODEX_SOURCE);
+      const store = new MemorySessionStore();
+      const s = {
+        id: 78,
+        conversationId: 78,
+        role: "worker" as const,
+        pmId: null,
+        workerId: 78,
+        vendor: "codex" as const,
+        vendorSessionId: "",
+        model: null,
+        effort: null,
+        cwd: workDir,
+        addDirs: [],
+        status: "idle" as const,
+        pid: null,
+        hasCompletedTurn: false,
+        generation: 1,
+        usage: { ...EMPTY_TOKEN_USAGE },
+        lastEventAt: null,
+        rateLimit: null,
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      store.add(s);
+      const driver = createCodexDriver({
+        executablePath: fakeCodexBin,
+        store,
+        platform: "win32",
+        homeDir: home,
+        readonlySpawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const }),
+        env: { FAKE_CODEX_LOG: fakeLogPath, FAKE_CODEX_SCRIPT: fakeScriptPath },
+        prepareLaunch: async () => ({
+          promptFile,
+          env: { HUB_TOKEN: "tok-win-fb", HUB_SOCK: "\\\\.\\pipe\\fusa-hub-win-fb" },
+          fingerprint: "fp-win-fb",
+          readonly: policy,
+          tmpDir: tmpRo,
+        }),
+      });
+      try {
+        const done = new Promise<void>((resolve) => {
+          driver.onEvent((_id, ev) => {
+            if (ev.type === "turn.ended") resolve();
+          });
+        });
+        await expect(driver.send(s.id, user(1, "检查"))).resolves.toEqual({ kind: "written" });
+        await done;
+
+        const rpcs = readJsonLog<FakeCodexLogEntry>(fakeLogPath)
+          .filter((e) => e.kind === "rpc_in")
+          .map((e) => e.msg!);
+        const startReq = rpcs.find((r) => r.method === "thread/start")!.params as {
+          sandbox?: string;
+          approvalPolicy?: string;
+          config?: Record<string, unknown>;
+        };
+        expect(startReq.sandbox).toBe("read-only");
+        expect(startReq.approvalPolicy).toBe("untrusted");
+        expect(startReq.config?.["default_permissions"]).toBeUndefined();
+        expect(startReq.config?.["shell_environment_policy.set"]).toEqual(
+          expect.objectContaining({ HUB_SOCK: "\\\\.\\pipe\\fusa-hub-win-fb" }),
+        );
+
+        const turnReq = rpcs.find((r) => r.method === "turn/start")!.params as {
+          approvalPolicy?: string;
+          sandboxPolicy?: unknown;
+        };
+        expect(turnReq.approvalPolicy).toBe("untrusted");
+        expect(turnReq.sandboxPolicy).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
+
+        expect(rpcs.find((r) => r.id === 911 && r.method === undefined)?.result).toEqual({ decision: "accept" });
+        expect(rpcs.find((r) => r.id === 912 && r.method === undefined)?.result).toEqual({ decision: "decline" });
+      } finally {
+        await driver.shutdown();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("wraps win32 read-only codex in MXC with own-credential readableFiles only, externalSandbox turn policy, MCP gating, and bridged HUB_SOCK", async () => {

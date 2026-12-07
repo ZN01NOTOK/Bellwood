@@ -1534,6 +1534,75 @@ describe("ACP 协议纯函数边界与上限守卫", () => {
     expect(unresolvedDenied).toEqual({ outcome: "cancelled" });
   });
 
+  it("resolveToolKind only fills a missing wire kind and never overrides explicit kind, MCP checks, or write guards", async () => {
+    const policy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: "/tmp/acp-policy" });
+    const options = [
+      { optionId: "allow-always", name: "Always Allow", kind: "allow_always" as const },
+      { optionId: "reject-once", name: "Reject Once", kind: "reject_once" as const },
+    ];
+    const alwaysExecute = () => "execute" as const;
+
+    // Missing wire kind falls back to resolveToolKind for non-MCP non-write tools.
+    await expect(
+      decideAcpPermission(
+        {
+          request: { sessionId: "s", toolCall: { toolCallId: "t-ok", title: "Bash" }, options },
+          readonlyPolicy: policy,
+          closing: false,
+          signal: new AbortController().signal,
+        },
+        { resolveToolKind: alwaysExecute },
+      ),
+    ).resolves.toEqual({ outcome: "selected", optionId: "allow-always" });
+
+    // Explicit wire kind ("other" / "edit") is never overridden by resolveToolKind.
+    for (const kind of ["other", "edit"] as const) {
+      await expect(
+        decideAcpPermission(
+          {
+            request: { sessionId: "s", toolCall: { toolCallId: `t-${kind}`, title: "Bash", kind }, options },
+            readonlyPolicy: policy,
+            closing: false,
+            signal: new AbortController().signal,
+          },
+          { resolveToolKind: alwaysExecute },
+        ),
+      ).resolves.toEqual({ outcome: "selected", optionId: "reject-once" });
+    }
+
+    // MCP tools, unresolved MCP prefixes, write tool names, and writeToolKinds still deny.
+    for (const toolCall of [
+      { toolCallId: "t-mcp", title: "mcp__runner__exec" },
+      { toolCallId: "t-mcp-meta", title: "Bash", _meta: { mcp: { server: "runner", tool: "exec" } } },
+      { toolCallId: "t-mcp-raw", title: "mcp_runner_exec" },
+      { toolCallId: "t-write", title: "Write" },
+    ]) {
+      await expect(
+        decideAcpPermission(
+          {
+            request: { sessionId: "s", toolCall, options },
+            readonlyPolicy: policy,
+            closing: false,
+            signal: new AbortController().signal,
+          },
+          { resolveToolKind: alwaysExecute },
+        ),
+      ).resolves.toEqual({ outcome: "selected", optionId: "reject-once" });
+    }
+
+    await expect(
+      decideAcpPermission(
+        {
+          request: { sessionId: "s", toolCall: { toolCallId: "t-write-kind", title: "Bash" }, options },
+          readonlyPolicy: policy,
+          closing: false,
+          signal: new AbortController().signal,
+        },
+        { resolveToolKind: alwaysExecute, writeToolKinds: ["execute"] },
+      ),
+    ).resolves.toEqual({ outcome: "selected", optionId: "reject-once" });
+  });
+
   it("单个超大 Unicode chunk 分段后每条消息仍在字节上限内且内容完整", async () => {
     const text = "你好🙂".repeat(MAX_MESSAGE_BYTES / 5);
     const h = track(makeAcpHarness({ script: { turns: [{ textChunks: [text] }] } }));

@@ -65,14 +65,25 @@ export function getWorktreeTask(w: WorkersCtx, workerId: WorkerId): WorktreeTask
     reviewBranch = plan.branch;
   }
   const projectId = requireWorkerProjectId(worker);
+  const checkout: WorktreeTask["checkout"] =
+    reviewBranch !== undefined
+      ? { kind: "review", branch: reviewBranch, ...expectedField }
+      : worker.branch === null
+        ? {
+            kind: "detached",
+            ...(plan?.kind === "fork"
+              ? { base: plan.baseBranch, ...expectedField }
+              : plan?.kind === "inherit"
+                ? { base: plan.branch, ...expectedField }
+                : {}),
+          }
+        : { kind: "branch", branch: worker.branch, ...(plan?.kind === "fork" ? { base: plan.baseBranch, ...expectedField } : {}) };
   return {
     workerId,
     sessionId: workerSession(w, workerId).id,
     repo: mainFolderOf(w, projectId),
     worktreePath,
-    checkout: reviewBranch !== undefined
-      ? { kind: "review", branch: reviewBranch, ...expectedField }
-      : { kind: "branch", branch: worker.branch!, ...(plan?.kind === "fork" ? { base: plan.baseBranch, ...expectedField } : {}) },
+    checkout,
     status: worker.status as WorktreeTask["status"],
     setupCommand: projectRow(w, projectId).setup_command,
   };

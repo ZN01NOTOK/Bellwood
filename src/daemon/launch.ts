@@ -8,6 +8,7 @@ import {
   ENV_HUB_TOKEN,
   ENV_SESSION_OWNER_TAG,
   INHERIT_WORKER_CAPABILITIES,
+  READONLY_PRE_PUSH_HOOK,
   REVIEW_HOOKS_DIR,
   REVIEW_PRE_PUSH_HOOK,
   WORKER_BACKGROUND_HOLD_MAX_MS,
@@ -51,7 +52,14 @@ import { launchFingerprint } from "../shared/launch.ts";
 import { isPathInsideOrEqual, normalizePathForComparison, stripExtendedLengthPrefix } from "./platform/win32/path-key.ts";
 import { prepareSandboxRuntime, replacedEnv, writeLaunchNpxShim } from "./driver/sandbox-runtime.ts";
 import { checkReadonlyWorkerSandbox, kernelReadonlySandboxAvailable, vendorNeedsOuterReadonlySandbox } from "./driver/kernel-readonly.ts";
-import { dataDirDenyList, osSandboxAvailable, prepareOsSandboxForLaunch, toolLayerReadScope, type OsSandboxLaunchPrep } from "./driver/write-scope.ts";
+import {
+  dataDirDenyList,
+  getWin32MxcSupportStatus,
+  osSandboxAvailable,
+  prepareOsSandboxForLaunch,
+  toolLayerReadScope,
+  type OsSandboxLaunchPrep,
+} from "./driver/write-scope.ts";
 import type { ReadonlyMcpCatalogService } from "./driver/mcp-annotations.ts";
 import type { CapabilityInventoryService } from "./pm-capabilities/inventory.ts";
 import { materializeMemorySnapshot, readPinnedMemorySnapshot } from "./memory/store.ts";
@@ -68,7 +76,7 @@ import {
   type SystemPromptEnv,
 } from "./prompt.ts";
 import { removeProductSkills, writeProductSkills } from "./task-graph-skill.ts";
-import { makeSessionOwnerTag, writeExecutableFileAtomicSync } from "./platform/index.ts";
+import { makeSessionOwnerTag, writeExecutableFileAtomicSync, type Win32MxcSupportStatus } from "./platform/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "./side-chat-memory.ts";
 import { prepareRouterSandboxLaunch } from "./router/sandbox.ts";
@@ -102,6 +110,7 @@ export interface LaunchPreparerOptions {
   readonlyMcpCatalog?: Pick<ReadonlyMcpCatalogService, "probeForLaunch">;
   workerPlatform?: NodeJS.Platform;
   prepareOsSandbox?: (input: OsSandboxLaunchPrep) => Promise<void>;
+  onWin32FusaFallback?: (status: Win32MxcSupportStatus) => void;
   sessionTmp: Pick<SessionTmpStore, "allocate">;
   sideChatMemory?: Pick<SideChatMemoryStore, "root" | "ensureRoot" | "allocate" | "get">;
   sessionTagNonce?: string;
@@ -452,7 +461,14 @@ function deriveLaunchRuntimeBoundary(input: {
   if (ctx.worker?.kind === "side_chat") return { sandbox, capabilities };
   return {
     workspace: {
-      kind: ctx.worker?.workspace === "worktree" ? (review ? "review" : "worktree") : "main",
+      kind:
+        ctx.worker?.workspace === "worktree"
+          ? review
+            ? "review"
+            : ctx.worker.branch === null && readonly
+              ? "detached_readonly"
+              : "worktree"
+          : "main",
       cwd: session.cwd,
       mainFolder: ctx.project?.mainFolder ?? null,
       writableAddDirs: readonly ? [] : effectiveWritableAddDirs(session, writeScope, review, homeDir),
@@ -463,10 +479,10 @@ function deriveLaunchRuntimeBoundary(input: {
 }
 
 // Hooks live in the launch dir so Workers can execute them (git needs to) but cannot modify them.
-function writeReviewPushHook(dir: string): Record<string, string> {
+function writePushGuardHook(dir: string, script: string): Record<string, string> {
   const hooksDir = join(dir, REVIEW_HOOKS_DIR);
   mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
-  writeExecutableFileAtomicSync(join(hooksDir, "pre-push"), REVIEW_PRE_PUSH_HOOK, { mode: 0o755 });
+  writeExecutableFileAtomicSync(join(hooksDir, "pre-push"), script, { mode: 0o755 });
   return reviewPushGuardEnv(hooksDir, process.env);
 }
 
@@ -523,6 +539,9 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const promptFile = join(realDir, "prompt.md");
     const vendor = isAgentVendor(session.vendor) ? session.vendor : null;
     const readonlyKernelSandboxed = readonly ? kernelReadonlySandboxAvailable(platform, { available: osSandboxed }) : false;
+    if (readonly && platform === "win32" && osSandboxed && !readonlyKernelSandboxed) {
+      options.onWin32FusaFallback?.(getWin32MxcSupportStatus());
+    }
     if (isSideChat) {
       if (!vendor || !readonly || ctx.worker?.workspace !== "main" || ctx.outerSandboxApproval) throw new DriverError("spawn_failed", "Invalid side chat isolation");
       const sandbox = checkReadonlyWorkerSandbox({ vendor, platform, osSandboxed, readonlyKernelSandboxed });
@@ -620,7 +639,12 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     let skillsDir: string | undefined;
     if (role === "pm") skillsDir = writeProductSkills(dir);
     else removeProductSkills(dir);
-    const reviewEnv = role === "worker" && ctx.worker?.review !== undefined ? writeReviewPushHook(dir) : {};
+    const reviewEnv =
+      role === "worker" && ctx.worker?.review !== undefined
+        ? writePushGuardHook(dir, REVIEW_PRE_PUSH_HOOK)
+        : role === "worker" && ctx.worker?.readonly === true
+          ? writePushGuardHook(dir, READONLY_PRE_PUSH_HOOK)
+          : {};
     const writeScope = nativeReadonly
       ? null
       : workerWriteScope({

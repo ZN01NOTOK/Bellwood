@@ -21,6 +21,8 @@ import {
   WIN_MXC_REQUEST_FILE_MAX_BYTES,
 } from "../../../shared/limits.ts";
 import { isPathInsideOrEqual, isWindowsAbsolutePathLike, normalizePathForComparison } from "./path-key.ts";
+import type { Win32MxcUnavailableReason } from "../../../shared/win32-mxc.ts";
+export type { Win32MxcUnavailableReason } from "../../../shared/win32-mxc.ts";
 import { prependMissingArgs } from "../../../shared/write-scope.ts";
 import { resolveSpawn } from "./spawn-resolution.ts";
 import { quoteWindowsArgument } from "./windows-command-line.ts";
@@ -41,15 +43,6 @@ export interface MxcV1ProbeSurface {
     };
   };
 }
-
-export type Win32MxcUnavailableReason =
-  | "ok"
-  | "non_win32"
-  | "node_version_too_old"
-  | "sdk_load_failed"
-  | "probe_failed"
-  | "dacl_tier_excluded"
-  | "denied_paths_unsupported";
 
 export interface Win32MxcSupportStatus {
   available: boolean;

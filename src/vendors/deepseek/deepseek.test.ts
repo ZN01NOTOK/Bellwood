@@ -10,6 +10,7 @@ import { MemorySessionStore, realSleep } from "../../daemon/driver/test-helpers.
 import { DAEMON_VENDORS, createVendorCatalogSources } from "../../daemon/vendors/index.ts";
 import {
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
+  registerWin32MxcReadonlyProvider,
   type ReadonlySandboxInput,
 } from "../../daemon/driver/write-scope.ts";
 import { buildChildEnv, PARENT_SESSION_ENV } from "../../daemon/driver/protocol.ts";
@@ -889,6 +890,119 @@ rl.on("line", (line) => {
       expect.arrayContaining(["write", "edit", "apply_patch", "todo_write", "create_goal", "terminal_open"]),
     );
     expect(DEEPSEEK_WRITE_TOOL_NAMES).not.toContain("pwsh");
+  });
+
+  it("Windows fusa_fallback 只读：保留 danger-full-access 避免 pwsh 嵌套 CreateRestrictedToken 冲突，禁用 tool-fs 写/改工具与变更插件，不放开 approval/permission 并在 ACP 层拦截写工具", async () => {
+    let capturedArgs: string[] = [];
+    const h = track(
+      makeDeepSeekHarness({
+        driverOptions: {
+          platform: "win32",
+          readonlySpawn: (base) => {
+            capturedArgs = [...base.args];
+            return { ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const };
+          },
+        },
+        script: {
+          turns: [
+            {
+              toolCalls: [
+                {
+                  toolCallId: "fb-read",
+                  title: "Read file",
+                  name: "read",
+                  kind: "read",
+                  requestPermission: { name: "read", kind: "read" },
+                },
+                {
+                  toolCallId: "fb-write",
+                  title: "Write file",
+                  name: "write",
+                  kind: "edit",
+                  requestPermission: { name: "write", kind: "edit" },
+                },
+              ],
+              textChunks: ["fallback-ro-done"],
+            },
+          ],
+        },
+      }),
+    );
+
+    const basePolicy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: join(h.dir, "ro-state") });
+    h.setReadonly(basePolicy);
+    const row = h.addSession();
+    await h.driver.send(row.id, { messageIds: [23 as never], source: "user", text: "fusa fallback ro" });
+    await h.waitFor("turn.ended");
+
+    const launchDir = h.launchDirOf(row.id);
+    const fallbackPatchPath = join(launchDir, "dsh-sandbox-readonly-fallback.patch.json");
+    expect(capturedArgs).toContain(fallbackPatchPath);
+    expect(capturedArgs).not.toContain(join(launchDir, "settings.json"));
+
+    const patchEntries = JSON.parse(readFileSync(fallbackPatchPath, "utf8")) as Array<{
+      id: string;
+      config?: Record<string, unknown>;
+      disabled?: boolean;
+    }>;
+    expect(patchEntries).toEqual([
+      { id: "sandbox-policy", config: { mode: "danger-full-access" } },
+      { id: "tool-fs", config: { write: false, edit: false, applyPatch: false } },
+      { id: "tool-todo", disabled: true },
+      { id: "tool-goal", disabled: true },
+      { id: "tool-working-directory", disabled: true },
+      { id: "tool-subagent", disabled: true },
+      { id: "tool-subagent-fork", disabled: true },
+      { id: "tool-workflow", disabled: true },
+    ]);
+    const serialized = JSON.stringify(patchEntries);
+    expect(serialized).not.toContain('"approval"');
+    expect(serialized).not.toContain('"permission"');
+
+    const outcomes = Object.fromEntries(
+      h
+        .logs()
+        .filter((e) => e.event === "permission_outcome")
+        .map((e) => [e.toolCallId, (e.outcome as { optionId?: string }).optionId]),
+    );
+    expect(outcomes).toEqual({
+      "fb-read": "allow-always",
+      "fb-write": "reject-once",
+    });
+  });
+
+  it("Windows fusa_fallback: ignores global win32MxcReadonlyAvailable()=true when readonlySpawn actually falls back to fusa_fallback", async () => {
+    registerWin32MxcReadonlyProvider({
+      available: () => true,
+      wrapReadonly: (base) => base,
+    });
+    try {
+      const h = track(
+        makeDeepSeekHarness({
+          driverOptions: {
+            platform: "win32",
+            readonlySpawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const }),
+          },
+          script: { turns: [{ textChunks: ["synced-fallback-ok"] }] },
+        }),
+      );
+      const basePolicy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: join(h.dir, "ro-state") });
+      h.setReadonly(basePolicy);
+      const row = h.addSession();
+      await h.driver.send(row.id, { messageIds: [24 as never], source: "user", text: "verify no pre-guess" });
+      await h.waitFor("turn.ended");
+
+      const launchDir = h.launchDirOf(row.id);
+      const fallbackPatchPath = join(launchDir, "dsh-sandbox-readonly-fallback.patch.json");
+      const spawnArgv = h.logs().find((e) => e.event === "spawn")?.argv as string[] | undefined;
+      expect(spawnArgv).toContain(fallbackPatchPath);
+      expect(spawnArgv).not.toContain(join(launchDir, "settings.json"));
+      const patchText = readFileSync(fallbackPatchPath, "utf8");
+      expect(patchText).not.toContain('"approval"');
+      expect(patchText).not.toContain('"permission"');
+    } finally {
+      registerWin32MxcReadonlyProvider(null);
+    }
   });
 
   it("V-02: dsh-readonly-state 放在独立 tmpDir（位于 <dataDir> 外），经 Windows MXC 策略过滤后仍保留在 readwritePaths", () => {

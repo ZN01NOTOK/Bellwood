@@ -8,6 +8,7 @@ import type {
   SessionModeState,
 } from "@agentclientprotocol/sdk/unstable";
 import type { BaseBatch, BaseProc, BaseSessionState, StartupOutcome } from "../../../daemon/driver/base-driver.ts";
+import type { ReadonlyEnforcementMode } from "../../../daemon/driver/write-scope.ts";
 import type { ComposerCommand, ReadonlyPolicy, TokenUsage } from "../../../shared/index.ts";
 import type { SessionDriverHost } from "../session-driver.ts";
 import type { AcpDriverConfig, AcpTrackedToolCall } from "./types.ts";
@@ -39,6 +40,7 @@ export interface AcpProc extends BaseProc<StartupOutcome> {
   streamEnded: boolean;
   processScope: string;
   readonlyPolicy: ReadonlyPolicy | null;
+  readonlyMode?: ReadonlyEnforcementMode;
   initResponse: InitializeResponse | null;
   acpSessionId: string | null;
   modes: SessionModeState | null;

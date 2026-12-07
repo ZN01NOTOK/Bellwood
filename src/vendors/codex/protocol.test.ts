@@ -284,6 +284,57 @@ describe("codexReadonlyConfig：只读 Worker 的 codex 配置（设计 2.3 / �
       expect(req.params.config["mcp_servers.amplitude.enabled"]).toBe(false);
     }
   });
+
+  it("outerReadonlySandbox=true + readonlyMode=fusa_fallback (win32 无 MXC)：保留 named-pipe HUB_SOCK、用 read-only + approvalPolicy=untrusted、去 default_permissions 并保留 MCP 门控", () => {
+    const p = policy({ extraAllow: ["slack/post_note"], deny: ["jenkins/build", "amplitude/*"] });
+    const launch = readCodexLaunchConfig(
+      {
+        promptFile: "/nonexistent",
+        env: {
+          HUB_TOKEN: "tok-1",
+          HUB_SOCK: "\\\\.\\pipe\\fusa-hub-test",
+          TMPDIR: "C:\\tmp\\ro",
+        },
+        fingerprint: "fp-win-ro-fb",
+        readonly: p,
+        tmpDir: "C:\\tmp\\ro",
+      },
+      { outerReadonlySandbox: true, readonlyMode: "fusa_fallback", platform: "win32" },
+    );
+    expect(launch.readonly).toBe(true);
+    expect(launch.sandbox).toBe("read-only");
+    expect(launch.approvalPolicy).toBe("untrusted");
+    expect(launch.config["default_permissions"]).toBeUndefined();
+    expect(launch.config["mcp_servers.amplitude.enabled"]).toBe(false);
+    expect(launch.config["shell_environment_policy.set"]).toEqual({
+      HUB_TOKEN: "tok-1",
+      HUB_SOCK: "\\\\.\\pipe\\fusa-hub-test",
+      TMPDIR: "C:\\tmp\\ro",
+    });
+
+    for (const build of [buildThreadStartRequest, buildThreadResumeRequest]) {
+      const req = JSON.parse(build(1, { vendorSessionId: "t1", cwd: "C:\\repo", model: null }, launch)) as {
+        params: { sandbox?: string; approvalPolicy?: string; config: Record<string, unknown> };
+      };
+      expect(req.params.sandbox).toBe("read-only");
+      expect(req.params.approvalPolicy).toBe("untrusted");
+      expect(req.params.config["default_permissions"]).toBeUndefined();
+    }
+
+    const turnReq = JSON.parse(
+      buildTurnStartRequest(2, {
+        threadId: "t1",
+        combinedText: "check",
+        session: { cwd: "C:\\repo", addDirs: [], effort: null, model: null },
+        readonly: true,
+        writeScope: null,
+        osSandboxed: true,
+        approvalPolicy: launch.approvalPolicy,
+      }),
+    ) as { params: { approvalPolicy?: string; sandboxPolicy?: unknown } };
+    expect(turnReq.params.approvalPolicy).toBe("untrusted");
+    expect(turnReq.params.sandboxPolicy).toEqual({ type: "externalSandbox", networkAccess: "enabled" });
+  });
 });
 
 describe("线程和轮次沙箱策略：PM 用 danger-full-access/dangerFullAccess，带 writeScope 的 Worker 保留 workspace-write/workspaceWrite，OS 沙箱用 externalSandbox，只读不传（codex-cli 0.169.0 实测：带了就换成内置 read-only，权限档的读边界失效）", () => {

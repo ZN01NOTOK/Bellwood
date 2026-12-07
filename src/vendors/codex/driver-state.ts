@@ -18,6 +18,7 @@ import {
   type WriteScope,
 } from "../../shared/index.ts";
 import type { SessionDriverHost } from "../_common/session-driver.ts";
+import type { ReadonlyEnforcementMode } from "../../daemon/driver/write-scope.ts";
 import type { CodexLaunchConfig, CodexUsageCounts } from "./protocol.ts";
 
 export interface Batch extends BaseBatch {
@@ -43,6 +44,7 @@ export interface Proc extends BaseProc<StartupOutcome> {
   launchConfig: CodexLaunchConfig;
   defaultModel: string | null;
   readonly: boolean;
+  readonlyMode?: ReadonlyEnforcementMode;
   writeScope: WriteScope | null;
   osSandboxed: boolean;
   // item/fileChange/requestApproval carries only itemId, so keep the paths from item/started.

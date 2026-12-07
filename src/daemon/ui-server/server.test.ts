@@ -30,6 +30,7 @@ import {
   WS_HEARTBEAT_TEXT,
   uiCookieName,
   bundledModelCatalog,
+  buildReadonlySandboxFallbackInfo,
   serverInfoFor,
   type Attachment,
   type CapabilityInventory,
@@ -44,6 +45,11 @@ import {
 } from "../../shared/index.ts";
 import { randomUUID } from "node:crypto";
 import { encodeChangeStreamQuery } from "../../shared/change-stream.ts";
+import {
+  getWin32MxcSupportStatus,
+  registerWin32MxcReadonlyProvider,
+  resetOsSandboxCacheForTest,
+} from "../driver/write-scope.ts";
 import { createLedger } from "../ledger/index.ts";
 import { PickFolderError, type FolderPicker } from "../pick-folder.ts";
 import { openTestDb } from "../store/test-helpers.ts";
@@ -59,6 +65,11 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 const INDEX_HTML = "<!doctype html><title>agent-hub</title>";
 
 const NEW_PM = { name: "阿周", defaultModel: "claude-haiku-5-5", persona: "# 性格\n- 简短" };
+
+function expectedServerInfo() {
+  const readonlySandbox = process.platform === "win32" ? buildReadonlySandboxFallbackInfo(getWin32MxcSupportStatus()) : undefined;
+  return { ...serverInfoFor(process.platform), repoDir: ROOT_DIR, ...(readonlySandbox ? { readonlySandbox } : {}) };
+}
 
 let staticDir: string;
 let uploadsDir: string;
@@ -466,8 +477,106 @@ describe("GET /api/state 和 /messages?before=", () => {
     };
     const res = await call("GET", "/api/state");
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ...ledger.snapshotValue, seq: ledger.currentSeq, server: { ...serverInfoFor(process.platform), repoDir: ROOT_DIR }, bootId: expect.any(String) });
+    expect(res.json()).toEqual({ ...ledger.snapshotValue, seq: ledger.currentSeq, server: expectedServerInfo(), bootId: expect.any(String) });
     expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("/api/state 仅在 Windows 无 MXC 时附加 readonlySandbox 并对远端 Mesh 透传，Win+MXC 与 macOS 省略", async () => {
+    const winApp = createUiServer({
+      ledger: ledger.asLedger(),
+      staticDir,
+      uploadsDir,
+      sentFilesDir,
+      token: TOKEN,
+      port: PORT,
+      db,
+      serverInfo: serverInfoFor("win32"),
+    });
+    const macApp = createUiServer({
+      ledger: ledger.asLedger(),
+      staticDir,
+      uploadsDir,
+      sentFilesDir,
+      token: TOKEN,
+      port: PORT,
+      db,
+      serverInfo: serverInfoFor("darwin"),
+    });
+    await winApp.ready();
+    await macApp.ready();
+    try {
+      registerWin32MxcReadonlyProvider({
+        available: () => false,
+        status: () => ({
+          available: false,
+          reason: "probe_failed",
+          detail: "HCS unsupported on Win10",
+          warnings: [],
+          nodeVersion: "24.21.0",
+          checkedAt: 1,
+        }),
+        wrapReadonly: () => {
+          throw new Error("unused");
+        },
+      });
+      const winRes = await winApp.inject({
+        method: "GET",
+        url: "/api/state",
+        headers: { host: HOST, cookie: COOKIE },
+      });
+      expect(winRes.statusCode).toBe(200);
+      expect(winRes.json().server.readonlySandbox).toEqual({
+        mode: "fallback",
+        reason: "probe_failed",
+        label: "ProcessContainer unsupported",
+        detail: "HCS unsupported on Win10",
+      });
+
+      const meshRes = await winApp.inject({
+        method: "GET",
+        url: "/api/state",
+        remoteAddress: "10.0.0.42",
+        headers: { host: HOST, cookie: COOKIE },
+      });
+      expect(meshRes.statusCode).toBe(200);
+      expect(meshRes.json().server.readonlySandbox).toEqual({
+        mode: "fallback",
+        reason: "probe_failed",
+        label: "ProcessContainer unsupported",
+        detail: "HCS unsupported on Win10",
+      });
+
+      const macRes = await macApp.inject({
+        method: "GET",
+        url: "/api/state",
+        headers: { host: HOST, cookie: COOKIE },
+      });
+      expect(macRes.statusCode).toBe(200);
+      expect(macRes.json().server.readonlySandbox).toBeUndefined();
+
+      registerWin32MxcReadonlyProvider({
+        available: () => true,
+        status: () => ({
+          available: true,
+          reason: "ok",
+          warnings: [],
+          nodeVersion: "24.21.0",
+          checkedAt: 2,
+        }),
+        wrapReadonly: (base) => base,
+      });
+      const winMxcRes = await winApp.inject({
+        method: "GET",
+        url: "/api/state",
+        headers: { host: HOST, cookie: COOKIE },
+      });
+      expect(winMxcRes.statusCode).toBe(200);
+      expect(winMxcRes.json().server.readonlySandbox).toBeUndefined();
+    } finally {
+      resetOsSandboxCacheForTest();
+      await winApp.close();
+      await macApp.close();
+    }
   });
 
   it("/api/state 带着 projects 和 folders（M2），原样转给网页", async () => {
@@ -483,7 +592,7 @@ describe("GET /api/state 和 /messages?before=", () => {
     const body = (await call("GET", "/api/state")).json();
     expect(body.projects).toEqual([project]);
     expect(body.folders).toHaveLength(2);
-    expect(body).toEqual({ ...ledger.snapshotValue, seq: ledger.currentSeq, server: { ...serverInfoFor(process.platform), repoDir: ROOT_DIR }, bootId: expect.any(String) });
+    expect(body).toEqual({ ...ledger.snapshotValue, seq: ledger.currentSeq, server: expectedServerInfo(), bootId: expect.any(String) });
   });
 
   it("?before= 把对话编号和消息编号原样交给账本，返回它给的页", async () => {
@@ -674,7 +783,7 @@ describe("Worker 的对话（M3，kind worker）：界面服务不另设接口�
       ...ledger.snapshotValue,
       conversations: [{ conversation: workerConversation, messages: [{ ...makeMessage(6, 30), sender: "pm", workerId: 3 }, line], hasMore: false }],
     };
-    expect((await call("GET", "/api/state")).json()).toEqual({ ...ledger.snapshotValue, seq: ledger.currentSeq, server: { ...serverInfoFor(process.platform), repoDir: ROOT_DIR }, bootId: expect.any(String) });
+    expect((await call("GET", "/api/state")).json()).toEqual({ ...ledger.snapshotValue, seq: ledger.currentSeq, server: expectedServerInfo(), bootId: expect.any(String) });
   });
 
   it("按会话翻页、点停止：和项目经理的对话一样", async () => {

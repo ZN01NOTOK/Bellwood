@@ -1,6 +1,8 @@
 import type { PmId, TaskGraphId } from "../../shared/domain.ts";
 import type { HubArgs, HubResult } from "../../shared/hub.ts";
 import { pmWatchListText, pmWatchReceiptText, pmWatchSettledText, type PmWatchCondition, type PmWatchId, type PmWatchOutcome, type PmWatchRecord } from "../../shared/pm-watch.ts";
+import { formatWin32MxcUnavailableMessage } from "../../shared/win32-mxc.ts";
+import { getWin32MxcSupportStatus } from "../driver/write-scope.ts";
 import { fail, type LedgerContext, type Pending } from "./context.ts";
 import type { LedgerPersona } from "./persona.ts";
 import { enqueuePmNoticeIn } from "./pm-notices.ts";
@@ -55,7 +57,13 @@ export function createLedgerPmWatches(
     persona.assertPmNotArchived(caller.pmId);
     const condition = conditionOfArgs(args);
     if (condition.kind !== "timer" && !ctx.readonlyKernelSandboxed()) {
-      throw fail("conflict", "这台电脑建不起由系统完整把关的只读沙箱（Windows 要有 MXC 容器），--until 的命令没法安全地跑；要定时叫醒自己就用 --after <时长>");
+      const message =
+        ctx.workerPlatform === "win32"
+          ? formatWin32MxcUnavailableMessage(getWin32MxcSupportStatus(), {
+              suffix: "--until 直接执行 shell 命令，无法降级为非内核只读模式；要定时叫醒自己请用 --after <时长>",
+            })
+          : "这台电脑建不起由系统完整把关的只读沙箱（Windows 要有 MXC 容器），--until 的命令没法安全地跑；要定时叫醒自己就用 --after <时长>";
+      throw fail("conflict", message);
     }
     assertLinkOwned(caller.pmId, args);
     const conversationId = persona.privateConversation(caller.pmId)?.id;

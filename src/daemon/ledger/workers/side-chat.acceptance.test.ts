@@ -194,7 +194,7 @@ describe("side chat daemon acceptance scenarios (pre-implementation failing)", (
       expect(start).toThrow();
       osSandboxed = true;
       kernel = false;
-      if ((vendor === "codex" || vendor === "claude") && platform !== "win32") expect(start).not.toThrow();
+      if (platform === "win32" || vendor === "codex" || vendor === "claude") expect(start).not.toThrow();
       else expect(start).toThrow();
     }
   });

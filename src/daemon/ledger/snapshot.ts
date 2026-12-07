@@ -1,5 +1,5 @@
 import type { ConversationSnapshot, ConversationsLookup } from "../../shared/api.ts";
-import type { AgentSessionRow, ConversationId, MessageKind, PmId, SessionState, TaskGraph, WorkerId } from "../../shared/domain.ts";
+import type { AgentSessionRow, ConversationId, MessageKind, PmId, SessionState, TaskGraph, WorkerId, WorkerWorkspace } from "../../shared/domain.ts";
 import { CONVERSATION_LOOKUP_MAX_IDS, MESSAGE_PAGE_SIZE, SNAPSHOT_ENDED_WORKERS_PER_PM } from "../../shared/limits.ts";
 import { snapshotWindowStart, workerLineSummaries } from "../../shared/snapshot.ts";
 import type { LedgerTurns } from "./turns.ts";
@@ -56,11 +56,11 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
       workerConvIds.length === 0
         ? []
         : db
-            .all<{ worker_id: WorkerId; id: number; branch: string | null }>(
-              `SELECT id AS worker_id, worker_conversation_id AS id, branch FROM workers WHERE worker_conversation_id ${IN_IDS}`,
+            .all<{ worker_id: WorkerId; id: number; branch: string | null; workspace: WorkerWorkspace }>(
+              `SELECT id AS worker_id, worker_conversation_id AS id, branch, workspace FROM workers WHERE worker_conversation_id ${IN_IDS}`,
               idList(workerConvIds),
             )
-            .map((r) => [r.id, { workerId: r.worker_id, branch: r.branch }]),
+            .map((r) => [r.id, { workerId: r.worker_id, branch: r.branch, workspace: r.workspace }]),
     );
     const endedWithMessages = new Set(
       ended.size === 0
@@ -81,7 +81,7 @@ export function createLedgerSnapshotQueries(db: Db, deps: {
         ...(ended.has(row.id) ? { workerEnded: true } : {}),
         ...(sideChats.has(row.id) ? { workerKind: "side_chat" as const } : {}),
         ...(workerLine !== undefined ? { workerLine } : {}),
-        ...(meta !== undefined ? { workerBranch: meta.branch } : {}),
+        ...(meta !== undefined ? { workerBranch: meta.branch, workerWorkspace: meta.workspace } : {}),
       };
       if (ended.has(row.id)) {
         return { conversation, messages: [], hasMore: row.purged_at == null && endedWithMessages.has(row.id), ...summary };

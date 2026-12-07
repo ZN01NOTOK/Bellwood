@@ -1,32 +1,38 @@
 import {
   chmodSync,
-  closeSync,
   existsSync,
-  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readSync,
   realpathSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { posix, win32, type PlatformPath } from "node:path";
+import type { PlatformPath } from "node:path";
 import { writableStandardCaches } from "../../daemon/driver/sandbox-runtime.ts";
 import {
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
-  secretGlobRegex,
   type ReadonlySandboxInput,
 } from "../../daemon/driver/write-scope.ts";
 import {
   createDirectoryLinkOrManagedCopySync,
   isPathInsideOrEqual,
-  isUncNetworkPath,
   normalizePathForComparison,
-  openRegularFileNoFollowSync,
 } from "../../daemon/platform/index.ts";
 import type { ReadonlyPolicy } from "../../shared/index.ts";
+import {
+  canonicalEntryPath,
+  isBlockedStageTarget,
+  isSafeWritableSessionDir,
+  isWinPathStyle,
+  linkDirectoryWithoutCopySync,
+  pathLibFor,
+  readBoundedRegularFileSync,
+  realpathOrSelf,
+  realpathWithMissingTail,
+  trimSlash,
+  type SessionDirBoundaryContext,
+} from "../_common/readonly-stage.ts";
 import { PI_READONLY_CONFIG_FILE_MAX_BYTES } from "./limits.ts";
 
 export const READONLY_PI_NEEDS_SANDBOX_MESSAGE = WORKER_NEEDS_OS_SANDBOX_MESSAGE;
@@ -37,49 +43,6 @@ export const PI_READONLY_CLI_ARGS: readonly string[] = ["--exclude-tools", "edit
 const PI_READONLY_CREDENTIAL_FILES: readonly string[] = ["auth.json", "models.json"];
 const PI_READONLY_CONFIG_FILES: readonly string[] = ["models-store.json", "settings.json", "keybindings.json"];
 const PI_READONLY_RESOURCE_DIRS: readonly string[] = ["bin", "skills", "extensions", "prompts", "themes", "npm", "git"];
-
-function isWinPathStyle(p: string, platform?: NodeJS.Platform): boolean {
-  return platform === "win32" || /^[A-Za-z]:/.test(p) || (p.includes("\\") && !p.includes("/"));
-}
-
-function pathLibFor(p: string, platform?: NodeJS.Platform): PlatformPath {
-  return isWinPathStyle(p, platform) ? win32 : posix;
-}
-
-function trimSlash(p: string): string {
-  if (/^[A-Za-z]:[\\/]*$/.test(p)) {
-    const sep = p.includes("\\") ? "\\" : "/";
-    return `${p.slice(0, 2)}${sep}`;
-  }
-  const trimmed = p.replace(/[\\/]+$/, "");
-  if (trimmed === "") return p.includes("\\") ? "\\" : "/";
-  return trimmed;
-}
-
-function realpathOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-function realpathWithMissingTail(target: string, pathLib: PlatformPath): string {
-  const tail: string[] = [];
-  let cur = target;
-  for (let depth = 0; depth < 32; depth++) {
-    try {
-      const resolved = realpathSync(cur);
-      return tail.length === 0 ? resolved : pathLib.join(resolved, ...tail.reverse());
-    } catch {
-      const parent = pathLib.dirname(cur);
-      if (parent === cur) return target;
-      tail.push(pathLib.basename(cur));
-      cur = parent;
-    }
-  }
-  return target;
-}
 
 function expandTilde(raw: string, homeDir: string, pathLib: PlatformPath): string {
   const trimmed = raw.trim();
@@ -149,125 +112,6 @@ function piConfigCredentialPaths(
   return paths;
 }
 
-interface SessionDirBoundaryContext {
-  policy: ReadonlyPolicy;
-  configDirs: readonly string[];
-  blockedWriteDirs: readonly string[];
-  extraSecretPaths: readonly string[];
-  real: (p: string) => string;
-  platform?: NodeJS.Platform;
-}
-
-function protectedWriteBoundaries(ctx: SessionDirBoundaryContext): string[] {
-  return [
-    ...(ctx.policy.protectedRoots ?? []),
-    ...(ctx.policy.dataDirScope ? [ctx.policy.dataDirScope.dataDir] : []),
-    ...(ctx.policy.stateDir ? [ctx.policy.stateDir] : []),
-    ...(ctx.policy.isolatedReadDir ? [ctx.policy.isolatedReadDir.root] : []),
-    ...ctx.policy.secretPaths,
-    ...ctx.extraSecretPaths,
-    ...ctx.blockedWriteDirs,
-  ]
-    .filter((p) => p.trim() !== "")
-    .map((p) => trimSlash(ctx.real(p)));
-}
-
-function isSafeWritableSessionDir(dir: string, ctx: SessionDirBoundaryContext): boolean {
-  const pathLib = pathLibFor(dir, ctx.platform);
-  if (!pathLib.isAbsolute(dir) || pathLib.parse(dir).root === dir) return false;
-  const normalized = trimSlash(ctx.real(dir));
-  if (!pathLib.isAbsolute(normalized) || pathLib.parse(normalized).root === normalized) return false;
-
-  const boundaries = protectedWriteBoundaries(ctx);
-  if (boundaries.some((b) => isPathInsideOrEqual(b, normalized) || isPathInsideOrEqual(normalized, b))) {
-    return false;
-  }
-
-  for (const cfgDir of ctx.configDirs) {
-    const normalizedCfg = trimSlash(ctx.real(cfgDir));
-    if (isPathInsideOrEqual(normalized, normalizedCfg)) return false;
-    if (isPathInsideOrEqual(normalizedCfg, normalized)) {
-      const allowedSessionsSubdir = trimSlash(pathLib.join(normalizedCfg, "sessions"));
-      if (!isPathInsideOrEqual(allowedSessionsSubdir, normalized)) return false;
-    }
-  }
-  return true;
-}
-
-// Never fall back to cpSync for sessions: copying history wastes disk and splits writes from the real directory.
-function linkDirectoryWithoutCopySync(targetDir: string, linkPath: string, platform: NodeJS.Platform): boolean {
-  try {
-    if (platform === "win32") {
-      if (isUncNetworkPath(targetDir)) return false;
-      symlinkSync(targetDir, linkPath, "junction");
-      return true;
-    }
-    symlinkSync(targetDir, linkPath, "dir");
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function canonicalEntryPath(p: string): string {
-  const pathLib = pathLibFor(p);
-  return posix.join(realpathOrSelf(pathLib.dirname(p)).replace(/\\/g, "/"), pathLib.basename(p));
-}
-
-function matchesSecretGlob(targetPath: string, secretGlobs: readonly string[]): boolean {
-  const normalized = targetPath.replace(/\\/g, "/");
-  return secretGlobs.some((glob) => new RegExp(secretGlobRegex(glob)).test(normalized));
-}
-
-function isBlockedStageTarget(
-  realTarget: string,
-  policy: ReadonlyPolicy,
-  excludedSelfKeys: ReadonlySet<string>,
-): boolean {
-  const hardBoundaries = [
-    ...(policy.protectedRoots ?? []),
-    ...(policy.dataDirScope ? [policy.dataDirScope.dataDir] : []),
-    ...(policy.stateDir ? [policy.stateDir] : []),
-    ...(policy.isolatedReadDir ? [policy.isolatedReadDir.root] : []),
-  ].map(realpathOrSelf);
-  if (hardBoundaries.some((b) => isPathInsideOrEqual(b, realTarget))) return true;
-  if (matchesSecretGlob(realTarget, policy.secretGlobs)) return true;
-
-  for (const rawSecret of policy.secretPaths) {
-    const entryKey = normalizePathForComparison(canonicalEntryPath(rawSecret));
-    if (excludedSelfKeys.has(entryKey)) continue;
-    const realSecret = realpathOrSelf(rawSecret);
-    if (isPathInsideOrEqual(realSecret, realTarget)) return true;
-  }
-  return false;
-}
-
-function readBoundedRegularFileSync(realTarget: string, platform?: NodeJS.Platform): Buffer | null {
-  let fd: number;
-  try {
-    fd = openRegularFileNoFollowSync(realTarget, { nonBlock: true, platform });
-  } catch {
-    return null;
-  }
-  try {
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.size > PI_READONLY_CONFIG_FILE_MAX_BYTES) return null;
-    const chunks: Buffer[] = [];
-    const scratch = Buffer.allocUnsafe(64 * 1024);
-    let total = 0;
-    while (true) {
-      const n = readSync(fd, scratch, 0, scratch.length, null);
-      if (n === 0) break;
-      total += n;
-      if (total > PI_READONLY_CONFIG_FILE_MAX_BYTES) return null;
-      chunks.push(Buffer.from(scratch.subarray(0, n)));
-    }
-    return Buffer.concat(chunks, total);
-  } finally {
-    closeSync(fd);
-  }
-}
-
 export interface StagedPiReadonlyAgentDir {
   agentDir: string;
   sessionsDir: string;
@@ -319,7 +163,7 @@ export function preparePiReadonlyAgentDir(input: {
         ])
       : new Set<string>();
     if (isBlockedStageTarget(realTarget, stagePolicy, excluded)) return;
-    const content = readBoundedRegularFileSync(realTarget, platform);
+    const content = readBoundedRegularFileSync(realTarget, PI_READONLY_CONFIG_FILE_MAX_BYTES, { platform });
     if (content === null) return;
     writeFileSync(pathLib.join(stagedDir, fileName), content, { mode: 0o600 });
   };

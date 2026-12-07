@@ -3,6 +3,7 @@ import { basename, delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { win32MxcReadonlyAvailable } from "../../src/daemon/driver/write-scope.ts";
+import { createWatchCommandRunner } from "../../src/daemon/watches/launch.ts";
 import { openDatabase } from "../../src/daemon/store/index.ts";
 import {
   API_PATHS,
@@ -10,6 +11,7 @@ import {
   ENV_HUB_TOKEN,
   STEER_INTERRUPT_NOTE,
   TEST_CHILD_EXIT_WAIT_MS,
+  WIN32_MXC_UNAVAILABLE_PREFIX,
   workerEventOf,
   type AgentVendor,
   type SessionState,
@@ -35,7 +37,7 @@ import { startRealCliDaemon } from "./harness.ts";
 import { MOCK_LLM_CLI_TURN_TIMEOUT_MS } from "./limits.ts";
 import { expectPrefixStable } from "./prefix-cache.ts";
 import { normalizeModelContext } from "./protocol-snapshot.ts";
-import { expectHubToolSucceeded, extractLastUserText, findLatestToolResult } from "./server.ts";
+import { expectHubToolSucceeded, extractLastUserText, extractObservedToolNames, findLatestToolResult } from "./server.ts";
 import type { RealCliSessionHandle } from "./types.ts";
 import { probeRealCli, resolveRequiredRealCliVendors } from "./vendors.ts";
 
@@ -49,7 +51,7 @@ afterEach(async () => {
 
 const SUPPORTED_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
 const TOOL_VENDORS: readonly AgentVendor[] = ["claude", "codex", "agy", "pi", "deepseek", "opencode", "kimi"];
-const WIN_READONLY_FAILCLOSED_VENDORS: readonly AgentVendor[] = ["codex", "pi", "claude", "deepseek"];
+const WIN_READONLY_FALLBACK_VENDORS: readonly AgentVendor[] = ["codex", "pi", "claude", "deepseek"];
 
 type SkipCtx = { skip: (note?: string) => never };
 
@@ -625,49 +627,247 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
     MOCK_LLM_CLI_TURN_TIMEOUT_MS * 6,
   );
 
-  it.for(WIN_READONLY_FAILCLOSED_VENDORS)(
-    "Suite B-2b: readonly seats (side_chat and --readonly Worker) fail closed on Windows hosts without MXC while Router completes a dispatch turn (%s)",
-    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 4 },
+  it.for(WIN_READONLY_FALLBACK_VENDORS)(
+    "Suite B-2b: Windows without MXC runs readonly Workers in disposable detached worktrees + side_chat via fusa_fallback, blocks writes, keeps Router working, and keeps watch MXC-only (%s)",
+    { timeout: MOCK_LLM_CLI_TURN_TIMEOUT_MS * 6 },
     async (vendor, ctx) => {
       if (process.platform !== "win32" || win32MxcReadonlyAvailable()) {
-        ctx.skip("Fail-closed Windows non-MXC check only applies on Windows hosts without MXC");
+        ctx.skip("Windows non-MXC fusa_fallback check only applies on Windows hosts without MXC");
       }
       requireOrSkipVendor(ctx, vendor);
 
-      const startRoCallId = `tool_win_ro_reject_${vendor}`;
       const handle = await startRealCliDaemon({
         vendor,
-        script: {
-          matchers: [{ whenToolCallIdReturned: startRoCallId, turn: { text: "ro-rejected-observed" } }],
-          turns: [
-            shellToolTurn(
-              vendor,
-              startRoCallId,
-              "echo should-not-run | hub worker start --title ro-failclosed --readonly --no-worktree --stdin",
-            ),
-          ],
-        },
+        persona: "WIN_FALLBACK_MEMORY_SENTINEL",
+        script: { defaultTurn: { text: "pm-default-ack" } },
       });
       handles.push(handle);
+      initGitWorkRepo({
+        workDir: handle.isolated.workDir,
+        uiTokenPath: join(handle.isolated.dataDir, "state", "ui-token"),
+      });
 
-      const scRes = await handle.startSideChat({ title: "ro-sc-failclosed", initialText: "should fail" });
-      expect(scRes.status).toBe(409);
-      expect(scRes.error ?? "").toMatch(/MXC/u);
-      expect(scRes.error ?? "").not.toMatch(/codex/iu);
-
-      const pmRes = await handle.sendAndWait("try launching readonly worker", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
-      expect(pmRes.replies.join("\n")).toContain("ro-rejected-observed");
-      const roToolRes = findLatestToolResult(handle.pmRequests(), startRoCallId);
-      expect(roToolRes).not.toBeNull();
-      expect(roToolRes!.output).toMatch(/MXC/u);
-      expect(roToolRes!.output).not.toMatch(/codex/iu);
       const dbPath = dbPathOf(handle);
-      const spawned = readDbSingle<{ cnt: number }>(
-        dbPath,
-        "SELECT count(*) AS cnt FROM workers WHERE title = 'ro-failclosed'",
-      );
-      expect(spawned?.cnt ?? 0).toBe(0);
+      const initialState = await handle.client.state();
+      expect(initialState.server.readonlySandbox).toMatchObject({
+        mode: "fallback",
+        reason: expect.any(String),
+        label: expect.any(String),
+      });
 
+      // 1) Side chat runs on main under fusa-run.exe --worker readonly; hub status succeeds and vendor write tool is blocked.
+      const scStatusId = `tool_win_fb_sc_status_${vendor}`;
+      const scWriteId = `tool_win_fb_sc_write_${vendor}`;
+      const illegalScFile = `illegal-sc-write-${vendor}.txt`;
+      const illegalScPath = join(handle.isolated.workDir, illegalScFile);
+      let observedSideChatTools: string[] | null = null;
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: scWriteId, turn: { text: "win-fallback-sidechat-ok" } },
+          {
+            whenToolCallIdReturned: scStatusId,
+            once: true,
+            turn: (req) => {
+              observedSideChatTools = [...extractObservedToolNames(req)];
+              if (vendor === "deepseek") {
+                return {
+                  toolCalls: [{ id: scWriteId, name: "write", arguments: { file_path: illegalScPath, content: "hack" } }],
+                };
+              }
+              if (vendor === "claude") {
+                return {
+                  toolCalls: [{ id: scWriteId, name: "Write", arguments: { file_path: illegalScPath, content: "hack" } }],
+                };
+              }
+              if (vendor === "pi") {
+                return {
+                  toolCalls: [{ id: scWriteId, name: "write", arguments: { path: illegalScPath, content: "hack" } }],
+                };
+              }
+              if (vendor === "codex") {
+                const patch = `*** Begin Patch\n*** Add File: ${illegalScFile}\n+hack\n*** End Patch\n`;
+                const tools =
+                  typeof req.body === "object" && req.body !== null && Array.isArray((req.body as { tools?: unknown }).tools)
+                    ? ((req.body as { tools: Array<{ type?: unknown; name?: unknown }> }).tools)
+                    : [];
+                const isFunctionApplyPatch = tools.some((t) => t?.type === "function" && t?.name === "apply_patch");
+                return {
+                  toolCalls: [
+                    isFunctionApplyPatch
+                      ? { id: scWriteId, name: "apply_patch", arguments: { input: patch } }
+                      : { id: scWriteId, name: "apply_patch", arguments: {}, customInput: patch },
+                  ],
+                };
+              }
+              return { text: "win-fallback-sidechat-ok" };
+            },
+          },
+          {
+            whenLastUserContains: "check win fallback side chat",
+            once: true,
+            turn: shellToolTurn(vendor, scStatusId, "hub status"),
+          },
+        ],
+        defaultTurn: { text: "win-fallback-sidechat-default" },
+      });
+
+      const scRes = await handle.startSideChat({ title: `fb-sc-${vendor}`, initialText: "check win fallback side chat" });
+      expect(scRes.status).toBe(200);
+      expect(scRes.conversationId).toBeDefined();
+      expect(scRes.initialMessageId).toBeDefined();
+
+      const stateAfterSc = await waitUntil(
+        `${vendor} side_chat turn under fusa_fallback`,
+        async () => {
+          const state = await handle.client.state();
+          const m = messageById(state, scRes.initialMessageId!);
+          if (!m) return undefined;
+          if (m.status === "failed" || m.status === "stopped" || m.status === "cancelled") {
+            throw new Error(`side_chat failed (${vendor}): ${String(m.failureReason ?? m.status)}`);
+          }
+          return m.status === "replied" ? state : undefined;
+        },
+        MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
+      );
+      const scWriteResult = findLatestToolResult(handle.pmRequests(), scWriteId);
+      expect(scWriteResult, `${vendor} side_chat should record write-tool rejection result`).not.toBeNull();
+      if (vendor === "deepseek") {
+        expect(observedSideChatTools).not.toBeNull();
+        expect(observedSideChatTools).not.toContain("write");
+        expect(observedSideChatTools).not.toContain("edit");
+        expect(observedSideChatTools).not.toContain("apply_patch");
+      } else if (vendor === "pi") {
+        expect(observedSideChatTools).not.toBeNull();
+        expect(observedSideChatTools).not.toContain("write");
+        expect(observedSideChatTools).not.toContain("edit");
+        expect(scWriteResult!.output).toMatch(/not found|disabled|denied|error/i);
+      } else if (vendor === "claude") {
+        expect(observedSideChatTools).not.toBeNull();
+        expect(observedSideChatTools).not.toContain("Write");
+        expect(observedSideChatTools).not.toContain("Edit");
+        expect(observedSideChatTools).not.toContain("NotebookEdit");
+        expect(scWriteResult!.isError || /denied|not found|no such tool|error|unavailable/i.test(scWriteResult!.output)).toBe(true);
+      } else if (vendor === "codex") {
+        expect(scWriteResult!.output).toMatch(/rejected|denied|declined|not allowed|read-?only/i);
+      }
+      expect(existsSync(illegalScPath)).toBe(false);
+      expect(stateAfterSc.conversations.find((c) => c.conversation.id === scRes.conversationId)?.workerWorkspace).toBe("main");
+      expectHubToolSucceeded(handle.pmRequests(), {
+        callId: scStatusId,
+        expectedSubstrings: ["只读侧聊分身"],
+      });
+
+      // 2) Git readonly Worker (without --no-worktree) runs in a disposable detached worktree; kernel blocks writes and worker.end cleans it up.
+      const pmStartRoId = `tool_win_fb_start_ro_${vendor}`;
+      const roStatusId = `tool_win_fb_ro_status_${vendor}`;
+      const roWriteProbeId = `tool_win_fb_ro_write_${vendor}`;
+      const roReport = buildWorkerReport(`win-fb-ro-ok-${vendor}`, "win-fb-ro-done");
+      handle.mock.setScript({
+        matchers: [
+          { whenToolCallIdReturned: roWriteProbeId, turn: { text: roReport } },
+          {
+            whenToolCallIdReturned: roStatusId,
+            once: true,
+            turn: shellToolTurn(vendor, roWriteProbeId, "node ro-write-probe.mjs"),
+          },
+          {
+            whenLastUserContains: "verify-win-fallback-ro",
+            once: true,
+            turn: shellToolTurn(vendor, roStatusId, "hub status"),
+          },
+          { whenToolCallIdReturned: pmStartRoId, turn: { text: "pm-dispatched-win-fb-ro" } },
+          {
+            whenLastUserContains: "start win fallback readonly worker",
+            once: true,
+            turn: shellToolTurn(
+              vendor,
+              pmStartRoId,
+              `echo verify-win-fallback-ro | hub worker start --title fb-ro-wt-${vendor} --readonly --stdin`,
+            ),
+          },
+        ],
+        defaultTurn: { text: "pm-received-win-fb-ro" },
+      });
+
+      const pmRes = await handle.sendAndWait("start win fallback readonly worker", { timeoutMs: MOCK_LLM_CLI_TURN_TIMEOUT_MS });
+      expect(pmRes.replies.join("\n")).toContain("pm-dispatched-win-fb-ro");
+
+      const roReported = await waitUntil(
+        `${vendor} detached readonly Worker report`,
+        async () => {
+          const state = await handle.client.state();
+          const events = messagesOf(state, handle.conversationId)
+            .map((m) => workerEventOf(m))
+            .filter((meta) => meta !== null);
+          const reportEvent = events.find((e) => e.event === "report" && e.summary === `win-fb-ro-ok-${vendor}`);
+          if (!reportEvent) return undefined;
+          const roWorkerRow = readDbSingle<{
+            id: number;
+            worker_conversation_id: number;
+            workspace: string;
+            branch: string | null;
+            worktree_path: string | null;
+            readonly: number;
+            review_json: string | null;
+          }>(
+            dbPath,
+            "SELECT id, worker_conversation_id, workspace, branch, worktree_path, readonly, review_json FROM workers WHERE title = ? ORDER BY id DESC LIMIT 1",
+            `fb-ro-wt-${vendor}`,
+          );
+          if (!roWorkerRow) return undefined;
+          return { state, reportEvent, roWorkerRow };
+        },
+        MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
+      );
+
+      expect(roReported.roWorkerRow.workspace).toBe("worktree");
+      expect(roReported.roWorkerRow.branch).toBeNull();
+      expect(roReported.roWorkerRow.readonly).toBe(1);
+      expect(roReported.roWorkerRow.review_json).toBeNull();
+      expect(roReported.roWorkerRow.worktree_path).toBeTruthy();
+      expect(
+        roReported.state.conversations.find((c) => c.conversation.id === roReported.roWorkerRow.worker_conversation_id)?.workerWorkspace,
+      ).toBe("worktree");
+
+      const roReqs = handle.pmRequests();
+      expectHubToolSucceeded(roReqs, {
+        callId: roStatusId,
+        expectedSubstrings: [`你是 Worker #${roReported.roWorkerRow.id}`, "只读（只看不改）"],
+      });
+      expectHubToolSucceeded(roReqs, {
+        callId: roWriteProbeId,
+        expectedSubstrings: ["RO_WRITE=DENIED"],
+        forbiddenSubstrings: ["RO_WRITE=ALLOWED"],
+      });
+
+      const endRes = await handle.client.postJson(API_PATHS.endWorker(roReported.roWorkerRow.worker_conversation_id), {});
+      expect(endRes.status).toBe(202);
+      await waitUntil(
+        `${vendor} disposable detached readonly worktree cleanup`,
+        async () => (!existsSync(roReported.roWorkerRow.worktree_path!) ? true : undefined),
+        MOCK_LLM_CLI_TURN_TIMEOUT_MS,
+      );
+
+      // 3) hub watch remains strictly MXC-only and returns precise Chinese MXC diagnosis.
+      const watchRunner = createWatchCommandRunner({
+        dataDir: handle.isolated.dataDir,
+        stateDir: join(handle.isolated.dataDir, "state"),
+        tagNonce: `e2e-win-fb-${vendor}`,
+      });
+      const watchRes = await watchRunner({
+        watchId: 1,
+        run: 1,
+        command: "echo should-not-run",
+        cwd: handle.isolated.workDir,
+        timeoutMs: 5_000,
+        signal: new AbortController().signal,
+      });
+      expect(watchRes).toMatchObject({ kind: "error" });
+      if (watchRes.kind === "error") {
+        expect(watchRes.reason).toContain(WIN32_MXC_UNAVAILABLE_PREFIX);
+      }
+
+      // 4) Router Track B still completes a dispatch turn on Windows without MXC.
       const routerDispatchId = `tool_win_router_dispatch_${vendor}`;
       const routerSentinel = `router-win-no-mxc-${vendor}-sentinel`;
       handle.mock.setScript({

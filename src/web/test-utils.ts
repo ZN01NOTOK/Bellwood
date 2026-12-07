@@ -328,7 +328,7 @@ export function makeHealth(over: Partial<HealthEntry> = {}): HealthEntry {
 
 export function makeConvSnapshot(
   messages: Message[],
-  over: { conversation?: Partial<Conversation>; hasMore?: boolean; workerId?: number; workerEnded?: boolean; workerBranch?: string | null } = {},
+  over: { conversation?: Partial<Conversation>; hasMore?: boolean; workerId?: number; workerEnded?: boolean; workerBranch?: string | null; workerWorkspace?: "worktree" | "main" } = {},
 ): ConversationSnapshot {
   return {
     conversation: makeConversation(over.conversation),
@@ -337,6 +337,7 @@ export function makeConvSnapshot(
     ...(over.workerId !== undefined ? { workerId: over.workerId } : {}),
     ...(over.workerEnded ? { workerEnded: true } : {}),
     ...(over.workerBranch !== undefined ? { workerBranch: over.workerBranch } : {}),
+    ...(over.workerWorkspace !== undefined ? { workerWorkspace: over.workerWorkspace } : {}),
   };
 }
 

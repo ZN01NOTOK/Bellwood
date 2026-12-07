@@ -271,6 +271,7 @@ export interface WorktreeHandlerDeps {
   setupLogPath: (workerId: WorkerId) => string;
   sessionTmp?: Pick<SessionTmpStore, "allocate">;
   sessionTagEnv?: (sessionId: number) => string;
+  onDisposableWorktreeEnded?: (workerId: WorkerId) => void;
   onReviewWorktreeEnded?: (workerId: WorkerId) => void;
   resolveWorktreePlacement?: (task: {
     workerId: WorkerId;
@@ -296,18 +297,22 @@ async function recordReviewStart(deps: WorktreeHandlerDeps, workerId: WorkerId, 
   deps.ledger.recordReviewSnapshot(workerId, { sha, local: tip.local, remote: tip.remote, pr });
 }
 
+const isDisposableCheckout = (kind: WorktreeTask["checkout"]["kind"]): boolean =>
+  kind === "review" || kind === "detached";
+
 export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHandler<"worktree.create"> {
   return async (action) => {
     const { workerId } = action.params;
     let initialTask: WorktreeTask | null = null;
     let notifyOnExit = true;
     let threw = false;
-    const notifyEndedReview = (): void => {
-      if (deps.onReviewWorktreeEnded === undefined) return;
-      if (initialTask !== null && initialTask.checkout.kind !== "review") return;
+    const notifyEndedDisposable = (): void => {
+      const notify = deps.onDisposableWorktreeEnded ?? deps.onReviewWorktreeEnded;
+      if (notify === undefined) return;
+      if (initialTask !== null && !isDisposableCheckout(initialTask.checkout.kind)) return;
       const latest = initialTask?.status === "ended" ? initialTask : deps.ledger.getWorktreeTask(workerId);
-      if (latest?.checkout.kind === "review" && latest.status === "ended") {
-        deps.onReviewWorktreeEnded(workerId);
+      if (latest !== null && isDisposableCheckout(latest.checkout.kind) && latest.status === "ended") {
+        notify(workerId);
       }
     };
     try {
@@ -329,7 +334,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       const { baseCommit } = await deps.addWorktree({
         repoFolder: task.repo,
         worktreePath: effectiveWorktreePath,
-        branch: checkout.kind === "review" ? null : checkout.branch,
+        branch: checkout.kind === "branch" ? checkout.branch : null,
         ...(start === null ? {} : { base: start.tip.commit }),
         ...(placement.prepareDir ? { prepareDir: placement.prepareDir } : {}),
       });
@@ -343,8 +348,8 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       }
       // The Worker may have ended while the worktree was being created; onSetupStarted checks again.
       if (!deps.ledger.onSetupStarted(workerId)) {
-        if (checkout.kind === "review") {
-          deps.onReviewWorktreeEnded?.(workerId);
+        if (isDisposableCheckout(checkout.kind)) {
+          (deps.onDisposableWorktreeEnded ?? deps.onReviewWorktreeEnded)?.(workerId);
           notifyOnExit = false;
         }
         return { kind: "done" };
@@ -364,7 +369,7 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
           try {
             deps.ledger.onWorktreeCreated(workerId, baseCommit, outcome);
           } finally {
-            notifyEndedReview();
+            notifyEndedDisposable();
           }
         },
       });
@@ -377,10 +382,10 @@ export function createWorktreeCreateHandler(deps: WorktreeHandlerDeps): ActionHa
       if (notifyOnExit) {
         if (threw) {
           try {
-            notifyEndedReview();
+            notifyEndedDisposable();
           } catch {}
         } else {
-          notifyEndedReview();
+          notifyEndedDisposable();
         }
       }
     }

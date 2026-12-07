@@ -419,9 +419,11 @@ function hasUnresolvedMcpIdentity(request: RequestPermissionRequest): boolean {
 function isWriteToolCall(
   request: RequestPermissionRequest,
   cfg?: AcpPermissionsConfig,
+  resolvedKind?: ToolKind | null,
 ): boolean {
   const writeKinds = [...DEFAULT_WRITE_TOOL_KINDS, ...(cfg?.writeToolKinds ?? [])];
-  if (request.toolCall.kind && writeKinds.includes(request.toolCall.kind)) {
+  const effectiveKind = request.toolCall.kind ?? resolvedKind;
+  if (effectiveKind && writeKinds.includes(effectiveKind)) {
     return true;
   }
   const extraWriteNames = cfg?.writeToolNames
@@ -460,21 +462,22 @@ export async function decideAcpPermission(
     } else if (hasUnresolvedMcpIdentity(context.request)) {
       allow = false;
     } else {
-      const kind = context.request.toolCall.kind;
+      const kind = context.request.toolCall.kind ?? cfg?.resolveToolKind?.(context.request);
       allow =
         kind !== undefined &&
         kind !== null &&
         READONLY_ALLOWED_TOOL_KINDS.has(kind) &&
-        !isWriteToolCall(context.request, cfg);
+        !isWriteToolCall(context.request, cfg, kind);
     }
     // Explicit write tools cannot be re-allowed by MCP metadata or vendor hooks.
     if (isWriteToolCall(context.request, cfg)) allow = false;
   }
 
-  if (allow && cfg?.decide) {
+  if (cfg?.decide) {
     const custom = await cfg.decide(context);
     if (context.signal.aborted) return { outcome: "cancelled" };
-    if (custom !== null) return custom;
+    // Denied read-only calls may still cancel (e.g. interactive prompts) but never be re-allowed.
+    if (custom !== null && (allow || custom.outcome === "cancelled")) return custom;
   }
 
   if (allow) {

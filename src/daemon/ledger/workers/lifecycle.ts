@@ -174,7 +174,7 @@ export function endIn(w: WorkersCtx, p: Pending, caller: PmCaller, args: HubArgs
   }
   const { ended, interrupted, nodeNote } = endWorkerIn(w, p, worker, { notifyGraph: true });
   const cleanup =
-    ended.workspace === "worktree" && ended.review_json !== null
+    ended.workspace === "worktree" && (ended.review_json !== null || ended.branch === null)
       ? ` ${worktreeLabel(ended)}会自动删掉。`
       : ended.workspace === "worktree"
         ? ` worktree ${ended.worktree_path} 和分支 ${ended.branch} 还在：PR 合并后或收工满 ${WORKTREE_RETENTION_DAYS} 天且没有未提交改动时会自动清理 worktree，已合并的分支会在之后自动清理（还有 Worker 接着用这个目录、或它经手的任务图还没结束时不清）。`

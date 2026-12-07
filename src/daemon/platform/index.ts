@@ -112,4 +112,5 @@ export {
   supportsWin32MxcNodeVersion,
   wrapReadonlyWithWin32Mxc,
   type MxcV1ProbeSurface,
+  type Win32MxcSupportStatus,
 } from "./win32/mxc-readonly.ts";

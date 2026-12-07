@@ -60,6 +60,7 @@ type StartWorkspace = {
   effectiveInherit: (InheritedWorkspace & { fromWorkerId: WorkerId }) | null;
   probe: WorkspaceProbe;
   workspace: "worktree" | "main";
+  detachedReadonly: boolean;
 };
 
 function planTakeover(w: WorkersCtx, target: WorkerBindTarget, projectId: number, noWorktree: boolean) {
@@ -164,25 +165,31 @@ function resolveStartWorkspace(
   context: HubCallContext,
   bindTarget: WorkerBindTarget | undefined,
   takeover: Takeover | null,
+  useDetachedReadonly: boolean,
 ): StartWorkspace {
   const reviewPlan = bindTarget?.workspacePlan.kind === "review" ? bindTarget.workspacePlan : null;
   if (reviewPlan !== null && args.noWorktree === true) {
     throw fail("invalid", `审查步骤只能在 detached 检出被审分支 ${reviewPlan.branch} 的独立审查目录里干活，不能用 --no-worktree`);
   }
-  const candidateInherit = takeover?.inherit ?? null;
+  const forceDetached = reviewPlan === null && useDetachedReadonly;
+  const candidateInherit = forceDetached ? null : (takeover?.inherit ?? null);
   const inherit = reviewPlan === null && !inheritsUpstreamWorktree(w, bindTarget, candidateInherit) ? candidateInherit : null;
   const upstreamInherit =
-    args.noWorktree !== true && inherit === null && bindTarget?.workspacePlan.kind === "inherit" ? bindTarget.workspacePlan : null;
+    !forceDetached && args.noWorktree !== true && inherit === null && bindTarget?.workspacePlan.kind === "inherit"
+      ? bindTarget.workspacePlan
+      : null;
   const effectiveInherit =
     inherit !== null
       ? { fromWorkerId: inherit.id, worktreePath: inherit.worktree_path!, branch: inherit.branch!, baseCommit: inherit.base_commit! }
       : upstreamInherit;
   let probe: WorkspaceProbe = { isRepoWithCommit: false, hasUncommittedChanges: false };
   if (args.noWorktree !== true && effectiveInherit === null && reviewPlan === null) {
-    probe = probeWorkspaceForStep(w, project.id, card.mainFolder, context, bindTarget !== undefined);
+    probe = forceDetached && bindTarget?.workspacePlan.kind === "inherit"
+      ? { isRepoWithCommit: true, hasUncommittedChanges: false }
+      : probeWorkspaceForStep(w, project.id, card.mainFolder, context, bindTarget !== undefined);
   }
   const workspace = effectiveInherit !== null || reviewPlan !== null || probe.isRepoWithCommit ? "worktree" : "main";
-  return { reviewPlan, inherit, upstreamInherit, effectiveInherit, probe, workspace };
+  return { reviewPlan, inherit, upstreamInherit, effectiveInherit, probe, workspace, detachedReadonly: forceDetached && workspace === "worktree" };
 }
 
 /** Read the predecessor records before closing the old Worker, which is ended as incomplete. */
@@ -235,6 +242,15 @@ function takeoverWorkspaceNote(
   }
   if (space.workspace === "main") {
     return `你在项目主文件夹 ${card.mainFolder} 里干活，和前任是同一个目录，前任没提交的改动也都还在，先看 git status。`;
+  }
+  if (worker.branch === null) {
+    if (bindTarget.workspacePlan.kind === "fork") {
+      return `你在新开的一次性只读 worktree ${worker.worktree_path}（detached HEAD，用完即毁）里，从上游分支 ${bindTarget.workspacePlan.baseBranch} 最新提交开始。${branchNote}`;
+    }
+    if (bindTarget.workspacePlan.kind === "inherit") {
+      return `你在新开的一次性只读 worktree ${worker.worktree_path}（detached HEAD，用完即毁）里，从上游分支 ${bindTarget.workspacePlan.branch} 最新提交开始，不与上游共享可写目录。${branchNote}`;
+    }
+    return `你在新开的一次性只读 worktree ${worker.worktree_path}（detached HEAD，用完即毁）里，从主文件夹最后一次提交开始。${branchNote}`;
   }
   if (bindTarget.workspacePlan.kind === "fork") {
     return `前任没有还能接手的工作目录（已清理或没建成），你在新开的 worktree ${worker.worktree_path}（分支 ${worker.branch}）里，从上游分支 ${bindTarget.workspacePlan.baseBranch} 最新提交开始。${branchNote}`;
@@ -366,6 +382,7 @@ export function startIn(
   }
   const agent = resolveStartAgent(w, caller, args, bindTarget);
   const sandboxRequest = args.noOuterSandbox === true || bindTarget?.noOuterSandbox === true;
+  let useDetachedReadonly = false;
   if (!sandboxRequest) {
     if (agent.readonly) {
       const check = checkReadonlyWorkerSandbox({
@@ -375,13 +392,14 @@ export function startIn(
         readonlyKernelSandboxed: w.ctx.readonlyKernelSandboxed(),
       });
       if (!check.ok) throw fail("invalid", check.message);
+      useDetachedReadonly = check.enforcement === "win32_fusa_fallback";
     } else if (!w.ctx.osSandboxed()) {
       throw fail("invalid", WORKER_NEEDS_OS_SANDBOX_MESSAGE);
     }
   }
   const computerUse = sandboxRequest ? requireSandboxRequest(w, caller.pmId, { ...agent, review: bindTarget?.review === true, inventory: context.capabilityInventory }) : null;
   const card = w.projects.projectCard(project);
-  const space = resolveStartWorkspace(w, project, card, args, context, bindTarget, takeover);
+  const space = resolveStartWorkspace(w, project, card, args, context, bindTarget, takeover, useDetachedReadonly);
   const { predecessors, endedOld } = endPredecessorsIn(w, p, takeover, bindTarget);
   if (space.effectiveInherit !== null) {
     // Close leftover open Workers on the taken-over directory first, otherwise waitsForFirstTurn deadlocks.
@@ -401,6 +419,7 @@ export function startIn(
     workspace: space.workspace,
     inherit: space.effectiveInherit,
     review: space.reviewPlan !== null,
+    detachedReadonly: space.detachedReadonly,
     reviewJson: space.reviewPlan === null ? null : newReviewJson(space.reviewPlan),
     role: resolvedRole,
   });

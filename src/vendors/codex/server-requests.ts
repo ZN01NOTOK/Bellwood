@@ -20,6 +20,7 @@ export function answerServerRequest(
   const row = host.row(st);
   const context = {
     readonly: proc.readonly,
+    ...(proc.readonlyMode === undefined ? {} : { readonlyMode: proc.readonlyMode }),
     writeScope: proc.writeScope,
     cwd: row?.cwd ?? proc.launched.cwd,
   };

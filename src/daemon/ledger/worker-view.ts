@@ -189,7 +189,11 @@ export function createLedgerWorkerView(ctx: LedgerContext, steps: LedgerSteps, d
 
     lines.push(
       worker.workspace === "worktree"
-        ? `${worker.review_json !== null ? `审查分支 ${parseReviewTarget(worker.review_json)!.branch}（detached）` : `分支 ${worker.branch}`}，worktree ${worker.worktree_path}${isWorktreeCleaned?.(worker) ? "（已自动清理）" : ""}`
+        ? `${worker.review_json !== null
+            ? `审查分支 ${parseReviewTarget(worker.review_json)!.branch}（detached）`
+            : worker.branch === null
+              ? "只读临时 worktree（detached，用完即毁）"
+              : `分支 ${worker.branch}`}，worktree ${worker.worktree_path}${isWorktreeCleaned?.(worker) ? "（已自动清理）" : ""}`
         : worker.project_id === null
           ? "未绑定项目文件夹（只读侧聊隔离目录）"
           : "在项目主文件夹里干活（没有单独的分支和 worktree）",

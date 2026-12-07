@@ -1,45 +1,47 @@
 // Maps the generic write scope to each OS sandbox. A process already inside the OS sandbox cannot start the vendor's own sandbox, so each vendor disables it.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { LRUCache } from "lru-cache";
-import { WIN32_READONLY_NEEDS_MXC_MESSAGE, WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../shared/errors.ts";
+import { dirname, join } from "node:path";
+import { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../shared/errors.ts";
 export { WORKER_NEEDS_OS_SANDBOX_MESSAGE } from "../../shared/errors.ts";
-import { WIN_PROTECTED_ROOTS_CACHE_MAX } from "../../shared/limits.ts";
 import {
   AGENT_VENDORS,
-  DATA_DIR_READABLE_ENTRIES,
   DriverError,
-  RUN_DIR_READABLE_ENTRIES,
-  SIDE_CHAT_MEMORY_DIR_PREFIX,
+  dataDirReadScope,
+  formatWin32MxcUnavailableMessage,
   prependMissingArgs,
   protectedRootsOf,
+  sanitizeWin32MxcDetail,
   secretGlobRegex,
   vendorSpec,
   type AgentVendor,
   type DataDirReadScope,
   type IsolatedReadDir,
-  type ReadonlyPolicy,
   type WriteScope,
 } from "../../shared/index.ts";
 export { secretGlobRegex } from "../../shared/index.ts";
 import { dataDirDenyList, isolatedReadDirDenyList } from "./data-dir-deny.ts";
 export { dataDirDenyList, isolatedReadDirDenyList, toolLayerReadScope } from "./data-dir-deny.ts";
-import { withUnlockedWin32SideChatRoot } from "../side-chat-memory.ts";
 import {
-  WIN32_KEEP_AWAKE_BIN,
-  allowWin32WorkerReadAcl,
-  allowWin32WorkerWorktreeAcl,
-  denyWin32WorkerReadAcl,
-  ensureWin32ProtectedRootAcl,
-  findWinHelperBinary,
+  inferStateDirFromReadonlyInput,
+  resetWin32DeniedRootCacheForTest,
+  win32WorkerSandboxArgs,
+} from "./win32-sandbox.ts";
+export {
+  FUSA_RUN_EXE,
+  applyWin32DeniedRootAcl,
+  prepareOsSandboxForLaunch,
+  win32WorkerSandboxArgs,
+  type OsSandboxLaunchPrep,
+} from "./win32-sandbox.ts";
+import {
   isPathInsideOrEqual,
-  loadManagedWorktreeRoots,
   normalizePathForComparison,
   probeWin32MxcSupport,
   resetWin32MxcCacheForTest,
   runWin32SandboxProbe,
   wrapReadonlyWithWin32Mxc,
+  type Win32MxcSupportStatus,
 } from "../platform/index.ts";
 
 export interface SpawnCommand {
@@ -47,7 +49,7 @@ export interface SpawnCommand {
   args: string[];
 }
 
-export type ReadonlyEnforcementMode = "native" | "mxc";
+export type ReadonlyEnforcementMode = "native" | "mxc" | "fusa_fallback";
 
 export interface ScopedSpawn extends SpawnCommand {
   osSandboxed: boolean;
@@ -68,6 +70,7 @@ export interface OsSandboxWrapOptions {
   workerId?: string;
   winHelperPath?: string;
   disableWin32Mxc?: boolean;
+  allowWin32FusaFallback?: boolean;
 }
 
 export interface WriteScopeEnforcer {
@@ -77,11 +80,11 @@ export interface WriteScopeEnforcer {
 
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 export const BWRAP = "bwrap";
-export const FUSA_RUN_EXE = WIN32_KEEP_AWAKE_BIN;
 const BWRAP_PROBE_TIMEOUT_MS = 3_000;
 
 export interface Win32MxcReadonlyProvider {
   available(): boolean;
+  status?(): Win32MxcSupportStatus;
   wrapReadonly(base: SpawnCommand, input: ReadonlySandboxInput, options?: OsSandboxWrapOptions): SpawnCommand;
 }
 
@@ -89,6 +92,7 @@ let registeredMxcProvider: Win32MxcReadonlyProvider | null = null;
 
 const defaultWin32MxcProvider: Win32MxcReadonlyProvider = {
   available: () => probeWin32MxcSupport().available,
+  status: () => probeWin32MxcSupport(),
   wrapReadonly: (base, input, options) => {
     const real = options?.realpath ?? realpathOrSelf;
     const expand = options?.expandGlobs ?? ((globs: readonly string[]) => expandWritableFileGlobs(globs, real));
@@ -125,6 +129,58 @@ function activeWin32MxcProvider(options?: OsSandboxWrapOptions): Win32MxcReadonl
 
 export function registerWin32MxcReadonlyProvider(provider: Win32MxcReadonlyProvider | null): void {
   registeredMxcProvider = provider;
+}
+
+export function getWin32MxcSupportStatus(options?: OsSandboxWrapOptions): Win32MxcSupportStatus {
+  const checkedAt = Date.now();
+  const nodeVersion = process.versions.node;
+  if (options?.disableWin32Mxc) {
+    return {
+      available: false,
+      reason: "probe_failed",
+      detail: "MXC disabled by options",
+      warnings: [],
+      nodeVersion,
+      checkedAt,
+    };
+  }
+  const provider = activeWin32MxcProvider(options);
+  if (!provider) {
+    return {
+      available: false,
+      reason: "probe_failed",
+      warnings: [],
+      nodeVersion,
+      checkedAt,
+    };
+  }
+  try {
+    if (provider.status) return provider.status();
+    const ok = provider.available() === true;
+    return {
+      available: ok,
+      reason: ok ? "ok" : "probe_failed",
+      warnings: [],
+      nodeVersion,
+      checkedAt,
+    };
+  } catch (err) {
+    return {
+      available: false,
+      reason: "probe_failed",
+      detail: err instanceof Error ? err.message : String(err),
+      warnings: [],
+      nodeVersion,
+      checkedAt,
+    };
+  }
+}
+
+export function formatWin32MxcLogLine(status: Win32MxcSupportStatus, phase?: string): string {
+  const detail = sanitizeWin32MxcDetail(status.detail) ?? "none";
+  const warnings = status.warnings.length > 0 ? status.warnings.join("; ") : "none";
+  const prefix = phase ? `[win32-mxc] (${phase})` : "[win32-mxc]";
+  return `${prefix} available=${status.available} reason=${status.reason} tier=${status.tier ?? "none"} node=${status.nodeVersion} detail=${detail} warnings=${warnings}`;
 }
 
 export function win32MxcReadonlyAvailable(options?: OsSandboxWrapOptions): boolean {
@@ -206,58 +262,12 @@ function probeWin32Sandbox(customProbe?: () => boolean): boolean {
   return ok;
 }
 
-const win32DeniedRootCache = new LRUCache<string, string>({ max: WIN_PROTECTED_ROOTS_CACHE_MAX });
-
-function win32DeniedRootStamp(stateDir: string, dirPath: string): string | null {
-  try {
-    const st = statSync(dirPath, { bigint: true });
-    let sidStamp = "";
-    try {
-      const sidSt = statSync(join(stateDir, "win-sandbox-sids.json"), { bigint: true });
-      sidStamp = `${sidSt.ino}:${sidSt.mtimeNs}:${sidSt.size}`;
-    } catch {
-    }
-    return `${st.dev}:${st.ino}:${st.birthtimeNs}\0${sidStamp}`;
-  } catch {
-    return null;
-  }
-}
-
-export async function applyWin32DeniedRootAcl(
-  stateDir: string,
-  denied: string,
-  options?: { env?: Record<string, string | undefined> },
-): Promise<void> {
-  const apply = async () => {
-    await ensureWin32ProtectedRootAcl(stateDir, denied, { env: options?.env });
-    await denyWin32WorkerReadAcl(stateDir, denied, { env: options?.env });
-  };
-  if (process.platform === "win32" && basename(denied).startsWith(SIDE_CHAT_MEMORY_DIR_PREFIX)) {
-    const key = `${normalizePathForComparison(stateDir)}\0${normalizePathForComparison(denied)}`;
-    const stamp = win32DeniedRootStamp(stateDir, denied);
-    if (stamp !== null && win32DeniedRootCache.get(key) === stamp) return;
-    // SetNamedSecurityInfoW silently skips propagating inherited ACEs to existing children while DENY RD blocks listing the parent.
-    let listable = true;
-    try {
-      readdirSync(denied);
-    } catch {
-      listable = false;
-    }
-    if (listable) await apply();
-    else await withUnlockedWin32SideChatRoot(denied, apply);
-    const afterStamp = win32DeniedRootStamp(stateDir, denied);
-    if (afterStamp !== null) win32DeniedRootCache.set(key, afterStamp);
-    return;
-  }
-  await apply();
-}
-
 export function resetOsSandboxCacheForTest(): void {
   linuxSandboxCachedTrue = false;
   win32SandboxCachedTrue = false;
   registeredMxcProvider = null;
   resetWin32MxcCacheForTest();
-  win32DeniedRootCache.clear();
+  resetWin32DeniedRootCacheForTest();
   customProbeCachedTrue = new WeakSet();
 }
 
@@ -734,141 +744,6 @@ export interface OsSandboxBackend {
   wrapReadonly(base: SpawnCommand, input: ReadonlySandboxInput, options?: OsSandboxWrapOptions): SpawnCommand;
 }
 
-function sharedReadablePaths(scope: DataDirReadScope): string[] {
-  return [
-    ...DATA_DIR_READABLE_ENTRIES.map((entry) => join(scope.dataDir, entry)),
-    ...RUN_DIR_READABLE_ENTRIES.map((entry) => join(scope.dataDir, "run", entry)),
-  ];
-}
-
-function sessionReadablePaths(scope: DataDirReadScope): string[] {
-  const shared = sharedReadablePaths(scope).map(normalizePathForComparison);
-  return scope.readable.filter((p) => !shared.includes(normalizePathForComparison(p)));
-}
-
-export function win32ReaderKeyOf(scope: DataDirReadScope | undefined): string | null {
-  if (scope === undefined) return null;
-  const launchRoot = normalizePathForComparison(join(scope.dataDir, "state", "launch"));
-  for (const p of scope.readable) {
-    if (normalizePathForComparison(dirname(p)) === launchRoot) {
-      const key = basename(p);
-      if (/^[A-Za-z0-9_-]{1,40}$/.test(key)) return key;
-    }
-  }
-  return null;
-}
-
-function inferWin32WorkerId(scope: WriteScope, options?: OsSandboxWrapOptions): string {
-  if (options?.workerId && options.workerId.trim() !== "") return options.workerId.trim();
-  const firstWritable = scope.writableDirs[0];
-  if (firstWritable) {
-    const tail = basename(firstWritable.replace(/[\\/]+$/, ""));
-    if (/^[A-Za-z0-9_-]{1,64}$/.test(tail)) return tail;
-  }
-  return "main";
-}
-
-function inferStateDirFromReadonlyInput(input: ReadonlySandboxInput, options?: OsSandboxWrapOptions): string {
-  if (options?.stateDir) return options.stateDir;
-  if (input.stateDir) return input.stateDir;
-  if (input.dataDirScope) return join(input.dataDirScope.dataDir, "state");
-  return join(input.tmpDir, ".fusa-state");
-}
-
-export function win32WorkerSandboxArgs(
-  base: SpawnCommand,
-  scope: WriteScope,
-  options?: OsSandboxWrapOptions,
-): SpawnCommand {
-  const helper =
-    options?.winHelperPath ??
-    findWinHelperBinary("fusa-run.exe", { env: options?.env }) ??
-    FUSA_RUN_EXE;
-  const stateDir = options?.stateDir ?? join(scope.dataDir, "state");
-  const workerId = inferWin32WorkerId(scope, options);
-  const reader = win32ReaderKeyOf(scope.readScope);
-  const ownSandboxOffArgs = options?.ownSandboxOffArgs ?? [];
-
-  return {
-    command: helper,
-    args: [
-      "--sandbox",
-      "worker",
-      "--state-dir",
-      stateDir,
-      "--worker",
-      workerId,
-      ...(reader === null ? [] : ["--reader", reader]),
-      "--",
-      base.command,
-      ...prependMissingArgs(ownSandboxOffArgs, base.args),
-    ],
-  };
-}
-
-export interface OsSandboxLaunchPrep {
-  dataDir: string;
-  stateDir: string;
-  writeScope: WriteScope | null;
-  readonly: ReadonlyPolicy | undefined;
-}
-
-/** Prepare sandbox state asynchronously before spawn; the wrap functions only build argv and never touch the filesystem. */
-export async function prepareOsSandboxForLaunch(
-  input: OsSandboxLaunchPrep,
-  platform: NodeJS.Platform = process.platform,
-  options?: { env?: Record<string, string | undefined> },
-): Promise<void> {
-  if (platform !== "win32") return;
-  const { stateDir, writeScope } = input;
-  if (writeScope === null && input.readonly === undefined) return;
-  const roots = writeScope !== null
-    ? protectedRootsOf(writeScope)
-    : [input.dataDir, ...(input.readonly?.protectedRoots ?? []), ...loadManagedWorktreeRoots(stateDir, join(input.dataDir, "worktrees"))];
-  const seen = new Set<string>();
-  for (const root of roots) {
-    const key = normalizePathForComparison(root);
-    if (seen.has(key) || !existsSync(root)) continue;
-    seen.add(key);
-    await ensureWin32ProtectedRootAcl(stateDir, root, { env: options?.env });
-  }
-  const readScope = writeScope?.readScope ?? input.readonly?.dataDirScope;
-  if (readScope !== undefined && existsSync(readScope.dataDir)) {
-    await denyWin32WorkerReadAcl(stateDir, readScope.dataDir, { env: options?.env });
-    for (const p of sharedReadablePaths(readScope)) {
-      if (existsSync(p)) await allowWin32WorkerReadAcl(stateDir, p, { env: options?.env });
-    }
-    const reader = win32ReaderKeyOf(readScope);
-    if (reader !== null) {
-      for (const p of sessionReadablePaths(readScope)) {
-        if (existsSync(p)) await allowWin32WorkerReadAcl(stateDir, p, { reader, env: options?.env });
-      }
-    }
-  }
-  if (writeScope === null) return;
-  for (const denied of writeScope.deniedRoots ?? []) {
-    if (!existsSync(denied)) continue;
-    await applyWin32DeniedRootAcl(stateDir, denied, { env: options?.env });
-  }
-  if (writeScope.isolatedReadDir !== undefined) {
-    const isoRoot = writeScope.isolatedReadDir.root;
-    const alreadyDenied = (writeScope.deniedRoots ?? []).some(
-      (d) => normalizePathForComparison(d) === normalizePathForComparison(isoRoot),
-    );
-    if (!alreadyDenied && existsSync(isoRoot)) {
-      await applyWin32DeniedRootAcl(stateDir, isoRoot, { env: options?.env });
-    }
-    if (writeScope.isolatedReadDir.allow !== undefined && existsSync(writeScope.isolatedReadDir.allow)) {
-      const reader = win32ReaderKeyOf(writeScope.readScope);
-      if (reader !== null) {
-        await allowWin32WorkerReadAcl(stateDir, writeScope.isolatedReadDir.allow, { reader, env: options?.env });
-      }
-    }
-  }
-  const workerId = inferWin32WorkerId(writeScope);
-  for (const dir of writeScope.writableDirs) await allowWin32WorkerWorktreeAcl(stateDir, workerId, dir, { env: options?.env });
-}
-
 const seatbeltBackend: OsSandboxBackend = {
   available: () => true,
   wrap: (base, scope, options) => ({
@@ -901,7 +776,7 @@ const win32Backend: OsSandboxBackend = {
     if (mxc && win32MxcReadonlyAvailable(options)) {
       return mxc.wrapReadonly(base, input, options);
     }
-    throw new DriverError("win32_mxc_unavailable", WIN32_READONLY_NEEDS_MXC_MESSAGE);
+    throw new DriverError("win32_mxc_unavailable", formatWin32MxcUnavailableMessage(getWin32MxcSupportStatus(options)));
   },
 };
 
@@ -935,27 +810,76 @@ export function wrapInOsSandbox(
   return { ...backend.wrap(base, scope, options), osSandboxed: true };
 }
 
+export type PreparedReadonlyOsSandbox =
+  | { readonly osSandboxed: false }
+  | {
+      readonly osSandboxed: true;
+      readonly readonlyMode?: ReadonlyEnforcementMode;
+      wrap(base: SpawnCommand): ScopedSpawn;
+    };
+
+export function prepareReadonlyOsSandbox(
+  input: ReadonlySandboxInput,
+  platform: NodeJS.Platform = process.platform,
+  options?: OsSandboxWrapOptions,
+): PreparedReadonlyOsSandbox {
+  const backend = OS_SANDBOX_BACKENDS[platform];
+  const isAvailable = options?.available ?? (backend ? backend.available() : false);
+  if (!backend || !isAvailable) return { osSandboxed: false };
+  if (platform === "win32") {
+    const mxc = activeWin32MxcProvider(options);
+    if (mxc && win32MxcReadonlyAvailable(options)) {
+      return {
+        osSandboxed: true,
+        readonlyMode: "mxc",
+        wrap: (base) => ({
+          ...mxc.wrapReadonly(base, input, options),
+          osSandboxed: true,
+          readonlyMode: "mxc",
+        }),
+      };
+    }
+    if (options?.allowWin32FusaFallback === true) {
+      const stateDir = inferStateDirFromReadonlyInput(input, options);
+      const dataDir = input.dataDirScope?.dataDir ?? dirname(stateDir);
+      const fallbackScope: WriteScope = {
+        dataDir,
+        protectedRoots: [dataDir, ...(input.protectedRoots ?? [])],
+        ...(input.isolatedReadDir ? { deniedRoots: [input.isolatedReadDir.root], isolatedReadDir: input.isolatedReadDir } : {}),
+        writableDirs: [],
+        readScope: input.dataDirScope ?? dataDirReadScope({ dataDir }),
+      };
+      return {
+        osSandboxed: true,
+        readonlyMode: "fusa_fallback",
+        wrap: (base) => ({
+          ...win32WorkerSandboxArgs(base, fallbackScope, {
+            ...options,
+            stateDir,
+            // Always pin a dedicated non-writable SID so readonly sessions never share the "main" Worker SID.
+            workerId: "readonly",
+          }),
+          osSandboxed: true,
+          readonlyMode: "fusa_fallback",
+        }),
+      };
+    }
+    return { osSandboxed: false };
+  }
+  return {
+    osSandboxed: true,
+    wrap: (base) => ({ ...backend.wrapReadonly(base, input, options), osSandboxed: true }),
+  };
+}
+
 export function wrapInReadonlyOsSandbox(
   base: SpawnCommand,
   input: ReadonlySandboxInput,
   platform: NodeJS.Platform = process.platform,
   options?: OsSandboxWrapOptions,
 ): ScopedSpawn {
-  const backend = OS_SANDBOX_BACKENDS[platform];
-  const isAvailable = options?.available ?? (backend ? backend.available() : false);
-  if (!backend || !isAvailable) return { ...base, osSandboxed: false };
-  if (platform === "win32") {
-    const mxc = activeWin32MxcProvider(options);
-    if (mxc && win32MxcReadonlyAvailable(options)) {
-      return {
-        ...mxc.wrapReadonly(base, input, options),
-        osSandboxed: true,
-        readonlyMode: "mxc",
-      };
-    }
-    return { ...base, osSandboxed: false };
-  }
-  return { ...backend.wrapReadonly(base, input, options), osSandboxed: true };
+  const prepared = prepareReadonlyOsSandbox(input, platform, options);
+  return prepared.osSandboxed ? prepared.wrap(base) : { ...base, osSandboxed: false };
 }
 
 function osSandboxEnforcer(ownSandboxOffArgs: readonly string[] = []): WriteScopeEnforcer {

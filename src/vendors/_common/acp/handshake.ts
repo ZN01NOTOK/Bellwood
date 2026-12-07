@@ -465,6 +465,7 @@ async function applyDefaultMode(
           init,
           modes,
           configOptions: proc.configOptions,
+          ...(proc.readonlyMode === undefined ? {} : { readonlyMode: proc.readonlyMode }),
         })
       : (modeCfg ?? null);
   if (targetModeId) await applyAcpMode(proc, sessionId, modes, targetModeId);

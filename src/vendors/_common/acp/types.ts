@@ -29,6 +29,7 @@ import type {
   ReadonlyPolicy,
 } from "../../../shared/index.ts";
 import type {
+  ReadonlyEnforcementMode,
   ReadonlySandboxInput,
   ScopedSpawn,
   SpawnCommand,
@@ -40,6 +41,7 @@ export interface AcpLaunchContext {
   files: LaunchFiles;
   resume: boolean;
   executablePath: string;
+  readonlyMode?: ReadonlyEnforcementMode;
 }
 
 export interface AcpSessionSetupContext {
@@ -50,6 +52,7 @@ export interface AcpSessionSetupContext {
   init: InitializeResponse;
   modes: SessionModeState | null;
   configOptions: readonly SessionConfigOption[];
+  readonlyMode?: ReadonlyEnforcementMode;
 }
 
 export interface AcpAuthConfig {
@@ -145,6 +148,7 @@ export interface AcpPermissionsConfig {
   rejectOptionKinds?: readonly PermissionOptionKind[];
   writeToolKinds?: readonly ToolKind[];
   writeToolNames?: readonly string[];
+  resolveToolKind?: (request: RequestPermissionRequest) => ToolKind | null | undefined;
   extractMcpTool?: (request: RequestPermissionRequest) => {
     server: string;
     tool: string;

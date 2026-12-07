@@ -8,7 +8,14 @@ import {
   WIN32_READONLY_NEEDS_MXC_MESSAGE,
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
 } from "./errors.ts";
+import { WIN_MXC_DETAIL_MAX_CHARS } from "./limits.ts";
 import { AGENT_VENDORS, VENDOR_FAILURE_SIGNS } from "./vendors.ts";
+import {
+  WIN32_MXC_UNAVAILABLE_PREFIX,
+  WIN32_MXC_UNAVAILABLE_REASONS,
+  formatWin32MxcUnavailableMessage,
+  sanitizeWin32MxcDetail,
+} from "./win32-mxc.ts";
 
 describe("describeFailure：错误分类", () => {
   it("服务繁忙：529 / overloaded / 5xx", () => {
@@ -169,6 +176,59 @@ describe("describeFailure：错误分类", () => {
           text: `${VENDOR_FAILURE_SIGNS[vendor].serviceName} 没能启动`,
           raw: genericSpawnRaw,
         });
+      }
+    }
+  });
+
+  it("formats all 6 Windows MXC unavailable reasons in Chinese, truncates detail at WIN_MXC_DETAIL_MAX_CHARS, and handles secondary wrapping without leaking bare snake_case", () => {
+    const longDetail = `HCS failed:\n${"x".repeat(WIN_MXC_DETAIL_MAX_CHARS + 80)}`;
+    const truncated = sanitizeWin32MxcDetail(longDetail);
+    expect(truncated).toBeDefined();
+    expect(truncated!.length).toBeLessThanOrEqual(WIN_MXC_DETAIL_MAX_CHARS);
+    expect(truncated).not.toContain("\n");
+
+    for (const reason of WIN32_MXC_UNAVAILABLE_REASONS) {
+      const msg = formatWin32MxcUnavailableMessage({
+        available: false,
+        reason,
+        detail: reason === "non_win32" ? "platform is darwin" : "probe error 0x5",
+      });
+      expect(msg.startsWith(WIN32_MXC_UNAVAILABLE_PREFIX), reason).toBe(true);
+      expect(msg, reason).not.toContain(reason);
+      if (reason === "non_win32") {
+        expect(msg).not.toContain("darwin");
+      } else {
+        expect(msg).toContain("探测详情：probe error 0x5");
+      }
+
+      const wrapped = `spawn_failed: prepareLaunch failed: win32_mxc_unavailable: ${msg}`;
+      const described = describeFailure(wrapped, { vendor: "pi" });
+      expect(described, reason).toEqual({
+        kind: "sandbox",
+        text: msg,
+        raw: wrapped,
+      });
+    }
+
+    for (const reason of [
+      "probe_failed",
+      "dacl_tier_excluded",
+      "sdk_load_failed",
+      "denied_paths_unsupported",
+      "node_version_too_old",
+    ] as const) {
+      const expected = formatWin32MxcUnavailableMessage({ available: false, reason });
+      for (const raw of [
+        `win32_mxc_unavailable: ${reason}`,
+        `spawn_failed: prepareLaunch failed: win32_mxc_unavailable: ${reason}`,
+      ]) {
+        const described = describeFailure(raw, { vendor: "codex" });
+        expect(described, `${reason} (${raw})`).toEqual({
+          kind: "sandbox",
+          text: expected,
+          raw,
+        });
+        expect(described.text, reason).not.toContain(reason);
       }
     }
   });

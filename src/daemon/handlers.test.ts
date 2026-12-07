@@ -649,6 +649,25 @@ describe("worktree.create 处理函数（m3-plan 第 3 节接口约定）", () =
     const onEnded4 = vi.fn();
     await createWorktreeCreateHandler({ ...branchEnded.deps, onReviewWorktreeEnded: onEnded4 })(action("worktree.create", { workerId: 3 }));
     expect(onEnded4).not.toHaveBeenCalled();
+
+    const detachedTask: WorktreeTask = { ...task, checkout: { kind: "detached" } };
+    const detached = worktreeDeps({ task: detachedTask });
+    const onDetachedEnded = vi.fn();
+    await createWorktreeCreateHandler({ ...detached.deps, onDisposableWorktreeEnded: onDetachedEnded })(action("worktree.create", { workerId: 3 }));
+    expect(detached.addWorktree).toHaveBeenCalledWith({ repoFolder: "/code/foo", worktreePath: "/data/worktrees/1/3", branch: null });
+    expect(detached.recordReviewSnapshot).not.toHaveBeenCalled();
+    expect(detached.probePr).not.toHaveBeenCalled();
+    expect(onDetachedEnded).not.toHaveBeenCalled();
+
+    const detachedEndedDuringAdd = worktreeDeps({ task: detachedTask });
+    detachedEndedDuringAdd.getWorktreeTask
+      .mockReturnValueOnce(detachedTask)
+      .mockReturnValueOnce({ ...detachedTask, status: "ended" });
+    const onDetachedEarlyEnd = vi.fn();
+    await createWorktreeCreateHandler({ ...detachedEndedDuringAdd.deps, onDisposableWorktreeEnded: onDetachedEarlyEnd })(
+      action("worktree.create", { workerId: 3 }),
+    );
+    expect(onDetachedEarlyEnd).toHaveBeenCalledWith(3);
   });
 
   it("notifies onReviewWorktreeEnded on early return when review worker is already ended, and when reconcileWorkerGraph or resolveWorktreePlacement throws", async () => {

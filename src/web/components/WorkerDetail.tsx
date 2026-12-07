@@ -1,7 +1,7 @@
 import { SideChatRenameForm } from "./SideChatRenameForm.tsx";
 import { useState } from "react";
 import type * as React from "react";
-import { isAgentVendor, type ModelCatalog, type SessionState } from "../../shared/index.ts";
+import { isAgentVendor, type ModelCatalog, type ReadonlySandboxFallbackInfo, type SessionState, type WorkerWorkspace } from "../../shared/index.ts";
 import { HEADER_ICON, MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkerEntry } from "../selectors.ts";
@@ -16,6 +16,32 @@ import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const menuRow = "flex min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2.5 py-1.5 text-left text-minor font-medium transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
 
+export interface ReadonlyFallbackNotice {
+  pill: "Worktree RO" | "Tool-level RO";
+  isolation: "Worktree + tool guard" | "Tool guard only";
+  title: string;
+}
+
+export function readonlyFallbackNoticeOf(
+  fallback: ReadonlySandboxFallbackInfo | undefined,
+  workspace: WorkerWorkspace | undefined,
+): ReadonlyFallbackNotice | null {
+  if (fallback?.mode !== "fallback" || workspace === undefined) return null;
+  const mxcPart = `MXC unavailable: ${fallback.label}${fallback.detail ? ` (${fallback.detail})` : ""}`;
+  if (workspace === "worktree") {
+    return {
+      pill: "Worktree RO",
+      isolation: "Worktree + tool guard",
+      title: `Not OS kernel read-only: disposable worktree with tool guard only. ${mxcPart}`,
+    };
+  }
+  return {
+    pill: "Tool-level RO",
+    isolation: "Tool guard only",
+    title: `Not OS kernel read-only: tool guard only without full-disk read-only container. ${mxcPart}`,
+  };
+}
+
 export interface WorkerMenuFacts {
   /** `Opus 5.5 Max`, or null when unknown. */
   model: string | null;
@@ -23,6 +49,7 @@ export interface WorkerMenuFacts {
   duration: { startedAt: number; endedAt: number | null } | null;
   branch: string | null;
   readonly?: boolean;
+  isolation?: ReadonlyFallbackNotice;
 }
 
 export interface WorkerDetailHeaderProps {
@@ -62,6 +89,7 @@ export function workerMenuFactsOf({
   endedAt,
   branch,
   readonly,
+  isolation,
   catalog,
 }: {
   worker: WorkerEntry | undefined;
@@ -70,6 +98,7 @@ export function workerMenuFactsOf({
   endedAt: number | null;
   branch: string | null;
   readonly?: boolean;
+  isolation?: ReadonlyFallbackNotice | null;
   catalog: ModelCatalog | null;
 }): WorkerMenuFacts {
   const vendor = worker?.vendor ?? session?.vendor;
@@ -87,6 +116,7 @@ export function workerMenuFactsOf({
     duration,
     branch: branch ?? worker?.branch ?? null,
     ...(isReadonly ? { readonly: true } : {}),
+    ...(isReadonly && isolation ? { isolation } : {}),
   };
 }
 
@@ -128,92 +158,110 @@ export function WorkerDetailHeader({
       onBack={onBack}
       {...(onClose !== undefined ? { onClose } : {})}
       actions={
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="work-panel-close shrink-0"
-              {...(sideChat && { "aria-haspopup": false })}
-              aria-label="More worker actions"
-              title="More worker actions"
+        <>
+          {facts.readonly === true && facts.isolation !== undefined && (
+            <span
+              title={facts.isolation.title}
+              className="shrink-0 whitespace-nowrap rounded-xs bg-warn px-1.5 py-0.5 text-xs font-medium text-warn-foreground"
             >
-              <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
-            {hasFacts && (
-              <dl className="grid grid-cols-1 gap-1.5 px-3 py-2.5 text-xs">
-                {facts.model !== null && (
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="shrink-0 text-muted-foreground">Model</dt>
-                    <dd title={facts.model} className="min-w-0 truncate font-medium text-foreground">
-                      {facts.model}
-                    </dd>
-                  </div>
-                )}
-                {facts.duration !== null && (
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="shrink-0 text-muted-foreground">Duration</dt>
-                    <dd className="shrink-0 text-foreground tabular-nums">
-                      {facts.duration.endedAt === null
-                        ? <LiveWorkerDuration startedAt={facts.duration.startedAt} />
-                        : formatWorkerDuration(facts.duration.endedAt - facts.duration.startedAt)}
-                    </dd>
-                  </div>
-                )}
-                {facts.branch !== null && (
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="shrink-0 text-muted-foreground">Branch</dt>
-                    <dd title={facts.branch} className="min-w-0 truncate font-mono text-foreground">
-                      {facts.branch}
-                    </dd>
-                  </div>
-                )}
-                {facts.readonly === true && (
-                  <div className="flex items-baseline justify-between gap-3">
-                    <dt className="shrink-0 text-muted-foreground">Access</dt>
-                    <dd className="shrink-0 text-foreground">Read-only</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-            {hasActions && (
-              <div className={cn("p-1.5", hasFacts && "border-t border-border")}>
-                {renameConversationId !== undefined && (
-                  <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => { setOpen(false); setRenaming(true); }}>
-                    Rename
-                  </button>
-                )}
-                {onStop !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onStop();
-                    }}
-                    className={cn(menuRow, "text-foreground")}
-                  >
-                    Stop
-                  </button>
-                )}
-                {onEnd !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onEnd();
-                    }}
-                    className={cn(menuRow, "text-danger")}
-                  >
-                    End
-                  </button>
-                )}
-              </div>
-            )}
-            {!hasFacts && !hasActions && <p className="px-3 py-2.5 text-xs text-muted-foreground">No details available</p>}
-          </PopoverContent>
-        </Popover>
+              {facts.isolation.pill}
+            </span>
+          )}
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="work-panel-close shrink-0"
+                {...(sideChat && { "aria-haspopup": false })}
+                aria-label="More worker actions"
+                title="More worker actions"
+              >
+                <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
+              {hasFacts && (
+                <dl className="grid grid-cols-1 gap-1.5 px-3 py-2.5 text-xs">
+                  {facts.model !== null && (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">Model</dt>
+                      <dd title={facts.model} className="min-w-0 truncate font-medium text-foreground">
+                        {facts.model}
+                      </dd>
+                    </div>
+                  )}
+                  {facts.duration !== null && (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">Duration</dt>
+                      <dd className="shrink-0 text-foreground tabular-nums">
+                        {facts.duration.endedAt === null
+                          ? <LiveWorkerDuration startedAt={facts.duration.startedAt} />
+                          : formatWorkerDuration(facts.duration.endedAt - facts.duration.startedAt)}
+                      </dd>
+                    </div>
+                  )}
+                  {facts.branch !== null && (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">Branch</dt>
+                      <dd title={facts.branch} className="min-w-0 truncate font-mono text-foreground">
+                        {facts.branch}
+                      </dd>
+                    </div>
+                  )}
+                  {facts.readonly === true && (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">Access</dt>
+                      <dd className="shrink-0 text-foreground">Read-only</dd>
+                    </div>
+                  )}
+                  {facts.readonly === true && facts.isolation !== undefined && (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <dt className="shrink-0 text-muted-foreground">Isolation</dt>
+                      <dd title={facts.isolation.title} className="min-w-0 truncate font-medium text-warn-foreground">
+                        {facts.isolation.isolation}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+              {hasActions && (
+                <div className={cn("p-1.5", hasFacts && "border-t border-border")}>
+                  {renameConversationId !== undefined && (
+                    <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => { setOpen(false); setRenaming(true); }}>
+                      Rename
+                    </button>
+                  )}
+                  {onStop !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onStop();
+                      }}
+                      className={cn(menuRow, "text-foreground")}
+                    >
+                      Stop
+                    </button>
+                  )}
+                  {onEnd !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        onEnd();
+                      }}
+                      className={cn(menuRow, "text-danger")}
+                    >
+                      End
+                    </button>
+                  )}
+                </div>
+              )}
+              {!hasFacts && !hasActions && <p className="px-3 py-2.5 text-xs text-muted-foreground">No details available</p>}
+            </PopoverContent>
+          </Popover>
+        </>
       }
     />
   );

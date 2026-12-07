@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -876,5 +877,12 @@ describe("Pi readonly credential staging and sandbox isolation", () => {
       sessionsDir: join(isoRoot, "sessions"),
     });
     expect(sandbox.writableDirs).not.toContain(join(isoRoot, "sessions"));
+
+    // Hardlinked files (nlink > 1) are also rejected so state/ files cannot be copied out via hardlinks.
+    const stateSecret = join(stateDir, "ui-token");
+    writeFileSync(stateSecret, "PI_HARDLINK_SECRET");
+    linkSync(stateSecret, join(sourceAgentDir, "keybindings.json"));
+    const stagedHardlink = preparePiReadonlyAgentDir({ homeDir, tmpDir, policy });
+    expect(existsSync(join(stagedHardlink.agentDir, "keybindings.json"))).toBe(false);
   });
 });

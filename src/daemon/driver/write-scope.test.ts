@@ -26,6 +26,8 @@ import {
   bwrapProbeArgs,
   dataDirDenyList,
   expandWritableFileGlobs,
+  formatWin32MxcLogLine,
+  getWin32MxcSupportStatus,
   isolatedReadDirDenyList,
   osSandboxAvailable,
   parseWslDrvfsMounts,
@@ -1267,6 +1269,63 @@ describe.skipIf(process.platform === "win32")("prepareOsSandboxForLaunch（Windo
     await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope, readonly: undefined }, "win32", { env });
     expect(calls(logFile)).toContain(`acl protect-root --state-dir ${stateDir} --path ${denied}`);
     expect(calls(logFile)).toContain(`acl deny-read --state-dir ${stateDir} --path ${denied}`);
+  });
+
+  it("writeScope=null 的只读会话（如 claude 侧聊）：同样施加 isolatedReadDir 与 session reader ACL，且绝不调用 allow-worker", async () => {
+    const dataDir = join(root, "ro-iso-data");
+    const stateDir = join(dataDir, "state");
+    const launchDir = join(stateDir, "launch", "77");
+    const isoRoot = join(root, "ro-scmem-root");
+    const isoAllow = join(isoRoot, "snap-77");
+    for (const d of [launchDir, isoAllow]) mkdirSync(d, { recursive: true });
+    const logFile = join(root, "ro-iso.log");
+    const env = fakeHelper(logFile);
+    const readonly = buildReadonlyPolicy({
+      homeDir: root,
+      stateDir,
+      protectedRoots: [dataDir],
+      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
+      isolatedReadDir: { root: isoRoot, allow: isoAllow },
+    });
+    await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly }, "win32", { env });
+    const logged = calls(logFile);
+    expect(logged).toContain(`acl protect-root --state-dir ${stateDir} --path ${dataDir}`);
+    expect(logged).toContain(`acl deny-read --state-dir ${stateDir} --path ${dataDir}`);
+    expect(logged).toContain(`acl allow-read --state-dir ${stateDir} --reader 77 --path ${launchDir}`);
+    expect(logged).toContain(`acl protect-root --state-dir ${stateDir} --path ${isoRoot}`);
+    expect(logged).toContain(`acl deny-read --state-dir ${stateDir} --path ${isoRoot}`);
+    expect(logged).toContain(`acl allow-read --state-dir ${stateDir} --reader 77 --path ${isoAllow}`);
+    expect(logged.some((line) => line.includes("allow-worker"))).toBe(false);
+  });
+
+  it("Win32MxcReadonlyProvider.status()、getWin32MxcSupportStatus 与 formatWin32MxcLogLine 透出精确状态", () => {
+    registerWin32MxcReadonlyProvider({
+      available: () => false,
+      status: () => ({
+        available: false,
+        reason: "probe_failed",
+        detail: "HCS returned 0x80070032",
+        warnings: ["no-container"],
+        nodeVersion: "24.21.0",
+        checkedAt: 123,
+      }),
+      wrapReadonly: () => {
+        throw new Error("not used");
+      },
+    });
+    try {
+      const st = getWin32MxcSupportStatus();
+      expect(st).toMatchObject({
+        available: false,
+        reason: "probe_failed",
+        detail: "HCS returned 0x80070032",
+      });
+      const line = formatWin32MxcLogLine(st);
+      expect(line).toContain("[win32-mxc] available=false reason=probe_failed");
+      expect(line).toContain("HCS returned 0x80070032");
+    } finally {
+      resetOsSandboxCacheForTest();
+    }
   });
 });
 

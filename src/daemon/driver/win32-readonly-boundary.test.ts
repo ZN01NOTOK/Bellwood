@@ -7,8 +7,10 @@ import {
   AGENT_VENDORS,
   DriverError,
   EMPTY_TOKEN_USAGE,
+  WIN32_MXC_UNAVAILABLE_PREFIX,
   buildReadonlyPolicy,
   bundledModelCatalog,
+  dataDirReadScope,
   workerWriteScope,
   type AgentSessionRow,
   type AgentVendor,
@@ -40,7 +42,6 @@ import { createSessionStore, migrate, openDatabase, type Db } from "../store/ind
 import { workerContext } from "../test-helpers.ts";
 import { watchSandboxLaunch } from "../watches/launch.ts";
 import {
-  WIN32_READONLY_NEEDS_MXC_MESSAGE,
   checkReadonlyWorkerSandbox,
   kernelReadonlySandboxAvailable,
   readonlySandboxUnavailableMessage,
@@ -49,6 +50,7 @@ import {
 import { MemorySessionStore } from "./test-helpers.ts";
 import {
   BWRAP,
+  FUSA_RUN_EXE,
   SANDBOX_EXEC,
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
   registerWin32MxcReadonlyProvider,
@@ -80,13 +82,14 @@ afterEach(() => {
   while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
-function createWin32LedgerFixture(opts: { osSandboxed?: () => boolean; readonlyKernelSandboxed?: () => boolean } = {}) {
+function createWin32LedgerFixture(opts: { osSandboxed?: () => boolean; readonlyKernelSandboxed?: () => boolean; gitRepo?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "fusa-win32-ro-ledger-"));
   tempDirs.push(root);
   const projectDir = join(root, "repo");
   const dataHome = join(root, "hub-data");
   mkdirSync(projectDir, { recursive: true });
   mkdirSync(dataHome, { recursive: true });
+  if (opts.gitRepo) mkdirSync(join(projectDir, ".git"), { recursive: true });
   const db = openDatabase(":memory:");
   migrate(db);
   openDbs.push(db);
@@ -107,15 +110,58 @@ function createWin32LedgerFixture(opts: { osSandboxed?: () => boolean; readonlyK
 }
 
 describe("Windows strict read-only sandbox boundary (new and changed behavior)", () => {
-  it("S6: wrapInReadonlyOsSandbox fails closed on win32 when MXC is unavailable instead of falling back", () => {
-    const result = wrapInReadonlyOsSandbox(BASE_CMD, RO_INPUT, "win32", {
+  it("S6: wrapInReadonlyOsSandbox fails closed by default without MXC, and uses fusa-run.exe --worker readonly when allowWin32FusaFallback is true", () => {
+    const strict = wrapInReadonlyOsSandbox(BASE_CMD, RO_INPUT, "win32", {
       available: true,
       disableWin32Mxc: true,
       stateDir: RO_INPUT.stateDir,
     });
-    expect(result).toEqual({ ...BASE_CMD, osSandboxed: false });
-    expect("readonlyFallbackWarning" in result).toBe(false);
-    expect(result.readonlyMode).toBeUndefined();
+    expect(strict).toEqual({ ...BASE_CMD, osSandboxed: false });
+    expect("readonlyFallbackWarning" in strict).toBe(false);
+    expect(strict.readonlyMode).toBeUndefined();
+
+    const fallback = wrapInReadonlyOsSandbox(
+      BASE_CMD,
+      {
+        ...RO_INPUT,
+        dataDirScope: dataDirReadScope({
+          dataDir: "C:\\Users\\u\\.agent-hub",
+          launchDir: "C:\\Users\\u\\.agent-hub\\state\\launch\\42",
+        }),
+      },
+      "win32",
+      {
+        available: true,
+        disableWin32Mxc: true,
+        allowWin32FusaFallback: true,
+        stateDir: RO_INPUT.stateDir,
+        winHelperPath: FUSA_RUN_EXE,
+      },
+    );
+    expect(fallback.osSandboxed).toBe(true);
+    expect(fallback.readonlyMode).toBe("fusa_fallback");
+    expect(fallback.command).toBe(FUSA_RUN_EXE);
+    expect(fallback.args).toEqual([
+      "--sandbox",
+      "worker",
+      "--state-dir",
+      RO_INPUT.stateDir,
+      "--worker",
+      "readonly",
+      "--reader",
+      "42",
+      "--",
+      BASE_CMD.command,
+      ...BASE_CMD.args,
+    ]);
+
+    const noHelper = wrapInReadonlyOsSandbox(BASE_CMD, RO_INPUT, "win32", {
+      available: false,
+      disableWin32Mxc: true,
+      allowWin32FusaFallback: true,
+      stateDir: RO_INPUT.stateDir,
+    });
+    expect(noHelper).toEqual({ ...BASE_CMD, osSandboxed: false });
   });
 
   it("S10: throwing MXC availability probe fails closed with osSandboxed: false", () => {
@@ -150,7 +196,7 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     }
   });
 
-  it("S6 & S11: checkReadonlyWorkerSandbox requires MXC for all 8 vendors on win32 while keeping codex and claude native on macOS and Linux", () => {
+  it("S6 & S11: checkReadonlyWorkerSandbox returns win32_fusa_fallback on win32 without MXC when fusa-run.exe is available, fails closed when unavailable, and keeps codex/claude native on macOS/Linux", () => {
     for (const platform of ["darwin", "linux"] as const) {
       for (const nativeVendor of ["codex", "claude"] as const) {
         expect(
@@ -165,18 +211,28 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     }
 
     for (const vendor of AGENT_VENDORS) {
-      const res = checkReadonlyWorkerSandbox({
+      const fallback = checkReadonlyWorkerSandbox({
         vendor,
         platform: "win32",
         osSandboxed: true,
         readonlyKernelSandboxed: false,
       });
-      expect(res.ok, `${vendor} must fail closed without MXC`).toBe(false);
-      if (!res.ok) {
-        expect(res.code).toBe("win32_mxc_unavailable");
-        expect(res.message).toMatch(/MXC/u);
-        expect(res.message).not.toMatch(/codex/iu);
-      }
+      expect(fallback, `${vendor} falls back to fusa-run.exe when MXC is unavailable`).toEqual({
+        ok: true,
+        enforcement: "win32_fusa_fallback",
+      });
+
+      const noFusa = checkReadonlyWorkerSandbox({
+        vendor,
+        platform: "win32",
+        osSandboxed: false,
+        readonlyKernelSandboxed: false,
+      });
+      expect(noFusa, `${vendor} fails closed when both MXC and fusa-run.exe are unavailable`).toEqual({
+        ok: false,
+        code: "sandbox_unavailable",
+        message: WORKER_NEEDS_OS_SANDBOX_MESSAGE,
+      });
 
       const withMxc = checkReadonlyWorkerSandbox({
         vendor,
@@ -200,67 +256,148 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     });
   });
 
-  it("S6 & S13: readonlySandboxUnavailableMessage gives Windows MXC guidance without recommending codex on win32 and general sandbox guidance elsewhere", () => {
+  it("S6 & S13: readonlySandboxUnavailableMessage gives precise Windows MXC guidance when strict and general OS sandbox guidance for fusaFallback or non-Windows", () => {
     const winMsg = readonlySandboxUnavailableMessage("win32");
-    expect(winMsg).toMatch(/MXC/u);
-    expect(winMsg).toMatch(/24H2/u);
+    expect(winMsg).toContain(WIN32_MXC_UNAVAILABLE_PREFIX);
     expect(winMsg).not.toMatch(/codex/iu);
+    expect(readonlySandboxUnavailableMessage("win32", { fusaFallback: true })).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
     expect(readonlySandboxUnavailableMessage("linux")).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
     expect(readonlySandboxUnavailableMessage("darwin")).toBe(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
   });
 
-  it("S5 & S6: ledger worker.start refuses all readonly Workers including Codex on win32 without MXC while allowing normal Workers", () => {
-    let mxcReady = false;
-    const { ledger, pmSessionId } = createWin32LedgerFixture({
-      osSandboxed: () => true,
-      readonlyKernelSandboxed: () => mxcReady,
+  it("S5 & S6: ledger worker.start uses disposable detached worktree on Git repos and main on --no-worktree/non-Git under win32 fusa_fallback, and refuses when fusa-run.exe is missing", () => {
+    let fusaReady = true;
+    const { db, ledger, pmSessionId } = createWin32LedgerFixture({
+      osSandboxed: () => fusaReady,
+      readonlyKernelSandboxed: () => false,
+      gitRepo: true,
     });
 
     for (const vendor of ["pi", "claude", "codex"] as const) {
+      const started = ledger.hubCall(
+        pmSessionId,
+        "worker.start",
+        {
+          title: `${vendor} readonly detached`,
+          task: "Inspect the repository",
+          vendor,
+          readonly: true,
+        },
+        { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+      );
+      const workerId = (started as { data: { worker: { id: number } } }).data.worker.id;
+      const row = db.get<{ workspace: string; branch: string | null; readonly: number; review_json: string | null }>(
+        "SELECT workspace, branch, readonly, review_json FROM workers WHERE id = ?",
+        workerId,
+      );
+      expect(row, vendor).toEqual({ workspace: "worktree", branch: null, readonly: 1, review_json: null });
+      const task = ledger.getWorktreeTask(workerId);
+      expect(task?.checkout, vendor).toEqual({ kind: "detached" });
+
+      const shown = ledger.hubCall(pmSessionId, "worker.show", { workerId });
+      expect(shown.text, `${vendor} worker.show`).not.toContain("null");
+      expect(shown.text, `${vendor} worker.show`).toContain("只读临时 worktree");
+      const listed = ledger.hubCall(pmSessionId, "worker.list", {});
+      expect(listed.text, `${vendor} worker.list`).not.toContain("null");
+      const convView = ledger.snapshot().conversations.find((c) => c.workerId === workerId);
+      expect(convView?.workerWorkspace, `${vendor} snapshot workerWorkspace`).toBe("worktree");
+
+      const ended = ledger.hubCall(pmSessionId, "worker.end", { workerId });
+      expect(ended.text, `${vendor} worker.end`).not.toContain("null");
+      expect(ended.text, `${vendor} worker.end`).toContain("只读临时目录");
+      expect(ended.text, `${vendor} worker.end`).toContain("会自动删掉");
+    }
+
+    const noWt = ledger.hubCall(pmSessionId, "worker.start", {
+      title: "readonly no worktree",
+      task: "Inspect in main",
+      vendor: "codex",
+      readonly: true,
+      noWorktree: true,
+    });
+    const noWtId = (noWt as { data: { worker: { id: number } } }).data.worker.id;
+    expect(db.get("SELECT workspace, branch, readonly FROM workers WHERE id = ?", noWtId)).toEqual({
+      workspace: "main",
+      branch: null,
+      readonly: 1,
+    });
+
+    fusaReady = false;
+    for (const vendor of ["pi", "claude", "codex"] as const) {
       expect(() =>
         ledger.hubCall(pmSessionId, "worker.start", {
-          title: `${vendor} readonly audit`,
+          title: `${vendor} readonly blocked`,
           task: "Inspect the repository",
           vendor,
           readonly: true,
           noWorktree: true,
         }),
-      ).toThrow(/MXC/u);
-    }
-
-    const codexNormal = ledger.hubCall(pmSessionId, "worker.start", {
-      title: "Codex normal worker",
-      task: "Edit the repository",
-      vendor: "codex",
-      readonly: false,
-      noWorktree: true,
-    });
-    expect("data" in codexNormal && codexNormal.data).toBeTruthy();
-
-    mxcReady = true;
-    for (const vendor of ["codex", "pi"] as const) {
-      const roAfterMxc = ledger.hubCall(pmSessionId, "worker.start", {
-        title: `${vendor} readonly after MXC ready`,
-        task: "Inspect the repository",
-        vendor,
-        readonly: true,
-        noWorktree: true,
-      });
-      expect("data" in roAfterMxc && roAfterMxc.data).toBeTruthy();
+      ).toThrow(/OS 沙箱起不来/u);
     }
   });
 
-  it("S5: Task Graph auto-dispatch of a readonly step (including Codex) fails closed on win32 without MXC", () => {
-    const { ledger, pmSessionId } = createWin32LedgerFixture({
-      osSandboxed: () => true,
+  it("S5: Task Graph readonly step under win32 fusa_fallback never inherits an upstream writable worktree and uses a fresh detached worktree; refuses when fusa-run.exe is missing", () => {
+    let fusaReady = true;
+    const { db, ledger, pmSessionId } = createWin32LedgerFixture({
+      osSandboxed: () => fusaReady,
       readonlyKernelSandboxed: () => false,
+      gitRepo: true,
     });
+    const created = ledger.hubCall(
+      pmSessionId,
+      "graph.create",
+      {
+        title: "Win32 fallback detached audit graph",
+        specJson: JSON.stringify({
+          goal: "Build a feature then run a read-only audit without inheriting the writable worktree",
+          steps: [
+            { key: "build", title: "Build change", brief: "Implement feature", vendor: "codex", readonly: false },
+            { key: "audit", title: "Audit change", brief: "Inspect diff read-only", vendor: "pi", readonly: true },
+          ],
+        }),
+      },
+      { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+    );
+    const graph = (created as { data: { graph: { id: number; nodes: Array<{ key: string; activeWorkerId: number | null }> } } }).data.graph;
+    const buildWorkerId = graph.nodes.find((n) => n.key === "build")!.activeWorkerId!;
+    ledger.onWorktreeCreated(buildWorkerId, "base123");
+    const buildRow = db.get<{ branch: string | null; worktree_path: string | null }>(
+      "SELECT branch, worktree_path FROM workers WHERE id = ?",
+      buildWorkerId,
+    )!;
+    ledger.hubCall(pmSessionId, "worker.end", { workerId: buildWorkerId });
+    const afterDone = ledger.hubCall(
+      pmSessionId,
+      "graph.done",
+      {
+        graphId: graph.id,
+        nodeKey: "build",
+        summary: "build finished",
+      },
+      { workspace: { kind: "ok", isRepoWithCommit: true, hasUncommittedChanges: false } },
+    ).data.graph;
+    const auditWorkerId = afterDone.nodes.find((n) => n.key === "audit")!.activeWorkerId!;
+    const auditRow = db.get<{ workspace: string; branch: string | null; worktree_path: string | null; readonly: number; review_json: string | null }>(
+      "SELECT workspace, branch, worktree_path, readonly, review_json FROM workers WHERE id = ?",
+      auditWorkerId,
+    )!;
+    expect(auditRow.workspace).toBe("worktree");
+    expect(auditRow.branch).toBeNull();
+    expect(auditRow.readonly).toBe(1);
+    expect(auditRow.review_json).toBeNull();
+    expect(auditRow.worktree_path).not.toBe(buildRow.worktree_path);
+    expect(ledger.getWorktreeTask(auditWorkerId)?.checkout).toEqual({
+      kind: "detached",
+      ...(buildRow.branch ? { base: buildRow.branch } : {}),
+    });
+
+    fusaReady = false;
     for (const vendor of ["pi", "codex"] as const) {
       expect(() =>
         ledger.hubCall(pmSessionId, "graph.create", {
           title: `Readonly audit graph (${vendor})`,
           specJson: JSON.stringify({
-            goal: "Run a read-only audit step on Windows without MXC",
+            goal: "Run a read-only audit step without any OS sandbox",
             steps: [
               {
                 key: "audit",
@@ -272,21 +409,21 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
             ],
           }),
         }),
-      ).toThrow(/MXC/u);
+      ).toThrow(/OS 沙箱起不来/u);
     }
   });
 
-  it("S5: queued readonly step created while MXC is available fails closed if MXC disappears before auto-dispatch, and starts once MXC returns", () => {
-    let mxcReady = true;
+  it("S5: queued readonly step created while fusa-run.exe is available fails closed if OS sandbox disappears before auto-dispatch, and starts once it returns", () => {
+    let fusaReady = true;
     const { ledger, pmSessionId } = createWin32LedgerFixture({
-      osSandboxed: () => true,
-      readonlyKernelSandboxed: () => mxcReady,
+      osSandboxed: () => fusaReady,
+      readonlyKernelSandboxed: () => false,
     });
 
     const created = ledger.hubCall(pmSessionId, "graph.create", {
-      title: "Dynamic MXC switch graph",
+      title: "Dynamic OS sandbox switch graph",
       specJson: JSON.stringify({
-        goal: "Queue a readonly non-Codex step behind an active step and toggle MXC before dispatch",
+        goal: "Queue a readonly step behind an active step and toggle fusa-run.exe before dispatch",
         steps: [
           {
             key: "prep",
@@ -314,15 +451,14 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
     expect(auditBefore.status).toBe("pending");
     expect(auditBefore.workerIds).toEqual([]);
 
-    // MXC becomes unavailable while the upstream step is running and the readonly step is queued.
-    mxcReady = false;
+    fusaReady = false;
     ledger.hubCall(pmSessionId, "worker.end", { workerId: prepNode.activeWorkerId! });
     const doneRes = ledger.hubCall(pmSessionId, "graph.done", {
       nodeKey: "prep",
       graphId: graph.id,
       summary: "prep finished",
     });
-    expect("text" in doneRes && doneRes.text).toMatch(/MXC/u);
+    expect("text" in doneRes && doneRes.text).toMatch(/OS 沙箱起不来/u);
     const afterDone = (doneRes as { data: { graph: { nodes: Array<{ key: string; status: string; activeWorkerId: number | null; workerIds: number[]; waitingFor: string | null }> } } }).data.graph;
     const auditAfter = afterDone.nodes.find((n) => n.key === "audit")!;
     expect(auditAfter.status).toBe("waiting");
@@ -335,10 +471,9 @@ describe("Windows strict read-only sandbox boundary (new and changed behavior)",
         node: "audit",
         graphId: graph.id,
       }),
-    ).toThrow(/MXC/u);
+    ).toThrow(/OS 沙箱起不来/u);
 
-    // Once MXC becomes available again, starting the waiting readonly step succeeds.
-    mxcReady = true;
+    fusaReady = true;
     const started = ledger.hubCall(pmSessionId, "worker.start", {
       node: "audit",
       graphId: graph.id,
@@ -624,7 +759,12 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
             readonly: policy,
             tmpDir: tmpSessionDir,
           }),
-          readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+          readonlySpawn: (cmd, input) =>
+            wrapInReadonlyOsSandbox(cmd, input, "win32", {
+              available: false,
+              disableWin32Mxc: true,
+              allowWin32FusaFallback: true,
+            }),
           env: { HOME: homeDir, USERPROFILE: homeDir, DEEPSEEK_HOME: dshHome, KIMI_CODE_HOME: kimiHome },
         });
         try {
@@ -633,14 +773,14 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
             .then(() => null, (err: unknown) => err);
           expect(thrown, vendor).toBeInstanceOf(DriverError);
           const driverErr = thrown as DriverError;
-          expect(driverErr.code, vendor).toBe("win32_mxc_unavailable");
+          expect(driverErr.code, vendor).toBe("sandbox_unavailable");
           expect(driverErr.retryable, vendor).toBe(false);
           expect(driverErr.vendor, vendor).toBe(vendor);
           for (const unknown of [undefined, "raw"] as const) {
             const described = describeFailure(driverErr.message, { vendor, ...(unknown ? { unknown } : {}) });
             expect(described, `${vendor} (${unknown ?? "default"})`).toEqual({
               kind: "sandbox",
-              text: WIN32_READONLY_NEEDS_MXC_MESSAGE,
+              text: WORKER_NEEDS_OS_SANDBOX_MESSAGE,
               raw: driverErr.message,
             });
             expect(described.text, vendor).not.toContain("没能启动");
@@ -802,9 +942,9 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
     });
   });
 
-  it("preserves side chat MXC rejection through createLaunchPreparer -> real driver -> describeFailure and Feishu turnFailed without leaking Router guidance", async () => {
+  it("preserves side chat OS sandbox rejection through createLaunchPreparer -> real driver -> describeFailure and Feishu turnFailed without leaking Router guidance", async () => {
     const { db, ledger, pmSessionId, projectDir, root } = createWin32LedgerFixture({
-      osSandboxed: () => true,
+      osSandboxed: () => false,
       readonlyKernelSandboxed: () => false,
     });
     const dataDir = join(root, "hub-data");
@@ -825,7 +965,7 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
       stateDir,
       homeDir,
       worktreesDir: join(dataDir, "worktrees"),
-      osSandboxed: true,
+      osSandboxed: false,
       workerPlatform: "win32",
       getLaunchContext: (sessionId) => ({
         ...baseCtx,
@@ -870,6 +1010,7 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
     const driver = createAgyDriver({
       executablePath: join(root, "nonexistent-agy"),
       homeDir,
+      platform: "win32",
       store,
       prepareLaunch: prepare,
       readonlySpawn: (cmd) => ({ ...cmd, osSandboxed: false }),
@@ -881,13 +1022,13 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
         .then(() => null, (err: unknown) => err);
       expect(thrown).toBeInstanceOf(DriverError);
       const driverErr = thrown as DriverError;
-      expect(driverErr.code).toBe("win32_mxc_unavailable");
+      expect(driverErr.code).toBe("sandbox_unavailable");
       expect(driverErr.retryable).toBe(false);
       expect(driverErr.vendor).toBe("agy");
       const raw = driverErr.message;
       expect(raw).not.toContain("prepareLaunch failed");
       const described = describeFailure(raw, { vendor: "agy" });
-      expect(described).toEqual({ kind: "sandbox", text: WIN32_READONLY_NEEDS_MXC_MESSAGE, raw });
+      expect(described).toEqual({ kind: "sandbox", text: WORKER_NEEDS_OS_SANDBOX_MESSAGE, raw });
       expect(described.text).not.toContain("@设备名/项目名");
 
       const feishuEv = turnFailed(
@@ -911,11 +1052,13 @@ describe("Cross-layer end-to-end contract: real drivers and Router -> describeFa
       );
       expect(feishuEv.kind).toBe("turn_failed");
       if (feishuEv.kind === "turn_failed") {
-        expect(feishuEv.failure.note).toContain(WIN32_READONLY_NEEDS_MXC_MESSAGE);
+        expect(feishuEv.failure.note).toContain(WORKER_NEEDS_OS_SANDBOX_MESSAGE);
         expect(feishuEv.failure.note).not.toContain("没能启动");
       }
     } finally {
       await driver.shutdown();
+      await sideChatMemory.sweepOrphans(new Set());
+      sideChatMemory.cleanupEmptyRoot();
     }
   });
 

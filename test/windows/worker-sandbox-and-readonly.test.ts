@@ -466,7 +466,8 @@ writeFileSync(
     const piDriver = createPiDriver({
       executablePath: fakePi.binPath,
       store,
-      readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+      readonlySpawn: (cmd, input) =>
+        wrapInReadonlyOsSandbox(cmd, input, "win32", { available: false, disableWin32Mxc: true, allowWin32FusaFallback: true }),
       env: {
         PATH: `${dirname(process.execPath)};${process.env.PATH ?? process.env.Path ?? ""}`,
         FAKE_PI_LOG: fakePi.logPath,
@@ -489,7 +490,7 @@ writeFileSync(
         source: "user",
         text: "请只读检查代码",
       }),
-    ).rejects.toThrow(/MXC/u);
+    ).rejects.toThrow(/OS 沙箱起不来/u);
 
     expect(events.some((e) => e.type === "driver.warning")).toBe(false);
     expect(fakePi.readLogs()).toEqual([]);
@@ -507,7 +508,8 @@ writeFileSync(
       executablePath: join(root, "nonexistent-codex.exe"),
       store,
       platform: "win32",
-      readonlySpawn: (cmd, input) => wrapInReadonlyOsSandbox(cmd, input, "win32", { disableWin32Mxc: true }),
+      readonlySpawn: (cmd, input) =>
+        wrapInReadonlyOsSandbox(cmd, input, "win32", { available: false, disableWin32Mxc: true, allowWin32FusaFallback: true }),
       prepareLaunch: async () => ({
         promptFile,
         env: {},
@@ -523,7 +525,7 @@ writeFileSync(
         source: "user",
         text: "请只读检查代码",
       }),
-    ).rejects.toThrow(/MXC/u);
+    ).rejects.toThrow(/OS 沙箱起不来/u);
   });
 
   it("Windows 侧聊记忆根目录加防列目录 ACL 后，prepareOsSandboxForLaunch 可正常施加 FusaWorker 禁读禁写，普通 Worker 既列不出根目录也读/写不了副本", { timeout: 45_000 }, async () => {
@@ -571,5 +573,44 @@ writeFileSync(
     expect(res.stdout.trim()).toBe("LIST_DENIED,READ1_DENIED,WRITE1_DENIED,READ2_DENIED,WRITE2_DENIED");
     expect(readFileSync(join(snap.path, "MEMORY.md"), "utf8")).toBe("PM1_WIN_SECRET");
     expect(readFileSync(join(snap2.path, "MEMORY.md"), "utf8")).toBe("PM2_WIN_SECRET");
+
+    // Also verify writeScope=null readonly fallback (e.g. claude side_chat) enforces isolatedReadDir ACLs per reader SID.
+    const launchDir101 = join(stateDir, "launch", "101");
+    const tmp101 = join(root, "tmp-101");
+    mkdirSync(launchDir101, { recursive: true });
+    mkdirSync(tmp101, { recursive: true });
+    const roScope = dataDirReadScope({ dataDir, launchDir: launchDir101 });
+    const roPolicy = buildReadonlyPolicy({
+      homeDir: realpathSync.native(homedir()),
+      stateDir,
+      protectedRoots: [dataDir],
+      dataDirScope: roScope,
+      isolatedReadDir: { root: store.root, allow: snap.path },
+    });
+    await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly: roPolicy }, "win32");
+    const roWrapped = wrapInReadonlyOsSandbox(
+      { command: process.execPath, args: ["-e", script] },
+      {
+        tmpDir: tmp101,
+        stateDir,
+        protectedRoots: [dataDir],
+        writableDirs: [],
+        writableFileRegexes: [],
+        secretPaths: roPolicy.secretPaths,
+        secretGlobs: roPolicy.secretGlobs,
+        dataDirScope: roScope,
+        isolatedReadDir: roPolicy.isolatedReadDir,
+      },
+      "win32",
+      { disableWin32Mxc: true, allowWin32FusaFallback: true },
+    );
+    expect(roWrapped.osSandboxed).toBe(true);
+    expect(roWrapped.readonlyMode).toBe("fusa_fallback");
+    const roRes = await runChildAsync(roWrapped.command, roWrapped.args, {
+      cwd: ownWt,
+      env: { ...process.env, R: store.root, F1: join(snap.path, "MEMORY.md"), F2: join(snap2.path, "MEMORY.md") },
+    });
+    expect(roRes.status, roRes.stderr).toBe(0);
+    expect(roRes.stdout.trim()).toBe("LIST_DENIED,READ1,WRITE1_DENIED,READ2_DENIED,WRITE2_DENIED");
   });
 });

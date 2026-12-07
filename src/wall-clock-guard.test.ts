@@ -140,10 +140,30 @@ function isStaticZero(rawNode: unknown): boolean {
   return false;
 }
 
-function collectRmBindings(program: AstNode): { rmAliases: Set<string>; localObjects: Map<string, AstNode[]> } {
+const GLOBAL_OBJ_NAMES = new Set(["globalThis", "global", "window", "self"]);
+const OBJECT_WRAPPER_METHODS = new Set(["assign", "freeze", "seal"]);
+const ASSIGN_OPS = new Set(["=", "||=", "&&=", "??="]);
+
+function isObjectGlobal(rawNode: unknown): boolean {
+  const expr = unwrapExpression(rawNode);
+  if (!expr) return false;
+  if (expr.type === "Identifier") return expr.name === "Object";
+  if (expr.type === "MemberExpression" && memberPropertyName(expr) === "Object") {
+    const obj = unwrapExpression(expr.object);
+    return obj?.type === "Identifier" && GLOBAL_OBJ_NAMES.has(obj.name as string);
+  }
+  return false;
+}
+
+function collectRmBindings(program: AstNode): {
+  rmAliases: Set<string>;
+  localObjects: Map<string, AstNode[]>;
+  disallowedOptVars: Set<string>;
+} {
   const rmAliases = new Set<string>(FS_RM_NAMES);
   const fsNamespaces = new Set<string>();
   const localObjects = new Map<string, AstNode[]>();
+  const disallowedOptVars = new Set<string>();
   const body = (program.body as AstNode[] | undefined) ?? [];
 
   for (const stmt of body) {
@@ -166,21 +186,41 @@ function collectRmBindings(program: AstNode): { rmAliases: Set<string>; localObj
     if (!expr) return false;
     if (expr.type === "Identifier") return fsNamespaces.has(expr.name as string);
     if (expr.type === "MemberExpression") {
-      return isFsNsExpr(expr.object) && memberPropertyName(expr) === "promises";
+      const prop = memberPropertyName(expr);
+      return (prop === "promises" || prop === "default") && isFsNsExpr(expr.object);
     }
     return false;
   };
 
-  const recordBinding = (id: unknown, initNode: unknown): void => {
+  const recordFsNsPattern = (pattern: AstNode): void => {
+    for (const prop of (pattern.properties as AstNode[] | undefined) ?? []) {
+      if (prop.type !== "Property") continue;
+      const key = objectPropertyKeyName(prop);
+      const val = isAstNode(prop.value) ? prop.value : undefined;
+      const target = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
+      if (!target) continue;
+      if (key && FS_RM_NAMES.has(key) && target.type === "Identifier") {
+        rmAliases.add(target.name as string);
+      } else if (key === "promises" || key === "default") {
+        if (target.type === "Identifier") fsNamespaces.add(target.name as string);
+        else if (target.type === "ObjectPattern") recordFsNsPattern(target);
+      }
+    }
+  };
+
+  const pushLocalExpr = (name: string, expr: AstNode): void => {
+    const list = localObjects.get(name) ?? [];
+    list.push(expr);
+    localObjects.set(name, list);
+  };
+
+  const recordBinding = (id: unknown, initNode: unknown, recordLocals: boolean): void => {
     const init = unwrapExpression(initNode);
     if (!isAstNode(id) || !init) return;
     if (id.type === "Identifier") {
       const local = id.name as string;
-      if (init.type === "ObjectExpression") {
-        const list = localObjects.get(local) ?? [];
-        list.push(init);
-        localObjects.set(local, list);
-      } else if (init.type === "Identifier" && rmAliases.has(init.name as string)) {
+      if (recordLocals) pushLocalExpr(local, init);
+      if (init.type === "Identifier" && rmAliases.has(init.name as string)) {
         rmAliases.add(local);
       } else if (isFsNsExpr(init)) {
         fsNamespaces.add(local);
@@ -189,45 +229,90 @@ function collectRmBindings(program: AstNode): { rmAliases: Set<string>; localObj
         if (prop && FS_RM_NAMES.has(prop) && isFsNsExpr(init.object)) rmAliases.add(local);
       }
     } else if (id.type === "ObjectPattern" && isFsNsExpr(init)) {
-      for (const prop of (id.properties as AstNode[] | undefined) ?? []) {
-        if (prop.type !== "Property") continue;
-        const key = objectPropertyKeyName(prop);
-        const val = isAstNode(prop.value) ? prop.value : undefined;
-        const target = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
-        if (target?.type !== "Identifier") continue;
-        if (key && FS_RM_NAMES.has(key)) rmAliases.add(target.name as string);
-        else if (key === "promises") fsNamespaces.add(target.name as string);
-      }
+      recordFsNsPattern(id);
     }
   };
 
-  walk(program, (node) => {
-    if (node.type === "VariableDeclarator") recordBinding(node.id, node.init);
-    else if (node.type === "AssignmentExpression" && node.operator === "=") recordBinding(node.left, node.right);
-  });
+  const scanPass = (recordLocals: boolean): void => {
+    walk(program, (node) => {
+      if (node.type === "VariableDeclarator") {
+        recordBinding(node.id, node.init, recordLocals);
+      } else if (node.type === "AssignmentExpression" && ASSIGN_OPS.has(node.operator as string)) {
+        recordBinding(node.left, node.right, recordLocals);
+        if (recordLocals) {
+          const left = unwrapExpression(node.left);
+          if (left?.type === "MemberExpression" && memberPropertyName(left) === "maxRetries" && !isStaticZero(node.right)) {
+            const target = unwrapExpression(left.object);
+            if (target?.type === "Identifier") disallowedOptVars.add(target.name as string);
+          }
+        }
+      } else if (node.type === "AssignmentPattern") {
+        recordBinding(node.left, node.right, recordLocals);
+      } else if (recordLocals && node.type === "CallExpression") {
+        const callee = unwrapExpression(node.callee);
+        if (callee?.type === "MemberExpression" && isObjectGlobal(callee.object) && memberPropertyName(callee) === "assign") {
+          const args = (node.arguments as unknown[] | undefined) ?? [];
+          const target = unwrapExpression(args[0]);
+          if (target?.type === "Identifier") {
+            for (let i = 1; i < args.length; i++) {
+              const rawArg = args[i];
+              const arg = unwrapExpression(isAstNode(rawArg) && rawArg.type === "SpreadElement" ? rawArg.argument : rawArg);
+              if (arg) pushLocalExpr(target.name as string, arg);
+            }
+          }
+        }
+      }
+    });
+  };
 
-  return { rmAliases, localObjects };
+  scanPass(true);
+  for (let pass = 0; pass < 5; pass++) {
+    const before = rmAliases.size + fsNamespaces.size;
+    scanPass(false);
+    if (rmAliases.size + fsNamespaces.size === before) break;
+  }
+
+  return { rmAliases, localObjects, disallowedOptVars };
 }
 
-function hasDisallowedMaxRetries(rawNode: unknown, localObjects: ReadonlyMap<string, AstNode[]>, visited: Set<AstNode>): boolean {
+function hasDisallowedMaxRetries(
+  rawNode: unknown,
+  localObjects: ReadonlyMap<string, AstNode[]>,
+  disallowedOptVars: ReadonlySet<string>,
+  visited: Set<AstNode>,
+): boolean {
   const expr = unwrapExpression(rawNode);
-  if (!expr) return false;
+  if (!expr || visited.has(expr)) return false;
+  visited.add(expr);
   if (expr.type === "ConditionalExpression") {
-    return hasDisallowedMaxRetries(expr.consequent, localObjects, visited) || hasDisallowedMaxRetries(expr.alternate, localObjects, visited);
+    return hasDisallowedMaxRetries(expr.consequent, localObjects, disallowedOptVars, visited)
+      || hasDisallowedMaxRetries(expr.alternate, localObjects, disallowedOptVars, visited);
   }
   if (expr.type === "LogicalExpression") {
-    return hasDisallowedMaxRetries(expr.left, localObjects, visited) || hasDisallowedMaxRetries(expr.right, localObjects, visited);
+    return hasDisallowedMaxRetries(expr.left, localObjects, disallowedOptVars, visited)
+      || hasDisallowedMaxRetries(expr.right, localObjects, disallowedOptVars, visited);
   }
   if (expr.type === "Identifier") {
+    if (disallowedOptVars.has(expr.name as string)) return true;
     const defs = localObjects.get(expr.name as string);
     if (!defs) return false;
-    return defs.some((obj) => hasDisallowedMaxRetries(obj, localObjects, visited));
+    return defs.some((def) => hasDisallowedMaxRetries(def, localObjects, disallowedOptVars, visited));
   }
-  if (expr.type !== "ObjectExpression" || visited.has(expr)) return false;
-  visited.add(expr);
+  if (expr.type === "CallExpression") {
+    const callee = unwrapExpression(expr.callee);
+    if (callee?.type === "MemberExpression" && isObjectGlobal(callee.object) && OBJECT_WRAPPER_METHODS.has(memberPropertyName(callee) ?? "")) {
+      const args = (expr.arguments as unknown[] | undefined) ?? [];
+      return args.some((arg) => {
+        const target = isAstNode(arg) && arg.type === "SpreadElement" ? arg.argument : arg;
+        return hasDisallowedMaxRetries(target, localObjects, disallowedOptVars, visited);
+      });
+    }
+    return false;
+  }
+  if (expr.type !== "ObjectExpression") return false;
   for (const prop of (expr.properties as AstNode[] | undefined) ?? []) {
     if (prop.type === "SpreadElement") {
-      if (hasDisallowedMaxRetries(prop.argument, localObjects, visited)) return true;
+      if (hasDisallowedMaxRetries(prop.argument, localObjects, disallowedOptVars, visited)) return true;
       continue;
     }
     if (objectPropertyKeyName(prop) === "maxRetries" && !isStaticZero(prop.value)) {
@@ -241,7 +326,7 @@ function findRmMaxRetriesViolations(fileName: string, source: string): Hit[] {
   const { program, errors } = parseSync(fileName, source);
   if (errors.length > 0) throw new Error(`${fileName} does not parse: ${errors[0]!.message}`);
   const root = program as unknown as AstNode;
-  const { rmAliases, localObjects } = collectRmBindings(root);
+  const { rmAliases, localObjects, disallowedOptVars } = collectRmBindings(root);
   const hits: Hit[] = [];
 
   walk(root, (node) => {
@@ -252,7 +337,7 @@ function findRmMaxRetriesViolations(fileName: string, source: string): Hit[] {
       || (callee?.type === "MemberExpression" && FS_RM_NAMES.has(memberPropertyName(callee) ?? ""));
     if (!isRmCall) return;
     const opts = ((node.arguments as unknown[] | undefined) ?? [])[1];
-    if (opts !== undefined && hasDisallowedMaxRetries(opts, localObjects, new Set())) {
+    if (opts !== undefined && hasDisallowedMaxRetries(opts, localObjects, disallowedOptVars, new Set())) {
       hits.push({ line: source.slice(0, node.start).split("\n").length, text: source.slice(node.start, node.end) });
     }
   });
@@ -348,7 +433,31 @@ describe("wall-clock guard", () => {
       "fs.rmSync(dir, { recursive: true, ...spreadOpts });",
       "await remove(dir, { maxRetries: retries ?? 0 });",
       "rmSync(dir, cond ? { maxRetries: 2 } : { force: true });",
+      "const condOpts = cond ? { maxRetries: 2 } : { force: true };",
+      "rmSync(dir, condOpts);",
+      "const chainedOpts = condOpts;",
+      "rmSync(dir, chainedOpts);",
+      "const logicOpts = maybeOpts || { maxRetries: 2 };",
+      "rmSync(dir, logicOpts);",
+      "function withDefault(d: string, o = { maxRetries: 2 }) { rmSync(d, o); }",
+      "const frozenOpts = Object.freeze({ maxRetries: 2 });",
+      "rmSync(dir, frozenOpts);",
+      "rmSync(dir, Object.assign({ force: true }, { maxRetries: 2 }));",
+      "const mutatedOpts = { force: true };",
+      "Object.assign(mutatedOpts, { maxRetries: 2 });",
+      "rmSync(dir, mutatedOpts);",
+      "const { promises: { rm: nestedRm } } = fs;",
+      "await nestedRm(dir, { maxRetries: 2 });",
+      "const { default: { promises: { rm: defNestedRm } } } = fs;",
+      "await defNestedRm(dir, { maxRetries: 2 });",
+      "const defRmSync = fs.default.rmSync;",
+      "defRmSync(dir, { maxRetries: 2 });",
+      "const propOpts: { force: boolean; maxRetries?: number } = { force: true };",
+      "propOpts.maxRetries = 2;",
+      "rmSync(dir, propOpts);",
     ].join("\n");
-    expect(findRmMaxRetriesViolations("bad.ts", bad).map((h) => h.line)).toEqual([4, 5, 6, 7, 9, 11, 13, 14, 15]);
+    expect(findRmMaxRetriesViolations("bad.ts", bad).map((h) => h.line)).toEqual([
+      4, 5, 6, 7, 9, 11, 13, 14, 15, 17, 19, 21, 22, 24, 25, 28, 30, 32, 34, 37,
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
 import { describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import {
   FONT_STACKS,
   FONT_WEIGHTS,
   FORBIDDEN_SCARLET_HEXES,
+  GRAPH_EDGE_COLORS,
   MOTION_EASING,
   MOTION_MS,
   OPTICAL_ALPHA_ALLOWLIST,
@@ -20,6 +21,7 @@ import {
   UI_SCALE_LABELS,
   UI_SCALE_ROOT_PX,
   UI_SCALES,
+  WORK_STATUS_ICON_COLORS,
   type ContrastPair,
   type OpticalAlphaEntry,
   type SolidColorToken,
@@ -54,7 +56,6 @@ import { contrastRatio } from "./lib/palette.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 const WEB_DIR = resolve(REPO_ROOT, "src/web");
-const BASELINE_PATH = resolve(WEB_DIR, "ui-contract.baseline.json");
 
 // Static palette/graphic/manifest data modules whose hex literals are data tables rather than component styling.
 const STATIC_HEX_DATA_FILES = new Set([
@@ -235,12 +236,21 @@ function checkCssTokenSync(stylesCss: string, limitsSource: string, swiftSource:
     }
   }
 
-  // 7. Optional --ease-* sync (if declared on :root, must match MOTION_EASING)
+  // 7. Bidirectional MOTION_EASING sync against :root
+  const expectedEaseProps = new Set<string>();
   for (const [key, curve] of Object.entries(MOTION_EASING)) {
     const prop = `--ease-${key}`;
+    expectedEaseProps.add(prop);
     const actual = rootDecls.get(prop);
-    if (actual !== undefined && actual !== curve) {
+    if (actual === undefined) {
+      errors.push(`styles.css :root is missing ${prop} (expected "${curve}")`);
+    } else if (actual !== curve) {
       errors.push(`styles.css :root ${prop} is "${actual}", expected "${curve}"`);
+    }
+  }
+  for (const [prop, value] of rootDecls) {
+    if (prop.startsWith("--ease-") && !expectedEaseProps.has(prop)) {
+      errors.push(`styles.css :root declares ${prop}: ${value} missing from MOTION_EASING`);
     }
   }
 
@@ -947,12 +957,7 @@ function findTsxBareHex(file: string, source: string): ContractHit[] {
   return hits;
 }
 
-function evaluateRatchet(
-  hits: readonly ContractHit[],
-  baseline: Readonly<Record<string, number>>,
-  fileExists: (repoRelPath: string) => boolean,
-): string[] {
-  const errors: string[] = [];
+function evaluateZeroTolerance(hits: readonly ContractHit[]): string[] {
   const grouped = new Map<string, ContractHit[]>();
 
   for (const hit of hits) {
@@ -962,29 +967,16 @@ function evaluateRatchet(
     grouped.set(key, list);
   }
 
-  for (const [key, cap] of Object.entries(baseline)) {
-    if (!Number.isInteger(cap) || cap <= 0) {
-      errors.push(`baseline key "${key}" has invalid cap ${String(cap)} (must be a positive integer; remove zero entries)`);
-    }
-    const [filePath] = key.split("#");
-    if (!filePath || !fileExists(filePath)) {
-      errors.push(`baseline key "${key}" references missing file "${filePath ?? ""}"`);
-    }
-  }
-
-  for (const [key, list] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const allowed = baseline[key] ?? 0;
-    if (list.length > allowed) {
+  return [...grouped.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, list]) => {
       const sample = list
         .slice(0, 6)
         .map((h) => `L${h.line}:${h.detail}`)
         .join(", ");
       const extra = list.length > 6 ? ` (+${list.length - 6} more)` : "";
-      errors.push(`${key}: found ${list.length} > allowed ${allowed} [${sample}${extra}]`);
-    }
-  }
-
-  return errors;
+      return `${key}: found ${list.length} (zero tolerance) [${sample}${extra}]`;
+    });
 }
 
 describe("UI TypeScript contract and enforcement guards", () => {
@@ -992,7 +984,6 @@ describe("UI TypeScript contract and enforcement guards", () => {
   const limitsSource = readFileSync(join(WEB_DIR, "limits.ts"), "utf8");
   const swiftSource = readFileSync(join(REPO_ROOT, "apps/macos/MainWindowController.swift"), "utf8");
   const webFiles = collectWebProductionFiles(WEB_DIR);
-  const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Record<string, number>;
 
   it("keeps ui-tokens.ts and ui-rules.ts structurally complete, valid, and free of scarlet hexes", () => {
     expect(UI_SCALES).toEqual(["sm", "md", "lg", "xl"]);
@@ -1002,9 +993,20 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(ALLOWED_TAILWIND_RADII.length).toBeGreaterThanOrEqual(6);
 
     const scarletSet = new Set(FORBIDDEN_SCARLET_HEXES.map((h) => h.toLowerCase()));
+    const assertValidNonScarletHex = (label: string, hex: string): void => {
+      expect(hex, label).toMatch(/^#[0-9a-f]{6}$/);
+      expect(scarletSet.has(hex.slice(1).toLowerCase()), `${label} must not be scarlet`).toBe(false);
+    };
     for (const [token, hex] of Object.entries(SOLID_COLOR_TOKENS)) {
-      expect(hex, token).toMatch(/^#[0-9a-f]{6}$/);
-      expect(scarletSet.has(hex.slice(1).toLowerCase()), `${token} must not be scarlet`).toBe(false);
+      assertValidNonScarletHex(token, hex);
+    }
+    for (const [status, parts] of Object.entries(WORK_STATUS_ICON_COLORS)) {
+      for (const [part, hex] of Object.entries(parts)) {
+        assertValidNonScarletHex(`WORK_STATUS_ICON_COLORS.${status}.${part}`, hex);
+      }
+    }
+    for (const [edge, hex] of Object.entries(GRAPH_EDGE_COLORS)) {
+      assertValidNonScarletHex(`GRAPH_EDGE_COLORS.${edge}`, hex);
     }
 
     expect(OPTICAL_ALPHA_ALLOWLIST.map((e) => e.id)).toEqual([
@@ -1045,7 +1047,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(checkContrastPairs(SOLID_COLOR_TOKENS, CONTRAST_PAIRS)).toEqual([]);
   });
 
-  it("Checks 3-8: enforces bare hex, off-scale radius, off-scale font, raw bezier, and non-allowlisted alpha/opacity against decreasing per-file caps", () => {
+  it("Checks 3-8: enforces zero tolerance for bare hex, off-scale radius, off-scale font, raw bezier, and non-allowlisted alpha/opacity", () => {
     const hits: ContractHit[] = [
       ...findCssBareHex("src/web/styles.css", stylesCss),
       ...findCssOffScaleRadius("src/web/styles.css", stylesCss),
@@ -1061,7 +1063,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       hits.push(...findTsxBareHex(rel, src));
     }
 
-    expect(evaluateRatchet(hits, baseline, (rel) => existsSync(resolve(REPO_ROOT, rel)))).toEqual([]);
+    expect(evaluateZeroTolerance(hits)).toEqual([]);
   });
 
   describe("isolated negative controls", () => {
@@ -1071,6 +1073,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .replace("--radius-sm: 8px;", "--radius-sm: 6px;")
         .replace("--text-body: 0.9375rem;", "--text-body: 0.9rem;")
         .replace("--motion-press: 120ms;", "--motion-press: 140ms;")
+        .replace("--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);", "--ease-standard: cubic-bezier(0.5, 0, 0.5, 1);\n  --ease-extra: cubic-bezier(0.1, 0.2, 0.3, 1);")
         .replace("font-size: 128.125%;", "font-size: 130%;");
       const mutatedLimits = limitsSource.replace(/SHELL_FRAME_PX = [^;]+;/, "SHELL_FRAME_PX = 9;");
       const mutatedSwift = swiftSource.replace("webTopBarHeight: CGFloat = 40", "webTopBarHeight: CGFloat = 44");
@@ -1083,6 +1086,8 @@ describe("UI TypeScript contract and enforcement guards", () => {
           expect.stringContaining("--radius-sm"),
           expect.stringContaining("--text-body"),
           expect.stringContaining("--motion-press"),
+          expect.stringContaining("--ease-standard"),
+          expect.stringContaining("--ease-extra"),
           expect.stringContaining('html[data-ui-scale="xl"]'),
           expect.stringContaining("SHELL_FRAME_PX"),
           expect.stringContaining("webTopBarHeight"),
@@ -1331,24 +1336,14 @@ describe("UI TypeScript contract and enforcement guards", () => {
       expect(findTsxBareHex("src/web/components/Bad.tsx", bad).map((h) => h.line)).toEqual([2, 3, 4]);
     });
 
-    it("Ratchet negative control: fails when found exceeds cap or baseline has stale/invalid entries, passes when found is at or below cap", () => {
+    it("Zero-tolerance negative control: rejects any contract violation with file, check, line, and detail, and passes only on zero hits", () => {
       const hits: ContractHit[] = [
         { file: "src/web/a.tsx", check: "tsx-bare-hex", line: 10, detail: "#111" },
         { file: "src/web/a.tsx", check: "tsx-bare-hex", line: 12, detail: "#222" },
       ];
-      expect(evaluateRatchet(hits, { "src/web/a.tsx#tsx-bare-hex": 2 }, () => true)).toEqual([]);
-      expect(evaluateRatchet(hits, { "src/web/a.tsx#tsx-bare-hex": 3 }, () => true)).toEqual([]);
-      expect(evaluateRatchet(hits, { "src/web/a.tsx#tsx-bare-hex": 1 }, () => true)).toEqual([
-        expect.stringContaining("found 2 > allowed 1"),
-      ]);
-      expect(evaluateRatchet(hits, {}, () => true)).toEqual([
-        expect.stringContaining("found 2 > allowed 0"),
-      ]);
-      expect(evaluateRatchet([], { "src/web/gone.tsx#tsx-bare-hex": 1 }, () => false)).toEqual([
-        expect.stringContaining("missing file"),
-      ]);
-      expect(evaluateRatchet([], { "src/web/a.tsx#tsx-bare-hex": 0 }, () => true)).toEqual([
-        expect.stringContaining("invalid cap 0"),
+      expect(evaluateZeroTolerance([])).toEqual([]);
+      expect(evaluateZeroTolerance(hits)).toEqual([
+        "src/web/a.tsx#tsx-bare-hex: found 2 (zero tolerance) [L10:#111, L12:#222]",
       ]);
     });
   });

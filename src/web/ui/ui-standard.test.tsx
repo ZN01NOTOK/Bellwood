@@ -175,6 +175,77 @@ describe("界面标准：共用组件", () => {
     expect(sw.firstElementChild).toHaveClass("size-4", "rounded-xs");
   });
 
+  it("shared primitives render disabled states with solid opaque tokens and zero opacity dimming", () => {
+    render(
+      <>
+        <Button variant="default" disabled>Send</Button>
+        <Button variant="outline" disabled>Cancel</Button>
+        <Button variant="destructive" disabled>Delete</Button>
+        <Button variant="ghost" disabled>Ghost</Button>
+        <Button variant="slot" disabled>Slot</Button>
+        <Input aria-label="Disabled input" disabled />
+        <Textarea aria-label="Disabled textarea" disabled />
+        <Textarea aria-label="Disabled bare" variant="bare" disabled />
+        <Select value="a" onValueChange={() => {}} disabled>
+          <SelectTrigger aria-label="Disabled select">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="a" disabled>Alpha</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value="a" onValueChange={() => {}} disabled>
+          <SelectTrigger aria-label="Disabled plain select" variant="plain">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="a">Alpha</SelectItem>
+          </SelectContent>
+        </Select>
+        <Switch aria-label="Disabled switch off" checked={false} disabled onCheckedChange={() => {}} />
+        <Switch aria-label="Disabled switch on" checked={true} disabled onCheckedChange={() => {}} />
+      </>,
+    );
+
+    const controls = [
+      screen.getByRole("button", { name: "Send" }),
+      screen.getByRole("button", { name: "Cancel" }),
+      screen.getByRole("button", { name: "Delete" }),
+      screen.getByRole("button", { name: "Ghost" }),
+      screen.getByRole("button", { name: "Slot" }),
+      screen.getByRole("textbox", { name: "Disabled input" }),
+      screen.getByRole("textbox", { name: "Disabled textarea" }),
+      screen.getByRole("textbox", { name: "Disabled bare" }),
+      screen.getByRole("combobox", { name: "Disabled select" }),
+      screen.getByRole("combobox", { name: "Disabled plain select" }),
+      screen.getByRole("switch", { name: "Disabled switch off" }),
+      screen.getByRole("switch", { name: "Disabled switch on" }),
+    ];
+    for (const el of controls) {
+      expect(el).toBeDisabled();
+      expect(el.className).not.toMatch(/\bopacity-(?!100\b)/);
+    }
+
+    expect(classOf(screen.getByRole("button", { name: "Delete" }))).toEqual(
+      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+    );
+    expect(classOf(screen.getByRole("button", { name: "Ghost" }))).toEqual(
+      expect.arrayContaining(["active:bg-hover-strong", "disabled:text-disabled-foreground"]),
+    );
+    expect(classOf(screen.getByRole("textbox", { name: "Disabled input" }))).toEqual(
+      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+    );
+    expect(classOf(screen.getByRole("combobox", { name: "Disabled select" }))).toEqual(
+      expect.arrayContaining(["hover:border-border-hover", "disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+    );
+    expect(classOf(screen.getByRole("switch", { name: "Disabled switch off" }))).toEqual(
+      expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled"]),
+    );
+    expect(classOf(screen.getByRole("switch", { name: "Disabled switch on" }))).toEqual(
+      expect.arrayContaining(["border-brand-ink", "bg-brand-ink", "disabled:border-disabled-foreground", "disabled:bg-disabled-foreground"]),
+    );
+  });
+
   it("头像（第 17 条）：项目经理渲染史莱姆小动物（main），Worker（neutral）渲染同色的便签小灵（piece）", () => {
     const { container } = render(
       <>

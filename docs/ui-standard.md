@@ -9,7 +9,7 @@ Bellwood's UI standard is defined as a typed, machine-checked contract in TypeSc
 
 ## Automated enforcement
 
-- [`../src/web/ui-contract.test.ts`](../src/web/ui-contract.test.ts) and [`../src/web/ui-contract.baseline.json`](../src/web/ui-contract.baseline.json): Bidirectional CSS `:root` / `@theme` / scale / `limits.ts` / macOS `MainWindowController.swift` sync, WCAG contrast checks, and decreasing per-file caps for bare hex literals, off-scale radii, off-scale font sizes, raw `cubic-bezier(...)`, and non-allowlisted alpha/opacity.
+- [`../src/web/ui-contract.test.ts`](../src/web/ui-contract.test.ts): Bidirectional CSS `:root` / `@theme` / scale / `limits.ts` / macOS `MainWindowController.swift` sync, WCAG contrast checks, and zero-tolerance enforcement for bare hex literals, off-scale radii, off-scale font sizes, raw `cubic-bezier(...)`, and non-allowlisted alpha/opacity.
 - [`../src/web/web-guard.test.ts`](../src/web/web-guard.test.ts): Tailwind radius allowlist, 1px hairline borders, banned scarlet literals and solid red buttons, compositor-safe infinite animations, and Tailwind 4 focus-outline conflict checks.
 - [`../src/web/lib/palette.test.ts`](../src/web/lib/palette.test.ts): 24-hue PM accent palette, Router honey send colors, lightest-pixel wood texture contrast, Task Graph opaque mineral fills, and WCAG contrast verification.
 - [`../src/web/ui-scale.test.tsx`](../src/web/ui-scale.test.tsx) and [`../src/web/ui/ui-standard.test.tsx`](../src/web/ui/ui-standard.test.tsx): Interface scale persistence, rem sizing discipline, shared primitives, desktop top bar, dialog/drawer scrim boundaries, and touch/safe-area non-regression baselines.

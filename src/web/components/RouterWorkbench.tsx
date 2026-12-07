@@ -248,9 +248,10 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                       key={entry.decision.key}
                       type="button"
                       aria-expanded={false}
+                      data-offline={!entry.online ? "true" : undefined}
                       className={cn(
                         "flex w-full pointer-coarse:min-h-11 cursor-pointer items-center gap-2.5 border border-transparent px-2.5 py-2 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px]",
-                        !entry.online && "[&_[data-slot=avatar]]:opacity-50",
+                        !entry.online && "bg-panel",
                       )}
                       onClick={() => onSelectKey(entry.decision.key)}
                     >
@@ -268,7 +269,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                         <span className="shrink-0 text-xs text-muted-foreground">{entry.deviceName}</span>
                       )}
                       {!entry.online && (
-                        <span className="shrink-0 rounded-xs bg-panel px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                        <span className="shrink-0 rounded-xs bg-hover-strong px-2 py-0.5 text-xs font-medium text-muted-foreground">
                           Offline
                         </span>
                       )}

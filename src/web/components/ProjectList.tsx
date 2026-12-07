@@ -94,7 +94,7 @@ const ProjectRow = memo(function ProjectRow({
         onClick={() => onSelect({ device: deviceKey, id: entry.id })}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch text-left focus-visible:outline-2 focus-visible:outline-border-focus"
       >
-        <AvatarTile look={entry.look} className={readOnly ? "opacity-60" : undefined} />
+        <AvatarTile look={entry.look} muted={readOnly} />
         <span
           title={entry.name}
           className={cn("min-w-0 flex-1 truncate text-list-ink", pageLayout ? "text-body" : "text-minor")}
@@ -116,7 +116,7 @@ const ProjectRow = memo(function ProjectRow({
             disabled={readOnly || archivedAt !== null}
             onClick={() => onTogglePin(pm.id, !pinned)}
             className={cn(
-              "grid cursor-pointer place-items-center text-list-ink-soft transition-colors hover:bg-list-hover hover:text-list-ink focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-not-allowed disabled:opacity-40",
+              "grid cursor-pointer place-items-center text-list-ink-soft transition-colors hover:bg-list-hover hover:text-list-ink focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-not-allowed disabled:text-list-ink-disabled disabled:hover:bg-transparent disabled:hover:text-list-ink-disabled",
               pageLayout ? "size-11 rounded-sm" : "size-7",
             )}
           >

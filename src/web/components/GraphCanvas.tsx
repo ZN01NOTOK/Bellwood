@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type * as React from "react";
 import { createPortal } from "react-dom";
 import type { TaskGraph, TaskNode, TaskNodeKey, WorkerId } from "../../shared/index.ts";
+import { GRAPH_EDGE_COLORS } from "../../shared/ui-tokens.ts";
 import { cleanWorkerTitle } from "../format.ts";
 import {
   activeFrontierStepsOf,
@@ -31,8 +32,8 @@ import { WORK_STATUS_LABEL, WORK_STATUS_META, workerWorkStatusOf } from "../work
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
 const EMPTY_WORKERS: ReadonlyMap<WorkerId, WorkerEntry> = new Map();
-const CAUSAL_EDGE_COLOR = "#524234";
-const NON_CAUSAL_EDGE_COLOR = "#e2dcd3";
+const CAUSAL_EDGE_COLOR = GRAPH_EDGE_COLORS.causal;
+const NON_CAUSAL_EDGE_COLOR = GRAPH_EDGE_COLORS.nonCausal;
 
 type CausalRole = "focus" | "path";
 

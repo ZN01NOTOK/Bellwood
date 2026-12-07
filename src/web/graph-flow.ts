@@ -1,5 +1,6 @@
 import { LRUCache } from "lru-cache";
 import type { CompletedWorkItem, TaskEdge, TaskGraph, TaskNodeKey } from "../shared/index.ts";
+import { GRAPH_EDGE_COLORS } from "../shared/ui-tokens.ts";
 import { GRAPH_FLOW_REM, LAYOUT_CACHE_PER_ARRAY_MAX } from "./limits.ts";
 import { nodeWorkStatusOf, WORK_STATUS_META, type WorkStatus } from "./work-status.ts";
 
@@ -275,13 +276,13 @@ export function completedFlowOf(item: Extract<CompletedWorkItem, { kind: "graph"
 
 export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): EdgeVisual {
   if (fromStatus === "cancelled" || toStatus === "cancelled") {
-    return { tone: "cancelled", color: "#d4ccc1", width: 1.1, dash: "2 2.5", minimapDash: "2 2" };
+    return { tone: "cancelled", color: GRAPH_EDGE_COLORS.cancelled, width: 1.1, dash: "2 2.5", minimapDash: "2 2" };
   }
   if (
     (fromStatus === "failed" || fromStatus === "waiting" || fromStatus === "flagged" || fromStatus === "waiting_pm" || fromStatus === "pending") &&
     toStatus === "pending"
   ) {
-    return { tone: "unsatisfied", color: "#aba094", width: 1.2, dash: "3 2.5", minimapDash: "2.5 2" };
+    return { tone: "unsatisfied", color: GRAPH_EDGE_COLORS.unsatisfied, width: 1.2, dash: "3 2.5", minimapDash: "2.5 2" };
   }
   if (
     fromStatus === "running" ||
@@ -291,12 +292,12 @@ export function edgeVisualOf(fromStatus: WorkStatus, toStatus: WorkStatus): Edge
     fromStatus === "flagged" ||
     toStatus === "flagged"
   ) {
-    return { tone: "active", color: "#726458", width: 1.35, dash: "", minimapDash: "" };
+    return { tone: "active", color: GRAPH_EDGE_COLORS.active, width: 1.35, dash: "", minimapDash: "" };
   }
   if ((fromStatus === "done" || fromStatus === "skipped") && (toStatus === "done" || toStatus === "skipped")) {
-    return { tone: "completed", color: "#cfc7bc", width: 1.2, dash: "", minimapDash: "" };
+    return { tone: "completed", color: GRAPH_EDGE_COLORS.completed, width: 1.2, dash: "", minimapDash: "" };
   }
-  return { tone: "neutral", color: "#cfc7bc", width: 1.2, dash: "", minimapDash: "" };
+  return { tone: "neutral", color: GRAPH_EDGE_COLORS.neutral, width: 1.2, dash: "", minimapDash: "" };
 }
 
 function computeTargetPorts(

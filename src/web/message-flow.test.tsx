@@ -427,11 +427,15 @@ describe("消息状态（照微信）：不写字，只有没发出去左边一�
     expect(screen.queryByText(/Queued|已停止|已取消|已回复/)).toBeNull();
   });
 
-  it("已取消的气泡变淡，别的不变淡", () => {
+  it("已取消的气泡用实色 muted 底和字色，别的气泡保持用户气泡底色", () => {
     const { container } = list([makeUserMessage({ id: 1, status: "cancelled" }), makeUserMessage({ id: 2, status: "stopped" }), makeUserMessage({ id: 3, status: "queued" })]);
     const bubbles = Array.from(container.querySelectorAll("[data-bubble]"));
-    expect(bubbles[0]).toHaveClass("opacity-60");
-    for (const bubble of bubbles.slice(1)) expect(bubble).not.toHaveClass("opacity-60");
+    expect(bubbles[0]).toHaveClass("bg-disabled", "text-muted-foreground");
+    expect(bubbles[0]!.className).not.toContain("opacity-");
+    for (const bubble of bubbles.slice(1)) {
+      expect(bubble).toHaveClass("bg-bubble-me");
+      expect(bubble).not.toHaveClass("bg-disabled");
+    }
   });
 
   it("失败：气泡左边、垂直居中一个红色感叹号按钮，点了重发；人话和原始错误在 title，不另起一行", () => {

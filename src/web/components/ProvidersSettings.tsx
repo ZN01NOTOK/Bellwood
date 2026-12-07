@@ -51,7 +51,7 @@ function GitEnvironmentGroup({ model }: { model: ProvidersSettingModel }) {
       <div data-slot="settings-row">
         <div className={cn(INFO_ROW, running ? "flex-wrap items-center gap-x-3 gap-y-1 py-1" : "h-7.5")}>
           <span className={cn("flex min-w-0 items-center gap-2", running ? "grow basis-56" : "flex-1")}>
-            <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", running ? "bg-caution" : "bg-muted-foreground/40")} />
+            <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", running ? "bg-caution" : "bg-disabled-foreground")} />
             <span className="shrink-0 text-minor text-foreground">Git</span>
             {running ? (
               <span
@@ -386,7 +386,7 @@ function DesktopProvidersHeader({
             <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="providers-header-crumb truncate">{drillBackLabel}</span>
           </button>
-          <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-muted-foreground/50">
+          <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-disabled-foreground">
             /
           </span>
           <h2
@@ -492,7 +492,7 @@ function SplitDetailHeader({
   onDone: () => void;
 }) {
   return (
-    <header className={cn("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#efeae2] pr-4", backLabel ? "pl-3" : "pl-5")}>
+    <header className={cn("flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border pr-4", backLabel ? "pl-3" : "pl-5")}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {backLabel !== null && (
           <>
@@ -505,7 +505,7 @@ function SplitDetailHeader({
               <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{backLabel}</span>
             </button>
-            <span aria-hidden="true" className="shrink-0 text-minor text-muted-foreground/50">
+            <span aria-hidden="true" className="shrink-0 text-minor text-disabled-foreground">
               /
             </span>
           </>
@@ -650,7 +650,7 @@ function ProvidersDetailPane({
       data-providers-detail={activeDetail.kind}
       className={cn(
         "flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
-        split ? "providers-split-detail shrink-0 border-l border-[#efeae2]" : "flex-1",
+        split ? "providers-split-detail shrink-0 border-l border-border" : "flex-1",
       )}
     >
       {split && (

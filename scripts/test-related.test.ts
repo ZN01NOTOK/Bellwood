@@ -426,7 +426,6 @@ process.exit(code);
 
     for (const source of [
       "src/web/styles.css",
-      "src/web/ui-contract.baseline.json",
       "src/web/components/NewPmDialog.tsx",
       "src/shared/ui-tokens.ts",
       "src/shared/ui-rules.ts",

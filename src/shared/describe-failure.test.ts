@@ -210,9 +210,26 @@ describe("describeFailure：错误分类", () => {
       });
     }
 
-    const bareCode = describeFailure("win32_mxc_unavailable: probe_failed", { vendor: "codex" });
-    expect(bareCode.kind).toBe("sandbox");
-    expect(bareCode.text).toContain(WIN32_MXC_UNAVAILABLE_PREFIX);
-    expect(bareCode.text).not.toContain("probe_failed");
+    for (const reason of [
+      "probe_failed",
+      "dacl_tier_excluded",
+      "sdk_load_failed",
+      "denied_paths_unsupported",
+      "node_version_too_old",
+    ] as const) {
+      const expected = formatWin32MxcUnavailableMessage({ available: false, reason });
+      for (const raw of [
+        `win32_mxc_unavailable: ${reason}`,
+        `spawn_failed: prepareLaunch failed: win32_mxc_unavailable: ${reason}`,
+      ]) {
+        const described = describeFailure(raw, { vendor: "codex" });
+        expect(described, `${reason} (${raw})`).toEqual({
+          kind: "sandbox",
+          text: expected,
+          raw,
+        });
+        expect(described.text, reason).not.toContain(reason);
+      }
+    }
   });
 });

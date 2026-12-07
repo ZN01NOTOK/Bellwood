@@ -325,6 +325,16 @@ function encodeOpenAiResponsesSse(seq: number, model: string, turn: MockLlmTurn)
   toolCalls.forEach((tc, tcIdx) => {
     const idx = outputIndex++;
     const callId = tc.id ?? `call_mock_${seq}_${tcIdx + 1}`;
+    if (tc.customInput !== undefined) {
+      const itemId = `ctc_mock_${seq}_${tcIdx + 1}`;
+      const doneItem = { id: itemId, type: "custom_tool_call", status: "completed", call_id: callId, name: tc.name, input: tc.customInput };
+      frames.push(sseFrame("response.output_item.added", { type: "response.output_item.added", output_index: idx, item: { id: itemId, type: "custom_tool_call", status: "in_progress", call_id: callId, name: tc.name, input: "" } }));
+      frames.push(sseFrame("response.custom_tool_call_input.delta", { type: "response.custom_tool_call_input.delta", item_id: itemId, output_index: idx, delta: tc.customInput }));
+      frames.push(sseFrame("response.custom_tool_call_input.done", { type: "response.custom_tool_call_input.done", item_id: itemId, output_index: idx, input: tc.customInput }));
+      frames.push(sseFrame("response.output_item.done", { type: "response.output_item.done", output_index: idx, item: doneItem }));
+      outputItems.push(doneItem);
+      return;
+    }
     const itemId = `fc_mock_${seq}_${tcIdx + 1}`;
     const argsJson = JSON.stringify(tc.arguments);
     const doneItem = { id: itemId, type: "function_call", status: "completed", call_id: callId, name: tc.name, arguments: argsJson };

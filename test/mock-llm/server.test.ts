@@ -124,6 +124,21 @@ describe("createMockLlmServer", () => {
       body: JSON.stringify({ model: "claude-sonnet-5-5", stream: true, messages: [{ role: "user", content: "run special check" }] }),
     });
     expect(await r2.text()).toContain("matched-special");
+
+    server.setScript({
+      defaultTurn: {
+        toolCalls: [{ id: "call_ap_custom", name: "apply_patch", arguments: {}, customInput: "*** Begin Patch\n*** End Patch\n" }],
+      },
+    });
+    const r3 = await fetch(`${server.url}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-6-luna", stream: true, input: [{ role: "user", content: "patch" }] }),
+    });
+    const body3 = await r3.text();
+    expect(body3).toContain('"type":"custom_tool_call"');
+    expect(body3).toContain('"call_id":"call_ap_custom"');
+    expect(body3).toContain("response.custom_tool_call_input.done");
   });
 
   it("holds gated requests until openGate fires by event without polling sleeps", async () => {

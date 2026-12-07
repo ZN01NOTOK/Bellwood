@@ -26,7 +26,7 @@ export function readonlyFallbackNoticeOf(
   fallback: ReadonlySandboxFallbackInfo | undefined,
   workspace: WorkerWorkspace | undefined,
 ): ReadonlyFallbackNotice | null {
-  if (fallback?.mode !== "fallback") return null;
+  if (fallback?.mode !== "fallback" || workspace === undefined) return null;
   const mxcPart = `MXC unavailable: ${fallback.label}${fallback.detail ? ` (${fallback.detail})` : ""}`;
   if (workspace === "worktree") {
     return {

@@ -1738,6 +1738,7 @@ describe("WorkerDetailHeader", () => {
 
     expect(readonlyFallbackNoticeOf(undefined, "worktree")).toBeNull();
     expect(readonlyFallbackNoticeOf(undefined, "main")).toBeNull();
+    expect(readonlyFallbackNoticeOf(fallback, undefined)).toBeNull();
 
     const wtNotice = readonlyFallbackNoticeOf(fallback, "worktree")!;
     expect(wtNotice.pill).toBe("Worktree RO");

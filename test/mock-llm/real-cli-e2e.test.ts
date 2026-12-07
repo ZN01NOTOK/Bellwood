@@ -658,8 +658,9 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
       // 1) Side chat runs on main under fusa-run.exe --worker readonly; hub status succeeds and vendor write tool is blocked.
       const scStatusId = `tool_win_fb_sc_status_${vendor}`;
       const scWriteId = `tool_win_fb_sc_write_${vendor}`;
-      const illegalScPath = join(handle.isolated.workDir, `illegal-sc-write-${vendor}.txt`);
-      let observedDeepSeekSideChatTools: string[] | null = null;
+      const illegalScFile = `illegal-sc-write-${vendor}.txt`;
+      const illegalScPath = join(handle.isolated.workDir, illegalScFile);
+      let observedSideChatTools: string[] | null = null;
       handle.mock.setScript({
         matchers: [
           { whenToolCallIdReturned: scWriteId, turn: { text: "win-fallback-sidechat-ok" } },
@@ -667,10 +668,35 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
             whenToolCallIdReturned: scStatusId,
             once: true,
             turn: (req) => {
+              observedSideChatTools = [...extractObservedToolNames(req)];
               if (vendor === "deepseek") {
-                observedDeepSeekSideChatTools = [...extractObservedToolNames(req)];
                 return {
                   toolCalls: [{ id: scWriteId, name: "write", arguments: { file_path: illegalScPath, content: "hack" } }],
+                };
+              }
+              if (vendor === "claude") {
+                return {
+                  toolCalls: [{ id: scWriteId, name: "Write", arguments: { file_path: illegalScPath, content: "hack" } }],
+                };
+              }
+              if (vendor === "pi") {
+                return {
+                  toolCalls: [{ id: scWriteId, name: "write", arguments: { path: illegalScPath, content: "hack" } }],
+                };
+              }
+              if (vendor === "codex") {
+                const patch = `*** Begin Patch\n*** Add File: ${illegalScFile}\n+hack\n*** End Patch\n`;
+                const tools =
+                  typeof req.body === "object" && req.body !== null && Array.isArray((req.body as { tools?: unknown }).tools)
+                    ? ((req.body as { tools: Array<{ type?: unknown; name?: unknown }> }).tools)
+                    : [];
+                const isFunctionApplyPatch = tools.some((t) => t?.type === "function" && t?.name === "apply_patch");
+                return {
+                  toolCalls: [
+                    isFunctionApplyPatch
+                      ? { id: scWriteId, name: "apply_patch", arguments: { input: patch } }
+                      : { id: scWriteId, name: "apply_patch", arguments: {}, customInput: patch },
+                  ],
                 };
               }
               return { text: "win-fallback-sidechat-ok" };
@@ -703,11 +729,26 @@ describe("real vendor CLI + local mock LLM through real Bellwood daemon", () => 
         },
         MOCK_LLM_CLI_TURN_TIMEOUT_MS * 2,
       );
+      const scWriteResult = findLatestToolResult(handle.pmRequests(), scWriteId);
+      expect(scWriteResult, `${vendor} side_chat should record write-tool rejection result`).not.toBeNull();
       if (vendor === "deepseek") {
-        expect(observedDeepSeekSideChatTools).not.toBeNull();
-        expect(observedDeepSeekSideChatTools).not.toContain("write");
-        expect(observedDeepSeekSideChatTools).not.toContain("edit");
-        expect(observedDeepSeekSideChatTools).not.toContain("apply_patch");
+        expect(observedSideChatTools).not.toBeNull();
+        expect(observedSideChatTools).not.toContain("write");
+        expect(observedSideChatTools).not.toContain("edit");
+        expect(observedSideChatTools).not.toContain("apply_patch");
+      } else if (vendor === "pi") {
+        expect(observedSideChatTools).not.toBeNull();
+        expect(observedSideChatTools).not.toContain("write");
+        expect(observedSideChatTools).not.toContain("edit");
+        expect(scWriteResult!.output).toMatch(/not found|disabled|denied|error/i);
+      } else if (vendor === "claude") {
+        expect(observedSideChatTools).not.toBeNull();
+        expect(observedSideChatTools).not.toContain("Write");
+        expect(observedSideChatTools).not.toContain("Edit");
+        expect(observedSideChatTools).not.toContain("NotebookEdit");
+        expect(scWriteResult!.isError || /denied|not found|no such tool|error|unavailable/i.test(scWriteResult!.output)).toBe(true);
+      } else if (vendor === "codex") {
+        expect(scWriteResult!.output).toMatch(/rejected|denied|declined|not allowed|read-?only/i);
       }
       expect(existsSync(illegalScPath)).toBe(false);
       expect(stateAfterSc.conversations.find((c) => c.conversation.id === scRes.conversationId)?.workerWorkspace).toBe("main");

@@ -12,6 +12,8 @@ export interface MockLlmToolCall {
   id?: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** Raw input string for OpenAI Responses custom_tool_call items (such as Codex apply_patch). */
+  customInput?: string;
 }
 
 export interface MockLlmUsage {

@@ -334,7 +334,7 @@ export function WorkerWorkPanel({
           branch={branch}
           workerWorkspace={sideChat ? "main" : c.workerView?.workerWorkspace}
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
-          workerReadonly={c.workerView?.workerKind === "side_chat" || c.workerLine?.readonly === true}
+          workerReadonly={sideChat || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}
           backLabel={
             sideChat

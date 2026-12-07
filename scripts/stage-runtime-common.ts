@@ -1,4 +1,4 @@
-// Windows 与 macOS 分发包共用的随包运行时组装逻辑（docs/mac-distribution-design.md「统一」一节）：
+// Shared bundled runtime staging logic for Windows and macOS distributions (see docs/releasing.md#macos-packaging):
 //   - 锁定的官方 Node 版本与按平台的下载地址、SHA-256（单一来源）；
 //   - 守护进程目录 daemon/：后端 TS 源码、migrations、contract.json、dist/web、精简 package.json 与平铺生产依赖；
 //   - 生产依赖按目标平台裁剪；下载按 SHA-256 严格校验。

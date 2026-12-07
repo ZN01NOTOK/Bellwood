@@ -22,7 +22,7 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 - `@decimalturn/toml-patch`: Comment-preserving TOML parsing and patching (`src/vendors/_common/sync/toml.ts`).
 - `write-file-atomic`: Same-directory temp file, `fsync`, and `rename` for atomic user config writes while preserving symlink targets and permissions (`daemon/vendor-sync/backup.ts`).
 - `@microsoft/mxc-sdk`: Windows 11 24H2+ MXC ProcessContainer probing and read-only container execution, failing closed when MXC is unavailable (`daemon/platform/win32/mxc-readonly.ts`, `daemon/platform/win32/mxc-runner.ts`).
-- `@larksuiteoapi/node-sdk`: Feishu Open API, persistent WebSocket events, card callbacks, QR `registerApp`, and message `normalize`. Only `daemon/feishu/sdk.ts` imports this package; all other modules depend on `daemon/feishu/transport.ts` (`docs/feishu-design.md`).
+- `@larksuiteoapi/node-sdk`: Feishu Open API, persistent WebSocket events, card callbacks, QR `registerApp`, and message `normalize`. Only `daemon/feishu/sdk.ts` imports this package; all other modules depend on `daemon/feishu/transport.ts` (`docs/architecture.md#feishu-integration`).
 - `sharp`: On-demand temporary image resizing before Feishu uploads (`daemon/feishu/files.ts`) and PNG rendering of slime group avatars (`daemon/feishu/avatars.ts`).
 - `p-limit`: Concurrency cap for Feishu media pre-uploads and reconnect catch-up (`daemon/feishu/context.ts`, `daemon/feishu/inbound-catchup.ts`).
 - `unified`, `remark-parse`, and `remark-gfm`: Markdown AST parsing for sent file extraction (`sent-files.ts`).
@@ -55,8 +55,8 @@ Only direct dependencies in `package.json` and `apps/windows/Cargo.toml` are lis
 ### Desktop shells (`apps/desktop`, `apps/macos`, `apps/windows`)
 
 - Shared supervisor contract: `apps/desktop/contract.json` (`apps/macos/DaemonSupervisor.swift`, `apps/windows/crates/fusa-supervisor/src/contract.rs`, `apps/windows/crates/fusa-desktop/src/lib.rs`).
-- macOS (`apps/macos/`): Native Swift (`AppKit`, `WebKit`, `UserNotifications`) built by `scripts/build-mac-app.sh`. `--dist` stages an official Node binary and daemon runtime (`scripts/stage-mac-runtime.ts` and `scripts/stage-runtime-common.ts`) and packs a signed DMG with `codesign` and `hdiutil` (`docs/mac-distribution-design.md`).
-- Windows (`apps/windows/`, Rust workspace with `fusa-win-helper`, `fusa-supervisor`, and `fusa-desktop`): `windows-sys` (Win32 Job Objects, restricted tokens, NTFS ACLs, Restart Manager, sleep inhibition, and named pipes), `tauri`, `tauri-build`, `tauri-plugin-single-instance`, `tauri-plugin-dialog`, and `tauri-plugin-opener`, `ureq` (loopback health and auth probes), `winreg` (system and user `Path` lookup), `sha2` (runtime manifest SHA-256 verification and pipe naming), `serde`, `serde_json`, `thiserror`, `url`, and `tempfile` for Rust tests (`docs/windows-native-design.md`).
+- macOS (`apps/macos/`): Native Swift (`AppKit`, `WebKit`, `UserNotifications`) built by `scripts/build-mac-app.sh`. `--dist` stages an official Node binary and daemon runtime (`scripts/stage-mac-runtime.ts` and `scripts/stage-runtime-common.ts`) and packs a signed DMG with `codesign` and `hdiutil` (`docs/releasing.md#macos-packaging`).
+- Windows (`apps/windows/`, Rust workspace with `fusa-win-helper`, `fusa-supervisor`, and `fusa-desktop`): `windows-sys` (Win32 Job Objects, restricted tokens, NTFS ACLs, Restart Manager, sleep inhibition, and named pipes), `tauri`, `tauri-build`, `tauri-plugin-single-instance`, `tauri-plugin-dialog`, and `tauri-plugin-opener`, `ureq` (loopback health and auth probes), `winreg` (system and user `Path` lookup), `sha2` (runtime manifest SHA-256 verification and pipe naming), `serde`, `serde_json`, `thiserror`, `url`, and `tempfile` for Rust tests (`docs/releasing.md#windows-packaging`).
 
 ### Testing and tooling
 

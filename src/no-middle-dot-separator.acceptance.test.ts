@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -525,13 +525,5 @@ describe("regression: unchanged parser, quota, hygiene, and docs contracts (expe
 
   it("R4: src/code-hygiene.test.ts remains registered in ALWAYS_RUN_TESTS", () => {
     expect(ALWAYS_RUN_TESTS).toContain("src/code-hygiene.test.ts");
-  });
-
-  it("R5: docs/no-middle-dot-separator-design.md exists, is indexed in docs/README.md, and records snapshot metadata", () => {
-    const docsDir = join(REPO_ROOT, "docs");
-    const designPath = join(docsDir, "no-middle-dot-separator-design.md");
-    expect(existsSync(designPath)).toBe(true);
-    expect(readFileSync(join(docsDir, "README.md"), "utf8")).toContain("(no-middle-dot-separator-design.md)");
-    expect(readFileSync(designPath, "utf8")).toMatch(/^> Snapshot: \d{4}-\d{2}-\d{2} \(commit `[0-9a-f]{7,40}`\)$/m);
   });
 });

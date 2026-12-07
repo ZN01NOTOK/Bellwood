@@ -1,4 +1,4 @@
-// 组装 macOS 分发版 Bellwood.app 的随包运行时目录（放进 Bellwood.app/Contents/Resources/runtime，见 docs/mac-distribution-design.md）：
+// Stages the bundled runtime directory for macOS Bellwood.app (Bellwood.app/Contents/Resources/runtime; see docs/releasing.md#macos-packaging):
 //   <outDir>/
 //     node/bin/node                 （官方 Node 24 LTS darwin-arm64，与 Windows 随包同一版本，经 SHA-256 严格校验）
 //     node/bin/npm、node/bin/npx    （官方压缩包里的相对软链，指向 ../lib/node_modules/npm/bin/*-cli.js）

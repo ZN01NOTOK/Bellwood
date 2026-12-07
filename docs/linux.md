@@ -4,9 +4,9 @@ Guide for deploying the Bellwood daemon on Ubuntu 22.04 or 24.04+ as a non-root 
 
 ## Key runtime rules
 
-- **Loopback-only HTTP listener**: `src/daemon/ui-server/server.ts` binds strictly to `127.0.0.1` (`4317` by default) and validates `Host` and `Origin` headers against DNS rebinding. Never expose this port on `0.0.0.0` or a public firewall; reach a Linux server through [Account mesh](account-mesh-design.md), [Feishu](feishu-design.md), or `ssh -L`.
+- **Loopback-only HTTP listener**: `src/daemon/ui-server/server.ts` binds strictly to `127.0.0.1` (`4317` by default) and validates `Host` and `Origin` headers against DNS rebinding. Never expose this port on `0.0.0.0` or a public firewall; reach a Linux server through [Account mesh](architecture.md#account-mesh-and-relay), [Feishu](architecture.md#feishu-integration), or `ssh -L`.
 - **Headless capabilities**: `/api/state` reports server capabilities so the web UI hides desktop-only OS pickers (`Choose...` and `Show in Finder`); enter absolute folder paths directly and download files from the browser or Feishu.
-- **Mandatory `bubblewrap` Worker sandbox**: Linux enforces Worker write and `dataDir` read boundaries with `bubblewrap` (`bwrap`). Run `sudo scripts/linux-sandbox-setup.sh` once during setup; if `osSandboxAvailable()` fails, the daemon refuses to start Workers rather than running unsandboxed ([Linux sandbox design](linux-sandbox-design.md)).
+- **Mandatory `bubblewrap` Worker sandbox**: Linux enforces Worker write and `dataDir` read boundaries with `bubblewrap` (`bwrap`). Run `sudo scripts/linux-sandbox-setup.sh` once during setup; if `osSandboxAvailable()` fails, the daemon refuses to start Workers rather than running unsandboxed ([Linux `bubblewrap` sandbox](write-scope.md#linux-bubblewrap-bwrap)).
 
 ## 1. Install Node.js, pnpm, and sandbox prerequisites
 

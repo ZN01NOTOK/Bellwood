@@ -3,7 +3,7 @@ name: relay
 # Pull requests touching relay inputs run typecheck, workerd/Node tests, and wrangler dry-runs.
 # Merges to main auto-deploy the staging Worker and run the live smoke check.
 # Production deploys and rollbacks run only from main via workflow_dispatch behind the production Environment approval gate.
-# Runbook: docs/relay-release-design.md
+# Runbook: docs/releasing.md#relay-operations
 on:
   pull_request:
     branches: [main]
@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret (see docs/relay-release-design.md)."
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret (see docs/releasing.md#relay-operations)."
             exit 1
           fi
           STAGING_URL="${RELAY_STAGING_URL:-https://bellwood-relay-staging.bellwood-mesh.workers.dev}"
@@ -170,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret (see docs/relay-release-design.md)."
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret (see docs/releasing.md#relay-operations)."
             exit 1
           fi
           PROD_URL="https://bellwood-relay.bellwood-mesh.workers.dev"
@@ -216,7 +216,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret (see docs/relay-release-design.md)."
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret (see docs/releasing.md#relay-operations)."
             exit 1
           fi
           PROD_URL="https://bellwood-relay.bellwood-mesh.workers.dev"

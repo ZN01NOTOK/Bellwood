@@ -182,7 +182,11 @@ describe("ProjectList", () => {
         onTogglePin={onTogglePin}
       />,
     );
-    expect(screen.getByRole("button", { name: "Unpin Docs" })).toBeDisabled();
+    const unpinBtn = screen.getByRole("button", { name: "Unpin Docs" });
+    expect(unpinBtn).toBeDisabled();
+    expect(unpinBtn.className).not.toContain("opacity-");
+    expect(unpinBtn).toHaveClass("disabled:text-list-ink-disabled");
+    expect(document.querySelector(".avatar-tile")).toHaveAttribute("data-muted", "true");
   });
 
   it("keeps Pin as the row's only shortcut, leaving the name room; PM settings open from the conversation header", () => {

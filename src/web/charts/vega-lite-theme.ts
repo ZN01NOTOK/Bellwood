@@ -9,7 +9,7 @@ export function vegaLiteConfig(theme: ChartTheme): Config {
     font: theme.fontFamily,
     view: { stroke: "transparent" },
     mark: { color: theme.mutedForeground, tooltip: true },
-    bar: { cornerRadiusEnd: 4, fillOpacity: 0.7 },
+    bar: { cornerRadiusEnd: 4 },
     scale: { bandPaddingInner: 0.45, bandPaddingOuter: 0.25 },
     axisX: { labelAngle: 0, labelOverlap: "parity" },
     text,

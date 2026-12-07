@@ -54,7 +54,7 @@ const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-cente
 const TEXT_TYPE = "px-2.5 text-body leading-6";
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 ${TEXT_TYPE}`;
 const TEXTAREA_CLASS =
-  `${TEXT_METRICS} resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:opacity-50`;
+  `${TEXT_METRICS} resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;
 const MIRROR_CLASS = `composer-text-measure ${TEXT_METRICS} invisible overflow-hidden whitespace-pre-wrap [overflow-wrap:break-word]`;
 const TEXT_LIMIT = { maxHeight: COMPOSER_MAX_HEIGHT_PX };
 const PROBE_CLASS = `composer-text-measure invisible absolute inset-x-0 top-0 h-[1em] ${TEXT_TYPE}`;
@@ -143,7 +143,7 @@ function ComposerChips({
 }
 
 const CHIP_CLOSE_CLASS =
-  "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default disabled:opacity-50";
+  "touch-target flex size-6 shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default disabled:text-disabled-foreground disabled:hover:bg-transparent disabled:hover:text-disabled-foreground";
 
 const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
 

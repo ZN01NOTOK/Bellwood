@@ -89,6 +89,8 @@ export const SOLID_COLOR_TOKENS = {
   "--sand": "#e6c99a",
   "--list-ink": "#fdf6ec",
   "--list-ink-soft": "#eed8c0",
+  "--list-ink-disabled": "#c5aa8d",
+  "--list-tile-muted": "#d5ccc0",
   "--row-selected": "#fffaf2",
   "--row-selected-ink": "#24140a",
   "--row-selected-ink-soft": "#7e6550",
@@ -180,11 +182,17 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--muted-foreground", bg: "--hover", minRatio: 4.5, scope: "text" },
   { fg: "--muted-foreground", bg: "--hover-strong", minRatio: 4.5, scope: "text" },
   { fg: "--muted-foreground", bg: "--open", minRatio: 4.5, scope: "text" },
+  { fg: "--muted-foreground", bg: "--disabled", minRatio: 4.5, scope: "text" },
   { fg: "--muted-foreground", bg: "--send-disabled", minRatio: 4.5, scope: "text" },
   { fg: "--send-disabled-ink", bg: "--send-disabled", minRatio: 3.0, scope: "non-text" },
   { fg: "--disabled-foreground", bg: "--disabled", minRatio: 3.0, scope: "non-text" },
   { fg: "--disabled-foreground", bg: "--background", minRatio: 3.0, scope: "non-text" },
+  { fg: "--disabled-foreground", bg: "--panel", minRatio: 3.0, scope: "non-text" },
+  { fg: "--disabled-foreground", bg: "--row-selected", minRatio: 3.0, scope: "non-text" },
   { fg: "--background", bg: "--disabled-foreground", minRatio: 3.0, scope: "non-text" },
+  { fg: "--primary-foreground", bg: "--foreground", minRatio: 15, scope: "non-text" },
+  { fg: "--list-ink-disabled", bg: "--rings-top", minRatio: 3.0, scope: "non-text" },
+  { fg: "--list-tile-muted", bg: "--rings-top", minRatio: 4.0, scope: "non-text" },
   { fg: "--warn-foreground", bg: "--background", minRatio: 4.5, scope: "text" },
   { fg: "--warn-foreground", bg: "--panel", minRatio: 4.5, scope: "text" },
   { fg: "--warn-foreground", bg: "--hover", minRatio: 4.5, scope: "text" },
@@ -214,6 +222,59 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   { fg: "--graph-pending-ink", bg: "--graph-pending-bg", minRatio: 4.5, scope: "status-pill" },
   { fg: "--graph-cancelled-ink", bg: "--graph-cancelled-bg", minRatio: 4.5, scope: "status-pill" },
 ];
+
+export const WORK_STATUS_ICON_COLORS = {
+  done: {
+    fill: SOLID_COLOR_TOKENS["--graph-done-bg"],
+    stroke: "#4c8260",
+    mark: SOLID_COLOR_TOKENS["--graph-done-ink"],
+  },
+  skipped: {
+    fill: "#f5f2ec",
+    stroke: "#bdb4a6",
+    mark: SOLID_COLOR_TOKENS["--graph-skipped-ink"],
+  },
+  running: {
+    stroke: SOLID_COLOR_TOKENS["--graph-running-ink"],
+    fill: SOLID_COLOR_TOKENS["--graph-running-ink"],
+  },
+  waiting: {
+    fill: SOLID_COLOR_TOKENS["--graph-waiting-bg"],
+    stroke: SOLID_COLOR_TOKENS["--graph-waiting-ink"],
+  },
+  flagged: {
+    pole: SOLID_COLOR_TOKENS["--graph-flagged-ink"],
+    fill: "#b6cfe0",
+    stroke: SOLID_COLOR_TOKENS["--graph-flagged-ink"],
+  },
+  waiting_pm: {
+    fill: SOLID_COLOR_TOKENS["--graph-pm-bg"],
+    stroke: "#7a7066",
+    mark: SOLID_COLOR_TOKENS["--graph-pm-ink"],
+  },
+  failed: {
+    fill: SOLID_COLOR_TOKENS["--graph-failed-bg"],
+    stroke: "#be4a28",
+    mark: SOLID_COLOR_TOKENS["--graph-failed-ink"],
+  },
+  pending: {
+    stroke: "#c7bfb4",
+  },
+  cancelled: {
+    stroke: "#b5ada3",
+    mark: "#b5ada3",
+  },
+} as const;
+
+export const GRAPH_EDGE_COLORS = {
+  cancelled: "#d4ccc1",
+  unsatisfied: "#aba094",
+  active: "#726458",
+  completed: "#cfc7bc",
+  neutral: "#cfc7bc",
+  causal: "#524234",
+  nonCausal: "#e2dcd3",
+} as const;
 
 export const FORBIDDEN_SCARLET_HEXES = [
   "d92d20",

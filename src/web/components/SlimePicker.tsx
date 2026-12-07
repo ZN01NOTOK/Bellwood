@@ -104,7 +104,7 @@ export function SlimePicker({
                     checked ? "tile-open" : "hover:bg-hover",
                   )}
                 >
-                  <span aria-hidden="true" style={{ backgroundColor: color.blob }} className="size-6 rounded-xs shadow-[inset_0_0_0_1px_rgb(0_0_0_/_0.12)]" />
+                  <span aria-hidden="true" style={{ backgroundColor: color.blob }} className="size-6 rounded-xs border border-border" />
                 </button>
               );
             })}

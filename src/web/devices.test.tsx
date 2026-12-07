@@ -268,9 +268,12 @@ describe("Offline", () => {
     act(() => void vi.advanceTimersByTime(OFFLINE_AFTER_MS + 1_000));
     const entryOf = (question: string) => within(needsSection).getByText(question).closest<HTMLElement>("article, button")!;
     const expectStates = () => {
-      expect(entryOf("东京要确定").className).toContain("[&_[data-slot=avatar]]:opacity-50");
+      expect(entryOf("东京要确定")).toHaveAttribute("data-offline", "true");
+      expect(entryOf("东京要确定")).toHaveClass("bg-panel");
+      expect(entryOf("东京要确定").className).not.toContain("opacity-");
       expect(within(entryOf("东京要确定")).getByText("Offline")).toBeInTheDocument();
-      expect(entryOf("本机要确定").className).not.toContain("opacity-50");
+      expect(entryOf("本机要确定")).not.toHaveAttribute("data-offline");
+      expect(entryOf("本机要确定").className).not.toContain("opacity-");
       expect(within(entryOf("本机要确定")).queryByText("Offline")).toBeNull();
     };
     // 一张是展开的卡、一张是收起的行：两种形态都要对

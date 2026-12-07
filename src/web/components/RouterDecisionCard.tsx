@@ -45,7 +45,8 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
     <article
       aria-label={decision.question}
       data-router-decision
-      className={cn("overflow-hidden rounded-sm border border-border bg-background p-4", !online && "[&_[data-slot=avatar]]:opacity-50")}
+      data-offline={!online ? "true" : undefined}
+      className={cn("overflow-hidden rounded-sm border border-border p-4", online ? "bg-background" : "bg-panel")}
     >
       <div className="flex flex-wrap items-center gap-2 text-minor">
         <button
@@ -59,7 +60,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
         {showProject && <span className="truncate text-muted-foreground">{decision.projectName}</span>}
         {showDevice && <span className="truncate text-xs text-muted-foreground">{entry.deviceName}</span>}
         {!online && (
-          <span className="rounded-xs bg-panel px-2 py-0.5 text-xs font-medium text-muted-foreground">Offline</span>
+          <span className="rounded-xs bg-hover-strong px-2 py-0.5 text-xs font-medium text-muted-foreground">Offline</span>
         )}
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatTime(decision.createdAt)}</span>
       </div>

@@ -127,7 +127,7 @@ function ChecklistRow({ step, running, onOpenWorker }: { step: ChecklistStepView
           <ChecklistStatusIcon status={item.status} />
           {title}
           <ChevronRight
-            className="mt-1 size-pixel-sm shrink-0 text-muted-foreground opacity-55 transition-transform duration-200 group-hover/step:opacity-100 group-data-[state=open]/step:rotate-90 motion-reduce:transition-none"
+            className="mt-1 size-pixel-sm shrink-0 text-disabled-foreground transition-[color,transform] duration-200 group-hover/step:text-foreground group-data-[state=open]/step:rotate-90 motion-reduce:transition-none"
             aria-hidden="true"
           />
         </CollapsibleTrigger>

@@ -71,7 +71,7 @@ export function resolveItemTone(item: ProviderStatusItem): DotTone {
 export const DOT_CLASS: Readonly<Record<DotTone, string>> = {
   ready: "bg-success",
   caution: "bg-caution",
-  muted: "bg-muted-foreground/40",
+  muted: "bg-disabled-foreground",
 };
 
 export function JobLogDisclosure({ job, open }: { job: ProviderJobSnapshot | null; open: boolean }) {

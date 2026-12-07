@@ -42,6 +42,7 @@
   --color-list-field: var(--list-field);
   --color-list-ink: var(--list-ink);
   --color-list-ink-soft: var(--list-ink-soft);
+  --color-list-ink-disabled: var(--list-ink-disabled);
   --color-select-line: var(--select-line);
   --color-brand-ink: var(--brand-ink);
   --color-panel: var(--panel);
@@ -184,6 +185,8 @@ html[data-ui-scale="xl"] {
   --list-field: rgb(255 244 228 / 0.07);
   --list-ink: #fdf6ec;
   --list-ink-soft: #eed8c0;
+  --list-ink-disabled: #c5aa8d;
+  --list-tile-muted: #d5ccc0;
   --row-selected: #fffaf2;
   --row-selected-ink: #24140a;
   --row-selected-ink-soft: #7e6550;
@@ -674,6 +677,7 @@ input[type="search"]::-webkit-search-cancel-button {
 @utility row-selected {
   --list-ink: var(--row-selected-ink);
   --list-ink-soft: var(--row-selected-ink-soft);
+  --list-ink-disabled: var(--disabled-foreground);
   --list-hover: rgb(36 20 10 / 0.06);
   --border-focus: var(--row-selected-ink);
   background-color: var(--row-selected);
@@ -767,8 +771,8 @@ input[type="search"]::-webkit-search-cancel-button {
     background-color: var(--send);
     color: var(--send-ink);
   }
-  [data-ask-card][data-unanswered="true"] .card-reply-row,
-  [data-testid="peel-gate-card"] .card-reply-row {
+  [data-ask-card][data-unanswered="true"] .card-reply-row:not([data-disabled="true"]),
+  [data-testid="peel-gate-card"] .card-reply-row:not([data-disabled="true"]) {
     background-color: var(--chat-wait-reply-bg);
   }
   /* The send button takes the conversation's pastel: the PM's hue made light, or honey outside a PM. */
@@ -2628,6 +2632,9 @@ input[type="search"]::-webkit-search-cancel-button {
   }
   .card-reply-row[data-invalid="true"] {
     box-shadow: inset 0 0 0 1px var(--danger);
+  }
+  .card-reply-row[data-disabled="true"] {
+    background-color: var(--disabled);
   }
   .event-strip-trigger {
     border-radius: 0;

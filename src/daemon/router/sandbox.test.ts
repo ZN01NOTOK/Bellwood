@@ -110,10 +110,13 @@ describe("Router 无沙箱启动（对齐 PM）与调度令牌守卫", () => {
         const parsedSettings = JSON.parse(settingsJson) as {
           permissions?: { defaultMode?: string; allow?: string[]; deny?: string[] };
           sandbox?: { enabled?: boolean; network?: { allowUnixSockets?: string[] } };
+          env?: Record<string, string>;
         };
         expect(parsedSettings.permissions?.defaultMode).toBe("auto");
         expect(parsedSettings.permissions?.allow).toContain("Bash(hub:*)");
         expect(parsedSettings.permissions?.deny).toBeUndefined();
+        expect(parsedSettings.env).toBeUndefined();
+        expect(files.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
         if (process.platform === "win32") {
           expect(parsedSettings.sandbox?.network?.allowUnixSockets).toEqual([]);
         } else {
@@ -154,6 +157,7 @@ describe("Router 无沙箱启动（对齐 PM）与调度令牌守卫", () => {
         const settings = readFileSync(files.settingsFile, "utf8");
         expect(settings, vendor).not.toContain(hubSock);
         expect(settings, vendor).not.toContain("Bash(hub:");
+        expect(settings, vendor).not.toContain("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
       }
       cleanupRouterLaunchDir(launchDir, session.id);
     }

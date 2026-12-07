@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { API_PATHS, SENT_FILE_REASONS, type SentFile } from "../shared/index.ts";
+import { API_PATHS, FILE_EXPIRED_TEXT, SENT_FILE_REASONS, type SentFile } from "../shared/index.ts";
 import { MessageBubble, type MessageActions } from "./components/Messages.tsx";
 import { makeMessage } from "./test-utils.ts";
 
@@ -222,6 +222,7 @@ describe("文件已过期（副本被定期清理）", () => {
     const { container } = agentSays("![截图](/tmp/shot.png)", [file]);
     fireEvent.error(screen.getByRole("img", { name: "截图" }));
     expect(bodyImgs(container)).toHaveLength(0);
-    expect(within(container.querySelector("[data-file-card]") as HTMLElement).getByText("文件已过期")).toBeInTheDocument();
+    expect(FILE_EXPIRED_TEXT).toBe("File expired");
+    expect(within(container.querySelector("[data-file-card]") as HTMLElement).getByText("File expired")).toBeInTheDocument();
   });
 });

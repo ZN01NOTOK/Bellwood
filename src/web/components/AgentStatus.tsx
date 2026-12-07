@@ -23,7 +23,7 @@ export function useAgentStatusNode(session: SessionState | null): React.ReactNod
 }
 
 function Dots() {
-  return <span aria-hidden="true">...</span>;
+  return <span aria-hidden="true">…</span>;
 }
 
 export function AgentStatus({ session }: { session: SessionState | null }) {
@@ -56,7 +56,7 @@ export function AgentStatus({ session }: { session: SessionState | null }) {
     <span role="status" aria-label="Status" data-busy={animated} className={animated ? "status-shimmer" : undefined}>
       {text}
       {animated && <Dots />}
-      {animated && shimmerText !== null && <ShimmerOverlay text={`${shimmerText}...`} />}
+      {animated && shimmerText !== null && <ShimmerOverlay text={`${shimmerText}…`} />}
     </span>
   );
 }

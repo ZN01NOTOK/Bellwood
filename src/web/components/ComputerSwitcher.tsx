@@ -85,7 +85,7 @@ function SwitcherList({
             onManage();
           }}
         >
-          Manage computers...
+          Manage computers…
         </InfoAction>
       </div>
     </div>
@@ -94,7 +94,7 @@ function SwitcherList({
 
 /**
  * Postcondition: lists every computer with its status dot, connection text, and ask badge, marks the selected one,
- * closes after a pick, and ends with Manage computers...; offline computers stay selectable for reading.
+ * closes after a pick, and ends with Manage computers…; offline computers stay selectable for reading.
  */
 export function ComputerSwitcher({
   open,

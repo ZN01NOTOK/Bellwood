@@ -99,13 +99,13 @@ describe("ComputerSwitcher", () => {
     expect(onSelect).toHaveBeenCalledWith("tokyo");
   });
 
-  it("opens Settings on Computers from Manage computers...", async () => {
+  it("opens Settings on Computers from Manage computers…", async () => {
     const user = userEvent.setup();
     const onManage = vi.fn();
     render(<Harness onManage={onManage} />);
 
     await user.click(screen.getByRole("button", { name: "Switch computer" }));
-    await user.click(await screen.findByRole("button", { name: "Manage computers..." }));
+    await user.click(await screen.findByRole("button", { name: "Manage computers…" }));
     expect(onManage).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog", { name: "Computers" })).toBeNull();
   });

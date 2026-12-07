@@ -182,8 +182,8 @@ function NewPmForm({
                 aria-label="Memory"
                 placeholder="Memory"
                 rows={3}
-                variant="bare"
-                className="mt-1 max-h-[60vh] min-h-20 font-mono"
+                aria-invalid={personaTooLong}
+                className="mt-2 max-h-[60vh] min-h-20 font-mono text-minor placeholder:font-sans"
                 value={persona}
                 onChange={(e) => setPersona(e.target.value)}
               />

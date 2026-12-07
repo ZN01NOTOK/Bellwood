@@ -3,8 +3,12 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HeldResourceItem, ResourceCleanupResponse, ResourceDecisionResponse, ResourcesSnapshot } from "../../shared/index.ts";
+import { LOCAL_DEVICE } from "../devices.ts";
+import { queryClient } from "../query-client.ts";
+import { RESOURCES_QUERY_KEY } from "../resources-model.ts";
 import { FakeApi, makeSnapshot } from "../test-utils.ts";
 import { ResourcesSettings } from "./ResourcesSettings.tsx";
+import { SettingsDialogFixture } from "./settings-dialog-fixture.tsx";
 
 const HELD_WORKTREE: HeldResourceItem = {
   kind: "worktree",
@@ -57,6 +61,7 @@ function renderPanel() {
 }
 
 afterEach(() => {
+  queryClient.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -183,5 +188,28 @@ describe("ResourcesSettings", () => {
     failCleanup = true;
     await user.click(within(overview).getByRole("button", { name: "Clean up" }));
     expect(await screen.findByRole("alert")).toBeVisible();
+  });
+
+  it("uses rail-danger on dark wood for the Settings Resources attention dot and danger only on desktop selected light pill", () => {
+    const api = new FakeApi(makeSnapshot({}));
+    api.resources = () => ({ status: 200, body: makeResources([HELD_WORKTREE]) });
+    api.install();
+    queryClient.setQueryData(RESOURCES_QUERY_KEY(LOCAL_DEVICE), makeResources([HELD_WORKTREE]));
+    const notify = { permission: "granted" as const, enabled: false, setEnabled: async () => {} };
+
+    const { rerender } = render(
+      <SettingsDialogFixture open section="general" onOpenChange={() => {}} notify={notify} />,
+    );
+    const unselectedDot = screen.getByTestId("resources-tab-attention");
+    expect(unselectedDot).toHaveClass("bg-rail-danger");
+    expect(unselectedDot).not.toHaveClass("bg-danger");
+    expect(unselectedDot).not.toHaveClass("min-[720px]:bg-danger");
+
+    rerender(
+      <SettingsDialogFixture open section="resources" onOpenChange={() => {}} notify={notify} />,
+    );
+    const selectedDot = screen.getByTestId("resources-tab-attention");
+    expect(selectedDot).toHaveClass("bg-rail-danger", "min-[720px]:bg-danger");
+    expect(selectedDot).not.toHaveClass("bg-danger");
   });
 });

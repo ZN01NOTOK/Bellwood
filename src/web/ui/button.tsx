@@ -13,7 +13,7 @@ export const buttonVariants = cva(
           "border border-danger-line bg-danger-soft text-danger hover:bg-danger-hover active:bg-danger-press disabled:border-disabled-border disabled:bg-disabled disabled:text-disabled-foreground",
         outline: "btn-raised",
         ghost:
-          "text-muted-foreground hover:bg-hover hover:text-foreground active:bg-hover-strong aria-expanded:bg-hover aria-expanded:text-foreground disabled:bg-transparent disabled:text-disabled-foreground",
+          "text-foreground-soft hover:bg-hover hover:text-foreground active:bg-hover-strong aria-expanded:bg-hover aria-expanded:text-foreground disabled:bg-disabled disabled:text-disabled-foreground",
         slot: "btn-honey",
         send: "send-button",
       },

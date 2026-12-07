@@ -4,6 +4,7 @@ import type { SettingsDialogSection } from "../workbench-nav.ts";
 import type { ComputerRenameApi } from "../settings-drafts.ts";
 import type { NotifySettings } from "../notify.ts";
 import type { UiScale } from "../ui-scale.ts";
+import { cn } from "../lib/utils.ts";
 import { useCachedResourcesSummary } from "../resources-model.ts";
 import { NOTIFY_BLOCKED, isNotifyBlocked, useUiScaleSetting, type DeviceSettings } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
@@ -185,7 +186,14 @@ export function SettingsDialog({
                   <Icon className="size-4 shrink-0 text-list-ink-soft max-[719px]:hidden" aria-hidden="true" />
                   <span className="trim-cap">{label}</span>
                   {id === "resources" && resourcesSummary.attention && (
-                    <span data-testid="resources-tab-attention" aria-hidden="true" className="ml-auto size-2 shrink-0 rounded-full bg-danger" />
+                    <span
+                      data-testid="resources-tab-attention"
+                      aria-hidden="true"
+                      className={cn(
+                        "ml-auto size-2 shrink-0 rounded-full bg-rail-danger",
+                        effectiveSection === "resources" && "min-[720px]:bg-danger",
+                      )}
+                    />
                   )}
                 </TabsTrigger>
               ))}

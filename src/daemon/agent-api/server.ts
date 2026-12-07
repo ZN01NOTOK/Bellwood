@@ -787,7 +787,7 @@ export function createAgentApi(opts: AgentApiOptions): FastifyInstance {
       if (opts.sandboxGuard) {
         opts.sandboxGuard.assertRegularHubAllowed(role);
       } else if (role === "assistant") {
-        throw new LedgerRequestError("forbidden", "总助只读调度会话严禁调用普通 hub 命令，只能调用 hub dispatch");
+        throw new LedgerRequestError("forbidden", "总助调度会话严禁调用普通 hub 命令，只能调用 hub dispatch");
       }
       const body = req.body as Record<string, unknown>;
       checkFields(command, body);

@@ -14,6 +14,7 @@ import {
   buildReadonlyPolicy,
   buildReadonlyConnectorPolicy,
   dataDirReadScope,
+  defaultCapabilityPolicy,
   isAgentVendor,
   mcpPluginOwners,
   protectedRootsOf,
@@ -346,39 +347,34 @@ async function prepareRouterLaunch(
   session: AgentSessionRow,
   env: {
     basePath: string;
-    homeDir: string;
-    prepareOsSandbox: (input: OsSandboxLaunchPrep) => Promise<void>;
     tmpDir: string;
-    sideChatMemoryRoot: string;
     ownerTag: string;
     ownerEnv: string;
   },
 ): Promise<LaunchFiles> {
-  const { launchDir, dataDir, stateDir } = options;
-  const { capabilities } = await sessionCapabilities(options.capabilityInventory, session.vendor, () => options.capabilityPolicies?.getRouterCapabilityPolicy(), null);
-  const files = prepareRouterSandboxLaunch(session, {
+  const { launchDir, stateDir } = options;
+  const purpose = options.routerPurposeOf?.(session.id) ?? "dispatch";
+  const { capabilities } = await sessionCapabilities(
+    options.capabilityInventory,
+    session.vendor,
+    () => (purpose === "catalog" ? defaultCapabilityPolicy("router") : options.capabilityPolicies?.getRouterCapabilityPolicy()),
+    null,
+  );
+  return prepareRouterSandboxLaunch(session, {
     launchDir,
-    dataDir,
     stateDir,
-    protectedRoots: options.protectedRoots?.(),
-    homeDir: env.homeDir,
-    ...(options.env ? { env: options.env } : {}),
     ...(options.workerPlatform ? { platform: options.workerPlatform } : {}),
-    osSandboxed: options.osSandboxed,
     tokens: options.tokens,
     hubSock: options.hubSock,
     hubBinDir: options.hubBinDir,
     basePath: env.basePath,
     vendorAvailability: options.vendorAvailability?.(),
-    purpose: options.routerPurposeOf?.(session.id) ?? "dispatch",
+    purpose,
     tmpDir: env.tmpDir,
-    sideChatMemoryRoot: env.sideChatMemoryRoot,
     ownerTag: env.ownerTag,
     ownerEnv: env.ownerEnv,
     ...(capabilities === undefined ? {} : { capabilities }),
   });
-  await env.prepareOsSandbox({ dataDir, stateDir, writeScope: files.writeScope ?? null, readonly: files.readonly });
-  return files;
 }
 
 function canonicalWriteBounds(scope: WriteScope, homeDir?: string): WriteBounds {
@@ -499,14 +495,10 @@ export function createLaunchPreparer(options: LaunchPreparerOptions): (session: 
     const ownerTag = `s${session.id}:${tagNonce}`;
     const ownerEnv = makeSessionOwnerTag(session.id, tagNonce, options.parentSessionTag ?? process.env[ENV_SESSION_OWNER_TAG]);
     if (session.role === "assistant") {
-      options.sideChatMemory?.ensureRoot();
       const tmpDir = options.sessionTmp.allocate(session.id);
       return prepareRouterLaunch(options, session, {
         basePath,
-        homeDir,
-        prepareOsSandbox,
         tmpDir,
-        sideChatMemoryRoot: resolveSideChatMemory().root,
         ownerTag,
         ownerEnv,
       });

@@ -232,7 +232,7 @@ export function AppRail({
           <span className="relative grid">
             <Settings className="size-pixel" aria-hidden="true" />
             {resources.attention && (
-              <span data-testid="settings-resources-attention" aria-hidden="true" className={cn(DOT, "-top-0.5 -right-1 bg-danger")} />
+              <span data-testid="settings-resources-attention" aria-hidden="true" className={cn(DOT, "-top-0.5 -right-1 bg-rail-danger")} />
             )}
           </span>
         </FooterButton>

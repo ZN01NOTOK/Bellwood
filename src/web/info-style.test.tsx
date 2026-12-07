@@ -334,7 +334,7 @@ describe("keyboard focus on row controls", () => {
     expect(trigger).not.toHaveClass("outline-none");
   });
 
-  it("gives the New PM Memory field a 2px outline on focus", async () => {
+  it("renders the New PM Memory field with standard bordered input styling and focus ring", async () => {
     render(
       <NewPmDialog
         open
@@ -346,10 +346,9 @@ describe("keyboard focus on row controls", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "More settings" }));
     const memory = screen.getByRole("textbox", { name: "Memory" });
-    expect(memory).toHaveClass("info-field");
-    expect(memory.className).not.toMatch(/(^|\s)(outline-none|focus:shadow-none|focus-visible:outline-none)(\s|$)/);
-    const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.info-field:focus-visible\s*\{\s*outline: 2px solid var\(--border-focus\);\s*outline-offset: -2px;/);
+    expect(memory).toHaveClass("border", "border-border-strong", "bg-background", "focus:field-focus");
+    expect(memory).not.toHaveClass("info-field");
+    expect(memory.className).not.toMatch(/(^|\s)(focus:shadow-none|focus-visible:outline-none)(\s|$)/);
   });
 
   it("never strips the focus mark from a text field", () => {

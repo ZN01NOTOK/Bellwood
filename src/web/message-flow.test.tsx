@@ -151,7 +151,7 @@ describe("正在跑和跑完", () => {
     expect(screen.getByText("Folder attached")).toBeInTheDocument();
     expect(screen.getByText("Reading files").closest("[data-turn]")).toBe(turn);
     expect(workLines(container)).toHaveLength(1);
-    expect(workLines(container)[0]).toHaveTextContent(/Running command\.\.\.\d+s/);
+    expect(workLines(container)[0]).toHaveTextContent(/Running command…\d+s/);
     expect(workLines(container)[0]?.closest("[data-turn]")).toBe(turn);
     expect(screen.queryByText(/Worked for/)).not.toBeInTheDocument();
     await userEvent.click(within(workLines(container)[0]!).getByRole("button"));
@@ -170,7 +170,7 @@ describe("正在跑和跑完", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).not.toHaveTextContent("Worked for");
     const status = within(lines[0]!).getByRole("status", { name: "Status" });
-    expect(status).toHaveTextContent("Running command...");
+    expect(status).toHaveTextContent("Running command…");
     const lastText = screen.getByText("派好了");
     expect(heads(container)[0]!.compareDocumentPosition(lastText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lastText.compareDocumentPosition(lines[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -183,7 +183,7 @@ describe("正在跑和跑完", () => {
     const { container } = list([makeUserMessage({ id: 1, text: "做点事", status: "processing" })], { status: running({ step: { type: "thinking" } }) });
     expect(heads(container)).toHaveLength(1);
     const line = workLines(container)[0]!;
-    expect(line).toHaveTextContent("Thinking...");
+    expect(line).toHaveTextContent("Thinking…");
     // 没有操作可看：不是按钮
     expect(within(line).queryByRole("button")).toBeNull();
     const user = container.querySelector("article[data-side='right']")!;
@@ -202,7 +202,7 @@ describe("正在跑和跑完", () => {
     expect(all).toHaveLength(2);
     expect(all.at(-1)).toHaveTextContent("小林");
     expect(workLines(container)[0]).toHaveTextContent("Worked for");
-    expect(workLines(container).at(-1)).toHaveTextContent("Writing...");
+    expect(workLines(container).at(-1)).toHaveTextContent("Writing…");
   });
 
   it("跑完：没有状态，正文下方显示 Worked for", () => {
@@ -451,7 +451,9 @@ describe("消息状态（照微信）：不写字，只有没发出去左边一�
     const row = mark.parentElement as HTMLElement;
     expect(row).toHaveClass("flex", "items-center", "justify-end");
     expect(row.firstElementChild).toBe(mark);
-    expect(mark.querySelector("span")).toHaveClass("size-5", "bg-danger", "text-white");
+    expect(mark.querySelector("span")).toHaveClass("size-5", "border", "border-danger-line", "bg-danger-soft", "text-danger");
+    expect(mark.querySelector("span")).not.toHaveClass("bg-danger");
+    expect(mark.querySelector("span")).not.toHaveClass("text-white");
     expect(mark.querySelector("span")!.className).not.toMatch(/rounded-/);
     fireEvent.click(mark);
     expect(onRetryMessage).toHaveBeenCalledWith(1);
@@ -491,7 +493,7 @@ describe("老数据、空对话、字号", () => {
 
   it("没有 step 的会话（老服务端）：状态写 Working", () => {
     const { container } = list([makeUserMessage({ id: 1 })], { status: <AgentStatus session={makeSession({ status: "running", activity: "working" })} /> });
-    expect(workLines(container)[0]).toHaveTextContent("Working...");
+    expect(workLines(container)[0]).toHaveTextContent("Working…");
   });
 
   it("空对话：120px 的头像、名字和“还没有消息”", () => {

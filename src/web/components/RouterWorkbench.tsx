@@ -287,7 +287,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
               <button
                 type="button"
                 aria-expanded={rowsExpanded}
-                className="touch-target inline-flex cursor-pointer items-center gap-1 px-1 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus"
+                className="touch-target -mx-1 inline-flex cursor-pointer items-center gap-1 px-1 py-1 text-minor text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-border-focus"
                 onClick={() => setRowsExpanded((v) => !v)}
               >
                 {rowsExpanded ? "Show less" : "Show more"}
@@ -733,7 +733,7 @@ export const RouterWorkbench = memo(function RouterWorkbench({
           onOpenWorker={onOpenWorker}
         />
 
-        <div className="chat-column pointer-events-none relative z-10 -mt-6.5 w-full shrink-0 composer-dock *:pointer-events-auto">
+        <div className="chat-column relative z-10 w-full shrink-0 bg-background pt-2 composer-dock">
           <DraftComposer
             draft={draft}
             staging={staging}

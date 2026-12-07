@@ -751,14 +751,14 @@ export const RouterStream = memo(function RouterStream({
           aria-label="Router timeline"
           className="chat-column router-timeline flex w-full flex-1 flex-col"
         >
-          <div ref={contentRef} className={cn("flex min-h-full flex-1 flex-col pb-12", hasDecisions ? "pt-4" : "pt-6")}>
+          <div ref={contentRef} className={cn("flex min-h-full flex-1 flex-col pb-6", hasDecisions ? "pt-4" : "pt-6")}>
             {body}
           </div>
         </div>
       </div>
 
       {away && (
-        <div className="messages pointer-events-none absolute inset-x-0 bottom-9 flex justify-center" data-back-to-bottom>
+        <div className="messages pointer-events-none absolute inset-x-0 bottom-3 flex justify-center" data-back-to-bottom>
           <Button
             variant="outline"
             size="icon-sm"

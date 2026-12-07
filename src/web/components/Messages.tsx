@@ -799,7 +799,15 @@ export function UnsentMark({
   const detail = [retryFailed ? "Resend failed" : null, reason].filter(Boolean).join("; ");
   const rawLine = raw && raw !== reason ? `\n${raw}` : "";
   const mark = (
-    <span className={cn(UNSENT_DOT_BASE, retrying ? "bg-disabled-foreground text-primary-foreground" : "bg-danger text-white")} aria-hidden="true">
+    <span
+      className={cn(
+        UNSENT_DOT_BASE,
+        retrying
+          ? "border border-disabled-border bg-disabled text-disabled-foreground"
+          : "border border-danger-line bg-danger-soft text-danger group-hover:bg-danger-hover group-active:bg-danger-press",
+      )}
+      aria-hidden="true"
+    >
       !
     </span>
   );
@@ -820,7 +828,7 @@ export function UnsentMark({
       aria-busy={retrying || undefined}
       disabled={retrying}
       data-unsent
-      className="touch-target flex shrink-0 cursor-pointer hover:brightness-90 focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default disabled:hover:brightness-100"
+      className="group touch-target flex shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-border-focus disabled:cursor-default"
       onClick={onRetry}
     >
       {mark}

@@ -856,7 +856,14 @@ describe("Needs You 托盘", () => {
     expect(within(tray).getAllByRole("button", { expanded: false }).filter((b) => /个问题/.test(b.textContent ?? ""))).toHaveLength(3);
     await user.click(within(tray).getByRole("button", { name: "Show more" }));
     expect(within(tray).getAllByRole("button", { expanded: false }).filter((b) => /个问题/.test(b.textContent ?? ""))).toHaveLength(5);
-    expect(within(tray).getByRole("button", { name: "Show less" })).toBeInTheDocument();
+    const showLess = within(tray).getByRole("button", { name: "Show less" });
+    expect(showLess).toBeInTheDocument();
+    expect(showLess).toHaveClass("-mx-1", "px-1");
+
+    const composerDock = screen.getByPlaceholderText(/Tell Router/).closest(".composer-dock") as HTMLElement;
+    expect(composerDock).toHaveClass("bg-background", "pt-2");
+    expect(composerDock).not.toHaveClass("-mt-6.5");
+    expect(composerDock).not.toHaveClass("pointer-events-none");
 
     // 收起托盘：只剩标题一行，时间流和输入框都在
     const title = within(tray).getByRole("button", { name: /Needs You/ });

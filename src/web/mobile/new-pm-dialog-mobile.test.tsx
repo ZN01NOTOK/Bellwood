@@ -76,7 +76,7 @@ describe("NewPmDialog mobile full-screen & desktop parity", () => {
     expect(folderInput.className).not.toContain("w-60");
 
     const closeBtn = within(dialog).getByRole("button", { name: "Close" });
-    expect(closeBtn).toHaveClass("touch-target", "text-muted-foreground");
+    expect(closeBtn).toHaveClass("touch-target", "text-foreground-soft");
     expect(closeBtn.className).not.toMatch(/(^|\s)bg-/);
     expect(closeBtn.className).not.toMatch(/(?:^|\s)border(?:-\S+)?(?=\s|$)/);
 

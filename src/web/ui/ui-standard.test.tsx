@@ -182,6 +182,7 @@ describe("界面标准：共用组件", () => {
         <Button variant="outline" disabled>Cancel</Button>
         <Button variant="destructive" disabled>Delete</Button>
         <Button variant="ghost" disabled>Ghost</Button>
+        <Button variant="ghost" size="icon-sm" aria-label="Disabled icon" disabled />
         <Button variant="slot" disabled>Slot</Button>
         <Input aria-label="Disabled input" disabled />
         <Textarea aria-label="Disabled textarea" disabled />
@@ -212,6 +213,7 @@ describe("界面标准：共用组件", () => {
       screen.getByRole("button", { name: "Cancel" }),
       screen.getByRole("button", { name: "Delete" }),
       screen.getByRole("button", { name: "Ghost" }),
+      screen.getByRole("button", { name: "Disabled icon" }),
       screen.getByRole("button", { name: "Slot" }),
       screen.getByRole("textbox", { name: "Disabled input" }),
       screen.getByRole("textbox", { name: "Disabled textarea" }),
@@ -230,7 +232,11 @@ describe("界面标准：共用组件", () => {
       expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("button", { name: "Ghost" }))).toEqual(
-      expect.arrayContaining(["active:bg-hover-strong", "disabled:text-disabled-foreground"]),
+      expect.arrayContaining(["active:bg-hover-strong", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
+    );
+    expect(classOf(screen.getByRole("button", { name: "Ghost" }))).not.toContain("disabled:bg-transparent");
+    expect(classOf(screen.getByRole("button", { name: "Disabled icon" }))).toEqual(
+      expect.arrayContaining(["text-foreground-soft", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),
     );
     expect(classOf(screen.getByRole("textbox", { name: "Disabled input" }))).toEqual(
       expect.arrayContaining(["disabled:border-disabled-border", "disabled:bg-disabled", "disabled:text-disabled-foreground"]),

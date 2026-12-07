@@ -351,7 +351,7 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
     expect(within(settingsDialog).getByRole("tab", { name: "Computers" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("keeps touch-phone ComputerSwitcher bottom drawer working for switching, offline viewing, back navigation, and Manage computers...", async () => {
+  it("keeps touch-phone ComputerSwitcher bottom drawer working for switching, offline viewing, back navigation, and Manage computers…", async () => {
     const user = userEvent.setup();
     const ask = makeMessage({ id: 5, conversationId: 1, text: "Approve deploy", meta: { needsUser: true }, dedupeKey: "ask:1:5" });
     const fleet = new MultiDeviceFleet(
@@ -388,7 +388,7 @@ describe("desktop computer switcher removal regression (unchanged rules)", () =>
 
     await user.click(screen.getByRole("button", { name: "Switch computer (Tokyo Mini)" }));
     const reopenedDrawer = await screen.findByRole("dialog", { name: "Computers" });
-    await user.click(within(reopenedDrawer).getByRole("button", { name: "Manage computers..." }));
+    await user.click(within(reopenedDrawer).getByRole("button", { name: "Manage computers…" }));
     expect(await screen.findByRole("heading", { name: "Computers" })).toBeInTheDocument();
   });
 

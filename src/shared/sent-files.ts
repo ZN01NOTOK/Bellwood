@@ -4,7 +4,7 @@ import { FALLBACK_MIME, isImageMime, mimeOfFileName } from "./attachments.ts";
 const SENT_FILE_STATUSES = ["saved", "missing", "not_allowed", "not_file", "too_large", "unreadable"] as const;
 export type SentFileStatus = (typeof SENT_FILE_STATUSES)[number];
 
-export const FILE_EXPIRED_TEXT = "文件已过期";
+export const FILE_EXPIRED_TEXT = "File expired";
 
 export const SENT_FILE_REASONS: Readonly<Record<Exclude<SentFileStatus, "saved">, string>> = {
   missing: "没找到文件",

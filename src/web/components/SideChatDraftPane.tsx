@@ -1,10 +1,12 @@
 import { sideChatDraftKey } from "../side-chat-draft.ts";
 import type { SideChatDraftView } from "../side-panel.ts";
 import { useSideChatSend, type SideChatSend } from "../use-side-chat.ts";
+import { useServerInfo } from "../server-info.tsx";
 import { buildSideChatIntroMessage } from "../../shared/index.ts";
 import { AgentHead } from "./Messages.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
+import { readonlyFallbackNoticeOf } from "./WorkerDetail.tsx";
 import type * as React from "react";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
@@ -42,9 +44,19 @@ export function SideChatIntroMessage({ pmName, look }: SideChatIntroMessageProps
 
 export function SideChatDraftPane({ pmName, look, draft, staging, mobile, layout, sending, error, link,
   backLabel, onBack, onClose, onSend }: SideChatDraftPaneProps): React.ReactElement {
+  const server = useServerInfo();
+  const fallback = readonlyFallbackNoticeOf(server.readonlySandbox, "main");
   return <WorkPanel layout={layout ?? (mobile ? "page" : "side")} label="Side chat"
     header={<WorkPanelDetailHeader title={<h1 className="text-minor font-semibold">Side chat</h1>}
-      backLabel={backLabel} onBack={onBack} onClose={onClose} closeLabel="Hide work panel" />}>
+      backLabel={backLabel} onBack={onBack} onClose={onClose} closeLabel="Hide work panel"
+      actions={fallback !== null ? (
+        <span
+          title={fallback.title}
+          className="shrink-0 whitespace-nowrap rounded-xs bg-warn px-1.5 py-0.5 text-xs font-medium text-warn-foreground"
+        >
+          {fallback.pill}
+        </span>
+      ) : undefined} />}>
     <FileDropZone className="chat-text flex min-h-0 flex-1 flex-col" onFiles={staging.add}>
       <div role="log" aria-label="Messages" className="messages min-h-0 flex-1 overflow-y-auto pt-8 pb-12">
         <SideChatIntroMessage pmName={pmName} look={look} />

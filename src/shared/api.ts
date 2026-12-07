@@ -24,6 +24,7 @@ import type {
   TaskNodeKey,
   WorkerId,
   WorkerKind,
+  WorkerWorkspace,
 } from "./domain.ts";
 import type {
   DeviceRouterDigest,
@@ -220,6 +221,7 @@ export interface ConversationSnapshot {
   workerEnded?: boolean;
   workerLine?: WorkerLineSummary;
   workerBranch?: string | null;
+  workerWorkspace?: WorkerWorkspace;
   workerKind?: WorkerKind;
 }
 
@@ -521,7 +523,7 @@ export interface ChangeDataMap {
   "project.created": { project: Project };
   "project.updated": { project: Project };
   "folders.updated": { projectId: ProjectId; folders: ProjectFolder[] };
-  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind };
+  "conversation.created": { conversation: Conversation; workerId?: WorkerId; workerKind?: WorkerKind; workerWorkspace?: WorkerWorkspace };
   "conversation.purged": { conversationId: ConversationId; purgedAt: number };
   "session.created": { session: SessionState };
   "schedule.updated": { schedule: ScheduleRecord };

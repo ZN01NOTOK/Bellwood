@@ -4,6 +4,7 @@ import {
   API_PATHS,
   LedgerRequestError,
   SELF_RELOAD_UNSUPPORTED_MESSAGE,
+  buildReadonlySandboxFallbackInfo,
   serverInfoForClient,
   type BrowserSessionsResponse,
   type DesktopWindowMinSizeResponse,
@@ -13,6 +14,7 @@ import {
   type SelfReloadStatus,
   type StateSnapshot,
 } from "../../shared/index.ts";
+import { getWin32MxcSupportStatus } from "../driver/write-scope.ts";
 import { peerRoutes } from "../peers/index.ts";
 import {
   broadcastResync,
@@ -159,10 +161,14 @@ export function registerSessionRoutes(routes: FastifyInstance, c: UiCtx): void {
   routes.get(API_PATHS.state, async (req): Promise<StateSnapshot> => {
     const snap = ledger.snapshot();
     const router = peerOf(c, req) !== undefined ? { ...snap.router, commands: [], commandsHasMore: false } : snap.router;
+    const readonlySandbox =
+      c.serverInfo.readonlySandbox ??
+      (c.serverInfo.platform === "win32" ? buildReadonlySandboxFallbackInfo(getWin32MxcSupportStatus()) : undefined);
+    const serverBase = readonlySandbox !== undefined ? { ...c.serverInfo, readonlySandbox } : c.serverInfo;
     return {
       ...snap,
       router,
-      server: serverInfoForClient(c.serverInfo, clientAddress(c, req)),
+      server: serverInfoForClient(serverBase, clientAddress(c, req)),
       bootId: c.instanceId,
     };
   });

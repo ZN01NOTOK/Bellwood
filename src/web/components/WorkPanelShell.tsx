@@ -1,11 +1,12 @@
 import { useCallback } from "react";
 import type * as React from "react";
-import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState } from "../../shared/index.ts";
+import { DEFAULT_AGENT_VENDOR, isAgentVendor, type Pm, type SessionState, type WorkerWorkspace } from "../../shared/index.ts";
 import { isReadOnly, routeDeviceOf } from "../devices.ts";
 import { infoPageTitle } from "../info-rows.ts";
 import { useModelCatalog } from "../models.tsx";
 import { routeHash } from "../route.ts";
 import { isRenewing, pendingOf, sessionOf, workerOutcomesOf, workerPhaseOf, type WorkerEntry } from "../selectors.ts";
+import { useServerInfo } from "../server-info.tsx";
 import type { useShellModel } from "../shell-model.ts";
 import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
@@ -14,7 +15,7 @@ import { workerWorkStatusOf } from "../work-status.ts";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
-import { WorkerDetailHeader, workerMenuFactsOf } from "./WorkerDetail.tsx";
+import { WorkerDetailHeader, readonlyFallbackNoticeOf, workerMenuFactsOf } from "./WorkerDetail.tsx";
 import { WorkPanel, WorkPanelDetailHeader, WorkPanelTabsSheet } from "./WorkPanel.tsx";
 
 export type ShellModel = ReturnType<typeof useShellModel>;
@@ -72,6 +73,7 @@ export function WorkerHeaderSlot({
   createdAt,
   endedAt,
   branch,
+  workerWorkspace,
   workerReadonly,
   sideChatPm,
   readOnly,
@@ -88,6 +90,7 @@ export function WorkerHeaderSlot({
   createdAt: number | null;
   endedAt: number | null;
   branch: string | null;
+  workerWorkspace?: WorkerWorkspace;
   workerReadonly?: boolean;
   sideChatPm?: string;
   readOnly: boolean;
@@ -97,11 +100,13 @@ export function WorkerHeaderSlot({
   onStop: () => void;
   onEnd: () => void;
 }) {
+  const server = useServerInfo();
   const rawVendor = meta?.vendor ?? session?.vendor;
   const knownVendor = isAgentVendor(rawVendor);
   const catalog = useModelCatalog(knownVendor ? rawVendor : DEFAULT_AGENT_VENDOR);
   const status = meta !== undefined ? workerWorkStatusOf(meta) : ended ? "done" : session?.activity === "idle" ? "waiting_pm" : "running";
   const running = !ended && !readOnly && (session?.status === "running" || session?.activity === "working" || session?.activity === "preparing");
+  const isolation = workerReadonly ? readonlyFallbackNoticeOf(server.readonlySandbox, workerWorkspace) : null;
   const facts = workerMenuFactsOf({
     worker: meta,
     session,
@@ -109,6 +114,7 @@ export function WorkerHeaderSlot({
     endedAt,
     branch,
     readonly: workerReadonly,
+    isolation,
     catalog: knownVendor ? catalog : null,
   });
   return (
@@ -326,6 +332,7 @@ export function WorkerWorkPanel({
           createdAt={c.workerView?.conversation.createdAt ?? null}
           endedAt={c.workerView?.workerLine?.endedAt ?? null}
           branch={branch}
+          workerWorkspace={sideChat ? "main" : c.workerView?.workerWorkspace}
           sideChatPm={sideChat ? c.workerPmEntry?.name ?? "PM" : undefined}
           workerReadonly={c.workerView?.workerKind === "side_chat" || c.workerLine?.readonly === true}
           readOnly={isReadOnly(current.status)}

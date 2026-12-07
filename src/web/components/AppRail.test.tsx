@@ -149,7 +149,7 @@ describe("AppRail", () => {
     expect(screen.queryByTestId("rail-device-badge-tokyo")).toBeNull();
     expect(screen.queryByTestId("rail-device-badge-local")).toBeNull();
     const selectedTile = screen.getByRole("button", { name: "Office Mini, offline, 4 waiting" }).firstElementChild!;
-    expect(selectedTile).toHaveClass("bg-rail-selected", "rounded-tile");
+    expect(selectedTile).toHaveClass("bg-rail-selected", "rounded-panel");
     expect(selectedTile.querySelector("svg")!.outerHTML).toMatch(/fill="currentColor"/);
     const restTile = screen.getByRole("button", { name: "MacBook Pro, 1 waiting" }).firstElementChild!;
     expect(restTile).toHaveClass("group-hover:bg-rail-hover");

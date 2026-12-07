@@ -230,7 +230,7 @@ function FileTreeItemRow({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={`Delete ${row.path}`}
             title={`Delete ${row.path}`}
             aria-expanded={confirmingDelete}

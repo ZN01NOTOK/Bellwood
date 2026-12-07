@@ -1,8 +1,16 @@
 // Structure checks over boxes the page reports (in-page.ts collectStructureInPage): line weight, framed boxes inside
 // framed boxes, near-miss left edges in a column, and composers side by side that leave their shared row. Pure functions,
 // so they are tested without a browser.
+import { CONCENTRIC_RADIUS_TOLERANCE_PX, TYPE_ROLES, TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
 import type { RawHit } from "./checks.ts";
-import { COMPOSER_ROW_TOLERANCE_PX, EDGE_NEAR_MISS_PX, LINE_MAX_PX } from "./limits.ts";
+import {
+  COMPOSER_ROW_TOLERANCE_PX,
+  EDGE_NEAR_MISS_PX,
+  HEADER_BUTTON_TOLERANCE_PX,
+  HEADER_KEYLINE_TOLERANCE_PX,
+  LINE_MAX_PX,
+  TYPE_ROLE_TOLERANCE_PX,
+} from "./limits.ts";
 
 type Rect = RawHit["rect"];
 
@@ -39,6 +47,68 @@ export interface ComposerBox {
   label: string;
   rect: Rect;
   resting: boolean;
+}
+
+export interface ConcentricRadiusPair {
+  label: string;
+  parentLabel: string;
+  rect: Rect;
+  rOut: number;
+  rIn: number;
+  minInset: number;
+  maxCornerInset: number;
+  corner: "topLeft" | "topRight" | "bottomRight" | "bottomLeft";
+}
+
+export interface HeaderKeylinePair {
+  panel: string;
+  headerLabel: string;
+  bodyLabel: string;
+  rect: Rect;
+  headerLeft: number;
+  bodyLeft: number;
+}
+
+export interface HeaderButtonEntry {
+  label: string;
+  rect: Rect;
+  width: number;
+  height: number;
+  svgWidth: number;
+  svgHeight: number;
+}
+
+export interface HeaderButtonGroup {
+  headerLabel: string;
+  rect: Rect;
+  buttons: readonly HeaderButtonEntry[];
+}
+
+export interface TypeRoleSample {
+  label: string;
+  rect: Rect;
+  fontSize: number;
+  fontWeight: number;
+  lineHeight: number;
+  isFormField: boolean;
+  isBadge: boolean;
+}
+
+export interface StatusSyncSample {
+  workerId: string;
+  source: string;
+  status: string;
+  label: string;
+  rect: Rect;
+}
+
+export interface HigGeometrySnapshot {
+  rootPx: number;
+  radiiPairs: ConcentricRadiusPair[];
+  headerKeylines: HeaderKeylinePair[];
+  headerGroups: HeaderButtonGroup[];
+  typeSamples: TypeRoleSample[];
+  statusSamples: StatusSyncSample[];
 }
 
 const framed = (box: FrameBox) => box.sides.every((w) => w > 0);
@@ -137,4 +207,136 @@ function rowsOf(items: readonly EdgeItem[]): EdgeItem[][] {
     else row.items.push(item);
   }
   return rows.map((r) => r.items);
+}
+
+/** Postcondition: flags corner-coupled nested rounded elements violating R_in = max(4, R_out - inset) or flush R_out - inset. */
+export function concentricRadiusHits(pairs: readonly ConcentricRadiusPair[]): RawHit[] {
+  const hits: RawHit[] = [];
+  const reported = new Set<string>();
+  for (const pair of pairs) {
+    if (pair.rOut < 4 || pair.minInset >= pair.rOut) continue;
+    const isFlush = pair.minInset <= 2 && pair.maxCornerInset <= 2;
+    const expected = isFlush ? Math.max(0, pair.rOut - pair.minInset) : Math.max(4, pair.rOut - pair.minInset);
+    const tol = isFlush ? 1 : CONCENTRIC_RADIUS_TOLERANCE_PX;
+    const delta = Math.abs(pair.rIn - expected);
+    if (delta <= tol) continue;
+    const key = `${pair.parentLabel}|${pair.label}`;
+    if (reported.has(key)) continue;
+    reported.add(key);
+    hits.push({
+      check: "concentric-radius",
+      rect: pair.rect,
+      evidence: `${pair.label} 在 ${pair.parentLabel} 内（${pair.corner}，外圆角 ${+pair.rOut.toFixed(1)}px、内距 ${+pair.minInset.toFixed(1)}px，期望 ${+expected.toFixed(1)}px，实测 ${+pair.rIn.toFixed(1)}px）`,
+    });
+  }
+  return hits;
+}
+
+/** Postcondition: flags panels whose header start content left edge drifts from body start content left edge by > HEADER_KEYLINE_TOLERANCE_PX. */
+export function headerKeylineSyncHits(pairs: readonly HeaderKeylinePair[]): RawHit[] {
+  const hits: RawHit[] = [];
+  for (const pair of pairs) {
+    const delta = Math.abs(pair.headerLeft - pair.bodyLeft);
+    if (delta <= HEADER_KEYLINE_TOLERANCE_PX) continue;
+    hits.push({
+      check: "header-keyline-sync",
+      rect: pair.rect,
+      evidence: `${pair.panel}：顶栏 ${pair.headerLabel} 左缘 ${+pair.headerLeft.toFixed(2)}px 与正文 ${pair.bodyLabel} 左缘 ${+pair.bodyLeft.toFixed(2)}px 差 ${+delta.toFixed(2)}px`,
+    });
+  }
+  return hits;
+}
+
+/** Postcondition: flags headers with >= 2 icon-only buttons whose frame or inner SVG dimensions diverge by > HEADER_BUTTON_TOLERANCE_PX. */
+export function headerButtonUniformityHits(groups: readonly HeaderButtonGroup[]): RawHit[] {
+  const hits: RawHit[] = [];
+  for (const group of groups) {
+    if (group.buttons.length < 2) continue;
+    const widths = group.buttons.map((b) => b.width);
+    const heights = group.buttons.map((b) => b.height);
+    const svgWidths = group.buttons.map((b) => b.svgWidth);
+    const svgHeights = group.buttons.map((b) => b.svgHeight);
+    const spread = (vals: readonly number[]) => Math.max(...vals) - Math.min(...vals);
+    const boxSpread = Math.max(spread(widths), spread(heights));
+    const svgSpread = Math.max(spread(svgWidths), spread(svgHeights));
+    if (boxSpread <= HEADER_BUTTON_TOLERANCE_PX && svgSpread <= HEADER_BUTTON_TOLERANCE_PX) continue;
+    const summary = group.buttons
+      .map((b) => `${b.label}(${+b.width.toFixed(1)}×${+b.height.toFixed(1)}/svg ${+b.svgWidth.toFixed(1)}×${+b.svgHeight.toFixed(1)})`)
+      .join(" vs ");
+    hits.push({
+      check: "header-button-uniformity",
+      rect: group.rect,
+      evidence: `${group.headerLabel} 图标键不一致（框极差 ${+boxSpread.toFixed(1)}px、图标极差 ${+svgSpread.toFixed(1)}px）：${summary}`,
+    });
+  }
+  return hits;
+}
+
+interface AllowedTypeCombo {
+  readonly fontSize: number;
+  readonly fontWeight: number;
+  readonly lineHeight: number;
+  readonly badgeOnly?: boolean;
+}
+
+function buildAllowedTypeCombos(rootPx: number): AllowedTypeCombo[] {
+  const combos: AllowedTypeCombo[] = [];
+  for (const spec of Object.values(TYPE_ROLES)) {
+    const fontSize = TYPE_SCALE_REM[spec.tier] * rootPx;
+    const lineHeight =
+      typeof spec.lineHeight === "number" ? fontSize * spec.lineHeight : Number.parseFloat(spec.lineHeight) * rootPx;
+    combos.push({ fontSize, fontWeight: spec.weight, lineHeight });
+  }
+  // Bold inline prose spans and single-line numeric rail badges.
+  const proseSize = TYPE_SCALE_REM.minor * rootPx;
+  combos.push({ fontSize: proseSize, fontWeight: 600, lineHeight: proseSize * 1.625 });
+  const xsSize = TYPE_SCALE_REM.xs * rootPx;
+  combos.push({ fontSize: xsSize, fontWeight: 600, lineHeight: xsSize, badgeOnly: true });
+  return combos;
+}
+
+/** Postcondition: flags shell text samples whose (fontSize, fontWeight, lineHeight) triple falls outside TYPE_ROLES. */
+export function typeRoleComboHits(samples: readonly TypeRoleSample[], rootPx: number): RawHit[] {
+  const combos = buildAllowedTypeCombos(rootPx);
+  const hits: RawHit[] = [];
+  for (const sample of samples) {
+    if (sample.isFormField && Math.abs(sample.fontSize - 16) < 0.05) continue;
+    const matched = combos.some(
+      (c) =>
+        (!c.badgeOnly || sample.isBadge) &&
+        Math.abs(c.fontSize - sample.fontSize) <= TYPE_ROLE_TOLERANCE_PX &&
+        c.fontWeight === sample.fontWeight &&
+        Math.abs(c.lineHeight - sample.lineHeight) <= TYPE_ROLE_TOLERANCE_PX,
+    );
+    if (!matched) {
+      hits.push({
+        check: "type-role-combo",
+        rect: sample.rect,
+        evidence: `${sample.label} (${+sample.fontSize.toFixed(2)}px / w${sample.fontWeight} / lh ${+sample.lineHeight.toFixed(2)}px) 不在 TYPE_ROLES 允许组合内`,
+      });
+    }
+  }
+  return hits;
+}
+
+/** Postcondition: flags any workerId simultaneously rendered with conflicting WorkStatus values across views. */
+export function statusIconSyncHits(samples: readonly StatusSyncSample[]): RawHit[] {
+  const byWorker = new Map<string, StatusSyncSample[]>();
+  for (const sample of samples) {
+    const list = byWorker.get(sample.workerId) ?? [];
+    list.push(sample);
+    byWorker.set(sample.workerId, list);
+  }
+  const hits: RawHit[] = [];
+  for (const [workerId, group] of byWorker) {
+    const statuses = [...new Set(group.map((s) => s.status))];
+    if (statuses.length <= 1) continue;
+    const detail = group.map((s) => `${s.source}=${s.status}`).join(" vs ");
+    hits.push({
+      check: "status-icon-sync",
+      rect: group[0]!.rect,
+      evidence: `Worker #${workerId} 跨视图状态不一致：${detail}`,
+    });
+  }
+  return hits;
 }

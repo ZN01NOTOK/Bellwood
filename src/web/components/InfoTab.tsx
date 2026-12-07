@@ -650,7 +650,7 @@ export function InfoTab({
         {!archived && (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             className="shrink-0"
             aria-label={pinLabel}
             title={pinLabel}

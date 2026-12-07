@@ -246,9 +246,9 @@ export function PaneHandle({ seam, label, onReset }: PaneHandleProps): React.Rea
     >
       <span aria-hidden="true" className="pane-handle-bar" />
       <span aria-hidden="true" className="pane-handle-grip">
-        <i className="pane-handle-dot top-1.5" />
-        <i className="pane-handle-dot top-3" />
-        <i className="pane-handle-dot top-4.5" />
+        <i className="pane-handle-dot" />
+        <i className="pane-handle-dot" />
+        <i className="pane-handle-dot" />
       </span>
     </Separator>
   );

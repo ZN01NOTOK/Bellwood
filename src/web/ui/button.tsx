@@ -4,7 +4,7 @@ import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 
 export const buttonVariants = cva(
-  "touch-target inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm whitespace-nowrap font-medium transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-pixel",
+  "touch-target inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm whitespace-nowrap type-control transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -18,22 +18,21 @@ export const buttonVariants = cva(
         send: "send-button",
       },
       size: {
-        default: "h-9 px-4 text-minor",
-        sm: "h-8 px-3 text-minor",
-        icon: "size-9",
-        "icon-lg": "size-9",
-        "icon-sm": "size-8",
+        default: "h-9 px-4",
+        sm: "h-8 px-3",
+        icon: "size-8",
+        "icon-xs": "size-6 rounded-xs [&_svg:not([class*='size-'])]:size-3",
+      },
+      embedded: {
+        false: "",
+        true: "rounded-xs",
       },
     },
     compoundVariants: [
       { variant: "ghost", size: ["default", "sm"], class: "text-foreground" },
-      { variant: "slot", class: "[&_svg:not([class*='size-'])]:size-pixel-md" },
       { variant: "slot", size: "default", class: "h-8 px-3" },
-      { variant: "slot", size: "icon", class: "size-8" },
-      { variant: "slot", size: "icon-lg", class: "size-9" },
-      { variant: "slot", size: "icon-sm", class: "size-6 [&_svg:not([class*='size-'])]:size-pixel-sm" },
     ],
-    defaultVariants: { variant: "default", size: "default" },
+    defaultVariants: { variant: "default", size: "default", embedded: false },
   },
 );
 
@@ -41,9 +40,10 @@ export function Button({
   className,
   variant,
   size,
+  embedded,
   asChild = false,
   ...props
 }: React.ComponentProps<"button"> & VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
   const Comp = asChild ? Slot : "button";
-  return <Comp data-slot="button" className={cn(buttonVariants({ variant, size, className }))} {...props} />;
+  return <Comp data-slot="button" className={cn(buttonVariants({ variant, size, embedded, className }))} {...props} />;
 }

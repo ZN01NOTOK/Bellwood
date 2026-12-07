@@ -104,7 +104,7 @@ function EnvVarRow({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={revealed ? `Hide value for ${keyLabel}` : `Show value for ${keyLabel}`}
             aria-pressed={revealed}
             title={revealed ? "Hide value" : "Show value"}
@@ -117,7 +117,7 @@ function EnvVarRow({
             <Button
               type="button"
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               disabled={saving}
               aria-label={`Remove ${keyLabel}`}
               title="Remove variable"

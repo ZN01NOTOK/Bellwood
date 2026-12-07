@@ -404,7 +404,7 @@ function DesktopProvidersHeader({
       )}
       {action}
       {onClose !== undefined && (
-        <Button type="button" data-no-drag variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
+        <Button type="button" data-no-drag variant="ghost" size="icon" className="size-7 shrink-0" aria-label="Close" onClick={onClose}>
           <X aria-hidden="true" />
         </Button>
       )}

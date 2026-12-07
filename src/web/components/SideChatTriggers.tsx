@@ -20,7 +20,7 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat }
   return (
     <Button
       variant="ghost"
-      size="icon-sm"
+      size="icon"
       className={cn(HEADER_TOOL_CLASS, "side-chat-trigger w-auto min-w-7 gap-0 pointer-coarse:min-w-8", active && "bg-hover text-foreground")}
       aria-label="Side chat"
       aria-expanded={active}
@@ -37,7 +37,7 @@ export function SideChatHeaderButton({ disabled, busy, active, onStartSideChat }
 
 export function BusyDraftSideChatButton({ visible, disabled, onMoveDraftToSideChat }: BusyDraftSideChatButtonProps) {
   if (!visible) return null;
-  return <Button variant="ghost" size="icon-sm" className="size-7.5" aria-label="Move draft to side chat" title="Move draft to side chat" disabled={disabled} onClick={onMoveDraftToSideChat}>
+  return <Button variant="ghost" size="icon" className="size-7.5" aria-label="Move draft to side chat" title="Move draft to side chat" disabled={disabled} onClick={onMoveDraftToSideChat}>
     <MessageSquare className="size-4" />
   </Button>;
 }

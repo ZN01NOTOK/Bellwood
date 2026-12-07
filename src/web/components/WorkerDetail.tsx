@@ -1,7 +1,7 @@
 import { SideChatRenameForm } from "./SideChatRenameForm.tsx";
 import { useState } from "react";
 import type * as React from "react";
-import { isAgentVendor, type ModelCatalog, type ReadonlySandboxFallbackInfo, type SessionState, type WorkerWorkspace } from "../../shared/index.ts";
+import { isAgentVendor, type ModelCatalog, type ReadonlySandboxFallbackInfo, type SessionState, type WorkerId, type WorkerWorkspace } from "../../shared/index.ts";
 import { HEADER_ICON, MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkerEntry } from "../selectors.ts";
@@ -54,6 +54,7 @@ export interface WorkerMenuFacts {
 
 export interface WorkerDetailHeaderProps {
   title: string;
+  workerId?: WorkerId | null | undefined;
   sideChat?: boolean;
   renameConversationId?: number;
   status: WorkStatus;
@@ -127,6 +128,7 @@ export function workerMenuFactsOf({
  */
 export function WorkerDetailHeader({
   title,
+  workerId,
   sideChat,
   renameConversationId,
   status,
@@ -145,8 +147,12 @@ export function WorkerDetailHeader({
   const header = (
     <WorkPanelDetailHeader
       title={
-        <div className="flex min-w-0 items-center gap-2">
-          <WorkStatusIcon status={status} />
+        <div
+          className="flex min-w-0 items-center gap-2"
+          data-worker-id={workerId != null ? String(workerId) : undefined}
+          data-worker-status-source={workerId != null ? "header" : undefined}
+        >
+          <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />
           <h1 title={title} className="min-w-0 truncate text-minor font-semibold text-foreground">
             {title}
           </h1>
@@ -171,7 +177,7 @@ export function WorkerDetailHeader({
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 className="work-panel-close shrink-0"
                 {...(sideChat && { "aria-haspopup": false })}
                 aria-label="More worker actions"

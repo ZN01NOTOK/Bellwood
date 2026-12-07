@@ -302,7 +302,7 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
     }
   });
 
-  it("W7: keeps docs/review-and-merge.md synced with the new selection rules and keeps selector code and design doc free of U+00B7", () => {
+  it("W7: keeps docs/review-and-merge.md synced with the new selection rules and keeps selector code free of U+00B7", () => {
     const reviewAndMergeMd = readFileSync(resolve(REPO_ROOT, "docs/review-and-merge.md"), "utf8");
     expect(validateReviewAndMergeSelectionDoc(reviewAndMergeMd)).toEqual([]);
 
@@ -311,9 +311,7 @@ describe("web component local-gate mapping acceptance scenarios (expected to fai
     expect(validateReviewAndMergeSelectionDoc(staleFixture).length).toBeGreaterThanOrEqual(2);
 
     const selectorSource = readFileSync(resolve(REPO_ROOT, "scripts/local-gate-select.ts"), "utf8");
-    const designDoc = readFileSync(resolve(REPO_ROOT, "docs/local-gate-web-component-tests-design.md"), "utf8");
     expect(selectorSource).not.toContain(MIDDLE_DOT);
-    expect(designDoc).not.toContain(MIDDLE_DOT);
   });
 
   it("W8: preserves win32 platform exclusions while selecting upper-directory web component tests from Windows paths", async () => {

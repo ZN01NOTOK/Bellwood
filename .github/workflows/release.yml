@@ -4,7 +4,7 @@ name: release
 # Pushing vX.Y.Z on the same commit promotes that candidate's installers, byte for byte, as the latest release.
 # workflow_dispatch with input tag rehearses the same pipeline on any ref; publish then only prints the GitHub writes.
 # Pull requests that touch release inputs run the release script tests and the version and changelog check.
-# Runbook: docs/release-flow-design.md#releasing
+# Runbook: docs/releasing.md#releasing
 on:
   push:
     tags:

@@ -156,7 +156,7 @@ pnpm install --frozen-lockfile
 pnpm start                          # builds dist/web and starts daemon on 127.0.0.1:4317
 ```
 
-- **Build macOS app:** `pnpm build && bash scripts/build-mac-app.sh --install` (pass `--dist` for a standalone bundle; see [docs/mac-distribution-design.md](docs/mac-distribution-design.md)).
+- **Build macOS app:** `pnpm build && bash scripts/build-mac-app.sh --install` (pass `--dist` for a standalone bundle; see [docs/releasing.md](docs/releasing.md#macos-packaging)).
 - **Build Windows NSIS installer** (requires Rust `x86_64-pc-windows-msvc` and VS C++ Build Tools):
   ```powershell
   pnpm install --frozen-lockfile
@@ -197,7 +197,7 @@ hub caps                                                   # list available capa
 ### Sandbox boundaries
 
 - **Regular Workers.** Native OS sandboxes (`sandbox-exec` on macOS, `bubblewrap` on Linux, and `fusa-run.exe` on Windows) restrict each Worker to its own worktree inside protected roots, block reads of Bellwood's data directory (ledger, tokens, keys, and PM memory), and block access to the admin socket ([docs/write-scope.md](docs/write-scope.md)).
-- **Read-only Workers.** Block writes outside a private temp directory and required runtime paths and block reads of SSH, cloud, vendor CLI, and `.env` credential files ([docs/readonly-worker-design.md](docs/readonly-worker-design.md)). On Windows, all read-only Workers (including `codex` and `claude`) run inside Bellwood's outer `@microsoft/mxc-sdk` ProcessContainer on Windows 11 24H2 or later when available; when MXC is unavailable (including on older Windows versions), Bellwood fails closed and refuses to start read-only sessions instead of degrading to tool-layer checks.
+- **Read-only Workers.** Block writes outside a private temp directory and required runtime paths and block reads of SSH, cloud, vendor CLI, and `.env` credential files ([docs/write-scope.md](docs/write-scope.md#read-only-worker-isolation)). On Windows, all read-only Workers (including `codex` and `claude`) run inside Bellwood's outer `@microsoft/mxc-sdk` ProcessContainer on Windows 11 24H2 or later when available; when MXC is unavailable (including on older Windows versions), Bellwood fails closed and refuses to start read-only sessions instead of degrading to tool-layer checks.
 - **User-confirmed Computer Use exceptions (macOS only).** A Worker that explicitly mounts a Computer Use capability can request `--no-outer-sandbox` to avoid nested sandbox conflicts, but it pauses until you approve the run in the Web workbench and requires separate per-app confirmation before controlling each desktop app. Both approvals expire automatically when that Worker ends.
 - **Project Managers and local network.** Project Managers run as your OS user without an outer sandbox, and the local web UI listens on `127.0.0.1` only by default. See [SECURITY.md](SECURITY.md) for the full threat model and private vulnerability reporting.
 

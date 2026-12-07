@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux (Ubuntu 24.04+) Worker 沙箱一次性配置脚本（幂等，见 docs/linux-sandbox-design.md 第 6 节）：
+# Linux (Ubuntu 24.04+) Worker sandbox one-time setup script (idempotent; see docs/write-scope.md#linux-bubblewrap-bwrap):
 # 1. 确保已安装 bubblewrap 与 socat（只读 claude 自带沙箱需要 socat）；
 # 2. 写入 /etc/apparmor.d/bwrap 并加载 AppArmor profile，放行 /usr/bin/bwrap 建非特权 userns；
 # 3. 以普通用户身份跑一次 bwrap 探测命令验证沙箱可用。

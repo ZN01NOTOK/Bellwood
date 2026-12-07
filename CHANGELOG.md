@@ -1,6 +1,6 @@
 # Changelog
 
-Each `## vX.Y.Z` section becomes the GitHub release notes of that version and of its `vX.Y.Z-rc.N` candidates, followed by `.github/release-downloads.md`. A release tag fails until its version has a section here. See [Release flow](docs/release-flow-design.md#releasing).
+Each `## vX.Y.Z` section becomes the GitHub release notes of that version and of its `vX.Y.Z-rc.N` candidates, followed by `.github/release-downloads.md`. A release tag fails until its version has a section here. See [Releasing](docs/releasing.md#releasing).
 
 ## v0.5.0
 

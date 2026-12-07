@@ -40,17 +40,20 @@ export function SelectTrigger({
       data-slot="select-trigger"
       data-variant={variant}
       className={cn(
-        "touch-target inline-flex h-9 min-w-0 cursor-pointer items-center justify-between gap-2 text-body text-foreground transition-colors disabled:cursor-default disabled:opacity-50 pointer-coarse:h-11 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "group touch-target inline-flex h-9 min-w-0 cursor-pointer items-center justify-between gap-2 text-body text-foreground transition-colors disabled:cursor-default pointer-coarse:h-11 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "plain"
-          ? "info-select -mr-2 h-7.5 w-auto max-w-56 gap-1 border-0 bg-transparent px-2 text-minor tabular-nums"
-          : "w-full border border-border-strong bg-background px-3 outline-none hover:border-[rgb(110_74_0_/_0.36)] focus-visible:field-focus data-[state=open]:field-focus aria-invalid:border-danger",
+          ? "info-select -mr-2 h-7.5 w-auto max-w-56 gap-1 border-0 bg-transparent px-2 text-minor tabular-nums disabled:text-disabled-foreground"
+          : "w-full border border-border-strong bg-background px-3 outline-none hover:border-border-hover focus-visible:field-focus data-[state=open]:field-focus aria-invalid:border-danger disabled:border-disabled-border disabled:bg-disabled disabled:text-disabled-foreground",
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className={variant === "plain" ? "info-chevron size-3.5" : "size-4 text-muted-foreground"} aria-hidden="true" />
+        <ChevronDown
+          className={variant === "plain" ? "info-chevron size-3.5 group-disabled:text-disabled-foreground" : "size-4 text-muted-foreground group-disabled:text-disabled-foreground"}
+          aria-hidden="true"
+        />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -125,7 +128,7 @@ export function SelectItem({ className, children, value, detail, ...props }: Rea
       data-slot="select-item"
       value={encodeValue(value) ?? ""}
       className={cn(
-        "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-xs py-1 pr-8 pl-2.5 text-minor outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-hover data-[state=checked]:bg-open pointer-coarse:min-h-11",
+        "relative flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-xs py-1 pr-8 pl-2.5 text-minor outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:text-disabled-foreground data-[highlighted]:bg-hover data-[state=checked]:bg-open pointer-coarse:min-h-11",
         className,
       )}
       {...props}

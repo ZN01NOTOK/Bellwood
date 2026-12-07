@@ -4,17 +4,18 @@ import type * as React from "react";
 import { cn } from "../lib/utils.ts";
 
 export const buttonVariants = cva(
-  "touch-target inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm whitespace-nowrap font-medium transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-pixel",
+  "touch-target inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm whitespace-nowrap font-medium transition-colors focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-1 disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-pixel",
   {
     variants: {
       variant: {
-        default: "btn-pastel disabled:opacity-100",
+        default: "btn-pastel",
         destructive:
-          "border border-danger-line bg-danger-soft text-danger hover:bg-danger-hover active:bg-danger-press disabled:border-border disabled:bg-send-disabled disabled:text-muted-foreground disabled:opacity-100",
+          "border border-danger-line bg-danger-soft text-danger hover:bg-danger-hover active:bg-danger-press disabled:border-disabled-border disabled:bg-disabled disabled:text-disabled-foreground",
         outline: "btn-raised",
-        ghost: "text-muted-foreground hover:bg-hover hover:text-foreground active:bg-[rgb(110_74_0_/_0.08)] aria-expanded:bg-hover aria-expanded:text-foreground",
+        ghost:
+          "text-muted-foreground hover:bg-hover hover:text-foreground active:bg-hover-strong aria-expanded:bg-hover aria-expanded:text-foreground disabled:bg-transparent disabled:text-disabled-foreground",
         slot: "btn-honey",
-        send: "send-button disabled:opacity-100",
+        send: "send-button",
       },
       size: {
         default: "h-9 px-4 text-minor",

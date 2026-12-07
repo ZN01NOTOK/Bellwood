@@ -23,14 +23,5 @@
   "src/web/components/TurnProgress.tsx#tsx-disallowed-alpha": 1,
   "src/web/components/VendorSyncSettings.tsx#tsx-bare-hex": 1,
   "src/web/components/WorkStatusIcon.tsx#tsx-bare-hex": 23,
-  "src/web/graph-flow.ts#tsx-bare-hex": 5,
-  "src/web/styles.css#css-bare-hex": 66,
-  "src/web/styles.css#css-disallowed-alpha": 10,
-  "src/web/styles.css#css-off-scale-font": 6,
-  "src/web/styles.css#css-off-scale-radius": 12,
-  "src/web/styles.css#css-raw-bezier": 7,
-  "src/web/ui/button.tsx#tsx-disallowed-alpha": 2,
-  "src/web/ui/input.tsx#tsx-disallowed-alpha": 2,
-  "src/web/ui/select.tsx#tsx-disallowed-alpha": 3,
-  "src/web/ui/switch.tsx#tsx-disallowed-alpha": 2
+  "src/web/graph-flow.ts#tsx-bare-hex": 5
 }

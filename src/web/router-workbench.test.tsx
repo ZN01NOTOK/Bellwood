@@ -313,11 +313,13 @@ describe("Router 第 2 波：路由与默认落地页", () => {
     expect(screen.queryByRole("region", { name: "Needs You" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Load earlier" })).toBeNull();
 
-    // 空态：半透明嫩芽铃 + All clear
+    // 空态：实色嫩芽铃 + All clear
     const main = container.querySelector("main")!;
     const allClear = within(main).getByText("All clear");
     expect(allClear).toBeInTheDocument();
-    expect(allClear.parentElement?.querySelector("[data-slot='router-avatar']")).toHaveClass("opacity-40");
+    const emptyAvatar = allClear.parentElement?.querySelector("[data-slot='router-avatar']");
+    expect(emptyAvatar).not.toBeNull();
+    expect(emptyAvatar!.className).not.toContain("opacity-");
   });
 
   it("手机外壳空 hash 保持列表页首页（底栏 TabBar 挂 Router 入口且不带激活态），点击进入 #/router，点 Projects 退回列表页", async () => {
@@ -535,7 +537,7 @@ describe("Needs You 托盘", () => {
       expect(localApi.callsTo("POST", /^\/api\/router\/items\/103\/resolve$/)[0]?.body).toMatchObject({ optionIndex: null, note: "改成 45 天折中" }),
     );
 
-    // 远端设备断线超过 OFFLINE_AFTER_MS：那一行变淡；点开是 opacity-60 + Offline 的卡，按钮禁用
+    // 远端设备断线超过 OFFLINE_AFTER_MS：那一行切到实色离线底；点开是实色离线底 + Offline 的卡，按钮禁用
     const tokyoWs = FakeWebSocket.instances.find((w) => w.url.includes(`/d/${TOKYO_ID}/`));
     expect(tokyoWs).toBeDefined();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -543,13 +545,16 @@ describe("Needs You 托盘", () => {
     act(() => tokyoWs!.drop());
     act(() => void vi.advanceTimersByTime(OFFLINE_AFTER_MS + 1_000));
     vi.useRealTimers();
-    await waitFor(() => expect(within(tray).getByRole("button", { name: /远端离线时的待决卡/ }).className).toContain("[&_[data-slot=avatar]]:opacity-50"));
+    await waitFor(() => expect(within(tray).getByRole("button", { name: /远端离线时的待决卡/ })).toHaveAttribute("data-offline", "true"));
+    expect(within(tray).getByRole("button", { name: /远端离线时的待决卡/ })).toHaveClass("bg-panel");
+    expect(within(tray).getByRole("button", { name: /远端离线时的待决卡/ }).className).not.toContain("opacity-");
     await user.click(within(tray).getByRole("button", { name: /远端离线时的待决卡/ }));
     const offlineCard = within(tray).getByText("远端离线时的待决卡").closest("article")!;
     expect(within(offlineCard).getByText("Offline")).toBeInTheDocument();
-    // 离线只调淡来源头像，字不调淡（调淡了对比度不够）
-    expect(offlineCard.className).toContain("[&_[data-slot=avatar]]:opacity-50");
-    expect(offlineCard.className).not.toMatch(/(^| )opacity-60/);
+    // 离线态使用 100% 实色中性底与 Offline 徽标，绝不用半透明淡化
+    expect(offlineCard).toHaveAttribute("data-offline", "true");
+    expect(offlineCard).toHaveClass("bg-panel");
+    expect(offlineCard.className).not.toContain("opacity-");
     expect(within(offlineCard).getByRole("button", { name: /方案甲/ })).toBeDisabled();
   });
 

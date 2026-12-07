@@ -105,7 +105,9 @@ describe("DeliverableFiles", () => {
     const thumb = media.querySelector("video") as HTMLVideoElement;
     expect(thumb).toHaveAttribute("preload", "metadata");
     expect(thumb.autoplay).toBe(false);
-    expect(media.querySelector("[data-play-badge]")).not.toBeNull();
+    const playBadge = media.querySelector("[data-play-badge]");
+    expect(playBadge).toHaveClass("rounded-full", "bg-foreground", "text-primary-foreground", "ring-1", "ring-primary-foreground");
+    expect(playBadge?.className).not.toContain("bg-black/");
     await user.click(thumbOf(media, "录屏"));
     const dialog = await screen.findByRole("dialog");
     const player = dialog.querySelector("video") as HTMLVideoElement;

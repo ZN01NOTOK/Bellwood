@@ -2,6 +2,7 @@
 // 裁切、溢出、对比度、点击区域这些是量得出来的，不交给评委用眼睛猜；量出来的直接算成“行业标准”这一项的发现，也当作事实告诉评委。
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "playwright";
+import { TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
 import { inPage } from "./in-page-api.ts";
 import { CONTRAST_SEVERITY_LINES, FINDING_TEXT_MAX_CHARS } from "./limits.ts";
 import type { Finding, Severity } from "./rubric.ts";
@@ -46,7 +47,10 @@ export interface RawHit {
 export async function runMachineChecks(page: Page, options: { touch: boolean }): Promise<MachineFinding[]> {
   const viewport = page.viewportSize();
   if (viewport === null) throw new Error("页面没有固定视口，量不了位置");
-  const hits = await page.evaluate(inPage.measureInPage, { touch: options.touch });
+  const hits = await page.evaluate(inPage.measureInPage, {
+    touch: options.touch,
+    allowedFontRemTiers: Object.values(TYPE_SCALE_REM),
+  });
   const structure = await page.evaluate(inPage.collectStructureInPage);
   hits.push(...thickLineHits(structure.frames), ...nestedFrameHits(structure.frames), ...raggedEdgeHits(structure.edges), ...composerRowHits(structure.composers));
   hits.push(...(await contrastHits(page)));

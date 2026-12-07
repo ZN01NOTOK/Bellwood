@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { UI_RULE_IDS } from "../../src/shared/ui-rules.ts";
 import { MACHINE_CHECKS } from "./checks.ts";
 import { CONTRAST_SEVERITY_LINES, MAX_FINDINGS_PER_CARD } from "./limits.ts";
 import {
@@ -92,12 +93,13 @@ describe("尺子不打架", () => {
     expect(ATTRIBUTION_RULES.some((r) => r.includes("machine:overlap") && r.includes("P0") && r.includes("P2"))).toBe(true);
   });
 
-  it("9 分高线写明没有硬伤不等于 9 分，平庸呆板引 A 系列记 P1 或 P2", () => {
+  it("9 分高线写明没有硬伤不等于 9 分，平庸呆板引 A 系列记 P1 或 P2，且不含外部参照产品名", () => {
     const text = NINE_POINT_BAR.join("\n");
     expect(text).toContain("不等于 9 到 10 分");
     expect(text).toMatch(/A1 到 A8/);
     expect(text).toContain("P1");
     expect(text).toContain("P2");
+    expect(text).not.toMatch(/Linear|Claude|iA Writer/i);
   });
 });
 
@@ -124,7 +126,11 @@ describe("dimensionOfRule", () => {
     expect(dimensionOfRule("U8")).toBe("ux");
   });
 
-  it("ui-standard、frontend-rules、WCAG、HIG、machine 开头的算行业标准", () => {
+  it("ui:* 契约条款、ui-standard、frontend-rules、WCAG、HIG、machine 开头的算行业标准", () => {
+    for (const id of UI_RULE_IDS) {
+      expect(RULE_REF_PATTERN.test(id), id).toBe(true);
+      expect(dimensionOfRule(id), id).toBe("standard");
+    }
     expect(dimensionOfRule("ui-standard §11")).toBe("standard");
     expect(dimensionOfRule("ui-standard §12.1")).toBe("standard");
     expect(dimensionOfRule("frontend-rules §2")).toBe("standard");
@@ -134,12 +140,13 @@ describe("dimensionOfRule", () => {
     expect(dimensionOfRule("machine:truncated-no-title")).toBe("standard");
   });
 
-  it("不合 RULE_REF_PATTERN 的抛 RangeError", () => {
+  it("不合 RULE_REF_PATTERN 或未注册的 ui:* 条款抛 RangeError", () => {
     expect(() => dimensionOfRule("")).toThrow(RangeError);
     expect(() => dimensionOfRule("S7")).toThrow(RangeError);
     expect(() => dimensionOfRule("A9")).toThrow(RangeError);
     expect(() => dimensionOfRule("random-rule")).toThrow(RangeError);
     expect(() => dimensionOfRule("frontend-rules §9")).toThrow(RangeError);
+    expect(() => dimensionOfRule("ui:made-up-rule")).toThrow(RangeError);
   });
 });
 
@@ -340,7 +347,7 @@ describe("parseScoreCard", () => {
     expect(res).toEqual({ ok: true, card });
   });
 
-  it("rule 写了不能引用的东西时 ok 是 false，原因里点出是第几条发现", () => {
+  it("rule 写了不能引用的东西或未注册的 ui:* 时 ok 是 false，原因里点出是第几条发现", () => {
     const bad = makeCard({
       findings: [makeFinding("S1", "P3"), makeFinding("made-up-rule", "P2")],
     });
@@ -350,6 +357,20 @@ describe("parseScoreCard", () => {
       expect(res.reason).toMatch(/第\s*2\s*条|findings\[1\]/);
       expect(res.reason).toContain("rule");
     }
+
+    const unknownUiRule = makeCard({
+      findings: [makeFinding("ui:nonexistent-contract-rule", "P1")],
+    });
+    const uiRes = parseScoreCard(JSON.stringify(unknownUiRule));
+    expect(uiRes.ok).toBe(false);
+    if (!uiRes.ok) {
+      expect(uiRes.reason).toContain("rule");
+    }
+
+    const validUiRule = makeCard({
+      findings: [makeFinding("ui:solid-opaque-states", "P1")],
+    });
+    expect(parseScoreCard(JSON.stringify(validUiRule))).toEqual({ ok: true, card: validUiRule });
   });
 
   it("发现超过 MAX_FINDINGS_PER_CARD 条时 ok 是 false", () => {

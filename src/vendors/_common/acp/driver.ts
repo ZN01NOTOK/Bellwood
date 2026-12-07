@@ -17,9 +17,8 @@ import {
 import { signalChild } from "../../../daemon/driver/process.ts";
 import { readonlySandboxUnavailableError } from "../../../daemon/driver/kernel-readonly.ts";
 import {
+  prepareReadonlyOsSandbox,
   spawnInWriteScope,
-  win32MxcReadonlyAvailable,
-  wrapInReadonlyOsSandbox,
   type ReadonlyEnforcementMode,
   type ReadonlySandboxInput,
   type ScopedSpawn,
@@ -84,11 +83,15 @@ function acpStartupFailure(vendor: AcpDriverConfig["vendor"], outcome: Extract<S
 }
 
 
+function sameArgs(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
 export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, AcpSessionState> {
   readonly #config: AcpDriverConfig;
   readonly #executablePath: string | (() => string);
   readonly #platform: NodeJS.Platform;
-  readonly #readonlySpawn: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
+  readonly #customReadonlySpawn?: (base: SpawnCommand, input: ReadonlySandboxInput) => ScopedSpawn;
   readonly #host: AcpDriverHost;
 
   constructor(config: AcpDriverConfig, options: AcpDriverOptions) {
@@ -107,9 +110,7 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     this.#host = this.#createHost();
     this.#executablePath = executablePath;
     this.#platform = platform ?? process.platform;
-    this.#readonlySpawn =
-      readonlySpawn ??
-      ((base, input) => wrapInReadonlyOsSandbox(base, input, this.#platform, { allowWin32FusaFallback: true }));
+    this.#customReadonlySpawn = readonlySpawn;
   }
 
   #resolveExecutablePath(): string {
@@ -538,14 +539,22 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     throw acpStartupFailure(this.vendor, outcome);
   }
 
+  #resolveLaunchArgs(launchCtx: AcpLaunchContext): string[] {
+    const raw =
+      typeof this.#config.launchArgs === "function"
+        ? [...this.#config.launchArgs(launchCtx)]
+        : [...this.#config.launchArgs];
+    return [...checklistLaunchArgs(vendorSpec(this.vendor)), ...raw];
+  }
+
   async #wrapLaunch(
     st: AcpSessionState,
     launchCtx: AcpLaunchContext,
-    rawLaunchArgs: string[],
   ): Promise<{ spawnCmd: string; spawnArgs: string[]; extraEnv: Record<string, string>; readonlyMode?: ReadonlyEnforcementMode }> {
     const { files, executablePath: exePath } = launchCtx;
-    const extraEnv: Record<string, string> = { ...files.env, ...(this.#config.launchEnv?.(launchCtx) ?? {}) };
     if (!files.readonly) {
+      const rawLaunchArgs = this.#resolveLaunchArgs(launchCtx);
+      const extraEnv: Record<string, string> = { ...files.env, ...(this.#config.launchEnv?.(launchCtx) ?? {}) };
       const scoped = spawnInWriteScope(
         this.vendor,
         { command: exePath, args: rawLaunchArgs },
@@ -558,14 +567,38 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
     }
     const { input } = await buildAcpReadonlySandboxInput(this.#config.readonlySandbox, launchCtx, files.readonly, files.tmpDir);
     const ownOffArgs = vendorSpec(this.vendor).capabilities.ownSandboxOffArgs ?? [];
-    const wrapped = this.#readonlySpawn(
-      { command: exePath, args: prependMissingArgs(ownOffArgs, rawLaunchArgs) },
-      input,
-    );
-    if (!wrapped.osSandboxed) {
-      throw readonlySandboxUnavailableError(this.vendor, this.#platform, { fusaFallback: true });
+    const buildWrappedInputArgs = () => prependMissingArgs(ownOffArgs, this.#resolveLaunchArgs(launchCtx));
+
+    let wrapped: ScopedSpawn;
+    let effectiveReadonlyMode: ReadonlyEnforcementMode | undefined;
+    if (this.#customReadonlySpawn === undefined) {
+      const prepared = prepareReadonlyOsSandbox(input, this.#platform, { allowWin32FusaFallback: true });
+      if (!prepared.osSandboxed) {
+        throw readonlySandboxUnavailableError(this.vendor, this.#platform, { fusaFallback: true });
+      }
+      effectiveReadonlyMode = prepared.readonlyMode ?? (this.#platform === "win32" ? undefined : "native");
+      if (effectiveReadonlyMode !== undefined) launchCtx.readonlyMode = effectiveReadonlyMode;
+      wrapped = prepared.wrap({ command: exePath, args: buildWrappedInputArgs() });
+    } else {
+      const initialArgs = buildWrappedInputArgs();
+      wrapped = this.#customReadonlySpawn({ command: exePath, args: initialArgs }, input);
+      if (!wrapped.osSandboxed) {
+        throw readonlySandboxUnavailableError(this.vendor, this.#platform, { fusaFallback: true });
+      }
+      effectiveReadonlyMode = wrapped.readonlyMode ?? (this.#platform === "win32" ? undefined : "native");
+      if (effectiveReadonlyMode !== undefined) launchCtx.readonlyMode = effectiveReadonlyMode;
+      if (wrapped.readonlyMode !== undefined && typeof this.#config.launchArgs === "function") {
+        const finalArgs = buildWrappedInputArgs();
+        if (!sameArgs(initialArgs, finalArgs)) {
+          wrapped = this.#customReadonlySpawn({ command: exePath, args: finalArgs }, input);
+          if (!wrapped.osSandboxed) {
+            throw readonlySandboxUnavailableError(this.vendor, this.#platform, { fusaFallback: true });
+          }
+        }
+      }
     }
-    const effectiveReadonlyMode = wrapped.readonlyMode ?? launchCtx.readonlyMode;
+
+    const extraEnv: Record<string, string> = { ...files.env, ...(this.#config.launchEnv?.(launchCtx) ?? {}) };
     extraEnv.TMPDIR = input.tmpDir;
     if (this.#platform === "win32") {
       extraEnv.TEMP = input.tmpDir;
@@ -582,28 +615,13 @@ export class AcpSessionDriver extends VendorSessionDriver<AcpProc, AcpBatch, Acp
   async #spawn(st: AcpSessionState, resume: boolean, prepared: LaunchFiles | null): Promise<AcpProc> {
     const { row, files } = await this.resolveLaunchFiles(st, prepared);
     const exePath = this.#resolveExecutablePath();
-    const initialReadonlyMode: ReadonlyEnforcementMode | undefined =
-      files.readonly === undefined
-        ? undefined
-        : this.#platform === "win32"
-          ? (win32MxcReadonlyAvailable() ? "mxc" : "fusa_fallback")
-          : "native";
     const launchCtx: AcpLaunchContext = {
       row,
       files,
       resume,
       executablePath: exePath,
-      ...(initialReadonlyMode === undefined ? {} : { readonlyMode: initialReadonlyMode }),
     };
-    const rawLaunchArgs =
-      typeof this.#config.launchArgs === "function"
-        ? [...this.#config.launchArgs(launchCtx)]
-        : [...this.#config.launchArgs];
-    const { spawnCmd, spawnArgs, extraEnv, readonlyMode } = await this.#wrapLaunch(
-      st,
-      launchCtx,
-      [...checklistLaunchArgs(vendorSpec(this.vendor)), ...rawLaunchArgs],
-    );
+    const { spawnCmd, spawnArgs, extraEnv, readonlyMode } = await this.#wrapLaunch(st, launchCtx);
     if (readonlyMode !== undefined) launchCtx.readonlyMode = readonlyMode;
     this.assertRunning();
     this.assertNotEnded(st);

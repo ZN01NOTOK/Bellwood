@@ -343,6 +343,7 @@ writeLog({
   env: {
     HUB_TOKEN: process.env.HUB_TOKEN,
     HUB_SESSION_GRANT: process.env.HUB_SESSION_GRANT,
+    KIMI_CODE_HOME: process.env.KIMI_CODE_HOME,
   },
 });
 

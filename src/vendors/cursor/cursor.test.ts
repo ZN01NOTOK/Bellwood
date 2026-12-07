@@ -9,7 +9,7 @@ import { readJsonLog } from "../../../test/append-log.ts";
 import { buildWritePidFileSnippet, readPidFile } from "../../../test/pid-file.ts";
 import { isAlive, waitForExit } from "../../daemon/driver/process.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
-import type { ReadonlySandboxInput, SpawnCommand } from "../../daemon/driver/write-scope.ts";
+import { registerWin32MxcReadonlyProvider, type ReadonlySandboxInput, type SpawnCommand } from "../../daemon/driver/write-scope.ts";
 import { buildSetupEnv } from "../../daemon/setup/index.ts";
 import {
   EMPTY_TOKEN_USAGE,
@@ -410,6 +410,7 @@ describe("cursor driver：ACP 常驻会话、阻塞扩展拦截、session/load �
     readonlyWorker?: boolean;
     readonlySecretPaths?: string[];
     readonlySpawn?: AcpDriverOptions["readonlySpawn"];
+    platform?: AcpDriverOptions["platform"];
   } = {}) {
     const cwd = join(dir, "workspace");
     const homeDir = join(dir, "home");
@@ -507,6 +508,7 @@ child.on("exit", (code, sig) => {
       prepareLaunch,
       log: () => {},
       ...(options.readonlySpawn ? { readonlySpawn: options.readonlySpawn } : {}),
+      ...(options.platform ? { platform: options.platform } : {}),
     });
     activeDrivers.push(driver);
 
@@ -553,6 +555,26 @@ child.on("exit", (code, sig) => {
     expect(
       isFusaCursorAcpCommand(`bwrap --ro-bind / / --bind /tmp/x /tmp/x -- ${exe} --sandbox disabled --trust --approve-mcps acp`, exe),
     ).toBe(true);
+    // Windows fusa_fallback: drops --approve-mcps while retaining --sandbox disabled --trust acp
+    const winExe = "C:\\Users\\u\\AppData\\Local\\cursor-agent\\cursor-agent.cmd";
+    expect(
+      isFusaCursorAcpCommand(
+        `fusa-run.exe --sandbox worker --state-dir C:\\data\\state --worker readonly -- ${winExe} --sandbox disabled --trust acp`,
+        winExe,
+      ),
+    ).toBe(true);
+    expect(
+      isFusaCursorAcpCommand(
+        `"C:\\Program Files\\cursor\\cursor-agent.exe" --sandbox disabled --trust acp`,
+        "C:\\Program Files\\cursor\\cursor-agent.exe",
+      ),
+    ).toBe(true);
+    expect(
+      isFusaCursorAcpCommand(`${exe} --use-system-ca ${node}/index.js --sandbox disabled --trust acp`, exe),
+    ).toBe(true);
+    expect(
+      isFusaCursorAcpCommand(`fusa-run.exe --sandbox worker -- ${winExe} --trust acp`, winExe),
+    ).toBe(false);
     // 用户在终端或 IDE 里跑的
     expect(isFusaCursorAcpCommand(`${exe} --use-system-ca ${node}/index.js acp`, exe)).toBe(false);
     expect(isFusaCursorAcpCommand(`${exe} --use-system-ca ${node}/index.js --trust acp`, exe)).toBe(false);
@@ -845,9 +867,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const ended = await h.waitForTurnEnd(1);
       expect(ended.ok).toBe(true);
 
-      // Readonly launch drops --approve-mcps and places --sandbox disabled before --trust acp.
+      // Non-fallback readonly launch keeps --approve-mcps (zero arg drift) and places --sandbox disabled before --trust.
       expect(capturedBase).not.toBeNull();
-      expect(capturedBase!.args).toEqual(["--sandbox", "disabled", "--trust", "acp"]);
+      expect(capturedBase!.args).toEqual(["--sandbox", "disabled", "--trust", "--approve-mcps", "acp"]);
       // ~/.cursor 在沙箱里只读，cursor-agent 启动就要写 projects/：起进程前先建好并放行，配置文件不放行
       expect(capturedInput).not.toBeNull();
       expect(capturedInput!.writableDirs).toEqual(expect.arrayContaining(runtimeDirs));
@@ -871,6 +893,47 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } finally {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;
+    }
+  });
+
+  it("Windows fusa_fallback: drops --approve-mcps even when global win32MxcReadonlyAvailable()=true, while Win+MXC keeps --approve-mcps", async () => {
+    registerWin32MxcReadonlyProvider({
+      available: () => true,
+      wrapReadonly: (base) => base,
+    });
+    try {
+      const fallback = setupHarness({
+        readonlyWorker: true,
+        platform: "win32",
+        readonlySpawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const }),
+        script: { turns: [{ textChunks: ["cursor-fb-ok"] }] },
+      });
+      await fallback.driver.send(1, { messageIds: [1], source: "user", text: "fb check" });
+      expect((await fallback.waitForTurnEnd(1)).ok).toBe(true);
+      expect(fallback.logs().find((e) => e.event === "spawn")?.argv).toEqual([
+        "--sandbox",
+        "disabled",
+        "--trust",
+        "acp",
+      ]);
+
+      const mxc = setupHarness({
+        readonlyWorker: true,
+        platform: "win32",
+        readonlySpawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "mxc" as const }),
+        script: { turns: [{ textChunks: ["cursor-mxc-ok"] }] },
+      });
+      await mxc.driver.send(1, { messageIds: [2], source: "user", text: "mxc check" });
+      expect((await mxc.waitForTurnEnd(1)).ok).toBe(true);
+      expect(mxc.logs().filter((e) => e.event === "spawn").at(-1)?.argv).toEqual([
+        "--sandbox",
+        "disabled",
+        "--trust",
+        "--approve-mcps",
+        "acp",
+      ]);
+    } finally {
+      registerWin32MxcReadonlyProvider(null);
     }
   });
 

@@ -1,10 +1,12 @@
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { LRUCache } from "lru-cache";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { classifyTurnErrorMessage } from "../../daemon/driver/base-driver.ts";
-import type { Driver } from "../../shared/index.ts";
+import { normalizePathForComparison } from "../../daemon/platform/index.ts";
+import type { Driver, ReadonlyPolicy } from "../../shared/index.ts";
 import {
   createAcpDriver,
   flattenConfigSelectOptions,
@@ -13,6 +15,19 @@ import {
   type AcpPermissionDecisionContext,
   type AcpPromptOutcomeCheck,
 } from "../_common/acp/index.ts";
+import {
+  canonicalEntryPath,
+  isBlockedStageTarget,
+  isSafeWritableSessionDir,
+  linkDirectoryWithoutCopySync,
+  matchesSecretGlob,
+  pathLibFor,
+  readBoundedRegularFileSync,
+  realpathOrSelf,
+  realpathWithMissingTail,
+  trimSlash,
+  type SessionDirBoundaryContext,
+} from "../_common/readonly-stage.ts";
 import {
   KIMI_FALLBACK_CONFIG_MAX_BYTES,
   KIMI_FALLBACK_HOMES_CACHE_MAX,
@@ -26,7 +41,7 @@ import {
   KIMI_WIRE_TAIL_BYTES,
 } from "./limits.ts";
 import { resolveKimiHome } from "./paths.ts";
-import { KIMI_HOME_ENV } from "./spec.ts";
+import { KIMI_HOME_ENV, KIMI_HOME_REL } from "./spec.ts";
 import { mergeEnvCaseAware } from "../../shared/paths.ts";
 
 const LAUNCH_ARGS = ["acp"] as const;
@@ -142,12 +157,67 @@ function findKimiWireInHomes(kimiHomes: readonly string[], sessionId: string): s
   return null;
 }
 
-function copyBoundedRegularFile(src: string, dest: string): void {
+function copySafeKimiRegularFile(input: {
+  srcPath: string;
+  destPath: string;
+  policy: ReadonlyPolicy;
+  excludedSelfKeys: ReadonlySet<string>;
+  platform: NodeJS.Platform;
+}): void {
+  const { srcPath, destPath, policy, excludedSelfKeys, platform } = input;
+  const lst = lstatSync(srcPath, { throwIfNoEntry: false });
+  if (lst === undefined || lst.isSymbolicLink() || !lst.isFile()) return;
+  if (matchesSecretGlob(srcPath, policy.secretGlobs)) return;
+  let realTarget: string;
   try {
-    const st = statSync(src);
-    if (!st.isFile() || st.size > KIMI_FALLBACK_CONFIG_MAX_BYTES) return;
-    writeFileSync(dest, readFileSync(src), { mode: 0o600 });
+    realTarget = realpathSync.native(srcPath);
   } catch {
+    return;
+  }
+  if (isBlockedStageTarget(realTarget, policy, excludedSelfKeys)) return;
+  const content = readBoundedRegularFileSync(srcPath, KIMI_FALLBACK_CONFIG_MAX_BYTES, { platform });
+  if (content === null) return;
+  writeFileSync(destPath, content, { mode: 0o600 });
+}
+
+function resolveSafeKimiSessionsDir(
+  sourceKimiHome: string,
+  defaultKimiHome: string,
+  stagePolicy: ReadonlyPolicy,
+  blockedWriteDirs: readonly string[],
+  platform: NodeJS.Platform,
+): string | null {
+  const pathLib = pathLibFor(sourceKimiHome, platform);
+  const candidate = pathLib.join(sourceKimiHome, "sessions");
+  const existing = lstatSync(candidate, { throwIfNoEntry: false });
+  if (existing !== undefined && (existing.isSymbolicLink() || !existing.isDirectory())) return null;
+  const resolveReal = (p: string) => realpathWithMissingTail(p, pathLib);
+  const boundaryCtx: SessionDirBoundaryContext = {
+    policy: stagePolicy,
+    configDirs: [sourceKimiHome, defaultKimiHome],
+    blockedWriteDirs,
+    extraSecretPaths: [
+      pathLib.join(sourceKimiHome, "config.toml"),
+      pathLib.join(sourceKimiHome, "credentials"),
+      pathLib.join(sourceKimiHome, "credentials", "mcp"),
+      pathLib.join(sourceKimiHome, "mcp.json"),
+      pathLib.join(sourceKimiHome, "plugins"),
+    ],
+    real: resolveReal,
+    platform,
+  };
+  if (!isSafeWritableSessionDir(candidate, boundaryCtx)) return null;
+  const realCandidate = trimSlash(resolveReal(candidate));
+  if (!isSafeWritableSessionDir(realCandidate, boundaryCtx)) return null;
+  if (existing !== undefined) return realCandidate;
+  try {
+    mkdirSync(realCandidate, { recursive: true, mode: 0o700 });
+    const created = lstatSync(realCandidate, { throwIfNoEntry: false });
+    if (created === undefined || created.isSymbolicLink() || !created.isDirectory()) return null;
+    const createdReal = trimSlash(realpathOrSelf(realCandidate));
+    return isSafeWritableSessionDir(createdReal, boundaryCtx) ? createdReal : null;
+  } catch {
+    return null;
   }
 }
 
@@ -155,6 +225,9 @@ function copyBoundedRegularFile(src: string, dest: string): void {
 export function prepareKimiReadonlyFallbackHome(input: {
   sourceKimiHome: string;
   tmpDir: string;
+  policy: ReadonlyPolicy;
+  homeDir?: string;
+  blockedWriteDirs?: readonly string[];
   platform?: NodeJS.Platform;
 }): string {
   const platform = input.platform ?? process.platform;
@@ -162,23 +235,95 @@ export function prepareKimiReadonlyFallbackHome(input: {
   if (!lstatSync(privateTmp).isDirectory()) {
     throw new Error(`Session tmpDir is not a directory: ${privateTmp}`);
   }
-  const stagedDir = join(privateTmp, "kimi-ro-home");
-  rmSync(stagedDir, { recursive: true, force: true });
-  mkdirSync(stagedDir, { recursive: true, mode: 0o700 });
+  // Fresh O_CREAT|O_EXCL directory per launch prevents planted-symlink overwrites and preserves prior sessions across respawns.
+  const stagedDir = mkdtempSync(join(privateTmp, "kimi-ro-home-"));
   if (platform !== "win32") chmodSync(stagedDir, 0o700);
   for (const sub of READONLY_RUNTIME_SUBDIRS) {
+    if (sub === "sessions") continue;
     mkdirSync(join(stagedDir, sub), { recursive: true, mode: 0o700 });
   }
-  copyBoundedRegularFile(join(input.sourceKimiHome, "config.toml"), join(stagedDir, "config.toml"));
-  const srcCreds = join(input.sourceKimiHome, "credentials");
+  const createLocalSessions = () => mkdirSync(join(stagedDir, "sessions"), { recursive: true, mode: 0o700 });
+
+  let realSourceHome: string;
   try {
-    const entries = readdirSync(srcCreds, { withFileTypes: true }).slice(0, KIMI_MAX_CREDENTIAL_ENTRIES);
-    for (const entry of entries) {
-      if (entry.name.toLowerCase() === "mcp") continue;
-      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
-      copyBoundedRegularFile(join(srcCreds, entry.name), join(stagedDir, "credentials", entry.name));
+    realSourceHome = realpathSync.native(input.sourceKimiHome);
+    if (!statSync(realSourceHome).isDirectory()) {
+      createLocalSessions();
+      return stagedDir;
     }
   } catch {
+    createLocalSessions();
+    return stagedDir;
+  }
+
+  const defaultKimiHome = join(realpathOrSelf(input.homeDir ?? homedir()), KIMI_HOME_REL);
+  const stagePolicy: ReadonlyPolicy = {
+    ...input.policy,
+    secretPaths: [
+      ...new Set([
+        ...input.policy.secretPaths,
+        join(realSourceHome, "credentials", "mcp"),
+        join(realSourceHome, "mcp.json"),
+        join(realSourceHome, "plugins"),
+        join(realSourceHome, "plugins", "installed.json"),
+      ]),
+    ],
+  };
+
+  if (isBlockedStageTarget(realSourceHome, stagePolicy, new Set())) {
+    createLocalSessions();
+    return stagedDir;
+  }
+
+  const safeSessions = resolveSafeKimiSessionsDir(
+    realSourceHome,
+    defaultKimiHome,
+    stagePolicy,
+    input.blockedWriteDirs ?? [],
+    platform,
+  );
+  if (safeSessions === null || !linkDirectoryWithoutCopySync(safeSessions, join(stagedDir, "sessions"), platform)) {
+    createLocalSessions();
+  }
+
+  const configPath = join(realSourceHome, "config.toml");
+  const configExclusions = new Set([
+    normalizePathForComparison(canonicalEntryPath(configPath, platform)),
+    normalizePathForComparison(canonicalEntryPath(join(defaultKimiHome, "config.toml"), platform)),
+  ]);
+  copySafeKimiRegularFile({
+    srcPath: configPath,
+    destPath: join(stagedDir, "config.toml"),
+    policy: stagePolicy,
+    excludedSelfKeys: configExclusions,
+    platform,
+  });
+
+  const srcCreds = join(realSourceHome, "credentials");
+  const credsLstat = lstatSync(srcCreds, { throwIfNoEntry: false });
+  if (credsLstat !== undefined && !credsLstat.isSymbolicLink() && credsLstat.isDirectory()) {
+    const credDirExclusions = new Set([
+      normalizePathForComparison(canonicalEntryPath(srcCreds, platform)),
+      normalizePathForComparison(canonicalEntryPath(join(defaultKimiHome, "credentials"), platform)),
+    ]);
+    const realSrcCreds = realpathOrSelf(srcCreds);
+    if (!isBlockedStageTarget(realSrcCreds, stagePolicy, credDirExclusions)) {
+      try {
+        const entries = readdirSync(srcCreds, { withFileTypes: true }).slice(0, KIMI_MAX_CREDENTIAL_ENTRIES);
+        for (const entry of entries) {
+          if (entry.name.toLowerCase() === "mcp") continue;
+          if (!entry.isFile()) continue;
+          copySafeKimiRegularFile({
+            srcPath: join(srcCreds, entry.name),
+            destPath: join(stagedDir, "credentials", entry.name),
+            policy: stagePolicy,
+            excludedSelfKeys: credDirExclusions,
+            platform,
+          });
+        }
+      } catch {
+      }
+    }
   }
   return stagedDir;
 }
@@ -248,6 +393,8 @@ export function createKimiDriver(options: AcpDriverOptions): Driver {
         const staged = prepareKimiReadonlyFallbackHome({
           sourceKimiHome: resolveKimiHome(undefined, resolveEnv()),
           tmpDir: ctx.files.tmpDir,
+          policy: ctx.files.readonly,
+          blockedWriteDirs: [ctx.row.cwd, ...ctx.row.addDirs],
           platform,
         });
         stagedFallbackHomes.set(staged, true);

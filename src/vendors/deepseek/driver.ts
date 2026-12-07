@@ -430,9 +430,12 @@ export function createDeepSeekDriver(options: AcpDriverOptions): Driver {
     readonlySandbox: {
       writableDirs: (homeDir, _cwd, launch) => {
         const dshHome = dshHomeOf(homeDir);
-        const dirs = DEEPSEEK_READONLY_RUNTIME_SUBDIRS.map((sub) => join(dshHome, sub));
+        const dirs = [
+          ...DEEPSEEK_READONLY_RUNTIME_SUBDIRS.map((sub) => join(dshHome, sub)),
+          deepSeekReadonlyStateDirOf(launch.files),
+        ];
         for (const dir of dirs) mkdirSync(dir, { recursive: true, mode: 0o700 });
-        return [...dirs, deepSeekReadonlyStateDirOf(launch.files)];
+        return dirs;
       },
       writableFileGlobs: (homeDir) => DEEPSEEK_READONLY_RUNTIME_FILES.map((f) => join(dshHomeOf(homeDir), f)),
       readableFiles: (homeDir) => DEEPSEEK_SELF_CREDENTIAL_FILES.map((f) => join(dshHomeOf(homeDir), f)),

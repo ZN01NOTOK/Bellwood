@@ -810,22 +810,33 @@ export function wrapInOsSandbox(
   return { ...backend.wrap(base, scope, options), osSandboxed: true };
 }
 
-export function wrapInReadonlyOsSandbox(
-  base: SpawnCommand,
+export type PreparedReadonlyOsSandbox =
+  | { readonly osSandboxed: false }
+  | {
+      readonly osSandboxed: true;
+      readonly readonlyMode?: ReadonlyEnforcementMode;
+      wrap(base: SpawnCommand): ScopedSpawn;
+    };
+
+export function prepareReadonlyOsSandbox(
   input: ReadonlySandboxInput,
   platform: NodeJS.Platform = process.platform,
   options?: OsSandboxWrapOptions,
-): ScopedSpawn {
+): PreparedReadonlyOsSandbox {
   const backend = OS_SANDBOX_BACKENDS[platform];
   const isAvailable = options?.available ?? (backend ? backend.available() : false);
-  if (!backend || !isAvailable) return { ...base, osSandboxed: false };
+  if (!backend || !isAvailable) return { osSandboxed: false };
   if (platform === "win32") {
     const mxc = activeWin32MxcProvider(options);
     if (mxc && win32MxcReadonlyAvailable(options)) {
       return {
-        ...mxc.wrapReadonly(base, input, options),
         osSandboxed: true,
         readonlyMode: "mxc",
+        wrap: (base) => ({
+          ...mxc.wrapReadonly(base, input, options),
+          osSandboxed: true,
+          readonlyMode: "mxc",
+        }),
       };
     }
     if (options?.allowWin32FusaFallback === true) {
@@ -839,19 +850,36 @@ export function wrapInReadonlyOsSandbox(
         readScope: input.dataDirScope ?? dataDirReadScope({ dataDir }),
       };
       return {
-        ...win32WorkerSandboxArgs(base, fallbackScope, {
-          ...options,
-          stateDir,
-          // Always pin a dedicated non-writable SID so readonly sessions never share the "main" Worker SID.
-          workerId: "readonly",
-        }),
         osSandboxed: true,
         readonlyMode: "fusa_fallback",
+        wrap: (base) => ({
+          ...win32WorkerSandboxArgs(base, fallbackScope, {
+            ...options,
+            stateDir,
+            // Always pin a dedicated non-writable SID so readonly sessions never share the "main" Worker SID.
+            workerId: "readonly",
+          }),
+          osSandboxed: true,
+          readonlyMode: "fusa_fallback",
+        }),
       };
     }
-    return { ...base, osSandboxed: false };
+    return { osSandboxed: false };
   }
-  return { ...backend.wrapReadonly(base, input, options), osSandboxed: true };
+  return {
+    osSandboxed: true,
+    wrap: (base) => ({ ...backend.wrapReadonly(base, input, options), osSandboxed: true }),
+  };
+}
+
+export function wrapInReadonlyOsSandbox(
+  base: SpawnCommand,
+  input: ReadonlySandboxInput,
+  platform: NodeJS.Platform = process.platform,
+  options?: OsSandboxWrapOptions,
+): ScopedSpawn {
+  const prepared = prepareReadonlyOsSandbox(input, platform, options);
+  return prepared.osSandboxed ? prepared.wrap(base) : { ...base, osSandboxed: false };
 }
 
 function osSandboxEnforcer(ownSandboxOffArgs: readonly string[] = []): WriteScopeEnforcer {

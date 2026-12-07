@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,8 +6,8 @@ import type { RequestPermissionRequest, SessionConfigOption } from "@agentclient
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readJsonLog } from "../../../test/append-log.ts";
 import { MemorySessionStore } from "../../daemon/driver/test-helpers.ts";
-import type { ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
-import { EMPTY_TOKEN_USAGE, buildReadonlyPolicy, type AgentSessionRow, type Driver, type DriverEvent, type ReadonlyPolicy } from "../../shared/index.ts";
+import { registerWin32MxcReadonlyProvider, type ReadonlySandboxInput } from "../../daemon/driver/write-scope.ts";
+import { EMPTY_TOKEN_USAGE, buildReadonlyPolicy, dataDirReadScope, type AgentSessionRow, type Driver, type DriverEvent, type ReadonlyPolicy } from "../../shared/index.ts";
 import { writeExecutableNodeScript } from "../../../test/fake-cli-shim.ts";
 import type { FakeAcpLogEntry, FakeAcpScript } from "../_common/acp/fixtures/fake-acp-agent.ts";
 import type { AcpDriverOptions } from "../_common/acp/index.ts";
@@ -388,7 +388,14 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
     writeFileSync(join(sourceHome, "mcp.json"), '{"mcpServers":{"x":{}}}');
     writeFileSync(join(sourceHome, "plugins", "installed.json"), '{"plugins":["bad"]}');
 
-    const staged = prepareKimiReadonlyFallbackHome({ sourceKimiHome: sourceHome, tmpDir: tmpStage, platform: "win32" });
+    const policy = buildReadonlyPolicy({ homeDir: join(dir, "home"), stateDir: join(dir, "state"), env: { KIMI_CODE_HOME: sourceHome } });
+    const staged = prepareKimiReadonlyFallbackHome({
+      sourceKimiHome: sourceHome,
+      tmpDir: tmpStage,
+      policy,
+      homeDir: join(dir, "home"),
+      platform: "win32",
+    });
     expect(existsSync(join(staged, "config.toml"))).toBe(true);
     expect(existsSync(join(staged, "credentials", "kimi-code.json"))).toBe(true);
     expect(existsSync(join(staged, "mcp.json"))).toBe(false);
@@ -397,7 +404,6 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
 
     expect(KIMI_WRITE_TOOL_NAMES).toEqual(expect.arrayContaining(["Write", "Edit", "WriteFile", "StrReplaceFile", "Agent"]));
 
-    const policy = buildReadonlyPolicy({ homeDir: join(dir, "home"), stateDir: join(dir, "state"), env: { KIMI_CODE_HOME: sourceHome } });
     const h = harness(
       {
         modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "yolo", name: "YOLO" }] },
@@ -430,5 +436,138 @@ child.on("exit", (code) => process.exit(code ?? 0));`,
       "k-write": "reject-once",
       "k-agent": "reject-once",
     });
+  });
+
+  it("prepareKimiReadonlyFallbackHome blocks state/ symlinks, credentials/mcp symlinks, hardlinks (nlink > 1), secretGlobs, and preserves sessions across restarts via mkdtempSync", () => {
+    const homeDir = join(dir, "home");
+    const dataDir = join(dir, "data");
+    const stateDir = join(dataDir, "state");
+    const sourceHome = join(homeDir, ".kimi-code");
+    const tmpStage = join(dir, "kimi-ro-tmp");
+    mkdirSync(join(sourceHome, "credentials", "mcp"), { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
+    mkdirSync(tmpStage, { recursive: true });
+
+    const uiToken = join(stateDir, "ui-token");
+    const hardlinkedEnv = join(stateDir, "hardlinked.env");
+    writeFileSync(uiToken, "TOP_SECRET_UI_TOKEN");
+    writeFileSync(hardlinkedEnv, "DB_SECRET=123");
+    writeFileSync(join(sourceHome, "config.toml"), "default_model = 'k2'\n");
+    writeFileSync(join(sourceHome, "credentials", "kimi-code.json"), '{"token":"ok"}');
+    writeFileSync(join(sourceHome, "credentials", "mcp", "oauth.json"), '{"oauth":"secret"}');
+    writeFileSync(join(sourceHome, "credentials", ".env"), "SECRET_ENV=1");
+    writeFileSync(join(sourceHome, "credentials", "id_rsa"), "PRIVATE_KEY");
+    writeFileSync(join(sourceHome, "credentials", "cert.pem"), "PEM_SECRET");
+
+    symlinkSync(uiToken, join(sourceHome, "credentials", "state-leak.json"));
+    symlinkSync(join(sourceHome, "credentials", "mcp", "oauth.json"), join(sourceHome, "credentials", "mcp-leak.json"));
+    linkSync(hardlinkedEnv, join(sourceHome, "credentials", "hardlinked.json"));
+
+    const launchDir = join(stateDir, "launch", "99");
+    mkdirSync(launchDir, { recursive: true });
+    const policy = buildReadonlyPolicy({
+      homeDir,
+      stateDir,
+      dataDirScope: dataDirReadScope({ dataDir, launchDir }),
+      protectedRoots: [dataDir],
+      env: { KIMI_CODE_HOME: sourceHome },
+    });
+
+    const staged1 = prepareKimiReadonlyFallbackHome({
+      sourceKimiHome: sourceHome,
+      tmpDir: tmpStage,
+      policy,
+      homeDir,
+    });
+    expect(existsSync(join(staged1, "config.toml"))).toBe(true);
+    expect(existsSync(join(staged1, "credentials", "kimi-code.json"))).toBe(true);
+    expect(existsSync(join(staged1, "credentials", "state-leak.json"))).toBe(false);
+    expect(existsSync(join(staged1, "credentials", "mcp-leak.json"))).toBe(false);
+    expect(existsSync(join(staged1, "credentials", "hardlinked.json"))).toBe(false);
+    expect(existsSync(join(staged1, "credentials", ".env"))).toBe(false);
+    expect(existsSync(join(staged1, "credentials", "id_rsa"))).toBe(false);
+    expect(existsSync(join(staged1, "credentials", "cert.pem"))).toBe(false);
+
+    const sessionWire = join(staged1, "sessions", "ws1", SESSION_ID, "agents", "main", "wire.jsonl");
+    mkdirSync(dirname(sessionWire), { recursive: true });
+    writeFileSync(sessionWire, completedTurn(1));
+
+    const staged2 = prepareKimiReadonlyFallbackHome({
+      sourceKimiHome: sourceHome,
+      tmpDir: tmpStage,
+      policy,
+      homeDir,
+    });
+    expect(staged2).not.toBe(staged1);
+    expect(existsSync(sessionWire)).toBe(true);
+    expect(readFileSync(join(staged2, "sessions", "ws1", SESSION_ID, "agents", "main", "wire.jsonl"), "utf8")).toBe(completedTurn(1));
+    expect(lstatSync(join(staged2, "config.toml")).isSymbolicLink()).toBe(false);
+
+    // Symlinked config.toml, symlinked credentials/, and symlinked sessions/ -> stateDir are all blocked.
+    const hostileHome = join(homeDir, "hostile-kimi");
+    mkdirSync(hostileHome, { recursive: true });
+    symlinkSync(uiToken, join(hostileHome, "config.toml"));
+    symlinkSync(stateDir, join(hostileHome, "credentials"));
+    symlinkSync(stateDir, join(hostileHome, "sessions"));
+    const hostileStaged = prepareKimiReadonlyFallbackHome({
+      sourceKimiHome: hostileHome,
+      tmpDir: tmpStage,
+      policy,
+      homeDir,
+    });
+    expect(existsSync(join(hostileStaged, "config.toml"))).toBe(false);
+    expect(existsSync(join(hostileStaged, "credentials", "ui-token"))).toBe(false);
+    expect(lstatSync(join(hostileStaged, "sessions")).isSymbolicLink()).toBe(false);
+    expect(existsSync(join(hostileStaged, "sessions", "ui-token"))).toBe(false);
+
+    // Hardlinked config.toml is also rejected.
+    const hardlinkHome = join(homeDir, "hardlink-kimi");
+    mkdirSync(hardlinkHome, { recursive: true });
+    linkSync(uiToken, join(hardlinkHome, "config.toml"));
+    const hardlinkStaged = prepareKimiReadonlyFallbackHome({
+      sourceKimiHome: hardlinkHome,
+      tmpDir: tmpStage,
+      policy,
+      homeDir,
+    });
+    expect(existsSync(join(hardlinkStaged, "config.toml"))).toBe(false);
+  });
+
+  it("Windows fusa_fallback: stages isolated KIMI_CODE_HOME even when global win32MxcReadonlyAvailable() returns true", async () => {
+    const sourceHome = join(dir, "kimi-mxc-drift-src");
+    mkdirSync(join(sourceHome, "credentials", "mcp"), { recursive: true });
+    writeFileSync(join(sourceHome, "config.toml"), "default_model = 'k2'\n");
+    writeFileSync(join(sourceHome, "credentials", "kimi-code.json"), '{"token":"ok"}');
+    writeFileSync(join(sourceHome, "mcp.json"), '{"mcpServers":{"x":{}}}');
+
+    registerWin32MxcReadonlyProvider({
+      available: () => true,
+      wrapReadonly: (base) => base,
+    });
+    try {
+      const policy = buildReadonlyPolicy({ homeDir: join(dir, "home"), stateDir: join(dir, "state"), env: { KIMI_CODE_HOME: sourceHome } });
+      const h = harness(
+        {
+          modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }, { id: "yolo", name: "YOLO" }] },
+          turns: [{ textChunks: ["kimi-no-preguess-ok"] }],
+        },
+        sourceHome,
+        {
+          policy,
+          platform: "win32",
+          spawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const }),
+        },
+      );
+      await h.driver.send(1, { messageIds: [1], source: "user", text: "inspect" });
+      expect((await h.turnEnded()).ok).toBe(true);
+      const spawnEnv = h.logs().find((e) => e.event === "spawn")?.env as Record<string, string | undefined> | undefined;
+      expect(spawnEnv?.KIMI_CODE_HOME).toBeDefined();
+      expect(spawnEnv?.KIMI_CODE_HOME).not.toBe(sourceHome);
+      expect(existsSync(join(spawnEnv!.KIMI_CODE_HOME!, "config.toml"))).toBe(true);
+      expect(existsSync(join(spawnEnv!.KIMI_CODE_HOME!, "mcp.json"))).toBe(false);
+      expect(h.logs().filter((e) => e.event === "session/set_mode").map((e) => e.modeId)).not.toContain("yolo");
+    } finally {
+      registerWin32MxcReadonlyProvider(null);
+    }
   });
 });

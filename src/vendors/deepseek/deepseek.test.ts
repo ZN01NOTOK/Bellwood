@@ -10,6 +10,7 @@ import { MemorySessionStore, realSleep } from "../../daemon/driver/test-helpers.
 import { DAEMON_VENDORS, createVendorCatalogSources } from "../../daemon/vendors/index.ts";
 import {
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
+  registerWin32MxcReadonlyProvider,
   type ReadonlySandboxInput,
 } from "../../daemon/driver/write-scope.ts";
 import { buildChildEnv, PARENT_SESSION_ENV } from "../../daemon/driver/protocol.ts";
@@ -968,6 +969,40 @@ rl.on("line", (line) => {
       "fb-read": "allow-always",
       "fb-write": "reject-once",
     });
+  });
+
+  it("Windows fusa_fallback: ignores global win32MxcReadonlyAvailable()=true when readonlySpawn actually falls back to fusa_fallback", async () => {
+    registerWin32MxcReadonlyProvider({
+      available: () => true,
+      wrapReadonly: (base) => base,
+    });
+    try {
+      const h = track(
+        makeDeepSeekHarness({
+          driverOptions: {
+            platform: "win32",
+            readonlySpawn: (base) => ({ ...base, osSandboxed: true, readonlyMode: "fusa_fallback" as const }),
+          },
+          script: { turns: [{ textChunks: ["synced-fallback-ok"] }] },
+        }),
+      );
+      const basePolicy = buildReadonlyPolicy({ homeDir: homedir(), stateDir: join(h.dir, "ro-state") });
+      h.setReadonly(basePolicy);
+      const row = h.addSession();
+      await h.driver.send(row.id, { messageIds: [24 as never], source: "user", text: "verify no pre-guess" });
+      await h.waitFor("turn.ended");
+
+      const launchDir = h.launchDirOf(row.id);
+      const fallbackPatchPath = join(launchDir, "dsh-sandbox-readonly-fallback.patch.json");
+      const spawnArgv = h.logs().find((e) => e.event === "spawn")?.argv as string[] | undefined;
+      expect(spawnArgv).toContain(fallbackPatchPath);
+      expect(spawnArgv).not.toContain(join(launchDir, "settings.json"));
+      const patchText = readFileSync(fallbackPatchPath, "utf8");
+      expect(patchText).not.toContain('"approval"');
+      expect(patchText).not.toContain('"permission"');
+    } finally {
+      registerWin32MxcReadonlyProvider(null);
+    }
   });
 
   it("V-02: dsh-readonly-state 放在独立 tmpDir（位于 <dataDir> 外），经 Windows MXC 策略过滤后仍保留在 readwritePaths", () => {

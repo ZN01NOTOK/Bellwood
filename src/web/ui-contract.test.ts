@@ -527,21 +527,34 @@ function isCssAlphaAllowed(
   return false;
 }
 
-function hasTransparentColorMix(value: string): boolean {
-  const lower = value.toLowerCase();
-  let start = lower.indexOf("color-mix(");
-  while (start !== -1) {
-    let end = start + "color-mix(".length;
+const CSS_COLOR_MIX_START_RE = /(?<![a-z0-9-])color-mix\s*\(/gi;
+const CSS_TRANSPARENT_KEYWORD_RE = /(?<![a-z0-9-])transparent(?![a-z0-9-])/i;
+
+function findTransparentColorMixes(value: string): string[] {
+  const found: string[] = [];
+  CSS_COLOR_MIX_START_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CSS_COLOR_MIX_START_RE.exec(value)) !== null) {
+    const openIdx = match.index + match[0].length - 1;
     let depth = 1;
-    while (end < lower.length && depth > 0) {
-      if (lower[end] === "(") depth += 1;
-      else if (lower[end] === ")") depth -= 1;
+    let end = openIdx + 1;
+    while (end < value.length && depth > 0) {
+      const ch = value[end]!;
+      if (ch === "(") depth += 1;
+      else if (ch === ")") depth -= 1;
       end += 1;
     }
-    if (/\btransparent\b/.test(lower.slice(start, end))) return true;
-    start = lower.indexOf("color-mix(", end);
+    const slice = value.slice(match.index, end);
+    if (CSS_TRANSPARENT_KEYWORD_RE.test(slice)) {
+      found.push(slice);
+    }
+    CSS_COLOR_MIX_START_RE.lastIndex = end;
   }
-  return false;
+  return found;
+}
+
+function hasTransparentColorMix(value: string): boolean {
+  return findTransparentColorMixes(value).length > 0;
 }
 
 function findAlphaColorFunctions(value: string): string[] {
@@ -774,8 +787,9 @@ function scanStringForTsxAlpha(
     if (allowedTokens.has(snippet)) continue;
     hits.push({ file, check: "tsx-disallowed-alpha", line, detail: snippet });
   }
-  if (hasTransparentColorMix(remainder)) {
-    hits.push({ file, check: "tsx-disallowed-alpha", line, detail: "color-mix(... transparent)" });
+  for (const snippet of findTransparentColorMixes(remainder)) {
+    if (allowedTokens.has(snippet)) continue;
+    hits.push({ file, check: "tsx-disallowed-alpha", line, detail: snippet });
   }
 }
 
@@ -1208,7 +1222,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
       const allowedOpaque = `
         export const Solid = () => (
           <div
-            className="opacity-100 opacity-100! opacity-[1] opacity-[100%] bg-black/100 bg-black/[1] bg-black/[100%] text-xs/5 text-body/6 text-[14px]/5 w-1/2"
+            className="opacity-100 opacity-100! opacity-[1] opacity-[100%] bg-black/100 bg-black/[1] bg-black/[100%] bg-[color-mix(in_srgb,var(--foreground)_12%,_var(--background))] bg-[color-mix(in_srgb,var(--non-transparent-surface)_50%,_var(--background))] text-xs/5 text-body/6 text-[14px]/5 w-1/2"
             style={{ opacity: 1, color: "oklch(0.5 0.2 240)" }}
           >
             <svg><circle fillOpacity={1} strokeOpacity="100%" style={{ opacity: "100%" }} /></svg>
@@ -1284,10 +1298,18 @@ describe("UI TypeScript contract and enforcement guards", () => {
         export const V3 = () => <div className="bg-[rgb(0_0_0_/_0.5)]/100" />;
         export const V4 = () => <div className="shadow-[inset_0_0_0_1px_rgb(0_0_0_/_0.12)]" />;
         export const V5 = () => <div className="shadow-[inset_0_0_0_1px_oklch(0.5_0.2_240_/_0.5)]" />;
+        export const V6 = () => <div className="bg-[color-mix(in_srgb,var(--foreground)_50%,_transparent)]" />;
+        export const V7 = () => <div className="bg-[color-mix(in_srgb,transparent_50%,var(--foreground))]" />;
+        export const V8 = () => <div className="[background:color-mix(in_srgb,var(--foreground)_50%,_transparent)]" />;
+        export const V9 = () => <div className="shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_50%,_transparent)]" />;
+        export const V10 = () => <div className="bg-[color-mix(in_srgb,var(--foreground)_50%,_transparent)]/100" />;
       `;
       expect(findTsxDisallowedAlpha("src/web/components/Sample.tsx", bad, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.line)).toEqual(
-        Array.from({ length: 66 }, (_, i) => i + 2),
+        Array.from({ length: 71 }, (_, i) => i + 2),
       );
+
+      const multiTransparentMix = `export const Two = () => <div className="[background:color-mix(in_srgb,var(--foreground)_50%,_transparent)] [color:color-mix(in_srgb,transparent_50%,var(--foreground))]" />;`;
+      expect(findTsxDisallowedAlpha("src/web/components/Two.tsx", multiTransparentMix, OPTICAL_ALPHA_ALLOWLIST)).toHaveLength(2);
 
       const subtreeAfterHit = `export const Both = () => <div opacity={cond("bg-black/50") ? 0.5 : 1} />;`;
       expect(findTsxDisallowedAlpha("src/web/components/Both.tsx", subtreeAfterHit, OPTICAL_ALPHA_ALLOWLIST).map((h) => h.detail)).toEqual(

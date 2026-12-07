@@ -13,6 +13,12 @@ import {
   type AstNode,
 } from "../../test/ast-guard.ts";
 import { lineNumberAt, splitCssBlocksAndDeclarations, stripCssComments } from "../../test/css-guard.ts";
+import {
+  TRANSITIONAL_TSX_SPACING_BASELINE,
+  checkButtonIconInvariant,
+  evaluateTightBaseline,
+  findTsxOffGridSpacing,
+} from "../../test/ui-hig-guard.ts";
 import { ALLOWED_TAILWIND_RADII, FORBIDDEN_SCARLET_HEXES } from "../shared/ui-tokens.ts";
 import { VENDOR_LIST } from "../vendors/registry.ts";
 import { buttonVariants } from "./ui/button.tsx";
@@ -1009,7 +1015,7 @@ describe("web-guard：src/web 代码守卫", () => {
     expect(vendorPattern.test('vendor === "acme"')).toBe(false);
   });
 
-  it("radius tokens only: src/web/ code uses rounded-xs (4px chips), rounded-sm (8px), rounded-t-sm, rounded-tile (11px rail tiles), rounded-full (dots), and rounded-none", () => {
+  it("radius tokens only: src/web/ code uses harmonic 4/8/12px radii (rounded-xs, rounded-sm, rounded-t-sm, rounded-panel, rounded-t-panel, rounded-b-panel), rounded-full, and rounded-none", () => {
     const hits: string[] = [];
     const radius = /(?:^|[\s"'`:!])(rounded(?:-[a-z0-9[\]._/%-]+)?)(?=$|[\s"'`])/g;
     const allowed = new Set<string>(ALLOWED_TAILWIND_RADII);
@@ -1311,5 +1317,47 @@ describe("web-guard：src/web 代码守卫", () => {
         'import { memo as m } from "react";\nfunction renderRow() { return Date.now(); }\nexport const Row = m(renderRow);',
       ).map((h) => h.line),
     ).toEqual([2]);
+  });
+
+  it("tsx-button-icon-guard: locks button.tsx to size-4/size-3 SVG defaults and bans size-pixel* and legacy icon-sm/icon-lg aliases across src/web/", () => {
+    const buttonSource = readFileSync(join(WEB_DIR, "ui/button.tsx"), "utf8");
+    const webSources = files.map((file) => ({
+      file: `src/web/${relative(WEB_DIR, file).replaceAll("\\", "/")}`,
+      source: readFileSync(file, "utf8"),
+    }));
+    expect(checkButtonIconInvariant(buttonSource, webSources)).toEqual([]);
+
+    const badButton = buttonSource.replace("[&_svg:not([class*='size-'])]:size-4", "[&_svg:not([class*='size-'])]:size-pixel");
+    expect(checkButtonIconInvariant(badButton, [{ file: "src/web/Demo.tsx", source: '<Button size="icon-sm" />' }])).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ file: "src/web/ui/button.tsx", check: "tsx-button-icon" }),
+        expect.objectContaining({ file: "src/web/Demo.tsx", check: "tsx-button-icon" }),
+      ]),
+    );
+  });
+
+  it("tsx-off-grid-spacing-guard: locks unmigrated Stage 3 off-grid spacing/size-pixel tokens to zero-slack monotonic baselines (zero tolerance in src/web/ui/)", () => {
+    const hits = files.flatMap((file) => {
+      const rel = `src/web/${relative(WEB_DIR, file).replaceAll("\\", "/")}`;
+      return findTsxOffGridSpacing(rel, readFileSync(file, "utf8"));
+    });
+    expect(evaluateTightBaseline(hits, TRANSITIONAL_TSX_SPACING_BASELINE)).toEqual([]);
+
+    const badTsx = `
+      export const Bad = () => (
+        <div className="gap-1.5 px-2.5 h-6.5 size-3.5 duration-150">
+          <svg className="size-pixel" />
+        </div>
+      );
+    `;
+    expect(findTsxOffGridSpacing("src/web/Bad.tsx", badTsx).map((h) => h.detail)).toEqual([
+      "gap-1.5",
+      "px-2.5",
+      "h-6.5",
+      "size-3.5",
+      "duration-150",
+      "size-pixel",
+    ]);
+    expect(findTsxOffGridSpacing("src/web/Ok.tsx", `export const Ok = () => <div className="gap-2 px-3 h-8 size-4" />;`)).toEqual([]);
   });
 });

@@ -84,7 +84,13 @@ export const FINDING_TEXT_MAX_CHARS = 300;
 /** Structure checks: a line wider than LINE_MAX_PX is not a hairline (docs/ui-standard.md lines are 1px). */
 export const LINE_MAX_PX = 1.5;
 /** Two row starts in one column closer than this band are a near miss, not an intended indent. */
-export const EDGE_NEAR_MISS_PX = { min: 1.5, max: 8 } as const;
+export const EDGE_NEAR_MISS_PX = { min: 1.5, max: 12 } as const;
+/** Structure checks: panel header content left edge and body content left edge must align within this tolerance. */
+export const HEADER_KEYLINE_TOLERANCE_PX = 1.5;
+/** Structure checks: sibling icon-only buttons inside one header must match frame and SVG dimensions within this tolerance. */
+export const HEADER_BUTTON_TOLERANCE_PX = 0.5;
+/** Structure checks: shell text (fontSize, fontWeight, lineHeight) must match TYPE_ROLES within this tolerance. */
+export const TYPE_ROLE_TOLERANCE_PX = 0.5;
 /** Structure checks: two resting composers side by side share one row; more than this between their edges is a misalignment. */
 export const COMPOSER_ROW_TOLERANCE_PX = 0.5;
 /** A tabTo step gives up after this many key presses; a dialog's focus trap cycles well before it. */

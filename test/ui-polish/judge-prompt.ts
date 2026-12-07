@@ -8,7 +8,16 @@ import {
   INTERACTION_STATES,
   UI_RULES,
 } from "../../src/shared/ui-rules.ts";
-import { RADII_PX, SHELL_GEOMETRY_PX, STROKE_PX, TYPE_SCALE_REM } from "../../src/shared/ui-tokens.ts";
+import {
+  CONTROL_HEIGHT_REM,
+  ICON_SIZE_REM,
+  RADII_PX,
+  SEMANTIC_SPACING_REM,
+  SHELL_GEOMETRY_PX,
+  STROKE_PX,
+  TYPE_ROLES,
+  TYPE_SCALE_REM,
+} from "../../src/shared/ui-tokens.ts";
 import { FINDING_TEXT_MAX_CHARS, MAX_FINDINGS_PER_CARD, type ViewportName } from "./limits.ts";
 import {
   ATTRIBUTION_RULES,
@@ -97,6 +106,8 @@ export function judgeBrief(input: JudgeBriefInput): string {
     .map((rem) => rem * 16)
     .join("/");
   const radiiPx = Object.values(RADII_PX).join("/");
+  const iconRem = Object.values(ICON_SIZE_REM).join("/");
+  const typeRoleCount = Object.keys(TYPE_ROLES).length;
 
   const lines: string[] = [
     "# 界面评审任务说明",
@@ -130,7 +141,7 @@ export function judgeBrief(input: JudgeBriefInput): string {
     "",
     "## 核心审美红线与可引用契约条款（`ui:*`）",
     "",
-    `核心尺度：四档字号 \`${typePx}px\`（16px 根字号）、四档圆角 \`${radiiPx}px\`、边框 \`${STROKE_PX.hairline}px\`、焦点环 \`${STROKE_PX.focusRing}px\`、顶栏 \`${SHELL_GEOMETRY_PX.topbarHeight}px\`、木缝 \`${SHELL_GEOMETRY_PX.shellGap}px\`。`,
+    `核心尺度：四档字号 \`${typePx}px\`（16px 根字号，收口为 ${typeRoleCount} 个 \`TYPE_ROLES\` 语义角色）、三档谐波圆角 \`${radiiPx}px\`（同心嵌套）、边框 \`${STROKE_PX.hairline}px\`、焦点环 \`${STROKE_PX.focusRing}px\`、顶栏 \`${SHELL_GEOMETRY_PX.topbarHeight}px\` / 工作面头 \`${CONTROL_HEIGHT_REM.header}rem\`、标准控件与列表行 \`${CONTROL_HEIGHT_REM.rowStandard}rem\`（舒适行 \`${CONTROL_HEIGHT_REM.rowComfortableMin}rem\`）、图标四档 \`${iconRem}rem\`、主阅读左右基线 \`${SEMANTIC_SPACING_REM["--panel-pad-x"]}rem\`（悬停出血 \`${SEMANTIC_SPACING_REM["--row-bleed-x"]}rem\`）、木缝 \`${SHELL_GEOMETRY_PX.shellGap}px\`。`,
     "",
     "| 条款 ID | 分类 | 规则要求 |",
     "| --- | --- | --- |",

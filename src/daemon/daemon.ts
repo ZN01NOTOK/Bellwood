@@ -45,7 +45,7 @@ import {
 import { createWorkspaceFiles } from "./workspace-files.ts";
 import { createSessionTokens, installHubShim, startAgentApi, type RunningAgentApi } from "./agent-api/index.ts";
 import { createModelCatalogs, createMultiVendorDriver, type ModelCatalogs } from "./driver/index.ts";
-import { applyWin32DeniedRootAcl } from "./driver/write-scope.ts";
+import { applyWin32DeniedRootAcl, formatWin32MxcLogLine, getWin32MxcSupportStatus } from "./driver/write-scope.ts";
 import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
@@ -361,6 +361,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const roleMemoryDir = realpathSync.native(paths.roleMemoryDir);
     if (process.platform === "win32") {
       await initWin32DataDirAcls(stateDir, dataDir, paths.runDir, paths.syncBackupsDir, sessionScope.sideChatMemory, env, log);
+      log(`${LOG_PREFIX} ${formatWin32MxcLogLine(getWin32MxcSupportStatus(), "startup")}`);
     }
     sessionScope.sideChatMemory.ensureRoot();
     parts.cleanupSideChatRoot = () => sessionScope.sideChatMemory.cleanupEmptyRoot();
@@ -487,6 +488,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     });
     parts.agentApi = agentApi;
     installHubShim({ binDir: paths.hubBinDir, env });
+    let loggedWin32MxcFallback = false;
+    let loggedWin32MxcWatchRejected = false;
     const prepareLaunch = createLaunchPreparer({
       readonlyMcpCatalog, env, homeDir: options.userHome,
       launchDir: paths.launchDir,
@@ -507,6 +510,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       routerPurposeOf: routerTurnPurposes.of,
       capabilityPolicies: ledger,
       capabilityInventory,
+      onWin32FusaFallback: (status) => {
+        if (loggedWin32MxcFallback) return;
+        loggedWin32MxcFallback = true;
+        log(`${LOG_PREFIX} ${formatWin32MxcLogLine(status, "fusa_fallback")}`);
+      },
       sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, sessionTagNonce: sessionScope.tagNonce, parentSessionTag: sessionScope.parentTag,
     });
     const personaNote = createPersonaNoter((sessionId, since) => ledger.personaUpdate(sessionId, since));
@@ -591,7 +599,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         setupLogPath: (workerId) => workerSetupLogPath(paths.setupLogsDir, workerId),
         sessionTmp: sessionScope.tmp,
         sessionTagEnv: sessionScope.ownerEnv,
-        onReviewWorktreeEnded: () => { if (!closing) parts.worktreeCleanup?.scheduleReviewCleanup(); },
+        onDisposableWorktreeEnded: () => { if (!closing) parts.worktreeCleanup?.scheduleReviewCleanup(); },
         resolveWorktreePlacement: createWorktreePlacementResolver({ db, dataDir, worktreesDir, stateDir, env, log }),
       }),
     );
@@ -607,6 +615,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       ledger,
       run: createWatchCommandRunner({
         dataDir, stateDir, protectedRoots: () => loadManagedWorktreeRoots(stateDir, worktreesDir), tagNonce: sessionScope.tagNonce, homeDir: options.userHome, baseEnv: env,
+        onWin32MxcRejected: (status) => {
+          if (loggedWin32MxcWatchRejected) return;
+          loggedWin32MxcWatchRejected = true;
+          log(`${LOG_PREFIX} ${formatWin32MxcLogLine(status, "watch_rejected")}`);
+        },
       }),
       log,
     });

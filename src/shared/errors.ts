@@ -2,6 +2,11 @@ import type { SandboxDriverErrorCode } from "./driver.ts";
 import { MAX_WORKER_MAX_TIME_MS, MIN_WORKER_MAX_TIME_MS } from "./limits.ts";
 import { PRODUCT_NAME } from "./names.ts";
 import { vendorFailureOf, type AgentVendor, type FailureKind } from "./vendors.ts";
+import {
+  WIN32_MXC_UNAVAILABLE_PREFIX,
+  formatWin32MxcUnavailableMessage,
+  isWin32MxcUnavailableReason,
+} from "./win32-mxc.ts";
 
 export const WORKER_MAX_TIME_ERRORS = {
   format: "--max-time 格式不对：请写 30s、15m、2h、1h30m 这样的时长（最短 10s，最长 24h）",
@@ -149,24 +154,40 @@ export function isNestedMacOsSandboxError(raw: string, exitCode?: number | null)
 }
 
 const SANDBOX_FAILURE_CODE_RE = /^(win32_mxc_unavailable|sandbox_unavailable)(?::\s*([\s\S]*))?$/;
+const EMBEDDED_SANDBOX_CODE_RE = /(?:^|:\s*)(win32_mxc_unavailable|sandbox_unavailable)(?::\s*([\s\S]*))?$/;
+
+function formatSandboxErrorDetail(code: SandboxDriverErrorCode, rawDetail: string): string {
+  const detail = rawDetail.trim();
+  if (code === "sandbox_unavailable") {
+    return detail !== "" && HAS_CJK.test(detail) ? detail : WORKER_NEEDS_OS_SANDBOX_MESSAGE;
+  }
+  if (detail === "") return WIN32_READONLY_NEEDS_MXC_MESSAGE;
+  if (HAS_CJK.test(detail)) return detail;
+  if (isWin32MxcUnavailableReason(detail)) {
+    return formatWin32MxcUnavailableMessage({ available: false, reason: detail });
+  }
+  return formatWin32MxcUnavailableMessage({ available: false, reason: "probe_failed", detail });
+}
 
 export function parseSandboxUnavailableError(raw: string): { code: SandboxDriverErrorCode; text: string } | null {
   const trimmed = raw.trim();
   const prefixed = SANDBOX_FAILURE_CODE_RE.exec(trimmed);
   if (prefixed !== null) {
     const code = prefixed[1] as SandboxDriverErrorCode;
-    const detail = prefixed[2]?.trim() ?? "";
-    return {
-      code,
-      text: detail !== "" ? detail : (code === "win32_mxc_unavailable" ? WIN32_READONLY_NEEDS_MXC_MESSAGE : WORKER_NEEDS_OS_SANDBOX_MESSAGE),
-    };
+    return { code, text: formatSandboxErrorDetail(code, prefixed[2] ?? "") };
   }
   for (const [code, message] of [
+    ["win32_mxc_unavailable", WIN32_MXC_UNAVAILABLE_PREFIX],
     ["win32_mxc_unavailable", WIN32_READONLY_NEEDS_MXC_MESSAGE],
     ["sandbox_unavailable", WORKER_NEEDS_OS_SANDBOX_MESSAGE],
   ] as const) {
     const at = trimmed.indexOf(message);
     if (at !== -1) return { code, text: trimmed.slice(at) };
+  }
+  const embedded = EMBEDDED_SANDBOX_CODE_RE.exec(trimmed);
+  if (embedded !== null) {
+    const code = embedded[1] as SandboxDriverErrorCode;
+    return { code, text: formatSandboxErrorDetail(code, embedded[2] ?? "") };
   }
   return null;
 }

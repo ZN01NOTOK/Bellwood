@@ -1,16 +1,16 @@
-// Invariant: outer read-only enforcement on Windows requires MXC ProcessContainer and never degrades to tool-layer checks.
+// Outer read-only enforcement prefers MXC ProcessContainer on Windows and degrades vendor Workers to fusa-run.exe + tool guard when MXC is absent; shell-only launches (watch, mcp-probe) remain MXC-only.
 import { DriverError, type SandboxDriverErrorCode } from "../../shared/driver.ts";
-import { WIN32_READONLY_NEEDS_MXC_MESSAGE } from "../../shared/errors.ts";
-export { WIN32_READONLY_NEEDS_MXC_MESSAGE } from "../../shared/errors.ts";
+import { formatWin32MxcUnavailableMessage, type Win32MxcStatusSummary } from "../../shared/win32-mxc.ts";
 import { vendorSpec, type AgentVendor } from "../../shared/vendors.ts";
 import {
   WORKER_NEEDS_OS_SANDBOX_MESSAGE,
+  getWin32MxcSupportStatus,
   osSandboxAvailable,
   win32MxcReadonlyAvailable,
   type OsSandboxWrapOptions,
 } from "./write-scope.ts";
 
-export type ReadonlySandboxEnforcement = "vendor_native" | "outer_os_sandbox";
+export type ReadonlySandboxEnforcement = "vendor_native" | "outer_os_sandbox" | "win32_fusa_fallback";
 export type ReadonlySandboxRejectCode = SandboxDriverErrorCode;
 
 export interface ReadonlyWorkerSandboxCheckInput {
@@ -53,28 +53,46 @@ export function checkReadonlyWorkerSandbox(
   }
   if (!input.readonlyKernelSandboxed) {
     if (platform === "win32") {
-      return { ok: false, code: "win32_mxc_unavailable", message: WIN32_READONLY_NEEDS_MXC_MESSAGE };
+      return { ok: true, enforcement: "win32_fusa_fallback" };
     }
     return { ok: false, code: "sandbox_unavailable", message: WORKER_NEEDS_OS_SANDBOX_MESSAGE };
   }
   return { ok: true, enforcement: "outer_os_sandbox" };
 }
 
-export function readonlySandboxUnavailableCode(platform: NodeJS.Platform = process.platform): ReadonlySandboxRejectCode {
-  return platform === "win32" ? "win32_mxc_unavailable" : "sandbox_unavailable";
+export interface ReadonlySandboxUnavailableOptions {
+  fusaFallback?: boolean;
+  mxcStatus?: Win32MxcStatusSummary | null;
+  wrapOptions?: OsSandboxWrapOptions;
 }
 
-export function readonlySandboxUnavailableMessage(platform: NodeJS.Platform = process.platform): string {
-  return platform === "win32" ? WIN32_READONLY_NEEDS_MXC_MESSAGE : WORKER_NEEDS_OS_SANDBOX_MESSAGE;
+export function readonlySandboxUnavailableCode(
+  platform: NodeJS.Platform = process.platform,
+  options?: Pick<ReadonlySandboxUnavailableOptions, "fusaFallback">,
+): ReadonlySandboxRejectCode {
+  if (platform === "win32") {
+    return options?.fusaFallback ? "sandbox_unavailable" : "win32_mxc_unavailable";
+  }
+  return "sandbox_unavailable";
+}
+
+export function readonlySandboxUnavailableMessage(
+  platform: NodeJS.Platform = process.platform,
+  options?: ReadonlySandboxUnavailableOptions,
+): string {
+  if (platform !== "win32" || options?.fusaFallback) return WORKER_NEEDS_OS_SANDBOX_MESSAGE;
+  const status = options?.mxcStatus !== undefined ? options.mxcStatus : getWin32MxcSupportStatus(options?.wrapOptions);
+  return formatWin32MxcUnavailableMessage(status);
 }
 
 export function readonlySandboxUnavailableError(
   vendor: AgentVendor,
   platform: NodeJS.Platform = process.platform,
+  options?: ReadonlySandboxUnavailableOptions,
 ): DriverError {
   return new DriverError(
-    readonlySandboxUnavailableCode(platform),
-    readonlySandboxUnavailableMessage(platform),
+    readonlySandboxUnavailableCode(platform, options),
+    readonlySandboxUnavailableMessage(platform, options),
     vendor,
   );
 }

@@ -87,6 +87,7 @@ export interface LedgerContext {
   osSandboxed(): boolean;
   /** Whether a read-only sandbox with no vendor tool layer behind it can be built (false on Windows without MXC). */
   readonlyKernelSandboxed(): boolean;
+  workerPlatform: NodeJS.Platform;
   deviceName(): string;
   /** Monotonic write-transaction generation used to invalidate derived snapshots such as DeviceRouterDigest. */
   writeGeneration(): number;
@@ -232,6 +233,7 @@ export function createLedgerContext(db: Db, options: LedgerContextOptions): Ledg
     readonlyKernelSandboxed:
       options.readonlyKernelSandboxed ??
       (() => osSandboxed() && kernelReadonlySandboxAvailable(options.workerPlatform ?? process.platform, { available: true })),
+    workerPlatform: options.workerPlatform ?? process.platform,
     deviceName: options.deviceName ?? (() => hostname()),
     writeGeneration: () => generation,
   };

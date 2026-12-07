@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  prepareOsSandboxForLaunch,
   resetOsSandboxCacheForTest,
   wrapInReadonlyOsSandbox,
 } from "../../src/daemon/driver/write-scope.ts";
@@ -16,6 +17,7 @@ import {
 } from "../../src/daemon/platform/index.ts";
 import { WIN_MXC_NEGATIVE_CACHE_TTL_MS } from "../../src/shared/limits.ts";
 import { buildReadonlyPolicy } from "../../src/shared/readonly-policy.ts";
+import { dataDirReadScope } from "../../src/shared/write-scope.ts";
 
 const isWin32 = process.platform === "win32";
 const initialMxcProbe = isWin32
@@ -85,6 +87,73 @@ describe.skipIf(!isWin32)("Windows 真机：@microsoft/mxc-sdk 探测、无 MXC 
 
       expect(wrapped).toEqual({ ...base, osSandboxed: false });
       expect(wrapped.readonlyMode).toBeUndefined();
+
+      // With allowWin32FusaFallback: true, falls back to fusa-run.exe --worker readonly and kernel-blocks writes to dataDir/worktree.
+      const wtDir = join(dataDir, "worktrees", "1", "701");
+      const launchDir = join(stateDir, "launch", "701");
+      mkdirSync(wtDir, { recursive: true });
+      mkdirSync(launchDir, { recursive: true });
+      writeFileSync(join(wtDir, "code.txt"), "VISIBLE_FALLBACK_CODE");
+      writeFileSync(join(stateDir, "ui-token"), "ui_secret_token_fallback");
+
+      const scope = dataDirReadScope({ dataDir, launchDir });
+      const fallbackPolicy = buildReadonlyPolicy({
+        homeDir: realpathSync.native(homedir()),
+        stateDir,
+        protectedRoots: [dataDir],
+        dataDirScope: scope,
+      });
+      await prepareOsSandboxForLaunch({ dataDir, stateDir, writeScope: null, readonly: fallbackPolicy }, "win32");
+
+      const probeCmd = {
+        command: process.execPath,
+        args: [
+          "-e",
+          `
+const fs = require("node:fs");
+let wtWriteBlocked = false;
+let stateWriteBlocked = false;
+let tokenReadBlocked = false;
+try { fs.writeFileSync(${JSON.stringify(join(wtDir, "hack.txt"))}, "x"); } catch { wtWriteBlocked = true; }
+try { fs.writeFileSync(${JSON.stringify(join(stateDir, "hack.txt"))}, "x"); } catch { stateWriteBlocked = true; }
+try { fs.readFileSync(${JSON.stringify(join(stateDir, "ui-token"))}, "utf8"); } catch { tokenReadBlocked = true; }
+const code = fs.readFileSync(${JSON.stringify(join(wtDir, "code.txt"))}, "utf8");
+fs.writeFileSync(${JSON.stringify(join(privateTmp, "fallback-probe.json"))}, JSON.stringify({ wtWriteBlocked, stateWriteBlocked, tokenReadBlocked, code }));
+`,
+        ],
+      };
+      const fallbackWrapped = wrapInReadonlyOsSandbox(
+        probeCmd,
+        {
+          tmpDir: privateTmp,
+          stateDir,
+          protectedRoots: fallbackPolicy.protectedRoots,
+          writableDirs: [],
+          writableFileRegexes: [],
+          secretPaths: fallbackPolicy.secretPaths,
+          secretGlobs: fallbackPolicy.secretGlobs,
+          dataDirScope: scope,
+        },
+        "win32",
+        { allowWin32FusaFallback: true },
+      );
+      expect(fallbackWrapped.osSandboxed).toBe(true);
+      expect(fallbackWrapped.readonlyMode).toBe("fusa_fallback");
+      expect(fallbackWrapped.args).toContain("--worker");
+      expect(fallbackWrapped.args[fallbackWrapped.args.indexOf("--worker") + 1]).toBe("readonly");
+      const fbRes = spawnSync(fallbackWrapped.command, fallbackWrapped.args, {
+        cwd: wtDir,
+        env: { ...process.env, TEMP: privateTmp, TMP: privateTmp, TMPDIR: privateTmp },
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      expect(fbRes.status, fbRes.stderr).toBe(0);
+      expect(JSON.parse(readFileSync(join(privateTmp, "fallback-probe.json"), "utf8"))).toEqual({
+        wtWriteBlocked: true,
+        stateWriteBlocked: true,
+        tokenReadBlocked: true,
+        code: "VISIBLE_FALLBACK_CODE",
+      });
     }
   });
 

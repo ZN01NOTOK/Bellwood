@@ -1,9 +1,19 @@
+import type { Win32MxcUnavailableReason } from "./win32-mxc.ts";
+
+export interface ReadonlySandboxFallbackInfo {
+  mode: "fallback";
+  reason: Win32MxcUnavailableReason;
+  label: string;
+  detail?: string;
+}
+
 export interface ServerInfo {
   platform: string;
   folderPicker: boolean;
   fileActions: boolean;
   repoDir?: string;
   currentQuota?: true;
+  readonlySandbox?: ReadonlySandboxFallbackInfo;
 }
 
 export function serverInfoFor(platform: string, options?: { supervised?: boolean }): ServerInfo {

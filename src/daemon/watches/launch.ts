@@ -4,11 +4,13 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENV_SESSION_OWNER_TAG, STDIO_DRAIN_MS, WATCH_OUTPUT_TAIL_BYTES, WATCH_OUTPUT_TAIL_LINES } from "../../shared/limits.ts";
 import { buildReadonlyPolicy, WATCH_SECRET_HOME_PATHS } from "../../shared/readonly-policy.ts";
+import { formatWin32MxcUnavailableMessage } from "../../shared/win32-mxc.ts";
 import { dataDirReadScope } from "../../shared/write-scope.ts";
 import { forceKillTree, streamClosed, termGroupAfterExit } from "../driver/process.ts";
 import { kernelReadonlySandboxAvailable } from "../driver/kernel-readonly.ts";
 import {
   SecretScanError,
+  getWin32MxcSupportStatus,
   prepareOsSandboxForLaunch,
   readonlySandboxNeedsSecretScan,
   scanSecretGlobs,
@@ -17,7 +19,7 @@ import {
   type ReadonlySandboxInput,
   type SecretScanLimits,
 } from "../driver/write-scope.ts";
-import { makeWatchOwnerTag, removeTreeWithRetry, spawnOwnedProcess } from "../platform/index.ts";
+import { makeWatchOwnerTag, removeTreeWithRetry, spawnOwnedProcess, type Win32MxcSupportStatus } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { sideChatMemoryRootPath } from "../side-chat-memory.ts";
 import { credentialFreeEnv, outputTail, resolveSetupShell } from "../setup/setup.ts";
@@ -35,9 +37,11 @@ export interface WatchLaunchOptions {
   wrap?: Pick<OsSandboxWrapOptions, "disableWin32Mxc">;
   baseEnv?: Record<string, string | undefined>;
   scanLimits?: SecretScanLimits;
+  onWin32MxcRejected?: (status: Win32MxcSupportStatus) => void;
 }
 
 const NO_SANDBOX = "这台电脑建不起只读沙箱，命令没跑";
+const WIN32_WATCH_NO_FALLBACK_SUFFIX = "hub watch 直接执行 shell 命令，无法降级为非内核只读模式，命令没跑";
 const TRANSIENT_LAUNCH_ERRNO_CODES: ReadonlySet<string> = new Set([
   "EAGAIN",
   "EBUSY",
@@ -99,6 +103,14 @@ const wrapOptionsOf = (options: WatchLaunchOptions): OsSandboxWrapOptions => ({
   ...options.wrap, env: options.baseEnv ?? process.env,
 });
 
+function noSandboxReason(options: WatchLaunchOptions): string {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "win32") return NO_SANDBOX;
+  const status = getWin32MxcSupportStatus(wrapOptionsOf(options));
+  options.onWin32MxcRejected?.(status);
+  return formatWin32MxcUnavailableMessage(status, { suffix: WIN32_WATCH_NO_FALLBACK_SUFFIX });
+}
+
 /** Prepares the OS sandbox and returns the wrapped shell command; null when this computer cannot build the sandbox. */
 export async function watchSandboxLaunch(
   options: WatchLaunchOptions, job: Pick<WatchRunJob, "command" | "cwd">, tmpDir: string,
@@ -124,11 +136,11 @@ export function createWatchCommandRunner(options: WatchLaunchOptions): (job: Wat
   const baseEnv = options.baseEnv ?? process.env;
   return async (job) => {
     const available = options.sandboxAvailable?.() ?? kernelReadonlySandboxAvailable(options.platform ?? process.platform, wrapOptionsOf(options));
-    if (!available) return { kind: "error", reason: NO_SANDBOX, outputTail: "" };
+    if (!available) return { kind: "error", reason: noSandboxReason(options), outputTail: "" };
     const tmpDir = realOrSelf(mkdtempSync(join(tmpdir(), `bellwood-watch-${job.watchId}-`)));
     try {
       const launch = await watchSandboxLaunch(options, job, tmpDir);
-      if (launch === null) return { kind: "error", reason: NO_SANDBOX, outputTail: "" };
+      if (launch === null) return { kind: "error", reason: noSandboxReason(options), outputTail: "" };
       const env = {
         ...credentialFreeEnv(baseEnv),
         TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir,

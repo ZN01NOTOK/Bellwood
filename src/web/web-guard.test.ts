@@ -519,6 +519,244 @@ const FORBIDDEN_BRIGHT_RED_RE = new RegExp(
   "i",
 );
 
+const RENDER_DATE_NOW_ALLOWLIST = new Set(["useNow.ts", "useRerenderAt.ts"]);
+const FUNC_NODE_TYPES = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"]);
+const HOOK_NAME_RE = /^use[A-Z0-9]/u;
+const COMPONENT_NAME_RE = /^[A-Z]/u;
+const REACT_COMPONENT_WRAPPERS = new Set(["memo", "forwardRef"]);
+const SYNC_RENDER_ARRAY_METHODS = new Set([
+  "map",
+  "flatMap",
+  "filter",
+  "reduce",
+  "reduceRight",
+  "find",
+  "findIndex",
+  "some",
+  "every",
+  "forEach",
+]);
+const WEB_GLOBAL_OBJS = new Set(["globalThis", "window", "self"]);
+
+function containsDirectJsx(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(containsDirectJsx);
+  if (!isAstNode(node) || FUNC_NODE_TYPES.has(node.type)) return false;
+  if (node.type === "JSXElement" || node.type === "JSXFragment") return true;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "type" || key === "start" || key === "end") continue;
+    if (containsDirectJsx(value)) return true;
+  }
+  return false;
+}
+
+function isReactWrapperCall(node: AstNode): boolean {
+  if (node.type !== "CallExpression") return false;
+  const callee = unwrapExpression(node.callee);
+  if (!callee) return false;
+  if (callee.type === "Identifier") return REACT_COMPONENT_WRAPPERS.has(callee.name as string);
+  if (callee.type === "MemberExpression") return REACT_COMPONENT_WRAPPERS.has(memberPropertyName(callee) ?? "");
+  return false;
+}
+
+function isUseMemoCall(node: AstNode): boolean {
+  const callee = unwrapExpression(node.callee);
+  if (!callee) return false;
+  if (callee.type === "Identifier") return callee.name === "useMemo";
+  if (callee.type === "MemberExpression") return memberPropertyName(callee) === "useMemo";
+  return false;
+}
+
+function isSyncArrayIterationCall(node: AstNode): boolean {
+  const callee = unwrapExpression(node.callee);
+  return callee?.type === "MemberExpression" && SYNC_RENDER_ARRAY_METHODS.has(memberPropertyName(callee) ?? "");
+}
+
+function findRenderDateNowCalls(file: string, source: string): { line: number; text: string }[] {
+  const { program, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
+  const root = program as unknown as AstNode;
+  const isTsx = file.endsWith(".tsx");
+  const hits: { line: number; text: string }[] = [];
+  const reportedOffsets = new Set<number>();
+
+  const isGlobalObj = (rawNode: unknown, globalAliases: ReadonlySet<string>): boolean => {
+    const expr = unwrapExpression(rawNode);
+    return expr?.type === "Identifier" && globalAliases.has(expr.name as string);
+  };
+  const isDateRef = (rawNode: unknown, globalAliases: ReadonlySet<string>, dateAliases: ReadonlySet<string>): boolean => {
+    const expr = unwrapExpression(rawNode);
+    if (!expr) return false;
+    if (expr.type === "Identifier") return expr.name === "Date" || dateAliases.has(expr.name as string);
+    if (expr.type === "MemberExpression") {
+      return isGlobalObj(expr.object, globalAliases) && memberPropertyName(expr) === "Date";
+    }
+    return false;
+  };
+  const isDateNowRef = (
+    rawNode: unknown,
+    globalAliases: ReadonlySet<string>,
+    dateAliases: ReadonlySet<string>,
+    nowAliases: ReadonlySet<string>,
+  ): boolean => {
+    const expr = unwrapExpression(rawNode);
+    if (!expr) return false;
+    if (expr.type === "Identifier") return nowAliases.has(expr.name as string);
+    if (expr.type === "MemberExpression") {
+      return isDateRef(expr.object, globalAliases, dateAliases) && memberPropertyName(expr) === "now";
+    }
+    return false;
+  };
+
+  const recordClockAlias = (
+    id: unknown,
+    initNode: unknown,
+    globalAliases: Set<string>,
+    dateAliases: Set<string>,
+    nowAliases: Set<string>,
+  ): void => {
+    const init = unwrapExpression(initNode);
+    if (!isAstNode(id) || !init) return;
+    if (id.type === "Identifier") {
+      const local = id.name as string;
+      if (isDateNowRef(init, globalAliases, dateAliases, nowAliases)) nowAliases.add(local);
+      else if (isDateRef(init, globalAliases, dateAliases)) dateAliases.add(local);
+      else if (isGlobalObj(init, globalAliases)) globalAliases.add(local);
+    } else if (id.type === "ObjectPattern") {
+      const fromDate = isDateRef(init, globalAliases, dateAliases);
+      const fromGlobal = isGlobalObj(init, globalAliases);
+      if (!fromDate && !fromGlobal) return;
+      for (const prop of (id.properties as AstNode[] | undefined) ?? []) {
+        if (prop.type !== "Property") continue;
+        const key = objectPropertyKeyName(prop);
+        const val = isAstNode(prop.value) ? prop.value : undefined;
+        const target = val?.type === "AssignmentPattern" ? (val.left as AstNode | undefined) : val;
+        if (target?.type !== "Identifier") continue;
+        if (fromDate && key === "now") nowAliases.add(target.name as string);
+        else if (fromGlobal && key === "Date") dateAliases.add(target.name as string);
+      }
+    }
+  };
+
+  const scanRenderBody = (
+    node: unknown,
+    globalAliases: Set<string>,
+    dateAliases: Set<string>,
+    nowAliases: Set<string>,
+  ): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) scanRenderBody(item, globalAliases, dateAliases, nowAliases);
+      return;
+    }
+    if (!isAstNode(node) || (node.type.startsWith("TS") && !AST_EXPRESSION_WRAPPERS.has(node.type))) return;
+    if (AST_EXPRESSION_WRAPPERS.has(node.type)) return scanRenderBody(node.expression, globalAliases, dateAliases, nowAliases);
+    if (FUNC_NODE_TYPES.has(node.type)) return;
+
+    if (node.type === "VariableDeclarator") {
+      recordClockAlias(node.id, node.init, globalAliases, dateAliases, nowAliases);
+    } else if (node.type === "AssignmentExpression" && node.operator === "=") {
+      recordClockAlias(node.left, node.right, globalAliases, dateAliases, nowAliases);
+    }
+
+    if (node.type === "CallExpression") {
+      if (isDateNowRef(node.callee, globalAliases, dateAliases, nowAliases) && !reportedOffsets.has(node.start)) {
+        reportedOffsets.add(node.start);
+        hits.push({
+          line: lineNumberAt(source, node.start),
+          text: source.slice(node.start, node.end).replace(/\s+/g, " "),
+        });
+      }
+      const callee = unwrapExpression(node.callee);
+      const args = (node.arguments as unknown[] | undefined) ?? [];
+      if (callee && FUNC_NODE_TYPES.has(callee.type)) {
+        scanRenderBody(callee.params, new Set(globalAliases), new Set(dateAliases), new Set(nowAliases));
+        scanRenderBody(callee.body, new Set(globalAliases), new Set(dateAliases), new Set(nowAliases));
+        scanRenderBody(args, globalAliases, dateAliases, nowAliases);
+        return;
+      }
+      if ((isUseMemoCall(node) || isSyncArrayIterationCall(node)) && args.length > 0) {
+        const cb = unwrapExpression(args[0]);
+        if (cb && FUNC_NODE_TYPES.has(cb.type)) {
+          scanRenderBody(node.callee, globalAliases, dateAliases, nowAliases);
+          scanRenderBody(cb.params, new Set(globalAliases), new Set(dateAliases), new Set(nowAliases));
+          scanRenderBody(cb.body, new Set(globalAliases), new Set(dateAliases), new Set(nowAliases));
+          for (let i = 1; i < args.length; i++) scanRenderBody(args[i], globalAliases, dateAliases, nowAliases);
+          return;
+        }
+      }
+    }
+
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "type" && key !== "start" && key !== "end") {
+        scanRenderBody(value, globalAliases, dateAliases, nowAliases);
+      }
+    }
+  };
+
+  const fileGlobalAliases = new Set<string>(WEB_GLOBAL_OBJS);
+  const fileDateAliases = new Set<string>();
+  const fileNowAliases = new Set<string>();
+  for (const stmt of (root.body as AstNode[] | undefined) ?? []) {
+    if (stmt.type === "VariableDeclaration") {
+      for (const decl of (stmt.declarations as AstNode[] | undefined) ?? []) {
+        recordClockAlias(decl.id, decl.init, fileGlobalAliases, fileDateAliases, fileNowAliases);
+      }
+    }
+  }
+
+  const walkForComponentsAndHooks = (node: unknown, inferredName: string | null, wrappedInReactHelper: boolean): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) walkForComponentsAndHooks(item, null, false);
+      return;
+    }
+    if (!isAstNode(node) || node.type === "ImportDeclaration" || (node.type.startsWith("TS") && !AST_EXPRESSION_WRAPPERS.has(node.type))) return;
+    if (AST_EXPRESSION_WRAPPERS.has(node.type)) {
+      walkForComponentsAndHooks(node.expression, inferredName, wrappedInReactHelper);
+      return;
+    }
+
+    if (node.type === "VariableDeclarator") {
+      const name = isAstNode(node.id) && node.id.type === "Identifier" ? (node.id.name as string) : null;
+      walkForComponentsAndHooks(node.init, name, false);
+      return;
+    }
+    if (node.type === "ExportDefaultDeclaration") {
+      walkForComponentsAndHooks(node.declaration, null, false);
+      return;
+    }
+    if (node.type === "CallExpression" && isReactWrapperCall(node)) {
+      const args = (node.arguments as unknown[] | undefined) ?? [];
+      if (args.length > 0) walkForComponentsAndHooks(args[0], inferredName, true);
+      for (let i = 1; i < args.length; i++) walkForComponentsAndHooks(args[i], null, false);
+      return;
+    }
+
+    if (FUNC_NODE_TYPES.has(node.type)) {
+      const ownName = isAstNode(node.id) && typeof node.id.name === "string" ? node.id.name : null;
+      const name = ownName ?? inferredName;
+      const isHook = name !== null && HOOK_NAME_RE.test(name);
+      const isComponent = wrappedInReactHelper || (isTsx && ((name !== null && COMPONENT_NAME_RE.test(name)) || containsDirectJsx(node.body)));
+      if (isHook || isComponent) {
+        const g = new Set(fileGlobalAliases);
+        const d = new Set(fileDateAliases);
+        const n = new Set(fileNowAliases);
+        scanRenderBody(node.params, g, d, n);
+        scanRenderBody(node.body, g, d, n);
+      }
+      walkForComponentsAndHooks(node.body, null, false);
+      return;
+    }
+
+    for (const [key, value] of Object.entries(node)) {
+      if (key !== "type" && key !== "start" && key !== "end") {
+        walkForComponentsAndHooks(value, null, false);
+      }
+    }
+  };
+
+  walkForComponentsAndHooks(root, null, false);
+  return hits.sort((a, b) => a.line - b.line);
+}
+
 function findForbiddenBrightRed(file: string, source: string, isCss: boolean): string[] {
   const cleaned = isCss ? stripCssComments(source) : stripComments(source);
   const hits: string[] = [];
@@ -820,5 +1058,54 @@ describe("web-guard：src/web 代码守卫", () => {
       "bad.tsx:6: bg-red-600",
       "bad.tsx:7: btn-solid",
     ]);
+  });
+
+  it("forbids direct Date.now() calls during React component render or custom use* hook bodies outside useNow.ts and useRerenderAt.ts", () => {
+    const hits: string[] = [];
+    for (const file of files) {
+      const rel = relative(WEB_DIR, file).replaceAll("\\", "/");
+      if (RENDER_DATE_NOW_ALLOWLIST.has(rel)) continue;
+      for (const hit of findRenderDateNowCalls(file, readFileSync(file, "utf8"))) {
+        hits.push(`${rel}:${hit.line}: ${hit.text}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("catches render-body and hook-body Date.now() calls across wrappers, aliases, useMemo, and JSX maps while allowing effects, event handlers, mutations, and plain helpers", () => {
+    const okTsx = [
+      'import { memo, useCallback, useEffect, useState } from "react";',
+      "function makeClientId() { return `id-${Date.now()}`; }",
+      "export const Card = memo(function Card({ items }: { items: number[] }) {",
+      "  const [ts, setTs] = useState(() => Date.now());",
+      "  useEffect(() => { setTs(Date.now()); }, []);",
+      "  const onClick = useCallback(() => setTs(Date.now()), []);",
+      "  const mutation = { mutationFn: async () => ({ at: Date.now() }) };",
+      "  return <button onClick={() => setTs(Date.now())}>{ts + items.length + Number(Boolean(onClick && mutation && makeClientId))}</button>;",
+      "});",
+      "export function usePolling() {",
+      "  useEffect(() => { const t = Date.now(); console.log(t); }, []);",
+      "  return () => Date.now();",
+      "}",
+    ].join("\n");
+    expect(findRenderDateNowCalls("Ok.tsx", okTsx)).toEqual([]);
+
+    const badTsx = [
+      'import { memo, useMemo } from "react";',
+      "const clock = Date.now;",
+      "export function DirectComp({ fallback = Date.now() }: { fallback?: number }) {",
+      "  const a = Date.now();",
+      '  const b = globalThis?.Date?.["no" + "w"]();',
+      "  const c = ((Date.now as <T>() => number)<void>)();",
+      "  const d = useMemo(() => clock(), []);",
+      "  const { now: getNow } = Date;",
+      "  const e = [1].map(() => getNow());",
+      "  return <div>{fallback + a + b + c + d + e[0]!}</div>;",
+      "}",
+      "export const MemoComp = memo(() => <span>{Date.now()}</span>);",
+      "export function useBadHook() { return Date.now(); }",
+      "export default () => <p>{(() => Date.now())()}</p>;",
+    ].join("\n");
+    expect(findRenderDateNowCalls("Bad.tsx", badTsx).map((h) => h.line)).toEqual([3, 4, 5, 6, 7, 9, 12, 13, 14]);
   });
 });

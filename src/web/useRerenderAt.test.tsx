@@ -16,9 +16,9 @@ describe("useRerenderAt", () => {
     let n = 0;
     const hook = renderHook(
       ({ ts }) => {
-        useRerenderAt(ts);
+        const now = useRerenderAt(ts);
         n += 1;
-        return Date.now();
+        return now;
       },
       { initialProps: { ts: times } },
     );

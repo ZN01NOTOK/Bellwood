@@ -3,7 +3,7 @@ import { useEffect, useReducer } from "react";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const PAD_MS = 250;
 
-export function useRerenderAt(times: readonly number[]): void {
+export function useRerenderAt(times: readonly number[]): number {
   const [woken, wake] = useReducer((n: number) => n + 1, 0);
   const now = Date.now();
   let next = Infinity;
@@ -20,4 +20,5 @@ export function useRerenderAt(times: readonly number[]): void {
     const timer = setTimeout(wake, Math.min(next - Date.now() + PAD_MS, MAX_TIMER_MS));
     return () => clearTimeout(timer);
   }, [next, woken]);
+  return now;
 }

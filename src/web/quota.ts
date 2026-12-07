@@ -93,8 +93,7 @@ export function useFetchedQuota(
     if (enabled) refreshOnOpen(qc, client, options);
   }, [enabled, qc, client, options]);
   const resets = useMemo(() => data?.groups.flatMap((g) => Object.values(g.windows).map((w) => w.resetsAt * 1000)) ?? [], [data]);
-  useRerenderAt(resets);
-  const now = Date.now();
+  const now = useRerenderAt(resets);
   const asOf = resets.reduce((last, t) => t <= now ? Math.max(last, t) : last, 0);
   const rows = useMemo(() => {
     if (!data?.groups.length) return NO_QUOTA;

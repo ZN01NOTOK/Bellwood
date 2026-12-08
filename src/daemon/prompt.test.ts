@@ -332,7 +332,7 @@ describe("提示词：Worker（M3）", () => {
     expect(agentSeatOf({ ...workerContext({ readonly: true }), worker: { ...workerContext({ readonly: true }).worker!, kind: "side_chat" } }, TEST_MEMORY_DIR).kind).toBe("side_chat");
   });
 
-  it("静态系统提示词含项目固定背景、八栏汇报模板与偏离/交棒规则、hub status 指引；动态任务与目录信息只进第一条开工消息且不重复出现两遍", () => {
+  it("静态系统提示词含项目固定背景、精简汇报模板与正文即交棒/偏离规则、hub status 指引；动态任务与目录信息只进第一条开工消息且不重复出现两遍", () => {
     const ctx = workerContext();
     const prompt = workerPrompt(ctx, dir);
     const firstMsg = buildWorkerFirstMessage({ project: ctx.project!, worker: ctx.worker!, task: ctx.worker!.task });
@@ -342,12 +342,15 @@ describe("提示词：Worker（M3）", () => {
     expect(prompt).toContain("- 项目主文件夹：/work/foo");
     expect(prompt).toContain("- 项目经理“小林”派你来干活。");
     expect(prompt).toContain(WORKER_REPORT_FORMAT);
-    for (const field of ["状态:", "摘要:", "PR:", "提交:", "测试:", "偏离:", "交棒:", "问题:"]) {
+    for (const field of ["状态:", "摘要:", "PR:", "偏离:", "文件:", "问题:"]) {
       expect(prompt).toContain(field);
     }
-    expect(prompt).toContain("偏离: 无");
-    expect(prompt).toContain("并在“问题”栏写明要项目经理决定什么；先暂停，不擅自扩范围");
-    expect(prompt).toContain("**交棒**：给下一步接手的人看的关键结论");
+    for (const removed of ["提交:", "测试:", "交棒:", "偏离: 无", "九栏格式"]) {
+      expect(prompt).not.toContain(removed);
+    }
+    expect(prompt).toContain("没有直接省略整行，不要写“无”");
+    expect(prompt).toContain("审查正常完成并判 `FAIL` 时，`状态` 一律写 `做完了`");
+    expect(prompt).toContain("汇报正文原样转交给下一步 Worker");
     expect(prompt).toContain(renderHubManual("worker", "claude"));
     expect(prompt).toContain(`\`${hub} status\``);
     for (const gone of [`${hub} worker`, `${hub} memory`, `${hub} project`]) expect(prompt).not.toContain(gone);
@@ -441,7 +444,7 @@ describe("提示词：Worker（M3）", () => {
   it("回复语言跟用户走，汇报栏名和固定取值照原样写", () => {
     const worker = workerPrompt(workerContext(), dir);
     expect(worker).toContain("跟用户用同一种语言回复");
-    expect(worker).toContain("汇报格式里的栏名和固定取值（如“状态”“做完了”“无”）后台按原文解析，照原样写、不翻译");
+    expect(worker).toContain("汇报格式里的栏名和固定取值（如“状态”“做完了”）后台按原文解析，照原样写、不翻译");
   });
 
   it("按 M1 规则加“先读 AGENTS.md”（看 Worker 的工作目录）", () => {

@@ -10,25 +10,23 @@ import type { KeyAdjacency, TaskGraphDbRow, TaskNodeDbRow } from "./types.ts";
 
 interface ReportFields {
   summary: string | null;
-  commit: string | null;
+  legacyCommit: string | null;
   pr: string | null;
-  tests: string | null;
-  handoff: string;
+  body: string;
   rawBody: string;
 }
 
 function lastWorkerReport(db: Db, graphRow: TaskGraphDbRow, workerId: number, workerTitle: string): ReportFields {
-  const out: ReportFields = { summary: null, commit: null, pr: null, tests: null, handoff: "", rawBody: "" };
+  const out: ReportFields = { summary: null, legacyCommit: null, pr: null, body: "", rawBody: "" };
   const text = lastReportText(db, graphRow.conversation_id, workerId);
   if (text === undefined) return out;
   out.rawBody = unwrapWorkerReportText({ id: workerId, title: workerTitle }, text);
   const parsed = parseWorkerReport(out.rawBody);
   if (parsed.kind === "ok") {
     out.summary = parsed.report.summary;
-    out.commit = parsed.report.commit;
+    out.legacyCommit = parsed.report.legacyCommit;
     out.pr = parsed.report.pr;
-    out.tests = parsed.report.tests.trim() || null;
-    out.handoff = parsed.report.handoff;
+    out.body = parsed.report.body;
   } else if (parsed.summary) {
     out.summary = parsed.summary;
   }
@@ -48,7 +46,7 @@ function buildUpstreamSourceInfo(db: Db, graphRow: TaskGraphDbRow, node: TaskNod
   const { artifact } = readStoredArtifact(node.artifact_json);
   const lastWid = lastWorkerIdOf(node);
   let workerBranch: string | null = null;
-  let report: ReportFields = { summary: null, commit: null, pr: null, tests: null, handoff: "", rawBody: "" };
+  let report: ReportFields = { summary: null, legacyCommit: null, pr: null, body: "", rawBody: "" };
   if (lastWid !== null) {
     const w = db.get<{ title: string; branch: string | null }>("SELECT title, branch FROM workers WHERE id = ?", lastWid);
     workerBranch = w?.branch ?? null;
@@ -60,11 +58,10 @@ function buildUpstreamSourceInfo(db: Db, graphRow: TaskGraphDbRow, node: TaskNod
     title: node.title,
     workerId: lastWid,
     summary: summary ?? null,
-    commit: (artifact?.commit?.trim() || report.commit) ?? null,
+    commit: (artifact?.commit?.trim() || report.legacyCommit) ?? null,
     pr: (artifact?.prUrl?.trim() || report.pr) ?? null,
-    tests: report.tests,
     branch: (artifact?.branch?.trim() || workerBranch) ?? null,
-    handoff: report.handoff,
+    body: report.body,
     pmNote: node.pm_note,
     fullReportMarkdown: fullReportMarkdown(node, report.rawBody, summary),
     decision: decisionOf(node),

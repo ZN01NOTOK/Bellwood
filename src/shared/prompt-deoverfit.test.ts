@@ -218,7 +218,7 @@ describe("new behavior: shipped prompt de-overfitting (expected to fail before i
     }
   });
 
-  it("S5: Worker report placeholders, Worker rules, and handover prompt drop repo-specific ceremony while keeping 9 report keys", () => {
+  it("S5: Worker report placeholders, Worker rules, and handover prompt drop repo-specific ceremony", () => {
     const cwd = makeTempDir();
     expect(WORKER_REPORT_FORMAT).not.toContain("或者建议改哪个记忆文件");
     expect(WORKER_REPORT_FORMAT).not.toContain("方案、验收结论、截图、录屏");
@@ -348,7 +348,7 @@ describe("regression: unchanged platform guarantees (must pass before and after 
     expect(taskGraphSkillMarkdown()).not.toMatch(/\d{4}-\d{2}-\d{2}|\/launch\//u);
   });
 
-  it("R2: Worker 9-field report parser and optional review protocol remain backward-compatible", () => {
+  it("R2: Worker report parser retains backward compatibility for legacy 9-field rows and optional review protocol", () => {
     const raw = [
       "=== 汇报 ===",
       "状态: 做完了",
@@ -366,7 +366,8 @@ describe("regression: unchanged platform guarantees (must pass before and after 
     expect(parsed.kind).toBe("ok");
     if (parsed.kind === "ok") {
       expect(parsed.report.status).toBe("done");
-      expect(parsed.report.commit).toBe("abcdef1");
+      expect(parsed.report.legacyCommit).toBe("abcdef1");
+      expect(parsed.report.body).toBe("");
       expect(parsed.report.pr).toBeNull();
     }
 

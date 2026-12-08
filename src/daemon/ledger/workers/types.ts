@@ -63,6 +63,8 @@ export interface LedgerWorkersOptions {
   takeover?: LedgerTakeover;
   turns: Pick<LedgerTurns, "turnOf" | "publishTurnIn" | "runningTurnOf">;
   workerRoles?: Pick<LedgerWorkerRoles, "resolveForDispatch" | "resolveForSession">;
+  reconcileWorkerGraph?: (workerId: WorkerId) => Promise<void> | null;
+  log?: (line: string) => void;
 }
 
 export type MaxTimeTimer = { timer: ReturnType<typeof setTimeout>; maxTimeMs: number; startedAt: number };

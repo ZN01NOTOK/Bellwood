@@ -294,4 +294,54 @@ describe("linked worktree branch reconciliation", () => {
     await reconciliation;
     expect(get).not.toHaveBeenCalled();
   });
+
+  it("auto-captures HEAD into artifact.commit on writable worktrees, skips unchanged HEAD, and isolates inherited steps", async () => {
+    prepareRepo();
+    const { id: graphId } = f.hub("graph.create", {
+      specJson: JSON.stringify({
+        title: "Auto HEAD capture",
+        nodes: [
+          { key: "research", title: "Research", deps: [] },
+          { key: "impl", title: "Implement", deps: [] },
+          { key: "polish", title: "Polish", deps: ["impl"], brief: "Follow up on the same branch" },
+        ],
+      }),
+    }).data.graph;
+
+    const research = start("Research", graphId, "research");
+    await checkout(research.id);
+    // No commits made on research worktree (HEAD === base_commit): artifact.commit stays unset.
+    await complete(research);
+    await f.ledger.reconcileWorkerGraph?.(research.id);
+    expect(f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "research")?.artifact?.commit).toBeUndefined();
+
+    const impl = start("Implement", graphId, "impl");
+    await checkout(impl.id);
+    git(impl.worktreePath!, "commit", "--allow-empty", "-qm", "feat: step 1");
+    const sha1 = git(impl.worktreePath!, "rev-parse", "HEAD");
+    // Report omits `提交:`; daemon auto-captures HEAD via reconcileWorkerGraph.
+    await complete(impl);
+    f.db.run("UPDATE agent_sessions SET status = 'ended', pid = NULL WHERE worker_id = ?", impl.id);
+    await f.ledger.reconcileWorkerGraph?.(impl.id);
+    expect(f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "impl")?.artifact?.commit).toBe(sha1);
+
+    const polishId = f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "polish")?.activeWorkerId;
+    expect(polishId).toBeTypeOf("number");
+    expect(f.ledger.getWorktreeSyncTask(polishId!)).toMatchObject({ kind: "sync", expected: sha1 });
+    f.ledger.onWorktreeSynced(polishId!, null);
+    git(impl.worktreePath!, "commit", "--allow-empty", "-qm", "feat: step 2");
+    const sha2 = git(impl.worktreePath!, "rev-parse", "HEAD");
+    const polish = f.hub("worker.show", { workerId: polishId! }).data.worker;
+    await complete(polish);
+    await f.ledger.reconcileWorkerGraph?.(polish.id);
+
+    const finalGraph = f.hub("graph.show", { graphId }).data.graph;
+    expect(finalGraph.nodes.find((n) => n.key === "impl")?.artifact?.commit).toBe(sha1);
+    expect(finalGraph.nodes.find((n) => n.key === "polish")?.artifact?.commit).toBe(sha2);
+
+    // If the worktree disappears later, existing artifact.commit is preserved.
+    vi.spyOn(probe, "readHead").mockResolvedValueOnce(null);
+    await f.ledger.reconcileWorkerGraph?.(polish.id);
+    expect(f.hub("graph.show", { graphId }).data.graph.nodes.find((n) => n.key === "polish")?.artifact?.commit).toBe(sha2);
+  });
 });

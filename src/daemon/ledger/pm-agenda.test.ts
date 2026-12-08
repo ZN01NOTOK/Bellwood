@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemEventOf, type Message, type MessageId } from "../../shared/domain.ts";
 import { hubPath } from "../../shared/hub.ts";
-import { PM_AGENDA_OUTSIDE_WORKERS_MAX } from "../../shared/limits.ts";
+import { PM_AGENDA_OUTSIDE_WORKERS_MAX, PM_DELIVERED_WORKER_REPORT_MAX_CHARS } from "../../shared/limits.ts";
+import { REPORT_END, REPORT_START } from "../../shared/worker.ts";
 import {
   PM_AGENDA_BUSY_LINE,
   agendaCountsOf,
@@ -706,5 +707,61 @@ describe("off-graph running Workers in hub status and 【清单】", () => {
     } finally {
       await app.close();
     }
+  });
+
+  it("projects oversized Worker reports to <= 2KB on PM delivery while keeping full text in SQLite and worker.show --report", async () => {
+    const solo = f.ledger.hubCall(f.lin.sessionId, "worker.start", {
+      title: "长篇架构调研",
+      task: "全面调研存储层",
+      noWorktree: true,
+    }).data.worker;
+    const longProse = `核心发现：第一段。\n${"细".repeat(4_500)}\n结尾唯一标记-END-999`;
+    const fullReport = [
+      longProse,
+      "",
+      REPORT_START,
+      "状态: 做完了",
+      "摘要: 调研完成，详见正文",
+      "问题: 是否按方案 A 推进？",
+      REPORT_END,
+    ].join("\n");
+    f.workerTurn(solo.id, fullReport);
+
+    const reportMsg = f.pmMessages().find((m) => m.workerId === solo.id && m.kind === "worker" && m.text.includes("结尾唯一标记-END-999"))!;
+    expect(reportMsg).toBeDefined();
+    // SQLite preserves the complete report verbatim.
+    expect(f.ledger.getMessage(reportMsg.id)!.text).toContain("结尾唯一标记-END-999");
+
+    // hub worker show <id> --report returns the full untruncated report.
+    const shown = f.ledger.hubCall(f.lin.sessionId, "worker.show", { workerId: solo.id, report: "latest" });
+    expect(shown.text).toContain("结尾唯一标记-END-999");
+
+    // PM delivery projects the report to <= PM_DELIVERED_WORKER_REPORT_MAX_CHARS with --report pointer.
+    const pmText = f.ledger.deliveryOf(reportMsg).text;
+    expect([...pmText].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(pmText).toContain(`【Worker #${solo.id}（长篇架构调研）的汇报】`);
+    expect(pmText).toContain("核心发现：第一段。");
+    expect(pmText).not.toContain("结尾唯一标记-END-999");
+    expect(pmText).toContain("摘要: 调研完成，详见正文");
+    expect(pmText).toContain("问题: 是否按方案 A 推进？");
+    expect(pmText).toContain(`hub worker show ${solo.id} --report`);
+  });
+
+  it("uses report prose as lastHandoffLine in graph delivery note without duplicating the Worker report header", async () => {
+    const graph = f.createGraph({
+      title: "正文交棒验收",
+      steps: [{ key: "impl", title: "实现", brief: "完成实现" }],
+    }).data.graph;
+    const wid = f.showGraph(graph.id).nodes[0]!.activeWorkerId!;
+    await f.startWorktree(wid);
+    f.workerTurn(
+      wid,
+      `改动了 src/shared/worker.ts 并补全单测。\n\n${REPORT_START}\n状态: 做完了\n摘要: 精简汇报完成\n${REPORT_END}`,
+    );
+    const deliveryMsg = f.pmSystemMessages().find((m) => m.text.includes(`【任务图 #${graph.id}「正文交棒验收」`));
+    expect(deliveryMsg).toBeDefined();
+    expect(deliveryMsg!.text).toContain("最后一步的交棒：\n改动了 src/shared/worker.ts 并补全单测。");
+    expect(deliveryMsg!.text).not.toContain(`【Worker #${wid}`);
+    expect(deliveryMsg!.text).not.toContain("测试：");
   });
 });

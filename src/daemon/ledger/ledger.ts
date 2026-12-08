@@ -540,6 +540,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
     taskGraphs,
     userBlockers,
     takeover: createLedgerTakeover(ctx, activityOf, { findTranscript: options.findTranscript }),
+    reconcileWorkerGraph: (workerId) => branches.reconcileWorkerGraph(workerId),
+    log: options.log,
   });
   const loadedSkills = createLedgerLoadedSkills(ctx, options.skillFiles ?? createSkillFiles({ launchDir: files.launchDir, userHome }));
   const handover = createLedgerHandover(ctx, sessions, messages, persona, loadedSkills, {

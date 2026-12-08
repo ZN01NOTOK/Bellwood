@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { LRUCache } from "lru-cache";
 import { MAX_PATH_BYTES, WORKTREE_BRANCH_CACHE_MAX, WORKTREE_BRANCH_PROBE_TIMEOUT_MS } from "../../shared/limits.ts";
+import { resolveCommit } from "./git.ts";
 
 export interface WorktreeBranchProbeOptions {
   maxEntries?: number;
@@ -9,6 +10,7 @@ export interface WorktreeBranchProbeOptions {
 
 export interface WorktreeBranchProbe {
   readBranch(worktreePath: string): Promise<string | null>;
+  readHead?(worktreePath: string, signal?: AbortSignal): Promise<string | null>;
   invalidate(worktreePath?: string): void;
 }
 
@@ -67,6 +69,20 @@ export function createWorktreeBranchProbe({ maxEntries = WORKTREE_BRANCH_CACHE_M
         ]);
       } finally {
         clearTimeout(timer);
+      }
+    },
+    async readHead(path, callerSignal) {
+      if (callerSignal?.aborted) return null;
+      try {
+        // Fast-path skip deleted or non-git worktree paths without spawning git.
+        await stat(join(path, ".git"));
+        if (callerSignal?.aborted) return null;
+        return await resolveCommit(path, "HEAD", {
+          timeoutMs: WORKTREE_BRANCH_PROBE_TIMEOUT_MS,
+          signal: callerSignal,
+        });
+      } catch {
+        return null;
       }
     },
     invalidate(path) {

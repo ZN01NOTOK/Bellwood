@@ -14,7 +14,7 @@ import type { GraphPrTarget } from "../../../shared/ledger.ts";
 import { DELIVERY_FILES_MAX, DELIVERY_NOTE_MAX_CHARS } from "../../../shared/limits.ts";
 import { graphDeliveryWakeupRef, readyNoticeSubjectOf } from "../../../shared/pm-notice.ts";
 import { HUB_COMMAND } from "../../../shared/names.ts";
-import { parseWorkerReport } from "../../../shared/worker.ts";
+import { parseWorkerReport, unwrapWorkerReportText } from "../../../shared/worker.ts";
 import type { Db } from "../../store/index.ts";
 import type { Pending } from "../context.ts";
 import { graphReadySince, isReadyAgendaNoticeCurrent } from "../pm-agenda.ts";
@@ -86,7 +86,10 @@ export function collectGraphPrUrls(db: Db, graphRow: TaskGraphDbRow): Array<{ pr
 
 function lastReportOf(db: Db, conversationId: number, workerId: WorkerId) {
   const text = lastReportText(db, conversationId, workerId);
-  return text === undefined ? null : parseWorkerReport(text);
+  if (text === undefined) return null;
+  const title = db.get<{ title: string }>("SELECT title FROM workers WHERE id = ?", workerId)?.title;
+  const unwrapped = title === undefined ? text : unwrapWorkerReportText({ id: workerId, title }, text);
+  return parseWorkerReport(unwrapped);
 }
 
 function deliveryNodeLine(db: Db, graph: TaskGraph, n: TaskNode, i: number, extra: DeliveryExtra | undefined): string {
@@ -97,13 +100,13 @@ function deliveryNodeLine(db: Db, graph: TaskGraph, n: TaskNode, i: number, extr
   const parts: string[] = [`${i + 1}. [完了] ${n.key} ${n.title}`];
   const lastWid = n.workerIds.at(-1) ?? null;
   let workerBranch: string | null = null;
-  let report: { summary: string | null; commit: string | null; tests: string | null } = { summary: null, commit: null, tests: null };
+  let report: { summary: string | null; commit: string | null } = { summary: null, commit: null };
   if (lastWid !== null) {
     parts.push(`Worker #${lastWid}`);
     workerBranch = db.get<{ branch: string | null }>("SELECT branch FROM workers WHERE id = ?", lastWid)?.branch ?? null;
     const parsed = lastReportOf(db, graph.conversationId, lastWid);
     if (parsed?.kind === "ok") {
-      report = { summary: parsed.report.summary, commit: parsed.report.commit, tests: parsed.report.tests.trim() || null };
+      report = { summary: parsed.report.summary, commit: parsed.report.legacyCommit };
     } else if (parsed?.summary) {
       report = { ...report, summary: parsed.summary };
     }
@@ -120,7 +123,6 @@ function deliveryNodeLine(db: Db, graph: TaskGraph, n: TaskNode, i: number, extr
   const probedPr = branch ? extra?.prs?.[branch] : undefined;
   if (probedPr !== undefined) parts.push(`PR #${probedPr.number}（${prStateLabelZh(probedPr.state)}）`);
   else if (n.artifact?.prUrl?.trim()) parts.push(`PR ${collapseOneLine(n.artifact.prUrl, 120)}`);
-  if (report.tests) parts.push(`测试：${collapseOneLine(report.tests, 200)}`);
   return parts.join("，");
 }
 
@@ -138,8 +140,8 @@ function lastHandoffLine(db: Db, graph: TaskGraph): string[] {
   const lastActiveNode = [...graph.nodes].reverse().find((n) => !n.skipped && n.workerIds.length > 0);
   if (lastActiveNode === undefined) return [];
   const parsed = lastReportOf(db, graph.conversationId, lastActiveNode.workerIds.at(-1)!);
-  if (parsed?.kind !== "ok" || parsed.report.handoff.trim() === "") return [];
-  return [`最后一步的交棒：\n${parsed.report.handoff.trim()}`];
+  if (parsed?.kind !== "ok" || parsed.report.body.trim() === "") return [];
+  return [`最后一步的交棒：\n${parsed.report.body.trim()}`];
 }
 
 function changedFileLines(files: DeliveryExtra["files"]): string[] {

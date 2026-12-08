@@ -2,9 +2,20 @@ import { agentTextOf } from "./attachments.ts";
 import { truncateChars } from "./domain.ts";
 import { feishuDeliveryOriginOf, feishuDeliveryPrefixes } from "./feishu.ts";
 import type { Message, WorkerId, WorkerEvent, WorkerLineStatus } from "./domain.ts";
-import { WORKER_BRANCH_SLUG_CHARS, WORKER_LINE_SUMMARY_CHARS } from "./limits.ts";
-import { WORKER_BRANCH_PREFIX } from "./names.ts";
-import { parseReviewCommit, parseReviewVerdict, type ReviewVerdict } from "./review.ts";
+import {
+  PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS,
+  PM_DELIVERED_WORKER_REPORT_MAX_CHARS,
+  WORKER_BRANCH_SLUG_CHARS,
+  WORKER_LINE_SUMMARY_CHARS,
+} from "./limits.ts";
+import { HUB_COMMAND, WORKER_BRANCH_PREFIX } from "./names.ts";
+import {
+  REVIEW_SHA_FIELD,
+  REVIEW_VERDICT_FIELD,
+  parseReviewCommit,
+  parseReviewVerdict,
+  type ReviewVerdict,
+} from "./review.ts";
 import { isAgentVendor } from "./vendors.ts";
 import type { AgentVendor } from "./vendors.ts";
 
@@ -24,28 +35,22 @@ export const UNFORMATTED_LABEL = "没按格式";
 
 export const WORKER_REPORT_FORMAT = `${REPORT_START}
 状态: 做完了 | 有问题 | 放弃了
-摘要: 一两句
-PR: <链接>（没有写“无”）
-提交: <提交号>（没有写“无”）
-测试: <跑了什么，结果>
-偏离: 无 | <与任务说明或目标不一致的地方>
-交棒: 无 | <给下一步接手的人：关键结论、改了哪几处、分支/目录状态与注意事项>
-文件: 无 | <交给用户看的文件，一行一个 [标签](绝对路径)：文档、报告、截图、录屏（mp4）等>
-问题: 无 | <要项目经理回答什么，或要用户拍板什么（写出选项和你的推荐）>
+摘要: 一两句概括结果
 ${REPORT_END}`;
 
 export interface WorkerReport {
-  status: WorkerReportStatus;
-  summary: string;
-  commit: string | null;
-  pr: string | null;
-  tests: string;
-  deviation: string | null;
-  handoff: string;
-  questions: string;
-  files: string;
-  verdict: ReviewVerdict | null;
-  verifiedCommit: string | null;
+  readonly status: WorkerReportStatus;
+  readonly summary: string;
+  /** Markdown prose before the report block (replaces the removed handoff field; falls back to it on historical rows). */
+  readonly body: string;
+  readonly pr: string | null;
+  readonly deviation: string | null;
+  readonly files: string;
+  readonly questions: string;
+  readonly verdict: ReviewVerdict | null;
+  readonly verifiedCommit: string | null;
+  /** Read-only compatibility fallback when reading historical messages written before auto-HEAD collection. */
+  readonly legacyCommit: string | null;
 }
 
 export type ParsedWorkerReport = { kind: "ok"; report: WorkerReport } | { kind: "unformatted"; summary: string };
@@ -89,11 +94,11 @@ function firstLineSummary(text: string): string {
   return truncateChars(collapseWhitespace(line), WORKER_LINE_SUMMARY_CHARS);
 }
 
-function lastBlock(text: string): string | null {
+function lastBlock(text: string): { start: number; end: number; content: string } | null {
   let end = text.lastIndexOf(REPORT_END);
   while (end !== -1) {
     const start = text.lastIndexOf(REPORT_START, end);
-    if (start !== -1) return text.slice(start + REPORT_START.length, end);
+    if (start !== -1) return { start, end, content: text.slice(start + REPORT_START.length, end) };
     end = end === 0 ? -1 : text.lastIndexOf(REPORT_END, end - 1);
   }
   return null;
@@ -108,7 +113,7 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
   let current: FieldKey | null = null;
   let topStyle: { indent: number; hasBullet: boolean; hasQuote: boolean } | null = null;
   let inFence: { char: "`" | "~"; len: number } | null = null;
-  for (const line of block.split("\n")) {
+  for (const line of block.content.split("\n")) {
     if (inFence !== null) {
       if (current !== null) values[current] = `${values[current]}\n${line}`;
       const trimmed = line.trim();
@@ -165,7 +170,7 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
   if (status === undefined || summary === "") return unformatted();
   const commit = field("提交");
   const commitStripped = commit.replace(EDGE_PUNCTUATION, "").trim();
-  const parsedCommit =
+  const legacyCommit =
     commit === "" ||
     commitStripped === "" ||
     commit.startsWith(NO_COMMIT) ||
@@ -179,22 +184,31 @@ export function parseWorkerReport(text: string): ParsedWorkerReport {
       ? null
       : prRaw;
   const filesRaw = field("文件");
+  const questionsRaw = field("问题");
   const deviationRaw = field("偏离");
   const deviation = isReportFieldNone(deviationRaw) ? null : deviationRaw;
+  const prose = normalized.slice(0, block.start).trim();
+  const legacyHandoffRaw = field("交棒");
+  const legacyHandoff = isReportFieldNone(legacyHandoffRaw) ? "" : legacyHandoffRaw;
+  const body =
+    prose === ""
+      ? legacyHandoff
+      : legacyHandoff === "" || prose.includes(legacyHandoff)
+        ? prose
+        : `${prose}\n\n${legacyHandoff}`;
   return {
     kind: "ok",
     report: {
       status,
       summary,
-      commit: parsedCommit,
+      body,
       pr,
-      tests: field("测试"),
       deviation,
-      handoff: field("交棒"),
-      questions: field("问题"),
       files: isReportFieldNone(filesRaw) ? "" : filesRaw,
+      questions: isReportFieldNone(questionsRaw) ? "" : questionsRaw,
       verdict: parseReviewVerdict(field("结论")),
       verifiedCommit: parseReviewCommit(field("验证提交")),
+      legacyCommit,
     },
   };
 }
@@ -221,6 +235,106 @@ export function unwrapWorkerReportText(worker: { id: WorkerId; title: string }, 
     body = body.replace(GRAPH_WAIT_ENVELOPE_HEAD, "").replace(GRAPH_WAIT_ENVELOPE_TAIL, "");
   }
   return body;
+}
+
+function splitWorkerReportEnvelope(
+  worker: { id: WorkerId; title: string },
+  text: string,
+): { header: string | null; waitHead: string | null; payload: string; waitTail: string | null } {
+  const matchedHeader = reportHeaders(worker.id, worker.title).find((prefix) => text.startsWith(`${prefix}\n\n`)) ?? null;
+  let rest = matchedHeader === null ? text : text.slice(matchedHeader.length + 2);
+  let waitHead: string | null = null;
+  let waitTail: string | null = null;
+  const headMatch = GRAPH_WAIT_ENVELOPE_HEAD.exec(rest);
+  if (headMatch !== null) {
+    waitHead = headMatch[0].trimEnd();
+    rest = rest.slice(headMatch[0].length);
+    const tailMatch = GRAPH_WAIT_ENVELOPE_TAIL.exec(rest);
+    if (tailMatch !== null) {
+      waitTail = tailMatch[0].trimStart();
+      rest = rest.slice(0, tailMatch.index);
+    }
+  }
+  return { header: matchedHeader, waitHead, payload: rest, waitTail };
+}
+
+function compactReportTail(report: WorkerReport): string {
+  return [
+    REPORT_START,
+    `状态: ${WORKER_REPORT_STATUS_LABELS[report.status]}`,
+    `摘要: ${report.summary}`,
+    ...(report.verdict !== null ? [`${REVIEW_VERDICT_FIELD}: ${report.verdict}`] : []),
+    ...(report.verifiedCommit !== null ? [`${REVIEW_SHA_FIELD}: ${report.verifiedCommit}`] : []),
+    ...(report.pr !== null ? [`PR: ${report.pr}`] : []),
+    ...(report.deviation !== null ? [`偏离: ${report.deviation}`] : []),
+    ...(report.files !== "" ? [`文件: ${report.files}`] : []),
+    ...(report.questions !== "" ? [`问题: ${report.questions}`] : []),
+    REPORT_END,
+  ].join("\n");
+}
+
+function sliceChars(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  return [...text].slice(0, maxChars).join("").trimEnd();
+}
+
+/** Projects an oversized PM-delivered Worker report to stay bounded without mutating the full report stored in SQLite. */
+export function projectDeliveredWorkerReport(text: string, worker: { id: WorkerId; title: string }): string {
+  if ([...text].length <= PM_DELIVERED_WORKER_REPORT_MAX_CHARS) return text;
+  const { header, waitHead, payload, waitTail } = splitWorkerReportEnvelope(worker, text);
+  const headParts = [header, waitHead].filter((part): part is string => part !== null);
+  const tailParts = waitTail === null ? [] : [waitTail];
+  const envelopeChars =
+    headParts.reduce((n, s) => n + [...s].length + 2, 0) +
+    tailParts.reduce((n, s) => n + [...s].length + 2, 0);
+  const parsed = parseWorkerReport(payload);
+
+  if (parsed.kind !== "ok") {
+    const totalChars = [...payload.trim()].length;
+    const hint = `…（正文共 ${totalChars} 字已截断，需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report）`;
+    const budget = Math.min(
+      PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS,
+      Math.max(0, PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...hint].length - 1),
+    );
+    const preview = sliceChars(payload.trim(), budget);
+    const bodyBlock = preview === "" ? hint : `${preview}\n${hint}`;
+    return [...headParts, bodyBlock, ...tailParts].join("\n\n");
+  }
+
+  const r = parsed.report;
+  const bodyChars = [...r.body].length;
+  const totalCount = bodyChars > 0 ? bodyChars : [...payload.trim()].length;
+  const hint = `…（正文共 ${totalCount} 字已截断，需要看全文运行 ${HUB_COMMAND} worker show ${worker.id} --report）`;
+  let tailBlock = compactReportTail(r);
+  const hintChars = [...hint].length;
+  const maxTailBudget = Math.max(200, PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - hintChars - 4);
+  if ([...tailBlock].length > maxTailBudget) {
+    const core = [
+      REPORT_START,
+      `状态: ${WORKER_REPORT_STATUS_LABELS[r.status]}`,
+      `摘要: ${truncateChars(r.summary, Math.min(200, maxTailBudget))}`,
+      ...(r.verdict !== null ? [`${REVIEW_VERDICT_FIELD}: ${r.verdict}`] : []),
+      ...(r.verifiedCommit !== null ? [`${REVIEW_SHA_FIELD}: ${r.verifiedCommit}`] : []),
+      ...(r.pr !== null ? [`PR: ${truncateChars(r.pr, 160)}`] : []),
+      ...(r.deviation !== null ? [`偏离: ${truncateChars(r.deviation, 200)}`] : []),
+      ...(r.questions !== "" ? [`问题: ${truncateChars(r.questions, 240)}`] : []),
+      REPORT_END,
+    ].join("\n");
+    tailBlock = [...core].length <= maxTailBudget ? core : truncateChars(core, maxTailBudget);
+  }
+
+  const remainingForBody = Math.max(0, PM_DELIVERED_WORKER_REPORT_MAX_CHARS - envelopeChars - [...tailBlock].length - hintChars - 4);
+  const bodyLimit = Math.min(PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS, remainingForBody);
+  const middleParts: string[] = [];
+  if (r.body !== "" && bodyLimit > 0) {
+    const truncatedBody = bodyChars > bodyLimit ? `${sliceChars(r.body, bodyLimit)}\n${hint}` : r.body;
+    middleParts.push(truncatedBody);
+    middleParts.push(tailBlock);
+    if (bodyChars <= bodyLimit) middleParts.push(hint);
+  } else {
+    middleParts.push(tailBlock, hint);
+  }
+  return [...headParts, ...middleParts, ...tailParts].join("\n\n");
 }
 
 export const USER_TO_WORKER_TAG = "【用户直接对你说】";

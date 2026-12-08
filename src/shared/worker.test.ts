@@ -10,6 +10,7 @@ import {
   extractReportPrUrl,
   hasReportQuestion,
   parseWorkerReport,
+  projectDeliveredWorkerReport,
   workerPickNote,
   workerPickOf,
   workerBranchName,
@@ -20,7 +21,11 @@ import { agentTextOf } from "./attachments.ts";
 import { HUB_COMPOSER_COMMANDS } from "./api.ts";
 import { workerPickSchema } from "./worker-pick-schema.ts";
 import { AGENT_VENDORS, vendorSpec } from "./vendors.ts";
-import { WORKER_LINE_SUMMARY_CHARS } from "./limits.ts";
+import {
+  PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS,
+  PM_DELIVERED_WORKER_REPORT_MAX_CHARS,
+  WORKER_LINE_SUMMARY_CHARS,
+} from "./limits.ts";
 import { WORKER_BRANCH_PREFIX } from "./names.ts";
 
 const ATTACHMENT = { id: "u1", name: "图.png", path: "/data/uploads/u1/图.png", size: 10, mime: "image/png" };
@@ -34,10 +39,13 @@ const standard = report(`状态: 做完了
 问题: 无`);
 
 describe("汇报格式", () => {
-  it("说明里有开头、结尾和九项，状态的三种写法", () => {
+  it("说明里有开头、结尾、必填两栏，且已删除提交/测试/交棒与写“无”模板", () => {
     expect(REPORT_START).toBe("=== 汇报 ===");
     expect(REPORT_END).toBe("=== 汇报结束 ===");
-    for (const key of ["状态:", "摘要:", "PR:", "提交:", "测试:", "偏离:", "交棒:", "文件:", "问题:"]) expect(WORKER_REPORT_FORMAT).toContain(key);
+    for (const key of ["状态:", "摘要:"]) expect(WORKER_REPORT_FORMAT).toContain(key);
+    for (const removed of ["PR:", "提交:", "测试:", "偏离:", "交棒:", "文件:", "问题:", "没有写“无”"]) {
+      expect(WORKER_REPORT_FORMAT).not.toContain(removed);
+    }
     expect(WORKER_REPORT_FORMAT).toContain("做完了 | 有问题 | 放弃了");
     expect(WORKER_REPORT_STATUSES).toEqual(["done", "problem", "gave_up"]);
     expect(WORKER_REPORT_STATUS_LABELS).toEqual({ done: "做完了", problem: "有问题", gave_up: "放弃了" });
@@ -51,28 +59,30 @@ describe("汇报格式", () => {
 });
 
 describe("parseWorkerReport", () => {
-  it("标准格式", () => {
+  it("标准格式与历史字段兼容", () => {
     expect(parseWorkerReport(standard)).toEqual({
       kind: "ok",
       report: {
         status: "done",
         summary: "修好了 X，加了一条测试",
-        commit: "a1b2c3d",
+        body: "",
         pr: null,
-        tests: "pnpm test，全过",
         deviation: null,
-        handoff: "",
-        questions: "无",
+        questions: "",
         files: "",
         verdict: null,
         verifiedCommit: null,
+        legacyCommit: "a1b2c3d",
       },
     });
   });
 
-  it("前面有别的文字", () => {
+  it("前面有正文：正文直接进入 body 作为交棒", () => {
     const parsed = parseWorkerReport(`我先看了代码，然后改了两处。\n\n${standard}\n`);
-    expect(parsed).toMatchObject({ kind: "ok", report: { status: "done", summary: "修好了 X，加了一条测试" } });
+    expect(parsed).toMatchObject({
+      kind: "ok",
+      report: { status: "done", summary: "修好了 X，加了一条测试", body: "我先看了代码，然后改了两处。" },
+    });
   });
 
   it("写了两段，取最后一段", () => {
@@ -118,9 +128,9 @@ describe("parseWorkerReport", () => {
     }
   });
 
-  it("提交写“无（没提交）”这类也当没有提交", () => {
+  it("提交写“无（没提交）”这类也当没有 legacyCommit", () => {
     for (const commit of ["无", "无（没提交）", "无，只读调查", "无。"]) {
-      expect(parseWorkerReport(report(`状态: 做完了\n摘要: 好了\n提交: ${commit}`)), commit).toMatchObject({ report: { commit: null } });
+      expect(parseWorkerReport(report(`状态: 做完了\n摘要: 好了\n提交: ${commit}`)), commit).toMatchObject({ report: { legacyCommit: null } });
     }
   });
 
@@ -130,15 +140,14 @@ describe("parseWorkerReport", () => {
       report: {
         status: "gave_up",
         summary: "做不了，缺权限",
-        commit: null,
+        body: "",
         pr: null,
-        tests: "",
         deviation: null,
-        handoff: "",
         questions: "",
         files: "",
         verdict: null,
         verifiedCommit: null,
+        legacyCommit: null,
       },
     });
   });
@@ -149,7 +158,7 @@ describe("parseWorkerReport", () => {
   });
 
   it("Windows 换行也行", () => {
-    expect(parseWorkerReport(standard.replaceAll("\n", "\r\n"))).toMatchObject({ kind: "ok", report: { status: "done", commit: "a1b2c3d" } });
+    expect(parseWorkerReport(standard.replaceAll("\n", "\r\n"))).toMatchObject({ kind: "ok", report: { status: "done", legacyCommit: "a1b2c3d" } });
   });
 
   it("解析出的摘要不截断（完整的留给项目经理），截断只在那一行里", () => {
@@ -157,7 +166,7 @@ describe("parseWorkerReport", () => {
     expect(parseWorkerReport(report(`状态: 做完了\n摘要: ${summary}`))).toMatchObject({ report: { summary } });
   });
 
-  it("支持解析 PR、偏离、交棒三栏：PR URL 提取、偏离为无与以“无”开头的真偏离区分、多行交棒与问题判断", () => {
+  it("支持解析 PR、偏离与历史交棒回退：PR URL 提取、偏离为无与以“无”开头的真偏离区分、正文与历史交棒合并", () => {
     const withHandoff = parseWorkerReport(
       report(
         [
@@ -178,21 +187,26 @@ describe("parseWorkerReport", () => {
       report: {
         status: "done",
         summary: "实现自动开工与交棒",
-        commit: "1a2b3c4",
+        body: "改动集中在 src/daemon/ledger/task-graphs.ts\n- 注意检查异步恢复时序",
         pr: "https://github.com/org/repo/pull/312",
-        tests: "pnpm vitest run，全绿",
         deviation: null,
-        handoff: "改动集中在 src/daemon/ledger/task-graphs.ts\n- 注意检查异步恢复时序",
-        questions: "无（全部明确）",
+        questions: "",
         files: "",
         verdict: null,
         verifiedCommit: null,
+        legacyCommit: "1a2b3c4",
       },
     });
     if (withHandoff.kind === "ok") {
       expect(extractReportPrUrl(withHandoff.report.pr)).toBe("https://github.com/org/repo/pull/312");
       expect(hasReportQuestion(withHandoff.report.questions)).toBe(false);
     }
+
+    // 历史行同时有正文和未重复的旧交棒时兜底拼接；已包含在正文里时不重复
+    const both = parseWorkerReport(`正文结论。\n\n${report("状态: 做完了\n摘要: 好了\n交棒: 补充注意事项")}`);
+    expect(both).toMatchObject({ kind: "ok", report: { body: "正文结论。\n\n补充注意事项" } });
+    const contained = parseWorkerReport(`正文结论：补充注意事项。\n\n${report("状态: 做完了\n摘要: 好了\n交棒: 补充注意事项")}`);
+    expect(contained).toMatchObject({ kind: "ok", report: { body: "正文结论：补充注意事项。" } });
 
     // PR: 无 或说明性文字不提取为 URL；带说明文字包裹的链接也能干净提取
     for (const nonePr of ["无", "无（本步只读）", "无，不用提 PR"]) {
@@ -219,7 +233,7 @@ describe("parseWorkerReport", () => {
     }
   });
 
-  it("多行交棒含同名子列表与围栏代码块时不截断、不覆盖顶层状态或冲掉偏离刹车，且支持横线占位符", () => {
+  it("多行历史交棒含同名子列表与围栏代码块时不截断、不覆盖顶层状态或冲掉偏离刹车，且支持横线占位符", () => {
     const complexBody = [
       "状态: 做完了",
       "摘要: 完成迁移兼容层",
@@ -248,22 +262,21 @@ describe("parseWorkerReport", () => {
     if (parsed.kind === "ok") {
       expect(parsed.report.status).toBe("done");
       expect(parsed.report.summary).toBe("完成迁移兼容层");
-      expect(parsed.report.commit).toBeNull();
+      expect(parsed.report.legacyCommit).toBeNull();
       expect(parsed.report.pr).toBeNull();
-      expect(parsed.report.tests).toBe("pnpm vitest run test/migration.test.ts 全绿");
       // 顶层真实偏离绝不能被交棒子列表里的“- 偏离: 无”冲掉
       expect(parsed.report.deviation).toBe("旧视图仍被外部脚本读取，改为保留只读兼容视图");
-      expect(parsed.report.handoff).toContain("- 测试: 复核高并发写入锁");
-      expect(parsed.report.handoff).toContain("- 状态: 灰度开关默认关闭");
-      expect(parsed.report.handoff).toContain('pr: "https://github.com/org/repo/pull/999"');
-      expect(parsed.report.handoff).toContain("缩进子行也不应覆盖顶层问题栏");
-      expect(parsed.report.questions).toBe("无");
+      expect(parsed.report.body).toContain("- 测试: 复核高并发写入锁");
+      expect(parsed.report.body).toContain("- 状态: 灰度开关默认关闭");
+      expect(parsed.report.body).toContain('pr: "https://github.com/org/repo/pull/999"');
+      expect(parsed.report.body).toContain("缩进子行也不应覆盖顶层问题栏");
+      expect(parsed.report.questions).toBe("");
     }
 
     const dashNone = parseWorkerReport(report("状态: 做完了\n摘要: 小修\n偏离: -\n问题: —"));
     expect(dashNone).toMatchObject({
       kind: "ok",
-      report: { status: "done", deviation: null },
+      report: { status: "done", deviation: null, questions: "" },
     });
     if (dashNone.kind === "ok") {
       expect(hasReportQuestion(dashNone.report.questions)).toBe(false);
@@ -275,14 +288,14 @@ describe("审查步骤的两栏", () => {
   it("结论只认 PASS 和 FAIL，大小写与加粗、列表写法不计较；PASS+NOTES、没写或写错是 null", () => {
     const parsed = parseWorkerReport(report("- 状态: 做完了\n- 摘要: 可以合\n- **结论**: pass\n- 验证提交: 1a2b3c4d\n- 问题: 命名再统一"));
     expect(parsed).toMatchObject({ kind: "ok", report: { verdict: "PASS", verifiedCommit: "1a2b3c4d", questions: "命名再统一" } });
-    expect(parseWorkerReport(report("状态: 有问题\n摘要: 不能合\n结论: FAIL。\n验证提交: abc"))).toMatchObject({ kind: "ok", report: { verdict: "FAIL" } });
+    expect(parseWorkerReport(report("状态: 做完了\n摘要: 不能合\n结论: FAIL。\n验证提交: abc"))).toMatchObject({ kind: "ok", report: { status: "done", verdict: "FAIL" } });
     expect(parseWorkerReport(report("状态: 做完了\n摘要: 可以合\n结论: PASS+NOTES\n验证提交: 1a2b3c4d"))).toMatchObject({ kind: "ok", report: { verdict: null, verifiedCommit: "1a2b3c4d" } });
     expect(parseWorkerReport(report("状态: 做完了\n摘要: 看完了\n结论: 通过"))).toMatchObject({ kind: "ok", report: { verdict: null, verifiedCommit: null } });
   });
 
-  it("“验证提交”不会被当成“提交”栏", () => {
+  it("“验证提交”不会被当成历史“提交”栏", () => {
     const parsed = parseWorkerReport(report("状态: 做完了\n摘要: 可以合\n提交: 无\n验证提交: 1a2b3c4d"));
-    expect(parsed).toMatchObject({ kind: "ok", report: { commit: null, verifiedCommit: "1a2b3c4d" } });
+    expect(parsed).toMatchObject({ kind: "ok", report: { legacyCommit: null, verifiedCommit: "1a2b3c4d" } });
   });
 });
 
@@ -419,12 +432,6 @@ describe("输入框指定派 Worker 的厂商、模型、思考程度（workerPi
 });
 
 describe("汇报的“文件”栏（docs/deliverables-design.md）", () => {
-  it("WORKER_REPORT_FORMAT 有“文件”一栏，“测试”栏不再写截图路径", () => {
-    expect(WORKER_REPORT_FORMAT).toMatch(/^文件: /mu);
-    const tests = WORKER_REPORT_FORMAT.split("\n").find((line) => line.startsWith("测试:"))!;
-    expect(tests).not.toContain("截图");
-  });
-
   it("“文件”栏的多行链接原样进 report.files", () => {
     const parsed = parseWorkerReport(report(`状态: 做完了
 摘要: 好了
@@ -432,7 +439,7 @@ describe("汇报的“文件”栏（docs/deliverables-design.md）", () => {
 - [方案](/tmp/plan.md)
 - [录屏](</tmp/a b.mp4>)
 问题: 无`));
-    expect(parsed).toMatchObject({ kind: "ok", report: { files: "- [方案](/tmp/plan.md)\n- [录屏](</tmp/a b.mp4>)", questions: "无" } });
+    expect(parsed).toMatchObject({ kind: "ok", report: { files: "- [方案](/tmp/plan.md)\n- [录屏](</tmp/a b.mp4>)", questions: "" } });
   });
 
   it("“文件”栏写“无”时 report.files 是空串", () => {
@@ -441,5 +448,54 @@ describe("汇报的“文件”栏（docs/deliverables-design.md）", () => {
 
   it("没写“文件”栏的老格式照常认出，report.files 是空串", () => {
     expect(parseWorkerReport(standard)).toMatchObject({ kind: "ok", report: { files: "" } });
+  });
+});
+
+describe("projectDeliveredWorkerReport", () => {
+  it("keeps reports within PM_DELIVERED_WORKER_REPORT_MAX_CHARS untouched", () => {
+    const short = `${workerReportHeader(7, "调研")}\n\n简短结论。\n\n${report("状态: 做完了\n摘要: 调研完")}`;
+    expect([...short].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projectDeliveredWorkerReport(short, { id: 7, title: "调研" })).toBe(short);
+  });
+
+  it("projects oversized standalone reports with header, truncated body, compact tail, and --report hint", () => {
+    const longBody = `开头段落。${"细".repeat(3_500)}结尾标记`;
+    const full = `${workerReportHeader(42, "全量审计")}\n\n${longBody}\n\n${report("状态: 做完了\n摘要: 审计完成，发现两处风险\nPR: https://github.com/org/repo/pull/99\n问题: 是否合并清理脚本？")}`;
+    const projected = projectDeliveredWorkerReport(full, { id: 42, title: "全量审计" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected).toContain("【Worker #42（全量审计）的汇报】");
+    expect(projected).toContain("开头段落。");
+    expect(projected).not.toContain("结尾标记");
+    expect(projected).toContain("状态: 做完了");
+    expect(projected).toContain("摘要: 审计完成，发现两处风险");
+    expect(projected).toContain("PR: https://github.com/org/repo/pull/99");
+    expect(projected).toContain("问题: 是否合并清理脚本？");
+    expect(projected).toContain(`…（正文共 ${[...longBody].length} 字已截断，需要看全文运行 hub worker show 42 --report）`);
+  });
+
+  it("preserves waiting_pm envelope, verdict fields, and action footer on oversized review FAIL reports", () => {
+    const longReview = `问题 1：边界越界。${"详".repeat(4_000)}尾部说明`;
+    const waitHead = "【任务图 #8「重构」第 2/3 步「独立审查」等你处理】Worker #19：审查判 FAIL";
+    const waitTail = "回答或打回：hub worker send 19 --stdin；换人：hub worker start --node review；放行：hub graph done review；改图：hub graph patch。";
+    const full = `${workerReportHeader(19, "独立审查")}\n\n${waitHead}\n\n${longReview}\n\n${report("状态: 做完了\n摘要: 发现阻塞缺陷\n结论: FAIL\n验证提交: 0123456789ab")}\n\n${waitTail}`;
+    const projected = projectDeliveredWorkerReport(full, { id: 19, title: "独立审查" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected).toContain("【Worker #19（独立审查）的汇报】");
+    expect(projected).toContain(waitHead);
+    expect(projected).toContain(waitTail);
+    expect(projected).toContain("问题 1：边界越界。");
+    expect(projected).not.toContain("尾部说明");
+    expect(projected).toContain("结论: FAIL");
+    expect(projected).toContain("验证提交: 0123456789ab");
+    expect(projected).toContain(`hub worker show 19 --report`);
+  });
+
+  it("bounds oversized unformatted reports and appends the --report hint", () => {
+    const raw = "析".repeat(PM_DELIVERED_WORKER_REPORT_BODY_MAX_CHARS + 2_000);
+    const full = `${workerReportHeader(5, "长输出")}\n\n${raw}`;
+    const projected = projectDeliveredWorkerReport(full, { id: 5, title: "长输出" });
+    expect([...projected].length).toBeLessThanOrEqual(PM_DELIVERED_WORKER_REPORT_MAX_CHARS);
+    expect(projected).toContain("【Worker #5（长输出）的汇报】");
+    expect(projected).toContain(`…（正文共 ${[...raw].length} 字已截断，需要看全文运行 hub worker show 5 --report）`);
   });
 });

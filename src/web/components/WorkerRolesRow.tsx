@@ -20,6 +20,7 @@ import {
 import { useClient } from "../device-scope.tsx";
 import { ACTOR_LABELS, errorLine, formatTime, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
+import { MEMORY_PLACEHOLDER } from "../memory-model.ts";
 import { invalidatePersona, useAliveRef } from "../pm-persona.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { useRegisterUnsaved, useUnsavedGuard } from "../unsaved-guard.tsx";
@@ -199,13 +200,13 @@ function CreateRoleForm({
             id={id}
             value={memory}
             disabled={submitting}
-            placeholder={"- [rule] Check regressions first.\n- [index] Read checklist.md before review."}
-            rows={4}
+            placeholder={MEMORY_PLACEHOLDER}
+            rows={6}
             onChange={(e) => {
               setMemory(e.target.value);
               setSubmitError(null);
             }}
-            className="type-code min-h-20 rounded-panel"
+            className="type-code min-h-36 rounded-panel"
           />
         )}
       </SettingsRow>

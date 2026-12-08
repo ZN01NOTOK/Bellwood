@@ -15,6 +15,7 @@ import {
 import { createClient, type HubClient } from "../client.ts";
 import { DeviceScope } from "../device-scope.tsx";
 import {
+  MEMORY_PLACEHOLDER,
   formatWebMemoryFinding,
   memoryAuditViewOf,
   memoryMeterOf,
@@ -174,7 +175,7 @@ describe("MemoryEditor", () => {
     expect(screen.getByRole("list", { name: "Memory findings" })).toHaveTextContent("notes/a/b.md is not indexed");
 
     const box = screen.getByRole("textbox", { name: "Memory" });
-    await user.type(box, "\n- [[index] notes/a/b.md: deep notes");
+    await user.type(box, "\n- [[index] Read notes/a/b.md only when updating nested notes (skip for routine edits).");
 
     await waitFor(() => expect(within(filesRegion).queryByText("not indexed")).toBeNull());
     expect(within(filesRegion).queryByText("indexed")).toBeNull();
@@ -662,7 +663,10 @@ describe("MemoryEditor", () => {
 
     await user.click(afterDeleteTrigger);
     expect(afterDeleteTrigger).toHaveAttribute("aria-expanded", "true");
-    await user.type(box, "\n- [[index] notes/c.md: read c\n- [[index] notes/d.md: read d");
+    await user.type(
+      box,
+      "\n- [[index] Read notes/c.md only when updating C.\n- [[index] Read notes/d.md only when updating D.",
+    );
     expect(screen.queryByRole("list", { name: "Memory findings" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Discard" }));
@@ -743,5 +747,111 @@ describe("MemoryEditor", () => {
       expect(within(filesRegion).getByRole("alert"), invalid).toBeInTheDocument();
       expect(within(filesRegion).getByRole("button", { name: "Save" }), invalid).toBeDisabled();
     }
+  });
+
+  it("shows 3-line example placeholder and inserts a focused [index] skeleton via + Index on unindexed files only", async () => {
+    const user = userEvent.setup();
+    const items: MemoryTreeItem[] = [
+      { path: "notes", bytes: 0, isDir: true, updatedAt: 1_000 },
+      { path: "notes/guide.md", bytes: 120, isDir: false, updatedAt: 1_000 },
+      { path: "notes/space name.md", bytes: 80, isDir: false, updatedAt: 1_000 },
+      { path: "notes/indexed.md", bytes: 60, isDir: false, updatedAt: 1_000 },
+    ];
+    const { rerenderEditor } = renderEditor(
+      { savedText: "" },
+      { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 260 }) },
+    );
+
+    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
+    expect(box).toHaveAttribute("placeholder", MEMORY_PLACEHOLDER);
+    expect(MEMORY_PLACEHOLDER).not.toContain("\u2014");
+    expect(MEMORY_PLACEHOLDER).not.toContain("\u00b7");
+
+    const filesRegion = screen.getByRole("region", { name: "Memory files" });
+    await within(filesRegion).findByText("guide.md");
+    const addGuideBtn = within(filesRegion).getByRole("button", { name: "Add index entry for notes/guide.md" });
+    expect(addGuideBtn).toHaveTextContent("+ Index");
+
+    await user.click(addGuideBtn);
+    expect(box.value).toBe("- [index] Read notes/guide.md only when <specific task> (skip for routine edits).");
+    expect(document.activeElement).toBe(box);
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("<specific task>");
+    expect(within(filesRegion).queryByRole("button", { name: "Add index entry for notes/guide.md" })).toBeNull();
+
+    await user.keyboard("updating billing");
+    expect(box.value).toBe("- [index] Read notes/guide.md only when updating billing (skip for routine edits).");
+
+    await user.click(within(filesRegion).getByRole("button", { name: "Add index entry for notes/space name.md" }));
+    expect(box.value).toBe(
+      "- [index] Read notes/guide.md only when updating billing (skip for routine edits).\n" +
+        "- [index] Read `notes/space name.md` only when <specific task> (skip for routine edits).",
+    );
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("<specific task>");
+    expect(within(filesRegion).queryByRole("button", { name: "Add index entry for notes/space name.md" })).toBeNull();
+
+    rerenderEditor({
+      savedText: "- [index] Read notes/indexed.md only when checking indexed docs.",
+      syncKey: "1:1",
+      readOnly: true,
+    });
+    expect(within(filesRegion).queryByRole("button", { name: /Add index entry/ })).toBeNull();
+  });
+
+  it("displays index_missing_file, index_multi_file, and index_vague_trigger as non-blocking warnings with line jumps", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    const items: MemoryTreeItem[] = [
+      { path: "a.md", bytes: 64, isDir: false, updatedAt: 1_000 },
+      { path: "b.md", bytes: 64, isDir: false, updatedAt: 1_000 },
+    ];
+    const resident = [
+      "- [index] Read ghost.md only when preparing releases.",
+      "- [index] Read a.md and b.md only when changing billing.",
+      "- [index] Read a.md as needed.",
+    ].join("\n");
+    renderEditor(
+      { savedText: resident, onSave },
+      { fetchMemoryTree: vi.fn().mockResolvedValue({ items, totalBytes: 128 }) },
+    );
+
+    expect(await screen.findByText("3 warnings")).toBeInTheDocument();
+    expect(screen.queryByText(/blocking/)).toBeNull();
+    const findingsList = screen.getByRole("list", { name: "Memory findings" });
+    expect(findingsList).toHaveTextContent("Line 1: ghost.md does not exist in memory files");
+    expect(findingsList).toHaveTextContent("Line 2: lists 2 files in one [index] entry");
+    expect(findingsList).toHaveTextContent("Line 3: clarify when to read this [index] file");
+
+    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
+    await user.click(within(findingsList).getByRole("button", { name: /Line 2:/ }));
+    expect(document.activeElement).toBe(box);
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe(
+      "- [index] Read a.md and b.md only when changing billing.",
+    );
+
+    await user.type(box, "\n- [[rule] Keep replies concise.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Save anyway" })).toBeNull();
+
+    const grouped = memoryAuditViewOf(
+      "pm",
+      [
+        "- [index] Read missing-1.md only when checking releases.",
+        "- [index] Read missing-2.md only when checking deploys.",
+        "- [index] Read a.md and b.md only when checking billing.",
+        "- [index] Read a.md and repo:docs/c.md only when checking docs.",
+        "- [index] Read a.md as needed.",
+        "- [index] Read b.md when relevant.",
+      ].join("\n"),
+      items,
+      TODAY,
+    );
+    expect(grouped.blockingCount).toBe(0);
+    expect(grouped.warningCount).toBe(6);
+    expect(grouped.groups.map((g) => ({ kind: g.kind, label: g.label, count: g.count }))).toEqual([
+      { kind: "index_missing_file", label: "Broken [index] links", count: 2 },
+      { kind: "index_multi_file", label: "[index] entries with multiple files", count: 2 },
+      { kind: "index_vague_trigger", label: "Vague [index] triggers", count: 2 },
+    ]);
   });
 });

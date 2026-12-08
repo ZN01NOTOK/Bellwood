@@ -241,6 +241,10 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     testFile: "scripts/staged-lockfile.test.ts",
     include: ["pnpm-lock.yaml"],
   },
+  {
+    testFile: "scripts/test-related.test.ts",
+    include: ["scripts/local-gate-select.ts"],
+  },
 ];
 
 export type SelectionReasonKind =

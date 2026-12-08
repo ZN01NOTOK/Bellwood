@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  LedgerRequestError,
   MAX_PERSONA_BYTES,
   MEMORY_FILE_MAX_BYTES,
   MEMORY_SHARED_DIR,
@@ -47,21 +48,27 @@ interface SnapshotBudget {
   remainingEntries: number;
 }
 
-function prepareSnapshotTarget(target: string): void {
+function prepareSnapshotTarget(target: string): string {
   try {
     const st = lstatSync(target);
     if (!st.isSymbolicLink() && st.isDirectory()) {
+      const realTarget = realpathSync.native(target);
       // Empty children in place so a locked (0o100) parent directory never needs write access to recreate target.
-      for (const name of readdirSync(target)) {
-        rmSync(join(target, name), { recursive: true, force: true });
+      for (const name of readdirSync(realTarget)) {
+        rmSync(join(realTarget, name), { recursive: true, force: true });
       }
-      return;
+      return realTarget;
     }
   } catch (err) {
     if (!isMissingError(err)) throw err;
   }
   rmSync(target, { recursive: true, force: true });
   mkdirSync(target, { recursive: true, mode: 0o700 });
+  const st = lstatSync(target);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new LedgerRequestError("invalid", "Snapshot target directory cannot be a symlink");
+  }
+  return realpathSync.native(target);
 }
 
 function writeExclusiveOrSkip(dest: string, bytes: Buffer): boolean {
@@ -78,11 +85,12 @@ export function readPinnedMemorySnapshot(target: string, expectedRevision: numbe
   try {
     const dirSt = lstatSync(target);
     if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return null;
-    const revPath = join(target, ROLE_SNAPSHOT_REVISION_FILE);
+    const realTarget = realpathSync.native(target);
+    const revPath = join(realTarget, ROLE_SNAPSHOT_REVISION_FILE);
     const revSt = lstatSync(revPath);
     if (revSt.isSymbolicLink() || !revSt.isFile()) return null;
     if (readFileSync(revPath, "utf8").trim() !== String(expectedRevision)) return null;
-    const memPath = join(target, PM_MEMORY_INDEX_FILE);
+    const memPath = join(realTarget, PM_MEMORY_INDEX_FILE);
     const memSt = lstatSync(memPath);
     if (memSt.isSymbolicLink() || !memSt.isFile() || memSt.size > MAX_PERSONA_BYTES) return null;
     return { resident: readFileSync(memPath, "utf8") };
@@ -95,7 +103,7 @@ function projectSharedFiles(
   roots: MemoryStoreRoots,
   pmId: PmId,
   residentText: string,
-  target: string,
+  realTarget: string,
   state: SnapshotBudget,
 ): void {
   if (!residentText.includes(MEMORY_SHARED_REF_PREFIX) || state.remainingEntries <= 0) return;
@@ -124,7 +132,7 @@ function projectSharedFiles(
   const refs = extractSharedMemoryRefs(residentText, knownSharedPathsDesc);
   if (refs.length === 0) return;
 
-  const sharedRoot = join(target, MEMORY_SHARED_DIR);
+  const sharedRoot = join(realTarget, MEMORY_SHARED_DIR);
   let sharedRootCreated = false;
   const createdDirs = new Set<string>();
 
@@ -181,6 +189,8 @@ function projectSharedFiles(
         }
         if (!isSafeSubdir(destParent)) continue;
         createdDirs.add(subDir);
+      } else if (!isSafeSubdir(destParent)) {
+        continue;
       }
     }
 
@@ -198,7 +208,7 @@ export function materializeMemorySnapshot(
   target: string,
   options?: MaterializeSnapshotOptions,
 ): void {
-  prepareSnapshotTarget(target);
+  const realTarget = prepareSnapshotTarget(target);
   const state: SnapshotBudget = {
     budget: ownerTreeMaxBytes(owner),
     remainingEntries: PM_MEMORY_SNAPSHOT_MAX_ENTRIES,
@@ -208,7 +218,7 @@ export function materializeMemorySnapshot(
   let residentText: string | null = null;
   if (options?.pinnedIndex !== undefined) {
     const pinnedBytes = Buffer.from(options.pinnedIndex.text, "utf8");
-    writeFileSync(join(target, PM_MEMORY_INDEX_FILE), pinnedBytes, { mode: 0o600 });
+    writeFileSync(join(realTarget, PM_MEMORY_INDEX_FILE), pinnedBytes, { mode: 0o600 });
     state.budget = Math.max(0, state.budget - pinnedBytes.length);
     state.remainingEntries = Math.max(0, state.remainingEntries - 1);
     indexCopied = true;
@@ -219,7 +229,7 @@ export function materializeMemorySnapshot(
   if (!indexCopied && realDir !== null) {
     const indexRead = readFileForSnapshot(join(realDir, PM_MEMORY_INDEX_FILE), state.budget);
     if (indexRead !== null && state.remainingEntries > 0) {
-      if (writeExclusiveOrSkip(join(target, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
+      if (writeExclusiveOrSkip(join(realTarget, PM_MEMORY_INDEX_FILE), indexRead.bytes)) {
         state.budget -= indexRead.bytes.length;
         state.remainingEntries--;
         indexCopied = true;
@@ -231,7 +241,7 @@ export function materializeMemorySnapshot(
 
   const projectFromPm = owner.kind === "role" && options?.sharedFromPmId !== undefined;
   if (projectFromPm && residentText !== null) {
-    projectSharedFiles(roots, options.sharedFromPmId!, residentText, target, state);
+    projectSharedFiles(roots, options.sharedFromPmId!, residentText, realTarget, state);
   }
 
   if (realDir !== null) {
@@ -283,12 +293,12 @@ export function materializeMemorySnapshot(
         dir.closeSync();
       }
     };
-    copyDir(realDir, target, 1, false);
+    copyDir(realDir, realTarget, 1, false);
   }
 
   // Write .revision last as a commit sentinel so an interrupted build triggers a clean rebuild on resume.
   if (options?.pinnedIndex !== undefined) {
-    writeFileSync(join(target, ROLE_SNAPSHOT_REVISION_FILE), String(options.pinnedIndex.revision), {
+    writeFileSync(join(realTarget, ROLE_SNAPSHOT_REVISION_FILE), String(options.pinnedIndex.revision), {
       encoding: "utf8",
       mode: 0o600,
     });

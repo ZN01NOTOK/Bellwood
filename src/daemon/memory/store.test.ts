@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -42,6 +43,7 @@ import {
   createMemoryStore,
   materializeMemorySnapshot,
   memoryOwnerDirPath,
+  readPinnedMemorySnapshot,
   type MemoryStore,
   type MemoryStoreRoots,
 } from "./store.ts";
@@ -548,6 +550,68 @@ describe("materializeMemorySnapshot", () => {
     const revBytes = statSync(join(target, ROLE_SNAPSHOT_REVISION_FILE)).size;
     expect(stats.bytes - revBytes).toBeLessThanOrEqual(MEMORY_ROLE_TREE_MAX_BYTES);
     expect(stats.entries).toBeLessThanOrEqual(PM_MEMORY_SNAPSHOT_MAX_ENTRIES + 1);
+  });
+
+  it("projects shared/ files when target or roots sit under a symlinked ancestor, while replacing a symlink target itself", () => {
+    const pmOwner: MemoryOwner = { kind: "pm", pmId: 24 };
+    const roleOwner: MemoryOwner = { kind: "role", roleId: 34 };
+    const realParent = join(root, "real-parent");
+    const aliasParent = join(root, "alias-parent");
+    mkdirSync(realParent, { recursive: true });
+    symlinkSync(realParent, aliasParent, process.platform === "win32" ? "junction" : "dir");
+
+    const aliasRoots: MemoryStoreRoots = {
+      pmMemoryDir: join(aliasParent, "state", "pm-memory"),
+      roleMemoryDir: join(aliasParent, "state", "role-memory"),
+    };
+    const pmDir = memoryOwnerDirPath(aliasRoots, pmOwner);
+    const roleDir = memoryOwnerDirPath(aliasRoots, roleOwner);
+    mkdirSync(join(pmDir, "shared", "guides"), { recursive: true });
+    mkdirSync(roleDir, { recursive: true });
+    writeFileSync(join(pmDir, "shared", "a.md"), "SHARED_ALIAS_A");
+    writeFileSync(join(pmDir, "shared", "guides", "c.md"), "SHARED_ALIAS_C");
+    writeFileSync(join(roleDir, "local.md"), "ROLE_ALIAS_LOCAL");
+
+    const resident = [
+      "- [index] Read shared:a.md only when checking A.",
+      "- [index] Read shared:guides/c.md only when checking C.",
+    ].join("\n");
+    const aliasTarget = join(aliasParent, "launch", "99", "memory");
+
+    materializeMemorySnapshot(aliasRoots, roleOwner, aliasTarget, {
+      pinnedIndex: { text: resident, revision: 1 },
+      sharedFromPmId: 24,
+    });
+    expect(readFileSync(join(aliasTarget, "shared", "a.md"), "utf8")).toBe("SHARED_ALIAS_A");
+    expect(readFileSync(join(aliasTarget, "shared", "guides", "c.md"), "utf8")).toBe("SHARED_ALIAS_C");
+    expect(readFileSync(join(aliasTarget, "local.md"), "utf8")).toBe("ROLE_ALIAS_LOCAL");
+    expect(readPinnedMemorySnapshot(aliasTarget, 1)).toEqual({ resident });
+
+    // Refreshing an existing snapshot under a symlinked ancestor clears stale entries and re-projects shared/.
+    writeFileSync(join(aliasTarget, "shared", "stale.md"), "OLD");
+    materializeMemorySnapshot(aliasRoots, roleOwner, aliasTarget, {
+      pinnedIndex: { text: resident, revision: 2 },
+      sharedFromPmId: 24,
+    });
+    expect(existsSync(join(aliasTarget, "shared", "stale.md"))).toBe(false);
+    expect(readFileSync(join(aliasTarget, "shared", "a.md"), "utf8")).toBe("SHARED_ALIAS_A");
+    expect(readFileSync(join(aliasTarget, "shared", "guides", "c.md"), "utf8")).toBe("SHARED_ALIAS_C");
+    expect(readPinnedMemorySnapshot(aliasTarget, 2)).toEqual({ resident });
+
+    // A symlink at target itself is replaced with a real directory instead of writing into or wiping the linked outside dir.
+    const outsideDir = join(root, "outside-target");
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(outsideDir, "keep.txt"), "KEEP");
+    const linkedTarget = join(aliasParent, "launch", "linked-slot");
+    symlinkSync(outsideDir, linkedTarget, process.platform === "win32" ? "junction" : "dir");
+    materializeMemorySnapshot(aliasRoots, roleOwner, linkedTarget, {
+      pinnedIndex: { text: resident, revision: 3 },
+      sharedFromPmId: 24,
+    });
+    expect(lstatSync(linkedTarget).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(linkedTarget, "shared", "a.md"), "utf8")).toBe("SHARED_ALIAS_A");
+    expect(readFileSync(join(outsideDir, "keep.txt"), "utf8")).toBe("KEEP");
+    expect(existsSync(join(outsideDir, "shared"))).toBe(false);
   });
 });
 

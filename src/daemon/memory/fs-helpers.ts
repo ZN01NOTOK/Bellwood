@@ -227,13 +227,13 @@ export function isSameFileIdentity(path: string, expectedId: string | null): boo
   }
 }
 
-export function isSafeSubdir(path: string): boolean {
+export function isSafeSubdir(canonicalPath: string): boolean {
   try {
-    const st = lstatSync(path);
+    const st = lstatSync(canonicalPath);
     return (
       !st.isSymbolicLink() &&
       st.isDirectory() &&
-      normalizePathForComparison(realpathSync.native(path)) === normalizePathForComparison(path)
+      normalizePathForComparison(realpathSync.native(canonicalPath)) === normalizePathForComparison(canonicalPath)
     );
   } catch {
     return false;

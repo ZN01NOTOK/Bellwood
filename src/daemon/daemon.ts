@@ -46,7 +46,7 @@ import { createWorkspaceFiles } from "./workspace-files.ts";
 import { createSessionTokens, installHubShim, startAgentApi, type RunningAgentApi } from "./agent-api/index.ts";
 import { createModelCatalogs, createMultiVendorDriver, type ModelCatalogs } from "./driver/index.ts";
 import { applyWin32DeniedRootAcl, formatWin32MxcLogLine, getWin32MxcSupportStatus } from "./driver/write-scope.ts";
-import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
+import { createRepoLock, createMergeVerdictCache, addWorktree, probeDiffNumstat, probeHandoffGitNav, probePr, remoteBranchHead, resolveBranchTip, resolveCommit, syncWorktreeBranch } from "./git/index.ts";
 import { createWorktreeBranchProbe } from "./git/worktree-branch.ts";
 import { createDriverQuotaObserver } from "./quota/driver-observer.ts";
 import { createObservedQuotaStore, loadPersistedSessionRateLimits } from "./quota/observed-quota.ts";
@@ -241,8 +241,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
   };
   let closing = false;
+  const closingController = new AbortController();
   const shutdown = async () => {
     closing = true;
+    closingController.abort();
     const { scheduler, autoRenew, archiveCleanup, worktreeCleanup, handoverRunner, setup, executor, driver, models, commands, ui, peers, mesh, admin, agentApi, db, lock } = parts;
     const closingReload = parts.selfReload ? step("热重启", () => within(parts.selfReload!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
     const closingQuota = parts.quota ? step("额度探测", () => within(parts.quota!.close(), PROBE_SHUTDOWN_DRAIN_MS)) : null;
@@ -585,7 +587,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     parts.terminals = terminals;
     const sessionProcesses = createSessionProcessReaper({ db, activeTerminalTags: terminals.activeTagIds, tagNonce: sessionScope.tagNonce, ownerTag: sessionScope.ownerTag, sessionTmp: sessionScope.tmp });
     const deps = {
-      driver, ledger, sessions, tokens, setup, probeDiffNumstat, probePr,
+      driver, ledger, sessions, tokens, setup, probeDiffNumstat, probeHandoffGitNav, probePr,
+      shutdownSignal: closingController.signal,
       sessionTmp: sessionScope.tmp, sideChatMemory: sessionScope.sideChatMemory, reapSessionProcesses: sessionProcesses.reapSession,
       onSessionEnded: (sessionId: number) => { if (!closing && ledger.isReviewWorktreeSession(sessionId)) parts.worktreeCleanup?.scheduleReviewCleanup(); },
     };

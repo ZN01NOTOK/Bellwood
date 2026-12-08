@@ -7,6 +7,7 @@ import type { LedgerSessions } from "./sessions.ts";
 import { pushSlimGraphIn } from "./task-graphs/store.ts";
 import { createIn } from "./task-graphs/create.ts";
 import { enrichDeliveryNoteMessage, graphDeliveryProbeTarget, graphPrTargets } from "./task-graphs/delivery.ts";
+import { enrichWorkerHandoffNav, workerHandoffNavTarget } from "./task-graphs/upstream.ts";
 import { askOnStepIn, closeStepAskIn, decideIn, decideNode } from "./task-graphs/gate.ts";
 import { cancelGraph, cancelIn, doneIn, finishIn, list, show, skipIn, skipNode } from "./task-graphs/lifecycle.ts";
 import {
@@ -117,6 +118,8 @@ export function createLedgerTaskGraphs(
     graphAutoDispatchVendors: bind(graphAutoDispatchVendors),
     graphDeliveryProbeTarget: bindDb(graphDeliveryProbeTarget),
     enrichDeliveryNoteMessage: bind(enrichDeliveryNoteMessage),
+    workerHandoffNavTarget: bindDb(workerHandoffNavTarget),
+    enrichWorkerHandoffNav: bind(enrichWorkerHandoffNav),
     decideNode: bind(decideNode),
     skipNode: bind(skipNode),
     cancelGraph: bind(cancelGraph),

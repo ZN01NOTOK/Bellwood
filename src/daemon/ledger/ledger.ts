@@ -794,8 +794,8 @@ export function createLedger(db: Db, options: LedgerOptions): SqliteLedger {
       taskGraphs.graphNeedsCapabilityInventory(getAgentSession(db, sessionId), command, body),
     graphAutoDispatchVendors: (sessionId, command, body) =>
       taskGraphs.graphAutoDispatchVendors(getAgentSession(db, sessionId), command, body),
-    graphDeliveryProbeTarget: taskGraphs.graphDeliveryProbeTarget,
-    enrichDeliveryNoteMessage: taskGraphs.enrichDeliveryNoteMessage,
+    graphDeliveryProbeTarget: taskGraphs.graphDeliveryProbeTarget, enrichDeliveryNoteMessage: taskGraphs.enrichDeliveryNoteMessage,
+    workerHandoffNavTarget: taskGraphs.workerHandoffNavTarget, enrichWorkerHandoffNav: taskGraphs.enrichWorkerHandoffNav,
 
     runDueSchedules: schedules.runDueSchedules,
     runDueBackgroundWaits: (nowMs = ctx.now()) => workers.backgroundWaits.runDue(nowMs),

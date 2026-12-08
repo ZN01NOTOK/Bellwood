@@ -797,17 +797,61 @@ export function parseDiffNumstatZ(stdout: string): DiffFileStat[] {
   return out;
 }
 
+const HEX_SHA_RE = /^[0-9a-f]{7,64}$/i;
+
+export async function isAncestorCommit(
+  repoFolder: string,
+  ancestor: string,
+  descendant: string,
+  options: GitOptions = {},
+): Promise<boolean> {
+  const a = ancestor.trim();
+  const d = descendant.trim();
+  if (!HEX_SHA_RE.test(a) || !HEX_SHA_RE.test(d)) return false;
+  try {
+    const run = await runGitBackground(repoFolder, ["merge-base", "--is-ancestor", a, d], {
+      ...options,
+      timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS,
+    });
+    return run.code === 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function probeUncommittedCount(worktreePath: string, options: GitOptions = {}): Promise<number> {
+  if (options.signal?.aborted || worktreePath.trim() === "" || !existsSync(worktreePath)) return 0;
+  try {
+    const run = await runGitBackground(worktreePath, ["status", "--porcelain"], {
+      ...options,
+      timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS,
+    });
+    if (run.code !== 0) return 0;
+    return run.stdout.split(/\r?\n/).filter((line) => line.length > 0).length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function probeDiffNumstat(
   repoFolder: string,
   branch: string,
-  options: GitOptions & { baseCommit?: string | null } = {},
+  options: GitOptions & { baseCommit?: string | null; range?: { readonly from: string; readonly to: string } } = {},
 ): Promise<DiffFileStat[] | null> {
-  const trimmed = branch.trim();
-  if (trimmed === "" || trimmed.startsWith("-")) return null;
   options = { ...options, timeoutMs: options.timeoutMs ?? GIT_PROBE_TIMEOUT_MS };
-  const ranges = [`HEAD...${trimmed}`];
-  if (options.baseCommit && /^[0-9a-f]{7,64}$/i.test(options.baseCommit)) {
-    ranges.push(`${options.baseCommit}...${trimmed}`);
+  const ranges: string[] = [];
+  if (options.range !== undefined) {
+    const from = options.range.from.trim();
+    const to = options.range.to.trim();
+    if (!HEX_SHA_RE.test(from) || !HEX_SHA_RE.test(to)) return null;
+    ranges.push(`${from}..${to}`);
+  } else {
+    const trimmed = branch.trim();
+    if (trimmed === "" || trimmed.startsWith("-")) return null;
+    ranges.push(`HEAD...${trimmed}`);
+    if (options.baseCommit && HEX_SHA_RE.test(options.baseCommit)) {
+      ranges.push(`${options.baseCommit}...${trimmed}`);
+    }
   }
   for (const range of ranges) {
     try {

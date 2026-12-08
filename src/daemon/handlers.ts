@@ -18,12 +18,14 @@ import {
   type ReviewSnapshot,
   type SessionStore,
   type SessionTokens,
+  type UpstreamGitNav,
+  type WorkerHandoffNavSourceTarget,
   type WorkerId,
   type WorkerPr,
   type WorkerPrProbeResult,
   type WorktreeTask,
 } from "../shared/index.ts";
-import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
+import type { AddWorktreeOptions, AddWorktreeResult, BranchTip, DiffFileStat, GitOptions, ResolveBranchTip, WorktreeSyncResult } from "./git/index.ts";
 import type { SqliteLedger } from "./ledger/index.ts";
 import type { SessionTmpStore } from "./session-tmp.ts";
 import type { SideChatMemoryStore } from "./side-chat-memory.ts";
@@ -47,12 +49,16 @@ export interface HandlerDeps {
     | "waitsForStop"
     | "graphDeliveryProbeTarget"
     | "enrichDeliveryNoteMessage"
+    | "workerHandoffNavTarget"
+    | "enrichWorkerHandoffNav"
     | "deliveryOf"
   >;
   sessions: Pick<SessionStore, "get">;
   tokens: Pick<SessionTokens, "revoke">;
-  probeDiffNumstat?: (repoFolder: string, branch: string, options?: { baseCommit?: string | null }) => Promise<readonly DiffFileStat[] | null>;
+  probeDiffNumstat?: (repoFolder: string, branch: string, options?: GitOptions & { baseCommit?: string | null; range?: { readonly from: string; readonly to: string } }) => Promise<readonly DiffFileStat[] | null>;
+  probeHandoffGitNav?: (repoFolder: string | null, source: WorkerHandoffNavSourceTarget, options?: GitOptions) => Promise<UpstreamGitNav | null>;
   probePr?: (cwd: string, branch: string) => Promise<WorkerPrProbeResult>;
+  shutdownSignal?: AbortSignal;
   now?: () => number;
 }
 
@@ -106,6 +112,50 @@ export function canDeliverSystemMessage(
   return canSendTo(message, sessionId) && !stopStaleNotice(ledger, message);
 }
 
+function recheckAfterAwait(
+  deps: Pick<HandlerDeps, "ledger">,
+  sessionId: number,
+  messageId: number,
+): { ok: true; message: Message } | { ok: false; result: ActionResult } {
+  const refreshed = deps.ledger.getMessage(messageId);
+  if (!canSendTo(refreshed, sessionId)) return { ok: false, result: { kind: "done", skipped: true } };
+  if (deps.ledger.waitsForStop?.(sessionId)) return { ok: false, result: { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" } };
+  if (deps.ledger.waitsForTurnCompletion(sessionId)) return { ok: false, result: { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" } };
+  if (deps.ledger.waitsForFirstTurn(sessionId, messageId)) return { ok: false, result: { kind: "later", delayMs: WORKER_FIRST_TURN_RECHECK_MS, reason: "worker_not_started" } };
+  if (deps.ledger.waitsForHandover(messageId)) return { ok: false, result: { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" } };
+  return { ok: true, message: refreshed };
+}
+
+async function maybeEnrichWorkerHandoffNav(
+  deps: HandlerDeps,
+  sessionId: number,
+  messageId: number,
+  current: Message,
+): Promise<{ ok: true; message: Message } | { ok: false; result: ActionResult }> {
+  let navTarget = deps.ledger.workerHandoffNavTarget?.(messageId) ?? null;
+  if (navTarget === null) return { ok: true, message: current };
+  const reconcile = deps.ledger.reconcileWorktreeBranches?.({ graphId: navTarget.graphId });
+  if (reconcile) {
+    await reconcile;
+    const afterReconcile = recheckAfterAwait(deps, sessionId, messageId);
+    if (!afterReconcile.ok) return afterReconcile;
+    current = afterReconcile.message;
+    navTarget = deps.ledger.workerHandoffNavTarget?.(messageId) ?? null;
+    if (navTarget === null) return { ok: true, message: current };
+  }
+  const gitByKey: Record<string, UpstreamGitNav | null> = {};
+  if (deps.probeHandoffGitNav) {
+    const probeOpts: GitOptions = deps.shutdownSignal ? { signal: deps.shutdownSignal } : {};
+    await Promise.all(
+      navTarget.sources.map(async (source) => {
+        gitByKey[source.key] = await deps.probeHandoffGitNav!(navTarget!.repoFolder, source, probeOpts).catch(() => null);
+      }),
+    );
+  }
+  deps.ledger.enrichWorkerHandoffNav?.(messageId, { gitByKey });
+  return recheckAfterAwait(deps, sessionId, messageId);
+}
+
 export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"session.send"> {
   return async (action): Promise<ActionResult> => {
     const { sessionId, messageId, source, resend, recovery } = action.params;
@@ -126,12 +176,9 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
     if (probeTarget !== null && deps.ledger.reconcileWorktreeBranches) {
       await deps.ledger.reconcileWorktreeBranches({ graphId: probeTarget.graphId });
       probeTarget = deps.ledger.graphDeliveryProbeTarget?.(messageId) ?? null;
-      const refreshed = deps.ledger.getMessage(messageId);
-      if (!canSendTo(refreshed, sessionId)) return { kind: "done", skipped: true };
-      if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
-      if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
-      if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
-      message = refreshed;
+      const checked = recheckAfterAwait(deps, sessionId, messageId);
+      if (!checked.ok) return checked.result;
+      message = checked.message;
     }
     if (probeTarget !== null && (deps.probeDiffNumstat || deps.probePr)) {
       const fileMap = new Map<string, DiffFileStat>();
@@ -141,7 +188,10 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         probeTarget.branches.map(async (b) => {
           const [diffStats, prRes] = await Promise.all([
             probeTarget.repoFolder !== null && deps.probeDiffNumstat
-              ? deps.probeDiffNumstat(probeTarget.repoFolder, b.branch, { baseCommit: b.baseCommit }).catch(() => null)
+              ? deps.probeDiffNumstat(probeTarget.repoFolder, b.branch, {
+                  baseCommit: b.baseCommit,
+                  ...(deps.shutdownSignal ? { signal: deps.shutdownSignal } : {}),
+                }).catch(() => null)
               : Promise.resolve(null),
             deps.probePr ? deps.probePr(b.cwd, b.branch).catch(() => null) : Promise.resolve(null),
           ]);
@@ -169,13 +219,13 @@ export function createSessionSendHandler(deps: HandlerDeps): ActionHandler<"sess
         ...(probedAnyDiff ? { files: [...fileMap.values()] } : {}),
         prs,
       });
-      const refreshed = deps.ledger.getMessage(messageId);
-      if (!canSendTo(refreshed, sessionId)) return { kind: "done", skipped: true };
-      if (deps.ledger.waitsForStop?.(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "session_stopping" };
-      if (deps.ledger.waitsForTurnCompletion(sessionId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "turn_completion" };
-      if (deps.ledger.waitsForHandover(messageId)) return { kind: "later", delayMs: QUEUED_RECHECK_MS, reason: "handover" };
-      message = refreshed;
+      const checked = recheckAfterAwait(deps, sessionId, messageId);
+      if (!checked.ok) return checked.result;
+      message = checked.message;
     }
+    const navChecked = await maybeEnrichWorkerHandoffNav(deps, sessionId, messageId, message);
+    if (!navChecked.ok) return navChecked.result;
+    message = navChecked.message;
     if (stopStaleNotice(deps.ledger, message)) return { kind: "done", skipped: true };
     let result;
     if (workerEventOf(message)?.event === "side_chat_returned" && deps.driver.isBusy?.(sessionId)) {

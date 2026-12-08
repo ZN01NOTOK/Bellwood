@@ -43,7 +43,7 @@ Use the [per-fix, second-occurrence and nightly maintenance policy](docs/review-
 
 Before a PR that changes any path below can merge into `main`, branch protection requires a `bellwood/review` status of `success` on its head commit. `.github/workflows/review-stamp.yml` reads this list from `main` and posts `success` itself when a PR touches none of these paths. A new head needs a new stamp. The gate carries a prior stamp when the head is the clean merge of the previous stamped head and `main` with the same PR patch. Otherwise, follow [the review stamp policy](docs/review-and-merge.md#merging-and-post-merge) and [a verdict covers a patch](docs/review-and-merge.md#independent-verdict). Patterns match like `Trigger:` patterns.
 
-- Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
+- Sandboxes and write scopes: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/router/sandbox.ts`, `src/daemon/watches/**`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 - Vendor launch arguments: `src/vendors/*/protocol.ts`, `src/vendors/*/driver.ts`, `src/vendors/*/launch.ts`, `src/vendors/*/spec.ts`, `src/vendors/*/capabilities.ts`, `src/vendors/_common/acp/**`
 - Ledger storage and schema: `src/daemon/store/**`, `migrations/**`
 - Device trust, relay, and Feishu: `src/daemon/mesh/**`, `src/relay/**`, `src/daemon/feishu/**`
@@ -54,7 +54,7 @@ Before a PR that changes any path below can merge into `main`, branch protection
 
 ### Worker sandboxes keep the data directory out of reach
 
-Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/kimi/driver.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
+Trigger: `src/daemon/driver/write-scope.ts`, `src/daemon/driver/win32-sandbox.ts`, `src/daemon/driver/data-dir-deny.ts`, `src/daemon/driver/secret-scan.ts`, `src/daemon/driver/kernel-readonly.ts`, `src/daemon/driver/mcp-probe.ts`, `src/daemon/driver/sandbox-runtime.ts`, `src/daemon/driver/npx-cache.ts`, `src/daemon/driver/npx-launch.ts`, `src/daemon/driver/npm-config.ts`, `src/daemon/driver/npm-cache-query.ts`, `src/daemon/driver/pm-memory-dirs.ts`, `src/daemon/launch.ts`, `src/daemon/ledger/workers/sandbox.ts`, `src/daemon/memory/env-store.ts`, `src/daemon/memory/snapshot.ts`, `src/daemon/memory/fs-helpers.ts`, `src/daemon/side-chat-memory.ts`, `src/daemon/watches/**`, `src/vendors/*/launch.ts`, `src/vendors/*/readonly*.ts`, `src/vendors/*/acp-config.ts`, `src/vendors/agy/gemini-dir.ts`, `src/vendors/kimi/driver.ts`, `src/vendors/*/settings.ts`, `src/shared/write-scope.ts`, `src/shared/readonly-policy.ts`, `src/shared/secret-paths.ts`, `src/shared/memory-env.ts`, `src/daemon/platform/**`, `apps/windows/crates/fusa-win-helper/**`, `scripts/linux-sandbox-setup.sh`
 
 Check: Normal and read-only Workers cannot read `state/`, `~/.npmrc`, or `run/admin.sock` on macOS, Linux `bwrap`, or Windows. Keep `dataDirDenied` static (never split `state/` into per-launch sibling listings). Resolve symlinks, missing tails, and dangling links before `scopeAllowsWrite` or `extraReadable` checks so links to `state/` cannot enter writable prompts or carve exceptions out of `state/`. Expand `~/` and match Windows env var names case-insensitively on overridden config paths; when snapshotting read-only files outside `state/`, stage into a fresh `mkdtempSync` directory (`O_CREAT|O_EXCL`, never a fixed path with `rmSync`) and reject symlinks, hardlinks (`nlink > 1`), and `secretGlobs`. Fail closed (`osSandboxed: false`) when the deny list cannot be built; keep `hub watch` and `mcp-probe` strictly MXC-only on Windows, and when read-only Workers or `side_chat` use `win32_fusa_fallback`, enforce `--worker readonly` (never `allowWin32WorkerWorktreeAcl`) with vendor-level write-tool/MCP denial. Forward `baseEnv` to sandbox preparation, align sandbox prompt boundary text with actual OS vs `vendor_native` enforcement and effective writable `addDirs`, and keep read-only package caches and logs inside the session temp dir while resolving the same npm installation as native `npx` on PATH. Run `src/shared/write-scope.test.ts` and keep Linux `bwrap` and Windows CI green.
 
@@ -78,11 +78,11 @@ Seen in: `bdb85632`, `c067de52`/`2a421897`, `717eeb06`, #501, #539, #626
 
 ### Async work stops touching the ledger after shutdown starts
 
-Trigger: `src/daemon/agent-api/**`, `src/daemon/sent-files.ts`, `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/provider-manager/**`, `src/daemon/quota/**`, `src/daemon/resources/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/terminal/**`, `src/daemon/daemon.ts`
+Trigger: `src/daemon/agent-api/**`, `src/daemon/handlers.ts`, `src/daemon/sent-files.ts`, `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/provider-manager/**`, `src/daemon/quota/**`, `src/daemon/resources/**`, `src/daemon/worktree-cleanup.ts`, `src/daemon/terminal/**`, `src/daemon/daemon.ts`
 
 Check: After each `await` in a handler, refresh hook, or background job, the code checks `signal.aborted` (or the closing flag) before calling the ledger or database. `close()` or `stop()` cancels in-flight work (including `onBeforeRefresh` / `onRefresh` hooks) and returns a promise that `daemon.ts` awaits before the database closes; a `void` background run has a `.catch` that logs. Retry or backoff waits listen to the same abort signal (such as `setTimeout` from `node:timers/promises` with `{ signal }`). A slot for an open file or upload counts from open until the handle closes.
 
-Seen in: `c69b3b94`, `d23209c2`/`796273fe`, `e5b55fa6`, `2bdf6ff9`/`3ecff0d4`, `ba599181`/`12815bc8`, `3d3bac89`, `d4e3c6b2`, #584
+Seen in: `c69b3b94`, `d23209c2`/`796273fe`, `e5b55fa6`, `2bdf6ff9`/`3ecff0d4`, `ba599181`/`12815bc8`, `3d3bac89`, `d4e3c6b2`, #584, #640
 
 ### Restart recovery finishes what the last run left
 
@@ -94,7 +94,7 @@ Seen in: `e9b9ec23`, `6883b2f4`, `12815bc8`, #491, #519, #549, #600
 
 ### Database transactions stay synchronous
 
-Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`, `src/daemon/sent-files.ts`
+Trigger: `src/daemon/store/**`, `src/daemon/ledger/**`
 
 Check: Trace code that catches an inner transaction error with the inner writes rolled back (`src/daemon/resources/registry.test.ts` guards async transaction callbacks, direct sync file/process I/O outside `p.after.push`, and network or child-process imports in `store/` and `ledger/`).
 
@@ -110,7 +110,7 @@ Seen in: `43d70fad`, `18e2fa2b`/`7df95c32`, `8023745a`/`edcac7bb`, `50ac3399`
 
 ### Growing data has a cap in limits.ts
 
-Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/peers/**`, `src/daemon/side-chat-memory.ts`, `src/daemon/terminal/**`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
+Trigger: `src/daemon/ledger/**`, `src/daemon/feishu/**`, `src/daemon/memory/snapshot.ts`, `src/daemon/peers/**`, `src/daemon/side-chat-memory.ts`, `src/daemon/terminal/**`, `src/daemon/ui-server/**`, `src/daemon/*checker*.ts`, `src/shared/snapshot.ts`, `src/shared/limits.ts`, `src/web/limits.ts`, `test/mock-llm/server.ts`, `src/daemon/store/migrate.ts`, `src/daemon/store/maintenance.ts`
 
 Check: Trace each growing queue, collection, snapshot, response, and command output to its limit and one-month workload in [AGENTS.md](AGENTS.md#caches-and-state-bounds). Bound entry counts alongside byte caps so zero-byte files or empty records cannot bypass a byte limit, and enforce compression and streaming byte-cap cancellation even when `Content-Length` is absent. Remove listeners on long-lived objects (such as session exit promises) when repeatable waits settle early, and use an unsubscribable listener set instead of `.then()` on a long-lived pending promise (`src/daemon/resources/registry.test.ts` guards paired `AbortSignal` `abort` listener removal).
 
@@ -136,17 +136,17 @@ Seen in: `2c3ff071`, `c58bac01`/`73e911b0`, `755269d9`, `9f2269fa`, `c8241fe9`, 
 
 Trigger: `src/web/App.tsx`, `src/web/components/**`, `src/web/ui/**`, `src/web/styles.css`, `src/web/mobile/**`, `src/web/stick-scroll.ts`, `src/web/useStickToBottom.ts`, `src/web/useVirtualRows.ts`, `src/web/useMediaQuery.ts`
 
-Check: Inspect the changed screen at wide and narrow widths and at `Default` and `XL` font scales against `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, and the [UI standard](docs/ui-standard.md) in a real-browser render of an isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Check that dynamic labels, multi-digit IDs, unbreakable names or versions, narrow-header grids (`minmax(0, 1fr)`), and `XL` split-pane thresholds never clip or overlap, and that badges, focus outlines, and overlays stay inside fixed shell boundaries (top bar, drawer scrim, rounded shell corners) without visual slicing or hit-target splitting. Verify that destructive or submit controls stay outside a card or toggle's primary click/tap center, focus rings stay visible, async mounts or drawer closes do not steal focus, and disclosure states reset per `src/shared/ui-rules.ts`. For scroll-follow, virtual-list, or single-scroll changes, verify initial send, small upward scroll or key navigation, input focus not resetting scroll, jump targets, and resize on Chromium and WebKit.
+Check: Inspect the changed screen at wide and narrow widths and at `Default` and `XL` font scales against `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, and the [UI standard](docs/ui-standard.md) in a real-browser render of an isolated instance ([verify on the real surface](docs/review-and-merge.md#verify-on-the-real-surface)). Check that dynamic labels, multi-digit IDs, unbreakable names or versions, narrow-header grids (`minmax(0, 1fr)`), `XL` split-pane thresholds, and scrolled pages under floating or sticky controls never clip, overlap, or hijack clicks (`elementFromPoint`), and that badges, focus outlines, and overlays stay inside fixed shell boundaries without visual slicing or hit-target splitting. Verify interactive `:hover`/`:active` states render (watch for Tailwind v4 `@layer utilities` overriding `@layer components`), destructive or submit controls stay outside a card or toggle's primary click center, focus rings stay visible, async mounts or drawer closes do not steal focus, and disclosure states reset per `src/shared/ui-rules.ts`. For scroll-follow, virtual-list, or single-scroll changes, verify initial send, small upward scroll or key navigation, input focus not resetting scroll, jump targets, and resize on Chromium and WebKit.
 
-Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614
+Seen in: `0fc0e181`, `a55ca6f0`, #382, #469, `59358e6e`, #541, #549, #551, #552, #554, #556, #590, #593, #594, #608, #614, #635
 
 ### A rewrite keeps what the old code guaranteed
 
 Trigger: `src/web/**`
 
-Check: When replacing, moving, or rebuilding a component, hook, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), cached local target revalidation against current entities on reopen or retry, breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, sibling tests, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
+Check: When replacing, moving, or restyling a component, hook, CSS rule, or layout path, keep every guarantee of the old version or name it as intentionally dropped in the PR body: every sibling or secondary host sharing a restyled component or CSS class (such as expanded dialogs and non-settings drawers), unknown-value fallbacks (such as an unknown vendor), read-only and archived states, unsaved-draft guards on every navigation surface (including persistent top bars), cached local target revalidation on reopen or retry, breakpoint DOM and state preservation, return-target and preview navigation, existing actions, scroll-follow contracts, and guarded performance limits. Sync `src/shared/ui-tokens.ts`, `src/shared/ui-rules.ts`, sibling tests, and deleted guards for any changed contract. Restoring a banned technique requires before-and-after measurements proving no regression.
 
-Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624
+Seen in: `9dd20f40`, #436, #546, #550, #551, #552, #554, #556, #590, #593, #594, #611, #624, #631, #635
 
 ### Feishu replay and transient-error paths settle cleanly
 
@@ -210,7 +210,7 @@ Trigger: `src/web/**`, `src/daemon/**`
 
 Check: Match request, retry, restart-epoch, and round outcomes by an id or monotonic causal sequence carried by the request or writer and echoed by every HTTP reply, event, and snapshot. Never infer recency or ownership from timestamps (`updatedAt`), change `seq`, display/error text equality, unordered random IDs across restarts, client-local counters, or arrival order. Repeatable requests carry a client-generated id rejected on repeat across retries, close, and restarts while active. Test arrival before reply, after reply, and unchanged resync. Ordering of cache writes and UI continuations follows "Stale in-flight requests never overwrite newer state or navigation".
 
-Seen in: #449, #453, #514, #549, #581, #583, #592
+Seen in: #449, #453, #514, #549, #581, #583, #592, #640
 
 ### PM-owned queues and background jobs handle archive, unarchive, and owner teardown
 
@@ -244,13 +244,21 @@ Check: Verify that launch arguments, capability and effort values, split or effo
 
 Seen in: #386, #501, #504, #537, #572, #576, #584, #613, #616, #626
 
+### Task-graph branch, commit, and worktree provenance stay paired
+
+Trigger: `src/daemon/ledger/task-graphs/workspace.ts`, `src/daemon/ledger/task-graphs/upstream.ts`, `src/daemon/ledger/task-graphs/worker-hooks.ts`, `src/daemon/ledger/workers/worktree.ts`, `src/daemon/ledger/workers/branch-sync.ts`, `src/daemon/git/branch-tip.ts`, `src/daemon/git/handoff-nav.ts`
+
+Check: Whenever a step overrides `step.base`, carries a cross-branch `artifact.branch`, or fans in multiple upstream steps (including `fix -> review(base) -> fix` and serial reviews), verify that `branch`, `worktreePath`, `baseCommit`, and delivered or verified `commit` all belong to the same branch. Clear upstream `worktreePath`, `baseCommit`, and `recordedHead` on branch override or mismatch instead of mixing fields across branches, and test remote force-rewind and multi-upstream overrides rather than assuming local ancestry wins.
+
+Seen in: #491, #520, #640
+
 ### A guard detects changes to the behavior it protects
 
 Trigger: `**/*.test.ts`, `**/*.test.tsx`, `scripts/**`, `test/**`, `REVIEW.md`
 
-Check: When changing a guard or regression test, run an isolated negative control on a fixture or temporary copy of the guarded input (removing the copy step, index, or inspected branch) and verify each branch fails on its own rather than being masked by a sibling branch, `settle()`, `runControl`, or a default fallback. Use decreasing per-file count caps for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper sets, comparisons, and branches in `oxc-parser` guards, not missing `unwrapExpression` calls; verify AST guards unwrap every inspected expression, argument, option, and member read through `test/ast-guard.ts` (including `TSInstantiationExpression`), keep early-return ordering sound, and cover destructured/default `params`, nested callbacks, conditional/aliased options (`AssignmentExpression`, `export const`, `Object.assign`, `.apply`), import/`ns.default` aliases, comments, duplicated queries, and filesystem order. For CSS/TSX guards, also check Tailwind arbitrary values, modifiers, `_` space escapes, balanced block parsing, and tight selector allowlists. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded; for growing release or evidence histories, also test appending a valid record.
+Check: When changing a guard or regression test, run an isolated negative control on a fixture or temporary copy of the guarded input (removing the copy step, index, or inspected branch) so each branch fails on its own rather than being masked by a sibling branch, `settle()`, `runControl`, or a fallback. Use decreasing per-file count caps for legacy waivers, never file-level allowlists that hide new violations. `test/ast-guard.test.ts` forbids only inline wrapper checks in `oxc-parser` guards; verify AST guards unwrap every inspected expression, argument, option, and member read via `test/ast-guard.ts` (including `TSInstantiationExpression`), keep early-return ordering sound, and cover destructured/default `params`, nested callbacks, conditional/aliased options (`AssignmentExpression`, `export const`, `Object.assign`, `.apply`), import/`ns.default` aliases, comments, duplicated queries, and filesystem order. For CSS/TSX guards, parse CSS with `test/css-guard.ts` balanced blocks (never `{...}` regexes) and check Tailwind arbitrary values, modifiers, `_` space escapes, inline styles, and tight selector allowlists. Retiring a manual review rule requires a negative control proving automated tests catch every failure mode it guarded; for growing evidence histories, also test appending a valid record.
 
-Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626
+Seen in: #400, #486, #500, #515, #517, #521, #522, #554, #562, #573, #577, #583, #592, #596, #599, #601, #609, #612, #620, #622, #626, #629, #636
 
 ### A passing verification result identifies the check that ran
 

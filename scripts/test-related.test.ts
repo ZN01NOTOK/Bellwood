@@ -491,4 +491,43 @@ process.exit(code);
     expect(switchPlan.testFiles).not.toContain("src/web/settings-model.test.ts");
   });
 
+  it("selects dialog mobile, m2 memory placeholder, and memory-audit consumer tests when dialog, MemoryEditor, or memory-index-audit sources change", async () => {
+    const projects = await loadVitestProjectSpecs(REPO_ROOT);
+    const allTestFiles = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.tsx"], { cwd: REPO_ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean);
+
+    const dialogPlan = selectFastLocalTests({
+      changedFiles: ["src/web/ui/dialog.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(dialogPlan.testFiles).toContain("src/web/mobile/new-pm-dialog-mobile.test.tsx");
+
+    for (const source of ["src/web/components/MemoryEditor.tsx", "src/web/memory-model.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/web/m2.test.tsx");
+    }
+
+    for (const source of ["src/shared/memory-index-audit.ts", "src/shared/memory-audit.ts"]) {
+      const plan = selectFastLocalTests({ changedFiles: [source], allTestFiles, projects, alwaysRunTests: ALWAYS_RUN_TESTS });
+      expect(plan.testFiles, source).toContain("src/shared/memory-audit.test.ts");
+      expect(plan.testFiles, source).toContain("src/shared/memory-shared.test.ts");
+      expect(plan.testFiles, source).toContain("src/web/selectors-cache.test.ts");
+      expect(plan.testFiles, source).toContain("test/eval/checks.test.ts");
+    }
+
+    const unrelatedPlan = selectFastLocalTests({
+      changedFiles: ["src/web/ui/switch.tsx"],
+      allTestFiles,
+      projects,
+      alwaysRunTests: ALWAYS_RUN_TESTS,
+    });
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/mobile/new-pm-dialog-mobile.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/m2.test.tsx");
+    expect(unrelatedPlan.testFiles).not.toContain("src/web/selectors-cache.test.ts");
+    expect(unrelatedPlan.testFiles).not.toContain("test/eval/checks.test.ts");
+  });
+
 });

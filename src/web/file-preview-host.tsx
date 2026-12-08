@@ -1,24 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { previewKindOfFile } from "./components/FileActions.tsx";
 import { FilePreview } from "./components/FilePreview.tsx";
+import { ImageLightbox } from "./components/ImageLightbox.tsx";
 import { useClient } from "./device-scope.tsx";
 import { useServerInfo } from "./server-info.tsx";
 import type { PreviewFile } from "./components/FilePreview.tsx";
-import type { StagedFiles } from "./upload.ts";
 
-export type WorkPanelPreview =
-  | {
-      origin: "staged";
-      file: PreviewFile;
-      stagedKey: string;
-      conversationKey: string;
-      returnLabel: string | null;
-    }
-  | {
-      origin: "conversation";
-      scope?: { client: ReturnType<typeof useClient>; server: ReturnType<typeof useServerInfo> };
-      file: PreviewFile;
-      returnLabel: string | null;
-    };
+export interface WorkPanelPreview {
+  origin: "conversation";
+  scope?: { client: ReturnType<typeof useClient>; server: ReturnType<typeof useServerInfo> };
+  file: PreviewFile;
+  returnLabel: string | null;
+}
 
 export interface FilePreviewHostApi {
   activePreview: WorkPanelPreview | null;
@@ -26,15 +19,13 @@ export interface FilePreviewHostApi {
   closePreview: () => void;
 }
 
-export function useWorkPanelPreview<Scope>(scope: Scope | null, returnLabel: string | null, stagedFiles: (key: string) => StagedFiles) {
+export function useWorkPanelPreview<Scope>(scope: Scope | null, returnLabel: string | null) {
   const [opened, setOpened] = useState<{ scope: typeof scope; preview: WorkPanelPreview } | null>(null);
   const closePreview = useCallback(() => setOpened(null), []);
   const openPreview = useCallback((preview: WorkPanelPreview) => {
     if (scope !== null) setOpened({ scope, preview: { ...preview, returnLabel } });
   }, [scope, returnLabel]);
-  const candidate = opened && opened.scope === scope ? opened.preview : null;
-  const activePreview = candidate?.origin === "staged" && !stagedFiles(candidate.conversationKey).files.some(
-    item => item.key === candidate.stagedKey && item.previewUrl === candidate.file.url) ? null : candidate;
+  const activePreview = opened && opened.scope === scope ? opened.preview : null;
   useEffect(() => { if (opened && !activePreview) closePreview(); }, [opened, activePreview, closePreview]);
   return useMemo(() => ({
     activePreview, openPreview, closePreview,
@@ -57,11 +48,16 @@ export function useConversationFilePreview() {
   const client = useClient();
   const server = useServerInfo();
   const [fallback, setFallback] = useState<PreviewFile | null>(null);
+  const [image, setImage] = useState<PreviewFile | null>(null);
   return {
     openFile(file: PreviewFile) {
-      if (openPreview) openPreview({ origin: "conversation", file, returnLabel: null, scope: { client, server } });
+      if (previewKindOfFile(file) === "image") setImage(file);
+      else if (openPreview) openPreview({ origin: "conversation", file, returnLabel: null, scope: { client, server } });
       else setFallback(file);
     },
-    dialog: fallback && <FilePreview file={fallback} open onOpenChange={open => { if (!open) setFallback(null); }} />,
+    dialog: <>
+      {fallback && <FilePreview file={fallback} open onOpenChange={open => { if (!open) setFallback(null); }} />}
+      {image && <ImageLightbox file={image} open onOpenChange={open => { if (!open) setImage(null); }} />}
+    </>,
   };
 }

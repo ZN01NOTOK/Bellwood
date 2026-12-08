@@ -1,10 +1,55 @@
 import type * as React from "react";
 import type { WorkerId } from "../../shared/index.ts";
-import { WORK_STATUS_ICON_COLORS } from "../../shared/ui-tokens.ts";
+import { WORK_STATUS_ICON_COLORS as C } from "../../shared/ui-tokens.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkStatus } from "../work-status.ts";
 
 export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
+
+const RING = { cx: 8, cy: 8, r: 6.2, strokeWidth: 1.35 } as const;
+const MARK = { strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", fill: "none" } as const;
+
+function Ring({ fill, stroke }: { fill: string; stroke: string }): React.ReactElement {
+  return <circle {...RING} fill={fill} stroke={stroke} />;
+}
+
+function StatusMark({ status, waitingInk }: { status: WorkStatus; waitingInk: string }): React.ReactElement | null {
+  switch (status) {
+    case "done":
+      return <path d="M5.3 8.2 7.2 10 10.7 6.2" stroke={C.done.mark} {...MARK} />;
+    case "running":
+      return <circle cx="8" cy="8" r="2.4" fill={C.running.mark} />;
+    case "waiting":
+      return <path d="M8 5 V8 L10.1 9.2" stroke={waitingInk} {...MARK} />;
+    case "flagged":
+      return (
+        <>
+          <path d="M6.2 4.9 V11.1" stroke={C.flagged.mark} {...MARK} />
+          <path d="M6.2 5.1 L10.4 6.6 L6.2 8.1 Z" fill={C.flagged.mark} stroke={C.flagged.mark} strokeWidth="0.9" strokeLinejoin="round" />
+        </>
+      );
+    case "waiting_pm":
+      return (
+        <>
+          <circle cx="6.1" cy="8" r="1.1" fill={C.waiting_pm.mark} />
+          <circle cx="9.9" cy="8" r="1.1" fill={C.waiting_pm.mark} />
+        </>
+      );
+    case "failed":
+      return (
+        <>
+          <path d="M8 4.9 V8.5" stroke={C.failed.mark} {...MARK} />
+          <circle cx="8" cy="10.9" r="0.95" fill={C.failed.mark} />
+        </>
+      );
+    case "skipped":
+      return <path d="M7 5.4 9.6 8 7 10.6" stroke={C.skipped.mark} {...MARK} />;
+    case "cancelled":
+      return <path d="M5.7 10.3 10.3 5.7" stroke={C.cancelled.mark} {...MARK} />;
+    case "pending":
+      return null;
+  }
+}
 
 export function WorkStatusIcon({
   status,
@@ -19,8 +64,8 @@ export function WorkStatusIcon({
   statusSource?: WorkStatusSource | undefined;
   className?: string;
 }): React.ReactElement {
-  const waitingFill = tone === "accent" ? "var(--send)" : WORK_STATUS_ICON_COLORS.waiting.fill;
-  const waitingStroke = tone === "accent" ? "var(--send-ink)" : WORK_STATUS_ICON_COLORS.waiting.stroke;
+  const accent = tone === "accent" && status === "waiting";
+  const ring = accent ? { fill: "var(--send)", stroke: "var(--send-ink)" } : C[status];
   return (
     <svg
       viewBox="0 0 16 16"
@@ -32,62 +77,8 @@ export function WorkStatusIcon({
       data-worker-status-source={workerId != null ? statusSource : undefined}
       className={cn("work-status-icon", className)}
     >
-      {status === "done" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" fill={WORK_STATUS_ICON_COLORS.done.fill} stroke={WORK_STATUS_ICON_COLORS.done.stroke} strokeWidth="1.25" />
-          <path d="M5.2 8.2 7.1 10.1 10.8 6.1" stroke={WORK_STATUS_ICON_COLORS.done.mark} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      )}
-      {status === "skipped" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" fill={WORK_STATUS_ICON_COLORS.skipped.fill} stroke={WORK_STATUS_ICON_COLORS.skipped.stroke} strokeWidth="1.25" strokeDasharray="2.5 2" />
-          <path d="M5.5 5.4 L8.6 8 L5.5 10.6 M10.3 5.4 V10.6" stroke={WORK_STATUS_ICON_COLORS.skipped.mark} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      )}
-      {status === "running" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" stroke={WORK_STATUS_ICON_COLORS.running.stroke} strokeWidth="1.35" />
-          <path d="M8 8 V3.6 A4.4 4.4 0 0 1 12.4 8 A4.4 4.4 0 0 1 8 12.4 Z" fill={WORK_STATUS_ICON_COLORS.running.fill} />
-        </>
-      )}
-      {status === "waiting" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" fill={waitingFill} stroke={waitingStroke} strokeWidth="1.35" />
-          <path d="M8 4.6 V8 L10.4 9.4" stroke={waitingStroke} strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      )}
-      {status === "flagged" && (
-        <>
-          <path d="M4.2 13.2 V2.8" stroke={WORK_STATUS_ICON_COLORS.flagged.pole} strokeWidth="1.55" strokeLinecap="round" />
-          <path
-            d="M4.2 3.1 L12.4 5.9 L4.2 8.7 Z"
-            fill={WORK_STATUS_ICON_COLORS.flagged.fill}
-            stroke={WORK_STATUS_ICON_COLORS.flagged.stroke}
-            strokeWidth="1.4"
-            strokeLinejoin="round"
-          />
-        </>
-      )}
-      {status === "waiting_pm" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" fill={WORK_STATUS_ICON_COLORS.waiting_pm.fill} stroke={WORK_STATUS_ICON_COLORS.waiting_pm.stroke} strokeWidth="1.3" />
-          <path d="M6.4 5.4 V10.6 M9.6 5.4 V10.6" stroke={WORK_STATUS_ICON_COLORS.waiting_pm.mark} strokeWidth="1.5" strokeLinecap="round" />
-        </>
-      )}
-      {status === "failed" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" fill={WORK_STATUS_ICON_COLORS.failed.fill} stroke={WORK_STATUS_ICON_COLORS.failed.stroke} strokeWidth="1.3" />
-          <path d="M8 4.8 V8.5" stroke={WORK_STATUS_ICON_COLORS.failed.mark} strokeWidth="1.55" strokeLinecap="round" />
-          <circle cx="8" cy="10.9" r="0.95" fill={WORK_STATUS_ICON_COLORS.failed.mark} />
-        </>
-      )}
-      {status === "pending" && <circle cx="8" cy="8" r="5.5" stroke={WORK_STATUS_ICON_COLORS.pending.stroke} strokeWidth="1.35" />}
-      {status === "cancelled" && (
-        <>
-          <circle cx="8" cy="8" r="6.2" stroke={WORK_STATUS_ICON_COLORS.cancelled.stroke} strokeWidth="1.3" />
-          <path d="M5.6 10.4 10.4 5.6" stroke={WORK_STATUS_ICON_COLORS.cancelled.mark} strokeWidth="1.3" strokeLinecap="round" />
-        </>
-      )}
+      <Ring fill={ring.fill} stroke={ring.stroke} />
+      <StatusMark status={status} waitingInk={accent ? "var(--send-ink)" : C.waiting.mark} />
     </svg>
   );
 }

@@ -39,6 +39,7 @@ import {
   Loader2 as LucideLoader2,
   Maximize2 as LucideMaximize2,
   Minimize2 as LucideMinimize2,
+  Minus as LucideMinus,
   MessageCircleQuestionMark as LucideMessageCircleQuestionMark,
   MessageSquare as LucideMessageSquare,
   Monitor as LucideMonitor,
@@ -258,6 +259,7 @@ export const Info = smooth(LucideInfo, "Info");
 export const Laptop = smooth(LucideLaptop, "Laptop");
 export const Maximize2 = smooth(LucideMaximize2, "Maximize2");
 export const Minimize2 = smooth(LucideMinimize2, "Minimize2");
+export const Minus = smooth(LucideMinus, "Minus");
 export const MessageCircleQuestionMark = smooth(LucideMessageCircleQuestionMark, "MessageCircleQuestionMark");
 export const MessageSquare = smooth(LucideMessageSquare, "MessageSquare");
 export const Monitor = smooth(LucideMonitor, "Monitor");

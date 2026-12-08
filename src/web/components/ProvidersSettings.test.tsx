@@ -2202,10 +2202,10 @@ describe("桌面端 Settings → Providers", () => {
 
     await user.click(rowTrigger);
     const header = panel.querySelector("header") as HTMLElement;
-    expect(header.className.split(/\s+/)).toContain("providers-header");
+    expect(header.className.split(/\s+/)).toContain("settings-topbar");
     const backBtn = within(header).getByRole("button", { name: "Providers" });
     expect(backBtn).toHaveAttribute("aria-label", "Providers");
-    expect(backBtn.closest(".settings-col-bar")).not.toBeNull();
+    expect(backBtn.closest(".providers-header")).not.toBeNull();
     expect(header.querySelectorAll(".providers-header-crumb")).toHaveLength(2);
 
     const methods = within(panel).getByRole("tablist", { name: "Sign-in method" });

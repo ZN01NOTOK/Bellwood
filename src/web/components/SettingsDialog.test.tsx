@@ -123,14 +123,25 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
     expect(await screen.findByRole("region", { name: "Shared" })).toBeInTheDocument();
   });
 
-  it("reserves right-edge clearance across the entire scrollable column and header bar so floating Close never overlaps scrolled controls", () => {
+  it("pins every page title and Close in a fixed top bar outside the scrolling column, so Close never overlaps scrolled controls", async () => {
+    const user = userEvent.setup();
+    render(<TestSettingsDialog />);
+    for (const name of ["General", "Providers", "Capabilities", "Resources", "Computers", "Security & Access"]) {
+      await user.click(screen.getByRole("tab", { name }));
+      const panel = screen.getByRole("tabpanel", { name });
+      const bar = await waitFor(() => {
+        const found = panel.querySelector<HTMLElement>(".settings-topbar");
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      expect(within(bar).getByRole("heading", { name })).toBeInTheDocument();
+      expect(within(bar).getByRole("button", { name: "Close" })).toBeInTheDocument();
+      expect(bar.closest(".settings-scroll")).toBeNull();
+    }
     const css = readFileSync("src/web/styles.css", "utf8");
-    const sharedBlock = css.match(/\.settings-col,\s*\.settings-col-bar\s*\{([^}]*)\}/)?.[1] ?? "";
-    expect(sharedBlock).toMatch(/--settings-gutter-start:\s*max\(clamp\(1\.25rem,\s*9cqi,\s*6\.5rem\),\s*\(100cqi - 60rem\) \/ 2\);/);
-    expect(sharedBlock).toMatch(/--settings-gutter-end:\s*max\(clamp\(4rem,\s*9cqi,\s*6\.5rem\),\s*\(100cqi - 60rem\) \/ 2\);/);
-    expect(sharedBlock).toMatch(/margin-inline-start:\s*var\(--settings-gutter-start\);/);
-    expect(sharedBlock).toMatch(/margin-inline-end:\s*var\(--settings-gutter-end\);/);
-    expect(css).toMatch(/\[data-split-open="true"\]\s+\.providers-master\s+\.settings-col\s*\{[^}]*--settings-gutter-end:\s*var\(--settings-gutter-start\);/);
-    expect(css).not.toMatch(/@container (settings-page|providers-header) \(max-width: 40rem\)\s*\{[^}]*padding-right:\s*2\.75rem/);
+    expect(css).toMatch(/\.settings-col,\s*\.settings-topbar\s*\{[^}]*--settings-gutter:\s*max\(clamp\(1\.25rem,/);
+    expect(css).toMatch(/\.settings-col\s*\{[^}]*margin-inline:\s*var\(--settings-gutter\);/);
+    expect(css).toMatch(/\.settings-topbar\s*\{[^}]*height:\s*2\.75rem;[^}]*border-bottom:\s*1px solid var\(--settings-border\);/);
+    expect(css).not.toMatch(/--settings-gutter-end/);
   });
 });

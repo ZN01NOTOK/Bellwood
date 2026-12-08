@@ -835,7 +835,6 @@ describe("跨设备：右栏的请求走当前设备的接口", () => {
 
 describe("Task Graph delivery row", () => {
   it("shows delivery in the work panel until a new step is added", async () => {
-    const user = userEvent.setup();
     const { ws } = await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
     expect(within(rail).getByText("0/2 steps")).toBeInTheDocument();
@@ -875,7 +874,6 @@ describe("Task Graph delivery row", () => {
   });
 
   it("names the watch the delivery waits for in the work panel", async () => {
-    const user = userEvent.setup();
     const { ws } = await bootSingle(graphSnapshot());
     const rail = await waitFor(sidePanel);
     act(() => ws.push({

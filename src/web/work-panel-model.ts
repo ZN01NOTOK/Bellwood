@@ -12,7 +12,6 @@ import {
   type TaskGraph,
   type TaskGraphId,
   type TaskNode,
-  type TaskNodeKey,
   type WorkerId,
 } from "../shared/index.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";

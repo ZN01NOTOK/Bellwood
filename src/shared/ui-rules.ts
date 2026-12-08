@@ -285,9 +285,9 @@ export const UI_RULES = [
   {
     id: "ui:single-source-work-status",
     category: "patterns",
-    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed.",
+    rule: "Task Graph step cards and bound Worker detail headers resolve their WorkStatus through a single source (resolveWorkerHeaderStatus delegating to nodeWorkStatusOf), mapping waiting-on-user to waiting and review FAIL / review_failed to failed. Every WorkStatusIcon draws the same 16px ring (r 6.2, 1.35px stroke) and every Overview fill and status pill comes from the Settings palette: emerald done, cobalt running, plum flagged and PM waits, amber waiting on you, brick failed, neutral gray pending, skipped, and cancelled.",
     whenToUse: ["Task Graph step rows, Worker lists, and Worker detail headers."],
-    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed"],
+    neverUse: ["Independent status heuristics that disagree between a Task Graph step card and its Worker detail header", "Mapping review FAIL to flagged instead of failed", "Status icons with a different ring size, a dashed ring, or a glyph that breaks out of the ring"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/work-status.test.ts" },
       { kind: "machine-check", checkId: "status-icon-sync" },
@@ -330,13 +330,13 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
   {
     surface: "Right WorkPanel",
     scrim: "none",
-    whenToUse: "Active Task Graph, Worker detail, Completed feed, Info drill-downs, and unified pure-white file/image preview.",
+    whenToUse: "Active Task Graph, Worker detail, Completed feed, Info drill-downs, and unified pure-white file preview.",
     neverUse: "Opening a centered modal for Worker inspection or file preview.",
   },
   {
     surface: "Non-Modal Split Pane",
     scrim: "none",
-    whenToUse: "Persistent companion surfaces such as the bottom Project Terminal or expanded Task Graph workspace.",
+    whenToUse: "Persistent companion surfaces such as the bottom Project Terminal.",
     neverUse: "Blocking the rest of the workbench with a backdrop scrim.",
   },
   {
@@ -344,6 +344,12 @@ export const CONTAINMENT_MATRIX: readonly ContainmentOption[] = [
     scrim: "none",
     whenToUse: "Settings categories on year-ring wood joined to a neutral --settings-sheet canvas with white cards, or full Router workbench.",
     neverUse: "Framing Settings as a centered floating modal over a dark backdrop.",
+  },
+  {
+    surface: "Image Lightbox",
+    scrim: "none",
+    whenToUse: "Any image opened from chat, reports, deliverables, staged uploads, or project files, shown over a solid dark stage with wheel zoom, drag pan, Fit, and 100%.",
+    neverUse: "Showing an image squeezed into the side panel, or opening text, code, PDF, audio, or video in the lightbox.",
   },
   {
     surface: "Centered Modal Dialog",

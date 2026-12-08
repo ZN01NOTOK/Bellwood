@@ -307,19 +307,20 @@ describe("资料页的能力入口：直接进当前项目的能力页", () => {
     expect(within(nav).queryByRole("button", { name: /Capabilities/ })).not.toBeInTheDocument();
   });
 
-  it("keeps capability descriptions scoped to .settings-ui so PM Info Capabilities stays compact while Settings Capabilities shows them", async () => {
+  it("keeps PM Info Capabilities compact under .info-sheet while Settings Capabilities shows descriptions", async () => {
     const { user } = await boot("#/pm/1/capabilities");
     const caps = await screen.findByRole("complementary", { name: "小林's settings" });
     await within(caps).findByRole("region", { name: "Shared" });
     await user.type(within(caps).getByRole("searchbox", { name: "Search capabilities" }), "verify");
     const pmDesc = await within(caps).findByText("Run the local smoke check");
     expect(pmDesc).toHaveClass("capability-desc");
-    expect(pmDesc.closest(".settings-ui")).toBeNull();
+    expect(pmDesc.closest(".info-sheet")).not.toBeNull();
 
     const settingsPanel = await openCapabilities(user);
     await user.type(within(settingsPanel).getByRole("searchbox", { name: "Search capabilities" }), "verify");
     const settingsDesc = await within(settingsPanel).findByText("Run the local smoke check");
     expect(settingsDesc).toHaveClass("capability-desc");
     expect(settingsDesc.closest(".settings-ui")).not.toBeNull();
+    expect(settingsDesc.closest(".info-sheet")).toBeNull();
   });
 });

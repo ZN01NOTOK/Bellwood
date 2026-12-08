@@ -91,7 +91,7 @@
   --color-danger-hover: var(--danger-hover);
   --color-danger-press: var(--danger-press);
   --color-danger-line: var(--danger-line);
-  --color-flagged: #55768f;
+  --color-flagged: #5e3d86;
   --color-chat-wait: var(--chat-wait-bg);
   --color-chat-wait-line: var(--chat-wait-border);
   --color-chat-chosen: var(--chat-chosen-bg);
@@ -371,29 +371,30 @@ html[data-ui-scale="xl"] {
   --checklist-done-text: #59514a;
   --checklist-muted-text: #736b63;
   --graph-paper: #f8f8f8;
+  --lightbox-stage: #262626;
   --chat-wait-bg: color-mix(in srgb, var(--send) 20%, #ffffff);
   --chat-wait-border: color-mix(in srgb, var(--send-ink) 30%, var(--send-press));
   --chat-wait-reply-bg: color-mix(in srgb, var(--send) 9%, #ffffff);
   --chat-chosen-bg: color-mix(in srgb, var(--send) 34%, #ffffff);
-  --graph-done-bg: #eef5f0;
-  --graph-done-ink: #2e7d4f;
-  --graph-skipped-bg: #efeae2;
-  --graph-skipped-ink: #5c534b;
-  --graph-running-bg: #f0ebe3;
-  --graph-running-ink: #3f3125;
+  --graph-done-bg: #e6f2ec;
+  --graph-done-ink: #2a6a50;
+  --graph-skipped-bg: #efefef;
+  --graph-skipped-ink: #555555;
+  --graph-running-bg: #eaf4fc;
+  --graph-running-ink: #24507f;
   --graph-waiting-bg: #fff4e0;
   --graph-waiting-ink: #8a4b00;
-  --graph-flagged-bg: #eaf2f7;
-  --graph-flagged-border: #b2cad9;
-  --graph-flagged-ink: #214055;
-  --graph-pm-bg: #f2ede5;
-  --graph-pm-ink: #544b43;
-  --graph-failed-bg: #faf0eb;
-  --graph-failed-ink: #a83e1f;
-  --graph-pending-bg: #efeae2;
-  --graph-pending-ink: #5c534b;
-  --graph-cancelled-bg: #efeae2;
-  --graph-cancelled-ink: #5c534b;
+  --graph-flagged-bg: #f1ecf7;
+  --graph-flagged-border: #d6c9e8;
+  --graph-flagged-ink: #5e3d86;
+  --graph-pm-bg: #f1ecf7;
+  --graph-pm-ink: #5e3d86;
+  --graph-failed-bg: #f6ebe7;
+  --graph-failed-ink: #9c3b2e;
+  --graph-pending-bg: #efefef;
+  --graph-pending-ink: #555555;
+  --graph-cancelled-bg: #efefef;
+  --graph-cancelled-ink: #555555;
   --settings-sheet: #f8f8f8;
   --settings-border: #e0e0e0;
   --settings-border-hover: #c4c4c4;
@@ -401,7 +402,7 @@ html[data-ui-scale="xl"] {
   --settings-tile-preview: #f3f3f3;
   --settings-tile-divider: #eaeaea;
   --settings-hover: #f2f2f2;
-  --settings-hover-strong: #e8e8e8;
+  --settings-hover-strong: #ebebeb;
   --settings-disabled: #f0f0f0;
   --control-selected: #2e629e;
   --control-selected-hover: #255184;
@@ -2048,7 +2049,8 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--foreground-soft);
 }
 [data-panel-body="scroll"] {
-  padding: 0 var(--panel-pad-x) var(--panel-pad-bottom);
+  padding-inline: var(--panel-pad-x);
+  padding-bottom: var(--panel-pad-bottom);
 }
 .work-panel-scroll-virtual {
   padding: 0 calc(var(--panel-pad-x) - var(--row-bleed-x)) var(--panel-pad-bottom);
@@ -2071,6 +2073,11 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .work-panel-muted {
   color: var(--muted-foreground);
+}
+.work-graph-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 1.5rem;
 }
 .work-graph-title {
   color: var(--foreground);
@@ -3270,6 +3277,77 @@ button.settings-tile[data-state="checked"] .settings-tile-preview {
   min-height: 3rem;
   padding-block: 0.5rem;
   border-radius: var(--radius-sm);
+}
+/* Info in the narrow work panel wears the Settings sheet and cards with a tighter rhythm and no capability descriptions. */
+.info-sheet {
+  --row-bleed-x: 0.75rem;
+  background: var(--settings-sheet);
+}
+.settings-ui.info-sheet .info-id {
+  border-bottom: 0;
+  padding-bottom: 1rem;
+}
+.settings-ui.info-sheet .info-sec {
+  margin-bottom: 1rem;
+}
+.settings-ui.info-sheet .capability-desc {
+  display: none;
+}
+/* The image lightbox: a solid white bar over a solid dark stage, so any screenshot reads clearly at every zoom. */
+.image-lightbox-bar {
+  display: flex;
+  height: 2.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline: 1rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+}
+.image-lightbox-bar button[aria-pressed="true"] {
+  background: var(--control-selected-surface);
+  color: var(--control-selected);
+}
+.image-lightbox-divider {
+  width: 1px;
+  height: 1.25rem;
+  flex-shrink: 0;
+  background: var(--border);
+}
+.image-lightbox-stage {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background: var(--lightbox-stage);
+  cursor: zoom-in;
+  touch-action: none;
+  user-select: none;
+}
+.image-lightbox-stage[data-pannable] {
+  cursor: grab;
+}
+.image-lightbox-stage[data-dragging] {
+  cursor: grabbing;
+}
+.image-lightbox-img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  max-height: none;
+  transform: translate(-50%, -50%);
+}
+.image-lightbox-img:not([data-loaded]) {
+  visibility: hidden;
+}
+.image-lightbox-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary-foreground);
 }
 .work-report-file-chip {
   display: inline-flex;

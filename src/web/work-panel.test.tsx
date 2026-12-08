@@ -148,7 +148,7 @@ describe("Card #752 Overview mineral bar and filtered live white cards", () => {
 
     const flagBlock = container.querySelector<HTMLElement>('[data-overview-step="flag_step"]')!;
     expect(flagBlock).not.toBeNull();
-    expect(flagBlock.style.backgroundColor).toBe("rgb(85, 118, 143)");
+    expect(flagBlock.style.backgroundColor).toBe("rgb(94, 61, 134)");
 
     const liveKeys = [...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep);
     expect(liveKeys).toEqual(["wait_step", "fail_step", "flag_step", "run_step", "pm_step"]);
@@ -346,7 +346,7 @@ describe("ActiveTab", () => {
         onOpenAsk={vi.fn()}
       />,
     );
-    const canvas = container.querySelector<HTMLElement>("[data-graph-canvas]")!;
+    expect(container.querySelector("[data-graph-canvas]")).not.toBeNull();
     expect(container.querySelector("[data-minimap-bar]")).not.toBeNull();
     expect(screen.getByText("Overview")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Focus active" })).toBeNull();
@@ -410,33 +410,41 @@ describe("ActiveTab", () => {
     expect(onOpenAsk).not.toHaveBeenCalled();
   });
 
-  it("renders solid mineral WorkStatusIcon tokens, PM-pastel waiting accent in chat, bare slate-blue flag for flagged, and distinct skipped icon", () => {
+  it("draws all nine status icons on one 16px ring with the Settings palette, a dotted PM wait, an in-ring flag, and a single-chevron skip", () => {
+    const statuses = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"] as const;
     const { container } = render(
       <div>
-        <WorkStatusIcon status="done" />
-        <WorkStatusIcon status="skipped" />
-        <WorkStatusIcon status="running" />
-        <WorkStatusIcon status="waiting" />
+        {statuses.map((status) => <WorkStatusIcon key={status} status={status} />)}
         <WorkStatusIcon status="waiting" tone="accent" className="chat-accent" />
-        <WorkStatusIcon status="flagged" />
-        <WorkStatusIcon status="failed" />
       </div>,
     );
-    expect(container.querySelector('[data-status="done"] circle')).toHaveAttribute("fill", "#eef5f0");
-    expect(container.querySelector('[data-status="skipped"] circle')).toHaveAttribute("stroke", "#bdb4a6");
-    expect(container.querySelector('[data-status="skipped"] path')).toBeTruthy();
-    expect(container.querySelector('[data-status="running"] circle')).toHaveAttribute("stroke", "#3f3125");
-    expect(container.querySelector('[data-status="waiting"]:not(.chat-accent) circle')).toHaveAttribute("fill", "#fff4e0");
+    for (const status of statuses) {
+      const svg = container.querySelector<SVGSVGElement>(`svg[data-status="${status}"]:not(.chat-accent)`)!;
+      expect(svg.getAttribute("viewBox"), status).toBe("0 0 16 16");
+      const ring = svg.querySelector("circle")!;
+      expect(ring.getAttribute("r"), status).toBe("6.2");
+      expect(ring.getAttribute("stroke-width"), status).toBe("1.35");
+      expect(ring.getAttribute("stroke-dasharray"), status).toBeNull();
+      expect(ring.getAttribute("fill"), status).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    const ring = (status: string) => container.querySelector(`svg[data-status="${status}"]:not(.chat-accent) circle`)!;
+    expect(ring("done")).toHaveAttribute("stroke", "#34785c");
+    expect(ring("running")).toHaveAttribute("stroke", "#2e629e");
+    expect(ring("running")).toHaveAttribute("fill", "#eaf4fc");
+    expect(ring("flagged")).toHaveAttribute("stroke", "#5e3d86");
+    expect(ring("waiting_pm")).toHaveAttribute("fill", "#f1ecf7");
+    expect(ring("failed")).toHaveAttribute("stroke", "#9c3b2e");
+    expect(ring("waiting")).toHaveAttribute("fill", "#fff4e0");
     expect(container.querySelector('[data-status="waiting"].chat-accent circle')).toHaveAttribute("fill", "var(--send)");
     expect(container.querySelector('[data-status="waiting"].chat-accent circle')).toHaveAttribute("stroke", "var(--send-ink)");
-    expect(container.querySelector('[data-status="flagged"] circle')).toBeNull();
-    const flagPaths = container.querySelectorAll('[data-status="flagged"] path');
-    expect(flagPaths[0]).toHaveAttribute("stroke", "#214055");
-    expect(flagPaths[1]).toHaveAttribute("fill", "#b6cfe0");
-    expect(flagPaths[1]).not.toHaveAttribute("fill-opacity");
-    expect(container.querySelector('[data-status="failed"] circle')).toHaveAttribute("fill", "#faf0eb");
+    expect(container.querySelectorAll('[data-status="waiting_pm"] circle')).toHaveLength(3);
+    expect(container.querySelectorAll('[data-status="waiting_pm"] path')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-status="flagged"] path')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-status="skipped"] path')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-status="running"] path')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-status="pending"] path')).toHaveLength(0);
     expect(container.innerHTML.toLowerCase()).not.toContain("#d92d20");
-    expect(container.innerHTML).not.toContain("fill-opacity");
+    expect(container.innerHTML).not.toContain("opacity");
   });
 
   it("hides the white card list when all steps are done and awaiting delivery, leaving only Overview and delivery row", () => {
@@ -467,7 +475,7 @@ describe("ActiveTab", () => {
     expect(screen.getByText("Awaiting delivery")).toBeInTheDocument();
   });
 
-  it("renders skipped Overview blocks with distinct mineral stone color and aria-label while hiding skipped/pending cards below", () => {
+  it("renders skipped Overview blocks in neutral gray with an aria-label while hiding skipped/pending cards below", () => {
     const g = makeGraph(
       11,
       "Skip and wait graph",
@@ -491,7 +499,7 @@ describe("ActiveTab", () => {
     );
     const skippedBtn = screen.getByRole("button", { name: "Skipped migration, skipped" });
     expect(skippedBtn).toHaveAttribute("data-status", "skipped");
-    expect(skippedBtn.style.backgroundColor).toBe("rgb(181, 173, 162)");
+    expect(skippedBtn.style.backgroundColor).toBe("rgb(189, 189, 189)");
     expect(container.querySelector('[data-overview-step="a"]')).toHaveAttribute("aria-label", "Done step, done");
     expect(container.querySelector('[data-overview-step="c"]')).toHaveAttribute("aria-label", "User gate, waiting on you");
     expect([...container.querySelectorAll<HTMLElement>("[data-live-step]")].map((el) => el.dataset.liveStep)).toEqual(["c"]);

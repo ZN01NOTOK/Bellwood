@@ -272,10 +272,9 @@ function Workbench({
   const location = (route ? routeHash(route) : "") + "/" + current.key + "/" + c.activeId;
   const returnLabel = route?.view === "worker" ? "Back to Worker" : route?.view === "files" ? "Back to files" :
     route?.view === "profile" || (!c.routerActive && (mobile ? drawerOpen : c.railOpen)) ? "Back to work panel" : null;
-  const panelPreview = useWorkPanelPreview(location, returnLabel, c.staging.of);
+  const panelPreview = useWorkPanelPreview(location, returnLabel);
   const sideChat = useSideChatNavigation(model, c, mobile ? drawerOpen : c.railOpen, showMobileList, panelPreview.restorePreview);
-  const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat", key =>
-    sideChat.staging?.conversationKey === key ? sideChat.staging : c.staging.of(key));
+  const draftPreview = useWorkPanelPreview(sideChat.draft, "Back to side chat");
   const host = sideChat.draft ? draftPreview : panelPreview;
   const { activePreview, closePreview } = host;
   const [filesVisit, setFilesVisit] = useState<{ key: number; folderId: number | null }>({ key: 0, folderId: null });

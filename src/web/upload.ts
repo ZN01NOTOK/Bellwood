@@ -175,7 +175,6 @@ export interface StagedFiles {
   removeSent: (sent: File[]) => void;
   dismissNotice: () => void;
   track: (result: void | Promise<void>) => void;
-  conversationKey?: string;
   ensurePreviews?: () => void;
 }
 
@@ -227,7 +226,6 @@ export function useStagingStore<K extends string | number>() {
       const cached = cache.get(key);
       if (cached && cached.slot === slot) return cached.staged;
       const staged: StagedFiles = {
-        conversationKey: String(key),
         files: slot.files,
         ensurePreviews: () => update(key, current => {
           let changed = false;

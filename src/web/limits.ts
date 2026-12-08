@@ -83,3 +83,5 @@ export const PROVIDERS_SPLIT_MIN_REM = 48;
 export const PROVIDER_AUTH_FLOW_TRACK_MAX = 64;
 export const MEMORY_AUDIT_CACHE_MAX = 32;
 export const MEMORY_TREE_AUDIT_CACHE_MAX = 16;
+// Image lightbox zoom range, button step factor, and wheel sensitivity per pixel of scroll (pinch gestures arrive as ctrl+wheel).
+export const LIGHTBOX_ZOOM = { min: 0.05, max: 8, step: 1.25, wheelPerPx: 0.002, pinchPerPx: 0.01 } as const;

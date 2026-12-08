@@ -140,7 +140,7 @@ const ClosedRouterDraftCard = memo(function ClosedRouterDraftCard({
         </button>
         <span className="rounded-xs bg-panel px-2 py-0.5 text-xs font-medium text-muted-foreground">Closed</span>
       </div>
-      <h3 className="mt-2.5 text-body font-medium text-foreground">{closed.question}</h3>
+      <h3 className="mt-2.5 font-medium text-foreground">{closed.question}</h3>
       <UnsentDraftBanner draft={draft} onDismiss={onDismiss} />
     </article>
   );
@@ -260,7 +260,7 @@ const RouterNeedsYouTray = memo(function RouterNeedsYouTray({
                         {entry.decision.pmName}
                       </span>
                       <span
-                        className="min-w-0 flex-1 truncate text-body text-foreground"
+                        className="min-w-0 flex-1 truncate text-foreground"
                         title={entry.decision.question}
                       >
                         {firstLine}

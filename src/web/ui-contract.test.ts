@@ -1071,7 +1071,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     expect(Object.keys(SEMANTIC_SPACING_REM).length).toBe(12);
     expect(PHYSICAL_PX_ALLOWLIST.length).toBe(6);
     expect(Object.keys(ALLOWED_LINE_HEIGHTS).length).toBe(8);
-    expect(typeRoleKeys.length).toBe(18);
+    expect(typeRoleKeys.length).toBe(17);
     expect(CONTROL_HEIGHT_REM.header).toBe(2.75);
     expect(ICON_SIZE_REM).toEqual({ micro: 0.75, standard: 1, rail: 1.25, hero: 2 });
     expect(AVATAR_SIZE_REM).toEqual({ xs: 1, sm: 1.5, md: 2, lg: 2.75 });
@@ -1263,7 +1263,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
     it("Check 7a negative control: catches non-allowlisted CSS alpha, modern color functions, percentage/SVG opacity, and selector allowlist bypasses", () => {
       const ok = `
         :root {
-          --topbar-field: rgb(255 244 228 / 0.12);
+          --rail-hover: rgb(255 244 228 / 0.12);
           --shadow-dialog: 0 2px 6px rgb(28 25 23 / 0.08);
         }
         .wood-rings { --border: rgb(255 244 228 / 0.12); }
@@ -1450,13 +1450,15 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .pane-handle { width: 6px; margin-inline: -3px; }
         .panel { padding: var(--panel-pad-top) var(--panel-pad-x); transition: color var(--motion-press) ease-out; }
         @media (pointer: coarse) { .touch-target::after { min-width: 44px; min-height: 44px; } }
-        [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
+        body { font-size: var(--text-minor); }
       `;
       expect(findCssNoTextBodyHijack("ok.css", okCss)).toEqual([]);
       expect(findCssPhysicalPxViolations("ok.css", okCss)).toEqual([]);
       expect(findCssMotionViolations("ok.css", okCss)).toEqual([]);
 
       const badCss = `
+        [data-shell="desktop"] .chat-text { --text-body: var(--text-minor); }
+        [data-router-quick] { --text-body: var(--text-minor); }
         .settings-sheet { --text-body: var(--text-minor); }
         .settings-sheet { [data-router-quick] { --text-body: var(--text-minor); } }
         .panel-box { padding: 12px 20px; width: 28px; }
@@ -1467,7 +1469,7 @@ describe("UI TypeScript contract and enforcement guards", () => {
         .turn-progress-item-custom { width: 1.35px; }
         .fade { transition: opacity 150ms ease; animation: pop 240ms linear; }
       `;
-      expect(findCssNoTextBodyHijack("bad.css", badCss)).toHaveLength(2);
+      expect(findCssNoTextBodyHijack("bad.css", badCss)).toHaveLength(4);
       expect(findCssPhysicalPxViolations("bad.css", badCss)).toHaveLength(7);
       expect(findCssMotionViolations("bad.css", badCss)).toHaveLength(2);
 

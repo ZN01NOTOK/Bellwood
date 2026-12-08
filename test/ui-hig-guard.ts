@@ -27,12 +27,6 @@ export interface HigGuardHit {
   readonly detail: string;
 }
 
-// Transitional Stage 3 allowlist: only these two legacy selectors may override --text-body until PR 3/PR 4 migrate chat/router to type-prose.
-export const TRANSITIONAL_TEXT_BODY_OVERRIDE_SELECTORS: readonly string[] = [
-  '[data-shell="desktop"] .chat-text',
-  "[data-router-quick]",
-];
-
 const LAYOUT_PX_PROPERTIES = new Set([
   "padding",
   "padding-top",
@@ -214,14 +208,9 @@ export function findCssPhysicalPxViolations(file: string, rawCss: string): HigGu
   return hits;
 }
 
-export function findCssNoTextBodyHijack(
-  file: string,
-  rawCss: string,
-  allowedSelectors: readonly string[] = TRANSITIONAL_TEXT_BODY_OVERRIDE_SELECTORS,
-): HigGuardHit[] {
+export function findCssNoTextBodyHijack(file: string, rawCss: string): HigGuardHit[] {
   const css = stripCssComments(rawCss);
   const parsed = splitCssBlocksAndDeclarations(css);
-  const allowed = new Set(allowedSelectors.map((s) => s.replace(/\s+/g, " ").trim()));
   const hits: HigGuardHit[] = [];
 
   walkCssBlocks(parsed.blocks, [], (block, ancestors) => {
@@ -231,7 +220,6 @@ export function findCssNoTextBodyHijack(
     }
     for (const decl of block.declarations) {
       if (decl.prop !== "--text-body") continue;
-      if (ancestors.length === 0 && allowed.has(header)) continue;
       hits.push({
         file,
         check: "css-no-text-body-hijack",

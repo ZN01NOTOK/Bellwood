@@ -99,7 +99,7 @@ export const AskCard = memo(function AskCard({
       data-ask-card
       data-unanswered={!answered ? "true" : undefined}
     >
-      <div className="w-full min-w-0 text-body leading-relaxed font-medium text-foreground">
+      <div className="w-full min-w-0 leading-relaxed font-medium text-foreground">
         <Markdown text={cardTitle} files={files} messageId={messageId} />
       </div>
       <CardBody
@@ -109,7 +109,7 @@ export const AskCard = memo(function AskCard({
         files={files}
         messageId={messageId}
         className="mt-2"
-        textClassName="text-body leading-relaxed text-foreground"
+        textClassName="leading-relaxed text-foreground"
       />
       {(hasOptions || answerNote !== undefined) && (
         <div className={cn(OPTION_LIST, listEndsCard && "-mb-4")} role="group" aria-label="Options">
@@ -138,7 +138,7 @@ export const AskCard = memo(function AskCard({
               <span className="flex h-6 w-4 shrink-0 items-center text-foreground">
                 <PencilLine className="size-pixel-sm" aria-hidden="true" />
               </span>
-              <span className="min-w-0 flex-1 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{answerNote}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{answerNote}</span>
             </div>
           )}
         </div>

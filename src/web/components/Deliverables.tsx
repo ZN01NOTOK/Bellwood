@@ -240,7 +240,7 @@ export function CardNoteForm({
         title={invalid}
         className={cn(
           "max-h-36 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground pointer-coarse:min-h-11 pointer-coarse:py-3",
-          small ? "card-reply-input-sm type-row min-h-8" : "min-h-8 py-1 text-body leading-6",
+          small ? "card-reply-input-sm type-row min-h-8" : "min-h-8 py-1 leading-6",
           inputClassName,
         )}
         onKeyDown={(e) => {

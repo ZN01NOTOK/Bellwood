@@ -20,21 +20,21 @@ export function SettingsPageHeader({ title, children }: { title: string; childre
 export function SettingsGroup({
   title,
   titleIcon,
+  badge,
   label,
   action,
   bare = false,
-  attention = false,
   className,
   children,
 }: {
   title?: string;
   titleIcon?: ReactNode;
+  /** Sits right after the title, such as a count of items that wait on the user. */
+  badge?: ReactNode;
   label?: string;
   action?: ReactNode;
   /** Skips the list card so the group can lay out tiles of its own. */
   bare?: boolean;
-  /** Tints the card for a group that waits on the user. */
-  attention?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -44,15 +44,16 @@ export function SettingsGroup({
       {(title || action) && (
         <div className={cn("info-heading", titleIcon && "min-h-8 pointer-coarse:min-h-11", title ? "justify-between" : "justify-end")}>
           {title && (
-            <h2 className={cn("min-w-0", titleIcon ? "flex items-center gap-2 [overflow-wrap:anywhere]" : "truncate")}>
+            <h2 className={cn("min-w-0", titleIcon || badge ? "flex items-center gap-2 [overflow-wrap:anywhere]" : "truncate")}>
               {titleIcon}
               {title}
+              {badge}
             </h2>
           )}
           {action}
         </div>
       )}
-      {bare ? children : <div className="info-card" data-attention={attention || undefined}>{children}</div>}
+      {bare ? children : <div className="info-card">{children}</div>}
     </>
   );
   return name === undefined ? (

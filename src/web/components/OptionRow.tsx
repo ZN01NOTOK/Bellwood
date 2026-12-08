@@ -23,7 +23,7 @@ export function OptionRow({
       data-chosen={chosen || undefined}
       className={cn(
         "group flex w-full cursor-pointer items-baseline gap-3 rounded-none px-4 py-2 text-left transition-colors duration-[var(--motion-press)] focus-visible:outline-2 focus-visible:outline-border-focus focus-visible:outline-offset-[-2px] disabled:cursor-default motion-reduce:transition-none",
-        compact ? "type-control min-h-10 pointer-coarse:min-h-11" : "min-h-11 text-body leading-6",
+        compact ? "type-control min-h-10 pointer-coarse:min-h-11" : "min-h-11 leading-6",
         chosen ? "bg-chat-chosen" : "hover:bg-hover active:bg-hover disabled:text-disabled-foreground disabled:hover:bg-transparent disabled:active:bg-transparent",
         className,
       )}

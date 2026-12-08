@@ -65,7 +65,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">{formatTime(decision.createdAt)}</span>
       </div>
 
-      <h3 className="mt-2.5 text-body font-medium text-foreground">{decision.question}</h3>
+      <h3 className="mt-2.5 font-medium text-foreground">{decision.question}</h3>
       <DeviceScopeOf deviceKey={entry.deviceKey}>
         <CardBody
           key={decision.key}
@@ -80,7 +80,7 @@ export const RouterDecisionCard = memo(function RouterDecisionCard({
             )
           }
           className="mt-2"
-          textClassName="text-body leading-relaxed text-foreground"
+          textClassName="leading-relaxed text-foreground"
         />
       </DeviceScopeOf>
 

@@ -267,7 +267,7 @@ export function AccountSettings({ draft }: { draft?: RelayDraftApi }) {
         </SettingsRow>
       </SettingsGroup>
       {status.approvals.length > 0 && (
-        <SettingsGroup title="Waiting to join" attention className="order-first">
+        <SettingsGroup title="Waiting to join" badge={<span className="settings-count">{status.approvals.length}</span>} className="order-first">
           {status.approvals.map((approval) => (
             <ApprovalRow key={approval.requestId} account={account} approval={approval} joining={false} />
           ))}

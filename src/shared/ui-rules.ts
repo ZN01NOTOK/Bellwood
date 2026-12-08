@@ -78,6 +78,17 @@ export const UI_RULES = [
     ],
   },
   {
+    id: "ui:no-accent-side-bar",
+    category: "invariants",
+    rule: "Never mark a card, row, list, or callout with a colored left or right bar in any hue; signal attention with a count pill, a status word, or the solid cobalt/emerald/amber accent fills instead.",
+    whenToUse: ["Attention cards, needs-review groups, selected rows, warnings, and notices."],
+    neverUse: ["inset Npx 0 0 side shadows wider than a 1px hairline", "border-left/border-right accents wider than 1px", "Tinted callout boxes with a thick leading stripe"],
+    enforcedBy: [
+      { kind: "unit-guard", guard: "src/web/web-guard.test.ts" },
+      { kind: "visual-rubric", principleId: "S4" },
+    ],
+  },
+  {
     id: "ui:no-middle-dot",
     category: "invariants",
     rule: "Ban U+00B7 middle-dot separators and pipe or slash metadata concatenation repository-wide; separate sibling metadata items with layout spacing (gap-2 or gap-3) or line breaks.",
@@ -220,9 +231,9 @@ export const UI_RULES = [
   {
     id: "ui:semantic-type-roles",
     category: "foundations",
-    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700/900), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5) without --text-body overrides.",
+    rule: "Shell text binds to the semantic TYPE_ROLES (@utility type-*) locking font size, weight (400/500/600/700/900), and line height (1rem/1.25rem/1.375rem/1.5rem/1.75rem/2rem/1.625/1.5); the document body carries one reading size (--text-minor on the desktop shell, --text-body on the phone shell) that chat, Router, and portaled Settings inherit, with no --text-body overrides.",
     whenToUse: ["Every page title, panel title, prose block, control, list row, section label, meta caption, and code surface."],
-    neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Section actions larger than their sectionLabel"],
+    neverUse: ["Ad-hoc text-*/leading-* combinations outside TYPE_ROLES", "Overriding --text-body on desktop containers", "Hard-coding text-body on chat or Settings text that should inherit the reading size", "Section actions larger than their sectionLabel"],
     enforcedBy: [
       { kind: "unit-guard", guard: "src/web/ui-contract.test.ts" },
       { kind: "machine-check", checkId: "type-role-combo" },

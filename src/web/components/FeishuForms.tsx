@@ -181,7 +181,7 @@ export function ProjectPolicy({
             <span className="info-detail text-muted-foreground tabular-nums">{chat.guestCount === 1 ? "1 guest" : `${chat.guestCount} guests`}</span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2">
+        <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-2 pl-11">
           <PolicySelect
             label="Respond to"
             value={chat.triggerMode}

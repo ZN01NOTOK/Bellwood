@@ -51,7 +51,7 @@ const FRAME_CLASS = "composer-frame bg-background";
 // The draft always spans the top row; + sits under its first letter and Send or Stop at the end of the row below. Only the
 // sizing differs once the draft wraps: one fixed line, then the browser's own content sizing up to the height cap.
 const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
-const TEXT_TYPE = "px-2 text-body leading-6";
+const TEXT_TYPE = "px-2 leading-6";
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 ${TEXT_TYPE}`;
 const TEXTAREA_CLASS =
   `${TEXT_METRICS} resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;

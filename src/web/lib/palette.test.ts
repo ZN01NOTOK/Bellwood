@@ -136,15 +136,17 @@ describe("zone palette and contrast (styles.css, docs/ui-standard.md sections 2.
     expect(contrastRatio(token("row-selected-ink-soft"), token("row-selected"))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("keeps the soft ink at 4.6:1 or more on the translucent fills under text on the year rings, the search field's placeholder included", () => {
+  it("keeps the soft ink at 4.6:1 or more on the fills under text on the year rings, the search field's placeholder included", () => {
     // `.wood-rings` points the placeholder color (--muted-foreground) at the soft ink, so the field's fill sits under it.
     expect(css).toMatch(/\.wood-rings \{[^}]*--muted-foreground: var\(--list-ink-soft\);/);
-    for (const fill of ["list-field", "list-hover"]) expect(contrastRatio(token("list-ink-soft"), translucent(fill)), fill).toBeGreaterThanOrEqual(4.6);
+    expect(contrastRatio(token("list-ink-soft"), token("list-field")), "list-field").toBeGreaterThanOrEqual(4.6);
+    expect(contrastRatio(token("list-ink"), token("list-field")), "list-field").toBeGreaterThanOrEqual(5.95);
+    expect(contrastRatio(token("list-ink-soft"), translucent("list-hover")), "list-hover").toBeGreaterThanOrEqual(4.6);
   });
 
-  it("keeps the top-bar Router input readable on the frame wood at rest and on hover, and solid while focused", () => {
+  it("keeps the top-bar Router input a solid field readable at rest and on hover, and white while focused", () => {
     for (const fill of ["topbar-field", "topbar-field-hover"]) {
-      const surface = translucent(fill, frameLightest);
+      const surface = token(fill);
       expect(contrastRatio(token("list-ink-soft"), surface), fill).toBeGreaterThanOrEqual(4.6);
       expect(contrastRatio(token("rail-ink"), surface), fill).toBeGreaterThanOrEqual(5.5);
     }

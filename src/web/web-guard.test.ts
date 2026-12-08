@@ -9,10 +9,11 @@ import {
   memberPropertyName,
   objectPropertyKeyName,
   staticStringValue,
+  templateElementText,
   unwrapExpression,
   type AstNode,
 } from "../../test/ast-guard.ts";
-import { lineNumberAt, splitCssBlocksAndDeclarations, stripCssComments } from "../../test/css-guard.ts";
+import { lineNumberAt, splitCssBlocksAndDeclarations, stripCssComments, type CssBlockSegment } from "../../test/css-guard.ts";
 import {
   TRANSITIONAL_TSX_SPACING_BASELINE,
   checkButtonIconInvariant,
@@ -518,6 +519,504 @@ function findOutlineFocusConflicts(file: string, source: string): { line: number
 
   visit(program);
   return hits;
+}
+
+// Rendered Markdown keeps the conventional neutral quote rule; it marks quoted content, not a status.
+const SIDE_BAR_SELECTOR_ALLOWLIST = new Set([".markdown blockquote"]);
+const BLOCKQUOTE_ALLOWED_PROPS = new Set(["border-left", "border-left-width", "border-inline-start", "border-inline-start-width"]);
+const SIDE_BORDER_PROPS = new Set([
+  "border-left",
+  "border-left-width",
+  "border-right",
+  "border-right-width",
+  "border-inline-start",
+  "border-inline-start-width",
+  "border-inline-end",
+  "border-inline-end-width",
+  "border-inline",
+  "border-inline-width",
+]);
+const INLINE_STYLE_PROP_MAP = new Map<string, string>([
+  ["borderLeft", "border-left"],
+  ["border-left", "border-left"],
+  ["borderLeftWidth", "border-left-width"],
+  ["border-left-width", "border-left-width"],
+  ["borderRight", "border-right"],
+  ["border-right", "border-right"],
+  ["borderRightWidth", "border-right-width"],
+  ["border-right-width", "border-right-width"],
+  ["borderInlineStart", "border-inline-start"],
+  ["border-inline-start", "border-inline-start"],
+  ["borderInlineStartWidth", "border-inline-start-width"],
+  ["border-inline-start-width", "border-inline-start-width"],
+  ["borderInlineEnd", "border-inline-end"],
+  ["border-inline-end", "border-inline-end"],
+  ["borderInlineEndWidth", "border-inline-end-width"],
+  ["border-inline-end-width", "border-inline-end-width"],
+  ["borderInline", "border-inline"],
+  ["border-inline", "border-inline"],
+  ["borderInlineWidth", "border-inline-width"],
+  ["border-inline-width", "border-inline-width"],
+  ["borderWidth", "border-width"],
+  ["border-width", "border-width"],
+  ["boxShadow", "box-shadow"],
+  ["box-shadow", "box-shadow"],
+]);
+const CSS_LENGTH_UNIT_PX: Readonly<Record<string, number>> = {
+  px: 1,
+  rem: 16,
+  em: 16,
+  pt: 96 / 72,
+  pc: 16,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  in: 96,
+  q: 96 / 101.6,
+};
+const CSS_ZERO_RE = /^[+-]?(?:0+(?:\.0*)?|\.0+)$/;
+const CSS_LENGTH_RE = /^([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em|pt|pc|cm|mm|in|q)$/i;
+const CSS_MATH_FN_RE = /^(?:calc|min|max|clamp)\(/i;
+const CSS_INNER_LENGTH_RE = /([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em|pt|pc|cm|mm|in|q)\b/gi;
+const CSS_FIRST_LENGTH_RE = /([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em|pt|pc|cm|mm|in|q)\b/i;
+const TW_SIDE_BORDER_NUM_RE = /^border-(?:l|r|s|e|x)-(\d+(?:\.\d+)?)$/;
+const TW_SIDE_BORDER_ARB_RE = /^border-(?:l|r|s|e|x)-\[(.+)\]$/;
+const TW_SHADOW_ARB_RE = /^(inset-)?shadow-\[(.+)\]$/;
+const TW_ARB_PROP_RE = /^\[([a-z-]+):(.+)\]$/i;
+
+function cssLengthToPx(token: string): number | null {
+  if (CSS_ZERO_RE.test(token)) return 0;
+  const m = CSS_LENGTH_RE.exec(token);
+  if (!m) return null;
+  const factor = CSS_LENGTH_UNIT_PX[m[2]!.toLowerCase()];
+  return factor === undefined ? null : Number(m[1]) * factor;
+}
+
+function tokenizeCssValue(value: string): string[] {
+  const cleaned = value.replace(/!\s*important\s*$/i, "").trim();
+  const tokens: string[] = [];
+  let start = -1;
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i]!;
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < cleaned.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (start === -1) start = i;
+      quote = ch;
+    } else if (ch === "(") {
+      if (start === -1) start = i;
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+    } else if (/\s/.test(ch) && depth === 0) {
+      if (start !== -1) {
+        tokens.push(cleaned.slice(start, i));
+        start = -1;
+      }
+    } else if (start === -1) {
+      start = i;
+    }
+  }
+  if (start !== -1) tokens.push(cleaned.slice(start));
+  return tokens;
+}
+
+function isWideBorderToken(token: string): boolean {
+  const low = token.toLowerCase();
+  if (low === "medium" || low === "thick") return true;
+  const px = cssLengthToPx(token);
+  if (px !== null) return Math.abs(px) > 1;
+  if (CSS_MATH_FN_RE.test(token)) {
+    for (const m of token.matchAll(CSS_INNER_LENGTH_RE)) {
+      const factor = CSS_LENGTH_UNIT_PX[m[2]!.toLowerCase()];
+      if (factor !== undefined && Math.abs(Number(m[1]) * factor) > 1) return true;
+    }
+  }
+  return false;
+}
+
+function isWideBorderValue(value: string): boolean {
+  return tokenizeCssValue(value).some(isWideBorderToken);
+}
+
+function isSideBarBorderWidthShorthand(value: string): boolean {
+  const tokens = tokenizeCssValue(value);
+  if (tokens.length === 2) return isWideBorderToken(tokens[1]!) && !isWideBorderToken(tokens[0]!);
+  if (tokens.length === 3) return isWideBorderToken(tokens[1]!) && (!isWideBorderToken(tokens[0]!) || !isWideBorderToken(tokens[2]!));
+  if (tokens.length === 4) {
+    return (isWideBorderToken(tokens[1]!) || isWideBorderToken(tokens[3]!)) && (!isWideBorderToken(tokens[0]!) || !isWideBorderToken(tokens[2]!));
+  }
+  return false;
+}
+
+function findInsetSideBarShadows(value: string, implicitInset = false): string[] {
+  const hits: string[] = [];
+  for (const rawLayer of splitTopLevelCommas(value)) {
+    const tokens = tokenizeCssValue(rawLayer);
+    const hasInset = implicitInset || tokens.some((t) => t.toLowerCase() === "inset");
+    if (!hasInset) continue;
+    const lengths: number[] = [];
+    for (const tok of tokens) {
+      if (tok.toLowerCase() === "inset") continue;
+      const px = cssLengthToPx(tok);
+      if (px !== null) {
+        lengths.push(px);
+      } else if (CSS_MATH_FN_RE.test(tok)) {
+        const inner = CSS_FIRST_LENGTH_RE.exec(tok);
+        if (inner) lengths.push(Number(inner[1]) * CSS_LENGTH_UNIT_PX[inner[2]!.toLowerCase()]!);
+      }
+    }
+    if (lengths.length < 2) continue;
+    const offsetX = lengths[0]!;
+    const offsetY = lengths[1]!;
+    const blur = lengths[2] ?? 0;
+    if (Math.abs(offsetX) > 1 && Math.abs(offsetY) <= 1 && Math.abs(blur) <= 1) {
+      hits.push(rawLayer.trim());
+    }
+  }
+  return hits;
+}
+
+function checkCssSideBarDeclaration(prop: string, value: string): string[] {
+  if (SIDE_BORDER_PROPS.has(prop)) {
+    return isWideBorderValue(value) ? [`${prop}: ${value.trim()}`] : [];
+  }
+  if (prop === "border-width") {
+    return isSideBarBorderWidthShorthand(value) ? [`${prop}: ${value.trim()}`] : [];
+  }
+  if (prop === "box-shadow" || (prop.startsWith("--") && /\binset\b(?!\s*\()/i.test(value))) {
+    return findInsetSideBarShadows(value).map((layer) => `${prop}: ${layer}`);
+  }
+  return [];
+}
+
+function splitCssSelectorList(header: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < header.length; i++) {
+    const ch = header[i]!;
+    if (quote !== null) {
+      if (ch === "\\" && i + 1 < header.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const part = header.slice(start, i).replace(/\s+/g, " ").trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = header.slice(start).replace(/\s+/g, " ").trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function isAllowlistedSideBarBlock(header: string, ancestors: readonly string[]): boolean {
+  if (ancestors.some((a) => !a.startsWith("@"))) return false;
+  const selectors = splitCssSelectorList(header);
+  return selectors.length > 0 && selectors.every((sel) => SIDE_BAR_SELECTOR_ALLOWLIST.has(sel));
+}
+
+function findAccentSideBarsInCss(file: string, rawCss: string): string[] {
+  const css = stripCssComments(rawCss);
+  const parsed = splitCssBlocksAndDeclarations(css);
+  const hits: string[] = [];
+
+  const checkDecls = (header: string, ancestors: readonly string[], decls: readonly { prop: string; value: string; offset: number }[]): void => {
+    const allowlisted = header !== "" && isAllowlistedSideBarBlock(header, ancestors);
+    for (const decl of decls) {
+      if (allowlisted && BLOCKQUOTE_ALLOWED_PROPS.has(decl.prop)) continue;
+      for (const detail of checkCssSideBarDeclaration(decl.prop, decl.value)) {
+        hits.push(`${file}:${lineNumberAt(css, decl.offset)}: ${header ? `${header} ` : ""}${detail}`);
+      }
+    }
+  };
+
+  const walk = (blocks: readonly CssBlockSegment[], ancestors: readonly string[]): void => {
+    for (const block of blocks) {
+      const header = block.header.replace(/\s+/g, " ").trim();
+      checkDecls(header, ancestors, block.declarations);
+      walk(block.blocks, [...ancestors, header]);
+    }
+  };
+
+  checkDecls("", [], parsed.declarations);
+  walk(parsed.blocks, []);
+  return hits;
+}
+
+function stripTailwindVariants(token: string): string {
+  let bracketDepth = 0;
+  let parenDepth = 0;
+  let lastColon = -1;
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]!;
+    if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === ":" && bracketDepth === 0 && parenDepth === 0) lastColon = i;
+  }
+  return token.slice(lastColon + 1).replace(/^!/, "").replace(/!$/, "");
+}
+
+function decodeTailwindArbitrary(text: string): string {
+  return text.replace(/\\_|_/g, (m) => (m === "\\_" ? "_" : " "));
+}
+
+function checkTailwindSideBarToken(rawToken: string): string | null {
+  const cleaned = rawToken.replace(/^["'`]+|["'`]+$/g, "");
+  if (!cleaned) return null;
+  const core = stripTailwindVariants(cleaned);
+  const numMatch = TW_SIDE_BORDER_NUM_RE.exec(core);
+  if (numMatch) return Number(numMatch[1]) > 1 ? cleaned : null;
+
+  const arbBorderMatch = TW_SIDE_BORDER_ARB_RE.exec(core);
+  if (arbBorderMatch) {
+    const inner = decodeTailwindArbitrary(arbBorderMatch[1]!).replace(/^length:/i, "");
+    return isWideBorderValue(inner) ? cleaned : null;
+  }
+
+  const shadowMatch = TW_SHADOW_ARB_RE.exec(core);
+  if (shadowMatch) {
+    const inner = decodeTailwindArbitrary(shadowMatch[2]!).replace(/^shadow:/i, "");
+    return findInsetSideBarShadows(inner, Boolean(shadowMatch[1])).length > 0 ? cleaned : null;
+  }
+
+  const propMatch = TW_ARB_PROP_RE.exec(core);
+  if (propMatch) {
+    const prop = propMatch[1]!.toLowerCase();
+    const val = decodeTailwindArbitrary(propMatch[2]!);
+    return checkCssSideBarDeclaration(prop, val).length > 0 ? cleaned : null;
+  }
+
+  return null;
+}
+
+function staticNumberValue(rawNode: unknown): number | null {
+  const expr = unwrapExpression(rawNode);
+  if (!expr) return null;
+  if (expr.type === "Literal" && typeof expr.value === "number") return expr.value;
+  if (expr.type === "UnaryExpression" && (expr.operator === "+" || expr.operator === "-")) {
+    const inner = staticNumberValue(expr.argument);
+    return inner === null ? null : expr.operator === "-" ? -inner : inner;
+  }
+  return null;
+}
+
+function reconstructDynamicString(rawNode: unknown): string | null {
+  const expr = unwrapExpression(rawNode);
+  if (!expr) return null;
+  const exact = staticStringValue(expr);
+  if (exact !== null) return exact;
+  if (expr.type === "TemplateLiteral") {
+    const quasis = (expr.quasis as unknown[] | undefined) ?? [];
+    const expressions = (expr.expressions as unknown[] | undefined) ?? [];
+    let out = "";
+    for (let i = 0; i < quasis.length; i++) {
+      const chunk = templateElementText(quasis[i]);
+      if (chunk === null) return null;
+      out += chunk;
+      if (i < expressions.length) out += staticStringValue(expressions[i]) ?? "var(--dyn)";
+    }
+    return out;
+  }
+  if (expr.type === "BinaryExpression" && expr.operator === "+") {
+    const left = reconstructDynamicString(expr.left);
+    const right = reconstructDynamicString(expr.right);
+    if (left !== null || right !== null) return `${left ?? "var(--dyn)"}${right ?? "var(--dyn)"}`;
+  }
+  return null;
+}
+
+type StyleCandidate = { kind: "string"; value: string } | { kind: "number"; value: number };
+
+function collectStyleValues(rawNode: unknown, bindings: ReadonlyMap<string, readonly AstNode[]>, seen: Set<string>, out: StyleCandidate[]): void {
+  const expr = unwrapExpression(rawNode);
+  if (!expr) return;
+  const exactStr = staticStringValue(expr);
+  if (exactStr !== null) {
+    out.push({ kind: "string", value: exactStr });
+    return;
+  }
+  const num = staticNumberValue(expr);
+  if (num !== null) {
+    out.push({ kind: "number", value: num });
+    return;
+  }
+  if (expr.type === "TemplateLiteral") {
+    const approx = reconstructDynamicString(expr);
+    if (approx !== null) out.push({ kind: "string", value: approx });
+    for (const part of (expr.expressions as unknown[] | undefined) ?? []) collectStyleValues(part, bindings, seen, out);
+    return;
+  }
+  if (expr.type === "BinaryExpression" && expr.operator === "+") {
+    const approx = reconstructDynamicString(expr);
+    if (approx !== null) out.push({ kind: "string", value: approx });
+    collectStyleValues(expr.left, bindings, seen, out);
+    collectStyleValues(expr.right, bindings, seen, out);
+    return;
+  }
+  if (expr.type === "ConditionalExpression") {
+    collectStyleValues(expr.consequent, bindings, seen, out);
+    collectStyleValues(expr.alternate, bindings, seen, out);
+    return;
+  }
+  if (expr.type === "LogicalExpression") {
+    collectStyleValues(expr.left, bindings, seen, out);
+    collectStyleValues(expr.right, bindings, seen, out);
+    return;
+  }
+  if (expr.type === "Identifier" && typeof expr.name === "string" && !seen.has(expr.name)) {
+    const bound = bindings.get(expr.name);
+    if (!bound) return;
+    seen.add(expr.name);
+    for (const rhs of bound) collectStyleValues(rhs, bindings, seen, out);
+  }
+}
+
+function findAccentSideBarsInScript(file: string, source: string): string[] {
+  const { program, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} parse failed: ${errors[0]!.message}`);
+  const root = program as unknown as AstNode;
+  const bindings = new Map<string, AstNode[]>();
+  const hits: string[] = [];
+
+  const recordBinding = (id: unknown, rhs: unknown): void => {
+    const target = unwrapExpression(id);
+    const val = unwrapExpression(rhs);
+    if (!target || target.type !== "Identifier" || typeof target.name !== "string" || !val) return;
+    const list = bindings.get(target.name) ?? [];
+    list.push(val);
+    bindings.set(target.name, list);
+  };
+
+  const indexBindings = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) indexBindings(item);
+      return;
+    }
+    if (!isAstNode(node) || node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration") return;
+    if (node.type === "VariableDeclarator") recordBinding(node.id, node.init);
+    else if (node.type === "AssignmentExpression" && node.operator === "=") recordBinding(node.left, node.right);
+    else if (node.type === "AssignmentPattern") recordBinding(node.left, node.right);
+    for (const [k, v] of Object.entries(node)) {
+      if (k !== "type" && k !== "start" && k !== "end") indexBindings(v);
+    }
+  };
+  indexBindings(root);
+
+  const checkStyleProp = (label: string, cssProp: string, rawVal: unknown, offset: number): void => {
+    const candidates: StyleCandidate[] = [];
+    collectStyleValues(rawVal, bindings, new Set(), candidates);
+    const line = lineNumberAt(source, offset);
+    for (const candidate of candidates) {
+      if (candidate.kind === "number") {
+        if (SIDE_BORDER_PROPS.has(cssProp) && Math.abs(candidate.value) > 1) {
+          hits.push(`${file}:${line}: ${label}: ${candidate.value}`);
+        }
+      } else {
+        for (const detail of checkCssSideBarDeclaration(cssProp, candidate.value)) {
+          hits.push(`${file}:${line}: ${label}: ${detail}`);
+        }
+      }
+    }
+  };
+
+  const scanClassText = (text: string, offset: number): void => {
+    const line = lineNumberAt(source, offset);
+    for (const tok of text.split(/\s+/)) {
+      const hit = checkTailwindSideBarToken(tok);
+      if (hit !== null) hits.push(`${file}:${line}: ${hit}`);
+    }
+  };
+
+  const visit = (raw: unknown): void => {
+    if (Array.isArray(raw)) {
+      for (const item of raw) visit(item);
+      return;
+    }
+    if (!isAstNode(raw) || raw.type === "ImportDeclaration" || raw.type === "ExportAllDeclaration") return;
+    if (raw.type.startsWith("TS") && !AST_EXPRESSION_WRAPPERS.has(raw.type)) return;
+    if (AST_EXPRESSION_WRAPPERS.has(raw.type)) {
+      visit(raw.expression);
+      return;
+    }
+
+    if (raw.type === "ObjectExpression") {
+      for (const prop of (raw.properties as unknown[] | undefined) ?? []) {
+        if (!isAstNode(prop)) continue;
+        const key = objectPropertyKeyName(prop);
+        const cssProp = key !== null ? INLINE_STYLE_PROP_MAP.get(key) : undefined;
+        if (cssProp !== undefined) checkStyleProp(key!, cssProp, prop.value, prop.start);
+      }
+    } else if (raw.type === "AssignmentExpression" && raw.operator === "=") {
+      const left = unwrapExpression(raw.left);
+      if (left?.type === "MemberExpression") {
+        const key = memberPropertyName(left);
+        const cssProp = key !== null ? INLINE_STYLE_PROP_MAP.get(key) : undefined;
+        if (cssProp !== undefined) checkStyleProp(key!, cssProp, raw.right, raw.start);
+      }
+    } else if (raw.type === "CallExpression") {
+      const callee = unwrapExpression(raw.callee);
+      const args = (raw.arguments as unknown[] | undefined) ?? [];
+      if (callee?.type === "MemberExpression" && memberPropertyName(callee) === "setProperty" && args.length >= 2) {
+        const propName = staticStringValue(args[0])?.trim().toLowerCase();
+        const cssProp = propName ? INLINE_STYLE_PROP_MAP.get(propName) : undefined;
+        if (cssProp !== undefined) checkStyleProp(propName!, cssProp, args[1], raw.start);
+      }
+    } else if (raw.type === "BinaryExpression" && raw.operator === "+") {
+      const combined = staticStringValue(raw);
+      if (combined !== null) {
+        scanClassText(combined, raw.start);
+        return;
+      }
+    } else if (raw.type === "Literal" && typeof raw.value === "string") {
+      scanClassText(raw.value, raw.start);
+      return;
+    } else if (raw.type === "TemplateLiteral") {
+      const exact = staticStringValue(raw);
+      if (exact !== null) {
+        scanClassText(exact, raw.start);
+        return;
+      }
+      const approx = reconstructDynamicString(raw);
+      if (approx !== null) scanClassText(approx, raw.start);
+      for (const expr of (raw.expressions as unknown[] | undefined) ?? []) {
+        if (staticStringValue(expr) === null) visit(expr);
+      }
+      return;
+    }
+
+    for (const [k, v] of Object.entries(raw)) {
+      if (k !== "type" && k !== "start" && k !== "end") visit(v);
+    }
+  };
+
+  visit(root);
+  return hits;
+}
+
+function findAccentSideBars(file: string, source: string, css: boolean): string[] {
+  return css ? findAccentSideBarsInCss(file, source) : findAccentSideBarsInScript(file, source);
 }
 
 const FORBIDDEN_BRIGHT_RED_RE = new RegExp(
@@ -1040,6 +1539,108 @@ describe("web-guard：src/web 代码守卫", () => {
       });
     }
     expect(hits).toEqual([]);
+  });
+
+  it("bans accent side bars: no card, row, or list marks status with a colored left or right bar (thick side border or inset side shadow)", () => {
+    const hits: string[] = [];
+    for (const file of files) hits.push(...findAccentSideBars(relative(WEB_DIR, file), readFileSync(file, "utf8"), false));
+    for (const file of cssFiles) hits.push(...findAccentSideBars(relative(WEB_DIR, file), readFileSync(file, "utf8"), true));
+    expect(hits).toEqual([]);
+
+    const okCss = [
+      ".split { border-left: 1px solid var(--border); }",
+      ".split-rem { border-inline-start: 0.0625rem solid var(--border); }",
+      ".split-thin { border-right: thin solid var(--border-medium); }",
+      ".split-detail { border-left-color: var(--settings-border); }",
+      ".ring { box-shadow: inset 0 0 0 1px var(--border); }",
+      ".groove { box-shadow: inset 0 1px 0 var(--groove-light); }",
+      ".divider { box-shadow: inset -1px 0 0 var(--groove-dark); }",
+      ".outer-dot { box-shadow: 3px 0 0 var(--rail); }",
+      ".markdown blockquote { border-left: 3px solid var(--border-strong); }",
+      "@layer components { .markdown blockquote { border-left: 3px solid var(--border-strong); } }",
+      "/* .commented { border-left: 3px solid var(--warn); box-shadow: inset 3px 0 0 var(--warn); } */",
+    ].join("\n");
+    expect(findAccentSideBars("ok.css", okCss, true)).toEqual([]);
+
+    const badCssCases: readonly [string, string][] = [
+      ["direct inset 3-length", ".card[data-attention] { box-shadow: inset 3px 0 0 var(--warn); }"],
+      ["negative inset offset", ".card { box-shadow: inset -3px 0 0 var(--warn); }"],
+      ["trailing inset keyword", ".card { box-shadow: 3px 0 0 var(--warn) inset; }"],
+      ["2-length inset shadow", ".card { box-shadow: inset 3px 0 var(--warn); }"],
+      ["2-length trailing negative inset", ".card { box-shadow: -3px 0 var(--warn) inset; }"],
+      ["4-length inset with 0px spread", ".card { box-shadow: inset 3px 0 0 0px var(--warn); }"],
+      ["4-length rem negative with 0 spread", ".card { box-shadow: inset -0.1875rem 0rem 0px 0 #f59e0b; }"],
+      ["color before lengths", ".card { box-shadow: var(--warn) inset 3px 0 0; }"],
+      ["multi-layer comma shadow", ".card { box-shadow: 0 1px 2px rgb(0 0 0 / 0.1), inset 3px 0 0 var(--warn); }"],
+      ["border-left rem", ".row { border-left: 0.1875rem solid var(--brand); }"],
+      ["border-inline-start-width", ".item { border-inline-start-width: 2px; }"],
+      ["border-inline-end", ".item { border-inline-end: 2px solid var(--warn); }"],
+      ["border-right thick", ".side { border-right: thick solid var(--danger); }"],
+      ["border-left medium", ".side { border-left: medium solid var(--warn); }"],
+      ["asymmetric border-width shorthand", ".side { border-width: 1px 1px 1px 3px; }"],
+      ["parent rule with nested &:hover", ".card { border-left: 3px solid var(--warn); &:hover { opacity: 1; } }"],
+      ["nested &:hover rule", ".card { &:hover { border-left: 3px solid var(--warn); } }"],
+      ["@media with nested rule", "@media (min-width: 720px) { .card { border-inline-start: 2px solid var(--brand); &:hover { opacity: 1; } } }"],
+      ["@layer with inset shadow", "@layer components { .card { box-shadow: 3px 0 0 0px var(--warn) inset; } }"],
+      ["blockquote comma bypass (after)", ".markdown blockquote, .card { border-left: 3px solid var(--warn); }"],
+      ["blockquote comma bypass (before)", ".card, .markdown blockquote { border-left: 3px solid var(--warn); }"],
+      ["blockquote nested child bypass", ".markdown blockquote { .card { border-left: 3px solid var(--warn); } }"],
+      ["blockquote inset shadow disallowed", ".markdown blockquote { box-shadow: inset 3px 0 0 var(--warn); }"],
+      ["comment brace before rule", "/* { */ .card { border-left: 3px solid var(--warn); }"],
+    ];
+    for (const [label, cssSnippet] of badCssCases) {
+      expect(findAccentSideBars("bad.css", cssSnippet, true), label).toHaveLength(1);
+    }
+
+    const okTsx = [
+      "// border-l-2 border-s-[3px] shadow-[inset_3px_0_0_var(--warn)] borderLeft: '3px solid red'",
+      'export const Ok = () => (',
+      '  <div',
+      '    className="border-l border-l-0 border-l-1 border-l-[1px] border-l-[0.0625rem] border-l-border border-l-[var(--border)] border-separate border-spacing-0 shadow-[inset_0_0_0_1px_var(--border)] shadow-[inset_0_1px_0_var(--groove-light)] shadow-[0_0_0_2px_var(--dot-ring)]"',
+      '    style={{ borderLeft: "1px solid var(--border)", borderRightWidth: 1, borderInlineStartWidth: 0, boxShadow: "inset 0 0 0 1px var(--border)" }}',
+      '  />',
+      ');',
+    ].join("\n");
+    expect(findAccentSideBars("ok.tsx", okTsx, false)).toEqual([]);
+
+    const badTsxCases: readonly [string, string][] = [
+      ["tw shadow leading inset", 'export const A = () => <div className="shadow-[inset_3px_0_0_var(--warn)]" />;'],
+      ["tw shadow 4-len 0px negative", 'export const A = () => <div className="shadow-[inset_-3px_0_0_0px_var(--warn)]" />;'],
+      ["tw shadow 2-len trailing inset", 'export const A = () => <div className="shadow-[3px_0_var(--warn)_inset]" />;'],
+      ["tw shadow modifier + multi-layer", 'export const A = () => <div className="hover:shadow-[0_1px_2px_rgb(0_0_0/0.1),inset_3px_0_0_var(--warn)]" />;'],
+      ["tw inset-shadow arbitrary", 'export const A = () => <div className="inset-shadow-[3px_0_0_var(--warn)]" />;'],
+      ["tw arbitrary border-left property", 'export const A = () => <div className="hover:[border-left:3px_solid_var(--warn)]" />;'],
+      ["tw arbitrary box-shadow property", 'export const A = () => <div className="[box-shadow:inset_3px_0_0_0px_var(--warn)]" />;'],
+      ["tw border-l-2", 'export const A = () => <div className="border-l-2 border-warn" />;'],
+      ["tw border-r-4", 'export const A = () => <div className="hover:border-r-4" />;'],
+      ["tw border-s-[3px]", 'export const A = () => <div className="border-s-[3px]" />;'],
+      ["tw arbitrary media variant", 'export const A = () => <div className="[@media(min-width:720px)]:border-s-[3px]" />;'],
+      ["tw dynamic template shadow", 'export const A = ({ c }: { c: string }) => <div className={`card shadow-[inset_3px_0_0_${c}]`} />;'],
+      ["tw static template interpolation dedup", 'export const A = ({ c }: { c: string }) => <div className={`card ${"border-l-2"} ${c}`} />;'],
+      ["tw border-e-[0.1875rem]", 'export const A = () => <div className="data-[attention]:border-e-[0.1875rem]" />;'],
+      ["tw border-l-[length:2px]", 'export const A = () => <div className="border-l-[length:2px]" />;'],
+      ["tw border-l-[thick]", 'export const A = () => <div className="!border-l-[thick]" />;'],
+      ["tw border-x-2", 'export const A = () => <div className="border-x-2" />;'],
+      ["inline style borderLeft", 'export const A = () => <div style={{ borderLeft: "3px solid var(--warn)" }} />;'],
+      ["inline style borderRight thick", 'export const A = () => <div style={{ borderRight: "thick solid var(--danger)" }} />;'],
+      ["inline style borderInlineStart", 'export const A = () => <div style={{ borderInlineStart: "0.1875rem solid var(--brand)" }} />;'],
+      ["inline style borderInlineEnd", 'export const A = () => <div style={{ borderInlineEnd: "2px solid var(--warn)" }} />;'],
+      ["inline style borderLeftWidth number", "export const A = () => <div style={{ borderLeftWidth: 3 }} />;"],
+      ["inline style borderRightWidth string", 'export const A = () => <div style={{ borderRightWidth: "2px" }} />;'],
+      ["inline style borderInlineStartWidth number", "export const A = () => <div style={{ borderInlineStartWidth: 2 }} />;"],
+      ["inline style borderInlineEndWidth medium", 'export const A = () => <div style={{ borderInlineEndWidth: "medium" }} />;'],
+      ["inline style boxShadow 4-len", 'export const A = () => <div style={{ boxShadow: "inset 3px 0 0 0px var(--warn)" }} />;'],
+      ["inline style boxShadow multi-layer trailing", 'export const A = () => <div style={{ boxShadow: "0 1px 2px #000, -3px 0 var(--warn) inset" }} />;'],
+      ["inline style wrapped computed key", 'export const A = () => <div style={{ ["borderLeft" as const]: ("3px solid var(--warn)" as string) }} />;'],
+      ["inline style conditional template", 'export const A = ({ on, c }: { on: boolean; c: string }) => <div style={{ borderLeft: on ? `3px solid ${c}` : "1px solid var(--border)" }} />;'],
+      ["inline style aliased const", 'const bar = "inset 3px 0 0 var(--warn)"; export const A = () => <div style={{ boxShadow: bar }} />;'],
+      ["inline style default param alias", 'export const A = ({ bar = "3px solid var(--warn)" }: { bar?: string }) => <div style={{ borderLeft: bar }} />;'],
+      ["DOM style assignment", 'export const apply = (el: HTMLElement) => { el.style.borderLeft = "3px solid var(--warn)"; };'],
+      ["DOM style setProperty", 'export const apply = (el: HTMLElement) => { el.style.setProperty("box-shadow", "3px 0 0 var(--warn) inset"); };'],
+    ];
+    for (const [label, tsxSnippet] of badTsxCases) {
+      expect(findAccentSideBars("bad.tsx", tsxSnippet, false), label).toHaveLength(1);
+    }
   });
 
   it("禁止在 src/web/ui/select.tsx 之外直接写原生 <select>", () => {

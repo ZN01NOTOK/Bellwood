@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_PATHS } from "../../../src/shared/index.ts";
+import { API_PATHS, type FeishuChatView, type FeishuStatusView } from "../../../src/shared/index.ts";
 import { FeishuApiError, FeishuReplyTimeout } from "../feishu-driver.ts";
 import { fakeBench } from "../fake-bench.ts";
 import { BENCH_ASK_QUESTION, BENCH_ECHO_REPLY } from "../fake-script.ts";
@@ -199,4 +199,140 @@ it("restores the remote test daemon even if the failover message cannot be sent"
   expect(stop).toHaveBeenCalledOnce();
   expect(start).toHaveBeenCalledExactlyOnceWith("real");
   expect(result.externalErrors).toEqual([{ service: "feishu", detail: "upstream 503" }]);
+});
+
+describe("feishu.peer-channels-management", () => {
+  function peerChannelsFixture(options: { leakForbidden?: boolean; failPolicyToggle?: boolean } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "tester-feishu-peer-channels-"));
+    dirs.push(root);
+    let remoteOnline = true;
+    let triggerMode: "auto" | "mention_only" = "auto";
+    const stop = vi.fn(async () => {
+      remoteOnline = false;
+    });
+    const start = vi.fn(async () => {
+      remoteOnline = true;
+    });
+    const makeChat = (): FeishuChatView => ({
+      chatId: "oc_remote1" as never,
+      target: { kind: "pm", pmId: 7 },
+      name: "bench-echo",
+      mode: "solo",
+      triggerMode,
+      guestTier: "observer",
+      guestCount: 0,
+      archived: false,
+    });
+    const localStatus = (): FeishuStatusView => ({
+      state: "connected",
+      brand: "feishu",
+      appId: "cli_bench1" as never,
+      botName: "BenchBot",
+      ownerOpenId: "ou_owner1" as never,
+      ownerName: "Owner",
+      registration: null,
+      missing: [],
+      lastError: null,
+      hosting: false,
+      chats: [],
+    });
+    const remoteStatus = (): FeishuStatusView => ({
+      ...localStatus(),
+      hosting: true,
+      chats: [makeChat()],
+    });
+    const { bench } = fakeBench({
+      version: 1, root, sandboxProject: root, testAccount: { githubLogin: "bench-bot" },
+      guards: { dataDirs: [], uiPorts: [], meshPorts: [], feishuAppIds: [], githubLogins: [] },
+      feishu: { botAppId: "cli_bench1", driverAppId: "cli_driver" },
+      instances: [{ name: "mac", role: "local", dataDir: root, userHome: root, uiPort: 4417, meshPort: 4421, env: {} }, { name: "tokyo", role: "remote", deviceId: "dev_tokyo" }],
+    });
+
+    const localRequest = vi.fn(async (_method: string, path: string) => {
+      if (path === API_PATHS.feishu) return new Response(JSON.stringify(localStatus()), { status: 200 });
+      if (path === API_PATHS.account) return new Response(JSON.stringify({ state: "signed_in", feishuHolder: "dev_tokyo" }), { status: 200 });
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    });
+    const localJson = vi.fn(async (method: string, path: string) => {
+      const res = await localRequest(method, path);
+      return await res.json();
+    });
+
+    const remoteRequest = vi.fn(async (method: string, path: string, body?: unknown) => {
+      if (!remoteOnline) return new Response(JSON.stringify({ code: "device_offline", error: "offline" }), { status: 502 });
+      if (method === "GET" && path === API_PATHS.feishu) return new Response(JSON.stringify(remoteStatus()), { status: 200 });
+      if (method === "POST" && path === API_PATHS.feishuResync) return new Response(JSON.stringify(remoteStatus()), { status: 200 });
+      if (method === "PUT" && path === API_PATHS.feishuChatPolicy(7)) {
+        const next = (body as { triggerMode?: "auto" | "mention_only" }).triggerMode!;
+        if (options.failPolicyToggle && next === "mention_only") return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
+        triggerMode = next;
+        return new Response(JSON.stringify(makeChat()), { status: 200 });
+      }
+      if (
+        path === API_PATHS.feishuRegistration ||
+        path === API_PATHS.feishuCredentials ||
+        path === API_PATHS.feishuDisconnect
+      ) {
+        if (options.leakForbidden && path === API_PATHS.feishuCredentials) {
+          return new Response(JSON.stringify(remoteStatus()), { status: 200 });
+        }
+        return new Response(JSON.stringify({ code: "forbidden_peer", error: "forbidden" }), { status: 403 });
+      }
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    });
+    const remoteJson = vi.fn(async (method: string, path: string, body?: unknown) => {
+      const res = await remoteRequest(method, path, body);
+      if (res.status < 200 || res.status > 299) throw new Error(`${method} ${path}: HTTP ${res.status}`);
+      return await res.json();
+    });
+
+    const localComp = bench.local();
+    const remoteComp = bench.remote();
+    const execution = feishuRunners["feishu.peer-channels-management"]!({
+      bench: {
+        ...bench,
+        local: () => ({ ...localComp, api: { ...localComp.api, request: localRequest as never, json: localJson as never } }),
+        remote: () => ({
+          ...remoteComp,
+          stop,
+          start,
+          state: vi.fn().mockResolvedValue({
+            pms: [{ id: 7, name: "bench-echo", archivedAt: null }],
+            conversations: [{ conversation: { id: 70, kind: "pm", pmId: 7 } }],
+          }),
+          api: { ...remoteComp.api, request: remoteRequest as never, json: remoteJson as never },
+        }),
+      },
+      feishu: null,
+      evidenceDir: root,
+      instance: "local",
+      signal: new AbortController().signal,
+      log: () => {},
+    });
+    return { execution, stop, start, getTriggerMode: () => triggerMode };
+  }
+
+  it("passes all 5 checks, restores policy, and restarts remote", async () => {
+    vi.useFakeTimers();
+    const { execution, stop, start, getTriggerMode } = peerChannelsFixture();
+    const [result] = await Promise.all([execution, vi.runAllTimersAsync()]);
+    expect(result.externalErrors).toEqual([]);
+    expect(result.checks.map((c) => [c.check, c.ok])).toEqual([
+      ["peer-status", true],
+      ["peer-boundary", true],
+      ["peer-policy", true],
+      ["peer-resync", true],
+      ["offline-isolation", true],
+    ]);
+    expect(getTriggerMode()).toBe("auto");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledExactlyOnceWith("real");
+  });
+
+  it("fails peer-boundary when a host-only route does not return 403 forbidden_peer", async () => {
+    vi.useFakeTimers();
+    const { execution } = peerChannelsFixture({ leakForbidden: true });
+    const [result] = await Promise.all([execution, vi.runAllTimersAsync()]);
+    expect(result.checks).toContainEqual(expect.objectContaining({ check: "peer-boundary", ok: false }));
+  });
 });

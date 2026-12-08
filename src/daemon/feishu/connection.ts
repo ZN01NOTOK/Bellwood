@@ -2,7 +2,7 @@ import type { PmId } from "../../shared/domain.ts";
 import { parseFeishuAppId, parseFeishuOpenId, type FeishuChatId, type FeishuOpenId } from "../../shared/feishu.ts";
 import type { FeishuPeerAppSync } from "./account-bot.ts";
 import { api, handleError } from "./api.ts";
-import { clearLinkError, errorText, isCenter, recordLinkError, type FeishuContext } from "./context.ts";
+import { clearLinkError, errorText, isCenter, recordLinkError, serializeAppMutation, type FeishuContext } from "./context.ts";
 import { createFeishuFileService } from "./files.ts";
 import { onRawCardAction } from "./card-actions.ts";
 import { onRawEvent } from "./inbound-dispatch.ts";
@@ -16,6 +16,7 @@ import { dropStream } from "./stream-cards.ts";
 import { feishuDataOf, type FeishuTransport } from "./transport.ts";
 
 export function ackAllRouterEvents(ctx: FeishuContext) {
+  if (ctx.life.closed) return;
   const chat = ctx.store.chatOfTarget({ kind: "router" });
   if (chat === null) return;
   const max = ctx.db.get<{ id: number | null }>("SELECT max(id) AS id FROM feishu_router_events")?.id;
@@ -23,17 +24,21 @@ export function ackAllRouterEvents(ctx: FeishuContext) {
 }
 
 export const localPmChats = (ctx: FeishuContext): { chatId: FeishuChatId; pmId: PmId }[] =>
-  ctx.store
-    .chats()
-    .flatMap((c) => (c.target.kind === "pm" && c.target.pmId !== null && c.archivedAt === null ? [{ chatId: c.chatId, pmId: c.target.pmId }] : []));
+  ctx.life.closed
+    ? []
+    : ctx.store
+        .chats()
+        .flatMap((c) => (c.target.kind === "pm" && c.target.pmId !== null && c.archivedAt === null ? [{ chatId: c.chatId, pmId: c.target.pmId }] : []));
 
 export function notifyLocalChats(ctx: FeishuContext) {
+  if (ctx.life.closed) return;
   const chats = localPmChats(ctx);
   ctx.app.accountBot?.learnChats(ctx.options.device.id, chats);
   ctx.options.mesh?.onChatsSynced(chats);
 }
 
 export function exportPeerApp(ctx: FeishuContext): FeishuPeerAppSync | null {
+  if (ctx.life.closed) return null;
   const app = ctx.store.app();
   const secrets = ctx.link.secrets;
   if (secrets !== null && app !== null && app.enabled) {
@@ -56,6 +61,7 @@ export function exportPeerApp(ctx: FeishuContext): FeishuPeerAppSync | null {
 }
 
 export function broadcastPeerApp(ctx: FeishuContext) {
+  if (ctx.life.closed) return;
   const sync = exportPeerApp(ctx);
   if (sync === null) return;
   void Promise.resolve(ctx.options.mesh?.onAppChanged(sync)).catch((error: unknown) => {
@@ -64,6 +70,7 @@ export function broadcastPeerApp(ctx: FeishuContext) {
 }
 
 export async function broadcastPeerAppNow(ctx: FeishuContext): Promise<void> {
+  if (ctx.life.closed) return;
   const sync = exportPeerApp(ctx);
   if (sync === null) return;
   try {
@@ -74,11 +81,13 @@ export async function broadcastPeerAppNow(ctx: FeishuContext): Promise<void> {
 }
 
 export async function reconcilePeerApp(ctx: FeishuContext): Promise<void> {
-  if (exportPeerApp(ctx) !== null) {
+  if (ctx.life.closed) return;
+  const current = exportPeerApp(ctx);
+  if (current !== null) {
     await broadcastPeerAppNow(ctx);
-    return;
+    if (ctx.life.closed || current.kind !== "disconnected") return;
   }
-  if (ctx.app.registration !== null) return;
+  if (ctx.life.closed || ctx.app.registration !== null) return;
   try {
     await ctx.options.mesh?.pullPeerApp?.();
   } catch (error) {
@@ -150,6 +159,7 @@ export function ensureScopesChecked(ctx: FeishuContext): Promise<void> {
 }
 
 function onConnected(ctx: FeishuContext) {
+  if (ctx.life.closed) return;
   const { link, catchUp } = ctx;
   const epoch = ++catchUp.epoch;
   if (link.downSince !== null) {
@@ -240,13 +250,21 @@ async function ensureHttpTransport(ctx: FeishuContext, secrets: FeishuSecrets) {
 async function doSyncTransport(ctx: FeishuContext) {
   ctx.life.connectingCount++;
   try {
+    if (ctx.life.closed) {
+      await teardownTransport(ctx);
+      return;
+    }
     const app = ctx.store.app();
     const secrets = ctx.link.secrets;
-    if (ctx.life.closed || secrets === null || app === null || !app.enabled || ctx.link.authFailed) {
+    if (secrets === null || app === null || !app.enabled || ctx.link.authFailed) {
       await teardownTransport(ctx);
       return;
     }
     await ensureHttpTransport(ctx, secrets);
+    if (ctx.life.closed) {
+      await teardownTransport(ctx);
+      return;
+    }
     if (isCenter(ctx)) {
       ctx.link.httpServing = false;
       if (!ctx.link.wsStarted) {
@@ -256,7 +274,7 @@ async function doSyncTransport(ctx: FeishuContext) {
       return;
     }
     if (ctx.link.wsStarted) await stopWs(ctx, ctx.link.transport!);
-    serveOverHttp(ctx);
+    if (!ctx.life.closed) serveOverHttp(ctx);
   } finally {
     ctx.life.connectingCount--;
     settleIdle(ctx);
@@ -285,27 +303,40 @@ async function verify(ctx: FeishuContext, s: FeishuSecrets): Promise<{ botOpenId
 }
 
 export async function connectWith(ctx: FeishuContext, s: FeishuSecrets, ownerOpenId: FeishuOpenId | null) {
+  if (ctx.life.closed) return;
   ctx.life.connectingCount++;
   try {
     const appId = parseFeishuAppId(s.appId);
     if (appId === null) throw new FeishuSetupError("App ID 要以 cli_ 开头");
+    const disconnectSeqBefore = ctx.app.disconnectSeq;
     const bot = await verify(ctx, s);
-    await writeFeishuSecrets(ctx.options.secretsFile, s);
-    if (ctx.life.closed) return;
-    ctx.link.secrets = s;
-    const prevDisconnectedAt = ctx.app.lastDisconnectedAt;
-    const stamp = Math.max(ctx.now(), prevDisconnectedAt === null ? 0 : prevDisconnectedAt + 1);
-    ctx.app.lastDisconnectedAt = null;
-    ctx.app.lastDissolveChats = false;
-    const before = ctx.store.app();
-    if (before !== null && before.appId !== appId) forgetPreviousApp(ctx);
-    ctx.store.saveApp({ appId, brand: s.brand, botOpenId: bot.botOpenId, botName: bot.botName, ownerOpenId }, stamp);
-    ctx.store.setEnabled(true, stamp);
-    ctx.inboundSync.resetForApp(appId);
-    ctx.link.authFailed = false;
-    clearLinkError(ctx);
-    ctx.options.lease?.refresh();
-    await syncTransport(ctx);
+    if (ctx.life.closed || ctx.app.disconnectSeq !== disconnectSeqBefore) return;
+    const committed = await serializeAppMutation(ctx, async () => {
+      if (ctx.life.closed || ctx.app.disconnectSeq !== disconnectSeqBefore) return false;
+      await writeFeishuSecrets(ctx.options.secretsFile, s);
+      if (ctx.life.closed) return false;
+      const before = ctx.store.app();
+      const prevUpdatedAt = before?.updatedAt ?? null;
+      const prevDisconnectedAt = ctx.app.lastDisconnectedAt;
+      const stamp = Math.max(
+        ctx.now(),
+        prevUpdatedAt === null ? 0 : prevUpdatedAt + 1,
+        prevDisconnectedAt === null ? 0 : prevDisconnectedAt + 1,
+      );
+      ctx.link.secrets = s;
+      ctx.app.lastDisconnectedAt = null;
+      ctx.app.lastDissolveChats = false;
+      if (before !== null && before.appId !== appId) forgetPreviousApp(ctx);
+      ctx.store.saveApp({ appId, brand: s.brand, botOpenId: bot.botOpenId, botName: bot.botName, ownerOpenId }, stamp);
+      ctx.store.setEnabled(true, stamp);
+      ctx.inboundSync.resetForApp(appId);
+      ctx.link.authFailed = false;
+      clearLinkError(ctx);
+      ctx.options.lease?.refresh();
+      await syncTransport(ctx);
+      return !ctx.life.closed;
+    });
+    if (!committed || ctx.life.closed) return;
     await broadcastPeerAppNow(ctx);
   } finally {
     ctx.life.connectingCount--;

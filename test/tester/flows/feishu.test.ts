@@ -202,7 +202,7 @@ it("restores the remote test daemon even if the failover message cannot be sent"
 });
 
 describe("feishu.peer-channels-management", () => {
-  function peerChannelsFixture(options: { leakForbidden?: boolean; failPolicyToggle?: boolean } = {}) {
+  function peerChannelsFixture(options: { leakForbidden?: boolean } = {}) {
     const root = mkdtempSync(join(tmpdir(), "tester-feishu-peer-channels-"));
     dirs.push(root);
     let remoteOnline = true;
@@ -264,7 +264,6 @@ describe("feishu.peer-channels-management", () => {
       if (method === "POST" && path === API_PATHS.feishuResync) return new Response(JSON.stringify(remoteStatus()), { status: 200 });
       if (method === "PUT" && path === API_PATHS.feishuChatPolicy(7)) {
         const next = (body as { triggerMode?: "auto" | "mention_only" }).triggerMode!;
-        if (options.failPolicyToggle && next === "mention_only") return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
         triggerMode = next;
         return new Response(JSON.stringify(makeChat()), { status: 200 });
       }

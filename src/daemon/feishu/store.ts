@@ -236,7 +236,8 @@ export function createFeishuStore(db: Db): FeishuStore {
       const current = app();
       if (current === null) throw new Error("feishu app not configured");
       if (current.ownerOpenId !== null) return current;
-      db.run("UPDATE feishu_app SET owner_open_id = ?, updated_at = ? WHERE id = 1", openId, now);
+      const stamp = Math.max(now, current.updatedAt + 1);
+      db.run("UPDATE feishu_app SET owner_open_id = ?, updated_at = ? WHERE id = 1", openId, stamp);
       return app()!;
     },
     setEnabled(enabled, now) {

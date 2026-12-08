@@ -66,8 +66,10 @@ export function retrySyncLater(ctx: FeishuContext) {
 }
 
 async function runControl(ctx: FeishuContext, connection: boolean, sync: boolean, replaying: ReadonlySet<FeishuChatId>) {
+  if (ctx.life.closed) return;
   const errorSeqBefore = ctx.link.lastErrorSeq;
   if (connection) await ensureScopesChecked(ctx);
+  if (ctx.life.closed) return;
   if (owner(ctx) === null) {
     if (connection) clearLinkError(ctx, errorSeqBefore);
     return;
@@ -76,17 +78,21 @@ async function runControl(ctx: FeishuContext, connection: boolean, sync: boolean
   if (sync) {
     try {
       await ensureRouterChat(ctx);
+      if (ctx.life.closed) return;
       scheduleApprovalCardsSync(ctx);
       syncSettled = await syncChats(ctx);
     } catch (error) {
+      if (ctx.life.closed) return;
       if (error instanceof FeishuAuthError) throw error;
       handleError(ctx, error);
       syncSettled = false;
     }
   }
+  if (ctx.life.closed) return;
   let failed = new Set<FeishuChatId>();
   if (connection || replaying.size > 0) {
     failed = await catchUp(ctx, connection, replaying);
+    if (ctx.life.closed) return;
     for (const chatId of failed) ctx.control.dirty.add(chatId);
     if (failed.size > 0) scheduleRetry(ctx);
   }
@@ -134,7 +140,7 @@ async function drain(ctx: FeishuContext, queue: LaneQueue, name: FeishuChatId, l
     } catch (error) {
       const seq = handleError(ctx, error);
       if (queue === ctx.outbound && isFeishuRejection(error)) {
-        if (task.mark !== null && ctx.store.chatById(name) !== null) ctx.store.advanceWatermark(name, { messageId: task.mark }, ctx.now());
+        if (!ctx.life.closed && task.mark !== null && ctx.store.chatById(name) !== null) ctx.store.advanceWatermark(name, { messageId: task.mark }, ctx.now());
       } else if (queue === ctx.outbound) {
         queue.count -= lane.tasks.length;
         lane.tasks.length = 0;

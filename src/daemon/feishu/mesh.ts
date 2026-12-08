@@ -118,12 +118,23 @@ function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function configuredScore(item: Extract<FeishuPeerAppSync, { kind: "configured" }>): number {
+  return (item.ownerOpenId !== null ? 2 : 0) + (item.routerChatId !== null ? 1 : 0);
+}
+
+function isFresherPeerApp(candidate: FeishuPeerAppSync, current: FeishuPeerAppSync): boolean {
+  if (candidate.updatedAt !== current.updatedAt) return candidate.updatedAt > current.updatedAt;
+  if (candidate.kind === "disconnected" && current.kind !== "disconnected") return true;
+  if (candidate.kind === "configured" && current.kind === "configured" && candidate.appId === current.appId) {
+    return configuredScore(candidate) > configuredScore(current);
+  }
+  return false;
+}
+
 function pickFresherPeerApp(list: readonly FeishuPeerAppSync[]): FeishuPeerAppSync | null {
   let best: FeishuPeerAppSync | null = null;
   for (const item of list) {
-    if (best === null || item.updatedAt > best.updatedAt || (item.updatedAt === best.updatedAt && item.kind === "disconnected" && best.kind !== "disconnected")) {
-      best = item;
-    }
+    if (best === null || isFresherPeerApp(item, best)) best = item;
   }
   return best;
 }
@@ -236,62 +247,54 @@ export function createFeishuPeerSync(options: FeishuPeerSyncOptions): FeishuPeer
     })());
   };
 
-  const pushAppToPeer = (peerId: DeviceId, sync: FeishuPeerAppSync): Promise<void> => {
+  const runPeerTask = (
+    map: Map<DeviceId, AbortController>,
+    peerId: DeviceId,
+    run: (signal: AbortSignal) => Promise<void>,
+  ): Promise<void> => {
     if (!canReach(peerId)) return Promise.resolve();
-    const { controller, signal } = replaceController(peerAppControllers, peerId);
+    const { controller, signal } = replaceController(map, peerId);
     return track((async () => {
       try {
-        await sendAppOnce(peerId, sync, signal);
-        clearController(peerAppControllers, peerId, controller);
+        await run(signal);
+        clearController(map, peerId, controller);
       } catch (error) {
         if (signal.aborted) {
-          clearController(peerAppControllers, peerId, controller);
+          clearController(map, peerId, controller);
           return;
         }
-        scheduleRetries(peerAppControllers, peerId, controller, signal, error, () => sendAppOnce(peerId, sync, signal));
+        scheduleRetries(map, peerId, controller, signal, error, () => run(signal));
       }
     })());
   };
 
+  const applyFetchedApp = async (peerId: DeviceId, signal: AbortSignal, skipWhenConfigured: boolean): Promise<void> => {
+    const synced = await fetchAppOnce(peerId, signal);
+    if (synced === null || signal.aborted) return;
+    const svc = feishu();
+    if (svc === undefined || signal.aborted) return;
+    if (skipWhenConfigured && svc.exportPeerApp()?.kind === "configured") return;
+    await svc.applyPeerApp(synced);
+  };
+
+  const pushAppToPeer = (peerId: DeviceId, sync: FeishuPeerAppSync): Promise<void> =>
+    runPeerTask(peerAppControllers, peerId, (signal) => sendAppOnce(peerId, sync, signal));
+
   const pushChatsToPeer = (peerId: DeviceId, chats: { chatId: FeishuChatId; pmId: PmId }[]): void => {
-    if (chats.length === 0 || !canReach(peerId)) return;
-    const { controller, signal } = replaceController(peerChatControllers, peerId);
-    void track((async () => {
-      try {
-        await sendChatsOnce(peerId, chats, signal);
-        clearController(peerChatControllers, peerId, controller);
-      } catch (error) {
-        if (signal.aborted) {
-          clearController(peerChatControllers, peerId, controller);
-          return;
-        }
-        scheduleRetries(peerChatControllers, peerId, controller, signal, error, () => sendChatsOnce(peerId, chats, signal));
-      }
-    })());
+    if (chats.length === 0) return;
+    void runPeerTask(peerChatControllers, peerId, (signal) => sendChatsOnce(peerId, chats, signal));
   };
 
   const pullAppFromPeer = (peerId: DeviceId): void => {
-    if (!canReach(peerId)) return;
-    const { controller, signal } = replaceController(peerAppControllers, peerId);
-    const applyFromPeer = async () => {
-      const synced = await fetchAppOnce(peerId, signal);
-      if (synced === null || signal.aborted) return;
-      const svc = feishu();
-      if (svc === undefined || signal.aborted) return;
-      await svc.applyPeerApp(synced);
-    };
-    void track((async () => {
-      try {
-        await applyFromPeer();
-        clearController(peerAppControllers, peerId, controller);
-      } catch (error) {
-        if (signal.aborted) {
-          clearController(peerAppControllers, peerId, controller);
-          return;
-        }
-        scheduleRetries(peerAppControllers, peerId, controller, signal, error, applyFromPeer);
-      }
-    })());
+    void runPeerTask(peerAppControllers, peerId, (signal) => applyFetchedApp(peerId, signal, false));
+  };
+
+  const reconcileTombstoneWithPeer = (peerId: DeviceId, sync: FeishuPeerAppSync): void => {
+    void runPeerTask(peerAppControllers, peerId, async (signal) => {
+      await sendAppOnce(peerId, sync, signal);
+      if (signal.aborted) return;
+      await applyFetchedApp(peerId, signal, true);
+    });
   };
 
   return {
@@ -325,7 +328,7 @@ export function createFeishuPeerSync(options: FeishuPeerSyncOptions): FeishuPeer
           const chosen = pickFresherPeerApp(found);
           if (chosen === null || pullSignal.aborted) return;
           const svc = feishu();
-          if (svc === undefined || pullSignal.aborted || svc.exportPeerApp() !== null) return;
+          if (svc === undefined || pullSignal.aborted || svc.exportPeerApp()?.kind === "configured") return;
           await svc.applyPeerApp(chosen);
         } finally {
           if (pullController === controller) pullController = null;
@@ -341,7 +344,8 @@ export function createFeishuPeerSync(options: FeishuPeerSyncOptions): FeishuPeer
       const svc = feishu();
       if (svc === undefined) return;
       const app = svc.exportPeerApp();
-      if (app !== null) void pushAppToPeer(peerId, app);
+      if (app?.kind === "configured") void pushAppToPeer(peerId, app);
+      else if (app?.kind === "disconnected") reconcileTombstoneWithPeer(peerId, app);
       else pullAppFromPeer(peerId);
       const chats = svc.localPmChats();
       if (chats.length > 0) pushChatsToPeer(peerId, chats);

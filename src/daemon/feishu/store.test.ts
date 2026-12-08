@@ -77,10 +77,20 @@ describe("createFeishuStore", () => {
     expect(saveApp(APP, OWNER).ownerOpenId).toBe(OWNER);
   });
 
-  it("bindOwner 已有主人时原样返回", () => {
+  it("bindOwner 已有主人时原样返回，且认主时单调递增 updatedAt 防止时钟偏移倒退", () => {
     saveApp(APP, null);
     expect(store.bindOwner(OWNER, 2).ownerOpenId).toBe(OWNER);
     expect(store.bindOwner("ou_other" as FeishuOpenId, 3).ownerOpenId).toBe(OWNER);
+
+    store.clear();
+    store.saveApp({ appId: APP, brand: "feishu", botOpenId: "ou_bot" as FeishuOpenId, botName: "小飞", ownerOpenId: null }, 11_000);
+    const boundSlowClock = store.bindOwner(OWNER, 10_100);
+    expect(boundSlowClock).toMatchObject({ ownerOpenId: OWNER, updatedAt: 11_001 });
+
+    store.clear();
+    store.saveApp({ appId: APP, brand: "feishu", botOpenId: "ou_bot" as FeishuOpenId, botName: "小飞", ownerOpenId: null }, 11_000);
+    const boundSameMs = store.bindOwner(OWNER, 11_000);
+    expect(boundSameMs).toMatchObject({ ownerOpenId: OWNER, updatedAt: 11_001 });
   });
 
   it("同一个 target 只有一行；upsertChat 换群编号时清掉旧群的 feishu_posts 和水位、archivedAt 回到 null，唤醒方式和访客档位不动", () => {

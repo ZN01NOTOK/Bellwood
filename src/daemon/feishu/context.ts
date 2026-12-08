@@ -112,6 +112,7 @@ interface AppState {
   syncedRouterChatId: FeishuChatId | null;
   lastDisconnectedAt: number | null;
   lastDissolveChats: boolean;
+  disconnectSeq: number;
 }
 
 interface LifeState {
@@ -119,6 +120,7 @@ interface LifeState {
   closing: Promise<void> | null;
   connectingCount: number;
   transportQueue: Promise<void>;
+  appQueue: Promise<void>;
   unsubscribe: (() => void) | null;
   offLease: (() => void) | null;
   offMesh: (() => void) | null;
@@ -207,6 +209,7 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
     stateFile: options.inboundStateFile ?? join(dirname(options.secretsFile), "feishu-inbound.json"),
     initialAppId: initialAppId ?? null,
     appCredentials: () => {
+      if (ctx.life.closed) return null;
       const secrets = ctx.link.secrets;
       const app = store.app();
       return app === null || secrets?.appId !== app.appId ? null : { appId: app.appId, appSecret: secrets.appSecret };
@@ -231,7 +234,7 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
     registerFn: async () => options.register ?? (await import("./sdk.ts")).registerFeishuApp,
     directory: createFeishuDirectory(async (chatId) => fetchMembers(ctx, chatId)),
     contexts: createFeishuContextWindows(),
-    avatars: createFeishuAvatarCache(store, now),
+    avatars: createFeishuAvatarCache(store, now, () => ctx.life.closed),
     budget: createFeishuCardkitBudget(() => feishuCardkitBudgetShare(FEISHU_CARDKIT_BUDGET_PER_SECOND, options.mesh?.activeDevices() ?? 1)),
     link: {
       transport: null,
@@ -260,12 +263,14 @@ export function createFeishuContext(options: FeishuServiceOptions): FeishuContex
       syncedRouterChatId: null,
       lastDisconnectedAt: initialTombstone?.disconnectedAt ?? null,
       lastDissolveChats: initialTombstone?.dissolveChats ?? false,
+      disconnectSeq: 0,
     },
     life: {
       closed: false,
       closing: null,
       connectingCount: 0,
       transportQueue: Promise.resolve(),
+      appQueue: Promise.resolve(),
       unsubscribe: null,
       offLease: null,
       offMesh: null,
@@ -293,7 +298,13 @@ export const isCenter = (ctx: FeishuContext) => ctx.options.lease === undefined 
 export const isReady = (ctx: FeishuContext) =>
   !ctx.life.closed && ctx.link.transport !== null && !ctx.link.authFailed && (isCenter(ctx) ? ctx.link.wsUp : true);
 
-export const owner = (ctx: FeishuContext): FeishuOpenId | null => ctx.store.app()?.ownerOpenId ?? null;
+export const owner = (ctx: FeishuContext): FeishuOpenId | null => (ctx.life.closed ? null : (ctx.store.app()?.ownerOpenId ?? null));
+
+export function serializeAppMutation<T>(ctx: FeishuContext, fn: () => Promise<T>): Promise<T> {
+  const next = ctx.life.appQueue.then(fn, fn);
+  ctx.life.appQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
 
 export const displayOwner = (ctx: FeishuContext) => ctx.app.ownerName ?? "主人";
 

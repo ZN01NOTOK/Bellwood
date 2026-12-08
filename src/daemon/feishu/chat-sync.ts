@@ -125,6 +125,7 @@ async function createPmChat(ctx: FeishuContext, op: Extract<FeishuChatOp, { kind
     set_bot_manager: true,
     edit_permission: "only_owner",
   });
+  if (ctx.life.closed) return;
   const chatId = parseFeishuChatId(feishuStringField(data, "chat_id"));
   if (chatId === null) throw new Error("飞书建群没回群编号");
   ctx.lastGeneration.set(op.spec.pmId, op.generation);
@@ -132,33 +133,47 @@ async function createPmChat(ctx: FeishuContext, op: Extract<FeishuChatOp, { kind
 }
 
 async function applyChatOp(ctx: FeishuContext, op: FeishuChatOp, appId: string, ownerId: FeishuOpenId, avatarOf: (look: SlimeLook) => Promise<FeishuAvatarImage>): Promise<boolean> {
+  if (ctx.life.closed) return false;
   const imageKeyOf = async (look: SlimeLook) => ctx.avatars.imageKeyOf(look, (await avatarOf(look)).sha256, (l) => uploadAvatar(ctx, l));
   switch (op.kind) {
-    case "create":
-      await createPmChat(ctx, op, appId, ownerId, await imageKeyOf(op.spec.look));
-      return true;
+    case "create": {
+      const avatar = await imageKeyOf(op.spec.look);
+      if (ctx.life.closed) return false;
+      await createPmChat(ctx, op, appId, ownerId, avatar);
+      return !ctx.life.closed;
+    }
     case "adopt": {
       const avatar = await imageKeyOf(op.spec.look);
-      if (!(await updateChat(ctx, { chat_id: op.chatId, name: op.spec.name, avatar }))) return false;
+      if (ctx.life.closed || !(await updateChat(ctx, { chat_id: op.chatId, name: op.spec.name, avatar })) || ctx.life.closed) return false;
       bindPmChat(ctx, op.chatId, op.spec);
       return true;
     }
-    case "rename":
-      if (await updateChat(ctx, { chat_id: op.chatId, name: op.name })) ctx.store.renameChat(op.chatId, op.name, op.label, ctx.now());
+    case "rename": {
+      const ok = await updateChat(ctx, { chat_id: op.chatId, name: op.name });
+      if (ctx.life.closed) return false;
+      if (ok) ctx.store.renameChat(op.chatId, op.name, op.label, ctx.now());
       else applyChatGone(ctx, op.chatId);
       return true;
-    case "set_avatar":
-      if (await updateChat(ctx, { chat_id: op.chatId, avatar: await imageKeyOf(op.look) })) ctx.store.setChatAvatar(op.chatId, op.look, ctx.now());
+    }
+    case "set_avatar": {
+      const avatar = await imageKeyOf(op.look);
+      if (ctx.life.closed) return false;
+      const ok = await updateChat(ctx, { chat_id: op.chatId, avatar });
+      if (ctx.life.closed) return false;
+      if (ok) ctx.store.setChatAvatar(op.chatId, op.look, ctx.now());
       else applyChatGone(ctx, op.chatId);
       return true;
+    }
     case "dissolve": {
       const chat = ctx.store.chatById(op.chatId);
       await deleteChat(ctx, op.chatId);
+      if (ctx.life.closed) return false;
       ctx.store.setChatArchived(op.chatId, dissolvedAt(ctx, chat?.target.kind === "pm" ? chat.target.pmId : null), ctx.now());
       return true;
     }
     case "retire":
       if (!op.dissolved) await deleteChat(ctx, op.chatId);
+      if (ctx.life.closed) return false;
       ctx.store.removeChat(op.chatId);
       return true;
   }
@@ -166,41 +181,52 @@ async function applyChatOp(ctx: FeishuContext, op: FeishuChatOp, appId: string, 
 
 async function resetStaleAvatars(ctx: FeishuContext, looks: Iterable<SlimeLook>) {
   for (const look of looks) {
-    if (ctx.store.avatarKey(look, (await renderFeishuAvatar(look)).sha256) === null) ctx.store.clearChatAvatars(look, ctx.now());
+    if (ctx.life.closed) return;
+    const sha = (await renderFeishuAvatar(look)).sha256;
+    if (ctx.life.closed) return;
+    if (ctx.store.avatarKey(look, sha) === null) ctx.store.clearChatAvatars(look, ctx.now());
   }
 }
 
 export async function syncChats(ctx: FeishuContext): Promise<boolean> {
+  if (ctx.life.closed) return false;
   const app = ctx.store.app();
   if (app === null || app.ownerOpenId === null) return true;
   if (ctx.link.transport === null || !isReady(ctx)) return false;
   const desired = desiredFeishuChats(ctx.ledger.snapshot().pms, ctx.options.device);
   await resetStaleAvatars(ctx, new Map(desired.filter((d) => !d.archived).map((d) => [lookKey(d.look), d.look] as const)).values());
+  if (ctx.life.closed) return false;
   const bindings = ctx.store.chats().filter((c) => c.target.kind === "pm");
   const bound = new Set(bindings.flatMap((b) => (b.target.kind === "pm" && b.target.pmId !== null ? [b.target.pmId] : [])));
   const needsLookup = desired.some((d) => !d.archived && !bound.has(d.pmId));
   const marked = needsLookup ? await markedChats(ctx) : new Map<FeishuChatId, string>();
+  if (ctx.life.closed) return false;
   let settled = true;
   for (const op of planFeishuChatSync(desired, bindings, marked, ctx.options.device.id)) {
+    if (ctx.life.closed) return false;
     try {
       if (!(await applyChatOp(ctx, op, app.appId, app.ownerOpenId, renderFeishuAvatar))) settled = false;
     } catch (error) {
+      if (ctx.life.closed) return false;
       if (error instanceof FeishuAuthError) throw error;
       handleError(ctx, error);
       if (!isFeishuRejection(error)) settled = false;
     }
   }
+  if (ctx.life.closed) return false;
   notifyLocalChats(ctx);
   return settled;
 }
 
 export function adoptRouterChat(ctx: FeishuContext, chatId: FeishuChatId) {
+  if (ctx.life.closed) return;
   bindRouterChat(ctx, chatId, ctx.now(), null);
   ackAllRouterEvents(ctx);
 }
 
 // Any device binds the shared chat it learned from a peer; only the center opens it with a greeting.
 export async function ensureRouterChat(ctx: FeishuContext) {
+  if (ctx.life.closed) return;
   const o = owner(ctx);
   if (o === null || ctx.store.chatOfTarget({ kind: "router" }) !== null) return;
   if (ctx.app.syncedRouterChatId !== null) {
@@ -210,6 +236,7 @@ export async function ensureRouterChat(ctx: FeishuContext) {
   if (!isCenter(ctx)) return;
   const hello = "已接上飞书。在这里和总助说话；每个项目经理有自己的项目群。";
   const sent = await sendMessage(ctx, { openId: o }, "text", { text: hello }, `fusa-hello-${ctx.store.app()!.appId}`);
+  if (ctx.life.closed) return;
   if (sent.chatId !== null) {
     bindRouterChat(ctx, sent.chatId);
     broadcastPeerApp(ctx);

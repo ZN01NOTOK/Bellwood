@@ -269,6 +269,31 @@ describe("Feishu trusted mTLS peer boundary", () => {
     expect(resyncRes.status).toBe(200);
     expect((await resyncRes.json()) as FeishuStatusView).toMatchObject({ state: "connected", appId: "cli_shared1", registration: null });
 
+    // Start a fresh QR registration while already connected: local resync exposes the QR URL, while peer resync redacts it.
+    expect((await b.device.browser(API_PATHS.feishuRegistration, { method: "POST", body: {} })).status).toBe(200);
+    const localActiveResync = await b.device.browser(API_PATHS.feishuResync, { method: "POST", body: {} });
+    expect(localActiveResync.status).toBe(200);
+    expect((await localActiveResync.json()) as FeishuStatusView).toMatchObject({
+      state: "registering",
+      appId: "cli_shared1",
+      registration: { url: "https://open.feishu.cn/qr/tokyo", expiresAt: expect.any(Number) },
+    });
+    const peerActiveResync = await a.device.browser(`/d/${b.device.id}${API_PATHS.feishuResync}`, { method: "POST", body: {} });
+    expect(peerActiveResync.status).toBe(200);
+    expect((await peerActiveResync.json()) as FeishuStatusView).toMatchObject({
+      state: "registering",
+      appId: "cli_shared1",
+      registration: null,
+    });
+    const peerDirectActiveResync = await a.device.mesh.request(b.device.id, API_PATHS.feishuResync, { method: "POST", body: "{}" });
+    expect(peerDirectActiveResync.status).toBe(200);
+    expect((await peerDirectActiveResync.json()) as FeishuStatusView).toMatchObject({
+      state: "registering",
+      appId: "cli_shared1",
+      registration: null,
+    });
+    expect((await b.device.browser(API_PATHS.feishuRegistration, { method: "DELETE" })).status).toBe(200);
+
     // All 4 host-only routes stay locked at 403 forbidden_peer via direct mesh and browser proxy, leaving b unchanged.
     const forbiddenCases: Array<[string, string, unknown]> = [
       ["POST", API_PATHS.feishuRegistration, {}],
@@ -495,5 +520,107 @@ describe("Feishu trusted mTLS peer boundary", () => {
     });
     expect(gossipCalls).toBe(1);
     expect(svc.setup.status().appId).toBe("cli_gossip");
+  });
+
+  it("heals a peer holding an older disconnect tombstone via single-node resync when another node reconfigures", async () => {
+    let clock = 10_000;
+    const { a, b } = await createFeishuMeshPair({ centerOn: "a", now: () => clock });
+
+    expect((await a.device.browser(API_PATHS.feishuCredentials, {
+      method: "PUT",
+      body: { brand: "feishu", appId: "cli_old1", appSecret: SECRET },
+    })).status).toBe(200);
+    expect(b.feishu.setup.status().appId).toBe("cli_old1");
+
+    // Disconnect on a at t=20_000 so both nodes persist tombstone 20_000.
+    clock = 20_000;
+    expect((await a.device.browser(API_PATHS.feishuDisconnect, { method: "POST", body: { dissolveChats: false } })).status).toBe(200);
+    expect(b.feishu.exportPeerApp()).toEqual({ kind: "disconnected", dissolveChats: false, updatedAt: 20_000 });
+
+    // Take b offline while a configures a newer bot at t=30_000.
+    await b.device.stop();
+    await waitFor(() => !a.device.mesh.isOnline(b.device.id), 10_000);
+    clock = 30_000;
+    expect((await a.device.browser(API_PATHS.feishuCredentials, {
+      method: "PUT",
+      body: { brand: "feishu", appId: "cli_reborn1", appSecret: `${SECRET}-new` },
+    })).status).toBe(200);
+
+    await b.device.restart();
+    await waitFor(() => a.device.mesh.isOnline(b.device.id) && b.device.mesh.isOnline(a.device.id), 10_000);
+    expect(b.feishu.exportPeerApp()).toEqual({ kind: "disconnected", dissolveChats: false, updatedAt: 20_000 });
+
+    // Single-node resync on b pushes its stale tombstone (ignored by a) and pulls a's newer config, healing b.
+    const resyncB = await a.device.browser(`/d/${b.device.id}${API_PATHS.feishuResync}`, { method: "POST", body: {} });
+    expect(resyncB.status).toBe(200);
+    expect((await resyncB.json()) as FeishuStatusView).toMatchObject({ state: "awaiting_owner", appId: "cli_reborn1" });
+    expect(b.db.get("SELECT * FROM feishu_app_tombstone")).toBeUndefined();
+    expect(await readFeishuSecrets(b.secretsFile)).toMatchObject({ appId: "cli_reborn1", appSecret: `${SECRET}-new` });
+  });
+
+  it("prefers the configured peer carrying ownerOpenId/routerChatId on equal updatedAt and heals stale tombstones on peer online", async () => {
+    const selfId = "11111111-1111-4111-8111-111111111111" as DeviceId;
+    const peerNoOwner = "22222222-2222-4222-8222-222222222222" as DeviceId;
+    const peerOwned = "33333333-3333-4333-8333-333333333333" as DeviceId;
+    const shutdown = new AbortController();
+    let localApp: FeishuPeerAppSync | null = { kind: "disconnected", dissolveChats: false, updatedAt: 10_000 };
+    const applied: FeishuPeerAppSync[] = [];
+
+    const unownedSnap: FeishuPeerAppSync = {
+      kind: "configured",
+      brand: "feishu",
+      appId: "cli_tiepick" as never,
+      appSecret: SECRET,
+      botOpenId: "ou_bot" as never,
+      botName: "Bot",
+      ownerOpenId: null,
+      routerChatId: null,
+      updatedAt: 20_000,
+    };
+    const ownedSnap: FeishuPeerAppSync = {
+      ...unownedSnap,
+      ownerOpenId: "ou_ownertie" as never,
+      routerChatId: "oc_routertie" as never,
+    };
+
+    const sync = createFeishuPeerSync({
+      mesh: {
+        selfId,
+        status: () => ({ state: "signed_in" }) as never,
+        isOnline: (id) => id === peerNoOwner || id === peerOwned,
+        trust: {
+          list: () => [{ id: selfId }, { id: peerNoOwner }, { id: peerOwned }] as never,
+          get: (id) => (id === peerNoOwner || id === peerOwned ? ({ id } as never) : undefined),
+        },
+        request: async (peerId, _path, init) => {
+          if (init?.method === "PUT") return new Response(null, { status: 204 });
+          return new Response(JSON.stringify({ app: peerId === peerNoOwner ? unownedSnap : ownedSnap }), { status: 200 });
+        },
+      },
+      feishu: () => ({
+        exportPeerApp: () => localApp,
+        applyPeerApp: async (next) => {
+          applied.push(next);
+          localApp = next;
+        },
+        localPmChats: () => [],
+      }),
+      signal: shutdown.signal,
+      log: () => {},
+    });
+    cleanups.push(async () => {
+      shutdown.abort();
+      await sync.close();
+    });
+
+    await sync.pullApp();
+    expect(applied).toEqual([ownedSnap]);
+
+    // Reset local state to stale tombstone and verify onPeerOnline pushes tombstone then pulls newer config.
+    localApp = { kind: "disconnected", dissolveChats: false, updatedAt: 10_000 };
+    applied.length = 0;
+    sync.onPeerOnline(peerOwned);
+    await waitFor(() => applied.length === 1, 2_000);
+    expect(applied[0]).toEqual(ownedSnap);
   });
 });

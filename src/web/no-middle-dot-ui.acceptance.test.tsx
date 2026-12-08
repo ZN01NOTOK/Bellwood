@@ -15,7 +15,6 @@ import { createClient, type HubClient } from "./client.ts";
 import { ActiveTab } from "./components/ActiveTab.tsx";
 import { AppApprovalCard, AppApprovalCardView } from "./components/AppApprovalCard.tsx";
 import { SandboxApprovalCard } from "./components/SandboxApprovalCard.tsx";
-import { TaskGraphExpandedPane } from "./components/TaskGraphExpandedPane.tsx";
 import { DeviceScope } from "./device-scope.tsx";
 import { useDeviceReminders } from "./notify.ts";
 import { workerOutcomesOf } from "./selectors.ts";
@@ -130,7 +129,6 @@ describe("new behavior: Web UI renders zero U+00B7 separators (expected to fail 
         workers={[]}
         onOpenWorker={() => {}}
         onOpenAsk={() => {}}
-        onExpandGraph={() => {}}
       />,
     );
 
@@ -141,7 +139,7 @@ describe("new behavior: Web UI renders zero U+00B7 separators (expected to fail 
     expect(slotQueueTextOf(queued.nodes[0]!)).toBe("Queued for real-env, behind #1 review-real and 2 more");
   });
 
-  it("W2: TaskGraphExpandedPane renders ready-to-finish header, slot queue, and sandbox approval with zero U+00B7", () => {
+  it("W2: an Active graph card renders its slot queue and the sandbox approval opened from a step with zero U+00B7", () => {
     const graph: TaskGraph = {
       ...makeQueuedGraph(3),
       nodes: [
@@ -155,31 +153,32 @@ describe("new behavior: Web UI renders zero U+00B7 separators (expected to fail 
         }),
       ],
     };
-    wrap(
-      <TaskGraphExpandedPane layout="side" graph={graph} workers={[]} onReturn={() => {}} onOpenWorker={() => {}} onOpenAsk={() => {}} />,
-    );
-    const pane = screen.getByRole("complementary", { name: graph.title });
-    expect(pane.textContent).not.toContain(MIDDLE_DOT);
-    expect(within(pane).getByText("Queued for real-env, behind #1 review-real and 2 more")).toBeInTheDocument();
+    wrap(<ActiveTab work={{ graphs: [graph], workers: [], count: 1 }} workers={[]} onOpenWorker={() => {}} onOpenAsk={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Desktop check, waiting on you" }));
+    const card = screen.getByRole("region", { name: graph.title });
+    expect(card.querySelector("[data-decision-key='cu']")).not.toBeNull();
+    expect(card.textContent).not.toContain(MIDDLE_DOT);
+    expect(within(card).getByText("Queued for real-env, behind #1 review-real and 2 more")).toBeInTheDocument();
   });
 
-  it("W3: reopening TaskGraphExpandedPane after cached graph transitions from queued to ready shows zero U+00B7 in both states", () => {
+  it("W3: an Active graph card that moves from queued to ready shows zero U+00B7 in both states", () => {
     const queued = makeQueuedGraph(4);
     const ready = makeReadyGraph(4);
-    const { rerender } = wrap(
-      <TaskGraphExpandedPane layout="side" graph={queued} workers={[]} onReturn={() => {}} onOpenWorker={() => {}} onOpenAsk={() => {}} />,
+    const tab = (graph: TaskGraph) => (
+      <ActiveTab work={{ graphs: [graph], workers: [], count: 1 }} workers={[]} onOpenWorker={() => {}} onOpenAsk={() => {}} />
     );
-    expect(screen.getByRole("complementary", { name: queued.title }).textContent).not.toContain(MIDDLE_DOT);
+    const { rerender } = wrap(tab(queued));
+    expect(screen.getByRole("region", { name: queued.title }).textContent).not.toContain(MIDDLE_DOT);
 
     rerender(
       <DeviceScope client={createClient(null)} server={serverInfoFor("darwin")}>
-        <TaskGraphExpandedPane layout="side" graph={ready} workers={[]} onReturn={() => {}} onOpenWorker={() => {}} onOpenAsk={() => {}} />
+        {tab(ready)}
       </DeviceScope>,
     );
-    const pane = screen.getByRole("complementary", { name: ready.title });
-    expect(pane.textContent).not.toContain(MIDDLE_DOT);
-    expect(within(pane).getByText("2/2 steps")).toBeInTheDocument();
-    expect(within(pane).getByText("Awaiting delivery")).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: ready.title });
+    expect(card.textContent).not.toContain(MIDDLE_DOT);
+    expect(within(card).getByText("2/2 steps")).toBeInTheDocument();
+    expect(within(card).getByText("Awaiting delivery")).toBeInTheDocument();
   });
 
   it("W4: AppApprovalCardView separates app name, remote computer name, Worker number, and Worker title without U+00B7", () => {

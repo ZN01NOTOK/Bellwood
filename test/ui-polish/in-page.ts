@@ -58,7 +58,7 @@ export function measureInPage(options: { touch: boolean; allowedFontRemTiers?: r
     return style.visibility !== "hidden" && Number(style.opacity) > 0 && el.closest("[aria-hidden='true'], [inert]") === null;
   };
   /** 消息正文、代码块、图表里的字不算外壳，不量字号和拼接符号。 */
-  const content = (el: Element) => el.closest(".markdown, pre, code, svg, textarea, [contenteditable='true'], .vega-embed") !== null;
+  const content = (el: Element) => el.closest(".markdown, pre, code, svg, textarea, [contenteditable='true'], .vega-embed, [data-image-stage]") !== null;
   const ownText = (el: Element) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
   const all = [...document.body.querySelectorAll("*")].filter(visible);
 
@@ -518,6 +518,9 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
         if (rect !== undefined) top = rect.top;
       }
       if (left === null) continue;
+      // Grouped cards on the Info sheet put their box edge on the keyline and inset their rows, as Settings does.
+      const card = el.closest(".info-sheet .info-card");
+      if (card !== null) left = card.getBoundingClientRect().left;
       if (best === null || top < best.top - 4 || (Math.abs(top - best.top) <= 4 && left < best.left)) {
         best = { left, label: describe(el), top };
       }

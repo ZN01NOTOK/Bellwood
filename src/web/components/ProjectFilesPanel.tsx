@@ -13,6 +13,9 @@ import { PanelBody, PanelState } from "../ui/panel.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select.tsx";
 import { invalidateProjectFiles, useProjectDir, useProjectFileSearch } from "../useProjectFiles.ts";
 import { formatBytes } from "../upload.ts";
+import { previewKindOfFile } from "./FileActions.tsx";
+import type { PreviewFile } from "./FilePreview.tsx";
+import { ImageLightbox } from "./ImageLightbox.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkPanelReader } from "./WorkPanelFilePreview.tsx";
@@ -65,6 +68,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
   const [relPath, navigate] = useState("");
   const [query, setQuery] = useState("");
   const [selectedPath, select] = useState<string | null>(null);
+  const [image, setImage] = useState<PreviewFile | null>(null);
   const qc = useHubQueryClient();
   const client = useClient();
   const refresh = () => { void invalidateProjectFiles(qc, deviceKey, pmId); };
@@ -110,8 +114,11 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
       pending ? <PanelState variant="loading" /> :
       !rows.length ? <PanelState variant="empty" message={term ? "No matching files" : "Empty folder"} /> :
       <DirectoryRows key={relPath + "/" + term} rows={rows} showPath={!!term} onSelect={entry => {
-        if (entry.kind === "dir") navigate(entry.relPath); else select(entry.relPath);
+        if (entry.kind === "dir") return navigate(entry.relPath);
+        const file = projectFilePreviewOf(pmId, folder.id, entry, client.url);
+        if (previewKindOfFile(file) === "image") setImage(file); else select(entry.relPath);
       }} />}
+    {image && <ImageLightbox file={image} open onOpenChange={open => { if (!open) setImage(null); }} />}
     {(term ? search.data?.truncated : dir.data?.truncated) && <p className="type-meta px-[var(--panel-pad-x)] py-2 text-muted-foreground">Showing a limited list. Search to narrow the results.</p>}
   </WorkPanel>;
 }

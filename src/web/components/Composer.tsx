@@ -1,6 +1,5 @@
 import { BusyDraftSideChatButton } from "./SideChatTriggers.tsx";
 import { canMoveDraftToSideChat } from "../side-chat-selectors.ts";
-import { useOpenPreview } from "../file-preview-host.tsx";
 import { isStagedImageFile, stagedPreviewFileOf } from "../staged-preview.ts";
 import { ArrowUp, CircleAlert, FileText, ImageOff, Info, Plus, Square, Video, X } from "../ui/icons.ts";
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
@@ -16,6 +15,7 @@ import { formatBytes, readDropped, useNoticeAutoHide, type ComposerNotice, type 
 import { Button } from "../ui/button.tsx";
 import type { StopControl } from "../useStop.ts";
 import { ComposerMenu, optionId } from "./ComposerMenu.tsx";
+import { ImageLightbox } from "./ImageLightbox.tsx";
 import { useWorkerPickLabels, WorkerPickParts } from "./WorkerPickTag.tsx";
 
 const POINTER_FINE = "(pointer: fine)";
@@ -72,10 +72,10 @@ function StopButton({ stop }: { stop: StopControl }) {
   );
 }
 
-function StagedImage({ item, conversationKey, busy, remove }: {
-  item: StagedFiles["files"][number]; conversationKey: string; busy: boolean; remove: () => void;
+function StagedImage({ item, busy, remove }: {
+  item: StagedFiles["files"][number]; busy: boolean; remove: () => void;
 }) {
-  const openPreview = useOpenPreview();
+  const [viewing, setViewing] = useState(false);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const preview = stagedPreviewFileOf(item);
   const failed = !preview || failedUrl === preview.url;
@@ -84,7 +84,7 @@ function StagedImage({ item, conversationKey, busy, remove }: {
       <button type="button" className={cn("touch-target cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-border-focus",
         failed ? "flex min-w-0 items-center gap-1.5 px-2 py-1 text-minor text-danger" : "size-14 overflow-hidden rounded-xs")}
         aria-label={`Preview ${item.file.name}`} title={item.file.name} disabled={!preview}
-        onClick={() => preview && openPreview?.({ origin: "staged", file: preview, stagedKey: item.key, conversationKey, returnLabel: null })}>
+        onClick={() => setViewing(true)}>
         {failed ? <><ImageOff className="size-4 shrink-0" /><span title={item.file.name} className="min-w-0 truncate">{item.file.name}</span><span className="shrink-0">Can't preview</span></> :
           <><span className="sr-only">{item.file.name}</span><img src={preview.url} alt={item.file.name} className="size-full object-cover" onError={() => setFailedUrl(preview.url)} /></>}
       </button>
@@ -92,12 +92,12 @@ function StagedImage({ item, conversationKey, busy, remove }: {
         className={CHIP_CLOSE_CLASS}>
         <X className="size-3.5" />
       </button>
+      {viewing && preview && <ImageLightbox file={preview} open onOpenChange={setViewing} />}
     </li>
   );
 }
 
 function ComposerChips({
-  conversationKey,
   leadingChip,
   workerPick,
   files,
@@ -107,7 +107,6 @@ function ComposerChips({
   onRemovePick,
   onRemoveFile,
 }: {
-  conversationKey: string;
   leadingChip: React.ReactNode;
   workerPick: WorkerPick | null;
   files: StagedFiles["files"];
@@ -125,7 +124,7 @@ function ComposerChips({
       )}
       {files.map(item => {
         const { key, file } = item;
-        if (isStagedImageFile(file)) return <StagedImage key={key} item={item} conversationKey={conversationKey} busy={busy} remove={() => onRemoveFile(key)} />;
+        if (isStagedImageFile(file)) return <StagedImage key={key} item={item} busy={busy} remove={() => onRemoveFile(key)} />;
         const FileIcon = previewKindOf(file.name, sentFileMime(file.name)) === "video" ? Video : FileText;
         return (
           <li key={key} className="flex max-w-full items-center gap-2 rounded-xs bg-panel py-1 pr-1 pl-3 text-minor">
@@ -395,7 +394,6 @@ export const Composer = memo(function Composer({
       <div data-multiline={multiline} className={FRAME_CLASS}>
         {hasChips && (
           <ComposerChips
-            conversationKey={staging.conversationKey ?? ""}
             leadingChip={leadingChip}
             workerPick={onWorkerPick ? workerPick : null}
             files={files}

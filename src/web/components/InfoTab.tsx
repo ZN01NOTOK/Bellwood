@@ -36,7 +36,7 @@ import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog.tsx";
 import { ChevronRight, Loader2, Pencil, Pin, PinFilled } from "../ui/icons.ts";
-import { PanelBody, PanelRow, PanelSection, PanelState } from "../ui/panel.tsx";
+import { PanelBody, PanelRow, PanelState } from "../ui/panel.tsx";
 import { AgentRows } from "./AgentRows.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CapabilitiesPanel } from "./CapabilitiesPanel.tsx";
@@ -48,6 +48,9 @@ import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./Se
 import { SlimePicker } from "./SlimePicker.tsx";
 import { ArchiveRemaining } from "./TimeAgo.tsx";
 import { WorkerRolesRow } from "./WorkerRolesRow.tsx";
+
+// Info shares the Settings sheet and card treatment; info-sheet keeps the narrow panel's compact overrides.
+const INFO_SHEET = "settings-ui info-sheet";
 
 export interface InfoTabProps {
   onBrowseFolder?: (id: number) => void;
@@ -212,8 +215,8 @@ function InfoFooterActions({
   };
 
   return (
-    <div className="pt-4">
-      <div className="flex flex-wrap items-center gap-4">
+    <div className="info-sec">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           disabled={readOnly || renewBusy || switchingVendor}
@@ -303,30 +306,32 @@ function InfoSummaryRows({
   return (
     <nav aria-label="Project manager settings pages">
       {groups.map((rows, groupIndex) => (
-        <PanelSection key={groupIndex} data-info-group={groupIndex}>
-          {rows.map((row) => (
-            <PanelRow
-              key={row.page}
-              density="standard"
-              bleed="flow"
-              aria-label={row.value !== null && row.value !== "" ? `${row.label}, ${row.value}` : row.label}
-              onClick={() => onNavigate(row.page)}
-              className="info-row"
-            >
-              <span className="min-w-0 truncate text-foreground" title={row.label}>
-                {row.label}
-              </span>
-              <span className="ml-auto flex min-w-0 shrink items-center gap-2">
-                {row.value !== null && (
-                  <span title={row.value} className="info-val max-w-44 truncate tabular-nums">
-                    {row.value}
-                  </span>
-                )}
-                <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
-              </span>
-            </PanelRow>
-          ))}
-        </PanelSection>
+        <section key={groupIndex} data-info-group={groupIndex} className="info-sec">
+          <div className="info-card">
+            {rows.map((row) => (
+              <PanelRow
+                key={row.page}
+                density="standard"
+                bleed="flow"
+                aria-label={row.value !== null && row.value !== "" ? `${row.label}, ${row.value}` : row.label}
+                onClick={() => onNavigate(row.page)}
+                className="info-row"
+              >
+                <span className="min-w-0 truncate text-foreground" title={row.label}>
+                  {row.label}
+                </span>
+                <span className="ml-auto flex min-w-0 shrink items-center gap-2">
+                  {row.value !== null && (
+                    <span title={row.value} className="info-val max-w-44 truncate tabular-nums">
+                      {row.value}
+                    </span>
+                  )}
+                  <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
+                </span>
+              </PanelRow>
+            ))}
+          </div>
+        </section>
       ))}
     </nav>
   );
@@ -599,7 +604,7 @@ export function InfoTab({
 
   if (activePage !== null) {
     return (
-      <PanelBody mode="scroll" paddedTop>
+      <PanelBody mode="scroll" paddedTop className={INFO_SHEET}>
         <div className="info-list grid max-w-160 grid-cols-1">
           {load.phase === "loading" && <PanelState variant="loading" />}
           {load.phase === "error" && (
@@ -628,7 +633,7 @@ export function InfoTab({
   }
 
   return (
-    <PanelBody mode="scroll">
+    <PanelBody mode="scroll" className={INFO_SHEET}>
       <div className="info-id">
         <LookAvatarButton pm={pm} disabled={readOnly || archived} />
         <div className="min-w-0 flex-1">

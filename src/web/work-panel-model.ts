@@ -12,7 +12,6 @@ import {
   type TaskGraph,
   type TaskGraphId,
   type TaskNode,
-  type TaskNodeKey,
   type WorkerId,
 } from "../shared/index.ts";
 import { COMPLETED_WORK_MAX_PAGES } from "./limits.ts";
@@ -210,18 +209,6 @@ export function chatCardIdOf(
 
 export function isStepSkippable(node: TaskNode, status: TaskGraph["status"]): boolean {
   return status === "active" && (node.status === "pending" || (isTaskNodeWaitingPm(node) && node.activeWorkerId === null));
-}
-
-export type ExpandedStepAction =
-  | { kind: "focus_user_card"; key: TaskNodeKey }
-  | { kind: "open_worker"; workerId: WorkerId }
-  | { kind: "toggle_select"; key: TaskNodeKey };
-
-export function expandedStepActionOf(node: TaskNode, status: TaskGraph["status"]): ExpandedStepAction {
-  if (showStepUserCard(node, status)) return { kind: "focus_user_card", key: node.key };
-  const workerId = node.activeWorkerId ?? node.workerIds.at(-1) ?? null;
-  if (workerId !== null) return { kind: "open_worker", workerId };
-  return { kind: "toggle_select", key: node.key };
 }
 
 export function completedGraphToTaskGraph(item: Extract<CompletedWorkItem, { kind: "graph" }>): TaskGraph {

@@ -1,10 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, PmId, TaskGraph, TaskGraphId, TaskNodeKey } from "../../shared/index.ts";
 import type { SlimeLook } from "../../shared/slimes.ts";
 import { useHubQueryClient } from "../query-client.ts";
-import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
+import type { WorkerEntry } from "../selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { PanelHeader } from "../ui/panel.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs.tsx";
@@ -16,7 +16,6 @@ import { useClient } from "../device-scope.tsx";
 import { ActiveTab } from "./ActiveTab.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { CompletedTab } from "./CompletedTab.tsx";
-import { TaskGraphExpandedPane } from "./TaskGraphExpandedPane.tsx";
 
 export interface WorkPanelHeaderProps {
   activeCount: number;
@@ -170,10 +169,6 @@ export function WorkPanelTabsSheet({
   onOpenGraphWorker,
   onOpenAsk,
   onNeedWorkers,
-  onExpand,
-  onExpandedGraphChange,
-  resetExpandedNonce,
-  subscribeTaskGraphs,
   readOnly,
   info,
 }: {
@@ -192,10 +187,6 @@ export function WorkPanelTabsSheet({
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
   onNeedWorkers: NeedWorkersFn;
-  onExpand?: () => void;
-  onExpandedGraphChange?: (expanded: boolean) => void;
-  resetExpandedNonce?: number;
-  subscribeTaskGraphs: (listener: (graph: TaskGraph) => void) => () => void;
   readOnly?: boolean;
   info?: { label: string; body: React.ReactNode; detailHeader?: React.ReactNode } | undefined;
 }): React.ReactElement {
@@ -244,72 +235,6 @@ export function WorkPanelTabsSheet({
   const activeWork = useMemo(() => activeWorkOf(graphs, workers), [graphs, workers]);
   const completedQuery = useCompletedWork(pmId, info?.detailHeader === undefined);
   const openGraphWorker = onOpenGraphWorker ?? onOpenWorker;
-  const [expanded, setExpanded] = useState<{
-    id: TaskGraphId;
-    title: string;
-    terminal: TaskGraph | null;
-    sourceTab: "active" | "completed";
-    stepKey?: TaskNodeKey;
-  } | null>(null);
-  const expandGraph = useCallback((graph: TaskGraph, stepKey?: TaskNodeKey) => {
-    onExpand?.();
-    setExpanded({
-      id: graph.id,
-      title: graph.title,
-      terminal: graph.status === "active" ? null : graph,
-      sourceTab: tab === "completed" ? "completed" : "active",
-      ...(stepKey !== undefined ? { stepKey } : {}),
-    });
-  }, [onExpand, tab]);
-  const returnToTabs = useCallback(() => setExpanded(null), []);
-  useEffect(() => {
-    if (expanded !== null && tab !== expanded.sourceTab) setExpanded(null);
-  }, [tab, expanded]);
-  useEffect(() => {
-    if (resetExpandedNonce !== undefined && resetExpandedNonce > 0) setExpanded(null);
-  }, [resetExpandedNonce]);
-  useEffect(() => {
-    onExpandedGraphChange?.(expanded !== null);
-  }, [expanded, onExpandedGraphChange]);
-  useEffect(() => () => {
-    onExpandedGraphChange?.(false);
-  }, [onExpandedGraphChange]);
-  useEffect(() => subscribeTaskGraphs((graph) => {
-    setExpanded((current) => current?.id === graph.id
-      ? { ...current, terminal: graph.status === "active" ? null : graph }
-      : current);
-  }), [subscribeTaskGraphs]);
-  const expandedGraph = expanded === null ? null : graphs.find((g) => g.id === expanded.id) ?? expanded.terminal;
-  const dismissedGraph = expandedGraph === null ? expanded : null;
-  const outcome = dismissedGraph === null ? undefined : completedQuery.days
-    .flatMap((day) => day.items)
-    .find((item) => item.kind === "graph" && item.graphId === dismissedGraph.id)?.outcome;
-  useEffect(() => {
-    if (expandedGraph === null) return;
-    const have = workersByWorkerId(workers);
-    const missing = [...boundWorkerIdsOf([expandedGraph])].filter((id) => !have.has(id));
-    if (missing.length > 0) void onNeedWorkers(missing);
-  }, [expandedGraph, workers, onNeedWorkers]);
-
-  if (expanded !== null) {
-    return (
-      <TaskGraphExpandedPane
-        layout={layout}
-        graph={expandedGraph}
-        workers={workers}
-        {...(asks !== undefined ? { asks } : {})}
-        initialStepKey={expanded.stepKey}
-        terminal={dismissedGraph === null ? undefined : { title: dismissedGraph.title, outcome }}
-        {...(routeKey !== undefined ? { routeKey } : {})}
-        onReturn={returnToTabs}
-        onOpenWorker={openGraphWorker}
-        onOpenAsk={onOpenAsk}
-        onNeedWorkers={onNeedWorkers}
-        {...(readOnly !== undefined ? { readOnly } : {})}
-      />
-    );
-  }
-
   const infoDetail = info?.detailHeader !== undefined;
   const header = info?.detailHeader ?? (
     <WorkPanelHeader
@@ -342,8 +267,8 @@ export function WorkPanelTabsSheet({
           onOpenWorker={onOpenWorker}
           onOpenGraphWorker={openGraphWorker}
           onOpenAsk={onOpenAsk}
-          onExpandGraph={expandGraph}
           onNeedWorkers={onNeedWorkers}
+          readOnly={readOnly === true}
         />
       </TabsContent>
       <TabsContent value="completed" className="min-h-0 flex-1 flex-col data-[state=active]:flex">
@@ -353,7 +278,6 @@ export function WorkPanelTabsSheet({
           {...(routeKey !== undefined ? { routeKey } : {})}
           onOpenWorker={onOpenWorker}
           onOpenGraphWorker={openGraphWorker}
-          onExpandGraph={expandGraph}
           onNeedWorkers={onNeedWorkers}
         />
       </TabsContent>

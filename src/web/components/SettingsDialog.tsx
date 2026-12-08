@@ -165,14 +165,18 @@ export function SettingsDialog({
                 content[id]
               ) : (
                 <>
-                  <DialogClose asChild>
-                    <Button variant="ghost" size="icon" className={SETTINGS_CLOSE} aria-label="Close">
-                      <X aria-hidden="true" />
-                    </Button>
-                  </DialogClose>
+                  <SettingsPageHeader
+                    title={label}
+                    close={
+                      <DialogClose asChild>
+                        <Button variant="ghost" size="icon" data-no-drag className={SETTINGS_CLOSE} aria-label="Close">
+                          <X aria-hidden="true" />
+                        </Button>
+                      </DialogClose>
+                    }
+                  />
                   <div className="settings-scroll dialog-body-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
                     <div className="settings-col">
-                      <SettingsPageHeader title={label} />
                       <div className="info-list grid grid-cols-1 content-start">{content[id]}</div>
                     </div>
                   </div>

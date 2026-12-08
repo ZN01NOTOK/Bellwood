@@ -274,18 +274,24 @@ describe("PM send-pastel chat waiting tokens and Task Graph mineral palette (24 
     expect(css).not.toContain(".router-tray-scroll");
   });
 
-  it("keeps Task Graph mineral Overview fills and status pills high-contrast, non-red on flagged, and free of #d92d20", () => {
+  it("keeps Task Graph Overview fills and status pills on the Settings palette, high-contrast, non-red on flagged, and free of #d92d20", () => {
     const hex = (prop: string) => resolveCssHex(`var(${prop})`, rootVars);
     const white = hex("--background");
 
-    expect(WORK_STATUS_META.done.minimapFill).toBe("#5a8c6c");
-    expect(WORK_STATUS_META.running.minimapFill).toBe("#6e5d4e");
-    expect(WORK_STATUS_META.waiting.minimapFill).toBe("#c78828");
-    expect(WORK_STATUS_META.failed.minimapFill).toBe("#c04d2b");
-    expect(WORK_STATUS_META.flagged.minimapFill).toBe("#55768f");
-    expect(WORK_STATUS_META.waiting_pm.minimapFill).toBe("#998f84");
-    expect(WORK_STATUS_META.pending.minimapFill).toBe("#d9d2c8");
-    expect(WORK_STATUS_META.cancelled.minimapFill).toBe("#ccc5bb");
+    expect(WORK_STATUS_META.done.minimapFill).toBe(hex("--control-positive"));
+    expect(WORK_STATUS_META.running.minimapFill).toBe(hex("--control-selected"));
+    expect(WORK_STATUS_META.flagged.minimapFill).toBe(hex("--tag-plum-ink"));
+    expect(WORK_STATUS_META.failed.minimapFill).toBe(hex("--danger"));
+    expect(WORK_STATUS_META.waiting.minimapFill).toBe("#d39a2a");
+    expect(WORK_STATUS_META.waiting_pm.minimapFill).toBe("#9b86bd");
+    expect(WORK_STATUS_META.pending.minimapFill).toBe("#dadada");
+    expect(WORK_STATUS_META.skipped.minimapFill).toBe("#bdbdbd");
+    expect(WORK_STATUS_META.cancelled.minimapFill).toBe("#cacaca");
+    const neutral = (h: string) => h.slice(1, 3) === h.slice(3, 5) && h.slice(3, 5) === h.slice(5, 7);
+    for (const status of ["pending", "skipped", "cancelled"] as const) {
+      expect(neutral(WORK_STATUS_META[status].minimapFill), `${status} Overview fill is a pure neutral gray`).toBe(true);
+      expect(neutral(hex(`--graph-${status}-bg`)), `${status} pill background is a pure neutral gray`).toBe(true);
+    }
 
     const allStatuses: WorkStatus[] = ["done", "skipped", "running", "waiting", "flagged", "waiting_pm", "failed", "pending", "cancelled"];
     for (const status of allStatuses) {

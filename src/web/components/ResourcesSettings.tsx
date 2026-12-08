@@ -456,6 +456,15 @@ export function ResourcesSettings({
 
       {model.snapshot !== null && (
         <>
+          <OverviewGroup
+            snapshot={model.snapshot}
+            refreshing={model.refreshing}
+            cleaning={model.cleaning}
+            lastCleanup={model.lastCleanup}
+            onRefresh={model.refresh}
+            onRunCleanup={model.runCleanup}
+          />
+
           {model.partitioned.needsDecision.length > 0 && (
             <SettingsGroup title="Needs review" badge={<span className="settings-count">{model.partitioned.needsDecision.length}</span>}>
               {model.partitioned.needsDecision.map((item) => {
@@ -474,15 +483,6 @@ export function ResourcesSettings({
               })}
             </SettingsGroup>
           )}
-
-          <OverviewGroup
-            snapshot={model.snapshot}
-            refreshing={model.refreshing}
-            cleaning={model.cleaning}
-            lastCleanup={model.lastCleanup}
-            onRefresh={model.refresh}
-            onRunCleanup={model.runCleanup}
-          />
 
           <SettingsGroup>
           <StorageDetailsGroup snapshot={model.snapshot} />

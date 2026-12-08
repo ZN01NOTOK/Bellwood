@@ -331,7 +331,6 @@ describe("side chat UX web acceptance scenarios (pre-implementation failing)", (
         workers={workers}
         onOpenWorker={openWorker}
         onOpenAsk={vi.fn()}
-        onExpandGraph={vi.fn()}
         onCloseSideChat={closeSideChat}
       />,
     );

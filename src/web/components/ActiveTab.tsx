@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type * as React from "react";
 import type { ConversationId, Message, MessageId, TaskGraph, TaskGraphId, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle } from "../format.ts";
@@ -7,12 +7,13 @@ import { HEADER_ICON } from "../limits.ts";
 import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../selectors.ts";
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
-import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
+import { ChevronRight, X } from "../ui/icons.ts";
 import { PanelBody, PanelRow, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { chatCardIdOf, showStepUserCard, type ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
 import { resolveBoundWorker } from "./GateDecisionCard.tsx";
+import { GraphMenu, StepUserActionCard } from "./GraphActions.tsx";
 import { GraphCanvas } from "./GraphCanvas.tsx";
 import { GraphDeliveryRow } from "./GraphDeliveryRow.tsx";
 import { GraphSlotQueueRows } from "./GraphSlotQueueRows.tsx";
@@ -25,31 +26,33 @@ export interface ActiveTabProps {
   onOpenWorker: (id: ConversationId) => void;
   onOpenGraphWorker?: (id: ConversationId) => void;
   onOpenAsk: (id: MessageId) => void;
-  onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
   onNeedWorkers?: NeedWorkersFn;
   routeKey?: string;
   onCloseSideChat?: (id: ConversationId) => void | Promise<void>;
   closingSideChatIds?: ReadonlySet<ConversationId>;
   onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
   skipDisabled?: boolean;
+  readOnly?: boolean;
 }
 
-const GraphSection = memo(function GraphSection({
+const GraphCard = memo(function GraphCard({
   graph,
   workerByKey,
+  openCardKey,
+  readOnly,
   onActivateStep,
   onOpenWorkerById,
   onSkipStep,
   skipDisabled,
-  onExpandGraph,
 }: {
   graph: TaskGraph;
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
+  openCardKey: TaskNodeKey | null;
+  readOnly: boolean;
   onActivateStep: (graph: TaskGraph, key: TaskNodeKey) => void;
   onOpenWorkerById: (workerId: WorkerId) => void;
   onSkipStep?: (graphId: TaskGraphId, key: TaskNodeKey) => void;
   skipDisabled?: boolean;
-  onExpandGraph: (graph: TaskGraph, decisionKey?: TaskNodeKey) => void;
 }) {
   const flow = useMemo(() => graphFlowOf(graph), [graph]);
   const delivery = graphDeliveryOf(graph, graph.deliveryWatch ?? null);
@@ -59,42 +62,35 @@ const GraphSection = memo(function GraphSection({
     (key: TaskNodeKey) => onSkipStep?.(graph.id, key),
     [onSkipStep, graph.id],
   );
-  const handleOpenQueuedStep = useCallback((key: TaskNodeKey) => onExpandGraph(graph, key), [onExpandGraph, graph]);
+  const openCardNode = openCardKey === null ? undefined : graph.nodes.find((n) => n.key === openCardKey && showStepUserCard(n, graph.status));
 
   return (
-    <PanelSection density="lg" aria-label={graph.title}>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="work-graph-title type-panel-title min-w-0 truncate" title={graph.title}>
+    <section aria-label={graph.title} className="work-graph-item">
+      <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
+        <h3 className="work-graph-title type-panel-title min-w-0 truncate" title={graph.title}>
           {graph.title}
-        </h2>
+        </h3>
         <div className="work-graph-meta type-meta flex shrink-0 items-center gap-2 tabular-nums">
           <span>{delivery.progress}</span>
           {delivery.status && <span>{delivery.status}</span>}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Expand ${graph.title}`}
-            title={`Expand ${graph.title}`}
-            onClick={() => onExpandGraph(graph)}
-            className="-mr-2 shrink-0"
-          >
-            <Maximize2 {...HEADER_ICON} aria-hidden="true" />
-          </Button>
+          {graph.status === "active" && !readOnly && <GraphMenu graph={graph} />}
         </div>
       </div>
       <GraphCanvas
         flow={flow}
         graph={graph}
         workerByKey={workerByKey}
+        selectedKey={openCardNode?.key ?? null}
         hasDeliveryRow={delivery.row !== null}
         onSelectStep={handleSelectStep}
         onOpenWorkerById={onOpenWorkerById}
         onSkipStep={onSkipStep !== undefined ? handleSkip : undefined}
         skipDisabled={skipDisabled}
       />
-      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleOpenQueuedStep} />}
+      {openCardNode !== undefined && <StepUserActionCard graph={graph} node={openCardNode} />}
+      {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} />}
       {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
-    </PanelSection>
+    </section>
   );
 });
 
@@ -169,13 +165,13 @@ export const ActiveTab = memo(function ActiveTab({
   onOpenWorker,
   onOpenGraphWorker,
   onOpenAsk,
-  onExpandGraph,
   onNeedWorkers,
   routeKey,
   onCloseSideChat,
   closingSideChatIds,
   onSkipStep,
   skipDisabled,
+  readOnly = false,
 }: ActiveTabProps): React.ReactElement {
   const { sideChats, taskWorkers } = partitionActiveWorkers(work.workers);
   const workerByKey = useMemo(() => workersByWorkerId(workers), [workers]);
@@ -201,6 +197,7 @@ export const ActiveTab = memo(function ActiveTab({
     [requestWorker],
   );
 
+  const [openCard, setOpenCard] = useState<{ graphId: TaskGraphId; key: TaskNodeKey } | null>(null);
   const handleActivateStep = useCallback(
     (graph: TaskGraph, key: TaskNodeKey) => {
       const node = graph.nodes.find((n) => n.key === key);
@@ -209,7 +206,7 @@ export const ActiveTab = memo(function ActiveTab({
         cancelPending();
         const chatCardId = chatCardIdOf(node, graph.status, asks, graph.id);
         if (chatCardId !== null) onOpenAsk(chatCardId);
-        else onExpandGraph(graph, key);
+        else setOpenCard((prev) => (prev?.graphId === graph.id && prev.key === key ? null : { graphId: graph.id, key }));
         return;
       }
       const bound = resolveBoundWorker(node, workerByKey);
@@ -217,9 +214,8 @@ export const ActiveTab = memo(function ActiveTab({
         return;
       }
       cancelPending();
-      onExpandGraph(graph, key);
     },
-    [asks, workerByKey, onOpenAsk, onExpandGraph, requestWorker, cancelPending],
+    [asks, workerByKey, onOpenAsk, requestWorker, cancelPending],
   );
 
   if (work.graphs.length === 0 && work.workers.length === 0) {
@@ -235,18 +231,26 @@ export const ActiveTab = memo(function ActiveTab({
         onCloseSideChat={onCloseSideChat}
         closingSideChatIds={closingSideChatIds}
       />
-      {work.graphs.map((graph) => (
-        <GraphSection
-          key={graph.id}
-          graph={graph}
-          workerByKey={workerByKey}
-          onActivateStep={handleActivateStep}
-          onOpenWorkerById={handleOpenWorkerById}
-          {...(onSkipStep !== undefined ? { onSkipStep } : {})}
-          {...(skipDisabled !== undefined ? { skipDisabled } : {})}
-          onExpandGraph={onExpandGraph}
-        />
-      ))}
+      {work.graphs.length > 0 && (
+        <PanelSection density="lg" aria-label="Task graphs">
+          <PanelSectionHeader label="Task graphs" count={work.graphs.length} />
+          <div className="work-graph-list">
+            {work.graphs.map((graph) => (
+              <GraphCard
+                key={graph.id}
+                graph={graph}
+                workerByKey={workerByKey}
+                openCardKey={openCard?.graphId === graph.id ? openCard.key : null}
+                readOnly={readOnly}
+                onActivateStep={handleActivateStep}
+                onOpenWorkerById={handleOpenWorkerById}
+                {...(onSkipStep !== undefined ? { onSkipStep } : {})}
+                {...(skipDisabled !== undefined ? { skipDisabled } : {})}
+              />
+            ))}
+          </div>
+        </PanelSection>
+      )}
       <WorkerListSection
         label="Workers"
         entries={taskWorkers}

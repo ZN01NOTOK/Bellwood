@@ -6,9 +6,11 @@ import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AGENT_VENDORS,
   AUTO_RENEW_CONTEXT_TOKENS,
   DriverError,
   type AgentSessionRow,
+  type AgentVendor,
   type DriverSendInput,
   type DriverSendResult,
   type LaunchFiles,
@@ -16,6 +18,8 @@ import {
   type SessionId,
   type TokenUsage,
 } from "../shared/index.ts";
+import type { ForkerRegistry, SessionForker } from "./handover/forker.ts";
+import { createHandoverRunner } from "./handover/runner.ts";
 import { claudeComposerBase } from "../vendors/claude/composer.ts";
 import { createActionExecutor, enqueueAction, getAction, listActions, setActionStatus } from "./actions/index.ts";
 import { createSessionTokens } from "./agent-api/tokens.ts";
@@ -931,5 +935,298 @@ describe("handover vs driver startup concurrency races", () => {
       db.close();
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  describe("Arm C1 same_session mutual exclusion, preemption, stop, timeout, and shutdown", () => {
+    const emptyRegistry = (): ForkerRegistry =>
+      Object.fromEntries(AGENT_VENDORS.map((v) => [v, []])) as unknown as ForkerRegistry;
+    const dummyPaths = Object.fromEntries(AGENT_VENDORS.map((v) => [v, `/bin/${v}`])) as Record<AgentVendor, string>;
+
+    function createArmC1Harness(agyForker: SessionForker, runnerExtra: Partial<Parameters<typeof createHandoverRunner>[0]> = {}) {
+      const db = openTestDb();
+      const home = mkdtempSync(join(tmpdir(), "agent-hub-armc1-race-"));
+      const sessions = createSessionStore(db);
+      const tokens = createSessionTokens();
+      let driverRef: ControllableDriver | undefined;
+      let runnerRef: ReturnType<typeof createHandoverRunner> | undefined;
+      let executorRef: ReturnType<typeof createActionExecutor> | undefined;
+      let closed = false;
+      const ledger = createLedger(db, {
+        pmHomeRoot: home,
+        isSessionBusy: (id) => driverRef?.isBusy(id) ?? false,
+        isSessionExclusiveHeld: (id) => driverRef?.isSessionExclusiveHeld?.(id) ?? false,
+        onHandoverClaimable: () => { if (!closed) runnerRef?.wake(); },
+        onHandoverAbort: (id) => { if (!closed) runnerRef?.abort(id); },
+      });
+      const driver = new ControllableDriver({
+        store: sessions,
+        prepareLaunch: async (session) => ({
+          promptFile: join(home, `prompt-${session.id}.md`),
+          env: {},
+          fingerprint: "fp-1",
+        }),
+        sessionPreamble: (id) => ledger.sessionPreamble(id),
+        onSessionQuiescent: (id) => ledger.onSessionQuiescent?.(id),
+        idleCloseMs: 60_000,
+        startTimeoutMs: 60_000,
+        interruptGraceMs: 500,
+        shutdownGraceMs: 500,
+      });
+      driverRef = driver;
+
+      const offDriver = driver.onEvent((sessionId, event) => ledger.applyDriverEvent(sessionId, event));
+      const executor = createActionExecutor(db, ledger, { pollIntervalMs: 50 });
+      executorRef = executor;
+      const deps = { driver, ledger, sessions, tokens };
+      executor.register("session.start", createSessionStartHandler(deps));
+      executor.register("session.send", createSessionSendHandler(deps));
+      executor.register("session.end", createSessionEndHandler(deps));
+
+      const offAction = ledger.onActionEnqueued((action) => {
+        if (action.type === "session.end") driver.markEnding(action.params.sessionId);
+        executor.wake();
+      });
+
+      const runner = createHandoverRunner({
+        ledger,
+        registry: { ...emptyRegistry(), agy: [agyForker] },
+        prepareLaunch: async (session) => ({
+          promptFile: join(home, `prompt-${session.id}.md`),
+          env: {},
+          fingerprint: "fp-1",
+        }),
+        executablePaths: dummyPaths,
+        acquireSessionExclusive: (sid) => driver.acquireSessionExclusive!(sid),
+        onSessionExclusiveReleased: (sid) => {
+          if (closed) return;
+          executorRef?.wake();
+          ledger.onSessionQuiescent?.(sid);
+        },
+        canTouchLedger: () => !closed,
+        log: () => {},
+        tickMs: 3_600_000,
+        ...runnerExtra,
+      });
+      runnerRef = runner;
+
+      const created = ledger.createPm({ name: "PM", persona: "", vendor: "agy" });
+      executor.start();
+      runner.start();
+
+      let seq = 0;
+      return {
+        db,
+        home,
+        ledger,
+        driver,
+        executor,
+        runner,
+        pmId: created.pm.id,
+        conversationId: created.conversation.id,
+        s1: created.sessionId,
+        post: (text: string) => ledger.postUserMessage({ conversationId: created.conversation.id, clientId: `c-${++seq}`, text }).messageId,
+        sessions: () =>
+          db.all<{ id: number; generation: number; status: string }>(
+            "SELECT id, generation, status FROM agent_sessions WHERE conversation_id = ? ORDER BY generation",
+            created.conversation.id,
+          ),
+        close: async () => {
+          closed = true;
+          offAction();
+          await runner.stop();
+          await executor.stop();
+          await driver.shutdown();
+          await ledger.settleDriverEvents();
+          offDriver();
+          ledger.close();
+          db.close();
+          rmSync(home, { recursive: true, force: true });
+        },
+      };
+    }
+
+    it("yields the live idle agy driver process before starting Arm C1 write, holds Worker reports, then switches and seals s1 without concurrent processes", async () => {
+      let writeStarted!: () => void;
+      const writeEntered = new Promise<void>((resolve) => (writeStarted = resolve));
+      const writeRelease = deferred<void>();
+      let driverRunningDuringWrite: boolean | null = null;
+      let driverRef!: ControllableDriver;
+      let s1Id!: SessionId;
+
+      const agyForker: SessionForker = {
+        id: "agy-same-session",
+        kind: "same_session",
+        fork: async (src) => ({ forkId: src.vendorSessionId }),
+        write: async (_src, handle) => {
+          driverRunningDuringWrite = driverRef.isRunning(s1Id);
+          writeStarted();
+          await writeRelease.promise;
+          return { text: `arm-c1-summary:${handle.forkId}`, usage: USAGE };
+        },
+        remove: async () => {},
+      };
+      const h = createArmC1Harness(agyForker);
+      driverRef = h.driver;
+      s1Id = h.s1;
+      try {
+        // Warm up s1 so a live idle driver process is active.
+        const m0 = h.post("warmup");
+        const turn0 = await h.driver.waitForTurn(h.s1, m0);
+        turn0.completeTurn("warmup-reply");
+        await flushMicrotasks();
+        expect(h.driver.isRunning(h.s1)).toBe(true);
+
+        // Trigger handover -> live idle process must exit BEFORE forker.write runs.
+        h.ledger.renewSession(h.pmId);
+        await writeEntered;
+        expect(driverRunningDuringWrite).toBe(false);
+        expect(h.driver.isRunning(h.s1)).toBe(false);
+        expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(true);
+
+        // A Worker report arriving during write is held (no live driver process spawns on s1).
+        const t = Date.now();
+        const reportId = h.db.get<{ id: number }>(
+          `INSERT INTO messages (conversation_id, session_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+           VALUES (?, ?, 'system', 'worker', 'Worker done', '{}', 'w-rep-1', 'queued', ?, ?) RETURNING id`,
+          h.conversationId,
+          h.s1,
+          t,
+          t,
+        )!.id;
+        enqueueAction(h.db, { type: "session.send", params: { sessionId: h.s1, messageId: reportId, source: "system" } }, t);
+        h.executor.wake();
+        await flushMicrotasks();
+        expect(h.driver.isRunning(h.s1)).toBe(false);
+
+        // Finish summary -> immediately switches to s2, seals s1, moves Worker report to s2.
+        writeRelease.resolve();
+        await vi.waitFor(() => {
+          expect(h.sessions()).toHaveLength(2);
+          expect(h.sessions()[0]!.status).toBe("ended");
+        });
+        const s2 = h.sessions()[1]!.id;
+        const turnOnS2 = await h.driver.waitForTurn(s2, reportId);
+        turnOnS2.completeTurn("handled-report-on-s2");
+        await flushMicrotasks();
+        expect(h.ledger.getMessage(reportId)).toMatchObject({ sessionId: s2, status: "replied" });
+      } finally {
+        await h.close();
+      }
+    });
+
+    it("aborts Arm C1 summary on new user message, waits for handover child exit before launching s1, then resumes handover cleanly", async () => {
+      let writeCalls = 0;
+      let firstWriteEntered!: () => void;
+      const firstEntered = new Promise<void>((resolve) => (firstWriteEntered = resolve));
+      let abortObserved = false;
+      const allowChildExit = deferred<void>();
+      let overlapDetected = false;
+      let driverRef!: ControllableDriver;
+      let s1Id!: SessionId;
+
+      const agyForker: SessionForker = {
+        id: "agy-same-session",
+        kind: "same_session",
+        fork: async (src) => ({ forkId: src.vendorSessionId }),
+        write: async (_src, _handle, _prompt, signal) => {
+          writeCalls++;
+          if (driverRef.isRunning(s1Id)) overlapDetected = true;
+          if (writeCalls === 1) {
+            firstWriteEntered();
+            await new Promise<void>((resolve) => {
+              signal.addEventListener("abort", () => {
+                abortObserved = true;
+                resolve();
+              }, { once: true });
+            });
+            // Simulate child exit taking a few ms after abort: driver MUST NOT spawn s1 yet.
+            await allowChildExit.promise;
+            if (driverRef.isRunning(s1Id)) overlapDetected = true;
+            throw new Error("aborted");
+          }
+          return { text: "resumed-handover-summary", usage: USAGE };
+        },
+        remove: async () => {},
+      };
+      const h = createArmC1Harness(agyForker);
+      driverRef = h.driver;
+      s1Id = h.s1;
+      try {
+        const m0 = h.post("first-turn");
+        (await h.driver.waitForTurn(h.s1, m0)).completeTurn("first-reply");
+        await flushMicrotasks();
+
+        h.ledger.renewSession(h.pmId);
+        await firstEntered;
+
+        // New user message arrives mid-summary -> immediately aborts summary, but waits until child exits.
+        const urgent = h.post("urgent-user-message");
+        await vi.waitFor(() => expect(abortObserved).toBe(true));
+        await flushMicrotasks();
+        expect(h.driver.isRunning(h.s1)).toBe(false);
+        expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(true);
+
+        // Handover child finishes exiting -> lease released -> s1 runs urgent message immediately!
+        allowChildExit.resolve();
+        const urgentTurn = await h.driver.waitForTurn(h.s1, urgent);
+        expect(overlapDetected).toBe(false);
+        expect(h.sessions()).toHaveLength(1);
+        urgentTurn.completeTurn("urgent-reply-on-s1");
+
+        // After urgent message finishes on s1, re-queued handover completes and switches to s2!
+        await vi.waitFor(() => {
+          expect(h.sessions()).toHaveLength(2);
+        });
+        expect(overlapDetected).toBe(false);
+        expect(writeCalls).toBe(2);
+        expect(h.ledger.getMessage(urgent)).toMatchObject({ sessionId: h.s1, status: "replied" });
+      } finally {
+        await h.close();
+      }
+    });
+
+    it("recovers cleanly on manual stop and on summary timeout without wedging s1", async () => {
+      let mode: "hang_for_stop" | "timeout" = "hang_for_stop";
+      let entered = deferred<void>();
+      const agyForker: SessionForker = {
+        id: "agy-same-session",
+        kind: "same_session",
+        fork: async (src) => ({ forkId: src.vendorSessionId }),
+        write: async (_src, _handle, _prompt, signal) => {
+          entered.resolve();
+          await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(new Error(mode)), { once: true });
+          });
+          return { text: "never", usage: USAGE };
+        },
+        remove: async () => {},
+      };
+      const h = createArmC1Harness(agyForker, { timeoutMs: 80 });
+      try {
+        // 1. Manual stop mid-summary releases s1 cleanly.
+        h.ledger.renewSession(h.pmId);
+        await entered.promise;
+        h.ledger.requestStop(h.conversationId);
+        await vi.waitFor(() => expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(false));
+        const afterStop = h.post("after-stop");
+        (await h.driver.waitForTurn(h.s1, afterStop)).completeTurn("still-works");
+        await flushMicrotasks();
+        expect(h.ledger.getMessage(afterStop)).toMatchObject({ sessionId: h.s1, status: "replied" });
+
+        // 2. Timeout mid-summary releases s1 cleanly and allows follow-up conversation.
+        mode = "timeout";
+        entered = deferred<void>();
+        h.ledger.renewSession(h.pmId);
+        await entered.promise;
+        await vi.waitFor(() => expect(h.runner.busy()).toBe(false));
+        expect(h.driver.isSessionExclusiveHeld?.(h.s1)).toBe(false);
+        const afterTimeout = h.post("after-timeout");
+        (await h.driver.waitForTurn(h.s1, afterTimeout)).completeTurn("still-works-2");
+        await flushMicrotasks();
+        expect(h.ledger.getMessage(afterTimeout)).toMatchObject({ sessionId: h.s1, status: "replied" });
+      } finally {
+        await h.close();
+      }
+    });
   });
 });

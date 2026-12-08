@@ -1,7 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
@@ -29,9 +28,9 @@ import {
   resolveAgyAcpModelValue,
 } from "../../agy/acp-config.ts";
 import {
-  buildAgyForkAcpArgs,
-  createAgyCopyForker,
-  resolveAgyForkAdditionalDirs,
+  buildAgyHandoverAcpArgs,
+  createAgyHandoverForker,
+  resolveAgyHandoverAdditionalDirs,
 } from "../../agy/handover.ts";
 import { writeAgyPromptRules } from "../../agy/rules.ts";
 import { buildThreadStartRequest, buildTurnStartRequest, readCodexLaunchConfig } from "../../codex/protocol.ts";
@@ -267,17 +266,6 @@ const CURSOR_MODEL_OPTION: SessionConfigOption = {
     { value: "composer-2.5[fast=true]", name: "Composer 2.5 Fast" },
   ],
 };
-
-function makeFakeAgyDb(root: string, id: string): string {
-  const convDir = join(root, "conversations");
-  mkdirSync(convDir, { recursive: true });
-  const file = join(convDir, `${id}.db`);
-  const db = new DatabaseSync(file);
-  db.exec("create table trajectory_meta (trajectory_id TEXT, cascade_id TEXT, trajectory_type INTEGER, source INTEGER)");
-  db.prepare("insert into trajectory_meta values (?, ?, 0, 0)").run("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", id);
-  db.close();
-  return file;
-}
 
 describe("ACP model fallback and agy handover acceptance tests (new behavior, fail before implementation)", () => {
   it("S1: resolveModelConfigDecision enforces listed-only choices, detects active values, and applies listed vendor fallback", () => {
@@ -593,18 +581,17 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
   });
 
   it.skipIf(process.platform === "win32")(
-    "S5: agy copy-fork handover runs over agy acp with plan mode, listed/unlisted model fallback, effort === null, and prompt-rules additionalDirectories",
+    "S5: agy same-session handover runs over agy acp without plan mode, rejects permissions with cancelled, preserves listed/unlisted model fallback, effort === null, and prompt-rules additionalDirectories",
     async () => {
-      expect(buildAgyForkAcpArgs()).toEqual(["acp", "--sandbox=false"]);
-      expect(buildAgyForkAcpArgs()).not.toContain("--dangerously-skip-permissions");
-      expect(buildAgyForkAcpArgs()).not.toContain("--model");
+      expect(buildAgyHandoverAcpArgs()).toEqual(["acp", "--sandbox=false"]);
+      expect(buildAgyHandoverAcpArgs()).not.toContain("--dangerously-skip-permissions");
+      expect(buildAgyHandoverAcpArgs()).not.toContain("--model");
 
       const root = tempDir("acp-fallback-s5-");
-      const agyRoot = join(root, "antigravity-cli");
       const cwd = join(root, "zzz-repo");
       const extraDir = join(root, "aaa-extra");
       const launchDir = join(root, "launch");
-      for (const dir of [agyRoot, cwd, extraDir, launchDir]) mkdirSync(dir, { recursive: true });
+      for (const dir of [cwd, extraDir, launchDir]) mkdirSync(dir, { recursive: true });
 
       const promptFile = join(launchDir, "prompt.md");
       writeFileSync(promptFile, "Original PM rules.\n", "utf8");
@@ -612,10 +599,9 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
       writeFileSync(promptFile, "Edited later; must not overwrite rulesDir.\n", "utf8");
 
       const srcId = "11111111-2222-4333-8444-555555555555";
-      makeFakeAgyDb(agyRoot, srcId);
       const wrapper = makeFakeAcpWrapper(root);
 
-      const forker = createAgyCopyForker({ root: agyRoot });
+      const forker = createAgyHandoverForker();
       const signal = new AbortController().signal;
 
       for (const scenario of [
@@ -638,11 +624,12 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
           },
           signal,
         );
+        expect(handle.forkId).toBe(srcId);
         const { logFile, env } = makeFakeAcpEnv(runDir, {
           resumeCapability: true,
           additionalDirectoriesCapability: true,
           omitModes: true,
-          knownSessions: [handle.forkId],
+          knownSessions: [srcId],
           rejectUnlistedConfigValues: true,
           initialConfigOptions: AGY_REAL_OPTIONS_WITHOUT_NEON,
           configOptionsByModel: AGY_POST_SWITCH_BY_MODEL,
@@ -682,12 +669,14 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
         const entries = readJsonLog<FakeAcpLogEntry>(logFile);
         const resumeEntry = entries.find((e) => e.event === "session/resume");
         expect(resumeEntry?.params).toMatchObject({
-          sessionId: handle.forkId,
+          sessionId: srcId,
           cwd,
           additionalDirectories: [extraDir, rulesDir],
         });
         const setOpts = entries.filter((e) => e.event === "session/set_config_option");
-        expect(setOpts).toContainEqual(expect.objectContaining({ configId: "mode", value: "plan" }));
+        expect(setOpts.some((e) => e.configId === "mode")).toBe(false);
+        expect(entries.some((e) => e.event === "session/set_mode")).toBe(false);
+        expect(entries.find((e) => e.event === "permission_outcome")?.outcome).toEqual({ outcome: "cancelled" });
         if (scenario.expectModelRpc === null) {
           expect(setOpts.some((e) => e.configId === "model")).toBe(false);
         } else {
@@ -809,7 +798,7 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
     expect((await collector.waitForTurnEnd(1)).ok).toBe(true);
   });
 
-  it("S10: cross-platform resolveAgyForkAdditionalDirs deduplicates POSIX and Windows paths and omits cwd", () => {
+  it("S10: cross-platform resolveAgyHandoverAdditionalDirs deduplicates POSIX and Windows paths and omits cwd", () => {
     const winSrc: ForkSource = {
       sessionId: 1 as SessionId,
       vendor: "agy",
@@ -821,7 +810,7 @@ describe("ACP model fallback and agy handover acceptance tests (new behavior, fa
       effort: null,
       launch: { promptFile: "", env: {}, fingerprint: "fp" },
     };
-    expect(resolveAgyForkAdditionalDirs(winSrc)).toEqual(["C:\\Users\\alice\\extra\\"]);
+    expect(resolveAgyHandoverAdditionalDirs(winSrc)).toEqual(["C:\\Users\\alice\\extra\\"]);
   });
 });
 

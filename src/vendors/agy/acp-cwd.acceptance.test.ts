@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RequestPermissionRequest, SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
@@ -35,7 +34,7 @@ import {
   normalizeAgyAcpModelAndEffort,
 } from "./acp-config.ts";
 import { agyChecklistFromStep } from "./checklist.ts";
-import { createAgyCopyForker } from "./handover.ts";
+import { createAgyHandoverForker } from "./handover.ts";
 import { agyReadonlySandboxInput } from "./readonly.ts";
 import { agyRuleBudgetWarning, writeAgyPromptRules } from "./rules.ts";
 import agySpec from "./spec.ts";
@@ -510,17 +509,16 @@ describe("Unchanged-rule regression tests (must pass before and after implementa
     expect(input.writableDirs.some((d) => d.endsWith(".gemini/antigravity-cli/conversations"))).toBe(true);
   });
 
-  it("R4: createAgyCopyForker keeps copying Antigravity conversation SQLite databases with rewritten UUIDs", async () => {
+  it("R4: createAgyHandoverForker reuses the original vendorSessionId without cloning or deleting Antigravity SQLite files", async () => {
     const root = tempDir("agy-reg-r4-");
     const srcId = "11111111-2222-4333-8444-555555555555";
-    const oldTraj = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-    mkdirSync(join(root, "conversations"), { recursive: true });
-    const db = new DatabaseSync(join(root, "conversations", `${srcId}.db`));
-    db.exec("create table trajectory_meta (trajectory_id TEXT, cascade_id TEXT)");
-    db.prepare("insert into trajectory_meta values (?, ?)").run(oldTraj, srcId);
-    db.close();
+    const convDir = join(root, "conversations");
+    mkdirSync(convDir, { recursive: true });
+    const origDb = join(convDir, `${srcId}.db`);
+    writeFileSync(origDb, "original-db-bytes", "utf8");
 
-    const forker = createAgyCopyForker({ root });
+    const forker = createAgyHandoverForker();
+    expect(forker.kind).toBe("same_session");
     const handle = await forker.fork(
       {
         sessionId: 1,
@@ -535,10 +533,10 @@ describe("Unchanged-rule regression tests (must pass before and after implementa
       },
       new AbortController().signal,
     );
-    expect(handle.forkId).not.toBe(srcId);
-    expect(existsSync(join(root, "conversations", `${handle.forkId}.db`))).toBe(true);
+    expect(handle.forkId).toBe(srcId);
+    expect(existsSync(origDb)).toBe(true);
     await forker.remove(handle);
-    expect(existsSync(join(root, "conversations", `${handle.forkId}.db`))).toBe(false);
+    expect(readFileSync(origDb, "utf8")).toBe("original-db-bytes");
   });
 
   it("R5: all eight vendors are registered and non-agy launch builders keep prompt/skills separate from cwd", () => {

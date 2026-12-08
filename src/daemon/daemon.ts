@@ -241,6 +241,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     }
   };
   let closing = false;
+  let ledgerClosed = false;
   const closingController = new AbortController();
   const shutdown = async () => {
     closing = true;
@@ -313,6 +314,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         }
       });
     }
+    ledgerClosed = true;
     for (const off of parts.unsubscribe.splice(0)) off();
     if (closingReload) await closingReload;
     if (closingQuota) await closingQuota;
@@ -443,10 +445,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       findTranscript: (ref) => vendorTranscriptPath(ref),
       skillFiles: createSkillFiles({ launchDir: paths.launchDir, userHome: options.userHome, env }),
       ...(options.autoRenew ? { autoRenew: options.autoRenew } : {}),
-      onHandoverClaimable: () => parts.handoverRunner?.wake(),
+      onHandoverClaimable: () => { if (!closing) parts.handoverRunner?.wake(); },
+      onHandoverAbort: (id) => { if (!closing) parts.handoverRunner?.abort(id); },
       onCatalogClaimable: () => parts.catalogRunner?.wake(),
       onStopSettled: () => { if (!closing) parts.executor?.wake(); },
       isSessionBusy: (id) => parts.driver?.isBusy?.(id) ?? false,
+      isSessionExclusiveHeld: (id) => parts.driver?.isSessionExclusiveHeld?.(id) ?? false,
       log,
     });
     parts.ledger = ledger;
@@ -675,13 +679,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     runAutoRenew();
     parts.autoRenew = setInterval(runAutoRenew, AUTO_RENEW_TICK_MS);
     const handoverRunner = createHandoverRunner({
-      ledger,
-      prepareLaunch,
-      executablePaths: dynamicExecutablePaths,
-      pmMemoryDir,
-      roleMemoryDir,
-      activeRoleIdsForPm: ledger.activeRoleIdsForPm,
-      log,
+      ledger, prepareLaunch, executablePaths: dynamicExecutablePaths, pmMemoryDir, roleMemoryDir,
+      activeRoleIdsForPm: ledger.activeRoleIdsForPm, canTouchLedger: () => !ledgerClosed, log,
+      acquireSessionExclusive: (id) => driver.acquireSessionExclusive?.(id) ?? Promise.resolve(() => {}),
+      onSessionExclusiveReleased: (id) => { if (!closing) { parts.executor?.wake(); ledger.onSessionQuiescent?.(id); } },
     });
     parts.handoverRunner = handoverRunner;
     handoverRunner.start();

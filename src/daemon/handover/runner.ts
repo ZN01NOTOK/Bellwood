@@ -1,7 +1,7 @@
-import type { AgentSessionRow, PmId } from "../../shared/domain.ts";
+import type { AgentSessionRow, PmId, SessionId } from "../../shared/domain.ts";
 import type { LaunchFiles } from "../../shared/driver.ts";
 import type { WorkerRoleId } from "../../shared/memory.ts";
-import type { ForkHandle, HandoverCleanJob, HandoverFailure, HandoverJob, LedgerHandoverWork } from "../../shared/handover.ts";
+import type { ForkHandle, HandoverCleanJob, HandoverFailure, HandoverId, HandoverJob, LedgerHandoverWork } from "../../shared/handover.ts";
 import { AUTO_RENEW_TICK_MS, HANDOVER_CONCURRENCY, HANDOVER_TIMEOUT_MS } from "../../shared/limits.ts";
 import { LOG_PREFIX } from "../../shared/names.ts";
 import { isAgentVendor, type AgentVendor } from "../../shared/vendors.ts";
@@ -22,17 +22,26 @@ export interface HandoverRunnerOptions {
   pmMemoryDir?: string;
   roleMemoryDir?: string;
   activeRoleIdsForPm?: (pmId: PmId) => readonly WorkerRoleId[];
+  acquireSessionExclusive?: (sessionId: SessionId) => Promise<(() => void) | null>;
+  onSessionExclusiveReleased?: (sessionId: SessionId) => void;
+  canTouchLedger?: () => boolean;
 }
 
 export interface HandoverRunner {
   start(): void;
   /** Never claim inside the caller's stack because the ledger may be mid-transaction; bursts are coalesced. */
   wake(): void;
+  /** Aborts an active handover job without reporting a separate failure back to the ledger. */
+  abort(handoverId: HandoverId): void;
   stop(): Promise<void>;
   busy(): boolean;
 }
 
-type AbortReason = "timeout" | "shutdown";
+type AbortReason = "timeout" | "shutdown" | "cancelled";
+
+class SessionExclusiveBusyError extends Error {
+  override name = "SessionExclusiveBusyError";
+}
 
 interface Running {
   controller: AbortController;
@@ -61,6 +70,7 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
   const concurrency = options.concurrency ?? HANDOVER_CONCURRENCY;
   const timeoutMs = options.timeoutMs ?? HANDOVER_TIMEOUT_MS;
   const tickMs = options.tickMs ?? AUTO_RENEW_TICK_MS;
+  const canTouchLedger = options.canTouchLedger ?? (() => true);
 
   let started = false;
   let stopping = false;
@@ -68,7 +78,7 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
   let tick: NodeJS.Timeout | undefined;
   let stopped: Promise<void> | undefined;
   let active = 0;
-  const running = new Set<Running>();
+  const running = new Map<HandoverId, Running>();
   const tasks = new Set<Promise<void>>();
 
   const track = (task: Promise<void>) => {
@@ -103,19 +113,23 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
 
   const clean = async (handoverId: number, forker: SessionForker, handle: ForkHandle) => {
     const removed = await attempt(`清理 #${handoverId} 复制出来的会话`, () => forker.remove(handle));
-    if (removed) await attempt(`报 #${handoverId} 清完`, () => ledger.handoverCleaned(handoverId));
+    if (removed && canTouchLedger()) await attempt(`报 #${handoverId} 清完`, () => ledger.handoverCleaned(handoverId));
   };
 
   const forkFirst = async (
     forkers: readonly SessionForker[],
     src: ReturnType<typeof forkSourceOf>,
     signal: AbortSignal,
+    acquireExclusive: () => Promise<void>,
+    releaseExclusive: () => void,
   ): Promise<{ forker: SessionForker; handle: ForkHandle } | { unsupported: string }> => {
     const reasons: string[] = [];
     for (const forker of forkers) {
+      if (forker.kind === "same_session") await acquireExclusive();
       try {
         return { forker, handle: await abortable(forker.fork(src, signal), signal) };
       } catch (error) {
+        if (forker.kind === "same_session") releaseExclusive();
         if (!(error instanceof ForkUnsupportedError)) throw error;
         reasons.push(`${forker.id}：${error.message}`);
       }
@@ -127,6 +141,33 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
     const { handoverId } = job;
     const { signal } = run.controller;
     let copy: { forker: SessionForker; handle: ForkHandle } | null = null;
+    let releaseExclusive: (() => void) | null = null;
+    const release = () => {
+      if (releaseExclusive === null) return;
+      const fn = releaseExclusive;
+      releaseExclusive = null;
+      try {
+        fn();
+      } catch (error) {
+        log(`${LOG_PREFIX} 后台写交接：释放 #${handoverId} 会话独占锁出错：${messageOf(error)}`);
+      }
+      try {
+        options.onSessionExclusiveReleased?.(job.session.id);
+      } catch (error) {
+        log(`${LOG_PREFIX} 后台写交接：通知 #${handoverId} 释放会话出错：${messageOf(error)}`);
+      }
+    };
+    const acquire = async () => {
+      if (!options.acquireSessionExclusive) return;
+      if (signal.aborted) throw new Error("aborted");
+      const acquired = await options.acquireSessionExclusive(job.session.id);
+      if (acquired === null) throw new SessionExclusiveBusyError();
+      releaseExclusive = acquired;
+      if (signal.aborted) {
+        release();
+        throw new Error("aborted");
+      }
+    };
     try {
       const roleIds = job.session.role === "pm" && job.session.pmId !== null ? options.activeRoleIdsForPm?.(job.session.pmId) : undefined;
       const sessionWithMemory = withMemoryAddDirs(job.session, options.pmMemoryDir, {
@@ -137,22 +178,40 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
       const rawExe = isAgentVendor(vendor) ? executablePaths[vendor] : "";
       const resolvedExe = typeof rawExe === "function" ? rawExe() : rawExe;
       const src = forkSourceOf(sessionWithMemory, await abortable(prepareLaunch(sessionWithMemory), signal), resolvedExe);
-      const forked = await forkFirst(registry[src.vendor], src, signal);
+      const forked = await forkFirst(registry[src.vendor], src, signal, acquire, release);
       if ("unsupported" in forked) {
-        await attempt(`报 #${handoverId} 不支持`, () => ledger.handoverFailed(handoverId, { kind: "unsupported", detail: forked.unsupported }));
+        release();
+        if (canTouchLedger()) await attempt(`报 #${handoverId} 不支持`, () => ledger.handoverFailed(handoverId, { kind: "unsupported", detail: forked.unsupported }));
         return;
       }
       copy = forked;
       const { forker, handle } = forked;
+      if (signal.aborted) throw new Error("aborted");
+      if (!canTouchLedger()) return;
       if (!report(`报 #${handoverId} 复制好`, () => ledger.handoverForked(handoverId, { kind: forker.kind, ref: { forker: forker.id, handle } }))) return;
       const result = await forker.write(src, handle, job.prompt, signal);
       if (signal.aborted) throw new Error("aborted");
+      if (!canTouchLedger()) return;
       report(`报 #${handoverId} 写好`, () => ledger.handoverWritten(handoverId, result));
+      release();
     } catch (error) {
-      const failure: HandoverFailure = error instanceof ForkUnsupportedError && copy === null ? { kind: "unsupported", detail: error.message } : failureOf(error, run);
-      await attempt(`报 #${handoverId} 失败`, () => ledger.handoverFailed(handoverId, failure));
+      if (run.reason !== "cancelled" && canTouchLedger()) {
+        const failure: HandoverFailure =
+          error instanceof SessionExclusiveBusyError
+            ? { kind: "busy", detail: "原会话正忙，暂缓交接" }
+            : error instanceof ForkUnsupportedError && (copy === null || copy.forker.kind === "same_session")
+              ? { kind: "unsupported", detail: error.message }
+              : failureOf(error, run);
+        try {
+          ledger.handoverFailed(handoverId, failure);
+        } catch (reportError) {
+          log(`${LOG_PREFIX} 后台写交接：报 #${handoverId} 失败出错：${messageOf(reportError)}`);
+        }
+      }
+      release();
     } finally {
-      if (copy) await clean(handoverId, copy.forker, copy.handle);
+      release();
+      if (copy && canTouchLedger()) await clean(handoverId, copy.forker, copy.handle);
     }
   };
 
@@ -167,13 +226,13 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
         controller.abort(new Error(reason));
       },
     };
-    running.add(run);
+    running.set(job.handoverId, run);
     const timer = setTimeout(() => run.abort("timeout"), timeoutMs);
     active++;
     track(
       runJob(job, run).finally(() => {
         clearTimeout(timer);
-        running.delete(run);
+        running.delete(job.handoverId);
         active--;
         pump();
       }),
@@ -181,7 +240,7 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
   };
 
   const pump = () => {
-    while (!stopping && active < concurrency) {
+    while (!stopping && canTouchLedger() && active < concurrency) {
       let job: HandoverJob | null;
       try {
         job = ledger.claimHandover();
@@ -195,10 +254,11 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
   };
 
   const cleanLeftovers = async () => {
+    if (!canTouchLedger()) return;
     let jobs: HandoverCleanJob[] = [];
     if (!(await attempt("查没清掉的复制会话", () => (jobs = ledger.uncleanedHandovers())))) return;
     for (const { handoverId, vendor, ref } of jobs) {
-      if (stopping) return;
+      if (stopping || !canTouchLedger()) return;
       const forker = findForker(registry, vendor, ref.forker);
       if (!forker) {
         log(`${LOG_PREFIX} 后台写交接：#${handoverId} 的复制办法 ${vendor}/${ref.forker} 已不在清单里，没法清理，按清完记`);
@@ -228,11 +288,14 @@ export function createHandoverRunner(options: HandoverRunnerOptions): HandoverRu
         pump();
       });
     },
+    abort(handoverId: HandoverId) {
+      running.get(handoverId)?.abort("cancelled");
+    },
     stop() {
       stopped ??= (async () => {
         stopping = true;
         if (tick) clearInterval(tick);
-        for (const run of running) run.abort("shutdown");
+        for (const run of running.values()) run.abort("shutdown");
         await Promise.allSettled([...tasks]);
       })();
       return stopped;

@@ -141,6 +141,7 @@ export interface BaseSessionState<TProc extends BaseProc<any>, TBatch extends Ba
   killedNote: string | null;
   ended: boolean;
   ending: Promise<void> | null;
+  exclusiveHeld: boolean;
   settleWaiters: Array<() => void>;
   /** Persist resume versus fresh only after a successful start, in case the chosen launch args were wrong. */
   resumeHint: boolean | null;
@@ -182,6 +183,7 @@ export function createBaseSessionState<TProc extends BaseProc<any>, TBatch exten
     killedNote: null,
     ended: false,
     ending: null,
+    exclusiveHeld: false,
     settleWaiters: [],
     resumeHint: null,
     starting: null,

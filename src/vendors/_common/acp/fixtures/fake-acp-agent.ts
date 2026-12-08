@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
@@ -196,6 +196,60 @@ function saveSession(sessionId: string, data: Record<string, unknown>): void {
   } catch {
   }
 }
+
+const claimedSessionIds = new Set<string>();
+
+function activePidFile(sessionId: string): string | null {
+  if (!stateDir) return null;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+  } catch {
+    return null;
+  }
+  return join(stateDir, `active-${encodeURIComponent(sessionId)}.pid`);
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function claimActiveSession(sessionId: string): void {
+  const file = activePidFile(sessionId);
+  if (!file) return;
+  try {
+    if (existsSync(file)) {
+      const otherPid = Number(readFileSync(file, "utf8").trim());
+      if (otherPid !== process.pid && isPidAlive(otherPid)) {
+        writeLog({ event: "concurrent_session_violation", sessionId, otherPid });
+      }
+    }
+    writeFileSync(file, String(process.pid), "utf8");
+    claimedSessionIds.add(sessionId);
+  } catch {
+  }
+}
+
+function releaseActiveSession(sessionId: string): void {
+  claimedSessionIds.delete(sessionId);
+  const file = activePidFile(sessionId);
+  if (!file) return;
+  try {
+    if (existsSync(file) && Number(readFileSync(file, "utf8").trim()) === process.pid) {
+      rmSync(file, { force: true });
+    }
+  } catch {
+  }
+}
+
+process.on("exit", () => {
+  for (const sid of [...claimedSessionIds]) releaseActiveSession(sid);
+});
 
 function nextTurnIndex(sessionId: string): number {
   const key = script.globalTurnCounter ? "global" : sessionId;
@@ -699,6 +753,7 @@ const app = agent({ name: "fake-acp-agent" })
     }
     const sessionId = `fake-sess-${process.pid}-${sessionSeq}`;
     saveSession(sessionId, { cwd: ctx.params.cwd, createdAt: Date.now() });
+    claimActiveSession(sessionId);
     writeLog({ event: "session/new", sessionId, params: ctx.params });
 
     if (script.commandsOnSessionStart) {
@@ -733,6 +788,7 @@ const app = agent({ name: "fake-acp-agent" })
     if (script.loadNotFound || !hasSavedSession(sessionId)) {
       throw new RequestError(-32002, `Resource not found: session ${sessionId}`);
     }
+    claimActiveSession(sessionId);
 
     const replay = script.replayOnLoad;
     if (replay) {
@@ -808,12 +864,14 @@ const app = agent({ name: "fake-acp-agent" })
     if (script.resumeNotFound || !hasSavedSession(sessionId)) {
       throw new RequestError(-32002, `Resource not found: session ${sessionId}`);
     }
+    claimActiveSession(sessionId);
     return {
       ...(script.omitModes ? {} : { modes: currentModes }),
       configOptions: currentConfigOptions,
     };
   })
   .onRequest(methods.agent.session.close, async (ctx) => {
+    releaseActiveSession(ctx.params.sessionId);
     writeLog({ event: "session/close", sessionId: ctx.params.sessionId });
     return {};
   })

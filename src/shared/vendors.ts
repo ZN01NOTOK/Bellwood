@@ -365,6 +365,10 @@ export function handoverMaxSingleMessageBytesOf(vendor: string): number {
   return (isAgentVendor(vendor) ? SPECS[vendor].handover?.maxSingleMessageBytes : undefined) ?? DEFAULT_HANDOVER_MAX_SINGLE_MESSAGE_BYTES;
 }
 
+export function handoverExclusiveSessionOf(vendor: string): boolean {
+  return isAgentVendor(vendor) && SPECS[vendor].handover?.exclusiveSession === true;
+}
+
 export const VENDOR_AVAILABILITIES = ["available", "not_installed", "signed_out", "unknown"] as const;
 export type VendorAvailability = (typeof VENDOR_AVAILABILITIES)[number];
 

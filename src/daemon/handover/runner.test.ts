@@ -702,4 +702,172 @@ describe("handover runner", () => {
       expect(f.calls).toContain("cleaned:1");
     });
   });
+
+  describe("same_session 原会话独占租约、外部中止与关机边界", () => {
+    it("same_session 在 fork/write/handoverWritten 期间持有独占租约，完成后释放并触发回调；native 不申请租约", async () => {
+      const f = fakeLedger([job(1, { vendor: "agy" }), job(2, { vendor: "claude" })]);
+      const leaseEvents: string[] = [];
+      const acquireSessionExclusive = vi.fn(async (sessionId: number) => {
+        leaseEvents.push(`acquire:${sessionId}`);
+        return () => {
+          leaseEvents.push(`release:${sessionId}`);
+        };
+      });
+      const onSessionExclusiveReleased = vi.fn((sessionId: number) => {
+        leaseEvents.push(`released-cb:${sessionId}`);
+      });
+      const agyForker = fakeForker(f.calls, {
+        id: "agy-same-session",
+        kind: "same_session",
+        write: async (src, handle, prompt) => {
+          f.calls.push("write:agy-same-session");
+          leaseEvents.push(`in-write:${src.sessionId}:${handle.forkId}`);
+          return { text: `交接 ${prompt}`, usage: USAGE };
+        },
+      });
+      const claudeForker = fakeForker(f.calls, { id: "claude-native", kind: "native" });
+      f.ledger.handoverWritten = vi.fn((id, result) => {
+        f.calls.push(`written:${id}`);
+        leaseEvents.push(`in-written:${id}`);
+        f.written.push({ id, ...result });
+      });
+      const { runner } = make(f.ledger, registryOf([claudeForker], { agy: [agyForker] }), {
+        concurrency: 1,
+        acquireSessionExclusive,
+        onSessionExclusiveReleased,
+      });
+      runner.wake();
+      await until(() => f.calls.includes("cleaned:1") && f.calls.includes("cleaned:2"));
+
+      expect(acquireSessionExclusive).toHaveBeenCalledTimes(1);
+      expect(acquireSessionExclusive).toHaveBeenCalledWith(101);
+      expect(leaseEvents).toEqual([
+        "acquire:101",
+        "in-write:101:f-101",
+        "in-written:1",
+        "release:101",
+        "released-cb:101",
+        "in-written:2",
+      ]);
+    });
+
+    it("acquireSessionExclusive 返回 null（会话已忙）：报 busy 不计重试预算、不调 fork/write", async () => {
+      const f = fakeLedger([job(1, { vendor: "agy" })]);
+      const agyForker = fakeForker(f.calls, { id: "agy-same-session", kind: "same_session" });
+      const { runner } = make(f.ledger, registryOf([], { agy: [agyForker] }), {
+        acquireSessionExclusive: vi.fn(async () => null),
+      });
+      runner.wake();
+      await until(() => f.failed.length === 1);
+      expect(f.failed[0]).toEqual({ id: 1, failure: { kind: "busy", detail: expect.any(String) } });
+      expect(agyForker.fork).not.toHaveBeenCalled();
+      expect(agyForker.write).not.toHaveBeenCalled();
+    });
+
+    it("runner.abort(handoverId) 在 write 期间触发：中止 signal、等子进程收尾后再释放租约且不再报 handoverFailed", async () => {
+      const f = fakeLedger([job(1, { vendor: "agy" })]);
+      const events: string[] = [];
+      let finishWrite!: () => void;
+      const agyForker = fakeForker(f.calls, {
+        id: "agy-same-session",
+        kind: "same_session",
+        write: (_s, _h, _p, signal) =>
+          new Promise<ForkWriteResult>((_resolve, reject) => {
+            events.push("write-started");
+            signal.addEventListener("abort", () => {
+              events.push("signal-aborted");
+              finishWrite = () => {
+                events.push("child-exited");
+                reject(new Error("aborted"));
+              };
+            }, { once: true });
+          }),
+      });
+      const { runner } = make(f.ledger, registryOf([], { agy: [agyForker] }), {
+        acquireSessionExclusive: async () => () => events.push("lease-released"),
+        onSessionExclusiveReleased: () => events.push("released-cb"),
+      });
+      runner.wake();
+      await until(() => events.includes("write-started"));
+
+      runner.abort(1);
+      await until(() => events.includes("signal-aborted"));
+      expect(events).not.toContain("lease-released");
+
+      finishWrite();
+      await until(() => events.includes("released-cb"));
+      expect(events).toEqual(["write-started", "signal-aborted", "child-exited", "lease-released", "released-cb"]);
+      expect(f.failed).toEqual([]);
+      expect(f.written).toEqual([]);
+    });
+
+    it("runner.abort(handoverId) 在 acquireSessionExclusive 等待退出期间触发：等退完后立刻释放租约且不调用 write", async () => {
+      const f = fakeLedger([job(1, { vendor: "agy" })]);
+      const events: string[] = [];
+      let resolveAcquire!: (release: () => void) => void;
+      const agyForker = fakeForker(f.calls, { id: "agy-same-session", kind: "same_session" });
+      const { runner } = make(f.ledger, registryOf([], { agy: [agyForker] }), {
+        acquireSessionExclusive: () =>
+          new Promise<(() => void) | null>((resolve) => {
+            events.push("acquire-waiting");
+            resolveAcquire = resolve;
+          }),
+        onSessionExclusiveReleased: () => events.push("released-cb"),
+      });
+      runner.wake();
+      await until(() => events.includes("acquire-waiting"));
+
+      runner.abort(1);
+      resolveAcquire(() => events.push("lease-released"));
+      await until(() => events.includes("released-cb"));
+      expect(events).toEqual(["acquire-waiting", "lease-released", "released-cb"]);
+      expect(agyForker.write).not.toHaveBeenCalled();
+      expect(f.failed).toEqual([]);
+    });
+
+    it("same_session 的 write 抛 ForkUnsupportedError：报 unsupported 退回兜底并释放租约", async () => {
+      const f = fakeLedger([job(1, { vendor: "agy" })]);
+      let released = false;
+      const agyForker = fakeForker(f.calls, {
+        id: "agy-same-session",
+        kind: "same_session",
+        write: async () => {
+          throw new ForkUnsupportedError("会话库不存在");
+        },
+      });
+      const { runner } = make(f.ledger, registryOf([], { agy: [agyForker] }), {
+        acquireSessionExclusive: async () => () => { released = true; },
+      });
+      runner.wake();
+      await until(() => f.failed.length === 1 && released);
+      expect(f.failed[0]).toEqual({ id: 1, failure: { kind: "unsupported", detail: "会话库不存在" } });
+    });
+
+    it("canTouchLedger 返回 false 时，await 之后不再调用账本但照常释放独占租约", async () => {
+      const f = fakeLedger([job(1, { vendor: "agy" })]);
+      let allowLedger = true;
+      let released = false;
+      let finishWrite!: () => void;
+      const agyForker = fakeForker(f.calls, {
+        id: "agy-same-session",
+        kind: "same_session",
+        write: () =>
+          new Promise<ForkWriteResult>((resolve) => {
+            finishWrite = () => resolve({ text: "总结", usage: USAGE });
+          }),
+      });
+      const { runner } = make(f.ledger, registryOf([], { agy: [agyForker] }), {
+        acquireSessionExclusive: async () => () => { released = true; },
+        canTouchLedger: () => allowLedger,
+      });
+      runner.wake();
+      await until(() => finishWrite !== undefined);
+      allowLedger = false;
+      finishWrite();
+      await until(() => released);
+      expect(f.written).toEqual([]);
+      expect(f.failed).toEqual([]);
+      expect(f.ledger.handoverCleaned).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -129,7 +129,7 @@ export default defineVendor({
     // agy runs Claude and GPT models, so its errors often name other vendors' models.
     rawHintPriority: 2,
   },
-  handover: { transcriptPortable: false, maxSingleMessageBytes: AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES },
+  handover: { transcriptPortable: false, maxSingleMessageBytes: AGY_HANDOVER_MAX_SINGLE_MESSAGE_BYTES, exclusiveSession: true },
   tools: {
     actions: {
       run_command: "command",

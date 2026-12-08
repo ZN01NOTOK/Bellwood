@@ -125,10 +125,10 @@ describe.each(AGENT_VENDORS)("厂商契约（守护进程侧）：%s", (id) => {
     }
   });
 
-  it("S9 本家 forker 都有非空 id、kind 是 native 或 copy", () => {
+  it("S9 本家 forker 都有非空 id、kind 是 native / copy / same_session", () => {
     for (const f of FORKERS[id]) {
       expect(f.id).toMatch(/\S/);
-      expect(["native", "copy"]).toContain(f.kind);
+      expect(["native", "copy", "same_session"]).toContain(f.kind);
     }
   });
 

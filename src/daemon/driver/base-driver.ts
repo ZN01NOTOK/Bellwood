@@ -66,6 +66,7 @@ import { spawnOwnedProcess } from "../platform/index.ts";
 import { trackChild } from "../process-ledger.ts";
 import { takeSessionPreamble, type PreambleTaken } from "./session-preamble.ts";
 import { consumePreWriteStop, coordinateSessionInterrupt } from "./stop-coordination.ts";
+import { acquireDriverSessionExclusive } from "./session-exclusive.ts";
 import { dropUserEntries, untakenReleaseEvents, type UntakenReleaseCause } from "./stop-untaken.ts";
 import { clearKillTimer, errorMessage, launchChanged, shouldRetireProcessAfterTurn, takePendingBatch, within, type BaseBatch, type BaseProc, type BaseSessionState, type BatchNotes, type ClosingReason, type DriverHealthSnapshot, type PendingBatchParts, type PendingEntry, type StartupOutcome } from "./driver-helpers.ts";
 
@@ -199,9 +200,16 @@ export abstract class BaseSessionDriver<
     }
   }
 
-  invalidateVendorAuth(vendor: AgentVendor): void {
-    if (vendor === this.vendor) this.invalidateAuth();
+  isSessionExclusiveHeld(sessionId: SessionId): boolean { return this.sessions.get(sessionId)?.exclusiveHeld === true; }
+  acquireSessionExclusive(sessionId: SessionId): Promise<(() => void) | null> {
+    if (this.shuttingDown) return Promise.resolve(null);
+    return acquireDriverSessionExclusive<TProc, TBatch, TState>(this.state(sessionId), {
+      isShuttingDown: () => this.shuttingDown, isBusy: (s) => this.busy(s), hasPendingTurn: (s) => this.hasPendingTurn(s),
+      clearIdleTimer: (s) => this.clearTimer(s, "idleTimer"), closeStdin: (s, p, r) => this.closeStdin(s, p, r),
+      settled: (s) => this.settled(s), pumpAfterRelease: (s) => { void this.pump(s).catch((e: unknown) => this.logSession(s.id, `post-exclusive pump failed: ${errorMessage(e)}`)); },
+    });
   }
+  invalidateVendorAuth(vendor: AgentVendor): void { if (vendor === this.vendor) this.invalidateAuth(); }
 
   async start(sessionId: SessionId): Promise<void> {
     this.assertRunning();
@@ -210,6 +218,7 @@ export abstract class BaseSessionDriver<
     for (;;) {
       if (st.starting) return st.starting;
       this.assertNotEnded(st);
+      if (st.exclusiveHeld) { await new Promise<void>((r) => st.settleWaiters.push(r)); this.assertRunning(); continue; }
       const proc = st.proc;
       if (proc?.closing) {
         await proc.exited;
@@ -251,15 +260,10 @@ export abstract class BaseSessionDriver<
 
   async #finishEnd(st: TState): Promise<void> {
     for (;;) {
-      if (st.starting) {
-        await st.starting.catch(() => {});
-        continue;
-      }
+      if (st.starting) { await st.starting.catch(() => {}); continue; }
+      if (st.exclusiveHeld && !this.shuttingDown) { await new Promise<void>((r) => st.settleWaiters.push(r)); continue; }
       const proc = st.proc;
-      if (proc && this.busy(st) && !proc.closing) {
-        await new Promise<void>((resolve) => st.settleWaiters.push(resolve));
-        continue;
-      }
+      if (proc && this.busy(st) && !proc.closing) { await new Promise<void>((r) => st.settleWaiters.push(r)); continue; }
       break;
     }
     const proc = st.proc;
@@ -279,6 +283,7 @@ export abstract class BaseSessionDriver<
     this.shuttingDown = true;
     const procs: TProc[] = [];
     for (const st of this.sessions.values()) {
+      for (const w of st.settleWaiters.splice(0)) w();
       this.clearTimer(st, "idleTimer");
       this.clearTimer(st, "interruptTimer");
       const proc = st.proc;
@@ -523,7 +528,7 @@ export abstract class BaseSessionDriver<
       for (;;) {
         this.assertRunning();
         this.assertNotEnded(st);
-        if (st.starting) return;
+        if (st.starting || st.exclusiveHeld) return;
         const proc = st.proc;
         if (proc?.closing) {
           await proc.exited;
@@ -732,7 +737,7 @@ export abstract class BaseSessionDriver<
   }
 
   #notifyIfQuiescent(st: TState): void {
-    if (this.shuttingDown || st.ended || this.isBusy(st.id)) return;
+    if (this.shuttingDown || st.ended || st.exclusiveHeld || this.isBusy(st.id)) return;
     try {
       this.opts.onSessionQuiescent?.(st.id);
     } catch (error) {
@@ -1044,35 +1049,15 @@ export abstract class BaseSessionDriver<
     this.#health.set(sessionId, { healthy: true, lastError: prev?.lastError ?? null });
   }
 
-  getHealth(sessionId: SessionId): DriverHealthSnapshot {
-    return this.#health.get(sessionId) ?? { healthy: true, lastError: null };
-  }
-
-  protected log(line: string): void {
-    this.opts.log(this.redactText(line));
-  }
-
-  protected logSession(sessionId: SessionId, detail: string): void {
-    this.opts.log(`[driver] session ${sessionId}: ${this.redactText(detail)}`);
-  }
-
-  protected resolveInterrupt(st: TState): void {
-    for (const w of st.interruptWaiters.splice(0)) w();
-  }
-
-  protected invalidInput(st: TState, problem: string, messageIds: MessageId[]): void {
-    this.reportError(st.id, "invalid_input", `invalid_input: ${problem}`, messageIds);
-  }
-
+  getHealth(sessionId: SessionId): DriverHealthSnapshot { return this.#health.get(sessionId) ?? { healthy: true, lastError: null }; }
+  protected log(line: string): void { this.opts.log(this.redactText(line)); }
+  protected logSession(sessionId: SessionId, detail: string): void { this.opts.log(`[driver] session ${sessionId}: ${this.redactText(detail)}`); }
+  protected resolveInterrupt(st: TState): void { for (const w of st.interruptWaiters.splice(0)) w(); }
+  protected invalidInput(st: TState, problem: string, messageIds: MessageId[]): void { this.reportError(st.id, "invalid_input", `invalid_input: ${problem}`, messageIds); }
   protected forceKillProc(st: TState, proc: TProc): void {
-    forceKill(proc.child).catch((error: unknown) =>
-      this.internalError(st.id, `force kill failed: ${errorMessage(error)}`),
-    );
+    forceKill(proc.child).catch((error: unknown) => this.internalError(st.id, `force kill failed: ${errorMessage(error)}`));
   }
-
-  protected internalError(sessionId: SessionId, detail: string): void {
-    this.reportError(sessionId, "internal_error", `internal_error: ${detail}`);
-  }
+  protected internalError(sessionId: SessionId, detail: string): void { this.reportError(sessionId, "internal_error", `internal_error: ${detail}`); }
 
   protected store(st: TState): AgentSessionRow {
     let row: AgentSessionRow | null;

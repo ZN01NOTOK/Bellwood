@@ -6,7 +6,7 @@ export const HANDOVER_STATUSES = ["queued", "forking", "writing", "ready", "swit
 export type HandoverStatus = (typeof HANDOVER_STATUSES)[number];
 export const ACTIVE_HANDOVER_STATUSES: readonly HandoverStatus[] = ["queued", "forking", "writing", "ready"];
 
-export type ForkerKind = "native" | "copy";
+export type ForkerKind = "native" | "copy" | "same_session";
 
 export interface ForkHandle {
   forkId: string;
@@ -27,7 +27,7 @@ export interface HandoverJob {
 }
 
 export interface HandoverFailure {
-  kind: "unsupported" | "error" | "timeout" | "shutdown";
+  kind: "unsupported" | "error" | "timeout" | "shutdown" | "busy";
   detail: string;
 }
 

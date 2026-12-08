@@ -1697,4 +1697,184 @@ describe("给已有项目经理换厂商", () => {
       expect(agenda).toContain("g1：等用户");
     });
   });
+
+  describe("原会话独占交接（Arm C1 same_session）：互斥、让步、手动停止与重启恢复", () => {
+    it("exclusiveSession 厂商（agy）：有后台任务或排队消息时不领；后台任务归零后叫醒；forking/writing 与租约持有期间 waitsForHandover 压住系统消息", () => {
+      const aborted: number[] = [];
+      let exclusiveHeld = false;
+      ledger = open({
+        onHandoverAbort: (id) => aborted.push(id),
+        isSessionExclusiveHeld: (sid) => exclusiveHeld && sid === agySid,
+      });
+      const agy = ledger.createPm({ name: "阿吉", persona: "", vendor: "agy", defaultModel: "gemini-4-neon" });
+      const agyConv = agy.conversation.id;
+      const agySid = agy.sessionId;
+
+      // 1. 后台任务运行中不能领，归零后叫醒
+      const q0 = post("先聊一句", agyConv);
+      turn(agySid, [q0], ["回复"]);
+      setContext(agySid, AUTO_RENEW_CONTEXT_TOKENS);
+      ledger.renewSession(agy.pm.id);
+      ledger.applyDriverEvent(agySid, { type: "background.changed", at: now, count: 1 });
+      expect(ledger.claimHandover()).toBeNull();
+      wakes = 0;
+      ledger.applyDriverEvent(agySid, { type: "background.changed", at: now, count: 0 });
+      expect(wakes).toBeGreaterThanOrEqual(1);
+
+      // 2. 对话里已有排队用户消息时不领，处理完再领
+      const queuedUser = post("先回这条", agyConv);
+      expect(ledger.claimHandover()).toBeNull();
+      turn(agySid, [queuedUser], ["回完了"]);
+
+      const job = ledger.claimHandover()!;
+      expect(job.session.id).toBe(agySid);
+
+      // 3. forking 与 same_session writing 期间，Worker 汇报被 waitsForHandover 压住
+      const rep = Number(
+        db.run(
+          `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, meta, dedupe_key, status, created_at, updated_at)
+           VALUES (?, ?, NULL, 'system', 'worker', 'Worker 完成', ?, ?, 'queued', ?, ?)`,
+          agyConv,
+          agySid,
+          JSON.stringify({ event: "report", workerId: 1, workerConversationId: 99, title: "W1", readonly: false, status: "done", summary: "ok" }),
+          `agy-rep:${++uuid}`,
+          now,
+          now,
+        ).lastInsertRowid,
+      );
+      expect(ledger.waitsForHandover(rep)).toBe(true);
+      expect(ledger.handoverForked(job.handoverId, { kind: "same_session", ref: { forker: "agy-same-session", handle: { forkId: job.session.vendorSessionId } } })).toBe(true);
+      expect(rows(agyConv)[0]).toMatchObject({ status: "writing", method: "same_session" });
+      expect(ledger.waitsForHandover(rep)).toBe(true);
+
+      // 4. 即使写完失败或中断，只要驱动层独占租约还没释放，waitsForHandover 仍返回 true 防止双进程撞车
+      exclusiveHeld = true;
+      ledger.handoverFailed(job.handoverId, { kind: "busy", detail: "正忙" });
+      expect(rows(agyConv)).toMatchObject([{ id: job.handoverId, status: "queued", failure_reason: null }]);
+      expect(ledger.waitsForHandover(rep)).toBe(true);
+      expect(ledger.claimHandover()).toBeNull();
+      exclusiveHeld = false;
+      expect(ledger.waitsForHandover(rep)).toBe(false);
+      expect(aborted).toEqual([]);
+    });
+
+    it("总结中途收到新用户消息（含失败消息重试）：立即中止交接、不计失败次数、不泄草稿，且在用户消息回完前不再领活", () => {
+      const aborted: number[] = [];
+      let exclusiveHeld = false;
+      ledger = open({
+        onHandoverAbort: (id) => aborted.push(id),
+        isSessionExclusiveHeld: (sid) => exclusiveHeld && sid === agySid,
+      });
+      const agy = ledger.createPm({ name: "阿吉", persona: "", vendor: "agy" });
+      const agyConv = agy.conversation.id;
+      const agySid = agy.sessionId;
+      const first = post("初始消息", agyConv);
+      setContext(agySid, AUTO_RENEW_CONTEXT_TOKENS);
+      turn(agySid, [first], ["初始回复"]);
+
+      const job1 = ledger.claimHandover()!;
+      exclusiveHeld = true;
+      expect(ledger.handoverForked(job1.handoverId, { kind: "same_session", ref: { forker: "agy-same-session", handle: { forkId: job1.session.vendorSessionId } } })).toBe(true);
+
+      // 用户发新消息打断总结
+      const urgent = post("紧急插队", agyConv);
+      expect(aborted).toEqual([job1.handoverId]);
+      expect(rows(agyConv)[0]).toMatchObject({ id: job1.handoverId, status: "failed", failure_reason: "user_message" });
+      expect(rows(agyConv)[1]).toMatchObject({ status: "queued", auto: 1 });
+      // 租约未放完前压住，防双进程撞车；放完后立刻放行
+      expect(ledger.waitsForHandover(urgent)).toBe(true);
+      exclusiveHeld = false;
+      expect(ledger.waitsForHandover(urgent)).toBe(false);
+      // 用户消息还没回完前，绝不立刻抢回新一轮交接
+      expect(ledger.claimHandover()).toBeNull();
+
+      // 用户消息处理完后（失败也支持重试），下一轮重试照样能打断
+      turn(agySid, [urgent], [], "failed");
+      const job2 = ledger.claimHandover()!;
+      expect(job2.handoverId).toBe(rows(agyConv)[1]!.id);
+      ledger.retryMessage(urgent);
+      expect(aborted).toEqual([job1.handoverId, job2.handoverId]);
+      expect(rows(agyConv)[1]).toMatchObject({ id: job2.handoverId, status: "failed", failure_reason: "user_message" });
+      turn(agySid, [urgent], ["紧急回复"]);
+
+      // user_message 不计重试次数：仍然可以满额尝试并成功换代
+      const job3 = ledger.claimHandover()!;
+      expect(ledger.handoverForked(job3.handoverId, { kind: "same_session", ref: { forker: "agy-same-session", handle: { forkId: job3.session.vendorSessionId } } })).toBe(true);
+      ledger.handoverWritten(job3.handoverId, { text: "干净交接", usage: USAGE });
+      expect(db.all("SELECT id FROM agent_sessions WHERE conversation_id = ?", agyConv)).toHaveLength(2);
+      expect(notices()).toEqual([]);
+    });
+
+    it("总结中途点手动停止（requestStop）：即便驱动层活动态已空闲也中止交接并回调 onHandoverAbort；不影响 claude 的后台复制", () => {
+      const aborted: number[] = [];
+      ledger = open({ onHandoverAbort: (id) => aborted.push(id) });
+
+      // claude 后台复制：requestStop 不中止
+      reachThreshold();
+      const claudeJob = ledger.claimHandover()!;
+      ledger.handoverForked(claudeJob.handoverId, { kind: "native", ref: REF });
+      ledger.requestStop(conversationId);
+      expect(aborted).toEqual([]);
+      expect(rows(conversationId)[0]!.status).toBe("writing");
+
+      // agy 原会话独占总结：requestStop 立即中止
+      const agy = ledger.createPm({ name: "阿吉", persona: "", vendor: "agy" });
+      const agyConv = agy.conversation.id;
+      ledger.renewSession(agy.pm.id);
+      const agyJob = ledger.claimHandover()!;
+      ledger.handoverForked(agyJob.handoverId, { kind: "same_session", ref: { forker: "agy-same-session", handle: { forkId: agyJob.session.vendorSessionId } } });
+      ledger.requestStop(agyConv);
+      expect(aborted).toEqual([agyJob.handoverId]);
+      expect(rows(agyConv)[0]).toMatchObject({ id: agyJob.handoverId, status: "failed", failure_reason: "stopped" });
+    });
+
+    it("same_session 写作中途崩溃重启（recoverAfterRestart）：标 restart 不计次数并重新排队，不残留卡死状态", () => {
+      const agy = ledger.createPm({ name: "阿吉", persona: "", vendor: "agy" });
+      const agyConv = agy.conversation.id;
+      const agySid = agy.sessionId;
+      const m = post("第一句", agyConv);
+      setContext(agySid, AUTO_RENEW_CONTEXT_TOKENS);
+      turn(agySid, [m], ["第一答"]);
+
+      const job = ledger.claimHandover()!;
+      const ref = { forker: "agy-same-session", handle: { forkId: job.session.vendorSessionId } };
+      expect(ledger.handoverForked(job.handoverId, { kind: "same_session", ref })).toBe(true);
+
+      ledger = open();
+      ledger.recoverAfterRestart();
+      expect(rows(agyConv)).toMatchObject([
+        { id: job.handoverId, status: "failed", failure_reason: "restart", method: "same_session" },
+        { status: "queued", auto: 1 },
+      ]);
+      expect(ledger.uncleanedHandovers()).toEqual([{ handoverId: job.handoverId, vendor: "agy", ref }]);
+      expect(ledger.claimHandover()).not.toBeNull();
+    });
+
+    it("handoverFailed(busy) 退回原行排队、不扣重试预算且不自旋死循环，待空闲信号或定时巡检后恢复领活", () => {
+      let claimable = 0;
+      ledger = open({ onHandoverClaimable: () => { claimable++; } });
+      const agy = ledger.createPm({ name: "阿吉", persona: "", vendor: "agy" });
+      const agyConv = agy.conversation.id;
+      const agySid = agy.sessionId;
+      ledger.renewSession(agy.pm.id);
+      claimable = 0;
+
+      const job = ledger.claimHandover()!;
+      ledger.handoverFailed(job.handoverId, { kind: "busy", detail: "原会话正忙" });
+      expect(rows(agyConv)).toMatchObject([{ id: job.handoverId, status: "queued", failure_reason: null }]);
+      expect(claimable).toBe(0);
+      expect(ledger.claimHandover()).toBeNull();
+
+      ledger.onSessionQuiescent!(agySid);
+      expect(claimable).toBe(1);
+      const retry1 = ledger.claimHandover()!;
+      expect(retry1.handoverId).toBe(job.handoverId);
+
+      ledger.handoverFailed(retry1.handoverId, { kind: "busy", detail: "再次正忙" });
+      expect(ledger.claimHandover()).toBeNull();
+      ledger.runAutoRenew();
+      expect(claimable).toBe(2);
+      expect(ledger.claimHandover()?.handoverId).toBe(job.handoverId);
+    });
+  });
 });

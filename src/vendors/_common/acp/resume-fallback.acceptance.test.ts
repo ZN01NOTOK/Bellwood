@@ -1,7 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { RequestError, type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
@@ -20,7 +19,7 @@ import {
   type SessionId,
 } from "../../../shared/index.ts";
 import { buildAgyAcpLaunchArgs, createAgyAcpDriver, isAgySessionNotFoundError } from "../../agy/acp-config.ts";
-import { createAgyCopyForker } from "../../agy/handover.ts";
+import { createAgyHandoverForker } from "../../agy/handover.ts";
 import { createCursorDriver } from "../../cursor/driver.ts";
 import { createDeepSeekDriver } from "../../deepseek/driver.ts";
 import { createKimiDriver } from "../../kimi/driver.ts";
@@ -177,17 +176,6 @@ function liveLifecycle(overrides: Partial<AcpContinuationLifecycle> = {}): AcpCo
     aborted: false,
     ...overrides,
   };
-}
-
-function makeFakeAgyDb(root: string, id: string): string {
-  const convDir = join(root, "conversations");
-  mkdirSync(convDir, { recursive: true });
-  const file = join(convDir, `${id}.db`);
-  const db = new DatabaseSync(file);
-  db.exec("create table trajectory_meta (trajectory_id TEXT, cascade_id TEXT, trajectory_type INTEGER, source INTEGER)");
-  db.prepare("insert into trajectory_meta values (?, ?, 0, 0)").run("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", id);
-  db.close();
-  return file;
 }
 
 describe("ACP session resume fallback acceptance tests (new behavior, fail before implementation)", () => {
@@ -663,19 +651,17 @@ describe("ACP session resume fallback acceptance tests (new behavior, fail befor
   });
 
   it.skipIf(process.platform === "win32")(
-    "S6b (e2e): agy copy-fork handover falls back from session/resume to session/load and ignores replayed history",
+    "S6b (e2e): agy same-session handover falls back from session/resume to session/load and ignores replayed history",
     async () => {
       const root = tempDir("acp-resume-fb-s6-handover-");
-      const agyRoot = join(root, "antigravity-cli");
       const cwd = join(root, "repo");
       const launchDir = join(root, "launch");
-      for (const d of [agyRoot, cwd, launchDir]) mkdirSync(d, { recursive: true });
+      for (const d of [cwd, launchDir]) mkdirSync(d, { recursive: true });
 
       const promptFile = join(launchDir, "prompt.md");
       writeFileSync(promptFile, "Handover test rules.\n", "utf8");
-      makeFakeAgyDb(agyRoot, SAVED_UUID);
 
-      const forker = createAgyCopyForker({ root: agyRoot });
+      const forker = createAgyHandoverForker();
       const signal = new AbortController().signal;
       const wrapper = wrapFakeAgent(root);
       const handle = await forker.fork(
@@ -692,15 +678,16 @@ describe("ACP session resume fallback acceptance tests (new behavior, fail befor
         },
         signal,
       );
+      expect(handle.forkId).toBe(SAVED_UUID);
 
       const { logFile, env } = makeFakeAcpEnv(root, {
         resumeCapability: true,
         loadSessionCapability: true,
-        knownSessions: [handle.forkId],
+        knownSessions: [SAVED_UUID],
         modes: { currentModeId: "default", availableModes: [{ id: "plan", name: "Plan" }] },
         resumeError: {
           code: -32603,
-          message: `Failed to read session ${handle.forkId}; retry, or load it with session/load`,
+          message: `Failed to read session ${SAVED_UUID}; retry, or load it with session/load`,
         },
         replayOnLoad: {
           agentTexts: ["replayed old message must not leak into handover"],
@@ -723,8 +710,9 @@ describe("ACP session resume fallback acceptance tests (new behavior, fail befor
       const result = await forker.write(src, handle, "Write handover summary", signal);
       expect(result.text).toBe("clean handover summary");
       const logs = readJsonLog<FakeAcpLogEntry>(logFile);
-      expect(logs.some((e) => e.event === "session/resume" && e.sessionId === handle.forkId)).toBe(true);
-      expect(logs.some((e) => e.event === "session/load" && e.sessionId === handle.forkId)).toBe(true);
+      expect(logs.some((e) => e.event === "session/resume" && e.sessionId === SAVED_UUID)).toBe(true);
+      expect(logs.some((e) => e.event === "session/load" && e.sessionId === SAVED_UUID)).toBe(true);
+      expect(logs.some((e) => e.event === "session/set_mode")).toBe(false);
       await forker.remove(handle);
     },
   );
@@ -1105,8 +1093,8 @@ describe("agy 1.5.20 session database load failures", () => {
     expect(calls).toEqual(recover ? ["session/resume", "session/load", "session/new"] : ["session/resume", "session/load"]);
   });
 
-  it.skipIf(process.platform === "win32").each(corruption)("rejects a copied session with %s as unsupported", async (cause) => {
-    const root = tempDir("agy-copy-recovery-");
+  it.skipIf(process.platform === "win32").each(corruption)("rejects an unreadable session with %s as unsupported", async (cause) => {
+    const root = tempDir("agy-handover-recovery-");
     const { logFile, env } = loadFailure(root, cause);
     const src: ForkSource = {
       sessionId: 7 as SessionId,
@@ -1119,7 +1107,7 @@ describe("agy 1.5.20 session database load failures", () => {
       effort: null,
       launch: makeFiles(root, env),
     };
-    const forker = createAgyCopyForker({ root });
+    const forker = createAgyHandoverForker();
     await expect(forker.write(src, { forkId: SAVED_UUID }, "summarize", new AbortController().signal))
       .rejects.toBeInstanceOf(ForkUnsupportedError);
     expect(readJsonLog<FakeAcpLogEntry>(logFile).filter((entry) => entry.event === "session/load"))

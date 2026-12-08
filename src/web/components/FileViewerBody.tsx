@@ -177,7 +177,7 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
     controls = (
       <>
         {kind === "markdown" && (
-          <Button size="sm" variant="ghost" className="-ml-3" onClick={() => setSource((v) => !v)}>
+          <Button size="sm" variant="ghost" onClick={() => setSource((v) => !v)}>
             {source ? "Preview" : "Source"}
           </Button>
         )}
@@ -185,7 +185,6 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
           <Button
             size="sm"
             variant="ghost"
-            className={kind !== "markdown" ? "-ml-3" : undefined}
             onClick={() => {
               void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
             }}
@@ -316,7 +315,7 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
           </Popover>, toolbar)}
         {(controls || status) && (
           <div data-file-subbar className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-[var(--panel-pad-x)] py-2">
-            {controls && <div className="flex items-center gap-1">{controls}</div>}
+            {controls && <div className="-ml-3 flex items-center gap-1">{controls}</div>}
             {status && <span role="status" className={controls ? "type-meta ml-auto text-muted-foreground tabular-nums" : "type-meta text-muted-foreground tabular-nums"}>{status}</span>}
           </div>
         )}

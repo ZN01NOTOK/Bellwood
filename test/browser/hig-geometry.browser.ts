@@ -357,3 +357,71 @@ void it("measures header-keyline-sync inside data-panel-body=edge including icon
   const emptySnap = await page.evaluate(inPage.collectHigGeometryInPage);
   assert.equal(emptySnap.headerKeylines.length, 0);
 });
+
+void it("keeps FileViewerBody modal controls free of overlap while aligning right-panel [data-file-subbar] controls to Keyline A", async (t) => {
+  const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
+  const page = await context.newPage();
+  t.after(() => context.close());
+
+  const makeModalToolbarHtml = (controlMarginLeft: string) => `<!doctype html><html><head><style>
+    html { font-size: 16px; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 24px; background: #fff; color: #1c1917; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn { height: 32px; padding: 0 12px; border-radius: 4px; display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+    .outline { border: 1px solid #d6d0c4; background: #fff; }
+    .ghost { border: 0; background: transparent; margin-left: ${controlMarginLeft}; }
+  </style></head><body>
+    <div role="dialog" aria-label="README.md">
+      <div class="toolbar">
+        <a class="btn outline" href="#dl">Download</a>
+        <button class="btn outline" type="button">Show in Finder</button>
+        <button class="btn outline" type="button">Open</button>
+        <button class="btn ghost" type="button">Source</button>
+      </div>
+    </div>
+  </body></html>`;
+
+  await page.setContent(makeModalToolbarHtml("-12px"));
+  const leakedFindings = await runMachineChecks(page, { touch: false });
+  assert.ok(leakedFindings.some((f) => f.rule === "machine:overlap"), "expected machine:overlap when -ml-3 leaks into modal toolbar");
+
+  await page.setContent(makeModalToolbarHtml("0px"));
+  const fixedModalFindings = await runMachineChecks(page, { touch: false });
+  assert.equal(fixedModalFindings.some((f) => f.rule === "machine:overlap"), false);
+
+  for (const controlsHtml of [
+    `<button class="ghost" type="button">Source</button>`,
+    `<button class="ghost" type="button">Preview</button><button class="ghost" type="button">Copy</button>`,
+    `<button class="ghost" type="button"><svg viewBox="0 0 16 16"><rect width="12" height="12"/></svg>Copy</button>`,
+  ]) {
+    const panelSubbarHtml = `<!doctype html><html><head><style>
+      html { font-size: 16px; font-family: system-ui, sans-serif; }
+      body { margin: 0; background: #fff; color: #1c1917; }
+      .work-panel { width: 400px; display: flex; flex-direction: column; }
+      header { height: 44px; padding: 0 12px; display: flex; align-items: center; gap: 8px; }
+      .back-btn { width: 32px; height: 32px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
+      .back-btn svg { width: 16px; height: 16px; }
+      [data-panel-body="edge"] { display: flex; flex-direction: column; }
+      [data-file-subbar] { padding: 8px 20px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #e7e2d8; }
+      .controls { margin-left: -12px; display: flex; align-items: center; gap: 4px; }
+      .ghost { height: 32px; padding: 0 12px; border: 0; border-radius: 4px; background: transparent; display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; }
+      .ghost svg { width: 16px; height: 16px; }
+    </style></head><body>
+      <aside class="work-panel" aria-label="Preview">
+        <header>
+          <button class="back-btn" aria-label="Back"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg></button>
+          <span>README.md</span>
+        </header>
+        <div data-panel-body="edge">
+          <div data-file-subbar><div class="controls">${controlsHtml}</div></div>
+        </div>
+      </aside>
+    </body></html>`;
+    await page.setContent(panelSubbarHtml);
+    const panelFindings = await runMachineChecks(page, { touch: false });
+    assert.deepEqual(
+      panelFindings.filter((f) => f.rule === "machine:overlap" || f.rule === "machine:header-keyline-sync"),
+      [],
+    );
+  }
+});

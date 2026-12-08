@@ -198,3 +198,162 @@ void it("steps down panel header and scroll body padding from 1.25rem to 1rem in
   const narrowSnap = await page.evaluate(inPage.collectHigGeometryInPage);
   assert.deepEqual(headerKeylineSyncHits(narrowSnap.headerKeylines), []);
 });
+
+void it("catches concentric-radius violations on resting ghost buttons and verifies PanelHeader buttons across md and xl", async (t) => {
+  const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
+  const page = await context.newPage();
+  t.after(() => context.close());
+
+  const ghostNegativeHtml = `<!doctype html><html><head><style>
+    html { font-size: 16px; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #fff; }
+    .card { border-radius: 12px; padding: 8px; background: #f8f6f2; width: 200px; }
+    .ghost-bad {
+      width: 32px; height: 32px; padding: 0; border: 0;
+      background: transparent; border-radius: 8px;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+  </style></head><body>
+    <div class="card">
+      <button class="ghost-bad" aria-label="Close"></button>
+    </div>
+  </body></html>`;
+
+  await page.setContent(ghostNegativeHtml);
+  const negFindings = await runMachineChecks(page, { touch: false });
+  assert.ok(
+    negFindings.some((f) => f.rule === "machine:concentric-radius"),
+    "expected machine:concentric-radius on resting transparent borderless ghost button with 8px radius inside 12px card (8px inset)",
+  );
+
+  for (const [scale, rootPx, radiusCss, shouldFail] of [
+    ["md", 17.5, "var(--radius-xs)", false],
+    ["xl", 20.5, "var(--radius-xs)", false],
+    ["md", 17.5, "var(--radius-sm)", true],
+    ["xl", 20.5, "var(--radius-sm)", true],
+  ] as const) {
+    const headerHtml = `<!doctype html><html data-ui-scale="${scale}"><head><style>
+      ${STYLES_CSS}
+      :root { --radius-xs: 4px; --radius-sm: 8px; --radius-panel: 12px; }
+      body { margin: 0; background: #fff; }
+      .work-panel {
+        width: 300px;
+        border-radius: var(--radius-panel);
+        overflow: hidden;
+        background: var(--background);
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        height: var(--header-height);
+        padding-left: var(--header-pad-icon-edge);
+        padding-right: var(--header-pad-icon-edge);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .hdr-btn {
+        width: 2rem;
+        height: 2rem;
+        padding: 0;
+        border: 0;
+        border-radius: ${radiusCss};
+        background: transparent;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .hdr-btn:hover { background: var(--hover); }
+      .hdr-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+    </style></head><body>
+      <aside class="work-panel" aria-label="Work panel">
+        <header data-panel-header="detail">
+          <button class="hdr-btn" aria-label="Back"></button>
+          <button class="hdr-btn" aria-label="Close"></button>
+        </header>
+      </aside>
+    </body></html>`;
+
+    await page.setContent(headerHtml);
+    interface ScaleDom {
+      document: {
+        documentElement: object;
+        querySelector(selector: string): object | null;
+      };
+      getComputedStyle(el: object): { fontSize: string; borderTopLeftRadius: string };
+    }
+    const actual = await page.evaluate(() => {
+      const dom = globalThis as unknown as ScaleDom;
+      return {
+        rootPx: parseFloat(dom.getComputedStyle(dom.document.documentElement).fontSize),
+        panelRadius: dom.getComputedStyle(dom.document.querySelector(".work-panel")!).borderTopLeftRadius,
+      };
+    });
+    assert.ok(Math.abs(actual.rootPx - rootPx) < 0.05, `scale ${scale}: expected root ${rootPx}px, got ${actual.rootPx}px`);
+    assert.equal(actual.panelRadius, "12px");
+
+    const restingSnap = await page.evaluate(inPage.collectHigGeometryInPage);
+    assert.ok(restingSnap.radiiPairs.length >= 2, `scale ${scale}: expected corner-coupled header button pairs`);
+    const restingHits = concentricRadiusHits(restingSnap.radiiPairs);
+    if (shouldFail) {
+      assert.ok(restingHits.length > 0, `expected concentric-radius failure for ${scale} with ${radiusCss}`);
+      continue;
+    }
+    assert.deepEqual(restingHits, [], `unexpected resting hit at ${scale}`);
+
+    await page.locator('button[aria-label="Close"]').hover();
+    const hoverSnap = await page.evaluate(inPage.collectHigGeometryInPage);
+    assert.deepEqual(concentricRadiusHits(hoverSnap.radiiPairs), [], `unexpected hover hit at ${scale}`);
+
+    await page.locator('button[aria-label="Close"]').focus();
+    const focusSnap = await page.evaluate(inPage.collectHigGeometryInPage);
+    assert.deepEqual(concentricRadiusHits(focusSnap.radiiPairs), [], `unexpected focus hit at ${scale}`);
+  }
+});
+
+void it("measures header-keyline-sync inside data-panel-body=edge including icon+label buttons and skips pure empty states", async (t) => {
+  const context = await browser.newContext({ viewport: { width: 960, height: 640 } });
+  const page = await context.newPage();
+  t.after(() => context.close());
+
+  const makeEdgeHtml = (bodyPadLeft: number, emptyOnly = false) => `<!doctype html><html><head><style>
+    html { font-size: 16px; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #fff; color: #1c1917; }
+    .work-panel { width: 400px; display: flex; flex-direction: column; }
+    header { height: 44px; padding: 0 12px; display: flex; align-items: center; gap: 8px; }
+    .back-btn { width: 32px; height: 32px; padding: 0; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
+    .back-btn svg { width: 16px; height: 16px; }
+    [data-panel-body="edge"] { display: flex; flex-direction: column; }
+    .subbar { padding: 8px 20px 8px ${bodyPadLeft}px; display: flex; align-items: center; }
+    .copy-btn { height: 32px; padding: 0 12px; margin-left: -12px; border: 0; background: transparent; display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; }
+    .copy-btn svg { width: 16px; height: 16px; }
+  </style></head><body>
+    <aside class="work-panel" aria-label="Preview">
+      <header>
+        <button class="back-btn" aria-label="Back to files"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg></button>
+        <span>code.ts</span>
+      </header>
+      <div data-panel-body="edge">
+        ${
+          emptyOnly
+            ? `<div data-panel-state="empty"><p>No preview</p></div>`
+            : `<div class="subbar"><button class="copy-btn"><svg viewBox="0 0 16 16"><rect width="12" height="12"/></svg>Copy</button></div>`
+        }
+      </div>
+    </aside>
+  </body></html>`;
+
+  await page.setContent(makeEdgeHtml(20));
+  const alignedSnap = await page.evaluate(inPage.collectHigGeometryInPage);
+  assert.equal(alignedSnap.headerKeylines.length, 1);
+  assert.deepEqual(headerKeylineSyncHits(alignedSnap.headerKeylines), []);
+
+  await page.setContent(makeEdgeHtml(32));
+  const brokenSnap = await page.evaluate(inPage.collectHigGeometryInPage);
+  assert.equal(brokenSnap.headerKeylines.length, 1);
+  assert.equal(headerKeylineSyncHits(brokenSnap.headerKeylines).length, 1);
+
+  await page.setContent(makeEdgeHtml(20, true));
+  const emptySnap = await page.evaluate(inPage.collectHigGeometryInPage);
+  assert.equal(emptySnap.headerKeylines.length, 0);
+});

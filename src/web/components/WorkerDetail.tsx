@@ -178,6 +178,7 @@ export function WorkerDetailHeader({
               <Button
                 variant="ghost"
                 size="icon"
+                embedded
                 className="shrink-0"
                 {...(sideChat && { "aria-haspopup": false })}
                 aria-label="More worker actions"

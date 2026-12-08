@@ -138,8 +138,8 @@ function CsvView({ rows }: { rows: string[][] }) {
   );
 }
 
-function Centered({ children }: { children: React.ReactNode }) {
-  return <div className="flex h-full items-center justify-center p-6 text-muted-foreground">{children}</div>;
+function Centered({ children, state }: { children: React.ReactNode; state?: string }) {
+  return <div data-panel-state={state} className="flex h-full items-center justify-center p-6 text-muted-foreground">{children}</div>;
 }
 
 const rowsLabel = (total: number, shown: number) => (total > shown ? `${total} rows, showing the first ${shown}` : `${total} ${total === 1 ? "row" : "rows"}`);
@@ -212,7 +212,7 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
 
 function OtherInfo({ file }: { file: PreviewFile }) {
   return (
-    <Centered>
+    <Centered state="empty">
       <div className="flex flex-col items-center gap-2">
         <FileText className="size-8" aria-hidden="true" />
         <span className="type-panel-title text-foreground">{file.name}</span>
@@ -311,7 +311,7 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
       ) : <>
         {toolbar && createPortal(
           <Popover>
-            <PopoverTrigger asChild><Button size="icon" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
+            <PopoverTrigger asChild><Button size="icon" variant="ghost" embedded aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
             <PopoverContent variant="menu" align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
           </Popover>, toolbar)}
         {(controls || status) && (

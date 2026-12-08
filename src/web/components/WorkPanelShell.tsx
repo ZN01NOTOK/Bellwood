@@ -12,6 +12,7 @@ import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
+import { PanelBody } from "../ui/panel.tsx";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
@@ -364,11 +365,13 @@ export function WorkerWorkPanel({
         />
       }
     >
-      {sideChat && !ended && !isReadOnly(current.status) && (
-        <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
-          onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
-      )}
-      <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
+      <PanelBody mode="edge">
+        {sideChat && !ended && !isReadOnly(current.status) && (
+          <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
+            onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
+        )}
+        <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
+      </PanelBody>
     </WorkPanel>
   );
 }

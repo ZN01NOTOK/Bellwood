@@ -88,7 +88,7 @@ function FolderContents({ layout, deviceKey, pmId, folders, folder, chooseFolder
   const failed = term ? search.isError : dir.isError;
   return <WorkPanel label="Files" layout={layout} header={<WorkPanelDetailHeader onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel="Back to conversation"
     onClose={layout !== "page" ? onClose : undefined} title={<h1 className="type-panel-title truncate text-foreground">Files</h1>}
-    actions={<Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw {...HEADER_ICON} /></Button>} />}>
+    actions={<Button variant="ghost" size="icon" embedded title="Refresh" aria-label="Refresh" disabled={!folder} onClick={refresh}><RefreshCw {...HEADER_ICON} /></Button>} />}>
     {folder && <>
       <div className="space-y-2 px-[var(--panel-pad-x)] py-3">
         {folders.length > 1 && <Select value={String(folder.id)} onValueChange={id => chooseFolder(Number(id))}>

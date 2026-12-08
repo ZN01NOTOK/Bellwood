@@ -370,6 +370,7 @@ export const TaskGraphExpandedPane = memo(function TaskGraphExpandedPane({
           <Button
             variant="ghost"
             size="icon"
+            embedded
             className="shrink-0"
             aria-label="Return to side panel"
             title="Return to side panel"

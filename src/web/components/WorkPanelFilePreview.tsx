@@ -4,6 +4,7 @@ import type { WorkPanelPreview } from "../file-preview-host.tsx";
 import { HEADER_ICON } from "../limits.ts";
 import { Button } from "../ui/button.tsx";
 import { Maximize2 } from "../ui/icons.ts";
+import { PanelBody } from "../ui/panel.tsx";
 import { FilePreview, type PreviewFile } from "./FilePreview.tsx";
 import { FileViewerBody } from "./FileViewerBody.tsx";
 import { WorkPanel, WorkPanelDetailHeader } from "./WorkPanel.tsx";
@@ -24,9 +25,11 @@ export function WorkPanelReader({ layout, file, onBack, backLabel, onClose }: Re
       <WorkPanelDetailHeader title={<h1 title={file.name} className="type-panel-title truncate text-foreground">{file.name}</h1>}
         onBack={onBack ?? (layout === "page" ? onClose : undefined)} backLabel={backLabel ?? "Back"} onClose={layout !== "page" ? onClose : undefined}
         actions={<><div ref={setToolbar} className="flex shrink-0 items-center gap-1" />
-          {layout !== "page" && <Button size="icon" variant="ghost" title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 {...HEADER_ICON} /></Button>}</>} />
+          {layout !== "page" && <Button size="icon" variant="ghost" embedded title="Expand" aria-label="Expand" onClick={() => setExpanded(true)}><Maximize2 {...HEADER_ICON} /></Button>}</>} />
     }>
-      <FileViewerBody file={file} toolbar={toolbar} />
+      <PanelBody mode="edge">
+        <FileViewerBody file={file} toolbar={toolbar} />
+      </PanelBody>
       {layout !== "page" && expanded && <FilePreview file={file} open onOpenChange={setExpanded} />}
     </WorkPanel>
   );

@@ -57,7 +57,33 @@ export function exportPeerApp(ctx: FeishuContext): FeishuPeerAppSync | null {
 
 export function broadcastPeerApp(ctx: FeishuContext) {
   const sync = exportPeerApp(ctx);
-  if (sync !== null) ctx.options.mesh?.onAppChanged(sync);
+  if (sync === null) return;
+  void Promise.resolve(ctx.options.mesh?.onAppChanged(sync)).catch((error: unknown) => {
+    ctx.log(`飞书：跨机同步通知出错：${errorText(error)}`);
+  });
+}
+
+export async function broadcastPeerAppNow(ctx: FeishuContext): Promise<void> {
+  const sync = exportPeerApp(ctx);
+  if (sync === null) return;
+  try {
+    await ctx.options.mesh?.onAppChanged(sync);
+  } catch (error) {
+    ctx.log(`飞书：跨机同步通知出错：${errorText(error)}`);
+  }
+}
+
+export async function reconcilePeerApp(ctx: FeishuContext): Promise<void> {
+  if (exportPeerApp(ctx) !== null) {
+    await broadcastPeerAppNow(ctx);
+    return;
+  }
+  if (ctx.app.registration !== null) return;
+  try {
+    await ctx.options.mesh?.pullPeerApp?.();
+  } catch (error) {
+    ctx.log(`飞书：跨机拉取配置出错：${errorText(error)}`);
+  }
 }
 
 export function forgetPreviousApp(ctx: FeishuContext) {
@@ -265,18 +291,22 @@ export async function connectWith(ctx: FeishuContext, s: FeishuSecrets, ownerOpe
     if (appId === null) throw new FeishuSetupError("App ID 要以 cli_ 开头");
     const bot = await verify(ctx, s);
     await writeFeishuSecrets(ctx.options.secretsFile, s);
+    if (ctx.life.closed) return;
     ctx.link.secrets = s;
+    const prevDisconnectedAt = ctx.app.lastDisconnectedAt;
+    const stamp = Math.max(ctx.now(), prevDisconnectedAt === null ? 0 : prevDisconnectedAt + 1);
     ctx.app.lastDisconnectedAt = null;
+    ctx.app.lastDissolveChats = false;
     const before = ctx.store.app();
     if (before !== null && before.appId !== appId) forgetPreviousApp(ctx);
-    ctx.store.saveApp({ appId, brand: s.brand, botOpenId: bot.botOpenId, botName: bot.botName, ownerOpenId }, ctx.now());
-    ctx.store.setEnabled(true, ctx.now());
+    ctx.store.saveApp({ appId, brand: s.brand, botOpenId: bot.botOpenId, botName: bot.botName, ownerOpenId }, stamp);
+    ctx.store.setEnabled(true, stamp);
     ctx.inboundSync.resetForApp(appId);
     ctx.link.authFailed = false;
     clearLinkError(ctx);
     ctx.options.lease?.refresh();
     await syncTransport(ctx);
-    broadcastPeerApp(ctx);
+    await broadcastPeerAppNow(ctx);
   } finally {
     ctx.life.connectingCount--;
     settleIdle(ctx);

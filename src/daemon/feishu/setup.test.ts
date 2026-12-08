@@ -11,9 +11,10 @@ import { FEISHU_GROUP_MSG_SCOPE, FEISHU_REQUIRED_SCOPES } from "./scopes.ts";
 import type { FeishuRegistrationResult, registerFeishuApp } from "./sdk.ts";
 import { FeishuRegistrationError } from "./transport.ts";
 import { readFeishuSecrets } from "./secrets.ts";
-import { createFeishuService, type FeishuService } from "./service.ts";
+import { createFeishuService, type FeishuService, type FeishuServiceMeshHooks } from "./service.ts";
 import { FeishuSetupError } from "./setup.ts";
 import { createFakeFeishu, type FakeFeishu } from "./test-helpers.ts";
+import type { CenterLease } from "../mesh/lease.ts";
 
 const SECRET = "very-secret-app-secret";
 let root: string;
@@ -219,5 +220,68 @@ describe("FeishuSetupService：设置", () => {
     for (const table of ["feishu_app", "feishu_chats", "feishu_posts", "feishu_avatars", "feishu_inbound_cursors"]) {
       expect(db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)!.n).toBe(0);
     }
+    expect(db.get<{ disconnected_at: number; dissolve_chats: number }>("SELECT disconnected_at, dissolve_chats FROM feishu_app_tombstone WHERE id = 1")).toEqual({
+      disconnected_at: expect.any(Number),
+      dissolve_chats: 1,
+    });
+  });
+
+  it("非中心节点拒绝 issueBindCode；未配置且未注册时 resync 触发 pullPeerApp 且不抛 400", async () => {
+    let holding = false;
+    let pullCalls = 0;
+    const lease: CenterLease = {
+      holding: () => holding,
+      holder: () => "other-device" as never,
+      refresh: () => {},
+      onChange: () => () => {},
+      close: async () => {},
+    };
+    const mesh: FeishuServiceMeshHooks = {
+      activeDevices: () => 2,
+      onAppChanged: () => {},
+      pullPeerApp: async () => {
+        pullCalls++;
+      },
+      onChatsSynced: () => {},
+      approvals: () => null,
+      beginApproval: async () => {},
+      answerApproval: async () => {},
+      onChange: () => () => {},
+    };
+    await svc.close();
+    svc = createFeishuService({
+      db,
+      ledger,
+      router: null,
+      secretsFile,
+      uploadsDir: join(root, "uploads"),
+      sentFilesDir: join(root, "sent-files"),
+      device: { id: "11111111-2222-3333-4444-555555555555", name: "东京" },
+      lease,
+      mesh,
+      log: () => {},
+      createTransport: () => fake,
+      register,
+      now: () => now,
+    });
+    await svc.start();
+
+    // Unconfigured and not registering: resync pulls from peers and returns status without throwing 400.
+    const unconfiguredResync = await svc.setup.resync();
+    expect(unconfiguredResync.state).toBe("unconfigured");
+    expect(pullCalls).toBe(1);
+
+    // While registering: resync still rejects so it does not disturb active registration.
+    await svc.setup.startRegistration();
+    await expect(svc.setup.resync()).rejects.toThrow(FeishuSetupError);
+    svc.setup.cancelRegistration();
+
+    // Manual credentials while non-center: issueBindCode must reject until holding the center lease.
+    await svc.setup.saveCredentials({ brand: "feishu", appId: "cli_noncenter", appSecret: SECRET });
+    expect(() => svc.setup.issueBindCode()).toThrow(FeishuSetupError);
+    expect(() => svc.setup.issueBindCode()).toThrow(/中心/);
+
+    holding = true;
+    expect(svc.setup.issueBindCode().code).toMatch(/^\d{6}$/);
   });
 });

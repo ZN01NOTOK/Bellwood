@@ -12,7 +12,7 @@ import { FEISHU_BIND_CODE_TTL_MS } from "../../shared/limits.ts";
 import type { FeishuPeerAppSync } from "./account-bot.ts";
 import { handleError } from "./api.ts";
 import { adoptRouterChat, deleteChat, ensureRouterChat, syncChats } from "./chat-sync.ts";
-import { broadcastPeerApp, checkScopes, connectWith, forgetPreviousApp, syncTransport } from "./connection.ts";
+import { broadcastPeerApp, broadcastPeerAppNow, checkScopes, connectWith, forgetPreviousApp, reconcilePeerApp, syncTransport } from "./connection.ts";
 import { clearLinkError, displayOwner, errorText, isCenter, isReady, owner, recordLinkError, type FeishuContext } from "./context.ts";
 import { retrySyncLater, settleIdle } from "./lanes.ts";
 import { refreshPolicyCard } from "./settings-cards.ts";
@@ -20,7 +20,7 @@ import { FEISHU_APP_ADDONS, feishuAppPreset } from "./scopes.ts";
 import { removeFeishuSecrets, writeFeishuSecrets, type FeishuSecrets } from "./secrets.ts";
 import type { registerFeishuApp } from "./sdk.ts";
 import { FeishuSetupError, type FeishuSetupService } from "./setup.ts";
-import type { FeishuChatBinding } from "./store.ts";
+import type { FeishuAppTombstone, FeishuChatBinding } from "./store.ts";
 import { FeishuRegistrationError } from "./transport.ts";
 
 type ConfiguredSync = Extract<FeishuPeerAppSync, { kind: "configured" }>;
@@ -131,6 +131,7 @@ function issueBindCode(ctx: FeishuContext): FeishuBindCodeResponse {
   const app = ctx.store.app();
   if (app === null) throw new FeishuSetupError("还没接飞书应用");
   if (app.ownerOpenId !== null) throw new FeishuSetupError("已经认过主人了；要换主人先断开");
+  if (!isCenter(ctx)) throw new FeishuSetupError("只有当前飞书中心电脑能生成认主码");
   const bindCode = { code: String(randomInt(0, 1_000_000)).padStart(6, "0"), expiresAt: ctx.now() + FEISHU_BIND_CODE_TTL_MS };
   ctx.app.bindCode = bindCode;
   return { ...bindCode };
@@ -156,6 +157,10 @@ export async function setChatPolicy(ctx: FeishuContext, input: FeishuChatPolicyR
 }
 
 async function resync(ctx: FeishuContext): Promise<FeishuStatusView> {
+  if (ctx.app.registration === null && (ctx.link.secrets === null || ctx.store.app() === null)) {
+    await reconcilePeerApp(ctx);
+    if (ctx.link.transport === null || !isReady(ctx)) return status(ctx);
+  }
   if (ctx.link.transport === null || !isReady(ctx)) throw new FeishuSetupError("飞书没连上");
   const errorSeqBefore = ctx.link.lastErrorSeq;
   ctx.directory.markAllStale();
@@ -164,10 +169,11 @@ async function resync(ctx: FeishuContext): Promise<FeishuStatusView> {
   const settled = await syncChats(ctx);
   if (!settled) retrySyncLater(ctx);
   else clearLinkError(ctx, errorSeqBefore);
+  await reconcilePeerApp(ctx);
   return status(ctx);
 }
 
-async function disconnectLocal(ctx: FeishuContext, dissolveChats: boolean) {
+async function disconnectLocal(ctx: FeishuContext, dissolveChats: boolean, tombstone: FeishuAppTombstone) {
   abortRegistration(ctx);
   if (dissolveChats && ctx.link.transport !== null) {
     for (const chat of ctx.store.chats()) {
@@ -190,7 +196,11 @@ async function disconnectLocal(ctx: FeishuContext, dissolveChats: boolean) {
   ctx.options.lease?.refresh();
   await syncTransport(ctx);
   await removeFeishuSecrets(ctx.options.secretsFile);
-  ctx.store.clear();
+  if (ctx.life.closed) return;
+  ctx.db.transaction(() => {
+    ctx.store.clear();
+    ctx.store.saveTombstone(tombstone.disconnectedAt, tombstone.dissolveChats);
+  });
   ctx.directory.clear();
   ctx.contexts.clearAll();
   ctx.catalogRefresh.pms.clear();
@@ -198,10 +208,13 @@ async function disconnectLocal(ctx: FeishuContext, dissolveChats: boolean) {
 }
 
 async function disconnect(ctx: FeishuContext, dissolveChats: boolean): Promise<FeishuStatusView> {
-  await disconnectLocal(ctx, dissolveChats);
-  ctx.app.lastDisconnectedAt = ctx.now();
+  const prevUpdatedAt = ctx.store.app()?.updatedAt ?? 0;
+  const at = Math.max(ctx.now(), prevUpdatedAt > 0 ? prevUpdatedAt + 1 : 0, ctx.app.lastDisconnectedAt ?? 0);
+  ctx.app.lastDisconnectedAt = at;
   ctx.app.lastDissolveChats = dissolveChats;
-  broadcastPeerApp(ctx);
+  await disconnectLocal(ctx, dissolveChats, { disconnectedAt: at, dissolveChats });
+  if (ctx.life.closed) return status(ctx);
+  await broadcastPeerAppNow(ctx);
   return status(ctx);
 }
 
@@ -250,14 +263,22 @@ function sameApp(ctx: FeishuContext, sync: ConfiguredSync): boolean {
 async function applyPeerDisconnect(ctx: FeishuContext, sync: Extract<FeishuPeerAppSync, { kind: "disconnected" }>) {
   const cur = ctx.store.app();
   if (cur !== null && sync.updatedAt < cur.updatedAt) return;
-  ctx.app.lastDisconnectedAt = Math.max(ctx.app.lastDisconnectedAt ?? 0, sync.updatedAt);
-  ctx.app.lastDissolveChats = sync.dissolveChats;
-  if (cur === null && ctx.link.secrets === null) return;
-  await disconnectLocal(ctx, sync.dissolveChats);
+  const prevAt = ctx.app.lastDisconnectedAt;
+  const nextAt = Math.max(prevAt ?? 0, sync.updatedAt);
+  const nextDissolve = prevAt !== null && sync.updatedAt < prevAt ? ctx.app.lastDissolveChats : sync.dissolveChats;
+  ctx.app.lastDisconnectedAt = nextAt;
+  ctx.app.lastDissolveChats = nextDissolve;
+  if (cur === null && ctx.link.secrets === null) {
+    ctx.store.saveTombstone(nextAt, nextDissolve);
+    return;
+  }
+  await disconnectLocal(ctx, sync.dissolveChats, { disconnectedAt: nextAt, dissolveChats: nextDissolve });
+  if (ctx.life.closed) return;
   broadcastPeerApp(ctx);
 }
 
 export async function applyPeerApp(ctx: FeishuContext, sync: FeishuPeerAppSync) {
+  if (ctx.life.closed) return;
   if (sync.kind === "disconnected") return applyPeerDisconnect(ctx, sync);
   if (ctx.app.lastDisconnectedAt !== null && sync.updatedAt < ctx.app.lastDisconnectedAt) return;
   if (sameApp(ctx, sync)) {
@@ -265,9 +286,12 @@ export async function applyPeerApp(ctx: FeishuContext, sync: FeishuPeerAppSync) 
     return;
   }
   const cur = ctx.store.app();
-  ctx.app.lastDisconnectedAt = null;
+  if (cur !== null && cur.enabled && sync.updatedAt < cur.updatedAt) return;
   const nextSecrets: FeishuSecrets = { brand: sync.brand, appId: sync.appId, appSecret: sync.appSecret };
   await writeFeishuSecrets(ctx.options.secretsFile, nextSecrets);
+  if (ctx.life.closed) return;
+  ctx.app.lastDisconnectedAt = null;
+  ctx.app.lastDissolveChats = false;
   ctx.link.secrets = nextSecrets;
   if (cur !== null && cur.appId !== sync.appId) forgetPreviousApp(ctx);
   const stamp = Math.max(ctx.now(), sync.updatedAt);
@@ -279,5 +303,6 @@ export async function applyPeerApp(ctx: FeishuContext, sync: FeishuPeerAppSync) 
   clearLinkError(ctx);
   ctx.options.lease?.refresh();
   await syncTransport(ctx);
+  if (ctx.life.closed) return;
   broadcastPeerApp(ctx);
 }

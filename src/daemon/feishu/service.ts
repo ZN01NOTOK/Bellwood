@@ -71,7 +71,8 @@ export interface FeishuServiceOptions {
 
 export interface FeishuServiceMeshHooks {
   activeDevices(): number;
-  onAppChanged(sync: FeishuPeerAppSync): void;
+  onAppChanged(sync: FeishuPeerAppSync): Promise<void> | void;
+  pullPeerApp?(): Promise<void> | void;
   onChatsSynced(chats: { chatId: FeishuChatId; pmId: PmId }[]): void;
   approvals(): { approvals: MeshApprovalView[]; joinedIds: ReadonlySet<string> } | null;
   beginApproval(requestId: string): Promise<unknown>;

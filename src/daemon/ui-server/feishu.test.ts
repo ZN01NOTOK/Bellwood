@@ -31,9 +31,11 @@ let root: string;
 let app: FastifyInstance;
 let ledger: FakeLedger;
 let calls: { method: string; input?: unknown }[];
+let currentStatus: FeishuStatusView;
+let bindCodeError: Error | null;
 
 const feishu: FeishuSetupService = {
-  status: () => STATUS,
+  status: () => currentStatus,
   startRegistration: async () => ({ ...STATUS, state: "registering", registration: { url: "https://x", expiresAt: 1 } }),
   cancelRegistration: () => STATUS,
   saveCredentials: async (input) => {
@@ -41,7 +43,10 @@ const feishu: FeishuSetupService = {
     if (input.appSecret === "wrong") throw new FeishuSetupError("凭证不对或应用不可用");
     return { ...STATUS, state: "connecting" };
   },
-  issueBindCode: () => ({ code: "123456", expiresAt: 2 }),
+  issueBindCode: () => {
+    if (bindCodeError !== null) throw bindCodeError;
+    return { code: "123456", expiresAt: 2 };
+  },
   consumeBindCode: () => false,
   setChatPolicy: async (input) => {
     calls.push({ method: "setChatPolicy", input });
@@ -70,6 +75,8 @@ function build(withFeishu: boolean) {
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "hub-feishu-api-"));
   calls = [];
+  currentStatus = STATUS;
+  bindCodeError = null;
   ledger = new FakeLedger();
   app = build(true);
   await app.ready();
@@ -89,6 +96,16 @@ describe("/api/feishu/*", () => {
     expect((await send("DELETE", API_PATHS.feishuRegistration)).json()).toEqual(STATUS);
     expect((await send("POST", API_PATHS.feishuBindCode, {})).json()).toEqual({ code: "123456", expiresAt: 2 });
     expect((await send("POST", API_PATHS.feishuResync, {})).statusCode).toBe(200);
+  });
+
+  it("本机 GET /api/feishu 保留 registration，bind-code 抛 FeishuSetupError 回 400", async () => {
+    currentStatus = { ...STATUS, state: "registering", registration: { url: "https://open.feishu.cn/qr/local", expiresAt: 99 } };
+    expect((await send("GET", API_PATHS.feishu)).json()).toEqual(currentStatus);
+
+    bindCodeError = new FeishuSetupError("只有当前飞书中心电脑能生成认主码");
+    const rejected = await send("POST", API_PATHS.feishuBindCode, {});
+    expect(rejected.statusCode).toBe(400);
+    expect(JSON.stringify(rejected.json())).toContain("只有当前飞书中心电脑能生成认主码");
   });
 
   it("手动接入：请求体用 zod 校验，凭证不对回 400 和原因", async () => {

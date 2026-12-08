@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serverInfoFor, type WorkerRoleDetail, type WorkerRoleView } from "../../shared/index.ts";
 import { localClient } from "../client.ts";
 import { DeviceScope } from "../device-scope.tsx";
+import { MEMORY_PLACEHOLDER } from "../memory-model.ts";
 import { FakeApi, makeSnapshot, makeWorkerRoleDetail, makeWorkerRoleView } from "../test-utils.ts";
 import { UnsavedGuardProvider } from "../unsaved-guard.tsx";
 import { workerRoleDetailQueryKey } from "../worker-roles-model.ts";
@@ -83,10 +84,7 @@ describe("WorkerRolesRow", () => {
     const summaryInput = within(form).getByLabelText("Summary");
     const memoryInput = within(form).getByLabelText("Memory");
     expect(summaryInput).toHaveAttribute("placeholder", "Use when reviewing PRs");
-    expect(memoryInput).toHaveAttribute(
-      "placeholder",
-      "- [rule] Check regressions first.\n- [index] Read checklist.md before review.",
-    );
+    expect(memoryInput).toHaveAttribute("placeholder", MEMORY_PLACEHOLDER);
 
     await user.type(nameInput, "bad（name）");
     expect(within(form).getByText("Role name can't contain parentheses or brackets")).toBeInTheDocument();

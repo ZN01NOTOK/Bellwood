@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import {
   MAX_PERSONA_BYTES,
@@ -21,6 +21,8 @@ import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import {
+  MEMORY_PLACEHOLDER,
+  appendMemoryIndexEntry,
   buildWebMemoryFindingGroups,
   lineRangeInText,
   memoryAuditViewOf,
@@ -492,6 +494,7 @@ function MemoryFilesSection({
   hasTreeData,
   files,
   onRefetchTree,
+  onInsertIndex,
   onFilesChanged,
 }: {
   owner: MemoryOwner;
@@ -505,6 +508,7 @@ function MemoryFilesSection({
   hasTreeData: boolean;
   files: MemoryFileActions;
   onRefetchTree: () => void;
+  onInsertIndex: (path: string) => void;
   onFilesChanged?: () => void;
 }) {
   const full = fileCount >= MEMORY_MAX_FILES;
@@ -585,6 +589,7 @@ function MemoryFilesSection({
             onRequestCloseEdit={files.requestCloseEdit}
             onCloseEditImmediate={files.closeEditImmediate}
             onConfirmDeleteChange={files.setConfirmDelete}
+            onInsertIndex={onInsertIndex}
             onDirtyChange={files.setFileDirty}
             onSaved={files.markSaved}
             onDeleted={files.markDeleted}
@@ -594,6 +599,41 @@ function MemoryFilesSection({
       </SettingsGroup>
     </>
   );
+}
+
+function selectLineInTextarea(ta: HTMLTextAreaElement | null, current: string, line: number): void {
+  if (ta === null) return;
+  const { start, end } = lineRangeInText(current, line);
+  ta.focus();
+  ta.setSelectionRange(start, end);
+  if (ta.scrollHeight > ta.clientHeight) {
+    const ratio = current.length > 0 ? start / current.length : 0;
+    ta.scrollTop = Math.max(0, Math.round(ratio * ta.scrollHeight - ta.clientHeight / 3));
+  }
+  ta.scrollIntoView?.({ block: "nearest" });
+}
+
+function usePendingTextareaSelection(
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>,
+  text: string,
+  reset: boolean,
+): (start: number, end: number) => void {
+  const pendingRef = useRef<{ start: number; end: number } | null>(null);
+  if (reset) pendingRef.current = null;
+  useLayoutEffect(() => {
+    const sel = pendingRef.current;
+    if (sel === null) return;
+    pendingRef.current = null;
+    const ta = textareaRef.current;
+    if (ta === null) return;
+    ta.focus();
+    ta.setSelectionRange(sel.start, sel.end);
+    ta.scrollTop = ta.scrollHeight;
+    ta.scrollIntoView?.({ block: "nearest" });
+  }, [textareaRef, text]);
+  return useCallback((start: number, end: number) => {
+    pendingRef.current = { start, end };
+  }, []);
 }
 
 export function MemoryEditor({
@@ -754,6 +794,19 @@ export function MemoryEditor({
 
   const textRef = useRef(text);
   textRef.current = text;
+  const scheduleSelection = usePendingTextareaSelection(textareaRef, text, ownerSwitched || syncSwitched);
+
+  const handleInsertIndex = useCallback(
+    (relPath: string) => {
+      if (readOnly) return;
+      const inserted = appendMemoryIndexEntry(textRef.current, relPath);
+      scheduleSelection(inserted.selectionStart, inserted.selectionEnd);
+      setDraftText(inserted.text);
+      setConfirming(false);
+      setSaveFeedback(null);
+    },
+    [readOnly, scheduleSelection],
+  );
 
   const commitSave = useCallback((nextText: string) => {
     setAwaiting("save");
@@ -763,17 +816,7 @@ export function MemoryEditor({
   }, [onSave]);
 
   const jumpToLine = useCallback((line: number) => {
-    const ta = textareaRef.current;
-    if (ta === null) return;
-    const current = textRef.current;
-    const { start, end } = lineRangeInText(current, line);
-    ta.focus();
-    ta.setSelectionRange(start, end);
-    if (ta.scrollHeight > ta.clientHeight) {
-      const ratio = current.length > 0 ? start / current.length : 0;
-      ta.scrollTop = Math.max(0, Math.round(ratio * ta.scrollHeight - ta.clientHeight / 3));
-    }
-    ta.scrollIntoView?.({ block: "nearest" });
+    selectLineInTextarea(textareaRef.current, textRef.current, line);
   }, []);
 
   const toggleFindingKind = useCallback((kind: MemoryFindingKind, open: boolean) => {
@@ -817,10 +860,10 @@ export function MemoryEditor({
         <Textarea
           ref={textareaRef}
           aria-label="Memory"
-          placeholder="No memory yet"
+          placeholder={MEMORY_PLACEHOLDER}
           rows={8}
           disabled={readOnly}
-          className="type-code min-h-40 max-h-[55vh] rounded-panel placeholder:font-sans"
+          className="type-code min-h-40 max-h-[55vh] rounded-panel"
           value={text}
           onChange={(e) => {
             if (!readOnly) {
@@ -873,6 +916,7 @@ export function MemoryEditor({
         hasTreeData={treeData !== undefined}
         files={files}
         onRefetchTree={handleCreateConflict}
+        onInsertIndex={handleInsertIndex}
         {...(onFilesChanged !== undefined ? { onFilesChanged } : {})}
       />
       <DiscardConfirmDialog

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AGENT_VENDORS, MODEL_NAME_RULE, bundledModelCatalog, vendorSpec, serverInfoFor, type AgentVendor, type ModelCatalog, type StateSnapshot, type WsServerMessage } from "../shared/index.ts";
 import { App } from "./App.tsx";
 import { HEADER_ICON } from "./limits.ts";
+import { MEMORY_PLACEHOLDER } from "./memory-model.ts";
 import { MODEL_CATALOG_REVALIDATE_MS } from "./models.tsx";
 import {
   FakeApi,
@@ -698,7 +699,7 @@ describe("资料页", () => {
     await backToSettingsSummary(user, page);
     await openSettingsPage(user, page, /^Memory(?:,|$)/);
     const box = await within(page).findByRole("textbox", { name: "Memory" });
-    expect(box).toHaveAttribute("placeholder", "No memory yet");
+    expect(box).toHaveAttribute("placeholder", MEMORY_PLACEHOLDER);
     expect(box).toHaveClass("border-border-strong");
     expect(box).not.toHaveClass("info-field");
     await waitFor(() => expect(box).toHaveValue("- [rule] 旧"));

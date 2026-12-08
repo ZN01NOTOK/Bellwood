@@ -19,6 +19,13 @@ import {
   type MemoryOwner,
   type MemoryTreeItem,
 } from "./memory.ts";
+import {
+  analyzeIndexEntry,
+  decodeNonSlashPercent,
+  isVagueIndexDescription,
+  matchesMemoryPathInText,
+  toNfc,
+} from "./memory-index-audit.ts";
 
 export type MemoryFinding =
   | { readonly kind: "resident_over_budget"; readonly bytes: number; readonly limit: number }
@@ -28,6 +35,9 @@ export type MemoryFinding =
   | { readonly kind: "until_bad_date"; readonly line: number; readonly raw: string }
   | { readonly kind: "until_too_far"; readonly line: number; readonly day: LocalDay; readonly limit: number }
   | { readonly kind: "until_expired"; readonly line: number; readonly day: LocalDay }
+  | { readonly kind: "index_missing_file"; readonly line: number; readonly path: string }
+  | { readonly kind: "index_multi_file"; readonly line: number; readonly count: number }
+  | { readonly kind: "index_vague_trigger"; readonly line: number }
   | { readonly kind: "file_not_indexed"; readonly path: string }
   | { readonly kind: "file_too_large"; readonly path: string; readonly bytes: number; readonly limit: number }
   | { readonly kind: "tree_over_budget"; readonly bytes: number; readonly limit: number }
@@ -58,6 +68,9 @@ export const MEMORY_RULES = {
   until_bad_date: { scope: "entry", blocksAgentWrite: true },
   until_too_far: { scope: "entry", blocksAgentWrite: true },
   until_expired: { scope: "entry", blocksAgentWrite: true },
+  index_missing_file: { scope: "tree", blocksAgentWrite: false },
+  index_multi_file: { scope: "entry", blocksAgentWrite: false },
+  index_vague_trigger: { scope: "entry", blocksAgentWrite: false },
   file_not_indexed: { scope: "tree", blocksAgentWrite: false },
   file_too_large: { scope: "tree", blocksAgentWrite: false },
   tree_over_budget: { scope: "tree", blocksAgentWrite: false },
@@ -80,66 +93,6 @@ export interface AuditMemoryInput {
 export type MemoryWriteVerdict =
   | { readonly ok: true }
   | { readonly ok: false; readonly findings: readonly MemoryFinding[] };
-
-const ASCII_PATH_LEAD_RE = /[A-Za-z0-9_.:/-]/;
-const NON_ASCII_RE = /[^\u0000-\u007f]/;
-const UNICODE_WORD_RE = /[\p{L}\p{N}]/u;
-const PATH_TRAILING_RE = /[\p{L}\p{N}_/-]/u;
-const PATH_EXT_CHAR_RE = /[\p{L}\p{N}_-]/u;
-const PERCENT_SEQ_RE = /(?:%(?!2f|2F)[0-9a-fA-F]{2})+/g;
-const MATCHING_DELIM: Readonly<Record<string, string>> = { "<": ">", '"': '"', "`": "`" };
-
-function toNfc(text: string): string {
-  return NON_ASCII_RE.test(text) ? text.normalize("NFC") : text;
-}
-
-function isNonAsciiWord(ch: string): boolean {
-  return ch !== "" && NON_ASCII_RE.test(ch) && UNICODE_WORD_RE.test(ch);
-}
-
-function decodeNonSlashPercent(text: string): string {
-  return text.replace(PERCENT_SEQ_RE, (seq) => {
-    try {
-      return decodeURIComponent(seq);
-    } catch {
-      return seq;
-    }
-  });
-}
-
-function matchesMemoryPathInText(text: string, target: string): boolean {
-  const firstNonAsciiWord = isNonAsciiWord(target[0] ?? "");
-  let from = 0;
-  while (from <= text.length) {
-    const idx = text.indexOf(target, from);
-    if (idx === -1) return false;
-    let leadOk = true;
-    let matchStart = idx;
-    if (idx > 0) {
-      const prev = text[idx - 1]!;
-      if (ASCII_PATH_LEAD_RE.test(prev)) {
-        const hasDotSlash = idx >= 2 && text.slice(idx - 2, idx) === "./";
-        const beforeDotSlash = idx >= 3 ? text[idx - 3]! : "";
-        leadOk = hasDotSlash && (idx === 2 || !ASCII_PATH_LEAD_RE.test(beforeDotSlash));
-        if (leadOk) matchStart = idx - 2;
-      } else if (firstNonAsciiWord && isNonAsciiWord(prev)) {
-        leadOk = false;
-      }
-    }
-    const end = idx + target.length;
-    const after = end < text.length ? text[end]! : "";
-    const afterNext = end + 1 < text.length ? text[end + 1]! : "";
-    const openDelim = matchStart > 0 ? text[matchStart - 1]! : "";
-    const expectedClose = MATCHING_DELIM[openDelim];
-    const delimOk = expectedClose === undefined || after === expectedClose;
-    const trailOk =
-      after === "" ||
-      (!PATH_TRAILING_RE.test(after) && !(after === "." && afterNext !== "" && PATH_EXT_CHAR_RE.test(afterNext)));
-    if (leadOk && delimOk && trailOk) return true;
-    from = idx + 1;
-  }
-  return false;
-}
 
 function createMemoryIndexMatcher(resident: string): (relPath: string) => boolean {
   const normalized = toNfc(resident);
@@ -251,6 +204,18 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
   if (residentBytes > MEMORY_RESIDENT_MAX_BYTES) {
     findings.push({ kind: "resident_over_budget", bytes: residentBytes, limit: MEMORY_RESIDENT_MAX_BYTES });
   }
+  const treeFiles =
+    tree === null
+      ? null
+      : tree
+          .filter((item) => !item.isDir && item.path.toLowerCase() !== PM_MEMORY_INDEX_FILE.toLowerCase())
+          .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const treePathsDesc =
+    treeFiles === null
+      ? null
+      : treeFiles.map((file) => toNfc(file.path)).sort((a, b) => b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+  const treeFileSet = treePathsDesc === null ? null : new Set(treePathsDesc);
+
   const parsed = parseMemory(resident);
   const lineFindings: Array<Extract<MemoryFinding, { readonly line: number }>> = [];
   for (const loose of parsed.looseLines) {
@@ -270,17 +235,29 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
       else if (delta > MEMORY_UNTIL_MAX_DAYS) {
         lineFindings.push({ kind: "until_too_far", line: entry.line, day: entry.tag.day, limit: MEMORY_UNTIL_MAX_DAYS });
       }
+    } else if (entry.tag.kind === "index") {
+      const analysis = analyzeIndexEntry(entry.text, treePathsDesc, treeFileSet);
+      if (treeFileSet !== null) {
+        for (const ref of analysis.refs) {
+          if (ref.kind === "local" && ref.existsInTree === false) {
+            lineFindings.push({ kind: "index_missing_file", line: entry.line, path: ref.path });
+          }
+        }
+      }
+      if (analysis.refs.length >= 2) {
+        lineFindings.push({ kind: "index_multi_file", line: entry.line, count: analysis.refs.length });
+      }
+      if (isVagueIndexDescription(analysis.cleanDesc)) {
+        lineFindings.push({ kind: "index_vague_trigger", line: entry.line });
+      }
     }
   }
   lineFindings.sort((a, b) => a.line - b.line);
   findings.push(...lineFindings);
-  if (tree !== null) {
-    const files = tree
-      .filter((item) => !item.isDir && item.path.toLowerCase() !== PM_MEMORY_INDEX_FILE.toLowerCase())
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    const isIndexed = files.length > 0 ? createMemoryIndexMatcher(resident) : null;
+  if (treeFiles !== null) {
+    const isIndexed = treeFiles.length > 0 ? createMemoryIndexMatcher(resident) : null;
     let totalBytes = 0;
-    for (const file of files) {
+    for (const file of treeFiles) {
       totalBytes += file.bytes;
       if (!isIndexed!(file.path)) findings.push({ kind: "file_not_indexed", path: file.path });
       if (file.bytes > MEMORY_FILE_MAX_BYTES) {
@@ -289,8 +266,8 @@ export function auditMemory(input: AuditMemoryInput): MemoryAudit {
     }
     const treeLimit = owner === "pm" ? MEMORY_PM_TREE_MAX_BYTES : MEMORY_ROLE_TREE_MAX_BYTES;
     if (totalBytes > treeLimit) findings.push({ kind: "tree_over_budget", bytes: totalBytes, limit: treeLimit });
-    if (files.length > MEMORY_MAX_FILES) {
-      findings.push({ kind: "tree_over_count", count: files.length, limit: MEMORY_MAX_FILES });
+    if (treeFiles.length > MEMORY_MAX_FILES) {
+      findings.push({ kind: "tree_over_count", count: treeFiles.length, limit: MEMORY_MAX_FILES });
     }
   }
   const digest = findings.length === 0 ? "" : sha256Hex(JSON.stringify(findings));
@@ -357,6 +334,9 @@ function emptyBuckets(): FindingBuckets {
     until_bad_date: [],
     until_too_far: [],
     until_expired: [],
+    index_missing_file: [],
+    index_multi_file: [],
+    index_vague_trigger: [],
     file_not_indexed: [],
     file_too_large: [],
     tree_over_budget: [],
@@ -390,6 +370,15 @@ export function groupMemoryFindings(findings: readonly MemoryFinding[]): readonl
       case "until_expired":
         buckets.until_expired.push(finding);
         break;
+      case "index_missing_file":
+        buckets.index_missing_file.push(finding);
+        break;
+      case "index_multi_file":
+        buckets.index_multi_file.push(finding);
+        break;
+      case "index_vague_trigger":
+        buckets.index_vague_trigger.push(finding);
+        break;
       case "file_not_indexed":
         buckets.file_not_indexed.push(finding);
         break;
@@ -422,11 +411,11 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
   if (locale === "zh") {
     switch (finding.kind) {
       case "resident_over_budget":
-        return `全文 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}：精简结论，把长细节挪到记忆目录文件并用 - [index] 做什么前先读 <文件> 索引`;
+        return `全文 ${formatMemoryBytes(finding.bytes, "zh")}，上限 ${formatMemoryBytes(finding.limit, "zh")}：精简结论，把长细节挪到记忆目录文件并用 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）索引`;
       case "loose_text":
-        return `第 ${finding.line} 行是条目外正文或超长标题（${formatMemoryBytes(finding.bytes, "zh")}，标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节）：并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`;
+        return `第 ${finding.line} 行是条目外正文或超长标题（${formatMemoryBytes(finding.bytes, "zh")}，标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节）：并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`;
       case "entry_too_long":
-        return `第 ${finding.line} 行条目 ${formatMemoryBytes(finding.bytes, "zh")}，单条上限 ${formatMemoryBytes(finding.limit, "zh")}：只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`;
+        return `第 ${finding.line} 行条目 ${formatMemoryBytes(finding.bytes, "zh")}，单条上限 ${formatMemoryBytes(finding.limit, "zh")}：只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`;
       case "entry_untagged":
         return `第 ${finding.line} 行没有开头标记：用 [rule]、[index] 或 [until YYYY-MM-DD]（旧标记映射：[user] 和 [feedback] 改 [rule]，[reference] 改 [index]，[project] 改 [until YYYY-MM-DD] 或 [rule]）`;
       case "until_bad_date":
@@ -435,8 +424,14 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
         return `第 ${finding.line} 行 [until ${finding.day}] 超过 ${finding.limit} 天上限：缩短到 ${finding.limit} 天内，或长期有效的改成 [rule]`;
       case "until_expired":
         return `第 ${finding.line} 行 [until ${finding.day}] 已过期：还成立就改日期，不成立就删`;
+      case "index_missing_file":
+        return `第 ${finding.line} 行 [index] 引用的 ${finding.path} 不在记忆目录里：核对路径、补建文件，或删掉死链`;
+      case "index_multi_file":
+        return `第 ${finding.line} 行 [index] 引用了 ${finding.count} 个文件：拆成 1 文件 1 条目，避免无关文件被一并读入`;
+      case "index_vague_trigger":
+        return `第 ${finding.line} 行 [index] 触发条件过短或过于宽泛：改成 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`;
       case "file_not_indexed":
-        return `文件 ${finding.path} 没有被记忆索引：加一条 - [index] 做什么前先读 ${finding.path}，或删掉无用文件`;
+        return `文件 ${finding.path} 没有被记忆索引：加一条 - [index] 仅在<具体场景>时读 ${finding.path}（<日常场景>不读），或删掉无用文件`;
       case "file_too_large":
         return `文件 ${finding.path} 有 ${formatMemoryBytes(finding.bytes, "zh")}，单文件上限 ${formatMemoryBytes(finding.limit, "zh")}：拆分或精简`;
       case "tree_over_budget":
@@ -447,11 +442,11 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
   }
   switch (finding.kind) {
     case "resident_over_budget":
-      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit: keep only conclusions, move long details to a memory file, and add - [index] Read <file> before <task>`;
+      return `Total ${formatMemoryBytes(finding.bytes, "en")} exceeds the ${formatMemoryBytes(finding.limit, "en")} limit: keep only conclusions, move long details to a memory file, and add - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
     case "loose_text":
-      return `Line ${finding.line} is text outside an entry or a heading over ${MEMORY_HEADING_MAX_BYTES} B (${formatMemoryBytes(finding.bytes, "en")}): merge it into the entry above, delete it, or move detail to a memory file behind - [index] Read <file> before <task>`;
+      return `Line ${finding.line} is text outside an entry or a heading over ${MEMORY_HEADING_MAX_BYTES} B (${formatMemoryBytes(finding.bytes, "en")}): merge it into the entry above, delete it, or move detail to a memory file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
     case "entry_too_long":
-      return `Line ${finding.line} entry is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> before <task>`;
+      return `Line ${finding.line} entry is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
     case "entry_untagged":
       return `Line ${finding.line} has no leading tag: use [rule], [index], or [until YYYY-MM-DD] (legacy mapping: [user] and [feedback] -> [rule], [reference] -> [index], [project] -> [until YYYY-MM-DD] or [rule])`;
     case "until_bad_date":
@@ -460,8 +455,14 @@ export function formatMemoryFinding(finding: MemoryFinding, locale: "zh" | "en")
       return `Line ${finding.line} [until ${finding.day}] is more than ${finding.limit} days away: shorten to within ${finding.limit} days or change durable rules to [rule]`;
     case "until_expired":
       return `Line ${finding.line} [until ${finding.day}] has expired: update the date if still true, or delete it`;
+    case "index_missing_file":
+      return `Line ${finding.line} [index] references missing file ${finding.path}: fix the path, create the file, or remove the dead link`;
+    case "index_multi_file":
+      return `Line ${finding.line} [index] references ${finding.count} files: split into one file per entry so unrelated files are not read together`;
+    case "index_vague_trigger":
+      return `Line ${finding.line} [index] trigger is too short or vague: write - [index] Read <file> only when <specific trigger> (skip for <routine>)`;
     case "file_not_indexed":
-      return `File ${finding.path} is not indexed: add - [index] Read ${finding.path} before <task>, or delete the unused file`;
+      return `File ${finding.path} is not indexed: add - [index] Read ${finding.path} only when <specific trigger> (skip for <routine>), or delete the unused file`;
     case "file_too_large":
       return `File ${finding.path} is ${formatMemoryBytes(finding.bytes, "en")} (limit ${formatMemoryBytes(finding.limit, "en")}): split or trim it`;
     case "tree_over_budget":
@@ -484,22 +485,22 @@ function formatGroupMeta(
     case "loose_text":
       return locale === "zh"
         ? {
-            header: `条目外正文或超长标题（${n} 处）：标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节；并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`,
+            header: `条目外正文或超长标题（${n} 处）：标题上限 ${MEMORY_HEADING_MAX_BYTES} 字节；并入上面条目、删掉，或把细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`,
             items: group.findings.map((f) => `第 ${f.line} 行（${formatMemoryBytes(f.bytes, "zh")}）`),
           }
         : {
-            header: `Text outside entries or long headings (${n}): headings limit ${MEMORY_HEADING_MAX_BYTES} B; merge into the entry above, delete, or move detail to a memory file behind - [index] Read <file> before <task>`,
+            header: `Text outside entries or long headings (${n}): headings limit ${MEMORY_HEADING_MAX_BYTES} B; merge into the entry above, delete, or move detail to a memory file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`,
             items: group.findings.map((f) => `Line ${f.line} (${formatMemoryBytes(f.bytes, "en")})`),
           };
     case "entry_too_long": {
       const limit = group.findings[0]!.limit;
       return locale === "zh"
         ? {
-            header: `单条超长（${n} 处）：单条上限 ${formatMemoryBytes(limit, "zh")}；只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 做什么前先读 <文件>`,
+            header: `单条超长（${n} 处）：单条上限 ${formatMemoryBytes(limit, "zh")}；只写结论，为什么写进 --reason，细节挪到记忆目录文件再加 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`,
             items: group.findings.map((f) => `第 ${f.line} 行（${formatMemoryBytes(f.bytes, "zh")}）`),
           }
         : {
-            header: `Entries over limit (${n}): limit ${formatMemoryBytes(limit, "en")}; keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> before <task>`,
+            header: `Entries over limit (${n}): limit ${formatMemoryBytes(limit, "en")}; keep only the rule, put the reason in --reason, and move detail to a file behind - [index] Read <file> only when <specific trigger> (skip for <routine>)`,
             items: group.findings.map((f) => `Line ${f.line} (${formatMemoryBytes(f.bytes, "en")})`),
           };
     }
@@ -545,14 +546,44 @@ function formatGroupMeta(
             header: `Expired [until] entries (${n}): update the date if still true, or delete`,
             items: group.findings.map((f) => `Line ${f.line} (${f.day})`),
           };
+    case "index_missing_file":
+      return locale === "zh"
+        ? {
+            header: `失效索引路径（${n} 处）：核对路径、补建文件，或删掉死链`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${f.path}）`),
+          }
+        : {
+            header: `Broken [index] links (${n}): fix the path, create the file, or remove the dead link`,
+            items: group.findings.map((f) => `Line ${f.line} (${f.path})`),
+          };
+    case "index_multi_file":
+      return locale === "zh"
+        ? {
+            header: `单条索引多个文件（${n} 处）：拆成 1 文件 1 条目，避免无关文件被一并读入`,
+            items: group.findings.map((f) => `第 ${f.line} 行（${f.count} 个文件）`),
+          }
+        : {
+            header: `[index] entries listing multiple files (${n}): split into one file per entry`,
+            items: group.findings.map((f) => `Line ${f.line} (${f.count} files)`),
+          };
+    case "index_vague_trigger":
+      return locale === "zh"
+        ? {
+            header: `[index] 触发条件过短或宽泛（${n} 处）：写成 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）`,
+            items: group.findings.map((f) => `第 ${f.line} 行`),
+          }
+        : {
+            header: `Vague [index] triggers (${n}): write - [index] Read <file> only when <specific trigger> (skip for <routine>)`,
+            items: group.findings.map((f) => `Line ${f.line}`),
+          };
     case "file_not_indexed":
       return locale === "zh"
         ? {
-            header: `未索引文件（${n} 个）：加一条 - [index] 做什么前先读 <文件>，或删掉无用文件`,
+            header: `未索引文件（${n} 个）：加一条 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读），或删掉无用文件`,
             items: group.findings.map((f) => f.path),
           }
         : {
-            header: `Unindexed memory files (${n}): add - [index] Read <file> before <task>, or delete unused files`,
+            header: `Unindexed memory files (${n}): add - [index] Read <file> only when <specific trigger> (skip for <routine>), or delete unused files`,
             items: group.findings.map((f) => f.path),
           };
     case "file_too_large": {

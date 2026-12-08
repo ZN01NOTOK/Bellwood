@@ -25,6 +25,29 @@ import {
 import { MEMORY_AUDIT_CACHE_MAX, MEMORY_TREE_AUDIT_CACHE_MAX } from "./limits.ts";
 import { queryGenerationOf, type QueryGeneration } from "./query-client.ts";
 
+export const MEMORY_PLACEHOLDER = [
+  "- [rule] Always verify changes before finishing.",
+  "- [index] Read guide.md only when changing X (skip for routine edits).",
+  "- [until 2026-12-31] Temporary migration constraint.",
+].join("\n");
+
+const INDEX_TRIGGER_PLACEHOLDER = "<specific task>";
+
+export function appendMemoryIndexEntry(
+  currentText: string,
+  relPath: string,
+): { readonly text: string; readonly selectionStart: number; readonly selectionEnd: number } {
+  const formattedPath = /\s/.test(relPath) ? `\`${relPath}\`` : relPath;
+  const line = `- [index] Read ${formattedPath} only when ${INDEX_TRIGGER_PLACEHOLDER} (skip for routine edits).`;
+  const prefix = currentText === "" ? "" : currentText.endsWith("\n") ? currentText : `${currentText}\n`;
+  const selectionStart = prefix.length + line.indexOf(INDEX_TRIGGER_PLACEHOLDER);
+  return {
+    text: `${prefix}${line}`,
+    selectionStart,
+    selectionEnd: selectionStart + INDEX_TRIGGER_PLACEHOLDER.length,
+  };
+}
+
 export type MemoryMeterTone = "normal" | "high" | "over";
 
 export interface MemoryMeter {
@@ -138,6 +161,12 @@ export function formatWebMemoryFinding(finding: MemoryFinding, resident?: string
       return `Line ${finding.line}: [until ${finding.day}] is over ${finding.limit} days away; shorten or use [rule]`;
     case "until_expired":
       return `Line ${finding.line}: [until ${finding.day}] expired; update the date or remove it`;
+    case "index_missing_file":
+      return `Line ${finding.line}: ${finding.path} does not exist in memory files; fix the path or remove the link`;
+    case "index_multi_file":
+      return `Line ${finding.line}: lists ${finding.count} files in one [index] entry; split into one file per entry`;
+    case "index_vague_trigger":
+      return `Line ${finding.line}: clarify when to read this [index] file (use "only when ..." and an optional skip)`;
     case "file_not_indexed":
       return `${finding.path} is not indexed; add a - [index] line describing when to read it, or delete it`;
     case "file_too_large":
@@ -199,6 +228,12 @@ function formatWebFindingDetail(finding: MemoryFinding, resident?: string): stri
     case "until_too_far":
     case "until_expired":
       return `Line ${finding.line}: [until ${finding.day}]`;
+    case "index_missing_file":
+      return `Line ${finding.line}: ${finding.path}`;
+    case "index_multi_file":
+      return `Line ${finding.line}: ${finding.count} files`;
+    case "index_vague_trigger":
+      return `Line ${finding.line}`;
     case "file_not_indexed":
       return finding.path;
     case "file_too_large":
@@ -241,6 +276,21 @@ function groupLabelAndHint(group: MemoryFindingGroup, resident?: string): { labe
       return {
         label: "Expired [until] entries",
         hint: "Update the date if still true, or remove the entry.",
+      };
+    case "index_missing_file":
+      return {
+        label: "Broken [index] links",
+        hint: "Fix the file path, create the file, or remove the broken [index] entry.",
+      };
+    case "index_multi_file":
+      return {
+        label: "[index] entries with multiple files",
+        hint: "Keep one file per [index] entry so unrelated files are not read together.",
+      };
+    case "index_vague_trigger":
+      return {
+        label: "Vague [index] triggers",
+        hint: 'Specify when to read each file (for example, "Read guide.md only when changing X (skip for routine edits)").',
       };
     case "file_not_indexed":
       return {

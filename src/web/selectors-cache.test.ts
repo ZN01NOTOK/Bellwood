@@ -1386,7 +1386,7 @@ it("keeps memory tree rows and audit views stable until tree or indexed state ch
     { path: "notes/a/b.md", bytes: 120, isDir: false, updatedAt: 10 },
     { path: "guide.md", bytes: 80, isDir: false, updatedAt: 10 },
   ];
-  const baseResident = "- [rule] Keep replies short.\n- [index] guide.md: overview";
+  const baseResident = "- [rule] Keep replies short.\n- [index] Read guide.md only when updating project setup.";
   const rows = memoryTreeNodesOf(items, baseResident);
   expect(rows.map((r) => `${r.depth}:${r.isDir ? "d" : "f"}:${r.path}:${r.indexed ? 1 : 0}`)).toEqual([
     "0:d:notes:0",
@@ -1397,7 +1397,7 @@ it("keeps memory tree rows and audit views stable until tree or indexed state ch
   expect(memoryTreeNodesOf(items, baseResident)).toBe(rows);
   expect(memoryTreeNodesOf(items, `${baseResident}\n- [rule] Second rule.`)).toBe(rows);
 
-  const indexedRows = memoryTreeNodesOf(items, `${baseResident}\n- [index] notes/a/b.md: details`);
+  const indexedRows = memoryTreeNodesOf(items, `${baseResident}\n- [index] Read notes/a/b.md only when checking nested notes.`);
   expect(indexedRows).not.toBe(rows);
   expect(indexedRows.find((r) => r.path === "notes/a/b.md")?.indexed).toBe(true);
 
@@ -1405,7 +1405,7 @@ it("keeps memory tree rows and audit views stable until tree or indexed state ch
   expect(audit.groups).toHaveLength(1);
   expect(memoryAuditViewOf("pm", baseResident, items, today)).toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, items, today).groups).toBe(audit.groups);
-  expect(memoryAuditViewOf("pm", `${baseResident}\n- [index] notes/a/b.md: details`, items, today)).not.toBe(audit);
+  expect(memoryAuditViewOf("pm", `${baseResident}\n- [index] Read notes/a/b.md only when checking nested notes.`, items, today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, [...items], today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, null, today)).toBe(memoryAuditViewOf("pm", baseResident, null, today));
 });

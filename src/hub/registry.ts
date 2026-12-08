@@ -191,7 +191,7 @@ export const HUB_CLI_REGISTRY: readonly HubCliEntry[] = [
     summary: "写回完整记忆",
     usage: `  ${hub} memory set [--reason <理由>] (--stdin | --text <新的完整记忆>)
                                                           正文是改完以后的完整记忆，不是增量；改完马上生效。
-                                                          每条须以 - [rule]、- [index] 或 - [until YYYY-MM-DD]（${MEMORY_UNTIL_MAX_DAYS} 天内）开头，长材料存记忆目录并用 - [index] 做什么前先读 <文件> 索引；
+                                                          每条须以 - [rule]、- [index] 或 - [until YYYY-MM-DD]（${MEMORY_UNTIL_MAX_DAYS} 天内）开头，长材料存记忆目录，1 文件 1 条目，用 - [index] 仅在<具体场景>时读 <文件>（<日常场景>不读）索引；
                                                           旧超限记忆只要全文变短且不新增不合格项，可分步缩减保存`,
     allowedFlags: ["reason", "stdin", "text"],
     minPositionals: 0,

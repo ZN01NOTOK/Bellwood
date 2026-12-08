@@ -18,9 +18,10 @@ import { pmMemoryDirPath, roleMemoryDirPath } from "../../shared/paths.ts";
 import { withMemoryAddDirs } from "../driver/pm-memory-dirs.ts";
 import { bwrapArgs, readonlyBwrapArgs, readonlySeatbeltProfile, seatbeltProfile } from "../driver/write-scope.ts";
 import { createLaunchPreparer } from "../launch.ts";
+import { taskDedupeKey } from "../ledger/workers/text.ts";
 import { createLedger } from "../ledger/ledger.ts";
 import { isPathInsideOrEqual } from "../platform/index.ts";
-import { buildFingerprintPrompt, buildSystemPrompt } from "../prompt.ts";
+import { buildFingerprintPrompt, buildSystemPrompt, workerRoleMemoryDirNote } from "../prompt.ts";
 import { createSideChatMemoryStore, type SideChatMemoryStore } from "../side-chat-memory.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { piReadonlySandboxInput } from "../../vendors/pi/readonly.ts";
@@ -199,7 +200,8 @@ describe("role memory snapshots, version pinning, PM catalog bounds, and withMem
 
       const prompt1 = readFileSync(rwTurn1.promptFile, "utf8");
       expect(prompt1).toContain("你的角色：审查（r1）");
-      expect(prompt1).toContain(rwSnapDir);
+      expect(prompt1).toContain("记忆目录（只读副本）：路径见开工消息末尾");
+      expect(prompt1).not.toContain(rwSnapDir);
       expect(prompt1).toContain("# 你的记忆");
       expect(prompt1).toContain("V1_PINNED_RULE");
 
@@ -473,6 +475,145 @@ describe("role memory snapshots, version pinning, PM catalog bounds, and withMem
       const rebuilt1 = wipedStore.get(201)!;
       expect(readFileSync(join(rebuilt1, "shared", "ui-style.md"), "utf8")).toBe("STYLE_V2");
       expect(existsSync(join(rebuilt1, "shared", "unreferenced.md"))).toBe(false);
+    } finally {
+      ledger.close();
+      db.close();
+    }
+  });
+
+  it("same-project same-role worktree Workers share byte-identical System Prompts while receiving distinct snapshotDirs in User Msg 1 deliverySuffix tail only", async () => {
+    const db = openTestDb();
+    const now = 3_000_000;
+    const ledger = createLedger(db, {
+      now: () => now,
+      pmHomeRoot: join(dataDir, "pm-home"),
+      personasDir: join(stateDir, "personas"),
+      pmMemoryDir,
+      roleMemoryDir,
+      roleMemoryDirOf: (sid) => sideChatMemory.get(sid),
+      dataHome: dataDir,
+      worktreesDir,
+      userHome: root,
+    });
+    try {
+      const { pm, project, conversation } = ledger.createPm({ name: "小林", persona: "- [rule] PM", folder: repo });
+      const role = ledger.setWorkerRole(
+        { kind: "user" },
+        project!.id,
+        "builder",
+        { summary: "代码实现", text: "- [rule] 先写回归测试\n- [index] guide.md — 指南" },
+      ).role;
+      ledger.putMemoryFile({ kind: "role", roleId: role.id }, "guide.md", "GUIDE_V1");
+
+      const wtA = join(worktreesDir, String(project!.id), "30");
+      const wtB = join(worktreesDir, String(project!.id), "31");
+      const wtPlain = join(worktreesDir, String(project!.id), "32");
+      for (const wt of [wtA, wtB, wtPlain]) mkdirSync(wt, { recursive: true });
+
+      const seedWorker = (wid: number, sid: number, wt: string, withRole: boolean) => {
+        const wConv = db.get<{ id: number }>(
+          "INSERT INTO conversations (kind, pm_id, title, created_at) VALUES ('worker', ?, ?, ?) RETURNING id",
+          pm.id,
+          `W${wid}`,
+          now,
+        )!.id;
+        db.run(
+          `INSERT INTO workers (id, project_id, pm_id, pm_conversation_id, worker_conversation_id, title, task, readonly, workspace, worktree_path, branch, base_commit, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 't', 0, 'worktree', ?, ?, 'deadbeef', 'open', ?, ?)`,
+          wid,
+          project!.id,
+          pm.id,
+          conversation.id,
+          wConv,
+          `Worker ${wid}`,
+          wt,
+          `hub/${wid}-w`,
+          now,
+          now,
+        );
+        if (withRole) {
+          db.run("INSERT INTO worker_role_assignments (worker_id, role_id, role_revision) VALUES (?, ?, ?)", wid, role.id, 1);
+        }
+        db.run(
+          `INSERT INTO agent_sessions (id, role, conversation_id, worker_id, vendor, vendor_session_id, cwd, add_dirs, status, created_at, updated_at)
+           VALUES (?, 'worker', ?, ?, 'claude', ?, ?, '[]', 'idle', ?, ?)`,
+          sid,
+          wConv,
+          wid,
+          `00000000-0000-4000-8000-${String(sid).padStart(12, "0")}`,
+          wt,
+          now,
+          now,
+        );
+        const turn1Id = db.get<{ id: number }>(
+          `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+           VALUES (?, ?, ?, 'pm', 'text', ?, ?, 'queued', ?, ?) RETURNING id`,
+          wConv,
+          sid,
+          wid,
+          `first message for ${wid}`,
+          taskDedupeKey(wid),
+          now,
+          now,
+        )!.id;
+        const turn2Id = db.get<{ id: number }>(
+          `INSERT INTO messages (conversation_id, session_id, worker_id, sender, kind, text, dedupe_key, status, created_at, updated_at)
+           VALUES (?, ?, ?, 'pm', 'text', ?, ?, 'queued', ?, ?) RETURNING id`,
+          wConv,
+          sid,
+          wid,
+          `follow-up for ${wid}`,
+          `pm:worker:${wid}:followup`,
+          now,
+          now,
+        )!.id;
+        return { turn1Id, turn2Id };
+      };
+
+      const wA = seedWorker(30, 301, wtA, true);
+      const wB = seedWorker(31, 302, wtB, true);
+      const wPlain = seedWorker(32, 303, wtPlain, false);
+
+      const prepare = createLaunchPreparer({
+        launchDir,
+        dataDir,
+        stateDir,
+        pmMemoryDir,
+        roleMemoryDir,
+        homeDir,
+        worktreesDir,
+        osSandboxed: true,
+        workerPlatform: "linux",
+        getLaunchContext: (sid) => ledger.getLaunchContext(sid),
+        tokens: { issue: (sid) => `tok-${sid}` },
+        hubSock,
+        hubBinDir: join(dataDir, "run", "bin"),
+        sessionTmp: makeSessionTmp(),
+        sideChatMemory,
+        prepareOsSandbox: async () => {},
+      });
+
+      const launchA = await prepare({ ...sessionRow(301, 30), cwd: wtA });
+      const launchB = await prepare({ ...sessionRow(302, 31), cwd: wtB });
+      await prepare({ ...sessionRow(303, 32), cwd: wtPlain });
+
+      const snapA = sideChatMemory.get(301)!;
+      const snapB = sideChatMemory.get(302)!;
+      expect(snapA).not.toBe(snapB);
+      expect(sideChatMemory.get(303)).toBeNull();
+
+      const promptA = readFileSync(launchA.promptFile, "utf8");
+      const promptB = readFileSync(launchB.promptFile, "utf8");
+      expect(Buffer.from(promptA, "utf8").equals(Buffer.from(promptB, "utf8"))).toBe(true);
+      expect(promptA).not.toContain(snapA);
+      expect(promptA).not.toContain(wtA);
+      expect(promptA).toContain("记忆目录（只读副本）：路径见开工消息末尾");
+      expect(promptA).toContain("仅限在当前工作目录（路径见开工消息）与会话临时目录内写入");
+
+      expect(ledger.deliverySuffix!(301, [wA.turn1Id]).text).toBe(workerRoleMemoryDirNote(snapA));
+      expect(ledger.deliverySuffix!(302, [wB.turn1Id]).text).toBe(workerRoleMemoryDirNote(snapB));
+      expect(ledger.deliverySuffix!(301, [wA.turn2Id]).text).toBe("");
+      expect(ledger.deliverySuffix!(303, [wPlain.turn1Id]).text).toBe("");
     } finally {
       ledger.close();
       db.close();

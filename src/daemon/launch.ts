@@ -284,7 +284,6 @@ function prepareRoleMemorySnapshot(input: {
     seatRole: {
       name: ctx.workerRole?.name ?? worker.roleName ?? `#${roleId}`,
       revision,
-      snapshotDir: alloc.path,
       resident,
     },
   };

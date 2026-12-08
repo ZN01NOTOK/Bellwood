@@ -356,7 +356,8 @@ function firstMessageOf(
     inheritedFromWorkerId: start.space.effectiveInherit?.fromWorkerId ?? null,
     worker: workerRecord,
     project: start.card,
-    task: brief.stepHasBrief ? brief.task : graphStepTask(bindTarget, brief.task),
+    brief: brief.stepHasBrief ? bindTarget.brief! : brief.task,
+    pmNote: brief.pmNote,
   });
 }
 

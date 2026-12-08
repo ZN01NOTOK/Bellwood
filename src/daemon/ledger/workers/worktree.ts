@@ -89,10 +89,10 @@ export function getWorktreeTask(w: WorkersCtx, workerId: WorkerId): WorktreeTask
   };
 }
 
-function prependTaskNoteIn(w: WorkersCtx, p: Pending, workerId: WorkerId, note: string): void {
+function appendTaskNoteIn(w: WorkersCtx, p: Pending, workerId: WorkerId, note: string): void {
   const task = w.db.get<MessageDbRow>("SELECT * FROM messages WHERE dedupe_key = ? AND status = 'queued'", taskDedupeKey(workerId));
   if (task === undefined || task.text.includes(note)) return;
-  const row = w.db.get<MessageDbRow>("UPDATE messages SET text = ?, updated_at = ? WHERE id = ? RETURNING *", `${note}\n\n${task.text}`, w.now(), task.id)!;
+  const row = w.db.get<MessageDbRow>("UPDATE messages SET text = ?, updated_at = ? WHERE id = ? RETURNING *", `${task.text}\n\n${note}`, w.now(), task.id)!;
   p.changes.push({ type: "message.updated", data: { message: toMessage(row) } });
 }
 
@@ -101,7 +101,7 @@ export const noteWorkspaceCheckout = (w: WorkersCtx, workerId: WorkerId, note: W
     const worker = workerRow(w, workerId);
     const text = workspaceCheckoutNote(note);
     if (worker === null || worker.status === "ended" || worker.base_commit !== null || text === null) return;
-    prependTaskNoteIn(w, p, workerId, text);
+    appendTaskNoteIn(w, p, workerId, text);
   });
 
 /** The fork point of the worktree this Worker took over from an earlier Worker, or null when the worktree is its own. */
@@ -151,7 +151,7 @@ function worktreeSyncedIn(w: WorkersCtx, p: Pending, workerId: WorkerId, note: S
   }
   w.db.run("UPDATE workers SET base_commit = ?, updated_at = ? WHERE id = ?", baseCommit, w.now(), workerId);
   const text = note === null ? null : "error" in note ? workspaceSyncFailedNote(note.branch, note.error) : workspaceCheckoutNote(note);
-  if (text !== null) prependTaskNoteIn(w, p, workerId, text);
+  if (text !== null) appendTaskNoteIn(w, p, workerId, text);
   enqueueFirstTurn(w, p, worker);
 }
 
@@ -207,9 +207,7 @@ export function onWorktreeCreated(w: WorkersCtx, workerId: WorkerId, baseCommit:
     if (worker.status === "ended") return;
     w.db.run("UPDATE workers SET base_commit = ?, updated_at = ? WHERE id = ?", baseCommit, w.now(), workerId);
     if (setup !== undefined) {
-      const task = w.db.get<MessageDbRow>("SELECT * FROM messages WHERE dedupe_key = ?", taskDedupeKey(workerId))!;
-      const row = w.db.get<MessageDbRow>("UPDATE messages SET text = ?, updated_at = ? WHERE id = ? RETURNING *", `${setupNote(setup)}\n\n${task.text}`, w.now(), task.id)!;
-      p.changes.push({ type: "message.updated", data: { message: toMessage(row) } });
+      appendTaskNoteIn(w, p, workerId, setupNote(setup));
     }
     enqueueFirstTurn(w, p, worker);
     const maxTimeMs = turnTimeoutOf(w, worker.id)?.max_time_ms ?? DEFAULT_WORKER_MAX_TIME_MS;

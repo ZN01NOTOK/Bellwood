@@ -427,6 +427,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       personasDir: paths.personasDir,
       pmMemoryDir,
       roleMemoryDir,
+      roleMemoryDirOf: (sessionId) => sessionScope.sideChatMemory.get(sessionId),
       pmEnvDir: paths.pmEnvDir,
       roleEnvDir: paths.roleEnvDir,
       memoryEnv,

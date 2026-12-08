@@ -24,7 +24,7 @@ function handoffBranchLine(branch: string): string {
 }
 
 export function refreshHandoffBranch(text: string, previous: string, branch: string): string {
-  return text.split(/(?=^#{2,3} (?:上一步交给你的话|(?:追溯最近未跳过上游)?「|用户拍板|项目经理的补充))/mu).map((section) => {
+  return text.split(/(?=^(?:#{2,3} (?:上一步交给你的话|(?:追溯最近未跳过上游)?「|用户拍板|项目经理的补充)|【系统】))/mu).map((section) => {
     const lines = section.split("\n");
     if (!UPSTREAM_HANDOFF_HEADING.test(lines[0] ?? "")) return section;
     const metadataIndex = lines.findLastIndex((line) => line === handoffBranchLine(previous));
@@ -312,12 +312,14 @@ export function formatStepUpstreamForTakeover(input: {
 }
 
 export function buildStepFirstMessage(input: {
-  graph: { id: TaskGraphId; title: string };
+  graph: { id: TaskGraphId; title: string; goal?: string | null };
   step: {
     key: TaskNodeKey;
     title: string;
     index: number;
     total: number;
+    brief?: string | null;
+    review?: boolean;
     decision: TaskDecision | null;
     gateQuestion: string | null;
   };
@@ -338,7 +340,6 @@ export function buildStepFirstMessage(input: {
           inheritedFromUpstreamWorkerId: input.inheritedFromWorkerId,
         })
       : null;
-  const taskBlock = input.task && input.task.trim() !== "" ? `# 你的任务\n\n${input.task.trim()}` : null;
   const { handoffSections, decisionsSection } = formatUpstreamSections({
     step,
     directUpstreams,
@@ -347,7 +348,16 @@ export function buildStepFirstMessage(input: {
     launchDir: input.launchDir,
   });
 
+  // Put graph-shared L2 prefix (Goal + review checklist) before step-specific L3 tail so sibling steps share prompt cache.
   const sections: string[] = [];
+  const goal = graph.goal?.trim() ?? "";
+  if (goal !== "") {
+    sections.push(`## 目标（整张图共用，每一步看到的都一样）\n\n${goal}`);
+  }
+  if (step.review === true) {
+    sections.push(REVIEW_CHECKLIST);
+  }
+
   const singleActiveOnly = directUpstreams.length === 1 && directUpstreams[0]!.kind === "active";
   if (directUpstreams.length === 0) {
     sections.push(
@@ -366,11 +376,19 @@ export function buildStepFirstMessage(input: {
   }
 
   if (workspaceBlock !== null) sections.push(workspaceBlock);
-  if (taskBlock !== null) sections.push(taskBlock);
+
+  const stepBrief = step.brief?.trim() ?? "";
+  if (stepBrief !== "") {
+    const briefBody = step.review === true ? `项目经理点名要看的：\n${stepBrief}` : stepBrief;
+    sections.push(`## 你这一步：${step.title}（第 ${step.index}/${step.total} 步）\n\n${briefBody}`);
+  } else if (input.task && input.task.trim() !== "") {
+    sections.push(`# 你的任务\n\n${input.task.trim()}`);
+  }
+
   sections.push(...handoffSections);
   if (decisionsSection !== null) sections.push(decisionsSection);
   if (input.pmNote && input.pmNote.trim() !== "") {
-    sections.push(`## 项目经理的补充\n${input.pmNote.trim()}`);
+    sections.push(`## 项目经理的补充\n\n${input.pmNote.trim()}`);
   }
   return sections.join("\n\n");
 }

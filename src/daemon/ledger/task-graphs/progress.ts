@@ -120,11 +120,18 @@ function dispatchWorkerIn(
     workspacePlan,
     buildFirstMessage: (sessionId, inheritedFromWorkerId, workerRecord, projectCard) =>
       buildStepFirstMessage({
-        graph: { id: graphRow.id, title: graphRow.title },
-        step: { key: node.node_key, title: node.title, ...pos, decision: decisionOf(node), gateQuestion: node.gate_question },
+        graph: { id: graphRow.id, title: graphRow.title, goal: graphRow.goal },
+        step: {
+          key: node.node_key,
+          title: node.title,
+          ...pos,
+          brief: node.brief!,
+          review: node.review === 1,
+          decision: decisionOf(node),
+          gateQuestion: node.gate_question,
+        },
         worker: workerRecord,
         project: projectCard,
-        task: renderedTask,
         directUpstreams,
         inheritedFromWorkerId,
         sessionId,

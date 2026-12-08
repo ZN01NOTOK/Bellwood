@@ -50,8 +50,8 @@ const FRAME_CLASS = "composer-frame bg-background";
 
 // The draft always spans the top row; + sits under its first letter and Send or Stop at the end of the row below. Only the
 // sizing differs once the draft wraps: one fixed line, then the browser's own content sizing up to the height cap.
-const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-1.5 pt-1 pb-1.5";
-const TEXT_TYPE = "px-2.5 text-body leading-6";
+const ROW_CLASS = "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-y-0.5 px-2 pt-1 pb-2";
+const TEXT_TYPE = "px-2 text-body leading-6";
 const TEXT_METRICS = `block min-h-10 w-full min-w-0 pt-2.5 pb-1.5 pointer-coarse:pt-3 pointer-coarse:pb-2 ${TEXT_TYPE}`;
 const TEXTAREA_CLASS =
   `${TEXT_METRICS} resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:text-disabled-foreground disabled:placeholder:text-disabled-foreground`;
@@ -60,9 +60,9 @@ const TEXT_LIMIT = { maxHeight: COMPOSER_MAX_HEIGHT_PX };
 const PROBE_CLASS = `composer-text-measure invisible absolute inset-x-0 top-0 h-[1em] ${TEXT_TYPE}`;
 const TEXT_CELL = "col-start-1 col-end-4 row-start-1 row-end-2";
 const SINGLE_ROW_HEIGHT_CLASS = "h-10 pointer-coarse:h-11";
-const ATTACH_CLASS = "col-start-1 row-start-2 size-7.5 text-foreground";
+const ATTACH_CLASS = "col-start-1 row-start-2 size-8 text-foreground";
 const ACTIONS_CLASS = "flex items-center gap-2 justify-self-end col-start-3 row-start-2";
-const SEND_SIZE = "size-7.5";
+const SEND_SIZE = "size-8";
 
 function StopButton({ stop }: { stop: StopControl }) {
   return (
@@ -478,7 +478,7 @@ export const Composer = memo(function Composer({
             onClick={() => picker.current?.click()}
             className={ATTACH_CLASS}
           >
-            <Plus className="size-4.5" strokeWidth={1.5} aria-hidden="true" />
+            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </Button>
           {status && <ComposerStatus notice={status} onDismiss={blockingMessage ? undefined : staging.dismissNotice} />}
           <div className={ACTIONS_CLASS}>

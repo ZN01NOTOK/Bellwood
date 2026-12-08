@@ -262,7 +262,7 @@ async function verifyWorkPanelRoundTrip(page: Page, scale: typeof SCALES[number]
     const panel = page.locator("aside.work-panel");
     const bounds = await panel.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 0.5);
-    const controls = panel.locator('.work-panel-header [role="tab"], .work-panel-close');
+    const controls = panel.locator('.work-panel-header [role="tab"], .work-panel-header button[aria-label^="Close"]');
     const usable = await controls.evaluateAll((items) => items.map((item) => {
       const el = item as unknown as Box & { contains(node: unknown): boolean };
       const r = el.getBoundingClientRect();

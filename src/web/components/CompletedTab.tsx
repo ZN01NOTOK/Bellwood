@@ -4,10 +4,12 @@ import type * as React from "react";
 import type { CompletedWorkItem, ConversationId, TaskGraph, TaskNodeKey, WorkerId } from "../../shared/index.ts";
 import { cleanWorkerTitle, errorLine, errorText, errorTitle } from "../format.ts";
 import { completedFlowOf } from "../graph-flow.ts";
-import { MINUTE_TICK_MS } from "../limits.ts";
+import { HEADER_ICON, MINUTE_TICK_MS } from "../limits.ts";
 import { cn } from "../lib/utils.ts";
 import { workersByWorkerId, type WorkerEntry } from "../selectors.ts";
+import { Button } from "../ui/button.tsx";
 import { Loader2, Maximize2 } from "../ui/icons.ts";
+import { PanelBody, PanelState } from "../ui/panel.tsx";
 import type { CompletedWorkQuery } from "../useCompletedWork.ts";
 import { useNow } from "../useNow.ts";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
@@ -57,12 +59,12 @@ function headRange(count: number): number[] {
 }
 
 function estimateRowHeight(row: FlatRow): number {
-  if (row.kind === "day") return row.isFirst ? 36 : 44;
+  if (row.kind === "day") return row.isFirst ? 40 : 48;
   if (row.kind === "footer-error" || row.kind === "footer-loading") return 40;
   if (row.item.kind === "graph" && row.isExpanded) {
-    return 30 + 84;
+    return 36 + 88;
   }
-  return 30;
+  return 36;
 }
 
 const CompletedItemRow = memo(function CompletedItemRow({
@@ -122,7 +124,7 @@ const CompletedItemRow = memo(function CompletedItemRow({
         data-worker-status-source={rowWorkerId != null ? "completed-row" : undefined}
         data-cancelled={cancelled || undefined}
         data-expanded={isExpanded || undefined}
-        className="work-completed-row h-7.5 pointer-coarse:min-h-11"
+        className="work-completed-row h-8 pointer-coarse:min-h-11"
         onClick={(event) => {
           if ((event.target as Element).closest("a, button") !== null) return;
           handleActivate();
@@ -138,7 +140,7 @@ const CompletedItemRow = memo(function CompletedItemRow({
         >
           <WorkStatusIcon status={status} workerId={rowWorkerId} statusSource="completed-row" />
           <span
-            className={cn("min-w-0 flex-1 truncate text-left text-minor", cancelled ? "work-completed-title-cancelled" : "work-completed-title")}
+            className={cn("type-row min-w-0 flex-1 truncate text-left", cancelled ? "work-completed-title-cancelled" : "work-completed-title")}
             title={item.title}
           >
             {displayTitle}
@@ -149,24 +151,25 @@ const CompletedItemRow = memo(function CompletedItemRow({
             href={item.prUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="work-completed-pr shrink-0 text-xs tabular-nums"
+            className="work-completed-pr type-meta shrink-0 tabular-nums"
           >
             {prLabel}
           </a>
         )}
-        <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time shrink-0 text-xs tabular-nums">
+        <time dateTime={new Date(item.finishedAt).toISOString()} className="work-completed-time type-meta shrink-0 tabular-nums">
           {clockTime}
         </time>
         {item.kind === "graph" && onExpandGraph !== undefined && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             aria-label={`Expand ${item.title}`}
             title={`Expand ${item.title}`}
             onClick={handleExpandFull}
-            className="work-expand-btn touch-target shrink-0"
+            className="shrink-0"
           >
-            <Maximize2 className="size-3.5" aria-hidden="true" />
-          </button>
+            <Maximize2 {...HEADER_ICON} aria-hidden="true" />
+          </Button>
         )}
       </div>
       {expandedFlow !== null && expandedGraph !== null && (
@@ -311,44 +314,22 @@ export const CompletedTab = memo(function CompletedTab({
   }, [query]);
 
   if (query.status === "loading") {
-    return (
-      <div className="flex flex-1 items-center justify-center gap-2 px-5 py-8 text-minor work-panel-muted">
-        <Loader2 className="size-pixel-md" aria-hidden="true" />
-        <span>Loading…</span>
-      </div>
-    );
+    return <PanelState variant="loading" />;
   }
 
   if (query.status === "error") {
     const info = errorText(query.error);
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-5 py-8 text-center">
-        <p role="alert" title={errorTitle(info)} className="text-minor text-danger">
-          {errorLine(info)}
-        </p>
-        <button type="button" onClick={query.retry} className="work-retry-btn touch-target text-minor font-medium">
-          Retry
-        </button>
-      </div>
-    );
+    return <PanelState variant="error" message={errorLine(info)} title={errorTitle(info)} onRetry={query.retry} />;
   }
 
   if (query.days.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-5 py-8 text-minor work-panel-muted">
-        Nothing completed yet
-      </div>
-    );
+    return <PanelState variant="empty" message="Nothing completed yet" />;
   }
 
   const nextErrorInfo = query.error !== null ? errorText(query.error) : null;
 
   return (
-    <div
-      ref={scrollRef}
-      onScroll={handleScroll}
-      className="right-rail-scroll work-panel-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain [contain:layout_style]"
-    >
+    <PanelBody mode="virtual" ref={scrollRef} onScroll={handleScroll}>
       <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualItems.map((virtualRow) => {
           const row = rows[virtualRow.index]!;
@@ -378,25 +359,25 @@ export const CompletedTab = memo(function CompletedTab({
                 />
               )}
               {row.kind === "footer-loading" && (
-                <div className="flex items-center justify-center gap-2 py-3 text-minor work-panel-muted">
-                  <Loader2 className="size-pixel-sm" aria-hidden="true" />
+                <div className="type-meta work-panel-muted flex items-center justify-center gap-2 py-3">
+                  <Loader2 className="size-3" aria-hidden="true" />
                   <span>Loading…</span>
                 </div>
               )}
               {row.kind === "footer-error" && nextErrorInfo !== null && (
-                <div className="flex items-center justify-between gap-3 py-2.5">
-                  <p role="alert" title={errorTitle(nextErrorInfo)} className="min-w-0 truncate text-minor text-danger">
+                <div className="flex items-center justify-between gap-3 px-[var(--row-bleed-x)] py-2">
+                  <p role="alert" title={errorTitle(nextErrorInfo)} className="type-row min-w-0 truncate text-danger">
                     {errorLine(nextErrorInfo)}
                   </p>
-                  <button type="button" onClick={query.retry} className="work-retry-btn touch-target shrink-0 text-minor font-medium">
+                  <Button type="button" variant="ghost" size="sm" onClick={query.retry} className="shrink-0">
                     Retry
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
           );
         })}
       </div>
-    </div>
+    </PanelBody>
   );
 });

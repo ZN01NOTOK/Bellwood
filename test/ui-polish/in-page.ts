@@ -434,7 +434,9 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
       bottomLeft: parseFloat(st.borderBottomLeftRadius) || 0,
     };
     const hasChildRadius = Math.max(childRadii.topLeft, childRadii.topRight, childRadii.bottomRight, childRadii.bottomLeft) > 0;
-    const hasSurface = st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent";
+    const hasSurface =
+      (st.backgroundColor !== "rgba(0, 0, 0, 0)" && st.backgroundColor !== "transparent") ||
+      el.matches("img, video, canvas");
     if (!hasChildRadius && !hasSurface) continue;
 
     let parent: Element | null = el.parentElement;
@@ -464,6 +466,8 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
           const minInset = Math.max(0, Math.min(ia, ib));
           const maxCornerInset = Math.max(0, Math.max(ia, ib));
           if (rIn === 0 && !(minInset <= 2 && maxCornerInset <= 2 && hasSurface)) continue;
+          const parentClips = pst.overflowX !== "visible" && pst.overflowY !== "visible";
+          if (rIn === 0 && parentClips && minInset <= 2 && maxCornerInset <= 2) continue;
           radiiPairs.push({
             label: describe(el),
             parentLabel: describe(parent).split(" “")[0]!,
@@ -485,23 +489,35 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
   const firstContentLeft = (root: Element): { left: number; label: string } | null => {
     let best: { left: number; label: string; top: number } | null = null;
     for (const el of root.querySelectorAll("*")) {
-      if (el.closest(".markdown, [data-panel-state]") !== null) continue;
+      if (el.closest(".markdown, [data-panel-state], .info-heading.justify-end") !== null) continue;
       const graphic = el.matches("svg, img, [data-slot='avatar']");
+      const field = el.matches("input, textarea");
       const drawn = graphic ? el.getBoundingClientRect().width >= 2 && getComputedStyle(el).visibility !== "hidden" : visible(el);
       if (!drawn) continue;
       let left: number | null = null;
+      let top = el.getBoundingClientRect().top;
       if (graphic) {
         if (el.parentElement?.closest("svg, [data-slot='avatar']")) continue;
         left = el.getBoundingClientRect().left;
+      } else if (field) {
+        const hasText =
+          (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) &&
+          (el.value.trim() !== "" || el.placeholder.trim() !== "");
+        if (!hasText) continue;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        left = r.left + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.borderLeftWidth) || 0);
+        top = r.top + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0);
       } else {
         const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
         if (text === undefined) continue;
         const range = document.createRange();
         range.selectNodeContents(text);
-        left = range.getClientRects()[0]?.left ?? null;
+        const rect = range.getClientRects()[0];
+        left = rect?.left ?? null;
+        if (rect !== undefined) top = rect.top;
       }
       if (left === null) continue;
-      const top = el.getBoundingClientRect().top;
       if (best === null || top < best.top - 4 || (Math.abs(top - best.top) <= 4 && left < best.left)) {
         best = { left, label: describe(el), top };
       }
@@ -513,9 +529,9 @@ export function collectHigGeometryInPage(): HigGeometryInPage {
   for (const panel of document.querySelectorAll(".work-panel, [data-panel-root]")) {
     if (!visible(panel)) continue;
     const header = panel.querySelector(":scope > header");
-    const body = panel.querySelector(":scope > [data-panel-body], :scope > .right-rail-scroll, :scope > .info-list");
+    const body =
+      [...panel.querySelectorAll("[data-panel-body], .right-rail-scroll, .info-list")].find(visible) ?? null;
     if (header === null || body === null || !visible(header) || !visible(body)) continue;
-    if (body.querySelector("[data-panel-state]") !== null) continue;
     const backBtn = header.querySelector("button[aria-label^='Back'] svg");
     const headStart =
       backBtn !== null && backBtn.getBoundingClientRect().width >= 2

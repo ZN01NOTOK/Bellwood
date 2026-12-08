@@ -43,6 +43,7 @@ import {
 import { Button } from "../ui/button.tsx";
 import { ArrowLeft, Check, ChevronRight, Loader2 } from "../ui/icons.ts";
 import { Input, Textarea } from "../ui/input.tsx";
+import { PanelState } from "../ui/panel.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
 import { MemoryEnvEditor } from "./MemoryEnvEditor.tsx";
 import { CollapsibleGroup, INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
@@ -171,7 +172,7 @@ function CreateRoleForm({
               setName(e.target.value);
               setSubmitError(null);
             }}
-            className="h-8 font-mono text-minor"
+            className="h-8 font-mono type-row"
           />
         )}
       </SettingsRow>
@@ -188,7 +189,7 @@ function CreateRoleForm({
               setSummary(e.target.value);
               setSubmitError(null);
             }}
-            className="h-8 text-minor"
+            className="h-8 type-row"
           />
         )}
       </SettingsRow>
@@ -204,7 +205,7 @@ function CreateRoleForm({
               setMemory(e.target.value);
               setSubmitError(null);
             }}
-            className="min-h-20 font-mono text-minor"
+            className="type-code min-h-20 rounded-panel"
           />
         )}
       </SettingsRow>
@@ -240,7 +241,7 @@ function RecentWorkersSection({
       action={workers.length > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{workers.length}</span> : undefined}
     >
       {workers.length === 0 ? (
-        <p className="py-3 text-minor text-muted-foreground">No Workers yet</p>
+        <p className="type-meta py-2 text-muted-foreground">No Workers yet</p>
       ) : (
         <ul aria-label="Recent Workers">
           {workers.map((worker) => {
@@ -248,11 +249,11 @@ function RecentWorkersSection({
             const openId = worker.conversationId ?? null;
             const content = (
               <>
-                <WorkStatusIcon status={view.iconStatus} workerId={worker.workerId} statusSource="role-row" className="size-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate text-minor text-foreground" title={worker.title}>
+                <WorkStatusIcon status={view.iconStatus} workerId={worker.workerId} statusSource="role-row" className="shrink-0" />
+                <span className="type-row min-w-0 flex-1 truncate text-foreground" title={worker.title}>
                   {worker.title}
                 </span>
-                <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums">
+                <span className="type-meta ml-auto flex shrink-0 items-center gap-2 tabular-nums">
                   {view.stateText !== null && (
                     <span className="work-status-pill" data-status={view.iconStatus}>
                       {view.stateText}
@@ -273,7 +274,7 @@ function RecentWorkersSection({
                   <button
                     type="button"
                     onClick={() => onOpenWorker(openId)}
-                    className={cn(INFO_ROW, "w-full gap-2 text-left")}
+                    className={cn(INFO_ROW, "gap-2 text-left")}
                   >
                     {content}
                   </button>
@@ -294,18 +295,18 @@ function RoleHistorySection({ changes }: { changes: readonly WorkerRoleChange[] 
     <div className="info-sec">
       <CollapsibleGroup title="History" summary={String(changes.length)}>
         {changes.length === 0 ? (
-          <p className="py-3 text-minor text-muted-foreground">No changes yet</p>
+          <p className="type-meta py-2 text-muted-foreground">No changes yet</p>
         ) : (
           <ul aria-label="Role history">
             {changes.map((change) => (
-              <li key={change.id} className="py-1.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-minor">
+              <li key={change.id} className="py-2">
+                <div className="type-row flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
                   <span className="min-w-0 break-words">
                     <span className="font-medium">{ACTOR_LABELS[change.actor] ?? "You"}</span>
                     <span>{` updated to r${change.revision}`}</span>
                     {change.reason && <span>{`: ${change.reason}`}</span>}
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  <span className="type-meta shrink-0 text-muted-foreground tabular-nums">
                     {formatTime(change.createdAt)}
                   </span>
                 </div>
@@ -416,7 +417,7 @@ function RoleIdentitySection({
               setSavedFlash(false);
               setSaveError(null);
             }}
-            className="h-8 font-mono text-minor"
+            className="h-8 font-mono type-row"
           />
         )}
       </SettingsRow>
@@ -434,7 +435,7 @@ function RoleIdentitySection({
               setSavedFlash(false);
               setSaveError(null);
             }}
-            className="h-8 text-minor"
+            className="h-8 type-row"
           />
         )}
       </SettingsRow>
@@ -480,8 +481,8 @@ function RoleIdentitySection({
         </div>
       )}
       {!dirty && savedFlash && (
-        <div role="status" className="mt-2 flex items-center gap-1.5 text-xs font-medium text-success">
-          <Check className="size-3.5 shrink-0" aria-hidden="true" />
+        <div role="status" className="type-meta mt-2 flex items-center gap-2 font-medium text-success">
+          <Check className="size-4 shrink-0" aria-hidden="true" />
           Saved
         </div>
       )}
@@ -630,27 +631,17 @@ function RoleDetailView({
         <button
           type="button"
           onClick={onBack}
-          className="info-action touch-target gap-1.5 pointer-coarse:min-h-11"
+          className="info-action touch-target gap-2 pointer-coarse:min-h-11"
         >
-          <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
+          <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
           All roles
         </button>
       </div>
 
-      {detail === undefined && isFetching && (
-        <div className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-          <Loader2 className="size-pixel" aria-hidden="true" />
-          Loading…
-        </div>
-      )}
+      {detail === undefined && isFetching && <PanelState variant="loading" />}
 
       {detail === undefined && error && !isFetching && (
-        <div className="flex items-center justify-center gap-3 py-8">
-          <p role="alert" className="text-minor text-danger">
-            {errorLine(roleApiError(error))}
-          </p>
-          <InfoAction onClick={() => void refetch()}>Retry</InfoAction>
-        </div>
+        <PanelState variant="error" message={errorLine(roleApiError(error))} onRetry={() => void refetch()} />
       )}
 
       {detail !== undefined && (
@@ -858,20 +849,10 @@ export function WorkerRolesRow({
 
   return (
     <div className="info-list grid grid-cols-1">
-      {data === undefined && isFetching && (
-        <div className="flex items-center justify-center gap-2 py-8 text-minor text-muted-foreground">
-          <Loader2 className="size-pixel" aria-hidden="true" />
-          Loading…
-        </div>
-      )}
+      {data === undefined && isFetching && <PanelState variant="loading" />}
 
       {data === undefined && error && !isFetching && (
-        <div className="flex items-center justify-center gap-3 py-8">
-          <p role="alert" className="text-minor text-danger">
-            {errorLine(roleApiError(error))}
-          </p>
-          <InfoAction onClick={() => void refetch()}>Retry</InfoAction>
-        </div>
+        <PanelState variant="error" message={errorLine(roleApiError(error))} onRetry={() => void refetch()} />
       )}
 
       {data !== undefined && (
@@ -883,7 +864,7 @@ export function WorkerRolesRow({
               canCreate ? (
                 <InfoAction
                   onClick={() => setCreating(true)}
-                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
+                  className="info-action-meta pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-end"
                 >
                   New role
                 </InfoAction>
@@ -905,7 +886,7 @@ export function WorkerRolesRow({
             )}
 
             {active.length === 0 && !creating ? (
-              <p className="py-6 text-center text-minor text-muted-foreground">No Worker roles yet</p>
+              <p className="type-meta py-2 text-muted-foreground">No Worker roles yet</p>
             ) : (
               <ul aria-label="Active roles">
                 {active.map((role) => {
@@ -915,17 +896,17 @@ export function WorkerRolesRow({
                       <button
                         type="button"
                         onClick={() => guard(() => setSelectedRoleId(role.id))}
-                        className={cn(INFO_ROW, "w-full gap-3 py-1.5 text-left")}
+                        className={cn(INFO_ROW, "gap-3 py-2 text-left")}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-minor font-medium text-foreground" title={role.name}>
+                          <span className="type-row block truncate font-medium text-foreground" title={role.name}>
                             {role.name}
                           </span>
-                          <span className="block truncate text-xs text-muted-foreground" title={role.summary}>
+                          <span className="type-meta block truncate text-muted-foreground" title={role.summary}>
                             {role.summary}
                           </span>
                         </span>
-                        <span className="ml-auto flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
+                        <span className="type-meta ml-auto flex shrink-0 items-center gap-2 tabular-nums">
                           {meta.findingText !== null && (
                             <span className="font-medium text-warn-foreground">{meta.findingText}</span>
                           )}
@@ -933,7 +914,7 @@ export function WorkerRolesRow({
                             <span className="text-muted-foreground">{meta.fileText}</span>
                           )}
                           <span className="text-muted-foreground">{meta.revisionText}</span>
-                          <ChevronRight className="work-row-chevron size-3.5 shrink-0" aria-hidden="true" />
+                          <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
                         </span>
                       </button>
                     </li>

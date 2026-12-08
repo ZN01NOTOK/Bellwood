@@ -14,7 +14,7 @@ function ReportFileChip({ file, index, messageId }: { file: SentFile; index: num
 
   if (file.status !== "saved" || file.id === null) {
     return (
-      <span data-file-chip className="work-report-file-chip text-xs" title={file.name}>
+      <span data-file-chip className="work-report-file-chip type-meta" title={file.name}>
         <FileText className="size-3 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">{file.name}</span>
       </span>
@@ -38,7 +38,7 @@ function ReportFileChip({ file, index, messageId }: { file: SentFile; index: num
         data-file-chip
         title={file.name}
         onClick={() => openFile(preview)}
-        className="work-report-file-chip work-report-file-chip-btn touch-target text-xs"
+        className="work-report-file-chip work-report-file-chip-btn touch-target type-meta"
       >
         <FileText className="size-3 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">{file.name}</span>
@@ -55,7 +55,7 @@ function ReportFileChip({ file, index, messageId }: { file: SentFile; index: num
 export function WorkerReportText({ report, message }: { report: LeanReport; message: Message }): React.ReactElement {
   const files = useMemo(() => sentFilesOf(message), [message]);
   return (
-    <div data-worker-report className="w-full min-w-0 text-body leading-relaxed">
+    <div data-worker-report className="type-prose w-full min-w-0">
       <Markdown text={report.summary} files={files} messageId={message.id} />
       {report.question !== null && (
         <p data-worker-report-question className="mt-2 font-semibold text-foreground [overflow-wrap:anywhere]">
@@ -63,7 +63,7 @@ export function WorkerReportText({ report, message }: { report: LeanReport; mess
         </p>
       )}
       {files.length > 0 && (
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
+        <div className="mt-2 flex flex-wrap gap-2">
           {files.map((file, index) => (
             <ReportFileChip key={`${file.href}:${index}`} file={file} index={index} messageId={message.id} />
           ))}

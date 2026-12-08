@@ -14,7 +14,7 @@ import { formatModelSummary } from "./InfoTab.tsx";
 import { WorkPanelDetailHeader } from "./WorkPanel.tsx";
 import { WorkStatusIcon } from "./WorkStatusIcon.tsx";
 
-const menuRow = "flex min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2.5 py-1.5 text-left text-minor font-medium transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
+const menuRow = "flex h-8 min-h-8 pointer-coarse:min-h-11 w-full cursor-pointer items-center rounded-xs px-2 text-left type-control transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-border-focus";
 
 export interface ReadonlyFallbackNotice {
   pill: "Worktree RO" | "Tool-level RO";
@@ -153,7 +153,7 @@ export function WorkerDetailHeader({
           data-worker-status-source={workerId != null ? "header" : undefined}
         >
           <WorkStatusIcon status={status} workerId={workerId} statusSource="header" />
-          <h1 title={title} className="min-w-0 truncate text-minor font-semibold text-foreground">
+          <h1 title={title} className="type-panel-title min-w-0 truncate text-foreground">
             {title}
           </h1>
           <span className="sr-only">{WORK_STATUS_LABEL[status]}</span>
@@ -168,7 +168,7 @@ export function WorkerDetailHeader({
           {facts.readonly === true && facts.isolation !== undefined && (
             <span
               title={facts.isolation.title}
-              className="shrink-0 whitespace-nowrap rounded-xs bg-warn px-1.5 py-0.5 text-xs font-medium text-warn-foreground"
+              className="type-meta shrink-0 whitespace-nowrap rounded-xs bg-warn px-2 py-0.5 font-medium text-warn-foreground"
             >
               {facts.isolation.pill}
             </span>
@@ -178,7 +178,8 @@ export function WorkerDetailHeader({
               <Button
                 variant="ghost"
                 size="icon"
-                className="work-panel-close shrink-0"
+                embedded
+                className="shrink-0"
                 {...(sideChat && { "aria-haspopup": false })}
                 aria-label="More worker actions"
                 title="More worker actions"
@@ -186,9 +187,9 @@ export function WorkerDetailHeader({
                 <MoreHorizontal {...HEADER_ICON} aria-hidden="true" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
+            <PopoverContent variant="menu" {...(sideChat ? { role: "group", "aria-label": "Side chat actions" } : {})} align="end" className="w-60 p-0">
               {hasFacts && (
-                <dl className="grid grid-cols-1 gap-1.5 px-3 py-2.5 text-xs">
+                <dl className="type-meta grid grid-cols-1 gap-2 px-3 py-3">
                   {facts.model !== null && (
                     <div className="flex items-baseline justify-between gap-3">
                       <dt className="shrink-0 text-muted-foreground">Model</dt>
@@ -232,7 +233,7 @@ export function WorkerDetailHeader({
                 </dl>
               )}
               {hasActions && (
-                <div className={cn("p-1.5", hasFacts && "border-t border-border")}>
+                <div className={cn("p-1", hasFacts && "border-t border-border")}>
                   {renameConversationId !== undefined && (
                     <button type="button" className={cn(menuRow, "text-foreground")} onClick={() => { setOpen(false); setRenaming(true); }}>
                       Rename
@@ -264,7 +265,7 @@ export function WorkerDetailHeader({
                   )}
                 </div>
               )}
-              {!hasFacts && !hasActions && <p className="px-3 py-2.5 text-xs text-muted-foreground">No details available</p>}
+              {!hasFacts && !hasActions && <p className="type-meta px-3 py-3 text-muted-foreground">No details available</p>}
             </PopoverContent>
           </Popover>
         </>

@@ -12,6 +12,7 @@ import { workPanelExitsOf } from "../side-panel.ts";
 import type { WorkPanelTab } from "../work-panel-model.ts";
 import { useUnsavedGuard } from "../unsaved-guard.tsx";
 import { findBoundTaskNode, resolveWorkerHeaderStatus, type BoundTaskNode } from "../work-status.ts";
+import { PanelBody } from "../ui/panel.tsx";
 import { InfoTab } from "./InfoTab.tsx";
 import { WorkerConversation } from "./WorkerConversation.tsx";
 import { SideChatActionBar } from "./SideChatActionBar.tsx";
@@ -254,7 +255,7 @@ export function PmWorkPanel({
     body: renderInfoTab(model, c, pm, closePanel, openFiles, openWorker, guard),
     detailHeader: page === null ? undefined : (
       <WorkPanelDetailHeader
-        title={<h1 className="truncate px-1 text-minor font-semibold text-foreground">{infoPageTitle(page)}</h1>}
+        title={<h1 className="type-panel-title truncate text-foreground">{infoPageTitle(page)}</h1>}
         backLabel="Back to Info"
         onBack={() => guard(() => c.openProfile(pm.id))}
         {...(mobile ? {} : { onClose: closePanel })}
@@ -364,11 +365,13 @@ export function WorkerWorkPanel({
         />
       }
     >
-      {sideChat && !ended && !isReadOnly(current.status) && (
-        <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
-          onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
-      )}
-      <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
+      <PanelBody mode="edge">
+        {sideChat && !ended && !isReadOnly(current.status) && (
+          <SideChatActionBar key={workerId} conversationId={workerId} pmName={c.workerPmEntry?.name ?? "PM"}
+            onCloseWithoutSending={() => hub.client.postEndWorker(workerId)} onExited={exit} />
+        )}
+        <WorkerPane model={model} content={c} mobile={mobile} notices={notices} workerId={workerId} />
+      </PanelBody>
     </WorkPanel>
   );
 }

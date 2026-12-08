@@ -21,6 +21,7 @@ import type { SlimeLook } from "../../shared/slimes.ts";
 import { conversationSource } from "../composer-suggest.ts";
 import { useClient } from "../device-scope.tsx";
 import { CircleX, Info } from "../ui/icons.ts";
+import { PanelState } from "../ui/panel.tsx";
 import { DraftComposer, type ComposerLink } from "./Composer.tsx";
 import { FileDropZone } from "./FileDropZone.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -40,8 +41,8 @@ function WorkerFailureStrip({ outcome, vendor }: { outcome: WorkerOutcome; vendo
   const detail = failure?.text ?? "";
   const rawTitle = failure && failure.raw !== failure.text ? failure.raw : undefined;
   return (
-    <div role="alert" data-worker-failure={outcome.line.event} className="mt-4 w-full min-w-0 overflow-hidden rounded-sm bg-danger-soft">
-      <div className="flex w-full items-start gap-3 px-3.5 py-2.5 text-left text-minor leading-5" title={rawTitle}>
+    <div role="alert" data-worker-failure={outcome.line.event} className="mt-4 w-full min-w-0 overflow-hidden rounded-panel bg-danger-soft">
+      <div className="type-row flex w-full items-start gap-3 px-4 py-3 text-left" title={rawTitle}>
         <CircleX className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
         <p className="min-w-0 flex-1 text-foreground [overflow-wrap:anywhere]">
           <span className="mr-1 font-medium">{tag}</span>
@@ -61,15 +62,15 @@ function RetainedReport({ outcome, identity }: { outcome: WorkerOutcome; identit
   return (
     <div className="mt-6 flex flex-col" data-retained-outcome="report">
       <AgentHead identity={identity} />
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2">
         {markdown !== null ? (
-          <div className="w-full min-w-0 text-body leading-relaxed">
+          <div className="type-prose w-full min-w-0">
             <Markdown text={markdown} />
           </div>
         ) : (
-          fallback !== "" && <p className="w-full min-w-0 text-body leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{fallback}</p>
+          fallback !== "" && <p className="type-prose w-full min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{fallback}</p>
         )}
-        <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+        <div className="type-meta flex items-center gap-1 text-muted-foreground tabular-nums">
           {copyText !== "" && <CopyButton text={copyText} />}
           <span>{formatTime(outcome.at)}</span>
         </div>
@@ -90,8 +91,8 @@ function PurgedWorkerHistory({
   return (
     <div className="messages messages-fade min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain" data-purged-history>
       <div className="flex min-h-full flex-col pt-8 pb-12">
-        <div role="status" className="w-full min-w-0 overflow-hidden rounded-sm bg-panel">
-          <div className="flex w-full items-start gap-3 px-3.5 py-2.5 text-left text-minor leading-5">
+        <div role="status" className="w-full min-w-0 overflow-hidden rounded-panel bg-panel">
+          <div className="type-row flex w-full items-start gap-3 px-4 py-3 text-left">
             <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <p className="min-w-0 flex-1 text-muted-foreground">{CLEARED_NOTICE}</p>
           </div>
@@ -207,7 +208,7 @@ export const WorkerConversation = memo(function WorkerConversation({
       {top}
       {notices}
       {view === undefined ? (
-        <div className="flex flex-1 items-center justify-center text-muted-foreground">{loading ? "Loading…" : "Worker not found"}</div>
+        <PanelState variant={loading ? "loading" : "empty"} message={loading ? "Loading…" : "Worker not found"} />
       ) : (
         <>
           {view.conversation.purgedAt !== undefined ? (
@@ -242,9 +243,9 @@ export const WorkerConversation = memo(function WorkerConversation({
               />
             </div>
           )}
-          <div className="chat-column pointer-events-none relative z-10 -mt-6.5 w-full shrink-0 composer-dock *:pointer-events-auto empty:hidden">
+          <div className="chat-column pointer-events-none relative z-10 -mt-6 w-full shrink-0 composer-dock *:pointer-events-auto empty:hidden">
             {phase === "ended" && view.conversation.purgedAt === undefined && trailingFailure?.line.event !== "worktree_failed" && (
-              <div role="status" className="rounded-sm border border-border bg-panel px-4 py-3 text-body">
+              <div role="status" className="type-row rounded-panel border border-border bg-panel px-4 py-3 text-foreground">
                 Completed
               </div>
             )}

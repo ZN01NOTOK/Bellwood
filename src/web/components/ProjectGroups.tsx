@@ -85,7 +85,7 @@ function SetupActions({ setup }: { setup: ReturnType<typeof useSetupCommandEdito
   }
   if (setup.saved === null) return null;
   return (
-    <InfoAction onClick={setup.clear}>Clear</InfoAction>
+    <InfoAction className="info-action-meta" onClick={setup.clear}>Clear</InfoAction>
   );
 }
 
@@ -106,7 +106,7 @@ export function WorktreeSetupGroup({ project, readOnly, titled = true }: { proje
         variant="bare"
         className={cn(
           "max-h-[60vh] min-h-0",
-          setup.text !== "" && "font-mono",
+          setup.text !== "" && "type-code",
         )}
         value={setup.text}
         onChange={(e) => setup.edit(e.target.value)}

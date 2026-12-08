@@ -16,11 +16,13 @@ import {
 import { errorText } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { SettingsNavRow } from "../mobile/settings/SettingsNavRow.tsx";
+import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { ChevronRight, Loader2 } from "../ui/icons.ts";
+import { PanelState } from "../ui/panel.tsx";
 import { Switch } from "../ui/switch.tsx";
 import { SearchField } from "./SearchField.tsx";
-import { CollapsibleGroup, INFO_ROW, InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
+import { CollapsibleGroup, INFO_ROW, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 type ApplyPatches = (patches: readonly CapabilitiesPatch[]) => void;
 
@@ -29,18 +31,18 @@ export const countLabel = (enabled: number, total: number) => `${enabled} of ${t
 const audienceLabel = (vendors: readonly AgentVendor[]) => vendors.map(vendorLabel).join(", ");
 
 export function CustomBadge() {
-  return <span className="tool-badge shrink-0 px-2 py-0.5 text-xs font-medium">Custom</span>;
+  return <span className="tool-badge type-meta shrink-0 px-2 py-0.5 font-medium">Custom</span>;
 }
 
 function KindTag({ kind }: { kind: CapabilityRow["kind"] }) {
-  return <span className="shrink-0 rounded-xs bg-panel px-2 text-xs leading-5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
+  return <span className="type-meta shrink-0 rounded-xs bg-panel px-2 py-0.5 font-medium text-muted-foreground">{CAPABILITY_KIND_TAGS[kind]}</span>;
 }
 
 function Audience({ vendors }: { vendors: readonly AgentVendor[] | null }) {
   if (vendors === null) return null;
   const text = audienceLabel(vendors);
   return (
-    <span title={text} className="max-w-full min-w-0 truncate text-xs text-muted-foreground">
+    <span title={text} className="type-meta max-w-full min-w-0 truncate text-muted-foreground">
       {text}
     </span>
   );
@@ -54,9 +56,9 @@ function Labels({ children }: { children: ReactNode }) {
 function ItemRow({ row, nested, disabled, onApply }: { row: CapabilityRow; nested: boolean; disabled: boolean; onApply: ApplyPatches }) {
   const id = useId();
   return (
-    <div className={cn(INFO_ROW, "py-0.5", nested && "pl-6")}>
+    <div className={cn(INFO_ROW, "py-1", nested && "pl-6")}>
       <Labels>
-        <label htmlFor={id} title={row.description ?? row.key} className={cn("max-w-full min-w-0 truncate text-minor text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
+        <label htmlFor={id} title={row.description ?? row.key} className={cn("type-row max-w-full min-w-0 truncate text-foreground", disabled ? "cursor-default" : "cursor-pointer")}>
           {row.name}
         </label>
         <KindTag kind={row.kind} />
@@ -73,17 +75,17 @@ function UnitRow({ unit, expanded, disabled, onApply }: { unit: CapabilityUnit; 
   if (unit.single) return <ItemRow row={{ ...unit.rows[0]!, audience: unit.audience }} nested={false} disabled={disabled} onApply={onApply} />;
   return (
     <Collapsible open={open || expanded} onOpenChange={setOpen}>
-      <div className="flex min-h-7.5 items-center gap-2 pointer-coarse:min-h-11">
-        <CollapsibleTrigger className={cn("group", INFO_ROW, "w-auto min-w-0 flex-1 self-stretch py-0.5 mr-0")}>
-          <ChevronRight className="info-chevron size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+      <div className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
+        <CollapsibleTrigger className={cn("group", INFO_ROW, "w-auto min-w-0 flex-1 self-stretch py-1 mr-0")}>
+          <ChevronRight className="info-chevron size-4 shrink-0 transition-transform group-data-[state=open]:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
           <Labels>
-            <span title={unit.label} className="max-w-full min-w-0 truncate text-minor text-foreground">
+            <span title={unit.label} className="type-row max-w-full min-w-0 truncate text-foreground">
               {unit.label}
             </span>
             <Audience vendors={unit.audience} />
             {unit.pinned > 0 && <CustomBadge />}
           </Labels>
-          <span className="info-val shrink-0 text-minor tabular-nums">{countLabel(unit.enabled, unit.rows.length)}</span>
+          <span className="info-val type-row shrink-0 tabular-nums">{countLabel(unit.enabled, unit.rows.length)}</span>
         </CollapsibleTrigger>
         <Switch aria-label={unit.label} checked={unit.enabled === unit.rows.length} disabled={disabled} onCheckedChange={(on) => onApply(rowsPatches(unit.rows, on))} />
       </div>
@@ -138,20 +140,9 @@ function InheritanceGroup({
 }
 
 function PanelStatus({ pending, error, onRetry }: { pending: boolean; error: unknown; onRetry: () => void }) {
-  if (pending) {
-    return (
-      <div className="flex items-center justify-center gap-2 py-6 text-minor text-muted-foreground">
-        <Loader2 className="size-3.5" aria-hidden="true" />
-        Loading…
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-center justify-center gap-4.5 py-6">
-      <RowError error={errorText(error)} />
-      <InfoAction onClick={onRetry}>Retry</InfoAction>
-    </div>
-  );
+  if (pending) return <PanelState variant="loading" />;
+  const info = errorText(error);
+  return <PanelState variant="error" message={typeof info === "string" ? info : info.text} onRetry={onRetry} />;
 }
 
 export function CapabilitiesPanel({
@@ -183,15 +174,15 @@ export function CapabilitiesPanel({
           onReset={editor.reset}
         />
       )}
-      <div className="flex items-center gap-4.5 py-2">
-        <SearchField label="Search capabilities" value={query} onChange={setQuery} className="h-8" />
-        <InfoAction disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
-          {editor.refreshing && <Loader2 className="size-3.5" aria-hidden="true" />}
+      <div className="flex items-center gap-3 py-2">
+        <SearchField label="Search capabilities" value={query} onChange={setQuery} />
+        <Button type="button" variant="ghost" size="sm" disabled={disabled || editor.refreshing} onClick={() => void editor.refresh()}>
+          {editor.refreshing && <Loader2 className="size-4" aria-hidden="true" />}
           Refresh
-        </InfoAction>
+        </Button>
       </div>
       {editor.error && <RowError error={editor.error} />}
-      {sections.length === 0 && <p className="py-6 text-center text-minor text-muted-foreground">{searching ? "No matches" : "No capabilities found"}</p>}
+      {sections.length === 0 && <PanelState variant="empty" message={searching ? "No matches" : "No capabilities found"} />}
       {sections.map((section) => (
         <SectionGroup key={section.id} section={section} searching={searching} disabled={disabled} onApply={editor.apply} />
       ))}

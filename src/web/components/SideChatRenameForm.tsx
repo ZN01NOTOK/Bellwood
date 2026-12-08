@@ -21,11 +21,11 @@ export function SideChatRenameForm({ conversationId, title, onClose }: { convers
     }
   }
   return (
-    <form aria-label="Rename side chat" className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2"
+    <form aria-label="Rename side chat" className="flex shrink-0 flex-col gap-2 border-b border-border px-[var(--panel-pad-x)] py-3"
       onSubmit={event => { event.preventDefault(); void save(); }}>
       <Input autoFocus aria-label="Side chat title" value={name} maxLength={MAX_WORKER_TITLE_CHARS}
         disabled={pending} onChange={event => setName(event.target.value)} />
-      {error && <div role="alert" className="text-minor text-danger">{error}</div>}
+      {error && <div role="alert" className="type-row text-danger">{error}</div>}
       <div className="flex justify-end gap-2">
         <Button size="sm" type="button" variant="ghost" disabled={pending} onClick={onClose}>Cancel</Button>
         <Button size="sm" type="submit" disabled={pending || !name.trim()}>Save</Button>

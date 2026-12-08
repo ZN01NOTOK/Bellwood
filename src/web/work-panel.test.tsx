@@ -1056,7 +1056,7 @@ describe("ActiveTab", () => {
     );
     const section = screen.getByRole("region", { name: "Workers" });
     const row = within(section).getByRole("button", { name: "Investigate readonly timeout, running" });
-    expect(row.className).toContain("h-6.5");
+    expect(row.className).toContain("h-8");
     fireEvent.click(row);
     expect(onOpenWorker).toHaveBeenCalledWith(10);
   });
@@ -1890,10 +1890,11 @@ describe("WorkerReportText", () => {
     expect(cleanWorkerTitle("Fix timeout")).toBe("Fix timeout");
   });
 
-  it("aligns .work-minimap-bar and .work-live-list inline padding to 0.875rem to match GateDecisionCard", () => {
+  it("aligns .work-minimap-bar and .work-live-list inline padding to --card-pad-compact and wide mode to --card-pad to match GateDecisionCard", () => {
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.work-minimap-bar\s*\{[^}]*padding:\s*0\.5rem 0\.875rem 0\.625rem;/);
-    expect(css).toMatch(/\.work-live-list\s*\{[^}]*padding:\s*0\.5rem 0\.875rem 0\.625rem;/);
+    expect(css).toMatch(/\.work-minimap-bar\s*\{[^}]*padding:\s*0\.5rem var\(--card-pad-compact\);/);
+    expect(css).toMatch(/\.work-live-list\s*\{[^}]*padding:\s*0\.5rem var\(--card-pad-compact\);/);
+    expect(css).toMatch(/\[data-graph-mode="wide"\] \.work-minimap-bar,\s*\[data-graph-mode="wide"\] \.work-live-list\s*\{[^}]*padding-inline:\s*var\(--card-pad\);/);
   });
 });
 

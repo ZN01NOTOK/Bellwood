@@ -58,7 +58,7 @@ describe("资料页 → Worktree setup：准备命令查看、编辑、清空", 
     const group = await within(page).findByRole("region", { name: "Worktree setup" });
     const box = within(group).getByRole("textbox", { name: "Worktree setup" });
     expect(box).toHaveValue(SAVED);
-    expect(box).toHaveClass("font-mono");
+    expect(box).toHaveClass("type-code");
     expect(button(group, "Clear")).toBeInTheDocument();
     expect(button(group, "Save")).not.toBeInTheDocument();
   });

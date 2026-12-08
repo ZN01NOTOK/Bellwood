@@ -8,6 +8,7 @@ import { boundWorkerIdsOf, workersByWorkerId, type WorkerEntry } from "../select
 import { partitionActiveWorkers } from "../side-chat-selectors.ts";
 import { Button } from "../ui/button.tsx";
 import { ChevronRight, Maximize2, X } from "../ui/icons.ts";
+import { PanelBody, PanelRow, PanelSection, PanelSectionHeader, PanelState } from "../ui/panel.tsx";
 import { usePendingWorkerNavigation, type NeedWorkersFn } from "../usePendingWorkerNavigation.ts";
 import { chatCardIdOf, showStepUserCard, type ActiveWork } from "../work-panel-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf, workerWorkStatusOf, WORK_STATUS_LABEL } from "../work-status.ts";
@@ -61,23 +62,24 @@ const GraphSection = memo(function GraphSection({
   const handleOpenQueuedStep = useCallback((key: TaskNodeKey) => onExpandGraph(graph, key), [onExpandGraph, graph]);
 
   return (
-    <section aria-label={graph.title} className="work-panel-section">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="work-graph-title min-w-0 truncate text-minor font-medium" title={graph.title}>
+    <PanelSection density="lg" aria-label={graph.title}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="work-graph-title type-panel-title min-w-0 truncate" title={graph.title}>
           {graph.title}
         </h2>
-        <div className="work-graph-meta flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
+        <div className="work-graph-meta type-meta flex shrink-0 items-center gap-2 tabular-nums">
           <span>{delivery.progress}</span>
           {delivery.status && <span>{delivery.status}</span>}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon"
             aria-label={`Expand ${graph.title}`}
             title={`Expand ${graph.title}`}
             onClick={() => onExpandGraph(graph)}
-            className="work-expand-btn touch-target"
+            className="-mr-2 shrink-0"
           >
-            <Maximize2 className="size-3.5" aria-hidden="true" />
-          </button>
+            <Maximize2 {...HEADER_ICON} aria-hidden="true" />
+          </Button>
         </div>
       </div>
       <GraphCanvas
@@ -92,7 +94,7 @@ const GraphSection = memo(function GraphSection({
       />
       {slotQueue.length > 0 && <GraphSlotQueueRows rows={slotQueue} onOpenStep={handleOpenQueuedStep} />}
       {delivery.row !== null && <GraphDeliveryRow row={delivery.row} />}
-    </section>
+    </PanelSection>
   );
 });
 
@@ -111,11 +113,8 @@ function WorkerListSection({
 }): React.ReactElement | null {
   if (entries.length === 0) return null;
   return (
-    <section aria-label={label} className="work-panel-section work-panel-section-workers">
-      <div className="work-section-heading mb-2 flex items-center justify-between text-xs font-medium">
-        <span>{label}</span>
-        <span className="tabular-nums">{entries.length}</span>
-      </div>
+    <PanelSection density="lg" aria-label={label}>
+      <PanelSectionHeader label={label} count={entries.length} />
       <ul>
         {entries.map((worker) => {
           const title = cleanWorkerTitle(worker.title);
@@ -128,24 +127,25 @@ function WorkerListSection({
               data-worker-status-source={worker.workerId != null ? "row" : undefined}
               className={closable ? "work-worker-item" : "flex min-w-0 items-center"}
             >
-              <button
-                type="button"
+              <PanelRow
+                density="standard"
+                bleed={closable ? "none" : "flow"}
                 aria-label={`${title}, ${WORK_STATUS_LABEL[status]}`}
                 title={worker.title}
                 onClick={() => onOpenWorker(worker.conversationId)}
-                className="work-worker-row h-6.5 min-w-0 flex-1 pointer-coarse:min-h-11"
+                className="min-w-0 flex-1"
               >
                 <WorkStatusIcon status={status} workerId={worker.workerId} statusSource="row" />
-                <span className="min-w-0 flex-1 truncate text-left text-minor font-medium" title={worker.title}>
+                <span className="min-w-0 flex-1 truncate text-left" title={worker.title}>
                   {title}
                 </span>
-                <ChevronRight className="work-row-chevron size-3.5 shrink-0" aria-hidden="true" />
-              </button>
+                <ChevronRight className="work-row-chevron size-4 shrink-0" aria-hidden="true" />
+              </PanelRow>
               {closable && (
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-6.5 shrink-0 pointer-coarse:size-11"
+                  className="shrink-0 pointer-coarse:size-11"
                   title="Close side chat"
                   aria-label={`Close side chat ${title}`}
                   disabled={closingSideChatIds?.has(worker.conversationId)}
@@ -158,7 +158,7 @@ function WorkerListSection({
           );
         })}
       </ul>
-    </section>
+    </PanelSection>
   );
 }
 
@@ -223,15 +223,11 @@ export const ActiveTab = memo(function ActiveTab({
   );
 
   if (work.graphs.length === 0 && work.workers.length === 0) {
-    return (
-      <div className="flex flex-1 items-center justify-center px-5 py-8 text-minor work-panel-muted">
-        Nothing running
-      </div>
-    );
+    return <PanelState variant="empty" message="Nothing running" />;
   }
 
   return (
-    <div className="right-rail-scroll work-panel-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain [contain:layout_style]">
+    <PanelBody mode="scroll">
       <WorkerListSection
         label="Side chats"
         entries={sideChats}
@@ -256,6 +252,6 @@ export const ActiveTab = memo(function ActiveTab({
         entries={taskWorkers}
         onOpenWorker={onOpenWorker}
       />
-    </div>
+    </PanelBody>
   );
 });

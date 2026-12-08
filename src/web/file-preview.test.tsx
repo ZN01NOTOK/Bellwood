@@ -72,6 +72,47 @@ describe("Work panel reader", () => {
     }
   });
 
+  it.each([
+    { name: "README.md", body: "# Heading\n\nBody", initialControl: "Source" },
+    { name: "index.ts", body: "export const ok = 1;\n", initialControl: "Copy" },
+  ])("scopes Keyline A -ml-3 offset to [data-file-subbar] in panel mode and keeps expanded FilePreview dialog controls free of negative margins ($name)", async ({ name, body, initialControl }) => {
+    textBody = body;
+    render(<WorkPanelReader layout="side" file={file(name)} onClose={vi.fn()} onBack={vi.fn()} />);
+
+    const panel = screen.getByRole("complementary", { name });
+    const panelControl = await within(panel).findByRole("button", { name: initialControl });
+    const subbar = panel.querySelector("[data-file-subbar]");
+    expect(subbar).not.toBeNull();
+    expect(panelControl.className).not.toMatch(/(?:^|\s)-m[lxy]?-/);
+    expect(panelControl.parentElement).toHaveClass("-ml-3", "flex", "items-center", "gap-1");
+    expect(panelControl.parentElement?.parentElement).toBe(subbar);
+
+    if (initialControl === "Source") {
+      await user.click(panelControl);
+      const panelPreviewBtn = within(panel).getByRole("button", { name: "Preview" });
+      const panelCopyBtn = within(panel).getByRole("button", { name: "Copy" });
+      expect(panelPreviewBtn.className).not.toMatch(/(?:^|\s)-m[lxy]?-/);
+      expect(panelCopyBtn.className).not.toMatch(/(?:^|\s)-m[lxy]?-/);
+      expect(panelPreviewBtn.parentElement).toHaveClass("-ml-3");
+      await user.click(panelPreviewBtn);
+    }
+
+    await user.click(within(panel).getByRole("button", { name: "Expand" }));
+    const dialog = screen.getByRole("dialog", { name });
+    const openBtn = within(dialog).getByRole("button", { name: /^Open$/ });
+    const modalControl = await within(dialog).findByRole("button", { name: initialControl });
+    expect(dialog.querySelector("[data-file-subbar]")).toBeNull();
+    expect(openBtn.parentElement).toBe(modalControl.parentElement);
+    expect(openBtn.parentElement).toHaveClass("flex", "flex-wrap", "items-center", "gap-2");
+    expect(modalControl.className).not.toMatch(/(?:^|\s)-m[lxy]?-/);
+
+    if (initialControl === "Source") {
+      await user.click(modalControl);
+      expect(within(dialog).getByRole("button", { name: "Preview" }).className).not.toMatch(/(?:^|\s)-m[lxy]?-/);
+      expect(within(dialog).getByRole("button", { name: "Copy" }).className).not.toMatch(/(?:^|\s)-m[lxy]?-/);
+    }
+  });
+
   it("presents downloads and local file actions as compact left-aligned menu items", async () => {
     render(<WorkPanelReader layout="side" file={file("shot.png")} onClose={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "File actions" }));

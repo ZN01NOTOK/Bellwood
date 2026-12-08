@@ -1,4 +1,4 @@
-import { Check, Copy, Download, ExternalLink, FileText, FolderSearch, Loader2, MoreHorizontal } from "../ui/icons.ts";
+import { Check, Copy, Download, ExternalLink, FileText, FolderSearch, MoreHorizontal } from "../ui/icons.ts";
 import { useEffect, useMemo, useState } from "react";
 import {
   FALLBACK_MIME,
@@ -20,6 +20,7 @@ import { highlightHtml } from "../highlight.ts";
 import { errorLine, errorText, errorTitle, type ErrorLike } from "../format.ts";
 import { formatBytes } from "../upload.ts";
 import { Button } from "../ui/button.tsx";
+import { PanelState } from "../ui/panel.tsx";
 import { createPortal } from "react-dom";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import type { PreviewFile } from "./FilePreview.tsx";
@@ -97,11 +98,18 @@ function CsvView({ rows }: { rows: string[][] }) {
   const [head = [], ...body] = rows;
   return (
     <div data-preview-table>
-      <table className="min-w-full border-separate border-spacing-0 text-left text-minor">
+      <table className="type-row min-w-full border-separate border-spacing-0 text-left">
         <thead>
           <tr>
             {head.map((cell, i) => (
-              <th key={i} className="sticky top-0 border-b border-border bg-background px-3 py-2 font-medium whitespace-nowrap">
+              <th
+                key={i}
+                className={
+                  i === 0
+                    ? "sticky top-0 border-b border-border bg-background py-2 pr-3 pl-[var(--panel-pad-x)] font-medium whitespace-nowrap"
+                    : "sticky top-0 border-b border-border bg-background px-3 py-2 font-medium whitespace-nowrap"
+                }
+              >
                 {cell}
               </th>
             ))}
@@ -111,7 +119,14 @@ function CsvView({ rows }: { rows: string[][] }) {
           {body.map((row, r) => (
             <tr key={r}>
               {row.map((cell, c) => (
-                <td key={c} className="border-b border-border px-3 py-1.5 whitespace-nowrap">
+                <td
+                  key={c}
+                  className={
+                    c === 0
+                      ? "border-b border-border py-2 pr-3 pl-[var(--panel-pad-x)] whitespace-nowrap tabular-nums"
+                      : "border-b border-border px-3 py-2 whitespace-nowrap tabular-nums"
+                  }
+                >
                   {cell}
                 </td>
               ))}
@@ -123,8 +138,8 @@ function CsvView({ rows }: { rows: string[][] }) {
   );
 }
 
-function Centered({ children }: { children: React.ReactNode }) {
-  return <div className="flex h-full items-center justify-center p-6 text-muted-foreground">{children}</div>;
+function Centered({ children, state }: { children: React.ReactNode; state?: string }) {
+  return <div data-panel-state={state} className="flex h-full items-center justify-center p-6 text-muted-foreground">{children}</div>;
 }
 
 const rowsLabel = (total: number, shown: number) => (total > shown ? `${total} rows, showing the first ${shown}` : `${total} ${total === 1 ? "row" : "rows"}`);
@@ -168,7 +183,8 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
         )}
         {showCode && (
           <Button
-            size="sm" variant="ghost"
+            size="sm"
+            variant="ghost"
             onClick={() => {
               void navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(() => {});
             }}
@@ -182,7 +198,7 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
     body = showCode ? (
       <CodeView text={text} language={kind === "markdown" ? "markdown" : (codeLanguageOf(file.name) ?? "text")} />
     ) : (
-      <div data-preview-markdown className="mx-auto max-w-[72ch] px-6 py-5">
+      <div data-preview-markdown className="max-w-[72ch] px-[var(--panel-pad-x)] py-4">
         <Markdown text={text} />
       </div>
     );
@@ -195,11 +211,11 @@ function usePreviewBody(file: PreviewFile, kind: PreviewKind) {
 
 function OtherInfo({ file }: { file: PreviewFile }) {
   return (
-    <Centered>
+    <Centered state="empty">
       <div className="flex flex-col items-center gap-2">
-        <FileText className="size-pixel-lg" aria-hidden="true" />
-        <span className="text-body font-medium text-foreground">{file.name}</span>
-        {file.size !== null && <span className="text-minor">{formatBytes(file.size)}</span>}
+        <FileText className="size-8" aria-hidden="true" />
+        <span className="type-panel-title text-foreground">{file.name}</span>
+        {file.size !== null && <span className="type-meta text-muted-foreground tabular-nums">{formatBytes(file.size)}</span>}
       </div>
     </Centered>
   );
@@ -237,19 +253,9 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
   const src = resolveInlinePreviewUrl(file.url);
   let content: React.ReactNode = body;
   if (pending) {
-    content = (
-      <Centered>
-        <Loader2 className="size-pixel" aria-hidden="true" />
-        <span className="ml-2 text-minor">Loading…</span>
-      </Centered>
-    );
+    content = <PanelState variant="loading" className="h-full" />;
   } else if (failed) {
-    content = (
-      <Centered>
-        <span className="text-minor text-danger">Can't read this file</span>
-        <Button size="sm" variant="outline" className="ml-3" onClick={retry}>Retry</Button>
-      </Centered>
-    );
+    content = <PanelState variant="error" message="Can't read this file" onRetry={retry} className="h-full" />;
   } else if (kind === "pdf") {
     // No sandbox attribute: Chrome will not render its PDF viewer in a sandboxed iframe; the CSP sandbox header still applies.
     content = <iframe title={file.name} src={src} className="size-full border-0" />;
@@ -265,8 +271,8 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
     );
   } else if (kind === "image") {
     content = (
-      <div className="flex size-full items-center justify-center bg-background p-4">
-        {imageFailed ? <span className="text-minor text-muted-foreground">Can't preview this image</span> :
+      <div className="flex size-full items-center justify-center bg-background p-[var(--panel-pad-x)]">
+        {imageFailed ? <span className="type-row text-muted-foreground">Can't preview this image</span> :
           <img src={src} alt={file.name} className="max-h-full max-w-full object-contain" onError={() => setImageFailed(true)} />}
       </div>
     );
@@ -275,8 +281,8 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
   }
 
   const actionStyle = toolbar === undefined
-    ? { variant: "outline" as const }
-    : { variant: "ghost" as const, size: "sm" as const, className: "justify-start" };
+    ? { variant: "outline" as const, size: "sm" as const }
+    : { variant: "ghost" as const, size: "sm" as const, className: "justify-start rounded-xs px-2" };
   const actions = (
     <>
       <Button asChild {...actionStyle}>
@@ -304,12 +310,16 @@ function Viewer({ file, toolbar, retry }: { file: PreviewFile; toolbar: HTMLElem
       ) : <>
         {toolbar && createPortal(
           <Popover>
-            <PopoverTrigger asChild><Button size="icon" variant="ghost" aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
-            <PopoverContent align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
+            <PopoverTrigger asChild><Button size="icon" variant="ghost" embedded aria-label="File actions" title="File actions"><MoreHorizontal {...HEADER_ICON} /></Button></PopoverTrigger>
+            <PopoverContent variant="menu" align="end" className="flex min-w-0 flex-col items-stretch p-1">{actions}</PopoverContent>
           </Popover>, toolbar)}
-        {controls && <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 py-1">{controls}</div>}
+        {(controls || status) && (
+          <div data-file-subbar className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-[var(--panel-pad-x)] py-2">
+            {controls && <div className="-ml-3 flex items-center gap-1">{controls}</div>}
+            {status && <span role="status" className={controls ? "type-meta ml-auto text-muted-foreground tabular-nums" : "type-meta text-muted-foreground tabular-nums"}>{status}</span>}
+          </div>
+        )}
       </>}
-      {toolbar !== undefined && status && <div role="status" className="px-4 py-1 text-xs text-muted-foreground">{status}</div>}
       <div className="min-h-0 flex-1 overflow-auto bg-background">{content}</div>
     </>
   );

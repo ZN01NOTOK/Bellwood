@@ -43,24 +43,24 @@ export function UserBlockerCard({
     <div
       data-testid="user-blocker-card"
       className={cn(
-        "rounded-sm border px-3.5 py-3",
+        "rounded-panel border p-4",
         answered ? "border-border bg-background" : "border-chat-wait-line bg-chat-wait",
         className,
       )}
     >
       {showStatus && (
-        <div className="mb-1.5 flex items-center gap-1.5">
+        <div className="mb-2 flex items-center gap-2">
           <WorkStatusIcon status={answered ? "done" : "waiting"} tone="accent" />
-          <span className={cn("text-xs font-medium", answered ? "text-muted-foreground" : "text-foreground")}>
+          <span className={cn("type-meta font-medium", answered ? "text-muted-foreground" : "text-foreground")}>
             {answered ? "Done" : "Waiting on you"}
           </span>
         </div>
       )}
-      <div className="text-minor leading-relaxed text-foreground">
+      <div className="type-prose text-foreground">
         <Markdown text={text} />
       </div>
       {!answered && (
-        <div className="mt-2.5 flex justify-end">
+        <div className="mt-3 flex justify-end">
           <Button
             type="button"
             size="sm"
@@ -71,13 +71,13 @@ export function UserBlockerCard({
               recheck.mutate();
             }}
           >
-            {recheck.isPending && <Loader2 className="size-pixel-sm" aria-hidden="true" />}
+            {recheck.isPending && <Loader2 className="size-4" aria-hidden="true" />}
             {recheck.isPending ? "Checking…" : "Done"}
           </Button>
         </div>
       )}
       {err !== null && (
-        <p role="alert" title={errorTitle(err)} className="mt-2 text-xs text-danger">
+        <p role="alert" title={errorTitle(err)} className="type-meta mt-2 text-danger">
           {errorLine(err)}
         </p>
       )}

@@ -438,9 +438,11 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
   });
 
   it("右栏的行（一行挨一行）触屏下本身 44px 高，不用撑开的办法", () => {
-    for (const file of ["ActiveTab", "CompletedTab", "InfoTab"]) {
-      expect(readFileSync(`src/web/components/${file}.tsx`, "utf8"), file).toContain("pointer-coarse:min-h-11");
+    expect(readFileSync("src/web/ui/panel.tsx", "utf8"), "panel.tsx").toContain("pointer-coarse:min-h-11");
+    for (const file of ["ActiveTab", "InfoTab"]) {
+      expect(readFileSync(`src/web/components/${file}.tsx`, "utf8"), file).toContain("<PanelRow");
     }
+    expect(readFileSync("src/web/components/CompletedTab.tsx", "utf8"), "CompletedTab").toContain("pointer-coarse:min-h-11");
   });
 
   it("没有悬停才出现的操作（仅项目列表行的快捷按键按媒体悬停规范显隐）", () => {
@@ -484,10 +486,13 @@ describe("界面标准：手机和小屏（第 19 条）", () => {
     expect(css).toMatch(/\.messages::-webkit-scrollbar,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar\s*\{[^}]*width:\s*6px;[^}]*background:\s*transparent;/);
     expect(css).toMatch(/\.messages::-webkit-scrollbar-thumb,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*transparent;[^}]*border-radius:\s*9999px;/);
     expect(css).toMatch(/\.messages\[data-scrolling\]::-webkit-scrollbar-thumb,[\s\S]*?\.dialog-body-fade::-webkit-scrollbar-thumb:active\s*\{[^}]*background:\s*color-mix\(in srgb, var\(--foreground\) 26%, transparent\);/);
+    const panelSrc = readFileSync("src/web/ui/panel.tsx", "utf8");
+    expect(panelSrc, "panel.tsx").toContain("right-rail-scroll");
+    expect(panelSrc, "panel.tsx").toContain("[contain:layout_style]");
+    expect(panelSrc, "panel.tsx").not.toContain("[contain:strict]");
     for (const file of ["ActiveTab", "CompletedTab", "InfoTab"]) {
       const src = readFileSync(`src/web/components/${file}.tsx`, "utf8");
-      expect(src, file).toContain("right-rail-scroll");
-      expect(src, file).toContain("[contain:layout_style]");
+      expect(src, file).toContain("<PanelBody");
       expect(src, file).not.toContain("[contain:strict]");
     }
     expect(readFileSync("src/web/components/Avatar.tsx", "utf8")).toContain("[contain:size_layout]");

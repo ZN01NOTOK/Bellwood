@@ -66,7 +66,7 @@ function ScheduleItem({ schedule, disabled }: { schedule: ScheduleRecord; disabl
                 Cancel
               </InfoAction>
               <InfoAction danger disabled={locked} onClick={() => void run(() => client.deleteSchedule(schedule.id))}>
-                {busy && <Loader2 className="size-3.5" aria-hidden="true" />}
+                {busy && <Loader2 className="size-4" aria-hidden="true" />}
                 Delete
               </InfoAction>
             </span>
@@ -127,7 +127,7 @@ function NewScheduleForm({ pmId, onClose }: { pmId: number; onClose: () => void 
   return (
     <>
       <SettingsRow label="Name" error={nameProblem}>
-        {(id) => <Input id={id} className="h-7.5 w-60 text-minor" autoComplete="off" value={name} aria-invalid={nameProblem !== null} onChange={(e) => setName(e.target.value)} />}
+        {(id) => <Input id={id} className="h-8 w-60 type-row" autoComplete="off" value={name} aria-invalid={nameProblem !== null} onChange={(e) => setName(e.target.value)} />}
       </SettingsRow>
       <SettingsRow label="Repeat" error={freqProblem}>
         {(id) => (
@@ -142,10 +142,10 @@ function NewScheduleForm({ pmId, onClose }: { pmId: number; onClose: () => void 
               </SelectContent>
             </Select>
             {kind === "daily" ? (
-              <Input aria-label="Time" className="h-7.5 w-20 text-minor tabular-nums" placeholder="09:00" value={time} aria-invalid={freqProblem !== null} onChange={(e) => setTime(e.target.value)} />
+              <Input aria-label="Time" className="h-8 w-20 type-row tabular-nums" placeholder="09:00" value={time} aria-invalid={freqProblem !== null} onChange={(e) => setTime(e.target.value)} />
             ) : (
               <>
-                <Input aria-label="Interval" inputMode="numeric" className="h-7.5 w-16 text-minor tabular-nums" value={every} aria-invalid={freqProblem !== null} onChange={(e) => setEvery(e.target.value)} />
+                <Input aria-label="Interval" inputMode="numeric" className="h-8 w-16 type-row tabular-nums" value={every} aria-invalid={freqProblem !== null} onChange={(e) => setEvery(e.target.value)} />
                 <Select value={unit} onValueChange={(next) => setUnit(next as Unit)}>
                   <SelectTrigger aria-label="Unit" variant="plain">
                     <SelectValue />
@@ -203,12 +203,12 @@ export function ScheduleGroup({ pmId, schedules, disabled = false }: { pmId: num
         <button
           type="button"
           disabled={disabled || full}
-          className={cn(INFO_ROW, "h-7.5 text-minor")}
+          className={cn(INFO_ROW, "h-8 type-row")}
           onClick={() => setAdding(true)}
         >
-          <Plus className="info-chevron size-3.5" aria-hidden="true" />
+          <Plus className="info-chevron size-4" aria-hidden="true" />
           <span className="flex-1 text-foreground">New</span>
-          {full && <span className="info-val text-minor tabular-nums">{`${MAX_SCHEDULES_PER_PM} max`}</span>}
+          {full && <span className="info-val type-meta tabular-nums">{`${MAX_SCHEDULES_PER_PM} max`}</span>}
         </button>
       )}
     </SettingsGroup>

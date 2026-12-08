@@ -73,7 +73,6 @@ function ensurePointerDownTracker(): void {
 
 export interface GraphCanvasProps {
   flow: GraphFlow;
-  wide?: boolean;
   graph?: TaskGraph;
   workerByKey?: ReadonlyMap<WorkerId, WorkerEntry>;
   selectedKey?: TaskNodeKey | null;
@@ -279,7 +278,6 @@ function EarlierWorkersPopover({
 function LiveStepCard({
   step,
   node,
-  wide,
   graphStatus,
   workerByKey,
   watchWait,
@@ -294,7 +292,6 @@ function LiveStepCard({
 }: {
   step: FlowStep;
   node: TaskNode | null;
-  wide: boolean;
   graphStatus: TaskGraph["status"];
   workerByKey: ReadonlyMap<WorkerId, WorkerEntry>;
   watchWait: { watchId: number; body: string } | null;
@@ -310,7 +307,6 @@ function LiveStepCard({
   const pill = WORK_STATUS_META[step.status].pillLabel;
   const workerIds = node !== null ? boundWorkerIdsOfNode(node) : [];
   const currentWorkerId = node !== null ? (node.activeWorkerId ?? node.workerIds.at(-1) ?? null) : null;
-  const statusSource = wide ? "expanded-card" : "card";
   const earlierWorkerIds = workerIds.length > 1 ? workerIds.slice(0, -1).reverse() : [];
   const canSkip = node !== null && onSkipStep !== undefined && isStepSkippable(node, graphStatus);
   const hasActions = earlierWorkerIds.length > 0 || pill !== null || canSkip;
@@ -350,7 +346,7 @@ function LiveStepCard({
       data-live-step={step.key}
       data-status={step.status}
       data-worker-id={currentWorkerId != null ? String(currentWorkerId) : undefined}
-      data-worker-status-source={currentWorkerId != null ? statusSource : undefined}
+      data-worker-status-source={currentWorkerId != null ? "card" : undefined}
       data-selected={selected ? "true" : undefined}
       data-hovered={hovered ? "true" : undefined}
       data-causal={causalRole}
@@ -375,7 +371,7 @@ function LiveStepCard({
           onActivateStep(step.key);
         }}
       >
-        <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource={statusSource} />
+        <WorkStatusIcon status={step.status} workerId={currentWorkerId} statusSource="card" />
         <span className="work-live-card-body">
           <span className="work-live-card-title" title={step.title}>
             {step.title}
@@ -431,7 +427,6 @@ function LiveStepCard({
 
 export const GraphCanvas = memo(function GraphCanvas({
   flow,
-  wide = false,
   graph,
   workerByKey = EMPTY_WORKERS,
   selectedKey = null,
@@ -500,7 +495,7 @@ export const GraphCanvas = memo(function GraphCanvas({
 
   useEffect(() => {
     clearHover();
-  }, [wide, selectedKey, graph?.id, clearHover]);
+  }, [selectedKey, graph?.id, clearHover]);
 
   useEffect(() => {
     if (tooltip === null && spotlightKey === null) return;
@@ -576,7 +571,6 @@ export const GraphCanvas = memo(function GraphCanvas({
     <div
       ref={setBox}
       data-graph-canvas
-      data-graph-mode={wide ? "wide" : "compact"}
       className="work-graph-paper"
     >
       <div ref={setBarEl} className={cn("work-minimap-bar", !hasCards && "work-minimap-bar-sole")} data-minimap-bar>
@@ -673,7 +667,6 @@ export const GraphCanvas = memo(function GraphCanvas({
               key={step.key}
               step={step}
               node={nodeByKey?.get(step.key) ?? null}
-              wide={wide}
               graphStatus={graph?.status ?? "completed"}
               workerByKey={workerByKey}
               watchWait={watchWait !== null && waitingPmStep?.key === step.key ? watchWait : null}

@@ -10,7 +10,7 @@ import {
 } from "../settings-model.ts";
 import { Button } from "../ui/button.tsx";
 import { ProviderAccountBody, ProviderSignInBody } from "./ProviderDetailPanels.tsx";
-import { InfoAction, SETTINGS_CLOSE } from "./SettingsList.tsx";
+import { InfoAction, SETTINGS_CLOSE, SettingsPageHeader, SettingsTopBar } from "./SettingsList.tsx";
 import { VendorSyncDetailBody, VendorSyncDetailFooter, VendorSyncRescanAction } from "./VendorSyncSettings.tsx";
 
 export type ActiveDetail =
@@ -65,12 +65,15 @@ export function detailLabelsOf(detail: ActiveDetail): {
 export function DesktopProvidersHeader({
   drillBackLabel,
   drillTitle,
+  pageMeta,
   action,
   onDrillBack,
   onClose,
 }: {
   drillBackLabel: string | null;
   drillTitle: string | null;
+  /** Ready count and Refresh that sit beside the page title while the list shows. */
+  pageMeta?: ReactNode;
   action?: ReactNode;
   onDrillBack: () => void;
   onClose?: () => void;
@@ -81,39 +84,39 @@ export function DesktopProvidersHeader({
       <X aria-hidden="true" />
     </Button>
   );
-  if (!drilled) return close;
+  if (!drilled) {
+    return (
+      <SettingsPageHeader title="Providers" close={close}>
+        {pageMeta}
+      </SettingsPageHeader>
+    );
+  }
   return (
-    <header data-window-drag className="providers-header shrink-0">
-      {close}
-      <div className="settings-col-bar flex h-16 items-center gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <button
-            type="button"
-            data-no-drag
-            aria-label={drillBackLabel}
-            title={drillBackLabel}
-            className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-2"
-            onClick={onDrillBack}
-          >
-            <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-            <span className="providers-header-crumb truncate">{drillBackLabel}</span>
-          </button>
-          <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-disabled-foreground">
-            /
-          </span>
-          <h2
-            title={drillTitle}
-            className={cn(
-              "type-settings-title",
-              drillBackLabel !== "Providers" ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 truncate",
-            )}
-          >
-            {drillTitle}
-          </h2>
-        </div>
-        {action}
+    <SettingsTopBar close={close}>
+      <div className="providers-header flex min-w-0 flex-1 items-center gap-2">
+        <button
+          type="button"
+          data-no-drag
+          aria-label={drillBackLabel}
+          title={drillBackLabel}
+          className="info-action touch-target inline-flex min-w-0 max-w-44 shrink items-center gap-2"
+          onClick={onDrillBack}
+        >
+          <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+          <span className="providers-header-crumb truncate">{drillBackLabel}</span>
+        </button>
+        <span aria-hidden="true" className="providers-header-crumb shrink-0 text-minor text-disabled-foreground">
+          /
+        </span>
+        <h2
+          title={drillTitle}
+          className={cn("type-page-title text-foreground", drillBackLabel !== "Providers" ? "shrink-0 whitespace-nowrap" : "min-w-0 flex-1 truncate")}
+        >
+          {drillTitle}
+        </h2>
       </div>
-    </header>
+      {action}
+    </SettingsTopBar>
   );
 }
 
@@ -197,7 +200,7 @@ function SplitDetailHeader({
   onDone: () => void;
 }) {
   return (
-    <header className={cn("flex h-16 shrink-0 items-center justify-between gap-2 pr-16", backLabel ? "pl-4" : "pl-6")}>
+    <header className={cn("flex h-14 shrink-0 items-center justify-between gap-2 pr-4", backLabel ? "pl-4" : "pl-6")}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {backLabel !== null && (
           <>
@@ -218,7 +221,7 @@ function SplitDetailHeader({
         <h3
           title={title}
           className={cn(
-            "type-settings-title text-foreground",
+            "type-page-title text-foreground",
             backLabel !== null ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate",
           )}
         >

@@ -166,7 +166,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
     include: [
       "src/web/components/ActiveTab.tsx",
       "src/web/components/GraphCanvas.tsx",
-      "src/web/components/TaskGraphExpandedPane.tsx",
+      "src/web/components/GraphActions.tsx",
       "src/web/usePendingWorkerNavigation.ts",
     ],
   },
@@ -176,7 +176,7 @@ export const SCOPED_SOURCE_GUARDS: readonly ScopedSourceGuard[] = [
       "src/web/components/ActiveTab.tsx",
       "src/web/components/CompletedTab.tsx",
       "src/web/components/GraphCanvas.tsx",
-      "src/web/components/TaskGraphExpandedPane.tsx",
+      "src/web/components/GraphActions.tsx",
       "src/web/usePendingWorkerNavigation.ts",
     ],
   },

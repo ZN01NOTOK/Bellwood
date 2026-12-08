@@ -4,7 +4,7 @@ import { WORK_STATUS_ICON_COLORS } from "../../shared/ui-tokens.ts";
 import { cn } from "../lib/utils.ts";
 import type { WorkStatus } from "../work-status.ts";
 
-export type WorkStatusSource = "header" | "card" | "expanded-card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
+export type WorkStatusSource = "header" | "card" | "user-action" | "row" | "completed-row" | "popover" | "role-row";
 
 export function WorkStatusIcon({
   status,

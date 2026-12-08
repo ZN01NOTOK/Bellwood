@@ -17,20 +17,14 @@ describe("readRootRemPx", () => {
 });
 
 describe("desktopPanePresentationOf", () => {
-  it("collapses the project list behind its toggle while keeping live conversation beside an expanded task graph", () => {
-    expect(desktopPanePresentationOf("all-columns", true, false)).toEqual({
+  it("keeps every column at full width and folds the project list behind its toggle when the panel opens at chat-panel width", () => {
+    expect(desktopPanePresentationOf("all-columns", true)).toEqual({
       showListColumn: true,
       showListToggle: false,
       showChatColumn: true,
       workPanelLayout: "side",
     });
-    expect(desktopPanePresentationOf("all-columns", true, true)).toEqual({
-      showListColumn: false,
-      showListToggle: true,
-      showChatColumn: true,
-      workPanelLayout: "side",
-    });
-    expect(desktopPanePresentationOf("chat-panel", true, true)).toEqual({
+    expect(desktopPanePresentationOf("chat-panel", true)).toEqual({
       showListColumn: false,
       showListToggle: true,
       showChatColumn: true,

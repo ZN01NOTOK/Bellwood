@@ -732,6 +732,13 @@ export class FakeLedger {
         this.memoryTreeCalls.push(owner);
         return this.memoryTreeValue;
       },
+      getMemoryTree: (owner) => {
+        this.check();
+        this.memoryTreeCalls.push(owner);
+        const items = this.memoryTreeValue;
+        const totalBytes = items.reduce((sum, item) => (item.isDir ? sum : sum + item.bytes), 0);
+        return { items, totalBytes };
+      },
       getMemoryFile: (owner, path) => {
         this.check();
         this.memoryFileReads.push({ owner, path });

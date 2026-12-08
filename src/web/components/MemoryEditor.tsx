@@ -21,15 +21,18 @@ import { errorText, type ErrorLike } from "../format.ts";
 import { cn } from "../lib/utils.ts";
 import { MINUTE_TICK_MS } from "../limits.ts";
 import {
+  EMPTY_SHARED_REFS,
   MEMORY_PLACEHOLDER,
   appendMemoryIndexEntry,
-  buildWebMemoryFindingGroups,
   lineRangeInText,
   memoryAuditViewOf,
   memoryOwnerTreeLimit,
   memoryTreeGenId,
   memoryTreeNodesOf,
   memoryTreeQueryKey,
+  mergeWebMemoryFindings,
+  roleSharedRefsOf,
+  type MemoryAuditSharedContext,
   type MemoryFindingGroupView,
   type MemoryMeter,
   type MemoryTreeRow,
@@ -41,7 +44,7 @@ import { Button } from "../ui/button.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible.tsx";
 import { Check, ChevronDown, Loader2, TriangleAlert } from "../ui/icons.ts";
 import { Textarea } from "../ui/input.tsx";
-import { MemoryFileTree, NewMemoryFileForm } from "./MemoryFileTree.tsx";
+import { MemoryFileTree, NewMemoryFileForm, RoleSharedFilesSection } from "./MemoryFileTree.tsx";
 import { InfoAction, RowError, SettingsGroup } from "./SettingsList.tsx";
 
 const EMPTY_TREE: readonly MemoryTreeItem[] = [];
@@ -764,20 +767,19 @@ export function MemoryEditor({
   useRegisterUnsaved(dirty || files.anyFileDirty);
 
   const treeItems = treeData?.items ?? EMPTY_TREE;
-  const auditView = memoryAuditViewOf(owner.kind, text, treeData !== undefined ? treeItems : null, activeDay);
-  const { findingGroups, warningCount } = useMemo(() => {
-    if (treeData !== undefined || dirty || !initialFindings || initialFindings.length === 0) {
-      return { findingGroups: auditView.groups, warningCount: auditView.warningCount };
+  const sharedRoleRefCounts = treeData?.sharedRoleRefCounts;
+  const sharedFiles = treeData?.sharedFiles;
+  const sharedContext = useMemo<MemoryAuditSharedContext | undefined>(() => {
+    if (owner.kind === "role") {
+      return sharedFiles === undefined ? undefined : { sharedFiles: sharedFiles.map((f) => f.path) };
     }
-    const initialTreeFindings = initialFindings.filter((f) => MEMORY_RULES[f.kind].scope === "tree");
-    if (initialTreeFindings.length === 0) {
-      return { findingGroups: auditView.groups, warningCount: auditView.warningCount };
-    }
-    return {
-      findingGroups: buildWebMemoryFindingGroups([...auditView.audit.findings, ...initialTreeFindings], text),
-      warningCount: auditView.warningCount + initialTreeFindings.length,
-    };
-  }, [auditView, dirty, initialFindings, text, treeData]);
+    return sharedRoleRefCounts === undefined ? undefined : { externallyIndexedPaths: Object.keys(sharedRoleRefCounts) };
+  }, [owner.kind, sharedFiles, sharedRoleRefCounts]);
+  const auditView = memoryAuditViewOf(owner.kind, text, treeData !== undefined ? treeItems : null, activeDay, sharedContext);
+  const { findingGroups, warningCount } = useMemo(
+    () => mergeWebMemoryFindings(auditView, owner.kind, text, treeData !== undefined, dirty, initialFindings),
+    [auditView, dirty, initialFindings, owner.kind, text, treeData],
+  );
 
   const activeExpandedKinds = ownerSwitched
     ? EMPTY_EXPANDED_KINDS
@@ -786,7 +788,8 @@ export function MemoryEditor({
     setExpandedKinds(activeExpandedKinds);
   }
 
-  const treeRows = memoryTreeNodesOf(treeItems, text);
+  const treeRows = memoryTreeNodesOf(treeItems, text, sharedRoleRefCounts);
+  const sharedRefs = owner.kind === "role" ? roleSharedRefsOf(text, sharedFiles) : EMPTY_SHARED_REFS;
   const fileCount = useMemo(() => treeItems.reduce((n, item) => (item.isDir ? n : n + 1), 0), [treeItems]);
   const totalBytes = treeData?.totalBytes ?? 0;
   const treeLimit = memoryOwnerTreeLimit(owner);
@@ -919,6 +922,7 @@ export function MemoryEditor({
         onInsertIndex={handleInsertIndex}
         {...(onFilesChanged !== undefined ? { onFilesChanged } : {})}
       />
+      {owner.kind === "role" && <RoleSharedFilesSection items={sharedRefs} />}
       <DiscardConfirmDialog
         open={pendingDiscard !== null}
         onKeep={keepLocalDraft}

@@ -38,6 +38,7 @@ import type { Db } from "../store/index.ts";
 import { openTestDb } from "../store/test-helpers.ts";
 import { createUiServer } from "../ui-server/server.ts";
 import {
+  ROLE_SNAPSHOT_REVISION_FILE,
   createMemoryStore,
   materializeMemorySnapshot,
   memoryOwnerDirPath,
@@ -269,6 +270,46 @@ describe("MemoryStore paths, owner keys, subdirectories, and bounds", () => {
       }
     }
   });
+
+  it("reserves top-level shared/ on role writes while allowing PM shared/ writes and reading/deleting legacy role shared/ files", () => {
+    const pmOwner: MemoryOwner = { kind: "pm", pmId: 4 };
+    const roleOwner: MemoryOwner = { kind: "role", roleId: 9 };
+    expect(store.writeFile(pmOwner, "shared/style.md", "PM_SHARED").file.path).toBe("shared/style.md");
+
+    for (const bad of ["shared/a.md", "Shared/a.md", "SHARED/sub/b.md"]) {
+      expect(() => store.writeFile(roleOwner, bad, "NOPE")).toThrow(LedgerRequestError);
+    }
+
+    const legacyDir = join(memoryOwnerDirPath(roots, roleOwner), "shared");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(join(legacyDir, "legacy.md"), "OLD_CONTENT");
+    expect(store.readFile(roleOwner, "shared/legacy.md").content).toBe("OLD_CONTENT");
+    store.deleteFile(roleOwner, "shared/legacy.md");
+    expect(existsSync(join(legacyDir, "legacy.md"))).toBe(false);
+  });
+
+  it("hashes regular files safely and rejects symlinks, hardlinks, and oversized files", () => {
+    const pmOwner: MemoryOwner = { kind: "pm", pmId: 6 };
+    store.writeFile(pmOwner, "shared/a.md", "hello");
+    const hashed = store.hashFile(pmOwner, "shared/a.md");
+    expect(hashed).toEqual({
+      sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      bytes: 5,
+    });
+
+    const dir = memoryOwnerDirPath(roots, pmOwner);
+    const outside = join(root, "outside-hash.md");
+    writeFileSync(outside, "SECRET");
+    symlinkSync(outside, join(dir, "sym.md"));
+    linkSync(outside, join(dir, "hard.md"));
+    writeFileSync(join(dir, "huge.md"), "x".repeat(MEMORY_FILE_MAX_BYTES + 1));
+
+    expect(store.hashFile(pmOwner, "sym.md")).toBeNull();
+    expect(store.hashFile(pmOwner, "hard.md")).toBeNull();
+    expect(store.hashFile(pmOwner, "huge.md")).toBeNull();
+    expect(store.hashFile(pmOwner, "../outside-hash.md")).toBeNull();
+    expect(store.hashFile(pmOwner, "missing.md")).toBeNull();
+  });
 });
 
 describe("materializeMemorySnapshot", () => {
@@ -360,6 +401,153 @@ describe("materializeMemorySnapshot", () => {
     } finally {
       chmodSync(lockedParent, 0o700);
     }
+  });
+
+  it("projects only explicitly referenced PM shared/ files into role snapshots and omits empty shared/ when none are cited", () => {
+    const pmOwner: MemoryOwner = { kind: "pm", pmId: 21 };
+    const roleOwner: MemoryOwner = { kind: "role", roleId: 31 };
+    const pmDir = memoryOwnerDirPath(roots, pmOwner);
+    mkdirSync(join(pmDir, "shared", "guides"), { recursive: true });
+    writeFileSync(join(pmDir, "shared", "a.md"), "SHARED_A");
+    writeFileSync(join(pmDir, "shared", "b.md"), "SHARED_B_UNUSED");
+    writeFileSync(join(pmDir, "shared", "guides", "c.md"), "SHARED_C");
+    writeFileSync(join(pmDir, "shared", "ui guide.md"), "SPACED_GUIDE");
+    writeFileSync(join(pmDir, "shared", "cafe\u0301.md"), "NFD_CAFE");
+    writeFileSync(join(pmDir, "private.md"), "PM_PRIVATE");
+
+    // Zero-local-file role: role directory does not even exist on disk yet.
+    const resident = [
+      "- [index] Read shared:a.md only when checking A.",
+      "- [index] Read `shared:guides/c.md` only when checking C.",
+      "- [index] Read [spaced](shared:ui%20guide.md) only when checking spaces.",
+      "- [index] Read shared:caf\u00e9.md only when checking accents.",
+      "- [rule] Never mention private.md.",
+    ].join("\n");
+    materializeMemorySnapshot(roots, roleOwner, target, {
+      pinnedIndex: { text: resident, revision: 3 },
+      sharedFromPmId: 21,
+    });
+
+    expect(readFileSync(join(target, ROLE_SNAPSHOT_REVISION_FILE), "utf8")).toBe("3");
+    expect(readFileSync(join(target, "shared", "a.md"), "utf8")).toBe("SHARED_A");
+    expect(readFileSync(join(target, "shared", "guides", "c.md"), "utf8")).toBe("SHARED_C");
+    expect(readFileSync(join(target, "shared", "ui guide.md"), "utf8")).toBe("SPACED_GUIDE");
+    expect(readFileSync(join(target, "shared", "caf\u00e9.md"), "utf8")).toBe("NFD_CAFE");
+    expect(existsSync(join(target, "shared", "b.md"))).toBe(false);
+    expect(existsSync(join(target, "private.md"))).toBe(false);
+
+    // Role citing bare spaced path and angle-bracketed markdown link works too.
+    materializeMemorySnapshot(roots, roleOwner, target, {
+      pinnedIndex: {
+        text: "- [index] Read shared:ui guide.md only when styling.\n- [index] Read [c](<shared:guides/c.md>) only when testing.",
+        revision: 4,
+      },
+      sharedFromPmId: 21,
+    });
+    expect(readFileSync(join(target, "shared", "ui guide.md"), "utf8")).toBe("SPACED_GUIDE");
+    expect(readFileSync(join(target, "shared", "guides", "c.md"), "utf8")).toBe("SHARED_C");
+
+    // Role with no shared: references does not create an empty shared/ directory and skips legacy role shared/.
+    const roleDir = memoryOwnerDirPath(roots, roleOwner);
+    mkdirSync(join(roleDir, "shared"), { recursive: true });
+    writeFileSync(join(roleDir, "shared", "legacy.md"), "ROLE_LEGACY");
+    writeFileSync(join(roleDir, "shared", "a.md"), "ROLE_SHADOW_A");
+    writeFileSync(join(roleDir, "local.md"), "ROLE_LOCAL");
+
+    materializeMemorySnapshot(roots, roleOwner, target, {
+      pinnedIndex: { text: "- [rule] No shared refs at all.", revision: 5 },
+      sharedFromPmId: 21,
+    });
+    expect(existsSync(join(target, "shared"))).toBe(false);
+    expect(readFileSync(join(target, "local.md"), "utf8")).toBe("ROLE_LOCAL");
+
+    // Role citing shared:a.md gets PM's shared/a.md, never overwritten by legacy role-memory/<id>/shared/.
+    materializeMemorySnapshot(roots, roleOwner, target, {
+      pinnedIndex: { text: "- [index] Read shared:a.md only when checking A.", revision: 6 },
+      sharedFromPmId: 21,
+    });
+    expect(readFileSync(join(target, "shared", "a.md"), "utf8")).toBe("SHARED_A");
+    expect(existsSync(join(target, "shared", "legacy.md"))).toBe(false);
+    expect(readFileSync(join(target, "local.md"), "utf8")).toBe("ROLE_LOCAL");
+  });
+
+  it("blocks symlink, hardlink, path traversal, secret, and over-limit escapes during shared/ projection", () => {
+    const pmOwner: MemoryOwner = { kind: "pm", pmId: 22 };
+    const roleOwner: MemoryOwner = { kind: "role", roleId: 32 };
+    const pmDir = memoryOwnerDirPath(roots, pmOwner);
+    mkdirSync(join(pmDir, "shared", "ok"), { recursive: true });
+    const outside = join(root, "outside-secret.md");
+    writeFileSync(outside, "OUTSIDE_SECRET");
+    const outsideDir = join(root, "outside-dir");
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(outsideDir, "leak.md"), "LEAK_DIR");
+
+    writeFileSync(join(pmDir, "shared", "valid.md"), "OK");
+    writeFileSync(join(pmDir, "shared", ".env"), "ENV_SECRET=1");
+    writeFileSync(join(pmDir, "shared", "oversize.md"), "z".repeat(MEMORY_FILE_MAX_BYTES + 1));
+    symlinkSync(outside, join(pmDir, "shared", "sym.md"));
+    linkSync(outside, join(pmDir, "shared", "hard.md"));
+    symlinkSync(outsideDir, join(pmDir, "shared", "symdir"));
+
+    const resident = [
+      "- [index] Read shared:valid.md only when checking valid.",
+      "- [index] Read shared:sym.md only when checking sym.",
+      "- [index] Read shared:hard.md only when checking hard.",
+      "- [index] Read shared:symdir/leak.md only when checking symdir.",
+      "- [index] Read shared:../outside-secret.md only when checking parent.",
+      "- [index] Read shared:%2e%2e/outside-secret.md only when checking pct.",
+      "- [index] Read shared:.env only when checking env.",
+      "- [index] Read shared:a/b/c.md only when checking depth.",
+      "- [index] Read shared:oversize.md only when checking huge.",
+      "- [index] Read shared:ok/ only when checking dir mention.",
+    ].join("\n");
+
+    materializeMemorySnapshot(roots, roleOwner, target, {
+      pinnedIndex: { text: resident, revision: 1 },
+      sharedFromPmId: 22,
+    });
+    expect(readFileSync(join(target, "shared", "valid.md"), "utf8")).toBe("OK");
+    for (const bad of ["sym.md", "hard.md", "symdir", ".env", "oversize.md"]) {
+      expect(existsSync(join(target, "shared", bad))).toBe(false);
+    }
+
+    // Replacing PM shared/ itself with a symlink fails closed without throwing.
+    rmSync(join(pmDir, "shared"), { recursive: true, force: true });
+    symlinkSync(outsideDir, join(pmDir, "shared"));
+    expect(() =>
+      materializeMemorySnapshot(roots, roleOwner, target, {
+        pinnedIndex: { text: "- [index] Read shared:leak.md only when checking.", revision: 2 },
+        sharedFromPmId: 22,
+      }),
+    ).not.toThrow();
+    expect(existsSync(join(target, "shared"))).toBe(false);
+  });
+
+  it("enforces MEMORY_ROLE_TREE_MAX_BYTES across projected shared files and role local files combined", () => {
+    const pmOwner: MemoryOwner = { kind: "pm", pmId: 23 };
+    const roleOwner: MemoryOwner = { kind: "role", roleId: 33 };
+    const pmDir = memoryOwnerDirPath(roots, pmOwner);
+    const roleDir = memoryOwnerDirPath(roots, roleOwner);
+    mkdirSync(join(pmDir, "shared"), { recursive: true });
+    mkdirSync(roleDir, { recursive: true });
+    const chunk = "s".repeat(60 * 1024);
+    const lines: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(pmDir, "shared", `s${i}.md`), chunk);
+      lines.push(`- [index] Read shared:s${i}.md only when checking s${i}.`);
+    }
+    for (let i = 0; i < 4; i++) {
+      writeFileSync(join(roleDir, `r${i}.md`), chunk);
+    }
+    materializeMemorySnapshot(roots, roleOwner, target, {
+      pinnedIndex: { text: lines.join("\n"), revision: 1 },
+      sharedFromPmId: 23,
+    });
+    const stats = collectSnapshotStats(target);
+    // Exclude the tiny .revision sentinel from tree byte check.
+    const revBytes = statSync(join(target, ROLE_SNAPSHOT_REVISION_FILE)).size;
+    expect(stats.bytes - revBytes).toBeLessThanOrEqual(MEMORY_ROLE_TREE_MAX_BYTES);
+    expect(stats.entries).toBeLessThanOrEqual(PM_MEMORY_SNAPSHOT_MAX_ENTRIES + 1);
   });
 });
 
@@ -542,6 +730,42 @@ describe("ledger integration: reconcile, write verdict gate, web findings, and a
       expect(putPersona.json().persona.findings).toEqual([
         { kind: "loose_text", line: 3, bytes: utf8Bytes("Loose paragraph") },
       ]);
+
+      // GET /api/memory/:ownerKey/files returns sharedRoleRefCounts for PM and sharedFiles for roles.
+      const repo = join(root, "repo-http");
+      mkdirSync(repo, { recursive: true });
+      const { pm: pm2, project } = ledger.createPm({ name: "共享接口", persona: "- [rule] ok", folder: repo });
+      ledger.putMemoryFile({ kind: "pm", pmId: pm2.id }, "shared/ui.md", "UI_SPEC");
+      const r1 = ledger.setWorkerRole({ kind: "user" }, project!.id, "fe", {
+        summary: "前端",
+        text: "- [index] 仅在改前端时读 shared:ui.md（后端不读）",
+      }).role;
+      ledger.setWorkerRole({ kind: "user" }, project!.id, "qa", {
+        summary: "测试",
+        text: "- [index] 仅在验收时读 shared:ui.md（开发不读）",
+      });
+
+      const pmTreeRes = await app.inject({
+        method: "GET",
+        url: `/api/memory/pm:${pm2.id}/files`,
+        headers: { host, cookie },
+      });
+      expect(pmTreeRes.statusCode).toBe(200);
+      expect(pmTreeRes.json()).toMatchObject({
+        sharedRoleRefCounts: { "shared/ui.md": 2 },
+      });
+
+      const roleTreeRes = await app.inject({
+        method: "GET",
+        url: `/api/memory/role:${r1.id}/files`,
+        headers: { host, cookie },
+      });
+      expect(roleTreeRes.statusCode).toBe(200);
+      expect(roleTreeRes.json()).toMatchObject({
+        items: [],
+        totalBytes: 0,
+        sharedFiles: [{ path: "ui.md", bytes: 7 }],
+      });
     } finally {
       await app.close();
     }

@@ -20,12 +20,13 @@ import {
   memoryFilePathCollision,
   memoryFileQueryKey,
   type MemoryTreeRow,
+  type RoleSharedRefRow,
 } from "../memory-model.ts";
 import { guardedQueryFn, useHubQueryClient } from "../query-client.ts";
 import { Button } from "../ui/button.tsx";
 import { FileText, Folder, Loader2, Trash2 } from "../ui/icons.ts";
 import { Input, Textarea } from "../ui/input.tsx";
-import { INFO_ROW, InfoAction, RowError, SettingsRow } from "./SettingsList.tsx";
+import { INFO_ROW, InfoAction, RowError, SettingsGroup, SettingsRow } from "./SettingsList.tsx";
 
 const DEPTH_INDENT = ["", "pl-4", "pl-8"] as const;
 const SOFT_FILE_BYTES = Math.ceil(MEMORY_FILE_MAX_BYTES * PM_MEMORY_SOFT_WARN_RATIO);
@@ -225,6 +226,13 @@ function FileTreeItemRow({
                 <span className="tool-badge type-meta inline-block px-2 py-0.5 font-medium">not indexed</span>
               </span>
             )}
+            {row.sharedRoleRefCount > 0 && (
+              <span className="mt-0.5 block">
+                <span className="tool-badge type-meta inline-block px-2 py-0.5 font-medium tabular-nums">
+                  {row.sharedRoleRefCount === 1 ? "1 role" : `${row.sharedRoleRefCount} roles`}
+                </span>
+              </span>
+            )}
           </span>
           <span className="info-val type-meta mt-0.5 shrink-0 tabular-nums">{formatMemoryBytes(row.bytes, "en")}</span>
         </button>
@@ -262,10 +270,12 @@ function FileTreeItemRow({
           <p
             className={cn(
               "type-meta-wrap min-w-0 break-words [overflow-wrap:anywhere]",
-              row.indexed ? "text-danger" : "text-muted-foreground",
+              row.indexed || row.sharedRoleRefCount > 0 ? "text-danger" : "text-muted-foreground",
             )}
           >
-            {row.indexed ? (
+            {row.sharedRoleRefCount > 0 ? (
+              `Referenced by ${row.sharedRoleRefCount === 1 ? "1 role" : `${row.sharedRoleRefCount} roles`}. Deleting breaks those shared: links.`
+            ) : row.indexed ? (
               "Referenced by Memory. Deleting breaks that [index] link."
             ) : (
               <>
@@ -413,7 +423,7 @@ export function NewMemoryFileForm({
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
 
-  const pathSyntaxError = path === "" ? null : checkMemoryFilePath(path);
+  const pathSyntaxError = path === "" ? null : checkMemoryFilePath(path, { ownerKind: owner.kind });
   const collision = pathSyntaxError === null ? memoryFilePathCollision(path, existingRows) : null;
   const collisionError =
     collision === null
@@ -514,3 +524,43 @@ export function NewMemoryFileForm({
     </form>
   );
 }
+
+export const RoleSharedFilesSection = memo(function RoleSharedFilesSection({
+  items,
+}: {
+  items: readonly RoleSharedRefRow[];
+}): React.ReactElement | null {
+  if (items.length === 0) return null;
+  return (
+    <SettingsGroup
+      title="Shared files"
+      action={<span className="info-val type-meta tabular-nums">{items.length}</span>}
+    >
+      <ul aria-label="Shared files">
+        {items.map((item) => (
+          <li key={item.path} className={cn(INFO_ROW, "gap-2")}>
+            <FileText
+              className={cn("size-4 shrink-0", item.status === "missing" ? "text-danger" : "text-muted-foreground")}
+              aria-hidden="true"
+            />
+            <span className="type-row min-w-0 flex-1 truncate font-mono text-foreground" title={item.ref}>
+              {item.ref}
+            </span>
+            {item.status === "valid" ? (
+              <>
+                <span className="type-meta shrink-0 font-medium text-success">valid</span>
+                {item.bytes !== null && (
+                  <span className="info-val type-meta shrink-0 tabular-nums">{formatMemoryBytes(item.bytes, "en")}</span>
+                )}
+              </>
+            ) : item.status === "missing" ? (
+              <span className="type-meta shrink-0 font-medium text-danger">missing</span>
+            ) : (
+              <span className="info-val type-meta shrink-0">Loading…</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </SettingsGroup>
+  );
+});

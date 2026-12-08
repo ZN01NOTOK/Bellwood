@@ -1,5 +1,5 @@
 import { openSideChatsOfPm, partitionActiveWorkers } from "./side-chat-selectors.ts";
-import { memoryAuditViewOf, memoryTreeNodesOf } from "./memory-model.ts";
+import { EMPTY_SHARED_REFS, memoryAuditViewOf, memoryTreeNodesOf, roleSharedRefsOf } from "./memory-model.ts";
 import { partitionWorkerRoles, recentWorkerStatusView, roleMetaSummary } from "./worker-roles-model.ts";
 import { projectFileRowsOf, projectFilePreviewOf, breadcrumbSegmentsOf } from "./project-files-model.ts";
 import { graphDeliveryOf, graphSlotQueueOf } from "./work-status.ts";
@@ -1408,6 +1408,55 @@ it("keeps memory tree rows and audit views stable until tree or indexed state ch
   expect(memoryAuditViewOf("pm", `${baseResident}\n- [index] Read notes/a/b.md only when checking nested notes.`, items, today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, [...items], today)).not.toBe(audit);
   expect(memoryAuditViewOf("pm", baseResident, null, today)).toBe(memoryAuditViewOf("pm", baseResident, null, today));
+});
+
+it("keeps shared memory selectors and roleSharedRefsOf reference-stable and invalidates accurately on shared changes", () => {
+  const today = parseLocalDay("2026-12-08")!;
+  const pmItems: MemoryTreeItem[] = [
+    { path: "shared", bytes: 0, isDir: true, updatedAt: 10 },
+    { path: "shared/ui.md", bytes: 2048, isDir: false, updatedAt: 10 },
+    { path: "shared/unused.md", bytes: 512, isDir: false, updatedAt: 10 },
+  ];
+  const pmResident = "- [rule] Keep replies short.";
+  const countsA = { "shared/ui.md": 2 };
+  const rowsA = memoryTreeNodesOf(pmItems, pmResident, countsA);
+  expect(rowsA.find((r) => r.path === "shared/ui.md")).toMatchObject({ indexed: true, sharedRoleRefCount: 2 });
+  expect(rowsA.find((r) => r.path === "shared/unused.md")).toMatchObject({ indexed: false, sharedRoleRefCount: 0 });
+  expect(memoryTreeNodesOf(pmItems, pmResident, { "shared/ui.md": 2 })).toBe(rowsA);
+  expect(memoryTreeNodesOf(pmItems, `${pmResident}\n- [rule] Unrelated edit.`, countsA)).toBe(rowsA);
+
+  const rowsB = memoryTreeNodesOf(pmItems, pmResident, { "shared/ui.md": 1 });
+  expect(rowsB).not.toBe(rowsA);
+  expect(rowsB.find((r) => r.path === "shared/ui.md")?.sharedRoleRefCount).toBe(1);
+
+  const pmSelfIndexed = memoryTreeNodesOf(pmItems, "- [index] Read shared:unused.md only when checking unused.");
+  expect(pmSelfIndexed.find((r) => r.path === "shared/unused.md")?.indexed).toBe(true);
+
+  const emptyTree: MemoryTreeItem[] = [];
+  const roleResident = "- [index] Read shared:ui.md only when styling.\n- [index] Read shared:missing.md only when releasing.";
+  const roleAuditUndefined = memoryAuditViewOf("role", roleResident, emptyTree, today);
+  const roleAuditEmpty = memoryAuditViewOf("role", roleResident, emptyTree, today, { sharedFiles: [] });
+  const roleAuditWithUi = memoryAuditViewOf("role", roleResident, emptyTree, today, { sharedFiles: ["ui.md"] });
+  expect(roleAuditUndefined.audit.findings).toEqual([]);
+  expect(roleAuditEmpty.audit.findings).toHaveLength(2);
+  expect(roleAuditWithUi.audit.findings).toEqual([{ kind: "index_missing_file", line: 2, path: "shared:missing.md" }]);
+  expect(memoryAuditViewOf("role", roleResident, emptyTree, today, { sharedFiles: ["ui.md"] })).toBe(roleAuditWithUi);
+
+  expect(roleSharedRefsOf("- [rule] No shared refs.", undefined)).toBe(EMPTY_SHARED_REFS);
+  const loadingA = roleSharedRefsOf(roleResident, undefined);
+  expect(roleSharedRefsOf(roleResident, undefined)).toBe(loadingA);
+  expect(loadingA.map((r) => `${r.ref}:${r.status}`)).toEqual(["shared:ui.md:loading", "shared:missing.md:loading"]);
+
+  const sharedFiles = [{ path: "ui.md", bytes: 2048 }] as const;
+  const resolvedA = roleSharedRefsOf(roleResident, sharedFiles);
+  expect(roleSharedRefsOf(roleResident, sharedFiles)).toBe(resolvedA);
+  expect(resolvedA).toEqual([
+    { path: "ui.md", ref: "shared:ui.md", status: "valid", bytes: 2048 },
+    { path: "missing.md", ref: "shared:missing.md", status: "missing", bytes: null },
+  ]);
+  const resolvedB = roleSharedRefsOf(roleResident, [{ path: "ui.md", bytes: 4096 }]);
+  expect(resolvedB).not.toBe(resolvedA);
+  expect(resolvedB[0]?.bytes).toBe(4096);
 });
 
 it("keeps Worker role partition, metadata, and recent-Worker status views reference-stable until inputs change", () => {

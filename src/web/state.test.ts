@@ -10,6 +10,7 @@ import {
   applyReminderChange,
   pendingAsks,
   reminderStateFrom,
+  runningWorkerCount,
   waitingConversations,
   type RouterCommandRecord,
   type RouterDecisionItem,
@@ -406,6 +407,58 @@ describe("M2 新的变化类型", () => {
     const s2 = applyChange(s1, changeOf(12, "conversation.purged", { conversationId: 99, purgedAt: 1 }));
     expect(s2.seq).toBe(12);
     expect(s2.conversations).toBe(s1.conversations);
+  });
+
+  it("worker.ended：立即标 workerEnded、清掉该对话流式文本；重复或未知对话保持 conversations 引用不变；重连快照保留已加载消息和 workerEnded", () => {
+    const sideChat = { ...makeConvSnapshot([]).conversation, id: 30, kind: "worker" as const, pmId: 1, title: "侧聊" };
+    const s0 = loaded({
+      conversations: [
+        makeConvSnapshot([makeMessage({ id: 1 })]),
+        { conversation: sideChat, messages: [makeMessage({ id: 5, conversationId: 30 })], hasMore: false, workerKind: "side_chat" },
+      ],
+      sessions: [makeSession({ sessionId: 300, conversationId: 30, pmId: 1, status: "running", activity: "working", streamingText: "草稿" })],
+    });
+    const s1 = applyChange(s0, changeOf(11, "worker.ended", { conversationId: 30, workerId: 77, pmId: 1, endedAt: 9_000 }));
+    expect(s1.conversations[30]).toMatchObject({ workerEnded: true, workerId: 77, workerKind: "side_chat" });
+    expect(s1.conversations[1]).toBe(s0.conversations[1]);
+    expect(s1.sessions[0]?.streamingText).toBeUndefined();
+
+    // 重复或未知对话只推进 seq，不换 conversations / sessions 引用
+    const s2 = applyChange(s1, changeOf(12, "worker.ended", { conversationId: 30, workerId: 77, pmId: 1, endedAt: 9_000 }));
+    expect(s2.conversations).toBe(s1.conversations);
+    expect(s2.sessions).toBe(s1.sessions);
+    const s3 = applyChange(s2, changeOf(13, "worker.ended", { conversationId: 999, workerId: 999, pmId: 1, endedAt: 9_000 }));
+    expect(s3.conversations).toBe(s1.conversations);
+
+    // 重连快照时 session 仍未退出，但 snapshot 带 workerEnded: true 且 messages 为空、hasMore 为 true，应保留已加载消息和 workerEnded
+    const reconnected = reducer(s1, {
+      type: "loaded",
+      snapshot: makeSnapshot({
+        seq: 14,
+        conversations: [
+          makeConvSnapshot([makeMessage({ id: 1 })]),
+          { conversation: sideChat, messages: [], hasMore: true, workerId: 77, workerEnded: true, workerKind: "side_chat" },
+        ],
+        sessions: [makeSession({ sessionId: 300, conversationId: 30, pmId: 1, status: "running", activity: "stopping" })],
+      }),
+    });
+    expect(reconnected.conversations[30]?.workerEnded).toBe(true);
+    expect(reconnected.conversations[30]?.messages).toEqual(s1.conversations[30]?.messages);
+
+    // ReminderState 同样即时同步 workerEnded 并把该运行中任务 Worker 从 runningWorkerCount 移出
+    const taskConv = { id: 31, kind: "worker" as const, pmId: 1, projectId: 1, title: "任务工", createdAt: 1 };
+    const r0 = reminderStateFrom(
+      makeSnapshot({
+        seq: 10,
+        conversations: [makeConvSnapshot([makeMessage({ id: 1 })]), { conversation: taskConv, messages: [], hasMore: false }],
+        sessions: [makeSession({ sessionId: 301, conversationId: 31, pmId: 1, status: "running", activity: "working" })],
+      }),
+    );
+    expect(runningWorkerCount(r0, 1)).toBe(1);
+    const r1 = applyReminderChange(r0, changeOf(11, "worker.ended", { conversationId: 31, workerId: 78, pmId: 1, endedAt: 9_000 }));
+    expect(runningWorkerCount(r1, 1)).toBe(0);
+    const r2 = applyReminderChange(r1, changeOf(12, "worker.ended", { conversationId: 31, workerId: 78, pmId: 1, endedAt: 9_000 }));
+    expect(r2.conversations).toBe(r1.conversations);
   });
 
   it("session.created：加入会话；同一个会话编号替换", () => {

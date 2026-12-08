@@ -23,6 +23,13 @@ import type { PmCaller, WorkersCtx } from "./types.ts";
 
 export type EndedWorker = { ended: WorkerDbRow; interrupted: boolean; nodeNote: string | null };
 
+export function pushWorkerEndedIn(p: Pending, worker: Pick<WorkerDbRow, "id" | "worker_conversation_id" | "pm_id">, endedAt: number): void {
+  p.changes.push({
+    type: "worker.ended",
+    data: { conversationId: worker.worker_conversation_id, workerId: worker.id, pmId: worker.pm_id, endedAt },
+  });
+}
+
 export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts: { notifyGraph?: boolean; deliver?: string } & CancelWorkerPmNoticesOptions = {}): EndedWorker {
   const session = workerSession(w, worker);
   const interrupted = !notStarted(worker) && w.messages.stopIn(p, { ...session, conversationId: worker.worker_conversation_id }, "session_ended");
@@ -30,6 +37,7 @@ export function endWorkerIn(w: WorkersCtx, p: Pending, worker: WorkerDbRow, opts
   const t = w.now();
   w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
   recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
+  pushWorkerEndedIn(p, worker, t);
   w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
   w.appApprovals.store.revokeForWorkerIn(p, worker.id);
   const ended = workerRow(w, worker.id)!;
@@ -218,6 +226,7 @@ export function endOpenWorkersIn(w: WorkersCtx, p: Pending, pmId: PmId): void {
     clearEndedSessionIn(w, p, session);
     w.db.run("UPDATE workers SET status = 'ended', updated_at = ? WHERE id = ?", t, worker.id);
     recordWorkerEnded(w.db, { id: worker.id, pmId: worker.pm_id }, t);
+    pushWorkerEndedIn(p, worker, t);
     w.db.run("UPDATE agent_sessions SET status = 'ended', updated_at = ? WHERE id = ? AND status != 'ended'", t, session.id);
     w.sandboxApprovals.revokeForWorkerIn(p, worker.id);
     w.appApprovals.store.revokeForWorkerIn(p, worker.id);

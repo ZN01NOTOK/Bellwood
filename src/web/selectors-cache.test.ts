@@ -173,6 +173,59 @@ describe("selector 缓存：300 个 Worker、3 万条消息", () => {
     expect(listConversations(renamed)[0]!.name).toBe("改了名");
   });
 
+  it("worker.ended：立即把侧聊移出 activeWorkOf / openSideChatsOfPm，无关 PM 的 workersOf 引用不变，后续 session.status ended 不击穿引用", () => {
+    let state = monthState();
+    const pm2 = makePm({ id: 2, name: "其他经理" });
+    const sideChatConv = 9_500;
+    const pm2WorkerConv = 9_600;
+    state = {
+      ...state,
+      pms: [...state.pms, pm2],
+      conversations: {
+        ...state.conversations,
+        [sideChatConv]: {
+          conversation: makeConversation({ id: sideChatConv, kind: "worker", pmId: 1, title: "讨论侧聊" }),
+          messages: [],
+          hasMore: false,
+          workerId: 950,
+          workerKind: "side_chat",
+        },
+        [pm2WorkerConv]: {
+          conversation: makeConversation({ id: pm2WorkerConv, kind: "worker", pmId: 2, title: "PM2 Worker" }),
+          messages: [],
+          hasMore: false,
+          workerId: 960,
+        },
+      },
+      sessions: [
+        ...state.sessions,
+        makeSession({ sessionId: 95_000, conversationId: sideChatConv, pmId: 1, status: "running", activity: "idle" }),
+        makeSession({ sessionId: 96_000, conversationId: pm2WorkerConv, pmId: 2, status: "running", activity: "idle" }),
+      ],
+    };
+
+    const pm1WorkersBefore = workersOf(state, 1);
+    const pm2WorkersBefore = workersOf(state, 2);
+    expect(openSideChatsOfPm(state, 1).map((w) => w.conversationId)).toEqual([sideChatConv]);
+    expect(activeWorkOf([], pm1WorkersBefore).count).toBe(1);
+
+    const afterEnded = applyChange(state, changeOf(state.seq + 1, "worker.ended", { conversationId: sideChatConv, workerId: 950, pmId: 1, endedAt: 50_000 }));
+    const pm1WorkersAfter = workersOf(afterEnded, 1);
+    expect(pm1WorkersAfter).not.toBe(pm1WorkersBefore);
+    expect(openSideChatsOfPm(afterEnded, 1)).toEqual([]);
+    expect(activeWorkOf([], pm1WorkersAfter).count).toBe(0);
+    // Unrelated PM keeps exact same workersOf reference.
+    expect(workersOf(afterEnded, 2)).toBe(pm2WorkersBefore);
+
+    // Later async session.status ended does not break reference stability for either PM.
+    const afterSessionEnded = applyChange(
+      afterEnded,
+      sessionChange(afterEnded.seq + 1, makeSession({ sessionId: 95_000, conversationId: sideChatConv, pmId: 1, status: "ended", activity: "idle" })),
+    );
+    expect(workersOf(afterSessionEnded, 1)).toBe(pm1WorkersAfter);
+    expect(workersOf(afterSessionEnded, 2)).toBe(pm2WorkersBefore);
+  });
+
   it("初始快照瘦身后的样子（Worker 对话不带消息、只挂最近一行的摘要，项目经理对话只带最近 20 条）：结果和全量一样，重算快，引用稳定", () => {
     const full = monthState();
     const conversations = Object.fromEntries(

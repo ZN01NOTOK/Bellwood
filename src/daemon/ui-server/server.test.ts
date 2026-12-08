@@ -2931,3 +2931,60 @@ describe("PUT /api/pms/:id/look（docs/slime-cohesion-design.md）", () => {
     expect((await call("POST", "/api/pms", { body: { ...NEW_PM, look: { fruit: "kiwi", color: null } } })).statusCode).toBe(400);
   });
 });
+
+describe("UI server shutdown", () => {
+  it("closes promptly instead of hanging on keep-alive when an HTTP request is in flight", async () => {
+    let enteredHandler!: () => void;
+    const inFlight = new Promise<void>((resolve) => { enteredHandler = resolve; });
+    let releaseHandler!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseHandler = resolve; });
+    const ui = await startUiServer({
+      ledger: ledger.asLedger(),
+      token: TOKEN,
+      staticDir,
+      uploadsDir,
+      sentFilesDir,
+      port: 0,
+      db,
+      providers: {
+        getStatus: async () => {
+          enteredHandler();
+          await gate;
+          return { platform: process.platform, gitInstalled: true, canInstallGit: false, gitJob: null, providers: [] };
+        },
+      } as never,
+    });
+    const origin = `http://127.0.0.1:${ui.port}`;
+    const login = await fetch(`${origin}/auth?token=${TOKEN}`, { redirect: "manual" });
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+    await login.body?.cancel();
+
+    const pending = fetch(`${origin}${API_PATHS.providers}?refresh=1`, { headers: { cookie } })
+      .then(async (res) => { await res.text(); return res.status; })
+      .catch(() => null);
+    await inFlight;
+
+    const closing = ui.close();
+    // Wait until server.close() has stopped listening (or close() already completed) before releasing the handler.
+    await Promise.race([
+      closing,
+      (async () => {
+        while (ui.app.server.listening) {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+      })(),
+    ]);
+    releaseHandler();
+
+    const outcome = await Promise.race([
+      closing.then(() => "closed" as const),
+      new Promise<"timed_out">((resolve) => setTimeout(() => resolve("timed_out"), 3_000)),
+    ]);
+    if (outcome === "timed_out") {
+      ui.app.server.closeAllConnections();
+      await closing;
+    }
+    await pending;
+    expect(outcome).toBe("closed");
+  });
+});

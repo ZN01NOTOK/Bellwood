@@ -672,9 +672,9 @@ export function ProvidersSettings({
       ref={sheetRef}
       data-providers-sheet
       data-layout={mobile ? "mobile" : split ? "split" : "drill"}
-      className={cn("flex min-h-0 min-w-0 flex-1 overflow-hidden", mobile && "h-full w-full bg-background pt-[var(--safe-top)]")}
+      className={cn("providers-sheet min-h-0 min-w-0 flex-1 overflow-hidden", mobile && "h-full w-full bg-background pt-[var(--safe-top)]")}
     >
-      <div className="providers-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="providers-main flex min-w-0 flex-col">
         {mobile ? (
           <MobileProvidersHeader
             backLabel={drillActive && labels ? labels.drillBackLabel : "Settings"}
@@ -695,39 +695,38 @@ export function ProvidersSettings({
             onClose={splitOpen ? undefined : handleCloseSettings}
           />
         )}
-
-        <div role={mobile ? "main" : undefined} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div
-            className={cn(
-              "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
-              mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "settings-scroll dialog-body-fade",
-              drillActive && "hidden",
-            )}
-          >
-            <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
-              <ProvidersListSection
-                model={model}
-                selectedVendor={selectedVendor}
-                headed={mobile}
-                registerRowButton={registerRowButton}
-                onSelectDevice={handleSelectDevice}
-                onOpenSignIn={(v) => openProvider(v, "signin")}
-                onOpenAccount={(v) => openProvider(v, "account")}
-              />
-              {!mobile && (
-                <VendorSyncRow
-                  vendor={vendor}
-                  selected={syncSelected}
-                  triggerRef={syncTriggerRef}
-                  onTrigger={handleVendorSyncTrigger}
-                />
-              )}
-            </div>
-          </div>
-          {!split && detailPane}
-        </div>
       </div>
-      {split && detailPane}
+      {/* One fixed slot for the detail pane in every layout, so crossing the split breakpoint never remounts its drafts. */}
+      <div role={mobile ? "main" : undefined} className="providers-body flex min-h-0 min-w-0 overflow-hidden">
+        <div
+          className={cn(
+            "providers-master min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain",
+            mobile ? "px-4 pt-2 pb-[calc(var(--bottom-inset)+2rem)]" : "settings-scroll dialog-body-fade",
+            drillActive && "hidden",
+          )}
+        >
+          <div className={cn("info-list grid grid-cols-1 content-start", !mobile && "settings-col")}>
+            <ProvidersListSection
+              model={model}
+              selectedVendor={selectedVendor}
+              headed={mobile}
+              registerRowButton={registerRowButton}
+              onSelectDevice={handleSelectDevice}
+              onOpenSignIn={(v) => openProvider(v, "signin")}
+              onOpenAccount={(v) => openProvider(v, "account")}
+            />
+            {!mobile && (
+              <VendorSyncRow
+                vendor={vendor}
+                selected={syncSelected}
+                triggerRef={syncTriggerRef}
+                onTrigger={handleVendorSyncTrigger}
+              />
+            )}
+          </div>
+        </div>
+        {detailPane}
+      </div>
     </div>
   );
 }

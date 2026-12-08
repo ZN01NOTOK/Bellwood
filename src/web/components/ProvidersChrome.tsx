@@ -284,7 +284,7 @@ export function ProvidersDetailPane({
       className={cn(
         "flex min-h-0 min-w-0 flex-col overflow-hidden",
         mobile ? "bg-background" : "providers-detail",
-        split ? "providers-split-detail shrink-0" : "flex-1",
+        split ? "providers-split-detail" : "flex-1",
       )}
     >
       {split && (

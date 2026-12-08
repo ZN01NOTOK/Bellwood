@@ -609,7 +609,7 @@ export const TRANSITIONAL_TSX_SPACING_BASELINE: Readonly<Record<string, number>>
   "src/web/components/Notices.tsx#tsx-off-grid-spacing": 1,
   "src/web/components/ProjectList.tsx#tsx-off-grid-spacing": 11,
   "src/web/components/ProjectTerminalPane.tsx#tsx-off-grid-spacing": 5,
-  "src/web/components/ProviderDetailPanels.tsx#tsx-off-grid-spacing": 11,
+  "src/web/components/ProviderDetailPanels.tsx#tsx-off-grid-spacing": 10,
   "src/web/components/ProvidersSettings.tsx#tsx-off-grid-spacing": 7,
   "src/web/components/QuotaPopover.tsx#tsx-off-grid-spacing": 8,
   "src/web/components/ResourcesSettings.tsx#tsx-off-grid-spacing": 8,

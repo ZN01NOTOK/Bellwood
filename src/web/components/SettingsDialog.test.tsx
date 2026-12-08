@@ -139,7 +139,7 @@ describe("设置弹窗：右栏宽度跟着弹窗走，按钮不被挤出去", (
       expect(bar.closest(".settings-scroll")).toBeNull();
     }
     const css = readFileSync("src/web/styles.css", "utf8");
-    expect(css).toMatch(/\.settings-col,\s*\.settings-topbar\s*\{[^}]*--settings-gutter:\s*max\(clamp\(1\.25rem,/);
+    expect(css).toMatch(/\.settings-col,\s*\.settings-topbar,\s*\.settings-footer\s*\{[^}]*--settings-gutter:\s*max\(clamp\(1\.25rem,/);
     expect(css).toMatch(/\.settings-col\s*\{[^}]*margin-inline:\s*var\(--settings-gutter\);/);
     expect(css).toMatch(/\.settings-topbar\s*\{[^}]*height:\s*2\.75rem;[^}]*border-bottom:\s*1px solid var\(--settings-border\);/);
     expect(css).not.toMatch(/--settings-gutter-end/);

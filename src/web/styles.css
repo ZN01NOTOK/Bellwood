@@ -2601,9 +2601,6 @@ input[type="search"]::-webkit-search-cancel-button {
   .providers-header {
     container: providers-header / inline-size;
   }
-  .providers-split-detail {
-    width: min(26.5rem, 50%);
-  }
   @container providers-master (max-width: 28rem) {
     .provider-row-version {
       display: none;
@@ -2760,7 +2757,28 @@ input[type="search"]::-webkit-search-cancel-button {
 .providers-detail {
   background: var(--settings-sheet);
 }
+.providers-sheet {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+.providers-sheet:has(.providers-split-detail) {
+  grid-template-columns: minmax(0, 1fr) min(26.5rem, 50%);
+}
+.providers-sheet > .providers-main {
+  grid-area: 1 / 1;
+}
+.providers-sheet > .providers-body {
+  grid-area: 2 / 1;
+}
+/* Split only reflows the same nodes: the body dissolves so the detail can span both rows beside the list. */
+.providers-sheet[data-layout="split"] > .providers-body {
+  display: contents;
+}
+.providers-sheet[data-layout="split"] .providers-master {
+  grid-area: 2 / 1;
+}
 .providers-split-detail {
+  grid-area: 1 / 2 / 3 / 3;
   border-left: 1px solid var(--settings-border);
 }
 .settings-scroll.providers-master {
@@ -2771,6 +2789,7 @@ input[type="search"]::-webkit-search-cancel-button {
   height: 2.75rem;
   flex-shrink: 0;
   align-items: center;
+  column-gap: 0.75rem;
   padding-inline: var(--settings-gutter) 0.375rem;
   border-bottom: 1px solid var(--settings-border);
   background: var(--settings-sheet);

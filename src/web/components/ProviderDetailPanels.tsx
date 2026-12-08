@@ -299,7 +299,7 @@ function InlineForm({
   );
 }
 
-const FLOW_INPUT = "h-7.5 min-w-0 flex-1 basis-40 text-minor";
+const FLOW_INPUT = "h-8 min-w-0 flex-1 basis-40 text-minor";
 
 function WaitingRow({ label = "Waiting for browser…", onCancelFlow }: { label?: string; onCancelFlow: () => void }) {
   return (
